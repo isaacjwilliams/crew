@@ -118,6 +118,12 @@ func TestGuard(t *testing.T) {
 		}
 	}
 
+	// A gardener blocked outside the ledger is told where it may write.
+	err := (guard{role: "gardener", home: home}).check(hookInput(wt, wt+"/a"))
+	if want := "the gardener only writes proposals into the ledger"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("a gardener's edit outside the ledger: %v; want it blocked, saying %q", err, want)
+	}
+
 	// A home whose path has glob characters in it guards its memory all the same.
 	for _, name := range []string{"crew[1]", "crew[x"} {
 		h := filepath.Join(sb, name)
@@ -134,6 +140,36 @@ func TestGuard(t *testing.T) {
 	}
 	if err := g.check([]byte(`{"cwd": "/", "tool_input": {}}`)); err != nil {
 		t.Errorf("a tool call without a path was blocked: %v", err)
+	}
+}
+
+// Contract: guard/G5
+func TestGuardChecksNotebookPathAsFilePath(t *testing.T) {
+	sb := t.TempDir()
+	main, wt := newWorktree(t, sb)
+	g := guard{role: "worker", home: filepath.Join(sb, "crew")}
+	for path, allow := range map[string]bool{
+		wt + "/a.ipynb":   true,
+		"rel.ipynb":       true,
+		main + "/a.ipynb": false,
+	} {
+		input, _ := json.Marshal(map[string]any{"cwd": wt, "tool_input": map[string]string{"notebook_path": path}})
+		if err := g.check(input); (err == nil) != allow {
+			t.Errorf("a worker's notebook edit of %s: allowed=%v, want %v (%v)", path, err == nil, allow, err)
+		}
+	}
+}
+
+// Contract: guard/G7
+func TestGuardBlocksWhenItCantResolveTheHome(t *testing.T) {
+	sb := t.TempDir()
+	_, wt := newWorktree(t, sb)
+	os.Symlink("loop", filepath.Join(sb, "loop"))
+	// The edit is in the worker's own worktree, so only the home stops it.
+	g := guard{role: "worker", home: filepath.Join(sb, "loop", "crew"), projectDir: wt}
+	err := g.check(hookInput(wt, wt+"/src/a.ts"))
+	if err == nil || !strings.Contains(err.Error(), "can't work out where the crew home") {
+		t.Errorf("an edit with a home behind a symlink loop: %v; want it blocked for the home", err)
 	}
 }
 

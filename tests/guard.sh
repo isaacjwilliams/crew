@@ -72,6 +72,13 @@ w block worker "$W" "$W/loop/a.ts"
 # Contract: guard/G3
 printf '{not json' | CREW_HOME=$L "$G" lead >/dev/null 2>&1; rc=$?
 check "hook input that isn't JSON blocks (rc=$rc)" "[[ $rc == 2 ]]"
+# --- every role may write in each scratch directory the guard lists
+# Contract: guard/G13
+for role in lead worker gardener; do
+  for d in "$SB/tmpdir" /tmp "$HOME/.claude/jobs" "$HOME/.claude/plans" "$SB/job"; do
+    TMPDIR=$SB/tmpdir CLAUDE_JOB_DIR=$SB/job w allow $role "$W" "$d/notes.md"
+  done
+done
 
 # --- in the crew home, only the state paths (the ledger) take edits, for every role
 # Contract: guard/G8
