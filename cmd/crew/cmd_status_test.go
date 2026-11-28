@@ -428,3 +428,27 @@ func rowText(t *testing.T, r statusReport, id string) string {
 	t.Fatalf("no row for %s", id)
 	return ""
 }
+
+// waitingReport is fullStatusLedger's report with 001-in-flight's worker and
+// the goal's lead each idle while the background command command runs.
+func waitingReport(t *testing.T, command string) statusReport {
+	r := readReport(fullStatusLedger(t), "p")
+	g := &r.Projects[slices.IndexFunc(r.Projects, func(p projectReport) bool { return p.Name == "p" })].Goals[0]
+	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: []string{command}}
+	g.Lead, g.Groups[0].Rows[0].Worker = waits, waits
+	return r
+}
+
+// A worker or goal lead idle while a background command it started runs says
+// so in the worker column, with what's running.
+func TestPrintReportShowsWhatAWorkerWaitsOnInTheBackground(t *testing.T) {
+	r := waitingReport(t, "bin/rails server")
+	for id, want := range map[string]string{
+		"001-in-flight": "  001-in-flight  working  idle (bin/rails server)",
+		"001-launch":    "  goal 001-launch  running  idle (bin/rails server)  0 of 9 task(s) merged, 1/2 in flight",
+	} {
+		if got := rowText(t, r, id); got != want {
+			t.Errorf("%s's row = %q, want %q", id, got, want)
+		}
+	}
+}
