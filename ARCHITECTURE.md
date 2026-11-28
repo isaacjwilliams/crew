@@ -119,6 +119,7 @@ This repo is the public one, and never contains state: nothing under `projects/`
 | `SETUP.md`, `README.md`, `ARCHITECTURE.md` | — | Documentation |
 | `CLAUDE.md` | — | Instructions for Claude Code when working in this repo |
 | `tests/` | — | Test suites, stubs and runner (see `tests/README.md`); sandboxes go in the gitignored `tests/.tmp/` |
+| `contract/guard/README.md` | — | The guard's Contract: what `crew guard` promises, one obligation a line, each held by a test tagged for it, which `tests/contract.sh` checks with `crew contract` (see SETUP.md's "The Contract") |
 
 `crew install` copies files; it doesn't symlink them. Edit them in the home, then run `crew install` again. If you edit the installed copies directly, copy the changes back or they'll be overwritten (a backup is kept in `~/.local/share/agent-crew/backups/<timestamp>/`).
 

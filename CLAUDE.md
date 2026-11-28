@@ -42,6 +42,7 @@ Developing crew needs Go (see `go.mod`); running it doesn't. `tests/run.sh lint`
 CI runs every suite on each pull request and push to `main` (see `tests/README.md`), but its runner has neither claude nor fish, so lint skips their checks there: run `tests/run.sh` yourself too.
 
 - Add or update a test for every bug fix and behaviour change, in `guard.sh`, `crew-e2e.sh` or `host.sh`, or as a Go unit test for logic (front matter, settings files, the guard's table, stacks). Make sure the new test fails without the fix.
+- The guard's Contract, `contract/guard/README.md`, lists what `crew guard` promises, one obligation a line. A test that proves an obligation has a `// Contract: guard/G7` or `# Contract: guard/G7` line above it. When you change what the guard promises, change its obligation and the tests tagged for it together. `tests/run.sh contract` runs `crew contract` on the checkout, and fails on an obligation with no test or a tag that names none.
 - After changing an agent file, `claude plugin validate agents` must pass. It runs as part of `tests/run.sh lint`.
 - For changes that depend on live Claude Code behaviour (background sessions, resume, hooks firing, AGENTS.md loading), tell the user a live smoke test is needed. List exactly what to try.
 
