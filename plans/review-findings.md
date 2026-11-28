@@ -12,7 +12,7 @@ Read this file, then `CLAUDE.md` and `ARCHITECTURE.md`, before taking an item. K
 
 The twelve findings, described in full [below](#the-findings), and one addition, item 20: 1 a failed lookup reads as "nothing there"; 2 ledger writes aren't safe; 3 nothing times out; 4 crew has no notion of who is calling; 5 the host lease; 6 the status machine isn't written down; 7 the tick infers what its steps did; 8 no seam for git, gh and claude; 9 prompts have no behavioural test; 10 model sessions do deterministic work; 11 proposals have no triage; 12 `ARCHITECTURE.md` has drifted; the addition is that the implementer loads every procedure at start. Below, "the Contract" is the IMP-style list of numbered obligations for each component, each tied to the tests that prove it; "the seam" is item 11's way to stand in for `git`, `gh` and `claude` in a Go test.
 
-Items are in the order they are done. The one exception is an item added later: it takes the next number and sits in the group it waits on. Item 20 is numbered last but is done after the migration, with 13 to 17. Item 5 keeps its number and sits there too, because it waits on items 11 and 13. A state is `to do`, `done`, or, for a spike, `answered`. Items marked **(needs intake)** have an objective that is itself a design question, so the user takes each through a high-effort intake session before any work on it starts: 2 (the Contract convention, which item 4 enforces), 11 (the tool seam), 12 (the multi-machine crew) and 15 (roles and authority). Items 2, 11 and 12 are spikes: they open no PR, so see [Keeping the list true](#keeping-the-list-true). The "Settles" column names the findings an item answers; items 1 to 4 settle none, because they build what the rest relies on, and item 20 settles the addition, not a finding.
+Items are in the order they are done. The one exception is an item added later: it takes the next number and sits in the group it waits on. Item 20 is numbered last but is done after the migration, with 13 to 17. Item 5 keeps its number and sits there too, because it waits on items 11 and 13. A state is `to do`, `done`, or, for a spike, `answered`. Items marked **(needs intake)** have an objective that is itself a design question, so the user takes each through a high-effort intake session before any work on it starts: 11 (the tool seam), 12 (the multi-machine crew) and 15 (roles and authority). Items 2, 11 and 12 are spikes: they open no PR, so see [Keeping the list true](#keeping-the-list-true). The "Settles" column names the findings an item answers; items 1 to 4 and 21 settle none, because they build what the rest relies on, and item 20 settles the addition, not a finding.
 
 ### Now, beside the records migration
 
@@ -21,14 +21,15 @@ These are small, and they touch little of what the records migration (moving cre
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
 | 1 | This document | none | nothing | done (#125) |
-| 2 | The Contract convention, settled by drafting the guard's Contract (a spike) **(needs intake)** | none | nothing | to do |
+| 2 | The Contract convention, settled by drafting the guard's Contract (a spike) | none | nothing | answered ([below](#the-contract-convention-item-2s-answer)) |
 | 3 | CI runs the suites on every PR | none | nothing | done (#124) |
-| 4 | CI fails a PR that breaks the Contract | none | 2, 3 | to do |
+| 4 | CI fails a PR that breaks the Contract, and lands the guard's Contract | none | 2, 3, 21 | to do |
 | 6 | A failed lookup is never read as "nothing there" | 1 | nothing | to do |
 | 7 | Every call to an outside tool has a time limit, no lock is held across the network, and a tick that didn't run shows in `crew status` | 3 | nothing | to do |
 | 8 | The guard and the allow rules close the gaps the security review names: `project.env`, `worker-settings.json`, force-push to any ref, `crew evidence` taking any file | 4 (configuration half) | nothing | to do |
 | 9 | `crew serve` and the phone lead are removed | 5 (in part) | nothing | done (#131) |
 | 10 | Proposals get triage | 11 | nothing | to do |
+| 21 | `crew contract` checks that a repo keeps its Contract, for any project | none | nothing | done (#134) |
 
 ### Design first, as spikes
 
@@ -49,7 +50,7 @@ Each of these rewrites code that every piece of the migration edits. Doing them 
 | 14 | The legal status transitions are stated in one place and every command goes through it | 6 | the migration | to do |
 | 15 | crew knows which role is calling, and a role can't clear its own gates **(needs intake)** | 4 (authority half) | the migration | to do |
 | 16 | The tick calls its steps directly and hears from each what it did | 7 | the migration, 11 | to do |
-| 17 | The e2e suite is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the migration, 2, 11 | to do |
+| 17 | The e2e suite is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the migration, 4, 11 | to do |
 | 5 | A clean restack or retarget starts no model session | 10 | 11, 13 | to do |
 | 20 | The implementer's profile holds what applies to every task, and loads each procedure when its phase begins | the addition (from Codex, not a finding) | the migration, 5 | to do |
 
@@ -57,22 +58,32 @@ Each of these rewrites code that every piece of the migration edits. Doing them 
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
-| 18 | Prompt rules that matter have a behavioural check, and `crew review-eval` is run | 9 | 2 | to do |
-| 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | 2 | to do |
+| 18 | Prompt rules that matter have a behavioural check, and `crew review-eval` is run | 9 | 4 | to do |
+| 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | 4 | to do |
 
-Item 19 waits on the Contract because the Contract is what takes over the part of `ARCHITECTURE.md` that says what each component must do; what's left is the part code can't say. It also gives a change a short required read and a way to find what it touches: see finding 12.
+These wait on item 4, not item 2: item 2 only settles the convention, and the first Contract on `main` comes with item 4. Item 19 waits on the Contract because the Contract is what takes over the part of `ARCHITECTURE.md` that says what each component must do; what's left is the part code can't say. It also gives a change a short required read and a way to find what it touches: see finding 12.
 
 ### Why this order
 
-- **Items 1 to 4 and 6 to 10 run beside the migration** because each is small and edits few of the files the migration edits: a document, CI, and changes to one command or one file's rules. The size of a change matters less than whether it overlaps: item 7 is not small, but it works on call sites, locks and a unit file, not on how a task is written.
+- **Items 1 to 4, 6 to 10 and 21 run beside the migration** because each is small and edits few of the files the migration edits: a document, CI, and changes to one command or one file's rules. The size of a change matters less than whether it overlaps: item 7 is not small, but it works on call sites, locks and a unit file, not on how a task is written.
 - **Items 11 and 12 are spikes, started now,** because they only produce a design. No code the migration touches changes until the user has seen the answer.
 - **Items 13 to 17 wait for the migration** because each rewrites a layer the migration is still moving. Item 13 changes how every command writes a task, item 14 every `SetStatus` and status comparison, item 15 the checks in `checkTaskSet` and the guard, item 16 the tick, and item 17 the tests that exercise all of them. Doing them first would mean rewriting the migration's pieces, or the pieces rewriting them.
 - **Item 5 waits on the seam (11) and on whole-or-nothing transitions (13).** A restack session costs about 0.3% of spend (see finding 10), so the saving doesn't justify building item 5 first. The seam and whole-or-nothing writes would rewrite much of it, and with both in place a restack's failure cases are simpler. The open proposal's own revisit threshold was 3% of spend. The draft task `167-crew-does-clean-restacks` holds the brief and is parked until then.
 - **Items 16 and 17 also wait on the seam (11).** The tick can only call its steps directly if a step can run without starting real `git`, `gh` and `claude`; the e2e suite can only be split into cases a Go test can run if there is a way to stand in for them.
-- **Items 4, 17, 18 and 19 wait on the Contract.** Item 4 enforces it, 17 ties each test to an obligation in it, 18 checks the prompt rules it names, and 19 trims `ARCHITECTURE.md` once the Contract holds what it said.
+- **Items 17, 18 and 19 wait on item 4, which puts the first Contract on `main`.** Item 4 enforces it in CI, 17 ties each test to an obligation in it, 18 checks the prompt rules it names, and 19 trims `ARCHITECTURE.md` once the Contract holds what it said. Item 4 itself waits on the convention (2), CI (3) and the command (21).
 - **Item 20 waits on the migration and on item 5.** Item 5 rewrites the implementer's "Stacked tasks" and "Workflow: restack" sections. The migration is still rewriting its instructions for questions, evidence and review records (tasks `161-ask-through-crew`, `144-evidence-records` and `163-record-reviews-through-crew`). Splitting the profile first would mean moving text that both are about to change. The user agreed to this order on 2026-11-27.
-- **Item 4 also waits on CI (3):** there is nothing to enforce in until CI runs on a PR. Item 3 is done (#124), so item 4 now waits on item 2 alone. Items 2 and 3 were both urgent for that reason, and independent of each other.
+- **Item 4 also waits on CI (3):** there is nothing to enforce in until CI runs on a PR. Item 3 is done (#124), and so are items 2 and 21, so nothing holds item 4 back now. Items 2 and 3 were both urgent for that reason, and independent of each other.
 - **Item 9 has no reason to wait for item 12:** the phone lead is going whatever the multi-machine design turns out to be.
+
+### The Contract convention (item 2's answer)
+
+Item 2 was a spike: it drafted the guard's Contract to find a convention. Its answer:
+
+- **The Contract of a component** is the file `contract/<component>/README.md`. An obligation is a list line, `- **G7** <a plain sentence about behaviour>`, and is named `guard/G7`, the component and the number.
+- **A test says which obligation it proves** with a whole-line comment naming exactly one obligation: `// Contract: guard/G7` in Go, `# Contract: guard/G7` in a shell test.
+- **The check counts tags.** An obligation counts as covered when a test is tagged with it, so the coverage it reports is a floor: a tag says a test is meant to prove the obligation, not that it does. Item 21's `crew contract` is that check, and item 4 runs it in CI.
+- **It does not build on flinch's layout.** flinch wants black-box tests in `contract/<component>/`, and crew's guard is `package main`, so its tests can't live there. Tags let the tests stay beside the code they test.
+- **Two uses of the word.** "The Contract", with a capital C and the `contract/` directory, is IMP's: obligations about behaviour. The lowercase word in `ARCHITECTURE.md` means a dependency between two files, one that has to change when the other does. That file's table of them is to be renamed "Agreements between files", so only IMP's Contract keeps the word.
 
 ### Keeping the list true
 
@@ -371,7 +382,7 @@ Each was filed by the lead or a worker and is still open. Taking an item is also
 - Item 13: "Read each ledger file once per crew command", which also bears on item 14.
 - Item 14: "crew set refuses statuses that have their own command".
 - Item 16: "crew tick hears what each step did from the step, not by re-reading the ledger".
-- Items 2 and 4: "Make crew an out-of-the-box IMP project", which concerns the Contract. The Contract is the one IMP states (impatientprogramming.org/rules): numbered, plain-sentence obligations for each component, each tied to the tests that prove it.
+- Items 2, 4 and 21: "Make crew an out-of-the-box IMP project", which concerns the Contract. The Contract is the one IMP states (impatientprogramming.org/rules): numbered, plain-sentence obligations for each component, each tied to the tests that prove it.
 
 ## What the user has said
 
