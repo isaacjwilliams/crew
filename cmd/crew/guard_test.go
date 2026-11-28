@@ -120,7 +120,7 @@ func TestGuard(t *testing.T) {
 
 	// A gardener blocked outside the ledger is told where it may write.
 	err := (guard{role: "gardener", home: home}).check(hookInput(wt, wt+"/a"))
-	if want := "the gardener only writes proposals into the ledger"; err == nil || !strings.Contains(err.Error(), want) {
+	if want := "the gardener only writes to the ledger"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("a gardener's edit outside the ledger: %v; want it blocked, saying %q", err, want)
 	}
 

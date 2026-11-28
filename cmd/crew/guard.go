@@ -169,7 +169,7 @@ func (g guard) check(input []byte) error {
 	case "lead":
 		return fmt.Errorf("the lead only writes to the ledger (%s/projects, %s/reports). Put code changes in a task and dispatch it.", home, home)
 	default:
-		return fmt.Errorf("the gardener only writes proposals into the ledger (%s/projects).", home)
+		return fmt.Errorf("the gardener only writes to the ledger (%s/projects, %s/reports).", home, home)
 	}
 }
 
