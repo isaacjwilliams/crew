@@ -410,12 +410,13 @@ func lastRequest(path string) (at time.Time, tokens int, ok bool) {
 func (a Agent) open() bool { return a.PID }
 
 // stateText says what an agent is doing, for status lines: its state, and the
-// prompt or the background commands it's waiting on, if any. Nothing for the
-// zero Agent, a job that isn't listed.
+// prompt it's waiting on or how many background commands, if any. It's short
+// enough for crew status's worker column, which names the commands in its notes
+// instead (backgroundNotes). Nothing for the zero Agent, a job that isn't listed.
 func (a Agent) stateText() string {
 	switch {
 	case len(a.Background) > 0:
-		return "idle (" + strings.Join(a.Background, ", ") + ")"
+		return "idle, " + plural(len(a.Background), "bg task")
 	case a.TurnEnded && a.open(): // with background commands crew can't name
 		return "idle, background task running"
 	case a.TurnEnded:

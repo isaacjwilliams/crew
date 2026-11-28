@@ -430,25 +430,54 @@ func rowText(t *testing.T, r statusReport, id string) string {
 }
 
 // waitingReport is fullStatusLedger's report with 001-in-flight's worker and
-// the goal's lead each idle while the background command command runs.
-func waitingReport(t *testing.T, command string) statusReport {
+// the goal's lead each idle while the background commands run.
+func waitingReport(t *testing.T, commands ...string) statusReport {
 	r := readReport(fullStatusLedger(t), "p")
 	g := &r.Projects[slices.IndexFunc(r.Projects, func(p projectReport) bool { return p.Name == "p" })].Goals[0]
-	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: []string{command}}
+	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: commands}
 	g.Lead, g.Groups[0].Rows[0].Worker = waits, waits
 	return r
 }
 
-// A worker or goal lead idle while a background command it started runs says
-// so in the worker column, with what's running.
+// longCommand is a background command of 300 characters, with no description
+// to name it by.
+var longCommand = "bin/rails runner '" + strings.Repeat("x", 300-len("bin/rails runner ''")) + "'"
+
+// A worker or goal lead idle while background commands it started run says so
+// in the worker column, with how many, and names each in its row's notes.
 func TestPrintReportShowsWhatAWorkerWaitsOnInTheBackground(t *testing.T) {
-	r := waitingReport(t, "bin/rails server")
-	for id, want := range map[string]string{
-		"001-in-flight": "  001-in-flight  working  idle (bin/rails server)",
-		"001-launch":    "  goal 001-launch  running  idle (bin/rails server)  0 of 9 task(s) merged, 1/2 in flight",
+	for _, c := range []struct {
+		commands     []string
+		worker, more string
+	}{
+		{[]string{"bin/rails server"}, "idle, 1 bg task", "in the background: bin/rails server"},
+		{[]string{"bin/rails server", longCommand}, "idle, 2 bg tasks", "in the background: bin/rails server  in the background: " + longCommand},
 	} {
-		if got := rowText(t, r, id); got != want {
-			t.Errorf("%s's row = %q, want %q", id, got, want)
+		r := waitingReport(t, c.commands...)
+		for id, want := range map[string]string{
+			"001-in-flight": "  001-in-flight  working  " + c.worker + "  " + c.more,
+			"001-launch":    "  goal 001-launch  running  " + c.worker + "  0 of 9 task(s) merged, 1/2 in flight  " + c.more,
+		} {
+			if got := rowText(t, r, id); got != want {
+				t.Errorf("%s's row = %q, want %q", id, got, want)
+			}
 		}
+	}
+}
+
+// However long a background command is, the plain text's worker column is as
+// wide as with a short one: the notes name it instead.
+func TestPrintReportKeepsTheWorkerColumnShortForALongBackgroundCommand(t *testing.T) {
+	heading := func(commands ...string) string {
+		for _, line := range strings.Split(plainText(waitingReport(t, commands...)), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "task ") {
+				return line
+			}
+		}
+		t.Fatal("no headings")
+		return ""
+	}
+	if short, long := heading("bin/rails server"), heading(longCommand); long != short {
+		t.Errorf("with a 300-character command the headings read\n%q\nwith a short one\n%q", long, short)
 	}
 }

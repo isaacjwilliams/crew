@@ -291,17 +291,29 @@ func goalLines(g goalReport) statusLine {
 }
 
 // goalFields are what a goal's line says after its ID: its status, its lead's
-// state under worker, and in its notes how many of its tasks have merged and
-// how many are in flight.
+// state under worker, and in its notes how many of its tasks have merged, how
+// many are in flight, and what its lead waits on in the background.
 func goalFields(g goalReport) []wording {
 	progress := fmt.Sprintf("%d of %d task(s) merged, %s in flight", g.Merged, g.Total, slotsText(g.InFlight, g.CapErr))
-	notes := stripOnly(progress)
+	notes := []wording{stripOnly(progress)}
 	if g.CapErr != nil {
-		notes = joinNotes([]wording{notes, capNote(g.CapErr)})
+		notes = append(notes, capNote(g.CapErr))
 	} else if g.InFlight.full() {
-		notes = standing(progress+": full", goalFullSign)
+		notes = []wording{standing(progress+": full", goalFullSign)}
 	}
-	return []wording{statusField: same(g.Goal.Get("status")), workerField: same(g.Lead.stateText()), notesField: notes}
+	notes = append(notes, backgroundNotes(g.Lead)...)
+	return []wording{statusField: same(g.Goal.Get("status")), workerField: same(g.Lead.stateText()), notesField: joinNotes(notes)}
+}
+
+// backgroundNotes name each piece of background work a's turn waits on, in
+// full: its worker column only counts them. The live view leaves them to the
+// strip.
+func backgroundNotes(a Agent) []wording {
+	var notes []wording
+	for _, label := range a.Background {
+		notes = append(notes, stripOnly("in the background: "+label))
+	}
+	return notes
 }
 
 // slotsText is "used/limit", with ? for a limit set to something that isn't a
@@ -405,17 +417,19 @@ func rowLines(r taskRow, before string) statusLine {
 
 // rowFields are what a task's row says after its ID: its status, its worker's
 // state, its PR (in the live view with its marks), the model and effort it runs
-// with, and in its notes its merge check and the rest.
+// with, and in its notes its merge check, the rest, and what its worker waits on
+// in the background.
 func rowFields(r taskRow) []wording {
 	var pr wording
 	if r.Task.PR() != "" {
 		number := "#" + r.Task.PRNumber()
 		pr = wording{number, number + " " + prMarks(r.PR)}
 	}
-	notes := r.Notes
+	var notes []wording
 	if r.Merge != nil {
-		notes = append([]wording{r.Merge.wording()}, notes...)
+		notes = append(notes, r.Merge.wording())
 	}
+	notes = append(append(notes, r.Notes...), backgroundNotes(r.Worker)...)
 	return []wording{
 		statusField: same(string(r.Task.Status())),
 		workerField: same(r.Worker.stateText()),

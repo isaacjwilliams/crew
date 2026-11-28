@@ -262,7 +262,7 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 }
 
 // A job whose turn ended while a background command it started still runs
-// shows as idle with what's running, on a task's row or a goal's, and isn't
+// shows as idle with how many are running, on a task's row or a goal's, and isn't
 // busy: it isn't counted against MAX_WORKERS. One that can't be read so
 // shows as it did before: with no process, listed as anything but working, or
 // with no transcript.
@@ -291,7 +291,7 @@ func TestAJobWaitingOnItsBackgroundCommand(t *testing.T) {
 		t.Errorf("runningWorkers = %d; want 1, the worker mid-turn and not the one waiting", n)
 	}
 	for job, want := range map[string]string{
-		"waits": "idle (bin/rails server)", "two": "idle (bin/rails server, npm run dev)",
+		"waits": "idle, 1 bg task", "two": "idle, 2 bg tasks",
 		"gone": "idle", "done": "done", "asks": "blocked", "mid": "working", "shell": "idle, background task running", "none": "working",
 	} {
 		if got := as.jobState(job); got != want {
@@ -301,7 +301,7 @@ func TestAJobWaitingOnItsBackgroundCommand(t *testing.T) {
 	if as.jobBusy("waits") || !as.jobBusy("mid") || !as.jobBusy("none") {
 		t.Errorf("busy: waiting %v, mid-turn %v, with no transcript %v; want false, true, true", as.jobBusy("waits"), as.jobBusy("mid"), as.jobBusy("none"))
 	}
-	if got := goalFields(goalReport{Goal: Goal{docWith(t, "---\nstatus: running\n---\n")}, Lead: *as.find("waits")})[workerField].text; got != "idle (bin/rails server)" {
+	if got := goalFields(goalReport{Goal: Goal{docWith(t, "---\nstatus: running\n---\n")}, Lead: *as.find("waits")})[workerField].text; got != "idle, 1 bg task" {
 		t.Errorf("a goal lead waiting on its background command shows as %q", got)
 	}
 	for _, job := range []string{"gone", "done", "asks", "shell"} {

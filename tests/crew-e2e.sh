@@ -1509,7 +1509,8 @@ for quiet in "9 minutes" "3 hours"; do
   check "a worker waiting on its own background command, quiet for $quiet, isn't nudged by tick or by hand, and no one is asked" \
     '[[ -z $out && $byhand == "nothing to do: 013-tick-routing hasn'"'"'t stalled" && $(resumes) == "$n" && -z $(asked13) ]]'
 done
-check "status names the background command a worker waits on" '[[ $(crew status | grep "^  013-tick-routing ") == *"  idle (Run the clone checks)  "* ]]'
+check "status counts the background command a worker waits on, and names it in the row's notes" \
+  '[[ $(crew status | grep "^  013-tick-routing ") == *"  idle, 1 bg task  "*"in the background: Run the clone checks"* ]]'
 r=$(crew get 13 review_rounds); crew set 13 feedback_since 1970-01-01T00:00:00Z; out=$(crew tick 2>/dev/null)
 check "a worker waiting on its own background command takes a review round" \
   '[[ $out == *"013-tick-routing: round $((r + 1)) sent to its worker"* && $(crew get 13 last_round_sent) == $((r + 1)) && $(resumes) == $((n + 1)) ]]'
