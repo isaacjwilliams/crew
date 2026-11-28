@@ -23,7 +23,7 @@ These are small, and they touch little of what the records migration (moving cre
 | 1 | This document | none | nothing | done (#125) |
 | 2 | The Contract convention, settled by drafting the guard's Contract (a spike) **(needs intake)** | none | nothing | to do |
 | 3 | CI runs the suites on every PR | none | nothing | done (#124) |
-| 4 | CI fails a PR that breaks the Contract | none | 2, 3 | to do |
+| 4 | CI fails a PR that breaks the Contract | none | 2, 3 | done (#138) |
 | 6 | A failed lookup is never read as "nothing there" | 1 | nothing | to do |
 | 7 | Every call to an outside tool has a time limit, no lock is held across the network, and a tick that didn't run shows in `crew status` | 3 | nothing | to do |
 | 8 | The guard and the allow rules close the gaps the security review names: `project.env`, `worker-settings.json`, force-push to any ref, `crew evidence` taking any file | 4 (configuration half) | nothing | to do |
