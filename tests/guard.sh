@@ -108,6 +108,17 @@ check "no role blocks (rc=$rc)" "[[ $rc == 2 ]]"
 roles=$(grep -ho 'crew-guard" [a-z]*' "$REPO_DIR"/agents/*.md | awk '{print $2}' | sort -u | tr '\n' ' ')
 check "agent hooks use guard roles ($roles)" "[[ '$roles' == 'gardener lead worker ' ]]"
 check "no agent hooks Bash" "! grep -q 'matcher: \"Bash\"' $REPO_DIR/agents/*.md"
+# Each agent with file tools (a tools: line naming Write or Edit, or none, which grants them all)
+# hooks the three file tools to the guard, with its own role. A new such agent fails until it's named here.
+for f in "$REPO_DIR"/agents/*.md; do
+  a=$(basename "$f" .md)
+  fm=$(awk 'NR > 1 && /^---$/ {exit} {print}' "$f")
+  tools=$(grep '^tools:' <<<"$fm")
+  [[ -z $tools || $tools == *Write* || $tools == *Edit* ]] || continue
+  case $a in lead|goal-lead) r=lead ;; implementer) r=worker ;; gardener|misses) r=gardener ;; *) r="(no role known for $a)" ;; esac
+  hook=$(grep -A3 -Fx '    - matcher: "Edit|Write|NotebookEdit"' <<<"$fm" | grep -o 'bin/crew-guard" [a-z]*')
+  check "$a's frontmatter hooks Edit, Write and NotebookEdit to crew-guard as $r (got: ${hook:-none})" "[[ \$hook == 'bin/crew-guard\" $r' ]]"
+done
 # --- the lead and workers inherit every tool, MCP servers included, so their settings carry the guard
 #     too: settings hooks also fire for the subagents they spawn, which their frontmatter hooks don't cover.
 A=$REPO_DIR/agents; C=$REPO_DIR/config; LS=$REPO_DIR/lead/.claude/settings.json
