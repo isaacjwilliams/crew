@@ -310,7 +310,7 @@ func goalFields(g goalReport) []wording {
 // strip.
 func backgroundNotes(a Agent) []wording {
 	var notes []wording
-	for _, label := range a.Background {
+	for _, label := range a.Background.running {
 		notes = append(notes, stripOnly("in the background: "+label))
 	}
 	return notes

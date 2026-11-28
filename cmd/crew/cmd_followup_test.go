@@ -456,6 +456,48 @@ func TestFollowupWhenTheWorktreeCantBeMade(t *testing.T) {
 	}
 }
 
+// A worker isn't stalled while a background subagent it started runs, from its
+// launch, or its resume by SendMessage, to its last notice, nor when crew can't
+// tell whether that notice has come. A notice that the subagent waits on its own
+// background work isn't its last. Once every subagent's last notice has come,
+// the worker is stalled when its transcript has been quiet for stallAfter since.
+func TestStalledLeavesAWorkerWaitingOnItsBackgroundSubagent(t *testing.T) {
+	interim := coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd
+	resumed := intakeLaunched + intakeFinished + intakeResumed + turnEnd
+	claudeListing(t, `{"id":"runs","state":"working","pid":4242,"status":"busy","sessionId":"runs-s"},
+{"id":"interim","state":"working","pid":4242,"status":"busy","sessionId":"interim-s"},
+{"id":"resumed","state":"working","pid":4242,"status":"busy","sessionId":"resumed-s"},
+{"id":"unread","state":"working","pid":4242,"status":"busy","sessionId":"unread-s"},
+{"id":"unknown","state":"working","pid":4242,"status":"busy","sessionId":"unknown-s"},
+{"id":"finished","state":"done","pid":4242,"status":"idle","sessionId":"finished-s"},
+{"id":"lags","state":"working","pid":4242,"status":"busy","sessionId":"lags-s"},
+{"id":"interim-finished","state":"done","pid":4242,"status":"idle","sessionId":"interim-finished-s"},
+{"id":"resumed-finished","state":"done","pid":4242,"status":"idle","sessionId":"resumed-finished-s"}`, map[string]string{
+		"runs-s": reviewLaunched + turnEnd, "interim-s": interim, "resumed-s": resumed,
+		"unread-s":           reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd,
+		"unknown-s":          reviewLaunched + turnEnd + strings.ReplaceAll(reviewFinished, " finished<", " handed back<") + turnEnd,
+		"finished-s":         reviewLaunched + turnEnd + reviewFinished + turnEnd,
+		"lags-s":             reviewLaunched + turnEnd + reviewFinished + turnEnd,
+		"interim-finished-s": interim + coldReviewFinished + turnEnd,
+		"resumed-finished-s": resumed + intakeFinishedAgain + turnEnd,
+	})
+	task := Task{docWith(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")}
+	as := (&Crew{Home: t.TempDir()}).agents()
+	for _, quiet := range []time.Duration{7 * time.Minute, 9 * time.Minute, 3 * time.Hour} {
+		for job, ends := range map[string]bool{
+			"runs": false, "interim": false, "resumed": false, "unread": false, "unknown": false,
+			"finished": true, "lags": true, "interim-finished": true, "resumed-finished": true,
+		} {
+			a := as.find(job)
+			at := time.Now().Add(-quiet)
+			os.Chtimes(transcript(a.SessionID), at, at)
+			if got, want := stalled(task, a), ends && quiet >= stallAfter; got != want {
+				t.Errorf("%s, quiet for %v: stalled = %v; want %v", job, quiet, got, want)
+			}
+		}
+	}
+}
+
 // A worker waiting on a background command it started isn't stalled, however
 // long the command runs. Any other worker whose turn ended with the task in its
 // hands is, once its transcript has been quiet for stallAfter: one crew can't

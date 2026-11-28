@@ -527,7 +527,7 @@ func variedReport(t *testing.T) statusReport {
 	if inFlight.Task.ID() != "001-in-flight" {
 		t.Fatalf("the goal's first row is %s, want 001-in-flight", inFlight.Task.ID())
 	}
-	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: []string{"bin/rails server"}}
+	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: []string{"bin/rails server"}}}
 	return r
 }
 

@@ -167,6 +167,7 @@ type transcriptLine struct {
 	ToolUseResult json.RawMessage
 	Operation     string          // a queue-operation's: enqueue, dequeue or remove
 	Content       json.RawMessage // a queue-operation's: what it queued
+	Attachment    json.RawMessage // an attachment's: what it attached, such as a queued prompt
 	Message       struct {
 		ID      string
 		Model   string
