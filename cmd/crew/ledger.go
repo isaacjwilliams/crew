@@ -1399,7 +1399,7 @@ func (t Task) AwaitsSecurityReview() bool { return t.Risk() == RiskHigh && !t.Se
 // user once the worker has had MAX_CI_FIXES rounds of them. They are the only
 // record of what was reported: crew ci-fix writes them, crew ci-summary marks a
 // round's (ciNotTheBranch), the Task methods below read them back, and the
-// worker ticks them, so their wording is a contract.
+// worker ticks them, so the code and the prompts must agree on their wording.
 const (
 	ciFailedOn   = "CI failed on "       // - [ ] CI failed on <sha>: <check>, <check>
 	ciStillRedOn = "CI is still red on " // - [ ] CI is still red on <sha> after …

@@ -293,7 +293,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Where.**
 
-- It is 1,122 lines and 40,709 words (`wc`). Its `crew` internals section is followed by a Contracts table of about 115 rows (as of `f5b790d`).
+- It is 1,122 lines and 40,709 words (`wc`). Its `crew` internals section is followed by a table of agreements between files, about 115 rows (as of `f5b790d`).
 - Drift that can be checked now:
   - `LEDGER.md`'s opening line names the lead, the implementer, the casual observer, the gardener and the misses agent as the crew, while `agents/` holds eight profiles and `ARCHITECTURE.md` (line 7, "Eight Claude Code agents") lists them all. `LEDGER.md` leaves out the goal lead, the brief reviewer and the reviewer.
   - `MAX_WORKERS` is described in `config/defaults.env` as workers "running or waiting on you", in SETUP.md as "Your review capacity isn't exceeded", and counted by `runningWorkers` (`sessions.go`) as busy jobs only.
@@ -303,7 +303,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **What it costs.** A standing tax on every change, and a file too long to read before "any structural change", as `CLAUDE.md` asks. Once it holds claims that are false, a reader can't tell which.
 
-**The rule.** `ARCHITECTURE.md` holds what code can't say (the principles, the flows, the assumptions about Claude Code, the Contracts) and leaves the rest to the code. A change starts from a short required read, the design principles, and has a way to find the flows and contracts it touches, so it doesn't have to read the whole file. This is Codex's second suggestion, which the user took up on 2026-11-27.
+**The rule.** `ARCHITECTURE.md` holds what code can't say (the principles, the flows, the assumptions about Claude Code, the agreements between files) and leaves the rest to the code. A change starts from a short required read, the design principles, and has a way to find the flows and agreements it touches, so it doesn't have to read the whole file. This is Codex's second suggestion, which the user took up on 2026-11-27.
 
 **Measured at `f7ab9b4`.** `ARCHITECTURE.md` is 262,781 bytes (Codex's review said 261,801). Its `## Design principles` section, lines 20 to 70, is 8,245 bytes, about 3% of the file. Its `## Main flows` section, lines 184 to 717, is 88,933 bytes. What a change would find in the file by number or by area, and what a mandatory read should hold, is not measured.
 
@@ -340,11 +340,11 @@ Five sections are procedures that apply only once a task reaches their phase, an
 
 **Things the work has to keep true.**
 
-- `CLAUDE.md`'s Stacks rule says the restack note and the "Stacked tasks" and "Workflow: restack" sections of `implementer.md` are one contract, and `tests/guard.sh` checks they agree. Item 5 rewrites them first.
+- `CLAUDE.md`'s Stacks rule says the restack note and the "Stacked tasks" and "Workflow: restack" sections of `implementer.md` are one agreement, and `tests/guard.sh` checks they agree. Item 5 rewrites them first.
 - `lead.md` quotes the implementer's step numbers (finding 9), and `tests/guard.sh` greps its sentences. Moving text moves what they find.
 - `ARCHITECTURE.md`'s Assumptions section assumes a resumed worker keeps the system prompt it started with. A procedure loaded later is part of the conversation instead, and whether it survives a compaction is not measured. If it doesn't, a resumed worker may no longer have the procedure it was told to follow.
 
-**Settled by** item 20. How the procedures are loaded is open: a file the worker reads, or a skill, say. Item 20 changes no rule in `CLAUDE.md` or `ARCHITECTURE.md` (item 19 is the one that changes a rule), but it moves the text two of their contracts are about.
+**Settled by** item 20. How the procedures are loaded is open: a file the worker reads, or a skill, say. Item 20 changes no rule in `CLAUDE.md` or `ARCHITECTURE.md` (item 19 is the one that changes a rule), but it moves the text two of their agreements are about.
 
 ## What changes a stated rule
 
@@ -355,8 +355,8 @@ The items below are against a rule that `CLAUDE.md` or `ARCHITECTURE.md` states 
 | 5 (finding 10) | `CLAUDE.md`, Stacks: "`crew restack` only starts a fresh worker on Sonnet with the rebase or retarget to run; it never resumes the worker's conversation." | A clean restack or retarget starts no session. |
 | 16 (finding 7) | `CLAUDE.md`, Conventions: "`crew tick` only runs other `crew` commands, each as a process of its own (`step`)". | The tick calls its steps in-process. |
 | 12 (finding 5) | `ARCHITECTURE.md`, design principle 8: "One machine runs the crew at a time. The home's `host` file names it, and a git push claims it, so two machines can't both believe they hold it." `CLAUDE.md` lists it among the principles the README's pitch rests on. | Some tasks or steps run on one machine and some on another. The user asked for this, in their own words: "we need a multi-machine set-up". |
-| 9 (finding 5) | `README.md`: "You talk to a **lead**, at a terminal or from the Claude app on your phone." | The phone lead (`crew serve`, `cmd_host.go`) goes, and the README, SETUP.md and the Contracts rows for it change. |
-| 19 (finding 12) | `CLAUDE.md`: "Read `ARCHITECTURE.md` before any structural change." This file's opening says the same. | A change reads a short part, the design principles, and finds the flows and contracts it touches without reading the rest. |
+| 9 (finding 5) | `README.md`: "You talk to a **lead**, at a terminal or from the Claude app on your phone." | The phone lead (`crew serve`, `cmd_host.go`) goes, and the README, SETUP.md and the Agreements rows for it change. |
+| 19 (finding 12) | `CLAUDE.md`: "Read `ARCHITECTURE.md` before any structural change." This file's opening says the same. | A change reads a short part, the design principles, and finds the flows and agreements it touches without reading the rest. |
 | 15 (finding 4) | `LEDGER.md` and `ARCHITECTURE.md`: "`crew` can't tell a lead from a worker". | crew knows the caller's role. |
 
 The seam (item 11) and the status table (item 14) have to fit "Don't add other Go modules" and "Front matter stays flat `key: value`". They don't need to change them.
