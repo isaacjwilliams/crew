@@ -69,6 +69,8 @@ ln -s "$L/bin" "$W/into-home"; ln -s "$L/projects" "$SB/ledger-link"; ln -s loop
 w block worker "$W" "$W/into-home/crew"
 w allow lead "$M" "$SB/ledger-link/p/tasks/001-x.md"
 w block worker "$W" "$W/loop/a.ts"
+w block worker "$W" "into-home/../bin/crew"       # relative: the .. applies where the link leads, the home's bin/
+w allow lead "$SB" "ledger-link/../projects/p/tasks/001-x.md"
 # Contract: guard/G1
 # Contract: guard/G3
 printf '{not json' | CREW_HOME=$L "$G" lead >/dev/null 2>&1; rc=$?

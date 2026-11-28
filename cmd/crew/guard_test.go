@@ -58,6 +58,8 @@ func TestGuard(t *testing.T) {
 	os.Symlink(filepath.Join(home, "bin"), filepath.Join(wt, "into-home"))
 	os.Symlink(filepath.Join(home, "projects"), filepath.Join(sb, "elsewhere", "ledger"))
 	os.Symlink("loop", filepath.Join(wt, "loop"))
+	os.MkdirAll(main+"/sub", 0o755)
+	os.Symlink(main+"/sub", filepath.Join(wt, "into-main"))
 
 	cases := []struct {
 		allow      bool
@@ -89,6 +91,11 @@ func TestGuard(t *testing.T) {
 		// Judged by where a symlink leads, both ways.
 		{false, "worker", wt, wt + "/into-home/crew", ""},
 		{true, "lead", main, sb + "/elsewhere/ledger/p/tasks/1.md", ""},
+		// A relative path is judged the same way: its ".." applies to where the
+		// symlink before it leads, not to the link's own folder.
+		{false, "worker", wt, "into-home/../bin/crew", ""},
+		{false, "worker", wt, "into-main/../a", ""},
+		{true, "lead", sb, "elsewhere/ledger/../projects/p/tasks/1.md", ""},
 		// A path that can't be worked out is blocked.
 		{false, "worker", wt, wt + "/loop/a", ""},
 	}
@@ -193,5 +200,11 @@ func TestCanonical(t *testing.T) {
 		if got, err := canonical(in); err != nil || got != want {
 			t.Errorf("canonical(%s) = %s, %v; want %s", in, got, err, want)
 		}
+	}
+	// A relative path starts from the working directory, and its ".." still
+	// applies to where the link before it leads.
+	t.Chdir(sb)
+	if got, err := canonical("link/../x"); err != nil || got != sb+"/a/x" {
+		t.Errorf("canonical(link/../x) in %s = %s, %v; want %s", sb, got, err, sb+"/a/x")
 	}
 }
