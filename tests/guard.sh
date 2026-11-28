@@ -108,16 +108,26 @@ check "no role blocks (rc=$rc)" "[[ $rc == 2 ]]"
 roles=$(grep -ho 'crew-guard" [a-z]*' "$REPO_DIR"/agents/*.md | awk '{print $2}' | sort -u | tr '\n' ' ')
 check "agent hooks use guard roles ($roles)" "[[ '$roles' == 'gardener lead worker ' ]]"
 check "no agent hooks Bash" "! grep -q 'matcher: \"Bash\"' $REPO_DIR/agents/*.md"
-# Each agent with file tools (a tools: line naming Write or Edit, or none, which grants them all)
-# hooks the three file tools to the guard, with its own role. A new such agent fails until it's named here.
+# role_of AGENT: the role the guard knows an agent by.
+role_of() { case $1 in lead|goal-lead) echo lead ;; implementer) echo worker ;; gardener|misses) echo gardener ;; *) echo "(no role known for $1)" ;; esac; }
+# Each agent with file tools (a tools: line naming Write or Edit, or none, which grants them all) has
+# exactly this hooks block, with its own role: the guard runs before Edit, Write and NotebookEdit, and
+# nothing else is hooked. A new such agent fails until role_of knows it.
 for f in "$REPO_DIR"/agents/*.md; do
   a=$(basename "$f" .md)
   fm=$(awk 'NR > 1 && /^---$/ {exit} {print}' "$f")
   tools=$(grep '^tools:' <<<"$fm")
   [[ -z $tools || $tools == *Write* || $tools == *Edit* ]] || continue
-  case $a in lead|goal-lead) r=lead ;; implementer) r=worker ;; gardener|misses) r=gardener ;; *) r="(no role known for $a)" ;; esac
-  hook=$(grep -A3 -Fx '    - matcher: "Edit|Write|NotebookEdit"' <<<"$fm" | grep -o 'bin/crew-guard" [a-z]*')
-  check "$a's frontmatter hooks Edit, Write and NotebookEdit to crew-guard as $r (got: ${hook:-none})" "[[ \$hook == 'bin/crew-guard\" $r' ]]"
+  r=$(role_of "$a")
+  # shellcheck disable=SC2034  # read inside the check string
+  want="hooks:
+  PreToolUse:
+    - matcher: \"Edit|Write|NotebookEdit\"
+      hooks:
+        - type: command
+          command: '\"\${CREW_HOME:-\$HOME/crew}/bin/crew-guard\" $r'"
+  got=$(awk '/^hooks:/ {h = 1} h && /^[^ ]/ && !/^hooks:/ {h = 0} h' <<<"$fm")
+  check "$a's frontmatter hooks Edit, Write and NotebookEdit to crew-guard as $r, and nothing else" "[[ \$got == \"\$want\" ]]"
 done
 # --- the lead and workers inherit every tool, MCP servers included, so their settings carry the guard
 #     too: settings hooks also fire for the subagents they spawn, which their frontmatter hooks don't cover.
@@ -139,11 +149,10 @@ s allow worker "$W/src/a.ts"
 s block worker "$M/src/a.ts"
 s allow lead "$L/projects/p/tasks/001-x.md"
 s block lead "$W/src/a.ts"
-for f in lead:lead implementer:worker goal-lead:lead; do
-  a=${f%:*} r=${f#*:}
+for a in lead implementer goal-lead; do
+  r=$(role_of "$a")
   check "$a has no tools allowlist (it would hide the repo's MCP servers)" "! grep -q '^tools:' $A/$a.md"
   check "$a disallows EnterWorktree and ExitWorktree" "grep '^disallowedTools:' $A/$a.md | grep -q 'EnterWorktree, ExitWorktree'"
-  check "$a's frontmatter runs crew-guard as $r" "grep -q 'bin/crew-guard\" $r.\$' $A/$a.md"
   sf=$C/worker-settings.json; [[ $r == lead ]] && sf=$LS
   for g in lead implementer gardener misses goal-lead; do
     check "${sf#"$REPO_DIR"/} denies Agent($g)" "jq -e >/dev/null '.permissions.deny | index(\"Agent($g)\")' $sf"
@@ -178,8 +187,6 @@ check "the gardener's allow list is the read-only one, plus crew remember and cr
   "[[ \$(jq -c --argjson g '$GARDENER_CREW' '.permissions.allow - \$g' $C/gardener-settings.json) == \"\$(jq -c .permissions.allow $C/readonly-settings.json)\" ]]"
 # --- the misses agent: the gardener's powers, its own job
 MS=$A/misses.md
-# Contract: guard/G18
-check "misses.md runs crew-guard as the gardener" "grep -q 'bin/crew-guard\" gardener.\$' $MS"
 check "misses.md names the four places a miss is fixed" \
   "grep -q \"The repo's AGENTS.md\" $MS && grep -q 'A lint rule' $MS && grep -q '~/.claude/CLAUDE.md' $MS && grep -q \"Crew's review rubric\" $MS"
 check "misses.md sorts each comment, and what review already raised isn't a miss" \
