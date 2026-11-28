@@ -72,18 +72,18 @@ These wait on item 4, not item 2: item 2 only settles the convention, and the fi
 - **Items 16 and 17 also wait on the seam (11).** The tick can only call its steps directly if a step can run without starting real `git`, `gh` and `claude`; the e2e suite can only be split into cases a Go test can run if there is a way to stand in for them.
 - **Items 17, 18 and 19 wait on item 4, which puts the first Contract on `main`.** Item 4 enforces it in CI, 17 ties each test to an obligation in it, 18 checks the prompt rules it names, and 19 trims `ARCHITECTURE.md` once the Contract holds what it said. Item 4 itself waits on the convention (2), CI (3) and the command (21).
 - **Item 20 waits on the migration and on item 5.** Item 5 rewrites the implementer's "Stacked tasks" and "Workflow: restack" sections. The migration is still rewriting its instructions for questions, evidence and review records (tasks `161-ask-through-crew`, `144-evidence-records` and `163-record-reviews-through-crew`). Splitting the profile first would mean moving text that both are about to change. The user agreed to this order on 2026-11-27.
-- **Item 4 waits on CI (3):** there is nothing to enforce in until CI runs on a PR. Item 4 needs CI (3), the convention (2) and the command (21). All three are done.
+- **Item 4 waits on CI (3):** there is nothing to enforce in until CI runs on a PR. Item 3 is done (#124).
 - **Item 9 has no reason to wait for item 12:** the phone lead is going whatever the multi-machine design turns out to be.
 
 ### The Contract convention (item 2's answer)
 
-Item 2 was a spike: it drafted the guard's Contract to find a convention. Its answer:
+Item 2 was a spike: it drafted the guard's Contract to find a convention. Its answer is exhale's convention, which IMP's tools read too:
 
 - **The Contract of a component** is the file `contract/<component>/README.md`. An obligation is a list line, `- **G7** <a plain sentence about behaviour>`, and is named `guard/G7`, the component and the number.
 - **A test says which obligation it proves** with a whole-line comment naming exactly one obligation: `// Contract: guard/G7` in Go, `# Contract: guard/G7` in a shell test.
 - **The check counts tags.** An obligation counts as covered when a test is tagged with it, so it can say an obligation has no test, but not that a tagged test proves it. Item 21's `crew contract`, which checks that a repo keeps its Contract, is that check, and item 4 runs it in CI.
-- **It does not build on flinch's layout.** flinch, the IMP tool for Contracts, wants black-box tests in `contract/<component>/`, and crew's guard is `package main`, so its tests can't live there. Tags let the tests stay beside the code they test.
-- **Two uses of the word.** "The Contract", with a capital C and the `contract/` directory, is IMP's: obligations about behaviour. The lowercase word in `ARCHITECTURE.md` means a dependency between two files, one that has to change when the other does. That file's table of them is to be renamed "Agreements between files", so only IMP's Contract keeps the word.
+- **It does not build on flinch's layout.** flinch, one of IMP's tools, wants black-box tests in `contract/<component>/`, and crew's guard is `package main`, so its tests can't live there. Tags let the tests stay beside the code they test.
+- **Two uses of the word.** "The Contract", with a capital C and the `contract/` directory, is IMP's: obligations about behaviour. The lowercase word in `ARCHITECTURE.md` means a dependency between two files, one that has to change when the other does. Item 4 renames that file's table of them to "Agreements between files", so only IMP's Contract keeps the word.
 
 ### Keeping the list true
 
