@@ -18,6 +18,18 @@ func runIn(t *testing.T, dir string, name string, args ...string) {
 	}
 }
 
+// newWorktree makes a repo's main checkout, sb/main, and a worktree of it,
+// sb/wt, like the one crew dispatch makes for a worker.
+func newWorktree(t *testing.T, sb string) (main, wt string) {
+	t.Helper()
+	main, wt = filepath.Join(sb, "main"), filepath.Join(sb, "wt")
+	os.MkdirAll(main, 0o755)
+	runIn(t, main, "git", "init", "-q")
+	runIn(t, main, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
+	runIn(t, main, "git", "worktree", "add", "-q", "-b", "agent/x", wt)
+	return main, wt
+}
+
 func hookInput(cwd, path string) []byte {
 	b, _ := json.Marshal(map[string]any{"cwd": cwd, "tool_input": map[string]string{"file_path": path}})
 	return b
@@ -38,14 +50,11 @@ func hookInput(cwd, path string) []byte {
 func TestGuard(t *testing.T) {
 	sb := t.TempDir()
 	home := filepath.Join(sb, "crew")
-	main, wt := filepath.Join(sb, "main"), filepath.Join(sb, "wt")
+	main, wt := newWorktree(t, sb)
 	scratch := filepath.Join(sb, "tmp")
-	for _, d := range []string{home + "/projects", home + "/bin", main, scratch, sb + "/elsewhere"} {
+	for _, d := range []string{home + "/projects", home + "/bin", scratch, sb + "/elsewhere"} {
 		os.MkdirAll(d, 0o755)
 	}
-	runIn(t, main, "git", "init", "-q")
-	runIn(t, main, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
-	runIn(t, main, "git", "worktree", "add", "-q", "-b", "agent/x", wt)
 	os.Symlink(filepath.Join(home, "bin"), filepath.Join(wt, "into-home"))
 	os.Symlink(filepath.Join(home, "projects"), filepath.Join(sb, "elsewhere", "ledger"))
 	os.Symlink("loop", filepath.Join(wt, "loop"))
