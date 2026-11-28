@@ -147,6 +147,7 @@ func TestGuard(t *testing.T) {
 func TestGuardChecksNotebookPathAsFilePath(t *testing.T) {
 	sb := t.TempDir()
 	main, wt := newWorktree(t, sb)
+	// No project dir: the session's cwd, the worktree, is where it was started.
 	g := guard{role: "worker", home: filepath.Join(sb, "crew")}
 	for path, allow := range map[string]bool{
 		wt + "/a.ipynb":   true,

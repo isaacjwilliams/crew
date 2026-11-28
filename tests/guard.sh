@@ -17,11 +17,12 @@ w() {
   local exp=$1 role=$2 dir=$3 p=$4 pd=${5:-} json out rc got
   json=$(jq -n --arg p "$p" --arg d "$dir" '{cwd:$d,tool_input:{file_path:$p}}')
   out=$(printf '%s' "$json" | CLAUDE_PROJECT_DIR=$pd CREW_HOME=$L "$G" "$role" 2>&1); rc=$?
-  got=$([[ $rc == 0 ]] && echo allow || echo block)
+  case $rc in 0) got=allow ;; 2) got=block ;; *) got="exit $rc" ;; esac
   check "$role [$exp, got $got]: $p (cwd $dir)${out:+ → $out}" "[[ $got == $exp ]]"
 }
 
 # --- write guard
+# Contract: guard/G1
 # Contract: guard/G4
 # Contract: guard/G14
 # Contract: guard/G15
@@ -59,8 +60,8 @@ for role in worker gardener lead; do
   w block $role "$M" "$L/projects/p/tasks/001-x.records.jsonl"
   w block $role "$M" "$L/projects/p/ledger-format"
 done
-out=$(jq -n --arg p "$L/projects/p/tasks/001-x.records.jsonl" --arg d "$M" '{cwd:$d,tool_input:{file_path:$p}}' | CREW_HOME=$L "$G" worker 2>&1)
-check "the guard names the crew commands that write still-to-learn records" '[[ $out == *"crew to-learn TASK"*"crew learned TASK ITEM"* ]]'
+out=$(jq -n --arg p "$L/projects/p/tasks/001-x.records.jsonl" --arg d "$M" '{cwd:$d,tool_input:{file_path:$p}}' | CREW_HOME=$L "$G" worker 2>&1 >/dev/null)
+check "the guard names, on stderr, the crew commands that write still-to-learn records" '[[ $out == *"crew to-learn TASK"*"crew learned TASK ITEM"* ]]'
 # --- a path is judged by where it leads, and one that can't be worked out is blocked
 # Contract: guard/G6
 # Contract: guard/G7
@@ -119,7 +120,7 @@ s() {
   cmd=$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Edit|Write|NotebookEdit") | .hooks[0].command' "$f")
   json=$(jq -n --arg p "$p" --arg d "$W" '{cwd:$d,tool_input:{file_path:$p}}')
   printf '%s' "$json" | CLAUDE_PROJECT_DIR=$W CREW_HOME=$L bash -c "$cmd" >/dev/null 2>&1; rc=$?
-  got=$([[ $rc == 0 ]] && echo allow || echo block)
+  case $rc in 0) got=allow ;; 2) got=block ;; *) got="exit $rc" ;; esac
   check "${f#"$REPO_DIR"/} hook [$exp, got $got]: $p" "[[ $got == $exp ]]"
 }
 # Contract: guard/G18

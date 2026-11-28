@@ -23,6 +23,8 @@ The guard keeps each crew agent's file edits in bounds. It's the PreToolUse hook
 - **G17** When crew's binary can't run, because the launcher can't fetch it say, the hook still exits 2, so the edit is blocked.
 - **G18** Every agent that has file tools runs the guard on Edit, Write and NotebookEdit, with the role the guard knows it by. The lead and workers also run it from their settings, so the subagents they spawn are guarded too. No agent runs it on Bash.
 
+The code these obligations speak for:
+
 ```covers
 cmd/crew.cmdGuard
 cmd/crew.guard
