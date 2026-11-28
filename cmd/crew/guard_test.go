@@ -23,6 +23,18 @@ func hookInput(cwd, path string) []byte {
 	return b
 }
 
+// Contract: guard/G3
+// Contract: guard/G4
+// Contract: guard/G6
+// Contract: guard/G7
+// Contract: guard/G8
+// Contract: guard/G9
+// Contract: guard/G11
+// Contract: guard/G12
+// Contract: guard/G13
+// Contract: guard/G14
+// Contract: guard/G15
+// Contract: guard/G16
 func TestGuard(t *testing.T) {
 	sb := t.TempDir()
 	home := filepath.Join(sb, "crew")
@@ -116,6 +128,7 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+// Contract: guard/G6
 func TestCanonical(t *testing.T) {
 	sb := t.TempDir()
 	sb, _ = filepath.EvalSymlinks(sb)

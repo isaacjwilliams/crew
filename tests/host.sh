@@ -456,6 +456,7 @@ check "CREW_VERSION fetches and runs another version" '[[ $out == 9.9.7 && -x $H
 echo 9.9.6 >"$H/VERSION"
 rc=0; out=$("$H/bin/crew" status 2>&1) || rc=$?
 check "a version without a release says so and exits 1" '[[ $rc == 1 && $out == *"couldn'"'"'t download crew 9.9.6 from https://github.com/isaacjwilliams/crew/releases/download/v9.9.6/$ASSET"* ]]'
+# Contract: guard/G17
 rc=0; "$H/bin/crew" guard worker </dev/null >/dev/null 2>&1 || rc=$?
 check "and exits 2 for crew guard, so the edit is blocked" '[[ $rc == 2 ]]'
 mkdir -p "$RELEASES/v9.9.6"; printf '#!/bin/sh\necho 0.0.1\n' >"$RELEASES/v9.9.6/$ASSET"

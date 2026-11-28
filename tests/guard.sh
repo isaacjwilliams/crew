@@ -22,6 +22,10 @@ w() {
 }
 
 # --- write guard
+# Contract: guard/G4
+# Contract: guard/G14
+# Contract: guard/G15
+# Contract: guard/G16
 w allow worker "$W" "$W/src/a.ts"
 w allow worker "$W" "src/rel.ts"
 w block worker "$W" "$M/src/a.ts"
@@ -34,11 +38,15 @@ w allow lead "$M" "$L/projects/p/tasks/001-x.md"
 w block gardener "$W" "$W/a"
 w allow gardener "$W" "$L/projects/p/proposals/x.md"
 # --- only the lead edits a project's memory; the others suggest with crew remember
+# Contract: guard/G9
+# Contract: guard/G12
 w block worker "$W" "$L/projects/p/memory.md"
 w block gardener "$W" "$L/projects/p/memory.md"
 w block worker "$W" "$L/projects/p/Memory.md"
 w allow lead "$M" "$L/projects/p/memory.md"
 # --- no agent edits a project's MCP servers, which every lead starts without asking; the user does
+# Contract: guard/G10
+# Contract: guard/G12
 for role in worker gardener lead; do
   w block $role "$M" "$L/projects/p/mcp.json"
   w block $role "$M" "$L/projects/p/mcp.local.json"
@@ -46,6 +54,7 @@ done
 w block worker "$W" "$L/projects/p/MCP.json"
 w allow lead "$M" "$L/projects/p/tasks/mcp.json"   # only the project's own file, not one of that name in a task folder
 # --- no agent edits records or the ledger's format: only crew commands write them
+# Contract: guard/G11
 for role in worker gardener lead; do
   w block $role "$M" "$L/projects/p/tasks/001-x.records.jsonl"
   w block $role "$M" "$L/projects/p/ledger-format"
@@ -53,14 +62,19 @@ done
 out=$(jq -n --arg p "$L/projects/p/tasks/001-x.records.jsonl" --arg d "$M" '{cwd:$d,tool_input:{file_path:$p}}' | CREW_HOME=$L "$G" worker 2>&1)
 check "the guard names the crew commands that write still-to-learn records" '[[ $out == *"crew to-learn TASK"*"crew learned TASK ITEM"* ]]'
 # --- a path is judged by where it leads, and one that can't be worked out is blocked
+# Contract: guard/G6
+# Contract: guard/G7
 ln -s "$L/bin" "$W/into-home"; ln -s "$L/projects" "$SB/ledger-link"; ln -s loop "$W/loop"
 w block worker "$W" "$W/into-home/crew"
 w allow lead "$M" "$SB/ledger-link/p/tasks/001-x.md"
 w block worker "$W" "$W/loop/a.ts"
+# Contract: guard/G1
+# Contract: guard/G3
 printf '{not json' | CREW_HOME=$L "$G" lead >/dev/null 2>&1; rc=$?
 check "hook input that isn't JSON blocks (rc=$rc)" "[[ $rc == 2 ]]"
 
 # --- in the crew home, only the state paths (the ledger) take edits, for every role
+# Contract: guard/G8
 for r in lead worker gardener; do
   d=$W; [[ $r == worker ]] || d=$M
   w allow $r "$d" "$L/projects/p/tasks/1.md"
@@ -75,9 +89,12 @@ run_suites=$(sed -n 's/.*suites=(\([^)]*\)).*/\1/p' "$REPO_DIR/tests/run.sh" | x
 ci_suites=$(sed -n 's/^ *suite: \[\(.*\)\]$/\1/p' "$REPO_DIR/.github/workflows/test.yml" | tr , ' ' | xargs)
 check "CI runs the suites tests/run.sh runs (run.sh: $run_suites; CI: $ci_suites)" '[[ $ci_suites == "$run_suites" ]]'
 
+# Contract: guard/G1
+# Contract: guard/G2
 printf '{}' | CREW_HOME=$L "$G" bash >/dev/null 2>&1; rc=$?
 check "unknown role blocks (rc=$rc)" "[[ $rc == 2 ]]"
 # --- every hook in the agent files passes a role the guard accepts, and none hooks Bash
+# Contract: guard/G18
 roles=$(grep -ho 'crew-guard" [a-z]*' "$REPO_DIR"/agents/*.md | awk '{print $2}' | sort -u | tr '\n' ' ')
 check "agent hooks use guard roles ($roles)" "[[ '$roles' == 'gardener lead worker ' ]]"
 check "no agent hooks Bash" "! grep -q 'matcher: \"Bash\"' $REPO_DIR/agents/*.md"
@@ -96,6 +113,7 @@ s() {
   got=$([[ $rc == 0 ]] && echo allow || echo block)
   check "${f#"$REPO_DIR"/} hook [$exp, got $got]: $p" "[[ $got == $exp ]]"
 }
+# Contract: guard/G18
 s allow worker "$W/src/a.ts"
 s block worker "$M/src/a.ts"
 s allow lead "$L/projects/p/tasks/001-x.md"
@@ -139,6 +157,7 @@ check "the gardener's allow list is the read-only one, plus crew remember and cr
   "[[ \$(jq -c --argjson g '$GARDENER_CREW' '.permissions.allow - \$g' $C/gardener-settings.json) == \"\$(jq -c .permissions.allow $C/readonly-settings.json)\" ]]"
 # --- the misses agent: the gardener's powers, its own job
 MS=$A/misses.md
+# Contract: guard/G18
 check "misses.md runs crew-guard as the gardener" "grep -q 'bin/crew-guard\" gardener.\$' $MS"
 check "misses.md names the four places a miss is fixed" \
   "grep -q \"The repo's AGENTS.md\" $MS && grep -q 'A lint rule' $MS && grep -q '~/.claude/CLAUDE.md' $MS && grep -q \"Crew's review rubric\" $MS"
