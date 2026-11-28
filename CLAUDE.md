@@ -76,7 +76,7 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - **Stacks** are derived, not declared: a task is stacked when its `base` is another task's `branch` (`parentOf`). Don't add a second marker.
   - Whether a restack is needed is computed from git (`restackReason`), never stored. `crew sync` reports it and never restacks; `crew tick` restacks through `crew restack`, which never sends the same target twice (`restack_sent`, `retarget_sent`).
   - `crew restack` only starts a fresh worker on Sonnet with the rebase or retarget to run; it never resumes the worker's conversation. The worker pushes, retargets its PR and sets `base` last, so a failed restack still shows as needed. Only `crew` writes `base_sha`.
-  - The restack note and the "Stacked tasks" / "Workflow: restack" sections of `implementer.md` are one agreement; `tests/guard.sh` checks they agree.
+  - The restack note and the "Stacked tasks" / "Workflow: restack" sections of `implementer.md` must say the same thing; `tests/guard.sh` checks that they do.
 - **Worktrees** are created and removed only in `worktreeCreate`/`worktreeRemove` (`worktree.go`), for both `WORKTREE_TOOL` values (`git`, `worktrunk`). Never pass `--yes` to `wt`: unapproved repo hooks must stop the dispatch.
   - What workers may do on GitHub is spelled out in `implementer.md` ("On GitHub, you may do exactly this"). Keep it, the `allow`/`deny` rules in `worker-settings.json`, and `tests/guard.sh` in agreement.
 - **Agent profiles** stay project-agnostic.

@@ -880,7 +880,7 @@ Flags: `--yes`, `--no-fish`, `--no-services` (the systemd units, or the launchd 
 
 ## Agreements between files
 
-What one file produces and another reads. Changing any of these means updating every side listed.
+What one file produces and another reads. Changing any of these means updating every side listed. These aren't the Contract, which lists what one component promises and ties each promise to a test (`contract/`).
 
 | Agreement | Producer → consumer |
 |---|---|
@@ -1013,7 +1013,7 @@ What one file produces and another reads. Changing any of these means updating e
 | Tune the gardener or the misses agent | `gardener.md`, `misses.md`; the first run's lookback and the turn limit, which they share, are in `config/defaults.env` (set them in `config/crew.env`) |
 | Allow or deny a command | `config/*-settings.json` (`allow` for fewer prompts, `deny` as a tripwire); what an agent may do on GitHub goes in its prompt |
 | Add a `crew` subcommand | A new `cmd…` function in `cmd/crew/`, its entry in `commands` (`main.go`), the help text (`help.go`), `fish/completions/crew.fish` |
-| Change how stacks behave | `cmd/crew/stacks.go`; the restack note and the two implementer sections are one agreement (above) |
+| Change how stacks behave | `cmd/crew/stacks.go`; the restack note and the two implementer sections must say the same thing (above) |
 | Give workers MCP tools (e.g. Playwright) | Nothing: configure the server for the repo (`.mcp.json`, or `claude mcp add`). To keep one project's workers off a server, add a `deny` rule to `projects/<p>/worker-settings.json` |
 | Give a project's lead, goal leads and workers an MCP server (its tracker) | `projects/<p>/mcp.json` in the ledger, secrets in its `local.env` as `${NAME}` (see `cmd_mcp.go`) |
 | Add worker settings for one project (`allow` rules, `env`) | `projects/<p>/worker-settings.json` in the ledger (user-owned, add-only merge; see `workerSettings`) |
