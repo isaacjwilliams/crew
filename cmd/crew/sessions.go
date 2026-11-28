@@ -370,7 +370,9 @@ func (l transcriptLine) taskNotification() string {
 		json.Unmarshal(l.Attachment, &a)
 		json.Unmarshal(a.Prompt, &text)
 	case "user":
-		json.Unmarshal(l.Message.Content, &text)
+		if c := l.Message.Content; len(c) > 0 && c[0] == '"' { // not a tool's result, which decoding would read in full first
+			json.Unmarshal(c, &text)
+		}
 	}
 	if !strings.HasPrefix(text, "<task-notification>") {
 		return ""

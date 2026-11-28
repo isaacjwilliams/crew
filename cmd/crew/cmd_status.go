@@ -427,9 +427,9 @@ func rowFields(r taskRow) []wording {
 	}
 	var notes []wording
 	if r.Merge != nil {
-		notes = append(notes, r.Merge.wording())
+		notes = []wording{r.Merge.wording()}
 	}
-	notes = append(append(notes, r.Notes...), backgroundNotes(r.Worker)...)
+	notes = slices.Concat(notes, r.Notes, backgroundNotes(r.Worker))
 	return []wording{
 		statusField: same(string(r.Task.Status())),
 		workerField: same(r.Worker.stateText()),
