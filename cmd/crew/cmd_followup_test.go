@@ -464,29 +464,29 @@ func TestFollowupWhenTheWorktreeCantBeMade(t *testing.T) {
 func TestStalledLeavesAWorkerWaitingOnItsBackgroundSubagent(t *testing.T) {
 	interim := coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd
 	resumed := intakeLaunched + intakeFinished + intakeResumed + turnEnd
-	claudeListing(t, `{"id":"runs","state":"working","pid":4242,"status":"busy","sessionId":"runs-s"},
-{"id":"interim","state":"working","pid":4242,"status":"busy","sessionId":"interim-s"},
+	claudeListing(t, `{"id":"launched","state":"working","pid":4242,"status":"busy","sessionId":"launched-s"},
+{"id":"waiting-on-its-own","state":"working","pid":4242,"status":"busy","sessionId":"waiting-on-its-own-s"},
 {"id":"resumed","state":"working","pid":4242,"status":"busy","sessionId":"resumed-s"},
-{"id":"unread","state":"working","pid":4242,"status":"busy","sessionId":"unread-s"},
-{"id":"unknown","state":"working","pid":4242,"status":"busy","sessionId":"unknown-s"},
+{"id":"unreadable-after-launch","state":"working","pid":4242,"status":"busy","sessionId":"unreadable-after-launch-s"},
+{"id":"notice-of-unknown-shape","state":"working","pid":4242,"status":"busy","sessionId":"notice-of-unknown-shape-s"},
 {"id":"finished","state":"done","pid":4242,"status":"idle","sessionId":"finished-s"},
-{"id":"lags","state":"working","pid":4242,"status":"busy","sessionId":"lags-s"},
-{"id":"interim-finished","state":"done","pid":4242,"status":"idle","sessionId":"interim-finished-s"},
-{"id":"resumed-finished","state":"done","pid":4242,"status":"idle","sessionId":"resumed-finished-s"}`, map[string]string{
-		"runs-s": reviewLaunched + turnEnd, "interim-s": interim, "resumed-s": resumed,
-		"unread-s":           reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd,
-		"unknown-s":          reviewLaunched + turnEnd + strings.ReplaceAll(reviewFinished, " finished<", " handed back<") + turnEnd,
-		"finished-s":         reviewLaunched + turnEnd + reviewFinished + turnEnd,
-		"lags-s":             reviewLaunched + turnEnd + reviewFinished + turnEnd,
-		"interim-finished-s": interim + coldReviewFinished + turnEnd,
-		"resumed-finished-s": resumed + intakeFinishedAgain + turnEnd,
+{"id":"finished-listed-working","state":"working","pid":4242,"status":"busy","sessionId":"finished-listed-working-s"},
+{"id":"waited-then-finished","state":"done","pid":4242,"status":"idle","sessionId":"waited-then-finished-s"},
+{"id":"resumed-then-finished","state":"done","pid":4242,"status":"idle","sessionId":"resumed-then-finished-s"}`, map[string]string{
+		"launched-s": reviewLaunched + turnEnd, "waiting-on-its-own-s": interim, "resumed-s": resumed,
+		"unreadable-after-launch-s": reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd,
+		"notice-of-unknown-shape-s": reviewLaunched + turnEnd + strings.ReplaceAll(reviewFinished, " finished<", " handed back<") + turnEnd,
+		"finished-s":                reviewLaunched + turnEnd + reviewFinished + turnEnd,
+		"finished-listed-working-s": reviewLaunched + turnEnd + reviewFinished + turnEnd,
+		"waited-then-finished-s":    interim + coldReviewFinished + turnEnd,
+		"resumed-then-finished-s":   resumed + intakeFinishedAgain + turnEnd,
 	})
 	task := Task{docWith(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")}
 	as := (&Crew{Home: t.TempDir()}).agents()
 	for _, quiet := range []time.Duration{7 * time.Minute, 9 * time.Minute, 3 * time.Hour} {
 		for job, ends := range map[string]bool{
-			"runs": false, "interim": false, "resumed": false, "unread": false, "unknown": false,
-			"finished": true, "lags": true, "interim-finished": true, "resumed-finished": true,
+			"launched": false, "waiting-on-its-own": false, "resumed": false, "unreadable-after-launch": false, "notice-of-unknown-shape": false,
+			"finished": true, "finished-listed-working": true, "waited-then-finished": true, "resumed-then-finished": true,
 		} {
 			a := as.find(job)
 			at := time.Now().Add(-quiet)

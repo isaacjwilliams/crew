@@ -296,10 +296,11 @@ func goalLines(g goalReport) statusLine {
 func goalFields(g goalReport) []wording {
 	progress := fmt.Sprintf("%d of %d task(s) merged, %s in flight", g.Merged, g.Total, slotsText(g.InFlight, g.CapErr))
 	notes := []wording{stripOnly(progress)}
-	if g.CapErr != nil {
+	switch {
+	case g.CapErr != nil:
 		notes = append(notes, capNote(g.CapErr))
-	} else if g.InFlight.full() {
-		notes = []wording{standing(progress+": full", goalFullSign)}
+	case g.InFlight.full():
+		notes[0] = standing(progress+": full", goalFullSign)
 	}
 	notes = append(notes, backgroundNotes(g.Lead)...)
 	return []wording{statusField: same(g.Goal.Get("status")), workerField: same(g.Lead.stateText()), notesField: joinNotes(notes)}
