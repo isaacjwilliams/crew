@@ -34,12 +34,7 @@ func contractRepo(t *testing.T, files map[string]string) string {
 	runIn(t, repo, "git", "init", "-q")
 	addFiles(t, repo, files)
 	runIn(t, repo, "git", "add", "-A")
-	// A commit can start git's maintenance (maintenance.auto, gc.auto) or a hook
-	// (core.hooksPath) in the background. It keeps writing inside .git while Go
-	// removes the temp dir, which fails the test.
-	runIn(t, repo, "git", "-c", "user.name=t", "-c", "user.email=t@t",
-		"-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "core.hooksPath=/dev/null",
-		"commit", "-q", "-m", "init")
+	runIn(t, repo, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
 	return repo
 }
 
