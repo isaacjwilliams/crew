@@ -100,6 +100,8 @@ check "CI runs the suites tests/run.sh runs (run.sh: $run_suites; CI: $ci_suites
 # Contract: guard/G2
 printf '{}' | CREW_HOME=$L "$G" bash >/dev/null 2>&1; rc=$?
 check "unknown role blocks (rc=$rc)" "[[ $rc == 2 ]]"
+printf '{}' | CREW_HOME=$L "$G" >/dev/null 2>&1; rc=$?
+check "no role blocks (rc=$rc)" "[[ $rc == 2 ]]"
 # --- every hook in the agent files passes a role the guard accepts, and none hooks Bash
 # Contract: guard/G18
 roles=$(grep -ho 'crew-guard" [a-z]*' "$REPO_DIR"/agents/*.md | awk '{print $2}' | sort -u | tr '\n' ' ')
