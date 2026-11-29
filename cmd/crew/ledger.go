@@ -1399,7 +1399,7 @@ func (t Task) AwaitsSecurityReview() bool { return t.Risk() == RiskHigh && !t.Se
 // user once the worker has had MAX_CI_FIXES rounds of them. They are the only
 // record of what was reported: crew ci-fix writes them, crew ci-summary marks a
 // round's (ciNotTheBranch), the Task methods below read them back, and the
-// worker ticks them, so their wording is a contract.
+// worker ticks them, so the code and the prompts must agree on their wording.
 const (
 	ciFailedOn   = "CI failed on "       // - [ ] CI failed on <sha>: <check>, <check>
 	ciStillRedOn = "CI is still red on " // - [ ] CI is still red on <sha> after …
@@ -1607,25 +1607,6 @@ func (t Task) WorkerMovedOn(head string) string {
 		}
 	}
 	return ""
-}
-
-// SettleNudgeQuestions checks off the open questions crew nudge asked the
-// lead, and says what settled them.
-func (t Task) SettleNudgeQuestions(by string) error {
-	ls, err := t.read()
-	if err != nil {
-		return err
-	}
-	in := false
-	for i, l := range ls {
-		if strings.HasPrefix(l, "## ") {
-			in = l == "## Open questions"
-		}
-		if in && isOpenNudgeQuestion(l) {
-			ls[i] = "- [x]" + strings.TrimPrefix(l, "- [ ]") + " Settled: " + by + "."
-		}
-	}
-	return t.writeLines(ls)
 }
 
 // FeedbackRounds counts the review rounds that hold the user's feedback: every

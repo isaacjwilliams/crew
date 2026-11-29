@@ -18,25 +18,48 @@ func runIn(t *testing.T, dir string, name string, args ...string) {
 	}
 }
 
+// newWorktree makes a repo's main checkout, sb/main, and a worktree of it,
+// sb/wt, like the one crew dispatch makes for a worker.
+func newWorktree(t *testing.T, sb string) (main, wt string) {
+	t.Helper()
+	main, wt = filepath.Join(sb, "main"), filepath.Join(sb, "wt")
+	os.MkdirAll(main, 0o755)
+	runIn(t, main, "git", "init", "-q")
+	runIn(t, main, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
+	runIn(t, main, "git", "worktree", "add", "-q", "-b", "agent/x", wt)
+	return main, wt
+}
+
 func hookInput(cwd, path string) []byte {
 	b, _ := json.Marshal(map[string]any{"cwd": cwd, "tool_input": map[string]string{"file_path": path}})
 	return b
 }
 
+// Contract: guard/G3
+// Contract: guard/G4
+// Contract: guard/G6
+// Contract: guard/G7
+// Contract: guard/G8
+// Contract: guard/G9
+// Contract: guard/G11
+// Contract: guard/G12
+// Contract: guard/G13
+// Contract: guard/G14
+// Contract: guard/G15
+// Contract: guard/G16
 func TestGuard(t *testing.T) {
 	sb := t.TempDir()
 	home := filepath.Join(sb, "crew")
-	main, wt := filepath.Join(sb, "main"), filepath.Join(sb, "wt")
+	main, wt := newWorktree(t, sb)
 	scratch := filepath.Join(sb, "tmp")
-	for _, d := range []string{home + "/projects", home + "/bin", main, scratch, sb + "/elsewhere"} {
+	for _, d := range []string{home + "/projects", home + "/bin", scratch, sb + "/elsewhere"} {
 		os.MkdirAll(d, 0o755)
 	}
-	runIn(t, main, "git", "init", "-q")
-	runIn(t, main, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
-	runIn(t, main, "git", "worktree", "add", "-q", "-b", "agent/x", wt)
 	os.Symlink(filepath.Join(home, "bin"), filepath.Join(wt, "into-home"))
 	os.Symlink(filepath.Join(home, "projects"), filepath.Join(sb, "elsewhere", "ledger"))
 	os.Symlink("loop", filepath.Join(wt, "loop"))
+	os.MkdirAll(main+"/sub", 0o755)
+	os.Symlink(main+"/sub", filepath.Join(wt, "into-main"))
 
 	cases := []struct {
 		allow      bool
@@ -68,6 +91,11 @@ func TestGuard(t *testing.T) {
 		// Judged by where a symlink leads, both ways.
 		{false, "worker", wt, wt + "/into-home/crew", ""},
 		{true, "lead", main, sb + "/elsewhere/ledger/p/tasks/1.md", ""},
+		// A relative path is judged the same way: its ".." applies to where the
+		// symlink before it leads, not to the link's own folder.
+		{false, "worker", wt, "into-home/../bin/crew", ""},
+		{false, "worker", wt, "into-main/../a", ""},
+		{true, "lead", sb, "elsewhere/ledger/../projects/p/tasks/1.md", ""},
 		// A path that can't be worked out is blocked.
 		{false, "worker", wt, wt + "/loop/a", ""},
 	}
@@ -97,6 +125,12 @@ func TestGuard(t *testing.T) {
 		}
 	}
 
+	// A gardener blocked outside the ledger is told where it may write.
+	err := (guard{role: "gardener", home: home}).check(hookInput(wt, wt+"/a"))
+	if want := "the gardener only writes to the ledger"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("a gardener's edit outside the ledger: %v; want it blocked, saying %q", err, want)
+	}
+
 	// A home whose path has glob characters in it guards its memory all the same.
 	for _, name := range []string{"crew[1]", "crew[x"} {
 		h := filepath.Join(sb, name)
@@ -116,6 +150,38 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+// Contract: guard/G5
+func TestGuardChecksNotebookPathAsFilePath(t *testing.T) {
+	sb := t.TempDir()
+	main, wt := newWorktree(t, sb)
+	// No project dir: the session's cwd, the worktree, is where it was started.
+	g := guard{role: "worker", home: filepath.Join(sb, "crew")}
+	for path, allow := range map[string]bool{
+		wt + "/a.ipynb":   true,
+		"rel.ipynb":       true,
+		main + "/a.ipynb": false,
+	} {
+		input, _ := json.Marshal(map[string]any{"cwd": wt, "tool_input": map[string]string{"notebook_path": path}})
+		if err := g.check(input); (err == nil) != allow {
+			t.Errorf("a worker's notebook edit of %s: allowed=%v, want %v (%v)", path, err == nil, allow, err)
+		}
+	}
+}
+
+// Contract: guard/G7
+func TestGuardBlocksWhenItCantResolveTheHome(t *testing.T) {
+	sb := t.TempDir()
+	_, wt := newWorktree(t, sb)
+	os.Symlink("loop", filepath.Join(sb, "loop"))
+	// The edit is in the worker's own worktree, so only the home stops it.
+	g := guard{role: "worker", home: filepath.Join(sb, "loop", "crew"), projectDir: wt}
+	err := g.check(hookInput(wt, wt+"/src/a.ts"))
+	if err == nil || !strings.Contains(err.Error(), "can't work out where the crew home") {
+		t.Errorf("an edit with a home behind a symlink loop: %v; want it blocked for the home", err)
+	}
+}
+
+// Contract: guard/G6
 func TestCanonical(t *testing.T) {
 	sb := t.TempDir()
 	sb, _ = filepath.EvalSymlinks(sb)
@@ -134,5 +200,11 @@ func TestCanonical(t *testing.T) {
 		if got, err := canonical(in); err != nil || got != want {
 			t.Errorf("canonical(%s) = %s, %v; want %s", in, got, err, want)
 		}
+	}
+	// A relative path starts from the working directory, and its ".." still
+	// applies to where the link before it leads.
+	t.Chdir(sb)
+	if got, err := canonical("link/../x"); err != nil || got != sb+"/a/x" {
+		t.Errorf("canonical(link/../x) in %s = %s, %v; want %s", sb, got, err, sb+"/a/x")
 	}
 }

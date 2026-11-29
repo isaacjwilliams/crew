@@ -61,14 +61,18 @@ func runContract(t *testing.T, dir string) (int, string) {
 	return code, done()
 }
 
-// treeSnapshot is every file and directory under root, .git included, with its
-// mode, its time of change and a hash of its content.
+// treeSnapshot is every file and directory under root but .git, with its mode,
+// its time of change and a hash of its content. Git writes inside .git on its own,
+// so only the working tree says whether crew contract wrote anything.
 func treeSnapshot(t *testing.T, root string) string {
 	t.Helper()
 	var b strings.Builder
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if d.IsDir() && p == filepath.Join(root, ".git") {
+			return filepath.SkipDir
 		}
 		info, err := d.Info()
 		if err != nil {

@@ -76,7 +76,7 @@ Don't reopen these.
 - **launchd can't skip restarting on exit code 3.** It has no `RestartPreventExitStatus`, and `KeepAlive`'s `SuccessfulExit` doesn't help with 3.
   - Accept the restarts: the lead's job is enabled only on the machine that holds the lease. When the lease moves, the next tick's stand-down boots the job out, so a few restarts 30 seconds apart, each exiting 3 at once, are the worst case.
   - Don't change `crew serve`'s exit code: Linux depends on it.
-  - Say so in the Contracts row.
+  - Say so in the Agreements row.
 - **The logs' directory must exist before launchd starts a job.** `crew install` creates the home's `logs/`.
 - **The guard on a case-insensitive APFS volume** compares paths as spelled. A path written as `~/Crew/projects/…` doesn't match the home `~/crew`, so the guard blocks a ledger edit it would allow. It never allows one it should block, so leave it alone.
   - Don't lowercase paths to "fix" it: a case-sensitive volume would then be judged wrongly.
@@ -120,7 +120,7 @@ Don't reopen these.
      - the first-time prompts for the lead's service, and the troubleshooting entries that name `systemctl`.
    - ARCHITECTURE.md:
      - the layout table (`launchd/`, the services files);
-     - the Contracts rows on units, `PATH`, rendering and exit code 3;
+     - the Agreements rows on units, `PATH`, rendering and exit code 3;
      - "Assumptions to re-check": add the Mac's live checks as M1–M8, from step 9.
    - CLAUDE.md: `launchd/` beside `systemd/` in the conventions, and the service functions as the one place that touches either.
    - `tests/README.md`: the suites are Linux-only, and `go test` runs on macOS in the release workflow.
