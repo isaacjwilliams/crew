@@ -45,15 +45,22 @@ type statusFeed struct {
 	build func(statusReads) (statusReport, error)
 }
 
-// feedOf is crew status's feed for the scope it takes: one project, or "" for
-// all of them. Each read and build asks which projects that is, as they may
-// change while the view is open.
-func feedOf(c *Crew, scope string, doneToo bool) statusFeed {
+// feedOf is crew status's feed for the scope it takes, one project or "" for
+// all of them, holding as much of the others as o says. It reads GitHub and
+// the branches for every project it holds in full. Each read and build asks
+// which projects those are, as they may change while the view is open.
+func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
+	inFull := func() []string {
+		if o == othersInFull {
+			return c.projects("")
+		}
+		return c.projects(scope)
+	}
 	return statusFeed{
 		pullLedger:   c.catchUpLedger,
 		listWorkers:  c.listWorkers,
-		readBranches: func() branchReads { return c.readBranches(c.projects(scope)) },
-		readPRs:      func() prReads { return c.readPRs(c.projects(scope)) },
+		readBranches: func() branchReads { return c.readBranches(inFull()) },
+		readPRs:      func() prReads { return c.readPRs(inFull()) },
 		build: func(reads statusReads) (statusReport, error) {
 			// The shared settings are read again for each report, so a change
 			// to crew.env shows while the view is open.
@@ -62,7 +69,7 @@ func feedOf(c *Crew, scope string, doneToo bool) statusFeed {
 			if err == nil {
 				now.Settings = s
 			}
-			return buildReport(&now, c.projects(scope), doneToo, reads), err
+			return buildReport(&now, c.projects(scope), o, doneToo, reads), err
 		},
 	}
 }

@@ -25,7 +25,7 @@ echo '[{"id":"w1","state":"working","pid":1},{"id":"g1","state":"idle","pid":2}]
 	writeFile(t, c, "---\nstatus: open\n---\n# An idea\n", "projects", "p", "proposals", "an-idea.md")
 	suggestFact(t, c, "p", "B")
 	writeFile(t, c, "", "projects", "r", "project.env")
-	reportTask(t, c, "r", "001-asks", true, "status: ready")
+	reportTask(t, c, "r", "001-also-asks", true, "status: ready")
 	return c
 }
 
@@ -417,7 +417,7 @@ p
 
 func TestPrintReportWordsEveryNote(t *testing.T) {
 	c, reads := everyNoteLedger(t)
-	if got := plainText(buildReport(c, []string{"p"}, false, reads)); got != everyNoteText {
+	if got := plainText(buildReport(c, []string{"p"}, othersWaiting, false, reads)); got != everyNoteText {
 		t.Errorf("plain text:\n%s\nwant:\n%s", got, everyNoteText)
 	}
 	// Why the workers can't be seen is the same for every row of a report, so
@@ -436,7 +436,7 @@ func TestPrintReportWordsEveryNote(t *testing.T) {
 		unseen := reads
 		unseen.workers = tc.workers
 		want := "  101-merge-now  pr-open  #101  " + tc.want + "  low: approve from the evidence"
-		if got := rowText(t, buildReport(tc.c, []string{"p"}, false, unseen), "101-merge-now"); got != want {
+		if got := rowText(t, buildReport(tc.c, []string{"p"}, othersWaiting, false, unseen), "101-merge-now"); got != want {
 			t.Errorf("101's row = %q, want %q", got, want)
 		}
 	}

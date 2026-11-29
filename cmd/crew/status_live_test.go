@@ -30,6 +30,15 @@ func showsLive(l statusLine) string {
 	return strings.Join(lives, "  ")
 }
 
+// liveReport is the report the live view builds on c's ledger for scope, from
+// one round of its reads. (Its error only says the test ledger has no shared
+// settings to read again.)
+func liveReport(c *Crew, scope string) statusReport {
+	feed := feedOf(c, scope, othersInFull, false)
+	r, _ := feed.build(statusReads{prs: feed.readPRs(), workers: feed.listWorkers(), branches: feed.readBranches()})
+	return r
+}
+
 // liveOn is the live view showing r, as it is once its first report comes in.
 func liveOn(r statusReport) *liveStatus {
 	m := newLiveStatus(statusFeed{})
@@ -192,7 +201,10 @@ func release(t *testing.T, letBuild chan<- struct{}) {
 var tenOClock = time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 
 func TestLiveStatusShowsWhatTheTextShows(t *testing.T) {
-	r := readReport(fullStatusLedger(t), "p")
+	c := fullStatusLedger(t)
+	text := readReport(c, "p")
+	text.ReadOnlyOn = "laptop"
+	r := liveReport(c, "p")
 	r.ReadOnlyOn = "laptop"
 	m := liveOn(r)
 	m.Update(tea.WindowSizeMsg{Width: 400, Height: 200})
@@ -203,15 +215,15 @@ func TestLiveStatusShowsWhatTheTextShows(t *testing.T) {
 	}
 	// Every line the text prints is a line of the view, as the text words it:
 	// the headings, each project's and goal's line, every task with its status,
-	// worker, PR, model, effort and notes, the counts and what waits in the
-	// other projects.
+	// worker, PR, model, effort and notes, and the counts. The view has no
+	// heading over the other projects: what waits in each is on its own line.
 	headings := len(m.headings)
 	lines := slices.Clone(view[:headings])
 	for _, l := range m.shown {
 		lines = append(lines, words(l.head+" "+says(l.statusLine)))
 	}
-	for _, l := range strings.Split(plainText(r), "\n") {
-		if l != "" && !slices.Contains(lines, words(l)) {
+	for _, l := range strings.Split(plainText(text), "\n") {
+		if l != "" && !strings.HasPrefix(l, elsewhereHeading) && !slices.Contains(lines, words(l)) {
 			t.Errorf("the text's line %q isn't in the view:\n%s", l, strings.Join(screen(m), "\n"))
 		}
 	}
@@ -247,7 +259,7 @@ func TestLiveStatusShowsWhatTheTextShows(t *testing.T) {
 }
 
 func TestLiveStatusListsAGoalsTasksInTheTextsOrder(t *testing.T) {
-	r := buildReport(goalLedger(t, boardsGoal...), []string{"p"}, false, statusReads{})
+	r := buildReport(goalLedger(t, boardsGoal...), []string{"p"}, othersWaiting, false, statusReads{})
 	m := liveOn(r)
 	m.Update(tea.WindowSizeMsg{Width: 400, Height: 200})
 	openAll(m)
@@ -317,6 +329,59 @@ func TestLiveStatusFoldsGoalsStacksAndWhatTheTextCounts(t *testing.T) {
 	}
 }
 
+// The view opens on its project in full, with every other project on one
+// folded line that says what waits on the user there, as the text's line for
+// it does. Opened, another project shows what its reads found, and the view
+// keeps the user's folds from one report to the next.
+func TestLiveStatusOpensOnItsProjectWithTheOthersFolded(t *testing.T) {
+	l := newLiveCrew(t)
+	l.moveOn(t, "agent/lower")
+	m := liveOn(liveReport(l.Crew, "q"))
+	shown := func(key string) int {
+		return slices.IndexFunc(m.shown, func(l shownLine) bool { return l.key == key })
+	}
+	if lineOf(m, "002-pr") < 0 {
+		t.Errorf("q, the view's project, starts folded:\n%s", strings.Join(screen(m), "\n"))
+	}
+	p := shown("project p")
+	if p < 0 || shown("elsewhere") >= 0 {
+		t.Fatalf("want p on a line of its own, and no other projects' heading:\n%s", strings.Join(screen(m), "\n"))
+	}
+	text := reportLines(readReport(l.Crew, "q"))
+	if want := text[len(text)-1].kids[0].head; m.shown[p].head != want {
+		t.Errorf("p's folded line says %q, want the text's %q", m.shown[p].head, want)
+	}
+	if lineOf(m, "021-upper") >= 0 {
+		t.Errorf("p starts open:\n%s", strings.Join(screen(m), "\n"))
+	}
+
+	m.moveTo(p)
+	press(m, "right")
+	if got := says(m.shown[lineOf(m, "021-upper")].statusLine); !strings.Contains(got, "needs restack: 020-lower moved") {
+		t.Errorf("opened, p shows 021-upper as %q, want its restack note", got)
+	}
+	if got := says(m.shown[lineOf(m, "024-ready")].statusLine); !strings.Contains(got, "merge now") {
+		t.Errorf("opened, p shows 024-ready as %q, want its merge check from GitHub", got)
+	}
+	for _, folded := range []string{"--status draft)", "more)"} {
+		if i := lineOf(m, folded); i < 0 || m.shown[i].open {
+			t.Errorf("%q isn't on show folded, with p opened", folded)
+		}
+	}
+
+	m.moveTo(shown("project q"))
+	press(m, "left")
+	m.Update(reportBuilt{report: liveReport(l.Crew, "q")})
+	if lineOf(m, "002-pr") >= 0 || lineOf(m, "021-upper") < 0 {
+		t.Errorf("a new report undid the user's folds, closing q and opening p:\n%s", strings.Join(screen(m), "\n"))
+	}
+
+	m = liveOn(liveReport(l.Crew, ""))
+	if lineOf(m, "002-pr") < 0 || lineOf(m, "021-upper") < 0 {
+		t.Errorf("for every project, the view starts with one folded:\n%s", strings.Join(screen(m), "\n"))
+	}
+}
+
 func TestLiveStatusKeepsItsPlaceAcrossReports(t *testing.T) {
 	c := statusLedger(t)
 	m := liveOn(readReport(c, "p"))
@@ -348,7 +413,7 @@ func TestLiveStatusStaysUsableWhileItsFeedHangs(t *testing.T) {
 	hang, letBuild := make(chan struct{}), make(chan struct{})
 	defer close(hang)
 	var pulls, listings, branchesRead, reads atomic.Int32
-	feed := feedOf(c, "p", false)
+	feed := feedOf(c, "p", othersInFull, false)
 	build := feed.build
 	feed.pullLedger = func() { pulls.Add(1); <-hang }
 	feed.listWorkers = func() *workerList { listings.Add(1); <-hang; return nil }
@@ -417,7 +482,7 @@ func TestLiveStatusKeepsBuildingWhileItsReadsHang(t *testing.T) {
 	c := statusLedger(t)
 	hang := make(chan struct{})
 	defer close(hang)
-	feed := feedOf(c, "p", false)
+	feed := feedOf(c, "p", othersInFull, false)
 	feed.pullLedger = func() { <-hang }
 	feed.listWorkers = func() *workerList { <-hang; return nil }
 	feed.readBranches = func() branchReads { <-hang; return nil }
@@ -446,7 +511,7 @@ func TestLiveStatusKeepsBuildingWhileItsReadsHang(t *testing.T) {
 func TestLiveStatusReadsTheSharedSettingsForEachReport(t *testing.T) {
 	c := statusLedger(t)
 	writeFile(t, c, "MAX_WORKERS=3\nGOAL_MAX_IN_FLIGHT=2\n", "config", "defaults.env")
-	feed := feedOf(c, "p", false)
+	feed := feedOf(c, "p", othersInFull, false)
 	feed.pullLedger = func() {}
 	feed.readPRs = func() prReads { return nil }
 	m := newLiveStatus(feed)
@@ -461,7 +526,7 @@ func TestLiveStatusReadsTheSharedSettingsForEachReport(t *testing.T) {
 func TestLiveStatusSaysWhenItCantReadTheSharedSettings(t *testing.T) {
 	c := statusLedger(t)
 	writeFile(t, c, "MAX_WORKERS=3\nGOAL_MAX_IN_FLIGHT=2\n", "config", "defaults.env")
-	feed := feedOf(c, "p", false)
+	feed := feedOf(c, "p", othersInFull, false)
 	feed.pullLedger = func() {}
 	feed.readPRs = func() prReads { return nil }
 	m := newLiveStatus(feed)
@@ -2126,7 +2191,7 @@ exec `+realGit+` "$@"
 
 	clock := tenOClock
 	start := clock
-	m := newLiveStatus(feedOf(c, "p", false))
+	m := newLiveStatus(feedOf(c, "p", othersInFull, false))
 	m.now = func() time.Time { return clock }
 	var reads, pulls []time.Duration
 	var lastSync []bool // for each second, whether 013-risky's merge check went by the last sync
@@ -2309,7 +2374,7 @@ func TestLiveStatusListsWorkersAndReadsBranchesWhenDue(t *testing.T) {
 	l.readBranches([]string{"p"})
 	oneRead := l.countCalls(l.callsSince(logged)).branchCalls
 
-	feed := feedOf(l.Crew, "p", false)
+	feed := feedOf(l.Crew, "p", othersInFull, false)
 	var builds atomic.Int32
 	build := feed.build
 	feed.build = func(r statusReads) (statusReport, error) { builds.Add(1); return build(r) }
@@ -2405,7 +2470,7 @@ func (r *liveRun) says(id string) string { return strings.Join(r.fields(id), "  
 // the view lists no workers and reads no branches to show it.
 func TestLiveStatusShowsALedgerChangeWithoutReadingAgain(t *testing.T) {
 	l := newLiveCrew(t)
-	run := newLiveRun(feedOf(l.Crew, "p", false))
+	run := newLiveRun(feedOf(l.Crew, "p", othersInFull, false))
 	for range 5 {
 		run.second()
 	}
@@ -2429,7 +2494,7 @@ func TestLiveStatusShowsALedgerChangeWithoutReadingAgain(t *testing.T) {
 // seconds. After r, they show as soon as the reads it starts come back.
 func TestLiveStatusShowsWorkersAndRestacksWithin15Seconds(t *testing.T) {
 	l := newLiveCrew(t)
-	run := newLiveRun(feedOf(l.Crew, "p", false))
+	run := newLiveRun(feedOf(l.Crew, "p", othersInFull, false))
 	for range 5 {
 		run.second()
 	}
@@ -2464,7 +2529,7 @@ func TestLiveStatusShowsWorkersAndRestacksWithin15Seconds(t *testing.T) {
 func TestLiveStatusClaimsNothingBeforeTheFirstReads(t *testing.T) {
 	l := newLiveCrew(t)
 	hold := make(chan struct{})
-	feed := feedOf(l.Crew, "p", false)
+	feed := feedOf(l.Crew, "p", othersInFull, false)
 	listWorkers, readBranches := feed.listWorkers, feed.readBranches
 	feed.listWorkers = func() *workerList { <-hold; return listWorkers() }
 	feed.readBranches = func() branchReads { <-hold; return readBranches() }
@@ -2516,7 +2581,7 @@ func TestLiveStatusClaimsNothingBeforeTheFirstReads(t *testing.T) {
 // row says merge now until a listing succeeds again.
 func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
 	l := newLiveCrew(t)
-	run := newLiveRun(feedOf(l.Crew, "p", false))
+	run := newLiveRun(feedOf(l.Crew, "p", othersInFull, false))
 	for run.open() < 60*time.Second {
 		run.second()
 		switch run.open() {
