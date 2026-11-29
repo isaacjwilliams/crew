@@ -149,7 +149,7 @@ func statsOf(t Task, h history) taskStats {
 		// "For the user: …" line (crew hand-on). A collaborator's comment and red
 		// CI past MAX_CI_FIXES go to the user directly.
 		asked = func(e logEntry) bool {
-			return strings.HasPrefix(e.msg, "For the user:") || strings.HasSuffix(e.msg, recordedForTheUser)
+			return strings.HasPrefix(e.msg, handedOnToTheUser) || strings.HasSuffix(e.msg, recordedForTheUser)
 		}
 	}
 	// A question is answered when the task leaves needs-input, or merges.

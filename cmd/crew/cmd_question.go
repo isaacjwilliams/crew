@@ -107,10 +107,9 @@ func cmdHandOn(c *Crew, args []string) error {
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
-	// crew stats counts how long a goal task's question waits on the user from
-	// this line. The question's item stays as it is, so goal routing doesn't
-	// send it to the goal lead again.
-	t.Log("For the user: " + why)
+	// The question's item stays as it is, so goal routing doesn't send it to the
+	// goal lead again.
+	t.Log(handedOnToTheUser + why)
 	c.commit("hand-on " + t.ID())
 	fmt.Printf("handed %s on to the user\n", id)
 	return nil

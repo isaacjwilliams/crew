@@ -794,6 +794,10 @@ const statusLogged = "status → "
 // comment, or red CI past MAX_CI_FIXES. crew stats reads it.
 const recordedForTheUser = "recorded under Open questions for the user"
 
+// handedOnToTheUser starts the Log line crew hand-on writes, with its why, when
+// a goal lead leaves a question for the user. crew stats reads it.
+const handedOnToTheUser = "For the user: "
+
 // SetStatus writes the task's status and logs the change. Every change of a
 // task's status goes through it, so the Log has a line for each. A go-ahead
 // lasts only while the task is ready, so any other status ends it. Its line

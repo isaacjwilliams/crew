@@ -519,7 +519,7 @@ for h in "## Intake: turning a request into a brief" "### The brief standard" "#
   check "goal-lead reads lead.md's \"${h#\#* }\", which still exists" "grep -qxF '$h' $A/lead.md && grep -qF '\"${h#\#* }\"' $A/goal-lead.md"
 done
 check "goal-lead parks a question with crew ask, and hands one on to the user with crew hand-on, which logs the line lead.md expects" \
-  "grep -q 'ask each question with .crew ask <task> \"<question>\".' $A/goal-lead.md && grep -q 'hand it on with .crew hand-on <task> <id> \"<why>\".: crew logs .For the user: <why>.' $A/goal-lead.md && grep -q 'Log says \"For the user\"' $A/lead.md && grep -q 'Log(\"For the user: \" + why)' $REPO_DIR/cmd/crew/cmd_question.go"
+  "grep -q 'ask each question with .crew ask <task> \"<question>\".' $A/goal-lead.md && grep -q 'hand it on with .crew hand-on <task> <id> \"<why>\".: crew logs .For the user: <why>.' $A/goal-lead.md && grep -q 'Log says \"For the user\"' $A/lead.md && grep -q 'Log(handedOnToTheUser + why)' $REPO_DIR/cmd/crew/cmd_question.go && grep -q 'const handedOnToTheUser = \"For the user: \"' $REPO_DIR/cmd/crew/ledger.go"
 check "goal leads may read the installed lead.md without a prompt" "jq -e >/dev/null '.permissions.allow | index(\"Read(~/.claude/agents/lead.md)\")' $LS"
 check "goal-lead never dispatches; crew tick does" "grep -q 'Never .crew dispatch.: .crew tick. dispatches your ready tasks' $A/goal-lead.md"
 

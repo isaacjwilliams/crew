@@ -220,8 +220,8 @@ func (r Record) adds() string {
 }
 
 // follows is the ID of the item the record follows up, and that item's kind;
-// what is "" for a record that follows up none. Every record that follows up an
-// item settles it, but one that hands a question on.
+// what is "" for a record that follows up none. A hand-on follows up a question
+// without settling it; every other follow-up settles its item.
 func (r Record) follows() (item, what string) {
 	switch {
 	case r.HandedOn != nil:

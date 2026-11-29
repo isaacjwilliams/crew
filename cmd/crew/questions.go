@@ -8,10 +8,10 @@ package main
 // answer settles one with its answer; crew settle settles a nudge question
 // once the worker moves on.
 //
-// crew still decides from the unchecked items under Open questions, so each
-// question is also an item there, written with it and ticked when it's
-// settled: its first line ends with "(question <id>)", which ties it to its
-// record.
+// Until crew decides from these records instead, which is still to come, it
+// decides from the unchecked items under Open questions, so each question is
+// also an item there, written with it and ticked when it's settled: its first
+// line ends with "(question <id>)", which ties it to its record.
 
 import (
 	"errors"
