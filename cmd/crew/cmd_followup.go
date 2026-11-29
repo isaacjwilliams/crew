@@ -508,7 +508,7 @@ const stallAfter = 8 * time.Minute
 
 // stalledNote is what crew nudge tells a worker whose turn ended mid-task: a
 // worker seen stalled had waited on a sub-agent, or just stopped after a step.
-const stalledNote = "Your last turn ended while this task's status still says you're working on it. If you're waiting on an answer, record it under Open questions and set the task's status to needs-input. If you started a sub-agent or a background command, check whether it has finished before you rely on its result. Then carry on from your last step."
+const stalledNote = "Your last turn ended while this task's status still says you're working on it. If you're waiting on an answer, ask it with crew ask and set the task's status to needs-input. If you started a sub-agent or a background command, check whether it has finished before you rely on its result. Then carry on from your last step."
 
 // stalled reports whether a task's worker a (nil when claude agents doesn't list
 // it) ended its turn by mistake. It did when:

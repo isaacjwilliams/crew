@@ -83,6 +83,26 @@ func itemQuestion(l string) string {
 	return ""
 }
 
+// tickQuestion ticks the unchecked item under Open questions that was written
+// for the question id, if there is one: crew still counts the unchecked items.
+func (t Task) tickQuestion(id string) error {
+	ls, err := t.read()
+	if err != nil {
+		return err
+	}
+	in := false
+	for i, l := range ls {
+		if strings.HasPrefix(l, "## ") {
+			in = l == questionsHeading
+		}
+		if in && strings.HasPrefix(l, "- [ ]") && itemQuestion(l) == id {
+			ls[i] = "- [x]" + strings.TrimPrefix(l, "- [ ]")
+			return t.writeLines(ls)
+		}
+	}
+	return nil
+}
+
 // SettleNudgeQuestions settles the open questions crew nudge asked the lead,
 // saying what settled them (by): it ticks each open nudge item under Open
 // questions, which is what crew still counts, and records the settling of each

@@ -146,7 +146,7 @@ func statsOf(t Task, h history) taskStats {
 	if t.Goal() != "" {
 		// The goal lead answers most of its tasks' workers' questions itself.
 		// Only those it leaves for the user wait on them, and for each it logs a
-		// "For the user: …" line (goal-lead.md). A collaborator's comment and red
+		// "For the user: …" line (crew hand-on). A collaborator's comment and red
 		// CI past MAX_CI_FIXES go to the user directly.
 		asked = func(e logEntry) bool {
 			return strings.HasPrefix(e.msg, "For the user:") || strings.HasSuffix(e.msg, recordedForTheUser)

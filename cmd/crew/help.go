@@ -78,6 +78,15 @@ Tasks  (TASK = id, number like 7, unique substring, "#<pr-number>", or file path
                                    on that nobody has checked yet; prints its ID
   crew learned TASK ITEM "<answer>"
                                    Settle an item still to learn with its answer
+  crew ask TASK [--split] "<question>"
+                                   Open a question; prints its ID. On a draft, a
+                                   lead parks it for you; on a task in flight, its
+                                   worker asks its goal lead, or you outside a goal.
+                                   --split proposes smaller pieces for the branch
+  crew hand-on TASK QUESTION "<why>"
+                                   Leave an open question for you, saying why
+  crew answer TASK QUESTION "<answer>"
+                                   Settle an open question with its answer
   crew dispatch TASK [--force|--tick]
                                    Create worktree + branch and start an implementer.
                                    --force dispatches a task that isn't ready; a
