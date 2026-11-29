@@ -344,14 +344,11 @@ func TestLiveStatusOpensOnItsProjectWithTheOthersFolded(t *testing.T) {
 	l := newLiveCrew(t)
 	l.moveOn(t, "agent/lower")
 	m := liveOn(liveReport(l.Crew, "q"))
-	shown := func(key string) int {
-		return slices.IndexFunc(m.shown, func(l shownLine) bool { return l.key == key })
-	}
 	if lineOf(m, "002-pr") < 0 {
 		t.Errorf("q, the view's project, starts folded:\n%s", strings.Join(screen(m), "\n"))
 	}
-	p := shown("project p")
-	if p < 0 || shown("elsewhere") >= 0 {
+	p := m.indexOf("project p")
+	if p < 0 || m.indexOf("elsewhere") >= 0 {
 		t.Fatalf("want p on a line of its own, and no other projects' heading:\n%s", strings.Join(screen(m), "\n"))
 	}
 	text := reportLines(readReport(l.Crew, "q"))
@@ -376,7 +373,7 @@ func TestLiveStatusOpensOnItsProjectWithTheOthersFolded(t *testing.T) {
 		}
 	}
 
-	m.moveTo(shown("project q"))
+	m.moveTo(m.indexOf("project q"))
 	press(m, "left")
 	m.Update(reportBuilt{report: liveReport(l.Crew, "q")})
 	if lineOf(m, "002-pr") >= 0 || lineOf(m, "021-upper") < 0 {
@@ -1041,13 +1038,12 @@ func wantMark(r taskRow, says string) string {
 func screenRows(t *testing.T, m *liveStatus, screen []string) map[string]string {
 	t.Helper()
 	rows := map[string]string{}
-	n := len(m.headings) - m.top
-	for _, l := range m.shown {
+	for i, l := range m.shown {
+		n := len(m.headings) + startOf(m, i) - m.top
 		if n < len(m.headings) || n >= len(screen)-1-len(m.strip()) {
 			t.Fatalf("%s isn't on the screen", l.key)
 		}
 		rows[l.key] = screen[n]
-		n += len(l.drawn)
 	}
 	return rows
 }
@@ -1067,7 +1063,7 @@ func TestLiveStatusMarksWhatWaitsOnTheUser(t *testing.T) {
 		for _, row := range taskRowsOf(r) {
 			id, key := row.Task.ID(), "task "+row.Task.Path
 			marks[id] = cellsWithLooks(rows[key], ascii)[0]
-			says := says(m.shown[slices.IndexFunc(m.shown, func(l shownLine) bool { return l.key == key })].statusLine)
+			says := says(m.shown[m.indexOf(key)].statusLine)
 			if got, want := marks[id].text, wantMark(row, says); got != want {
 				t.Errorf("ascii %v: %s is marked %q, want %q", ascii, id, got, want)
 			}
@@ -1215,7 +1211,7 @@ func TestLiveStatusMarksWithoutColour(t *testing.T) {
 	rows := screenRows(t, m, shows)
 	for _, row := range taskRowsOf(r) {
 		key := "task " + row.Task.Path
-		says := says(m.shown[slices.IndexFunc(m.shown, func(l shownLine) bool { return l.key == key })].statusLine)
+		says := says(m.shown[m.indexOf(key)].statusLine)
 		if got, want := string([]rune(rows[key])[:markWidth]), wantMark(row, says)+" "; got != want {
 			t.Errorf("without colour, %s starts %q, want %q", row.Task.ID(), got, want)
 		}
@@ -1262,7 +1258,7 @@ func TestLiveStatusMarksAFoldedProjectThatWaitsOnTheUser(t *testing.T) {
 		if got := cellsWithLooks(rows[key], false)[0].text; got != want {
 			t.Errorf("%s's folded line is marked %q, want %q", project, got, want)
 		}
-		head := m.shown[slices.IndexFunc(m.shown, func(l shownLine) bool { return l.key == key })].head
+		head := m.shown[m.indexOf(key)].head
 		inText := slices.ContainsFunc(text, func(l string) bool { return strings.TrimSpace(l) == head })
 		if counted := project != "blocked" && project != "quiet"; counted != inText || !counted && head != project {
 			t.Errorf("%s's folded line says %q; want the text's line for it, or its name if the text counts nothing in it", project, head)
