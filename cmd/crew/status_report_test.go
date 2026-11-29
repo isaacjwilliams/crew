@@ -246,8 +246,8 @@ func TestBuildReportDoesntCountSuggestionsBeforeTheMigration(t *testing.T) {
 	if got := q.Waiting.String(); !strings.Contains(got, "memory suggestions not counted: q's ledger isn't migrated") || strings.Contains(got, "memory suggestion(s)") {
 		t.Errorf("q waiting says %q", got)
 	}
-	if got := q.footer("q"); !strings.Contains(fmt.Sprint(got), "memory suggestions: can't count them: q's ledger isn't migrated") {
-		t.Errorf("q's footer = %v", got)
+	if got := q.counts(); !strings.Contains(fmt.Sprint(got), "memory suggestions in q: can't count them: q's ledger isn't migrated") {
+		t.Errorf("q's counts = %v", got)
 	}
 }
 
