@@ -16,7 +16,7 @@ Items are in the order they are done. The one exception is an item added later: 
 
 ### Now, beside the records migration
 
-Most of these are small, and they touch little of what the records migration (moving crew's text-read facts onto the record store in `records.go`, begun in #119) is still editing. Items 22 and 23 are the exceptions: item 22 waits on nothing but is large, and edits `cmd_followup.go` and its test, which the migration's piece `142-nudge-followup-records` also edits; item 23 comes after it (see "Why this order").
+Most of these are small, and they touch little of what the records migration (moving crew's text-read facts onto the record store in `records.go`, begun in #119) is still editing. Items 22 and 23 are the exceptions: item 22 waits on nothing but is large, and edits `cmd_followup.go` and its test, which the migration's piece `142-nudge-followup-records` also edits; item 23 comes after item 22 (see "Why this order").
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
@@ -52,7 +52,7 @@ Each of these rewrites code that every piece of the migration edits. Doing them 
 | 14 | The legal status transitions are stated in one place and every command goes through it | 6 | the migration | to do |
 | 15 | crew knows which role is calling, and a role can't clear its own gates **(needs intake)** | 4 (authority half) | the migration | to do |
 | 16 | The tick calls its steps directly and hears from each what it did | 7 | the migration, 22 | to do |
-| 17 | The e2e suite is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the migration, 4, 22, 23 | to do |
+| 17 | The e2e suite is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the migration, 4, 22, 23, 16 (for the tick's cases) | to do |
 | 5 | A clean restack or retarget starts no model session | 10 | 22, 13 | to do |
 | 20 | The implementer's profile holds what applies to every task, and loads each procedure when its phase begins | the addition (from Codex, not a finding) | the migration, 5 | to do |
 
@@ -72,7 +72,7 @@ These wait on item 4, not item 2: item 2 only settles the convention, and the fi
 - **Items 22 and 23 also run beside the migration, though item 22 isn't small.** The seam waits on nothing, and the user decided on 2026-11-29 to build it now, ahead of `142-nudge-followup-records`, which also edits `crew followup` and its test: that piece rebases onto the seam, not the seam onto it. Item 23 waits only on item 22; it changes tests and the config directory's lookup, not how a task is written.
 - **Items 13 to 17 wait for the migration** because each rewrites a layer the migration is still moving. Item 13 changes how every command writes a task, item 14 every `SetStatus` and status comparison, item 15 the checks in `checkTaskSet` and the guard, item 16 the tick, and item 17 the tests that exercise all of them. Doing them first would mean rewriting the migration's pieces, or the pieces rewriting them.
 - **Item 5 waits on the seam (22) and on whole-or-nothing transitions (13).** A restack session costs about 0.3% of spend (see finding 10), so the saving doesn't justify building item 5 first. The seam and whole-or-nothing writes would rewrite much of it, and with both in place a restack's failure cases are simpler. The open proposal's own revisit threshold was 3% of spend. The draft task `167-crew-does-clean-restacks` holds the brief and is parked until then.
-- **Items 16 and 17 also wait on the seam (22).** The tick can only call its steps directly if a step can run without starting real `claude`, `gh` and `wt`; the e2e suite can only be split into cases a Go test can run if there is a way to stand in for them, and item 17 also waits on item 23, which takes the other Go tests off shell stubs.
+- **Items 16 and 17 also wait on the seam (22).** The tick can only call its steps directly if a step can run without starting real `claude`, `gh` and `wt`; the e2e suite can only be split into cases a Go test can run if there is a way to stand in for them, and item 17 also waits on item 23, which takes the other Go tests off shell stubs, and on item 16 for the tick's cases, which only become Go tests once the tick calls its steps in-process.
 - **Items 17, 18 and 19 wait on item 4, which puts the first Contract on `main`.** Item 4 enforces it in CI, 17 ties each test to an obligation in it, 18 checks the prompt rules it names, and 19 trims `ARCHITECTURE.md` once the Contract holds what it said. Item 4 itself waits on the convention (2), CI (3) and the command (21).
 - **Item 20 waits on the migration and on item 5.** Item 5 rewrites the implementer's "Stacked tasks" and "Workflow: restack" sections. The migration is still rewriting its instructions for questions, evidence and review records (tasks `161-ask-through-crew`, `144-evidence-records` and `163-record-reviews-through-crew`). Splitting the profile first would mean moving text that both are about to change. The user agreed to this order on 2026-11-27.
 - **Item 4 waits on CI (3):** there is nothing to enforce in until CI runs on a PR. Item 3 is done (#124).
@@ -90,7 +90,7 @@ Item 2 was a spike: it drafted the guard's Contract to find a convention. Its an
 
 ### The tool seam (item 11's answer)
 
-Item 11 was a spike: it tried four seams on `crew followup` and `crew sync`, and ported 22 cases to each (the 12 followup tests, and 10 checks from `tests/crew-e2e.sh`). Its answer is a `tools` value on `Crew` and `Project` that runs every `claude`, `gh`, `wt` and `codex` command line. A test swaps it for Go fakes that answer those command lines the way the real tools do. Fake `claude` writes claude's transcript files to a directory for each test, so crew's own parsing of the tools' output and its reads of claude's files stay under test. `git` stays real, on temp repos and a bare origin. Items 22 and 23 build it.
+Item 11 was a spike: it tried four seams on `crew followup` and `crew sync`, and ported 22 cases to the baseline, P1 and P2, and 13 to P3 (the 12 followup tests, and 10 checks from `tests/crew-e2e.sh`). Its answer is a `tools` value on `Crew` and `Project` that runs every `claude`, `gh`, `wt` and `codex` command line. A test swaps it for Go fakes that answer those command lines the way the real tools do. Fake `claude` writes claude's transcript files to a directory for each test, so crew's own parsing of the tools' output and its reads of claude's files stay under test. `git` stays real, on temp repos and a bare origin. Items 22 and 23 build it.
 
 The four options: the baseline puts the test binary on PATH as the fake tools, with no production change; P1 is the `tools` value; P2 is interfaces named for what crew asks (`GitHub`, `Sessions`, `Worktrunk`); P3 has no tool seam, and has each command read its facts first, decide as a plain function, and return what it did as a value for the caller to apply. How each measured, in wall clock for the compiled test binary:
 
@@ -102,18 +102,18 @@ The four options: the baseline puts the test binary on PATH as the fake tools, w
 | The 22 cases | 1255 ms | 982 ms | 992 ms | 551 ms (the 13) |
 | Production diff | none | +73/−24 | +163/−54 | +214/−117 |
 
-Today's tests fail with only `git` on PATH, because the followup harness needs bash. Its 12 tests take 1303 to 1370 ms; P1's 16 followup tests took 761 ms.
+Today's tests fail with only `git` on PATH, because the followup harness needs bash. Its 12 tests take 1303 to 1370 ms; P1's 16 followup tests took 761 ms (the 12, and 4 of the e2e checks that are about followup).
 
 - **P1, the `tools` value, is the one chosen.** It is the smallest production change, about 22% faster than the baseline, and it keeps every line of crew's own parsing of claude's and gh's output under test, because the fakes answer the real command lines. Setup is a field (`f.tools.claude.FailResume = true`). Most of its diff is turning package functions that run `gh` (`readPR`, `prOfBranch`, `ghQuiet`) into methods, and it has to reach `Project` too, since `worktreeCreate` and `worktreeRemove` run `wt`.
 - **The baseline wasn't chosen.** It needs no production change and is the only one that would cover crew running as a process. But its fakes keep their state in JSON files, so setup and assertions go through callbacks, and it sets PATH, HOME and `CLAUDE_CONFIG_DIR` with `t.Setenv`, which rules out `t.Parallel`. Item 16 removes most of crew running itself.
 - **P2 wasn't chosen.** Interfaces named for what crew asks (`GitHub`, `Sessions`, `Worktrunk`) read well at the call site, but cost twice P1's diff. They also move the parsing of `claude agents --json` and `gh pr view --json` into the real implementations, out of the command tests' reach, so those would need tests of their own with a command-line fake. `Worktrunk` ends up as "run this command line", which is P1.
 - **P3 isn't a seam.** Reads first and effects as values gives the fastest tests, but 9 of the 22 cases test what launching did (the fallback to a fresh session, a session that never reports, `wt` refusing), and those need a fake `claude` or `wt`. It is a style to use where a command decides a lot, on top of P1; item 16 is where it applies, since a step that returns what it did is that item's objective. `prSync` (in the spike's prototype) is that value for sync.
-- **No package split is needed.** All four worked inside `package main`. A split would touch most of its 66 files and 22,405 non-test lines, so it is a design of its own, well past `MAX_PR_LINES`. Its one gain here is that mutation testing could run on the packages it makes; it can be proposed on its own if that becomes the goal.
+- **No package split is needed.** All four worked inside `package main`. A split would touch most of its 66 files and 22,308 non-test lines, so it is a design of its own, well past `MAX_PR_LINES`. Its one gain here is that mutation testing could run on the packages it makes; it can be proposed on its own if that becomes the goal.
 - **What the seam doesn't reach:** the `syscall.Exec` in `execClaude` (for `crew attach` and `crew lead`: a test can check the command line, nothing after); crew running itself, which item 16 removes; and `systemctl` and `launchctl`, which fit the runner but whose launchd side can't run on Linux, where `services_test.go` already checks that units and plists agree.
 
 Two traps for items 22 and 23, and any seam. `readPRs` reads PRs concurrently (`merge_check.go`), so in-memory fakes need a lock. Settings come from `projects/<p>/project.env`, not a `crew.env`, so a harness helper that writes them has to write there.
 
-The report's two build items are items 22 and 23. Item 22 is built in two stacked tasks: `193-tool-seam` (the seam, with followup and sync tested on it) and `194-tool-seam-everywhere` (every other call site); the PR of 194 marks it done. It is about 800 lines: around 300 in production (the rest of the `gh` sites in `cmd_feedback.go`, `cmd_ci.go`, `cmd_catchup.go` and `cmd_new.go`, the `-p` claude sessions, `codex`, and the `need` calls) and around 500 in tests (the fakes, and the followup and sync harness). The user added that the waits in the launch polls (`time.Sleep` in `sessions.go`) are faked in it, so a test of a session that never reports doesn't wait 30 seconds. Item 23 is about 500 lines: 7 test files write sh stubs today (`cmd_codex_test`, `cmd_contract_test`, `cmd_status_test`, `ledger_test`, `sessions_test`, `status_live_test`, `status_report_test`).
+The report's two build items are items 22 and 23. Item 22 is built in two stacked tasks: `193-tool-seam` (the seam, with followup and sync tested on it) and `194-tool-seam-everywhere` (every other call site); the PR of 194 marks it done. It is about 800 lines: around 300 in production (the rest of the `gh` sites in `cmd_feedback.go`, `cmd_ci.go`, `cmd_catchup.go` and `cmd_new.go`, the `-p` claude sessions, `codex`, and the `need` calls) and around 500 in tests (the fakes, and the followup and sync harness). The user added that the waits in the launch polls (`time.Sleep` in `sessions.go`) are faked in it, so a test of a session that never reports doesn't wait 30 seconds. Item 23 is about 500 lines: 6 test files besides followup's write sh stubs today (`cmd_codex_test`, `cmd_status_test`, `ledger_test`, `sessions_test`, `status_live_test`, `status_report_test`).
 
 ### Keeping the list true
 
@@ -256,7 +256,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 ### 8. There is no seam for claude, gh, wt or codex
 
-**What is wrong.** Commands call `git`, `gh` and `claude` through package functions, so nearly all command behaviour can be tested only through the bash suite, which is one linear script that shares one world.
+**What is wrong.** Commands call `git`, `gh` and `claude` through package functions (the rule below keeps `git` real, so it is the other tools that need the seam), so nearly all command behaviour can be tested only through the bash suite, which is one linear script that shares one world.
 
 **Where.**
 
