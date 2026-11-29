@@ -460,7 +460,8 @@ func TestFollowupWhenTheWorktreeCantBeMade(t *testing.T) {
 // launch, or its resume by SendMessage, to its last notice, nor when crew can't
 // tell whether that notice has come. A notice that the subagent waits on its own
 // background work isn't its last. Once every subagent's last notice has come,
-// the worker is stalled when its transcript has been quiet for stallAfter since.
+// the worker is stalled when its transcript has been quiet for stallAfter since,
+// even if crew can't follow a background command it started.
 func TestStalledLeavesAWorkerWaitingOnItsBackgroundSubagent(t *testing.T) {
 	interim := coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd
 	resumed := intakeLaunched + intakeFinished + intakeResumed + turnEnd
@@ -472,7 +473,8 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundSubagent(t *testing.T) {
 {"id":"finished","state":"done","pid":4242,"status":"idle","sessionId":"finished-s"},
 {"id":"finished-listed-working","state":"working","pid":4242,"status":"busy","sessionId":"finished-listed-working-s"},
 {"id":"waited-then-finished","state":"done","pid":4242,"status":"idle","sessionId":"waited-then-finished-s"},
-{"id":"resumed-then-finished","state":"done","pid":4242,"status":"idle","sessionId":"resumed-then-finished-s"}`, map[string]string{
+{"id":"resumed-then-finished","state":"done","pid":4242,"status":"idle","sessionId":"resumed-then-finished-s"},
+{"id":"finished-beside-a-command-lost","state":"working","pid":4242,"status":"busy","sessionId":"finished-beside-a-command-lost-s"}`, map[string]string{
 		"launched-s": reviewLaunched + turnEnd, "waiting-on-its-own-s": interim, "resumed-s": resumed,
 		"unreadable-after-launch-s": reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd,
 		"notice-of-unknown-shape-s": reviewLaunched + turnEnd + strings.ReplaceAll(reviewFinished, " finished<", " handed back<") + turnEnd,
@@ -480,6 +482,8 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundSubagent(t *testing.T) {
 		"finished-listed-working-s": reviewLaunched + turnEnd + reviewFinished + turnEnd,
 		"waited-then-finished-s":    interim + coldReviewFinished + turnEnd,
 		"resumed-then-finished-s":   resumed + intakeFinishedAgain + turnEnd,
+		"finished-beside-a-command-lost-s": reviewLaunched + background("b1", "bin/rails server") + turnEnd + reviewFinished +
+			queued(`<status>stopped</status>\n<summary>Background shell command didn't finish before the previous session ended</summary>`) + turnEnd,
 	})
 	task := Task{docWith(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")}
 	as := (&Crew{Home: t.TempDir()}).agents()
@@ -487,6 +491,7 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundSubagent(t *testing.T) {
 		for job, ends := range map[string]bool{
 			"launched": false, "waiting-on-its-own": false, "resumed": false, "unreadable-after-launch": false, "notice-of-unknown-shape": false,
 			"finished": true, "finished-listed-working": true, "waited-then-finished": true, "resumed-then-finished": true,
+			"finished-beside-a-command-lost": true,
 		} {
 			a := as.find(job)
 			at := time.Now().Add(-quiet)

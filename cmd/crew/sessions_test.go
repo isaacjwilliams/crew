@@ -331,9 +331,12 @@ func delivered(queuedLine string) string {
 
 // A transcript names each background subagent still running by its Agent
 // call's description, from its launch, or its resume by SendMessage, to its
-// next notice that it ended: finished, stopped, or lost with the session's last
-// process. A notice that it waits on its own background work doesn't end it.
-// When crew can't tell whether a subagent it launched still runs, it's unsure.
+// next notice that its run ended: it finished, failed, was stopped, was lost
+// with the session's last process, or now reports to another agent. A notice
+// that it waits on its own background work doesn't end it, and one that it's
+// working again starts another run. When crew can't tell whether a subagent it
+// launched still runs, it's unsure; when it can't follow a command, it's
+// unsure only while a subagent runs.
 func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s1.jsonl")
 	server := background("b1", "bin/rails server")
@@ -358,12 +361,23 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 		{"one of two lost", plansLaunched + strings.ReplaceAll(plansLost, `<task-id>a50c093c6ef7ecd93</task-id>\n`, "") + turnEnd, []string{"Plan review 039"}, false},
 		{"resumed after a notice written twice", intakeLaunched + intakeFinished + delivered(intakeFinished) + intakeResumed + turnEnd, []string{"Intake: todo.md triage"}, false},
 		{"a line that doesn't read after a launch", reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd, nil, true},
-		{"a notice of it with a status crew doesn't know", reviewLaunched + unknownNotice("paused", `Agent \"Pre-PR readability review\" finished`) + turnEnd, nil, true},
+		{"stopped at its turn limit", reviewLaunched + unknownNotice("completed", `Agent \"Pre-PR readability review\" stopped at its 40-turn limit (partial result)`) + turnEnd, nil, false},
+		{"failed", reviewLaunched + unknownNotice("failed", `Agent \"Pre-PR readability review\" failed: Unknown error`) + turnEnd, nil, false},
+		{"stopped with no reason", reviewLaunched + unknownNotice("killed", `Agent \"Pre-PR readability review\" was stopped`) + turnEnd, nil, false},
+		{"stopped with a reason", reviewLaunched + unknownNotice("killed", `Agent \"Pre-PR readability review\" was stopped: out of memory`) + turnEnd, nil, false},
+		{"handed to another agent", reviewLaunched + unknownNotice("", `Agent \"Pre-PR readability review\" was resumed by another agent and now reports to it; its completion will not be delivered here.`) + turnEnd, nil, false},
+		{"waiting, then handed to another agent", reviewLaunched + unknownNotice("", `Agent \"Pre-PR readability review\", which was waiting on its own background work, was resumed by another agent (lead) and now reports to that agent.`) + turnEnd, nil, false},
+		{"finished, then working again", reviewLaunched + reviewFinished + unknownNotice("", `Agent \"Pre-PR readability review\" is working again: another agent (lead) sent it a message after it had stopped`) + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"restarted with the session", reviewLaunched + unknownNotice("", `Background agent \"Pre-PR readability review\" was restarted after the previous session ended`) + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"finished before the session ended", reviewLaunched + unknownNotice("completed", `Background agent \"Pre-PR readability review\" finished before the previous session ended, but its result was never reported`) + turnEnd, nil, false},
+		{"lost with the session", reviewLaunched + unknownNotice("stopped", `Background agent \"Pre-PR readability review\" didn't finish before the previous session ended`) + turnEnd, nil, false},
 		{"a notice of it with a summary crew doesn't know", reviewLaunched + unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil, true},
-		{"an interim notice with a final status crew doesn't expect", reviewLaunched + unknownNotice("failed", `Agent \"Pre-PR readability review\" is waiting on its own background work`) + turnEnd, nil, true},
 		{"a launch with no description", strings.ReplaceAll(reviewLaunched, `"description":"Pre-PR readability review",`, "") + turnEnd, nil, true},
 		{"a resume of a subagent it didn't launch", intakeResumed + turnEnd, nil, true},
 		{"a notice with no task ID, beside a launch", reviewLaunched + queued(`<status>completed</status>`) + turnEnd, nil, true},
+		{"a notice with no task ID, after a finish", reviewLaunched + reviewFinished + queued(`<status>completed</status>`) + turnEnd, nil, false},
+		{"a command's notice of a status crew doesn't know, beside a launch", reviewLaunched + server + notice("b1", "paused") + turnEnd, nil, true},
+		{"a command's notice of a status crew doesn't know, after a finish", reviewLaunched + reviewFinished + server + notice("b1", "paused") + turnEnd, nil, false},
 		{"a subagent's own subagent", strings.ReplaceAll(reviewLaunched, `"isSidechain":false`, `"isSidechain":true`) + turnEnd, nil, false},
 		{"a notice of a subagent it didn't launch", unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil, false},
 	} {

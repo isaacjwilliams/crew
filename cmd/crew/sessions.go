@@ -185,8 +185,8 @@ type backgroundWork struct {
 	// command by its Bash call's description, or its command without one, and
 	// a subagent by its Agent call's description.
 	running []string
-	// unsure: the transcript can't say what runs, though it shows a background
-	// subagent started, so crew can't tell whether its last notice has come.
+	// unsure: crew can't name what runs, and a background subagent may be
+	// among it.
 	unsure bool
 }
 
@@ -208,9 +208,11 @@ type backgroundLog struct {
 	notices []taskNotice      // each once, in the order written
 	stopped []string          // the task IDs TaskStop stopped
 	// unreadable: there's no transcript, or a line of it doesn't read.
-	// unnamed: a start or a resume can't be named.
-	unreadable, unnamed bool
-	subagentStarted     bool
+	unreadable bool
+	// unnamedCommand, unnamedSubagent: a command's start, or a subagent's
+	// start or resume, can't be named.
+	unnamedCommand, unnamedSubagent bool
+	subagentStarted                 bool
 }
 
 // piece is a piece of background work: a command or a subagent.
@@ -263,18 +265,18 @@ func scanBackground(path string) backgroundLog {
 			c := calls[l.toolResultID()]
 			switch {
 			case result.BackgroundTaskID != "":
-				log.unnamed = log.unnamed || c.tool != "Bash" || c.label == ""
+				log.unnamedCommand = log.unnamedCommand || c.tool != "Bash" || c.label == ""
 				start(result.BackgroundTaskID, c.label, false)
 			case result.Status == "async_launched":
 				log.subagentStarted = true
-				log.unnamed = log.unnamed || c.tool != "Agent" || c.label == "" || result.AgentID == ""
+				log.unnamedSubagent = log.unnamedSubagent || c.tool != "Agent" || c.label == "" || result.AgentID == ""
 				start(result.AgentID, c.label, true)
 			case result.ResumedAgentID != "":
 				log.subagentStarted = true
 				if p := log.pieces[result.ResumedAgentID]; p != nil && p.subagent {
 					p.starts++
 				} else {
-					log.unnamed = true
+					log.unnamedSubagent = true
 				}
 			case result.TaskID != "" && c.tool == "TaskStop":
 				log.stopped = append(log.stopped, result.TaskID)
@@ -287,54 +289,61 @@ func scanBackground(path string) backgroundLog {
 }
 
 // work is the background work log shows still running: each piece that has
-// started more often than it has ended.
+// started more runs than have ended.
 //
-// A command ends with its notice, which has a final status, or with a TaskStop,
-// which writes none. A subagent's run ends with a notice that it finished, was
-// stopped, or was lost with the session's last process; a notice that it waits
-// on its own background work doesn't end it. The log is read as a whole, since
+// A command's run ends with its notice, which has a final status, or with a
+// TaskStop, which writes none. A subagent's notice says in its summary whether
+// its run ended, goes on, or started again. The log is read as a whole, since
 // Claude Code can write the notice of a command that fails at once before its
-// start.
+// start. A notice crew can't match to a start, by task ID, is about none.
 //
-// When log can't say what runs, it names nothing: a line doesn't read, a start
-// can't be named, a notice has no task ID, or a notice of one of its pieces is
-// in a shape crew doesn't know. Then crew can't tell whether a subagent's last
-// notice has come, so it's unsure if one started. A finish crew can't match to
-// a start, by task ID, leaves that piece named.
+// When crew can't follow a command (its start can't be named, a notice of it
+// has an unknown status, or a notice has no task ID), it names nothing, and
+// is unsure only if a subagent still runs. When it can't follow a subagent
+// (a line doesn't read, a start or resume can't be named, or a notice of it
+// is in a shape crew doesn't know), it's unsure.
 func (log backgroundLog) work() backgroundWork {
-	cantTell := backgroundWork{unsure: log.subagentStarted}
-	if log.unreadable || log.unnamed {
-		return cantTell
+	if log.unreadable {
+		return backgroundWork{unsure: log.subagentStarted}
 	}
-	ends := map[*piece]int{}
+	followsCommands, followsSubagents := !log.unnamedCommand, !log.unnamedSubagent
+	runs := map[*piece]int{}
+	for _, p := range log.started {
+		runs[p] = p.starts
+	}
 	for _, n := range log.notices {
-		if len(n.ids) == 0 {
-			return cantTell
-		}
+		followsCommands = followsCommands && len(n.ids) > 0
 		for _, id := range n.ids {
 			p := log.pieces[id]
 			if p == nil {
 				continue // a monitor's, or a foreground subagent's
 			}
-			end, ok := n.ends(p.subagent)
-			if !ok {
-				return cantTell
-			}
-			if end {
-				ends[p]++
+			change, ok := n.change(p.subagent)
+			switch {
+			case ok:
+				runs[p] += change
+			case p.subagent:
+				followsSubagents = false
+			default:
+				followsCommands = false
 			}
 		}
 	}
 	for _, id := range log.stopped {
 		if p := log.pieces[id]; p != nil && !p.subagent { // a stopped subagent sends a notice
-			ends[p]++
+			runs[p]--
 		}
 	}
 	var w backgroundWork
+	subagentRuns := false
 	for _, p := range log.started {
-		if p.starts > ends[p] {
+		if runs[p] > 0 {
 			w.running = append(w.running, p.label)
+			subagentRuns = subagentRuns || p.subagent
 		}
+	}
+	if !followsSubagents || !followsCommands {
+		return backgroundWork{unsure: !followsSubagents || subagentRuns}
 	}
 	return w
 }
@@ -351,34 +360,42 @@ func readNotice(text string) taskNotice {
 	return taskNotice{tagTexts(text, "task-id"), tagText(text, "status"), tagText(text, "summary")}
 }
 
-var finalStatuses = []string{"completed", "failed", "killed"}
+// A command's notice has a final status once its run has ended: stopped is
+// one that was lost with the session's last process.
+var finalStatuses = []string{"completed", "failed", "killed", "stopped"}
 
-// A subagent's notice says only in its summary whether one of its runs ended:
-// its status is completed both when it finished and when it stopped with
-// background work of its own still running.
+// A subagent's notice says what became of its run only in its summary: its
+// status is completed both when it finished and when it stopped with
+// background work of its own still running. These are the summaries Claude
+// Code 2.1.328 writes, from its notices' source. A run handed to another agent
+// ends here, since its notice goes to that agent.
 var (
-	subagentFinished = regexp.MustCompile(`^Agent ".*" finished$`)
-	subagentStopped  = regexp.MustCompile(`^Agent ".*" was stopped by .+$`)
-	subagentsLost    = regexp.MustCompile(`^\d+ background agents? didn't finish before the previous session ended: `)
-	subagentWaiting  = regexp.MustCompile(`^Agent ".*" is waiting on its own background work$`)
+	subagentRunEnded = regexp.MustCompile(`^Agent ".*" (finished|stopped at its \d+-turn limit|failed: |was stopped|was resumed by another agent and now reports to it)` +
+		`|^Agent ".*", which was waiting on its own background work, was resumed by another agent ` +
+		`|^Background agent ".*" (finished before|didn't finish before|was stopped by a restart of the container and couldn't|from the previous session couldn't|was checkpointed for the background fork)` +
+		`|^\d+ background agents? didn't finish before the previous session ended: `)
+	subagentRunGoesOn = regexp.MustCompile(`^Agent ".*" is waiting on its own background work$` +
+		`|^Background agent ".*" was restarted after the previous session ended$`)
+	subagentRunAgain = regexp.MustCompile(`^Agent ".*" is working again: `)
 )
 
-// ends: n ends a run of a piece of background work, a subagent or a command.
-// ok: crew knows n's shape for that piece.
-func (n taskNotice) ends(subagent bool) (ends, ok bool) {
-	final := slices.Contains(finalStatuses, n.status)
-	if !subagent {
-		return final, final
-	}
+// change is how n changes the runs of a piece of background work it's about,
+// a subagent or a command: -1 when it ends one, 1 when it starts one again,
+// and 0 when one goes on. ok: crew knows n's shape for that piece.
+func (n taskNotice) change(subagent bool) (change int, ok bool) {
 	switch {
-	case n.status == "completed" && subagentWaiting.MatchString(n.summary):
-		return false, true
-	case n.status == "completed" && subagentFinished.MatchString(n.summary),
-		n.status == "killed" && subagentStopped.MatchString(n.summary),
-		n.status == "failed" && subagentsLost.MatchString(n.summary):
-		return true, true
+	case !subagent && slices.Contains(finalStatuses, n.status):
+		return -1, true
+	case !subagent:
+		return 0, false
+	case subagentRunGoesOn.MatchString(n.summary):
+		return 0, true
+	case subagentRunAgain.MatchString(n.summary):
+		return 1, true
+	case subagentRunEnded.MatchString(n.summary):
+		return -1, true
 	}
-	return false, false
+	return 0, false
 }
 
 // taskNotification is the task notification a line holds, or "". Claude Code
