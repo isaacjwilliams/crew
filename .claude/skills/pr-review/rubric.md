@@ -56,6 +56,11 @@ For each added or changed example, ask:
   never changed first; a regression test that stubs the behaviour under regression, or only runs the code without
   asserting the changed output, state or side effect. Where practical, the test should be shown failing before the
   fix.
+- **Timing.** A test meant to catch a race or an ordering bug that depends on real timing (threads, sleeps, polling,
+  a live browser) can usually pass without the fix under some other ordering. When it could, the finding asks for a
+  test that sets the order itself, for example with stubbed calls the test completes in the order it chooses, so it
+  fails every time without the fix. Don't ask for a tighter hook on the timing: a change that only narrows the window
+  again doesn't answer the finding, because another ordering can always be found.
 - **Doubles.** Does it double stable public interfaces, not private methods? Does it assert the subject's output,
   state change or side effect, rather than its internal call sequence? A mock expectation is right only where
   sending the message is itself the behaviour.

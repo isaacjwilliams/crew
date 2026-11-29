@@ -427,6 +427,8 @@ check "the implementer's test rule keeps its points: one owner, narrowest layer,
   "grep -q 'one primary behaviour owner and one clear reason to fail' $A/implementer.md && grep -q 'narrowest layer that exercises the component' $A/implementer.md && grep -q 'never a stub of the behaviour under regression' $A/implementer.md && grep -q 'not its internal call sequence' $A/implementer.md && grep -q 'incidental exact copy' $A/implementer.md"
 check "the rubric's test judgement keeps its points: owner, layer, repeated matrix, vacuous shapes, doubles, no manufactured findings" \
   "grep -q 'name the example that owns it and its layer' $SK/rubric.md && grep -q 'Is the same matrix of cases repeated at several layers' $SK/rubric.md && grep -q 'a stub on an object the code never loads' $SK/rubric.md && grep -q 'an \"unchanged\" assertion on a value the test' $SK/rubric.md && grep -q 'rather than its internal call sequence' $SK/rubric.md && grep -q \"Don't manufacture findings\" $SK/rubric.md"
+check "the rubric asks for a test that sets the order itself, and a narrower timing window doesn't answer it" \
+  "grep -q 'test that sets the order itself' $SK/rubric.md && grep -q \"again doesn't answer the finding\" $SK/rubric.md"
 check "reviewer is read-only (a tools allowlist without Edit, Write or NotebookEdit)" "grep -qx 'tools: Read, Glob, Grep, Bash' $A/reviewer.md"
 check "reviewer leaves commit messages, which are stated intent, until it has derived intent" \
   "grep -q 'Commit messages are stated intent' $A/reviewer.md && grep -q 'log --format=%H <range>' $A/reviewer.md && ! grep -q 'diff and log' $A/reviewer.md"
