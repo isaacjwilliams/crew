@@ -237,14 +237,28 @@ func scanBackground(path string) backgroundLog {
 		log.pieces[id] = &piece{label: label, subagent: subagent, starts: 1}
 		log.started = append(log.started, log.pieces[id])
 	}
-	seen := map[string]bool{} // the notices' texts
+	// A notice is read once however many times it's written. Its delivery
+	// copies the queued notice of the same text, if one is waiting; otherwise
+	// it's a notice of its own, since a subagent can send the same text again.
+	waiting := map[string]int{}    // queued notices not yet delivered, by text
+	delivered := map[string]bool{} // the deliveries read, by their lines' uuid
 	unread, err := scanLines(path, "", func(l transcriptLine) bool {
 		if l.IsSidechain {
 			return true
 		}
-		if text := l.taskNotification(); text != "" && !seen[text] {
-			seen[text] = true
-			log.notices = append(log.notices, readNotice(text))
+		if text := l.taskNotification(); text != "" {
+			switch {
+			case l.Type == "queue-operation":
+				waiting[text]++
+				log.notices = append(log.notices, readNotice(text))
+			case delivered[l.UUID]: // a delivery written again
+			case waiting[text] > 0:
+				waiting[text]--
+				delivered[l.UUID] = true
+			default:
+				delivered[l.UUID] = true
+				log.notices = append(log.notices, readNotice(text))
+			}
 		}
 		switch l.Type {
 		case "assistant": // tool calls, kept for the results that answer them
@@ -399,8 +413,9 @@ func (n taskNotice) change(subagent bool) (change int, ok bool) {
 }
 
 // taskNotification is the task notification a line holds, or "". Claude Code
-// can write one notice three times: as it queues it (a queue-operation), as an
-// attachment of the prompt it delivers it with, and as that prompt.
+// writes a notice as it queues it (a queue-operation), and again as it
+// delivers it: as an attachment during a turn, or as a prompt that starts one.
+// A delivery's line can be written more than once, under the same uuid.
 func (l transcriptLine) taskNotification() string {
 	var text string
 	switch l.Type {

@@ -220,8 +220,8 @@ const turnEnd = `{"type":"assistant","message":{"role":"assistant","content":[{"
 `
 
 // A transcript names each background command still running, by its
-// description, or its command without one; a finished or stopped one isn't
-// named. When a line doesn't read, a start can't be named, or a notice has no
+// description, or its command without one; a finished or stopped one, or one
+// lost with the session's last process, isn't named. When a line doesn't read, a start can't be named, or a notice has no
 // task ID or gives one of its commands a status crew doesn't know, it names none.
 func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 	dir := t.TempDir()
@@ -236,6 +236,7 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 		{"one started and finished", checks + turnEnd + notice("b2", "completed") + turnEnd, nil},
 		{"one of two finished", server + checks + notice("b2", "failed") + turnEnd, []string{"bin/rails server"}},
 		{"one killed", checks + notice("b2", "killed") + turnEnd, nil},
+		{"one lost with the session's last process", server + checks + notice("b1", "stopped") + turnEnd, []string{"Run the clone checks"}},
 		{"one that finished before its start was written", server + notice("b2", "failed") + checks + turnEnd, []string{"bin/rails server"}},
 		{"one stopped with TaskStop, which sends no notice", server + taskStop("b1") + turnEnd, nil},
 		{"one moved to the background at its timeout", bashCall("b3", `"command":"bin/rake db:restore","description":"Restore the backup"`, "") + turnEnd, []string{"Restore the backup"}},
@@ -282,7 +283,7 @@ const (
 `
 	coldReviewWaitingNotice = `<task-notification>\n<task-id>ac591b17c448fc1f9</task-id>\n<tool-use-id>toolu_01PFCqiu9ULsx8Ew3ebFfKyj</tool-use-id>\n<status>completed</status>\n<summary>Agent \"Review PR 85 cold\" is waiting on its own background work</summary>\n<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.</note>\n<usage><subagent_tokens>66102</subagent_tokens><tool_uses>27</tool_uses><duration_ms>492472</duration_ms></usage>\n</task-notification>`
 	coldReviewWaiting       = `{"type":"queue-operation","operation":"enqueue","content":"` + coldReviewWaitingNotice + `"}
-{"isSidechain":false,"type":"attachment","attachment":{"type":"queued_command","prompt":"` + coldReviewWaitingNotice + `"}}
+{"isSidechain":false,"type":"attachment","uuid":"dc660bca-2558-4968-86d7-da2164e2edbb","attachment":{"type":"queued_command","prompt":"` + coldReviewWaitingNotice + `"}}
 `
 	coldReviewFinished = `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>ac591b17c448fc1f9</task-id>\n<status>completed</status>\n<summary>Agent \"Review PR 85 cold\" finished</summary>\n<usage><subagent_tokens>66645</subagent_tokens><tool_uses>27</tool_uses><duration_ms>792093</duration_ms></usage>\n</task-notification>"}
 `
@@ -321,18 +322,31 @@ const (
 )
 
 // delivered is a queued line's task notification as Claude Code delivers it, a
-// prompt of its own.
-func delivered(queuedLine string) string {
+// prompt of its own on the line with uuid.
+func delivered(queuedLine, uuid string) string {
 	var l struct{ Content string }
 	json.Unmarshal([]byte(queuedLine), &l)
-	b, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": l.Content}})
+	b, _ := json.Marshal(map[string]any{"type": "user", "uuid": uuid, "message": map[string]any{"role": "user", "content": l.Content}})
 	return string(b) + "\n"
 }
+
+// reviewWorkingAgain is the notice Claude Code queues when another agent, by,
+// sends the finished review a message, which starts it again;
+// reviewFinishedElsewhere, the one it queues when that run finishes, whose
+// result goes to the other agent. They're from Claude Code 2.1.328's source:
+// no transcript here holds one.
+func reviewWorkingAgain(by string) string {
+	return queued(`<task-id>a1ec01f3f781d94df</task-id>\n<summary>Agent \"Pre-PR readability review\" is working again: another agent (` + by + `) sent it a message after it had stopped</summary>`)
+}
+
+var reviewFinishedElsewhere = queued(`<task-id>a1ec01f3f781d94df</task-id>\n<summary>Agent \"Pre-PR readability review\" finished</summary>`)
 
 // A transcript names each background subagent still running by its Agent
 // call's description, from its launch, or its resume by SendMessage, to its
 // next notice that its run ended: it finished, failed, was stopped, was lost
 // with the session's last process, or now reports to another agent. A notice
+// is read once however many times it's written, but the same notice sent again
+// is read again. A notice
 // that it waits on its own background work doesn't end it, and one that it's
 // working again starts another run. When crew can't tell whether a subagent it
 // launched still runs, it's unsure; when it can't follow a command, it's
@@ -350,7 +364,7 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 	}{
 		{"launched", reviewLaunched + turnEnd, []string{"Pre-PR readability review"}, false},
 		{"launched and finished", reviewLaunched + turnEnd + reviewFinished + turnEnd, nil, false},
-		{"finished, delivered as a prompt", reviewLaunched + turnEnd + delivered(reviewFinished) + turnEnd, nil, false},
+		{"finished, delivered as a prompt", reviewLaunched + turnEnd + delivered(reviewFinished, "u1") + turnEnd, nil, false},
 		{"beside a command", server + reviewLaunched + turnEnd, []string{"bin/rails server", "Pre-PR readability review"}, false},
 		{"waiting on its own background work", coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd, []string{"Review PR 85 cold"}, false},
 		{"waiting on its own background work, then finished", coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd + coldReviewFinished + turnEnd, nil, false},
@@ -359,7 +373,7 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 		{"stopped", classifyLaunched + classifyStopped + turnEnd, nil, false},
 		{"two lost with the last process, noticed before their launch", plansLost + plansLaunched + turnEnd, nil, false},
 		{"one of two lost", plansLaunched + strings.ReplaceAll(plansLost, `<task-id>a50c093c6ef7ecd93</task-id>\n`, "") + turnEnd, []string{"Plan review 039"}, false},
-		{"resumed after a notice written twice", intakeLaunched + intakeFinished + delivered(intakeFinished) + intakeResumed + turnEnd, []string{"Intake: todo.md triage"}, false},
+		{"resumed after a notice written twice", intakeLaunched + intakeFinished + delivered(intakeFinished, "u1") + intakeResumed + turnEnd, []string{"Intake: todo.md triage"}, false},
 		{"a line that doesn't read after a launch", reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd, nil, true},
 		{"stopped at its turn limit", reviewLaunched + unknownNotice("completed", `Agent \"Pre-PR readability review\" stopped at its 40-turn limit (partial result)`) + turnEnd, nil, false},
 		{"failed", reviewLaunched + unknownNotice("failed", `Agent \"Pre-PR readability review\" failed: Unknown error`) + turnEnd, nil, false},
@@ -367,7 +381,14 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 		{"stopped with a reason", reviewLaunched + unknownNotice("killed", `Agent \"Pre-PR readability review\" was stopped: out of memory`) + turnEnd, nil, false},
 		{"handed to another agent", reviewLaunched + unknownNotice("", `Agent \"Pre-PR readability review\" was resumed by another agent and now reports to it; its completion will not be delivered here.`) + turnEnd, nil, false},
 		{"waiting, then handed to another agent", reviewLaunched + unknownNotice("", `Agent \"Pre-PR readability review\", which was waiting on its own background work, was resumed by another agent (lead) and now reports to that agent.`) + turnEnd, nil, false},
-		{"finished, then working again", reviewLaunched + reviewFinished + unknownNotice("", `Agent \"Pre-PR readability review\" is working again: another agent (lead) sent it a message after it had stopped`) + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"finished, then working again", reviewLaunched + reviewFinished + reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"working again for two agents in turn, finishing each time", reviewLaunched + reviewFinished +
+			reviewWorkingAgain("lead") + reviewFinishedElsewhere + delivered(reviewFinishedElsewhere, "u1") +
+			reviewWorkingAgain("reviewer") + reviewFinishedElsewhere + delivered(reviewFinishedElsewhere, "u2") + turnEnd, nil, false},
+		{"working again for one agent twice", reviewLaunched + reviewFinished +
+			reviewWorkingAgain("lead") + reviewFinishedElsewhere + reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"a notice's delivery written twice", reviewLaunched + reviewFinished + delivered(reviewFinished, "u1") + delivered(reviewFinished, "u1") +
+			reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}, false},
 		{"restarted with the session", reviewLaunched + unknownNotice("", `Background agent \"Pre-PR readability review\" was restarted after the previous session ended`) + turnEnd, []string{"Pre-PR readability review"}, false},
 		{"finished before the session ended", reviewLaunched + unknownNotice("completed", `Background agent \"Pre-PR readability review\" finished before the previous session ended, but its result was never reported`) + turnEnd, nil, false},
 		{"lost with the session", reviewLaunched + unknownNotice("stopped", `Background agent \"Pre-PR readability review\" didn't finish before the previous session ended`) + turnEnd, nil, false},
