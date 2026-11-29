@@ -773,25 +773,25 @@ func (t Task) DesignInBrief() error {
 		t.ID(), andList(filled), t.ID())
 }
 
-// Answer is a spike's answer, from its records alone: the last one crew answer
-// recorded, or "" before it records one.
-func (t Task) Answer() (string, error) {
+// Conclusion is a spike's conclusion, from its records alone: the last one
+// crew conclude recorded, or "" before it records one.
+func (t Task) Conclusion() (string, error) {
 	records, err := t.Records()
 	if err != nil {
-		return "", fmt.Errorf("can't read %s's answer: %w", t.ID(), err)
+		return "", fmt.Errorf("can't read %s's conclusion: %w", t.ID(), err)
 	}
-	if r, ok := lastAnswer(records); ok {
-		return r.Answered.Answer, nil
+	if r, ok := lastConclusion(records); ok {
+		return r.Concluded.Conclusion, nil
 	}
 	return "", nil
 }
 
-// lastAnswer is the answered record that stands, if there is one: the last one
-// made. A merge of two clones' records may put a later one first, so it goes by
-// when each was made. That's to the second, and on a tie the later line wins.
-func lastAnswer(records []Record) (last Record, ok bool) {
+// lastConclusion is the concluded record that stands, if there is one: the last
+// one made. A merge of two clones' records may put a later one first, so it goes
+// by when each was made. That's to the second, and on a tie the later line wins.
+func lastConclusion(records []Record) (last Record, ok bool) {
 	for _, r := range records {
-		if r.Answered != nil && !r.At.Before(last.At) {
+		if r.Concluded != nil && !r.At.Before(last.At) {
 			last, ok = r, true
 		}
 	}

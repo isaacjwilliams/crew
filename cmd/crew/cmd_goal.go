@@ -298,18 +298,18 @@ func unsentReport(t Task) bool {
 }
 
 // reportLine is what the goal lead is told of a done spike: its recorded
-// answer, and the draft it informs. Hand-over needs an answer recorded, so a
-// done spike has one unless its ledger was edited by hand: its records since,
-// or its report before crew migrate. Then it's reported without one, never
-// with an empty one. It fails when crew can't read the answer.
+// conclusion, and the draft it informs. Hand-over needs a conclusion recorded,
+// so a done spike has one unless its ledger was edited by hand: its records
+// since, or its report before crew migrate. Then it's reported without one,
+// never with an empty one. It fails when crew can't read the conclusion.
 func reportLine(t Task) (string, error) {
-	answer, err := t.Answer()
+	conclusion, err := t.Conclusion()
 	if err != nil {
 		return "", err
 	}
-	line := fmt.Sprintf("%s reported: %s", t.ID(), answer)
-	if answer == "" {
-		line = t.ID() + " reported, with no answer recorded: read its report"
+	line := fmt.Sprintf("%s reported: %s", t.ID(), conclusion)
+	if conclusion == "" {
+		line = t.ID() + " reported, with no conclusion recorded: read its report"
 	}
 	if d := t.Get("informs"); d != "" {
 		line += "; it informs " + d
@@ -356,7 +356,7 @@ func (c *Crew) goalFollowup(g Goal) error {
 			routed = append(routed, asked{t, sum})
 		}
 		if unsentReport(t) {
-			// Sent with its answer or not at all: before crew migrate, it waits.
+			// Sent with its conclusion or not at all: before crew migrate, it waits.
 			if line, err := reportLine(t); err != nil {
 				warn("goal %s: %v; its report is sent once crew can read it", g.ID(), err)
 			} else {

@@ -24,8 +24,8 @@ import (
 // declined record. The file keeps any line that wasn't a suggestion, under the
 // head crew remember writes.
 //
-// Format 3 records each spike's answer, as crew read it from the spike's report
-// before, in an answered record. It leaves the report as it is.
+// Format 3 records each spike's conclusion, as crew read it from the spike's
+// report before, in a concluded record. It leaves the report as it is.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -76,17 +76,17 @@ func cmdMigrate(c *Crew, args []string) error {
 			fmt.Printf("%s: moved %d memory suggestion(s) into records\n", p, n)
 		}
 		if have < 3 {
-			answers := 0
+			conclusions := 0
 			for _, t := range c.tasks(p) {
-				moved, err := migrateSpikeAnswer(t)
+				moved, err := migrateSpikeConclusion(t)
 				if err != nil {
 					return fail("%s: %v", t.ID(), err)
 				}
 				if moved {
-					answers++
+					conclusions++
 				}
 			}
-			fmt.Printf("%s: recorded %d spike answer(s) from their reports\n", p, answers)
+			fmt.Printf("%s: recorded %d spike conclusion(s) from their reports\n", p, conclusions)
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
@@ -323,38 +323,38 @@ func readOldSuggestion(line string) (oldSuggestion, error) {
 	return o, nil
 }
 
-// migrateSpikeAnswer records a spike's answer as crew read it before records
-// (reportAnswer), and says whether it did. It leaves a spike that has an answer
-// recorded already, by a run cut short or by crew answer, and never changes the
-// task file.
-func migrateSpikeAnswer(t Task) (bool, error) {
+// migrateSpikeConclusion records a spike's conclusion as crew read it before
+// records (reportConclusion), and says whether it did. It leaves a spike that
+// has a conclusion recorded already, by a run cut short or by crew conclude, and
+// never changes the task file.
+func migrateSpikeConclusion(t Task) (bool, error) {
 	if t.Kind() != KindSpike {
 		return false, nil
 	}
-	answer := reportAnswer(t)
-	if answer == "" {
+	conclusion := reportConclusion(t)
+	if conclusion == "" {
 		return false, nil
 	}
 	records, err := t.readRecords()
 	if err != nil {
 		return false, err
 	}
-	if _, ok := lastAnswer(records); ok {
+	if _, ok := lastConclusion(records); ok {
 		return false, nil
 	}
 	r := newRecord("crew migrate", records)
-	r.Answered = &Answered{Answer: answer}
+	r.Concluded = &Concluded{Conclusion: conclusion}
 	return true, t.AddRecords(r)
 }
 
-// reportAnswer is a spike's answer as crew read it before records: the first
-// line of its ## Report, after "Answer:", or nothing when the report doesn't
-// start with one.
-func reportAnswer(t Task) string {
+// reportConclusion is a spike's conclusion as crew read it before records: the
+// first line of its ## Report, after "Answer:", or nothing when the report
+// doesn't start with one.
+func reportConclusion(t Task) string {
 	first, _, _ := strings.Cut(t.Section("## Report"), "\n")
-	answer, ok := strings.CutPrefix(first, "Answer:")
+	conclusion, ok := strings.CutPrefix(first, "Answer:")
 	if !ok {
 		return ""
 	}
-	return strings.TrimSpace(answer)
+	return strings.TrimSpace(conclusion)
 }

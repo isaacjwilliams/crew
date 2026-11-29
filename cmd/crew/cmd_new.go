@@ -653,16 +653,17 @@ func numberList(ns []int) string {
 	return strings.Join(s, ", ")
 }
 
-// handOverReport checks a spike's answer is recorded, so whoever reads it next
-// is sent one, and that its worktree is clean, so crew cleanup can remove it.
+// handOverReport checks a spike's conclusion is recorded, so whoever reads it
+// next is sent one, and that its worktree is clean, so crew cleanup can remove
+// it.
 func handOverReport(_ *Crew, t Task) (func() error, error) {
 	return func() error {
-		answer, err := t.Answer()
+		conclusion, err := t.Conclusion()
 		if err != nil {
 			return fail("%v", err)
 		}
-		if answer == "" {
-			return fail("%s has no answer recorded: record it with crew answer %s \"<the answer, in a line>\", then hand over again", t.ID(), t.ID())
+		if conclusion == "" {
+			return fail("%s has no conclusion recorded: record it with crew conclude %s \"<the conclusion, in a line>\", then hand over again", t.ID(), t.ID())
 		}
 		if wt := t.Worktree(); wt != "" && isDir(wt) {
 			if out, _ := git(wt, "status", "--porcelain"); out != "" {

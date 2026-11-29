@@ -85,53 +85,54 @@ func cmdLearned(c *Crew, args []string) error {
 	return nil
 }
 
-// crew answer TASK "<answer>": records a spike's answer, in a line, for the
-// lead or goal lead who owns the draft it informs. crew hand-over marks the spike done only once it has
-// one. Until then the worker may record a better one, and the last one stands;
-// once the spike is done, its answer has gone out, so this refuses.
-func cmdAnswer(c *Crew, args []string) error {
+// crew conclude TASK "<conclusion>": records a spike's conclusion, in a line,
+// for the lead or goal lead who owns the draft it informs. crew hand-over marks
+// the spike done only once it has one. Until then the worker may record a
+// better one, and the last one stands; once the spike is done, its conclusion
+// has gone out, so this refuses.
+func cmdConclude(c *Crew, args []string) error {
 	if len(args) != 2 {
-		return usage(`crew answer TASK "<answer>"`)
+		return usage(`crew conclude TASK "<conclusion>"`)
 	}
 	t, err := c.resolveTask(args[0])
 	if err != nil {
 		return err
 	}
-	answer := oneLine(args[1])
-	if answer == "" {
-		return fail("give %s's answer, in a line: an empty one tells whoever reads it nothing", t.ID())
+	conclusion := oneLine(args[1])
+	if conclusion == "" {
+		return fail("give %s's conclusion, in a line: an empty one tells whoever reads it nothing", t.ID())
 	}
 	if err := c.lock(); err != nil {
 		return err
 	}
 	// Read under the lock, so a hand-over that ran meanwhile is seen.
 	if t.Kind() != KindSpike {
-		return fail("%s is a %s: only a spike records an answer", t.ID(), t.Kind())
+		return fail("%s is a %s: only a spike records a conclusion", t.ID(), t.Kind())
 	}
 	switch st := t.Status(); {
 	case st == Done:
-		return fail("%s is done, so its answer has gone to whoever reads its report, and can't change now", t.ID())
+		return fail("%s is done, so its conclusion has gone to whoever reads its report, and can't change now", t.ID())
 	case !st.InFlight():
-		return fail("%s is '%s': a spike records its answer while it's in flight, before its hand-over", t.ID(), st)
+		return fail("%s is '%s': a spike records its conclusion while it's in flight, before its hand-over", t.ID(), st)
 	}
 	records, err := t.Records()
 	if err != nil {
 		return fail("%v", err)
 	}
-	r := newRecord("crew answer", records)
-	r.Answered = &Answered{Answer: answer}
+	r := newRecord("crew conclude", records)
+	r.Concluded = &Concluded{Conclusion: conclusion}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
-	c.commit("answer " + t.ID())
-	fmt.Printf("recorded %s's answer; hand it over with crew hand-over %s\n", t.ID(), t.ID())
+	c.commit("conclude " + t.ID())
+	fmt.Printf("recorded %s's conclusion; hand it over with crew hand-over %s\n", t.ID(), t.ID())
 	return nil
 }
 
 const learnHeading = "## Still to learn"
 
 // shownTask is a task as crew show prints it: its file, with what its records
-// hold put in their places (withLearnItems, withAnswer).
+// hold put in their places (withLearnItems, withConclusion).
 func shownTask(path string) (string, error) {
 	t := Task{Doc{path}}
 	ls, err := t.read()
@@ -141,7 +142,7 @@ func shownTask(path string) (string, error) {
 	records, unread := t.Records()
 	ls = withLearnItems(ls, learnItems(records), unread)
 	if t.Kind() == KindSpike {
-		ls = withAnswer(ls, records, unread)
+		ls = withConclusion(ls, records, unread)
 	}
 	return strings.Join(ls, "\n") + "\n", nil
 }
@@ -189,18 +190,18 @@ func withLearnItems(ls []string, learning []Item, unread error) []string {
 	return slices.Concat(ls[:start+1], body, []string{""}, ls[end:])
 }
 
-// withAnswer gives a spike's recorded answer a section of its own, ## Answer,
-// where its worker writes its report: before Automated reviews, or before Log.
-// When crew can't read the records, the section says why; a spike with no
-// answer recorded has none.
-func withAnswer(ls []string, records []Record, unread error) []string {
+// withConclusion gives a spike's recorded conclusion a section of its own,
+// ## Conclusion, where its worker writes its report: before Automated reviews,
+// or before Log. When crew can't read the records, the section says why; a
+// spike with no conclusion recorded has none.
+func withConclusion(ls []string, records []Record, unread error) []string {
 	var body string
-	r, ok := lastAnswer(records)
+	r, ok := lastConclusion(records)
 	switch {
 	case unread != nil:
-		body = "crew can't read the answer: " + unread.Error()
+		body = "crew can't read the conclusion: " + unread.Error()
 	case ok:
-		body = fmt.Sprintf("%s (recorded %s)", r.Answered.Answer, stamp(r))
+		body = fmt.Sprintf("%s (recorded %s)", r.Concluded.Conclusion, stamp(r))
 	default:
 		return ls
 	}
@@ -211,7 +212,7 @@ func withAnswer(ls []string, records []Record, unread error) []string {
 	if at < 0 {
 		at = len(ls)
 	}
-	return slices.Insert(ls, at, "## Answer", body, "")
+	return slices.Insert(ls, at, "## Conclusion", body, "")
 }
 
 // learnLines are the items as Markdown: a checkbox, ticked once the item is
