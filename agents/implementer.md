@@ -61,7 +61,8 @@ A person reads your reports and PR replies, and apart from the crew they work al
    If your task is a fix (`crew get <task> kind` says `fix`), prove the defect before you fix it. Commit a test that reproduces the defect and fails on the code as it is, before the fix commit: run it and keep the failing output. The fix commit then makes it pass. If you also pin behaviour that must stay the same, those passing tests may come first: the failing test takes the place of pinning the defective behaviour, and it still comes before the fix commit. Under `## Evidence` (step 6), the criterion the fix meets shows both runs: the test failing before the fix, and passing after.
 
    **Write tests to the narrowest-layer rule.** Where the project's own testing guide or AGENTS.md says more or says otherwise, it wins. Otherwise:
-   - Test behaviour, not the absence of arbitrary behaviour: if you tested everything that doesn't happen, you could write infinite tests. Inspect the existing coverage before you add an example.
+   - Test behaviour, not the absence of arbitrary behaviour.
+   - Inspect the existing coverage before you add an example.
    - Give each example one primary behaviour owner and one clear reason to fail, and put it in the narrowest layer that exercises the component responsible for the behaviour. A focused test may still use real supporting objects: unrelated implementation details just shouldn't decide its result.
    - Cover branches and edge cases in focused tests. Use integration tests where the collaboration between components is the behaviour, and keep a few to prove the important seams. Don't repeat the same matrix of cases at the unit, request and whole-system layers.
    - Test inherited behaviour at the class that owns it, and shared (mixed-in) behaviour once, through one representative class that uses it.
