@@ -2,7 +2,7 @@
 
 Source for a personal Claude Code agent setup: eight agent profiles (lead, goal-lead, implementer, casual-observer, brief-reviewer, reviewer, gardener, misses), the `pr-review` skill in `.claude/skills/`, the `crew` CLI (Go, in `cmd/crew/`) with its write guard, the `lead` command, fish completions, systemd units and their launchd twins for a Mac, and the lead's settings in `lead/`. This checkout becomes the public repo once the user publishes it. A person's *crew home* (`~/crew`) is a private copy of it, made by `crew setup`, which adds their ledger and pulls new versions from here with `crew upgrade`. Development happens here; a home only takes changes from upstream.
 
-Read `ARCHITECTURE.md` before any structural change. It has the design principles, the flows, and the **Contracts** table of cross-file dependencies. `SETUP.md` is the user-facing guide; `tests/README.md` explains the test harness.
+Read `ARCHITECTURE.md` before any structural change. It has the design principles, the flows, and the **Agreements** table of cross-file dependencies. `SETUP.md` is the user-facing guide; `tests/README.md` explains the test harness.
 
 ## What crew is for
 
@@ -42,6 +42,7 @@ Developing crew needs Go (see `go.mod`); running it doesn't. `tests/run.sh lint`
 CI runs every suite on each pull request and push to `main` (see `tests/README.md`), but its runner has neither claude nor fish, so lint skips their checks there: run `tests/run.sh` yourself too.
 
 - Add or update a test for every bug fix and behaviour change, in `guard.sh`, `crew-e2e.sh` or `host.sh`, or as a Go unit test for logic (front matter, settings files, the guard's table, stacks). Make sure the new test fails without the fix.
+- The guard's Contract, `contract/guard/README.md`, lists what `crew guard` promises, one obligation a line. A test that proves an obligation has a `// Contract: guard/G7` or `# Contract: guard/G7` line above it. When you change what the guard promises, change its obligation and the tests tagged for it together. `tests/run.sh contract` runs `crew contract` on the checkout, and fails on an obligation with no test or a tag that names none.
 - After changing an agent file, `claude plugin validate agents` must pass. It runs as part of `tests/run.sh lint`.
 - For changes that depend on live Claude Code behaviour (background sessions, resume, hooks firing, AGENTS.md loading), tell the user a live smoke test is needed. List exactly what to try.
 
@@ -75,7 +76,7 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - **Stacks** are derived, not declared: a task is stacked when its `base` is another task's `branch` (`parentOf`). Don't add a second marker.
   - Whether a restack is needed is computed from git (`restackReason`), never stored. `crew sync` reports it and never restacks; `crew tick` restacks through `crew restack`, which never sends the same target twice (`restack_sent`, `retarget_sent`).
   - `crew restack` only starts a fresh worker on Sonnet with the rebase or retarget to run; it never resumes the worker's conversation. The worker pushes, retargets its PR and sets `base` last, so a failed restack still shows as needed. Only `crew` writes `base_sha`.
-  - The restack note and the "Stacked tasks" / "Workflow: restack" sections of `implementer.md` are one contract; `tests/guard.sh` checks they agree.
+  - The restack note and the "Stacked tasks" / "Workflow: restack" sections of `implementer.md` must say the same thing; `tests/guard.sh` checks that they do.
 - **Worktrees** are created and removed only in `worktreeCreate`/`worktreeRemove` (`worktree.go`), for both `WORKTREE_TOOL` values (`git`, `worktrunk`). Never pass `--yes` to `wt`: unapproved repo hooks must stop the dispatch.
   - What workers may do on GitHub is spelled out in `implementer.md` ("On GitHub, you may do exactly this"). Keep it, the `allow`/`deny` rules in `worker-settings.json`, and `tests/guard.sh` in agreement.
 - **Agent profiles** stay project-agnostic.
@@ -96,7 +97,7 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - When the bump PR merges, the lead writes the release notes from `.github/release-notes.md`, for the people who run crew: what changed for them, and anything to do before or after upgrading. It checks every claim against the changes the tag will release (`git log <last tag>..<merge sha>`, and the diff), where `<merge sha>` is the full SHA of the bump PR's merge commit. It writes the notes to a file.
   - Then the lead shows the user the notes, so they can read them before tagging, and gives them the commands to run in their clone: `git fetch origin`, `git tag -a v<version> <merge sha> -F <notes file>`, `git push origin v<version>`. When their clone is on another machine, they save the notes there first. Only the user pushes the tag.
 - Update **`plans/review-findings.md`** when your change finishes one of its items: set its state there, in the same PR. "Keeping the list true" in that file says how a spike's item, which has no PR, is marked.
-- Update the **Contracts** table in `ARCHITECTURE.md` if you change anything listed there, and update every side of that contract.
+- Update the **Agreements** table in `ARCHITECTURE.md` if you change anything listed there, and update every side of that agreement.
 - Update `SETUP.md` for anything the user sees: commands, config keys, workflow.
 - Update `LEDGER.md` for ledger conventions: statuses, keys, layout.
 - Claude Code changes quickly. Before relying on a flag, a frontmatter field or a JSON shape, check https://code.claude.com/docs (for example `sub-agents`, `cli-reference`, `agent-view`, `memory`) or `claude --help`. Keep the "Assumptions to re-check" list in `ARCHITECTURE.md` current.

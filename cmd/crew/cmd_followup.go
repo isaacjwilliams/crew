@@ -517,14 +517,16 @@ const stalledNote = "Your last turn ended while this task's status still says yo
 //   - a is listed and not stopped: a stopped worker was stopped on purpose, by
 //     crew pause, say;
 //   - a isn't mid-turn, whatever other state claude agents gives it;
-//   - a isn't waiting on a background command it started, however long that
-//     runs: its status row names the command, for the user to judge;
-//   - its transcript has been quiet for stallAfter.
+//   - a isn't waiting on background work it started, however long that runs: a
+//     command or subagent its transcript says still runs, which its status row
+//     names for the user to judge, or a subagent crew can't tell has ended;
+//   - its transcript has been quiet for stallAfter. A subagent's last notice is
+//     written to it, so the quiet starts no sooner.
 func stalled(t Task, a *Agent) bool {
 	if !t.Status().WorkersTurn() || t.OpenQuestions() > 0 {
 		return false
 	}
-	if a == nil || a.State == "stopped" || a.busy() || len(a.Background) > 0 {
+	if a == nil || a.State == "stopped" || a.busy() || a.Background.waiting() {
 		return false
 	}
 	quiet, ok := a.quietFor()

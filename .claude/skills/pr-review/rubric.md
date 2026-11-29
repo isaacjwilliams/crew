@@ -36,7 +36,7 @@ Prioritize actionable findings using:
 
 - `must fix`: correctness, data loss, security, authorization, production failure, or material regression.
 - `should fix`: substantial maintainability, testing, performance, or design issue that belongs in the current work.
-- `fix later`: valid improvement outside the current completion contract.
+- `fix later`: valid improvement beyond what this change needs to be complete.
 - `nitpick`: low-impact clarity or consistency issue.
 
 For each finding:

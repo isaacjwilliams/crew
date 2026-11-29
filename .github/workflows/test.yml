@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [lint, guard, crew-e2e, host]
+        suite: [lint, contract, guard, crew-e2e, host]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

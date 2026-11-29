@@ -1,3 +1,4 @@
 #!/bin/sh
 # The PreToolUse hook the agents' settings and frontmatter run; crew guard does the work.
-exec "$(dirname "$0")/crew" guard "$@"
+# Not exec: a launcher that can't start exits 126 or 127, which wouldn't block the edit.
+"$(dirname "$0")/crew" guard "$@" || exit 2

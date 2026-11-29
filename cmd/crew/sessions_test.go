@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -219,9 +220,10 @@ const turnEnd = `{"type":"assistant","message":{"role":"assistant","content":[{"
 `
 
 // A transcript names each background command still running, by its
-// description, or its command without one; a finished or stopped one isn't
-// named. When a line doesn't read, a start can't be named, or a notice has no
-// task ID or gives one of its commands a status crew doesn't know, it names none.
+// description, or its command without one; a finished or stopped one, or one
+// lost with the session's last process, isn't named. When a line doesn't
+// read, a start can't be named, or a notice has no task ID or gives one of
+// its commands a status crew doesn't know, it names none.
 func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "s1.jsonl")
@@ -235,6 +237,7 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 		{"one started and finished", checks + turnEnd + notice("b2", "completed") + turnEnd, nil},
 		{"one of two finished", server + checks + notice("b2", "failed") + turnEnd, []string{"bin/rails server"}},
 		{"one killed", checks + notice("b2", "killed") + turnEnd, nil},
+		{"one lost with the session's last process", server + checks + notice("b1", "stopped") + turnEnd, []string{"Run the clone checks"}},
 		{"one that finished before its start was written", server + notice("b2", "failed") + checks + turnEnd, []string{"bin/rails server"}},
 		{"one stopped with TaskStop, which sends no notice", server + taskStop("b1") + turnEnd, nil},
 		{"one moved to the background at its timeout", bashCall("b3", `"command":"bin/rake db:restore","description":"Restore the backup"`, "") + turnEnd, []string{"Restore the backup"}},
@@ -252,21 +255,170 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 		{"a notice of its own with no status", server + checks + queued(`<task-id>b1</task-id>`) + turnEnd, nil},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got := backgroundCommands(path); !slices.Equal(got, c.want) {
-			t.Errorf("%s: backgroundCommands = %q; want %q", c.name, got, c.want)
+		if got := readBackground(path); !slices.Equal(got.running, c.want) || got.unsure {
+			t.Errorf("%s: readBackground = %+v; want %q", c.name, got, c.want)
 		}
 	}
-	if got := backgroundCommands(filepath.Join(dir, "none.jsonl")); got != nil {
-		t.Errorf("with no transcript: backgroundCommands = %q; want none", got)
+	if got := readBackground(filepath.Join(dir, "none.jsonl")); got.waiting() {
+		t.Errorf("with no transcript: readBackground = %+v; want nothing", got)
 	}
 }
 
-// A job whose turn ended while a background command it started still runs
-// shows as idle with what's running, on a task's row or a goal's, and isn't
+// Lines copied from real transcripts, trimmed to the fields crew reads and a
+// little more. A launch is the Agent call and the result that says it's
+// running in the background.
+const (
+	// 001-project-memory, session cbe54d07: a casual-observer launched, then
+	// finished.
+	reviewLaunched = `{"isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01FxpaT5seqmYetHrJVDrfBw","name":"Agent","input":{"subagent_type":"casual-observer","description":"Pre-PR readability review","prompt":"Review the change origin/main...HEAD in this repository"}}]}}
+{"isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01FxpaT5seqmYetHrJVDrfBw","type":"tool_result","content":[{"type":"text","text":"Async agent launched successfully."}]}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a1ec01f3f781d94df","description":"Pre-PR readability review","resolvedModel":"claude-sonnet-5-5","canReadOutputFile":true,"canContinueAgent":true}}
+`
+	reviewFinished = `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>a1ec01f3f781d94df</task-id>\n<tool-use-id>toolu_01FxpaT5seqmYetHrJVDrfBw</tool-use-id>\n<status>completed</status>\n<summary>Agent \"Pre-PR readability review\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>This agent's report was delivered to you as a message from \"a1ec01f3f781d94df\" (its SubagentHandback call). Read it there; it is not repeated here.\n</result>\n</task-notification>"}
+`
+
+	// 090-handover-needs-review, session 326045b7: a reviewer that stopped
+	// with background work of its own still running, which Claude Code queued
+	// and then attached, and later finished.
+	coldReviewLaunched = `{"isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01PFCqiu9ULsx8Ew3ebFfKyj","name":"Agent","input":{"description":"Review PR 85 cold","subagent_type":"reviewer","prompt":"Review 60e64e57..HEAD"}}]}}
+{"isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01PFCqiu9ULsx8Ew3ebFfKyj","type":"tool_result","content":[{"type":"text","text":"Async agent launched successfully."}]}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"ac591b17c448fc1f9","description":"Review PR 85 cold","resolvedModel":"claude-opus-5-5","canReadOutputFile":true,"canContinueAgent":true}}
+`
+	coldReviewWaitingNotice = `<task-notification>\n<task-id>ac591b17c448fc1f9</task-id>\n<tool-use-id>toolu_01PFCqiu9ULsx8Ew3ebFfKyj</tool-use-id>\n<status>completed</status>\n<summary>Agent \"Review PR 85 cold\" is waiting on its own background work</summary>\n<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.</note>\n<usage><subagent_tokens>66102</subagent_tokens><tool_uses>27</tool_uses><duration_ms>492472</duration_ms></usage>\n</task-notification>`
+	coldReviewWaiting       = `{"type":"queue-operation","operation":"enqueue","content":"` + coldReviewWaitingNotice + `"}
+{"isSidechain":false,"type":"attachment","uuid":"dc660bca-2558-4968-86d7-da2164e2edbb","attachment":{"type":"queued_command","prompt":"` + coldReviewWaitingNotice + `"}}
+`
+	coldReviewFinished = `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>ac591b17c448fc1f9</task-id>\n<status>completed</status>\n<summary>Agent \"Review PR 85 cold\" finished</summary>\n<usage><subagent_tokens>66645</subagent_tokens><tool_uses>27</tool_uses><duration_ms>792093</duration_ms></usage>\n</task-notification>"}
+`
+
+	// goal-002-do-next-column-done-by-thanksgiving (rolemodel), session
+	// 6d286ff7: a fork launched, finished, resumed by SendMessage, and finished
+	// again.
+	intakeLaunched = `{"isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01AkjJrjdMifnPGQTVAj1tfT","name":"Agent","input":{"description":"Intake: todo.md triage","subagent_type":"fork","prompt":"You are a fork of the goal lead."}}]}}
+{"isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01AkjJrjdMifnPGQTVAj1tfT","type":"tool_result","content":[{"type":"text","text":"Async agent launched successfully."}]}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a8fe0aadd4b3cbf2c","description":"Intake: todo.md triage","resolvedModel":"claude-opus-5-5","canReadOutputFile":true,"canContinueAgent":true}}
+`
+	intakeFinished = `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>a8fe0aadd4b3cbf2c</task-id>\n<tool-use-id>toolu_01AkjJrjdMifnPGQTVAj1tfT</tool-use-id>\n<status>completed</status>\n<summary>Agent \"Intake: todo.md triage\" finished</summary>\n<result>Task 150 (todo.md triage): intake is done, nothing parked, ready for plan review.</result>\n<usage><subagent_tokens>161894</subagent_tokens><tool_uses>27</tool_uses><duration_ms>322965</duration_ms></usage>\n</task-notification>"}
+`
+	intakeResumed = `{"isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01QetyR3RER2nV79RKyvMq1P","name":"SendMessage","input":{"to":"a8fe0aadd4b3cbf2c","summary":"Revise 150 brief per plan review","message":"Plan review of 150 came back. Revise the brief."}}]}}
+{"isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01QetyR3RER2nV79RKyvMq1P","type":"tool_result","content":[{"type":"text","text":"{\"success\":true,\"message\":\"Resuming agent a8fe0aa\",\"resumedAgentId\":\"a8fe0aadd4b3cbf2c\"}"}]}]},"toolUseResult":{"success":true,"message":"Resuming agent a8fe0aa","resumedAgentId":"a8fe0aadd4b3cbf2c","revivedAgentId":"a8fe0aadd4b3cbf2c","pin":{"id":"a8fe0aadd4b3cbf2c","name":"a8fe0aadd4b3cbf2c","ref":"8dad60"}}}
+`
+	intakeFinishedAgain = `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>a8fe0aadd4b3cbf2c</task-id>\n<tool-use-id>toolu_01QetyR3RER2nV79RKyvMq1P</tool-use-id>\n<status>completed</status>\n<summary>Agent \"Intake: todo.md triage\" finished</summary>\n<result>I revised the 150 brief for all three plan-review findings; nothing is parked.</result>\n<usage><subagent_tokens>180439</subagent_tokens><tool_uses>5</tool_uses><duration_ms>154645</duration_ms></usage>\n</task-notification>"}
+`
+
+	// goal-001-part-1-of-the-next-version-design-review, session 41011811: a
+	// session resumed after its last process exited, whose first line is the
+	// notice that two plan reviews it had launched were lost with it.
+	plansLost = `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>a35b83294842636f9</task-id>\n<task-id>a50c093c6ef7ecd93</task-id>\n<status>failed</status>\n<summary>2 background agents didn't finish before the previous session ended: \"Plan review 038\" (a35b83294842636f9), \"Plan review 039\" (a50c093c6ef7ecd93).</summary>\n<note>They were running when the previous Claude Code process exited and did not complete. Their in-process state was lost. Check each agent's worktree/output for partial work before assuming the tasks landed.</note>\n</task-notification>"}
+`
+	plansLaunched = `{"isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_017WQKqg9qttYZU7wrEkszwb","name":"Agent","input":{"description":"Plan review 038","subagent_type":"plan-reviewer","prompt":"tasks/038.md"}}]}}
+{"isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_017WQKqg9qttYZU7wrEkszwb","type":"tool_result","content":[{"type":"text","text":"Async agent launched successfully."}]}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a35b83294842636f9","description":"Plan review 038"}}
+{"isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01M5N9DuCyhUQwJFhaq6Nmtn","name":"Agent","input":{"description":"Plan review 039","subagent_type":"plan-reviewer","prompt":"tasks/039.md"}}]}}
+{"isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01M5N9DuCyhUQwJFhaq6Nmtn","type":"tool_result","content":[{"type":"text","text":"Async agent launched successfully."}]}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a50c093c6ef7ecd93","description":"Plan review 039"}}
+`
+
+	// crew's lead, session 5f162254: a subagent the lead stopped.
+	classifyLaunched = `{"isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01DzoNeJqcgKDu4ohincBY9V","name":"Agent","input":{"description":"Classify test-review outcomes","subagent_type":"general-purpose","model":"sonnet","prompt":"Classify what each review run contributed."}}]}}
+{"isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01DzoNeJqcgKDu4ohincBY9V","type":"tool_result","content":[{"type":"text","text":"Async agent launched successfully."}]}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a6b5761e87eb89cb6","description":"Classify test-review outcomes"}}
+`
+	classifyStopped = `{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>a6b5761e87eb89cb6</task-id>\n<tool-use-id>toolu_01DzoNeJqcgKDu4ohincBY9V</tool-use-id>\n<status>killed</status>\n<summary>Agent \"Classify test-review outcomes\" was stopped by Claude</summary>\n</task-notification>"}
+`
+)
+
+// delivered is a queued line's task notification as Claude Code delivers it, a
+// prompt of its own on the line with uuid.
+func delivered(queuedLine, uuid string) string {
+	var l struct{ Content string }
+	json.Unmarshal([]byte(queuedLine), &l)
+	b, _ := json.Marshal(map[string]any{"type": "user", "uuid": uuid, "message": map[string]any{"role": "user", "content": l.Content}})
+	return string(b) + "\n"
+}
+
+// reviewWorkingAgain is the notice Claude Code queues when another agent, by,
+// sends the finished review a message, which starts it again;
+// reviewFinishedElsewhere, the one it queues when that run finishes, whose
+// result goes to the other agent. They're from Claude Code 2.1.328's source:
+// no transcript here holds one.
+func reviewWorkingAgain(by string) string {
+	return queued(`<task-id>a1ec01f3f781d94df</task-id>\n<summary>Agent \"Pre-PR readability review\" is working again: another agent (` + by + `) sent it a message after it had stopped</summary>`)
+}
+
+var reviewFinishedElsewhere = queued(`<task-id>a1ec01f3f781d94df</task-id>\n<summary>Agent \"Pre-PR readability review\" finished</summary>`)
+
+// A transcript names each background subagent still running by its Agent
+// call's description, from its launch, or its resume by SendMessage, to its
+// next notice that its run ended: it finished, failed, was stopped, was lost
+// with the session's last process, or now reports to another agent. A notice
+// is read once however many times it's written, but the same notice sent
+// again is read again. A notice that it waits on its own background work
+// doesn't end it, and one that it's working again starts another run. When
+// crew can't tell whether a subagent it launched still runs, it's unsure; when
+// it can't follow a command, it's unsure only while a subagent runs.
+func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	server := background("b1", "bin/rails server")
+	unknownNotice := func(status, summary string) string {
+		return queued(`<task-id>a1ec01f3f781d94df</task-id>\n<status>` + status + `</status>\n<summary>` + summary + `</summary>`)
+	}
+	for _, c := range []struct {
+		name, transcript string
+		want             []string
+		unsure           bool
+	}{
+		{"launched", reviewLaunched + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"launched and finished", reviewLaunched + turnEnd + reviewFinished + turnEnd, nil, false},
+		{"finished, delivered as a prompt", reviewLaunched + turnEnd + delivered(reviewFinished, "u1") + turnEnd, nil, false},
+		{"finished, then working again, delivered with no uuid", reviewLaunched + turnEnd + delivered(reviewFinished, "") +
+			delivered(reviewWorkingAgain("lead"), "") + turnEnd, nil, true},
+		{"finished, queued and delivered with no uuid", reviewLaunched + reviewFinished + delivered(reviewFinished, "") + turnEnd, nil, false},
+		{"beside a command", server + reviewLaunched + turnEnd, []string{"bin/rails server", "Pre-PR readability review"}, false},
+		{"waiting on its own background work", coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd, []string{"Review PR 85 cold"}, false},
+		{"waiting on its own background work, then finished", coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd + coldReviewFinished + turnEnd, nil, false},
+		{"finished, then resumed by SendMessage", intakeLaunched + intakeFinished + intakeResumed + turnEnd, []string{"Intake: todo.md triage"}, false},
+		{"resumed and finished again", intakeLaunched + intakeFinished + intakeResumed + intakeFinishedAgain + turnEnd, nil, false},
+		{"stopped", classifyLaunched + classifyStopped + turnEnd, nil, false},
+		{"two lost with the last process, noticed before their launch", plansLost + plansLaunched + turnEnd, nil, false},
+		{"one of two lost", plansLaunched + strings.ReplaceAll(plansLost, `<task-id>a50c093c6ef7ecd93</task-id>\n`, "") + turnEnd, []string{"Plan review 039"}, false},
+		{"resumed after a notice written twice", intakeLaunched + intakeFinished + delivered(intakeFinished, "u1") + intakeResumed + turnEnd, []string{"Intake: todo.md triage"}, false},
+		{"a line that doesn't read after a launch", reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd, nil, true},
+		{"stopped at its turn limit", reviewLaunched + unknownNotice("completed", `Agent \"Pre-PR readability review\" stopped at its 40-turn limit (partial result)`) + turnEnd, nil, false},
+		{"failed", reviewLaunched + unknownNotice("failed", `Agent \"Pre-PR readability review\" failed: Unknown error`) + turnEnd, nil, false},
+		{"stopped with no reason", reviewLaunched + unknownNotice("killed", `Agent \"Pre-PR readability review\" was stopped`) + turnEnd, nil, false},
+		{"stopped with a reason", reviewLaunched + unknownNotice("killed", `Agent \"Pre-PR readability review\" was stopped: out of memory`) + turnEnd, nil, false},
+		{"handed to another agent", reviewLaunched + unknownNotice("", `Agent \"Pre-PR readability review\" was resumed by another agent and now reports to it; its completion will not be delivered here.`) + turnEnd, nil, false},
+		{"waiting, then handed to another agent", reviewLaunched + unknownNotice("", `Agent \"Pre-PR readability review\", which was waiting on its own background work, was resumed by another agent (lead) and now reports to that agent.`) + turnEnd, nil, false},
+		{"finished, then working again", reviewLaunched + reviewFinished + reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"working again for two agents in turn, finishing each time", reviewLaunched + reviewFinished +
+			reviewWorkingAgain("lead") + reviewFinishedElsewhere + delivered(reviewFinishedElsewhere, "u1") +
+			reviewWorkingAgain("reviewer") + reviewFinishedElsewhere + delivered(reviewFinishedElsewhere, "u2") + turnEnd, nil, false},
+		{"working again for one agent twice", reviewLaunched + reviewFinished +
+			reviewWorkingAgain("lead") + reviewFinishedElsewhere + reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"a notice's delivery written twice", reviewLaunched + reviewFinished + delivered(reviewFinished, "u1") + delivered(reviewFinished, "u1") +
+			reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"restarted with the session", reviewLaunched + unknownNotice("", `Background agent \"Pre-PR readability review\" was restarted after the previous session ended`) + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"finished before the session ended", reviewLaunched + unknownNotice("completed", `Background agent \"Pre-PR readability review\" finished before the previous session ended, but its result was never reported`) + turnEnd, nil, false},
+		{"lost with the session", reviewLaunched + unknownNotice("stopped", `Background agent \"Pre-PR readability review\" didn't finish before the previous session ended`) + turnEnd, nil, false},
+		{"a notice of it with a summary crew doesn't know", reviewLaunched + unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil, true},
+		{"a launch with no description", strings.ReplaceAll(reviewLaunched, `"description":"Pre-PR readability review",`, "") + turnEnd, nil, true},
+		{"a resume of a subagent it didn't launch", intakeResumed + turnEnd, nil, true},
+		{"a notice with no task ID, beside a launch", reviewLaunched + queued(`<status>completed</status>`) + turnEnd, nil, true},
+		{"a notice with no task ID, after a finish", reviewLaunched + reviewFinished + queued(`<status>completed</status>`) + turnEnd, nil, false},
+		{"a command's notice of a status crew doesn't know, beside a launch", reviewLaunched + server + notice("b1", "paused") + turnEnd, nil, true},
+		{"a command's notice of a status crew doesn't know, after a finish", reviewLaunched + reviewFinished + server + notice("b1", "paused") + turnEnd, nil, false},
+		{"a subagent's own subagent", strings.ReplaceAll(reviewLaunched, `"isSidechain":false`, `"isSidechain":true`) + turnEnd, nil, false},
+		{"a notice of a subagent it didn't launch", unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil, false},
+	} {
+		os.WriteFile(path, []byte(c.transcript), 0o644)
+		if got := readBackground(path); !slices.Equal(got.running, c.want) || got.unsure != c.unsure {
+			t.Errorf("%s: readBackground = %+v; want %q, unsure %v", c.name, got, c.want, c.unsure)
+		}
+	}
+}
+
+// A job whose turn ended while a background command or subagent it started
+// still runs shows as idle with how many are running, on a task's row or a
+// goal's, and isn't
 // busy: it isn't counted against MAX_WORKERS. One that can't be read so
 // shows as it did before: with no process, listed as anything but working, or
 // with no transcript.
-func TestAJobWaitingOnItsBackgroundCommand(t *testing.T) {
+func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 	waiting := background("b1", "bin/rails server") + turnEnd
 	claudeListing(t, `{"id":"waits","state":"working","pid":4242,"status":"busy","sessionId":"waits-s"},
 {"id":"two","state":"working","pid":4242,"status":"busy","sessionId":"two-s"},
@@ -275,11 +427,15 @@ func TestAJobWaitingOnItsBackgroundCommand(t *testing.T) {
 {"id":"asks","state":"blocked","pid":4242,"status":"busy","sessionId":"asks-s"},
 {"id":"mid","state":"working","pid":4242,"status":"busy","sessionId":"mid-s"},
 {"id":"shell","state":"working","pid":4242,"status":"busy","sessionId":"shell-s"},
-{"id":"none","state":"working","pid":4242,"status":"busy","sessionId":"none-s"}`, map[string]string{
+{"id":"none","state":"working","pid":4242,"status":"busy","sessionId":"none-s"},
+{"id":"agent","state":"working","pid":4242,"status":"busy","sessionId":"agent-s"},
+{"id":"unnamed","state":"working","pid":4242,"status":"busy","sessionId":"unnamed-s"}`, map[string]string{
 		"waits-s": waiting, "two-s": background("b1", "bin/rails server") + background("b2", "npm run dev") + turnEnd,
 		"gone-s": waiting, "done-s": waiting, "asks-s": waiting,
-		"mid-s":   waiting + `{"type":"user","message":{"role":"user","content":"New input"}}` + "\n",
-		"shell-s": `{"type":"system","subtype":"turn_duration"}` + "\n",
+		"mid-s":     waiting + `{"type":"user","message":{"role":"user","content":"New input"}}` + "\n",
+		"shell-s":   `{"type":"system","subtype":"turn_duration"}` + "\n",
+		"agent-s":   reviewLaunched + background("b2", "npm run dev") + turnEnd,
+		"unnamed-s": strings.ReplaceAll(reviewLaunched, `"description":"Pre-PR readability review",`, "") + turnEnd,
 	})
 	c := &Crew{Home: t.TempDir()}
 	for _, job := range []string{"waits", "mid"} {
@@ -291,8 +447,9 @@ func TestAJobWaitingOnItsBackgroundCommand(t *testing.T) {
 		t.Errorf("runningWorkers = %d; want 1, the worker mid-turn and not the one waiting", n)
 	}
 	for job, want := range map[string]string{
-		"waits": "idle (bin/rails server)", "two": "idle (bin/rails server, npm run dev)",
+		"waits": "idle, 1 bg task", "two": "idle, 2 bg tasks",
 		"gone": "idle", "done": "done", "asks": "blocked", "mid": "working", "shell": "idle, background task running", "none": "working",
+		"agent": "idle, 2 bg tasks", "unnamed": "idle, background task running",
 	} {
 		if got := as.jobState(job); got != want {
 			t.Errorf("%s: state %q; want %q", job, got, want)
@@ -301,12 +458,15 @@ func TestAJobWaitingOnItsBackgroundCommand(t *testing.T) {
 	if as.jobBusy("waits") || !as.jobBusy("mid") || !as.jobBusy("none") {
 		t.Errorf("busy: waiting %v, mid-turn %v, with no transcript %v; want false, true, true", as.jobBusy("waits"), as.jobBusy("mid"), as.jobBusy("none"))
 	}
-	if got := goalFields(goalReport{Goal: Goal{docWith(t, "---\nstatus: running\n---\n")}, Lead: *as.find("waits")})[workerField].text; got != "idle (bin/rails server)" {
+	if got := goalFields(goalReport{Goal: Goal{docWith(t, "---\nstatus: running\n---\n")}, Lead: *as.find("waits")})[workerField].text; got != "idle, 1 bg task" {
 		t.Errorf("a goal lead waiting on its background command shows as %q", got)
 	}
+	if got, want := texts(backgroundNotes(*as.find("agent"))), []string{"in the background: Pre-PR readability review", "in the background: npm run dev"}; !slices.Equal(got, want) {
+		t.Errorf("a job waiting on a subagent and a command has the notes %q; want %q", got, want)
+	}
 	for _, job := range []string{"gone", "done", "asks", "shell"} {
-		if b := as.find(job).Background; b != nil {
-			t.Errorf("%s: Background = %q; want none", job, b)
+		if b := as.find(job).Background; b.waiting() {
+			t.Errorf("%s: Background = %+v; want none", job, b)
 		}
 	}
 }

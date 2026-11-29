@@ -17,11 +17,16 @@ w() {
   local exp=$1 role=$2 dir=$3 p=$4 pd=${5:-} json out rc got
   json=$(jq -n --arg p "$p" --arg d "$dir" '{cwd:$d,tool_input:{file_path:$p}}')
   out=$(printf '%s' "$json" | CLAUDE_PROJECT_DIR=$pd CREW_HOME=$L "$G" "$role" 2>&1); rc=$?
-  got=$([[ $rc == 0 ]] && echo allow || echo block)
+  case $rc in 0) got=allow ;; 2) got=block ;; *) got="exit $rc" ;; esac
   check "$role [$exp, got $got]: $p (cwd $dir)${out:+ → $out}" "[[ $got == $exp ]]"
 }
 
 # --- write guard
+# Contract: guard/G1
+# Contract: guard/G4
+# Contract: guard/G14
+# Contract: guard/G15
+# Contract: guard/G16
 w allow worker "$W" "$W/src/a.ts"
 w allow worker "$W" "src/rel.ts"
 w block worker "$W" "$M/src/a.ts"
@@ -34,11 +39,15 @@ w allow lead "$M" "$L/projects/p/tasks/001-x.md"
 w block gardener "$W" "$W/a"
 w allow gardener "$W" "$L/projects/p/proposals/x.md"
 # --- only the lead edits a project's memory; the others suggest with crew remember
+# Contract: guard/G9
+# Contract: guard/G12
 w block worker "$W" "$L/projects/p/memory.md"
 w block gardener "$W" "$L/projects/p/memory.md"
 w block worker "$W" "$L/projects/p/Memory.md"
 w allow lead "$M" "$L/projects/p/memory.md"
 # --- no agent edits a project's MCP servers, which every lead starts without asking; the user does
+# Contract: guard/G10
+# Contract: guard/G12
 for role in worker gardener lead; do
   w block $role "$M" "$L/projects/p/mcp.json"
   w block $role "$M" "$L/projects/p/mcp.local.json"
@@ -46,21 +55,36 @@ done
 w block worker "$W" "$L/projects/p/MCP.json"
 w allow lead "$M" "$L/projects/p/tasks/mcp.json"   # only the project's own file, not one of that name in a task folder
 # --- no agent edits records or the ledger's format: only crew commands write them
+# Contract: guard/G11
 for role in worker gardener lead; do
   w block $role "$M" "$L/projects/p/tasks/001-x.records.jsonl"
   w block $role "$M" "$L/projects/p/ledger-format"
 done
-out=$(jq -n --arg p "$L/projects/p/tasks/001-x.records.jsonl" --arg d "$M" '{cwd:$d,tool_input:{file_path:$p}}' | CREW_HOME=$L "$G" worker 2>&1)
-check "the guard names the crew commands that write still-to-learn records" '[[ $out == *"crew to-learn TASK"*"crew learned TASK ITEM"* ]]'
+out=$(jq -n --arg p "$L/projects/p/tasks/001-x.records.jsonl" --arg d "$M" '{cwd:$d,tool_input:{file_path:$p}}' | CREW_HOME=$L "$G" worker 2>&1 >/dev/null)
+check "the guard names, on stderr, the crew commands that write still-to-learn records" '[[ $out == *"crew to-learn TASK"*"crew learned TASK ITEM"* ]]'
 # --- a path is judged by where it leads, and one that can't be worked out is blocked
+# Contract: guard/G6
+# Contract: guard/G7
 ln -s "$L/bin" "$W/into-home"; ln -s "$L/projects" "$SB/ledger-link"; ln -s loop "$W/loop"
 w block worker "$W" "$W/into-home/crew"
 w allow lead "$M" "$SB/ledger-link/p/tasks/001-x.md"
 w block worker "$W" "$W/loop/a.ts"
+w block worker "$W" "into-home/../bin/crew"       # relative: the .. applies where the link leads, the home's bin/
+w allow lead "$SB" "ledger-link/../projects/p/tasks/001-x.md"
+# Contract: guard/G1
+# Contract: guard/G3
 printf '{not json' | CREW_HOME=$L "$G" lead >/dev/null 2>&1; rc=$?
 check "hook input that isn't JSON blocks (rc=$rc)" "[[ $rc == 2 ]]"
+# --- every role may write in each scratch directory the guard lists
+# Contract: guard/G13
+for role in lead worker gardener; do
+  for d in "$SB/tmpdir" /tmp "$HOME/.claude/jobs" "$HOME/.claude/plans" "$SB/job"; do
+    TMPDIR=$SB/tmpdir CLAUDE_JOB_DIR=$SB/job w allow $role "$W" "$d/notes.md"
+  done
+done
 
 # --- in the crew home, only the state paths (the ledger) take edits, for every role
+# Contract: guard/G8
 for r in lead worker gardener; do
   d=$W; [[ $r == worker ]] || d=$M
   w allow $r "$d" "$L/projects/p/tasks/1.md"
@@ -75,12 +99,38 @@ run_suites=$(sed -n 's/.*suites=(\([^)]*\)).*/\1/p' "$REPO_DIR/tests/run.sh" | x
 ci_suites=$(sed -n 's/^ *suite: \[\(.*\)\]$/\1/p' "$REPO_DIR/.github/workflows/test.yml" | tr , ' ' | xargs)
 check "CI runs the suites tests/run.sh runs (run.sh: $run_suites; CI: $ci_suites)" '[[ $ci_suites == "$run_suites" ]]'
 
+# Contract: guard/G1
+# Contract: guard/G2
 printf '{}' | CREW_HOME=$L "$G" bash >/dev/null 2>&1; rc=$?
 check "unknown role blocks (rc=$rc)" "[[ $rc == 2 ]]"
+printf '{}' | CREW_HOME=$L "$G" >/dev/null 2>&1; rc=$?
+check "no role blocks (rc=$rc)" "[[ $rc == 2 ]]"
 # --- every hook in the agent files passes a role the guard accepts, and none hooks Bash
+# Contract: guard/G18
 roles=$(grep -ho 'crew-guard" [a-z]*' "$REPO_DIR"/agents/*.md | awk '{print $2}' | sort -u | tr '\n' ' ')
 check "agent hooks use guard roles ($roles)" "[[ '$roles' == 'gardener lead worker ' ]]"
 check "no agent hooks Bash" "! grep -q 'matcher: \"Bash\"' $REPO_DIR/agents/*.md"
+# role_of AGENT: the role the guard knows an agent by.
+role_of() { case $1 in lead|goal-lead) echo lead ;; implementer) echo worker ;; gardener|misses) echo gardener ;; *) echo "(no role known for $1)" ;; esac; }
+# Each agent with file tools (a tools: line naming Write or Edit, or none, which grants them all) has
+# exactly this hooks block, with its own role: the guard runs before Edit, Write and NotebookEdit, and
+# nothing else is hooked. A new such agent fails until role_of knows it.
+for f in "$REPO_DIR"/agents/*.md; do
+  a=$(basename "$f" .md)
+  fm=$(awk 'NR > 1 && /^---$/ {exit} {print}' "$f")
+  tools=$(grep '^tools:' <<<"$fm")
+  [[ -z $tools || $tools == *Write* || $tools == *Edit* ]] || continue
+  r=$(role_of "$a")
+  # shellcheck disable=SC2034  # read inside the check string
+  want="hooks:
+  PreToolUse:
+    - matcher: \"Edit|Write|NotebookEdit\"
+      hooks:
+        - type: command
+          command: '\"\${CREW_HOME:-\$HOME/crew}/bin/crew-guard\" $r'"
+  got=$(awk '/^hooks:/ {h = 1} h && /^[^ ]/ && !/^hooks:/ {h = 0} h' <<<"$fm")
+  check "$a's frontmatter hooks Edit, Write and NotebookEdit to crew-guard as $r, and nothing else" "[[ \$got == \"\$want\" ]]"
+done
 # --- the lead and workers inherit every tool, MCP servers included, so their settings carry the guard
 #     too: settings hooks also fire for the subagents they spawn, which their frontmatter hooks don't cover.
 A=$REPO_DIR/agents; C=$REPO_DIR/config; LS=$REPO_DIR/lead/.claude/settings.json
@@ -93,18 +143,18 @@ s() {
   cmd=$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Edit|Write|NotebookEdit") | .hooks[0].command' "$f")
   json=$(jq -n --arg p "$p" --arg d "$W" '{cwd:$d,tool_input:{file_path:$p}}')
   printf '%s' "$json" | CLAUDE_PROJECT_DIR=$W CREW_HOME=$L bash -c "$cmd" >/dev/null 2>&1; rc=$?
-  got=$([[ $rc == 0 ]] && echo allow || echo block)
+  case $rc in 0) got=allow ;; 2) got=block ;; *) got="exit $rc" ;; esac
   check "${f#"$REPO_DIR"/} hook [$exp, got $got]: $p" "[[ $got == $exp ]]"
 }
+# Contract: guard/G18
 s allow worker "$W/src/a.ts"
 s block worker "$M/src/a.ts"
 s allow lead "$L/projects/p/tasks/001-x.md"
 s block lead "$W/src/a.ts"
-for f in lead:lead implementer:worker goal-lead:lead; do
-  a=${f%:*} r=${f#*:}
+for a in lead implementer goal-lead; do
+  r=$(role_of "$a")
   check "$a has no tools allowlist (it would hide the repo's MCP servers)" "! grep -q '^tools:' $A/$a.md"
   check "$a disallows EnterWorktree and ExitWorktree" "grep '^disallowedTools:' $A/$a.md | grep -q 'EnterWorktree, ExitWorktree'"
-  check "$a's frontmatter runs crew-guard as $r" "grep -q 'bin/crew-guard\" $r.\$' $A/$a.md"
   sf=$C/worker-settings.json; [[ $r == lead ]] && sf=$LS
   for g in lead implementer gardener misses goal-lead; do
     check "${sf#"$REPO_DIR"/} denies Agent($g)" "jq -e >/dev/null '.permissions.deny | index(\"Agent($g)\")' $sf"
@@ -139,7 +189,6 @@ check "the gardener's allow list is the read-only one, plus crew remember and cr
   "[[ \$(jq -c --argjson g '$GARDENER_CREW' '.permissions.allow - \$g' $C/gardener-settings.json) == \"\$(jq -c .permissions.allow $C/readonly-settings.json)\" ]]"
 # --- the misses agent: the gardener's powers, its own job
 MS=$A/misses.md
-check "misses.md runs crew-guard as the gardener" "grep -q 'bin/crew-guard\" gardener.\$' $MS"
 check "misses.md names the four places a miss is fixed" \
   "grep -q \"The repo's AGENTS.md\" $MS && grep -q 'A lint rule' $MS && grep -q '~/.claude/CLAUDE.md' $MS && grep -q \"Crew's review rubric\" $MS"
 check "misses.md sorts each comment, and what review already raised isn't a miss" \
