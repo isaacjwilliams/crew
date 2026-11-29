@@ -14,7 +14,7 @@ import (
 
 // crew followup TASK [--fresh] [--note TEXT]
 func cmdFollowup(c *Crew, args []string) error {
-	if err := need("claude"); err != nil {
+	if err := c.tools.need("claude"); err != nil {
 		return err
 	}
 	var arg, note string

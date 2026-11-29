@@ -452,14 +452,14 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 func (c *Crew) readTaskPRs(p *Project, t Task) (*gitHubPR, *gitHubPR, error) {
 	var onGitHub, parentOnGitHub *gitHubPR
 	if t.PR() != "" {
-		read, err := readPR(p.Repo(), t.PR())
+		read, err := p.readPR(t.PR())
 		if err != nil {
 			return nil, nil, fail("couldn't read the PR: gh pr view %s failed", t.PR())
 		}
 		onGitHub = &read
 	}
 	if parent, ok := c.branches(p.Name).parentOf(t); ok && parent.Status().InFlight() && parent.PR() != "" {
-		read, err := readPR(p.Repo(), parent.PR())
+		read, err := p.readPR(parent.PR())
 		if err != nil {
 			return nil, nil, fail("couldn't read %s's PR: gh pr view %s failed", parent.ID(), parent.PR())
 		}
@@ -653,12 +653,17 @@ func numberList(ns []int) string {
 	return strings.Join(s, ", ")
 }
 
-// handOverReport checks a spike's report is in, so whoever reads it next finds
-// an answer, and that its worktree is clean, so crew cleanup can remove it.
+// handOverReport checks a spike's conclusion is recorded, so whoever reads it
+// next is sent one, and that its worktree is clean, so crew cleanup can remove
+// it.
 func handOverReport(_ *Crew, t Task) (func() error, error) {
 	return func() error {
-		if t.Answer() == "" {
-			return fail("## Report must start with a line 'Answer: <the answer, in a line>'; write the report, then hand over again")
+		conclusion, err := t.Conclusion()
+		if err != nil {
+			return fail("%v", err)
+		}
+		if conclusion == "" {
+			return fail("%s has no conclusion recorded: record it with crew conclude %s \"<the conclusion, in a line>\", then hand over again", t.ID(), t.ID())
 		}
 		if wt := t.Worktree(); wt != "" && isDir(wt) {
 			if out, _ := git(wt, "status", "--porcelain"); out != "" {

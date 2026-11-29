@@ -1,0 +1,122 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+// The URL of the task's PR on the fake GitHub.
+const testPR = "https://github.com/o/r/pull/12"
+
+// sync runs crew sync on project p and gives back what it printed.
+func (f testCrew) sync(t *testing.T) string {
+	t.Helper()
+	said := watchTerminal(t)
+	err := cmdSync(f.Crew, []string{"--project", "p"})
+	out := said()
+	f.unlock()
+	if err != nil {
+		t.Fatalf("sync failed: %v\n%s", err, out)
+	}
+	return out
+}
+
+// prOpen is the task's PR, open and approved, waiting to merge into main.
+func prOpen() fakePR {
+	return fakePR{URL: testPR, Branch: testBranch, State: "OPEN", ReviewDecision: "APPROVED", Base: "main", Mergeable: "MERGEABLE"}
+}
+
+func TestSyncMarksAMergedPRsTaskMerged(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "status: pr-open", "pr: "+testPR)
+	merged := prOpen()
+	merged.State = "MERGED"
+	f.fakes.gh.PRs = []fakePR{merged}
+	out := f.sync(t)
+	if want := "001-task: merged (run 'crew cleanup 001-task')"; !strings.Contains(out, want) {
+		t.Errorf("sync said %q, want %q", out, want)
+	}
+	if task.Status() != Merged || task.Get("pr_state") != "merged" || lastLog(task) != "PR merged" {
+		t.Errorf("the task is %s, its PR %q, its Log ending %q; want merged, merged and PR merged", task.Status(), task.Get("pr_state"), lastLog(task))
+	}
+}
+
+func TestSyncRecordsAnOpenPRsState(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "status: pr-open", "pr: "+testPR)
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	f.sync(t)
+	for key, want := range map[string]string{
+		"status": "pr-open", "pr_state": "open, approved", "pr_base": "main", "ci_state": "", "mergeable": "", "merge_state": "clean",
+	} {
+		if got := task.Get(key); got != want {
+			t.Errorf("%s is %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestSyncFindsAMissingPRByItsBranch(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	out := f.sync(t)
+	if want := "001-task: found PR " + testPR; !strings.Contains(out, want) {
+		t.Errorf("sync said %q, want %q", out, want)
+	}
+	if task.PR() != testPR || task.Get("pr_state") != "open, approved" {
+		t.Errorf("the task's PR is %q, %q; want %s, open, approved", task.PR(), task.Get("pr_state"), testPR)
+	}
+}
+
+func TestSyncSaysWhenGitHubCantBeRead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "status: pr-open", "pr: "+testPR)
+	f.fakes.gh.Down = true
+	out := f.sync(t)
+	if want := "001-task: couldn't read " + testPR; !strings.Contains(out, want) {
+		t.Errorf("sync said %q, want %q", out, want)
+	}
+	if task.Status() != PROpen || task.Get("pr_state") != "" {
+		t.Errorf("the task is %s with its PR %q, want pr-open and nothing recorded", task.Status(), task.Get("pr_state"))
+	}
+}
+
+// A child stacked on the task needs a restack once the task's branch moves on
+// origin. Sync says so, and leaves the child's branch and base_sha as they are.
+func TestSyncReportsAStackedChildWhoseParentMoved(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t)
+	g := gitRepo{t, f.repo}
+	parentTip := g.git("rev-parse", "origin/"+testBranch)
+	g.git("checkout", "-q", "-b", "agent/child", "origin/"+testBranch)
+	childTip := g.commit("child's work", "child.txt", "child\n")
+	child := reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: working", "base: "+testBranch, "branch: agent/child", "base_sha: "+parentTip)
+	if out := f.sync(t); strings.Contains(out, "restack") {
+		t.Errorf("sync said %q before the parent moved, want no restack", out)
+	}
+	f.pushFromElsewhere(t, testBranch, "parent.txt", "more\n")
+	out := f.sync(t)
+	if want := "002-child: needs a restack, 001-task moved"; !strings.Contains(out, want) {
+		t.Errorf("sync said %q, want %q", out, want)
+	}
+	if child.Get("base_sha") != parentTip || g.git("rev-parse", "agent/child") != childTip {
+		t.Errorf("the child's base_sha is %s and its tip %s, want %s and %s as they were", child.Get("base_sha"), g.git("rev-parse", "agent/child"), parentTip, childTip)
+	}
+}
+
+// A task handed over before its branch touched a sensitive path is raised to
+// high risk once someone else pushes that change: sync fetches to see it.
+func TestSyncRaisesTheRiskOfAChangeToASensitivePath(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.setting(t, "SENSITIVE_PATHS=config/auth.yml")
+	task := f.task(t, "status: pr-open", "pr: "+testPR, "risk: low")
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	f.pushFromElsewhere(t, testBranch, "config/auth.yml", "secret: x\n")
+	out := f.sync(t)
+	if want := "001-task: risk → high: touches config/auth.yml"; !strings.Contains(out, want) {
+		t.Errorf("sync said %q, want %q", out, want)
+	}
+	if task.Risk() != RiskHigh || lastLog(task) != "risk → high: touches config/auth.yml" {
+		t.Errorf("the task's risk is %q and its Log ends %q, want high and the raise", task.Risk(), lastLog(task))
+	}
+}

@@ -84,7 +84,7 @@ func (c *Crew) agents() Agents {
 // a string or not at all, so a field whose type changes in a later Claude Code
 // loses only that field, not every entry.
 func (c *Crew) listAgents() (Agents, error) {
-	out, err := c.claude("agents", "--json", "--all").Output()
+	out, err := c.tools.output(c.claude("agents", "--json", "--all"))
 	if err != nil {
 		return Agents{}, fail("couldn't list the sessions with claude agents: %v", err)
 	}
@@ -675,7 +675,7 @@ func (c *Crew) stopJob(job string) bool { return len(c.stopJobs([]string{job})) 
 // stopped once claude agents lists it closed, or not at all.
 func (c *Crew) stopJobs(jobs []string) []string {
 	for _, job := range jobs {
-		c.claude("stop", job).Run()
+		c.tools.run(c.claude("stop", job))
 	}
 	open := slices.Clone(jobs)
 	for range 20 {
@@ -685,7 +685,7 @@ func (c *Crew) stopJobs(jobs []string) []string {
 		if len(open) == 0 {
 			break
 		}
-		time.Sleep(500 * time.Millisecond)
+		c.tools.sleep(500 * time.Millisecond)
 	}
 	return open
 }
@@ -722,7 +722,7 @@ func (c *Crew) removeSession(job string) bool {
 	if a.open() && !c.stopJob(job) {
 		return false
 	}
-	if c.claude("rm", job).Run() != nil {
+	if c.tools.run(c.claude("rm", job)) != nil {
 		c.warn("couldn't remove job %s from agent view; delete it in claude agents", job)
 	}
 	return true
@@ -897,7 +897,7 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	}
 	cmd.Dir = wt
 	before := transcriptSize(session)
-	raw, _ := cmd.CombinedOutput()
+	raw, _ := c.tools.combinedOutput(cmd)
 	// The job ID can come wrapped in color codes, which would never match `claude agents`.
 	out := ansiCode.ReplaceAllString(string(raw), "")
 	job := ""
@@ -978,7 +978,7 @@ func (c *Crew) waitForLaunch(job, recorded string, before int64) (session string
 				}
 			}
 		}
-		time.Sleep(500 * time.Millisecond)
+		c.tools.sleep(500 * time.Millisecond)
 	}
 	// After 30 seconds: nothing if it never reported its session, and otherwise its
 	// session, though it hasn't written its prompt yet: it's slow, not failed.

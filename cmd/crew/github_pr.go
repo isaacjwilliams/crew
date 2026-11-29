@@ -32,8 +32,8 @@ const (
 )
 
 // readPR asks GitHub for the PR at url.
-func readPR(repo, url string) (gitHubPR, error) {
-	out, err := ghQuiet(repo, "pr", "view", url, "--json", "state,isDraft,reviewDecision,updatedAt,baseRefName,statusCheckRollup,mergeable,mergeStateStatus")
+func (p *Project) readPR(url string) (gitHubPR, error) {
+	out, err := p.tools.output(p.gh("pr", "view", url, "--json", "state,isDraft,reviewDecision,updatedAt,baseRefName,statusCheckRollup,mergeable,mergeStateStatus"))
 	if err != nil {
 		return gitHubPR{}, err
 	}

@@ -43,6 +43,7 @@ type Record struct {
 	Question  *Question  `json:"question,omitempty"`
 	HandedOn  *HandedOn  `json:"handed_on,omitempty"`
 	Answered  *Answered  `json:"answered,omitempty"`
+	Concluded *Concluded `json:"concluded,omitempty"`
 }
 
 // ToLearn adds an item to a draft's Still to learn: something its objective or
@@ -123,6 +124,13 @@ type HandedOn struct {
 type Answered struct {
 	Question string `json:"question"` // the Question record's ID
 	Text     string `json:"text"`
+}
+
+// Concluded records a spike's conclusion, its answer to its question, in a
+// line. A spike may record a better one before its hand-over, so the last one
+// stands.
+type Concluded struct {
+	Conclusion string `json:"conclusion"`
 }
 
 // newRecord is a record by the command `by`, with an ID no other record in
@@ -316,7 +324,7 @@ func (r Record) check() error {
 		return errors.New("a record needs an id, an at and a by")
 	}
 	payloads := 0
-	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Answered != nil} {
+	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Answered != nil, r.Concluded != nil} {
 		if set {
 			payloads++
 		}
@@ -335,6 +343,8 @@ func (r Record) check() error {
 		return errors.New("a kept record needs its suggestion")
 	case r.Declined != nil && (r.Declined.Suggestion == "" || strings.TrimSpace(r.Declined.Reason) == ""):
 		return errors.New("a declined record needs its suggestion and its reason")
+	case r.Concluded != nil && strings.TrimSpace(r.Concluded.Conclusion) == "":
+		return errors.New("a concluded record needs its conclusion")
 	case r.Question != nil:
 		return r.Question.check()
 	case r.HandedOn != nil && (r.HandedOn.Question == "" || strings.TrimSpace(r.HandedOn.Why) == ""):
@@ -391,8 +401,9 @@ func (d Doc) AddRecords(rs ...Record) error {
 // records in its ledger-format file. Format 1 keeps still-to-learn items in
 // records, and format 2 memory suggestions; before, they were checkboxes in the
 // task file and in memory-suggestions.md, which crew migrate moves into records.
-// crew project add writes the file for a new project.
-const ledgerFormat = 2
+// Format 3 keeps spikes' conclusions in records too; crew migrate records each
+// spike's from its report. crew project add writes the file for a new project.
+const ledgerFormat = 3
 
 func ledgerFormatPath(projectDir string) string { return filepath.Join(projectDir, "ledger-format") }
 

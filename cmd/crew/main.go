@@ -39,6 +39,7 @@ var commands = map[string]func(*Crew, []string) error{
 	"ask":            cmdAsk,
 	"hand-on":        cmdHandOn,
 	"answer":         cmdAnswer,
+	"conclude":       cmdConclude,
 	"hand-over":      cmdHandOver,
 	"check-base":     cmdCheckBase,
 	"promote":        cmdPromote,
