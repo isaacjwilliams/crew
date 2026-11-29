@@ -85,15 +85,17 @@ questions() {
        if .id | IN($settled[]) then "settled" else "open" end] | join(" ")' \
     "${1%.md}.records.jsonl"
 }
-# The ID of the last question of a kind that the task's records leave open.
-open_question() {
-  jq -rs --arg k "$2" '[.[] | .answered.question // empty] as $settled
-    | [.[] | select(.question.kind == $k and (.id | IN($settled[]) | not)) | .id] | last // empty' "${1%.md}.records.jsonl"
+# The IDs of the questions the task's records leave open, oldest first; of one kind, if given.
+open_questions() {
+  jq -rs --arg k "${2:-}" '[.[] | .answered.question // empty] as $settled
+    | .[] | select(.question and ($k == "" or .question.kind == $k) and (.id | IN($settled[]) | not)) | .id' "${1%.md}.records.jsonl"
 }
+# The ID of the last question of a kind that the task's records leave open.
+open_question() { open_questions "$1" "$2" | tail -n 1; }
 # Settles every question the task's records leave open with crew answer, as a lead passing on the user's answers does.
 answer_all() {
   local id
-  for id in $(jq -rs '[.[] | .answered.question // empty] as $s | .[] | select(.question and (.id | IN($s[]) | not)) | .id' "${1%.md}.records.jsonl"); do
+  for id in $(open_questions "$1"); do
     crew answer "$1" "$id" "${2:-Answered.}" >/dev/null
   done
 }

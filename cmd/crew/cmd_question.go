@@ -55,15 +55,16 @@ func cmdAsk(c *Crew, args []string) error {
 // askedOn is the question crew ask opens on the task, but for its text: a lead
 // parking a draft, or the task's worker asking.
 func askedOn(t Task, split bool) (Question, error) {
-	st := t.Status()
-	inGoal := t.Goal() != ""
+	st, inGoal := t.Status(), t.Goal() != ""
 	switch {
 	case st == Draft && split:
 		return Question{}, fail("%s is a draft: only a worker proposes to split its branch", t.ID())
-	case st == Draft && inGoal:
-		return Question{Kind: QuestionParked, Asker: "goal-lead", For: "user"}, nil
 	case st == Draft:
-		return Question{Kind: QuestionParked, Asker: "lead", For: "user"}, nil
+		q := Question{Kind: QuestionParked, Asker: "lead", For: "user"}
+		if inGoal {
+			q.Asker = "goal-lead"
+		}
+		return q, nil
 	case !st.InFlight():
 		return Question{}, fail("%s is '%s': a question is asked on a draft, to park it, or by the worker of a task in flight", t.ID(), st)
 	}
