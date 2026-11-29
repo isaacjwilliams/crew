@@ -1,6 +1,28 @@
 package main
 
-import "testing"
+import (
+	"fmt"
+	"os"
+	"testing"
+)
+
+// TestMain keeps git from starting work in the background that outlives a test.
+// A commit can start git's maintenance (maintenance.auto, gc.auto) or a hook
+// (core.hooksPath). It keeps writing inside .git while Go removes the test's
+// temp dir, which fails the test. The settings reach every git process the tests
+// start, including crew's own ledger commits.
+func TestMain(m *testing.M) {
+	for i, setting := range [][2]string{
+		{"maintenance.auto", "false"},
+		{"gc.auto", "0"},
+		{"core.hooksPath", os.DevNull},
+	} {
+		os.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), setting[0])
+		os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), setting[1])
+	}
+	os.Setenv("GIT_CONFIG_COUNT", "3")
+	os.Exit(m.Run())
+}
 
 func TestParseText(t *testing.T) {
 	var why string
