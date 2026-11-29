@@ -47,10 +47,11 @@ type statusFeed struct {
 
 // feedOf is crew status's feed for the scope it takes, one project or "" for
 // all of them, holding as much of the others as o says. It reads GitHub and
-// the branches for every project it holds in full. Each read and build asks
-// which projects those are, as they may change while the view is open.
+// the branches for every project it holds in full: with othersInFull, that's
+// all of them. Each read and build asks which projects those are, as they may
+// change while the view is open.
 func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
-	inFull := func() []string {
+	readFor := func() []string {
 		if o == othersInFull {
 			return c.projects("")
 		}
@@ -59,8 +60,8 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 	return statusFeed{
 		pullLedger:   c.catchUpLedger,
 		listWorkers:  c.listWorkers,
-		readBranches: func() branchReads { return c.readBranches(inFull()) },
-		readPRs:      func() prReads { return c.readPRs(inFull()) },
+		readBranches: func() branchReads { return c.readBranches(readFor()) },
+		readPRs:      func() prReads { return c.readPRs(readFor()) },
 		build: func(reads statusReads) (statusReport, error) {
 			// The shared settings are read again for each report, so a change
 			// to crew.env shows while the view is open.
@@ -753,10 +754,10 @@ func (l shownLine) mark() string {
 }
 
 // noMark is the room a mark takes, beside every other screen line, and
-// markWidth is how wide that is.
+// markWidth is how many cells that is: a sign is one cell wide, then a space.
 const (
 	noMark    = "  "
-	markWidth = len(noMark)
+	markWidth = 2
 )
 
 // indent is what goes before the line's head: two spaces for each level

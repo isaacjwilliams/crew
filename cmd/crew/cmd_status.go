@@ -157,8 +157,8 @@ func leafLine(key, head string, kind lineKind) statusLine {
 }
 
 // reportLines lays the report out as lines: a header, the counts of the
-// projects in scope, the projects themselves, then the others: each folded,
-// when the report holds them in full, or else what waits on the user in them.
+// projects in scope, the projects themselves, then the others: each folded
+// project closed, and what waits on the user in the rest.
 func reportLines(r statusReport) []statusLine {
 	var lines []statusLine
 	if r.ReadOnlyOn != "" {
@@ -174,7 +174,7 @@ func reportLines(r statusReport) []statusLine {
 		case p.InScope:
 			lines = append(lines, p.counts()...)
 			projects = append(projects, projectLines(p))
-		case r.Others == othersInFull:
+		case p.Folded:
 			other := projectLines(p)
 			other.folded = true
 			projects = append(projects, other)
@@ -240,10 +240,10 @@ func projectLines(p projectReport) statusLine {
 }
 
 // projectLine is the project's name, and says when it's paused or full. A
-// project out of scope says what waits on the user there, as the text's line
-// for it under elsewhereHeading does, since its counts aren't above it. A project that
-// can't dispatch, or whose MAX_WORKERS isn't a number, says so with its own
-// limit, which may not be the crew's.
+// project out of scope has no counts above it, so its line says what waits on
+// the user there, as the text's line under elsewhereHeading does. A project
+// that can't dispatch, or whose MAX_WORKERS isn't a number, says so with its
+// own limit, which may not be the crew's.
 func projectLine(p projectReport) string {
 	line := p.Name
 	if !p.InScope && p.Waiting != (waitingOnUser{}) {

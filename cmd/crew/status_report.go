@@ -20,7 +20,6 @@ type statusReport struct {
 	WorkersUnlisted bool
 	NoneDispatch    bool // every project has reached its MAX_WORKERS
 	Projects        []projectReport
-	Others          others // how much it holds of the projects out of scope
 }
 
 // others is how much a report holds of the projects out of its scope.
@@ -36,12 +35,13 @@ const (
 )
 
 // projectReport is one project. Every project has its Name and Waiting; the rest
-// is set only for a project the report holds in full: one in scope, or any with
-// othersInFull.
+// is set only for a project the report holds in full: one in scope, or one
+// Folded.
 type projectReport struct {
 	Name          string
 	Waiting       waitingOnUser
 	InScope       bool // status was asked for it: its counts sit above every project, and it starts open
+	Folded        bool // out of scope, but held in full: the live view lists it closed
 	Paused        bool
 	Workers       slots // against this project's MAX_WORKERS
 	WorkersErr    error
@@ -203,7 +203,7 @@ func (r taskRow) stackAsks() bool {
 // order given, then the rest. doneToo adds finished goals and tasks. reads are
 // what it's built from besides the ledger.
 func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads statusReads) statusReport {
-	r := statusReport{Others: o}
+	var r statusReport
 	if holder := c.holder(); holder != c.Host {
 		r.ReadOnlyOn = cmp.Or(holder, "no machine")
 	}
@@ -236,7 +236,9 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 		switch {
 		case slices.Contains(inScope, p):
 		case o == othersInFull:
-			r.Projects = append(r.Projects, s.project(p))
+			pr := s.project(p)
+			pr.Folded = true
+			r.Projects = append(r.Projects, pr)
 		default:
 			r.Projects = append(r.Projects, projectReport{Name: p, Waiting: s.waiting(p, s.tasks(p))})
 		}
