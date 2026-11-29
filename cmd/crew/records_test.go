@@ -91,7 +91,11 @@ func TestRecordsRefuseWhatTheyCantRead(t *testing.T) {
 func TestQuestionRecordsRefuseWhatTheyCantRead(t *testing.T) {
 	good := `{"id":"aaaaaaaa","at":"2026-11-25T10:00:00Z","by":"crew to-learn","to_learn":{"text":"Q?"}}`
 	for question, want := range map[string]string{
-		`"question":{"kind":"worker","asker":"crew","for":"user","text":"Q?"}`:                                              "kind is one of",
+		`"question":{"kind":"lead","asker":"crew","for":"user","text":"Q?"}`:                                                "kind is one of",
+		`"question":{"kind":"worker","asker":"crew","for":"user","text":"Q?"}`:                                              `a worker question is asked by worker, not "crew"`,
+		`"question":{"kind":"parked","asker":"worker","for":"user","text":"Q?"}`:                                            `a parked question is asked by lead or goal-lead, not "worker"`,
+		`"handed_on":{"question":"aaaaaaaa","why":"W"}`:                                                                     "hands on aaaaaaaa, which no line adds as a question",
+		`"handed_on":{"question":"cccccccc","why":" "}`:                                                                     "needs its question and its why",
 		`"question":{"kind":"collaborator","asker":"bob","for":"user","text":"Q?"}`:                                         `asked by an @login, not "bob"`,
 		`"question":{"kind":"nudge","asker":"@bob","for":"lead","text":"Q?"}`:                                               `a nudge question is asked by crew, not "@bob"`,
 		`"question":{"kind":"nudge","asker":"crew","for":"worker","text":"Q?"}`:                                             "is for one of",
@@ -357,13 +361,21 @@ func TestShownTaskQuestions(t *testing.T) {
 		"- [ ] Which way? A or B.\n"+
 		"- [X] @bob commented on PR #7, comment 5 — [link](u5) (question aaaaaaaa)\n  > Why not a scan?\n"+
 		"- [x] Stalled again. Settled: new commit bbb2222. (question bbbbbbbb)\n\n"+
-		"- [ ] CI is still red on ccc3333: test. (question cccccccc)\n\n## Log\n- x\n")
+		"- [ ] CI is still red on ccc3333: test. (question cccccccc)\n"+
+		"- [ ] Which tier? (question 11111111)\n"+
+		"- [ ] Split it in two? (question 22222222)\n"+
+		"- [x] Add a table? (question 33333333)\n\n## Log\n- x\n")
 	for _, r := range []Record{
 		{ID: "aaaaaaaa", At: at, By: "crew feedback", Question: &Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 5 — [link](u5)\n> Why not a scan?"}},
 		{ID: "bbbbbbbb", At: at, By: "crew nudge", Question: &Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "Stalled again."}},
 		{ID: "cccccccc", At: at, By: "crew ci-fix", Question: &Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: "ccc3333", Text: "CI is still red on ccc3333: test."}},
 		{ID: "dddddddd", At: at.Add(time.Hour), By: "crew settle", Answered: &Answered{Question: "bbbbbbbb", Text: "The worker moved on: new commit bbb2222."}},
 		{ID: "eeeeeeee", At: at, By: "crew nudge", Question: &Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "Its worktree is gone."}},
+		{ID: "11111111", At: at, By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which tier?"}},
+		{ID: "22222222", At: at, By: "crew ask", Question: &Question{Kind: QuestionSplit, Asker: "worker", For: "goal-lead", Text: "Split it in two?"}},
+		{ID: "33333333", At: at, By: "crew ask", Question: &Question{Kind: QuestionParked, Asker: "goal-lead", For: "user", Text: "Add a table?"}},
+		{ID: "44444444", At: at.Add(time.Hour), By: "crew hand-on", HandedOn: &HandedOn{Question: "11111111", Why: "A pricing call."}},
+		{ID: "55555555", At: at.Add(time.Hour), By: "crew answer", Answered: &Answered{Question: "33333333", Text: "Yes."}},
 	} {
 		if err := task.AddRecords(r); err != nil {
 			t.Fatal(err)
@@ -382,6 +394,14 @@ func TestShownTaskQuestions(t *testing.T) {
 		"  - settled 2026-11-25 11:00 by crew settle: The worker moved on: new commit bbb2222.\n\n" +
 		"- [ ] CI is still red on ccc3333: test. (question cccccccc)\n" +
 		"  - red CI on ccc3333 from crew, opened 2026-11-25 10:00 by crew ci-fix; waits on the user\n" +
+		"- [ ] Which tier? (question 11111111)\n" +
+		"  - question from the worker, opened 2026-11-25 10:00 by crew ask; waits on the user\n" +
+		"  - handed on to the user 2026-11-25 11:00 by crew hand-on: A pricing call.\n" +
+		"- [ ] Split it in two? (question 22222222)\n" +
+		"  - split proposal from the worker, opened 2026-11-25 10:00 by crew ask; waits on the goal lead\n" +
+		"- [x] Add a table? (question 33333333)\n" +
+		"  - parked draft from the goal lead, opened 2026-11-25 10:00 by crew ask\n" +
+		"  - settled 2026-11-25 11:00 by crew answer: Yes.\n" +
 		"- [x] Its worktree is gone. (question eeeeeeee)\n" +
 		"  - stalled worker from crew, opened 2026-11-25 10:00 by crew nudge; settled: its item was removed by hand\n" +
 		"\n## Log\n- x\n"
