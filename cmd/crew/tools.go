@@ -9,10 +9,10 @@ import (
 )
 
 // tools runs the claude, gh, wt and codex commands crew builds, looks the
-// tools up, and waits between looks at what they report. The zero value runs the real tools. A test gives
-// it a fake, which answers each command line in memory as the tool would and
-// only counts the time crew waits, so crew's own reading of what the tools
-// print stays under test.
+// tools up, and waits between looks at what they report. The zero value runs
+// the real tools. A test gives it a fake, which answers each command line in
+// memory as the tool would and only counts the time crew waits, so crew's own
+// reading of what the tools print stays under test.
 type tools struct{ fake fakeTools }
 
 // fakeTools is what a test puts in place of the real tools.
@@ -54,7 +54,8 @@ func (t tools) combinedOutput(cmd *exec.Cmd) ([]byte, error) {
 	return out.Bytes(), err
 }
 
-// need fails unless tool is installed. A fake stands in for every tool but git.
+// need fails unless tool is installed. A fake stands in for every tool but
+// git, which tests run for real on temp repos, so a missing git still fails.
 func (t tools) need(tool string) error {
 	if t.fake != nil && tool != "git" {
 		return nil
@@ -92,6 +93,7 @@ type running interface {
 	kill()
 }
 
+// start begins cmd and returns at once, for a command crew watches while it runs.
 func (t tools) start(cmd *exec.Cmd) (running, error) {
 	if t.fake != nil {
 		return t.fake.start(cmd)
@@ -102,16 +104,17 @@ func (t tools) start(cmd *exec.Cmd) (running, error) {
 	return osRunning{cmd}, nil
 }
 
+// osRunning is a real command, started.
 type osRunning struct{ cmd *exec.Cmd }
 
 func (p osRunning) wait() error { return p.cmd.Wait() }
 func (p osRunning) kill()       { p.cmd.Process.Kill() }
 
-// exec replaces crew with cmd, a claude command, so the terminal and its
+// execClaude replaces crew with cmd, a claude command, so the terminal and its
 // signals go straight to claude. claude keeps crew's current directory; a
 // caller that needs another changes into it first. It returns only when the
 // exec fails. A fake answers the command line instead, and crew carries on.
-func (t tools) exec(cmd *exec.Cmd) error {
+func (t tools) execClaude(cmd *exec.Cmd) error {
 	if t.fake != nil {
 		return t.fake.run(cmd)
 	}

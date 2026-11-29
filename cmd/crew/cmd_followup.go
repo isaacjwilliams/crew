@@ -274,7 +274,7 @@ func cmdAttach(c *Crew, args []string) error {
 	if t.WorkerJob() == "" {
 		return fail("no worker has run for %s yet", t.ID())
 	}
-	return c.tools.exec(c.claude("attach", t.WorkerJob()))
+	return c.tools.execClaude(c.claude("attach", t.WorkerJob()))
 }
 
 // crew restack TASK [--again]: has a task's worker rebase its branch after its

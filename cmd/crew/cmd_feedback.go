@@ -54,7 +54,7 @@ func (p *Project) ghQuiet(args ...string) ([]byte, error) {
 
 // prOfBranch finds the URL of the PR whose head is branch, or nothing.
 func (p *Project) prOfBranch(branch string) string {
-	out, _ := p.tools.output(p.gh("pr", "list", "--head", branch, "--state", "all", "--json", "url", "--jq", ".[0].url // empty"))
+	out, _ := p.ghQuiet("pr", "list", "--head", branch, "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	return strings.TrimSpace(string(out))
 }
 

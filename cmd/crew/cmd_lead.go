@@ -52,7 +52,7 @@ func cmdLead(c *Crew, args []string) error {
 	if err := os.Chdir(c.path("lead")); err != nil {
 		return fail("%s is missing", c.path("lead"))
 	}
-	return c.tools.exec(cmd)
+	return c.tools.execClaude(cmd)
 }
 
 // leadFlags is the flags a lead for proj ("" for every project) starts with,
