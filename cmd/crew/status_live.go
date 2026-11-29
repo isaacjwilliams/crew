@@ -512,10 +512,10 @@ func (m *liveStatus) strip() []string {
 // headings, the bar and a line of the report.
 func (m *liveStatus) stripRoom() int { return m.height - len(m.headings) - 2 }
 
-// stripWords are what the strip words of the cursor's line: in full, each value
-// its line cut, then its notes as the plain text words them. They're wrapped a
-// cell short of the screen, so … fits after any line: one empty line for a
-// line with neither.
+// stripWords are the strip's lines for the cursor's line: each value the line
+// cuts short, in full, then the line's notes as the plain text has them.
+// They're wrapped a cell short of the screen, so … fits after any of them. A
+// line with neither gets one empty line.
 func (m *liveStatus) stripWords() []string {
 	var words []string
 	if l, ok := m.current(); ok {

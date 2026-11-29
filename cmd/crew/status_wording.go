@@ -26,8 +26,9 @@ func same(s string) wording { return wording{s, s} }
 
 // looks are how the live view shows each kind of line's head. They use only
 // what any terminal shows, on a dark background or a light one: bold, faint,
-// italic and underline. Summaries are italic, and the quiet ones, like group
-// labels, faint.
+// italic and underline. The tree is upright: tasks plain, goals bold, project
+// headings bold and underlined, group labels faint. Summaries are italic:
+// faint when they ask nothing of the user, bold when something's wrong.
 var looks = map[lineKind]lipgloss.Style{
 	lineTask:    lipgloss.NewStyle(),
 	lineGoal:    lipgloss.NewStyle().Bold(true),
