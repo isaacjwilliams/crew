@@ -90,7 +90,7 @@ Item 2 was a spike: it drafted the guard's Contract to find a convention. Its an
 
 ### The tool seam (item 11's answer)
 
-Item 11 was a spike: it tried four seams on `crew followup` and `crew sync`, and ported 22 cases to the baseline, P1 and P2, and 13 to P3 (the 12 followup tests, and 10 checks from `tests/crew-e2e.sh`). Its answer is a `tools` value on `Crew` and `Project` that runs every `claude`, `gh`, `wt` and `codex` command line. A test swaps it for Go fakes that answer those command lines the way the real tools do. Fake `claude` writes claude's transcript files to a directory for each test, so crew's own parsing of the tools' output and its reads of claude's files stay under test. `git` stays real, on temp repos and a bare origin. Items 22 and 23 build it.
+Item 11 was a spike: it tried four seams on `crew followup` and `crew sync`, and ported 22 cases (the 12 followup tests, and 10 checks from `tests/crew-e2e.sh`) to the baseline, P1 and P2, and 13 of them to P3. Its answer is a `tools` value on `Crew` and `Project` that runs every `claude`, `gh`, `wt` and `codex` command line. A test swaps it for Go fakes that answer those command lines the way the real tools do. Fake `claude` writes claude's transcript files to a directory for each test, so crew's own parsing of the tools' output and its reads of claude's files stay under test. `git` stays real, on temp repos and a bare origin. Items 22 and 23 build it.
 
 The four options: the baseline puts the test binary on PATH as the fake tools, with no production change; P1 is the `tools` value; P2 is interfaces named for what crew asks (`GitHub`, `Sessions`, `Worktrunk`); P3 has no tool seam, and has each command read its facts first, decide as a plain function, and return what it did as a value for the caller to apply. How each measured, in wall clock for the compiled test binary:
 
@@ -271,7 +271,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** A command's behaviour can be tested in Go without a real `claude`, `gh`, `wt` or `codex`, on real `git` in temp repos, and a test of one command doesn't depend on another's.
 
-**Settled by** four items. Item 11, a spike, chose the seam; item 22 builds it and item 23 takes the rest of the Go tests off shell stubs. Item 17 splits the e2e suite into cases that run alone, each tied to the obligation it proves, once the seam and the Contract exist. The seam is to be built on the standard library: `CLAUDE.md` says "Don't add other Go modules", and a design that needs one goes to the user first.
+**Settled by** four items. Item 11, a spike, chose the seam; item 22 builds it and item 23 takes the rest of the Go tests off shell stubs. Item 17 splits the e2e suite into cases that run alone, each tied to the obligation it proves, once the seam (items 22 and 23), the tick's direct calls (item 16) and the Contract exist. The seam is to be built on the standard library: `CLAUDE.md` says "Don't add other Go modules", and a design that needs one goes to the user first.
 
 ### 9. Prompts have no behavioural test
 
