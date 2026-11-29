@@ -55,18 +55,24 @@ func (d Doc) Lookup(key string) (string, bool) {
 }
 
 // Set writes a front-matter key, adding it before the closing --- when it's
-// missing. A value goes on one line, and in double quotes when it has ": ", " #"
-// or a quote in it.
+// missing.
 func (d Doc) Set(key, value string) error {
+	ls, err := d.read()
+	if err != nil {
+		return err
+	}
+	return d.writeLines(withKey(ls, key, value))
+}
+
+// withKey is a file's lines with the front-matter key set to value. A value
+// goes on one line, and in double quotes when it has ": ", " #" or a quote in
+// it.
+func withKey(ls []string, key, value string) []string {
 	value = strings.ReplaceAll(value, "\n", " ")
 	if strings.Contains(value, ": ") || strings.Contains(value, " #") || strings.Contains(value, `"`) {
 		value = `"` + strings.ReplaceAll(value, `"`, `\"`) + `"`
 	}
 	line := key + ": " + value
-	ls, err := d.read()
-	if err != nil {
-		return err
-	}
 	var out []string
 	inFM, done := false, false
 	for i, l := range ls {
@@ -87,7 +93,7 @@ func (d Doc) Set(key, value string) error {
 		}
 		out = append(out, l)
 	}
-	return d.writeLines(out)
+	return out
 }
 
 // Touch sets updated: to now.
