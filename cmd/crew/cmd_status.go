@@ -220,10 +220,15 @@ func (p projectReport) waitingIn() string {
 }
 
 // projectLines is one project's goals and tasks under its name. Drafts it can
-// fold are counted, and listed only under the count.
+// fold are counted, and listed only under the count. A project out of scope
+// whose memory suggestions crew can't count warns, as its line under
+// elsewhereHeading would.
 func projectLines(p projectReport) statusLine {
 	key := "project " + p.Name
 	l := leafLine(key, projectLine(p), lineProject)
+	if !p.InScope && p.Waiting.MemoryUnread != nil {
+		l.kind = lineWarning
+	}
 	l.asks = p.asks()
 	if len(p.Rows)+len(p.Goals) == 0 {
 		l.kids = append(l.kids, leafLine(key+" none", "(no active tasks)", lineQuiet))

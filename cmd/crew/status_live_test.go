@@ -386,6 +386,20 @@ func TestLiveStatusOpensOnItsProjectWithTheOthersFolded(t *testing.T) {
 	}
 }
 
+// A folded project whose memory suggestions crew can't count warns, as the
+// text's line for it under elsewhereHeading does.
+func TestLiveStatusWarnsOnAFoldedProjectWhoseMemoryItCantCount(t *testing.T) {
+	q := projectReport{Name: "q", Waiting: waitingOnUser{MemoryUnread: errors.New("q's ledger isn't migrated")}}
+	folded := q
+	folded.Folded = true
+	text := reportLines(statusReport{Projects: []projectReport{{Name: "p", InScope: true}, q}})
+	live := reportLines(statusReport{Projects: []projectReport{{Name: "p", InScope: true}, folded}})
+	want, got := text[len(text)-1].kids[0], live[len(live)-1]
+	if got.key != "project q" || got.kind != want.kind {
+		t.Errorf("q's folded line %q is of kind %v, want the text's %v", got.head, got.kind, want.kind)
+	}
+}
+
 func TestLiveStatusKeepsItsPlaceAcrossReports(t *testing.T) {
 	c := statusLedger(t)
 	m := liveOn(readReport(c, "p"))
