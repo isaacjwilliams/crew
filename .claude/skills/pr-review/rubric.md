@@ -24,11 +24,48 @@ Review for:
 - Object-oriented design, and the project's own conventions in its `AGENTS.md` (or `CLAUDE.md`).
 - Public and internal interfaces that are broader than current callers require.
 - Speculative compatibility, defensive code, and legacy runtime paths.
-- Test gaps, incorrect test layers, production-path mismatches, and vacuous assertions.
+- Tests, judged by the rule under "Judging tests" below.
 - Performance and query-shape regressions.
 - Dead code and incomplete migrations from previous approaches.
 - Naming, responsibility, locality, and cognitive load.
 - Plan, documentation, and stated-requirement conformance.
+
+## Judging tests
+
+The rule: test behaviour at the narrowest layer that exercises the component responsible for it, one owner and one
+reason to fail for each example. The project's own testing guide and its `AGENTS.md` (or `CLAUDE.md`) win wherever
+they say more or say otherwise: a test they ask for is never a finding against this rule.
+
+For each changed behaviour, name the example that owns it and its layer. A behaviour with no owning example is a
+finding only when you can name the regression that would pass unnoticed. Don't manufacture findings: a test that
+follows the rule needs no comment.
+
+For each added or changed example, ask:
+
+- **Owner and reasons to fail.** Does it have one primary behaviour owner and one clear reason to fail, or does it
+  check several unrelated things?
+- **Layer.** Is it in the narrowest layer that exercises the responsible component? Focused tests may use real
+  supporting objects. Integration tests belong where the collaboration is the behaviour, and a few prove the
+  important seams.
+- **Repetition.** Is the same matrix of cases repeated at several layers? Branches and edge cases belong in focused
+  tests. Is inherited behaviour tested at the class that owns it, and shared behaviour once through one
+  representative class? Was the existing coverage inspected before the example was added?
+- **Production path.** Does it run the code that changed, and which line's removal must it catch? Report vacuous
+  shapes: a stub on an object the code never loads; a negative assertion the arrangement already makes true; a
+  recorded request matched without the body that carries the behaviour; an "unchanged" assertion on a value the test
+  never changed first; a regression test that stubs the behaviour under regression, or only runs the code without
+  asserting the changed output, state or side effect. Where practical, the test should be shown failing before the
+  fix.
+- **Doubles.** Does it double stable public interfaces, not private methods? Does it assert the subject's output,
+  state change or side effect, rather than its internal call sequence? A mock expectation is right only where
+  sending the message is itself the behaviour.
+- **Where to stub.** A consumer is tested against each meaningful response of a stubbed interface. An implementation
+  that derives, branches, transforms, enforces an invariant or has side effects is tested directly. One that only
+  returns a literal isn't tested by repeating the same assertion for every implementer. A risky seam gets one
+  integration test, not every consumer and implementation combination.
+- **What doesn't happen.** Testing the absence of arbitrary behaviour is a finding.
+- **Incidental detail.** Exact copy, layout geometry, CSS values or visual design are asserted only where they're a
+  stable behavioural contract.
 
 ## Findings
 
