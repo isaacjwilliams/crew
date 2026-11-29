@@ -221,8 +221,9 @@ const turnEnd = `{"type":"assistant","message":{"role":"assistant","content":[{"
 
 // A transcript names each background command still running, by its
 // description, or its command without one; a finished or stopped one, or one
-// lost with the session's last process, isn't named. When a line doesn't read, a start can't be named, or a notice has no
-// task ID or gives one of its commands a status crew doesn't know, it names none.
+// lost with the session's last process, isn't named. When a line doesn't
+// read, a start can't be named, or a notice has no task ID or gives one of
+// its commands a status crew doesn't know, it names none.
 func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "s1.jsonl")
@@ -345,12 +346,11 @@ var reviewFinishedElsewhere = queued(`<task-id>a1ec01f3f781d94df</task-id>\n<sum
 // call's description, from its launch, or its resume by SendMessage, to its
 // next notice that its run ended: it finished, failed, was stopped, was lost
 // with the session's last process, or now reports to another agent. A notice
-// is read once however many times it's written, but the same notice sent again
-// is read again. A notice
-// that it waits on its own background work doesn't end it, and one that it's
-// working again starts another run. When crew can't tell whether a subagent it
-// launched still runs, it's unsure; when it can't follow a command, it's
-// unsure only while a subagent runs.
+// is read once however many times it's written, but the same notice sent
+// again is read again. A notice that it waits on its own background work
+// doesn't end it, and one that it's working again starts another run. When
+// crew can't tell whether a subagent it launched still runs, it's unsure; when
+// it can't follow a command, it's unsure only while a subagent runs.
 func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s1.jsonl")
 	server := background("b1", "bin/rails server")
