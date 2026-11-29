@@ -10,7 +10,7 @@ import (
 // starts its worker.
 func cmdDispatch(c *Crew, args []string) error {
 	for _, tool := range []string{"git", "claude"} {
-		if err := need(tool); err != nil {
+		if err := c.tools.need(tool); err != nil {
 			return err
 		}
 	}

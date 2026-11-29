@@ -72,7 +72,7 @@ func cmdPause(c *Crew, args []string) error {
 			return usage(use)
 		}
 	}
-	if err := need("claude"); err != nil {
+	if err := c.tools.need("claude"); err != nil {
 		return err
 	}
 	scope, err := c.scope(proj, all)

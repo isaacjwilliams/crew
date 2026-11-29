@@ -112,7 +112,7 @@ type redCI struct {
 // once for each head commit. After MAX_CI_FIXES rounds the branch caused
 // (Task.CIFixes), it asks the user instead. Exits 3 when there's nothing to do.
 func cmdCIFix(c *Crew, args []string) error {
-	if err := need("gh"); err != nil {
+	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
 	if len(args) != 1 {
@@ -138,7 +138,7 @@ func cmdCIFix(c *Crew, args []string) error {
 	}
 	// Read the PR afresh: ci_state is only as fresh as the last sync, and crew
 	// sync leaves the status of a task whose PR was closed unmerged as it was.
-	out, err := gh(p.Repo(), "pr", "view", t.PR(), "--json", "state,headRefOid,statusCheckRollup")
+	out, err := p.ghOutput("pr", "view", t.PR(), "--json", "state,headRefOid,statusCheckRollup")
 	if err != nil {
 		return quietly(err)
 	}
@@ -211,7 +211,7 @@ func ciSummaryMarker(head string) string {
 // then records, so that round doesn't count toward MAX_CI_FIXES; without it,
 // the round counts.
 func cmdCISummary(c *Crew, args []string) error {
-	if err := need("gh"); err != nil {
+	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
 	branchCaused := true
@@ -251,7 +251,7 @@ func cmdCISummary(c *Crew, args []string) error {
 		return err
 	}
 	num := t.PRNumber()
-	edited, err := postOrEditComment(p.Repo(), num, me, ciSummaryMarker(head), text)
+	edited, err := p.postOrEditComment(num, me, ciSummaryMarker(head), text)
 	if err != nil {
 		return err
 	}

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,7 +14,7 @@ import (
 // its last run. It exits 1 if any project's run fails.
 func cmdGardener(c *Crew, args []string) error {
 	for _, tool := range []string{"git", "claude"} {
-		if err := need(tool); err != nil {
+		if err := c.tools.need(tool); err != nil {
 			return err
 		}
 	}
@@ -230,12 +229,12 @@ func (c *Crew) runAgent(p *Project, wt, agent, doing, prompt string) error {
 		"--permission-prompts", "none", "--max-turns", p.Settings["GARDENER_MAX_TURNS"],
 		"--settings", c.sessionSettings(settings, p), prompt)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = wt, log, log
-	runErr := cmd.Run()
+	runErr := c.tools.run(cmd)
 	log.Close()
 	tailTo(os.Stdout, logf, 15)
 	if runErr != nil {
 		rc := 127 // claude didn't start
-		var x *exec.ExitError
+		var x exitCoder
 		if errors.As(runErr, &x) {
 			rc = x.ExitCode()
 		}

@@ -91,7 +91,7 @@ func (p *Project) worktreeRemove(wt string, force bool, logf string) (bool, erro
 	case "git":
 		return gitDo(p.Repo(), append(append([]string{"worktree", "remove"}, flags...), wt)...) == nil, nil
 	case "worktrunk":
-		if err := need("wt"); err != nil {
+		if err := p.tools.need("wt"); err != nil {
 			return false, err
 		}
 		log, err := openLog(logf)
@@ -102,7 +102,7 @@ func (p *Project) worktreeRemove(wt string, force bool, logf string) (bool, erro
 		fmt.Fprintf(log, "== %s wt remove %s\n", now(), wt)
 		cmd := exec.Command("wt", append(append([]string{"-C", p.Repo(), "remove", "--no-delete-branch", "--foreground"}, flags...), wt)...)
 		cmd.Stdout, cmd.Stderr = log, log
-		if cmd.Run() != nil {
+		if p.tools.run(cmd) != nil {
 			tailTo(os.Stderr, logf, 15)
 			warn("full output in %s", logf)
 			return false, nil

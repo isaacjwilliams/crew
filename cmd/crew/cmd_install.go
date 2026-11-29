@@ -102,7 +102,7 @@ func cmdInstall(c *Crew, args []string) error {
 	say("Checking dependencies")
 	var missing []string
 	for _, t := range runtimeTools {
-		if _, err := exec.LookPath(t); err != nil {
+		if c.tools.need(t) != nil {
 			missing = append(missing, t)
 		}
 	}
@@ -111,7 +111,7 @@ func cmdInstall(c *Crew, args []string) error {
 		note("%s", installTools)
 		note("Claude Code: curl -fsSL https://claude.ai/install.sh | bash   (or 'claude update')")
 	}
-	if v, ok := toolVersion("claude"); ok {
+	if v, ok := c.tools.version("claude"); ok {
 		if !versionAtLeast(v, minClaude) {
 			note("Claude Code %s is older than %s; run 'claude update' (AGENTS.md loading, agent view and Haiku workers need it)", v, minClaude)
 		} else {
@@ -206,22 +206,6 @@ func cmdInstall(c *Crew, args []string) error {
 	}
 	say("Done (crew %s)", version)
 	return nil
-}
-
-// toolVersion is the version `<tool> --version` says, if tool is installed: the
-// first word that starts with a digit, as in "2.1.290 (Claude Code)" or
-// "git version 2.39.5 (Apple Git-154)".
-func toolVersion(tool string) (string, bool) {
-	if _, err := exec.LookPath(tool); err != nil {
-		return "", false
-	}
-	out, _ := exec.Command(tool, "--version").Output()
-	for _, f := range strings.Fields(string(out)) {
-		if f[0] >= '0' && f[0] <= '9' {
-			return f, true
-		}
-	}
-	return "", true
 }
 
 // versionAtLeast compares dotted version numbers: 2.1.290 is at least 2.1.281.

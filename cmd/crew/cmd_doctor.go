@@ -43,16 +43,16 @@ func cmdDoctor(c *Crew, args []string) error {
 	fmt.Printf("crew %s at %s\n", c.crewVersion(), c.Home)
 	fmt.Println("Dependencies")
 	for _, t := range runtimeTools {
-		_, err := exec.LookPath(t)
+		err := c.tools.need(t)
 		d.check(t+" installed", err == nil, "")
 	}
-	if v, ok := toolVersion("git"); ok {
+	if v, ok := c.tools.version("git"); ok {
 		d.check(fmt.Sprintf("git %s >= %s", v, minGit), versionAtLeast(v, minGit), "upgrade git: crew hand-over checks evidence with git merge-tree --merge-base")
 	}
-	if v, ok := toolVersion("claude"); ok {
+	if v, ok := c.tools.version("claude"); ok {
 		d.check(fmt.Sprintf("claude %s >= %s", v, minClaude), versionAtLeast(v, minClaude), "run 'claude update'")
 	}
-	d.check("gh authenticated", exec.Command("gh", "auth", "status").Run() == nil, "run 'gh auth login'")
+	d.check("gh authenticated", c.tools.run(exec.Command("gh", "auth", "status")) == nil, "run 'gh auth login'")
 	d.check(fmt.Sprintf("crew's binary is version %s, as VERSION says", version), version == c.crewVersion(), "run crew install, or remove bin/release/ so bin/crew fetches the right one")
 	fmt.Println("Agents")
 	// The agents this home ships, found as crew install finds them.
@@ -103,7 +103,7 @@ func cmdDoctor(c *Crew, args []string) error {
 		switch tool := own["WORKTREE_TOOL"]; tool {
 		case "", "git":
 		case "worktrunk":
-			_, err := exec.LookPath("wt")
+			err := c.tools.need("wt")
 			d.check(p+": wt installed (WORKTREE_TOOL=worktrunk)", err == nil, "install Worktrunk: https://worktrunk.dev")
 		default:
 			d.check(fmt.Sprintf("%s: WORKTREE_TOOL is git or worktrunk (got '%s')", p, tool), false, "fix "+pd+"/project.env")
@@ -117,10 +117,10 @@ func cmdDoctor(c *Crew, args []string) error {
 			if !slices.Contains(serviceTools, "codex") {
 				serviceTools = append(slices.Clone(serviceTools), "codex")
 			}
-			_, err := exec.LookPath("codex")
+			err := c.tools.need("codex")
 			d.check(p+": codex installed (CODEX_REVIEW=yes)", err == nil, "install Codex: https://github.com/openai/codex")
 			if err == nil {
-				d.check(p+": codex signed in", codexSignedIn(), "run 'codex login'")
+				d.check(p+": codex signed in", c.tools.codexSignedIn(), "run 'codex login'")
 			}
 		default:
 			d.check(fmt.Sprintf("%s: CODEX_REVIEW is yes or no (got '%s')", p, review), false, fixSetting)

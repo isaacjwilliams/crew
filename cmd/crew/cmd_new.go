@@ -380,7 +380,7 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 	}
 	var pr Evidence // nil without a PR: with pr_mode none, the worker opens none
 	if t.PR() != "" {
-		body, err := gh(p.Repo(), "pr", "view", t.PR(), "--json", "body", "--jq", ".body")
+		body, err := p.ghOutput("pr", "view", t.PR(), "--json", "body", "--jq", ".body")
 		if err != nil {
 			return nil, fail("couldn't read the PR body: gh pr view %s failed", t.PR())
 		}

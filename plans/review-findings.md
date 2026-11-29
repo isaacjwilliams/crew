@@ -30,7 +30,7 @@ Most of these are small, and they touch little of what the records migration (mo
 | 9 | `crew serve` and the phone lead are removed | 5 (in part) | nothing | done (#131) |
 | 10 | Proposals get triage | 11 | nothing | to do |
 | 21 | `crew contract` checks that a repo keeps its Contract, for any project | none | nothing | done (#134) |
-| 22 | The tools seam and the Go fakes: every `claude`, `gh`, `wt` and `codex` command goes through a `tools` value, so the followup and new sync tests need nothing on PATH but `git` (see [item 11's answer](#the-tool-seam-item-11s-answer)) | 8 (first half) | nothing | to do |
+| 22 | The tools seam and the Go fakes: every `claude`, `gh`, `wt` and `codex` command goes through a `tools` value, so the followup and new sync tests need nothing on PATH but `git` (see [item 11's answer](#the-tool-seam-item-11s-answer)) | 8 (first half) | nothing | done (#PR) |
 | 23 | The rest of the Go tests are off shell stubs: no Go test writes a `#!/bin/sh` stub or reads `tests/stubs`, `go test ./...` passes with only `git` on PATH, and the Claude config directory moves onto the seam so tests can run with `t.Parallel` | 8 (first half) | 22 | to do |
 
 ### Design first, as spikes

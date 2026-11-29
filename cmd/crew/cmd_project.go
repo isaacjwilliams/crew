@@ -23,7 +23,7 @@ func cmdProject(c *Crew, args []string) error {
 // remote and default branch), and local.env this machine's clone. On a machine
 // where the project is registered already, it records only the clone.
 func (c *Crew) projectAdd(args []string) error {
-	if err := need("git"); err != nil {
+	if err := c.tools.need("git"); err != nil {
 		return err
 	}
 	dir := "."
@@ -199,7 +199,7 @@ func gitDo(dir string, args ...string) error {
 
 // quietly turns a command's failure into crew exiting with its code.
 func quietly(err error) error {
-	var x *exec.ExitError
+	var x exitCoder
 	if errors.As(err, &x) {
 		return exitQuietly(x.ExitCode())
 	}
@@ -216,7 +216,7 @@ func need(tool string) error {
 // crew observe [TASK|PATH] [--base REF]: the casual observer, headless, on a
 // task's worktree, a directory, or the current one.
 func cmdObserve(c *Crew, args []string) error {
-	if err := need("claude"); err != nil {
+	if err := c.tools.need("claude"); err != nil {
 		return err
 	}
 	var arg, base string
@@ -274,5 +274,5 @@ func cmdObserve(c *Crew, args []string) error {
 	cmd := c.claude("-p", "--agent", "casual-observer", "--permission-mode", "default", "--permission-prompts", "none",
 		"--settings", c.path("config/readonly-settings.json"), "Review the change "+base+"...HEAD in this repository.")
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
-	return quietly(cmd.Run())
+	return quietly(c.tools.run(cmd))
 }

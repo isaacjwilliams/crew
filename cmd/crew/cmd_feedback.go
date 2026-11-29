@@ -21,24 +21,10 @@ import (
 // back as new feedback (they're posted under the user's own account).
 const replyMarker = "<!-- crew -->"
 
-// gh runs the GitHub CLI in a project's clone, which tells it the repo.
-func gh(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("gh", args...)
-	cmd.Dir, cmd.Stderr = dir, os.Stderr
-	return cmd.Output()
-}
-
-// ghQuiet is gh with its errors left out, for lookups that may fail.
-func ghQuiet(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("gh", args...)
-	cmd.Dir = dir
-	return cmd.Output()
-}
-
 // ghLogin is the GitHub login crew acts for.
 func (c *Crew) ghLogin() (string, error) {
 	if c.login == "" {
-		out, err := exec.Command("gh", "api", "user", "--jq", ".login").Output()
+		out, err := c.tools.output(exec.Command("gh", "api", "user", "--jq", ".login"))
 		if err != nil || strings.TrimSpace(string(out)) == "" {
 			return "", fail("gh is not authenticated (run 'gh auth login')")
 		}
@@ -52,6 +38,18 @@ func (p *Project) gh(args ...string) *exec.Cmd {
 	cmd := exec.Command("gh", args...)
 	cmd.Dir = p.Repo()
 	return cmd
+}
+
+// ghOutput runs gh and returns its output, leaving its errors on crew's stderr.
+func (p *Project) ghOutput(args ...string) ([]byte, error) {
+	cmd := p.gh(args...)
+	cmd.Stderr = os.Stderr
+	return p.tools.output(cmd)
+}
+
+// ghQuiet is ghOutput with its errors left out, for lookups that may fail.
+func (p *Project) ghQuiet(args ...string) ([]byte, error) {
+	return p.tools.output(p.gh(args...))
 }
 
 // prOfBranch finds the URL of the PR whose head is branch, or nothing.
@@ -139,8 +137,8 @@ func collaboratorQuestion(cm ghComment, what string) Question {
 
 // ghList reads every page of a list endpoint: one object per line, as
 // `--paginate --jq '.[]'` prints them.
-func ghList(repo, endpoint string) ([]ghComment, error) {
-	out, err := gh(repo, "api", endpoint, "--paginate", "--jq", ".[]")
+func (p *Project) ghList(endpoint string) ([]ghComment, error) {
+	out, err := p.ghOutput("api", endpoint, "--paginate", "--jq", ".[]")
 	if err != nil {
 		return nil, quietly(err)
 	}
@@ -188,7 +186,7 @@ func byWho(cms []ghComment, who string) []ghComment {
 // user to decide what to do, and no agent answers them on its own. Anyone else's
 // are left alone. Exits 3 if there was nothing new.
 func cmdFeedback(c *Crew, args []string) error {
-	if err := need("gh"); err != nil {
+	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
 	var arg, since string
@@ -210,7 +208,6 @@ func cmdFeedback(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	repo := p.Repo()
 	pr := t.PR()
 	if pr == "" {
 		if pr = p.prOfBranch(t.Branch()); pr == "" {
@@ -230,7 +227,7 @@ func cmdFeedback(c *Crew, args []string) error {
 	}
 	stamp := time.Now().UTC().Format("2006-01-02T15:04:05Z")
 
-	allReviews, err := ghList(repo, "repos/{owner}/{repo}/pulls/"+num+"/reviews")
+	allReviews, err := p.ghList("repos/{owner}/{repo}/pulls/" + num + "/reviews")
 	if err != nil {
 		return err
 	}
@@ -239,7 +236,7 @@ func cmdFeedback(c *Crew, args []string) error {
 	for _, r := range allReviews {
 		reviewOf[r.ID.String()] = r
 	}
-	allInline, err := ghList(repo, "repos/{owner}/{repo}/pulls/"+num+"/comments")
+	allInline, err := p.ghList("repos/{owner}/{repo}/pulls/" + num + "/comments")
 	if err != nil {
 		return err
 	}
@@ -258,7 +255,7 @@ func cmdFeedback(c *Crew, args []string) error {
 		}
 		return (r == nil || r.State != "PENDING") && at > since
 	})
-	allConvo, err := ghList(repo, "repos/{owner}/{repo}/issues/"+num+"/comments")
+	allConvo, err := p.ghList("repos/{owner}/{repo}/issues/" + num + "/comments")
 	if err != nil {
 		return err
 	}
@@ -338,7 +335,7 @@ func cmdFeedback(c *Crew, args []string) error {
 // review` comment on the PR makes, so it reaches the worker the way every round
 // does: now if the worker is idle, or from crew tick once it is.
 func cmdReview(c *Crew, args []string) error {
-	if err := need("claude"); err != nil {
+	if err := c.tools.need("claude"); err != nil {
 		return err
 	}
 	if len(args) != 1 {
@@ -480,13 +477,13 @@ const (
 // prComment looks up comment or review id on PR #num: an inline review comment,
 // a conversation comment or a review summary. It refuses an ID that isn't one
 // of them, or is one on another PR.
-func prComment(repo, num, id string) (ghComment, commentKind, error) {
+func (p *Project) prComment(num, id string) (ghComment, commentKind, error) {
 	if !commentID.MatchString(id) {
 		return ghComment{}, "", fail("comment id must be a number, not '%s'", id)
 	}
 	get := func(endpoint string) (ghComment, bool) {
 		var cm ghComment
-		out, err := ghQuiet(repo, "api", endpoint)
+		out, err := p.ghQuiet("api", endpoint)
 		if err != nil {
 			return cm, false
 		}
@@ -517,7 +514,7 @@ func prComment(repo, num, id string) (ghComment, commentKind, error) {
 // A conversation comment or a review summary has no thread, so the reply is a
 // new PR comment that quotes it first.
 func cmdReply(c *Crew, args []string) error {
-	if err := need("gh"); err != nil {
+	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
 	if len(args) == 0 {
@@ -544,9 +541,9 @@ func cmdReply(c *Crew, args []string) error {
 	if t.PR() == "" {
 		return fail("task has no PR")
 	}
-	repo, num := p.Repo(), t.PRNumber()
+	num := t.PRNumber()
 	body := text + "\n\n" + replyMarker
-	cm, kind, err := prComment(repo, num, cid)
+	cm, kind, err := p.prComment(num, cid)
 	if err != nil {
 		return err
 	}
@@ -556,7 +553,7 @@ func cmdReply(c *Crew, args []string) error {
 		if cm.InReplyTo != nil {
 			root = *cm.InReplyTo
 		}
-		if _, err := gh(repo, "api", "--silent", "repos/{owner}/{repo}/pulls/"+num+"/comments/"+root.String()+"/replies", "-f", "body="+body); err != nil {
+		if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/pulls/"+num+"/comments/"+root.String()+"/replies", "-f", "body="+body); err != nil {
 			return quietly(err)
 		}
 		fmt.Printf("replied to comment %s in its thread\n", cid)
@@ -577,7 +574,7 @@ func cmdReply(c *Crew, args []string) error {
 		label = "Review"
 	}
 	quote := fmt.Sprintf("> [%s](%s): %s", label, cm.HTMLURL, first)
-	if _, err := gh(repo, "api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+quote+"\n\n"+body); err != nil {
+	if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+quote+"\n\n"+body); err != nil {
 		return quietly(err)
 	}
 	fmt.Printf("replied to %s %s on PR #%s\n", kind, cid, num)
@@ -597,7 +594,7 @@ var reactionContent = map[string]string{"eyes": "EYES", "rocket": "ROCKET"}
 // Reacting twice is harmless: a person has at most one of each reaction on a
 // comment.
 func cmdReact(c *Crew, args []string) error {
-	if err := need("gh"); err != nil {
+	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
 	if len(args) < 3 {
@@ -623,10 +620,10 @@ func cmdReact(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	repo, num := p.Repo(), t.PRNumber()
+	num := t.PRNumber()
 	var subjects []string
 	for _, id := range ids {
-		cm, kind, err := prComment(repo, num, id)
+		cm, kind, err := p.prComment(num, id)
 		if err != nil {
 			return err
 		}
@@ -639,7 +636,7 @@ func cmdReact(c *Crew, args []string) error {
 	// review summary.
 	const mutation = `mutation($subject: ID!, $content: ReactionContent!) { addReaction(input: {subjectId: $subject, content: $content}) { clientMutationId } }`
 	for _, subject := range subjects {
-		if _, err := gh(repo, "api", "graphql", "--silent", "-f", "query="+mutation, "-f", "subject="+subject, "-f", "content="+content); err != nil {
+		if _, err := p.ghOutput("api", "graphql", "--silent", "-f", "query="+mutation, "-f", "subject="+subject, "-f", "content="+content); err != nil {
 			return quietly(err)
 		}
 	}
@@ -659,7 +656,7 @@ func summaryMarker(review int) string {
 // summary for that same review is there already, it is edited to FILE instead.
 // Earlier passes' summaries are left as they are.
 func cmdReviewSummary(c *Crew, args []string) error {
-	if err := need("gh"); err != nil {
+	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
 	if len(args) != 2 {
@@ -689,7 +686,7 @@ func cmdReviewSummary(c *Crew, args []string) error {
 		return err
 	}
 	num := t.PRNumber()
-	edited, err := postOrEditComment(p.Repo(), num, me, summaryMarker(review), text)
+	edited, err := p.postOrEditComment(num, me, summaryMarker(review), text)
 	if err != nil {
 		return err
 	}
@@ -717,21 +714,21 @@ func commentFile(path string) (string, error) {
 // again, and with replyMarker, which keeps crew feedback from reading it back as
 // the user's feedback. When this GitHub account (me) has a comment with that
 // marker there already, it edits that one to text instead, and says so.
-func postOrEditComment(repo, num, me, marker, text string) (edited bool, err error) {
+func (p *Project) postOrEditComment(num, me, marker, text string) (edited bool, err error) {
 	body := strings.TrimRight(text, "\n") + "\n\n" + marker + "\n" + replyMarker
-	comments, err := ghList(repo, "repos/{owner}/{repo}/issues/"+num+"/comments")
+	comments, err := p.ghList("repos/{owner}/{repo}/issues/" + num + "/comments")
 	if err != nil {
 		return false, err
 	}
 	for _, cm := range comments {
 		if cm.whose(me) == "me" && strings.Contains(cm.Body, marker) {
-			if _, err := gh(repo, "api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/"+cm.ID.String(), "-f", "body="+body); err != nil {
+			if _, err := p.ghOutput("api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/"+cm.ID.String(), "-f", "body="+body); err != nil {
 				return false, quietly(err)
 			}
 			return true, nil
 		}
 	}
-	if _, err := gh(repo, "api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+body); err != nil {
+	if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+body); err != nil {
 		return false, quietly(err)
 	}
 	return false, nil
