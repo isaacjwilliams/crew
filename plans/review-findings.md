@@ -10,13 +10,13 @@ Read this file, then `CLAUDE.md` and `ARCHITECTURE.md`, before taking an item. K
 
 ## Progress
 
-The twelve findings, described in full [below](#the-findings), and one addition, item 20: 1 a failed lookup reads as "nothing there"; 2 ledger writes aren't safe; 3 nothing times out; 4 crew has no notion of who is calling; 5 the host lease; 6 the status machine isn't written down; 7 the tick infers what its steps did; 8 no seam for git, gh and claude; 9 prompts have no behavioural test; 10 model sessions do deterministic work; 11 proposals have no triage; 12 `ARCHITECTURE.md` has drifted; the addition is that the implementer loads every procedure at start. Below, "the Contract" is the IMP-style list of numbered obligations for each component, each tied to the tests that prove it; "the seam" is item 11's way to stand in for `git`, `gh` and `claude` in a Go test.
+The twelve findings, described in full [below](#the-findings), and one addition, item 20: 1 a failed lookup reads as "nothing there"; 2 ledger writes aren't safe; 3 nothing times out; 4 crew has no notion of who is calling; 5 the host lease; 6 the status machine isn't written down; 7 the tick infers what its steps did; 8 no seam for claude, gh, wt and codex; 9 prompts have no behavioural test; 10 model sessions do deterministic work; 11 proposals have no triage; 12 `ARCHITECTURE.md` has drifted; the addition is that the implementer loads every procedure at start. Below, "the Contract" is the IMP-style list of numbered obligations for each component, each tied to the tests that prove it; "the seam" is the `tools` value that stands in for `claude`, `gh`, `wt` and `codex` in a Go test, which item 11 chose and item 22 builds (`git` stays real, on temp repos).
 
-Items are in the order they are done. The one exception is an item added later: it takes the next number and sits in the group it waits on. Item 20 is numbered last but is done after the migration, with 13 to 17. Item 5 keeps its number and sits there too, because it waits on items 11 and 13. A state is `to do`, `done`, or, for a spike, `answered`. Items marked **(needs intake)** have an objective that is itself a design question, so the user takes each through a high-effort intake session before any work on it starts: 11 (the tool seam), 12 (the multi-machine crew) and 15 (roles and authority). Items 2, 11 and 12 are spikes: they open no PR, so see [Keeping the list true](#keeping-the-list-true). The "Settles" column names the findings an item answers; items 1 to 4 and 21 settle none, because they build what the rest relies on, and item 20 settles the addition, not a finding.
+Items are in the order they are done. The one exception is an item added later: it takes the next number and sits in the group it waits on. Item 20 is numbered last but is done after the migration, with 13 to 17. Item 5 keeps its number and sits there too, because it waits on items 22 and 13. A state is `to do`, `done`, or, for a spike, `answered`. Items marked **(needs intake)** have an objective that is itself a design question, so the user takes each through a high-effort intake session before any work on it starts: 12 (the multi-machine crew) and 15 (roles and authority). Items 2, 11 and 12 are spikes: they open no PR, so see [Keeping the list true](#keeping-the-list-true). The "Settles" column names the findings an item answers; items 1 to 4 and 21 settle none, because they build what the rest relies on, and item 20 settles the addition, not a finding.
 
 ### Now, beside the records migration
 
-These are small, and they touch little of what the records migration (moving crew's text-read facts onto the record store in `records.go`, begun in #119) is still editing.
+Most of these are small, and they touch little of what the records migration (moving crew's text-read facts onto the record store in `records.go`, begun in #119) is still editing. Items 22 and 23 are the exceptions: item 22 waits on nothing but is large, and edits `cmd_followup.go` and its test, which the migration's piece `142-nudge-followup-records` also edits; item 23 comes after item 22 (see "Why this order").
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
@@ -30,6 +30,8 @@ These are small, and they touch little of what the records migration (moving cre
 | 9 | `crew serve` and the phone lead are removed | 5 (in part) | nothing | done (#131) |
 | 10 | Proposals get triage | 11 | nothing | to do |
 | 21 | `crew contract` checks that a repo keeps its Contract, for any project | none | nothing | done (#134) |
+| 22 | The tools seam and the Go fakes: every `claude`, `gh`, `wt` and `codex` command goes through a `tools` value, so the followup and new sync tests need nothing on PATH but `git` (see [item 11's answer](#the-tool-seam-item-11s-answer)) | 8 (first half) | nothing | to do |
+| 23 | The rest of the Go tests are off shell stubs: no Go test writes a `#!/bin/sh` stub or reads `tests/stubs`, `go test ./...` passes with only `git` on PATH, and the Claude config directory moves onto the seam so tests can run with `t.Parallel` | 8 (first half) | 22 | to do |
 
 ### Design first, as spikes
 
@@ -37,21 +39,21 @@ They change no code the migration touches, so they start now. Each ends in a rep
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
-| 11 | A seam for git, gh and claude, so a command's behaviour can be tested in Go **(needs intake)** | 8 (first half) | nothing | to do |
+| 11 | A seam for claude, gh, wt and codex, so a command's behaviour can be tested in Go | 8 (first half) | nothing | answered ([below](#the-tool-seam-item-11s-answer)) |
 | 12 | A multi-machine crew, where some tasks or steps run on one machine and some on another. It replaces the host lease **(needs intake)** | 5 | nothing | to do |
 
 ### After the records migration has merged
 
-Each of these rewrites code that every piece of the migration edits. Doing them first would mean rebasing each piece of the migration over them, or the reverse. Item 5 is the exception: it waits on items 11 and 13, not on the migration itself.
+Each of these rewrites code that every piece of the migration edits. Doing them first would mean rebasing each piece of the migration over them, or the reverse. Item 5 is the exception: it waits on items 22 and 13, not on the migration itself.
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
 | 13 | A task's transition is one write that either lands whole or not at all, and a session is on record before it starts | 2 | the migration | to do |
 | 14 | The legal status transitions are stated in one place and every command goes through it | 6 | the migration | to do |
 | 15 | crew knows which role is calling, and a role can't clear its own gates **(needs intake)** | 4 (authority half) | the migration | to do |
-| 16 | The tick calls its steps directly and hears from each what it did | 7 | the migration, 11 | to do |
-| 17 | The e2e suite is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the migration, 4, 11 | to do |
-| 5 | A clean restack or retarget starts no model session | 10 | 11, 13 | to do |
+| 16 | The tick calls its steps directly and hears from each what it did | 7 | the migration, 22 | to do |
+| 17 | The e2e suite is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the migration, 4, 22, 23, 16 (for the tick's cases) | to do |
+| 5 | A clean restack or retarget starts no model session | 10 | 22, 13 | to do |
 | 20 | The implementer's profile holds what applies to every task, and loads each procedure when its phase begins | the addition (from Codex, not a finding) | the migration, 5 | to do |
 
 ### After the Contract exists
@@ -66,10 +68,11 @@ These wait on item 4, not item 2: item 2 only settles the convention, and the fi
 ### Why this order
 
 - **Items 1 to 4, 6 to 10 and 21 run beside the migration** because each is small and edits few of the files the migration edits: a document, CI, and changes to one command or one file's rules. The size of a change matters less than whether it overlaps: item 7 is not small, but it works on call sites, locks and a unit file, not on how a task is written.
-- **Items 11 and 12 are spikes, started now,** because they only produce a design. No code the migration touches changes until the user has seen the answer.
+- **Items 11 and 12 are spikes, started now,** because they only produce a design. No code the migration touches changes until the user has seen the answer. Item 11's is in, and its build work is items 22 and 23; item 12's is still open.
+- **Items 22 and 23 also run beside the migration, though item 22 isn't small.** The seam waits on nothing, and the user decided on 2026-11-29 to build it now, ahead of `142-nudge-followup-records`, which also edits `crew followup` and its test: that piece rebases onto the seam, not the seam onto it. Item 23 waits only on item 22; it changes tests and the config directory's lookup, not how a task is written.
 - **Items 13 to 17 wait for the migration** because each rewrites a layer the migration is still moving. Item 13 changes how every command writes a task, item 14 every `SetStatus` and status comparison, item 15 the checks in `checkTaskSet` and the guard, item 16 the tick, and item 17 the tests that exercise all of them. Doing them first would mean rewriting the migration's pieces, or the pieces rewriting them.
-- **Item 5 waits on the seam (11) and on whole-or-nothing transitions (13).** A restack session costs about 0.3% of spend (see finding 10), so the saving doesn't justify building item 5 first. The seam and whole-or-nothing writes would rewrite much of it, and with both in place a restack's failure cases are simpler. The open proposal's own revisit threshold was 3% of spend. The draft task `167-crew-does-clean-restacks` holds the brief and is parked until then.
-- **Items 16 and 17 also wait on the seam (11).** The tick can only call its steps directly if a step can run without starting real `git`, `gh` and `claude`; the e2e suite can only be split into cases a Go test can run if there is a way to stand in for them.
+- **Item 5 waits on the seam (22) and on whole-or-nothing transitions (13).** A restack session costs about 0.3% of spend (see finding 10), so the saving doesn't justify building item 5 first. The seam and whole-or-nothing writes would rewrite much of it, and with both in place a restack's failure cases are simpler. The open proposal's own revisit threshold was 3% of spend. The draft task `167-crew-does-clean-restacks` holds the brief and is parked until then.
+- **Items 16 and 17 also wait on the seam (22).** The tick can only call its steps directly if a step can run without starting real `claude`, `gh` and `wt`; the e2e suite can only be split into cases a Go test can run if there is a way to stand in for them, and item 17 also waits on item 23, which takes the other Go tests off shell stubs, and on item 16 for the tick's cases, which only become Go tests once the tick calls its steps in-process.
 - **Items 17, 18 and 19 wait on item 4, which puts the first Contract on `main`.** Item 4 enforces it in CI, 17 ties each test to an obligation in it, 18 checks the prompt rules it names, and 19 trims `ARCHITECTURE.md` once the Contract holds what it said. Item 4 itself waits on the convention (2), CI (3) and the command (21).
 - **Item 20 waits on the migration and on item 5.** Item 5 rewrites the implementer's "Stacked tasks" and "Workflow: restack" sections. The migration is still rewriting its instructions for questions, evidence and review records (tasks `161-ask-through-crew`, `144-evidence-records` and `163-record-reviews-through-crew`). Splitting the profile first would mean moving text that both are about to change. The user agreed to this order on 2026-11-27.
 - **Item 4 waits on CI (3):** there is nothing to enforce in until CI runs on a PR. Item 3 is done (#124).
@@ -84,6 +87,33 @@ Item 2 was a spike: it drafted the guard's Contract to find a convention. Its an
 - **The check counts tags.** An obligation counts as covered when a test is tagged with it, so it can say an obligation has no test, but not that a tagged test proves it. Item 21's `crew contract`, which checks that a repo keeps its Contract, is that check, and item 4 runs it in CI.
 - **It does not build on flinch's layout.** flinch, one of IMP's tools, wants black-box tests in `contract/<component>/`, and crew's guard is `package main`, so its tests can't live there. Tags let the tests stay beside the code they test.
 - **Two uses of the word.** "The Contract", with a capital C and the `contract/` directory, is IMP's: obligations about behaviour. The lowercase word in `ARCHITECTURE.md` meant a dependency between two files, one that has to change when the other does. Item 4 renamed that file's table of them to "Agreements between files", so only IMP's Contract keeps the word.
+
+### The tool seam (item 11's answer)
+
+Item 11 was a spike: it tried four seams on `crew followup` and `crew sync`, and ported 22 cases (the 12 followup tests, and 10 checks from `tests/crew-e2e.sh`) to the baseline, P1 and P2, and 13 of them to P3. Its answer is a `tools` value on `Crew` and `Project` that runs every `claude`, `gh`, `wt` and `codex` command line. A test swaps it for Go fakes that answer those command lines the way the real tools do. Fake `claude` writes claude's transcript files to a directory for each test, so crew's own parsing of the tools' output and its reads of claude's files stay under test. `git` stays real, on temp repos and a bare origin. Items 22 and 23 build it.
+
+The four options: the baseline puts the test binary on PATH as the fake tools, with no production change; P1 is the `tools` value; P2 is interfaces named for what crew asks (`GitHub`, `Sessions`, `Worktrunk`); P3 has no tool seam, and has each command read its facts first, decide as a plain function, and return what it did as a value for the caller to apply. How each measured, in wall clock for the compiled test binary:
+
+| | Baseline | P1, the `tools` value | P2, domain interfaces | P3, reads first |
+|---|---|---|---|---|
+| Ported cases that can be written | 22 | 22 | 22 | 13 |
+| Each alone, and shuffled five times | pass | pass | pass | pass |
+| With only `git` on PATH | pass | pass | pass | pass |
+| The 22 cases | 1255 ms | 982 ms | 992 ms | 551 ms (the 13) |
+| Production diff | none | +73/−24 | +163/−54 | +214/−117 |
+
+Today's tests fail with only `git` on PATH, because the followup harness needs bash. Its 12 tests take 1303 to 1370 ms; P1's 16 followup tests took 761 ms (the 12, and 4 of the e2e checks that are about followup).
+
+- **P1, the `tools` value, is the one chosen.** It is the smallest production change, about 22% faster than the baseline, and it keeps every line of crew's own parsing of claude's and gh's output under test, because the fakes answer the real command lines. Setup is a field (`f.tools.claude.FailResume = true`). Most of its diff is turning package functions that run `gh` (`readPR`, `prOfBranch`, `ghQuiet`) into methods, and it has to reach `Project` too, since `worktreeCreate` and `worktreeRemove` run `wt`.
+- **The baseline wasn't chosen.** It needs no production change and is the only one that would cover crew running as a process. But its fakes keep their state in JSON files, so setup and assertions go through callbacks, and it sets PATH, HOME and `CLAUDE_CONFIG_DIR` with `t.Setenv`, which rules out `t.Parallel`. Item 16 removes most of crew running itself.
+- **P2 wasn't chosen.** Interfaces named for what crew asks (`GitHub`, `Sessions`, `Worktrunk`) read well at the call site, but cost twice P1's diff. They also move the parsing of `claude agents --json` and `gh pr view --json` into the real implementations, out of the command tests' reach, so those would need tests of their own with a command-line fake. `Worktrunk` ends up as "run this command line", which is P1.
+- **P3 isn't a seam.** Reads first and effects as values gives the fastest tests, but 9 of the 22 cases test what launching did (the fallback to a fresh session, a session that never reports, `wt` refusing), and those need a fake `claude` or `wt`. It is a style to use where a command decides a lot, on top of P1; item 16 is where it applies, since a step that returns what it did is that item's objective. `prSync` (in the spike's prototype) is that value for sync.
+- **No package split is needed.** All four worked inside `package main`. A split would touch most of its 66 files and 22,308 non-test lines, so it is a design of its own, well past `MAX_PR_LINES`. Its one gain here is that mutation testing could run on the packages it makes; it can be proposed on its own if that becomes the goal.
+- **What the seam doesn't reach:** the `syscall.Exec` in `execClaude` (for `crew attach` and `crew lead`: a test can check the command line, nothing after); crew running itself, which item 16 removes; and `systemctl` and `launchctl`, which fit the runner but whose launchd side can't run on Linux, where `services_test.go` already checks that units and plists agree.
+
+Two traps for items 22 and 23, and any seam. `readPRs` reads PRs concurrently (`merge_check.go`), so in-memory fakes need a lock. Settings come from `projects/<p>/project.env`, not a `crew.env`, so a harness helper that writes them has to write there.
+
+The report's two build items are items 22 and 23. Item 22 is built in two stacked tasks: `193-tool-seam` (the seam, with followup and sync tested on it) and `194-tool-seam-everywhere` (every other call site); the PR of 194 marks it done. It is about 800 lines: around 300 in production (the rest of the `gh` sites in `cmd_feedback.go`, `cmd_ci.go`, `cmd_catchup.go` and `cmd_new.go`, the `-p` claude sessions, `codex`, and the `need` calls) and around 500 in tests (the fakes, and the followup and sync harness). The user added that the waits in the launch polls (`time.Sleep` in `sessions.go`) are faked in it, so a test of a session that never reports doesn't wait 30 seconds. Item 23 is about 500 lines: 6 test files besides followup's write sh stubs today (`cmd_codex_test`, `cmd_status_test`, `ledger_test`, `sessions_test`, `status_live_test`, `status_report_test`).
 
 ### Keeping the list true
 
@@ -222,11 +252,11 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Against a stated convention.** `CLAUDE.md` says: "**`crew tick`** only runs other `crew` commands, each as a process of its own (`step`), so a refusal skips one step and not the rest. Give it new duties as `crew` commands first." That convention is to change. What it is for, one step's refusal not stopping the rest, has to be kept some other way, such as each step returning an error the tick records and carries on from. `ARCHITECTURE.md`'s `crew tick` section and its "Operations" part change with it.
 
-**Settled by** item 16, which waits for the migration and for the seam (item 11). Two open proposals overlap: that the tick should hear from each step and not re-read the ledger, and that each ledger file should be read once per command.
+**Settled by** item 16, which waits for the migration and for the seam (item 22). Two open proposals overlap: that the tick should hear from each step and not re-read the ledger, and that each ledger file should be read once per command.
 
-### 8. There is no seam for git, gh or claude
+### 8. There is no seam for claude, gh, wt or codex
 
-**What is wrong.** Commands call `git`, `gh` and `claude` through package functions, so nearly all command behaviour can be tested only through the bash suite, which is one linear script that shares one world.
+**What is wrong.** Commands call `git`, `gh` and `claude` through package functions (the rule below keeps `git` real, so it is the other tools that need the seam), so nearly all command behaviour can be tested only through the bash suite, which is one linear script that shares one world.
 
 **Where.**
 
@@ -239,9 +269,9 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **What it costs.** A failure early in the suite can cascade, and one late needs the whole run to reproduce. Every command that follows `followup` into Go tests needs the same harness or stays in bash. The shell suites run on Linux only, so macOS gets `go test` and nothing else.
 
-**The rule.** A command's behaviour can be tested in Go without a real `git`, `gh` or `claude`, and a test of one command doesn't depend on another's.
+**The rule.** A command's behaviour can be tested in Go without a real `claude`, `gh`, `wt` or `codex`, on real `git` in temp repos, and a test of one command doesn't depend on another's.
 
-**Settled by** two items. Item 11, a spike, designs the seam. Item 17 splits the e2e suite into cases that run alone, each tied to the obligation it proves, once the seam and the Contract exist. The seam is to be built on the standard library: `CLAUDE.md` says "Don't add other Go modules", and a design that needs one goes to the user first.
+**Settled by** four items. Item 11, a spike, chose the seam; item 22 builds it and item 23 takes the rest of the Go tests off shell stubs. Item 17 splits the e2e suite into cases that run alone, each tied to the obligation it proves, once the seam (items 22 and 23), the tick's direct calls (item 16) and the Contract exist. The seam is to be built on the standard library: `CLAUDE.md` says "Don't add other Go modules", and a design that needs one goes to the user first.
 
 ### 9. Prompts have no behavioural test
 
@@ -279,7 +309,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Against a stated convention.** `CLAUDE.md` says: "`crew restack` only starts a fresh worker on Sonnet with the rebase or retarget to run; it never resumes the worker's conversation." That is to change: the command does the clean case itself and starts a session when the rebase conflicts or the checks fail afterwards, and `ARCHITECTURE.md`'s "Stacked tasks" flow and the "Stacked tasks" and "Workflow: restack" sections of `implementer.md`, which `tests/guard.sh` checks agree with the restack note, change with it.
 
-**Settled by** item 5, which waits on the seam (item 11) and item 13; see "Why this order". An open proposal, "crew does clean restacks itself, and only conflicts start a session", is the same work, except that item 5 also keeps a session for checks that fail after a clean rebase.
+**Settled by** item 5, which waits on the seam (item 22) and item 13; see "Why this order". An open proposal, "crew does clean restacks itself, and only conflicts start a session", is the same work, except that item 5 also keeps a session for checks that fail after a clean rebase.
 
 ### 11. Proposals have no triage
 
@@ -370,7 +400,7 @@ The items below are against a rule that `CLAUDE.md` or `ARCHITECTURE.md` states 
 | 19 (finding 12) | `CLAUDE.md`: "Read `ARCHITECTURE.md` before any structural change." This file's opening says the same. | A change reads a short part, the design principles, and finds the flows and agreements it touches without reading the rest. |
 | 15 (finding 4) | `LEDGER.md` and `ARCHITECTURE.md`: "`crew` can't tell a lead from a worker". | crew knows the caller's role. |
 
-The seam (item 11) and the status table (item 14) have to fit "Don't add other Go modules" and "Front matter stays flat `key: value`". They don't need to change them.
+The seam (item 22) and the status table (item 14) have to fit "Don't add other Go modules" and "Front matter stays flat `key: value`". They don't need to change them.
 
 ## Open proposals that overlap
 
