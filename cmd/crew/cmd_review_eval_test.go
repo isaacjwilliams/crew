@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -273,5 +274,17 @@ func TestJudgePromptHasTheObjectiveAndGates(t *testing.T) {
 		"### The user's request\n\n> Make search fast.\n"
 	if !strings.Contains(got, want) {
 		t.Errorf("judge prompt lacks %q:\n%s", want, got)
+	}
+}
+
+// A review-eval session that exits non-zero is reported with its exit status
+// and log, not as a session that didn't start.
+func TestPrintSessionNamesTheExitOfAFailedSession(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.fakes.claude.PrintExit = 3
+	out := filepath.Join(t.TempDir(), "reviewer.md")
+	_, err := printSession(f.tools, exec.Command("claude", "-p", "Review."), out, "the reviewer")
+	if want := "the reviewer exited with 3; see reviewer.log"; err == nil || err.Error() != want {
+		t.Errorf("error = %v; want %q", err, want)
 	}
 }

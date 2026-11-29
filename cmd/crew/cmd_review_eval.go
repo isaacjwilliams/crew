@@ -654,7 +654,7 @@ func printSession(t tools, cmd *exec.Cmd, out, who string) (string, error) {
 		return "", err
 	}
 	if runErr != nil {
-		var x *exec.ExitError
+		var x exitCoder
 		if errors.As(runErr, &x) {
 			return "", fmt.Errorf("%s exited with %d; see %s", who, x.ExitCode(), filepath.Base(logf))
 		}
