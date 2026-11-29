@@ -86,7 +86,7 @@ func (g guard) check(input []byte) error {
 		return nil
 	}
 	if !filepath.IsAbs(p) {
-		p = filepath.Join(cwd, p)
+		p = cwd + "/" + p // not filepath.Join, which would apply a ".." before canonical resolves the link it follows
 	}
 	path, err := canonical(p)
 	if err != nil {
@@ -169,7 +169,7 @@ func (g guard) check(input []byte) error {
 	case "lead":
 		return fmt.Errorf("the lead only writes to the ledger (%s/projects, %s/reports). Put code changes in a task and dispatch it.", home, home)
 	default:
-		return fmt.Errorf("the gardener only writes proposals into the ledger (%s/projects).", home)
+		return fmt.Errorf("the gardener only writes to the ledger (%s/projects, %s/reports).", home, home)
 	}
 }
 
@@ -187,7 +187,7 @@ func canonical(p string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		p = filepath.Join(wd, p)
+		p = wd + "/" + p // not filepath.Join, which would apply a ".." before the link it follows is resolved
 	}
 	out := "/"
 	rest := strings.Split(p, "/")

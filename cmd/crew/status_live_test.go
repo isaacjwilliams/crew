@@ -527,7 +527,7 @@ func variedReport(t *testing.T) statusReport {
 	if inFlight.Task.ID() != "001-in-flight" {
 		t.Fatalf("the goal's first row is %s, want 001-in-flight", inFlight.Task.ID())
 	}
-	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: []string{"bin/rails server"}}
+	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: []string{"bin/rails server"}}}
 	return r
 }
 
@@ -594,10 +594,53 @@ func TestLiveStatusLinesUpItsColumns(t *testing.T) {
 				}
 			}
 		}
-		for id, field := range map[string]string{"016-feedback": "addressing-feedback", "001-in-flight": "idle (bin/rails server)"} {
-			if l := m.shown[lineOf(m, id)]; len(l.drawn) < 2 {
-				t.Errorf("at width %d, %s shows %q on one line: %q", width, id, field, l.drawn)
+		if l := m.shown[lineOf(m, "016-feedback")]; len(l.drawn) < 2 {
+			t.Errorf("at width %d, 016-feedback shows addressing-feedback on one line: %q", width, l.drawn)
+		}
+	}
+}
+
+// A worker or goal lead waiting on background work takes one line in the
+// worker column, at every width the report is in columns, however long the
+// work's labels: the column says how many, as the plain text does, and the
+// strip names each in full when the cursor is on its row.
+func TestLiveStatusKeepsABackgroundWaitOnOneLine(t *testing.T) {
+	for _, commands := range [][]string{{longCommand}, {longCommand, longCommand + " --verbose", "bin/rails server"}} {
+		r := waitingReport(t, commands...)
+		m := liveOn(r)
+		openAll(m)
+		worker := plural(len(commands), "bg task")
+		var named []string
+		for _, c := range commands {
+			named = append(named, "in the background: "+c)
+		}
+		inColumns := 0
+		for width := 60; width <= 240; width += 5 {
+			m.Update(tea.WindowSizeMsg{Width: width, Height: 400})
+			if !m.inColumns {
+				continue
 			}
+			inColumns++
+			for _, id := range []string{"001-in-flight", "goal 001-launch"} {
+				goTo(t, m, id)
+				l := m.shown[m.cursor]
+				if got := cellsOf(m.table, l.drawn[:1])[workerField+1]; got != "idle, "+worker {
+					t.Errorf("at width %d, %s's worker column starts %q, want all of %q", width, id, got, "idle, "+worker)
+				}
+				if got := cellsOf(m.table, l.drawn)[workerField+1]; got != "idle, "+worker {
+					t.Errorf("at width %d, %s's worker column reads %q over its lines, want %q", width, id, got, "idle, "+worker)
+				}
+				// The strip cuts a word wider than the screen, so compare without spaces.
+				if strip := stripSays(m); !strings.HasSuffix(squeezed(strip), squeezed(strings.Join(named, ""))) {
+					t.Errorf("at width %d, on %s the strip says %q, want it to end naming %q", width, id, strip, named)
+				}
+			}
+		}
+		if inColumns < 20 {
+			t.Errorf("the report is in columns at only %d widths", inColumns)
+		}
+		if text := plainText(r); !strings.Contains(text, " idle, "+worker+" ") {
+			t.Errorf("the plain text doesn't say %q:\n%s", "idle, "+worker, text)
 		}
 	}
 }
@@ -643,7 +686,7 @@ func TestLiveStatusShowsEveryFieldAtAnyWidth(t *testing.T) {
 	if got := m.shown[lineOf(m, "001-in-flight")].drawn; !slices.Equal(got, []string{
 		"        001-in-flight",
 		"          status: working",
-		"          worker: idle (bin/rails server)",
+		"          worker: idle, 1 bg task",
 	}) {
 		t.Errorf("at width 60, 001-in-flight's card is %q", got)
 	}
