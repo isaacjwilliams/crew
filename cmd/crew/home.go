@@ -42,6 +42,7 @@ type Crew struct {
 	Home     string
 	Settings Settings // config/defaults.env, then the person's config/crew.env
 	Host     string   // this machine's name: CREW_HOST, else machineName()
+	tools    tools    // runs claude, gh and wt
 
 	ledgerLock *os.File // held from lock until unlock or the end of the process
 	login      string   // the GitHub login crew acts for, once looked up
@@ -105,6 +106,7 @@ type Project struct {
 	Dir      string
 	Home     string // the crew home it's in
 	Settings Settings
+	tools    tools // its crew's
 }
 
 func (p *Project) Repo() string          { return p.Settings["REPO"] }
@@ -131,7 +133,7 @@ func (c *Crew) ledgerProject(name string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Project{Name: name, Dir: c.path("projects", name), Home: c.Home, Settings: s}, nil
+	return &Project{Name: name, Dir: c.path("projects", name), Home: c.Home, Settings: s, tools: c.tools}, nil
 }
 
 // projectSettings is a project's settings: the shared ones, then its

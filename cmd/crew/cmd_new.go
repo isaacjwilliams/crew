@@ -452,14 +452,14 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 func (c *Crew) readTaskPRs(p *Project, t Task) (*gitHubPR, *gitHubPR, error) {
 	var onGitHub, parentOnGitHub *gitHubPR
 	if t.PR() != "" {
-		read, err := readPR(p.Repo(), t.PR())
+		read, err := p.readPR(t.PR())
 		if err != nil {
 			return nil, nil, fail("couldn't read the PR: gh pr view %s failed", t.PR())
 		}
 		onGitHub = &read
 	}
 	if parent, ok := c.branches(p.Name).parentOf(t); ok && parent.Status().InFlight() && parent.PR() != "" {
-		read, err := readPR(p.Repo(), parent.PR())
+		read, err := p.readPR(parent.PR())
 		if err != nil {
 			return nil, nil, fail("couldn't read %s's PR: gh pr view %s failed", parent.ID(), parent.PR())
 		}

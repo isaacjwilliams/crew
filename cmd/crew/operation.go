@@ -36,7 +36,7 @@ func runInProcess[R any](c *Crew, op func(*Crew) (R, error)) (R, []string, error
 	if err != nil {
 		return none, nil, err
 	}
-	in := &Crew{Home: c.Home, Settings: settings, Host: c.Host, login: c.login, inProcess: true}
+	in := &Crew{Home: c.Home, Settings: settings, Host: c.Host, tools: c.tools, login: c.login, inProcess: true}
 	defer in.unlock()
 	r, err := op(in)
 	return r, in.warnings, err
