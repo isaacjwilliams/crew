@@ -2556,7 +2556,7 @@ out=$(crew ready "$UT" 2>&1); r1=$?; st=$(crew status)
 check "in a project not yet migrated, ready refuses a draft rather than count its items as none, and status says to migrate" \
   '((r1 == 1)) && [[ $out == "crew: can'"'"'t read what $UTI still has to learn: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$UT" status) == draft && $(row "$UTI") == *"run crew migrate"* ]]'
 check "in a project not yet migrated, status says it can't count the memory suggestions, rather than show none" \
-  '[[ $st == *"memory suggestions in $LP: can'"'"'t count them: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate"* && $st != *"memory suggestions: 0"* ]]'
+  '[[ $st == *"memory suggestions in $LP: can'"'"'t count them: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate"* && $st != *"memory suggestions in $LP: 0"* ]]'
 check "in a project not yet migrated, show gives the suggestions file as it is, under why crew can't read it, and remember refuses" \
   '[[ $(crew show memory-suggestions) == "$(cat "$OMS")$NL${NL}crew can'"'"'t read the memory suggestions: $LP'"'"'s ledger isn'"'"'t migrated"* ]] && ! crew remember "X" --why "Y" 2>/dev/null'
 rm "$HOME/ledger-format"
