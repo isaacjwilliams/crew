@@ -308,7 +308,7 @@ func goalFields(g goalReport) []wording {
 		notes[0] = standing(progress+": full", goalFullSign)
 	}
 	notes = append(notes, backgroundNotes(g.Lead)...)
-	return []wording{statusField: same(g.Goal.Get("status")), workerField: same(g.Lead.stateText()), notesField: joinNotes(notes)}
+	return []wording{statusField: same(g.Goal.Get("status")), workerField: shortened(g.Lead.stateText()), notesField: joinNotes(notes)}
 }
 
 // backgroundNotes name each piece of background work a's turn waits on, in
@@ -437,8 +437,8 @@ func rowFields(r taskRow) []wording {
 	}
 	notes = slices.Concat(notes, r.Notes, backgroundNotes(r.Worker))
 	return []wording{
-		statusField: same(string(r.Task.Status())),
-		workerField: same(r.Worker.stateText()),
+		statusField: shortened(string(r.Task.Status())),
+		workerField: shortened(r.Worker.stateText()),
 		prField:     pr,
 		modelField:  same(r.Task.Model()),
 		effortField: same(r.Task.Effort()),

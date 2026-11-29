@@ -601,6 +601,30 @@ func TestLiveStatusLinesUpItsColumns(t *testing.T) {
 	}
 }
 
+// The live view words a status or a worker's state in shorter words where they
+// say as much, and the plain text keeps the full ones.
+func TestLiveStatusShortensWordsThePlainTextKeeps(t *testing.T) {
+	r := variedReport(t)
+	p := &r.Projects[slices.IndexFunc(r.Projects, func(p projectReport) bool { return p.Name == "p" })]
+	p.Goals[0].Groups[0].Rows[0].Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true}
+	m := liveOn(r)
+	openAll(m)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
+	text := plainText(r)
+	for _, c := range []struct{ id, plain, live string }{
+		{"016-feedback", "addressing-feedback", "feedback"},
+		{"001-in-flight", "idle, background task running", "idle, bg work"},
+	} {
+		l := m.shown[lineOf(m, c.id)]
+		if got := cellsOf(m.table, l.drawn); !slices.Contains(got, c.live) {
+			t.Errorf("%s's row reads %q, want %q in a column", c.id, got, c.live)
+		}
+		if !strings.Contains(text, " "+c.plain) {
+			t.Errorf("the plain text doesn't say %q:\n%s", c.plain, text)
+		}
+	}
+}
+
 // readsAs is whether a cell reads value: all of it, or as much as fits, cut
 // short with ….
 func readsAs(cell, value string) bool {
@@ -1183,6 +1207,7 @@ func TestLiveStatusWheelShowsEveryRowOfATallLine(t *testing.T) {
 	for _, size := range []tea.WindowSizeMsg{{Width: 24, Height: 6}, {Width: 24, Height: 7}} {
 		for _, button := range []tea.MouseButton{tea.MouseWheelDown, tea.MouseWheelUp} {
 			m := mouseOn(t, size)
+			m.showLines(append(slices.Clone(m.lines), tallLine()), time.Now())
 			tall := slices.IndexFunc(m.shown, func(l shownLine) bool { return len(l.drawn) > m.bodyHeight()+1 })
 			if tall < 0 {
 				t.Fatalf("at %dx%d no line is taller than the screen", size.Width, size.Height)

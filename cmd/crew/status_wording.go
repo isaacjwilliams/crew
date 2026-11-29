@@ -35,6 +35,22 @@ func forUser(text, words string) wording { return wording{text, usersWords.Rende
 // live view shows its sign.
 func standing(text string, s sign) wording { return wording{text, s.String()} }
 
+// shorterWords are the live view's words for a status or a worker's state
+// that has a shorter one saying as much, by the plain text's.
+var shorterWords = map[string]string{
+	string(AddressingFeedback): "feedback",
+	idleOnUnnamedWork:          "idle, bg work",
+}
+
+// shortened is s as the plain text words it, and as the live view does: in
+// its shorter words, if it has some.
+func shortened(s string) wording {
+	if short, ok := shorterWords[s]; ok {
+		return wording{s, short}
+	}
+	return same(s)
+}
+
 // stripOnly is a note the live view leaves to the strip: what the PR's marks
 // already show, and details that ask nothing of the user.
 func stripOnly(text string) wording { return wording{text: text} }
