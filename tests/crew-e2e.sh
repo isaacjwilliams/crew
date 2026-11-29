@@ -92,6 +92,11 @@ open_questions() {
 }
 # The ID of the last question of a kind that the task's records leave open.
 open_question() { open_questions "$1" "$2" | tail -n 1; }
+# day_back task filter: moves the task's records that match the jq filter to a day ago.
+day_back() {
+  local r=${1%.md}.records.jsonl
+  jq -c --arg y "$(date -d yesterday --iso-8601=seconds)" "if $2 then .at = \$y else . end" "$r" >"$r.new" && mv "$r.new" "$r"
+}
 # Settles every question the task's records leave open with crew answer, as a lead passing on the user's answers does.
 answer_all() {
   local id
@@ -1450,7 +1455,7 @@ WT13=$(crew get 13 worktree); STUB=$HOME/.claude/projects/stub
 NUDGE="Your last turn ended while this task's status still says you're working on it. If you're waiting on an answer, ask it with crew ask and set the task's status to needs-input. If you started a sub-agent or a background command, check whether it has finished before you rely on its result. Then carry on from your last step."
 head13() { git -C "$WT13" rev-parse HEAD | cut -c1-7; }
 answer13() { answer_all "$F13"; }
-asked13() { section "$F13" "## Open questions" | grep '^- \[ \]'; }
+asked13() { local id; for id in $(open_questions "$F13"); do section "$F13" "## Open questions" | grep -F " (question $id)"; done; }  # the open questions' items
 quiet() { touch -d '20 minutes ago' "$STUB/$(crew get "$1" worker_session).jsonl"; }  # task: its transcript, 20 minutes ago
 stall() {  # task state pid [status]: the task's worker so, its last turn ended 20 minutes ago
   local t=$1; shift; setstate "$@"; transcript "$(crew get "$t" worker_session)" ended; quiet "$t"; }
@@ -1487,8 +1492,8 @@ sed -i '/^## Open questions$/a - [ ] CI still red on abc1234, for you' "$F13"   
 comment 140 bob COLLABORATOR "Why not B?" >"$HOME/gh-more-comments"; crew set 13 feedback_since 2026-09-25T21:35:00Z
 crew feedback 13 >/dev/null; rm "$HOME/gh-more-comments"
 work "$WT13" settle1.txt; out=$(crew tick 2>/dev/null)
-check "a new commit alone settles the nudge question, saying which; a worker's own question, a CI question and a collaborator's comment beside it stay open, and the task keeps waiting" \
-  '[[ $out == "$SETTLED" && $(settled13 "new commit $(head13)\.") == 1 && $(asked13 | wc -l) == 3 && $(crew get 13 status) == needs-input ]]'
+check "a new commit alone settles the nudge question, saying which; a worker's own question and a collaborator's comment beside it stay open, a typed line isn't a question, and the task keeps waiting" \
+  '[[ $out == "$SETTLED" && $(settled13 "new commit $(head13)\.") == 1 && $(asked13 | wc -l) == 2 && $(crew get 13 status) == needs-input ]]'
 check "its record says the nudge question is settled, and the collaborator's is still open" \
   '[[ $(questions "$F13" | grep "^nudge ") == "nudge crew lead settled" && $(questions "$F13" | grep "^collaborator " | tail -1) == "collaborator @bob user open" ]]'
 # under pattern n: in crew show 13's Open questions, the n lines under the last line that matches pattern
@@ -1498,9 +1503,10 @@ check "crew show gives each question's record under its item: the nudge question
   '[[ $nudge == "  - stalled worker from crew, opened "*" by crew nudge$NL  - settled "*" by crew settle: The worker moved on: new commit $(head13)." &&
      $bob == "  - PR comment from @bob, opened "*" by crew feedback; waits on the user" &&
      $(under "^- \[ \] Which way? A or B\. (question [0-9a-f]\{8\})$" 1) == "  - question from the worker, opened "*" by crew ask; waits on the user" && $(under "^- \[ \] CI still red on abc1234, for you$" 1) != "  - "* ]]'
-sed -i -e '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$F13"; bob=$(under "^  > Why not B?$" 1)
-check "once the lead ticks bob's question by hand, crew show gives it as settled, not waiting" '[[ $bob == "  - PR comment from @bob, opened "*" by crew feedback; settled: its item was ticked by hand" ]]'
-crew followup 13 --note "Leave B for now." >/dev/null 2>&1; out=$(crew tick 2>/dev/null)
+sed -i -e '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$F13"; bob=$(under "^  > Why not B?$" 1); out=$(crew tick 2>/dev/null)
+check "ticking the items by hand settles nothing: crew show still gives bob's comment as waiting on the user, and the task keeps waiting" \
+  '[[ $bob == "  - PR comment from @bob, opened "*" by crew feedback; waits on the user" && $(asked13 | wc -l) == 2 && $(crew get 13 status) == needs-input && -z $out ]]'
+answer13; crew followup 13 --note "Leave B for now." >/dev/null 2>&1; out=$(crew tick 2>/dev/null)
 check "and the lead's followup puts the task back in its worker's turn, with no question counted by tick" '[[ $(crew get 13 status) == working && $out != *"waiting on you"* ]]'
 ask13; work "$WT13" settle2.txt; out=$(crew tick 2>/dev/null)
 check "a new commit while needs-input puts the task back in its worker's turn, with no open question; its idle worker is nudged by the same tick" \
@@ -2105,14 +2111,14 @@ git -C "$L" checkout -q -- agents; install_agents; GJ=$(gget "$GF" lead_job)
 # A goal task whose worker's question the goal lead handed on to the user a day ago, then merged.
 GW=$(crew new "Season badges" --goal 1); crew set "$GW" status working; crew set "$GW" status needs-input
 crew hand-on "$GW" "$(crew ask "$GW" "Gold or silver badges?")" "Badge colours are a brand call." >/dev/null
-sed -i "s/^- [0-9-]* [0-9:]* — \(For the user: Badge colours\)/- $(date -d yesterday '+%Y-%m-%d %H:%M') — \1/" "$GW"
+day_back "$GW" '.handed_on'
 crew set "$GW" status merged
 crew set "$GT1" status merged; crew set "$GT2" status abandoned; setstate "done" null
 out=$(crew tick 2>&1)
 check "tick closes a goal once every task is finished, removing its goal lead and checkout" '[[ $out == *"goal $G: done"* && $(gget "$GF" status) == done && ! -d $CO && -z $(gget "$GF" checkout) ]] && grep -qx "claude rm $GJ" "$HOME/claude-calls.log"'
-# The collaborator's comment and red CI on $T1 waited on the user from when crew logged them
+# The collaborator's comment and red CI on $T1 waited on the user from when crew opened them
 # (moved a day back here) until it merged; its goal lead's nudge question didn't.
-sed -i "s/^- [0-9-]* [0-9:]* — \(.*recorded under Open questions for the user\)$/- $(date -d yesterday '+%Y-%m-%d %H:%M') — \1/" "$GT1"
+day_back "$GT1" '.question.kind == "collaborator" or .question.kind == "red-ci"'
 stats=$(crew stats --project "$PJ" --since 2000-01-01)
 check "crew stats counts a goal task's collaborator and red CI questions as time waiting on the user" \
   '[[ $(awk -v t="$T1" '"'"'$1 == t {print $6}'"'"' <<<"$stats") == 24h ]]'
@@ -2631,6 +2637,25 @@ sed -i 's/^status: .*/status: needs-input/' "$AQ"; setstate "done" null
 crew followup "$AQ" --note "Euros, and split it." >/dev/null 2>&1; out=$(crew tick 2>&1)
 check "and the lead's followup with the answer puts the task back in its worker's turn, with no question counted by tick" '[[ $(crew get "$AQ" status) == working && $out != *"$AQI: waiting on you"* ]]'
 crew set "$AQ" status abandoned
+# Lines typed into a task file put no question to anyone, open or ticked: an item under Open
+# questions, a "For the user:" Log line, and the line crew logs for a comment recorded for the user.
+TL=$(pr_task "Typed lines"); TLI=$(basename "$TL" .md)
+sed -i '/^## Open questions$/a - [ ] Which way? A or B.' "$TL"
+crew log "$TL" "For the user: which way is a product call."
+crew log "$TL" "1 collaborator comment(s) recorded under Open questions for the user"
+typed() {  # what the lines are, a file to commit: tick, nudge and the merge check make nothing of them
+  work "$(crew get "$TL" worktree)" "$2"; stall "$TL" "done" null; out=$(crew tick 2>&1)
+  check "$1 hold back no nudge: tick nudges the stalled worker rather than mark the task needs-input" \
+    '[[ $out == *"$TLI: its worker'"'"'s turn ended mid-task; nudged it"* && $out != *"$TLI: waiting on you"* && $(crew get "$TL" status) == working ]]'
+  sed -i 's/^status: .*/status: pr-open/' "$TL"; out=$(crew tick 2>&1); st=$(crew status 2>/dev/null)
+  check "$1 leave a handed-over task pr-open, with no question in its merge check" \
+    '[[ $out != *"$TLI: waiting on you"* && $(crew get "$TL" status) == pr-open && $(row "$TLI") == *"#12"* && $(row "$TLI") != *"question"* ]]'
+  crew set "$TL" status working
+}
+typed "an item typed under Open questions and the two Log lines" typed1.txt
+sed -i '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$TL"
+typed "the item ticked by hand and the Log lines" typed2.txt
+crew set "$TL" status abandoned
 if [[ -n $askstate ]]; then echo "$askstate" >"$HOME/gh-pr-state"; else rm "$HOME/gh-pr-state"; fi
 
 # Until crew migrate, a project's records lack the items its task files still hold
@@ -2654,10 +2679,15 @@ stall "$QN" "done" null; crew tick >/dev/null 2>&1
 mv "$PD/ledger-format" "$HOME/ledger-format"
 comment 150 bob COLLABORATOR "Is this the right place?" >"$HOME/gh-more-comments"; echo 2099-01-01T00:00:00Z >"$HOME/gh-pr-updated"
 crew set "$QP" feedback_since 2026-09-25T21:35:00Z; ci cccc3333ffff test:FAILURE; stall "$QN" "done" null
-out=$(crew tick 2>&1); rounds=$(crew get "$QP" review_rounds)
-check "in a project not yet migrated, feedback, ci-fix and nudge refuse to open a question, naming crew migrate, and tick goes on with its other steps" \
-  '[[ $(grep -c "can'"'"'t open a question on $QPI: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" <<<"$out") == 2 &&
-     $out == *"can'"'"'t open a question on $QNI: $LP'"'"'s ledger isn'"'"'t migrated"*"run crew migrate"* && $(crew get "$QP" ci_state) == failing ]]'
+n=$(resumes); out=$(crew tick 2>&1); rounds=$(crew get "$QP" review_rounds)
+NOTMIGRATED="$LP's ledger isn't migrated to this crew's records yet: run crew migrate"
+check "in a project not yet migrated, feedback and ci-fix refuse to open a question, naming crew migrate, and tick goes on with its other steps" \
+  '[[ $out == *"can'"'"'t open a question on $QPI: $NOTMIGRATED"* && $out == *"can'"'"'t tell whether $QPI reports the red CI on cccc333 already: $NOTMIGRATED"* && $(crew get "$QP" ci_state) == failing ]]'
+check "and tick neither nudges a stalled worker nor marks a task needs-input, saying it can't tell whether either waits on a question" \
+  '[[ $out == *"$QNI: can'"'"'t tell whether it waits on you: $NOTMIGRATED"* && $out == *"$QPI: can'"'"'t tell whether it waits on you: $NOTMIGRATED"* && $(resumes) == "$n" ]]'
+out=$(crew nudge "$QN" 2>&1); r1=$?
+check "crew nudge itself refuses, naming crew migrate, rather than take the worker for stalled" \
+  '((r1 == 1)) && [[ $out == "crew: can'"'"'t tell whether $QNI waits on a question: $NOTMIGRATED" && $(resumes) == "$n" ]]'
 check "and they lose nothing: no question line or record, the comments not marked read, the red head not reported, the worker's status as it was" \
   '[[ -z $(section "$QP" "## Open questions" | grep "^- \[") && -z $(section "$QN" "## Open questions" | grep "^- \[") && ! -e ${QP%.md}.records.jsonl && ! -e ${QN%.md}.records.jsonl &&
      $(crew get "$QP" feedback_since) == 2026-09-25T21:35:00Z && $(crew get "$QP" status) == pr-open && $(crew get "$QN" status) == working ]] && ! grep -q cccc333 "$QP"'

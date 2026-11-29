@@ -169,7 +169,10 @@ func cmdCIFix(c *Crew, args []string) error {
 	case st != PROpen:
 		return nothingToDo("%s is %s, and its CI is its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
 	}
-	if t.CIReported(head) {
+	switch reported, err := t.CIReported(head); {
+	case err != nil:
+		return fail("can't tell whether %s reports the red CI on %s already: %v", t.ID(), head, err)
+	case reported:
 		return nothingToDo("the red CI on %s is reported already", head)
 	}
 	checks := strings.Join(failed, ", ")
@@ -239,8 +242,11 @@ func cmdCISummary(c *Crew, args []string) error {
 	if t.PR() == "" {
 		return fail("task has no PR")
 	}
-	if !t.CIReported(head) {
-		return fail("%s reports no red CI on %s (no '%s' or '%s' line names it)", t.ID(), head, strings.TrimSpace(ciFailedOn), strings.TrimSpace(ciStillRedOn))
+	switch reported, err := t.CIReported(head); {
+	case err != nil:
+		return fail("can't tell whether %s reports red CI on %s: %v", t.ID(), head, err)
+	case !reported:
+		return fail("%s reports no red CI on %s (no '%s' line or red CI question names it)", t.ID(), head, strings.TrimSpace(ciFailedOn))
 	}
 	p, err := c.loadProject(t.Project())
 	if err != nil {

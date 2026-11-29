@@ -106,9 +106,6 @@ func TestSections(t *testing.T) {
 	if d.Section("## Decisions") != "" || d.Section("## Missing") != "" {
 		t.Error("an empty or missing section has text")
 	}
-	if d.OpenQuestions() != 1 {
-		t.Errorf("OpenQuestions = %d", d.OpenQuestions())
-	}
 
 	last := docWith(t, sampleSections)
 	last.AppendToSection("## Decisions", "line1\nline2\n")
@@ -697,12 +694,24 @@ func TestRecordCICause(t *testing.T) {
 	}
 }
 
+// Red CI is reported by a CI line in a review round, or by a question crew
+// put to the user about its head: the item typed under Open questions for
+// ccc3333 reports nothing.
 func TestCIReported(t *testing.T) {
-	task := Task{docWith(t, reportsTask)}
-	for head, want := range map[string]bool{"aaa1111": true, "bbb2222": true, "ccc3333": true, "0000000": false, "9999999": false, "ddd4444": false} {
-		if got := task.CIReported(head); got != want {
-			t.Errorf("CIReported(%s) = %v, want %v", head, got, want)
+	task := learnTask(t, reportsTask)
+	if _, err := task.ask("test", Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: "ddd4444", Text: "CI is still red on ddd4444."}); err != nil {
+		t.Fatal(err)
+	}
+	for head, want := range map[string]bool{"aaa1111": true, "bbb2222": true, "ddd4444": true, "ccc3333": false, "0000000": false, "9999999": false, "eee5555": false} {
+		if got, err := task.CIReported(head); got != want || err != nil {
+			t.Errorf("CIReported(%s) = %v, %v; want %v", head, got, err, want)
 		}
+	}
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := task.CIReported("eee5555"); !errors.Is(err, errNotMigrated) {
+		t.Errorf("CIReported before migrate = %v, want it to say to run crew migrate", err)
 	}
 }
 
@@ -1367,17 +1376,11 @@ func TestSettleNudgeQuestionsLeavesOthersOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	nudge, comment := rs[0], rs[1]
-	if n := task.NudgeQuestions(); n != 1 {
-		t.Fatalf("NudgeQuestions = %d, want 1", n)
-	}
 	if err := task.SettleNudgeQuestions("new commit bbb2222"); err != nil {
 		t.Fatal(err)
 	}
-	if n := task.NudgeQuestions(); n != 0 {
-		t.Errorf("NudgeQuestions = %d after settling, want 0", n)
-	}
-	if n := task.OpenQuestions(); n != 2 {
-		t.Errorf("OpenQuestions = %d after settling, want the typed one and the comment", n)
+	if open, err := task.OpenQuestions(); err != nil || len(open) != 1 || open[0].ID != comment.ID {
+		t.Errorf("OpenQuestions after settling = %v, %v; want only the comment, %s", open, err, comment.ID)
 	}
 	want := "- [x] " + nudgeQuestionStart + " again after a nudge, with no new commit. Settled: new commit bbb2222. (question " + nudge.ID + ")"
 	if !strings.Contains(contents(t, task.Doc), want) {
@@ -1400,9 +1403,10 @@ func TestSettleNudgeQuestionsLeavesOthersOpen(t *testing.T) {
 	}
 }
 
-// A nudge question the lead settled by hand, ticking or removing its item,
-// isn't one crew settle settles: it records nothing for it.
-func TestSettleNudgeQuestionsAnswersOnlyTheItemsItTicks(t *testing.T) {
+// crew settle settles every open nudge question, whatever its item says: one
+// ticked or removed by hand is still open in the records. The items it finds
+// still open are ticked, and the others are left as they are.
+func TestSettleNudgeQuestionsGoesByTheRecords(t *testing.T) {
 	task := learnTask(t, "---\nid: 1\nstatus: needs-input\n---\n## Open questions\n\n## Log\n")
 	nudge := Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: nudgeQuestionStart + " again after a nudge, with no new commit."}
 	rs, err := task.ask("test", nudge, nudge, nudge)
@@ -1426,18 +1430,14 @@ func TestSettleNudgeQuestionsAnswersOnlyTheItemsItTicks(t *testing.T) {
 	if err := task.SettleNudgeQuestions("new commit bbb2222"); err != nil {
 		t.Fatal(err)
 	}
-	questions, err := task.Questions()
-	if err != nil {
-		t.Fatal(err)
+	if open, err := task.OpenQuestions(); err != nil || len(open) != 0 {
+		t.Errorf("OpenQuestions after settling = %v, %v; want none", open, err)
 	}
-	var got []string
-	for _, q := range questions {
-		if !q.Open() {
-			got = append(got, q.ID)
-		}
-	}
-	if want := []string{open.ID}; !slices.Equal(got, want) {
-		t.Errorf("questions settled by crew settle = %q, want only the open one, %q", got, want)
+	text := nudgeQuestionStart + " again after a nudge, with no new commit."
+	want := "- [x] " + text + questionMarker(ticked.ID) + "\n" +
+		"- [x] " + text + " Settled: new commit bbb2222." + questionMarker(open.ID)
+	if got := task.Section(questionsHeading); got != want {
+		t.Errorf("Open questions after settling =\n%s\nwant\n%s", got, want)
 	}
 }
 

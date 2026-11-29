@@ -553,7 +553,7 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundSubagent(t *testing.T) {
 		"working-again-for-two-agents-s": reviewLaunched + turnEnd + reviewFinished + reviewWorkingAgain("lead") + reviewFinishedElsewhere +
 			reviewWorkingAgain("reviewer") + reviewFinishedElsewhere + turnEnd,
 	})
-	task := Task{docWith(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")}
+	task := learnTask(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")
 	for _, quiet := range []time.Duration{7 * time.Minute, 9 * time.Minute, 3 * time.Hour} {
 		for job, ends := range map[string]bool{
 			"launched": false, "waiting-on-its-own": false, "resumed": false, "unreadable-after-launch": false, "notice-of-unknown-shape": false,
@@ -594,7 +594,7 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundCommand(t *testing.T) {
 		"unknown-s": waiting + queued(`<status>completed</status>`),
 		"shell-s":   turnEnd, "idle-s": turnEnd, "finished-s": finished, "lags-s": finished,
 	})
-	task := Task{docWith(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")}
+	task := learnTask(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")
 	for _, quiet := range []time.Duration{9 * time.Minute, 3 * time.Hour} {
 		for job, want := range map[string]bool{
 			"waits": false,
@@ -608,5 +608,33 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundCommand(t *testing.T) {
 				t.Errorf("%s, quiet for %v: stalled = %v; want %v", job, quiet, got, want)
 			}
 		}
+	}
+}
+
+// A worker whose turn ended with an open question isn't stalled: it's waiting
+// on the answer. Nor is one whose questions crew can't read, before crew
+// migrate, say. A line typed under Open questions isn't a question.
+func TestStalledWaitsOnAQuestion(t *testing.T) {
+	claudeListing(t, `{"id":"idle","state":"done","pid":4242,"status":"idle","sessionId":"idle-s"}`, map[string]string{"idle-s": turnEnd})
+	a := (&Crew{Home: t.TempDir()}).agents().find("idle")
+	at := time.Now().Add(-time.Hour)
+	os.Chtimes(transcript(a.SessionID), at, at)
+	typed := learnTask(t, "---\nid: 001-a\nstatus: working\n---\n## Open questions\n- [ ] Which way?\n\n## Log\n")
+	if !stalled(typed, a) {
+		t.Error("a worker with only a typed line under Open questions isn't stalled")
+	}
+	asked := learnTask(t, "---\nid: 001-a\nstatus: working\n---\n## Open questions\n\n## Log\n")
+	if _, err := asked.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"}); err != nil {
+		t.Fatal(err)
+	}
+	if stalled(asked, a) {
+		t.Error("a worker with an open question is stalled")
+	}
+	unread := learnTask(t, "---\nid: 001-a\nstatus: working\n---\n## Open questions\n\n## Log\n")
+	if err := os.Remove(ledgerFormatPath(unread.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if stalled(unread, a) {
+		t.Error("a worker whose questions crew can't read is stalled")
 	}
 }

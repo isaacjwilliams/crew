@@ -14,13 +14,9 @@ import (
 // matter lines, with an open question when asks is true.
 func reportTask(t *testing.T, c *Crew, project, name string, asks bool, fields ...string) Task {
 	t.Helper()
-	questions := ""
-	if asks {
-		questions = "- [ ] Which way?\n"
-	}
 	p := c.path("projects", project, "tasks", name+".md")
 	content := "---\nid: " + name + "\n" + strings.Join(fields, "\n") + "\n---\n# " + name +
-		"\n\n## Open questions\n" + questions + "\n## Log\n"
+		"\n\n## Open questions\n\n## Log\n"
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +26,19 @@ func reportTask(t *testing.T, c *Crew, project, name string, asks bool, fields .
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return Task{Doc{p}}
+	task := Task{Doc{p}}
+	if asks {
+		askWhichWay(t, task)
+	}
+	return task
+}
+
+// askWhichWay opens a question on the task, as crew ask does for its worker.
+func askWhichWay(t *testing.T, task Task) {
+	t.Helper()
+	if _, err := task.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // suggestFact adds a memory suggestion to the project, as crew remember does,

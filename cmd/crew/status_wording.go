@@ -95,9 +95,17 @@ func joinNotes(notes []wording) wording {
 }
 
 // questionsNote is a note on a task's open questions, which are the user's to
-// answer.
-func questionsNote(n int) wording {
-	return forUser(fmt.Sprintf("%d open question(s)", n), plural(n, "question"))
+// answer, or on why crew can't read them, which is the user's to fix. It's
+// empty when there's neither.
+func questionsNote(t Task) wording {
+	open, err := t.OpenQuestions()
+	switch n := len(open); {
+	case err != nil:
+		return forUser("questions: "+err.Error(), "questions?")
+	case n > 0:
+		return forUser(fmt.Sprintf("%d open question(s)", n), plural(n, "question"))
+	}
+	return wording{}
 }
 
 // capNote is a note on a goal whose max_in_flight crew can't read.

@@ -198,7 +198,7 @@ func (r statusReport) elsewhere() []statusLine {
 	for _, p := range r.Projects {
 		if !p.InScope && p.Waiting != (waitingOnUser{}) {
 			kind := lineWaiting
-			if p.Waiting.MemoryUnread != nil {
+			if p.Waiting.MemoryUnread != nil || p.Waiting.QuestionsUnread != nil {
 				kind = lineWarning
 			}
 			lines = append(lines, leafLine("elsewhere "+p.Name, p.Name+": "+p.Waiting.String(), kind))

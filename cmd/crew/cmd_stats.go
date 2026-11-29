@@ -61,7 +61,11 @@ func cmdStats(c *Crew, args []string) error {
 			if t.Status() != Merged {
 				continue
 			}
-			if s := statsOf(t, h); !s.merged.Before(since) {
+			s, err := statsOf(t, h)
+			if err != nil {
+				return fail("%s: %v", t.ID(), err)
+			}
+			if !s.merged.Before(since) {
 				stats = append(stats, s)
 			}
 		}
@@ -131,9 +135,9 @@ func (s taskStats) cleanAfterText() string {
 	return "-"
 }
 
-// statsOf measures a task from its file, and from the project's history for
-// its later fixes and reverts.
-func statsOf(t Task, h history) taskStats {
+// statsOf measures a task from its file and its records, and from the
+// project's history for its later fixes and reverts.
+func statsOf(t Task, h history) (taskStats, error) {
 	log := withStatusLines(t.LogEntries())
 	s := taskStats{
 		task:     t,
@@ -144,13 +148,14 @@ func statsOf(t Task, h history) taskStats {
 	}
 	asked := changedTo(NeedsInput)
 	if t.Goal() != "" {
-		// The goal lead answers most of its tasks' workers' questions itself.
-		// Only those it leaves for the user wait on them, and for each it logs a
-		// "For the user: …" line (crew hand-on). A collaborator's comment and red
-		// CI past MAX_CI_FIXES go to the user directly.
-		asked = func(e logEntry) bool {
-			return strings.HasPrefix(e.msg, handedOnToTheUser) || strings.HasSuffix(e.msg, recordedForTheUser)
+		// The goal lead answers most of its tasks' workers' questions itself, so
+		// a question waits on the user only from when it's put to them.
+		questions, err := t.Questions()
+		if err != nil {
+			return s, err
 		}
+		log = withQuestionsForTheUser(log, questions)
+		asked = func(e logEntry) bool { return e.msg == questionForTheUser }
 	}
 	// A question is answered when the task leaves needs-input, or merges.
 	// crew tick marks it needs-input only once its worker is idle, so the
@@ -181,7 +186,37 @@ func statsOf(t Task, h history) taskStats {
 			}
 		}
 	}
-	return s
+	return s, nil
+}
+
+// questionForTheUser is the message of an entry withQuestionsForTheUser adds to
+// a task's Log as it's read. No Log line has it: crew writes Log lines from
+// command-line arguments, and those can't hold a NUL.
+const questionForTheUser = "\x00a question put to the user"
+
+// withQuestionsForTheUser adds an entry to the log for each time a question was
+// put to the user: when a goal lead handed it on, or when it was opened for the
+// user. A parked draft's question isn't counted: the draft has no worker to
+// wait. Each goes after the entries written in the same minute or before.
+func withQuestionsForTheUser(log []logEntry, questions []Item) []logEntry {
+	var at []time.Time
+	for _, q := range questions {
+		if q.Question.For == "user" && q.Question.Kind != QuestionParked {
+			at = append(at, q.At)
+		}
+		for _, h := range q.HandedOn {
+			at = append(at, h.At)
+		}
+	}
+	out := slices.Clone(log)
+	for _, a := range at {
+		i := slices.IndexFunc(out, func(e logEntry) bool { return e.at.After(a) })
+		if i < 0 {
+			i = len(out)
+		}
+		out = slices.Insert(out, i, logEntry{a, questionForTheUser})
+	}
+	return out
 }
 
 // history is what came after a project's tasks merged: the fix tasks that

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,59 +27,103 @@ func TestStatsOfWaits(t *testing.T) {
 		tm, _ := time.ParseInLocation(logTime, s, time.Local)
 		return tm
 	}
+	question := func(id, when string, q Question) Record {
+		return Record{ID: id, At: at(when), By: "test", Question: &q}
+	}
+	handedOn := func(id, when, question string) Record {
+		return Record{ID: id, At: at(when), By: "test", HandedOn: &HandedOn{Question: question, Why: "theirs"}}
+	}
+	worker := Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which name?"}
+	collaborator := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented"}
 	for _, c := range []struct {
 		name, task           string
+		records              []Record
 		merged               time.Time
 		prWait, questionWait time.Duration
 	}{
-		{"a task's waits run from its status lines to the next", "---\ngoal:\n---\n" + measuredLog,
+		{"a task's waits run from its status lines to the next", "---\ngoal:\n---\n" + measuredLog, nil,
 			at("2026-11-10 19:30"), 5 * time.Hour, 2 * time.Hour},
-		{"a goal task's question waits on the user only once the goal lead leaves it for them",
+		{"a goal task's question waits on the user only once the goal lead hands it on",
 			"---\ngoal: 001-g\n---\n## Log\n" +
-				"- 2026-11-10 10:00 — status → needs-input\n- 2026-11-10 10:30 — For the user: which name?\n" +
-				"- 2026-11-10 11:00 — For the user: and which file?\n- 2026-11-10 14:30 — status → working\n" +
+				"- 2026-11-10 10:00 — status → needs-input\n- 2026-11-10 14:30 — status → working\n" +
 				"- 2026-11-10 15:00 — status → merged\n",
+			[]Record{question("aaaaaaaa", "2026-11-10 09:50", worker), handedOn("bbbbbbbb", "2026-11-10 10:30", "aaaaaaaa"),
+				question("cccccccc", "2026-11-10 10:40", worker), handedOn("dddddddd", "2026-11-10 11:00", "cccccccc")},
 			at("2026-11-10 15:00"), 0, 4 * time.Hour},
+		{"a goal task's Log lines put nothing to the user",
+			"---\ngoal: 001-g\n---\n## Log\n" +
+				"- 2026-11-10 10:00 — status → needs-input\n- 2026-11-10 10:30 — " + handedOnToTheUser + "which name?\n" +
+				"- 2026-11-10 11:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n- 2026-11-10 14:30 — status → working\n" +
+				"- 2026-11-10 15:00 — status → merged\n",
+			[]Record{question("aaaaaaaa", "2026-11-10 09:50", worker)},
+			at("2026-11-10 15:00"), 0, 0},
 		{"a goal task's collaborator comment waits on the user from when it's recorded until the task moves on",
 			"---\ngoal: 001-g\n---\n## Log\n" +
-				"- 2026-11-10 10:00 — status → pr-open\n- 2026-11-10 11:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
+				"- 2026-11-10 10:00 — status → pr-open\n" +
 				"- 2026-11-10 11:03 — status → needs-input\n- 2026-11-10 14:00 — status → pr-open\n- 2026-11-10 15:00 — status → merged\n",
+			[]Record{question("aaaaaaaa", "2026-11-10 11:00", collaborator)},
 			at("2026-11-10 15:00"), 2*time.Hour + 3*time.Minute, 3 * time.Hour},
 		{"a goal task's collaborator comment still waits while the worker handles a round sent with it",
 			"---\ngoal: 001-g\n---\n## Log\n" +
-				"- 2026-11-10 10:00 — status → pr-open\n- 2026-11-10 11:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
+				"- 2026-11-10 10:00 — status → pr-open\n" +
 				"- 2026-11-10 11:00 — status → addressing-feedback\n- 2026-11-10 12:00 — status → pr-open\n" +
 				"- 2026-11-10 12:03 — status → needs-input\n- 2026-11-10 15:00 — status → pr-open\n- 2026-11-10 16:00 — status → merged\n",
+			[]Record{question("aaaaaaaa", "2026-11-10 11:00", collaborator)},
 			at("2026-11-10 16:00"), 2*time.Hour + 3*time.Minute, 4 * time.Hour},
 		{"so does a goal task's red CI past MAX_CI_FIXES",
 			"---\ngoal: 001-g\n---\n## Log\n" +
-				"- 2026-11-10 10:00 — status → pr-open\n- 2026-11-10 11:00 — CI still red on abc1234 after 2 CI rounds; " + recordedForTheUser + "\n" +
+				"- 2026-11-10 10:00 — status → pr-open\n" +
 				"- 2026-11-10 11:03 — status → needs-input\n- 2026-11-10 13:00 — status → working\n- 2026-11-10 15:00 — status → merged\n",
+			[]Record{question("aaaaaaaa", "2026-11-10 11:00", Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: "abc1234", Text: "CI is still red on abc1234."})},
 			at("2026-11-10 15:00"), time.Hour + 3*time.Minute, 2 * time.Hour},
+		{"a goal draft parked for the user has no worker waiting",
+			"---\ngoal: 001-g\n---\n## Log\n" +
+				"- 2026-11-10 10:00 — status → working\n- 2026-11-10 11:00 — status → needs-input\n" +
+				"- 2026-11-10 12:00 — status → working\n- 2026-11-10 15:00 — status → merged\n",
+			[]Record{question("aaaaaaaa", "2026-11-10 09:00", Question{Kind: QuestionParked, Asker: "goal-lead", For: "user", Text: "Which way?"})},
+			at("2026-11-10 15:00"), 0, 0},
 		{"an older task's waits end at the lines that changed its status without saying so",
 			"---\ngoal:\n---\n## Log\n" +
 				"- 2026-11-01 08:00 — marked ready\n- 2026-11-01 09:00 — dispatched: worker a\n" +
 				"- 2026-11-01 10:00 — status → pr-open\n- 2026-11-01 12:00 — followup (resume): worker a\n" +
 				"- 2026-11-01 13:00 — status → pr-open\n- 2026-11-02 13:00 — PR merged\n" +
-				"- 2026-11-02 13:05 — cleaned up worktree (merged)\n",
+				"- 2026-11-02 13:05 — cleaned up worktree (merged)\n", nil,
 			at("2026-11-02 13:00"), 26 * time.Hour, 0},
 		{"a followup whose only news is a pause leaves the PR waiting", "---\ngoal:\n---\n## Log\n" +
 			"- 2026-11-01 08:00 — status → working\n- 2026-11-01 08:00 — dispatched: worker a\n- 2026-11-01 09:00 — status → pr-open\n- 2026-11-01 10:00 — followup (resume): worker a, carrying on after a pause\n" +
-			"- 2026-11-01 15:00 — status → merged\n",
+			"- 2026-11-01 15:00 — status → merged\n", nil,
 			at("2026-11-01 15:00"), 6 * time.Hour, 0},
 		{"an older task's followup ends a wait, though it also says a pause cut the worker short",
 			"---\ngoal:\n---\n## Log\n- 2026-11-01 08:00 — dispatched: worker a\n" +
 				"- 2026-11-01 09:00 — status → pr-open\n- 2026-11-01 10:00 — followup (resume): worker a, carrying on after a pause\n" +
-				"- 2026-11-01 14:00 — status → pr-open\n- 2026-11-01 15:00 — PR merged\n",
+				"- 2026-11-01 14:00 — status → pr-open\n- 2026-11-01 15:00 — PR merged\n", nil,
 			at("2026-11-01 15:00"), 2 * time.Hour, 0},
-		{"a wait the merge didn't end isn't counted", "---\ngoal:\n---\n## Log\n- 2026-11-01 10:00 — status → needs-input\n",
+		{"a wait the merge didn't end isn't counted", "---\ngoal:\n---\n## Log\n- 2026-11-01 10:00 — status → needs-input\n", nil,
 			time.Time{}, 0, 0},
 	} {
-		s := statsOf(Task{docWith(t, c.task)}, history{})
-		if !s.merged.Equal(c.merged) || s.prWait != c.prWait || s.questionWait != c.questionWait {
-			t.Errorf("%s: merged %v, PR waited %v, questions waited %v; want %v, %v, %v",
-				c.name, s.merged, s.prWait, s.questionWait, c.merged, c.prWait, c.questionWait)
+		task := learnTask(t, c.task)
+		if len(c.records) > 0 {
+			if err := task.AddRecords(c.records...); err != nil {
+				t.Fatal(err)
+			}
 		}
+		s, err := statsOf(task, history{})
+		if err != nil || !s.merged.Equal(c.merged) || s.prWait != c.prWait || s.questionWait != c.questionWait {
+			t.Errorf("%s: merged %v, PR waited %v, questions waited %v, %v; want %v, %v, %v",
+				c.name, s.merged, s.prWait, s.questionWait, err, c.merged, c.prWait, c.questionWait)
+		}
+	}
+}
+
+// A goal task's questions crew can't read leave its stats unmeasured, rather
+// than measured as if no question waited.
+func TestStatsOfRefusesUnreadQuestions(t *testing.T) {
+	task := learnTask(t, "---\ngoal: 001-g\n---\n## Log\n- 2026-11-01 10:00 — status → merged\n")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := statsOf(task, history{}); !errors.Is(err, errNotMigrated) {
+		t.Errorf("statsOf before migrate = %v, want it to say to run crew migrate", err)
 	}
 }
 
@@ -93,7 +138,7 @@ func TestStatsOfReview(t *testing.T) {
 	reviews += "### Automated review 5 — 2026-11-12 09:00\n\n- Reviewers: Claude reviewer\n\n" +
 		"#### 1. [must fix] h — `h.go:8`\n- Earlier: repeat of review 3 #2\n- Agreed severity: must fix\n- Outcome: left for the user: still open from review 3\n\n" +
 		"#### 2. [must fix] g — `g.go:7`\n- Earlier: repeat of review 3 #1\n- Agreed severity: disputed\n- Outcome: left for the user: still open from review 3\n\n"
-	s := statsOf(Task{docWith(t, reviews+round)}, history{})
+	s, _ := statsOf(Task{docWith(t, reviews+round)}, history{})
 	got := []int{s.rounds, s.comments, s.reviews, s.cleanAfter, s.fixed, s.setAside, s.leftForUser}
 	if want := []int{1, 2, 5, 3, 2, 2, 3}; !slices.Equal(got, want) {
 		t.Errorf("rounds, comments, reviews, clean after, fixed, set aside, left for the user = %v, want %v", got, want)
@@ -108,7 +153,7 @@ func TestStatsOfReview(t *testing.T) {
 	if n := strings.Count(decided, "; decided by the user"); n != 4 {
 		t.Fatalf("decided %d findings, want 4", n)
 	}
-	s = statsOf(Task{docWith(t, decided)}, history{})
+	s, _ = statsOf(Task{docWith(t, decided)}, history{})
 	got = []int{s.rounds, s.comments, s.reviews, s.cleanAfter, s.fixed, s.setAside, s.leftForUser}
 	if want := []int{1, 2, 5, 3, 2, 2, 3}; !slices.Equal(got, want) {
 		t.Errorf("with the findings decided: rounds, comments, reviews, clean after, fixed, set aside, left for the user = %v, want %v", got, want)
@@ -116,7 +161,7 @@ func TestStatsOfReview(t *testing.T) {
 
 	// Only the first review, which needed fixes: it never came back clean.
 	first, _, _ := strings.Cut(reviewedTask, "### Automated review 2")
-	if s := statsOf(Task{docWith(t, first+"## Log\n")}, history{}); s.reviews != 1 || s.cleanAfter != 0 {
+	if s, _ := statsOf(Task{docWith(t, first+"## Log\n")}, history{}); s.reviews != 1 || s.cleanAfter != 0 {
 		t.Errorf("a task never clean: reviews %d, clean after %d", s.reviews, s.cleanAfter)
 	}
 }
@@ -224,10 +269,10 @@ func TestHistoryTracesFixesToTheirTask(t *testing.T) {
 	}
 
 	h.corrections = append(h.corrections, correction{pr: "35", cause: &cause})
-	if s := statsOf(cause, h); s.laterFixes != 1 || s.reverts != 1 {
+	if s, _ := statsOf(cause, h); s.laterFixes != 1 || s.reverts != 1 {
 		t.Errorf("the cause's later fixes, reverts = %d, %d; want 1, 1", s.laterFixes, s.reverts)
 	}
-	if s := statsOf(fix, h); s.laterFixes != 0 || s.reverts != 0 {
+	if s, _ := statsOf(fix, h); s.laterFixes != 0 || s.reverts != 0 {
 		t.Errorf("the fix's later fixes, reverts = %d, %d; want none", s.laterFixes, s.reverts)
 	}
 	if got := h.corrections[2].String(); got != "revert of #35 → 031-cause (low risk)" {

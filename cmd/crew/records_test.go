@@ -119,8 +119,8 @@ func TestQuestionRecordsRefuseWhatTheyCantRead(t *testing.T) {
 	}
 }
 
-// crew's own questions are records, each with its item under Open questions,
-// which crew still counts until it decides from the records.
+// crew's questions are records, each with its item under Open questions for
+// people to read. A line typed there by hand isn't a question.
 func TestAskRecordsEachQuestionWithItsItem(t *testing.T) {
 	task := learnTask(t, "## Open questions\n- [ ] Typed by hand?\n\n## Log\n")
 	rs, err := task.ask("test",
@@ -149,8 +149,8 @@ func TestAskRecordsEachQuestionWithItsItem(t *testing.T) {
 	if got := strings.TrimSpace(task.Section(questionsHeading)); got != wantSection {
 		t.Errorf("Open questions =\n%s\nwant\n%s", got, wantSection)
 	}
-	if n := task.OpenQuestions(); n != 3 {
-		t.Errorf("OpenQuestions = %d, want the typed one and the two crew asked", n)
+	if open, err := task.OpenQuestions(); err != nil || len(open) != 2 {
+		t.Errorf("OpenQuestions = %v, %v; want the two crew asked", open, err)
 	}
 }
 
@@ -354,8 +354,8 @@ func TestShownTask(t *testing.T) {
 
 // crew show gives each question's record under its item: what it's about, who
 // asked it and when, and who it waits on or what settled it. A line with no
-// record is shown as written, and a question whose item was ticked or removed
-// by hand is settled, since crew counts only the unticked items.
+// record is shown as written. A question whose item was ticked by hand is
+// still open, and one whose item was removed is shown open at the end.
 func TestShownTaskQuestions(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := learnTask(t, "# A\n\n## Open questions\n<!-- Questions. -->\n"+
@@ -389,7 +389,7 @@ func TestShownTaskQuestions(t *testing.T) {
 	want := "# A\n\n## Open questions\n<!-- Questions. -->\n" +
 		"- [ ] Which way? A or B.\n" +
 		"- [X] @bob commented on PR #7, comment 5 — [link](u5) (question aaaaaaaa)\n  > Why not a scan?\n" +
-		"  - PR comment from @bob, opened 2026-11-25 10:00 by crew feedback; settled: its item was ticked by hand\n" +
+		"  - PR comment from @bob, opened 2026-11-25 10:00 by crew feedback; waits on the user\n" +
 		"- [x] Stalled again. Settled: new commit bbb2222. (question bbbbbbbb)\n" +
 		"  - stalled worker from crew, opened 2026-11-25 10:00 by crew nudge\n" +
 		"  - settled 2026-11-25 11:00 by crew settle: The worker moved on: new commit bbb2222.\n\n" +
@@ -403,8 +403,8 @@ func TestShownTaskQuestions(t *testing.T) {
 		"- [x] Add a table? (question 33333333)\n" +
 		"  - parked draft from the goal lead, opened 2026-11-25 10:00 by crew ask\n" +
 		"  - settled 2026-11-25 11:00 by crew answer: Yes.\n" +
-		"- [x] Its worktree is gone. (question eeeeeeee)\n" +
-		"  - stalled worker from crew, opened 2026-11-25 10:00 by crew nudge; settled: its item was removed by hand\n" +
+		"- [ ] Its worktree is gone. (question eeeeeeee)\n" +
+		"  - stalled worker from crew, opened 2026-11-25 10:00 by crew nudge; waits on the lead\n" +
 		"\n## Log\n- x\n"
 	if got != want {
 		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)

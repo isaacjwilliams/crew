@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -259,35 +260,28 @@ func (c *Crew) goalInFlight(g Goal) int {
 	return n
 }
 
-// workerQuestions are a task's open questions from its worker: the unchecked
-// items under Open questions, leaving out the two kinds crew records there for
-// the user: collaborators' PR comments from crew feedback ("@login …"), and
-// crew ci-fix's question once CI is still red past MAX_CI_FIXES.
-func workerQuestions(t Task) string {
-	var qs []string
-	for _, l := range strings.Split(t.Section("## Open questions"), "\n") {
-		_, redCI := ciLineHead(l, ciStillRedOn)
-		if strings.HasPrefix(l, "- [ ]") && !strings.HasPrefix(l, "- [ ] @") && !redCI {
-			qs = append(qs, l)
-		}
-	}
-	return strings.Join(qs, "\n")
-}
-
-// unroutedQuestions: a task of the goal in flight whose worker has questions the
-// goal lead hasn't been sent. questions_routed is a checksum of the questions last
-// sent, so one the goal lead left for the user isn't sent again, but a new one
-// is. It returns the checksum to record once they're sent.
+// unroutedQuestions: a task of the goal in flight has open questions for its
+// goal lead that it hasn't been sent: a worker's own, and crew nudge's for its
+// lead. questions_routed is the ID of the newest question sent, so a question
+// opened after it is new. One the goal lead handed on waits on the user, and
+// isn't sent again. It returns the ID to record once they're sent. A task whose
+// questions crew can't read has none to send until it can.
 func unroutedQuestions(t Task) (string, bool) {
 	if !t.Status().InFlight() {
 		return "", false
 	}
-	q := workerQuestions(t)
-	if q == "" {
+	questions, err := t.Questions()
+	if err != nil {
 		return "", false
 	}
-	sum := fmt.Sprint(cksum([]byte(q + "\n")))
-	return sum, sum != t.Get("questions_routed")
+	routed := slices.IndexFunc(questions, func(q Item) bool { return q.ID == t.Get("questions_routed") })
+	newest := ""
+	for _, q := range questions[routed+1:] {
+		if q.Open() && q.WaitsOn() != "user" {
+			newest = q.ID
+		}
+	}
+	return newest, newest != ""
 }
 
 // unsentReport: a spike of the goal is done, and the goal lead hasn't been sent
@@ -345,15 +339,15 @@ func (c *Crew) goalFollowup(g Goal) error {
 		input += fmt.Sprintf("\n- %d new note(s) from the user under Decisions in the goal file", n)
 	}
 	type asked struct {
-		task Task
-		sum  string // of the questions, for questions_routed
+		task   Task
+		newest string // the newest question sent, for questions_routed
 	}
 	var routed []asked
 	var reported []Task
 	for _, t := range c.goalTasks(g) {
-		if sum, ok := unroutedQuestions(t); ok {
+		if newest, ok := unroutedQuestions(t); ok {
 			input += fmt.Sprintf("\n- %s: its worker has asked something (task file: %s)", t.ID(), t.Path)
-			routed = append(routed, asked{t, sum})
+			routed = append(routed, asked{t, newest})
 		}
 		if unsentReport(t) {
 			// Sent with its conclusion or not at all: before crew migrate, it waits.
@@ -402,7 +396,7 @@ func (c *Crew) goalFollowup(g Goal) error {
 	g.Touch()
 	g.Log(fmt.Sprintf("followup (%s): goal lead %s", l.mode, l.job))
 	for _, r := range routed {
-		r.task.Set("questions_routed", r.sum)
+		r.task.Set("questions_routed", r.newest)
 		r.task.Log("open questions sent to the goal lead")
 	}
 	for _, t := range reported {

@@ -208,22 +208,6 @@ func trimBlankEnd(lines []string) []string {
 	return lines
 }
 
-// OpenQuestions counts the unchecked items under Open questions: each is a
-// question still waiting on the user.
-func (d Doc) OpenQuestions() int { return unchecked(d.Section("## Open questions")) }
-
-// unchecked counts the lines of text that are unchecked items, "- [ ] …". In
-// the ledger, each is something still open.
-func unchecked(text string) int {
-	n := 0
-	for _, l := range strings.Split(text, "\n") {
-		if strings.HasPrefix(l, "- [ ]") {
-			n++
-		}
-	}
-	return n
-}
-
 // InsertBefore puts text, and a blank line, before the first line that is
 // heading, or at the end of a file without one.
 func (d Doc) InsertBefore(heading, text string) error {
@@ -804,12 +788,13 @@ func lastConclusion(records []Record) (last Record, ok bool) {
 const statusLogged = "status → "
 
 // recordedForTheUser ends the Log line crew feedback and crew ci-fix write when
-// they put a question to the user under Open questions: a collaborator's PR
-// comment, or red CI past MAX_CI_FIXES. crew stats reads it.
+// they put a question to the user: a collaborator's PR comment, or red CI past
+// MAX_CI_FIXES. It's for people: crew decides from the question's record.
 const recordedForTheUser = "recorded under Open questions for the user"
 
 // handedOnToTheUser starts the Log line crew hand-on writes, with its why, when
-// a goal lead leaves a question for the user. crew stats reads it.
+// a goal lead leaves a question for the user. It's for people: crew decides
+// from the handed_on record.
 const handedOnToTheUser = "For the user: "
 
 // SetStatus writes the task's status and logs the change. Every change of a
@@ -1413,11 +1398,12 @@ func (t Task) SecurityReviewed() bool {
 func (t Task) AwaitsSecurityReview() bool { return t.Risk() == RiskHigh && !t.SecurityReviewed() }
 
 // The lines that report red CI on a PR's head commit (its short SHA): a review
-// round's, which sends it to the worker, and an open question's, which asks the
-// user once the worker has had MAX_CI_FIXES rounds of them. They are the only
-// record of what was reported: crew ci-fix writes them, crew ci-summary marks a
-// round's (ciNotTheBranch), the Task methods below read them back, and the
-// worker ticks them, so the code and the prompts must agree on their wording.
+// round's, which sends it to the worker, and the start of a question's text,
+// which asks the user once the worker has had MAX_CI_FIXES rounds of them. A
+// round's line is the only record of what was sent: crew ci-fix writes it, crew
+// ci-summary marks it (ciNotTheBranch), the Task methods below read it back,
+// and the worker ticks it, so the code and the prompts must agree on its
+// wording. A question's head is in its record.
 const (
 	ciFailedOn   = "CI failed on "       // - [ ] CI failed on <sha>: <check>, <check>
 	ciStillRedOn = "CI is still red on " // - [ ] CI is still red on <sha> after …
@@ -1533,17 +1519,13 @@ func (t Task) ConflictReported(sha string) bool {
 }
 
 // CIReported: red CI on head was sent to the worker in a review round, or put
-// to the user under Open questions.
-func (t Task) CIReported(head string) bool {
+// to the user as a question, whether it's open or settled.
+func (t Task) CIReported(head string) (bool, error) {
 	if slices.Contains(t.CIFailures(), head) {
-		return true
+		return true, nil
 	}
-	for _, l := range strings.Split(t.Section("## Open questions"), "\n") {
-		if h, ok := ciLineHead(l, ciStillRedOn); ok && h == head {
-			return true
-		}
-	}
-	return false
+	questions, err := t.Questions()
+	return slices.ContainsFunc(questions, func(q Item) bool { return q.Question.Kind == QuestionRedCI && q.Question.Head == head }), err
 }
 
 // nudgedAt begins the Log line crew nudge writes when it resumes a worker whose
@@ -1575,25 +1557,6 @@ const (
 	nudgeForLead         = "; for the lead"
 	nudgeSettled         = "nudge question settled: " // then what settled it
 )
-
-// isOpenNudgeQuestion: the line l is an unchecked question crew nudge asked the
-// lead.
-func isOpenNudgeQuestion(l string) bool {
-	item, ok := checklistItem(l)
-	return ok && strings.HasPrefix(l, "- [ ]") && strings.HasPrefix(item, nudgeQuestionStart)
-}
-
-// NudgeQuestions counts the questions crew nudge asked the lead that are still
-// open.
-func (t Task) NudgeQuestions() int {
-	n := 0
-	for _, l := range strings.Split(t.Section("## Open questions"), "\n") {
-		if isOpenNudgeQuestion(l) {
-			n++
-		}
-	}
-	return n
-}
 
 // WorkerMovedOn is what shows the worker went on after the last question crew
 // nudge asked the lead, or "" when nothing does. Any of these is enough: the

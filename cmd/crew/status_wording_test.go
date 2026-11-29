@@ -168,11 +168,16 @@ func TestLiveViewWordsEveryNote(t *testing.T) {
 // The user's words are bold, and a PR that can merge says so in green.
 func TestTheUsersWordsStandOut(t *testing.T) {
 	bold := lipgloss.NewStyle().Bold(true)
+	asked := learnTask(t, "---\nstatus: working\n---\n## Open questions\n\n## Log\n")
+	q := Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"}
+	if _, err := asked.ask("test", q, q); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		note wording
 		want string
 	}{
-		{questionsNote(2), bold.Render("2 questions")},
+		{questionsNote(asked), bold.Render("2 questions")},
 		{lookNote(Task{docWith(t, "---\nrisk: high\n---\n")}), bold.Render("high")},
 		{mergeCheck{AwaitingUser: 1}.wording(), bold.Foreground(lipgloss.Green).Render("merge") + " " + bold.Render("1 finding")},
 	} {

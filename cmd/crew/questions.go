@@ -8,10 +8,11 @@ package main
 // answer settles one with its answer; crew settle settles a nudge question
 // once the worker moves on.
 //
-// Until crew decides from these records instead, which is still to come, it
-// decides from the unchecked items under Open questions, so each question is
-// also an item there, written with it and ticked when it's settled: its first
-// line ends with "(question <id>)", which ties it to its record.
+// crew decides from these records alone. Each question is also an item under
+// Open questions, for people reading the task file: crew writes it with the
+// question and ticks it when the question is settled, and never reads it
+// back. Its first line ends with "(question <id>)", which ties it to its
+// record.
 
 import (
 	"errors"
@@ -31,6 +32,26 @@ func (t Task) Questions() ([]Item, error) {
 		return nil, err
 	}
 	return items(records, kindQuestion), nil
+}
+
+// OpenQuestions are the questions on the task that nothing has settled yet, in
+// the order they were opened.
+func (t Task) OpenQuestions() ([]Item, error) {
+	questions, err := t.Questions()
+	return slices.DeleteFunc(questions, func(q Item) bool { return !q.Open() }), err
+}
+
+// MayHaveOpenQuestions: the task has an open question, or crew can't read its
+// questions (before crew migrate, say), so it may have one. What holds back
+// for an open question holds back for an unread one too.
+func (t Task) MayHaveOpenQuestions() bool {
+	open, err := t.OpenQuestions()
+	return err != nil || len(open) > 0
+}
+
+// ofKind are the questions of one kind.
+func ofKind(questions []Item, kind QuestionKind) []Item {
+	return slices.DeleteFunc(slices.Clone(questions), func(q Item) bool { return q.Question.Kind != kind })
 }
 
 // ask opens questions on the task, all by the command by: a record for each,
@@ -84,7 +105,7 @@ func itemQuestion(l string) string {
 }
 
 // tickQuestion ticks the unchecked item under Open questions that was written
-// for the question id, if there is one: crew still counts the unchecked items.
+// for the question id, if there is one, for people reading the file.
 func (t Task) tickQuestion(id string) error {
 	ls, err := t.read()
 	if err != nil {
@@ -104,50 +125,46 @@ func (t Task) tickQuestion(id string) error {
 }
 
 // SettleNudgeQuestions settles the open questions crew nudge asked the lead,
-// saying what settled them (by): it ticks each open nudge item under Open
-// questions, which is what crew still counts, and records the settling of each
-// item it ticks, as an answered record. A nudge question whose item was ticked
-// or removed by hand isn't one it settles, so it records nothing for it. It
-// reads the records first, so a ledger crew can't record the settling in is
-// left as it was.
+// saying what settled them (by): an answered record for each, and its item
+// under Open questions ticked, with what settled it. Nothing is written when
+// crew can't read the task's records.
 func (t Task) SettleNudgeQuestions(by string) error {
 	records, err := t.Records()
 	if err != nil {
 		return fmt.Errorf("can't settle the nudge question on %s: %w", t.ID(), err)
 	}
-	open := map[string]bool{}
-	for _, q := range items(records, kindQuestion) {
-		open[q.ID] = q.Question.Kind == QuestionNudge && q.Open()
+	settled := map[string]bool{}
+	var answers []Record
+	for _, q := range ofKind(items(records, kindQuestion), QuestionNudge) {
+		if !q.Open() {
+			continue
+		}
+		r := newRecord("crew settle", append(records, answers...))
+		r.Answered = &Answered{Question: q.ID, Text: "The worker moved on: " + by + "."}
+		answers, settled[q.ID] = append(answers, r), true
+	}
+	if len(answers) == 0 {
+		return nil
+	}
+	if err := t.AddRecords(answers...); err != nil {
+		return err
 	}
 	ls, err := t.read()
 	if err != nil {
 		return err
 	}
-	var answers []Record
 	in := false
 	for i, l := range ls {
 		if strings.HasPrefix(l, "## ") {
 			in = l == questionsHeading
 		}
-		// By its words, not its record, so a nudge question asked before crew
-		// kept records is settled too.
-		if !in || !isOpenNudgeQuestion(l) {
+		if !in || !strings.HasPrefix(l, "- [ ]") || !settled[itemQuestion(l)] {
 			continue
-		}
-		if id := itemQuestion(l); open[id] {
-			r := newRecord("crew settle", append(records, answers...))
-			r.Answered = &Answered{Question: id, Text: "The worker moved on: " + by + "."}
-			answers = append(answers, r)
 		}
 		// The marker stays last, to tie the item to its record.
 		item := strings.TrimPrefix(l, "- [ ]")
 		marker := questionMarkerEnd.FindString(item)
 		ls[i] = "- [x]" + strings.TrimSuffix(item, marker) + " Settled: " + by + "." + marker
-	}
-	if len(answers) > 0 {
-		if err := t.AddRecords(answers...); err != nil {
-			return err
-		}
 	}
 	return t.writeLines(ls)
 }
@@ -155,11 +172,8 @@ func (t Task) SettleNudgeQuestions(by string) error {
 // withQuestions is the task file's lines with what the records say of each
 // question under its item in Open questions: what it's about, who asked it and
 // when, and who it waits on or what settled it. A question whose item is gone
-// is shown at the end of the section. Every other line stays as it is.
-//
-// Until crew decides from the records, it counts only the unticked items, so a
-// question whose item was ticked or removed by hand is shown settled, though no
-// record says so.
+// is shown at the end of the section. Every other line stays as it is: crew
+// decides from the records, so an item ticked by hand settles nothing.
 func withQuestions(t Task, ls []string) []string {
 	questions, unread := t.Questions()
 	if errors.Is(unread, errNotMigrated) || unread == nil && len(questions) == 0 {
@@ -179,38 +193,31 @@ func withQuestions(t Task, ls []string) []string {
 		if at < 0 {
 			continue
 		}
-		byHand := ""
-		if !strings.HasPrefix(section[i], "- [ ]") {
-			byHand = "ticked"
-		}
 		for i+1 < len(section) && strings.HasPrefix(section[i+1], "  ") {
 			i++
 			body = append(body, section[i])
 		}
-		body = append(body, questionLines(questions[at], byHand)...)
+		body = append(body, questionLines(questions[at])...)
 		shown[id] = true
 	}
 	body = trimBlankEnd(body)
 	for _, q := range questions {
 		if !shown[q.ID] {
 			item := q.questionItem()
-			item[0] = "- [x]" + strings.TrimPrefix(item[0], "- [ ]")
-			body = append(append(body, item...), questionLines(q, "removed")...)
+			if !q.Open() {
+				item[0] = "- [x]" + strings.TrimPrefix(item[0], "- [ ]")
+			}
+			body = append(append(body, item...), questionLines(q)...)
 		}
 	}
 	return slices.Concat(ls[:start+1], body, []string{""}, ls[end:])
 }
 
 // questionLines say under a question's item what it's about, who asked it and
-// when, and then who it waits on or what settled it. byHand is how its item
-// was settled by hand under Open questions, "ticked" or "removed", or "".
-func questionLines(q Item, byHand string) []string {
+// when, and then who it waits on or what settled it.
+func questionLines(q Item) []string {
 	line := fmt.Sprintf("  - %s from %s, opened %s", q.Question.about(), askerName(q.Question.Asker), stamp(q.Record))
-	switch {
-	case !q.Open():
-	case byHand != "":
-		line += "; settled: its item was " + byHand + " by hand"
-	default:
+	if q.Open() {
 		line += "; waits on the " + roleName(q.WaitsOn())
 	}
 	out := []string{line}
