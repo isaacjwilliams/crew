@@ -104,6 +104,7 @@ type statusLine struct {
 	kids   []statusLine
 	folded bool // the text shows only this line, which counts its kids
 	kind   lineKind
+	asks   ask // what the line itself asks of the user, which the live view marks
 }
 
 // lineKind is what a status line is. The live view gives each kind a look of
@@ -121,6 +122,15 @@ const (
 )
 
 func (l statusLine) hasFields() bool { return l.fields != nil }
+
+// asksInAll is the most that l, or any line under it, asks of the user.
+func (l statusLine) asksInAll() ask {
+	a := l.asks
+	for _, k := range l.kids {
+		a = max(a, k.asksInAll())
+	}
+	return a
+}
 
 // hasRows is whether a line has task or goal lines anywhere under it, which go
 // under the table's headings.
@@ -214,6 +224,7 @@ func (p projectReport) waitingIn() string {
 func projectLines(p projectReport) statusLine {
 	key := "project " + p.Name
 	l := leafLine(key, projectLine(p), lineProject)
+	l.asks = p.asks()
 	if len(p.Rows)+len(p.Goals) == 0 {
 		l.kids = append(l.kids, leafLine(key+" none", "(no active tasks)", lineQuiet))
 	}
@@ -446,7 +457,7 @@ func noNumber(taskRow) string { return "" }
 // rowLines is a task's line, with the tasks stacked on it under it. before is
 // what goes before its ID: its group's number column, or └ for a stacked task.
 func rowLines(r taskRow, before string) statusLine {
-	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), kind: lineTask}
+	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), kind: lineTask, asks: r.asks()}
 	for _, k := range r.Kids {
 		l.kids = append(l.kids, rowLines(k, "└ "))
 	}

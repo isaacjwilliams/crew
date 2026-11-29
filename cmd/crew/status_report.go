@@ -75,6 +75,42 @@ func waitingOf(t Task) waitingOnUser {
 	return w
 }
 
+// ask is what a line asks of the user. They go from least to most pressing, so
+// the greatest of several is the one to show.
+type ask int
+
+const (
+	asksNothing ask = iota
+	asksReview      // a PR to review that can't merge yet
+	asksMerge       // a PR that can merge now
+	asksAnswer      // a question, a worker blocked on the user, or memory suggestions
+)
+
+// asks is what the row's task asks of the user: what the text counts as
+// waiting on them (waitingOf), and an answer too when its worker is blocked,
+// at a permission prompt or on a question.
+func (r taskRow) asks() ask {
+	w := waitingOf(r.Task)
+	switch {
+	case w.Questions > 0 || r.Worker.State == "blocked":
+		return asksAnswer
+	case w.PRs > 0 && r.Merge.now():
+		return asksMerge
+	case w.PRs > 0:
+		return asksReview
+	}
+	return asksNothing
+}
+
+// asks is what the project asks of the user besides its tasks: memory
+// suggestions to read, or to find out why they couldn't be counted.
+func (p projectReport) asks() ask {
+	if p.Waiting.MemorySuggestions > 0 || p.Waiting.MemoryUnread != nil {
+		return asksAnswer
+	}
+	return asksNothing
+}
+
 // waitsOnUser: the task has an open question or a PR to review.
 func waitsOnUser(t Task) bool {
 	return waitingOf(t) != waitingOnUser{}

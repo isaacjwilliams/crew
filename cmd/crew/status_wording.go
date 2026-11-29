@@ -158,6 +158,16 @@ var (
 	lastSyncSign         = sign{"◷", lipgloss.Yellow}  // GitHub couldn't be read, so its merge check goes by the last sync
 )
 
+// The signs the live view marks a line with, at the screen's left edge, for
+// what it asks of the user.
+var (
+	reviewSign = sign{"○", lipgloss.Blue}    // a PR to review that can't merge yet
+	mergeSign  = sign{"●", lipgloss.Green}   // a PR that can merge now
+	answerSign = sign{"?", lipgloss.Magenta} // something to answer
+)
+
+var asksSigns = map[ask]sign{asksReview: reviewSign, asksMerge: mergeSign, asksAnswer: answerSign}
+
 // prMarks are the facts about a PR the live view shows beside its number: its
 // checks, then whether it merged or closed, or else what GitHub says stands in
 // its way and whether it's approved.

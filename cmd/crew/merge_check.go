@@ -28,6 +28,12 @@ type mergeCheck struct {
 	LastSync bool
 }
 
+// now is whether the PR can be merged now, as wording says "merge now": it's
+// open, and nothing stands in its way. A task that isn't pr-open has no check.
+func (m *mergeCheck) now() bool {
+	return m != nil && m.Closed == "" && len(m.InTheWay) == 0
+}
+
 // wording words the check as a note: "merge now", "not yet: CI running; draft"
 // or "merged on GitHub", saying when it went by the last sync. The live view
 // shows what stands in the way as its notes show them, and a PR that can merge

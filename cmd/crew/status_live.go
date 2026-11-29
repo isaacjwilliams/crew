@@ -163,7 +163,10 @@ type shownLine struct {
 	statusLine
 	depth int
 	open  bool
-	drawn []string
+	// marked is what the line is marked as asking of the user: its own ask,
+	// and when it's closed, the most that any line hidden under it asks too.
+	marked ask
+	drawn  []string
 }
 
 // The messages the view's jobs and its beat send it.
@@ -442,14 +445,18 @@ func (m *liveStatus) layOut() {
 	add = func(lines []statusLine, depth int) {
 		for _, l := range lines {
 			open := m.isOpen(l)
-			m.shown = append(m.shown, shownLine{statusLine: l, depth: depth, open: open})
+			marked := l.asks
+			if !open {
+				marked = l.asksInAll()
+			}
+			m.shown = append(m.shown, shownLine{statusLine: l, depth: depth, open: open, marked: marked})
 			if open {
 				add(l.kids, depth+1)
 			}
 		}
 	}
 	add(m.lines, 0)
-	m.table, m.inColumns = measure(m.lines, indentWidth, true).fit(m.width)
+	m.table, m.inColumns = measure(m.lines, indentWidth, true).fit(m.treeWidth())
 	m.headings = nil
 	if m.inColumns && slices.ContainsFunc(m.lines, statusLine.hasRows) {
 		m.headings = []string{m.table.row(strings.Repeat(" ", indentWidth(1)), headings())}
@@ -459,30 +466,34 @@ func (m *liveStatus) layOut() {
 	}
 }
 
-// draw is how the screen shows a line: a task or a goal as a row of the table
-// or as a card, and any other line on one line, cut to the screen.
+// draw is how the screen shows a line beside its mark: a task or a goal as a
+// row of the table or as a card, and any other line on one line, cut to fit.
 func (m *liveStatus) draw(l shownLine) []string {
 	switch {
 	case !l.hasFields():
-		return []string{cutWithEllipsis(l.indent()+l.liveHead(), m.width)}
+		return []string{cutWithEllipsis(l.indent()+l.liveHead(), m.treeWidth())}
 	case m.inColumns:
 		return []string{m.table.row(l.indent(), l.statusLine)}
 	}
-	return card(l.indent(), l.statusLine, m.width)
+	return card(l.indent(), l.statusLine, m.treeWidth())
 }
 
 // cuts are the values draw cuts short on l's line, in full. A card cuts only its
 // head.
 func (m *liveStatus) cuts(l shownLine) []string {
+	width := m.treeWidth()
 	switch {
 	case l.hasFields() && m.inColumns:
 		return m.table.cuts(l.indent(), l.statusLine)
-	case l.hasFields() && lipgloss.Width(cardHead(l.indent(), l.statusLine, m.width)) > m.width,
-		!l.hasFields() && lipgloss.Width(l.indent()+l.head) > m.width:
+	case l.hasFields() && lipgloss.Width(cardHead(l.indent(), l.statusLine, width)) > width,
+		!l.hasFields() && lipgloss.Width(l.indent()+l.head) > width:
 		return []string{l.head}
 	}
 	return nil
 }
+
+// treeWidth is the room the lines get beside their marks.
+func (m *liveStatus) treeWidth() int { return max(0, m.width-markWidth) }
 
 // isOpen is whether the lines under l are on show: as the user left it, or
 // unless the plain text folds it. A line with nothing under it is never open.
@@ -660,7 +671,7 @@ func (m *liveStatus) markerColumn() int {
 		return -1
 	}
 	before, _, found := strings.Cut(l.drawn[0], l.marker())
-	column := lipgloss.Width(before)
+	column := markWidth + lipgloss.Width(before)
 	if !found || column >= m.width {
 		return -1
 	}
@@ -696,18 +707,23 @@ func highlight(line string, width int) string {
 }
 
 // View is the headings, the lines on show from the top, the strip and the bar.
-// The cursor's line is highlighted across the screen, all of a card.
+// Each line on show has its mark at the left edge. The cursor's line is
+// highlighted across the screen, all of a card.
 func (m *liveStatus) View() tea.View {
 	body := m.bodyHeight()
 	var screen []string
 	for _, line := range m.headings {
-		screen = append(screen, fit(line, m.width))
+		screen = append(screen, fit(noMark+line, m.width))
 	}
 	n := 0 // how many screen lines of shown come before this one
 	for i, l := range m.shown {
-		for _, line := range l.drawn {
+		for j, line := range l.drawn {
 			if n >= m.top && n < m.top+body {
-				line = fit(line, m.width)
+				mark := noMark
+				if j == 0 {
+					mark = l.mark()
+				}
+				line = fit(mark+line, m.width)
 				if i == m.cursor {
 					line = highlight(line, m.width)
 				}
@@ -725,6 +741,23 @@ func (m *liveStatus) View() tea.View {
 	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
+
+// mark is what the screen shows at its left edge, beside the first of a
+// line's drawn lines: the sign for what it's marked as asking of the user, or
+// nothing.
+func (l shownLine) mark() string {
+	if s, ok := asksSigns[l.marked]; ok {
+		return s.String() + " "
+	}
+	return noMark
+}
+
+// noMark is the room a mark takes, beside every other screen line, and
+// markWidth is how wide that is.
+const (
+	noMark    = "  "
+	markWidth = len(noMark)
+)
 
 // indent is what goes before the line's head: two spaces for each level
 // it's under, and a marker for whether it's open, closed, or has nothing under

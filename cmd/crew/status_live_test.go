@@ -15,6 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // says is a line's fields, as the plain text has them, for a test that looks
@@ -122,6 +123,12 @@ func uncoloredLines(lines []string) []string {
 	return out
 }
 
+// unmarked is a screen line without the mark at its left edge, uncolored.
+func unmarked(line string) string {
+	runes := []rune(uncolored(line))
+	return string(runes[min(markWidth, len(runes)):])
+}
+
 // words is a line's words, without the tree's markers or the cursor's style.
 func words(line string) string {
 	line = uncolored(line)
@@ -211,7 +218,7 @@ func TestLiveStatusShowsWhatTheTextShows(t *testing.T) {
 	openAll(m)
 	var view []string
 	for _, l := range screen(m) {
-		view = append(view, words(l))
+		view = append(view, words(unmarked(l)))
 	}
 	// Every line the text prints is a line of the view, as the text words it:
 	// the headings, each project's and goal's line, every task with its status,
@@ -271,7 +278,7 @@ func TestLiveStatusListsAGoalsTasksInTheTextsOrder(t *testing.T) {
 	tasks := func(lines []string) []string {
 		var ids []string
 		for _, l := range lines {
-			if f := strings.Fields(strings.ReplaceAll(words(l), "└", "")); len(f) > 0 && goalTasks[f[0]] {
+			if f := strings.Fields(strings.ReplaceAll(words(unmarked(l)), "└", "")); len(f) > 0 && goalTasks[f[0]] {
 				ids = append(ids, f[0])
 			}
 		}
@@ -573,7 +580,7 @@ func onScreen(m *liveStatus) bool {
 	var cursor []string
 	for _, l := range body(m) {
 		if strings.Contains(l, "\x1b[7m") { // the cursor's style: reversed
-			cursor = append(cursor, strings.TrimRight(uncolored(l), " "))
+			cursor = append(cursor, strings.TrimRight(unmarked(l), " "))
 		}
 	}
 	return slices.Equal(cursor, uncoloredLines(m.shown[m.cursor].drawn))
@@ -981,6 +988,288 @@ func TestLiveStatusQuietensOnlyTheQuietLines(t *testing.T) {
 	}
 }
 
+// markedReport is the every-note ledger's report, finished tasks and all, with
+// workers that say three of its tasks' workers are blocked on the user, with
+// the prompt they wait on or without, and one is working.
+func markedReport(t *testing.T) statusReport {
+	t.Helper()
+	c, reads := everyNoteLedger(t)
+	reportTask(t, c, "p", "401-blocked-on-a-prompt", false, "status: working", "worker_job: prompting")
+	reportTask(t, c, "p", "402-blocked", false, "status: working", "worker_job: stuck")
+	reportTask(t, c, "p", "403-merged-asks", true, "status: merged")
+	reportTask(t, c, "p", "404-working", false, "status: working", "worker_job: busy")
+	reads.workers.agents = append(reads.workers.agents,
+		Agent{ID: "prompting", State: "blocked", WaitingFor: "Allow Bash?", PID: true},
+		Agent{ID: "stuck", State: "blocked", PID: true})
+	return buildReport(c, []string{"p"}, othersInFull, true, reads)
+}
+
+// taskRowsOf is every task row in the report.
+func taskRowsOf(r statusReport) []taskRow {
+	var rows []taskRow
+	for _, p := range r.Projects {
+		for _, g := range p.Goals {
+			for _, group := range g.Groups {
+				rows = append(rows, group.Rows...)
+			}
+		}
+		rows = append(rows, p.Rows...)
+	}
+	return rows
+}
+
+// wantMark is the sign a task's row is marked with, as the text and the
+// workers' states say: a question, or a worker blocked on the user, asks for
+// an answer; a PR waiting on the user asks for a merge when its merge check
+// says it can merge now, and for a review when it can't yet. A row that asks
+// nothing shows a space.
+func wantMark(r taskRow, says string) string {
+	waits := waitsOnUser(r.Task)
+	switch {
+	case waits && r.Task.OpenQuestions() > 0 || r.Worker.State == "blocked":
+		return answerSign.symbol
+	case waits && strings.Contains(says, "merge now"):
+		return mergeSign.symbol
+	case waits:
+		return reviewSign.symbol
+	}
+	return " "
+}
+
+// screenRows are the screen lines that show each shown line's first drawn
+// line, by key, for a view whose lines all fit on its screen.
+func screenRows(t *testing.T, m *liveStatus, screen []string) map[string]string {
+	t.Helper()
+	rows := map[string]string{}
+	n := len(m.headings) - m.top
+	for _, l := range m.shown {
+		if n < len(m.headings) || n >= len(screen)-1-len(m.strip()) {
+			t.Fatalf("%s isn't on the screen", l.key)
+		}
+		rows[l.key] = screen[n]
+		n += len(l.drawn)
+	}
+	return rows
+}
+
+// Every row the text counts as waiting on the user, and every row whose worker
+// is blocked on them, is marked at the screen's left edge, and no other row is.
+// A PR that can merge now is marked apart from one that can't yet, with colour
+// and without it.
+func TestLiveStatusMarksWhatWaitsOnTheUser(t *testing.T) {
+	r := markedReport(t)
+	m := liveOn(r)
+	openAll(m)
+	m.Update(tea.WindowSizeMsg{Width: 200, Height: 200})
+	rows := screenRows(t, m, screen(m))
+	for _, ascii := range []bool{false, true} {
+		marks := map[string]cell{} // by the task's ID
+		for _, row := range taskRowsOf(r) {
+			id, key := row.Task.ID(), "task "+row.Task.Path
+			marks[id] = cellsWithLooks(rows[key], ascii)[0]
+			says := says(m.shown[slices.IndexFunc(m.shown, func(l shownLine) bool { return l.key == key })].statusLine)
+			if got, want := marks[id].text, wantMark(row, says); got != want {
+				t.Errorf("ascii %v: %s is marked %q, want %q", ascii, id, got, want)
+			}
+		}
+		for id, want := range map[string]string{
+			"101-merge-now": mergeSign.symbol, "106-ci-running": reviewSign.symbol,
+			"120-asks": answerSign.symbol, "210-asks": answerSign.symbol,
+			"401-blocked-on-a-prompt": answerSign.symbol, "402-blocked": answerSign.symbol,
+			"403-merged-asks": " ", "404-working": " ",
+		} {
+			if got := marks[id].text; got != want {
+				t.Errorf("ascii %v: %s is marked %q, want %q", ascii, id, got, want)
+			}
+		}
+		merge, review := marks["101-merge-now"], marks["106-ci-running"]
+		if merge.text == review.text || !ascii && merge.look == review.look {
+			t.Errorf("ascii %v: merge now is marked as %+v, and not yet as %+v", ascii, merge, review)
+		}
+	}
+}
+
+// oneFrame is the live view in a program that quits as it starts, once it has
+// drawn the view.
+type oneFrame struct{ *liveStatus }
+
+func (oneFrame) Init() tea.Cmd { return tea.Quit }
+
+// drawnWithoutColour is what a program shows of the view, on a screen of
+// width by height whose terminal shows no colour, as it writes to the terminal.
+func drawnWithoutColour(t *testing.T, m *liveStatus, width, height int) string {
+	t.Helper()
+	var out strings.Builder
+	p := tea.NewProgram(oneFrame{m}, tea.WithInput(nil), tea.WithOutput(&out), tea.WithWindowSize(width, height),
+		tea.WithEnvironment([]string{"NO_COLOR=1", "TTY_FORCE=1", "TERM=xterm-256color"}))
+	if _, err := p.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+// terminal is what a terminal of width by height shows once it's sent out, a
+// line each, without the styles: it follows the moves and erases a program
+// sends, and fails the test on any other it doesn't know.
+func terminal(t *testing.T, out string, width, height int) []string {
+	t.Helper()
+	cells := make([][]string, height)
+	for y := range cells {
+		cells[y] = slices.Repeat([]string{" "}, width)
+	}
+	x, y, last := 0, 0, " "
+	put := func(s string) {
+		if x < width && y < height {
+			cells[y][x] = s
+		}
+		x++
+	}
+	p := ansi.NewParser()
+	var state byte
+	for len(out) > 0 {
+		seq, w, n, newState := ansi.DecodeSequence(out, state, p)
+		out, state = out[n:], newState
+		arg := func(i, def int) int {
+			v, _, _ := p.Params().Param(i, def)
+			return max(v, def)
+		}
+		cmd := ansi.Cmd(p.Command())
+		switch {
+		case seq == "\n":
+			x, y = 0, y+1
+		case seq == "\r":
+			x = 0
+		case w > 0:
+			put(seq)
+			x += w - 1
+			last = seq
+		case !ansi.HasCsiPrefix(seq) || cmd.Prefix() == '?' || cmd.Final() == 'm':
+		case cmd.Final() == 'H':
+			y, x = arg(0, 1)-1, arg(1, 1)-1
+		case cmd.Final() == 'G':
+			x = arg(0, 1) - 1
+		case cmd.Final() == 'd':
+			y = arg(0, 1) - 1
+		case cmd.Final() == 'C':
+			x += arg(0, 1)
+		case cmd.Final() == 'X':
+			from := x
+			for range arg(0, 1) {
+				put(" ")
+			}
+			x = from
+		case cmd.Final() == 'b':
+			for range arg(0, 1) {
+				put(last)
+			}
+		case cmd.Final() == 'J' && arg(0, 0) == 2:
+			for _, row := range cells {
+				for i := range row {
+					row[i] = " "
+				}
+			}
+		default:
+			t.Fatalf("the terminal doesn't know %q", seq)
+		}
+	}
+	lines := make([]string, height)
+	for y, row := range cells {
+		lines[y] = strings.TrimRight(strings.Join(row, ""), " ")
+	}
+	return lines
+}
+
+// colourCodes are the parameters of a style's escape that set a colour.
+var colourCodes = regexp.MustCompile(`(^|;)(3[0-9]|4[0-9]|9[0-7]|10[0-7]|58)(;|:|$)`)
+
+// Where the terminal shows no colour, the view sends no colour codes, and its
+// marks still say what they did: each is a sign in a column of its own, so it
+// takes no kind's look, nor the bold of the user's words nor the cursor's
+// reverse, and a row that asks nothing has nothing there.
+func TestLiveStatusMarksWithoutColour(t *testing.T) {
+	r := markedReport(t)
+	m := liveOn(r)
+	openAll(m)
+	const width, height = 200, 200
+	out := drawnWithoutColour(t, m, width, height)
+	styled := false
+	for _, code := range ansiCodes.FindAllString(out, -1) {
+		params := strings.TrimSuffix(strings.TrimPrefix(code, "\x1b["), "m")
+		if colourCodes.MatchString(params) {
+			t.Errorf("without colour, the view sends the colour code %q", code)
+		}
+		styled = styled || params == "1"
+	}
+	if !styled {
+		t.Fatal("the view sends no bold, so the terminal is taken for one without styles")
+	}
+
+	shows := terminal(t, out, width, height)
+	want := uncoloredLines(screen(m))
+	for i, l := range want {
+		want[i] = strings.TrimRight(l, " ")
+	}
+	if !slices.Equal(shows, want) {
+		t.Fatalf("the terminal shows:\n%s\nwant the view:\n%s", strings.Join(shows, "\n"), strings.Join(want, "\n"))
+	}
+	rows := screenRows(t, m, shows)
+	for _, row := range taskRowsOf(r) {
+		key := "task " + row.Task.Path
+		says := says(m.shown[slices.IndexFunc(m.shown, func(l shownLine) bool { return l.key == key })].statusLine)
+		if got, want := string([]rune(rows[key])[:markWidth]), wantMark(row, says)+" "; got != want {
+			t.Errorf("without colour, %s starts %q, want %q", row.Task.ID(), got, want)
+		}
+	}
+	lines := screen(m)
+	for i, line := range lines[:len(lines)-1-len(m.strip())] {
+		// The cursor's line is reversed, mark and all.
+		if line == "" || i == len(m.headings)+m.cursor-m.top {
+			continue
+		}
+		if mark := cellsWithLooks(line, true)[0]; mark.look != "" {
+			t.Errorf("without colour, the mark %q on line %d looks %q", mark.text, i, mark.look)
+		}
+	}
+}
+
+// A folded project's line is marked exactly when something in it waits on the
+// user: a row the text counts, a worker blocked on them, or memory suggestions
+// alone. Its words stay the text's.
+func TestLiveStatusMarksAFoldedProjectThatWaitsOnTheUser(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "3"}}
+	writeFile(t, c, "here\n", "host")
+	for _, p := range []string{"home", "pr", "question", "blocked", "memory", "quiet"} {
+		writeFile(t, c, "", "projects", p, "project.env")
+	}
+	reportTask(t, c, "home", "001-home", false, "status: working")
+	reportTask(t, c, "pr", "001-pr", false, "status: pr-open", "risk: low")
+	reportTask(t, c, "question", "001-asks", true, "status: draft")
+	reportTask(t, c, "blocked", "001-blocked", false, "status: working", "worker_job: stuck")
+	suggestFact(t, c, "memory", "A")
+	reportTask(t, c, "quiet", "001-working", false, "status: working", "worker_job: busy")
+	reportTask(t, c, "quiet", "002-merged-asks", true, "status: merged")
+	reads := statusReads{workers: &workerList{agents: Agents{{ID: "stuck", State: "blocked", PID: true}, {ID: "busy", State: "working", PID: true}}}}
+
+	m := liveOn(buildReport(c, []string{"home"}, othersInFull, false, reads))
+	rows := screenRows(t, m, screen(m))
+	text := strings.Split(plainText(buildReport(c, []string{"home"}, othersWaiting, false, reads)), "\n")
+	for project, want := range map[string]string{
+		"pr": reviewSign.symbol, "question": answerSign.symbol, "blocked": answerSign.symbol,
+		"memory": answerSign.symbol, "quiet": " ",
+	} {
+		key := "project " + project
+		if got := cellsWithLooks(rows[key], false)[0].text; got != want {
+			t.Errorf("%s's folded line is marked %q, want %q", project, got, want)
+		}
+		head := m.shown[slices.IndexFunc(m.shown, func(l shownLine) bool { return l.key == key })].head
+		inText := slices.ContainsFunc(text, func(l string) bool { return strings.TrimSpace(l) == head })
+		if counted := project != "blocked" && project != "quiet"; counted != inText || !counted && head != project {
+			t.Errorf("%s's folded line says %q; want the text's line for it, or its name if the text counts nothing in it", project, head)
+		}
+	}
+}
+
 // squeezed is s without its spaces, to compare a value with the same value
 // wrapped onto more than one line.
 func squeezed(s string) string { return strings.ReplaceAll(s, " ", "") }
@@ -1201,12 +1490,12 @@ func TestLiveStatusShowsEveryFieldAtAnyWidth(t *testing.T) {
 		t.Errorf("at width 60, 001-in-flight's card is %q", got)
 	}
 
-	// On a screen narrower than an ID with its indent, the indent gives way,
-	// and only an ID wider than the screen is cut.
-	m.Update(tea.WindowSizeMsg{Width: 12, Height: 200})
+	// On a screen narrower than an ID with its indent and mark, the indent
+	// gives way, and only an ID wider than the room beside the mark is cut.
+	m.Update(tea.WindowSizeMsg{Width: 14, Height: 200})
 	for id, want := range map[string]string{"010-parent": "▾ 010-parent", "goal 001-launch": "▾ goal 001-…"} {
 		if got := uncolored(m.shown[lineOf(m, id)].drawn[0]); got != want {
-			t.Errorf("at width 12, %s's card starts %q, want %q", id, got, want)
+			t.Errorf("at width 14, %s's card starts %q, want %q", id, got, want)
 		}
 	}
 }
@@ -1282,7 +1571,7 @@ func unseen(m *liveStatus, keys ...string) []string {
 	for last := ""; ; {
 		lines := screen(m)
 		for i, l := range body(m) {
-			if n := m.top + i; n < len(report) && strings.TrimRight(uncolored(l), " ") == report[n] {
+			if n := m.top + i; n < len(report) && strings.TrimRight(unmarked(l), " ") == report[n] {
 				seen[n] = true
 			}
 		}
@@ -2130,7 +2419,7 @@ func TestLiveStatusClickOnTheMarkerFoldsAndOnlyThere(t *testing.T) {
 		goal := slices.IndexFunc(m.shown, func(l shownLine) bool { return len(l.kids) > 0 && l.depth > 0 })
 		row := len(m.headings) + startOf(m, goal)
 		marker := strings.Index(uncolored(m.shown[goal].drawn[0]), "▾")
-		x := lipgloss.Width(uncolored(m.shown[goal].drawn[0])[:marker])
+		x := markWidth + lipgloss.Width(uncolored(m.shown[goal].drawn[0])[:marker])
 		count := len(m.shown)
 
 		clicked(m, x+2, row)
@@ -2154,7 +2443,7 @@ func TestLiveStatusClickOnTheMarkerFoldsAndOnlyThere(t *testing.T) {
 			leafRow = len(m.headings) + startOf(m, leaf) - m.top
 		}
 		m.moveTo(0)
-		clicked(m, indentWidth(m.shown[leaf].depth)-2, leafRow)
+		clicked(m, markWidth+indentWidth(m.shown[leaf].depth)-2, leafRow)
 		if m.cursor != leaf || len(m.shown) != count {
 			t.Errorf("%s: a click where a line with nothing under it has no marker does more than highlight it", name)
 		}
