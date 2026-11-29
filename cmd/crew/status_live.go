@@ -464,13 +464,13 @@ func (m *liveStatus) draw(l shownLine) []string {
 	return card(l.indent(), l.statusLine, m.width)
 }
 
-// cuts are the values draw cuts short on l's line, in full. A card cuts only a
-// head wider than the screen: its indent gives way first.
+// cuts are the values draw cuts short on l's line, in full. A card cuts only its
+// head.
 func (m *liveStatus) cuts(l shownLine) []string {
 	switch {
 	case l.hasFields() && m.inColumns:
 		return m.table.cuts(l.indent(), l.statusLine)
-	case l.hasFields() && lipgloss.Width(l.head) > m.width,
+	case l.hasFields() && lipgloss.Width(cardHead(l.indent(), l.statusLine, m.width)) > m.width,
 		!l.hasFields() && lipgloss.Width(l.indent()+l.head) > m.width:
 		return []string{l.head}
 	}

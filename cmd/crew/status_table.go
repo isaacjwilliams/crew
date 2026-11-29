@@ -161,16 +161,11 @@ func pad(s string, width int) string {
 }
 
 // card lays out a line with fields for a screen too narrow for the table, as
-// the live view words them: its head after indent, in its kind's look, then
-// each field that has a value, on a line of its own under the head as
-// "heading: value". When the head doesn't fit, the indent's spaces give way
-// first, and only a head wider than the screen is cut.
+// the live view words them: its head (cardHead), cut to the screen, then each
+// field that has a value, on a line of its own under the head as
+// "heading: value".
 func card(indent string, l statusLine, width int) []string {
-	// Drop as many of the indent's leading spaces as the head is too wide by.
-	over := max(0, lipgloss.Width(indent+l.head)-width)
-	spaces := len(indent) - len(strings.TrimLeft(indent, " "))
-	head := indent[min(spaces, over):] + l.liveHead()
-	lines := []string{cutWithEllipsis(head, width)}
+	lines := []string{cutWithEllipsis(cardHead(indent, l, width), width)}
 	under := strings.Repeat(" ", lipgloss.Width(indent)+2)
 	for i, f := range l.fields {
 		if f.live != "" {
@@ -178,6 +173,15 @@ func card(indent string, l statusLine, width int) []string {
 		}
 	}
 	return lines
+}
+
+// cardHead is a card's first line before it's cut to the screen: the head after
+// indent, in its kind's look. When the head doesn't fit, the indent's spaces
+// give way first, as many as it's too wide by, but its ▸ or ▾ stays.
+func cardHead(indent string, l statusLine, width int) string {
+	over := max(0, lipgloss.Width(indent+l.head)-width)
+	spaces := len(indent) - len(strings.TrimLeft(indent, " "))
+	return indent[min(spaces, over):] + l.liveHead()
 }
 
 // hang wraps text to fit width after indent. The lines it wraps onto start two

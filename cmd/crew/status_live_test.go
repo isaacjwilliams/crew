@@ -666,6 +666,35 @@ func TestLiveStatusShowsInFullWhatTheCursorsLineCuts(t *testing.T) {
 	}
 }
 
+// On a screen too narrow for the columns, a card whose head is cut has the
+// head read in full on the screen when the cursor is on it. The indent's
+// spaces give way before the head is cut, but its ▸ or ▾ doesn't.
+func TestLiveStatusShowsInFullTheHeadACardCuts(t *testing.T) {
+	r := crowdedReport(t)
+	cut := 0
+	for width := 8; width <= 60; width++ {
+		m := liveOn(r)
+		openAll(m)
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 200})
+		if m.inColumns {
+			continue
+		}
+		for i, l := range m.shown {
+			if !l.hasFields() || !strings.HasSuffix(uncolored(l.drawn[0]), "…") {
+				continue
+			}
+			cut++
+			m.moveTo(i)
+			if !strings.Contains(squeezed(uncolored(strings.Join(screen(m), ""))), squeezed(l.head)) {
+				t.Errorf("at width %d, with the cursor on %s, the screen doesn't read its head", width, l.head)
+			}
+		}
+	}
+	if cut == 0 {
+		t.Error("no card's head is cut")
+	}
+}
+
 // cell is one cell of a drawn line: its text, and the styles its escapes left
 // on there, sorted, such as "bold underline".
 type cell struct{ text, look string }
