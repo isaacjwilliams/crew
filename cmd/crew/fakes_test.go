@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -345,14 +344,12 @@ func flagValue(args []string, flag string) string {
 	return ""
 }
 
-var notPathChar = regexp.MustCompile(`[^A-Za-z0-9]`)
-
 // appendTranscript adds an entry to a session's transcript, making it, as
 // Claude Code does, in a folder named for the directory the session runs in.
 func appendTranscript(session, dir string, entry any) error {
 	path := transcript(session)
 	if path == "" {
-		path = filepath.Join(claudeTranscripts(), notPathChar.ReplaceAllString(dir, "-"), session+".jsonl")
+		path = filepath.Join(claudeTranscripts(), transcriptFolder(dir), session+".jsonl")
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
