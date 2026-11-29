@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -54,10 +55,15 @@ func (t tools) combinedOutput(cmd *exec.Cmd) ([]byte, error) {
 	return out.Bytes(), err
 }
 
-// need fails unless tool is installed. A fake stands in for every tool but
-// git, which tests run for real on temp repos, so a missing git still fails.
+// seamed: a fake stands in for tool. It does for claude, gh, wt and codex and
+// for nothing else: git and the system tools are real, even in tests.
+func (t tools) seamed(tool string) bool {
+	return t.fake != nil && slices.Contains([]string{"claude", "gh", "wt", "codex"}, tool)
+}
+
+// need fails unless tool is installed. A fake stands in for it when tool is seamed.
 func (t tools) need(tool string) error {
-	if t.fake != nil && tool != "git" {
+	if t.seamed(tool) {
 		return nil
 	}
 	return need(tool)
@@ -75,6 +81,9 @@ func (t tools) sleep(d time.Duration) {
 // first word that starts with a digit, as in "2.1.290 (Claude Code)" or
 // "git version 2.39.5 (Apple Git-154)".
 func (t tools) version(tool string) (string, bool) {
+	if !t.seamed(tool) {
+		t = tools{}
+	}
 	if t.need(tool) != nil {
 		return "", false
 	}
