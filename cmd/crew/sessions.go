@@ -612,7 +612,7 @@ func (a Agent) stateText() string {
 	case len(a.Background.running) > 0:
 		return "idle, " + plural(len(a.Background.running), "bg task")
 	case a.TurnEnded && a.open(): // with background work crew can't name
-		return "idle, background task running"
+		return idleOnUnnamedWork
 	case a.TurnEnded:
 		return "idle"
 	case a.WaitingFor != "":
@@ -620,6 +620,10 @@ func (a Agent) stateText() string {
 	}
 	return a.State
 }
+
+// idleOnUnnamedWork is the state of an agent whose turn ended on background
+// work crew can't name.
+const idleOnUnnamedWork = "idle, background task running"
 
 // jobState is a job's stateText. Nothing for a job that isn't listed.
 func (as Agents) jobState(job string) string {

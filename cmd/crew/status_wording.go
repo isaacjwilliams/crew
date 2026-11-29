@@ -24,6 +24,24 @@ type wording struct{ text, live string }
 // same is words that read the same in the plain text and the live view.
 func same(s string) wording { return wording{s, s} }
 
+// looks are how the live view shows each kind of line's head. They use only
+// what any terminal shows, on a dark background or a light one: bold, faint,
+// italic and underline. The tree is upright: tasks plain, goals bold, project
+// headings bold and underlined, group labels faint. Summaries are italic:
+// faint when they ask nothing of the user, bold when something's wrong.
+var looks = map[lineKind]lipgloss.Style{
+	lineTask:    lipgloss.NewStyle(),
+	lineGoal:    lipgloss.NewStyle().Bold(true),
+	lineProject: lipgloss.NewStyle().Bold(true).Underline(true),
+	lineGroup:   lipgloss.NewStyle().Faint(true),
+	lineQuiet:   lipgloss.NewStyle().Faint(true).Italic(true),
+	lineWaiting: lipgloss.NewStyle().Italic(true),
+	lineWarning: lipgloss.NewStyle().Bold(true).Italic(true),
+}
+
+// liveHead is the line's head as the live view shows it, in its kind's look.
+func (l statusLine) liveHead() string { return looks[l.kind].Render(l.head) }
+
 // usersWords is how the live view shows what's the user's to act on.
 var usersWords = lipgloss.NewStyle().Bold(true)
 
@@ -34,6 +52,22 @@ func forUser(text, words string) wording { return wording{text, usersWords.Rende
 // standing is a note on where a line stands that asks nothing of the user: the
 // live view shows its sign.
 func standing(text string, s sign) wording { return wording{text, s.String()} }
+
+// shorterWords are the live view's words for a status or a worker's state
+// that has a shorter one saying as much, by the plain text's.
+var shorterWords = map[string]string{
+	string(AddressingFeedback): "feedback",
+	idleOnUnnamedWork:          "idle, bg work",
+}
+
+// shortened is s as the plain text words it, and as the live view does: in
+// its shorter words, if it has some.
+func shortened(s string) wording {
+	if short, ok := shorterWords[s]; ok {
+		return wording{s, short}
+	}
+	return same(s)
+}
 
 // stripOnly is a note the live view leaves to the strip: what the PR's marks
 // already show, and details that ask nothing of the user.
