@@ -986,6 +986,31 @@ func TestLiveStatusLinesUpItsColumns(t *testing.T) {
 	}
 }
 
+// Under --all, the live view shows the counts of PRs to review, memory
+// suggestions and open proposals above every project, outside the tree of
+// tasks, each naming its project.
+func TestLiveStatusCountsEachProjectAboveTheProjects(t *testing.T) {
+	m := liveOn(readReport(fullStatusLedger(t), "p", "q", "r"))
+	openAll(m)
+	firstProject := slices.IndexFunc(m.shown, func(l shownLine) bool { return lineKindOf(l) == "project heading" })
+	var counts []string
+	for i, l := range m.shown {
+		for _, count := range []string{"to review", "memory suggestions", "open proposals"} {
+			if !strings.HasPrefix(l.head, count) {
+				continue
+			}
+			if i > firstProject || l.depth != 0 {
+				t.Errorf("%q is line %d at depth %d, among the projects from line %d", l.head, i, l.depth, firstProject)
+			}
+			counts = append(counts, strings.SplitN(l.head, ":", 2)[0])
+		}
+	}
+	want := []string{"to review in p", "memory suggestions in p", "open proposals in p", "to review in q", "memory suggestions in q"}
+	if !slices.Equal(counts, want) {
+		t.Errorf("the counts are %q, want %q", counts, want)
+	}
+}
+
 // The live view words a status or a worker's state in shorter words where they
 // say as much, and the plain text keeps the full ones.
 func TestLiveStatusShortensWordsThePlainTextKeeps(t *testing.T) {

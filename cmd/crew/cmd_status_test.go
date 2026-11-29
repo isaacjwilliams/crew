@@ -113,6 +113,28 @@ func treeOf(lines []statusLine) (parents map[string]string, keys []string) {
 	return parents, keys
 }
 
+// Under --all, the counts of PRs to review, memory suggestions and open
+// proposals sit above every project, each naming its project, and none is
+// among a project's goals and tasks.
+func TestPrintReportCountsEachProjectAboveTheProjects(t *testing.T) {
+	text := plainText(readReport(fullStatusLedger(t), "p", "q", "r"))
+	counts, projects, _ := strings.Cut(text, "\n\n")
+	want := `workers running: 1/3
+to review in p: #5 low, #12 low, #9 high (no security review yet)
+memory suggestions in p: 1  (crew show memory-suggestions --project p)
+open proposals in p: 1  (crew proposals --project p)
+to review in q: #3 no risk tier
+memory suggestions in q: 1  (crew show memory-suggestions --project q)`
+	if counts != want {
+		t.Errorf("the counts read\n%s\nwant\n%s", counts, want)
+	}
+	for _, count := range []string{"to review", "memory suggestions", "open proposals"} {
+		if strings.Contains(projects, count) {
+			t.Errorf("the projects hold %q:\n%s", count, projects)
+		}
+	}
+}
+
 func TestReportLines(t *testing.T) {
 	c := fullStatusLedger(t)
 	parents, keys := treeOf(reportLines(readReport(c, "p")))
