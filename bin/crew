@@ -24,4 +24,6 @@ if [ ! -x "$exe" ]; then
     { rm -f "$tmp"; fail "couldn't download crew $version from $url"; }
 fi
 CREW_HOME=${CREW_HOME:-$home} && export CREW_HOME
-exec "$exe" "$@"
+[ "${1-}" = guard ] || exec "$exe" "$@"
+# The guard isn't exec'd, so a binary that can't start (exit 126 or 127) blocks the edit too.
+"$exe" "$@" || exit 2
