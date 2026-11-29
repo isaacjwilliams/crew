@@ -305,18 +305,21 @@ func TestFollowupLeadsAFreshWorkerToUncommittedChanges(t *testing.T) {
 	}
 }
 
-// A launched session that never writes its prompt is slow, not failed: after
-// 30 seconds followup records it and carries on. One that never even shows in
-// claude agents is recorded as its job alone, with a warning.
-func TestFollowupWaitsThirtySecondsForALaunch(t *testing.T) {
+// Followup carries on as soon as a launched session has written its prompt. One
+// that never does is slow, not failed: after 30 seconds followup records it and
+// carries on. One that never even shows in claude agents is recorded as its job
+// alone, with a warning.
+func TestFollowupWaitsUpToThirtySecondsForALaunch(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		never    func(*fakeClaude)
+		waited   time.Duration
 		session  string
 		warnings []string
 	}{
-		{name: "for its prompt", never: func(c *fakeClaude) { c.NeverPrompted = true }, session: "00000001-fake"},
-		{name: "for its session", never: func(c *fakeClaude) { c.NeverListed = true }, warnings: []string{
+		{name: "not once it has its prompt", never: func(*fakeClaude) {}, session: "00000001-fake"},
+		{name: "for its prompt", never: func(c *fakeClaude) { c.NeverPrompted = true }, waited: 30 * time.Second, session: "00000001-fake"},
+		{name: "for its session", never: func(c *fakeClaude) { c.NeverListed = true }, waited: 30 * time.Second, warnings: []string{
 			"job 00000001 hasn't reported its session after 30s, so crew can't confirm it started or record its session; check 'claude agents', then record its session as worker_session in "}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -328,8 +331,8 @@ func TestFollowupWaitsThirtySecondsForALaunch(t *testing.T) {
 			if err != nil {
 				t.Fatalf("followup refused: %v", err)
 			}
-			if f.fakes.slept != 30*time.Second {
-				t.Errorf("followup waited %v for the launch, want 30s", f.fakes.slept)
+			if f.fakes.slept != tc.waited {
+				t.Errorf("followup waited %v for the launch, want %v", f.fakes.slept, tc.waited)
 			}
 			if sent.job != "00000001" || task.WorkerJob() != "00000001" || task.Get("worker_session") != tc.session {
 				t.Errorf("followup sent %+v and recorded job %q, session %q; want job 00000001, session %q", sent, task.WorkerJob(), task.Get("worker_session"), tc.session)
