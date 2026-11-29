@@ -128,8 +128,9 @@ func asPrinted(lines []statusLine) []statusLine {
 
 func leafLine(key, head string) statusLine { return statusLine{key: key, head: head} }
 
-// reportLines lays the report out as lines: a header, the projects in scope,
-// then what waits on the user in the others.
+// reportLines lays the report out as lines: a header, the counts of the
+// projects in scope, the projects themselves, then what waits on the user in
+// the others.
 func reportLines(r statusReport) []statusLine {
 	var lines []statusLine
 	if r.ReadOnlyOn != "" {
@@ -139,11 +140,14 @@ func reportLines(r statusReport) []statusLine {
 		return append(lines, leafLine("no projects", "No projects registered. Run 'crew project add' in a repo."))
 	}
 	lines = append(lines, leafLine("workers", workersLine(r)))
+	var projects []statusLine
 	for _, p := range r.Projects {
 		if p.InScope {
-			lines = append(lines, projectLines(p))
+			lines = append(lines, p.counts()...)
+			projects = append(projects, projectLines(p))
 		}
 	}
+	lines = append(lines, projects...)
 	if elsewhere := r.elsewhere(); len(elsewhere) > 0 {
 		lines = append(lines, statusLine{key: "elsewhere", head: elsewhereHeading, kids: elsewhere})
 	}
@@ -194,7 +198,6 @@ func projectLines(p projectReport) statusLine {
 	if len(folded) > 0 {
 		l.kids = append(l.kids, statusLine{key: key + " drafts", head: draftsLine(folded, p.Name), kids: rowsLines(folded, noNumber), folded: true})
 	}
-	l.kids = append(l.kids, p.footer(key)...)
 	return l
 }
 
@@ -236,21 +239,23 @@ func draftsLine(folded []taskRow, project string) string {
 	return fmt.Sprintf("%d draft(s)  (crew list --project %s --status draft)", n, project)
 }
 
-// footer is what the project's listing ends with: its open proposals, memory
-// suggestions and PRs to review, each only when there are some. Memory
-// suggestions crew can't count say why instead. Their keys follow the project's.
-func (p projectReport) footer(key string) []statusLine {
+// counts are the project's PRs to review, memory suggestions and open
+// proposals, each only when there are some, and each naming the project, as
+// they sit above every project's tasks. Memory suggestions crew can't count say
+// why instead.
+func (p projectReport) counts() []statusLine {
+	key := "project " + p.Name
 	var lines []statusLine
-	if p.OpenProposals > 0 {
-		lines = append(lines, leafLine(key+" proposals", fmt.Sprintf("open proposals: %d  (crew proposals --project %s)", p.OpenProposals, p.Name)))
+	if len(p.ToReview) > 0 {
+		lines = append(lines, leafLine(key+" to review", toReviewLine(p.ToReview, p.Name)))
 	}
 	if err := p.Waiting.MemoryUnread; err != nil {
-		lines = append(lines, leafLine(key+" memory", "memory suggestions: can't count them: "+err.Error()))
+		lines = append(lines, leafLine(key+" memory", fmt.Sprintf("memory suggestions in %s: can't count them: %v", p.Name, err)))
 	} else if n := p.Waiting.MemorySuggestions; n > 0 {
-		lines = append(lines, leafLine(key+" memory", fmt.Sprintf("memory suggestions: %d  (crew show memory-suggestions --project %s)", n, p.Name)))
+		lines = append(lines, leafLine(key+" memory", fmt.Sprintf("memory suggestions in %s: %d  (crew show memory-suggestions --project %s)", p.Name, n, p.Name)))
 	}
-	if len(p.ToReview) > 0 {
-		lines = append(lines, leafLine(key+" to review", toReviewLine(p.ToReview)))
+	if p.OpenProposals > 0 {
+		lines = append(lines, leafLine(key+" proposals", fmt.Sprintf("open proposals in %s: %d  (crew proposals --project %s)", p.Name, p.OpenProposals, p.Name)))
 	}
 	return lines
 }
@@ -264,9 +269,9 @@ func (r taskRow) stackSize() int {
 	return n
 }
 
-// toReviewLine words the PRs waiting on the user, in toReview's order:
-// "to review: #41 low, #38 medium, #35 high".
-func toReviewLine(open []Task) string {
+// toReviewLine words a project's PRs waiting on the user, in toReview's order:
+// "to review in p: #41 low, #38 medium, #35 high".
+func toReviewLine(open []Task, project string) string {
 	items := make([]string, len(open))
 	for i, t := range open {
 		ref := "#" + t.PRNumber()
@@ -278,7 +283,7 @@ func toReviewLine(open []Task) string {
 			items[i] += " (no security review yet)"
 		}
 	}
-	return "to review: " + strings.Join(items, ", ")
+	return "to review in " + project + ": " + strings.Join(items, ", ")
 }
 
 // goalLines is a goal's line, with its groups of tasks under it.

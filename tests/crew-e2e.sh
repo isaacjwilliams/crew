@@ -476,7 +476,7 @@ check "sync records an open PR's state with its review decision, its base, its c
   '[[ $(crew get 1 pr_state) == "open, approved" && $(crew get 1 pr_base) == "" && $(crew get 1 ci_state) == "" && $(crew get 1 mergeable) == "" ]]'
 echo OPEN >"$HOME/gh-pr-state"; row=$(crew status | grep "^  001-saved-search-filters "); rm "$HOME/gh-pr-state"
 check "status shows a pr-open task raised after its hand-over as waiting on its security review, once on its row, and in to review" \
-  '[[ $row == *"not yet: "*"no security review yet"*"  high" && $(grep -o "security review" <<<"$row" | wc -l) == 1 && $(crew status | tail -1) == *"#12 high (no security review yet)"* ]]'
+  '[[ $row == *"not yet: "*"no security review yet"*"  high" && $(grep -o "security review" <<<"$row" | wc -l) == 1 && $(crew status | grep "^to review in ") == *"#12 high (no security review yet)"* ]]'
 # A review round's own commits: its return to pr-open is a hand-over, so they're checked too.
 crew set 1 status addressing-feedback; crew set 1 risk medium; crew set 1 auto_review no
 git -C "$WT" pull -q --ff-only; commit_in "$WT" db/migrate/001_add_filters.sql app/auth.rb; git -C "$WT" push -q origin HEAD; record_evidence 1; pr_body 1
@@ -1057,11 +1057,11 @@ check "status lists a stacked task under its parent, columns aligned" \
 # and 5 join them for a moment.
 crew set 2 pr https://github.com/isaac/webapp/pull/41; hand_over 2
 crew set 5 pr https://github.com/isaac/webapp/pull/38; crew set 5 risk medium; hand_over 5; crew set 10 risk high
-check "status ends a project's block with its PRs to review, cheapest look first, then by PR number" \
-  '[[ $(crew status | tail -1) == "  to review: #21 low, #41 low, #38 medium, #22 high (no security review yet)" ]]'
+check "status puts a project's PRs to review above the projects, under the workers line, cheapest look first, then by PR number" \
+  '[[ $(crew status | sed -n 2p) == "to review in $(basename "$PD"): #21 low, #41 low, #38 medium, #22 high (no security review yet)" ]]'
 crew set 5 risk high; sed -i 's/^risk: high$/risk:/' "$F10"; out=$(crew status)
 check "a pr-open task without a risk tier needs the diff read, and comes last in to review" \
-  '[[ $(grep "└ 010-season-admin" <<<"$out") == *"  no risk tier: read the diff" && $(tail -1 <<<"$out") == "  to review: #21 low, #41 low, #38 high (no security review yet), #22 no risk tier" ]]'
+  '[[ $(grep "└ 010-season-admin" <<<"$out") == *"  no risk tier: read the diff" && $(sed -n 2p <<<"$out") == "to review in $(basename "$PD"): #21 low, #41 low, #38 high (no security review yet), #22 no risk tier" ]]'
 crew set 10 risk low; crew set 2 status working; crew set 2 pr ""; crew set 5 status working; crew set 5 pr ""; crew set 5 risk low
 out=$(crew sync)
 check "sync leaves a stack alone while the parent hasn't moved" '[[ $out != *restack* && $(crew get 9 status) == pr-open ]]'
@@ -2556,7 +2556,7 @@ out=$(crew ready "$UT" 2>&1); r1=$?; st=$(crew status)
 check "in a project not yet migrated, ready refuses a draft rather than count its items as none, and status says to migrate" \
   '((r1 == 1)) && [[ $out == "crew: can'"'"'t read what $UTI still has to learn: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$UT" status) == draft && $(row "$UTI") == *"run crew migrate"* ]]'
 check "in a project not yet migrated, status says it can't count the memory suggestions, rather than show none" \
-  '[[ $st == *"memory suggestions: can'"'"'t count them: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate"* && $st != *"memory suggestions: 0"* ]]'
+  '[[ $st == *"memory suggestions in $LP: can'"'"'t count them: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate"* && $st != *"memory suggestions: 0"* ]]'
 check "in a project not yet migrated, show gives the suggestions file as it is, under why crew can't read it, and remember refuses" \
   '[[ $(crew show memory-suggestions) == "$(cat "$OMS")$NL${NL}crew can'"'"'t read the memory suggestions: $LP'"'"'s ledger isn'"'"'t migrated"* ]] && ! crew remember "X" --why "Y" 2>/dev/null'
 rm "$HOME/ledger-format"
@@ -2573,7 +2573,7 @@ check "migrate moves the memory suggestions into records, each kept or declined 
   'has "^- \[ \] [0-9a-f]{8} \*\*Deploys wait for CI\*\* The user said so\. \(lead, 2026-11-09\)$" &&
    has "^- \[x\] [0-9a-f]{8} \*\*Specs run in parallel\*\* It.s faster\. \(gardener, 2026-11-10\)$" && has "^  - declined .* by crew migrate: Not on CI\.$" &&
    has "^- \[x\] [0-9a-f]{8} \*\*Screenshots go in Dropbox\*\* .* \(worker:7, 2026-11-11\)$" && has "^  - kept .* by crew migrate$" &&
-   ! grep -q "^- \[" "$OMS" && [[ $(crew status) == *"memory suggestions: 1  (crew show memory-suggestions --project $LP)"* ]]'
+   ! grep -q "^- \[" "$OMS" && [[ $(crew status) == *"memory suggestions in $LP: 1  (crew show memory-suggestions --project $LP)"* ]]'
 check "migrate leaves a migrated ledger be" '[[ $(crew migrate) == "Every project'"'"'s ledger is already migrated." ]]'
 stall "$QN" "done" null; crew tick >/dev/null 2>&1; stall "$QN" "done" null; crew tick >/dev/null 2>&1
 check "once migrated, tick opens each of those questions once" \
@@ -2659,7 +2659,7 @@ SP=$(crew propose "Give each jurisdiction a PricingStrategy" --project "$PJ" --s
 check "propose writes an open proposal from a title and a paragraph" '[[ $(basename "$SP") == "$(date +%F)-give-each-jurisdiction-a-pricings.md" && $(crew get "$SP" status) == open && $(crew get "$SP" source) == user && $(section "$SP" "## Why it matters") == "Tax, currency and receipts vary by place." ]]'
 check "propose keeps a revisit-when that needs quoting" '[[ $(crew get "$SP" revisit_when) == "a second pricing rule varies by place: currency, say" ]]'
 check "proposals lists who wrote it and when to revisit it" '[[ $(cd "$HOME" && crew proposals --project "$PJ") == *"$(basename "$SP" .md)"*" user "*"Give each jurisdiction a PricingStrategy""$NL"*"revisit when: a second pricing rule"* ]]'
-check "status counts open proposals from any source" '[[ $(crew status) == *"open proposals: "* && $(crew status) != *"gardener proposals"* ]]'
+check "status counts open proposals from any source" '[[ $(crew status) == *"open proposals in "* && $(crew status) != *"gardener proposals"* ]]'
 check "propose refuses a second proposal with the same name" '! crew propose "Give each jurisdiction a PricingStrategy" --project "$PJ" 2>/dev/null'
 check "propose refuses an unknown source" '! crew propose "Something else" --project "$PJ" --source bob 2>/dev/null && [[ ! -e $(dirname "$SP")/$(date +%F)-something-else.md ]]'
 WP=$(crew propose "Share the header partial" --project "$PJ" --source worker:7 --why "Two pages copy it.")
@@ -2748,7 +2748,7 @@ out=$(cd "$HOME" && crew list --project "$P2")
 check "list takes --project" '[[ $out == *001-shop-checkout* && $out != *saved-search* ]]'
 PP=$(crew propose "Ship to Canada" --project "$P2")
 check "proposals --all is every project" '[[ $(crew proposals --all) == *"$(basename "$PP" .md)"* && $(crew proposals) != *"$(basename "$PP" .md)"* ]]'
-check "status points each project's counts at that project, not the default one" '[[ $(crew status --all) == *"$NL$P2$NL"*"  open proposals: 1  (crew proposals --project $P2)"* ]]'
+check "status names each project's counts and points them at that project, above the projects" '[[ $(crew status --all) == *"${NL}open proposals in $P2: 1  (crew proposals --project $P2)$NL"*"$NL$P2$NL"* ]]'
 check "sync and cleanup --merged take --project" '(cd "$HOME" && crew sync --project "$P2" >/dev/null && [[ $(crew cleanup --merged --project "$P2") == "Nothing to clean up." ]])'
 fill "$S1"; crew ready "$S1" >/dev/null; setstate "done" null
 (cd "$HOME" && CREW_PROJECT=$PJ crew dispatch "$S1" >/dev/null 2>&1)
@@ -2786,7 +2786,7 @@ check "remember refuses a bad source, an empty fact and a missing --why" \
 check "remember refuses an unknown flag and a flag with no value" \
   '! crew remember "X" "--why Y" --project "$PJ" 2>/dev/null && ! crew remember "X" --project "$PJ" --why 2>/dev/null && [[ $(ms_ledger) == "$before" ]]'
 out=$(crew status --project "$PJ")
-check "status counts a project's memory suggestions waiting on the user, and names the command that shows them" '[[ $out == *"  memory suggestions: 2  (crew show memory-suggestions --project $PJ)"* ]]'
+check "status counts a project's memory suggestions waiting on the user, and names the command that shows them" '[[ $out == *"${NL}memory suggestions in $PJ: 2  (crew show memory-suggestions --project $PJ)$NL"* ]]'
 out=$(crew status --project "$P2")
 check "status counts memory suggestions among what waits on you in other projects" '[[ $out == *"waiting on you in other projects"*"$PJ: "*"2 memory suggestion(s)"* ]]'
 # What's typed into the file is for people: a new line, a ticked one, and later
@@ -2794,7 +2794,7 @@ check "status counts memory suggestions among what waits on you in other project
 printf '%s\n' "- [ ] **Typed by hand** Not through crew. (lead, $(date +%F))" "- [x] $S1 **Dashboard columns are unlimited** The user chose it over a cap of 12. (lead, $(date +%F)) → kept" >>"$MS"
 sh=$(crew show memory-suggestions)
 check "lines typed into the suggestions file, new or ticked, change no count, and show marks them as typed" \
-  '[[ $(crew status --project "$PJ") == *"  memory suggestions: 2  "* && $(crew status --project "$P2") == *"$PJ: "*"2 memory suggestion(s)"* && $sh == *"Typed into the file, so not suggestions crew counts"*"- [ ] **Typed by hand**"* ]] && has "^- \[ \] $S1 "'
+  '[[ $(crew status --project "$PJ") == *"memory suggestions in $PJ: 2  "* && $(crew status --project "$P2") == *"$PJ: "*"2 memory suggestion(s)"* && $sh == *"Typed into the file, so not suggestions crew counts"*"- [ ] **Typed by hand**"* ]] && has "^- \[ \] $S1 "'
 before=$(ms_ledger)
 out=$(crew keep deadbeef 2>&1); r1=$?
 check "keep refuses an ID that isn't a suggestion, saying where to find them, and leaves the ledger as it was" \
@@ -2809,9 +2809,9 @@ check "keep and decline refuse no ID, or more than one" '! crew keep 2>/dev/null
 out=$(cd "$HOME" && crew keep "$S1" --project "$PJ")
 check "keep settles a suggestion, commits it, and says how many still wait" \
   '[[ $out == "kept $S1; 1 suggestion(s) still wait on the user" && -z $(git -C "$L" status --porcelain -- projects) && $(git -C "$L" log -1 --format=%s) == "keep $PJ" ]]'
-check "status counts one suggestion fewer" '[[ $(crew status --project "$PJ") == *"  memory suggestions: 1  "* && $(crew status --project "$P2") == *"$PJ: "*"1 memory suggestion(s)"* ]]'
+check "status counts one suggestion fewer" '[[ $(crew status --project "$PJ") == *"memory suggestions in $PJ: 1  "* && $(crew status --project "$P2") == *"$PJ: "*"1 memory suggestion(s)"* ]]'
 sed -i "s/^- \[x\] $S1 /- [ ] $S1 /" "$MS"
-check "a kept suggestion ticked back by hand stays kept" '[[ $(crew status --project "$PJ") == *"  memory suggestions: 1  "* ]]'
+check "a kept suggestion ticked back by hand stays kept" '[[ $(crew status --project "$PJ") == *"memory suggestions in $PJ: 1  "* ]]'
 before=$(ms_ledger)
 out=$(crew keep "$S1" 2>&1); r1=$?; out2=$(crew decline "$S1" --why "No." 2>&1); r2=$?
 check "keep and decline refuse a suggestion already settled, saying how, and leave the ledger as it was" \

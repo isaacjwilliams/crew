@@ -39,6 +39,9 @@ func TestPrintReport(t *testing.T) {
 	r.ReadOnlyOn = "laptop"
 	want := `read-only: crew runs on laptop
 workers running: 1/3
+to review in p: #5 low, #12 low, #9 high (no security review yet)
+memory suggestions in p: 1  (crew show memory-suggestions --project p)
+open proposals in p: 1  (crew proposals --project p)
 
 p
   task               status   worker   PR   model   effort  notes
@@ -60,9 +63,6 @@ p
   014-later          pr-open           #12                  not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
   015-earlier        pr-open           #5                   not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
   1 draft(s)  (crew list --project p --status draft)
-  open proposals: 1  (crew proposals --project p)
-  memory suggestions: 1  (crew show memory-suggestions --project p)
-  to review: #5 low, #12 low, #9 high (no security review yet)
 
 waiting on you in other projects  (crew status --all)
   q: 1 task(s) with open questions, 1 PR(s) to review, 1 memory suggestion(s)
@@ -134,7 +134,9 @@ func TestReportLines(t *testing.T) {
 		"└ 011-child":             "010-parent",
 		drafts:                    "p",
 		"012-idea":                drafts, // counted, not listed
-		"open proposals: 1  (crew proposals --project p)": "p",
+		"to review in p: #5 low, #12 low, #9 high (no security review yet)":      "",
+		"memory suggestions in p: 1  (crew show memory-suggestions --project p)": "",
+		"open proposals in p: 1  (crew proposals --project p)":                   "",
 		elsewhereHeading:                   "",
 		"r: 1 task(s) with open questions": elsewhereHeading,
 	} {
@@ -316,6 +318,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 
 // everyNoteText is what crew status prints for everyNoteLedger.
 const everyNoteText = `workers running: 1/9
+to review in p: 127 low, #91 low, #101 low, #103 low, #104 low, #105 low, #106 low, #107 low, #108 low, #109 low, #110 low, #111 low, #112 low, #113 low, #114 low, #116 low, #117 low, #118 low, #119 low, #120 low, #121 low, #122 low, #123 low, #124 low, #125 low, #126 low, #128 low, #102 medium, #115 high (no security review yet), #130 high, #129 no risk tier
 
 p
   task                     status               worker   PR    model  effort  notes
@@ -386,7 +389,6 @@ p
   311-in-flight            working
   312-goal-full            ready                                              goal 003-done-full full  dispatch by hand
   313-goal-bad-cap         ready                                              goal 004-done-bad-cap: max_in_flight must be a whole number, not 'y' (set it with 'crew goal cap')  dispatch by hand
-  to review: 127 low, #91 low, #101 low, #103 low, #104 low, #105 low, #106 low, #107 low, #108 low, #109 low, #110 low, #111 low, #112 low, #113 low, #114 low, #116 low, #117 low, #118 low, #119 low, #120 low, #121 low, #122 low, #123 low, #124 low, #125 low, #126 low, #128 low, #102 medium, #115 high (no security review yet), #130 high, #129 no risk tier
 `
 
 func TestPrintReportWordsEveryNote(t *testing.T) {

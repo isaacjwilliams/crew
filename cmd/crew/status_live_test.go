@@ -1626,7 +1626,8 @@ func TestLiveStatusClickOnAnythingButALineChangesNothing(t *testing.T) {
 func TestLiveStatusClickOnTheMarkerFoldsAndOnlyThere(t *testing.T) {
 	for name, size := range mouseLayouts {
 		m := mouseOn(t, size)
-		const goal = 1 // a line with others under it
+		// a line with others under it, below the first line
+		goal := slices.IndexFunc(m.shown, func(l shownLine) bool { return len(l.kids) > 0 && l.depth > 0 })
 		row := len(m.headings) + startOf(m, goal)
 		marker := strings.Index(uncolored(m.shown[goal].drawn[0]), "▾")
 		x := lipgloss.Width(uncolored(m.shown[goal].drawn[0])[:marker])

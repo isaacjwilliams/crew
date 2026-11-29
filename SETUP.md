@@ -495,7 +495,7 @@ A high-risk task's worker also runs Claude Code's `/security-review` before hand
 SENSITIVE_PATHS="db/migrate config/credentials :(glob)app/**/auth*"
 ```
 
-When a task's branch changes a file that matches one, crew raises its tier to `high` and logs which file: when the worker hands over, and at every `crew sync` after that, so a fix made in a review round counts too. Crew never lowers a tier. A raise also turns the task's automated review back on if the lead turned it off, and says so in the same log line, and the worker's hand-over then waits for a review (as every hand-over does while automated review is on); a task raised before its worker has opened its PR or handed over gets its pre-PR passes back too, if the lead turned them off, and the log line says so; the worker's model stays as it was. A task raised after its hand-over says `not yet: no security review yet` in `crew status`, and `(no security review yet)` on its `to review:` line, until its worker has run one; the lead sends the worker back to run it. If crew can't check, for a pathspec git rejects say, the hand-over is refused until you fix `SENSITIVE_PATHS`.
+When a task's branch changes a file that matches one, crew raises its tier to `high` and logs which file: when the worker hands over, and at every `crew sync` after that, so a fix made in a review round counts too. Crew never lowers a tier. A raise also turns the task's automated review back on if the lead turned it off, and says so in the same log line, and the worker's hand-over then waits for a review (as every hand-over does while automated review is on); a task raised before its worker has opened its PR or handed over gets its pre-PR passes back too, if the lead turned them off, and the log line says so; the worker's model stays as it was. A task raised after its hand-over says `not yet: no security review yet` in `crew status`, and `(no security review yet)` on its `to review in` line, until its worker has run one; the lead sends the worker back to run it. If crew can't check, for a pathspec git rejects say, the hand-over is refused until you fix `SENSITIVE_PATHS`.
 
 **In `crew status`**, each open PR's row says whether you can merge it now, and the look it needs:
 
@@ -507,10 +507,12 @@ When a task's branch changes a file that matches one, crew raises its tier to `h
 
 `merge now` means GitHub has the PR open, ready, clean against its base, its checks passing, no changes requested and nothing its branch rules still want, and crew has nothing more to do on it: its worker is idle, its automated review is recorded, it needs no restack and has no open question. Otherwise `not yet:` names what stands in the way, what's likely to clear soonest first. `merge now, 2 finding(s) left for you` counts what the worker's newest automated review left for you to decide and you haven't yet; they don't stop a merge. Once you decide one, through the lead or in a PR comment, the worker records it and the count drops. Status reads each PR from GitHub as it runs; when it can't, it goes by the last `crew sync` and says `(couldn't read GitHub; as of the last sync)`, which the live view's notes show as `◷`. On a machine that doesn't run the crew, it can't see the workers, so it never says `merge now` there. A PR merged or closed on GitHub that sync hasn't caught up with says `merged on GitHub` or `closed on GitHub`.
 
-Each project ends with the PRs waiting on you, cheapest look first, then by number:
+Above the projects, under the workers line, each project's PRs waiting on you are listed, cheapest look first, then by number, followed by its memory suggestions and open proposals:
 
 ```
-  to review: #41 low, #38 medium, #35 high
+to review in isaac-webapp: #41 low, #38 medium, #35 high
+memory suggestions in isaac-webapp: 2  (crew show memory-suggestions --project isaac-webapp)
+open proposals in isaac-webapp: 3  (crew proposals --project isaac-webapp)
 ```
 
 Clear the ones that need only the evidence first, which also frees whatever is stacked on them. A task marked ready before tiers existed shows `no risk tier: read the diff` and comes last.
