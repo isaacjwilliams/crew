@@ -105,7 +105,7 @@ func (c *Crew) runSelf(w io.Writer, args ...string) error {
 	}
 	cmd := exec.Command(exe, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, w, os.Stderr
-	return quietly(c.tools.run(cmd))
+	return quietly(cmd.Run())
 }
 
 // claimLease claims the lease for this machine by pushing the host file. A
