@@ -99,7 +99,7 @@ func stripOn(m *liveStatus) []string {
 
 // ansiCodes are the escapes that style the view: its colors and the cursor's
 // line.
-var ansiCodes = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+var ansiCodes = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 
 // uncolored is s as a screen without color shows it.
 func uncolored(s string) string { return ansiCodes.ReplaceAllString(s, "") }
@@ -670,8 +670,6 @@ func TestLiveStatusShowsInFullWhatTheCursorsLineCuts(t *testing.T) {
 // on there, sorted, such as "bold underline".
 type cell struct{ text, look string }
 
-var sgr = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
-
 // cellsWithLooks reads a drawn line cell by cell. At the ASCII profile, the
 // terminal shows no colours, so ascii leaves them out, as the profile does.
 func cellsWithLooks(line string, ascii bool) []cell {
@@ -739,7 +737,7 @@ func cellsWithLooks(line string, ascii bool) []cell {
 		}
 	}
 	at := 0
-	for _, code := range sgr.FindAllStringIndex(line, -1) {
+	for _, code := range ansiCodes.FindAllStringIndex(line, -1) {
 		read(line[at:code[0]])
 		set(strings.Split(line[code[0]+2:code[1]-1], ";"))
 		at = code[1]
