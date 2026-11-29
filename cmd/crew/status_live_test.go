@@ -578,26 +578,35 @@ func TestLiveStatusLinesUpItsColumns(t *testing.T) {
 		if got := cellsOf(m.table, m.headings); !slices.Equal(got, want) {
 			t.Errorf("at width %d, the headings read %q, want %q", width, got, want)
 		}
-		// Every value starts in its column and stays inside it, on every line
-		// of its row: read back column by column, each row has its values.
+		// Every value starts in its column and stays inside it, on its row's
+		// one line: read back column by column, each row has its values, or
+		// as much of them as fits.
 		for _, l := range m.shown {
 			if !l.hasFields() {
 				continue
 			}
+			if len(l.drawn) != 1 {
+				t.Errorf("at width %d, %s's row takes %d lines: %q", width, l.head, len(l.drawn), l.drawn)
+			}
 			got := cellsOf(m.table, l.drawn)
-			if !strings.HasSuffix(got[0], words(l.head)) {
+			if !readsAs(got[0], l.indent()+l.head) {
 				t.Errorf("at width %d, the ID column reads %q, want %q", width, got[0], l.head)
 			}
 			for i, f := range l.fields {
-				if squeezed(got[i+1]) != squeezed(uncolored(f.live)) {
+				if !readsAs(got[i+1], uncolored(f.live)) {
 					t.Errorf("at width %d, %s's %s column reads %q, want %q:\n%s", width, l.head, columns[i].heading, got[i+1], f.live, strings.Join(l.drawn, "\n"))
 				}
 			}
 		}
-		if l := m.shown[lineOf(m, "016-feedback")]; len(l.drawn) < 2 {
-			t.Errorf("at width %d, 016-feedback shows addressing-feedback on one line: %q", width, l.drawn)
-		}
 	}
+}
+
+// readsAs is whether a cell reads value: all of it, or as much as fits, cut
+// short with ….
+func readsAs(cell, value string) bool {
+	value = strings.Join(strings.Fields(value), " ")
+	start, cut := strings.CutSuffix(cell, "…")
+	return cell == value || cut && strings.HasPrefix(value, start) && start != value
 }
 
 // A worker or goal lead waiting on background work takes one line in the
@@ -645,35 +654,37 @@ func TestLiveStatusKeepsABackgroundWaitOnOneLine(t *testing.T) {
 	}
 }
 
+// With the cursor on it, every line shows its whole head and every field: on
+// its line, in its column or as "heading: value" on a card, or, where its line
+// cuts one short, in the strip.
 func TestLiveStatusShowsEveryFieldAtAnyWidth(t *testing.T) {
 	m := liveOn(variedReport(t))
 	openAll(m)
-	for _, width := range []int{60, 100, 160} {
+	for _, width := range []int{60, 100, 120, 160, 200} {
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 200})
-		for _, line := range screen(m) {
-			if w := lipgloss.Width(line); w > width {
-				t.Errorf("at width %d, a line is %d wide: %q", width, w, line)
-			}
-		}
-		// Every line shows its whole head and every field, on lines that fit
-		// without cutting: in its column, or as "heading: value" on a card.
-		for _, l := range m.shown {
-			for _, line := range l.drawn {
+		for i, l := range m.shown {
+			m.moveTo(i)
+			for _, line := range screen(m) {
 				if w := lipgloss.Width(line); w > width {
-					t.Errorf("at width %d, %s is drawn %d wide: %q", width, l.head, w, line)
+					t.Errorf("at width %d, a line is %d wide: %q", width, w, line)
 				}
 			}
-			drawn := squeezed(strings.Join(l.drawn, ""))
-			if !strings.Contains(drawn, squeezed(l.head)) {
-				t.Errorf("at width %d, %q isn't all shown: %q", width, l.head, l.drawn)
+			drawn := squeezed(strings.Join(uncoloredLines(l.drawn), ""))
+			strip := squeezed(stripSays(m))
+			if !strings.Contains(drawn, squeezed(l.head)) && !strings.Contains(strip, squeezed(l.head)) {
+				t.Errorf("at width %d, %q isn't all shown: %q, strip %q", width, l.head, l.drawn, stripSays(m))
 			}
-			for i, f := range l.fields {
+			if !l.hasFields() {
+				continue
+			}
+			for i, f := range l.fields[:notesField] {
+				full := squeezed(columns[i].heading + ": " + uncolored(f.live))
 				switch {
 				case m.inColumns:
-					if got := cellsOf(m.table, l.drawn)[i+1]; squeezed(got) != squeezed(uncolored(f.live)) {
-						t.Errorf("at width %d, %s shows %q, want %q", width, l.head, got, f.live)
+					if got := cellsOf(m.table, l.drawn)[i+1]; squeezed(got) != squeezed(uncolored(f.live)) && !strings.Contains(strip, full) {
+						t.Errorf("at width %d, %s shows %q, and the strip %q, want %q", width, l.head, got, stripSays(m), f.live)
 					}
-				case f.live != "" && !strings.Contains(drawn, squeezed(columns[i].heading+": "+f.live)):
+				case f.live != "" && !strings.Contains(drawn, full):
 					t.Errorf("at width %d, %s doesn't show %s %q: %q", width, l.head, columns[i].heading, f.live, l.drawn)
 				}
 			}
@@ -856,8 +867,9 @@ func notesOf(m *liveStatus) string {
 	return ""
 }
 
-// The strip words the cursor's line's notes as the plain text does, wrapped
-// to the screen: on every line, in columns and on cards.
+// The strip words in full what the cursor's line cut short, then its notes as
+// the plain text does, wrapped to the screen: on every line, in columns and on
+// cards.
 func TestLiveStatusStripWordsTheCursorsNotesAsTheTextDoes(t *testing.T) {
 	r := variedReport(t)
 	text := strings.Split(plainText(r), "\n")
@@ -869,13 +881,15 @@ func TestLiveStatusStripWordsTheCursorsNotesAsTheTextDoes(t *testing.T) {
 		for i := range m.shown {
 			m.moveTo(i)
 			got := stripOn(m)
-			if strip := stripSays(m); strip != notesOf(m) {
-				t.Errorf("at width %d, on %s the strip says %q, want %q", width, m.shown[i].head, strip, notesOf(m))
+			want := words(strings.Join(append(m.cuts(m.shown[i]), notesOf(m)), " "))
+			// The strip may break a line after a hyphen, so compare without spaces.
+			if strip := stripSays(m); squeezed(strip) != squeezed(want) {
+				t.Errorf("at width %d, on %s the strip says %q, want %q", width, m.shown[i].head, strip, want)
 			}
 			// A row the text prints ends with the same notes.
 			at := slices.IndexFunc(text, func(l string) bool { return strings.HasPrefix(words(l), words(m.shown[i].head)+" ") })
-			if m.shown[i].hasFields() && at >= 0 && !strings.HasSuffix(words(text[at]), stripSays(m)) {
-				t.Errorf("at width %d, the text's line %q doesn't end with the strip's %q", width, text[at], stripSays(m))
+			if m.shown[i].hasFields() && at >= 0 && !strings.HasSuffix(words(text[at]), notesOf(m)) {
+				t.Errorf("at width %d, the text's line %q doesn't end with the strip's %q", width, text[at], notesOf(m))
 			}
 			for _, line := range got {
 				if lipgloss.Width(line) > width {
@@ -957,7 +971,7 @@ func TestLiveStatusScrollsThroughNotesTooLongForTheStrip(t *testing.T) {
 		overflowed := false
 		for i := range m.shown {
 			m.moveTo(i)
-			want := m.notes()
+			want := m.stripWords()
 			overflowed = overflowed || len(want) > len(m.strip())
 			// readAll presses key until the cursor leaves line i, and says
 			// whether the strip showed every line of its notes on the way.
@@ -1027,12 +1041,12 @@ func TestLiveStatusPagesThroughEveryLine(t *testing.T) {
 	}
 }
 
-func TestLiveStatusMovesAWrappedRowAsOne(t *testing.T) {
+func TestLiveStatusMovesACardAsOne(t *testing.T) {
 	m := liveOn(variedReport(t))
 	openAll(m)
-	m.Update(tea.WindowSizeMsg{Width: 120, Height: 7})
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 9})
 	if got := len(m.shown[lineOf(m, "016-feedback")].drawn); got < 2 {
-		t.Fatalf("016-feedback takes %d line(s), want a row that wraps", got)
+		t.Fatalf("016-feedback takes %d line(s), want a card of several", got)
 	}
 	for _, key := range []string{"j", "k"} {
 		step := map[string]int{"j": 1, "k": -1}[key]
@@ -1329,6 +1343,17 @@ func TestLiveStatusClickOnTheMarkerKeepsTheLineWhereItWas(t *testing.T) {
 	}
 }
 
+// tallLine is a line whose card is taller than any screen the tests use, with
+// values too wide for the table at the cards' width: only cards take more than
+// one screen line.
+func tallLine() statusLine {
+	fields := make([]wording, len(columns))
+	for i := range fields {
+		fields[i] = same(strings.Repeat("a long line ", 40))
+	}
+	return statusLine{key: "tall", head: "tall", fields: fields}
+}
+
 // replacing is a report with the changes made to the lines the view shows now.
 type replacing func(lines *[]statusLine)
 
@@ -1456,7 +1481,7 @@ func TestLiveStatusShowsAShrunkReportWhole(t *testing.T) {
 // a report, stays in view.
 func TestLiveStatusShowsALineThatShrinksUnderTheScreen(t *testing.T) {
 	m := mouseOn(t, mouseLayouts["cards"])
-	tall := statusLine{key: "tall", head: strings.Repeat("a long line ", 200)}
+	tall := tallLine()
 	m.showLines([]statusLine{{key: "a", head: "a"}, {key: "b", head: "b"}, tall}, time.Now())
 	m.top = m.drawnHeight(0, 2) + 2
 	if m.top > m.lastTop() {
@@ -1502,8 +1527,8 @@ func TestLiveStatusUpAndDownShowALineWithNoRowOnScreen(t *testing.T) {
 // From a line that fits the screen but is partly below it, ↓ first shows the
 // rest of the line, and only the next press goes to the next line.
 func TestLiveStatusDownFromALinePartlyBelowTheScreenShowsItWholeFirst(t *testing.T) {
-	for name, size := range mouseLayouts {
-		m := mouseOn(t, size)
+	for _, name := range []string{"cards"} {
+		m := mouseOn(t, mouseLayouts[name])
 		tried := 0
 		for i := range m.shown {
 			m.moveTo(i)
@@ -1533,9 +1558,9 @@ func TestLiveStatusDownFromALinePartlyBelowTheScreenShowsItWholeFirst(t *testing
 // A click on a line taller than the screen, partly on it, leaves ↓ scrolling
 // through the rest of the line before it goes to the next.
 func TestLiveStatusDownAfterAClickOnATallLineShowsEachOfItsRows(t *testing.T) {
-	for name, size := range mouseLayouts {
-		m := mouseOn(t, size)
-		tall := statusLine{key: "tall", head: strings.Repeat("a long line ", 200)}
+	for _, name := range []string{"cards"} {
+		m := mouseOn(t, mouseLayouts[name])
+		tall := tallLine()
 		m.showLines([]statusLine{{key: "a", head: "a"}, tall, {key: "b", head: "b"}}, time.Now())
 		start, end := startOf(m, 1), startOf(m, 2)
 		m.top = start - 2 // the line's first rows are on the screen, and the rest below it

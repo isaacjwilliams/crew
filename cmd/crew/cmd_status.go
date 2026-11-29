@@ -79,9 +79,9 @@ func printLine(w io.Writer, t table, l statusLine, indent string) {
 	if !l.hasFields() {
 		fmt.Fprintln(w, indent+l.head)
 	} else {
-		// measure made each column as wide as its widest value, so nothing
-		// wraps and the row is one line.
-		fmt.Fprintln(w, t.row(indent, l)[0])
+		// measure made each column as wide as its widest value, so row cuts
+		// nothing.
+		fmt.Fprintln(w, t.row(indent, l))
 	}
 	// A project's line has no indent, and its rows go under the headings.
 	if indent == "" && l.hasRows() {

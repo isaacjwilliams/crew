@@ -2,9 +2,9 @@ package main
 
 // How crew status lays out a task's or a goal's line: its ID, then its fields
 // in columns under named headings. The plain text gives each column the width
-// of its widest value; the live view caps them to fit the screen, wrapping a
-// longer value inside its column, or shows each row as a card when even that
-// doesn't fit. Each lays out the fields as it words them (wording).
+// of its widest value; the live view caps them to fit the screen, cutting a
+// longer value short with …, or shows each row as a card when even that doesn't
+// fit. Each lays out the fields as it words them (wording).
 
 import (
 	"strings"
@@ -24,7 +24,7 @@ const (
 )
 
 // columns are the columns after a line's ID, one per field: its heading, and
-// how wide the live view lets it grow before its values wrap. Notes, the last,
+// how wide the live view lets it grow before its values are cut. Notes, the last,
 // takes the rest of the screen.
 var columns = [...]struct {
 	heading string
@@ -120,27 +120,36 @@ func (t table) fit(width int) (table, bool) {
 	return f, f.fields[notesField] >= needs
 }
 
-// row lays out a line with fields as a row of the table: its head after indent
-// in the ID's column, and each field in its own. A value wider than its column
-// wraps inside it, so the row takes more than one line.
-func (t table) row(indent string, l statusLine) []string {
-	cells := [][]string{hang(indent, l.head, t.id)}
+// row lays out a line with fields as a row of the table, on one line: its head
+// after indent in the ID's column, and each field in its own. A value wider than
+// its column is cut short with … (cuts names them).
+func (t table) row(indent string, l statusLine) string {
+	cells := []string{pad(cutWithEllipsis(indent+l.head, t.id), t.id)}
 	for i, f := range l.fields {
-		cells = append(cells, strings.Split(lipgloss.Wrap(t.value(f), t.fields[i], ""), "\n"))
+		cells = append(cells, pad(cutWithEllipsis(t.value(f), t.fields[i]), t.fields[i]))
 	}
-	widths := append([]int{t.id}, t.fields[:]...)
-	var blocks []string
-	for i, cell := range cells {
-		if i > 0 {
-			blocks = append(blocks, columnGap)
+	return strings.TrimRight(strings.Join(cells, columnGap), " ")
+}
+
+// cuts are the values row cuts short, in full: the head, and each field but
+// the notes as "heading: value". The notes need none: the strip words them in
+// full.
+func (t table) cuts(indent string, l statusLine) []string {
+	var cut []string
+	if lipgloss.Width(indent+l.head) > t.id {
+		cut = append(cut, l.head)
+	}
+	for i, f := range l.fields[:notesField] {
+		if lipgloss.Width(t.value(f)) > t.fields[i] {
+			cut = append(cut, columns[i].heading+": "+t.value(f))
 		}
-		blocks = append(blocks, lipgloss.NewStyle().Width(widths[i]).Render(strings.Join(cell, "\n")))
 	}
-	lines := strings.Split(lipgloss.JoinHorizontal(lipgloss.Top, blocks...), "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimRight(line, " ")
-	}
-	return lines
+	return cut
+}
+
+// pad fills s with spaces to width.
+func pad(s string, width int) string {
+	return s + strings.Repeat(" ", max(0, width-lipgloss.Width(s)))
 }
 
 // card lays out a line with fields for a screen too narrow for the table, as
@@ -187,10 +196,8 @@ func hang(indent, text string, width int) []string {
 	return lines
 }
 
-// cutWithEllipsis cuts s to width, ending it with … when it's cut.
+// cutWithEllipsis cuts s to width, ending it with … when it's cut. It keeps the
+// styles of what it keeps.
 func cutWithEllipsis(s string, width int) string {
-	if lipgloss.Width(s) <= width {
-		return s
-	}
-	return cut(s, max(0, width-1)) + "…"
+	return ansi.Truncate(s, width, "…")
 }
