@@ -106,7 +106,7 @@ type Project struct {
 	Dir      string
 	Home     string // the crew home it's in
 	Settings Settings
-	tools    tools // its crew's
+	tools    tools // the tools of the Crew that loaded it
 }
 
 func (p *Project) Repo() string          { return p.Settings["REPO"] }

@@ -7,9 +7,10 @@ import (
 )
 
 // tools runs the claude, gh and wt commands crew builds, and waits between
-// looks at what they report. A test gives it a fake, which answers each
-// command line in memory as the tool would and only counts the time crew
-// waits, so crew's own reading of what the tools print stays under test.
+// looks at what they report. The zero value runs the real tools. A test gives
+// it a fake, which answers each command line in memory as the tool would and
+// only counts the time crew waits, so crew's own reading of what the tools
+// print stays under test.
 type tools struct{ fake fakeTools }
 
 // fakeTools is what a test puts in place of the real tools.
