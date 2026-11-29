@@ -240,8 +240,11 @@ func scanBackground(path string) backgroundLog {
 	// A notice is read once however many times it's written. Its delivery
 	// copies the queued notice of the same text, if one is waiting; otherwise
 	// it's a notice of its own, since a subagent can send the same text again.
+	// A delivery with no uuid that copies nothing can't be told from one
+	// written again, so it leaves the transcript unreadable.
 	waiting := map[string]int{}    // queued notices not yet delivered, by text
 	delivered := map[string]bool{} // the deliveries read, by their lines' uuid
+	untold := false
 	unread, err := scanLines(path, "", func(l transcriptLine) bool {
 		if l.IsSidechain {
 			return true
@@ -251,10 +254,12 @@ func scanBackground(path string) backgroundLog {
 			case l.Type == "queue-operation":
 				waiting[text]++
 				log.notices = append(log.notices, readNotice(text))
-			case delivered[l.UUID]: // a delivery written again
+			case l.UUID != "" && delivered[l.UUID]: // a delivery written again
 			case waiting[text] > 0:
 				waiting[text]--
 				delivered[l.UUID] = true
+			case l.UUID == "":
+				untold = true
 			default:
 				delivered[l.UUID] = true
 				log.notices = append(log.notices, readNotice(text))
@@ -298,7 +303,7 @@ func scanBackground(path string) backgroundLog {
 		}
 		return true
 	})
-	log.unreadable = err != nil || unread > 0
+	log.unreadable = err != nil || unread > 0 || untold
 	return log
 }
 

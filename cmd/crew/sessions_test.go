@@ -365,6 +365,9 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 		{"launched", reviewLaunched + turnEnd, []string{"Pre-PR readability review"}, false},
 		{"launched and finished", reviewLaunched + turnEnd + reviewFinished + turnEnd, nil, false},
 		{"finished, delivered as a prompt", reviewLaunched + turnEnd + delivered(reviewFinished, "u1") + turnEnd, nil, false},
+		{"finished, then working again, delivered with no uuid", reviewLaunched + turnEnd + delivered(reviewFinished, "") +
+			delivered(reviewWorkingAgain("lead"), "") + turnEnd, nil, true},
+		{"finished, queued and delivered with no uuid", reviewLaunched + reviewFinished + delivered(reviewFinished, "") + turnEnd, nil, false},
 		{"beside a command", server + reviewLaunched + turnEnd, []string{"bin/rails server", "Pre-PR readability review"}, false},
 		{"waiting on its own background work", coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd, []string{"Review PR 85 cold"}, false},
 		{"waiting on its own background work, then finished", coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd + coldReviewFinished + turnEnd, nil, false},
