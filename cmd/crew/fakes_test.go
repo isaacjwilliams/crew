@@ -20,6 +20,130 @@ import (
 	"time"
 )
 
+// testCrew is a home that runs the crew, with a git repo of its own, and
+// project p cloned at repo: its origin is a bare repo holding main and the
+// task's branch, agent/task, and its worktrees go under work. Fakes stand in
+// for claude, gh and wt, and PATH holds git alone, so a command crew runs
+// without the fakes fails the test.
+type testCrew struct {
+	*Crew
+	origin, repo, work string
+	fakes              *fakes
+}
+
+// The task testCrew.task writes, and its branch.
+const (
+	testTask   = "001-task"
+	testBranch = "agent/task"
+)
+
+func newTestCrew(t *testing.T, tool string) testCrew {
+	t.Helper()
+	onlyGitOnPath(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
+		t.Setenv(k, "t")
+	}
+	for _, k := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(k, "t@t")
+	}
+
+	fakes := newFakes(t)
+	c := &Crew{Home: t.TempDir(), Host: "here", tools: tools{fake: fakes}}
+	defaults, err := os.ReadFile("../../config/defaults.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, c, string(defaults), "config", "defaults.env")
+	writeFile(t, c, "{}\n", "config", "worker-settings.json")
+	writeFile(t, c, "here\n", "host")
+	if c.Settings, err = sharedSettings(c.Home); err != nil {
+		t.Fatal(err)
+	}
+
+	origin, repo := t.TempDir(), filepath.Join(t.TempDir(), "repo")
+	runIn(t, origin, "git", "init", "-q", "--bare", "-b", "main")
+	runIn(t, origin, "git", "clone", "-q", origin, repo)
+	g := gitRepo{t, repo}
+	g.git("commit", "-q", "--allow-empty", "-m", "init")
+	g.git("push", "-q", "origin", "HEAD:main", "HEAD:"+testBranch)
+	g.git("fetch", "-q", "origin")
+
+	f := testCrew{Crew: c, origin: origin, repo: repo, work: t.TempDir(), fakes: fakes}
+	writeFile(t, c, "REPO="+repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
+	runIn(t, c.Home, "git", "init", "-q")
+	runIn(t, c.Home, "git", "add", "-A")
+	runIn(t, c.Home, "git", "commit", "-qm", "home")
+	return f
+}
+
+// onlyGitOnPath leaves git the only command on PATH, so crew finds no claude,
+// gh or wt but the fakes.
+func onlyGitOnPath(t *testing.T) {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+}
+
+// setting adds a setting, a KEY=value line, to project p's project.env.
+func (f testCrew) setting(t *testing.T, line string) {
+	t.Helper()
+	env, err := os.OpenFile(f.path("projects", "p", "project.env"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	if _, err := fmt.Fprintln(env, line); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pushFromElsewhere commits the files named, each with its text, to branch
+// in another clone of origin, and pushes it, as another machine, or a
+// suggestion applied on GitHub, would.
+func (f testCrew) pushFromElsewhere(t *testing.T, branch string, files ...string) {
+	t.Helper()
+	g := gitRepo{t, filepath.Join(t.TempDir(), "elsewhere")}
+	runIn(t, f.origin, "git", "clone", "-q", "-b", branch, f.origin, g.repo)
+	for i := 0; i < len(files); i += 2 {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(g.repo, files[i])), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.commit("from elsewhere", files...)
+	g.git("push", "-q", "origin", "HEAD:"+branch)
+}
+
+// worktree is where this machine keeps the task's worktree.
+func (f testCrew) worktree() string { return filepath.Join(f.work, "p", testTask) }
+
+// task writes the task, a working one with a worker, job w1, whose worktree is
+// on this machine, then changes or adds the front matter lines given.
+func (f testCrew) task(t *testing.T, fields ...string) Task {
+	t.Helper()
+	if _, err := os.Stat(f.worktree()); err != nil {
+		runIn(t, f.repo, "git", "worktree", "add", "-q", f.worktree(), testBranch)
+	}
+	base := []string{"project: p", "status: working", "base: main", "branch: " + testBranch, "worktree: " + f.worktree(),
+		"worker_name: crew-p-" + testTask, "worker_job: w1", "worker_session: w1-session"}
+	task := reportTask(t, f.Crew, "p", testTask, false, base...)
+	for _, field := range fields {
+		k, v, _ := strings.Cut(field, ": ")
+		if err := task.Set(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return task
+}
+
 // fakes stands in for claude, gh and wt. crew reads GitHub from several
 // goroutines at once (readPRs), so each command is answered under a lock.
 type fakes struct {

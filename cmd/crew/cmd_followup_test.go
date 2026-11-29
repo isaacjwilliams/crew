@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,104 +11,9 @@ import (
 	"time"
 )
 
-// followupCrew is a home that runs the crew, with a git repo of its own, and
-// project p cloned at repo: its origin is a bare repo holding main and the
-// task's branch, agent/task, and its worktrees go under work. Fakes stand in
-// for claude, gh and wt, and PATH holds git alone, so a command crew runs
-// without the fakes fails the test.
-type followupCrew struct {
-	*Crew
-	repo, work string
-	fakes      *fakes
-}
-
-// The task followupCrew.task writes, and its branch.
-const (
-	followupTask   = "001-task"
-	followupBranch = "agent/task"
-)
-
-func newFollowupCrew(t *testing.T, tool string) followupCrew {
-	t.Helper()
-	onlyGitOnPath(t)
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
-		t.Setenv(k, "t")
-	}
-	for _, k := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
-		t.Setenv(k, "t@t")
-	}
-
-	fakes := newFakes(t)
-	c := &Crew{Home: t.TempDir(), Host: "here", tools: tools{fake: fakes}}
-	defaults, err := os.ReadFile("../../config/defaults.env")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, c, string(defaults), "config", "defaults.env")
-	writeFile(t, c, "{}\n", "config", "worker-settings.json")
-	writeFile(t, c, "here\n", "host")
-	if c.Settings, err = sharedSettings(c.Home); err != nil {
-		t.Fatal(err)
-	}
-
-	origin, repo := t.TempDir(), filepath.Join(t.TempDir(), "repo")
-	runIn(t, origin, "git", "init", "-q", "--bare", "-b", "main")
-	runIn(t, origin, "git", "clone", "-q", origin, repo)
-	g := gitRepo{t, repo}
-	g.git("commit", "-q", "--allow-empty", "-m", "init")
-	g.git("push", "-q", "origin", "HEAD:main", "HEAD:"+followupBranch)
-	g.git("fetch", "-q", "origin")
-
-	f := followupCrew{Crew: c, repo: repo, work: t.TempDir(), fakes: fakes}
-	writeFile(t, c, "REPO="+repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
-	runIn(t, c.Home, "git", "init", "-q")
-	runIn(t, c.Home, "git", "add", "-A")
-	runIn(t, c.Home, "git", "commit", "-qm", "home")
-	return f
-}
-
-// onlyGitOnPath leaves git the only command on PATH, so crew finds no claude,
-// gh or wt but the fakes.
-func onlyGitOnPath(t *testing.T) {
-	t.Helper()
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
-}
-
-// worktree is where this machine keeps the task's worktree.
-func (f followupCrew) worktree() string { return filepath.Join(f.work, "p", followupTask) }
-
-// task writes the task, a working one with a worker, job w1, whose worktree is
-// on this machine, then changes or adds the front matter lines given.
-func (f followupCrew) task(t *testing.T, fields ...string) Task {
-	t.Helper()
-	if _, err := os.Stat(f.worktree()); err != nil {
-		runIn(t, f.repo, "git", "worktree", "add", "-q", f.worktree(), followupBranch)
-	}
-	base := []string{"project: p", "status: working", "base: main", "branch: " + followupBranch, "worktree: " + f.worktree(),
-		"worker_name: crew-p-" + followupTask, "worker_job: w1", "worker_session: w1-session"}
-	task := reportTask(t, f.Crew, "p", followupTask, false, base...)
-	for _, field := range fields {
-		k, v, _ := strings.Cut(field, ": ")
-		if err := task.Set(k, v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return task
-}
-
 // workers has claude agents list w1 alone, in state, with its process open or
 // not.
-func (f followupCrew) workers(state string, open bool) {
+func (f testCrew) workers(state string, open bool) {
 	w := fakeJob{ID: "w1", State: state, SessionID: "w1-session", Open: open}
 	if open {
 		w.Status = "busy"
@@ -118,12 +22,12 @@ func (f followupCrew) workers(state string, open bool) {
 }
 
 // claudeSays has every claude launch print out alone and exit with code.
-func (f followupCrew) claudeSays(out string, code int) {
+func (f testCrew) claudeSays(out string, code int) {
 	f.fakes.claude.LaunchSays, f.fakes.claude.LaunchExit = out, code
 }
 
 // lastLaunch is the arguments of claude's last launch.
-func (f followupCrew) lastLaunch(t *testing.T) []string {
+func (f testCrew) lastLaunch(t *testing.T) []string {
 	t.Helper()
 	ls := f.fakes.claude.Launches
 	if len(ls) == 0 {
@@ -133,7 +37,7 @@ func (f followupCrew) lastLaunch(t *testing.T) []string {
 }
 
 // lastPrompt is the prompt of claude's last launch.
-func (f followupCrew) lastPrompt(t *testing.T) string {
+func (f testCrew) lastPrompt(t *testing.T) string {
 	t.Helper()
 	l := f.lastLaunch(t)
 	return l[len(l)-1]
@@ -141,7 +45,7 @@ func (f followupCrew) lastPrompt(t *testing.T) string {
 
 // resumable records the task's worker as one followup would resume: started by
 // the launcher followup builds now.
-func (f followupCrew) resumable(t *testing.T, task Task) {
+func (f testCrew) resumable(t *testing.T, task Task) {
 	t.Helper()
 	p, err := f.loadProject("p")
 	if err != nil {
@@ -159,7 +63,7 @@ func (f followupCrew) resumable(t *testing.T, task Task) {
 // followupInProcess runs followup as code inside a long-lived crew process
 // does, and fails the test if it writes to the process's stdout or stderr, or
 // leaves the ledger lock held when it returns.
-func (f followupCrew) followupInProcess(t *testing.T, task Task, with followupWith) (followupSent, []string, error) {
+func (f testCrew) followupInProcess(t *testing.T, task Task, with followupWith) (followupSent, []string, error) {
 	t.Helper()
 	said := watchTerminal(t)
 	sent, warnings, err := runInProcess(f.Crew, func(op *Crew) (followupSent, error) { return op.followup(task, with) })
@@ -221,7 +125,7 @@ func lastLog(task Task) string {
 }
 
 func TestFollowupSendsANote(t *testing.T) {
-	f := newFollowupCrew(t, "git")
+	f := newTestCrew(t, "git")
 	f.workers("done", false)
 	task := f.task(t)
 	if err := f.noteRefusal(task); err != nil {
@@ -246,7 +150,7 @@ func TestFollowupSendsANote(t *testing.T) {
 // A worker whose session won't resume gets a fresh one, and followup's caller
 // hears why.
 func TestFollowupSendsANoteWithWarnings(t *testing.T) {
-	f := newFollowupCrew(t, "git")
+	f := newTestCrew(t, "git")
 	f.workers("done", false)
 	task := f.task(t)
 	f.resumable(t, task)
@@ -267,7 +171,7 @@ func TestFollowupSendsANoteWithWarnings(t *testing.T) {
 // A second followup from the same process finds the ledger lock free, as do
 // other crew commands.
 func TestFollowupTwiceInOneProcess(t *testing.T) {
-	f := newFollowupCrew(t, "git")
+	f := newTestCrew(t, "git")
 	task := f.task(t)
 	for _, note := range []string{"first", "second"} {
 		f.workers("done", false)
@@ -283,7 +187,7 @@ func TestFollowupTwiceInOneProcess(t *testing.T) {
 // A long-lived process outlives a change to crew.env, so each in-process
 // followup reads it again, as a crew followup process would.
 func TestFollowupReadsCrewEnvEachTime(t *testing.T) {
-	f := newFollowupCrew(t, "git")
+	f := newTestCrew(t, "git")
 	task := f.task(t)
 	f.workers("done", false)
 	if _, _, err := f.followupInProcess(t, task, followupWith{note: "first"}); err != nil {
@@ -301,7 +205,7 @@ func TestFollowupReadsCrewEnvEachTime(t *testing.T) {
 }
 
 func TestFollowupRefusesWithNothingNew(t *testing.T) {
-	f := newFollowupCrew(t, "git")
+	f := newTestCrew(t, "git")
 	f.workers("done", false)
 	task := f.task(t)
 	_, _, err := f.followupInProcess(t, task, followupWith{})
@@ -322,8 +226,8 @@ func TestFollowupResumesOnANewRound(t *testing.T) {
 		{"no", "Don't reply to the comments on the PR: this project has REPLY_TO_THREADS off."},
 	} {
 		t.Run("REPLY_TO_THREADS="+tc.replies, func(t *testing.T) {
-			f := newFollowupCrew(t, "git")
-			writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL=git\nREPLY_TO_THREADS="+tc.replies+"\n", "projects", "p", "project.env")
+			f := newTestCrew(t, "git")
+			f.setting(t, "REPLY_TO_THREADS="+tc.replies)
 			f.workers("done", false)
 			task := f.task(t, "review_rounds: 1")
 			f.resumable(t, task)
@@ -352,7 +256,7 @@ func TestFollowupResumesOnANewRound(t *testing.T) {
 func TestFollowupNoteHandsANeedsInputTaskBack(t *testing.T) {
 	for _, askedIn := range []Status{Working, AddressingFeedback} {
 		t.Run(string(askedIn), func(t *testing.T) {
-			f := newFollowupCrew(t, "git")
+			f := newTestCrew(t, "git")
 			f.workers("done", false)
 			task := f.task(t, "status: pr-open")
 			for _, s := range []Status{askedIn, NeedsInput} {
@@ -373,7 +277,7 @@ func TestFollowupNoteHandsANeedsInputTaskBack(t *testing.T) {
 // A fresh worker sent a review round starts from the rounds and the brief's
 // bounds, and is led to the changes an earlier session left uncommitted.
 func TestFollowupLeadsAFreshWorkerToUncommittedChanges(t *testing.T) {
-	f := newFollowupCrew(t, "git")
+	f := newTestCrew(t, "git")
 	f.workers("done", false)
 	task := f.task(t, "review_rounds: 1")
 	if err := os.WriteFile(filepath.Join(f.worktree(), "wip.txt"), []byte("half done\n"), 0o644); err != nil {
@@ -416,7 +320,7 @@ func TestFollowupWaitsThirtySecondsForALaunch(t *testing.T) {
 			"job 00000001 hasn't reported its session after 30s, so crew can't confirm it started or record its session; check 'claude agents', then record its session as worker_session in "}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFollowupCrew(t, "git")
+			f := newTestCrew(t, "git")
 			f.workers("done", false)
 			task := f.task(t)
 			tc.never(&f.fakes.claude)
@@ -443,7 +347,7 @@ func TestFollowupWaitsThirtySecondsForALaunch(t *testing.T) {
 func TestFollowupRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		setup  func(f followupCrew)
+		setup  func(f testCrew)
 		fields []string
 		state  string
 		open   bool
@@ -460,15 +364,15 @@ func TestFollowupRefusals(t *testing.T) {
 		{name: "a finished task whose worker is busy", fields: []string{"status: merged"}, state: "working", open: true,
 			want: "001-task is merged; not resuming its worker"},
 		{name: "a finished task in a paused project", fields: []string{"status: merged"}, state: "done",
-			setup: func(f followupCrew) { writeFile(t, f.Crew, "by: crew pause\n", "projects", "p", "paused") },
+			setup: func(f testCrew) { writeFile(t, f.Crew, "by: crew pause\n", "projects", "p", "paused") },
 			want:  "001-task is merged; not resuming its worker"},
-		{name: "a paused project", setup: func(f followupCrew) { writeFile(t, f.Crew, "by: crew pause\n", "projects", "p", "paused") }, state: "done",
+		{name: "a paused project", setup: func(f testCrew) { writeFile(t, f.Crew, "by: crew pause\n", "projects", "p", "paused") }, state: "done",
 			want: "p is paused; 'crew resume --project p' lets its work go on"},
-		{name: "a machine that doesn't run the crew", setup: func(f followupCrew) { writeFile(t, f.Crew, "laptop\n", "host") }, state: "done",
+		{name: "a machine that doesn't run the crew", setup: func(f testCrew) { writeFile(t, f.Crew, "laptop\n", "host") }, state: "done",
 			want: "crew runs on laptop; this machine can only read (crew host up --take moves it here)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFollowupCrew(t, "git")
+			f := newTestCrew(t, "git")
 			f.workers(tc.state, tc.open)
 			task := f.task(t, tc.fields...)
 			if tc.setup != nil {
@@ -487,7 +391,7 @@ func TestFollowupRefusals(t *testing.T) {
 }
 
 func TestFollowupWhenClaudeStartsNoSession(t *testing.T) {
-	f := newFollowupCrew(t, "git")
+	f := newTestCrew(t, "git")
 	f.claudeSays("Error: out of credits", 1)
 	task := f.task(t)
 	_, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
@@ -503,7 +407,7 @@ func TestFollowupWhenClaudeStartsNoSession(t *testing.T) {
 // When claude refuses the resume and then the fresh start, the warning about
 // the resume mustn't say a session started.
 func TestFollowupWhenClaudeResumesNothingAndStartsNoSession(t *testing.T) {
-	f := newFollowupCrew(t, "git")
+	f := newTestCrew(t, "git")
 	task := f.task(t)
 	f.resumable(t, task)
 	f.claudeSays("Error: out of credits", 1)
@@ -519,7 +423,7 @@ func TestFollowupWhenClaudeResumesNothingAndStartsNoSession(t *testing.T) {
 }
 
 func TestFollowupWhenClaudeStartsASessionCrewCantRecord(t *testing.T) {
-	f := newFollowupCrew(t, "git")
+	f := newTestCrew(t, "git")
 	f.claudeSays("backgrounded · not/a/job · stub", 0)
 	task := f.task(t)
 	_, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
@@ -536,22 +440,22 @@ func TestFollowupWhenClaudeStartsASessionCrewCantRecord(t *testing.T) {
 func TestFollowupRebuildsAWorktreeThatIsntHere(t *testing.T) {
 	for _, tool := range []string{"git", "worktrunk"} {
 		t.Run(tool, func(t *testing.T) {
-			f := newFollowupCrew(t, tool)
+			f := newTestCrew(t, tool)
 			f.workers("done", false)
-			task := f.task(t, "worktree: /elsewhere/"+followupTask)
+			task := f.task(t, "worktree: /elsewhere/"+testTask)
 			runIn(t, f.repo, "git", "worktree", "remove", f.worktree())
-			runIn(t, f.repo, "git", "branch", "-D", followupBranch)
+			runIn(t, f.repo, "git", "branch", "-D", testBranch)
 			sent, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 			if err != nil {
 				t.Fatalf("followup refused: %v", err)
 			}
-			if want := "recreated worktree from origin/" + followupBranch; sent.worktree != want {
+			if want := "recreated worktree from origin/" + testBranch; sent.worktree != want {
 				t.Errorf("followup says the worktree came back %q, want %q", sent.worktree, want)
 			}
 			if task.Worktree() != f.worktree() || !isDir(f.worktree()) {
 				t.Errorf("the worktree is %q (made: %v), want %s", task.Worktree(), isDir(f.worktree()), f.worktree())
 			}
-			if log := task.Section("## Log"); !strings.Contains(log, "recreated worktree from origin/"+followupBranch) {
+			if log := task.Section("## Log"); !strings.Contains(log, "recreated worktree from origin/"+testBranch) {
 				t.Errorf("the Log doesn't say how the worktree came back:\n%s", log)
 			}
 		})
@@ -562,18 +466,18 @@ func TestFollowupRebuildsAWorktreeThatIsntHere(t *testing.T) {
 // checked out elsewhere, and wt has hooks that need approval.
 func TestFollowupWhenTheWorktreeCantBeMade(t *testing.T) {
 	for tool, want := range map[string]string{
-		"git":       "git couldn't create the worktree: fatal: '" + followupBranch + "' is already used by worktree at",
+		"git":       "git couldn't create the worktree: fatal: '" + testBranch + "' is already used by worktree at",
 		"worktrunk": "✗ Cannot prompt for approval in non-interactive environment",
 	} {
 		t.Run(tool, func(t *testing.T) {
-			f := newFollowupCrew(t, tool)
+			f := newTestCrew(t, tool)
 			f.workers("done", false)
-			task := f.task(t, "worktree: /elsewhere/"+followupTask)
+			task := f.task(t, "worktree: /elsewhere/"+testTask)
 			runIn(t, f.repo, "git", "worktree", "remove", f.worktree())
 			if tool == "git" {
-				runIn(t, f.repo, "git", "worktree", "add", "-q", filepath.Join(t.TempDir(), "other"), followupBranch)
+				runIn(t, f.repo, "git", "worktree", "add", "-q", filepath.Join(t.TempDir(), "other"), testBranch)
 			} else {
-				runIn(t, f.repo, "git", "branch", "-D", followupBranch)
+				runIn(t, f.repo, "git", "branch", "-D", testBranch)
 				f.fakes.wt.Unapproved = true
 			}
 			_, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
