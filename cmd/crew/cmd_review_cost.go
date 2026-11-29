@@ -159,6 +159,7 @@ func claudeRunCost(path string) (runCost, error) {
 // transcriptLine is what is read from a line of a Claude Code transcript.
 type transcriptLine struct {
 	Type        string
+	UUID        string
 	Timestamp   time.Time
 	Effort      string
 	Entrypoint  string // how the session was run: "cli" for claude, "sdk-cli" for claude -p
@@ -167,6 +168,7 @@ type transcriptLine struct {
 	ToolUseResult json.RawMessage
 	Operation     string          // a queue-operation's: enqueue, dequeue or remove
 	Content       json.RawMessage // a queue-operation's: what it queued
+	Attachment    json.RawMessage // an attachment's: what it attached, such as a queued prompt
 	Message       struct {
 		ID      string
 		Model   string

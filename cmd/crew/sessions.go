@@ -29,10 +29,9 @@ type Agent struct {
 	// TurnEnded: the session's transcript says its last turn has ended, though its
 	// state is still working (see busy), with its process running or not.
 	TurnEnded bool
-	// Background is what the background commands it's waiting on do, when its
-	// turn ended with its process running and its transcript names them
-	// (backgroundCommands).
-	Background []string
+	// Background is the background work its turn waits on, when its turn ended
+	// with its process running (readBackground).
+	Background backgroundWork
 }
 
 type Agents []Agent
@@ -107,7 +106,7 @@ func (c *Crew) listAgents() (Agents, error) {
 		if a.State == "working" && a.SessionID != "" {
 			a.TurnEnded = turnEnded(a.SessionID)
 			if a.TurnEnded && a.open() {
-				a.Background = backgroundCommands(transcript(a.SessionID))
+				a.Background = readBackground(transcript(a.SessionID))
 			}
 		}
 		as = append(as, a)
@@ -179,32 +178,92 @@ func turnEnded(session string) bool {
 	return false
 }
 
-// backgroundCommands is what the session's background commands still running
-// do, as its transcript at path says, in the order they started: each by its
-// Bash call's description, or its command without one. A command starts with a
-// Bash result that has a backgroundTaskId, whether it ran in the background or
-// was moved there at its timeout. It finishes with the task notification Claude
-// Code queues for it, which has a status, or with a TaskStop that stopped it,
-// which writes none. A finish may come before its start: Claude Code can queue
-// the notification of a command that fails at once before it writes the start.
-// Subagents' lines don't count.
+// backgroundWork is what a session's transcript says its ended turn waits on:
+// the background commands and subagents it started that still run.
+type backgroundWork struct {
+	// running names each piece still running, in the order it started: a
+	// command by its Bash call's description, or its command without one, and
+	// a subagent by its Agent call's description.
+	running []string
+	// unsure: crew can't name what runs, and a background subagent may be
+	// among it.
+	unsure bool
+}
+
+// waiting: the session may still be waiting on background work it started.
+func (w backgroundWork) waiting() bool { return len(w.running) > 0 || w.unsure }
+
+// readBackground is what the session's transcript at path says its turn waits
+// on in the background.
+func readBackground(path string) backgroundWork {
+	return scanBackground(path).work()
+}
+
+// backgroundLog is what a transcript records of the background work its
+// session started: each piece's starts, the notices about them, and the
+// TaskStops.
+type backgroundLog struct {
+	pieces  map[string]*piece // by task ID
+	started []*piece          // in the order they started
+	notices []taskNotice      // each once, in the order written
+	stopped []string          // the task IDs TaskStop stopped
+	// unreadable: there's no transcript, or a line of it doesn't read.
+	unreadable bool
+	// unnamedCommand, unnamedSubagent: a command's start, or a subagent's
+	// start or resume, can't be named.
+	unnamedCommand, unnamedSubagent bool
+	subagentStarted                 bool
+}
+
+// piece is a piece of background work: a command or a subagent.
+type piece struct {
+	label    string
+	subagent bool
+	starts   int // a subagent starts again each time SendMessage resumes it
+}
+
+// scanBackground reads the transcript at path for its session's background
+// work. Subagents' own lines don't count.
 //
-// It's nil when none is running, and also when the transcript can't say: there's
-// none, a line doesn't read, a start can't be named, or a notice has no task ID
-// or gives one of its commands a status crew doesn't know. Then the worker is
-// shown, and stalls, as it did before crew read them. A finish it can't match to
-// a start, by task ID, leaves that command named.
-func backgroundCommands(path string) []string {
+// A command starts with a Bash result that has a backgroundTaskId, whether it
+// ran in the background or was moved there at its timeout. A subagent starts
+// with an Agent result whose status is async_launched, and again with each
+// SendMessage result that resumes it.
+func scanBackground(path string) backgroundLog {
 	type call struct{ tool, label string }
-	type command struct{ id, label string }
 	calls := map[string]call{} // by tool_use ID
-	var started []command
-	finished := map[string]bool{} // by task ID
-	unclear := map[string]bool{}  // task IDs with a notice of a status crew doesn't know
-	readable := true              // every start and notice so far is in a shape crew knows
+	log := backgroundLog{pieces: map[string]*piece{}}
+	start := func(id, label string, subagent bool) {
+		log.pieces[id] = &piece{label: label, subagent: subagent, starts: 1}
+		log.started = append(log.started, log.pieces[id])
+	}
+	// A notice is read once however many times it's written. Its delivery
+	// copies the queued notice of the same text, if one is waiting; otherwise
+	// it's a notice of its own, since a subagent can send the same text again.
+	// A delivery with no uuid that copies nothing can't be told from one
+	// written again, so it leaves the transcript unreadable.
+	waiting := map[string]int{}    // queued notices not yet delivered, by text
+	delivered := map[string]bool{} // the deliveries read, by their lines' uuid
+	untold := false
 	unread, err := scanLines(path, "", func(l transcriptLine) bool {
 		if l.IsSidechain {
 			return true
+		}
+		if text := l.taskNotification(); text != "" {
+			switch {
+			case l.Type == "queue-operation":
+				waiting[text]++
+				log.notices = append(log.notices, readNotice(text))
+			case l.UUID != "" && delivered[l.UUID]: // a delivery written again
+			case waiting[text] > 0:
+				waiting[text]--
+				delivered[l.UUID] = true
+			case l.UUID == "":
+				untold = true
+			default:
+				delivered[l.UUID] = true
+				log.notices = append(log.notices, readNotice(text))
+			}
 		}
 		switch l.Type {
 		case "assistant": // tool calls, kept for the results that answer them
@@ -213,55 +272,178 @@ func backgroundCommands(path string) []string {
 				json.Unmarshal(u.Input, &in)
 				calls[u.ID] = call{u.Name, cmp.Or(in.Description, in.Command)}
 			}
-		case "user": // a tool's result: a start, or a TaskStop's finish
+		case "user": // a tool's result: a start, a resume, or a TaskStop
 			var result struct {
 				BackgroundTaskID string `json:"backgroundTaskId"`
+				Status           string
+				AgentID          string `json:"agentId"`
+				ResumedAgentID   string `json:"resumedAgentId"`
 				TaskID           string `json:"task_id"`
 			}
 			json.Unmarshal(l.ToolUseResult, &result)
 			c := calls[l.toolResultID()]
 			switch {
-			case result.BackgroundTaskID != "" && c.tool == "Bash" && c.label != "":
-				started = append(started, command{result.BackgroundTaskID, c.label})
-			case result.BackgroundTaskID != "": // a start crew can't name
-				readable = false
+			case result.BackgroundTaskID != "":
+				log.unnamedCommand = log.unnamedCommand || c.tool != "Bash" || c.label == ""
+				start(result.BackgroundTaskID, c.label, false)
+			case result.Status == "async_launched":
+				log.subagentStarted = true
+				log.unnamedSubagent = log.unnamedSubagent || c.tool != "Agent" || c.label == "" || result.AgentID == ""
+				start(result.AgentID, c.label, true)
+			case result.ResumedAgentID != "":
+				log.subagentStarted = true
+				if p := log.pieces[result.ResumedAgentID]; p != nil && p.subagent {
+					p.starts++
+				} else {
+					log.unnamedSubagent = true
+				}
 			case result.TaskID != "" && c.tool == "TaskStop":
-				finished[result.TaskID] = true
-			}
-		case "queue-operation": // a task notification: a finish, or a subagent's or a monitor's
-			var content string
-			if l.Operation != "enqueue" || json.Unmarshal(l.Content, &content) != nil || !strings.Contains(content, "<task-notification>") {
-				return true
-			}
-			id, status := tagText(content, "task-id"), tagText(content, "status")
-			switch {
-			case id == "":
-				readable = false
-			case slices.Contains(finalStatuses, status):
-				finished[id] = true
-			default:
-				unclear[id] = true
+				log.stopped = append(log.stopped, result.TaskID)
 			}
 		}
-		return readable // scanLines stops at the first false
+		return true
 	})
-	if err != nil || unread > 0 || !readable {
-		return nil
-	}
-	var labels []string
-	for _, c := range started {
-		switch {
-		case finished[c.id]:
-		case unclear[c.id]:
-			return nil
-		default:
-			labels = append(labels, c.label)
-		}
-	}
-	return labels
+	log.unreadable = err != nil || unread > 0 || untold
+	return log
 }
 
-var finalStatuses = []string{"completed", "failed", "killed"}
+// work is the background work log shows still running: each piece that has
+// started more runs than have ended.
+//
+// A command's run ends with its notice, which has a final status, or with a
+// TaskStop, which writes none. A subagent's notice says in its summary whether
+// its run ended, goes on, or started again. The log is read as a whole, since
+// Claude Code can write the notice of a command that fails at once before its
+// start. A notice crew can't match to a start, by task ID, is about none.
+//
+// When crew can't follow a command (its start can't be named, a notice of it
+// has an unknown status, or a notice has no task ID), it names nothing, and
+// is unsure only if a subagent still runs. When it can't follow a subagent
+// (a line doesn't read, a start or resume can't be named, or a notice of it
+// is in a shape crew doesn't know), it's unsure.
+func (log backgroundLog) work() backgroundWork {
+	if log.unreadable {
+		return backgroundWork{unsure: log.subagentStarted}
+	}
+	followsCommands, followsSubagents := !log.unnamedCommand, !log.unnamedSubagent
+	runs := map[*piece]int{}
+	for _, p := range log.started {
+		runs[p] = p.starts
+	}
+	for _, n := range log.notices {
+		followsCommands = followsCommands && len(n.ids) > 0
+		for _, id := range n.ids {
+			p := log.pieces[id]
+			if p == nil {
+				continue // a monitor's, or a foreground subagent's
+			}
+			change, ok := n.change(p.subagent)
+			switch {
+			case ok:
+				runs[p] += change
+			case p.subagent:
+				followsSubagents = false
+			default:
+				followsCommands = false
+			}
+		}
+	}
+	for _, id := range log.stopped {
+		if p := log.pieces[id]; p != nil && !p.subagent { // a stopped subagent sends a notice
+			runs[p]--
+		}
+	}
+	var w backgroundWork
+	subagentRuns := false
+	for _, p := range log.started {
+		if runs[p] > 0 {
+			w.running = append(w.running, p.label)
+			subagentRuns = subagentRuns || p.subagent
+		}
+	}
+	if !followsSubagents || !followsCommands {
+		return backgroundWork{unsure: !followsSubagents || subagentRuns}
+	}
+	return w
+}
+
+// taskNotice is a task notification: the background work it's about (a
+// notice of work lost with the session's last process names each piece), its
+// status and its summary.
+type taskNotice struct {
+	ids             []string
+	status, summary string
+}
+
+func readNotice(text string) taskNotice {
+	return taskNotice{tagTexts(text, "task-id"), tagText(text, "status"), tagText(text, "summary")}
+}
+
+// A command's notice has a final status once its run has ended: stopped is
+// one that was lost with the session's last process.
+var finalStatuses = []string{"completed", "failed", "killed", "stopped"}
+
+// A subagent's notice says what became of its run only in its summary: its
+// status is completed both when it finished and when it stopped with
+// background work of its own still running. These are the summaries Claude
+// Code 2.1.328 writes, from its notices' source. A run handed to another agent
+// ends here, since its notice goes to that agent.
+var (
+	subagentRunEnded = regexp.MustCompile(`^Agent ".*" (finished|stopped at its \d+-turn limit|failed: |was stopped|was resumed by another agent and now reports to it)` +
+		`|^Agent ".*", which was waiting on its own background work, was resumed by another agent ` +
+		`|^Background agent ".*" (finished before|didn't finish before|was stopped by a restart of the container and couldn't|from the previous session couldn't|was checkpointed for the background fork)` +
+		`|^\d+ background agents? didn't finish before the previous session ended: `)
+	subagentRunGoesOn = regexp.MustCompile(`^Agent ".*" is waiting on its own background work$` +
+		`|^Background agent ".*" was restarted after the previous session ended$`)
+	subagentRunAgain = regexp.MustCompile(`^Agent ".*" is working again: `)
+)
+
+// change is how n changes the runs of a piece of background work it's about,
+// a subagent or a command: -1 when it ends one, 1 when it starts one again,
+// and 0 when one goes on. ok: crew knows n's shape for that piece.
+func (n taskNotice) change(subagent bool) (change int, ok bool) {
+	switch {
+	case !subagent && slices.Contains(finalStatuses, n.status):
+		return -1, true
+	case !subagent:
+		return 0, false
+	case subagentRunGoesOn.MatchString(n.summary):
+		return 0, true
+	case subagentRunAgain.MatchString(n.summary):
+		return 1, true
+	case subagentRunEnded.MatchString(n.summary):
+		return -1, true
+	}
+	return 0, false
+}
+
+// taskNotification is the task notification a line holds, or "". Claude Code
+// writes a notice as it queues it (a queue-operation), and again as it
+// delivers it: as an attachment during a turn, or as a prompt that starts one.
+// A delivery's line can be written more than once, under the same uuid.
+func (l transcriptLine) taskNotification() string {
+	var text string
+	switch l.Type {
+	case "queue-operation":
+		if l.Operation == "enqueue" {
+			json.Unmarshal(l.Content, &text)
+		}
+	case "attachment":
+		var a struct{ Prompt json.RawMessage }
+		json.Unmarshal(l.Attachment, &a)
+		json.Unmarshal(a.Prompt, &text)
+	case "user":
+		// A prompt is a string. Most user lines hold a tool's result, an
+		// array, which decoding as a string would read in full before failing.
+		if c := l.Message.Content; len(c) > 0 && c[0] == '"' {
+			json.Unmarshal(c, &text)
+		}
+	}
+	if !strings.HasPrefix(text, "<task-notification>") {
+		return ""
+	}
+	return text
+}
 
 // toolResultID is the ID of the tool call whose result a user line holds, or
 // "" when it holds none.
@@ -281,12 +463,23 @@ func (l transcriptLine) toolResultID() string {
 
 // tagText is the text inside the first <tag>…</tag> in s, or "".
 func tagText(s, tag string) string {
-	_, after, ok := strings.Cut(s, "<"+tag+">")
-	text, _, closed := strings.Cut(after, "</"+tag+">")
-	if !ok || !closed {
-		return ""
+	if texts := tagTexts(s, tag); len(texts) > 0 {
+		return texts[0]
 	}
-	return text
+	return ""
+}
+
+// tagTexts is the text inside each <tag>…</tag> in s.
+func tagTexts(s, tag string) []string {
+	var texts []string
+	for {
+		_, after, ok := strings.Cut(s, "<"+tag+">")
+		text, rest, closed := strings.Cut(after, "</"+tag+">")
+		if !ok || !closed {
+			return texts
+		}
+		texts, s = append(texts, text), rest
+	}
 }
 
 func (as Agents) find(job string) *Agent {
@@ -410,13 +603,15 @@ func lastRequest(path string) (at time.Time, tokens int, ok bool) {
 func (a Agent) open() bool { return a.PID }
 
 // stateText says what an agent is doing, for status lines: its state, and the
-// prompt or the background commands it's waiting on, if any. Nothing for the
-// zero Agent, a job that isn't listed.
+// prompt it's waiting on or how many pieces of background work, if any. It's
+// short enough for crew status's worker column, whose row names each piece in
+// its notes instead (backgroundNotes). Nothing for the zero Agent, a job that
+// isn't listed.
 func (a Agent) stateText() string {
 	switch {
-	case len(a.Background) > 0:
-		return "idle (" + strings.Join(a.Background, ", ") + ")"
-	case a.TurnEnded && a.open(): // with background commands crew can't name
+	case len(a.Background.running) > 0:
+		return "idle, " + plural(len(a.Background.running), "bg task")
+	case a.TurnEnded && a.open(): // with background work crew can't name
 		return "idle, background task running"
 	case a.TurnEnded:
 		return "idle"
