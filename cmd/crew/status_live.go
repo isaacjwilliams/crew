@@ -457,7 +457,7 @@ func (m *liveStatus) layOut() {
 func (m *liveStatus) draw(l shownLine) []string {
 	switch {
 	case !l.hasFields():
-		return []string{cutWithEllipsis(l.indent()+l.head, m.width)}
+		return []string{cutWithEllipsis(l.indent()+l.liveHead(), m.width)}
 	case m.inColumns:
 		return []string{m.table.row(l.indent(), l.statusLine)}
 	}

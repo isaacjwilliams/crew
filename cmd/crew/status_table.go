@@ -68,6 +68,14 @@ type table struct {
 	fields [len(columns)]int
 }
 
+// head is a line's head as the table shows it: in its kind's look when live.
+func (t table) head(l statusLine) string {
+	if t.live {
+		return l.liveHead()
+	}
+	return l.head
+}
+
 // value is a field as the table words it.
 func (t table) value(f wording) string {
 	if t.live {
@@ -124,7 +132,7 @@ func (t table) fit(width int) (table, bool) {
 // after indent in the ID's column, and each field in its own. A value wider than
 // its column is cut short with … (cuts names them).
 func (t table) row(indent string, l statusLine) string {
-	cells := []string{pad(cutWithEllipsis(indent+l.head, t.id), t.id)}
+	cells := []string{pad(cutWithEllipsis(indent+t.head(l), t.id), t.id)}
 	for i, f := range l.fields {
 		cells = append(cells, pad(cutWithEllipsis(t.value(f), t.fields[i]), t.fields[i]))
 	}
@@ -153,15 +161,15 @@ func pad(s string, width int) string {
 }
 
 // card lays out a line with fields for a screen too narrow for the table, as
-// the live view words them: its head after indent, then each field that has a
-// value, on a line of its own under the head as "heading: value". When the head
-// doesn't fit, the indent's spaces give way first, and only a head wider than
-// the screen is cut.
+// the live view words them: its head after indent, in its kind's look, then
+// each field that has a value, on a line of its own under the head as
+// "heading: value". When the head doesn't fit, the indent's spaces give way
+// first, and only a head wider than the screen is cut.
 func card(indent string, l statusLine, width int) []string {
 	// Drop as many of the indent's leading spaces as the head is too wide by.
 	over := max(0, lipgloss.Width(indent+l.head)-width)
 	spaces := len(indent) - len(strings.TrimLeft(indent, " "))
-	head := indent[min(spaces, over):] + l.head
+	head := indent[min(spaces, over):] + l.liveHead()
 	lines := []string{cutWithEllipsis(head, width)}
 	under := strings.Repeat(" ", lipgloss.Width(indent)+2)
 	for i, f := range l.fields {

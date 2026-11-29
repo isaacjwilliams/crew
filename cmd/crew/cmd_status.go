@@ -102,7 +102,22 @@ type statusLine struct {
 	fields []wording
 	kids   []statusLine
 	folded bool // the text shows only this line, which counts its kids
+	kind   lineKind
 }
+
+// lineKind is what a status line is. The live view gives each kind a look of
+// its own (looks), so the eye tells them apart at a glance.
+type lineKind int
+
+const (
+	lineTask    lineKind = iota // a task's row
+	lineGoal                    // a goal's row
+	lineProject                 // a project's heading
+	lineGroup                   // the label of a group of a goal's tasks
+	lineQuiet                   // a count that asks nothing of the user, such as workers running or drafts
+	lineWaiting                 // what waits on the user: PRs to review, memory suggestions, other projects
+	lineWarning                 // something wrong: read-only, nothing dispatches, a count crew can't make
+)
 
 func (l statusLine) hasFields() bool { return l.fields != nil }
 
@@ -126,7 +141,9 @@ func asPrinted(lines []statusLine) []statusLine {
 	return out
 }
 
-func leafLine(key, head string) statusLine { return statusLine{key: key, head: head} }
+func leafLine(key, head string, kind lineKind) statusLine {
+	return statusLine{key: key, head: head, kind: kind}
+}
 
 // reportLines lays the report out as lines: a header, the counts of the
 // projects in scope, the projects themselves, then what waits on the user in
@@ -134,12 +151,12 @@ func leafLine(key, head string) statusLine { return statusLine{key: key, head: h
 func reportLines(r statusReport) []statusLine {
 	var lines []statusLine
 	if r.ReadOnlyOn != "" {
-		lines = append(lines, leafLine("read-only", "read-only: crew runs on "+r.ReadOnlyOn))
+		lines = append(lines, leafLine("read-only", "read-only: crew runs on "+r.ReadOnlyOn, lineWarning))
 	}
 	if len(r.Projects) == 0 {
-		return append(lines, leafLine("no projects", "No projects registered. Run 'crew project add' in a repo."))
+		return append(lines, leafLine("no projects", "No projects registered. Run 'crew project add' in a repo.", lineWarning))
 	}
-	lines = append(lines, leafLine("workers", workersLine(r)))
+	lines = append(lines, workersLine(r))
 	var projects []statusLine
 	for _, p := range r.Projects {
 		if p.InScope {
@@ -149,23 +166,27 @@ func reportLines(r statusReport) []statusLine {
 	}
 	lines = append(lines, projects...)
 	if elsewhere := r.elsewhere(); len(elsewhere) > 0 {
-		lines = append(lines, statusLine{key: "elsewhere", head: elsewhereHeading, kids: elsewhere})
+		lines = append(lines, statusLine{key: "elsewhere", head: elsewhereHeading, kids: elsewhere, kind: lineWaiting})
 	}
 	return lines
 }
 
 // workersLine counts the workers running across the crew, and says when no
-// project can dispatch.
-func workersLine(r statusReport) string {
+// project can dispatch. It's a warning then, or when crew can't read the limit.
+func workersLine(r statusReport) statusLine {
 	count := slotsText(r.Workers, r.WorkersErr)
 	if r.WorkersUnlisted {
 		count = "not listed yet"
 	}
-	line := "workers running: " + count
-	if r.NoneDispatch {
-		line += ": full, nothing dispatches"
+	l := leafLine("workers", "workers running: "+count, lineQuiet)
+	if r.WorkersErr != nil {
+		l.kind = lineWarning
 	}
-	return line
+	if r.NoneDispatch {
+		l.head += ": full, nothing dispatches"
+		l.kind = lineWarning
+	}
+	return l
 }
 
 const elsewhereHeading = "waiting on you in other projects  (crew status --all)"
@@ -176,7 +197,11 @@ func (r statusReport) elsewhere() []statusLine {
 	var lines []statusLine
 	for _, p := range r.Projects {
 		if !p.InScope && p.Waiting != (waitingOnUser{}) {
-			lines = append(lines, leafLine("elsewhere "+p.Name, p.Name+": "+p.Waiting.String()))
+			kind := lineWaiting
+			if p.Waiting.MemoryUnread != nil {
+				kind = lineWarning
+			}
+			lines = append(lines, leafLine("elsewhere "+p.Name, p.Name+": "+p.Waiting.String(), kind))
 		}
 	}
 	return lines
@@ -186,9 +211,9 @@ func (r statusReport) elsewhere() []statusLine {
 // fold are counted, and listed only under the count.
 func projectLines(p projectReport) statusLine {
 	key := "project " + p.Name
-	l := leafLine(key, projectLine(p))
+	l := leafLine(key, projectLine(p), lineProject)
 	if len(p.Rows)+len(p.Goals) == 0 {
-		l.kids = append(l.kids, leafLine(key+" none", "(no active tasks)"))
+		l.kids = append(l.kids, leafLine(key+" none", "(no active tasks)", lineQuiet))
 	}
 	for _, g := range p.Goals {
 		l.kids = append(l.kids, goalLines(g))
@@ -196,7 +221,7 @@ func projectLines(p projectReport) statusLine {
 	rows, folded := p.listed()
 	l.kids = append(l.kids, rowsLines(rows, noNumber)...)
 	if len(folded) > 0 {
-		l.kids = append(l.kids, statusLine{key: key + " drafts", head: draftsLine(folded, p.Name), kids: rowsLines(folded, noNumber), folded: true})
+		l.kids = append(l.kids, statusLine{key: key + " drafts", head: draftsLine(folded, p.Name), kids: rowsLines(folded, noNumber), folded: true, kind: lineQuiet})
 	}
 	return l
 }
@@ -247,15 +272,15 @@ func (p projectReport) counts() []statusLine {
 	key := "project " + p.Name
 	var lines []statusLine
 	if len(p.ToReview) > 0 {
-		lines = append(lines, leafLine(key+" to review", toReviewLine(p.ToReview, p.Name)))
+		lines = append(lines, leafLine(key+" to review", toReviewLine(p.ToReview, p.Name), lineWaiting))
 	}
 	if err := p.Waiting.MemoryUnread; err != nil {
-		lines = append(lines, leafLine(key+" memory", fmt.Sprintf("memory suggestions in %s: can't count them: %v", p.Name, err)))
+		lines = append(lines, leafLine(key+" memory", fmt.Sprintf("memory suggestions in %s: can't count them: %v", p.Name, err), lineWarning))
 	} else if n := p.Waiting.MemorySuggestions; n > 0 {
-		lines = append(lines, leafLine(key+" memory", fmt.Sprintf("memory suggestions in %s: %d  (crew show memory-suggestions --project %s)", p.Name, n, p.Name)))
+		lines = append(lines, leafLine(key+" memory", fmt.Sprintf("memory suggestions in %s: %d  (crew show memory-suggestions --project %s)", p.Name, n, p.Name), lineWaiting))
 	}
 	if p.OpenProposals > 0 {
-		lines = append(lines, leafLine(key+" proposals", fmt.Sprintf("open proposals in %s: %d  (crew proposals --project %s)", p.Name, p.OpenProposals, p.Name)))
+		lines = append(lines, leafLine(key+" proposals", fmt.Sprintf("open proposals in %s: %d  (crew proposals --project %s)", p.Name, p.OpenProposals, p.Name), lineQuiet))
 	}
 	return lines
 }
@@ -288,7 +313,7 @@ func toReviewLine(open []Task, project string) string {
 
 // goalLines is a goal's line, with its groups of tasks under it.
 func goalLines(g goalReport) statusLine {
-	l := statusLine{key: "goal " + g.Goal.Path, head: "goal " + g.Goal.ID(), fields: goalFields(g)}
+	l := statusLine{key: "goal " + g.Goal.Path, head: "goal " + g.Goal.ID(), fields: goalFields(g), kind: lineGoal}
 	for _, group := range g.Groups {
 		l.kids = append(l.kids, groupLines(l.key, group))
 	}
@@ -363,9 +388,9 @@ func groupLines(goalKey string, g taskGroup) statusLine {
 	}
 	key := goalKey + " group " + kind.heading()
 	rows, more := g.listed()
-	l := statusLine{key: key, head: g.Kind.heading(), kids: rowsLines(rows, g.numberColumn)}
+	l := statusLine{key: key, head: g.Kind.heading(), kids: rowsLines(rows, g.numberColumn), kind: lineGroup}
 	if len(more) > 0 {
-		l.kids = append(l.kids, statusLine{key: key + " more", head: fmt.Sprintf("… (%d more)", len(more)), kids: rowsLines(more, g.numberColumn), folded: true})
+		l.kids = append(l.kids, statusLine{key: key + " more", head: fmt.Sprintf("… (%d more)", len(more)), kids: rowsLines(more, g.numberColumn), folded: true, kind: lineQuiet})
 	}
 	return l
 }
@@ -414,7 +439,7 @@ func noNumber(taskRow) string { return "" }
 // rowLines is a task's line, with the tasks stacked on it under it. before is
 // what goes before its ID: its group's number column, or └ for a stacked task.
 func rowLines(r taskRow, before string) statusLine {
-	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r)}
+	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), kind: lineTask}
 	for _, k := range r.Kids {
 		l.kids = append(l.kids, rowLines(k, "└ "))
 	}

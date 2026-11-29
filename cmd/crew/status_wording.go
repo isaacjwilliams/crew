@@ -24,6 +24,23 @@ type wording struct{ text, live string }
 // same is words that read the same in the plain text and the live view.
 func same(s string) wording { return wording{s, s} }
 
+// looks are how the live view shows each kind of line's head. They use only
+// what any terminal shows, on a dark background or a light one: bold, faint,
+// italic and underline. Summaries are italic, and the quiet ones, like group
+// labels, faint.
+var looks = map[lineKind]lipgloss.Style{
+	lineTask:    lipgloss.NewStyle(),
+	lineGoal:    lipgloss.NewStyle().Bold(true),
+	lineProject: lipgloss.NewStyle().Bold(true).Underline(true),
+	lineGroup:   lipgloss.NewStyle().Faint(true),
+	lineQuiet:   lipgloss.NewStyle().Faint(true).Italic(true),
+	lineWaiting: lipgloss.NewStyle().Italic(true),
+	lineWarning: lipgloss.NewStyle().Bold(true).Italic(true),
+}
+
+// liveHead is the line's head as the live view shows it, in its kind's look.
+func (l statusLine) liveHead() string { return looks[l.kind].Render(l.head) }
+
 // usersWords is how the live view shows what's the user's to act on.
 var usersWords = lipgloss.NewStyle().Bold(true)
 

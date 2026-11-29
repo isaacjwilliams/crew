@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -531,6 +533,362 @@ func variedReport(t *testing.T) statusReport {
 	return r
 }
 
+// longHandle is a task's ID 45 characters long.
+const longHandle = "017-move-the-counts-out-of-the-trees-of-tasks"
+
+// crowdedReport is the varied report with each kind of line, and with what
+// makes a line long: a project heading that's paused and full, a read-only
+// line, more PRs to review than a screen is wide, a 45-character handle, a long
+// goal title, a status and a worker state the live view shortens, a PR with CI
+// and conflict signs, and notes longer than the screen.
+func crowdedReport(t *testing.T) statusReport {
+	c := fullStatusLedger(t)
+	if len(longHandle) != 45 {
+		t.Fatalf("longHandle is %d long", len(longHandle))
+	}
+	reportTask(t, c, "p", "016-feedback", false, "status: addressing-feedback", "pr: https://github.com/o/r/pull/1234", "model: opus", "effort: medium")
+	reportTask(t, c, "p", longHandle, false, "status: working", "base: main")
+	longGoal := "002-a-goal-whose-title-runs-on-well-past-the-width-of-its-column"
+	writeFile(t, c, "---\nid: "+longGoal+"\nstatus: running\n---\n# long\n\n## Log\n", "projects", "p", "goals", longGoal+".md")
+	reportTask(t, c, "p", "018-in-the-long-goal", false, "goal: "+longGoal, "status: ready", "base: main")
+	r := readReport(c, "p")
+	r.ReadOnlyOn = "laptop"
+	p := &r.Projects[slices.IndexFunc(r.Projects, func(p projectReport) bool { return p.Name == "p" })]
+	p.Paused, p.Workers = true, slots{3, 3}
+	for range 4 {
+		p.ToReview = append(p.ToReview, p.ToReview...)
+	}
+	feedback := &p.Rows[slices.IndexFunc(p.Rows, func(r taskRow) bool { return r.Task.ID() == "016-feedback" })]
+	feedback.PR = gitHubPR{State: "OPEN", CI: ciFailing, Mergeable: conflicting}
+	for i := range 80 {
+		feedback.Notes = append(feedback.Notes, forUser(fmt.Sprintf("question %d on the plan", i), fmt.Sprintf("q%d", i)))
+	}
+	inFlight := &p.Goals[0].Groups[0].Rows[0]
+	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: []string{"bin/rails server"}}}
+	return r
+}
+
+// In columns, each line takes one screen line, whatever it holds. A value too
+// long for its column, or a line too long for the screen, ends in ….
+func TestLiveStatusDrawsEveryLineOnOneScreenLine(t *testing.T) {
+	r := crowdedReport(t)
+	for _, width := range []int{120, 200} {
+		m := liveOn(r)
+		openAll(m)
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 200})
+		if !m.inColumns {
+			t.Fatalf("at width %d, the rows are cards", width)
+		}
+		for _, holds := range []string{"paused", "workers full", longHandle, "goal 002-a-goal-whose-title", "feedback", "idle, 1 bg task", "CI✗ ↯", "to review in p", "q79"} {
+			if !slices.ContainsFunc(m.shown, func(l shownLine) bool { return strings.Contains(l.head+" "+showsLive(l.statusLine), holds) }) {
+				t.Fatalf("the report has no line with %q", holds)
+			}
+		}
+		cut := 0
+		for _, l := range m.shown {
+			if len(l.drawn) != 1 {
+				t.Errorf("at width %d, %s takes %d screen lines: %q", width, l.head, len(l.drawn), l.drawn)
+				continue
+			}
+			if w := lipgloss.Width(l.drawn[0]); w > width {
+				t.Errorf("at width %d, %s is drawn %d wide", width, l.head, w)
+			}
+			drawn := uncolored(l.drawn[0])
+			if !l.hasFields() {
+				if !readsAs(strings.Join(strings.Fields(drawn), " "), l.indent()+l.head) {
+					t.Errorf("at width %d, %q reads %q", width, l.head, drawn)
+				}
+			} else {
+				cells := cellsOf(m.table, l.drawn)
+				if !readsAs(cells[0], l.indent()+l.head) {
+					t.Errorf("at width %d, the ID column reads %q, want %q", width, cells[0], l.head)
+				}
+				for i, f := range l.fields {
+					if !readsAs(cells[i+1], uncolored(f.live)) {
+						t.Errorf("at width %d, %s's %s column reads %q, want %q", width, l.head, columns[i].heading, cells[i+1], f.live)
+					}
+				}
+			}
+			if strings.HasSuffix(strings.TrimRight(drawn, " "), "…") || strings.Contains(drawn, "… ") {
+				cut++
+			}
+		}
+		if cut == 0 {
+			t.Errorf("at width %d, no line is cut", width)
+		}
+	}
+}
+
+// With the cursor on any line, each value that line cuts short reads in full
+// somewhere on the screen, at 120 and 200 columns. Its notes read in full as
+// the plain text words them.
+func TestLiveStatusShowsInFullWhatTheCursorsLineCuts(t *testing.T) {
+	r := crowdedReport(t)
+	for _, width := range []int{120, 200} {
+		m := liveOn(r)
+		openAll(m)
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 200})
+		cut := 0
+		for i := range m.shown {
+			m.moveTo(i)
+			l := m.shown[i]
+			var full []string
+			if !l.hasFields() {
+				if strings.HasSuffix(strings.TrimRight(uncolored(l.drawn[0]), " "), "…") {
+					full = append(full, l.head)
+				}
+			} else {
+				cells := cellsOf(m.table, l.drawn)
+				if strings.HasSuffix(cells[0], "…") {
+					full = append(full, l.head)
+				}
+				for f, field := range l.fields {
+					switch {
+					case !strings.HasSuffix(cells[f+1], "…"):
+					case f == notesField:
+						full = append(full, field.text)
+					default:
+						full = append(full, uncolored(field.live))
+					}
+				}
+			}
+			on := squeezed(uncolored(strings.Join(screen(m), "")))
+			for _, value := range full {
+				cut++
+				if !strings.Contains(on, squeezed(value)) {
+					t.Errorf("at width %d, with the cursor on %s, the screen doesn't read %q", width, l.head, value)
+				}
+			}
+		}
+		if cut < 3 {
+			t.Errorf("at width %d, only %d values are cut", width, cut)
+		}
+	}
+}
+
+// cell is one cell of a drawn line: its text, and the styles its escapes left
+// on there, sorted, such as "bold underline".
+type cell struct{ text, look string }
+
+var sgr = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+
+// cellsWithLooks reads a drawn line cell by cell. At the ASCII profile, the
+// terminal shows no colours, so ascii leaves them out, as the profile does.
+func cellsWithLooks(line string, ascii bool) []cell {
+	on := map[string]string{}
+	set := func(params []string) {
+		for i := 0; i < len(params); i++ {
+			p := params[i]
+			n, _ := strconv.Atoi(p)
+			switch {
+			case p == "" || p == "0":
+				clear(on)
+			case p == "1":
+				on["bold"] = "bold"
+			case p == "2":
+				on["faint"] = "faint"
+			case p == "22":
+				delete(on, "bold")
+				delete(on, "faint")
+			case p == "3":
+				on["italic"] = "italic"
+			case p == "23":
+				delete(on, "italic")
+			case p == "4" || strings.HasPrefix(p, "4:") && p != "4:0":
+				on["underline"] = "underline"
+			case p == "24" || p == "4:0":
+				delete(on, "underline")
+			case p == "7":
+				on["reverse"] = "reverse"
+			case p == "27":
+				delete(on, "reverse")
+			case p == "38" || p == "48" || p == "58":
+				end := i + 3
+				if i+1 < len(params) && params[i+1] == "2" {
+					end = i + 5
+				}
+				end = min(end, len(params))
+				if !ascii {
+					on["colour"+p] = strings.Join(params[i:end], ";")
+				}
+				i = end - 1
+			case n >= 30 && n <= 37 || n >= 90 && n <= 97:
+				if !ascii {
+					on["colour38"] = p
+				}
+			case n >= 40 && n <= 47 || n >= 100 && n <= 107:
+				if !ascii {
+					on["colour48"] = p
+				}
+			case p == "39":
+				delete(on, "colour38")
+			case p == "49":
+				delete(on, "colour48")
+			}
+		}
+	}
+	var cells []cell
+	read := func(text string) {
+		var look []string
+		for _, v := range on {
+			look = append(look, v)
+		}
+		slices.Sort(look)
+		for _, r := range text {
+			cells = append(cells, cell{string(r), strings.Join(look, " ")})
+		}
+	}
+	at := 0
+	for _, code := range sgr.FindAllStringIndex(line, -1) {
+		read(line[at:code[0]])
+		set(strings.Split(line[code[0]+2:code[1]-1], ";"))
+		at = code[1]
+	}
+	read(line[at:])
+	return cells
+}
+
+// headLook is the look of a drawn line's head, the cells after its indent and
+// before its other columns: one look for every cell of the head but spaces and
+// the … that cuts it, or an error.
+func headLook(m *liveStatus, l shownLine, ascii bool) (string, error) {
+	cells := cellsWithLooks(l.drawn[0], ascii)
+	from, to := lipgloss.Width(l.indent()), len(cells)
+	if l.hasFields() {
+		to = min(to, m.table.id)
+	}
+	head := cells[from:min(to, from+lipgloss.Width(l.head))]
+	var looks []string
+	for _, c := range head {
+		if c.text != " " && c.text != "…" && !slices.Contains(looks, c.look) {
+			looks = append(looks, c.look)
+		}
+	}
+	if len(looks) != 1 {
+		return "", fmt.Errorf("%q shows in %d looks: %q", l.head, len(looks), looks)
+	}
+	return looks[0], nil
+}
+
+// lineKindOf says what kind a line is from its key alone, as a person would
+// name it: a project heading, a goal, a group label, a task, or a summary.
+func lineKindOf(l shownLine) string {
+	switch {
+	case strings.HasSuffix(l.key, " more"):
+		return "summary"
+	case strings.Contains(l.key, " group "):
+		return "group label"
+	case strings.HasPrefix(l.key, "task "):
+		return "task"
+	case strings.HasPrefix(l.key, "goal "):
+		return "goal"
+	case strings.HasPrefix(l.key, "project ") && strings.Count(l.key, " ") == 1:
+		return "project heading"
+	}
+	return "summary"
+}
+
+// Each kind of line has a look of its own, with colour and at the ASCII
+// profile: no look of one kind is a look of another, and every task, goal,
+// project heading and group label of a kind shows alike, open or folded.
+func TestLiveStatusGivesEachKindOfLineALookOfItsOwn(t *testing.T) {
+	for _, ascii := range []bool{false, true} {
+		looks := map[string]map[string]bool{} // by kind
+		for _, folded := range []bool{false, true} {
+			m := liveOn(crowdedReport(t))
+			openAll(m)
+			if folded {
+				for _, l := range m.shown {
+					if lineKindOf(l) == "group label" {
+						m.open[l.key] = false
+					}
+				}
+				m.layOut()
+			}
+			m.Update(tea.WindowSizeMsg{Width: 120, Height: 200})
+			for _, l := range m.shown {
+				look, err := headLook(m, l, ascii)
+				if err != nil {
+					t.Error(err)
+				}
+				kind := lineKindOf(l)
+				if looks[kind] == nil {
+					looks[kind] = map[string]bool{}
+				}
+				looks[kind][look] = true
+			}
+		}
+		for kind, of := range looks {
+			if kind != "summary" && len(of) != 1 {
+				t.Errorf("ascii %v: %ss show in %d looks: %v", ascii, kind, len(of), of)
+			}
+			for other, others := range looks {
+				for look := range of {
+					if other != kind && others[look] {
+						t.Errorf("ascii %v: %ss and %ss share the look %q", ascii, kind, other, look)
+					}
+				}
+			}
+		}
+		if len(looks) != 5 {
+			t.Errorf("ascii %v: the report shows %d kinds of line, want 5: %v", ascii, len(looks), looks)
+		}
+	}
+}
+
+// Group labels, and the lines that count drafts, open proposals, workers
+// running or the tasks a group leaves out, are faint. No other line shows a
+// faint cell: not a task, a goal or a project heading, not what waits on the
+// user (PRs to review, memory suggestions), and not a warning (read-only,
+// paused, workers full, a count crew can't make). With colour and at the ASCII
+// profile.
+func TestLiveStatusQuietensOnlyTheQuietLines(t *testing.T) {
+	warnings := crowdedReport(t)
+	warnings.NoneDispatch = true
+	p := &warnings.Projects[slices.IndexFunc(warnings.Projects, func(p projectReport) bool { return p.Name == "p" })]
+	p.Waiting.MemoryUnread = errors.New("p's ledger isn't migrated")
+	quiet := []string{"workers running: 1/3", "1 draft(s)", "open proposals in p", "… ("}
+	loud := []string{"to review in p", "memory suggestions in p: 1", "memory suggestions in p: can't count them", "read-only", "workers running: 1/3: full, nothing dispatches", "p  paused"}
+	for _, ascii := range []bool{false, true} {
+		seen := map[string]bool{}
+		for _, r := range []statusReport{crowdedReport(t), warnings} {
+			m := liveOn(r)
+			openAll(m)
+			m.Update(tea.WindowSizeMsg{Width: 120, Height: 200})
+			for _, l := range m.shown {
+				faint := 0
+				for _, c := range cellsWithLooks(l.drawn[0], ascii) {
+					if c.text != " " && strings.Contains(c.look, "faint") {
+						faint++
+					}
+				}
+				startsWith := func(heads []string) bool {
+					i := slices.IndexFunc(heads, func(h string) bool { return strings.HasPrefix(l.head, h) })
+					if i >= 0 {
+						seen[heads[i]] = true
+					}
+					return i >= 0
+				}
+				seen[lineKindOf(l)] = true
+				switch look, _ := headLook(m, l, ascii); {
+				case lineKindOf(l) == "group label" || startsWith(quiet) && !startsWith(loud):
+					if !strings.Contains(look, "faint") {
+						t.Errorf("ascii %v: %q isn't faint: %q", ascii, l.head, look)
+					}
+				case faint > 0:
+					t.Errorf("ascii %v: %q shows %d faint cells", ascii, l.head, faint)
+				}
+				startsWith(loud)
+			}
+		}
+		for _, want := range slices.Concat(quiet, loud, []string{"task", "goal", "project heading", "group label"}) {
+			if !seen[want] {
+				t.Errorf("ascii %v: the reports show no line %q", ascii, want)
+			}
+		}
+	}
+}
+
 // squeezed is s without its spaces, to compare a value with the same value
 // wrapped onto more than one line.
 func squeezed(s string) string { return strings.ReplaceAll(s, " ", "") }
@@ -730,7 +1088,7 @@ func TestLiveStatusShowsEveryFieldAtAnyWidth(t *testing.T) {
 	// and only an ID wider than the screen is cut.
 	m.Update(tea.WindowSizeMsg{Width: 12, Height: 200})
 	for id, want := range map[string]string{"010-parent": "▾ 010-parent", "goal 001-launch": "▾ goal 001-…"} {
-		if got := m.shown[lineOf(m, id)].drawn[0]; got != want {
+		if got := uncolored(m.shown[lineOf(m, id)].drawn[0]); got != want {
 			t.Errorf("at width 12, %s's card starts %q, want %q", id, got, want)
 		}
 	}
