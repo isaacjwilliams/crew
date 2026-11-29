@@ -156,8 +156,9 @@ Tasks  (TASK = id, number like 7, unique substring, "#<pr-number>", or file path
                                    dispatched waits for. A goal's tasks are grouped,
                                    the next ones in dispatch order; stacked tasks are
                                    listed under their parent. An open PR's row says
-                                   the look it needs, and each project ends with its
-                                   PRs to review, cheapest look first. For one
+                                   the look it needs. Above the projects come each
+                                   one's PRs to review, cheapest look first, then its
+                                   memory suggestions and open proposals. For one
                                    project, it ends with what's waiting on you in the
                                    others. In a terminal it stays open, as a tree
                                    you can fold, and keeps itself up to date;
