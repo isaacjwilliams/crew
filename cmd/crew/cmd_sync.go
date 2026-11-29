@@ -11,7 +11,7 @@ import (
 // project or all of them. A project it can't load, with no clone here say, holds
 // up no other: sync names it, skips it, and exits 1 once it has synced the rest.
 func cmdSync(c *Crew, args []string) error {
-	if err := need("gh"); err != nil {
+	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
 	quiet, all, proj := false, false, ""
@@ -62,7 +62,7 @@ func cmdSync(c *Crew, args []string) error {
 			}
 			pr := t.PR()
 			if pr == "" && t.Branch() != "" {
-				if pr = prOfBranch(p.Repo(), t.Branch()); pr != "" {
+				if pr = p.prOfBranch(t.Branch()); pr != "" {
 					t.Set("pr", pr)
 					changed = true
 					say("%s: found PR %s", t.ID(), pr)
@@ -71,7 +71,7 @@ func cmdSync(c *Crew, args []string) error {
 			if pr == "" {
 				continue
 			}
-			onGitHub, err := readPR(p.Repo(), pr)
+			onGitHub, err := p.readPR(pr)
 			if err != nil {
 				warn("%s: couldn't read %s", t.ID(), pr)
 				continue

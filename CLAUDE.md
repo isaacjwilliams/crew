@@ -29,7 +29,7 @@ The README's pitch rests on these principles in particular:
 - **Don't touch `~/crew` or `~/agent-work`.** They hold live task state and unmerged work.
 - **Don't run this checkout's `bin/crew` outside the tests.** It would take this checkout as its home (or the real `~/crew`, when `CREW_HOME` is set) and write a ledger there. Exercise the Go code through the tests (`tests/run.sh`, `go test ./...`).
 - **Never push a tag or create a release** unless the user asks: a pushed `v*` tag publishes a release that every home upgrades to.
-- **Never start real model sessions** (`claude -p`, `claude --bg`, `claude --agent …`) to test changes. The tests use stubs in `tests/stubs/`. `claude plugin validate` is fine: it's static.
+- **Never start real model sessions** (`claude -p`, `claude --bg`, `claude --agent …`) to test changes. The shell suites use stubs in `tests/stubs/`; Go tests use them too, or the fakes in `cmd/crew/fakes_test.go`. `claude plugin validate` is fine: it's static.
 
 ## Verify every change
 

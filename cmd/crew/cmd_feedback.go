@@ -47,9 +47,16 @@ func (c *Crew) ghLogin() (string, error) {
 	return c.login, nil
 }
 
+// gh is the GitHub CLI, run in the project's clone, which tells it the repo.
+func (p *Project) gh(args ...string) *exec.Cmd {
+	cmd := exec.Command("gh", args...)
+	cmd.Dir = p.Repo()
+	return cmd
+}
+
 // prOfBranch finds the URL of the PR whose head is branch, or nothing.
-func prOfBranch(repo, branch string) string {
-	out, _ := ghQuiet(repo, "pr", "list", "--head", branch, "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
+func (p *Project) prOfBranch(branch string) string {
+	out, _ := p.tools.output(p.gh("pr", "list", "--head", branch, "--state", "all", "--json", "url", "--jq", ".[0].url // empty"))
 	return strings.TrimSpace(string(out))
 }
 
@@ -206,7 +213,7 @@ func cmdFeedback(c *Crew, args []string) error {
 	repo := p.Repo()
 	pr := t.PR()
 	if pr == "" {
-		if pr = prOfBranch(repo, t.Branch()); pr == "" {
+		if pr = p.prOfBranch(t.Branch()); pr == "" {
 			return fail("%s has no PR yet", t.ID())
 		}
 	}

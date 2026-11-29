@@ -70,6 +70,24 @@ func TestAWorkingJobWhoseTurnEnded(t *testing.T) {
 	}
 }
 
+// Stopping jobs waits about 10 seconds in all for their processes to close,
+// then gives up on those still open.
+func TestStopJobsGivesUpAfterTenSeconds(t *testing.T) {
+	onlyGitOnPath(t)
+	fakes := newFakes(t)
+	fakes.claude.Jobs = []fakeJob{
+		{ID: "stops", State: "done", Status: "idle", SessionID: "stops-s", Open: true},
+		{ID: "stuck", State: "done", Status: "idle", SessionID: "stuck-s", Open: true, Stuck: true},
+	}
+	c := &Crew{Home: t.TempDir(), tools: tools{fake: fakes}}
+	if open := c.stopJobs([]string{"stops", "stuck"}); !slices.Equal(open, []string{"stuck"}) {
+		t.Errorf("stopJobs left %q open, want stuck alone", open)
+	}
+	if fakes.slept != 10*time.Second {
+		t.Errorf("stopJobs waited %v, want 10s", fakes.slept)
+	}
+}
+
 func TestAWorkerWithoutAModelOrEffortLaunchesAsBefore(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	c := &Crew{Home: t.TempDir()}

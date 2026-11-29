@@ -40,7 +40,7 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 		}
 		return nil
 	case "worktrunk":
-		if err := need("wt"); err != nil {
+		if err := p.tools.need("wt"); err != nil {
 			return err
 		}
 		args := []string{"switch", "--no-cd", "--format", "json", "--config-set", "worktree-path=" + jsonString(wt)}
@@ -56,7 +56,7 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 		fmt.Fprintf(out, "Creating %s with Worktrunk (hook output: %s)\n", wt, logf)
 		cmd := exec.Command("wt", append(append([]string{"-C", p.Repo()}, args...), branch)...)
 		cmd.Stderr = log
-		said, err := cmd.Output()
+		said, err := p.tools.output(cmd)
 		if err != nil {
 			return fail("wt couldn't create the worktree (full output in %s). If its hooks need approval, run 'wt config approvals add' in %s. It ended:\n%s", logf, p.Repo(), strings.Join(lastLines(logf, 15), "\n"))
 		}
