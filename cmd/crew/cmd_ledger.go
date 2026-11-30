@@ -301,7 +301,7 @@ func cmdSet(c *Crew, args []string) error {
 	case key == "status" && isProposal(f): // a proposal has no go-ahead to end
 		err = d.setStatus(value)
 	case key == "status":
-		err = Task{d}.SetStatus(Status(value))
+		err = Task{d}.SetStatus(Status(value), "crew set")
 	default:
 		err = d.Set(key, value)
 	}

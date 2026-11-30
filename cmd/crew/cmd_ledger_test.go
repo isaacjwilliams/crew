@@ -57,7 +57,7 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 	}
 	handOver := func() {
 		t.Helper()
-		if err := task.SetStatus(PROpen); err != nil {
+		if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
 			t.Fatal(err)
 		}
 	}

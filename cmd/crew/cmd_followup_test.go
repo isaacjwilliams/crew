@@ -260,7 +260,7 @@ func TestFollowupNoteHandsANeedsInputTaskBack(t *testing.T) {
 			f.workers("done", false)
 			task := f.task(t, "status: pr-open")
 			for _, s := range []Status{askedIn, NeedsInput} {
-				if err := task.SetStatus(s); err != nil {
+				if err := task.SetStatus(s, "crew set"); err != nil {
 					t.Fatal(err)
 				}
 			}

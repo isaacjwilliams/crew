@@ -35,14 +35,15 @@ type Record struct {
 	At time.Time `json:"at"`
 	By string    `json:"by"` // the crew command that wrote it
 
-	ToLearn   *ToLearn   `json:"to_learn,omitempty"`
-	Learned   *Learned   `json:"learned,omitempty"`
-	Suggested *Suggested `json:"suggested,omitempty"`
-	Kept      *Kept      `json:"kept,omitempty"`
-	Declined  *Declined  `json:"declined,omitempty"`
-	Question  *Question  `json:"question,omitempty"`
-	Answered  *Answered  `json:"answered,omitempty"`
-	Concluded *Concluded `json:"concluded,omitempty"`
+	ToLearn   *ToLearn       `json:"to_learn,omitempty"`
+	Learned   *Learned       `json:"learned,omitempty"`
+	Suggested *Suggested     `json:"suggested,omitempty"`
+	Kept      *Kept          `json:"kept,omitempty"`
+	Declined  *Declined      `json:"declined,omitempty"`
+	Question  *Question      `json:"question,omitempty"`
+	Answered  *Answered      `json:"answered,omitempty"`
+	Concluded *Concluded     `json:"concluded,omitempty"`
+	Status    *StatusChanged `json:"status,omitempty"`
 }
 
 // ToLearn adds an item to a draft's Still to learn: something its objective or
@@ -111,6 +112,13 @@ type Answered struct {
 // stands.
 type Concluded struct {
 	Conclusion string `json:"conclusion"`
+}
+
+// StatusChanged records that a task's status changed to To. Task.SetStatus
+// writes one for every change, so a task's records hold its status history
+// (StatusHistory).
+type StatusChanged struct {
+	To Status `json:"to"`
 }
 
 // newRecord is a record by the command `by`, with an ID no other record in
@@ -281,7 +289,7 @@ func (r Record) check() error {
 		return errors.New("a record needs an id, an at and a by")
 	}
 	payloads := 0
-	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.Answered != nil, r.Concluded != nil} {
+	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.Answered != nil, r.Concluded != nil, r.Status != nil} {
 		if set {
 			payloads++
 		}
@@ -306,6 +314,8 @@ func (r Record) check() error {
 		return r.Question.check()
 	case r.Answered != nil && (r.Answered.Question == "" || strings.TrimSpace(r.Answered.Text) == ""):
 		return errors.New("an answered record needs its question and its text")
+	case r.Status != nil && !slices.Contains(taskStatuses, r.Status.To):
+		return fmt.Errorf("a status record needs a task's status, not %q", r.Status.To)
 	}
 	return nil
 }
@@ -357,8 +367,10 @@ func (d Doc) AddRecords(rs ...Record) error {
 // records, and format 2 memory suggestions; before, they were checkboxes in the
 // task file and in memory-suggestions.md, which crew migrate moves into records.
 // Format 3 keeps spikes' conclusions in records too; crew migrate records each
-// spike's from its report. crew project add writes the file for a new project.
-const ledgerFormat = 3
+// spike's from its report. Format 4 keeps each task's status history in
+// records; crew migrate records it from the task's Log. crew project add writes
+// the file for a new project.
+const ledgerFormat = 4
 
 func ledgerFormatPath(projectDir string) string { return filepath.Join(projectDir, "ledger-format") }
 

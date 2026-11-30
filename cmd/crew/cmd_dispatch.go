@@ -49,6 +49,9 @@ func cmdDispatch(c *Crew, args []string) error {
 	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
 		return err
 	}
+	if err := t.canRecordStatus(); err != nil {
+		return fail("not dispatching %s, since crew can't record that it's working: %v", t.ID(), err)
+	}
 	base := t.Base()
 	if base == "" {
 		base = p.DefaultBranch()
@@ -121,7 +124,9 @@ func cmdDispatch(c *Crew, args []string) error {
 		return err
 	}
 	l.record(t.Doc)
-	t.SetStatus(Working)
+	if err := t.SetStatus(Working, "crew dispatch"); err != nil {
+		warn("%s's worker started, but crew couldn't record that it's working: %v", t.ID(), err)
+	}
 	t.Touch()
 	t.Log(fmt.Sprintf("dispatched: worker %s (session %s) in %s on %s", l.job, orUnknown(l.session), wt, branch))
 	c.commit("dispatch " + p.Name + "/" + t.ID())

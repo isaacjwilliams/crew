@@ -71,6 +71,7 @@ func TestRecordsRefuseWhatTheyCantRead(t *testing.T) {
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":" "}}`:                                            "needs its text",
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","learned":{"item":"aaaaaaaa","answer":""}}`:                          "needs its item and its answer",
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","concluded":{"conclusion":" "}}`:                                     "a concluded record needs its conclusion",
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","status":{"to":"accepted"}}`:                                         `a status record needs a task's status, not "accepted"`,
 		`{"id":"bbbbbbbb","by":"crew x","to_learn":{"text":"Q"}}`:                                                                        "needs an id, an at and a by",
 		`{"id":"aaaaaaaa","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"}}`:                                            "already taken",
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","learned":{"item":"cccccccc","answer":"A"}}`:                         "settles cccccccc, which no line adds",

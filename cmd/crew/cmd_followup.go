@@ -147,12 +147,16 @@ func (c *Crew) followup(t Task, with followupWith) (followupSent, error) {
 	t.Set("interrupted", "")
 	// Word of a pause alone leaves the status as the worker last set it: a pause
 	// can land after it set pr-open.
+	next := t.Status()
 	switch {
 	case newRound:
-		t.SetStatus(AddressingFeedback)
-	case with.note != "" && !t.Status().WorkersTurn():
+		next = AddressingFeedback
+	case with.note != "" && !next.WorkersTurn():
 		// A note hands a task that waits on you back to its worker.
-		t.SetStatus(backToWorker(t))
+		next = backToWorker(t)
+	}
+	if err := t.SetStatus(next, "crew followup"); err != nil {
+		c.warn("%s's worker has it, but crew couldn't record that the task is %s: %v", t.ID(), next, err)
 	}
 	t.Touch()
 	msg := fmt.Sprintf("followup (%s): worker %s", l.mode, l.job)
@@ -194,6 +198,10 @@ func (c *Crew) followupRefusal(p *Project, t Task, as Agents) error {
 	// worker, so "resume the project" or "wait for it" would be bad advice.
 	if st := t.Status(); st.Finished() {
 		return fail("%s is %s; not resuming its worker", t.ID(), st)
+	}
+	// A followup may move the task to its worker's turn, which it records.
+	if err := t.canRecordStatus(); err != nil {
+		return fail("not sending %s's worker anything, since crew can't record the status it moves to: %v", t.ID(), err)
 	}
 	if err := refuseIfPaused(p); err != nil {
 		return err
@@ -331,6 +339,9 @@ func cmdRestack(c *Crew, args []string) error {
 	}
 	if err := refuseIfPaused(p); err != nil {
 		return err
+	}
+	if err := t.canRecordStatus(); err != nil {
+		return fail("not restacking %s, since crew can't record that it's working: %v", t.ID(), err)
 	}
 	// On a machine the task moved to, its branch may be on origin only.
 	if _, err := c.ensureWorktree(p, t); err != nil {
@@ -492,7 +503,9 @@ func (c *Crew) startRestack(p *Project, t Task, note, onto, retargetTo string) e
 	if retargetTo != "" {
 		t.Set("retarget_sent", retargetTo)
 	}
-	t.SetStatus(Working)
+	if err := t.SetStatus(Working, "crew restack"); err != nil {
+		warn("%s's restack is sent, but crew couldn't record that it's working: %v", t.ID(), err)
+	}
 	t.Touch()
 	t.Log(fmt.Sprintf("restack: fresh worker %s on %s — %s", l.job, restackModel, note))
 	c.commit("restack " + p.Name + "/" + t.ID())
@@ -649,7 +662,9 @@ func cmdSettle(c *Crew, args []string) error {
 	// had before: its worker's turn, or pr-open when tick marked a handed-over
 	// task needs-input.
 	if t.Status() == NeedsInput && t.OpenQuestions() == 0 {
-		t.SetStatus(statusBeforeNeedsInput(t))
+		if err := t.SetStatus(statusBeforeNeedsInput(t), "crew settle"); err != nil {
+			return err
+		}
 	}
 	t.Log(nudgeSettled + by)
 	t.Touch()

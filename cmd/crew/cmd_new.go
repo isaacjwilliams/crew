@@ -274,7 +274,9 @@ func cmdReady(c *Crew, args []string) error {
 	if st := t.Status(); st != Draft && st != Ready {
 		return fail("task is '%s', not draft", st)
 	}
-	t.SetStatus(Ready)
+	if err := t.SetStatus(Ready, "crew ready"); err != nil {
+		return err
+	}
 	t.Touch()
 	c.commit("ready " + t.ID())
 	fmt.Println("ready: " + t.ID())
@@ -315,7 +317,9 @@ func cmdHandOver(c *Crew, args []string) error {
 	if err := check(); err != nil {
 		return err
 	}
-	t.SetStatus(rules.handedOver)
+	if err := t.SetStatus(rules.handedOver, "crew hand-over"); err != nil {
+		return err
+	}
 	t.Touch()
 	t.Log("handed over")
 	if inWorkerOrGoalLead() {
@@ -357,7 +361,7 @@ func cmdCheckBase(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	if err := c.refuseOffBase(p, t, onGitHub, parentOnGitHub, "carry on"); err != nil {
+	if err := c.refuseOffBase(p, t, onGitHub, parentOnGitHub, "crew check-base", "carry on"); err != nil {
 		return err
 	}
 	fmt.Println("nothing to move: carry on")
@@ -404,7 +408,7 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 		// Before the PR check: a worker whose parent merged can't open its PR on
 		// the parent's branch once GitHub has deleted it.
 		if first {
-			if err := c.refuseOffBase(p, t, onGitHub, parentOnGitHub, "hand over again"); err != nil {
+			if err := c.refuseOffBase(p, t, onGitHub, parentOnGitHub, "crew hand-over", "hand over again"); err != nil {
 				return err
 			}
 		}
@@ -486,10 +490,10 @@ func fetchOrigin(repo string) error {
 //
 // It first records what onGitHub and parentOnGitHub say, as crew sync would:
 // the PRs of the task and its parent, read before the lock (readTaskPRs), or
-// nil when there was none to read. afterRetarget is what the worker does once a
-// retarget is all it had to run, such as "hand over again". Call it with the
-// lock held.
-func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR, afterRetarget string) error {
+// nil when there was none to read, as the crew command `by`. afterRetarget is
+// what the worker does once a retarget is all it had to run, such as "hand over
+// again". Call it with the lock held.
+func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR, by, afterRetarget string) error {
 	idx, repo := c.branches(p.Name), p.Repo()
 	parent, stacked := idx.parentOf(t)
 	// crew sync may not have looked since the worker opened or moved its PR,
@@ -497,7 +501,11 @@ func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHu
 	// branch off base_sha.
 	changed := onGitHub != nil && onGitHub.record(t)
 	if stacked && parentOnGitHub != nil {
-		recorded, merged := parentOnGitHub.record(parent), parentOnGitHub.noteMerge(parent)
+		recorded := parentOnGitHub.record(parent)
+		merged, err := parentOnGitHub.noteMerge(parent, by)
+		if err != nil {
+			return fail("%s merged, but crew can't record it: %v", parent.ID(), err)
+		}
 		changed = changed || recorded || merged
 	}
 	if stacked && noteBaseSHA(t, parent, repo) {
