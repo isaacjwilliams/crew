@@ -263,7 +263,7 @@ func (c *Crew) goalInFlight(g Goal) int {
 // followup sends them to the goal lead.
 type workerAsks struct {
 	text string   // the items' first lines without comments, which questions_routed sums
-	ids  []string // the items' questions, each read from its line as written
+	ids  []string // the IDs in the items' question markers; an item written before crew ask has none
 }
 
 // sum is the checksum questions_routed keeps of the questions sent.
@@ -284,7 +284,9 @@ func workerQuestions(ls []string) workerAsks {
 			continue
 		}
 		qs = append(qs, l)
-		// An item whose words open a comment has its marker inside it.
+		// The marker ends the item's first line, so when the item's words open
+		// a comment, uncommented drops the marker too: read it from the line as
+		// written, which uncommented keeps at the same index.
 		if id := itemQuestion(strings.TrimRight(written[i], " \t")); id != "" {
 			w.ids = append(w.ids, id)
 		}
@@ -420,6 +422,8 @@ func (c *Crew) goalFollowup(g Goal) error {
 	g.Touch()
 	g.Log(fmt.Sprintf("followup (%s): goal lead %s", l.mode, l.job))
 	for _, r := range routed {
+		// questions_routed decides what goes next time; the routed records only
+		// keep when each question went, so failing to write them doesn't stop it.
 		r.task.Set("questions_routed", r.questions.sum())
 		if err := r.task.recordRouted(r.questions.ids); err != nil {
 			warn("%s: can't record that its questions were sent to the goal lead: %v", r.task.ID(), err)
