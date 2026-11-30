@@ -1080,6 +1080,45 @@ func TestMigrateQuestionsHandsOnWhatWaitedAtTheNote(t *testing.T) {
 	}
 }
 
+// The migration settles a ticked or removed item's question at its own time,
+// which says nothing of when the item was ticked or removed. So the question
+// still waited at a note from the migration's own minute, or from a later
+// clock time on a machine further east.
+func TestMigrateQuestionsSettlesAfterEveryNote(t *testing.T) {
+	note := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.Local) }
+	records := []Record{
+		{ID: "11111111", At: day(1), By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header?"}},
+		{ID: "22222222", At: day(3), By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"}},
+	}
+	log := "## Log\n- 2026-11-30 12:00 — For the user: the header is theirs.\n"
+	items := map[string]string{
+		"ticked":  "- [x] Which header? (question 11111111)\n- [ ] Which port? (question 22222222)\n\n",
+		"removed": "- [ ] Which port? (question 22222222)\n\n",
+	}
+	nows := map[string]time.Time{
+		"in the note's minute":                    note.Add(30 * time.Second),
+		"an hour behind the clock that logged it": note.Add(-time.Hour),
+	}
+	for settled, items := range items {
+		for when, now := range nows {
+			before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" + items + log
+			task, _ := migratedTask(t, before, records, now)
+			questions, err := task.Questions()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, q := range questions {
+				got = append(got, q.ID+" waits on "+q.WaitsOn())
+			}
+			if want := []string{"11111111 waits on user", "22222222 waits on goal-lead"}; !slices.Equal(got, want) {
+				t.Errorf("%s, migrated %s: got %q; want the note on the question the migration settled, %q", settled, when, got, want)
+			}
+		}
+	}
+}
+
 // A Log line has the clock time where it was written, and no time zone. It's
 // matched with the records crew wrote with it at their own clock time, so a
 // machine that has changed time zone since adds nothing they stand for.

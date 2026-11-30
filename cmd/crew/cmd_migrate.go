@@ -739,9 +739,12 @@ func onlyInTheLog(q Item) bool {
 
 // waitedAt says whether the question still waited on who it was asked of at
 // the time at, a Log line's: nobody had settled it or handed it on by then.
-// The migration settles at its own time, after every Log line.
+// The migration's own settles say nothing of when the item was settled, so
+// they come after every Log line.
 func waitedAt(q Item, at time.Time) bool {
-	return !slices.ContainsFunc(slices.Concat(q.Settled, q.HandedOn), func(r Record) bool { return !asLogged(r.At).After(at) })
+	by := func(r Record) bool { return !asLogged(r.At).After(at) }
+	settledBy := func(r Record) bool { return r.By != "crew migrate" && by(r) }
+	return !slices.ContainsFunc(q.Settled, settledBy) && !slices.ContainsFunc(q.HandedOn, by)
 }
 
 // withMarkers is the task file's lines with each item's question's marker at
