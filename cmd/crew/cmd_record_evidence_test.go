@@ -160,3 +160,38 @@ func TestEvidenceRecordsNeedNoMigrate(t *testing.T) {
 		t.Errorf("records = %+v; want the item to learn, the evidence and the security review", records)
 	}
 }
+
+// Until hand-over decides from the records, it decides from the prose under
+// ## Evidence alone: evidence and a security review recorded through crew
+// count for nothing.
+func TestHandOverDecidesFromEvidenceProse(t *testing.T) {
+	f, task, sha := evidenceCrew(t)
+	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
+	for _, n := range []string{"1", "2"} {
+		if err := cmdRecordEvidence(f.Crew, []string{testTask, n, "--on", sha, "--ran", "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cmdRecordEvidence(f.Crew, []string{testTask, "3", "--on", sha, "--not-run", "Needs a browser. To try: open it."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdRecordSecurityReview(f.Crew, []string{testTask, "Nothing found."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "evidence missing for acceptance criteria 1, 2, 3 of 3") {
+		t.Fatalf("hand-over with evidence recorded through crew alone = %v; want it refused for missing evidence", err)
+	}
+	short := sha[:7]
+	if err := task.AppendToSection(evidenceHeading, "### 1. It pages. (on "+short+")\nok\n\n### 2. It sorts. (on "+short+")\nok\n\n### 3. User check: it looks right. (on "+short+")\nTo try: open it.\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "high risk: run /security-review") {
+		t.Fatalf("hand-over with its security review recorded through crew alone = %v; want it refused for the security review", err)
+	}
+	if err := task.AppendToSection(evidenceHeading, securityReview+"\nNothing found.\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Errorf("hand-over with prose evidence and security review = %v; want it handed over", err)
+	}
+}
