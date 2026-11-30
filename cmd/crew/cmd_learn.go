@@ -139,7 +139,7 @@ func shownTask(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.Join(withConclusion(t, withQuestions(t, withLearning(t, ls))), "\n") + "\n", nil
+	return strings.Join(withStatusHistory(t, withConclusion(t, withQuestions(t, withLearning(t, ls)))), "\n") + "\n", nil
 }
 
 // withLearning is the task file's lines with its still-to-learn items from its
@@ -220,6 +220,32 @@ func withConclusion(t Task, ls []string) []string {
 		at = len(ls)
 	}
 	return slices.Insert(ls, at, "## Conclusion", body, "")
+}
+
+// withStatusHistory gives the task's status history a section of its own,
+// ## Status history, just before the Log: each status it changed to, with when
+// and by which command. When crew can't read the records, the section says why.
+// In a project not yet migrated, the Log is all the history there is, and a
+// task with no history has no section.
+func withStatusHistory(t Task, ls []string) []string {
+	var body []string
+	history, unread := t.StatusHistory()
+	switch {
+	case errors.Is(unread, errNotMigrated):
+		return ls
+	case unread != nil:
+		body = []string{"crew can't read the status history: " + unread.Error()}
+	case len(history) == 0:
+		return ls
+	}
+	for _, r := range history {
+		body = append(body, fmt.Sprintf("- %s (%s)", r.Status.To, stamp(r)))
+	}
+	at := slices.Index(ls, "## Log")
+	if at < 0 {
+		at = len(ls)
+	}
+	return slices.Insert(ls, at, slices.Concat([]string{"## Status history"}, body, []string{""})...)
 }
 
 // learnLines are the items as Markdown: a checkbox, ticked once the item is

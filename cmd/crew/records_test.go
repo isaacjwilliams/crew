@@ -349,6 +349,40 @@ func TestShownTask(t *testing.T) {
 	}
 }
 
+// crew show gives the task's status history its own section, just before the
+// Log, oldest change first.
+func TestShownTaskStatusHistory(t *testing.T) {
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	task := learnTask(t, "# A\n\n## Plan\n\n## Log\n- x\n")
+	if err := task.AddRecords(
+		Record{ID: "bbbbbbbb", At: at.Add(time.Hour), By: "crew hand-over", Status: &StatusChanged{PROpen}},
+		Record{ID: "aaaaaaaa", At: at, By: "crew dispatch", Status: &StatusChanged{Working}},
+		Record{ID: "cccccccc", At: at, By: "crew to-learn", ToLearn: &ToLearn{"Q?"}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	got, err := shownTask(task.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "## Status history\n- working (2026-11-25 10:00 by crew dispatch)\n- pr-open (2026-11-25 11:00 by crew hand-over)\n\n## Log\n- x\n"
+	if !strings.HasSuffix(got, want) {
+		t.Errorf("shownTask =\n%s\nwant it to end\n%s", got, want)
+	}
+
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := shownTask(task.Path); strings.Contains(got, "## Status history") {
+		t.Errorf("shownTask in a project not yet migrated =\n%s\nwant no status history: its Log is the history there", got)
+	}
+	writeLedgerFormat(task.projectDir())
+	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
+	if got, _ := shownTask(task.Path); !regexp.MustCompile("\n## Status history\ncrew can't read the status history: 001-a.records.jsonl:1: not a record crew can read[^\n]*\n\n## Log\n").MatchString(got) {
+		t.Errorf("shownTask with an unreadable records file =\n%s\nwant the section to say so", got)
+	}
+}
+
 // crew show gives each question's record under its item: what it's about, who
 // asked it and when, and who it waits on or what settled it. A line with no
 // record is shown as written, and a question whose item was ticked or removed

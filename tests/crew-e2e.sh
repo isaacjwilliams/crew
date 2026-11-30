@@ -3577,5 +3577,8 @@ check "every task's status records follow the status lines in its Log, made by e
 sum=$(cksum <"${DT%.md}.records.jsonl")
 for line in "status → pr-open" "PR merged" "dispatched: worker 01234567" "followup (resume): worker 01234567"; do crew log "$DT" "$line"; done
 check "a crew log line that reads like crew's own changes no status" '[[ $(cksum <"${DT%.md}.records.jsonl") == "$sum" && $(crew get "$DT" status) == working ]]'
+sh=$(crew show "$DT")
+check "show gives the task's status history, oldest change first, just before its Log" \
+  '[[ $sh == *"$NL## Status history$NL- ready ("*" by crew ready)$NL- working ("*" by crew dispatch)$NL$NL## Log$NL"* ]]'
 
 summary crew-e2e
