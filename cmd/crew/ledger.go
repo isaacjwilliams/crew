@@ -1039,9 +1039,10 @@ func (t Task) AutomatedReviews() []AutomatedReview {
 }
 
 // readSeverity takes the finding's severity and its labels from the rest of
-// its "- Agreed severity:" line. The labels come before the severity
-// ("split: held at pre-existing: must fix, …") and notes may follow it
-// ("should fix (lowered from must fix: …)").
+// its "- Agreed severity:" line, which reads "[flipped: ][split: held at ]
+// [pre-existing: ]<severity>[<notes>]": each label is optional, but they come
+// in that order. Notes may follow the severity ("should fix (lowered from must
+// fix: …)"). A later line replaces what an earlier one read.
 func (f *Finding) readSeverity(line string) {
 	line, f.Flipped = strings.CutPrefix(line, "flipped: ")
 	line, f.Split = strings.CutPrefix(line, "split: held at ")
@@ -1059,25 +1060,27 @@ func (f *Finding) readSeverity(line string) {
 // "- Outcome:" line. Its kind is the first words ("left for the user:
 // pre-existing, …" is OutcomeLeftForUser, say), and a repeat names the review
 // it's still open from ("left for the user: still open from review <N>"). The
-// worker adds the user's decision after what it first wrote ("left for the
-// user: …; decided by the user: no change"), and may add what it did next,
-// "…, fixed in <sha>", so the decision isn't always last.
+// worker adds the user's decision after what it first wrote, and may add what
+// it did next ("left for the user: …; decided by the user: take it, fixed in
+// <sha>"), so the decision can be anywhere after the kind. A later line
+// replaces what an earlier one read.
 func (f *Finding) readOutcome(line string) {
-	f.Outcome = OutcomeOther
-	if line == "" {
-		f.Outcome = OutcomeOpen
-	}
-	for _, o := range outcomes {
-		if strings.HasPrefix(line, string(o)) {
-			f.Outcome = o
-			break
-		}
-	}
 	f.StillOpenFrom = 0
 	if from, ok := strings.CutPrefix(line, string(OutcomeLeftForUser)+": still open from review "); ok {
 		f.StillOpenFrom = atoiOr0(from)
 	}
 	f.Decided = strings.Contains(line, "; decided by the user")
+	if line == "" {
+		f.Outcome = OutcomeOpen
+		return
+	}
+	f.Outcome = OutcomeOther
+	for _, o := range outcomes {
+		if strings.HasPrefix(line, string(o)) {
+			f.Outcome = o
+			return
+		}
+	}
 }
 
 // reviewedRange reads the rest of a review's Range line: the fork point of the
@@ -1152,7 +1155,7 @@ const (
 	OutcomeWithdrawn   Outcome = "withdrawn"         // withdrawn in round <n>
 	OutcomeNotADefect  Outcome = "not a defect"      // not a defect: <evidence>
 	OutcomeLeftForUser Outcome = "left for the user" // left for the user[: <reason>]
-	OutcomeOpen        Outcome = ""                  // nothing yet
+	OutcomeOpen        Outcome = ""                  // nothing yet: the zero value, so a finding with no Outcome line is open
 	OutcomeOther       Outcome = "other"             // a form crew doesn't know (not a prefix)
 )
 
@@ -1160,8 +1163,8 @@ const (
 var outcomes = []Outcome{OutcomeFixed, OutcomeProposal, OutcomeRecorded, OutcomeWithdrawn, OutcomeNotADefect, OutcomeLeftForUser}
 
 // StillOpen: the finding repeats one an earlier review left for the user,
-// which the user hadn't decided when this review ran. It stays true once the
-// user decides it: that's Decided.
+// which the user hadn't decided when this review ran (StillOpenFrom names it).
+// It stays true once the user decides it: that's Decided.
 func (f Finding) StillOpen() bool { return f.StillOpenFrom > 0 }
 
 // SetAside: the worker judged the finding not a defect, either settling a
