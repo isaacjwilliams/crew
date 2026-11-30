@@ -210,8 +210,9 @@ func (r Record) adds() string {
 }
 
 // names is the ID of the record this one names, and that record's kind: the
-// item it settles, a finding's review, or the review a review replaces. what is
-// "" for a record that names none.
+// item it settles, a finding's review, or the review a review replaces. It
+// covers every record settles does and more, so readRecords checks each name
+// with it. what is "" for a record that names none.
 func (r Record) names() (id, what string) {
 	switch {
 	case r.Finding != nil:

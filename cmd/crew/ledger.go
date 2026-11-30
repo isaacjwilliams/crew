@@ -956,7 +956,9 @@ func (t Task) NewestReview() int {
 // recorded, from its heading, the commits it reviewed, the reviewers that ran it
 // and those that didn't report, and each finding. It is also the payload of an
 // automated_review record (cmd_automated_review.go), which holds the review
-// without its findings: each is a record of its own.
+// without its findings: each is a record of its own. The text gives fewer
+// facts than the records: no reviewers but a failed Claude reviewer, and no
+// finding count.
 type AutomatedReview struct {
 	Number int       `json:"number"`
 	At     time.Time `json:"-"`

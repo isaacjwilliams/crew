@@ -71,7 +71,11 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 	switch {
 	case review.Number == newest+1:
 	case recorded != nil && review.Number == recorded.AutomatedReview.Number:
+		// The skill is recording the newest review again, after it stopped
+		// before writing the text: this record takes the old one's place.
 		review.Replaces = recorded.ID
+	case recorded != nil:
+		return fail("%s's next automated review is %d, or %d again to record it anew, not %d", t.ID(), newest+1, recorded.AutomatedReview.Number, review.Number)
 	default:
 		return fail("%s's next automated review is %d, not %d", t.ID(), newest+1, review.Number)
 	}
@@ -97,7 +101,7 @@ func reviewerNames(list string) []string {
 // IDs, refusing any it can't resolve, and a range that isn't commits of branch:
 // fork comes first, then from, then head, which branch holds, with at least
 // one commit from from to head.
-func branchRange(repo, branch, from, fork, head string) (string, string, string, error) {
+func branchRange(repo, branch, from, fork, head string) (fromID, forkID, headID string, err error) {
 	ids := map[string]string{}
 	for _, rev := range []string{from, fork, head} {
 		id, _ := git(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
@@ -184,8 +188,10 @@ func newestReview(records []Record) *Record {
 
 // recordedReviews are the automated reviews in records, in the order they were
 // recorded, each with its findings: the same reviews Task.AutomatedReviews
-// reads from the text, but for the worker's outcomes. A review recorded anew
-// stands in for the one it replaces. A merge may put a record before the one it
+// reads from the text, without the worker's outcomes, which aren't recorded
+// yet. Only the tests read them for now, to show the records agree with the
+// text; crew decides from them once it stops reading the text. A review
+// recorded anew stands in for the one it replaces. A merge may put a record before the one it
 // names, so each kind is read in a pass of its own.
 func recordedReviews(records []Record) []AutomatedReview {
 	replaced := map[string]bool{}
@@ -239,8 +245,9 @@ func (r AutomatedReview) check() error {
 }
 
 // check says what's missing from a finding record or wrong with it. Its labels
-// go with a severity it's held at, and flipped goes alone: SKILL.md step 7 puts
-// a flipped finding's other labels on its Verdict line.
+// go only with a severity a reviewer holds it at. Flipped goes alone, since a
+// flipped finding's severity line names only its severity now and before
+// (SKILL.md step 7 puts its other labels on its Verdict line).
 func (f Finding) check() error {
 	switch {
 	case f.Review == "" || f.Number < 1 || f.Title == "":

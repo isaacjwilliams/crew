@@ -226,7 +226,7 @@ func TestAutomatedReviewNumbers(t *testing.T) {
 		t.Errorf("recorded reviews = %+v, want review 2 recorded anew, with its one finding b", reviews)
 	}
 	crewPrints(t, f.Crew, review("3", c[1], c[2], 0)...)
-	refuses(t, f, task, "next automated review is 4, not 2", review("2", c[0], c[1], 0)...)
+	refuses(t, f, task, "next automated review is 4, or 3 again to record it anew, not 2", review("2", c[0], c[1], 0)...)
 }
 
 // A recorded review isn't clean until all of its findings are recorded.
