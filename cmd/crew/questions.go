@@ -232,9 +232,9 @@ func withQuestions(t Task, ls []string) []string {
 }
 
 // questionLines say under a question's item what it's about, who asked it and
-// when, and then who it waits on or what settled it, and when it was sent to
-// the goal lead or handed on. byHand is how its item
-// was settled by hand under Open questions, "ticked" or "removed", or "".
+// when, and who it waits on. Then come when it was sent to the goal lead or
+// handed on, and what settled it. byHand is how its item was settled by hand
+// under Open questions, "ticked" or "removed", or "".
 func questionLines(q Item, byHand string) []string {
 	line := fmt.Sprintf("  - %s from %s, opened %s", q.Question.about(), askerName(q.Question.Asker), stamp(q.Record))
 	switch {

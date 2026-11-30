@@ -402,16 +402,26 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 	}
 	questions := items(records, kindQuestion)
 	olds := oldQuestions(ls)
+	asked := make([]*Question, len(olds))
+	for i, o := range olds {
+		asked[i] = oldQuestionAsked(t, o.text)
+	}
 	log := t.LogEntries()
-	times := oldQuestionTimes(t, log, olds)
+	times := oldQuestionTimes(log, asked)
 	var moved []Record
+	// next is the next record crew migrate writes, at the time at.
+	next := func(at time.Time) Record {
+		r := newRecord("crew migrate", records)
+		r.At = at
+		return r
+	}
 	add := func(r Record) string {
 		records, moved = append(records, r), append(moved, r)
 		return r.ID
 	}
 	settle := func(id, why string) {
-		r := newRecord("crew migrate", records)
-		r.At, r.Answered = now, &Answered{Question: id, Text: why}
+		r := next(now)
+		r.Answered = &Answered{Question: id, Text: why}
 		add(r)
 	}
 	opened := 0
@@ -422,8 +432,8 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 			}
 			continue
 		}
-		r := newRecord("crew migrate", records)
-		r.ID, r.At, r.Question = cmp.Or(o.id, r.ID), cmp.Or(times[i], now), oldQuestionAsked(t, o.text)
+		r := next(cmp.Or(times[i], now))
+		r.ID, r.Question = cmp.Or(o.id, r.ID), asked[i]
 		olds[i].id, opened = add(r), opened+1
 		if o.ticked {
 			settle(r.ID, itemTicked)
@@ -440,12 +450,12 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 		// something to them all the same: it gets a question of its own.
 		own := id == ""
 		if own {
-			r := newRecord("crew migrate", records)
-			r.At, r.Question = h.at, oldQuestionAsked(t, h.why)
+			r := next(h.at)
+			r.Question = oldQuestionAsked(t, h.why)
 			id = add(r)
 		}
-		r := newRecord("crew migrate", records)
-		r.At, r.HandedOn = h.at, &HandedOn{Question: id, Why: h.why}
+		r := next(h.at)
+		r.HandedOn = &HandedOn{Question: id, Why: h.why}
 		add(r)
 		if own {
 			settle(id, putInTheLogOnly)
@@ -550,11 +560,11 @@ func oldQuestionAsked(t Task, text string) *Question {
 	return &q
 }
 
-// oldQuestionTimes are when crew opened the items it wrote, as its Log says:
-// collaborators' comments at the line crew feedback logged with them, in
-// order, and red CI at crew ci-fix's line for its head. An item the Log says
-// nothing of has the zero time.
-func oldQuestionTimes(t Task, log []logEntry, olds []oldQuestion) []time.Time {
+// oldQuestionTimes are when crew opened the questions it asked with items, as
+// its Log says: collaborators' comments at the line crew feedback logged with
+// them, in order, and red CI at crew ci-fix's line for its head. A question
+// the Log says nothing of has the zero time.
+func oldQuestionTimes(log []logEntry, asked []*Question) []time.Time {
 	var comments []time.Time // one for each comment crew feedback recorded
 	redCI := map[string]time.Time{}
 	for _, e := range log {
@@ -572,9 +582,9 @@ func oldQuestionTimes(t Task, log []logEntry, olds []oldQuestion) []time.Time {
 			redCI[head] = e.at
 		}
 	}
-	times := make([]time.Time, len(olds))
-	for i, o := range olds {
-		switch q := oldQuestionAsked(t, o.text); {
+	times := make([]time.Time, len(asked))
+	for i, q := range asked {
+		switch {
 		case q.Kind == QuestionCollaborator && len(comments) > 0:
 			times[i], comments = comments[0], comments[1:]
 		case q.Kind == QuestionRedCI:
