@@ -432,7 +432,7 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 			settle(q.ID, itemRemoved)
 		}
 	}
-	routed := routedAfterMigrating(t, sent, olds, records)
+	routed := routedAfterMigrating(t, sent, records)
 	for _, h := range unrecordedHandOns(log, questions) {
 		id := handOnTarget(items(records, kindQuestion))
 		// A lead's note for the user, on a task with no question, put
@@ -639,15 +639,16 @@ func oldWorkerQuestions(t Task) string {
 	return strings.Join(qs, "\n")
 }
 
-// routedAfterMigrating is the task's questions_routed once its questions are
-// records, given the items crew sent its goal lead before (sent): the newest
-// question with an item when it had sent them all, so none is sent again, and
-// "" when it hadn't, so they're all sent. A value that names a question is
-// one an earlier run wrote, and stays.
-func routedAfterMigrating(t Task, sent string, olds []oldQuestion, records []Record) string {
+// routedAfterMigrating is the questions_routed of a goal's task still to
+// finish once its questions are records, given the items crew sent its goal
+// lead before (sent): the newest question when it had sent them all, so none
+// is sent again, and "" when it hadn't, so they're all sent. Any other task's
+// stays as it is, since crew sends its goal lead nothing, and so does a value
+// that names a question, which an earlier run wrote.
+func routedAfterMigrating(t Task, sent string, records []Record) string {
 	routed := t.Get("questions_routed")
 	names := func(r Record) bool { return r.ID == routed && r.Question != nil }
-	if t.Goal() == "" || slices.ContainsFunc(records, names) {
+	if t.Goal() == "" || t.Status().Finished() || slices.ContainsFunc(records, names) {
 		return routed
 	}
 	if sent != "" && fmt.Sprint(cksum([]byte(sent+"\n"))) != routed {

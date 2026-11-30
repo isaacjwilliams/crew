@@ -917,9 +917,10 @@ func TestMigrateQuestions(t *testing.T) {
 
 	// A goal lead's note for the user on a task with no question is a question
 	// of its own, handed on and settled, so stats counts its wait.
-	note := learnTask(t, "---\ngoal: 001-g\nstatus: merged\n---\n# B\n\n## Log\n"+
-		"- 2026-11-10 09:00 — For the user: the release date is theirs.\n- 2026-11-10 09:00 — status → needs-input\n"+
-		"- 2026-11-10 11:00 — status → working\n")
+	noted := "---\ngoal: 001-g\nstatus: merged\nquestions_routed:\n---\n# B\n\n## Log\n" +
+		"- 2026-11-10 09:00 — For the user: the release date is theirs.\n- 2026-11-10 09:00 — status → needs-input\n" +
+		"- 2026-11-10 11:00 — status → working\n"
+	note := learnTask(t, noted)
 	project = filepath.Dir(filepath.Dir(note.Path))
 	os.Remove(ledgerFormatPath(project))
 	if n, err := migrateQuestions(note, time.Now()); err != nil || n != 0 {
@@ -931,6 +932,9 @@ func TestMigrateQuestions(t *testing.T) {
 	}
 	if s, err := statsOf(note, history{}); err != nil || s.questionWait != 2*time.Hour {
 		t.Errorf("questionWait of a note for the user = %v, %v; want 2h", s.questionWait, err)
+	}
+	if after, _ := os.ReadFile(note.Path); string(after) != noted {
+		t.Errorf("migrateQuestions changed a merged task's file to\n%s\nfrom\n%s\nwant it as it was: its goal lead is sent nothing", after, noted)
 	}
 }
 
