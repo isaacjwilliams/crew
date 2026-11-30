@@ -77,6 +77,11 @@ func TestRecordsRefuseWhatTheyCantRead(t *testing.T) {
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"}} {}`:                                         "more than one value",
 		`- [ ] typed by hand`: "not a record crew can read",
 		``:                    "not a record crew can read",
+
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","evidence":{"criterion":0,"commit":"` + strings.Repeat("a", 40) + `","ran":true,"shows":"ok"}}`: "an evidence record needs its criterion",
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","evidence":{"criterion":1,"commit":"abc1234","ran":true,"shows":"ok"}}`:                         "its commit in full",
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","evidence":{"criterion":1,"commit":"` + strings.Repeat("a", 40) + `","ran":false,"shows":" "}}`: "and what it shows",
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","security_review":{"findings":""}}`:                                                             "a security_review record needs its findings",
 	} {
 		task := learnTask(t, "## Log\n")
 		if err := os.WriteFile(task.RecordsPath(), []byte(good+"\n"+line+"\n"), 0o644); err != nil {
