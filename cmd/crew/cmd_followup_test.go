@@ -383,10 +383,17 @@ func TestFollowupRefusals(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(f)
 			}
+			before := contents(t, task.Doc)
 			_, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "carry on"})
 			refused(t, err)
 			if err.Error() != tc.want {
 				t.Errorf("followup said %q, want %q", err, tc.want)
+			}
+			if launches := len(f.fakes.claude.Launches); launches != 0 {
+				t.Errorf("followup started %d worker(s), want none", launches)
+			}
+			if after := contents(t, task.Doc); after != before {
+				t.Errorf("followup changed the task file to\n%s\nfrom\n%s", after, before)
 			}
 			if ask := f.noteRefusal(task); ask == nil || ask.Error() != err.Error() {
 				t.Errorf("asked first, followup said %v, want %q", ask, err)
