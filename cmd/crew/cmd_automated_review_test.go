@@ -227,6 +227,13 @@ func TestAutomatedReviewNumbers(t *testing.T) {
 	}
 	crewPrints(t, f.Crew, review("3", c[1], c[2], 0)...)
 	refuses(t, f, task, "next automated review is 4, or 3 again to record it anew, not 2", review("2", c[0], c[1], 0)...)
+
+	// Once the text has review 3, it's written, and isn't recorded again.
+	if err := os.WriteFile(task.Path, []byte(strings.Replace(contents(t, task.Doc), "## Log\n",
+		"### Automated review 3 — 2026-11-30 10:00\n\nNo findings.\n\n## Log\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refuses(t, f, task, "next automated review is 4, not 3", review("3", c[1], c[2], 0)...)
 }
 
 // A recorded review isn't clean until all of its findings are recorded.

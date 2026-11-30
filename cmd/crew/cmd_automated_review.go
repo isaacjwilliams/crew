@@ -19,10 +19,10 @@ import (
 // of the task's branch and has K findings, and prints the heading its text goes
 // under.
 //
-// N is one past the newest review, or the newest recorded review's own number:
-// a skill that stopped before writing the text runs its step 8 again from the
-// start, so that review is recorded anew, and the record it replaces no longer
-// counts, nor do its findings.
+// N is one past the newest review, or the newest recorded review's own number
+// while the text doesn't have it: a skill that stopped before writing the text
+// runs its step 8 again from the start, so that review is recorded anew, and
+// the record it replaces no longer counts, nor do its findings.
 func cmdAutomatedReview(c *Crew, args []string) error {
 	const use = "crew automated-review TASK N FROM..HEAD --fork SHA --reviewers claude[,codex] [--failed NAME[,NAME]] --findings K"
 	var fork, ran, failed, count string
@@ -64,18 +64,22 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 	}
 	// Reviews recorded before crew kept records are numbered in the text alone.
 	newest := t.NewestReview()
-	recorded := newestReview(records)
-	if recorded != nil {
-		newest = max(newest, recorded.AutomatedReview.Number)
+	// A recorded review the text doesn't have yet is one the skill stopped
+	// before writing: it may record that review again.
+	unwritten := newestReview(records)
+	if unwritten != nil && unwritten.AutomatedReview.Number <= newest {
+		unwritten = nil
+	}
+	if unwritten != nil {
+		newest = unwritten.AutomatedReview.Number
 	}
 	switch {
 	case review.Number == newest+1:
-	case recorded != nil && review.Number == recorded.AutomatedReview.Number:
-		// The skill is recording the newest review again, after it stopped
-		// before writing the text: this record takes the old one's place.
-		review.Replaces = recorded.ID
-	case recorded != nil:
-		return fail("%s's next automated review is %d, or %d again to record it anew, not %d", t.ID(), newest+1, recorded.AutomatedReview.Number, review.Number)
+	case unwritten != nil && review.Number == newest:
+		// This record takes the old one's place.
+		review.Replaces = unwritten.ID
+	case unwritten != nil:
+		return fail("%s's next automated review is %d, or %d again to record it anew, not %d", t.ID(), newest+1, newest, review.Number)
 	default:
 		return fail("%s's next automated review is %d, not %d", t.ID(), newest+1, review.Number)
 	}
