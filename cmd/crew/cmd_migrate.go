@@ -440,15 +440,17 @@ func (m *questionMigration) settle(id, why string) {
 // openItems opens a question, of the kind its words say, for each item under
 // Open questions that has none, and gives the item its ID. A ticked item's
 // question is settled. It says how many it opened.
+//
+// A question crew put to the user is opened at the time of the Log line crew
+// wrote with it. One the Log tells of whose item is gone is opened too, and
+// settled as removed, so its wait still counts.
 func (m *questionMigration) openItems(t Task, log []logEntry, olds []oldQuestion, questions []Item) int {
-	asked := make([]*Question, len(olds))
-	for i, o := range olds {
-		asked[i] = oldQuestionAsked(t, o.text)
+	for _, o := range olds {
 		if o.id != "" {
 			m.reserved = append(m.reserved, Record{ID: o.id})
 		}
 	}
-	times := oldQuestionTimes(log, asked)
+	asks := userAsks(log, questions)
 	opened := 0
 	for i, o := range olds {
 		if j := slices.IndexFunc(questions, func(q Item) bool { return q.ID == o.id }); j >= 0 {
@@ -457,8 +459,13 @@ func (m *questionMigration) openItems(t Task, log []logEntry, olds []oldQuestion
 			}
 			continue
 		}
-		r := m.next(cmp.Or(times[i], m.now))
-		r.Question = asked[i]
+		q := oldQuestionAsked(t, o.text)
+		r := m.next(m.now)
+		if k := slices.IndexFunc(asks, func(a userAsk) bool { return a.q.Kind == q.Kind && a.q.Head == q.Head }); k >= 0 {
+			r.At = asks[k].at
+			asks = slices.Delete(asks, k, k+1)
+		}
+		r.Question = q
 		if o.id != "" {
 			r.ID = o.id
 		}
@@ -467,6 +474,11 @@ func (m *questionMigration) openItems(t Task, log []logEntry, olds []oldQuestion
 		if o.ticked {
 			m.settle(r.ID, itemTicked)
 		}
+	}
+	for _, a := range asks {
+		r := m.next(a.at)
+		r.Question = &a.q
+		m.settle(m.add(r), itemRemoved)
 	}
 	return opened
 }
@@ -603,14 +615,23 @@ func oldQuestionAsked(t Task, text string) *Question {
 	return &q
 }
 
-// oldQuestionTimes are when crew opened the questions it asked with items, as
-// its Log says: collaborators' comments at the line crew feedback logged with
-// them, in order, and red CI at crew ci-fix's line for its head. A question
-// the Log says nothing of has the zero time.
-func oldQuestionTimes(log []logEntry, asked []*Question) []time.Time {
-	// The Log lines crew feedback and crew ci-fix write with recordedForTheUser.
-	var comments []time.Time // one for each comment crew feedback recorded
-	redCI := map[string]time.Time{}
+// A userAsk is a question crew put to the user, as the Log line crew feedback
+// or crew ci-fix wrote with it tells it: a collaborator's comment, or red CI on
+// a head.
+type userAsk struct {
+	at time.Time
+	q  Question
+}
+
+// unknownCollaborator asks a collaborator's question whose item is gone: the
+// Log doesn't name who commented. GitHub shows an account it can't name as
+// @ghost too.
+const unknownCollaborator = "@ghost"
+
+// userAsks are the questions crew put to the user that the Log tells of,
+// oldest first, leaving out those the records stand for.
+func userAsks(log []logEntry, questions []Item) []userAsk {
+	var asks []userAsk
 	for _, e := range log {
 		what, ok := strings.CutSuffix(e.msg, " "+recordedForTheUser)
 		if !ok {
@@ -619,23 +640,28 @@ func oldQuestionTimes(log []logEntry, asked []*Question) []time.Time {
 		if n, ok := strings.CutSuffix(what, " collaborator comment(s)"); ok {
 			k, _ := strconv.Atoi(n)
 			for range k {
-				comments = append(comments, e.at)
+				asks = append(asks, userAsk{e.at, Question{Kind: QuestionCollaborator, Asker: unknownCollaborator, For: "user", Text: e.msg}})
 			}
 		} else if head, ok := strings.CutPrefix(what, "CI still red on "); ok {
 			head, _, _ = strings.Cut(head, " ")
-			redCI[head] = e.at
+			asks = append(asks, userAsk{e.at, Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: head, Text: e.msg}})
 		}
 	}
-	times := make([]time.Time, len(asked))
-	for i, q := range asked {
-		switch {
-		case q.Kind == QuestionCollaborator && len(comments) > 0:
-			times[i], comments = comments[0], comments[1:]
-		case q.Kind == QuestionRedCI:
-			times[i] = redCI[q.Head]
+	for _, q := range questions {
+		if i := slices.IndexFunc(asks, func(a userAsk) bool {
+			return a.q.Kind == q.Question.Kind && a.q.Head == q.Question.Head && loggedWith(q.Record, a.at)
+		}); i >= 0 {
+			asks = slices.Delete(asks, i, i+1)
 		}
 	}
-	return times
+	return asks
+}
+
+// loggedWith says whether a Log line written at the time at, which has only
+// the minute, could be the one crew wrote with the record r: it writes the
+// record, then the line, in the record's minute or the next.
+func loggedWith(r Record, at time.Time) bool {
+	return !at.Before(r.At.Truncate(time.Minute)) && at.Sub(r.At) < time.Minute
 }
 
 // A handOn is a "For the user:" Log line: a goal lead left a question for the
@@ -660,11 +686,7 @@ func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
 			continue
 		}
 		why = cmp.Or(strings.TrimSpace(why), "The Log gives no reason.")
-		// crew hand-on writes its record, then the line, so the line's minute
-		// is the record's or the next.
-		if i := slices.IndexFunc(recorded, func(h Record) bool {
-			return h.HandedOn.Why == why && !e.at.Before(h.At.Truncate(time.Minute)) && e.at.Sub(h.At) < time.Minute
-		}); i >= 0 {
+		if i := slices.IndexFunc(recorded, func(h Record) bool { return h.HandedOn.Why == why && loggedWith(h, e.at) }); i >= 0 {
 			recorded = slices.Delete(recorded, i, i+1)
 			continue
 		}

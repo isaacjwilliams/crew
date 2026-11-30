@@ -1051,6 +1051,32 @@ func TestMigrateQuestionsHandsOnWhatTheGoalLeadWasAsked(t *testing.T) {
 	}
 }
 
+// A question crew put to the user whose item was removed before crew kept
+// records still waited on the user: the Log line crew wrote with it gives it a
+// question, settled as removed. One the records stand for gets no other.
+func TestMigrateQuestionsTheLogPutToTheUser(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" +
+		"- [ ] @bob commented on PR #12 (question aaaaaaaa)\n\n## Log\n" +
+		"- 2026-11-10 11:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
+		"- 2026-11-10 11:00 — status → needs-input\n" +
+		"- 2026-11-10 14:00 — status → working\n" +
+		"- 2026-11-12 09:00 — CI still red on ccc3333 after 2 CI rounds the branch caused; " + recordedForTheUser + "\n" +
+		"- 2026-11-20 09:01 — 1 collaborator comment(s) " + recordedForTheUser + "\n"
+	recorded := Record{ID: "aaaaaaaa", At: time.Date(2026, 11, 20, 9, 0, 59, 0, time.Local), By: "crew feedback",
+		Question: &Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #12"}}
+	task, n := migratedTask(t, before, []Record{recorded}, now)
+	want := []string{
+		"collaborator by @bob for user, 11-20 09:00, open, routed 0: @bob commented on PR #12",
+		"collaborator by " + unknownCollaborator + " for user, 11-10 11:00, settled: " + itemRemoved + ", routed 0: 1 collaborator comment(s) " + recordedForTheUser,
+		"red-ci by crew for user, 11-12 09:00, settled: " + itemRemoved + ", routed 0: CI still red on ccc3333 after 2 CI rounds the branch caused; " + recordedForTheUser,
+	}
+	if got := questionsInBrief(t, task); n != 0 || !slices.Equal(got, want) {
+		t.Errorf("migrateQuestions opened %d for items, leaving\n%s\nwant none for items, and one settled for each line the records don't stand for:\n%s",
+			n, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // An item whose words open a comment ends with its marker inside the comment,
 // where crew ask and the migration put it. The migration still reads it, so it
 // opens no second question, and a second run finds the marker it wrote.
