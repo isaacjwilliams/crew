@@ -442,14 +442,16 @@ func oldRounds(t Task) ([]oldRound, error) {
 		if len(rounds) == 0 {
 			continue
 		}
-		r := &rounds[len(rounds)-1].Round
-		switch {
-		case isQuote && cm != nil:
+		if isQuote && cm != nil {
 			if cm.Text != "" {
 				cm.Text += "\n"
 			}
 			cm.Text += strings.TrimPrefix(quote, " ")
 			continue
+		}
+		cm = nil
+		r := &rounds[len(rounds)-1].Round
+		switch {
 		case isItem && isComment(item):
 			c, err := oldComment(item)
 			if err != nil {
@@ -457,7 +459,6 @@ func oldRounds(t Task) ([]oldRound, error) {
 			}
 			r.Comments = append(r.Comments, c)
 			cm = &r.Comments[len(r.Comments)-1]
-			continue
 		case isItem && strings.HasPrefix(item, ciFailedOn):
 			head, _ := ciLineHead(l, ciFailedOn)
 			_, checks, _ := strings.Cut(strings.TrimSuffix(item, ciNotTheBranch), ": ")
@@ -475,7 +476,6 @@ func oldRounds(t Task) ([]oldRound, error) {
 			source := strings.TrimSuffix(strings.TrimPrefix(item, "Automated review requested ("), ")")
 			r.ReviewRequests = append(r.ReviewRequests, source)
 		}
-		cm = nil
 	}
 	written := atoiOr0(t.Get("review_rounds"))
 	for i, r := range rounds {

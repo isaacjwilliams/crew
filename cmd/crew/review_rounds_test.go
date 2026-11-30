@@ -84,20 +84,10 @@ func roundsTask(t *testing.T, f testCrew) Task {
 	f.fakes.gh.PRs = []fakePR{prOpen()}
 	f.fakes.claude.Jobs = []fakeJob{{ID: "w1", SessionID: "w1-session", State: "working", Status: "busy", Open: true}}
 	task := f.task(t, "status: pr-open", "pr: "+testPR)
-	insertSection(t, task, "## Review rounds\n\n")
+	if err := task.InsertBefore("## Log", "## Review rounds\n\n"); err != nil {
+		t.Fatal(err)
+	}
 	return task
-}
-
-// insertSection writes text into the task before its Log.
-func insertSection(t *testing.T, task Task, text string) {
-	t.Helper()
-	ls, err := task.read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := task.writeLines(insertBefore(ls, "## Log", text)); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // feedback runs crew feedback on the task, reading every comment on the PR.
@@ -245,6 +235,8 @@ func mergedAfterAReview(t *testing.T, task Task) {
 	if err := task.Set("status", "merged"); err != nil {
 		t.Fatal(err)
 	}
-	insertSection(t, task, "## Automated reviews\n\n### Automated review 1 — 2026-09-01 10:00\n\n"+
-		"- Range: `aaaaaaa..bbbbbbb`, 2 commits on `b` since `main` (fork point `aaaaaaa`)\n- Reviewers: Claude reviewer\n\nNo findings.\n\n")
+	if err := task.InsertBefore("## Log", "## Automated reviews\n\n### Automated review 1 — 2026-09-01 10:00\n\n"+
+		"- Range: `aaaaaaa..bbbbbbb`, 2 commits on `b` since `main` (fork point `aaaaaaa`)\n- Reviewers: Claude reviewer\n\nNo findings.\n\n"); err != nil {
+		t.Fatal(err)
+	}
 }

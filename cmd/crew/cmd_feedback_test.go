@@ -54,23 +54,16 @@ func TestReviewSummaryPostsThenEditsItsComment(t *testing.T) {
 // next finishRounds writes what's missing, so the task ends up with the round
 // once: one record, one text, one Log line, and review_rounds 1.
 func TestReviewRoundLandsWithItsRecord(t *testing.T) {
-	t.Cleanup(func() { rename = os.Rename })
 	for _, c := range []struct {
-		name  string
-		lands func(write int) bool
+		name string
+		stop int // the write that fails, as stopAt has it
 	}{
-		{"the record's write fails", func(write int) bool { return write != 1 }},
-		{"the text's write fails", func(write int) bool { return write != 2 }},
-		{"nothing fails", func(int) bool { return true }},
+		{"the record's write fails", 1},
+		{"the text's write fails", 2},
+		{"nothing fails", 0},
 	} {
 		task := learnTask(t, "---\nid: 001-a\n---\n\n## Review rounds\n\n## Log\n")
-		writes := 0
-		rename = func(old, new string) error {
-			if writes++; !c.lands(writes) {
-				return errors.New("the write didn't land")
-			}
-			return os.Rename(old, new)
-		}
+		stopAt(t, c.stop, new(int))
 		_, err := task.addRound("crew review", Round{PR: "7", ReviewRequests: []string{"crew review"}})
 		rename = os.Rename
 		if _, _, err := task.finishRounds(); err != nil {
