@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -133,6 +134,52 @@ func blockquote(body string) string {
 func collaboratorQuestion(cm ghComment, what string) Question {
 	text := strings.TrimSuffix("@"+cm.User.Login+" "+what+"\n"+blockquote(cm.Body), "\n")
 	return Question{Kind: QuestionCollaborator, Asker: "@" + cm.User.Login, For: "user", Text: text}
+}
+
+// askOnce asks the questions in qs that the task doesn't have yet, and returns
+// the records whose items it wrote under Open questions. A run of crew feedback
+// that can't write its round stops after it has asked its collaborators'
+// questions, and the next run reads the same comments again. A question is on
+// the task when its record has its item under Open questions, ticked or not. A
+// run that stopped between ask's two writes left a record without its item:
+// askOnce writes that item, so the question keeps its one record.
+func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
+	if len(qs) == 0 {
+		return nil, nil
+	}
+	questions, err := t.Questions()
+	if err != nil {
+		return nil, fmt.Errorf("can't open a question on %s: %w", t.ID(), err)
+	}
+	shown := map[string]bool{}
+	for _, l := range sectionLines(t.lines(), questionsHeading) {
+		shown[itemQuestion(l)] = true
+	}
+	var fresh []Question
+	var unfinished []Record
+	for _, q := range qs {
+		recorded := slices.DeleteFunc(slices.Clone(questions), func(i Item) bool { return *i.Question != q })
+		switch {
+		case len(recorded) == 0:
+			fresh = append(fresh, q)
+		case !slices.ContainsFunc(recorded, func(i Item) bool { return shown[i.ID] }):
+			unfinished = append(unfinished, recorded[0].Record)
+		}
+	}
+	if len(unfinished) > 0 {
+		var lines []string
+		for _, r := range unfinished {
+			lines = append(lines, r.questionItem()...)
+		}
+		if err := t.AppendToSection(questionsHeading, strings.Join(lines, "\n")+"\n"); err != nil {
+			return nil, err
+		}
+	}
+	if len(fresh) == 0 {
+		return unfinished, nil
+	}
+	rs, err := t.ask(by, fresh...)
+	return append(unfinished, rs...), err
 }
 
 // ghList reads every page of a list endpoint: one object per line, as
@@ -292,28 +339,28 @@ func cmdFeedback(c *Crew, args []string) error {
 	}
 	// Asked first: when crew can't record them (before crew migrate, say),
 	// nothing is written, and the next run reads the comments again.
+	rs, err := t.askOnce("crew feedback", questions)
+	if err != nil {
+		return fail("%v", err)
+	}
 	var asked []string
-	if len(questions) > 0 {
-		rs, err := t.ask("crew feedback", questions...)
-		if err != nil {
-			return fail("%v", err)
-		}
-		for _, r := range rs {
-			asked = append(asked, r.questionItem()...)
-		}
+	for _, r := range rs {
+		asked = append(asked, r.questionItem()...)
+	}
+	if len(rs) > 0 {
+		t.Log(fmt.Sprintf("%d collaborator comment(s) %s", len(rs), recordedForTheUser))
 	}
 	var n int
 	var round string
 	if !r.empty() {
-		n, round = r.add(t, num)
+		if n, round, err = r.add(t, num); err != nil {
+			return err
+		}
 		msg := fmt.Sprintf("review round %d recorded (%d reviews, %d inline, %d conversation)", n, len(r.reviews), len(r.inline), len(r.convo))
 		if len(r.reviewRequests) > 0 {
 			msg += ", with a request for another automated review"
 		}
 		t.Log(msg)
-	}
-	if len(questions) > 0 {
-		t.Log(fmt.Sprintf("%d collaborator comment(s) %s", no, recordedForTheUser))
 	}
 	t.Set("pr", pr)
 	t.Set("feedback_since", stamp)
@@ -356,7 +403,10 @@ func cmdReview(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	n, _ := reviewRound{reviewRequests: []string{"crew review"}}.add(t, t.PRNumber())
+	n, _, err := reviewRound{reviewRequests: []string{"crew review"}}.add(t, t.PRNumber())
+	if err != nil {
+		return err
+	}
 	t.Log(fmt.Sprintf("review round %d recorded: a request for another automated review", n))
 	t.Touch()
 	c.commit("review " + p.Name + "/" + t.ID())
@@ -398,10 +448,15 @@ func (r reviewRound) empty() bool {
 }
 
 // add writes the round into the task as its next, before ## Log, and counts it
-// in review_rounds. It returns the round's number and text. Run it with the
-// ledger lock held.
-func (r reviewRound) add(t Task, prNumber string) (int, string) {
-	n := atoiOr0(t.Get("review_rounds")) + 1
+// in review_rounds, in one write. It returns the round's number and text, or
+// why it couldn't write them. Run it with the ledger lock held.
+func (r reviewRound) add(t Task, prNumber string) (int, string, error) {
+	ls, err := t.read()
+	if err != nil {
+		return 0, "", fmt.Errorf("can't read %s to write a review round: %w", t.ID(), err)
+	}
+	count, _ := lookupKey(ls, "review_rounds")
+	n := atoiOr0(count) + 1
 	var b strings.Builder
 	fmt.Fprintf(&b, "### Round %d — %s (PR #%s)\n\n", n, time.Now().Format(logTime), prNumber)
 	if r.redCI != nil {
@@ -441,9 +496,12 @@ func (r reviewRound) add(t Task, prNumber string) (int, string) {
 	if len(r.reviewRequests) > 0 {
 		b.WriteString("\n")
 	}
-	t.InsertBefore("## Log", b.String())
-	t.Set("review_rounds", fmt.Sprint(n))
-	return n, b.String()
+	// The round and its count are one write, so a write that fails, or a run
+	// that stops, never leaves one without the other.
+	if err := t.writeLines(setKey(insertBefore(ls, "## Log", b.String()), "review_rounds", fmt.Sprint(n))); err != nil {
+		return 0, "", fmt.Errorf("can't write review round %d to %s: %w", n, t.ID(), err)
+	}
+	return n, b.String(), nil
 }
 
 // warnManyRounds warns once a task has had more than MAX_REVIEW_ROUNDS rounds of

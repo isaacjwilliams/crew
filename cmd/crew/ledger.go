@@ -35,7 +35,11 @@ func (d Doc) Get(key string) string {
 // Lookup is the value of a front-matter key, and whether the key is there. A
 // value in double quotes is unquoted.
 func (d Doc) Lookup(key string) (string, bool) {
-	ls := d.lines()
+	return lookupKey(d.lines(), key)
+}
+
+// lookupKey is Lookup on a file's lines.
+func lookupKey(ls []string, key string) (string, bool) {
 	if len(ls) == 0 || ls[0] != "---" {
 		return "", false
 	}
@@ -58,15 +62,20 @@ func (d Doc) Lookup(key string) (string, bool) {
 // missing. A value goes on one line, and in double quotes when it has ": ", " #"
 // or a quote in it.
 func (d Doc) Set(key, value string) error {
+	ls, err := d.read()
+	if err != nil {
+		return err
+	}
+	return d.writeLines(setKey(ls, key, value))
+}
+
+// setKey is Set on a file's lines.
+func setKey(ls []string, key, value string) []string {
 	value = strings.ReplaceAll(value, "\n", " ")
 	if strings.Contains(value, ": ") || strings.Contains(value, " #") || strings.Contains(value, `"`) {
 		value = `"` + strings.ReplaceAll(value, `"`, `\"`) + `"`
 	}
 	line := key + ": " + value
-	ls, err := d.read()
-	if err != nil {
-		return err
-	}
 	var out []string
 	inFM, done := false, false
 	for i, l := range ls {
@@ -87,7 +96,7 @@ func (d Doc) Set(key, value string) error {
 		}
 		out = append(out, l)
 	}
-	return d.writeLines(out)
+	return out
 }
 
 // Touch sets updated: to now.
@@ -234,13 +243,18 @@ func (d Doc) InsertBefore(heading, text string) error {
 	if err != nil {
 		return err
 	}
+	return d.writeLines(insertBefore(ls, heading, text))
+}
+
+// insertBefore is InsertBefore on a file's lines.
+func insertBefore(ls []string, heading, text string) []string {
 	for i, l := range ls {
 		if l == heading {
 			out := append(append(append([]string{}, ls[:i]...), splitLines(text)...), "")
-			return d.writeLines(append(out, ls[i:]...))
+			return append(out, ls[i:]...)
 		}
 	}
-	return d.appendRaw(text)
+	return append(ls, splitLines(text)...)
 }
 
 // AppendToSection adds text at the end of a section, just before the next
@@ -343,13 +357,17 @@ func replaceFile(path string, data []byte) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), path)
+		err = rename(f.Name(), path)
 	}
 	if err != nil {
 		os.Remove(f.Name())
 	}
 	return err
 }
+
+// rename lands a ledger write (replaceFile). It's os.Rename, in a variable so a
+// test can make a write fail to land.
+var rename = os.Rename
 
 // createReplacement makes the temporary file replaceFile writes:
 // <file>.new-<random>, which .gitignore covers. It has the mode os.WriteFile
