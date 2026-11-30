@@ -104,6 +104,8 @@ func TestQuestionRecordsRefuseWhatTheyCantRead(t *testing.T) {
 		`"question":{"kind":"red-ci","asker":"crew","for":"user","text":"Q?"}`:                                              "the head it's about",
 		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":"Q?","head":"abc1234"}`:                              "the head it's about",
 		`"answered":{"question":"aaaaaaaa","text":"A"}`:                                                                     "settles aaaaaaaa, which no line adds as a question",
+		`"routed":{"question":"aaaaaaaa"}`:                                                                                  "routes aaaaaaaa, which no line adds as a question",
+		`"routed":{"question":""}`:                                                                                          "a routed record needs its question",
 		`"answered":{"question":"cccccccc","text":""}`:                                                                      "needs its question and its text",
 		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":"Q?"},"answered":{"question":"aaaaaaaa","text":"A"}`: "not 2",
 	} {
@@ -377,6 +379,7 @@ func TestShownTaskQuestions(t *testing.T) {
 		{ID: "33333333", At: at, By: "crew ask", Question: &Question{Kind: QuestionParked, Asker: "goal-lead", For: "user", Text: "Add a table?"}},
 		{ID: "44444444", At: at.Add(time.Hour), By: "crew hand-on", HandedOn: &HandedOn{Question: "11111111", Why: "A pricing call."}},
 		{ID: "55555555", At: at.Add(time.Hour), By: "crew answer", Answered: &Answered{Question: "33333333", Text: "Yes."}},
+		{ID: "66666666", At: at.Add(time.Hour), By: "crew goal followup", Routed: &Routed{Question: "22222222"}},
 	} {
 		if err := task.AddRecords(r); err != nil {
 			t.Fatal(err)
@@ -400,6 +403,7 @@ func TestShownTaskQuestions(t *testing.T) {
 		"  - handed on to the user 2026-11-25 11:00 by crew hand-on: A pricing call.\n" +
 		"- [ ] Split it in two? (question 22222222)\n" +
 		"  - split proposal from the worker, opened 2026-11-25 10:00 by crew ask; waits on the goal lead\n" +
+		"  - sent to the goal lead 2026-11-25 11:00 by crew goal followup\n" +
 		"- [x] Add a table? (question 33333333)\n" +
 		"  - parked draft from the goal lead, opened 2026-11-25 10:00 by crew ask\n" +
 		"  - settled 2026-11-25 11:00 by crew answer: Yes.\n" +
