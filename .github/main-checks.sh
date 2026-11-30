@@ -12,17 +12,15 @@ set -euo pipefail
 commit=$1
 poll_seconds=${POLL_SECONDS:-30}
 
-# Prints "<status> <conclusion> <url>" for main's newest test run on the commit
-# that wasn't cancelled, or nothing. The release's own run is on the same
-# commit and was started by a push too, so the path and the branch are what
-# tell main's run apart. A run's status and conclusion are its latest attempt's.
+# Prints "<status> <url> <conclusion>" for the newest test run on the commit
+# that a push to main started and that wasn't cancelled, or nothing. GitHub
+# filters the runs, and gives each one's latest attempt. The conclusion goes
+# last because it's empty until the run finishes.
 main_run() {
-  gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$commit&per_page=100" --jq '
-    [.workflow_runs[]
-     | select(.path == ".github/workflows/test.yml" and .event == "push"
-              and .head_branch == "main" and .conclusion != "cancelled")]
-    | max_by(.id) // empty
-    | "\(.status) \(.conclusion) \(.html_url)"'
+  gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --branch main --event push --commit "$commit" \
+    --json databaseId,status,conclusion,url --jq '
+    [.[] | select(.conclusion != "cancelled")] | max_by(.databaseId) // empty
+    | "\(.status) \(.url) \(.conclusion)"'
 }
 
 while :; do
@@ -32,7 +30,7 @@ while :; do
     echo passed=false >>"$GITHUB_OUTPUT"
     exit 0
   fi
-  read -r status conclusion url <<<"$run"
+  read -r status url conclusion <<<"$run"
   [[ $status == completed ]] && break
   echo "Waiting for $url to finish (it's $status)."
   sleep "$poll_seconds"
