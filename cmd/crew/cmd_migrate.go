@@ -658,11 +658,19 @@ func userAsks(log []logEntry, questions []Item) []userAsk {
 	return asks
 }
 
-// loggedWith says whether a Log line written at the time at, which has only
-// the minute, could be the one crew wrote with the record r: it writes the
-// record, then the line, in the record's minute or the next.
+// loggedWith says whether a Log line written at the time at could be the one
+// crew wrote with the record r: it writes the record, then the line, in the
+// record's minute or the next.
 func loggedWith(r Record, at time.Time) bool {
-	return !at.Before(r.At.Truncate(time.Minute)) && at.Sub(r.At) < time.Minute
+	logged := asLogged(r.At)
+	return at.Equal(logged) || at.Equal(logged.Add(time.Minute))
+}
+
+// asLogged is the time t as a Log line written then reads: the clock time
+// where t was taken, to the minute. A record keeps its time zone, but a Log
+// line has none, so crew reads it in this machine's.
+func asLogged(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.Local)
 }
 
 // A handOn is a "For the user:" Log line: a goal lead left a question for the
@@ -723,7 +731,7 @@ func (m *questionMigration) handOnTarget(olds []oldQuestion, at time.Time) strin
 // which has only the minute. One the migration opened at its own time was
 // asked before crew kept records, when the Log gave no time for it.
 func (m *questionMigration) askedBy(q Item, at time.Time) bool {
-	return q.At.Equal(m.now) || !q.At.Truncate(time.Minute).After(at)
+	return q.At.Equal(m.now) || !asLogged(q.At).After(at)
 }
 
 // withMarkers is the task file's lines with each item's question's marker at

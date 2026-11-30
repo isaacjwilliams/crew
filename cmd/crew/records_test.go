@@ -1048,6 +1048,42 @@ func TestMigrateQuestionsHandsOnWhatTheGoalLeadWasAsked(t *testing.T) {
 	}
 }
 
+// A Log line has the clock time where it was written, and no time zone. It's
+// matched with the records crew wrote with it at their own clock time, so a
+// machine that has changed time zone since adds nothing they stand for.
+func TestMigrateQuestionsMatchesTheLogAtTheRecordsClockTime(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	_, here := now.Zone()
+	elsewhere := time.FixedZone("elsewhere", here-3*60*60)
+	at := func(d, sec int) time.Time { return time.Date(2026, 11, d, 9, 0, sec, 0, elsewhere) }
+	before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" +
+		"- [ ] @bob commented on PR #12 (question aaaaaaaa)\n" +
+		"- [ ] Which port? (question bbbbbbbb)\n" +
+		"- [ ] Which header? (question cccccccc)\n\n" +
+		"## Log\n" +
+		"- 2026-11-10 09:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
+		"- 2026-11-12 09:00 — For the user: the header is theirs.\n" +
+		"- 2026-11-14 09:00 — For the user: the port is theirs.\n"
+	records := []Record{
+		{ID: "aaaaaaaa", At: at(10, 20), By: "crew feedback", Question: &Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #12"}},
+		{ID: "cccccccc", At: at(12, 0), By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header?"}},
+		{ID: "bbbbbbbb", At: at(13, 0), By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"}},
+		{ID: "dddddddd", At: at(14, 30), By: "crew hand-on", HandedOn: &HandedOn{Question: "bbbbbbbb", Why: "the port is theirs."}},
+	}
+	task, n := migratedTask(t, before, records, now)
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, q := range questions {
+		got = append(got, fmt.Sprintf("%s handed on %d time(s)", q.ID, len(q.HandedOn)))
+	}
+	if want := []string{"aaaaaaaa handed on 0 time(s)", "cccccccc handed on 1 time(s)", "bbbbbbbb handed on 1 time(s)"}; n != 0 || !slices.Equal(got, want) {
+		t.Errorf("migrateQuestions opened %d, leaving %q; want only the records' questions, and the header's note on the header, %q", n, got, want)
+	}
+}
+
 // A question crew put to the user whose item was removed before crew kept
 // records still waited on the user: the Log line crew wrote with it gives it a
 // question, settled as removed. One the records stand for gets no other.
