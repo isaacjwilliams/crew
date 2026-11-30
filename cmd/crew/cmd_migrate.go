@@ -26,6 +26,9 @@ import (
 //
 // Format 3 records each spike's conclusion, as crew read it from the spike's
 // report before, in a concluded record. It leaves the report as it is.
+//
+// Format 4 records each task's status history from its Log's status lines,
+// in a status record a line, at the line's time. It leaves the Log as it is.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -87,6 +90,19 @@ func cmdMigrate(c *Crew, args []string) error {
 				}
 			}
 			fmt.Printf("%s: recorded %d spike conclusion(s) from their reports\n", p, conclusions)
+		}
+		if have < 4 {
+			histories := 0
+			for _, t := range c.tasks(p) {
+				recorded, err := migrateStatusHistory(t)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				if recorded {
+					histories++
+				}
+			}
+			fmt.Printf("%s: recorded the status history of %d task(s) from their Logs\n", p, histories)
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
@@ -357,4 +373,35 @@ func reportConclusion(t Task) string {
 		return ""
 	}
 	return strings.TrimSpace(conclusion)
+}
+
+// migrateStatusHistory records the task's status history from its Log: a
+// status record for each status line, at the line's time. A task dispatched
+// before SetStatus logged every change gets the lines it lacks from
+// withStatusLines. It says whether it recorded any.
+//
+// It writes them all in one go, so a task with a status record has its
+// history already, and a second run leaves it as it is.
+func migrateStatusHistory(t Task) (bool, error) {
+	var lines []logEntry
+	for _, e := range withStatusLines(t.LogEntries()) {
+		if _, ok := e.status(); ok {
+			lines = append(lines, e)
+		}
+	}
+	if len(lines) == 0 {
+		return false, nil
+	}
+	records, err := t.readRecords()
+	if err != nil || slices.ContainsFunc(records, func(r Record) bool { return r.Status != nil }) {
+		return false, err
+	}
+	var history []Record
+	for _, e := range lines {
+		s, _ := e.status()
+		r := newRecord("crew migrate", records)
+		r.At, r.Status = e.at, &StatusChanged{To: s}
+		records, history = append(records, r), append(history, r)
+	}
+	return true, t.AddRecords(history...)
 }

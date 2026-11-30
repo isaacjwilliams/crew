@@ -788,3 +788,121 @@ func TestReportLine(t *testing.T) {
 		t.Errorf("reportLine = %q, %v; want the recorded conclusion", line, err)
 	}
 }
+
+func TestMigrateStatusHistory(t *testing.T) {
+	at := func(day, hour, minute int) time.Time { return time.Date(2026, 11, day, hour, minute, 0, 0, time.Local) }
+	recorded := learnTask(t, "---\nstatus: working\n---\n## Log\n- 2026-11-01 09:00 — status → working\n")
+	if err := recorded.AddRecords(Record{ID: "aaaaaaaa", At: at(1, 9, 0), By: "crew dispatch", Status: &StatusChanged{Working}}); err != nil {
+		t.Fatal(err)
+	}
+	type change struct {
+		to Status
+		at time.Time
+		by string
+	}
+	for _, c := range []struct {
+		name     string
+		task     Task
+		recorded bool
+		history  []change
+	}{
+		{"a task with status lines", learnTask(t, `---
+status: merged
+---
+## Log
+- 2026-11-01 09:00 — created
+- 2026-11-01 09:05 — status → ready
+- 2026-11-01 09:10 — go-ahead (002-b pr-open) ended: the task is working now
+- 2026-11-01 09:10 — status → working
+- 2026-11-01 09:10 — dispatched: worker a
+- 2026-11-02 10:00 — status → pr-open
+- 2026-11-02 11:00 — followup (resume): worker a
+- 2026-11-03 12:00 — status → merged
+- 2026-11-03 12:00 — PR merged
+`), true, []change{
+			{Ready, at(1, 9, 5), "crew migrate"}, {Working, at(1, 9, 10), "crew migrate"},
+			{PROpen, at(2, 10, 0), "crew migrate"}, {Merged, at(3, 12, 0), "crew migrate"},
+		}},
+		{"an old task, dispatched before every change was logged", learnTask(t, `---
+status: merged
+---
+## Log
+- 2026-11-01 09:05 — status → ready
+- 2026-11-01 09:10 — dispatched: worker a
+- 2026-11-02 10:00 — status → pr-open
+- 2026-11-02 11:00 — followup (resume): worker a
+- 2026-11-02 11:30 — status → pr-open
+- 2026-11-03 12:00 — PR merged
+`), true, []change{
+			{Ready, at(1, 9, 5), "crew migrate"}, {Working, at(1, 9, 10), "crew migrate"},
+			{PROpen, at(2, 10, 0), "crew migrate"}, {AddressingFeedback, at(2, 11, 0), "crew migrate"},
+			{PROpen, at(2, 11, 30), "crew migrate"}, {Merged, at(3, 12, 0), "crew migrate"},
+		}},
+		{"a task with its history recorded already", recorded, false, []change{{Working, at(1, 9, 0), "crew dispatch"}}},
+		{"a task with no status line", learnTask(t, "---\nstatus: draft\n---\n## Log\n- 2026-11-01 09:00 — created\n"), false, nil},
+	} {
+		project := c.task.projectDir()
+		before, _ := os.ReadFile(c.task.Path)
+		os.Remove(ledgerFormatPath(project))
+		if recorded, err := migrateStatusHistory(c.task); err != nil || recorded != c.recorded {
+			t.Errorf("%s: migrateStatusHistory = %v, %v; want %v", c.name, recorded, err, c.recorded)
+		}
+		// Run again, as after a migration cut short, it records nothing more.
+		if recorded, err := migrateStatusHistory(c.task); err != nil || recorded {
+			t.Errorf("%s: migrateStatusHistory run again = %v, %v; want nothing recorded", c.name, recorded, err)
+		}
+		writeLedgerFormat(project)
+		history, err := c.task.StatusHistory()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []change
+		for _, r := range history {
+			got = append(got, change{r.Status.To, r.At, r.By})
+		}
+		if !slices.EqualFunc(got, c.history, func(a, b change) bool { return a.to == b.to && a.at.Equal(b.at) && a.by == b.by }) {
+			t.Errorf("%s: status history = %v, want %v", c.name, got, c.history)
+		}
+		if after, _ := os.ReadFile(c.task.Path); string(after) != string(before) {
+			t.Errorf("%s: migrateStatusHistory changed the task file to\n%s\nfrom\n%s", c.name, after, before)
+		}
+	}
+}
+
+// A crew migrate stopped partway through a project, here by a task whose
+// records it can't read, and run again once they're mended, leaves each task
+// one history.
+func TestMigrateCarriesOnAfterARunCutShort(t *testing.T) {
+	f := newTestCrew(t, "git")
+	template, err := os.ReadFile("../../templates/task.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.Crew, string(template), "templates", "task.md")
+	var tasks []Task
+	for _, id := range []string{"001-a", "002-b", "003-c"} {
+		task := reportTask(t, f.Crew, "p", id, false, "status: working")
+		if err := task.Log(statusLogged + string(Working)); err != nil {
+			t.Fatal(err)
+		}
+		tasks = append(tasks, task)
+	}
+	writeFile(t, f.Crew, "3\n", "projects", "p", "ledger-format")
+	writeFile(t, f.Crew, "- [ ] typed by hand\n", "projects", "p", "tasks", "002-b.records.jsonl")
+
+	if err := cmdMigrate(f.Crew, nil); err == nil || !strings.Contains(err.Error(), "002-b") {
+		t.Fatalf("crew migrate = %v, want it to stop at 002-b", err)
+	}
+	if err := os.Remove(tasks[1].RecordsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdMigrate(f.Crew, nil); err != nil {
+		t.Fatalf("crew migrate run again: %v", err)
+	}
+	for _, task := range tasks {
+		history, err := task.StatusHistory()
+		if err != nil || len(history) != 1 || history[0].Status.To != Working {
+			t.Errorf("%s: status history %+v, %v; want working, once", task.ID(), history, err)
+		}
+	}
+}
