@@ -66,7 +66,7 @@ func (f testCrew) resumable(t *testing.T, task Task) {
 func (f testCrew) followupInProcess(t *testing.T, task Task, with followupWith) (followupSent, []string, error) {
 	t.Helper()
 	said := watchTerminal(t)
-	sent, warnings, err := runInProcess(f.Crew, func(op *Crew) (followupSent, error) { return op.followup(task, with) })
+	sent, warnings, err := runInProcess(f.Crew, func(op *Crew) (followupSent, error) { return op.followup(task, "crew followup", with) })
 	if out := said(); out != "" {
 		t.Errorf("followup wrote to the terminal:\n%s", out)
 	}
@@ -131,7 +131,7 @@ func TestFollowupSendsANote(t *testing.T) {
 	if err := f.noteRefusal(task); err != nil {
 		t.Errorf("asked first, followup would refuse a note: %v", err)
 	}
-	sent, warnings, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "carry on"})
+	sent, warnings, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 	if err != nil {
 		t.Fatalf("followup refused: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestFollowupSendsANoteWithWarnings(t *testing.T) {
 	task := f.task(t)
 	f.resumable(t, task)
 	f.fakes.claude.FailResume = true
-	sent, warnings, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "carry on"})
+	sent, warnings, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 	if err != nil {
 		t.Fatalf("followup refused: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestFollowupTwiceInOneProcess(t *testing.T) {
 	task := f.task(t)
 	for _, note := range []string{"first", "second"} {
 		f.workers("done", false)
-		if _, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: note}); err != nil {
+		if _, _, err := f.followupInProcess(t, task, followupWith{note: note}); err != nil {
 			t.Fatalf("followup with the %s note refused: %v", note, err)
 		}
 		if got := lastLog(task); !strings.HasSuffix(got, "— note: "+note) {
@@ -190,12 +190,12 @@ func TestFollowupReadsCrewEnvEachTime(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
 	f.workers("done", false)
-	if _, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "first"}); err != nil {
+	if _, _, err := f.followupInProcess(t, task, followupWith{note: "first"}); err != nil {
 		t.Fatalf("the first followup refused: %v", err)
 	}
 	writeFile(t, f.Crew, "not a setting\n", "config", "crew.env")
 	f.workers("done", false)
-	_, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "second"})
+	_, _, err := f.followupInProcess(t, task, followupWith{note: "second"})
 	if err == nil || !strings.Contains(err.Error(), "crew.env") {
 		t.Errorf("followup after crew.env went bad gave %v, want crew.env's error", err)
 	}
@@ -208,7 +208,7 @@ func TestFollowupRefusesWithNothingNew(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.workers("done", false)
 	task := f.task(t)
-	_, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup"})
+	_, _, err := f.followupInProcess(t, task, followupWith{})
 	refused(t, err)
 	if want := "nothing new for 001-task: no new review round (run 'crew feedback 001-task') and no --note"; err.Error() != want {
 		t.Errorf("followup said %q, want %q", err, want)
@@ -231,7 +231,7 @@ func TestFollowupResumesOnANewRound(t *testing.T) {
 			f.workers("done", false)
 			task := f.task(t, "review_rounds: 1")
 			f.resumable(t, task)
-			sent, warnings, err := f.followupInProcess(t, task, followupWith{by: "crew followup"})
+			sent, warnings, err := f.followupInProcess(t, task, followupWith{})
 			if err != nil {
 				t.Fatalf("followup refused: %v", err)
 			}
@@ -264,7 +264,7 @@ func TestFollowupNoteHandsANeedsInputTaskBack(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "over to you"}); err != nil {
+			if _, _, err := f.followupInProcess(t, task, followupWith{note: "over to you"}); err != nil {
 				t.Fatalf("followup refused: %v", err)
 			}
 			if task.Status() != askedIn {
@@ -283,7 +283,7 @@ func TestFollowupLeadsAFreshWorkerToUncommittedChanges(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.worktree(), "wip.txt"), []byte("half done\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sent, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup"})
+	sent, _, err := f.followupInProcess(t, task, followupWith{})
 	if err != nil {
 		t.Fatalf("followup refused: %v", err)
 	}
@@ -327,7 +327,7 @@ func TestFollowupWaitsUpToThirtySecondsForALaunch(t *testing.T) {
 			f.workers("done", false)
 			task := f.task(t)
 			tc.never(&f.fakes.claude)
-			sent, warnings, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "carry on"})
+			sent, warnings, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 			if err != nil {
 				t.Fatalf("followup refused: %v", err)
 			}
@@ -384,7 +384,7 @@ func TestFollowupRefusals(t *testing.T) {
 				tc.setup(f)
 			}
 			before := contents(t, task.Doc)
-			_, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "carry on"})
+			_, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 			refused(t, err)
 			if err.Error() != tc.want {
 				t.Errorf("followup said %q, want %q", err, tc.want)
@@ -406,7 +406,7 @@ func TestFollowupWhenClaudeStartsNoSession(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.claudeSays("Error: out of credits", 1)
 	task := f.task(t)
-	_, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "carry on"})
+	_, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 	refused(t, err)
 	if want := "could not start a session; claude said:\nError: out of credits"; err.Error() != want {
 		t.Errorf("followup said %q, want %q", err, want)
@@ -423,7 +423,7 @@ func TestFollowupWhenClaudeResumesNothingAndStartsNoSession(t *testing.T) {
 	task := f.task(t)
 	f.resumable(t, task)
 	f.claudeSays("Error: out of credits", 1)
-	_, warnings, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "carry on"})
+	_, warnings, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 	refused(t, err)
 	if want := "could not start a session; claude said:\nError: out of credits"; err.Error() != want {
 		t.Errorf("followup said %q, want %q", err, want)
@@ -438,7 +438,7 @@ func TestFollowupWhenClaudeStartsASessionCrewCantRecord(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.claudeSays("backgrounded · not/a/job · stub", 0)
 	task := f.task(t)
-	_, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "carry on"})
+	_, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 	var unrecorded unrecordedSession
 	if !errors.As(err, &unrecorded) || unrecorded.output != "backgrounded · not/a/job · stub" {
 		t.Errorf("followup said %v, want that claude started a session crew couldn't record", err)
@@ -457,7 +457,7 @@ func TestFollowupRebuildsAWorktreeThatIsntHere(t *testing.T) {
 			task := f.task(t, "worktree: /elsewhere/"+testTask)
 			runIn(t, f.repo, "git", "worktree", "remove", f.worktree())
 			runIn(t, f.repo, "git", "branch", "-D", testBranch)
-			sent, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "carry on"})
+			sent, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 			if err != nil {
 				t.Fatalf("followup refused: %v", err)
 			}
@@ -492,7 +492,7 @@ func TestFollowupWhenTheWorktreeCantBeMade(t *testing.T) {
 				runIn(t, f.repo, "git", "branch", "-D", testBranch)
 				f.fakes.wt.Unapproved = true
 			}
-			_, _, err := f.followupInProcess(t, task, followupWith{by: "crew followup", note: "carry on"})
+			_, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 			if !errors.As(err, new(worktreeError)) || !strings.Contains(err.Error(), want) {
 				t.Errorf("followup said %v, want a worktreeError that says %q", err, want)
 			}
