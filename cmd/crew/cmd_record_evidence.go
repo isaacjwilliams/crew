@@ -66,7 +66,7 @@ func cmdRecordEvidence(c *Crew, args []string) error {
 	if wt := t.Worktree(); wt != "" && isDir(wt) {
 		checkout = wt
 	}
-	sha, err := branchCommit(checkout, t.Branch(), on)
+	sha, err := branchCommit(t, checkout, on)
 	if err != nil {
 		return err
 	}
@@ -88,22 +88,32 @@ func cmdRecordEvidence(c *Crew, args []string) error {
 }
 
 // branchCommit is the full SHA of the commit on names in checkout, which must
-// be on the task's branch, here or on origin: evidence shows the work the user
-// would merge.
-func branchCommit(checkout, branch, on string) (string, error) {
+// be on the task's branch, here or on origin, and hold some of the task's own
+// work: evidence shows the work the user would merge, and a commit the branch
+// only has from its base shows none of it.
+func branchCommit(t Task, checkout, on string) (string, error) {
 	sha, _ := git(checkout, "rev-parse", "--verify", "--quiet", on+"^{commit}")
 	if sha == "" {
 		return "", fail("%s isn't a commit in %s", on, checkout)
 	}
+	branch := t.Branch()
 	if branch == "" {
 		return "", fail("the task has no branch yet, so %s can't be on it", on)
 	}
-	for _, ref := range []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch} {
-		if gitOK(checkout, "merge-base", "--is-ancestor", sha, ref) {
-			return sha, nil
-		}
+	onBranch := slices.ContainsFunc([]string{"refs/heads/" + branch, "refs/remotes/origin/" + branch}, func(ref string) bool {
+		return gitOK(checkout, "merge-base", "--is-ancestor", sha, ref)
+	})
+	if !onBranch {
+		return "", fail("%s isn't on the task's branch %s, here or on origin: record the evidence on a commit of the branch", on, branch)
 	}
-	return "", fail("%s isn't on the task's branch %s, here or on origin: record the evidence on a commit of the branch", on, branch)
+	work, err := workIn(t, checkout, sha)
+	if err != nil {
+		return "", fail("can't tell where the task's own work starts in %s: %v", on, err)
+	}
+	if work.since == sha {
+		return "", fail("%s holds none of the task's own work, only %s's: record the evidence on a commit of the branch's own", on, t.Base())
+	}
+	return sha, nil
 }
 
 // crew record-security-review TASK "<what it found, and what was done about

@@ -96,6 +96,7 @@ func TestRecordEvidenceRefuses(t *testing.T) {
 		{"criterion 0", []string{"0", "--on", sha, "--ran", "ok"}, "not 0"},
 		{"not a number", []string{"one", "--on", sha, "--ran", "ok"}, "not one"},
 		{"a commit off the branch", []string{"1", "--on", offBranch, "--ran", "ok"}, "isn't on the task's branch " + testBranch},
+		{"a commit the branch only has from its base", []string{"1", "--on", sha + "~", "--ran", "ok"}, "holds none of the task's own work, only main's"},
 		{"no commit at all", []string{"1", "--on", "deadbeef", "--ran", "ok"}, "deadbeef isn't a commit"},
 		{"no commit named", []string{"1", "--ran", "ok"}, "name the commit the check ran on"},
 		{"no word on whether it ran", []string{"1", "--on", sha}, "say whether the check ran"},
