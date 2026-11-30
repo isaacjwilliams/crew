@@ -278,3 +278,192 @@ func TestFindingRefusesLabelsItsSeverityCantCarry(t *testing.T) {
 		}
 	}
 }
+
+// skillCommand is a crew command SKILL.md step 8 records a review with.
+var skillCommand = regexp.MustCompile("`(crew (automated-review|finding) [^`]*)`")
+
+// A finding as the skill records it: what it passes crew, and the line of
+// the text that gives its agreed severity.
+type skillFinding struct {
+	severity, title, labels string
+	agreed, outcome         string
+}
+
+// A review as the skill records it, of the task's branch.
+type skillReview struct {
+	from, head, fork string
+	findings         []skillFinding
+}
+
+// recordAsSkill runs SKILL.md step 8 for the review, with the commands as
+// written there, then appends the review's text in the template's form under
+// the heading crew printed. It stops after its first stopAfter commands when
+// stopAfter isn't -1, before the text, as a session cut short would. The
+// review's number is one past the last heading in the task file.
+func recordAsSkill(t *testing.T, c *Crew, task Task, r skillReview, stopAfter int) {
+	t.Helper()
+	b, err := os.ReadFile("../../.claude/skills/pr-review/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates := map[string]string{}
+	for _, m := range skillCommand.FindAllStringSubmatch(string(b), -1) {
+		if _, seen := templates[m[2]]; !seen {
+			templates[m[2]] = m[1]
+		}
+	}
+	for _, name := range []string{"automated-review", "finding"} {
+		if templates[name] == "" {
+			t.Fatalf("SKILL.md gives no crew %s command", name)
+		}
+	}
+	n := task.NewestReview() + 1
+	run := func(template string, values map[string]string, labels string) (string, bool) {
+		if stopAfter == 0 {
+			return "", false
+		}
+		if stopAfter > 0 {
+			stopAfter--
+		}
+		values["<task>"] = testTask
+		args := quotedWords(strings.TrimPrefix(template, "crew "), values)
+		return crewPrints(t, c, append(args, strings.Fields(labels)...)...), true
+	}
+	heading, ok := run(templates["automated-review"], map[string]string{"<N>": fmt.Sprint(n),
+		"<from sha>": r.from, "<HEAD sha>": r.head, "<fork sha>": r.fork, "<count>": fmt.Sprint(len(r.findings))}, "")
+	if !ok {
+		return
+	}
+	text := heading + "\n\n- Range: `" + r.from + ".." + r.head + "`, 1 commit on `" + testBranch +
+		"` since `main` (fork point `" + r.fork + "`)\n- Reviewers: Claude reviewer\n\n"
+	for _, f := range r.findings {
+		number, ok := run(templates["finding"], map[string]string{"<severity>": f.severity, "<title>": f.title}, f.labels)
+		if !ok {
+			return
+		}
+		_, k, _ := strings.Cut(number, ".")
+		text += fmt.Sprintf("#### %s. [%s] %s — `a.go:1`\n- Agreed severity: %s\n- Outcome: %s\n\n", k, f.severity, f.title, f.agreed, f.outcome)
+	}
+	if len(r.findings) == 0 {
+		text += "No findings.\n\n"
+	}
+	if stopAfter != -1 {
+		return
+	}
+	doc := contents(t, task.Doc)
+	if !strings.Contains(doc, "## Automated reviews\n") {
+		doc = strings.Replace(doc, "## Log\n", "## Automated reviews\n\n## Log\n", 1)
+	}
+	if err := os.WriteFile(task.Path, []byte(strings.Replace(doc, "## Log\n", text+"## Log\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// quotedWords puts each placeholder's value in a command, and splits it at
+// its spaces outside double quotes. A quoted placeholder is one word, spaces
+// and all.
+func quotedWords(command string, values map[string]string) []string {
+	var words []string
+	for i, part := range strings.Split(command, `"`) {
+		if i%2 == 1 {
+			words = append(words, values[part])
+			continue
+		}
+		for placeholder, v := range values {
+			part = strings.ReplaceAll(part, placeholder, v)
+		}
+		words = append(words, strings.Fields(part)...)
+	}
+	return words
+}
+
+// A review recorded as the new SKILL.md says gives every decision crew makes
+// from the text the answer it gave when the skill wrote the text alone, and its
+// records agree with the text.
+func TestSkillRecordsAReviewAsTheTextGivesIt(t *testing.T) {
+	f, task, c := reviewCrew(t)
+	if err := task.Set("pr", "https://github.com/o/r/pull/1"); err != nil {
+		t.Fatal(err)
+	}
+	awaited := task.AwaitsAutomatedReview("2")
+	recordAsSkill(t, f.Crew, task, skillReview{c[0], c[2], c[0], []skillFinding{
+		{"must fix", "a", "", "must fix", "fixed in " + c[3]},
+		{"should fix", "b", "--split --pre-existing", "split: held at pre-existing: should fix, Codex refutes", ""},
+		{"must fix", "c", "--flipped", "flipped: must fix, was withdrawn in review 1", ""},
+		{"withdrawn", "d", "", "withdrawn", ""},
+	}}, -1)
+	recordAsSkill(t, f.Crew, task, skillReview{c[2], c[3], c[0], nil}, -1)
+	// A round after the reviews, and a rewrite of the branch's last commit.
+	doc := strings.Replace(contents(t, task.Doc), "## Log\n", "## Review rounds\n### Round 1 — 2099-01-01 10:00 (PR #1)\n\n- [ ] comment 5 — [link](u5)\n  > Why?\n\n## Log\n", 1)
+	if err := os.WriteFile(task.Path, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRepo{t, f.worktree()}.git("reset", "-q", "--hard", c[2])
+
+	// The text as the skill wrote it alone: its heading, with the time it wrote
+	// it, in place of crew's.
+	alone := Task{docWith(t, reviewHeading.ReplaceAllStringFunc(doc, func(h string) string {
+		return "### Automated review " + reviewHeading.FindStringSubmatch(h)[1] + " — 2026-11-30 09:00\n"
+	}))}
+	decisions := func(task Task) string {
+		var after []string
+		for _, cm := range task.CommentsAfterReview() {
+			after = append(after, fmt.Sprintf("round %d after review %d", cm.Round, cm.Review.Number))
+		}
+		last, ok := lastReviewedRange(task)
+		return fmt.Sprintf("awaits review %v, newest %d, stale %q, comments after a review %q, last range %d %s..%s %v",
+			task.AwaitsAutomatedReview("2"), task.NewestReview(), staleReview(task, f.repo), after, last.Number, last.Fork, last.Head, ok)
+	}
+	if got, want := decisions(task), decisions(alone); got != want {
+		t.Errorf("recorded through crew: %s\nwant, as written alone: %s", got, want)
+	}
+	if !awaited || !strings.Contains(decisions(task), "awaits review false, newest 2, stale \"your branch no longer holds") ||
+		!strings.Contains(decisions(task), `comments after a review ["round 1 after review 2"]`) {
+		t.Errorf("the decisions don't follow the reviews: awaited %v before them, then %s", awaited, decisions(task))
+	}
+
+	text := task.AutomatedReviews()
+	got := reviewFacts(withOutcomesOf(text, recordedOf(t, task)))
+	if want := reviewFacts(text); !slices.Equal(got, want) {
+		t.Errorf("recorded:\n%s\nwant, as the text gives them:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(got) != 2+4 {
+		t.Errorf("read back %d reviews and findings, want 2 and 4", len(got))
+	}
+}
+
+// A skill cut short in step 8 runs it again from the start: once it has, the
+// records read as the text does. Until then, a review missing some of its
+// findings isn't clean.
+func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
+	f, task, c := reviewCrew(t)
+	findings := []skillFinding{
+		{"nitpick", "a", "", "nitpick", ""},
+		{"fix later", "b", "", "fix later", ""},
+	}
+	for i, stop := range []struct {
+		name  string
+		after int
+	}{
+		{"after the review", 1},
+		{"after some findings", 2},
+		{"after every record, before the text", 3},
+	} {
+		review := skillReview{c[i], c[i+1], c[0], findings}
+		recordAsSkill(t, f.Crew, task, review, stop.after)
+		recorded := recordedOf(t, task)
+		if newest := recorded[len(recorded)-1]; len(newest.Findings) < len(findings) && newest.Clean() {
+			t.Errorf("stopped %s: review %d is clean with %d of its findings recorded", stop.name, newest.Number, len(newest.Findings))
+		}
+
+		recordAsSkill(t, f.Crew, task, review, -1)
+		text := task.AutomatedReviews()
+		got := reviewFacts(withOutcomesOf(text, recordedOf(t, task)))
+		if want := reviewFacts(text); !slices.Equal(got, want) {
+			t.Errorf("stopped %s, then ran again: recorded\n%s\nwant, as the text gives them:\n%s", stop.name, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		if len(text) != i+1 {
+			t.Errorf("stopped %s, then ran again: the text has %d reviews, want %d", stop.name, len(text), i+1)
+		}
+	}
+}
