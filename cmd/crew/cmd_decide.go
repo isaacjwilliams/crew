@@ -184,16 +184,20 @@ const criteriaHeading = "## Acceptance criteria"
 
 // criterionEnds is where each criterion ends among lines, a section's lines
 // with their comments blanked: the index of its "- " line, or of the last of
-// the indented lines that continue it. It finds the criteria AcceptanceCriteria
-// does, in the same order.
+// the indented lines that continue it, blank lines among them. It finds the
+// criteria AcceptanceCriteria does, in the same order.
 func criterionEnds(lines []string) []int {
 	var ends []int
+	open := false // whether an indented line would continue the last criterion
 	for i, l := range lines {
 		switch {
 		case strings.HasPrefix(l, "- "):
-			ends = append(ends, i)
-		case len(ends) > 0 && ends[len(ends)-1] == i-1 && indented(l):
+			ends, open = append(ends, i), true
+		case strings.TrimSpace(l) == "":
+		case open && indented(l):
 			ends[len(ends)-1] = i
+		default:
+			open = false
 		}
 	}
 	return ends

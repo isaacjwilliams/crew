@@ -223,6 +223,30 @@ func TestDecisionCommandsRefuseBeforeMigrate(t *testing.T) {
 	}
 }
 
+// A criterion ends at the last indented line under it, across blank lines (a
+// fenced block's, say) and blanked comments, and nothing but an indented line
+// continues it.
+func TestCriterionEnds(t *testing.T) {
+	lines := []string{
+		"- one",
+		"  ```",
+		"  crew show 001",
+		"",
+		"  crew status",
+		"  ```",
+		"",
+		"- two",
+		"",
+		"",
+		"- three",
+		"Not a criterion, so not three's either",
+		"  nor this",
+	}
+	if got := criterionEnds(lines); !slices.Equal(got, []int{5, 7, 10}) {
+		t.Errorf("criterionEnds = %v; want [5 7 10]", got)
+	}
+}
+
 // crew show gives each recorded decision after what's typed under Decisions,
 // with its date and whose call it was, and each user check under the criterion
 // it covers, or below the criteria when it covers none.
