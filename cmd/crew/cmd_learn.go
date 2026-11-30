@@ -228,24 +228,22 @@ func withConclusion(t Task, ls []string) []string {
 // In a project not yet migrated, the Log is all the history there is, and a
 // task with no history has no section.
 func withStatusHistory(t Task, ls []string) []string {
-	var body []string
 	history, unread := t.StatusHistory()
-	switch {
-	case errors.Is(unread, errNotMigrated):
-		return ls
-	case unread != nil:
-		body = []string{"crew can't read the status history: " + unread.Error()}
-	case len(history) == 0:
+	if errors.Is(unread, errNotMigrated) || unread == nil && len(history) == 0 {
 		return ls
 	}
+	section := []string{"## Status history"}
+	if unread != nil {
+		section = append(section, "crew can't read the status history: "+unread.Error())
+	}
 	for _, r := range history {
-		body = append(body, fmt.Sprintf("- %s (%s)", r.Status.To, stamp(r)))
+		section = append(section, fmt.Sprintf("- %s (%s)", r.Status.To, stamp(r)))
 	}
 	at := slices.Index(ls, "## Log")
 	if at < 0 {
 		at = len(ls)
 	}
-	return slices.Insert(ls, at, slices.Concat([]string{"## Status history"}, body, []string{""})...)
+	return slices.Insert(ls, at, append(section, "")...)
 }
 
 // learnLines are the items as Markdown: a checkbox, ticked once the item is
