@@ -966,9 +966,40 @@ type AutomatedReview struct {
 	Findings       []Finding
 }
 
-// A finding of an automated review: the rest of its "- Agreed severity:" and
-// "- Outcome:" lines in the record.
-type Finding struct{ severity, outcome string }
+// A finding of an automated review: the severity the review agreed on and the
+// labels on it, then what the worker did about it.
+type Finding struct {
+	Severity Severity
+	// The labels a severity can carry: one reviewer refutes the finding (Split),
+	// an earlier review settled it as not a defect (Flipped), or the same failure
+	// happens at the fork point (PreExisting).
+	Split, Flipped, PreExisting bool
+
+	Outcome Outcome
+	// StillOpenFrom is the earlier review that left the finding for the user,
+	// when it repeats one the user hadn't decided when this review ran.
+	StillOpenFrom int
+	// Decided: the user has decided the finding, after it was left for them.
+	Decided bool
+}
+
+// The agreed severity of a finding, as pr-review's SKILL.md step 7 settles it:
+// one that a reviewer holds it at, or how it stands when no reviewer does
+// (withdrawn) or the user has to settle it (disputed, uncertain). It's empty
+// when the record gives none crew knows.
+type Severity string
+
+const (
+	SeverityMustFix   Severity = "must fix"
+	SeverityShouldFix Severity = "should fix"
+	SeverityFixLater  Severity = "fix later"
+	SeverityNitpick   Severity = "nitpick"
+	SeverityWithdrawn Severity = "withdrawn"
+	SeverityDisputed  Severity = "disputed"
+	SeverityUncertain Severity = "uncertain"
+)
+
+var severities = []Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick, SeverityWithdrawn, SeverityDisputed, SeverityUncertain}
 
 // AutomatedReviews is the reviews under ## Automated reviews, oldest first, in
 // the record's format (pr-review's SKILL.md step 8, and LEDGER.md). A review's
@@ -999,12 +1030,54 @@ func (t Task) AutomatedReviews() []AutomatedReview {
 			f = &r.Findings[len(r.Findings)-1]
 		case f == nil:
 		case isSeverity:
-			f.severity = strings.TrimSpace(severity)
+			f.readSeverity(strings.TrimSpace(severity))
 		case isOutcome:
-			f.outcome = strings.TrimSpace(outcome)
+			f.readOutcome(strings.TrimSpace(outcome))
 		}
 	}
 	return reviews
+}
+
+// readSeverity takes the finding's severity and its labels from the rest of
+// its "- Agreed severity:" line. The labels come before the severity
+// ("split: held at pre-existing: must fix, …") and notes may follow it
+// ("should fix (lowered from must fix: …)").
+func (f *Finding) readSeverity(line string) {
+	line, f.Flipped = strings.CutPrefix(line, "flipped: ")
+	line, f.Split = strings.CutPrefix(line, "split: held at ")
+	line, f.PreExisting = strings.CutPrefix(line, "pre-existing: ")
+	f.Severity = ""
+	for _, s := range severities {
+		if strings.HasPrefix(line, string(s)) {
+			f.Severity = s
+			return
+		}
+	}
+}
+
+// readOutcome takes what the worker did about the finding from the rest of its
+// "- Outcome:" line. Its kind is the first words ("left for the user:
+// pre-existing, …" is OutcomeLeftForUser, say), and a repeat names the review
+// it's still open from ("left for the user: still open from review <N>"). The
+// worker adds the user's decision after what it first wrote ("left for the
+// user: …; decided by the user: no change"), and may add what it did next,
+// "…, fixed in <sha>", so the decision isn't always last.
+func (f *Finding) readOutcome(line string) {
+	f.Outcome = OutcomeOther
+	if line == "" {
+		f.Outcome = OutcomeOpen
+	}
+	for _, o := range outcomes {
+		if strings.HasPrefix(line, string(o)) {
+			f.Outcome = o
+			break
+		}
+	}
+	f.StillOpenFrom = 0
+	if from, ok := strings.CutPrefix(line, string(OutcomeLeftForUser)+": still open from review "); ok {
+		f.StillOpenFrom = atoiOr0(from)
+	}
+	f.Decided = strings.Contains(line, "; decided by the user")
 }
 
 // reviewedRange reads the rest of a review's Range line: the fork point of the
@@ -1043,7 +1116,7 @@ func numberedHeading(rest string) (int, time.Time) {
 // must fix or should fix for it, and the Claude reviewer reported.
 func (r AutomatedReview) Clean() bool {
 	for _, f := range r.Findings {
-		if f.Outcome() == OutcomeFixed && f.mustOrShouldFix() {
+		if f.Outcome == OutcomeFixed && f.mustOrShouldFix() {
 			return false
 		}
 	}
@@ -1055,26 +1128,21 @@ func (r AutomatedReview) Clean() bool {
 func (r AutomatedReview) AwaitingUser() int {
 	n := 0
 	for _, f := range r.Findings {
-		if f.Outcome() == OutcomeLeftForUser && !f.Decided() {
+		if f.Outcome == OutcomeLeftForUser && !f.Decided {
 			n++
 		}
 	}
 	return n
 }
 
-// mustOrShouldFix: the finding is held at must fix or should fix, whatever
-// labels come before that ("split: held at pre-existing: must fix, …") and
-// notes after it ("should fix (lowered from must fix: …)").
+// mustOrShouldFix: the finding is held at must fix or should fix, whatever its
+// labels.
 func (f Finding) mustOrShouldFix() bool {
-	s := f.severity
-	for _, label := range []string{"flipped: ", "split: held at ", "pre-existing: "} {
-		s = strings.TrimPrefix(s, label)
-	}
-	return strings.HasPrefix(s, "must fix") || strings.HasPrefix(s, "should fix")
+	return f.Severity == SeverityMustFix || f.Severity == SeverityShouldFix
 }
 
-// What the worker did about a finding, from the first words of its outcome:
-// "left for the user: pre-existing, …" is OutcomeLeftForUser, say.
+// What the worker did about a finding. The record gives it as the first words
+// of the finding's outcome.
 type Outcome string
 
 const (
@@ -1084,42 +1152,22 @@ const (
 	OutcomeWithdrawn   Outcome = "withdrawn"         // withdrawn in round <n>
 	OutcomeNotADefect  Outcome = "not a defect"      // not a defect: <evidence>
 	OutcomeLeftForUser Outcome = "left for the user" // left for the user[: <reason>]
-	OutcomeOpen        Outcome = "open"              // nothing yet (not a prefix)
+	OutcomeOpen        Outcome = ""                  // nothing yet
 	OutcomeOther       Outcome = "other"             // a form crew doesn't know (not a prefix)
 )
 
-func (f Finding) Outcome() Outcome {
-	if f.outcome == "" {
-		return OutcomeOpen
-	}
-	for _, o := range []Outcome{OutcomeFixed, OutcomeProposal, OutcomeRecorded, OutcomeWithdrawn, OutcomeNotADefect, OutcomeLeftForUser} {
-		if strings.HasPrefix(f.outcome, string(o)) {
-			return o
-		}
-	}
-	return OutcomeOther
-}
+// outcomes are the outcomes a worker gives.
+var outcomes = []Outcome{OutcomeFixed, OutcomeProposal, OutcomeRecorded, OutcomeWithdrawn, OutcomeNotADefect, OutcomeLeftForUser}
 
 // StillOpen: the finding repeats one an earlier review left for the user,
-// which the user hadn't decided when this review ran ("left for the user:
-// still open from review <N>"). It stays true once the user decides it: that's
-// Decided.
-func (f Finding) StillOpen() bool {
-	return strings.HasPrefix(f.outcome, string(OutcomeLeftForUser)+": still open from review")
-}
-
-// Decided: the user has decided a finding left for them. The worker adds the
-// decision after what it first wrote, so the outcome still starts with that
-// ("left for the user: …; decided by the user: no change"). It may add what it
-// did next, "…, fixed in <sha>", so the decision isn't always last.
-func (f Finding) Decided() bool {
-	return strings.Contains(f.outcome, "; decided by the user")
-}
+// which the user hadn't decided when this review ran. It stays true once the
+// user decides it: that's Decided.
+func (f Finding) StillOpen() bool { return f.StillOpenFrom > 0 }
 
 // SetAside: the worker judged the finding not a defect, either settling a
 // split that way or disputing a finding no reviewer refuted.
 func (f Finding) SetAside() bool {
-	return f.Outcome() == OutcomeNotADefect || strings.HasPrefix(f.severity, "disputed")
+	return f.Outcome == OutcomeNotADefect || f.Severity == SeverityDisputed
 }
 
 // AcceptanceCriteria is the first line of each of the task's criteria: the
