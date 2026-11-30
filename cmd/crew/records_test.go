@@ -798,7 +798,7 @@ func TestMigrateSpikeConclusion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, _ := lastConclusion(records)
+		r, _ := newest(records, concluded)
 		if conclusion, _ := c.task.Conclusion(); conclusion != c.conclusion || r.By != c.by || c.conclusion != "" && len(records) != 1 {
 			t.Errorf("%s: conclusion %q by %q in %d record(s); want %q by %q in one", c.name, conclusion, r.By, len(records), c.conclusion, c.by)
 		}

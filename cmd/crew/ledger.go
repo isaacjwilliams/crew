@@ -780,18 +780,21 @@ func (t Task) Conclusion() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("can't read %s's conclusion: %w", t.ID(), err)
 	}
-	if r, ok := lastConclusion(records); ok {
+	if r, ok := newest(records, concluded); ok {
 		return r.Concluded.Conclusion, nil
 	}
 	return "", nil
 }
 
-// lastConclusion is the concluded record that stands, if there is one: the last
-// one made. A merge of two clones' records may put a later one first, so it goes
-// by when each was made. That's to the second, and on a tie the later line wins.
-func lastConclusion(records []Record) (last Record, ok bool) {
+func concluded(r Record) bool { return r.Concluded != nil }
+
+// newest is the last record made of those is picks, if there is one: where a
+// later record replaces an earlier one, it's the one that stands. A merge of
+// two clones' records may put a later one first, so it goes by when each was
+// made. That's to the second, and on a tie the later line wins.
+func newest(records []Record, is func(Record) bool) (last Record, ok bool) {
 	for _, r := range records {
-		if r.Concluded != nil && !r.At.Before(last.At) {
+		if is(r) && !r.At.Before(last.At) {
 			last, ok = r, true
 		}
 	}
