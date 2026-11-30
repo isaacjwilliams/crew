@@ -370,7 +370,7 @@ func cmdReview(c *Crew, args []string) error {
 		fmt.Printf("round %d asks for another automated review; crew tick sends it once worker %s is free (%s)\n", n, job, as.jobState(job))
 		return nil
 	}
-	_, err = c.followup(t, followupWith{})
+	_, err = c.followup(t, followupWith{by: "crew review"})
 	return err
 }
 

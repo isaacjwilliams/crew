@@ -36,13 +36,14 @@ func cmdFollowup(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.followup(t, followupWith{fresh: fresh, note: note})
+	_, err = c.followup(t, followupWith{by: "crew followup", fresh: fresh, note: note})
 	return err
 }
 
 // followupWith is what a followup's caller adds to what the task itself holds
 // (review rounds not yet sent, word of a pause).
 type followupWith struct {
+	by      string // the crew command that sends it, which records any change of status as its own
 	fresh   bool   // start a fresh worker rather than resume the last one
 	stalled bool   // tell the worker its turn ended mid-task (crew nudge)
 	note    string // a note from the lead
@@ -155,7 +156,7 @@ func (c *Crew) followup(t Task, with followupWith) (followupSent, error) {
 		// A note hands a task that waits on you back to its worker.
 		next = backToWorker(t)
 	}
-	if err := t.SetStatus(next, "crew followup"); err != nil {
+	if err := t.SetStatus(next, with.by); err != nil {
 		c.warn("%s's worker has it, but crew couldn't record that the task is %s: %v", t.ID(), next, err)
 	}
 	t.Touch()
@@ -186,10 +187,10 @@ type followupSent struct {
 
 // followupRefusal is why followup would send t's worker nothing now, whatever
 // it was given to send, or nil when it would send: the task has no worker,
-// it's finished, its project is paused, its worker is busy (as is what claude
-// agents lists), or this machine doesn't run the crew, in that order. followup
-// asks it before it sends and again under the ledger lock, and noteRefusal for
-// a caller that asks first.
+// it's finished, crew can't record the status it would move to, its project is
+// paused, its worker is busy (as is what claude agents lists), or this machine
+// doesn't run the crew, in that order. followup asks it before it sends and
+// again under the ledger lock, and noteRefusal for a caller that asks first.
 func (c *Crew) followupRefusal(p *Project, t Task, as Agents) error {
 	if !t.Dispatched() {
 		return fail("%s has no worker yet; dispatch it first", t.ID())
@@ -610,7 +611,7 @@ func cmdNudge(c *Crew, args []string) error {
 		return ask(fmt.Sprintf(nudgeQuestionStart+" again after a nudge, with no new commit (the branch is still at %s) and no change of status. Its last turn is in its transcript, %s. Answer it with `crew followup %s --note \"…\"`, or look into it yourself.", head, transcript(worker.SessionID), c.taskArg(t)),
 			nudgeStalledAgain+head+nudgeForLead)
 	}
-	if _, err := c.followup(t, followupWith{stalled: true}); err != nil {
+	if _, err := c.followup(t, followupWith{by: "crew nudge", stalled: true}); err != nil {
 		return err
 	}
 	// Last, so NudgedWithoutProgress finds it only once the worker was resumed.
