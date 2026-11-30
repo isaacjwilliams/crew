@@ -82,6 +82,12 @@ Tasks  (TASK = id, number like 7, unique substring, "#<pr-number>", or file path
                                    Record a spike's conclusion, in a line, before
                                    its hand-over; the last one recorded stands
                                    (used by workers)
+  crew decide TASK user|lead|worker "<decision>"
+                                   Record a decision on the task, dated today, and
+                                   whose call it was
+  crew user-check TASK N "<why>"   Record the user's agreement that criterion N is
+                                   theirs to check
+  crew user-decisions TASK         Print the decisions that were the user's call
   crew dispatch TASK [--force|--tick]
                                    Create worktree + branch and start an implementer.
                                    --force dispatches a task that isn't ready; a

@@ -43,6 +43,8 @@ type Record struct {
 	Question  *Question  `json:"question,omitempty"`
 	Answered  *Answered  `json:"answered,omitempty"`
 	Concluded *Concluded `json:"concluded,omitempty"`
+	Decided   *Decided   `json:"decided,omitempty"`
+	UserCheck *UserCheck `json:"user_check,omitempty"`
 }
 
 // ToLearn adds an item to a draft's Still to learn: something its objective or
@@ -111,6 +113,26 @@ type Answered struct {
 // stands.
 type Concluded struct {
 	Conclusion string `json:"conclusion"`
+}
+
+// Decided records a decision about a task, made on the day of its record, and
+// whose call it was.
+type Decided struct {
+	Text string `json:"text"`
+	Call string `json:"call"` // one of calls, or "" for a decision whose call wasn't recorded
+}
+
+// calls are who can make a decision: the user, a lead (a goal lead among them)
+// or the task's worker.
+var calls = []string{"user", "lead", "worker"}
+
+// UserCheck records the user's agreement that one of the task's criteria is
+// theirs to check, a live smoke test say, so its worker may leave it to them.
+type UserCheck struct {
+	// The criterion's first line, as AcceptanceCriteria gives it, which finds it
+	// however the criteria are renumbered.
+	Criterion string `json:"criterion"`
+	Why       string `json:"why"`
 }
 
 // newRecord is a record by the command `by`, with an ID no other record in
@@ -281,7 +303,7 @@ func (r Record) check() error {
 		return errors.New("a record needs an id, an at and a by")
 	}
 	payloads := 0
-	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.Answered != nil, r.Concluded != nil} {
+	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.Answered != nil, r.Concluded != nil, r.Decided != nil, r.UserCheck != nil} {
 		if set {
 			payloads++
 		}
@@ -302,6 +324,12 @@ func (r Record) check() error {
 		return errors.New("a declined record needs its suggestion and its reason")
 	case r.Concluded != nil && strings.TrimSpace(r.Concluded.Conclusion) == "":
 		return errors.New("a concluded record needs its conclusion")
+	case r.Decided != nil && strings.TrimSpace(r.Decided.Text) == "":
+		return errors.New("a decided record needs its text")
+	case r.Decided != nil && r.Decided.Call != "" && !slices.Contains(calls, r.Decided.Call):
+		return fmt.Errorf("a decided record's call is %s, not %q", orList(calls), r.Decided.Call)
+	case r.UserCheck != nil && (strings.TrimSpace(r.UserCheck.Criterion) == "" || strings.TrimSpace(r.UserCheck.Why) == ""):
+		return errors.New("a user_check record needs its criterion and its why")
 	case r.Question != nil:
 		return r.Question.check()
 	case r.Answered != nil && (r.Answered.Question == "" || strings.TrimSpace(r.Answered.Text) == ""):
