@@ -398,7 +398,7 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 	m := &questionMigration{now: now, records: records}
 	opened := m.openItems(t, log, olds, questions)
 	m.settleRemoved(questions, olds)
-	m.handOn(t, log, olds, questions)
+	m.handOn(t, log, questions)
 	marked := m.keepRouted(t, ls, withMarkers(ls, olds))
 	if err := t.writeLines(marked); err != nil {
 		return 0, err
@@ -494,9 +494,9 @@ func (m *questionMigration) settleRemoved(questions []Item, olds []oldQuestion) 
 
 // handOn hands a question on to the user for each "For the user:" Log line
 // that crew hand-on didn't write, at the line's time.
-func (m *questionMigration) handOn(t Task, log []logEntry, olds []oldQuestion, questions []Item) {
+func (m *questionMigration) handOn(t Task, log []logEntry, questions []Item) {
 	for _, h := range unrecordedHandOns(log, questions) {
-		id := m.handOnTarget(olds, h.at)
+		id := m.handOnTarget(h.at)
 		// A lead's note for the user, with no question it could be about, put
 		// something to them all the same: it gets a question of its own,
 		// settled once it's handed on, since no item under Open questions
@@ -705,20 +705,24 @@ func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
 }
 
 // handOnTarget is the question a "For the user:" line written at the time at
-// handed on, as near as the task file says. A goal lead hands on what it was
-// asked, so it's one of the items' questions for the goal lead that were asked
-// by then: the first still waiting on the goal lead, or else the last. It's ""
-// when there's none.
-func (m *questionMigration) handOnTarget(olds []oldQuestion, at time.Time) string {
-	questions := items(m.records, kindQuestion)
-	var asked []Item
-	for _, o := range olds {
-		i := slices.IndexFunc(questions, func(q Item) bool { return q.ID == o.id })
-		if i >= 0 && questions[i].Question.For == "goal-lead" && m.askedBy(questions[i], at) {
-			asked = append(asked, questions[i])
+// handed on, as near as the records say. A goal lead hands on what it was
+// asked, so it's a question for the goal lead asked by then: the first still
+// waiting on it then, or else the last. The questions the migration opened
+// were asked before crew kept records, so before the rest. It's "" when there's
+// none.
+func (m *questionMigration) handOnTarget(at time.Time) string {
+	var unrecorded, recorded []Item
+	for _, q := range items(m.records, kindQuestion) {
+		switch {
+		case q.Question.For != "goal-lead" || onlyInTheLog(q):
+		case q.At.Equal(m.now):
+			unrecorded = append(unrecorded, q)
+		case !asLogged(q.At).After(at):
+			recorded = append(recorded, q)
 		}
 	}
-	if i := slices.IndexFunc(asked, func(q Item) bool { return q.Open() && q.WaitsOn() == "goal-lead" }); i >= 0 {
+	asked := append(unrecorded, recorded...)
+	if i := slices.IndexFunc(asked, func(q Item) bool { return waitedAt(q, at) }); i >= 0 {
 		return asked[i].ID
 	}
 	if len(asked) == 0 {
@@ -727,11 +731,17 @@ func (m *questionMigration) handOnTarget(olds []oldQuestion, at time.Time) strin
 	return asked[len(asked)-1].ID
 }
 
-// askedBy says whether the question was asked by the time at, a Log line's,
-// which has only the minute. One the migration opened at its own time was
-// asked before crew kept records, when the Log gave no time for it.
-func (m *questionMigration) askedBy(q Item, at time.Time) bool {
-	return q.At.Equal(m.now) || !asLogged(q.At).After(at)
+// onlyInTheLog says whether the migration opened the question for a "For the
+// user:" line with none to hand on.
+func onlyInTheLog(q Item) bool {
+	return slices.ContainsFunc(q.Settled, func(r Record) bool { return r.Answered != nil && r.Answered.Text == putInTheLogOnly })
+}
+
+// waitedAt says whether the question still waited on who it was asked of at
+// the time at, a Log line's: nobody had settled it or handed it on by then.
+// The migration settles at its own time, after every Log line.
+func waitedAt(q Item, at time.Time) bool {
+	return !slices.ContainsFunc(slices.Concat(q.Settled, q.HandedOn), func(r Record) bool { return !asLogged(r.At).After(at) })
 }
 
 // withMarkers is the task file's lines with each item's question's marker at

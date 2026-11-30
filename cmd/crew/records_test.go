@@ -842,7 +842,7 @@ func goalTaskBeforeQuestionRecords(routed string) string {
 		"## Log\n" +
 		"- 2026-11-10 09:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
 		"- 2026-11-10 10:00 — CI still red on ccc3333 after 2 CI rounds the branch caused; " + recordedForTheUser + "\n" +
-		"- 2026-11-10 11:00 — For the user: the header style is theirs.\n" +
+		"- 2026-11-10 11:00 — For the user: it's theirs.\n" +
 		"- 2026-11-10 12:00 — status → needs-input\n" +
 		"- 2026-11-10 13:00 — status → working\n" +
 		"- 2026-11-10 14:00 — For the user: paging is theirs.\n"
@@ -941,8 +941,8 @@ func TestMigrateQuestions(t *testing.T) {
 		"worker by worker for user, 11-10 08:00, settled: Yes., routed 0: Answered through crew?",
 		"worker by worker for goal-lead, 11-10 08:00, settled: " + itemRemoved + ", routed 0: Its item removed by hand?",
 		"collaborator by @carol for user, 11-10 08:00, settled: " + itemTicked + ", routed 0: @carol commented on PR #12 (https://example.com/13)",
-		"worker by worker for goal-lead, 11-30 12:00, settled: " + itemTicked + ", routed 0: Answered before crew ask?",
-		"worker by worker for user, 11-30 12:00, open, routed 1: Which header style?",
+		"worker by worker for user, 11-30 12:00, settled: " + itemTicked + ", routed 0: Answered before crew ask?",
+		"worker by worker for goal-lead, 11-30 12:00, open, routed 1: Which header style?",
 		"nudge by crew for lead, 11-30 12:00, open, routed 1: " + nudgeQuestionStart + " at abc1234: stuck or done?",
 		"collaborator by @bob for user, 11-10 09:00, open, routed 0: @bob commented on PR #12 (https://example.com/12)",
 		"red-ci by crew for user, 11-10 10:00, open, routed 0: CI is still red on ccc3333 after 2 CI rounds the branch caused: read the logs.",
@@ -1045,6 +1045,38 @@ func TestMigrateQuestionsHandsOnWhatTheGoalLeadWasAsked(t *testing.T) {
 	}
 	if want := []string{"22222222 handed on 11-05", "33333333 handed on 11-15"}; !slices.Equal(got, want) {
 		t.Errorf("hand-ons once migrated = %q; want the note of 11-05 on the question asked before it, and only crew hand-on's on the later one, %q", got, want)
+	}
+}
+
+// A note hands on the question that still waited on the goal lead at the
+// note's time, though it's been answered since, and though its item has been
+// removed: it opens no question of its own.
+func TestMigrateQuestionsHandsOnWhatWaitedAtTheNote(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.Local) }
+	records := []Record{
+		{ID: "11111111", At: day(1), By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header?"}},
+		{ID: "22222222", At: day(3), By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"}},
+		{ID: "33333333", At: day(6), By: "crew answer", Answered: &Answered{Question: "11111111", Text: "Theirs."}},
+	}
+	log := "## Log\n- 2026-11-05 09:00 — For the user: the header is theirs.\n"
+	for name, items := range map[string]string{
+		"answered since": "- [x] Which header? (question 11111111)\n- [ ] Which port? (question 22222222)\n\n",
+		"removed since":  "- [ ] Which port? (question 22222222)\n\n",
+	} {
+		before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" + items + log
+		task, n := migratedTask(t, before, records, now)
+		questions, err := task.Questions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, q := range questions {
+			got = append(got, q.ID+" waits on "+q.WaitsOn())
+		}
+		if want := []string{"11111111 waits on user", "22222222 waits on goal-lead"}; n != 0 || !slices.Equal(got, want) {
+			t.Errorf("%s: migrateQuestions opened %d, leaving %q; want the note on the question answered after it, and none opened, %q", name, n, got, want)
+		}
 	}
 }
 
