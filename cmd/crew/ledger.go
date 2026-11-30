@@ -112,9 +112,12 @@ type logEntry struct {
 // A line that isn't one, such as one that continues a message, is skipped. It
 // reads the lines as written, not the Log's Section: a message may quote a
 // comment's "<!--", which would hide every line after it.
-func (d Doc) LogEntries() []logEntry {
+func (d Doc) LogEntries() []logEntry { return logEntries(d.lines()) }
+
+// logEntries reads the Log of a file whose lines are ls.
+func logEntries(ls []string) []logEntry {
 	var entries []logEntry
-	for _, l := range sectionLines(d.lines(), "## Log") {
+	for _, l := range sectionLines(ls, "## Log") {
 		item, ok := strings.CutPrefix(l, "- ")
 		if !ok {
 			continue

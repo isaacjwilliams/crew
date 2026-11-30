@@ -903,40 +903,75 @@ status: merged
 	}
 }
 
-// A crew migrate stopped partway through a project, here by a task whose
-// records it can't read, and run again once they're mended, leaves each task
-// one history.
+// A crew migrate stopped partway through a project, by a task whose records,
+// or whose file, it can't read, and run again once it's mended, leaves each
+// task one history. The project stays at its format until then.
 func TestMigrateCarriesOnAfterARunCutShort(t *testing.T) {
-	f := newTestCrew(t, "git")
-	template, err := os.ReadFile("../../templates/task.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, f.Crew, string(template), "templates", "task.md")
-	var tasks []Task
-	for _, id := range []string{"001-a", "002-b", "003-c"} {
-		task := reportTask(t, f.Crew, "p", id, false, "status: working")
-		if err := task.Log(statusLogged + string(Working)); err != nil {
-			t.Fatal(err)
-		}
-		tasks = append(tasks, task)
-	}
-	writeFile(t, f.Crew, "3\n", "projects", "p", "ledger-format")
-	writeFile(t, f.Crew, "- [ ] typed by hand\n", "projects", "p", "tasks", "002-b.records.jsonl")
+	for _, c := range []struct {
+		name         string
+		damage, mend func(t *testing.T, task Task)
+	}{
+		{"records it can't read",
+			func(t *testing.T, task Task) {
+				if err := os.WriteFile(task.RecordsPath(), []byte("- [ ] typed by hand\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			func(t *testing.T, task Task) {
+				if err := os.Remove(task.RecordsPath()); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{"a task file it can't read",
+			func(t *testing.T, task Task) {
+				if os.Geteuid() == 0 {
+					t.Skip("root reads a file whatever its mode")
+				}
+				if err := os.Chmod(task.Path, 0); err != nil {
+					t.Fatal(err)
+				}
+			},
+			func(t *testing.T, task Task) {
+				if err := os.Chmod(task.Path, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			template, err := os.ReadFile("../../templates/task.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, f.Crew, string(template), "templates", "task.md")
+			var tasks []Task
+			for _, id := range []string{"001-a", "002-b", "003-c"} {
+				task := reportTask(t, f.Crew, "p", id, false, "status: working")
+				if err := task.Log(statusLogged + string(Working)); err != nil {
+					t.Fatal(err)
+				}
+				tasks = append(tasks, task)
+			}
+			project := tasks[1].projectDir()
+			writeFile(t, f.Crew, "3\n", "projects", "p", "ledger-format")
+			c.damage(t, tasks[1])
 
-	if err := cmdMigrate(f.Crew, nil); err == nil || !strings.Contains(err.Error(), "002-b") {
-		t.Fatalf("crew migrate = %v, want it to stop at 002-b", err)
-	}
-	if err := os.Remove(tasks[1].RecordsPath()); err != nil {
-		t.Fatal(err)
-	}
-	if err := cmdMigrate(f.Crew, nil); err != nil {
-		t.Fatalf("crew migrate run again: %v", err)
-	}
-	for _, task := range tasks {
-		history, err := task.StatusHistory()
-		if err != nil || len(history) != 1 || history[0].Status.To != Working {
-			t.Errorf("%s: status history %+v, %v; want working, once", task.ID(), history, err)
-		}
+			if err := cmdMigrate(f.Crew, nil); err == nil || !strings.Contains(err.Error(), "002-b") {
+				t.Fatalf("crew migrate = %v, want it to stop at 002-b", err)
+			}
+			if format, _ := os.ReadFile(ledgerFormatPath(project)); string(format) != "3\n" {
+				t.Errorf("ledger-format after the run cut short = %q, want it left at 3", format)
+			}
+			c.mend(t, tasks[1])
+			if err := cmdMigrate(f.Crew, nil); err != nil {
+				t.Fatalf("crew migrate run again: %v", err)
+			}
+			for _, task := range tasks {
+				history, err := task.StatusHistory()
+				if err != nil || len(history) != 1 || history[0].Status.To != Working {
+					t.Errorf("%s: status history %+v, %v; want working, once", task.ID(), history, err)
+				}
+			}
+		})
 	}
 }

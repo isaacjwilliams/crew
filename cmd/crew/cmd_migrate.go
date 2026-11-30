@@ -383,8 +383,12 @@ func reportConclusion(t Task) string {
 // It writes them all in one go, so a task with a status record has its
 // history already, and a second run leaves it as it is.
 func migrateStatusHistory(t Task) (bool, error) {
+	ls, err := t.read()
+	if err != nil {
+		return false, err
+	}
 	var lines []logEntry
-	for _, e := range withStatusLines(t.LogEntries()) {
+	for _, e := range withStatusLines(logEntries(ls)) {
 		if _, ok := e.status(); ok {
 			lines = append(lines, e)
 		}
