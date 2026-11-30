@@ -1930,8 +1930,8 @@ echo MERGED >"$HOME/gh-pr-state-61"; rm "\$0"
 HOOK
 chmod +x "$HOME/gh-pr-view-hook"
 e=$(edits main); out=$(crew hand-over "$FC" 2>&1); run_given "$(crew get "$FC" worktree)" "$out"; git pull -q --ff-only
-check "a first hand-over notes the merge of a parent that crew sync hasn't seen" \
-  '[[ $(crew get "$FP" status) == merged && $(crew get "$FP" pr_state) == merged ]] && section "$FP" "## Log" | grep -q "PR merged"'
+check "a first hand-over notes the merge of a parent that crew sync hasn't seen, and records it as its change" \
+  '[[ $(crew get "$FP" status) == merged && $(crew get "$FP" pr_state) == merged && $(status_history "$FP" | tail -1) == "merged crew hand-over" ]] && section "$FP" "## Log" | grep -q "PR merged"'
 (($(edits main) > e)) && echo main >"$HOME/gh-pr-base-64"  # GitHub moves the PR
 check "after a merge, the refusal has the worker rebase onto the default branch as merged, retarget its PR and record its base" \
   '[[ $out == *"($(tid "$FP") merged)"*"git rebase --onto $(git rev-parse origin/main) "*"Your base is now main: after pushing, run \`gh pr edit --base main\` and \`crew set $(tid "$FC") base main\`."* && $(crew get "$FC" base) == main && $(cat "$HOME/gh-pr-base-64") == main && $(git log -1 --format=%s origin/main) == "First-run parent (#61)" ]]'
