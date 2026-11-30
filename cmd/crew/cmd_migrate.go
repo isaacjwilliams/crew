@@ -398,7 +398,7 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 	m := &questionMigration{now: now, records: records}
 	opened := m.openItems(t, log, olds, questions)
 	m.settleRemoved(questions, olds)
-	m.handOn(t, log, questions)
+	m.handOn(t, log, olds, questions)
 	marked := m.keepRouted(t, ls, withMarkers(ls, olds))
 	if err := t.writeLines(marked); err != nil {
 		return 0, err
@@ -482,10 +482,10 @@ func (m *questionMigration) settleRemoved(questions []Item, olds []oldQuestion) 
 
 // handOn hands a question on to the user for each "For the user:" Log line
 // that crew hand-on didn't write, at the line's time.
-func (m *questionMigration) handOn(t Task, log []logEntry, questions []Item) {
+func (m *questionMigration) handOn(t Task, log []logEntry, olds []oldQuestion, questions []Item) {
 	for _, h := range unrecordedHandOns(log, questions) {
-		id := handOnTarget(items(m.records, kindQuestion))
-		// A lead's note for the user, on a task with no question, put
+		id := m.handOnTarget(olds, h.at)
+		// A lead's note for the user, with no question it could be about, put
 		// something to them all the same: it gets a question of its own,
 		// settled once it's handed on, since no item under Open questions
 		// waits on it.
@@ -649,11 +649,9 @@ type handOn struct {
 // stands for: crew hand-on writes both, but before it a goal lead logged only
 // the line.
 func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
-	recorded := map[string]int{}
+	var recorded []Record
 	for _, q := range questions {
-		for _, h := range q.HandedOn {
-			recorded[h.HandedOn.Why]++
-		}
+		recorded = append(recorded, q.HandedOn...)
 	}
 	var out []handOn
 	for _, e := range log {
@@ -662,8 +660,12 @@ func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
 			continue
 		}
 		why = cmp.Or(strings.TrimSpace(why), "The Log gives no reason.")
-		if recorded[why] > 0 {
-			recorded[why]--
+		// crew hand-on writes its record, then the line, so the line's minute
+		// is the record's or the next.
+		if i := slices.IndexFunc(recorded, func(h Record) bool {
+			return h.HandedOn.Why == why && !e.at.Before(h.At.Truncate(time.Minute)) && e.at.Sub(h.At) < time.Minute
+		}); i >= 0 {
+			recorded = slices.Delete(recorded, i, i+1)
 			continue
 		}
 		out = append(out, handOn{e.at, why})
@@ -671,18 +673,34 @@ func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
 	return out
 }
 
-// handOnTarget is the question a "For the user:" line handed on, as near as
-// the task file says: the oldest open one that waits on a lead, since a goal
-// lead hands on what it was asked and hasn't answered; or else the newest; or
-// "" when there's none.
-func handOnTarget(questions []Item) string {
-	if i := slices.IndexFunc(questions, func(q Item) bool { return q.Open() && q.WaitsOn() != "user" }); i >= 0 {
-		return questions[i].ID
+// handOnTarget is the question a "For the user:" line written at the time at
+// handed on, as near as the task file says. A goal lead hands on what it was
+// asked, so it's one of the items' questions for the goal lead that were asked
+// by then: the first still waiting on the goal lead, or else the last. It's ""
+// when there's none.
+func (m *questionMigration) handOnTarget(olds []oldQuestion, at time.Time) string {
+	questions := items(m.records, kindQuestion)
+	var asked []Item
+	for _, o := range olds {
+		i := slices.IndexFunc(questions, func(q Item) bool { return q.ID == o.id })
+		if i >= 0 && questions[i].Question.For == "goal-lead" && m.askedBy(questions[i], at) {
+			asked = append(asked, questions[i])
+		}
 	}
-	if len(questions) == 0 {
+	if i := slices.IndexFunc(asked, func(q Item) bool { return q.Open() && q.WaitsOn() == "goal-lead" }); i >= 0 {
+		return asked[i].ID
+	}
+	if len(asked) == 0 {
 		return ""
 	}
-	return questions[len(questions)-1].ID
+	return asked[len(asked)-1].ID
+}
+
+// askedBy says whether the question was asked by the time at, a Log line's,
+// which has only the minute. One the migration opened at its own time was
+// asked before crew kept records, when the Log gave no time for it.
+func (m *questionMigration) askedBy(q Item, at time.Time) bool {
+	return q.At.Equal(m.now) || !q.At.Truncate(time.Minute).After(at)
 }
 
 // withMarkers is the task file's lines with each item's question's marker at

@@ -939,19 +939,19 @@ func TestMigrateQuestions(t *testing.T) {
 		t.Errorf("migrateQuestions opened %d questions; want 5, one for each item with none", n)
 	}
 	want := []string{
-		"worker by worker for user, 11-10 08:00, open, routed 1: Will the export page?",
+		"worker by worker for goal-lead, 11-10 08:00, open, routed 1: Will the export page?",
 		"worker by worker for goal-lead, 11-10 08:00, settled: " + itemTicked + ", routed 0: Ticked by hand?",
 		"worker by worker for user, 11-10 08:00, settled: Yes., routed 0: Answered through crew?",
 		"worker by worker for goal-lead, 11-10 08:00, settled: " + itemRemoved + ", routed 0: Its item removed by hand?",
 		"collaborator by @carol for user, 11-10 08:00, settled: " + itemTicked + ", routed 0: @carol commented on PR #12 (https://example.com/13)",
 		"worker by worker for goal-lead, 11-30 12:00, settled: " + itemTicked + ", routed 0: Answered before crew ask?",
-		"worker by worker for goal-lead, 11-30 12:00, open, routed 1: Which header style?",
+		"worker by worker for user, 11-30 12:00, open, routed 1: Which header style?",
 		"nudge by crew for lead, 11-30 12:00, open, routed 1: " + nudgeQuestionStart + " at abc1234: stuck or done?",
 		"collaborator by @bob for user, 11-10 09:00, open, routed 0: @bob commented on PR #12 (https://example.com/12)",
 		"red-ci by crew for user, 11-10 10:00, open, routed 0: CI is still red on ccc3333 after 2 CI rounds the branch caused: read the logs.",
 	}
 	if got := questionsInBrief(t, task); !slices.Equal(got, want) {
-		t.Errorf("questions once migrated:\n%s\nwant each item's, once, open as its item is, and the goal lead's note for the user on the oldest it could answer:\n%s",
+		t.Errorf("questions once migrated:\n%s\nwant each item's, once, open as its item is, and the goal lead's note for the user on the first it could have handed on:\n%s",
 			strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if after := lineAnswers(task); after != answersBefore {
@@ -1009,6 +1009,45 @@ func TestMigrateQuestionsLeavesUnsentQuestionsUnsent(t *testing.T) {
 	}
 	if after := lineAnswers(task); after != answersBefore || !strings.Contains(after, "unrouted true") {
 		t.Errorf("the lines answer %q once migrated; want what they answered before, %q, with questions to send", after, answersBefore)
+	}
+}
+
+// A goal lead's note for the user that crew hand-on didn't record hands on a
+// question the goal lead was asked before the note: never a nudge, which waits
+// on the lead, nor one asked after it. A note crew hand-on recorded is the one
+// written with its record, not an earlier one in the same words.
+func TestMigrateQuestionsHandsOnWhatTheGoalLeadWasAsked(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.Local) }
+	before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" +
+		"- [ ] " + nudgeQuestionStart + " at abc1234: stuck or done? (question 11111111)\n" +
+		"- [x] Answered by the user? (question 22222222)\n" +
+		"- [ ] Asked after the note? (question 33333333)\n\n" +
+		"## Log\n" +
+		"- 2026-11-05 09:00 — For the user: it's theirs.\n" +
+		"- 2026-11-15 09:00 — For the user: it's theirs.\n"
+	asked := func(id string, at time.Time, kind QuestionKind, asker, for_ string) Record {
+		return Record{ID: id, At: at, By: "test", Question: &Question{Kind: kind, Asker: asker, For: for_, Text: "Q?"}}
+	}
+	records := []Record{
+		asked("11111111", day(1), QuestionNudge, "crew", "lead"),
+		asked("22222222", day(2), QuestionWorker, "worker", "goal-lead"),
+		asked("33333333", day(10), QuestionWorker, "worker", "goal-lead"),
+		{ID: "44444444", At: day(15).Add(30 * time.Second), By: "crew hand-on", HandedOn: &HandedOn{Question: "33333333", Why: "it's theirs."}},
+	}
+	task, _ := migratedTask(t, before, records, now)
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, q := range questions {
+		for _, h := range q.HandedOn {
+			got = append(got, q.ID+" handed on "+h.At.Format("01-02"))
+		}
+	}
+	if want := []string{"22222222 handed on 11-05", "33333333 handed on 11-15"}; !slices.Equal(got, want) {
+		t.Errorf("hand-ons once migrated = %q; want the note of 11-05 on the question asked before it, and only crew hand-on's on the later one, %q", got, want)
 	}
 }
 
