@@ -136,15 +136,16 @@ func collaboratorQuestion(cm ghComment, what string) Question {
 	return Question{Kind: QuestionCollaborator, Asker: "@" + cm.User.Login, For: "user", Text: text}
 }
 
-// unasked are the questions in qs that the task doesn't have yet. A run of crew
-// feedback that can't write its round stops after it has asked its
-// collaborators' questions, and the next run reads the same comments again. A
-// question is on the task when its record has its item under Open questions,
-// ticked or not: a run that stopped between ask's two writes left a record
-// without its item, so the question is asked again rather than lost.
-func (t Task) unasked(qs []Question) ([]Question, error) {
+// askOnce asks the questions in qs that the task doesn't have yet, and returns
+// the records whose items it wrote under Open questions. A run of crew feedback
+// that can't write its round stops after it has asked its collaborators'
+// questions, and the next run reads the same comments again. A question is on
+// the task when its record has its item under Open questions, ticked or not. A
+// run that stopped between ask's two writes left a record without its item:
+// askOnce writes that item, so the question keeps its one record.
+func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
 	if len(qs) == 0 {
-		return qs, nil
+		return nil, nil
 	}
 	questions, err := t.Questions()
 	if err != nil {
@@ -154,9 +155,31 @@ func (t Task) unasked(qs []Question) ([]Question, error) {
 	for _, l := range sectionLines(t.lines(), questionsHeading) {
 		shown[itemQuestion(l)] = true
 	}
-	return slices.DeleteFunc(qs, func(q Question) bool {
-		return slices.ContainsFunc(questions, func(i Item) bool { return *i.Question == q && shown[i.ID] })
-	}), nil
+	var fresh []Question
+	var unfinished []Record
+	for _, q := range qs {
+		recorded := slices.DeleteFunc(slices.Clone(questions), func(i Item) bool { return *i.Question != q })
+		switch {
+		case len(recorded) == 0:
+			fresh = append(fresh, q)
+		case !slices.ContainsFunc(recorded, func(i Item) bool { return shown[i.ID] }):
+			unfinished = append(unfinished, recorded[0].Record)
+		}
+	}
+	if len(unfinished) > 0 {
+		var lines []string
+		for _, r := range unfinished {
+			lines = append(lines, r.questionItem()...)
+		}
+		if err := t.AppendToSection(questionsHeading, strings.Join(lines, "\n")+"\n"); err != nil {
+			return nil, err
+		}
+	}
+	if len(fresh) == 0 {
+		return unfinished, nil
+	}
+	rs, err := t.ask(by, fresh...)
+	return append(unfinished, rs...), err
 }
 
 // ghList reads every page of a list endpoint: one object per line, as
@@ -316,19 +339,16 @@ func cmdFeedback(c *Crew, args []string) error {
 	}
 	// Asked first: when crew can't record them (before crew migrate, say),
 	// nothing is written, and the next run reads the comments again.
-	if questions, err = t.unasked(questions); err != nil {
+	rs, err := t.askOnce("crew feedback", questions)
+	if err != nil {
 		return fail("%v", err)
 	}
 	var asked []string
-	if len(questions) > 0 {
-		rs, err := t.ask("crew feedback", questions...)
-		if err != nil {
-			return fail("%v", err)
-		}
-		for _, r := range rs {
-			asked = append(asked, r.questionItem()...)
-		}
-		t.Log(fmt.Sprintf("%d collaborator comment(s) %s", len(questions), recordedForTheUser))
+	for _, r := range rs {
+		asked = append(asked, r.questionItem()...)
+	}
+	if len(rs) > 0 {
+		t.Log(fmt.Sprintf("%d collaborator comment(s) %s", len(rs), recordedForTheUser))
 	}
 	var n int
 	var round string

@@ -86,26 +86,26 @@ func TestReviewRoundLandsWithItsCount(t *testing.T) {
 // crew feedback asks a collaborator's question once, even when it reads the
 // comment again: a run that can't write its round stops after asking, and the
 // next run reads the same comments.
-func TestUnaskedLeavesOutQuestionsAskedAlready(t *testing.T) {
+func TestAskOnceLeavesOutQuestionsAskedAlready(t *testing.T) {
 	task := learnTask(t, "## Open questions\n\n## Log\n")
 	asked := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?"}
 	fresh := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 161\n> And the index?"}
 	if _, err := task.ask("crew feedback", asked); err != nil {
 		t.Fatal(err)
 	}
-	got, err := task.unasked([]Question{asked, fresh})
+	rs, err := task.askOnce("crew feedback", []Question{asked, fresh})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []Question{fresh}; !slices.Equal(got, want) {
-		t.Errorf("unasked = %+v, want only the question not asked yet, %+v", got, want)
+	if len(rs) != 1 || *rs[0].Question != fresh {
+		t.Errorf("askOnce asked %+v, want only the question not asked yet, %+v", rs, fresh)
 	}
 }
 
 // A run that stopped between ask's two writes left a question's record without
-// its item under Open questions, and the next run asks the question again
-// rather than lose it.
-func TestUnaskedKeepsAQuestionWhoseItemWasntWritten(t *testing.T) {
+// its item under Open questions. The next run writes that record's item, so the
+// question is asked, and has one record.
+func TestAskOnceFinishesAQuestionWhoseItemWasntWritten(t *testing.T) {
 	t.Cleanup(func() { rename = os.Rename })
 	task := learnTask(t, "## Open questions\n\n## Log\n")
 	q := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?"}
@@ -121,23 +121,29 @@ func TestUnaskedKeepsAQuestionWhoseItemWasntWritten(t *testing.T) {
 	}
 	rename = os.Rename
 
-	got, err := task.unasked([]Question{q})
+	if _, err := task.askOnce("crew feedback", []Question{q}); err != nil {
+		t.Fatal(err)
+	}
+	questions, err := task.Questions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []Question{q}; !slices.Equal(got, want) {
-		t.Errorf("unasked = %+v, want the question whose item wasn't written, %+v", got, want)
+	if len(questions) != 1 {
+		t.Fatalf("the task has %d question records, want the question's one", len(questions))
+	}
+	if item := questions[0].questionItem()[0]; !slices.Contains(sectionLines(task.lines(), questionsHeading), item) {
+		t.Errorf("Open questions has no %q, want the record's item", item)
 	}
 }
 
 // Feedback with no collaborator comments has no questions to look up, so it
 // takes the user's round even when crew can't read the task's records.
-func TestUnaskedReadsNoRecordsForNoQuestions(t *testing.T) {
+func TestAskOnceReadsNoRecordsForNoQuestions(t *testing.T) {
 	task := learnTask(t, "## Open questions\n\n## Log\n")
 	if err := os.WriteFile(task.RecordsPath(), []byte("not a record\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := task.unasked(nil); err != nil {
-		t.Errorf("unasked(nil) = %v, want no error: there's nothing to look up", err)
+	if _, err := task.askOnce("crew feedback", nil); err != nil {
+		t.Errorf("askOnce(nil) = %v, want no error: there's nothing to look up", err)
 	}
 }
