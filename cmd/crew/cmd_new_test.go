@@ -45,3 +45,29 @@ func TestCheckBaseRecordsTheMergeOfAParent(t *testing.T) {
 		t.Errorf("the parent's status history %+v, %v; want merged by crew check-base, once", history, err)
 	}
 }
+
+// Before crew migrate, hand-over can't record that the task moves to pr-open,
+// so it refuses: the task stays the worker's, with no word it was handed over.
+func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "pr_mode: none")
+	g := gitRepo{t, f.worktree()}
+	g.commit("the work", "work.txt", "the work")
+	g.git("push", "-q", "origin", "HEAD")
+	work := g.git("rev-parse", "--short", "HEAD")
+	task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works. (on "+work+")\nRan it: it works.\n\n")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+
+	err := cmdHandOver(f.Crew, []string{testTask})
+	if want := "p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("hand-over before crew migrate = %v, want %q", err, want)
+	}
+	if st := task.Status(); st != Working {
+		t.Errorf("hand-over left the task %s, want working", st)
+	}
+	if log := contents(t, task.Doc); strings.Contains(log, "handed over") {
+		t.Errorf("hand-over logged that it handed the task over:\n%s", log)
+	}
+}
