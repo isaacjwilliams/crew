@@ -3614,6 +3614,25 @@ ci_round 9999cccffff0 >/dev/null; answer_ci "$CM" 9999ccc
 out=$(ci_round 0000dddffff0)
 check "branch caused, handed back, branch caused: a new red head is a question, after 2 CI rounds" '[[ $out == *"$TCM: CI still red after 2 CI rounds the branch caused, for you"* && $(crew get "$CM" status) == needs-input && $(crew get "$CM" review_rounds) == 3 ]] && [[ $(section "$CM" "## Open questions") == *"- [ ] CI is still red on 0000ddd after 2 CI rounds the branch caused (MAX_CI_FIXES=2): test."* ]]'
 crew set "$CM" status abandoned
+# A task file crew can't write fails each command that writes a round: it says why, reports no
+# round and sends the worker nothing. Once the file can be written again, feedback records the
+# same comments as the next round.
+WF=$(pr_task "Round writes that fail"); TWF=$(basename "$WF" .md); hand_over "$WF"
+WD=$(dirname "$WF"); r=$(crew get "$WF" review_rounds); n=$(resumes)
+comment 160 isaac OWNER "Name it for the domain." >"$HOME/gh-more-comments"; crew set "$WF" feedback_since 2026-09-25T21:35:00Z
+ci 6060aaaffff0 test:FAILURE; echo CONFLICTING >"$HOME/gh-pr-mergeable"; echo main >"$HOME/gh-pr-base-12"; base_moves >/dev/null
+setstate "done" null; chmod a-w "$WD"
+o1=$(crew feedback "$WF" 2>&1); c1=$?; o2=$(crew review "$WF" 2>&1); c2=$?
+o3=$(crew ci-fix "$WF" 2>&1); c3=$?; o4=$(crew catch-up "$WF" 2>&1); c4=$?
+chmod u+w "$WD"
+cant_write() { local o; for o; do [[ $o == "crew: can't write review round $((r + 1)) to $TWF: open $WF.new-"*": permission denied" ]] || return 1; done; }
+check "a task file crew can't write fails feedback, review, ci-fix and catch-up, saying why, and they report no round and send nothing" \
+  '((c1 == 1 && c2 == 1 && c3 == 1 && c4 == 1)) && cant_write "$o1" "$o2" "$o3" "$o4" &&
+   [[ $(crew get "$WF" review_rounds) == "$r" && $(resumes) == "$n" ]] && ! grep -q "^### Round\|round $((r + 1)) recorded" "$WF"'
+out=$(crew feedback "$WF")
+check "once it can be written again, feedback records the same comments as the next round" \
+  '[[ $(crew get "$WF" review_rounds) == $((r + 1)) && $(round "$WF" $((r + 1))) == *"comment 160"*"Name it for the domain."* ]]'
+rm -f "$HOME/gh-more-comments" "$HOME/gh-pr-mergeable" "$HOME/gh-pr-base-12"; crew set "$WF" status abandoned
 rm -rf "$HOME/gh-summaries" "$HOME/gh-pr-head" "$HOME/gh-pr-checks" "$HOME/gh-pr-state"
 
 # End to end: dispatch still waits on exactly what it did, with a merged entry written beside an unmerged one.
