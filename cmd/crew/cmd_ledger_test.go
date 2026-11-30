@@ -114,3 +114,22 @@ func TestALogLineLikeCrewsOwnChangesNoStatus(t *testing.T) {
 		t.Errorf("after crew log: status %s, history %+v, %v; want pr-open, by crew hand-over alone", task.Status(), history, err)
 	}
 }
+
+// Before crew migrate, crew set can't record a new status, so it refuses and
+// leaves the task as it was.
+func TestSetStatusRefusesAChangeItCantRecord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: working")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	before := contents(t, task.Doc)
+
+	err := cmdSet(f.Crew, []string{task.Path, "status", "needs-input"})
+	if want := "p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("crew set status before crew migrate = %v, want %q", err, want)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("crew set changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+}
