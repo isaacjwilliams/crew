@@ -87,7 +87,7 @@ Tasks  (TASK = id, number like 7, unique substring, "#<pr-number>", or file path
                                    whose call it was
   crew user-check TASK N "<why>"   Record the user's agreement that criterion N is
                                    theirs to check
-  crew user-decisions TASK         Print the decisions that were the user's call
+  crew user-decisions TASK         Print the decisions recorded as the user's call
   crew dispatch TASK [--force|--tick]
                                    Create worktree + branch and start an implementer.
                                    --force dispatches a task that isn't ready; a
