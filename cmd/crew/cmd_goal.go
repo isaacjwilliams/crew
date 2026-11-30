@@ -259,13 +259,14 @@ func (c *Crew) goalInFlight(g Goal) int {
 	return n
 }
 
-// workerQuestions are a task's open questions from its worker: the unchecked
-// items under Open questions, leaving out the two kinds crew records there for
-// the user: collaborators' PR comments from crew feedback ("@login …"), and
-// crew ci-fix's question once CI is still red past MAX_CI_FIXES.
-func workerQuestions(t Task) string {
+// workerQuestions are the open questions from its worker in a task file's
+// lines: the unchecked items under Open questions, leaving out the two kinds
+// crew records there for the user: collaborators' PR comments from crew
+// feedback ("@login …"), and crew ci-fix's question once CI is still red past
+// MAX_CI_FIXES.
+func workerQuestions(ls []string) string {
 	var qs []string
-	for _, l := range strings.Split(t.Section("## Open questions"), "\n") {
+	for _, l := range strings.Split(section(ls, questionsHeading), "\n") {
 		_, redCI := ciLineHead(l, ciStillRedOn)
 		if strings.HasPrefix(l, "- [ ]") && !strings.HasPrefix(l, "- [ ] @") && !redCI {
 			qs = append(qs, l)
@@ -282,13 +283,16 @@ func unroutedQuestions(t Task) (string, bool) {
 	if !t.Status().InFlight() {
 		return "", false
 	}
-	q := workerQuestions(t)
+	q := workerQuestions(t.lines())
 	if q == "" {
 		return "", false
 	}
-	sum := fmt.Sprint(cksum([]byte(q + "\n")))
+	sum := questionsSum(q)
 	return sum, sum != t.Get("questions_routed")
 }
+
+// questionsSum is the checksum questions_routed keeps of the questions sent.
+func questionsSum(questions string) string { return fmt.Sprint(cksum([]byte(questions + "\n"))) }
 
 // unsentReport: a spike of the goal is done, and the goal lead hasn't been sent
 // its report. Only a spike's hand-over sets done. report_sent records that it

@@ -10,7 +10,7 @@ func TestWorkerQuestionsLeaveOutTheUsers(t *testing.T) {
 		"- [ ] @bob commented on PR #12, comment 5 — [link](u5)\n"+
 		"- [ ] CI is still red on ccc3333 after 2 CI rounds (MAX_CI_FIXES=2): test. Look at it yourself, or tell the worker to try again.\n"+
 		"- [x] An answered question\n\n## Log\n")}
-	if got, want := workerQuestions(task), "- [ ] Should the export include archived seasons?"; got != want {
+	if got, want := workerQuestions(task.lines()), "- [ ] Should the export include archived seasons?"; got != want {
 		t.Errorf("workerQuestions = %q, want %q", got, want)
 	}
 }
