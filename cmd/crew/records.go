@@ -119,14 +119,15 @@ type Concluded struct {
 // whose call it was.
 type Decided struct {
 	Text string `json:"text"`
-	// One of calls, or "" when the decision didn't say whose call it was, as a
-	// line typed under Decisions may not: crew decide always records one.
+	// One of decisionCalls. It may be "" in a record made from a decision that
+	// didn't say whose call it was, as a line typed under Decisions might not;
+	// crew decide always records one.
 	Call string `json:"call"`
 }
 
-// calls are who can make a decision: the user, a lead (a goal lead among them)
-// or the task's worker.
-var calls = []string{"user", "lead", "worker"}
+// decisionCalls are who can make a decision: the user, a lead (a goal lead
+// among them) or the task's worker.
+var decisionCalls = []string{"user", "lead", "worker"}
 
 // UserCheck records the user's agreement that one of the task's criteria is
 // theirs to check, a live smoke test say, so its worker may leave it to them.
@@ -328,8 +329,8 @@ func (r Record) check() error {
 		return errors.New("a concluded record needs its conclusion")
 	case r.Decided != nil && strings.TrimSpace(r.Decided.Text) == "":
 		return errors.New("a decided record needs its text")
-	case r.Decided != nil && r.Decided.Call != "" && !slices.Contains(calls, r.Decided.Call):
-		return fmt.Errorf("a decided record's call is %s, not %q", orList(calls), r.Decided.Call)
+	case r.Decided != nil && r.Decided.Call != "" && !slices.Contains(decisionCalls, r.Decided.Call):
+		return fmt.Errorf("a decided record's call is %s, not %q", orList(decisionCalls), r.Decided.Call)
 	case r.UserCheck != nil && (strings.TrimSpace(r.UserCheck.Criterion) == "" || strings.TrimSpace(r.UserCheck.Why) == ""):
 		return errors.New("a user_check record needs its criterion and its why")
 	case r.Question != nil:

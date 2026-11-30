@@ -139,6 +139,9 @@ func shownTask(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Each finds its own section by its heading. One that has to add its
+	// section puts it before ## Log, so they run in the order of the template's
+	// sections.
 	for _, with := range []func(Task, []string) []string{withLearning, withUserChecks, withQuestions, withDecisions, withConclusion} {
 		ls = with(t, ls)
 	}

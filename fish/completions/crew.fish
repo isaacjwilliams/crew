@@ -25,6 +25,7 @@ complete -c crew -f
 complete -c crew -n "not __fish_seen_subcommand_from $crew_cmds" -a "$crew_cmds"
 complete -c crew -n "__fish_seen_subcommand_from ready to-learn learned conclude decide user-check user-decisions hand-over check-base dispatch feedback followup attach restack nudge settle review ci-fix catch-up evidence find get set log cleanup observe; and not __fish_seen_subcommand_from goal" \
     -a "(crew list 2>/dev/null | string replace -r '^\S+\s+(\S+)\s+(\S+).*' '\$1\t\$2')"
+# crew decide TASK <whose call>: the call is the third word.
 complete -c crew -n "__fish_seen_subcommand_from decide; and test (count (commandline -opc)) -eq 3" -a "user lead worker"
 complete -c crew -n "__crew_showing ''" -a "$show_types"
 complete -c crew -n "__crew_showing '' task" -a "(crew list 2>/dev/null | string replace -r '^\S+\s+(\S+)\s+(\S+).*' '\$1\t\$2')"

@@ -20,8 +20,8 @@ func cmdDecide(c *Crew, args []string) error {
 		return err
 	}
 	call, text := args[1], strings.TrimSpace(args[2])
-	if !slices.Contains(calls, call) {
-		return fail("whose call was it: %s? Not '%s'", orList(calls), call)
+	if !slices.Contains(decisionCalls, call) {
+		return fail("whose call was it: %s? Not '%s'", orList(decisionCalls), call)
 	}
 	if text == "" {
 		return fail("say what was decided")
@@ -81,7 +81,8 @@ func cmdUserCheck(c *Crew, args []string) error {
 }
 
 // crew user-decisions TASK: the decisions recorded as the user's call, oldest
-// first, as crew show lists them, for the pr-review skill's briefing.
+// first, as crew show lists them. It's for the pr-review skill's briefing,
+// which still reads the (user) lines under Decisions until it switches over.
 func cmdUserDecisions(c *Crew, args []string) error {
 	if len(args) != 1 {
 		return usage("crew user-decisions TASK")
@@ -94,7 +95,12 @@ func cmdUserDecisions(c *Crew, args []string) error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	users := slices.DeleteFunc(records, func(r Record) bool { return r.Decided == nil || r.Decided.Call != "user" })
+	var users []Record
+	for _, r := range records {
+		if r.Decided != nil && r.Decided.Call == "user" {
+			users = append(users, r)
+		}
+	}
 	for _, l := range decisionLines(users) {
 		fmt.Println(l)
 	}
@@ -150,7 +156,7 @@ func decisionLines(records []Record) []string {
 func withDecisions(t Task, ls []string) []string {
 	records, unread := t.Records()
 	lines := decisionLines(records)
-	if errors.Is(unread, errNotMigrated) || unread == nil && len(lines) == 0 {
+	if errors.Is(unread, errNotMigrated) || (unread == nil && len(lines) == 0) {
 		return ls
 	}
 	ls, _, end := placeSection(ls, decisionsHeading)
@@ -162,6 +168,25 @@ func withDecisions(t Task, ls []string) []string {
 
 const criteriaHeading = "## Acceptance criteria"
 
+// criterionEnds is where each criterion ends among lines, a section's lines
+// with their comments blanked: the index of its "- " line, or of the last of
+// the indented lines that continue it. It finds the criteria AcceptanceCriteria
+// does, in the same order.
+func criterionEnds(lines []string) []int {
+	var ends []int
+	for i, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "- "):
+			ends = append(ends, i)
+		case len(ends) > 0 && ends[len(ends)-1] == i-1 && indented(l):
+			ends[len(ends)-1] = i
+		}
+	}
+	return ends
+}
+
+func indented(l string) bool { return strings.HasPrefix(l, " ") || strings.HasPrefix(l, "\t") }
+
 // withUserChecks is the task file's lines with each recorded user check under
 // the criterion it covers, saying when it was recorded and why, and below the
 // criteria any that cover none, their criterion gone from the brief. When crew
@@ -170,29 +195,23 @@ func withUserChecks(t Task, ls []string) []string {
 	records, unread := t.Records()
 	covered, gone := userChecks(t.AcceptanceCriteria(), records)
 	start := slices.Index(ls, criteriaHeading)
-	if start < 0 || errors.Is(unread, errNotMigrated) || unread == nil && len(covered)+len(gone) == 0 {
+	if start < 0 || errors.Is(unread, errNotMigrated) || (unread == nil && len(covered)+len(gone) == 0) {
 		return ls
 	}
 	if unread != nil {
 		return slices.Insert(ls, start+1, "crew can't read the user checks recorded: "+unread.Error())
 	}
 	end := start + 1 + len(sectionLines(ls[start:], criteriaHeading))
-	// uncommented keeps a line for each line, so plain lines up with the
-	// section's, and finds the criteria as AcceptanceCriteria does.
-	plain := uncommented(ls[start+1 : end])
+	section := ls[start+1 : end]
+	// uncommented keeps a line for each line, so its indexes are section's.
+	criterionAt := map[int]int{}
+	for i, e := range criterionEnds(uncommented(section)) {
+		criterionAt[e] = i + 1
+	}
 	out := slices.Clone(ls[:start+1])
-	n := 0
-	for i := 0; i < len(plain); i++ {
-		out = append(out, ls[start+1+i])
-		if !strings.HasPrefix(plain[i], "- ") {
-			continue
-		}
-		n++
-		for i+1 < len(plain) && plain[i+1] != strings.TrimLeft(plain[i+1], " \t") {
-			i++
-			out = append(out, ls[start+1+i])
-		}
-		for _, r := range covered[n] {
+	for i, l := range section {
+		out = append(out, l)
+		for _, r := range covered[criterionAt[i]] {
 			out = append(out, "  - User check, recorded "+stamp(r)+": "+r.UserCheck.Why)
 		}
 	}
