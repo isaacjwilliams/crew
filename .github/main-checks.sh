@@ -14,8 +14,9 @@ poll_seconds=${POLL_SECONDS:-30}
 
 # Prints "<status> <url> <conclusion>" for the newest test run on the commit
 # that a push to main started and that wasn't cancelled, or nothing. GitHub
-# filters the runs, and gives each one's latest attempt. The conclusion goes
-# last because it's empty until the run finishes.
+# filters the runs, and gives each one's latest attempt. There's usually one
+# run; pushing the same commit to main again would start another. The
+# conclusion goes last because it's empty until the run finishes.
 main_run() {
   gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --branch main --event push --commit "$commit" \
     --json databaseId,status,conclusion,url --jq '
@@ -25,6 +26,8 @@ main_run() {
 
 while :; do
   run=$(main_run)
+  # Main never ran the suites on a commit that changes only projects/ or
+  # reports/, or one that isn't on main. Running them here costs only time.
   if [[ -z $run ]]; then
     echo "No test run from a push to main on $commit to reuse: the release runs crew's suites itself."
     echo passed=false >>"$GITHUB_OUTPUT"
