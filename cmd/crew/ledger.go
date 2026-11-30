@@ -1736,7 +1736,7 @@ type ReviewRound struct {
 // lines below the item.
 type RoundComment struct{ Item, Text string }
 
-// ReviewRounds is the task's review rounds, oldest first, as reviewRound.add
+// ReviewRounds is the task's review rounds, oldest first, as Round.text
 // writes them. Red CI and requests for another automated review aren't
 // comments, so a round of only those has none.
 func (t Task) ReviewRounds() []ReviewRound {

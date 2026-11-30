@@ -470,8 +470,10 @@ func (d Doc) AddRecords(rs ...Record) error {
 // records, and format 2 memory suggestions; before, they were checkboxes in the
 // task file and in memory-suggestions.md, which crew migrate moves into records.
 // Format 3 keeps spikes' conclusions in records too; crew migrate records each
-// spike's from its report. crew project add writes the file for a new project.
-const ledgerFormat = 3
+// spike's from its report. Format 4 keeps review rounds in records; crew
+// migrate records each from its task file. crew project add writes the file
+// for a new project.
+const ledgerFormat = 4
 
 func ledgerFormatPath(projectDir string) string { return filepath.Join(projectDir, "ledger-format") }
 

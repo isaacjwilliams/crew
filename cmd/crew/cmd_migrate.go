@@ -26,6 +26,9 @@ import (
 //
 // Format 3 records each spike's conclusion, as crew read it from the spike's
 // report before, in a concluded record. It leaves the report as it is.
+//
+// Format 4 records each review round a task file holds, as crew read it
+// before, in a round record. It leaves the task file as it is.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -87,6 +90,17 @@ func cmdMigrate(c *Crew, args []string) error {
 				}
 			}
 			fmt.Printf("%s: recorded %d spike conclusion(s) from their reports\n", p, conclusions)
+		}
+		if have < 4 {
+			rounds := 0
+			for _, t := range c.tasks(p) {
+				n, err := migrateRounds(t)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				rounds += n
+			}
+			fmt.Printf("%s: recorded %d review round(s) from their task files\n", p, rounds)
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
@@ -357,4 +371,139 @@ func reportConclusion(t Task) string {
 		return ""
 	}
 	return strings.TrimSpace(conclusion)
+}
+
+// migrateRounds records each review round the task file holds, as crew read
+// them before records, and says how many. It writes them in one go and never
+// changes the task file, so a task that holds a round record has had its
+// rounds recorded already, by a run cut short, and is left alone. That rule
+// is its own: a task may hold records from crew migrate's other steps.
+func migrateRounds(t Task) (int, error) {
+	rounds, err := oldRounds(t)
+	if err != nil || len(rounds) == 0 {
+		return 0, err
+	}
+	records, err := t.readRecords()
+	if err != nil {
+		return 0, err
+	}
+	if slices.ContainsFunc(records, func(r Record) bool { return r.Round != nil }) {
+		return 0, nil
+	}
+	var moved []Record
+	for _, o := range rounds {
+		r := newRecord("crew migrate", records)
+		r.At, r.Round = o.at, &o.Round
+		records, moved = append(records, r), append(moved, r)
+	}
+	return len(moved), t.AddRecords(moved...)
+}
+
+// An oldRound is a review round as a task file kept it before records, and
+// when crew wrote it, from its heading.
+type oldRound struct {
+	Round
+	at time.Time
+}
+
+var (
+	oldRoundHeading = regexp.MustCompile(`^### Round ([0-9]+) — ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}) \(PR #([0-9]+)\)$`)
+	oldInlineItem   = regexp.MustCompile("^`(.+):([0-9]+|\\?)` — comment ([0-9]+)(?: \\(in thread ([0-9]+)\\))?(?: — \\[link\\]\\((.*)\\))?$")
+	oldConvoItem    = regexp.MustCompile(`^comment ([0-9]+)(?: — \[link\]\((.*)\))?$`)
+	oldReviewItem   = regexp.MustCompile(`^review ([0-9]+) \((.+)\)$`)
+)
+
+// oldRounds reads the task's review rounds as crew wrote them before records,
+// line by line as its readers did (ReviewRounds, FeedbackRounds, CIFailures,
+// ConflictReported): a heading, then red CI, a conflict, the user's comments
+// with their text quoted below them, and requests for another automated
+// review. Any other line was typed in by hand, and crew never wrote it. A
+// round numbered past review_rounds would be written again by the next
+// command that adds one (finishRounds), so it's an error.
+func oldRounds(t Task) ([]oldRound, error) {
+	var rounds []oldRound
+	var cm *PRComment // the comment whose quote the line may continue
+	for _, l := range strings.Split(t.Section("## Review rounds"), "\n") {
+		quote, isQuote := strings.CutPrefix(l, "  >")
+		item, isItem := checklistItem(l)
+		if strings.HasPrefix(l, "### Round ") {
+			m := oldRoundHeading.FindStringSubmatch(l)
+			if m == nil {
+				return nil, fmt.Errorf("can't read the review round heading %q", l)
+			}
+			at, err := time.ParseInLocation(logTime, m[2], time.Local)
+			if err != nil {
+				return nil, fmt.Errorf("%q: %v", l, err)
+			}
+			rounds = append(rounds, oldRound{Round{Number: atoiOr0(m[1]), PR: m[3]}, at})
+			cm = nil
+			continue
+		}
+		if len(rounds) == 0 {
+			continue
+		}
+		r := &rounds[len(rounds)-1].Round
+		switch {
+		case isQuote && cm != nil:
+			if cm.Text != "" {
+				cm.Text += "\n"
+			}
+			cm.Text += strings.TrimPrefix(quote, " ")
+			continue
+		case isItem && isComment(item):
+			c, err := oldComment(item)
+			if err != nil {
+				return nil, fmt.Errorf("round %d: %v", r.Number, err)
+			}
+			r.Comments = append(r.Comments, c)
+			cm = &r.Comments[len(r.Comments)-1]
+			continue
+		case isItem && strings.HasPrefix(item, ciFailedOn):
+			head, _ := ciLineHead(l, ciFailedOn)
+			_, checks, _ := strings.Cut(strings.TrimSuffix(item, ciNotTheBranch), ": ")
+			if r.RedCI != nil {
+				return nil, fmt.Errorf("round %d reports red CI twice", r.Number)
+			}
+			r.RedCI = &RedCI{Head: head, Checks: strings.Split(checks, ", ")}
+		case isItem && strings.HasPrefix(item, conflictsWith):
+			base, at, _ := strings.Cut(strings.TrimPrefix(item, conflictsWith), " at ")
+			if r.Conflict != nil {
+				return nil, fmt.Errorf("round %d reports a conflict twice", r.Number)
+			}
+			r.Conflict = &BaseConflict{Base: base, At: at}
+		case isItem && strings.HasPrefix(item, "Automated review requested ("):
+			source := strings.TrimSuffix(strings.TrimPrefix(item, "Automated review requested ("), ")")
+			r.ReviewRequests = append(r.ReviewRequests, source)
+		}
+		cm = nil
+	}
+	written := atoiOr0(t.Get("review_rounds"))
+	for i, r := range rounds {
+		if err := r.check(); err != nil {
+			return nil, fmt.Errorf("round %d: %v", r.Number, err)
+		}
+		switch {
+		case r.Number > written:
+			return nil, fmt.Errorf("round %d is past review_rounds (%d)", r.Number, written)
+		case i > 0 && r.Number <= rounds[i-1].Number:
+			return nil, fmt.Errorf("round %d comes after round %d", r.Number, rounds[i-1].Number)
+		}
+	}
+	return rounds, nil
+}
+
+// oldComment reads the user's comment from its item in a round: "review 7
+// (changes_requested)", "`a.go:3` — comment 9 (in thread 8) — [link](u9)" or
+// "comment 10 — [link](u10)".
+func oldComment(item string) (PRComment, error) {
+	if m := oldReviewItem.FindStringSubmatch(item); m != nil {
+		return PRComment{Kind: reviewSummary, ID: m[1], State: m[2]}, nil
+	}
+	if m := oldConvoItem.FindStringSubmatch(item); m != nil {
+		return PRComment{Kind: convoComment, ID: m[1], URL: m[2]}, nil
+	}
+	if m := oldInlineItem.FindStringSubmatch(item); m != nil {
+		return PRComment{Kind: inlineComment, ID: m[3], Path: m[1], Line: atoiOr0(m[2]), Thread: m[4], URL: m[5]}, nil
+	}
+	return PRComment{}, fmt.Errorf("can't read the comment %q", item)
 }
