@@ -37,7 +37,7 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	review := AutomatedReview{Reviewers: names(ran), Failed: names(failed)}
+	review := AutomatedReview{Reviewers: reviewerNames(ran), Failed: reviewerNames(failed)}
 	if review.Number, err = strconv.Atoi(words[1]); err != nil || review.Number < 1 {
 		return fail("give the review's number, one past the last in the task file, not '%s'", words[1])
 	}
@@ -63,16 +63,17 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 		return fail("%v", err)
 	}
 	// Reviews recorded before crew kept records are numbered in the text alone.
-	next := t.NewestReview() + 1
-	if i := lastIndexFunc(records, isReview); i >= 0 {
-		newest := records[i]
-		next = max(next, newest.AutomatedReview.Number+1)
-		if review.Number == newest.AutomatedReview.Number {
-			review.Replaces = newest.ID
-		}
+	newest := t.NewestReview()
+	recorded := newestReview(records)
+	if recorded != nil {
+		newest = max(newest, recorded.AutomatedReview.Number)
 	}
-	if review.Number != next && review.Replaces == "" {
-		return fail("%s's next automated review is %d, not %d", t.ID(), next, review.Number)
+	switch {
+	case review.Number == newest+1:
+	case recorded != nil && review.Number == recorded.AutomatedReview.Number:
+		review.Replaces = recorded.ID
+	default:
+		return fail("%s's next automated review is %d, not %d", t.ID(), newest+1, review.Number)
 	}
 	r := newRecord("crew automated-review", records)
 	r.AutomatedReview = &review
@@ -84,8 +85,8 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 	return nil
 }
 
-// names reads a list of reviewers, "claude,codex".
-func names(list string) []string {
+// reviewerNames reads a list of reviewers, "claude,codex".
+func reviewerNames(list string) []string {
 	if list == "" {
 		return nil
 	}
@@ -147,11 +148,10 @@ func cmdFinding(c *Crew, args []string) error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	i := lastIndexFunc(records, isReview)
-	if i < 0 {
+	review := newestReview(records)
+	if review == nil {
 		return fail("%s has no automated review recorded: crew automated-review records one first", t.ID())
 	}
-	review := records[i]
 	recorded := 0
 	for _, r := range records {
 		if r.Finding != nil && r.Finding.Review == review.ID {
@@ -172,16 +172,14 @@ func cmdFinding(c *Crew, args []string) error {
 	return nil
 }
 
-func isReview(r Record) bool { return r.AutomatedReview != nil }
-
-// lastIndexFunc is the index of the last element of s that satisfies f, or -1.
-func lastIndexFunc[E any](s []E, f func(E) bool) int {
-	for i := len(s) - 1; i >= 0; i-- {
-		if f(s[i]) {
-			return i
+// newestReview is the last automated review record in records, or nil.
+func newestReview(records []Record) *Record {
+	for i := len(records) - 1; i >= 0; i-- {
+		if records[i].AutomatedReview != nil {
+			return &records[i]
 		}
 	}
-	return -1
+	return nil
 }
 
 // recordedReviews are the automated reviews in records, in the order they were
@@ -229,7 +227,7 @@ func (r AutomatedReview) check() error {
 	}
 	for _, name := range slices.Concat(r.Reviewers, r.Failed) {
 		if !slices.Contains(reviewers, name) {
-			return fmt.Errorf("'%s' isn't a reviewer crew knows: give %s", name, strings.Join(reviewers, " or "))
+			return fmt.Errorf("'%s' isn't a reviewer crew knows: give %s", name, orList(reviewers))
 		}
 	}
 	for _, name := range r.Failed {
@@ -248,7 +246,7 @@ func (f Finding) check() error {
 	case f.Review == "" || f.Number < 1 || f.Title == "":
 		return errors.New("a finding record needs its review, its number and its title")
 	case !slices.Contains(severities, f.Severity):
-		return fmt.Errorf("'%s' isn't a severity crew knows: give one of %s", f.Severity, listed(severities))
+		return fmt.Errorf("'%s' isn't a severity crew knows: give one of %s", f.Severity, orList(severities))
 	case (f.Split || f.Flipped || f.PreExisting) && !f.Severity.held():
 		return fmt.Errorf("a %s finding isn't held at a severity, so it can't be split, flipped or pre-existing", f.Severity)
 	case f.Flipped && (f.Split || f.PreExisting):
@@ -257,13 +255,4 @@ func (f Finding) check() error {
 		return fmt.Errorf("only a finding held at must fix or should fix is flipped, not one at %s", f.Severity)
 	}
 	return nil
-}
-
-// listed lists values in quotes: 'a', 'b' or 'c'.
-func listed[S ~string](values []S) string {
-	var q []string
-	for _, v := range values {
-		q = append(q, "'"+string(v)+"'")
-	}
-	return strings.Join(q[:len(q)-1], ", ") + " or " + q[len(q)-1]
 }

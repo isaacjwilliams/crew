@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -27,18 +26,9 @@ func reviewCrew(t *testing.T) (testCrew, Task, []string) {
 // runCrew runs a crew command and returns what it printed.
 func runCrew(t *testing.T, c *Crew, args ...string) (string, error) {
 	t.Helper()
-	stdout := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	err = commands[args[0]](c, args[1:])
-	os.Stdout = stdout
-	w.Close()
-	out, _ := io.ReadAll(r)
-	r.Close()
-	return string(out), err
+	printed := watchTerminal(t)
+	err := commands[args[0]](c, args[1:])
+	return printed(), err
 }
 
 // crewPrints runs a crew command that must succeed, and returns what it printed.
