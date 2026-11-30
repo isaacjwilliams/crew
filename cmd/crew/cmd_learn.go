@@ -139,7 +139,10 @@ func shownTask(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.Join(withConclusion(t, withQuestions(t, withLearning(t, ls))), "\n") + "\n", nil
+	for _, with := range []func(Task, []string) []string{withLearning, withUserChecks, withQuestions, withDecisions, withConclusion} {
+		ls = with(t, ls)
+	}
+	return strings.Join(ls, "\n") + "\n", nil
 }
 
 // withLearning is the task file's lines with its still-to-learn items from its

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -114,6 +115,8 @@ func userChecks(criteria []string, records []Record) map[int][]Record {
 	return checks
 }
 
+const decisionsHeading = "## Decisions"
+
 // decisionLines are the decisions among records as Markdown, one item each:
 // "- <date> — <text> (<whose call>)", with any further lines of its text
 // indented under it.
@@ -134,4 +137,66 @@ func decisionLines(records []Record) []string {
 		}
 	}
 	return out
+}
+
+// withDecisions is the task file's lines with its recorded decisions after
+// what's typed under Decisions. When crew can't read the records, the section
+// says why. A project not yet migrated has no decisions recorded.
+func withDecisions(t Task, ls []string) []string {
+	records, unread := t.Records()
+	lines := decisionLines(records)
+	if errors.Is(unread, errNotMigrated) || unread == nil && len(lines) == 0 {
+		return ls
+	}
+	ls, _, end := placeSection(ls, decisionsHeading)
+	if unread != nil {
+		lines = []string{"crew can't read the decisions recorded: " + unread.Error()}
+	}
+	return slices.Concat(trimBlankEnd(ls[:end]), lines, []string{""}, ls[end:])
+}
+
+const criteriaHeading = "## Acceptance criteria"
+
+// withUserChecks is the task file's lines with each recorded user check under
+// the criterion it covers, saying when it was recorded and why, and below the
+// criteria any that cover none, their criterion gone from the brief. When crew
+// can't read the records, the section says why.
+func withUserChecks(t Task, ls []string) []string {
+	records, unread := t.Records()
+	checks := userChecks(t.AcceptanceCriteria(), records)
+	start := slices.Index(ls, criteriaHeading)
+	if start < 0 || errors.Is(unread, errNotMigrated) || unread == nil && len(checks) == 0 {
+		return ls
+	}
+	if unread != nil {
+		return slices.Insert(ls, start+1, "crew can't read the user checks recorded: "+unread.Error())
+	}
+	end := start + 1 + len(sectionLines(ls[start:], criteriaHeading))
+	// uncommented keeps a line for each line, so plain lines up with the
+	// section's, and finds the criteria as AcceptanceCriteria does.
+	plain := uncommented(ls[start+1 : end])
+	out := slices.Clone(ls[:start+1])
+	n := 0
+	for i := 0; i < len(plain); i++ {
+		out = append(out, ls[start+1+i])
+		if !strings.HasPrefix(plain[i], "- ") {
+			continue
+		}
+		n++
+		for i+1 < len(plain) && plain[i+1] != strings.TrimLeft(plain[i+1], " \t") {
+			i++
+			out = append(out, ls[start+1+i])
+		}
+		for _, r := range checks[n] {
+			out = append(out, "  - User check, recorded "+stamp(r)+": "+r.UserCheck.Why)
+		}
+	}
+	if gone := checks[0]; len(gone) > 0 {
+		out = append(trimBlankEnd(out), "")
+		for _, r := range gone {
+			out = append(out, fmt.Sprintf("The user check recorded %s covers no criterion: the brief no longer has \"%s\".", stamp(r), r.UserCheck.Criterion))
+		}
+		out = append(out, "")
+	}
+	return append(out, ls[end:]...)
 }
