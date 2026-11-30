@@ -136,16 +136,26 @@ func collaboratorQuestion(cm ghComment, what string) Question {
 	return Question{Kind: QuestionCollaborator, Asker: "@" + cm.User.Login, For: "user", Text: text}
 }
 
-// unasked are the questions in qs that weren't asked on the task already. A run
-// of crew feedback that can't write its round stops after it has asked its
-// collaborators' questions, and the next run reads the same comments again.
+// unasked are the questions in qs that the task doesn't have yet. A run of crew
+// feedback that can't write its round stops after it has asked its
+// collaborators' questions, and the next run reads the same comments again. A
+// question is on the task when its record has its item under Open questions,
+// ticked or not: a run that stopped between ask's two writes left a record
+// without its item, so the question is asked again rather than lost.
 func (t Task) unasked(qs []Question) ([]Question, error) {
-	asked, err := t.Questions()
+	if len(qs) == 0 {
+		return qs, nil
+	}
+	questions, err := t.Questions()
 	if err != nil {
 		return nil, fmt.Errorf("can't open a question on %s: %w", t.ID(), err)
 	}
+	shown := map[string]bool{}
+	for _, l := range sectionLines(t.lines(), questionsHeading) {
+		shown[itemQuestion(l)] = true
+	}
 	return slices.DeleteFunc(qs, func(q Question) bool {
-		return slices.ContainsFunc(asked, func(i Item) bool { return *i.Question == q })
+		return slices.ContainsFunc(questions, func(i Item) bool { return *i.Question == q && shown[i.ID] })
 	}), nil
 }
 

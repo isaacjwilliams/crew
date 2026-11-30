@@ -101,3 +101,43 @@ func TestUnaskedLeavesOutQuestionsAskedAlready(t *testing.T) {
 		t.Errorf("unasked = %+v, want only the question not asked yet, %+v", got, want)
 	}
 }
+
+// A run that stopped between ask's two writes left a question's record without
+// its item under Open questions, and the next run asks the question again
+// rather than lose it.
+func TestUnaskedKeepsAQuestionWhoseItemWasntWritten(t *testing.T) {
+	t.Cleanup(func() { rename = os.Rename })
+	task := learnTask(t, "## Open questions\n\n## Log\n")
+	q := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?"}
+	writes := 0
+	rename = func(old, new string) error {
+		if writes++; writes == 2 {
+			return errors.New("the write didn't land")
+		}
+		return os.Rename(old, new)
+	}
+	if _, err := task.ask("crew feedback", q); err == nil {
+		t.Fatal("ask wrote the question's item, want its second write to fail")
+	}
+	rename = os.Rename
+
+	got, err := task.unasked([]Question{q})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Question{q}; !slices.Equal(got, want) {
+		t.Errorf("unasked = %+v, want the question whose item wasn't written, %+v", got, want)
+	}
+}
+
+// Feedback with no collaborator comments has no questions to look up, so it
+// takes the user's round even when crew can't read the task's records.
+func TestUnaskedReadsNoRecordsForNoQuestions(t *testing.T) {
+	task := learnTask(t, "## Open questions\n\n## Log\n")
+	if err := os.WriteFile(task.RecordsPath(), []byte("not a record\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := task.unasked(nil); err != nil {
+		t.Errorf("unasked(nil) = %v, want no error: there's nothing to look up", err)
+	}
+}
