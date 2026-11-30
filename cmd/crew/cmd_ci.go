@@ -101,12 +101,6 @@ func rollup(checks []ciCheck) (ciState, []string) {
 // shortSHA is a commit's abbreviated hash, as the task file's CI lines name it.
 func shortSHA(sha string) string { return sha[:min(len(sha), 7)] }
 
-// redCI is a head commit whose checks failed, for a review round to report.
-type redCI struct {
-	head   string // short SHA
-	checks []string
-}
-
 // crew ci-fix TASK: when CI went red on the head of a task's open PR after its
 // worker handed the PR over, sends the worker the failure as a review round,
 // once for each head commit. After MAX_CI_FIXES rounds the branch caused
@@ -169,17 +163,19 @@ func cmdCIFix(c *Crew, args []string) error {
 	case st != PROpen:
 		return nothingToDo("%s is %s, and its CI is its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
 	}
+	if _, _, err := c.finishRounds(p, t); err != nil {
+		return fail("%v", err)
+	}
 	if t.CIReported(head) {
 		return nothingToDo("the red CI on %s is reported already", head)
 	}
 	checks := strings.Join(failed, ", ")
 	if fixes := t.CIFixes(); fixes < maxFixes {
-		n, _, err := reviewRound{redCI: &redCI{head, failed}}.add(t, t.PRNumber())
+		added, err := t.addRound("crew ci-fix", Round{PR: t.PRNumber(), RedCI: &RedCI{head, failed}})
 		if err != nil {
-			return err
+			return fail("%v", err)
 		}
-		t.Log(fmt.Sprintf("review round %d recorded: CI failed on %s", n, head))
-		fmt.Printf("round %d recorded: CI failed on %s (%s); crew tick sends it to the worker\n", n, head, checks)
+		fmt.Printf("round %d recorded: CI failed on %s (%s); crew tick sends it to the worker\n", added.Round.Number, head, checks)
 	} else {
 		q := Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: head,
 			Text: fmt.Sprintf("%s%s after %d CI rounds the branch caused (MAX_CI_FIXES=%d): %s. Look at it yourself, or tell the worker to try again.", ciStillRedOn, head, fixes, maxFixes, checks)}

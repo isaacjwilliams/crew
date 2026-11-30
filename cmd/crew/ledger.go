@@ -107,9 +107,10 @@ func (d Doc) Touch() error { return d.Set("updated", now()) }
 const logTime = "2006-01-02 15:04"
 
 // Log appends a dated line to the end of the file, which is the Log section's.
-func (d Doc) Log(msg string) error {
-	return d.appendRaw("- " + time.Now().Format(logTime) + " — " + msg + "\n")
-}
+func (d Doc) Log(msg string) error { return d.appendRaw(logLine(msg) + "\n") }
+
+// logLine is msg as a line of the Log, dated now.
+func logLine(msg string) string { return "- " + time.Now().Format(logTime) + " — " + msg }
 
 // A line of a file's Log: when it was written, and its message.
 type logEntry struct {
@@ -261,6 +262,11 @@ func (d Doc) AppendToSection(heading, text string) error {
 	if err != nil {
 		return err
 	}
+	return d.writeLines(appendToSection(ls, heading, text))
+}
+
+// appendToSection is AppendToSection on a file's lines.
+func appendToSection(ls []string, heading, text string) []string {
 	var out []string
 	on, done := false, false
 	put := func() {
@@ -277,13 +283,13 @@ func (d Doc) AppendToSection(heading, text string) error {
 		}
 	}
 	if !on {
-		return d.InsertBefore("## Log", heading+"\n\n"+text)
+		return insertBefore(ls, "## Log", heading+"\n\n"+text)
 	}
 	if !done {
 		out = append(out, "")
 		put()
 	}
-	return d.writeLines(out)
+	return out
 }
 
 // ReplaceSection replaces a section's body with text, keeping a blank line

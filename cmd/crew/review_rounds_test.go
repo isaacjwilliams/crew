@@ -127,16 +127,30 @@ func (f testCrew) originMain(t *testing.T) string {
 }
 
 // What crew decides from the rounds the four commands write, as main reads
-// them from the task file's text.
+// them from the task file's text: the same when a run stops after it records
+// its round, and the next writes it.
 func TestRoundsOfEveryKindReadBack(t *testing.T) {
+	t.Run("every run finishes", func(t *testing.T) { roundsOfEveryKindReadBack(t, false) })
+	t.Run("round 1's run stops after its record", func(t *testing.T) { roundsOfEveryKindReadBack(t, true) })
+}
+
+func roundsOfEveryKindReadBack(t *testing.T, stop bool) {
 	f := newTestCrew(t, "git")
 	f.setting(t, "MAX_REVIEW_ROUNDS=3")
 	task := roundsTask(t, f)
 	start := time.Now().Truncate(time.Minute)
 	var said []string
-	for _, r := range roundsOfEveryKind {
+	for i, r := range roundsOfEveryKind {
+		if stop && i == 0 {
+			stopAt(t, 2, new(int))
+		}
 		out, err := r.make(t, f)
-		if err != nil {
+		if stop && i == 0 {
+			rename = os.Rename
+			if task.Get("review_rounds") != "" || len(roundRecords(t, task)) != 1 {
+				t.Fatalf("round 1's run wrote review_rounds %q, want it stopped after the round's record", task.Get("review_rounds"))
+			}
+		} else if err != nil {
 			t.Fatalf("%s: %v\n%s", r.name, err, out)
 		}
 		said = append(said, out)
