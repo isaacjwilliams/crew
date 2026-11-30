@@ -389,8 +389,10 @@ check "lead opens the draft task before investigating" \
 for f in lead implementer; do
   check "$f rereads the task file after a compaction" "grep -q 'compacted' $A/$f.md && grep -qi 'reread' $A/$f.md"
 done
-check "a question waiting on the user is an unchecked item under Open questions, ticked by whoever records the answer" \
-  "grep -q 'as an unchecked item (.- \[ \] ….)' $A/implementer.md && grep -q 'tick the question (.- \[x\].)' $A/implementer.md && grep -q 'tick the question (.- \[x\].)' $A/lead.md && grep -q 'Whoever records the answer under' $C/../templates/task.md"
+check "a question is opened with crew ask and settled with crew answer, never written or ticked in the task file" \
+  "grep -q 'Ask it with .crew ask <task> \"<question>\".' $A/implementer.md && grep -q 'Never write or tick a question in the task file yourself' $A/implementer.md &&
+   grep -q 'settle the question with .crew answer <task> <id> ' $A/implementer.md && grep -q 'settle the question with .crew answer <task> <id> ' $A/lead.md &&
+   grep -q 'Don.t write or tick one by hand' $C/../templates/task.md && ! grep -q 'unchecked item (.- \[ \]\|tick the question\|tick the item' $A/*.md"
 check "collaborators' comments wait for the user: the lead asks, and workers leave them alone unless told" \
   "grep -q 'never acted on without the user' $A/lead.md && grep -q 'quote a collaborator.s PR comment are for the user' $A/implementer.md"
 check "the lead runs crew tick at the start of a session and for status, so rounds and restacks go out without the timer" \
@@ -582,7 +584,7 @@ check "the split question lives once, in Workflow: split proposal, with its thre
 check "every pass of automated review ends: past AUTO_REVIEWS, only an answer to the worker's question runs another review" \
   "S=\$(section '## Workflow: automated review' $A/implementer.md) && grep -q 'It ends with a question, never with another review on your own' <<<\"\$S\" && [[ \$(grep -c 'go back to step 1\|run another pass' <<<\"\$S\") == 2 ]] && grep -q 'this pass has run fewer reviews than .AUTO_REVIEWS., go back to step 1' <<<\"\$S\" && grep -q '^   - \\*\\*review it anyway\\*\\*: run another pass' <<<\"\$S\""
 check "a worker whose split was taken leaves the task waiting on the lead, so crew tick doesn't nudge it" \
-  "grep -q '^   - \\*\\*split as proposed\\*\\*: .*add .- \\[ \\] Split as proposed: open the pieces as tasks and abandon this one.. under Open questions, set the status to .needs-input., and end your turn' $A/implementer.md"
+  "grep -q '^   - \\*\\*split as proposed\\*\\*: .*ask .crew ask <task> \"Split as proposed: open the pieces as tasks and abandon this one.\"., set the status to .needs-input., and end your turn' $A/implementer.md"
 check "a pass that didn't converge offers a split only on a branch past MAX_PR_LINES or holding two concerns, and otherwise asks only review it anyway or take it as it is; a split proposal posts its summary without marking the PR ready" \
   "S=\$(section '## Workflow: automated review' $A/implementer.md) && grep -q 'If the branch has something to split, because it.s past .MAX_PR_LINES. (measured as in first-run step 4; 0 sets no limit) or holds two concerns that would be reviewed for different things, follow .Workflow: split proposal. instead of step 4' <<<\"\$S\" && [[ \$(grep -c '^   - \\*\\*\\(review it anyway\\|take it as it is\\)\\*\\*: ' <<<\"\$S\") == 2 ]] && section '## Workflow: split proposal' $A/implementer.md | grep 'post the summary' | grep -q 'Don.t mark the PR ready'"
 check "the summary ends an unconverged pass with the proposed pieces when it proposes a split, otherwise with the unreviewed fixes, never with the limit running out" \
@@ -616,8 +618,8 @@ check "workers may spawn reviewer" "jq -e >/dev/null '.permissions.deny | index(
 for h in "## Intake: turning a request into a brief" "### The brief standard" "## Stacked tasks" "## Splitting a task"; do
   check "goal-lead reads lead.md's \"${h#\#* }\", which still exists" "grep -qxF '$h' $A/lead.md && grep -qF '\"${h#\#* }\"' $A/goal-lead.md"
 done
-check "goal-lead parks a question the way crew counts open questions, and logs one it leaves for the user as lead.md expects" \
-  "grep -q 'as an unchecked item (.- \[ \] ….)' $A/goal-lead.md && grep -q 'For the user: <why>' $A/goal-lead.md && grep -q 'Log says \"For the user\"' $A/lead.md"
+check "goal-lead parks a question with crew ask, and hands one on to the user with crew hand-on, which logs the line lead.md expects" \
+  "grep -q 'ask each question with .crew ask <task> \"<question>\".' $A/goal-lead.md && grep -q 'hand it on with .crew hand-on <task> <id> \"<why>\".: crew logs .For the user: <why>.' $A/goal-lead.md && grep -q 'Log says \"For the user\"' $A/lead.md && grep -q 'Log(handedOnToTheUser + why)' $REPO_DIR/cmd/crew/cmd_question.go && grep -q 'const handedOnToTheUser = \"For the user: \"' $REPO_DIR/cmd/crew/ledger.go"
 check "goal leads may read the installed lead.md without a prompt" "jq -e >/dev/null '.permissions.allow | index(\"Read(~/.claude/agents/lead.md)\")' $LS"
 check "goal-lead never dispatches; crew tick does" "grep -q 'Never .crew dispatch.: .crew tick. dispatches your ready tasks' $A/goal-lead.md"
 
