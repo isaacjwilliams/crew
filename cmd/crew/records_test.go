@@ -794,6 +794,146 @@ func TestMigrateSpikeConclusion(t *testing.T) {
 	}
 }
 
+// A task file from before crew kept question records, migrated: items written
+// before task 160 (lines alone) and after it (records and lines), some of each
+// settled, and a goal lead's notes for the user from before crew hand-on and
+// after it.
+func TestMigrateQuestions(t *testing.T) {
+	const routedLines = "- [ ] Which header style?\n- [ ] Will the export page? (question aaaaaaaa)"
+	file := func(routed string) string {
+		return "---\ngoal: 001-g\nstatus: working\nquestions_routed: " + routed + "\n---\n# A\n\n" +
+			"## Open questions\n<!-- What the worker asks. -->\n" +
+			"- [x] Pre-160, answered?\n" +
+			"- [ ] Which header style?\n" +
+			"- [ ] @bob commented on PR #12 (https://example.com/12)\n  > Can it page?\n" +
+			"- [ ] CI is still red on ccc3333 after 2 CI rounds the branch caused: read the logs.\n" +
+			"- [ ] Will the export page? (question aaaaaaaa)\n" +
+			"- [x] Ticked by hand? (question bbbbbbbb)\n" +
+			"- [x] Answered through crew? (question cccccccc)\n\n" +
+			"## Log\n" +
+			"- 2026-11-10 09:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
+			"- 2026-11-10 10:00 — CI still red on ccc3333 after 2 CI rounds the branch caused; " + recordedForTheUser + "\n" +
+			"- 2026-11-10 11:00 — For the user: the header style is theirs.\n" +
+			"- 2026-11-10 12:00 — status → needs-input\n" +
+			"- 2026-11-10 13:00 — status → working\n" +
+			"- 2026-11-10 14:00 — For the user: paging is theirs.\n"
+	}
+	at := time.Date(2026, 11, 10, 8, 0, 0, 0, time.Local)
+	question := func(id, text string) Record {
+		return Record{ID: id, At: at, By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: text}}
+	}
+	post160 := []Record{
+		question("aaaaaaaa", "Will the export page?"),
+		question("bbbbbbbb", "Ticked by hand?"),
+		question("cccccccc", "Answered through crew?"),
+		{ID: "cccccccd", At: at, By: "crew answer", Answered: &Answered{Question: "cccccccc", Text: "Yes."}},
+		question("dddddddd", "Its item removed by hand?"),
+		{ID: "cccccccf", At: time.Date(2026, 11, 10, 14, 0, 0, 0, time.Local), By: "crew hand-on", HandedOn: &HandedOn{Question: "cccccccc", Why: "paging is theirs."}},
+	}
+	migrated := func(routed string) Task {
+		t.Helper()
+		task := learnTask(t, file(routed))
+		if err := task.AddRecords(post160...); err != nil {
+			t.Fatal(err)
+		}
+		project := filepath.Dir(filepath.Dir(task.Path))
+		os.Remove(ledgerFormatPath(project))
+		if n, err := migrateQuestions(task, time.Now().Truncate(time.Second)); err != nil || n != 4 {
+			t.Fatalf("migrateQuestions = %d, %v; want 4 questions opened, one for each item with none", n, err)
+		}
+		writeLedgerFormat(project)
+		return task
+	}
+
+	task := migrated(fmt.Sprint(cksum([]byte(routedLines + "\n"))))
+	open, err := task.OpenQuestions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, q := range open {
+		texts = append(texts, string(q.Question.Kind)+": "+q.Question.Text)
+	}
+	if want := []string{
+		"worker: Will the export page?",
+		"worker: Which header style?",
+		"collaborator: @bob commented on PR #12 (https://example.com/12)\n> Can it page?",
+		"red-ci: CI is still red on ccc3333 after 2 CI rounds the branch caused: read the logs.",
+	}; !slices.Equal(texts, want) {
+		t.Errorf("open questions once migrated:\n%s\nwant the unticked items, each once:\n%s", strings.Join(texts, "\n"), strings.Join(want, "\n"))
+	}
+	if reported, err := task.CIReported("ccc3333"); err != nil || !reported {
+		t.Errorf("CIReported(ccc3333) once migrated = %v, %v; want the red CI item's question", reported, err)
+	}
+	if id, ok := unroutedQuestions(task); ok {
+		t.Errorf("unroutedQuestions once migrated = %s; want none: the goal lead was sent every item", id)
+	}
+	if id, ok := unroutedQuestions(migrated("123")); !ok {
+		t.Errorf("unroutedQuestions of items the goal lead wasn't sent = %s, %v; want them sent", id, ok)
+	}
+	// Waits on the user from 09:00, when bob's comment was recorded, to 13:00,
+	// when the task left needs-input; the 14:00 hand-on still waits.
+	if s, err := statsOf(task, history{}); err != nil || s.questionWait != 4*time.Hour {
+		t.Errorf("questionWait once migrated = %v, %v; want 4h", s.questionWait, err)
+	}
+
+	// Only the items' markers and questions_routed change in the file.
+	after, _ := os.ReadFile(task.Path)
+	unmarked := regexp.MustCompile(` \(question [0-9a-f]+\)|questions_routed: .*`)
+	if before := file(""); unmarked.ReplaceAllString(string(after), "") != unmarked.ReplaceAllString(before, "") {
+		t.Errorf("migrateQuestions changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+	records, _ := task.Records()
+	for _, l := range strings.Split(string(after), "\n") {
+		if id := itemQuestion(l); strings.HasPrefix(l, "- [") && !slices.ContainsFunc(items(records, kindQuestion), func(q Item) bool { return q.ID == id }) {
+			t.Errorf("item %q names no question in the records", l)
+		}
+	}
+
+	// Run again, as after a migration cut short before its records were
+	// written, it opens the questions the markers name.
+	if err := os.WriteFile(task.RecordsPath(), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.AddRecords(post160...); err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Dir(filepath.Dir(task.Path))
+	os.Remove(ledgerFormatPath(project))
+	if n, err := migrateQuestions(task, time.Now()); err != nil || n != 4 {
+		t.Errorf("migrateQuestions after a run cut short = %d, %v; want the 4 questions opened again", n, err)
+	}
+	if again, _ := os.ReadFile(task.Path); string(again) != string(after) {
+		t.Errorf("migrateQuestions after a run cut short changed the task file to\n%s\nfrom\n%s", again, after)
+	}
+	// And once it's run to the end, it does nothing more.
+	if n, err := migrateQuestions(task, time.Now()); err != nil || n != 0 {
+		t.Errorf("migrateQuestions run again = %d, %v; want nothing", n, err)
+	}
+	writeLedgerFormat(project)
+	if again, _ := task.Records(); len(again) != len(records) {
+		t.Errorf("records after running again = %d; want %d", len(again), len(records))
+	}
+
+	// A goal lead's note for the user on a task with no question is a question
+	// of its own, handed on and settled, so stats counts its wait.
+	note := learnTask(t, "---\ngoal: 001-g\nstatus: merged\n---\n# B\n\n## Log\n"+
+		"- 2026-11-10 09:00 — For the user: the release date is theirs.\n- 2026-11-10 09:00 — status → needs-input\n"+
+		"- 2026-11-10 11:00 — status → working\n")
+	project = filepath.Dir(filepath.Dir(note.Path))
+	os.Remove(ledgerFormatPath(project))
+	if n, err := migrateQuestions(note, time.Now()); err != nil || n != 0 {
+		t.Errorf("migrateQuestions of a note for the user = %d, %v; want no question opened from an item", n, err)
+	}
+	writeLedgerFormat(project)
+	if questions, _ := note.Questions(); len(questions) != 1 || questions[0].Open() || len(questions[0].HandedOn) != 1 || questions[0].WaitsOn() != "user" {
+		t.Errorf("questions of a note for the user = %+v; want one, handed on and settled", questions)
+	}
+	if s, err := statsOf(note, history{}); err != nil || s.questionWait != 2*time.Hour {
+		t.Errorf("questionWait of a note for the user = %v, %v; want 2h", s.questionWait, err)
+	}
+}
+
 func TestReportLine(t *testing.T) {
 	task := spikeTask(t, "done", "## Report\nTried paging.\n\n")
 	task.Set("informs", "002-b")

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -26,6 +28,10 @@ import (
 //
 // Format 3 records each spike's conclusion, as crew read it from the spike's
 // report before, in a concluded record. It leaves the report as it is.
+//
+// Format 4 moves questions into records: each item under Open questions that
+// has none becomes a question, settled when it's ticked, and each "For the
+// user:" Log line a hand-on. The items stay, each with its question's marker.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -87,6 +93,17 @@ func cmdMigrate(c *Crew, args []string) error {
 				}
 			}
 			fmt.Printf("%s: recorded %d spike conclusion(s) from their reports\n", p, conclusions)
+		}
+		if have < 4 {
+			questions := 0
+			for _, t := range c.tasks(p) {
+				n, err := migrateQuestions(t, time.Now().Truncate(time.Second))
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				questions += n
+			}
+			fmt.Printf("%s: moved %d question(s) into records\n", p, questions)
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
@@ -357,4 +374,326 @@ func reportConclusion(t Task) string {
 		return ""
 	}
 	return strings.TrimSpace(conclusion)
+}
+
+// migrateQuestions gives the task's questions records, as crew read them from
+// the task file before it kept them, and says how many questions it opened:
+//   - each item under Open questions that has no question becomes one, of the
+//     kind its words say, settled when the item is ticked;
+//   - a question whose item was ticked or removed by hand is settled;
+//   - each "For the user:" Log line that crew hand-on didn't write hands a
+//     question on to the user, at the line's time.
+//
+// Each item gets its question's marker, in the same write as questions_routed.
+// The file is written before the records, so a run stopped in between left
+// markers that name no record yet, and a second run opens those questions with
+// the IDs their markers give.
+func migrateQuestions(t Task, now time.Time) (int, error) {
+	ls, err := t.read()
+	if err != nil {
+		return 0, err
+	}
+	records, err := t.readRecords()
+	if err != nil {
+		return 0, err
+	}
+	questions := items(records, kindQuestion)
+	olds := oldQuestions(ls, questions)
+	sent := oldWorkerQuestions(t)
+	log := t.LogEntries()
+	times := oldQuestionTimes(log, olds)
+	var moved []Record
+	add := func(r Record) string {
+		records, moved = append(records, r), append(moved, r)
+		return r.ID
+	}
+	settle := func(id, why string) {
+		r := newRecord("crew migrate", records)
+		r.At, r.Answered = now, &Answered{Question: id, Text: why}
+		add(r)
+	}
+	opened := 0
+	for i, o := range olds {
+		if o.recorded {
+			if o.ticked && questionOpen(questions, o.id) {
+				settle(o.id, itemTicked)
+			}
+			continue
+		}
+		r := newRecord("crew migrate", records)
+		r.ID, r.At, r.Question = cmp.Or(o.id, r.ID), cmp.Or(times[i], now), oldQuestionAsked(t, o.text)
+		olds[i].id, opened = add(r), opened+1
+		if o.ticked {
+			settle(r.ID, itemTicked)
+		}
+	}
+	for _, q := range questions {
+		if q.Open() && !slices.ContainsFunc(olds, func(o oldQuestion) bool { return o.id == q.ID }) {
+			settle(q.ID, itemRemoved)
+		}
+	}
+	routed := routedAfterMigrating(t, sent, olds, records)
+	for _, h := range unrecordedHandOns(log, questions) {
+		id := handOnTarget(items(records, kindQuestion))
+		// A lead's note for the user, on a task with no question, put
+		// something to them all the same: it gets a question of its own.
+		own := id == ""
+		if own {
+			r := newRecord("crew migrate", records)
+			r.At, r.Question = h.at, oldQuestionAsked(t, h.why)
+			id = add(r)
+		}
+		r := newRecord("crew migrate", records)
+		r.At, r.HandedOn = h.at, &HandedOn{Question: id, Why: h.why}
+		add(r)
+		if own {
+			settle(id, putInTheLogOnly)
+		}
+	}
+	if err := t.writeLines(withMarkers(t, ls, olds, routed)); err != nil {
+		return 0, err
+	}
+	if len(moved) == 0 {
+		return 0, nil
+	}
+	return opened, t.AddRecords(moved...)
+}
+
+// The answers crew migrate settles a question with, when the task file said it
+// was settled.
+const (
+	itemTicked      = "Its item was ticked in the task file."
+	itemRemoved     = "Its item was removed from the task file."
+	putInTheLogOnly = "It was put to the user only in the Log, with no item for it."
+)
+
+// An oldQuestion is an item under Open questions, as crew counted them before
+// it kept question records.
+type oldQuestion struct {
+	line     int    // the index of its first line in the file
+	text     string // its words, without its marker
+	ticked   bool
+	id       string // its question's, from its marker, if it has one
+	recorded bool   // its marker names a question in the records
+}
+
+// oldQuestions are the items under Open questions, outside comments, each with
+// the indented lines under it.
+func oldQuestions(ls []string, questions []Item) []oldQuestion {
+	start := slices.Index(ls, questionsHeading)
+	if start < 0 {
+		return nil
+	}
+	end := start + 1
+	for end < len(ls) && !strings.HasPrefix(ls[end], "## ") {
+		end++
+	}
+	plain := uncommented(ls[start+1 : end])
+	var olds []oldQuestion
+	for i := 0; i < len(plain); i++ {
+		line := strings.TrimRight(plain[i], " \t")
+		first, ok := checklistItem(line)
+		first = strings.TrimSpace(questionMarkerEnd.ReplaceAllString(first, ""))
+		if !ok || first == "" {
+			continue
+		}
+		o := oldQuestion{line: start + 1 + i, ticked: !strings.HasPrefix(line, "- [ ]"), id: itemQuestion(line)}
+		o.recorded = o.id != "" && slices.ContainsFunc(questions, func(q Item) bool { return q.ID == o.id })
+		text := []string{first}
+		for i+1 < len(plain) && strings.TrimSpace(plain[i+1]) != "" && strings.TrimLeft(plain[i+1], " \t") != plain[i+1] {
+			i++
+			text = append(text, strings.TrimSpace(plain[i]))
+		}
+		o.text = strings.Join(text, "\n")
+		olds = append(olds, o)
+	}
+	return olds
+}
+
+// questionOpen: the question id is in questions, and open.
+func questionOpen(questions []Item, id string) bool {
+	return slices.ContainsFunc(questions, func(q Item) bool { return q.ID == id && q.Open() })
+}
+
+// oldQuestionAsked is the question an item's words say it is, as crew wrote
+// them before it kept question records: a collaborator's comment starts with
+// their @login, crew ci-fix's with ciStillRedOn, and crew nudge's with
+// nudgeQuestionStart. Any other is a lead's on a draft, parking it, or else
+// the worker's.
+func oldQuestionAsked(t Task, text string) *Question {
+	q := Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: text}
+	login, _, _ := strings.Cut(text, " ")
+	head, redCI := strings.CutPrefix(text, ciStillRedOn)
+	inGoal := t.Goal() != ""
+	switch {
+	case len(login) > 1 && login[0] == '@':
+		q.Kind, q.Asker = QuestionCollaborator, login
+	case redCI:
+		head, _, _ = strings.Cut(head, " ")
+		q.Kind, q.Asker, q.Head = QuestionRedCI, "crew", strings.TrimSuffix(head, ":")
+	case strings.HasPrefix(text, nudgeQuestionStart):
+		q.Kind, q.Asker, q.For = QuestionNudge, "crew", "lead"
+	case t.Status() == Draft:
+		q.Kind, q.Asker = QuestionParked, "lead"
+		if inGoal {
+			q.Asker = "goal-lead"
+		}
+	case inGoal:
+		q.For = "goal-lead"
+	}
+	return &q
+}
+
+// oldQuestionTimes are when crew opened the items it wrote, as its Log says:
+// collaborators' comments at the line crew feedback logged with them, in
+// order, and red CI at crew ci-fix's line for its head. An item the Log says
+// nothing of has the zero time.
+func oldQuestionTimes(log []logEntry, olds []oldQuestion) []time.Time {
+	var comments []time.Time // one for each comment crew feedback recorded
+	redCI := map[string]time.Time{}
+	for _, e := range log {
+		what, ok := strings.CutSuffix(e.msg, " "+recordedForTheUser)
+		if !ok {
+			continue
+		}
+		if n, ok := strings.CutSuffix(what, " collaborator comment(s)"); ok {
+			k, _ := strconv.Atoi(n)
+			for range k {
+				comments = append(comments, e.at)
+			}
+		} else if head, ok := strings.CutPrefix(what, "CI still red on "); ok {
+			head, _, _ = strings.Cut(head, " ")
+			redCI[head] = e.at
+		}
+	}
+	times := make([]time.Time, len(olds))
+	for i, o := range olds {
+		switch head, redCIItem := strings.CutPrefix(o.text, ciStillRedOn); {
+		case strings.HasPrefix(o.text, "@") && len(comments) > 0:
+			times[i], comments = comments[0], comments[1:]
+		case redCIItem:
+			head, _, _ = strings.Cut(head, " ")
+			times[i] = redCI[strings.TrimSuffix(head, ":")]
+		}
+	}
+	return times
+}
+
+// A handOn is a "For the user:" Log line: a goal lead left a question for the
+// user, saying why.
+type handOn struct {
+	at  time.Time
+	why string
+}
+
+// unrecordedHandOns are the "For the user:" Log lines that no handed_on record
+// stands for: crew hand-on writes both, but before it a goal lead logged only
+// the line.
+func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
+	recorded := map[string]int{}
+	for _, q := range questions {
+		for _, h := range q.HandedOn {
+			recorded[h.HandedOn.Why]++
+		}
+	}
+	var out []handOn
+	for _, e := range log {
+		why, ok := strings.CutPrefix(e.msg, strings.TrimSpace(handedOnToTheUser))
+		if !ok {
+			continue
+		}
+		why = cmp.Or(strings.TrimSpace(why), "The Log gives no reason.")
+		if recorded[why] > 0 {
+			recorded[why]--
+			continue
+		}
+		out = append(out, handOn{e.at, why})
+	}
+	return out
+}
+
+// handOnTarget is the question a "For the user:" line handed on, as near as
+// the task file says: the oldest open one that waits on a lead, or else the
+// newest, or "" when there's none.
+func handOnTarget(questions []Item) string {
+	if i := slices.IndexFunc(questions, func(q Item) bool { return q.Open() && q.WaitsOn() != "user" }); i >= 0 {
+		return questions[i].ID
+	}
+	if len(questions) == 0 {
+		return ""
+	}
+	return questions[len(questions)-1].ID
+}
+
+// oldWorkerQuestions are a task's unchecked items under Open questions but for
+// collaborators' comments and red CI: what crew sent a goal lead before it
+// kept question records, whose checksum it kept in questions_routed.
+func oldWorkerQuestions(t Task) string {
+	var qs []string
+	for _, l := range strings.Split(t.Section(questionsHeading), "\n") {
+		_, redCI := ciLineHead(l, ciStillRedOn)
+		if strings.HasPrefix(l, "- [ ]") && !strings.HasPrefix(l, "- [ ] @") && !redCI {
+			qs = append(qs, l)
+		}
+	}
+	return strings.Join(qs, "\n")
+}
+
+// routedAfterMigrating is the task's questions_routed once its questions are
+// records, given the items crew sent its goal lead before (sent): the newest
+// question with an item when it had sent them all, so none is sent again, and
+// "" when it hadn't, so they're all sent. A value that names a question is
+// one an earlier run wrote, and stays.
+func routedAfterMigrating(t Task, sent string, olds []oldQuestion, records []Record) string {
+	routed := t.Get("questions_routed")
+	names := func(r Record) bool { return r.ID == routed && r.Question != nil }
+	if t.Goal() == "" || slices.ContainsFunc(records, names) {
+		return routed
+	}
+	if sent != "" && fmt.Sprint(cksum([]byte(sent+"\n"))) != routed {
+		return ""
+	}
+	questions := items(records, kindQuestion)
+	if len(questions) == 0 {
+		return ""
+	}
+	return questions[len(questions)-1].ID
+}
+
+// withMarkers is the task file's lines with each item's question's marker at
+// the end of its first line, and questions_routed set to routed.
+func withMarkers(t Task, ls []string, olds []oldQuestion, routed string) []string {
+	out := slices.Clone(ls)
+	for _, o := range olds {
+		if itemQuestion(out[o.line]) != o.id {
+			out[o.line] = strings.TrimRight(out[o.line], " \t") + questionMarker(o.id)
+		}
+	}
+	if routed != t.Get("questions_routed") {
+		out = withKey(out, "questions_routed", routed)
+	}
+	return out
+}
+
+// cksum is the POSIX cksum of b, the CRC crew kept in questions_routed before
+// it kept question records.
+func cksum(b []byte) uint32 {
+	var crc uint32
+	add := func(c byte) {
+		crc ^= uint32(c) << 24
+		for range 8 {
+			if crc&0x80000000 != 0 {
+				crc = crc<<1 ^ 0x04C11DB7
+			} else {
+				crc <<= 1
+			}
+		}
+	}
+	for _, c := range b {
+		add(c)
+	}
+	for n := len(b); n > 0; n >>= 8 {
+		add(byte(n))
+	}
+	return ^crc
 }

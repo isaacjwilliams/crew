@@ -471,26 +471,3 @@ func (c *Crew) retireGoal(p *Project, g Goal, st GoalStatus) error {
 	fmt.Printf("goal %s: %s\n", g.ID(), st)
 	return nil
 }
-
-// cksum is the POSIX cksum of b, the CRC crew has always recorded in
-// questions_routed.
-func cksum(b []byte) uint32 {
-	var crc uint32
-	add := func(c byte) {
-		crc ^= uint32(c) << 24
-		for range 8 {
-			if crc&0x80000000 != 0 {
-				crc = crc<<1 ^ 0x04C11DB7
-			} else {
-				crc <<= 1
-			}
-		}
-	}
-	for _, c := range b {
-		add(c)
-	}
-	for n := len(b); n > 0; n >>= 8 {
-		add(byte(n))
-	}
-	return ^crc
-}
