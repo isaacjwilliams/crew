@@ -27,8 +27,8 @@ import (
 // Format 3 records each spike's conclusion, as crew read it from the spike's
 // report before, in a concluded record. It leaves the report as it is.
 //
-// Format 4 records each task's status history from its Log's status lines,
-// in a status record a line, at the line's time. It leaves the Log as it is.
+// Format 4 records each task's status history from its Log, a status record
+// for each change of status, at its line's time. It leaves the Log as it is.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -375,10 +375,9 @@ func reportConclusion(t Task) string {
 	return strings.TrimSpace(conclusion)
 }
 
-// migrateStatusHistory records the task's status history from its Log: a
-// status record for each status line, at the line's time. A task dispatched
-// before SetStatus logged every change gets the lines it lacks from
-// withStatusLines. It says whether it recorded any.
+// migrateStatusHistory records the task's status history from its Log
+// (statusHistoryInLog): a status record for each change, at the time its line
+// gives. It says whether it recorded any.
 //
 // It writes them all in one go, so a task with a status record has its
 // history already, and a second run leaves it as it is.
@@ -387,13 +386,8 @@ func migrateStatusHistory(t Task) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var lines []logEntry
-	for _, e := range withStatusLines(logEntries(ls)) {
-		if _, ok := e.status(); ok {
-			lines = append(lines, e)
-		}
-	}
-	if len(lines) == 0 {
+	changes := statusHistoryInLog(logEntries(ls))
+	if len(changes) == 0 {
 		return false, nil
 	}
 	// Records would refuse: the project's ledger-format is older until the
@@ -403,11 +397,51 @@ func migrateStatusHistory(t Task) (bool, error) {
 		return false, err
 	}
 	var history []Record
-	for _, e := range lines {
+	for _, e := range changes {
 		s, _ := e.status()
 		r := newRecord("crew migrate", records)
 		r.At, r.Status = e.at, &StatusChanged{To: s}
 		records, history = append(records, r), append(history, r)
 	}
 	return true, t.AddRecords(history...)
+}
+
+// statusHistoryInLog is each change of status the Log gives, as status lines.
+// Before v0.20.0, crew dispatch, crew followup and crew sync changed a status
+// without writing a status line. So until the first of those commands that
+// wrote one just before its own line, each of them gets the status line it
+// lacked (unloggedStatus). A status the same as the one before it isn't a
+// change.
+func statusHistoryInLog(log []logEntry) []logEntry {
+	var changes []logEntry
+	var status Status // the task's status before the entry
+	change := func(at time.Time, to Status) {
+		if to != status {
+			changes = append(changes, logEntry{at, statusLogged + string(to)})
+			status = to
+		}
+	}
+	unlogged := true // the commands don't log their own changes yet
+	for i, e := range log {
+		if to, ok := e.status(); ok {
+			change(e.at, to)
+			continue
+		}
+		if to := unloggedStatus(e); unlogged && to != "" {
+			if i > 0 && loggedItsOwn(log[i-1], to) {
+				unlogged = false
+			} else {
+				change(e.at, to)
+			}
+		}
+	}
+	return changes
+}
+
+// loggedItsOwn: prev is the status line the command on the next line wrote
+// for its own change, to the status it once left unlogged or, for a followup
+// sent with a note, to the worker's turn.
+func loggedItsOwn(prev logEntry, unlogged Status) bool {
+	s, ok := prev.status()
+	return ok && (s == unlogged || unlogged == AddressingFeedback && s.WorkersTurn())
 }
