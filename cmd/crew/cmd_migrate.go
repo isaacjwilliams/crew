@@ -95,9 +95,9 @@ func cmdMigrate(c *Crew, args []string) error {
 			fmt.Printf("%s: recorded %d spike conclusion(s) from their reports\n", p, conclusions)
 		}
 		if have < 4 {
-			questions := 0
+			questions, now := 0, time.Now().Truncate(time.Second)
 			for _, t := range c.tasks(p) {
-				n, err := migrateQuestions(t, time.Now().Truncate(time.Second))
+				n, err := migrateQuestions(t, now)
 				if err != nil {
 					return fail("%s: %v", t.ID(), err)
 				}
@@ -398,10 +398,10 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 		return 0, err
 	}
 	questions := items(records, kindQuestion)
-	olds := oldQuestions(ls, questions)
+	olds := oldQuestions(ls)
 	sent := oldWorkerQuestions(t)
 	log := t.LogEntries()
-	times := oldQuestionTimes(log, olds)
+	times := oldQuestionTimes(t, log, olds)
 	var moved []Record
 	add := func(r Record) string {
 		records, moved = append(records, r), append(moved, r)
@@ -414,8 +414,8 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 	}
 	opened := 0
 	for i, o := range olds {
-		if o.recorded {
-			if o.ticked && questionOpen(questions, o.id) {
+		if j := slices.IndexFunc(questions, func(q Item) bool { return q.ID == o.id }); j >= 0 {
+			if o.ticked && questions[j].Open() {
 				settle(o.id, itemTicked)
 			}
 			continue
@@ -450,7 +450,7 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 			settle(id, putInTheLogOnly)
 		}
 	}
-	if err := t.writeLines(withMarkers(t, ls, olds, routed)); err != nil {
+	if err := t.writeLines(withMarkers(ls, olds, t.Get("questions_routed"), routed)); err != nil {
 		return 0, err
 	}
 	if len(moved) == 0 {
@@ -470,16 +470,15 @@ const (
 // An oldQuestion is an item under Open questions, as crew counted them before
 // it kept question records.
 type oldQuestion struct {
-	line     int    // the index of its first line in the file
-	text     string // its words, without its marker
-	ticked   bool
-	id       string // its question's, from its marker, if it has one
-	recorded bool   // its marker names a question in the records
+	line   int    // the index of its first line in the file
+	text   string // its words, without its marker
+	ticked bool
+	id     string // its question's, from its marker, if it has one
 }
 
 // oldQuestions are the items under Open questions, outside comments, each with
 // the indented lines under it.
-func oldQuestions(ls []string, questions []Item) []oldQuestion {
+func oldQuestions(ls []string) []oldQuestion {
 	start := slices.Index(ls, questionsHeading)
 	if start < 0 {
 		return nil
@@ -498,7 +497,6 @@ func oldQuestions(ls []string, questions []Item) []oldQuestion {
 			continue
 		}
 		o := oldQuestion{line: start + 1 + i, ticked: !strings.HasPrefix(line, "- [ ]"), id: itemQuestion(line)}
-		o.recorded = o.id != "" && slices.ContainsFunc(questions, func(q Item) bool { return q.ID == o.id })
 		text := []string{first}
 		for i+1 < len(plain) && strings.TrimSpace(plain[i+1]) != "" && strings.TrimLeft(plain[i+1], " \t") != plain[i+1] {
 			i++
@@ -508,11 +506,6 @@ func oldQuestions(ls []string, questions []Item) []oldQuestion {
 		olds = append(olds, o)
 	}
 	return olds
-}
-
-// questionOpen: the question id is in questions, and open.
-func questionOpen(questions []Item, id string) bool {
-	return slices.ContainsFunc(questions, func(q Item) bool { return q.ID == id && q.Open() })
 }
 
 // oldQuestionAsked is the question an item's words say it is, as crew wrote
@@ -548,7 +541,7 @@ func oldQuestionAsked(t Task, text string) *Question {
 // collaborators' comments at the line crew feedback logged with them, in
 // order, and red CI at crew ci-fix's line for its head. An item the Log says
 // nothing of has the zero time.
-func oldQuestionTimes(log []logEntry, olds []oldQuestion) []time.Time {
+func oldQuestionTimes(t Task, log []logEntry, olds []oldQuestion) []time.Time {
 	var comments []time.Time // one for each comment crew feedback recorded
 	redCI := map[string]time.Time{}
 	for _, e := range log {
@@ -568,12 +561,11 @@ func oldQuestionTimes(log []logEntry, olds []oldQuestion) []time.Time {
 	}
 	times := make([]time.Time, len(olds))
 	for i, o := range olds {
-		switch head, redCIItem := strings.CutPrefix(o.text, ciStillRedOn); {
-		case strings.HasPrefix(o.text, "@") && len(comments) > 0:
+		switch q := oldQuestionAsked(t, o.text); {
+		case q.Kind == QuestionCollaborator && len(comments) > 0:
 			times[i], comments = comments[0], comments[1:]
-		case redCIItem:
-			head, _, _ = strings.Cut(head, " ")
-			times[i] = redCI[strings.TrimSuffix(head, ":")]
+		case q.Kind == QuestionRedCI:
+			times[i] = redCI[q.Head]
 		}
 	}
 	return times
@@ -662,15 +654,15 @@ func routedAfterMigrating(t Task, sent string, records []Record) string {
 }
 
 // withMarkers is the task file's lines with each item's question's marker at
-// the end of its first line, and questions_routed set to routed.
-func withMarkers(t Task, ls []string, olds []oldQuestion, routed string) []string {
+// the end of its first line, and questions_routed changed from was to routed.
+func withMarkers(ls []string, olds []oldQuestion, was, routed string) []string {
 	out := slices.Clone(ls)
 	for _, o := range olds {
 		if itemQuestion(out[o.line]) != o.id {
 			out[o.line] = strings.TrimRight(out[o.line], " \t") + questionMarker(o.id)
 		}
 	}
-	if routed != t.Get("questions_routed") {
+	if routed != was {
 		out = withKey(out, "questions_routed", routed)
 	}
 	return out
