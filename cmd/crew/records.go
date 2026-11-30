@@ -41,6 +41,7 @@ type Record struct {
 	Kept      *Kept          `json:"kept,omitempty"`
 	Declined  *Declined      `json:"declined,omitempty"`
 	Question  *Question      `json:"question,omitempty"`
+	HandedOn  *HandedOn      `json:"handed_on,omitempty"`
 	Answered  *Answered      `json:"answered,omitempty"`
 	Concluded *Concluded     `json:"concluded,omitempty"`
 	Status    *StatusChanged `json:"status,omitempty"`
@@ -81,8 +82,8 @@ type Declined struct {
 // answers it.
 type Question struct {
 	Kind  QuestionKind `json:"kind"`
-	Asker string       `json:"asker"` // crew, or the collaborator whose comment it is, as @login
-	For   string       `json:"for"`   // who answers it: user or lead
+	Asker string       `json:"asker"` // a role (worker, lead, goal-lead or crew), or the collaborator whose comment it is, as @login
+	For   string       `json:"for"`   // who answers it: user, lead or goal-lead
 	Text  string       `json:"text"`
 	Head  string       `json:"head,omitempty"` // red CI's only: the commit CI was red on
 }
@@ -91,15 +92,34 @@ type Question struct {
 type QuestionKind string
 
 const (
+	QuestionWorker       QuestionKind = "worker"       // a worker needs a decision (crew ask)
+	QuestionSplit        QuestionKind = "split"        // a worker proposes smaller pieces for its branch (crew ask --split)
+	QuestionParked       QuestionKind = "parked"       // a lead parks a draft for the user (crew ask)
 	QuestionCollaborator QuestionKind = "collaborator" // a collaborator commented on the PR (crew feedback)
 	QuestionNudge        QuestionKind = "nudge"        // a worker stalled again, or its worktree is gone (crew nudge)
 	QuestionRedCI        QuestionKind = "red-ci"       // CI is still red past MAX_CI_FIXES (crew ci-fix)
 )
 
 var (
-	questionKinds = []QuestionKind{QuestionCollaborator, QuestionNudge, QuestionRedCI}
-	answerers     = []string{"user", "lead"}
+	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI}
+	answerers     = []string{"user", "lead", "goal-lead"}
+	// askers are the roles that ask each kind of question; a collaborator asks
+	// by their @login.
+	askers = map[QuestionKind][]string{
+		QuestionWorker: {"worker"},
+		QuestionSplit:  {"worker"},
+		QuestionParked: {"lead", "goal-lead"},
+		QuestionNudge:  {"crew"},
+		QuestionRedCI:  {"crew"},
+	}
 )
+
+// HandedOn leaves a question for the user, saying why: a goal lead hands on a
+// worker's question it won't answer itself. The question stays open.
+type HandedOn struct {
+	Question string `json:"question"` // the Question record's ID
+	Why      string `json:"why"`
+}
 
 // Answered settles a question, with what settled it.
 type Answered struct {
@@ -183,8 +203,12 @@ func (d Doc) readRecords() ([]Record, error) {
 	}
 	// Checked once every line is in: a merge may put a record before the one it names.
 	for i, r := range records {
-		if item, what := r.settles(); what != "" && adds[item] != what {
-			return nil, fmt.Errorf("%s:%d: it settles %s, which no line adds as %s", name, i+1, item, what)
+		if item, what := r.follows(); what != "" && adds[item] != what {
+			verb := "settles"
+			if r.HandedOn != nil {
+				verb = "hands on"
+			}
+			return nil, fmt.Errorf("%s:%d: it %s %s, which no line adds as %s", name, i+1, verb, item, what)
 		}
 	}
 	return records, nil
@@ -211,10 +235,13 @@ func (r Record) adds() string {
 	return ""
 }
 
-// settles is the ID of the item the record settles, and that item's kind; what
-// is "" for a record that settles nothing.
-func (r Record) settles() (item, what string) {
+// follows is the ID of the item the record follows up, and that item's kind;
+// what is "" for a record that follows up none. A hand-on follows up a question
+// without settling it; every other follow-up settles its item.
+func (r Record) follows() (item, what string) {
 	switch {
+	case r.HandedOn != nil:
+		return r.HandedOn.Question, kindQuestion
 	case r.Learned != nil:
 		return r.Learned.Item, kindToLearn
 	case r.Kept != nil:
@@ -229,14 +256,25 @@ func (r Record) settles() (item, what string) {
 
 // An Item is something a record adds for later records to settle, an item
 // still to learn, a memory suggestion or a question, and the records that
-// settle it, oldest first. Two clones may each settle it, so it can have more
+// follow it up, oldest first: those that hand a question on to the user, and
+// those that settle it. Two clones may each settle it, so it can have more
 // than one. It's open until one does.
 type Item struct {
 	Record
-	Settled []Record
+	HandedOn []Record
+	Settled  []Record
 }
 
 func (i Item) Open() bool { return len(i.Settled) == 0 }
+
+// WaitsOn is who a question waits on: the one it was asked of, until someone
+// hands it on to the user.
+func (i Item) WaitsOn() string {
+	if len(i.HandedOn) > 0 {
+		return "user"
+	}
+	return i.Question.For
+}
 
 // items are the items of one kind the records add, in the order they were
 // added, each with what settles it. Records from readRecords settle only items
@@ -249,8 +287,13 @@ func items(records []Record, kind string) []Item {
 		}
 	}
 	for _, r := range records {
-		item, _ := r.settles()
-		if i := slices.IndexFunc(items, func(i Item) bool { return i.ID == item }); item != "" && i >= 0 {
+		item, _ := r.follows()
+		i := slices.IndexFunc(items, func(i Item) bool { return i.ID == item })
+		switch {
+		case item == "" || i < 0:
+		case r.HandedOn != nil:
+			items[i].HandedOn = append(items[i].HandedOn, r)
+		default:
 			items[i].Settled = append(items[i].Settled, r)
 		}
 	}
@@ -289,7 +332,7 @@ func (r Record) check() error {
 		return errors.New("a record needs an id, an at and a by")
 	}
 	payloads := 0
-	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.Answered != nil, r.Concluded != nil, r.Status != nil} {
+	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Answered != nil, r.Concluded != nil, r.Status != nil} {
 		if set {
 			payloads++
 		}
@@ -312,6 +355,8 @@ func (r Record) check() error {
 		return errors.New("a concluded record needs its conclusion")
 	case r.Question != nil:
 		return r.Question.check()
+	case r.HandedOn != nil && (r.HandedOn.Question == "" || strings.TrimSpace(r.HandedOn.Why) == ""):
+		return errors.New("a handed_on record needs its question and its why")
 	case r.Answered != nil && (r.Answered.Question == "" || strings.TrimSpace(r.Answered.Text) == ""):
 		return errors.New("an answered record needs its question and its text")
 	case r.Status != nil && !slices.Contains(taskStatuses, r.Status.To):
@@ -321,16 +366,16 @@ func (r Record) check() error {
 }
 
 // check says what's missing from a question or wrong with it. A collaborator's
-// comment is asked by its @login, and the rest by crew; only red CI names the
-// commit it was red on.
+// comment is asked by its @login, and the rest by the roles askers gives; only
+// red CI names the commit it was red on.
 func (q Question) check() error {
 	switch {
 	case !slices.Contains(questionKinds, q.Kind):
 		return fmt.Errorf("a question's kind is one of %v, not %q", questionKinds, q.Kind)
 	case q.Kind == QuestionCollaborator && (len(q.Asker) < 2 || q.Asker[0] != '@'):
 		return fmt.Errorf("a collaborator's question is asked by an @login, not %q", q.Asker)
-	case q.Kind != QuestionCollaborator && q.Asker != "crew":
-		return fmt.Errorf("a %s question is asked by crew, not %q", q.Kind, q.Asker)
+	case q.Kind != QuestionCollaborator && !slices.Contains(askers[q.Kind], q.Asker):
+		return fmt.Errorf("a %s question is asked by %s, not %q", q.Kind, strings.Join(askers[q.Kind], " or "), q.Asker)
 	case !slices.Contains(answerers, q.For):
 		return fmt.Errorf("a question is for one of %v, not %q", answerers, q.For)
 	case strings.TrimSpace(q.Text) == "":
