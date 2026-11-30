@@ -116,7 +116,7 @@ func (c *Crew) launchGoalLead(p *Project) (launcher, error) {
 // crew goal start GOAL: starts its goal lead, which plans every item.
 func (c *Crew) goalStart(g Goal) error {
 	for _, tool := range []string{"git", "claude"} {
-		if err := need(tool); err != nil {
+		if err := c.tools.need(tool); err != nil {
 			return err
 		}
 	}
@@ -323,7 +323,7 @@ func reportLine(t Task) (string, error) {
 // if there's nothing.
 func (c *Crew) goalFollowup(g Goal) error {
 	for _, tool := range []string{"git", "claude"} {
-		if err := need(tool); err != nil {
+		if err := c.tools.need(tool); err != nil {
 			return err
 		}
 	}

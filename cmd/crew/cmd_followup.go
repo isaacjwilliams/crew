@@ -274,7 +274,7 @@ func cmdAttach(c *Crew, args []string) error {
 	if t.WorkerJob() == "" {
 		return fail("no worker has run for %s yet", t.ID())
 	}
-	return execClaude(c.claude("attach", t.WorkerJob()))
+	return c.tools.execClaude(c.claude("attach", t.WorkerJob()))
 }
 
 // crew restack TASK [--again]: has a task's worker rebase its branch after its
@@ -289,7 +289,7 @@ func cmdAttach(c *Crew, args []string) error {
 // A restack waits until the task is pr-open, as crew tick's does. Before its
 // first hand-over, the task's own worker moves it (refuseOffBase).
 func cmdRestack(c *Crew, args []string) error {
-	if err := need("git"); err != nil {
+	if err := c.tools.need("git"); err != nil {
 		return err
 	}
 	arg, again := "", false
@@ -542,7 +542,7 @@ func stalled(t Task, a *Agent) bool {
 // task isn't stalled.
 func cmdNudge(c *Crew, args []string) error {
 	for _, tool := range []string{"git", "claude"} {
-		if err := need(tool); err != nil {
+		if err := c.tools.need(tool); err != nil {
 			return err
 		}
 	}
@@ -612,7 +612,7 @@ func cmdNudge(c *Crew, args []string) error {
 // goes back to the status it had before needs-input. Exits 3 when there's
 // nothing to settle.
 func cmdSettle(c *Crew, args []string) error {
-	if err := need("git"); err != nil {
+	if err := c.tools.need("git"); err != nil {
 		return err
 	}
 	if len(args) != 1 {

@@ -30,7 +30,7 @@ const reviewEvalUsage = "crew review-eval [--project P] [--task T] [--limit N] [
 // review and a judgement, so crew never runs it on its own.
 func cmdReviewEval(c *Crew, args []string) error {
 	for _, tool := range []string{"git", "claude"} {
-		if err := need(tool); err != nil {
+		if err := c.tools.need(tool); err != nil {
 			return err
 		}
 	}
@@ -374,7 +374,7 @@ func startEvalRun(c *Crew, p *Project, rubric, selection string) (*evalRun, erro
 	now := time.Now()
 	reviewer := filepath.Join(installedAgents(), "reviewer.md")
 	version := "unknown"
-	if v, ok := toolVersion("claude"); ok && v != "" {
+	if v, ok := c.tools.version("claude"); ok && v != "" {
 		version = v
 	}
 	e := &evalRun{
@@ -502,7 +502,7 @@ func (e *evalRun) session(cmd *exec.Cmd, out, who string) (string, error) {
 	if !e.goOn() {
 		return "", errors.New(e.stopped)
 	}
-	return printSession(cmd, out, who)
+	return printSession(e.c.tools, cmd, out, who)
 }
 
 // rerun reviews r's range again, from a checkout of its head, and returns the
@@ -640,7 +640,7 @@ func leadingVerdict(line string) (verdict, string, bool) {
 // it also writes to out; what it logs goes beside it, in a .log file. who names
 // the session in an error, which names the log by its file alone: the report
 // gives their directory.
-func printSession(cmd *exec.Cmd, out, who string) (string, error) {
+func printSession(t tools, cmd *exec.Cmd, out, who string) (string, error) {
 	logf := strings.TrimSuffix(out, ".md") + ".log"
 	log, err := os.Create(logf)
 	if err != nil {
@@ -648,13 +648,13 @@ func printSession(cmd *exec.Cmd, out, who string) (string, error) {
 	}
 	var said bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &said, log
-	runErr := cmd.Run()
+	runErr := t.run(cmd)
 	log.Close()
 	if err := os.WriteFile(out, said.Bytes(), 0o644); err != nil {
 		return "", err
 	}
 	if runErr != nil {
-		var x *exec.ExitError
+		var x exitCoder
 		if errors.As(runErr, &x) {
 			return "", fmt.Errorf("%s exited with %d; see %s", who, x.ExitCode(), filepath.Base(logf))
 		}

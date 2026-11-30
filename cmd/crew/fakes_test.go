@@ -1,6 +1,6 @@
 package main
 
-// Go fakes for the claude, gh and wt commands crew runs through tools
+// Go fakes for the claude, gh, wt and codex commands crew runs through tools
 // (tools.go). Each answers the command lines crew builds, and prints what the
 // real tool would, so a test runs crew's own reading of that output. Git stays
 // real: the fakes run it on the test's repos.
@@ -143,13 +143,14 @@ func (f testCrew) task(t *testing.T, fields ...string) Task {
 	return task
 }
 
-// fakes stands in for claude, gh and wt. crew reads GitHub from several
+// fakes stands in for claude, gh, wt and codex. crew reads GitHub from several
 // goroutines at once (readPRs), so each command is answered under a lock.
 type fakes struct {
 	mu     sync.Mutex
 	claude fakeClaude
 	gh     fakeGH
 	wt     fakeWT
+	codex  fakeCodex
 	slept  time.Duration // the time crew waited on the tools
 	misses []string      // command lines no fake knows
 }
@@ -178,6 +179,8 @@ func (f *fakes) run(cmd *exec.Cmd) error {
 		known, err = f.claude.run(cmd.Args[1:], cmd.Dir, stdout)
 	case "gh":
 		known, err = f.gh.run(cmd.Args[1:], stdout, stderr)
+	case "codex":
+		known, err = f.codex.run(cmd.Args[1:])
 	case "wt":
 		known, err = f.wt.run(cmd.Args[1:], stdout, stderr)
 	}
@@ -205,6 +208,8 @@ func writerOr(w io.Writer) io.Writer {
 type fakeExit int
 
 func (e fakeExit) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+
+func (e fakeExit) ExitCode() int { return int(e) }
 
 // match reads args against a command line, where "*" takes any one argument,
 // and gives back what each "*" took.
@@ -239,7 +244,12 @@ type fakeClaude struct {
 	// writes its prompt to its transcript (NeverPrompted).
 	NeverListed, NeverPrompted bool
 	Launches                   [][]string // every `--bg` launch's arguments, in order
-	fresh                      int        // the fresh sessions launched
+	// Prints is every `-p` run's arguments, in order. Each prints PrintSays and
+	// exits with PrintExit.
+	Prints    [][]string
+	PrintSays string
+	PrintExit int
+	fresh     int // the fresh sessions launched
 }
 
 // fakeJob is a background session.
@@ -274,6 +284,18 @@ func (c *fakeClaude) run(args []string, dir string, stdout io.Writer) (bool, err
 	}
 	if slices.Contains(args, "--bg") {
 		return true, c.launch(args, dir, stdout)
+	}
+	if _, ok := match(args, "--version"); ok {
+		fmt.Fprintln(stdout, "2.1.300 (Claude Code)")
+		return true, nil
+	}
+	if slices.Contains(args, "-p") {
+		c.Prints = append(c.Prints, args)
+		fmt.Fprint(stdout, c.PrintSays)
+		if c.PrintExit != 0 {
+			return true, fakeExit(c.PrintExit)
+		}
+		return true, nil
 	}
 	return false, nil
 }
@@ -369,8 +391,17 @@ func appendTranscript(session, dir string, entry any) error {
 
 // fakeGH is GitHub as gh shows it: the PRs it holds.
 type fakeGH struct {
-	PRs  []fakePR
-	Down bool // GitHub can't be reached
+	Login    string // whose account gh is signed in to
+	PRs      []fakePR
+	Comments []fakeComment // the conversation comments on every PR
+	Down     bool          // GitHub can't be reached
+}
+
+// fakeComment is a conversation comment as the REST API returns it.
+type fakeComment struct {
+	ID    int
+	Login string
+	Body  string
 }
 
 // fakePR is a PR with what `gh pr view --json` reports of it.
@@ -384,6 +415,9 @@ type fakePR struct {
 }
 
 func (g *fakeGH) run(args []string, stdout, stderr io.Writer) (bool, error) {
+	if known, err := g.runAPI(args, stdout); known {
+		return true, err
+	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
 	if !list && !viewing {
@@ -422,13 +456,17 @@ func (pr fakePR) fields(names []string) map[string]any {
 	return v
 }
 
-// fakeWT is Worktrunk's `wt switch` as crew runs it: it makes a real git
-// worktree.
+// fakeWT is Worktrunk's `wt switch` and `wt remove` as crew runs them: they make
+// and remove a real git worktree.
 type fakeWT struct {
-	Unapproved bool // the repo's hooks need approval, which wt can't ask for without a terminal
+	Unapproved  bool // the repo's hooks need approval, which wt can't ask for without a terminal
+	RemoveFails bool // `wt remove` exits non-zero, saying so on stderr
 }
 
 func (w *fakeWT) run(args []string, stdout, stderr io.Writer) (bool, error) {
+	if len(args) > 3 && args[0] == "-C" && args[2] == "remove" {
+		return true, w.remove(args[1], args[3:], stderr)
+	}
 	var repo, setPath, branch, base string
 	if took, ok := match(args, "-C", "*", "switch", "--no-cd", "--format", "json", "--config-set", "*", "*"); ok {
 		repo, setPath, branch = took[0], took[1], took[2]
@@ -456,4 +494,124 @@ func (w *fakeWT) run(args []string, stdout, stderr io.Writer) (bool, error) {
 		return true, fakeExit(1)
 	}
 	return true, json.NewEncoder(stdout).Encode(map[string]any{"action": "created", "branch": branch, "path": path})
+}
+
+// runAPI answers `gh api`: who is signed in, listing a PR's conversation
+// comments, and posting or editing one.
+func (g *fakeGH) runAPI(args []string, stdout io.Writer) (bool, error) {
+	if _, ok := match(args, "api", "user", "--jq", ".login"); ok {
+		fmt.Fprintln(stdout, g.Login)
+		return true, nil
+	}
+	if _, ok := match(args, "api", "*", "--paginate", "--jq", ".[]"); ok && strings.HasSuffix(args[1], "/comments") {
+		enc := json.NewEncoder(stdout)
+		for _, c := range g.Comments {
+			if err := enc.Encode(map[string]any{"id": c.ID, "body": c.Body, "user": map[string]any{"login": c.Login, "type": "User"}}); err != nil {
+				return true, err
+			}
+		}
+		return true, nil
+	}
+	if took, ok := match(args, "api", "--silent", "*", "-f", "*"); ok && strings.HasSuffix(took[0], "/comments") {
+		body, _ := strings.CutPrefix(took[1], "body=")
+		g.Comments = append(g.Comments, fakeComment{ID: 100 + len(g.Comments), Login: g.Login, Body: body})
+		return true, nil
+	}
+	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-f", "*"); ok {
+		_, id, _ := strings.Cut(took[0], "/issues/comments/")
+		body, _ := strings.CutPrefix(took[1], "body=")
+		for i := range g.Comments {
+			if fmt.Sprint(g.Comments[i].ID) == id {
+				g.Comments[i].Body = body
+			}
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+// remove is `wt remove [flags] <path>`, which ends in the worktree's path.
+func (w *fakeWT) remove(repo string, args []string, stderr io.Writer) error {
+	if w.RemoveFails {
+		fmt.Fprintln(stderr, "✗ Cannot remove: worktree has changes")
+		return fakeExit(1)
+	}
+	rm := []string{"-C", repo, "worktree", "remove"}
+	if slices.Contains(args, "--force") {
+		rm = append(rm, "--force")
+	}
+	if said, err := exec.Command("git", append(rm, args[len(args)-1])...).CombinedOutput(); err != nil {
+		stderr.Write(said)
+		return fakeExit(1)
+	}
+	return nil
+}
+
+// fakeCodex is `codex exec` as a review runs it, and `codex login status`.
+type fakeCodex struct {
+	SignedOut bool
+	// Events are the lines `codex exec --json` prints, and Final its final message.
+	Events []string
+	Final  string
+	Exit   int    // `codex exec` exits with this status
+	Stalls bool   // `codex exec` goes quiet after its events, until crew stops it
+	Prompt string // what crew put on its stdin, once it has run
+}
+
+// run is every codex command but the one that starts a review.
+func (x *fakeCodex) run(args []string) (bool, error) {
+	if _, ok := match(args, "login", "status"); !ok {
+		return false, nil
+	}
+	if x.SignedOut {
+		return true, fakeExit(1)
+	}
+	return true, nil
+}
+
+// fakeCodexRun is a running `codex exec`.
+type fakeCodexRun struct {
+	stopped chan struct{}
+	exit    error
+	stalls  bool
+}
+
+func (r *fakeCodexRun) wait() error {
+	if r.stalls {
+		<-r.stopped
+		return nil
+	}
+	return r.exit
+}
+
+func (r *fakeCodexRun) kill() { close(r.stopped) }
+
+// start begins a review: Codex prints its events, writes its final message to
+// the file `-o` names, and then exits, or goes quiet.
+func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
+	prompt, _ := io.ReadAll(cmd.Stdin)
+	x.Prompt = string(prompt)
+	for _, e := range x.Events {
+		fmt.Fprintln(cmd.Stdout, e)
+	}
+	if out := flagValue(cmd.Args, "-o"); out != "" {
+		if err := os.WriteFile(out, []byte(x.Final), 0o644); err != nil {
+			return nil, err
+		}
+	}
+	r := &fakeCodexRun{stopped: make(chan struct{}), stalls: x.Stalls}
+	if x.Exit != 0 {
+		r.exit = fakeExit(x.Exit)
+	}
+	return r, nil
+}
+
+func (f *fakes) start(cmd *exec.Cmd) (running, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if cmd.Args[0] == "codex" && len(cmd.Args) > 1 && cmd.Args[1] == "exec" {
+		return f.codex.start(cmd)
+	}
+	f.misses = append(f.misses, fmt.Sprintf("%q", cmd.Args))
+	return nil, fakeExit(127)
 }

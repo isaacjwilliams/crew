@@ -28,7 +28,7 @@ type baseConflict struct {
 // the conflict as a review round, once for each commit of the base. Exits 3
 // when there's nothing to do.
 func cmdCatchUp(c *Crew, args []string) error {
-	if err := need("gh"); err != nil {
+	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
 	if len(args) != 1 {
@@ -49,7 +49,7 @@ func cmdCatchUp(c *Crew, args []string) error {
 		return nothingToDo("%s is stacked on %s, so its conflicts are a restack's (crew restack)", t.ID(), parent.ID())
 	}
 	// Read the PR afresh: the mergeable crew sync recorded may be stale by now.
-	out, err := gh(p.Repo(), "pr", "view", t.PR(), "--json", "state,mergeable,baseRefName")
+	out, err := p.ghOutput("pr", "view", t.PR(), "--json", "state,mergeable,baseRefName")
 	if err != nil {
 		return quietly(err)
 	}

@@ -94,7 +94,7 @@ func (c *Crew) trustWorkRoot() {
 	caught := make(chan os.Signal, 1)
 	signal.Notify(caught, os.Interrupt, syscall.SIGHUP)
 	defer signal.Stop(caught)
-	cmd.Run()
+	c.tools.run(cmd)
 }
 
 // runSelf runs another crew command in a process of its own, with its output to w.
@@ -251,7 +251,7 @@ func cmdSetup(c *Crew, args []string) error {
 		}
 		name, args = args[1], args[2:]
 	}
-	if err := need("gh"); err != nil {
+	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
 	if exists(c.path("config/crew.env")) {
@@ -271,7 +271,7 @@ func cmdSetup(c *Crew, args []string) error {
 	gitOK(c.Home, "remote", "set-url", "--push", "upstream", "DISABLED")
 	create := exec.Command("gh", "repo", "create", login+"/"+name, "--private", "--source", ".", "--remote", "origin")
 	create.Dir, create.Stderr = c.Home, os.Stderr
-	if create.Run() != nil {
+	if c.tools.run(create) != nil {
 		gitOK(c.Home, "remote", "rename", "upstream", "origin")
 		gitOK(c.Home, "config", "--unset", "remote.origin.pushurl")
 		return fail("couldn't create %s/%s; if you have a repo by that name, pick another with crew setup --name NAME", login, name)

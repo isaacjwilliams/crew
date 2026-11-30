@@ -72,7 +72,7 @@ func cmdCodex(c *Crew, args []string) error {
 		return err
 	}
 	defer home.remove()
-	status, stalled, err := runCodex(argv, home, root, prompt, events)
+	status, stalled, err := c.tools.runCodex(argv, home, root, prompt, events)
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,7 @@ func cmdCodex(c *Crew, args []string) error {
 // runCodex runs codex with argv in root, the prompt file on its stdin and its
 // events written to the events file, and returns its exit status. It stops
 // Codex, and says it stalled, when codexStallLimit passes without an event.
-func runCodex(argv []string, home reviewCodexHome, root, prompt, events string) (status int, stalled bool, err error) {
+func (t tools) runCodex(argv []string, home reviewCodexHome, root, prompt, events string) (status int, stalled bool, err error) {
 	in, err := os.Open(prompt)
 	if err != nil {
 		return 0, false, err
@@ -124,11 +124,12 @@ func runCodex(argv []string, home reviewCodexHome, root, prompt, events string) 
 	// Once Codex has exited, don't wait long for a process it started that still
 	// holds its output open.
 	cmd.WaitDelay = 5 * time.Second
-	if err := cmd.Start(); err != nil {
+	proc, err := t.start(cmd)
+	if err != nil {
 		return 0, false, fail("can't run codex: %v", err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- proc.wait() }()
 	quiet := time.NewTimer(codexStallLimit)
 	defer quiet.Stop()
 	for {
@@ -137,7 +138,7 @@ func runCodex(argv []string, home reviewCodexHome, root, prompt, events string) 
 			quiet.Reset(codexStallLimit)
 		case <-quiet.C:
 			stalled = true
-			cmd.Process.Kill()
+			proc.kill()
 		case err := <-done:
 			status, err := exitStatus(err)
 			return status, stalled, err
@@ -187,10 +188,14 @@ func codexTokens(events string) tokenUsage {
 	return sum
 }
 
+// exitCoder is a command's failed exit: the *exec.ExitError of a real tool, or
+// what a test's fake returns.
+type exitCoder interface{ ExitCode() int }
+
 // exitStatus is the status a finished command exited with, given what Wait
 // returned: 1 for one ended by a signal, which has no status of its own.
 func exitStatus(err error) (int, error) {
-	var exit *exec.ExitError
+	var exit exitCoder
 	switch {
 	case err == nil || errors.Is(err, exec.ErrWaitDelay):
 		return 0, nil
@@ -220,7 +225,7 @@ func (n notifyingWriter) Write(p []byte) (int, error) {
 // codexSignedIn: Codex is signed in the way a review runs it, so a review can run.
 // It uses a review's home, not the user's, so it checks the sign-in as that home
 // sees it, through the link to auth.json.
-func codexSignedIn() bool {
+func (t tools) codexSignedIn() bool {
 	home, err := newReviewCodexHome()
 	if err != nil {
 		return false
@@ -228,7 +233,7 @@ func codexSignedIn() bool {
 	defer home.remove()
 	cmd := exec.Command("codex", "login", "status")
 	cmd.Env = home.environ()
-	return cmd.Run() == nil
+	return t.run(cmd) == nil
 }
 
 // reviewCodexHome is the Codex home a review runs in: the user's own with no

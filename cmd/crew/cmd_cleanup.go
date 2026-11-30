@@ -13,7 +13,7 @@ import (
 // the exit code is exitNotYet. crew tick runs it for one task and reads that
 // warning, the last line of stderr, to tell the leads why.
 func cmdCleanup(c *Crew, args []string) error {
-	if err := need("git"); err != nil {
+	if err := c.tools.need("git"); err != nil {
 		return err
 	}
 	arg, proj, force, merged := "", "", false, false

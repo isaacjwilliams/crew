@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -141,5 +142,77 @@ theme = "dark"
 func TestWithoutMCPServersSurvivesAConfigThatIsNotClosed(t *testing.T) {
 	if got := withoutMCPServers("\"\n"); string(got) != "\"\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// runFakeCodex runs crew codex against the fake Codex, in a dir that holds the
+// prompt, and returns the prefix of the files it wrote and what it returned.
+func runFakeCodex(t *testing.T, f testCrew) (out string, err error) {
+	t.Helper()
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("CREW_PROJECT", allProjects)
+	prompt := filepath.Join(t.TempDir(), "prompt.md")
+	if err := os.WriteFile(prompt, []byte("Review this.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out = filepath.Join(t.TempDir(), "answer-0")
+	return out, cmdCodex(f.Crew, []string{t.TempDir(), prompt, out})
+}
+
+// crew codex keeps Codex's final message, writes its events down, and reads the
+// tokens a review used out of the turns those events report.
+func TestCodexReadsTheTokensFromTheEventsItWrote(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.fakes.codex = fakeCodex{
+		Events: []string{
+			`{"type":"thread.started","thread_id":"0199a3b2"}`,
+			`{"type":"turn.completed","usage":{"input_tokens":1500,"cached_input_tokens":400,"output_tokens":200}}`,
+			`{"type":"turn.completed","usage":{"input_tokens":500,"cached_input_tokens":100,"output_tokens":50}}`,
+		},
+		Final: "Looks fine.\n",
+	}
+	out, err := runFakeCodex(t, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(out + ".md"); string(got) != "Looks fine.\n" {
+		t.Errorf("final message = %q", got)
+	}
+	if got := codexTokens(out + ".events.jsonl"); got == nil || got.(codexUsage).total() != 2250 {
+		t.Errorf("tokens read from the events file = %v; want 2,250 in total", got)
+	}
+	cost, _ := os.ReadFile(out + ".cost")
+	if !strings.Contains(string(cost), "2,000 input including 500 cache read, 250 output") {
+		t.Errorf("cost = %q; want the two turns added up", cost)
+	}
+	if got := f.fakes.codex.Prompt; got != "Review this.\n" {
+		t.Errorf("Codex was given the prompt %q", got)
+	}
+}
+
+// crew codex exits with the status Codex did, and with 124 for a Codex it
+// stopped for going quiet.
+func TestCodexExitStatus(t *testing.T) {
+	defer func(limit time.Duration) { codexStallLimit = limit }(codexStallLimit)
+	codexStallLimit = 50 * time.Millisecond
+	for name, tc := range map[string]struct {
+		codex fakeCodex
+		want  int
+	}{
+		"a failure": {fakeCodex{Exit: 3}, 3},
+		"a stall":   {fakeCodex{Events: []string{`{"type":"thread.started"}`}, Stalls: true}, exitCodexStalled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.fakes.codex = tc.codex
+			out, err := runFakeCodex(t, f)
+			var exit *exitError
+			if !errors.As(err, &exit) || exit.code != tc.want {
+				t.Errorf("crew codex returned %v; want exit %d", err, tc.want)
+			}
+			if !isFile(out + ".cost") {
+				t.Error("the run left no .cost file")
+			}
+		})
 	}
 }
