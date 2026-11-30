@@ -181,6 +181,18 @@ func TestRoutedRecordsNameTheQuestionsSent(t *testing.T) {
 	}
 }
 
+// Before crew migrate, a goal lead sent only items with no question marker, as
+// written before crew ask, has nothing to record, so crew has nothing to warn of.
+func TestRecordRoutedNeedsNoRecordsForUnmarkedItems(t *testing.T) {
+	task := learnTask(t, "## Open questions\n- [ ] Which header style?\n\n## Log\n")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.recordRouted(workerQuestions(task.lines()).ids); err != nil {
+		t.Errorf("recording the sends of unmarked items before migrate = %v, want nothing to record", err)
+	}
+}
+
 // Before crew migrate, ask writes nothing, so the command that asked can refuse
 // and lose nothing.
 func TestAskWritesNothingBeforeMigrate(t *testing.T) {

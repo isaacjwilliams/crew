@@ -106,6 +106,9 @@ func (t Task) tickQuestion(id string) error {
 // recordRouted records that crew goal followup sent the task's goal lead the
 // questions sent, by their IDs.
 func (t Task) recordRouted(sent []string) error {
+	if len(sent) == 0 {
+		return nil
+	}
 	records, err := t.Records()
 	if err != nil {
 		return err

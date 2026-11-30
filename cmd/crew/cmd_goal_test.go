@@ -102,10 +102,7 @@ func TestGoalFollowupRecordsTheQuestionsItSent(t *testing.T) {
 	nudge := opened(t, task, Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: nudgeQuestionStart + ": stuck or done?"})
 	commented := opened(t, task, worker("Which API? <!-- the old one\n-->"))
 	ticked := opened(t, task, worker("Ticked by hand?"))
-	opened(t, task, collaboratorQuestion(ghComment{User: &struct {
-		Login string `json:"login"`
-		Type  string `json:"type"`
-	}{Login: "bob"}, Body: "Can it page?"}, "commented on PR #12"))
+	opened(t, task, Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #12\n> Can it page?"})
 	opened(t, task, Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: "ccc3333",
 		Text: ciStillRedOn + "ccc3333 after 2 CI rounds the branch caused (MAX_CI_FIXES=2): test. Look at it yourself, or tell the worker to try again."})
 	writeFile(t, f.Crew, strings.Replace(contents(t, task.Doc), "- [ ] Ticked by hand?", "- [x] Ticked by hand?", 1), "projects", "p", "tasks", testTask+".md")
@@ -137,8 +134,7 @@ func TestGoalFollowupRecordsTheQuestionsItSent(t *testing.T) {
 }
 
 // Before crew migrate, crew can't record a question as sent, but the goal lead
-// is sent it all the same, once, and crew says why it wasn't recorded. crew
-// migrate records it from questions_routed.
+// is sent it all the same, once, and crew says why it wasn't recorded.
 func TestGoalFollowupSendsBeforeMigrate(t *testing.T) {
 	f := newTestCrew(t, "git")
 	g, task := f.goalTask(t)
