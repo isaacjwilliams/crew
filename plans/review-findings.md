@@ -52,7 +52,7 @@ Each of these rewrites code that every piece of the migration edits. Doing them 
 | 14 | The legal status transitions are stated in one place and every command goes through it | 6 | the migration | to do |
 | 15 | crew knows which role is calling, and a role can't clear its own gates **(needs intake)** | 4 (authority half) | the migration | to do |
 | 16 | The tick calls its steps directly and hears from each what it did | 7 | the migration, 22 | to do |
-| 17 | The e2e suite is cut down: each case moves to the narrowest layer that covers it, the suite keeps only what needs crew as a process, and no behaviour is tested both in Go and in e2e. What remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the migration, 4, 22, 23, 16 (for the tick's cases) | to do |
+| 17 | The e2e suite is cut down to what needs crew as a process, each other case moving to the narrowest layer that covers it with no behaviour tested twice; what remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the migration, 4, 22, 23, 16 (for the tick's cases) | to do |
 | 5 | A clean restack or retarget starts no model session | 10 | 22, 13 | to do |
 | 20 | The implementer's profile holds what applies to every task, and loads each procedure when its phase begins | the addition (from Codex, not a finding) | the migration, 5 | to do |
 
