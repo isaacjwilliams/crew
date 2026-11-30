@@ -95,3 +95,22 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 		t.Errorf("the gardener picked %d task(s), newest merge %v; want the task, merged %v", len(picked), newest, merged)
 	}
 }
+
+// A line crew log writes is the Log's alone, even one that reads like crew's
+// own: it changes neither the status nor its history.
+func TestALogLineLikeCrewsOwnChangesNoStatus(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"status → merged", "PR merged", "dispatched: worker w2", "followup (resume): worker w2"} {
+		if err := cmdLog(f.Crew, []string{testTask, line}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := task.StatusHistory()
+	if err != nil || len(history) != 1 || history[0].Status.To != PROpen || task.Status() != PROpen {
+		t.Errorf("after crew log: status %s, history %+v, %v; want pr-open, by crew hand-over alone", task.Status(), history, err)
+	}
+}

@@ -1091,9 +1091,6 @@ check "the next followup after a restack starts afresh on the task's model, the 
   '[[ $(last_launch) == "claude --name "*"--agent implementer"* && $(last_launch) != *--model* && $(last_launch) == *" --effort medium "* && $(crew get 10 worker_effort) == medium && -z $(crew get 10 worker_model) && $(crew get 10 worker_session) != "$s10" && $out == *"(fresh: its last session only ran a restack)" ]]'
 setstate "done" null; hand_over 10; n=$(launches)
 check "restack won't send the same restack twice" '[[ $(crew restack 10 2>&1) == *"already asked"* && $(launches) == "$n" && $(crew get 10 restack_sent) == "$T9b" ]]'
-mv "$PD/ledger-format" "$HOME/ledger-format"; out=$(crew restack 10 --again 2>&1); st=$?; mv "$HOME/ledger-format" "$PD/ledger-format"
-check "before crew migrate, restack refuses, naming crew migrate, and starts nothing" \
-  '((st == 1)) && [[ $out == "crew: not restacking 010-season-admin, since crew can'"'"'t record that it'"'"'s working: "*"run crew migrate" && $(launches) == "$n" && $(crew get 10 status) == pr-open ]]'
 setstate working 4242; out=$(crew restack 10 --again 2>&1)
 check "restack starts nothing while the task's worker is busy" '[[ $out == *"is busy (working)"* && $(launches) == "$n" && $(crew get 10 status) == pr-open ]]'
 setstate "done" 4242; touch "$HOME/stop-noop"; job=$(crew get 10 worker_job); log=$(section "$F10" "## Log")
@@ -2595,13 +2592,6 @@ check "in a project not yet migrated, tick holds back a dispatch it can't record
 check "and they lose nothing: no question line or record, the comments not marked read, the red head not reported, the worker's status as it was" \
   '[[ -z $(section "$QP" "## Open questions" | grep "^- \[") && -z $(section "$QN" "## Open questions" | grep "^- \[") && $(recorded "$QP" question) == 0 && $(recorded "$QN" question) == 0 &&
      $(crew get "$QP" feedback_since) == 2026-09-25T21:35:00Z && $(crew get "$QP" status) == pr-open && $(crew get "$QN" status) == working ]] && ! grep -q cccc333 "$QP"'
-n=$(launches); r=$(resumes); sum=$(cksum <"$QN"); wsum=$(cksum <"$WD"); NM="$LP's ledger isn't migrated to this crew's records yet: run crew migrate"
-o1=$(crew dispatch "$WD" 2>&1); o2=$(crew followup "$QN" --note "carry on" 2>&1); o3=$(crew set "$WD" status abandoned 2>&1)
-check "in a project not yet migrated, dispatch, followup and set refuse a change of status, naming crew migrate, and start, resume and change nothing" \
-  '[[ $o1 == "crew: not dispatching $WDI, since crew can'"'"'t record that it'"'"'s working: $NM" && $o2 == "crew: not sending $QNI'"'"'s worker anything, since crew can'"'"'t record the status it moves to: $NM" && $o3 == "crew: $NM" &&
-     $(launches) == "$n" && $(resumes) == "$r" && $(cksum <"$QN") == "$sum" && $(cksum <"$WD") == "$wsum" ]]'
-record_evidence "$QN"; review "$QN" 1; pr_body "$QN"; o4=$(crew hand-over "$QN" 2>&1)
-check "in a project not yet migrated, hand-over refuses, naming crew migrate, and leaves the task in flight" '[[ $o4 == "crew: $NM" && $(crew get "$QN" status) == working ]]'
 out=$(crew ready "$UT" 2>&1); r1=$?; st=$(crew status)
 check "in a project not yet migrated, ready refuses a draft rather than count its items as none, and status says to migrate" \
   '((r1 == 1)) && [[ $out == "crew: can'"'"'t read what $UTI still has to learn: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$UT" status) == draft && $(row "$UTI") == *"run crew migrate"* ]]'
@@ -3574,9 +3564,6 @@ astray=$(for f in $(grep -l " — created as a" "$PD"/tasks/*.md); do [[ $(logge
 bys=$(cat "$PD"/tasks/*.records.jsonl | jq -r 'select(.status) | .by' 2>/dev/null | sort -u | paste -sd,)
 check "every task's status records follow the status lines in its Log, made by each command that changes a status" \
   '[[ -z $astray && $bys == "crew dispatch,crew followup,crew hand-over,crew ready,crew restack,crew set,crew settle,crew sync" ]]'
-sum=$(cksum <"${DT%.md}.records.jsonl")
-for line in "status → pr-open" "PR merged" "dispatched: worker 01234567" "followup (resume): worker 01234567"; do crew log "$DT" "$line"; done
-check "a crew log line that reads like crew's own changes no status" '[[ $(cksum <"${DT%.md}.records.jsonl") == "$sum" && $(crew get "$DT" status) == working ]]'
 sh=$(crew show "$DT")
 check "show gives the task's status history, oldest change first, just before its Log" \
   '[[ $sh == *"$NL## Status history$NL- ready ("*" by crew ready)$NL- working ("*" by crew dispatch)$NL$NL## Log$NL"* ]]'
