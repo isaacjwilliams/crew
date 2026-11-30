@@ -1,4 +1,4 @@
-set -l crew_cmds help version setup upgrade migrate install project checkout host lead doctor config new ready to-learn learned conclude decide user-check user-decisions hand-over check-base dispatch feedback followup attach restack nudge settle review reply react review-summary ci-fix catch-up ci-summary evidence codex review-cost status stats costs sync tick pause resume list show path find get set log cleanup commit push observe gardener review-eval propose proposals promote remember keep decline memory mcp goal contract
+set -l crew_cmds help version setup upgrade migrate install project checkout host lead doctor config new ready to-learn learned ask hand-on answer conclude decide user-check user-decisions hand-over check-base dispatch feedback followup attach restack nudge settle review reply react review-summary ci-fix catch-up ci-summary evidence codex review-cost status stats costs sync tick pause resume list show path find get set log cleanup commit push observe gardener review-eval propose proposals promote remember keep decline memory mcp goal contract
 set -l goal_cmds new start note cap followup done abandon path
 set -l project_cmds add
 set -l mcp_cmds sync
@@ -23,7 +23,7 @@ function __crew_free_files
 end
 complete -c crew -f
 complete -c crew -n "not __fish_seen_subcommand_from $crew_cmds" -a "$crew_cmds"
-complete -c crew -n "__fish_seen_subcommand_from ready to-learn learned conclude decide user-check user-decisions hand-over check-base dispatch feedback followup attach restack nudge settle review ci-fix catch-up evidence find get set log cleanup observe; and not __fish_seen_subcommand_from goal" \
+complete -c crew -n "__fish_seen_subcommand_from ready to-learn learned ask hand-on answer conclude decide user-check user-decisions hand-over check-base dispatch feedback followup attach restack nudge settle review ci-fix catch-up evidence find get set log cleanup observe; and not __fish_seen_subcommand_from goal" \
     -a "(crew list 2>/dev/null | string replace -r '^\S+\s+(\S+)\s+(\S+).*' '\$1\t\$2')"
 # crew decide TASK <whose call>: the call is the third word.
 complete -c crew -n "__fish_seen_subcommand_from decide; and test (count (commandline -opc)) -eq 3" -a "user lead worker"
@@ -78,6 +78,7 @@ complete -c crew -n "__fish_seen_subcommand_from ci-summary" -l not-the-branch -
 complete -c crew -n "__fish_seen_subcommand_from followup" -l fresh -d 'Start a new worker instead of resuming'
 complete -c crew -n "__fish_seen_subcommand_from followup" -l note -r
 complete -c crew -n "__fish_seen_subcommand_from restack" -l again -d 'Send a restack the worker already has'
+complete -c crew -n "__fish_seen_subcommand_from ask" -l split -d 'Propose smaller pieces for the branch'
 complete -c crew -n "__fish_seen_subcommand_from cleanup" -l merged -d 'All merged tasks and done spikes with worktrees'
 complete -c crew -n "__fish_seen_subcommand_from cleanup" -l force
 complete -c crew -n "__fish_seen_subcommand_from sync" -l quiet

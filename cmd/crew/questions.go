@@ -1,13 +1,17 @@
 package main
 
-// Questions crew opens itself are question records: crew feedback opens a
-// collaborator's PR comment for the user, crew ci-fix red CI past MAX_CI_FIXES,
-// and crew nudge a stalled worker for the lead. crew settle settles a nudge
-// question once the worker moves on.
+// Questions that wait on someone are question records, which only crew
+// commands write. crew ask opens a worker's question or split proposal, or a
+// lead's on a draft it parks; crew feedback opens a collaborator's PR comment
+// for the user, crew ci-fix red CI past MAX_CI_FIXES, and crew nudge a stalled
+// worker for the lead. crew hand-on leaves a question for the user, and crew
+// answer settles one with its answer; crew settle settles a nudge question
+// once the worker moves on.
 //
-// crew still decides from the unchecked items under Open questions, so each
-// question is also an item there, written with it: its first line ends with
-// "(question <id>)", which ties it to its record.
+// Until crew decides from these records instead, which is still to come, it
+// decides from the unchecked items under Open questions, so each question is
+// also an item there, written with it and ticked when it's settled: its first
+// line ends with "(question <id>)", which ties it to its record.
 
 import (
 	"errors"
@@ -77,6 +81,26 @@ func itemQuestion(l string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// tickQuestion ticks the unchecked item under Open questions that was written
+// for the question id, if there is one: crew still counts the unchecked items.
+func (t Task) tickQuestion(id string) error {
+	ls, err := t.read()
+	if err != nil {
+		return err
+	}
+	in := false
+	for i, l := range ls {
+		if strings.HasPrefix(l, "## ") {
+			in = l == questionsHeading
+		}
+		if in && strings.HasPrefix(l, "- [ ]") && itemQuestion(l) == id {
+			ls[i] = "- [x]" + strings.TrimPrefix(l, "- [ ]")
+			return t.writeLines(ls)
+		}
+	}
+	return nil
 }
 
 // SettleNudgeQuestions settles the open questions crew nudge asked the lead,
@@ -181,15 +205,18 @@ func withQuestions(t Task, ls []string) []string {
 // when, and then who it waits on or what settled it. byHand is how its item
 // was settled by hand under Open questions, "ticked" or "removed", or "".
 func questionLines(q Item, byHand string) []string {
-	line := fmt.Sprintf("  - %s from %s, opened %s", q.Question.about(), q.Question.Asker, stamp(q.Record))
+	line := fmt.Sprintf("  - %s from %s, opened %s", q.Question.about(), askerName(q.Question.Asker), stamp(q.Record))
 	switch {
 	case !q.Open():
 	case byHand != "":
 		line += "; settled: its item was " + byHand + " by hand"
 	default:
-		line += "; waits on the " + q.Question.For
+		line += "; waits on the " + roleName(q.WaitsOn())
 	}
 	out := []string{line}
+	for _, h := range q.HandedOn {
+		out = append(out, "  - handed on to the user "+stamp(h)+": "+h.HandedOn.Why)
+	}
 	for _, a := range q.Settled {
 		out = append(out, settledLines(a, a.Answered.Text)...)
 	}
@@ -199,6 +226,12 @@ func questionLines(q Item, byHand string) []string {
 // about names what opened the question.
 func (q Question) about() string {
 	switch q.Kind {
+	case QuestionWorker:
+		return "question"
+	case QuestionSplit:
+		return "split proposal"
+	case QuestionParked:
+		return "parked draft"
 	case QuestionCollaborator:
 		return "PR comment"
 	case QuestionNudge:
@@ -208,3 +241,15 @@ func (q Question) about() string {
 	}
 	return string(q.Kind)
 }
+
+// askerName is who asked a question, as a sentence names them: a role with
+// "the", and crew and a collaborator's @login as they are.
+func askerName(asker string) string {
+	if asker == "crew" || strings.HasPrefix(asker, "@") {
+		return asker
+	}
+	return "the " + roleName(asker)
+}
+
+// roleName is a role in words: goal-lead is "goal lead".
+func roleName(role string) string { return strings.ReplaceAll(role, "-", " ") }
