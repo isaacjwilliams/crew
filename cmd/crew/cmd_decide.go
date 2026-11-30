@@ -67,7 +67,7 @@ func cmdUserCheck(c *Crew, args []string) error {
 		return fail("%s has no criterion %s: its Acceptance criteria has %d '- ' item(s)", t.ID(), args[1], len(criteria))
 	}
 	if criterionNumber(criteria, criteria[n-1]) != n {
-		return fail("another criterion of %s starts as criterion %d does, \"%s\": reword one, so a user check can tell them apart", t.ID(), n, criteria[n-1])
+		return fail("another criterion of %s has the same first line as criterion %d, \"%s\": reword one, so a user check can tell them apart", t.ID(), n, criteria[n-1])
 	}
 	records, err := t.Records()
 	if err != nil {
@@ -128,8 +128,8 @@ func userChecks(criteria []string, records []Record) (covered map[int][]Record, 
 	return covered, gone
 }
 
-// criterionNumber is the number of the one criterion that starts with first,
-// or 0 when none does, or more than one, so a user check can't tell which.
+// criterionNumber is the number of the one criterion whose first line is first,
+// or 0 when none is, or more than one, so a user check can't tell which.
 func criterionNumber(criteria []string, first string) int {
 	n := 0
 	for i, c := range criteria {
@@ -241,7 +241,7 @@ func withUserChecks(t Task, ls []string) []string {
 	if len(gone) > 0 {
 		out = append(trimBlankEnd(out), "")
 		for _, r := range gone {
-			out = append(out, fmt.Sprintf("The user check recorded %s covers no criterion: no single criterion of the brief starts \"%s\".", stamp(r), r.UserCheck.Criterion))
+			out = append(out, fmt.Sprintf("The user check recorded %s covers no criterion: no single criterion of the brief has the first line \"%s\".", stamp(r), r.UserCheck.Criterion))
 		}
 		out = append(out, "")
 	}

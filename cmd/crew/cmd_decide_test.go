@@ -112,7 +112,7 @@ func TestDecisionsAndUserChecksReadBackAsRecorded(t *testing.T) {
 
 // A user check follows the criterion it was recorded for, by its words, however
 // the criteria are renumbered, and covers none once those words change or
-// another criterion starts with them too.
+// another criterion has the same first line.
 func TestUserChecksFollowTheirCriterion(t *testing.T) {
 	check := func(criterion string) Record { return Record{UserCheck: &UserCheck{criterion, "Needs a terminal"}} }
 	records := []Record{check("one"), check("three")}
@@ -126,7 +126,7 @@ func TestUserChecksFollowTheirCriterion(t *testing.T) {
 		{"reordered", []string{"two", "three", "one"}, []int{2, 3}, nil},
 		{"one inserted ahead", []string{"zero", "one", "two", "three"}, []int{2, 4}, nil},
 		{"one reworded", []string{"zero", "one, reworded", "two", "three"}, []int{4}, []string{"one"}},
-		{"another starting the same inserted", []string{"one", "two", "one", "three"}, []int{4}, []string{"one"}},
+		{"another with the same first line inserted", []string{"one", "two", "one", "three"}, []int{4}, []string{"one"}},
 	} {
 		covered, gone := userChecks(c.criteria, records)
 		var goneCriteria []string
@@ -169,13 +169,13 @@ func TestDecideAndUserCheckRefuseWhatTheyCantRecord(t *testing.T) {
 }
 
 // A user check names its criterion by its first line, so it can't be recorded
-// for a criterion that starts as another does.
-func TestUserCheckRefusesACriterionThatStartsAsAnotherDoes(t *testing.T) {
+// for a criterion with the same first line as another.
+func TestUserCheckRefusesACriterionWithAnothersFirstLine(t *testing.T) {
 	r := newRecorder(t, "3")
 	file, _ := os.ReadFile(r.task.Path)
 	os.WriteFile(r.task.Path, []byte(strings.Replace(string(file), "- three\n", "- one\n  in another way\n", 1)), 0o644)
 	runIn(t, r.Home, "git", "commit", "-qam", "the task")
-	want := `another criterion of 001-task starts as criterion 3 does, "one": reword one, so a user check can tell them apart`
+	want := `another criterion of 001-task has the same first line as criterion 3, "one": reword one, so a user check can tell them apart`
 	if _, err := r.run(t, cmdUserCheck, testTask, "3", "Needs a terminal"); err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}
@@ -268,7 +268,7 @@ func TestShownTaskDecisionsAndUserChecks(t *testing.T) {
 	}
 	want := "# A\n\n## Acceptance criteria\n<!-- One each. -->\n- one\n  and more of one\n  - nested, not a criterion\n" +
 		"  - User check, recorded 2026-11-25 10:00 by crew user-check, which crew doesn't count yet: Needs a live session\n- two\n- three\n\n" +
-		"The user check recorded 2026-11-25 11:00 by crew user-check covers no criterion: no single criterion of the brief starts \"gone\".\n\n" +
+		"The user check recorded 2026-11-25 11:00 by crew user-check covers no criterion: no single criterion of the brief has the first line \"gone\".\n\n" +
 		"## Decisions\n<!-- Dated. -->\n- 2026-11-20 — Typed by hand (user)\n\n" +
 		"Recorded with crew decide, which crew doesn't count yet:\n- 2026-11-25 — Keep the cache (user)\n" +
 		"- 2026-11-25 — Split the reader\n  over two lines (worker)\n\n## Log\n- x\n"
