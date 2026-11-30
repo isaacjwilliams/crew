@@ -117,7 +117,7 @@ func TestALogLineLikeCrewsOwnChangesNoStatus(t *testing.T) {
 
 // Before crew migrate, crew set can't record a new status, so it refuses and
 // leaves the task as it was.
-func TestSetStatusRefusesAChangeItCantRecord(t *testing.T) {
+func TestCrewSetRefusesAStatusItCantRecord(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: working")
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
