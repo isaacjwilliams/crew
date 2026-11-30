@@ -449,10 +449,10 @@ func (r reviewRound) add(t Task, prNumber string) (int, string, error) {
 	// The round and its count are one write, so a write that fails, or a run
 	// that stops, never leaves one without the other.
 	ls, err := t.read()
-	if err == nil {
-		err = t.writeLines(setKey(insertBefore(ls, "## Log", b.String()), "review_rounds", fmt.Sprint(n)))
-	}
 	if err != nil {
+		return 0, "", fmt.Errorf("can't read %s to write review round %d: %w", t.ID(), n, err)
+	}
+	if err := t.writeLines(setKey(insertBefore(ls, "## Log", b.String()), "review_rounds", fmt.Sprint(n))); err != nil {
 		return 0, "", fmt.Errorf("can't write review round %d to %s: %w", n, t.ID(), err)
 	}
 	return n, b.String(), nil
