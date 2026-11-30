@@ -507,7 +507,7 @@ func (m *questionMigration) handOn(t Task, log []logEntry, questions []Item) {
 // keepRouted keeps questions_routed saying what it said before the markers.
 // It's a checksum of the items crew goal followup last sent the goal lead,
 // and the markers change their words. When it matched the items, it's
-// rewritten to match the marked ones, and each open question it covered is
+// rewritten to match the marked ones, and each question it covered is
 // recorded as sent. When it didn't match, it's left alone, so they're still
 // sent.
 func (m *questionMigration) keepRouted(t Task, ls, marked []string) []string {
@@ -515,7 +515,7 @@ func (m *questionMigration) keepRouted(t Task, ls, marked []string) []string {
 	if sent == "" || questionsSum(sent) != t.Get("questions_routed") {
 		return marked
 	}
-	for _, r := range routedRecords("crew migrate", m.records) {
+	for _, r := range routedRecords("crew migrate", m.records, workerQuestions(marked)) {
 		r.At = m.now
 		m.add(r)
 	}

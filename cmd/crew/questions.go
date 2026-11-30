@@ -103,31 +103,32 @@ func (t Task) tickQuestion(id string) error {
 	return nil
 }
 
-// recordRouted records that crew goal followup sent the task's goal lead each
-// open question it hadn't been sent.
-func (t Task) recordRouted() error {
+// recordRouted records that crew goal followup sent the task's goal lead the
+// questions in sent, the items workerQuestions read.
+func (t Task) recordRouted(sent string) error {
 	records, err := t.Records()
 	if err != nil {
 		return err
 	}
-	if rs := routedRecords("crew goal followup", records); len(rs) > 0 {
+	if rs := routedRecords("crew goal followup", records, sent); len(rs) > 0 {
 		return t.AddRecords(rs...)
 	}
 	return nil
 }
 
 // routedRecords are the records, by the command by, that say the goal lead was
-// sent each open question it hadn't been: every one but those crew puts to the
-// user directly, a collaborator's comment and red CI, as workerQuestions reads
-// them from the items.
-func routedRecords(by string, records []Record) []Record {
+// sent each question in sent, items under Open questions, that it hadn't been
+// sent before. An item without a marker has no record to name.
+func routedRecords(by string, records []Record, sent string) []Record {
+	questions := items(records, kindQuestion)
 	var rs []Record
-	for _, q := range items(records, kindQuestion) {
-		if k := q.Question.Kind; !q.Open() || len(q.Routed) > 0 || k == QuestionCollaborator || k == QuestionRedCI {
+	for _, l := range strings.Split(sent, "\n") {
+		i := slices.IndexFunc(questions, func(q Item) bool { return q.ID == itemQuestion(l) })
+		if i < 0 || len(questions[i].Routed) > 0 {
 			continue
 		}
 		r := newRecord(by, append(records, rs...))
-		r.Routed = &Routed{Question: q.ID}
+		r.Routed = &Routed{Question: questions[i].ID}
 		rs = append(rs, r)
 	}
 	return rs

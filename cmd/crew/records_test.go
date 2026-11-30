@@ -156,31 +156,31 @@ func TestAskRecordsEachQuestionWithItsItem(t *testing.T) {
 	}
 }
 
-// A goal lead is sent its workers' questions, so routing records each open one
-// it hadn't been sent, and never the ones crew puts to the user directly: a
-// collaborator's comment, or CI still red past MAX_CI_FIXES.
-func TestRoutedRecordsLeaveOutTheUsersAndTheSent(t *testing.T) {
+// Routing records the questions crew goal followup sent the goal lead, as
+// their items name them, unless one was sent already. An open question whose
+// item wasn't sent, ticked by hand say, isn't recorded as sent.
+func TestRoutedRecordsNameTheQuestionsSent(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
-	question := func(id string, kind QuestionKind, asker, head string) Record {
-		return Record{ID: id, At: at, By: "test", Question: &Question{Kind: kind, Asker: asker, For: "goal-lead", Head: head, Text: "Q?"}}
+	question := func(id string) Record {
+		return Record{ID: id, At: at, By: "test", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Q?"}}
 	}
 	records := []Record{
-		question("11111111", QuestionWorker, "worker", ""),
-		question("22222222", QuestionSplit, "worker", ""),
-		question("33333333", QuestionNudge, "crew", ""),
-		question("44444444", QuestionCollaborator, "@bob", ""),
-		question("55555555", QuestionRedCI, "crew", "abc1234"),
-		question("66666666", QuestionWorker, "worker", ""),
-		question("77777777", QuestionWorker, "worker", ""),
-		{ID: "88888888", At: at, By: "crew goal followup", Routed: &Routed{Question: "66666666"}},
-		{ID: "99999999", At: at, By: "crew answer", Answered: &Answered{Question: "77777777", Text: "A."}},
+		question("11111111"),
+		question("22222222"),
+		question("33333333"),
+		question("44444444"),
+		{ID: "88888888", At: at, By: "crew goal followup", Routed: &Routed{Question: "33333333"}},
 	}
+	sent := "- [ ] Q? (question 11111111)\n" +
+		"- [ ] Asked before crew kept records?\n" +
+		"- [ ] Q? (question 33333333)\n" +
+		"- [ ] Q? (question 22222222)"
 	var got []string
-	for _, r := range routedRecords("crew goal followup", records) {
+	for _, r := range routedRecords("crew goal followup", records, sent) {
 		got = append(got, r.Routed.Question)
 	}
-	if want := []string{"11111111", "22222222", "33333333"}; !slices.Equal(got, want) {
-		t.Errorf("routedRecords route %v; want the open questions but the user's and the one already sent, %v", got, want)
+	if want := []string{"11111111", "22222222"}; !slices.Equal(got, want) {
+		t.Errorf("routedRecords route %v; want the questions sent but the one sent already, %v", got, want)
 	}
 }
 

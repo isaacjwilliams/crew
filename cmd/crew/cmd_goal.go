@@ -278,7 +278,7 @@ func workerQuestions(ls []string) string {
 // unroutedQuestions: a task of the goal in flight whose worker has questions the
 // goal lead hasn't been sent. questions_routed is a checksum of the questions last
 // sent, so one the goal lead left for the user isn't sent again, but a new one
-// is. It returns the checksum to record once they're sent.
+// is. It returns the questions, to record once they're sent.
 func unroutedQuestions(t Task) (string, bool) {
 	if !t.Status().InFlight() {
 		return "", false
@@ -287,8 +287,7 @@ func unroutedQuestions(t Task) (string, bool) {
 	if q == "" {
 		return "", false
 	}
-	sum := questionsSum(q)
-	return sum, sum != t.Get("questions_routed")
+	return q, questionsSum(q) != t.Get("questions_routed")
 }
 
 // questionsSum is the checksum questions_routed keeps of the questions sent.
@@ -349,15 +348,15 @@ func (c *Crew) goalFollowup(g Goal) error {
 		input += fmt.Sprintf("\n- %d new note(s) from the user under Decisions in the goal file", n)
 	}
 	type asked struct {
-		task Task
-		sum  string // of the questions, for questions_routed
+		task      Task
+		questions string // as workerQuestions reads them
 	}
 	var routed []asked
 	var reported []Task
 	for _, t := range c.goalTasks(g) {
-		if sum, ok := unroutedQuestions(t); ok {
+		if questions, ok := unroutedQuestions(t); ok {
 			input += fmt.Sprintf("\n- %s: its worker has asked something (task file: %s)", t.ID(), t.Path)
-			routed = append(routed, asked{t, sum})
+			routed = append(routed, asked{t, questions})
 		}
 		if unsentReport(t) {
 			// Sent with its conclusion or not at all: before crew migrate, it waits.
@@ -406,8 +405,8 @@ func (c *Crew) goalFollowup(g Goal) error {
 	g.Touch()
 	g.Log(fmt.Sprintf("followup (%s): goal lead %s", l.mode, l.job))
 	for _, r := range routed {
-		r.task.Set("questions_routed", r.sum)
-		if err := r.task.recordRouted(); err != nil {
+		r.task.Set("questions_routed", questionsSum(r.questions))
+		if err := r.task.recordRouted(r.questions); err != nil {
 			warn("%s: can't record that its questions were sent to the goal lead: %v", r.task.ID(), err)
 		}
 		r.task.Log("open questions sent to the goal lead")
