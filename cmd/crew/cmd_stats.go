@@ -436,9 +436,10 @@ func waited(log []logEntry, starts func(logEntry) bool, ends func(from, to Statu
 func anyChange(from, to Status) bool { return true }
 
 // withStatusLines adds the status lines a task dispatched before
-// Task.SetStatus lacks (unloggedStatus), each after the line the command did
-// write. crew stats can stop using it after 2026-12-31: tasks merged before
-// then are outside the default 30 days by then.
+// Task.SetStatus lacks. Back then crew dispatch, crew followup and crew sync
+// changed the status without one, so each status line goes after the line the
+// command did write. Remove this after 2026-12-31: tasks merged before then are
+// outside the default 30 days by then.
 func withStatusLines(log []logEntry) []logEntry {
 	if !dispatchedBeforeSetStatus(log) {
 		return log
@@ -446,27 +447,20 @@ func withStatusLines(log []logEntry) []logEntry {
 	var out []logEntry
 	for _, e := range log {
 		out = append(out, e)
-		if status := unloggedStatus(e); status != "" {
+		var status Status
+		switch {
+		case strings.HasPrefix(e.msg, "dispatched"):
+			status = Working
+		case strings.HasPrefix(e.msg, "followup ("):
+			status = AddressingFeedback // or working, after a note: the worker's turn either way
+		case e.msg == "PR merged":
+			status = Merged
+		}
+		if status != "" {
 			out = append(out, logEntry{e.at, statusLogged + string(status)})
 		}
 	}
 	return out
-}
-
-// unloggedStatus is the status crew dispatch, crew followup or crew sync set
-// without a status line before Task.SetStatus (v0.20.0), when e is the line
-// the command did write, or "" for any other line. crew migrate fills in a
-// history with it, so it stays while a home may still migrate to format 4.
-func unloggedStatus(e logEntry) Status {
-	switch {
-	case strings.HasPrefix(e.msg, "dispatched"):
-		return Working
-	case strings.HasPrefix(e.msg, "followup ("):
-		return AddressingFeedback // or working, after a note: the worker's turn either way
-	case e.msg == "PR merged":
-		return Merged
-	}
-	return ""
 }
 
 // dispatchedBeforeSetStatus: the task's "dispatched" line has no status line

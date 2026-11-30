@@ -408,40 +408,50 @@ func migrateStatusHistory(t Task) (bool, error) {
 
 // statusHistoryInLog is each change of status the Log gives, as status lines.
 // Before v0.20.0, crew dispatch, crew followup and crew sync changed a status
-// without writing a status line. So until the first of those commands that
-// wrote one just before its own line, each of them gets the status line it
-// lacked (unloggedStatus). A status the same as the one before it isn't a
-// change.
+// without writing a status line, so each of their own lines gives the status
+// its command set (setByCommand). Since then each writes a status line just
+// before its own, so the change is made by the time its own line is read. A
+// status the same as the one before it isn't a change.
 func statusHistoryInLog(log []logEntry) []logEntry {
 	var changes []logEntry
-	var status Status // the task's status before the entry
-	change := func(at time.Time, to Status) {
-		if to != status {
-			changes = append(changes, logEntry{at, statusLogged + string(to)})
+	var status Status    // the task's status before the entry
+	roundUnsent := false // a review round recorded since the last followup
+	for _, e := range log {
+		to, ok := e.status()
+		if !ok {
+			to = setByCommand(e, status, roundUnsent)
+		}
+		if to != "" && to != status {
+			changes = append(changes, logEntry{e.at, statusLogged + string(to)})
 			status = to
 		}
-	}
-	unlogged := true // the commands don't log their own changes yet
-	for i, e := range log {
-		if to, ok := e.status(); ok {
-			change(e.at, to)
-			continue
-		}
-		if to := unloggedStatus(e); unlogged && to != "" {
-			if i > 0 && loggedItsOwn(log[i-1], to) {
-				unlogged = false
-			} else {
-				change(e.at, to)
-			}
+		switch {
+		case strings.HasPrefix(e.msg, "review round "):
+			roundUnsent = true
+		case strings.HasPrefix(e.msg, "followup ("):
+			roundUnsent = false
 		}
 	}
 	return changes
 }
 
-// loggedItsOwn: prev is the status line the command on the next line wrote
-// for its own change, to the status it once left unlogged or, for a followup
-// sent with a note, to the worker's turn.
-func loggedItsOwn(prev logEntry, unlogged Status) bool {
-	s, ok := prev.status()
-	return ok && (s == unlogged || unlogged == AddressingFeedback && s.WorkersTurn())
+// setByCommand is the status set by the command that wrote e, or "" when e
+// isn't a line of dispatch, followup or sync or the command left the status
+// as it was. A followup sends any review round not yet sent, which moves the
+// task to addressing-feedback; otherwise its note hands a task that waits on
+// you back to the worker.
+func setByCommand(e logEntry, status Status, roundUnsent bool) Status {
+	switch {
+	case strings.HasPrefix(e.msg, "dispatched"):
+		return Working
+	case e.msg == "PR merged":
+		return Merged
+	case !strings.HasPrefix(e.msg, "followup ("):
+		return ""
+	case roundUnsent:
+		return AddressingFeedback
+	case strings.Contains(e.msg, " — note: ") && !status.WorkersTurn():
+		return Working
+	}
+	return ""
 }

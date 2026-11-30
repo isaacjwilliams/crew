@@ -863,14 +863,21 @@ status: merged
 ## Log
 - 2026-11-01 09:05 — status → ready
 - 2026-11-01 09:10 — dispatched: worker a
+- 2026-11-01 09:20 — status → working
+- 2026-11-01 14:00 — followup (resume): worker a — note: use the cursor
 - 2026-11-02 10:00 — status → pr-open
+- 2026-11-02 10:55 — review round 1 recorded (1 reviews, 2 inline, 0 conversation)
 - 2026-11-02 11:00 — followup (resume): worker a
-- 2026-11-02 11:30 — status → pr-open
+- 2026-11-02 11:30 — status → needs-input
+- 2026-11-02 12:00 — followup (resume): worker a — note: take option b
+- 2026-11-02 13:00 — status → pr-open
+- 2026-11-02 14:00 — followup (resume): worker a, carrying on after a pause
 - 2026-11-03 12:00 — PR merged
 `), true, []change{
 			{Ready, at(1, 9, 5), "crew migrate"}, {Working, at(1, 9, 10), "crew migrate"},
 			{PROpen, at(2, 10, 0), "crew migrate"}, {AddressingFeedback, at(2, 11, 0), "crew migrate"},
-			{PROpen, at(2, 11, 30), "crew migrate"}, {Merged, at(3, 12, 0), "crew migrate"},
+			{NeedsInput, at(2, 11, 30), "crew migrate"}, {Working, at(2, 12, 0), "crew migrate"},
+			{PROpen, at(2, 13, 0), "crew migrate"}, {Merged, at(3, 12, 0), "crew migrate"},
 		}},
 		{"an old task whose later commands logged their own changes", learnTask(t, `---
 status: merged
@@ -878,22 +885,24 @@ status: merged
 ## Log
 - 2026-11-01 09:05 — status → ready
 - 2026-11-01 09:10 — dispatched: worker a
+- 2026-11-01 12:00 — followup (resume): worker a, as its turn ended mid-task
 - 2026-11-02 10:00 — status → pr-open
-- 2026-11-02 11:00 — followup (resume): worker a
-- 2026-11-02 11:20 — followup (resume): worker a
-- 2026-11-02 11:30 — status → pr-open
 - 2026-11-16 09:00 — status → needs-input
-- 2026-11-16 10:00 — status → working
+- 2026-11-16 10:00 — status → addressing-feedback
 - 2026-11-16 10:00 — followup (resume): worker a — note: carry on
 - 2026-11-16 12:00 — followup (resume): worker a, as its turn ended mid-task
 - 2026-11-17 12:00 — status → pr-open
+- 2026-11-17 13:00 — review round 2 recorded: a request for another automated review
+- 2026-11-17 13:00 — status → addressing-feedback
+- 2026-11-17 13:00 — followup (resume): worker a
+- 2026-11-17 15:00 — status → pr-open
 - 2026-11-18 12:00 — status → merged
 - 2026-11-18 12:00 — PR merged
 `), true, []change{
 			{Ready, at(1, 9, 5), "crew migrate"}, {Working, at(1, 9, 10), "crew migrate"},
-			{PROpen, at(2, 10, 0), "crew migrate"}, {AddressingFeedback, at(2, 11, 0), "crew migrate"},
-			{PROpen, at(2, 11, 30), "crew migrate"}, {NeedsInput, at(16, 9, 0), "crew migrate"},
-			{Working, at(16, 10, 0), "crew migrate"}, {PROpen, at(17, 12, 0), "crew migrate"},
+			{PROpen, at(2, 10, 0), "crew migrate"}, {NeedsInput, at(16, 9, 0), "crew migrate"},
+			{AddressingFeedback, at(16, 10, 0), "crew migrate"}, {PROpen, at(17, 12, 0), "crew migrate"},
+			{AddressingFeedback, at(17, 13, 0), "crew migrate"}, {PROpen, at(17, 15, 0), "crew migrate"},
 			{Merged, at(18, 12, 0), "crew migrate"},
 		}},
 		{"a task with its history recorded already", recorded, false, []change{{Working, at(1, 9, 0), "crew dispatch"}}},
