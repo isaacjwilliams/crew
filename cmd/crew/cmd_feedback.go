@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -133,6 +134,19 @@ func blockquote(body string) string {
 func collaboratorQuestion(cm ghComment, what string) Question {
 	text := strings.TrimSuffix("@"+cm.User.Login+" "+what+"\n"+blockquote(cm.Body), "\n")
 	return Question{Kind: QuestionCollaborator, Asker: "@" + cm.User.Login, For: "user", Text: text}
+}
+
+// unasked are the questions in qs that weren't asked on the task already. A run
+// of crew feedback that can't write its round stops after it has asked its
+// collaborators' questions, and the next run reads the same comments again.
+func (t Task) unasked(qs []Question) ([]Question, error) {
+	asked, err := t.Questions()
+	if err != nil {
+		return nil, fmt.Errorf("can't open a question on %s: %w", t.ID(), err)
+	}
+	return slices.DeleteFunc(qs, func(q Question) bool {
+		return slices.ContainsFunc(asked, func(i Item) bool { return *i.Question == q })
+	}), nil
 }
 
 // ghList reads every page of a list endpoint: one object per line, as
@@ -292,6 +306,9 @@ func cmdFeedback(c *Crew, args []string) error {
 	}
 	// Asked first: when crew can't record them (before crew migrate, say),
 	// nothing is written, and the next run reads the comments again.
+	if questions, err = t.unasked(questions); err != nil {
+		return fail("%v", err)
+	}
 	var asked []string
 	if len(questions) > 0 {
 		rs, err := t.ask("crew feedback", questions...)
@@ -315,7 +332,7 @@ func cmdFeedback(c *Crew, args []string) error {
 		t.Log(msg)
 	}
 	if len(questions) > 0 {
-		t.Log(fmt.Sprintf("%d collaborator comment(s) %s", no, recordedForTheUser))
+		t.Log(fmt.Sprintf("%d collaborator comment(s) %s", len(questions), recordedForTheUser))
 	}
 	t.Set("pr", pr)
 	t.Set("feedback_since", stamp)

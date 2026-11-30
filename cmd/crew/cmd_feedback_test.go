@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -79,5 +80,24 @@ func TestReviewRoundLandsWithItsCount(t *testing.T) {
 		if written == (err != nil) {
 			t.Errorf("when %s, the round is written: %v, and add returned %v", c.name, written, err)
 		}
+	}
+}
+
+// crew feedback asks a collaborator's question once, even when it reads the
+// comment again: a run that can't write its round stops after asking, and the
+// next run reads the same comments.
+func TestUnaskedLeavesOutQuestionsAskedAlready(t *testing.T) {
+	task := learnTask(t, "## Open questions\n\n## Log\n")
+	asked := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?"}
+	fresh := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 161\n> And the index?"}
+	if _, err := task.ask("crew feedback", asked); err != nil {
+		t.Fatal(err)
+	}
+	got, err := task.unasked([]Question{asked, fresh})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Question{fresh}; !slices.Equal(got, want) {
+		t.Errorf("unasked = %+v, want only the question not asked yet, %+v", got, want)
 	}
 }
