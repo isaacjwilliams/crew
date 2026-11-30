@@ -378,19 +378,11 @@ func reportConclusion(t Task) string {
 }
 
 // migrateQuestions gives the task's questions records, as crew read them from
-// the task file before it kept them, and says how many questions it opened:
-//   - each item under Open questions that has no question becomes one, of the
-//     kind its words say, settled when the item is ticked;
-//   - a question whose item was ticked or removed by hand is settled;
-//   - each "For the user:" Log line that crew hand-on didn't write hands a
-//     question on to the user, at the line's time;
-//   - when questions_routed says the goal lead was sent the open items, each
-//     question it was sent is recorded as routed.
-//
-// Each item gets its question's marker, in one write of the file with
-// questions_routed. The file is written before the records, so a run stopped
-// in between left markers that name no record yet, and a second run opens
-// those questions with the IDs their markers give.
+// the task file before it kept them, and says how many questions it opened
+// for items. Each item gets its question's marker, in one write of the file
+// with questions_routed. The file is written before the records, so a run
+// stopped in between left markers that name no record yet, and a second run
+// opens those questions with the IDs their markers give.
 func migrateQuestions(t Task, now time.Time) (int, error) {
 	ls, err := t.read()
 	if err != nil {
@@ -402,84 +394,132 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 	}
 	questions := items(records, kindQuestion)
 	olds := oldQuestions(ls)
+	log := t.LogEntries()
+	m := &questionMigration{now: now, records: records}
+	opened := m.openItems(t, log, olds, questions)
+	m.settleRemoved(questions, olds)
+	m.handOn(t, log, questions)
+	marked := m.keepRouted(t, ls, withMarkers(ls, olds))
+	if err := t.writeLines(marked); err != nil {
+		return 0, err
+	}
+	if len(m.moved) == 0 {
+		return 0, nil
+	}
+	return opened, t.AddRecords(m.moved...)
+}
+
+// A questionMigration is the records crew migrate builds for one task's
+// questions, at the time now unless a record says when.
+type questionMigration struct {
+	now      time.Time
+	records  []Record // the task's records, and those built so far
+	moved    []Record // the records built so far
+	reserved []Record // one for each ID a marker gives, so no new record takes it
+}
+
+// next is a new record, at the time at.
+func (m *questionMigration) next(at time.Time) Record {
+	r := newRecord("crew migrate", slices.Concat(m.records, m.reserved))
+	r.At = at
+	return r
+}
+
+// add keeps a record built, and gives its ID.
+func (m *questionMigration) add(r Record) string {
+	m.records, m.moved = append(m.records, r), append(m.moved, r)
+	return r.ID
+}
+
+func (m *questionMigration) settle(id, why string) {
+	r := m.next(m.now)
+	r.Answered = &Answered{Question: id, Text: why}
+	m.add(r)
+}
+
+// openItems opens a question, of the kind its words say, for each item under
+// Open questions that has none, and gives the item its ID. A ticked item's
+// question is settled. It says how many it opened.
+func (m *questionMigration) openItems(t Task, log []logEntry, olds []oldQuestion, questions []Item) int {
 	asked := make([]*Question, len(olds))
 	for i, o := range olds {
 		asked[i] = oldQuestionAsked(t, o.text)
+		if o.id != "" {
+			m.reserved = append(m.reserved, Record{ID: o.id})
+		}
 	}
-	log := t.LogEntries()
 	times := oldQuestionTimes(log, asked)
-	var moved []Record
-	// next is the next record crew migrate writes, at the time at.
-	next := func(at time.Time) Record {
-		r := newRecord("crew migrate", records)
-		r.At = at
-		return r
-	}
-	add := func(r Record) string {
-		records, moved = append(records, r), append(moved, r)
-		return r.ID
-	}
-	settle := func(id, why string) {
-		r := next(now)
-		r.Answered = &Answered{Question: id, Text: why}
-		add(r)
-	}
 	opened := 0
 	for i, o := range olds {
 		if j := slices.IndexFunc(questions, func(q Item) bool { return q.ID == o.id }); j >= 0 {
 			if o.ticked && questions[j].Open() {
-				settle(o.id, itemTicked)
+				m.settle(o.id, itemTicked)
 			}
 			continue
 		}
-		r := next(cmp.Or(times[i], now))
-		r.ID, r.Question = cmp.Or(o.id, r.ID), asked[i]
-		olds[i].id, opened = add(r), opened+1
+		r := m.next(cmp.Or(times[i], m.now))
+		r.Question = asked[i]
+		if o.id != "" {
+			r.ID = o.id
+		}
+		olds[i].id = m.add(r)
+		opened++
 		if o.ticked {
-			settle(r.ID, itemTicked)
+			m.settle(r.ID, itemTicked)
 		}
 	}
+	return opened
+}
+
+// settleRemoved settles each open question whose item was removed by hand.
+func (m *questionMigration) settleRemoved(questions []Item, olds []oldQuestion) {
 	for _, q := range questions {
 		if q.Open() && !slices.ContainsFunc(olds, func(o oldQuestion) bool { return o.id == q.ID }) {
-			settle(q.ID, itemRemoved)
+			m.settle(q.ID, itemRemoved)
 		}
 	}
+}
+
+// handOn hands a question on to the user for each "For the user:" Log line
+// that crew hand-on didn't write, at the line's time.
+func (m *questionMigration) handOn(t Task, log []logEntry, questions []Item) {
 	for _, h := range unrecordedHandOns(log, questions) {
-		id := handOnTarget(items(records, kindQuestion))
+		id := handOnTarget(items(m.records, kindQuestion))
 		// A lead's note for the user, on a task with no question, put
-		// something to them all the same: it gets a question of its own.
+		// something to them all the same: it gets a question of its own,
+		// settled once it's handed on, since no item under Open questions
+		// waits on it.
 		own := id == ""
 		if own {
-			r := next(h.at)
+			r := m.next(h.at)
 			r.Question = oldQuestionAsked(t, h.why)
-			id = add(r)
+			id = m.add(r)
 		}
-		r := next(h.at)
+		r := m.next(h.at)
 		r.HandedOn = &HandedOn{Question: id, Why: h.why}
-		add(r)
+		m.add(r)
 		if own {
-			settle(id, putInTheLogOnly)
+			m.settle(id, putInTheLogOnly)
 		}
 	}
-	marked := withMarkers(ls, olds)
-	// questions_routed is a checksum of the items crew last sent the goal lead,
-	// and the markers change them. When it matched, it's kept matching, and
-	// each open question it covered is recorded as sent. When it didn't, it
-	// still doesn't, so they're sent all the same.
-	if sent := workerQuestions(ls); sent != "" && questionsSum(sent) == t.Get("questions_routed") {
-		marked = withKey(marked, "questions_routed", questionsSum(workerQuestions(marked)))
-		for _, r := range routedRecords("crew migrate", records) {
-			r.At = now
-			add(r)
-		}
+}
+
+// keepRouted keeps questions_routed saying what it said before the markers.
+// It's a checksum of the items crew goal followup last sent the goal lead,
+// and the markers change their words. When it matched the items, it's
+// rewritten to match the marked ones, and each open question it covered is
+// recorded as sent. When it didn't match, it's left alone, so they're still
+// sent.
+func (m *questionMigration) keepRouted(t Task, ls, marked []string) []string {
+	sent := workerQuestions(ls)
+	if sent == "" || questionsSum(sent) != t.Get("questions_routed") {
+		return marked
 	}
-	if err := t.writeLines(marked); err != nil {
-		return 0, err
+	for _, r := range routedRecords("crew migrate", m.records) {
+		r.At = m.now
+		m.add(r)
 	}
-	if len(moved) == 0 {
-		return 0, nil
-	}
-	return opened, t.AddRecords(moved...)
+	return withKey(marked, "questions_routed", questionsSum(workerQuestions(marked)))
 }
 
 // The answers crew migrate settles a question with, when the task file said it
@@ -565,6 +605,7 @@ func oldQuestionAsked(t Task, text string) *Question {
 // them, in order, and red CI at crew ci-fix's line for its head. A question
 // the Log says nothing of has the zero time.
 func oldQuestionTimes(log []logEntry, asked []*Question) []time.Time {
+	// The Log lines crew feedback and crew ci-fix write with recordedForTheUser.
 	var comments []time.Time // one for each comment crew feedback recorded
 	redCI := map[string]time.Time{}
 	for _, e := range log {
@@ -628,8 +669,9 @@ func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
 }
 
 // handOnTarget is the question a "For the user:" line handed on, as near as
-// the task file says: the oldest open one that waits on a lead, or else the
-// newest, or "" when there's none.
+// the task file says: the oldest open one that waits on a lead, since a goal
+// lead hands on what it was asked and hasn't answered; or else the newest; or
+// "" when there's none.
 func handOnTarget(questions []Item) string {
 	if i := slices.IndexFunc(questions, func(q Item) bool { return q.Open() && q.WaitsOn() != "user" }); i >= 0 {
 		return questions[i].ID
