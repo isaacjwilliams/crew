@@ -7,20 +7,47 @@ on:
   push:
     tags: ["v*"]
 
+# actions: read lets main-checks read main's test runs.
 permissions:
   contents: write
+  actions: read
 
 jobs:
+  # The tagged commit is a bump PR's merge commit, so its push to main has
+  # usually started a test run already. Wait for that run and reuse it.
+  main-checks:
+    if: github.repository == 'isaacjwilliams/crew'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      passed: ${{ steps.main-run.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Wait for main's test run on the commit
+        id: main-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/main-checks.sh "$GITHUB_SHA"
+
   # The checks every pull request gets: every suite, lint included, on Linux,
-  # and the Go tests on a Mac.
+  # and the Go tests on a Mac. They run here only when main has no test run on
+  # the commit to reuse.
   test:
+    needs: main-checks
+    if: needs.main-checks.outputs.passed == 'false'
     uses: ./.github/workflows/test.yml
 
   release:
     # Only the public repo publishes releases: a private crew home that pushes a
-    # tag never builds one.
-    if: github.repository == 'isaacjwilliams/crew'
-    needs: test
+    # tag never builds one. It publishes once the suites have passed on the
+    # commit, in main's test run (passed is true, and test was skipped) or in
+    # this run's (passed is false, and test ran). !cancelled() lets it run when
+    # test was skipped, which would otherwise skip it too.
+    if: >-
+      !cancelled() && github.repository == 'isaacjwilliams/crew'
+      && needs.main-checks.result == 'success'
+      && (needs.main-checks.outputs.passed == 'true' || needs.test.result == 'success')
+    needs: [main-checks, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

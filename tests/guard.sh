@@ -99,6 +99,49 @@ run_suites=$(sed -n 's/.*suites=(\([^)]*\)).*/\1/p' "$REPO_DIR/tests/run.sh" | x
 ci_suites=$(sed -n 's/^ *suite: \[\(.*\)\]$/\1/p' "$REPO_DIR/.github/workflows/test.yml" | tr , ' ' | xargs)
 check "CI runs the suites tests/run.sh runs (run.sh: $run_suites; CI: $ci_suites)" '[[ $ci_suites == "$run_suites" ]]'
 
+# --- the release reuses the test run a push to main started on the tagged commit
+# (.github/main-checks.sh). A gh of its own answers each call with the next list
+# of runs: tests/stubs/gh serves a fixed PR, and has no runs that change.
+R=$SB/release; mkdir -p "$R/bin"
+cat >"$R/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# The Nth call gets $ANSWERS/N.json, through the filter that follows --jq.
+args="$*"; printf '%s\n' "${args//$'\n'/ }" >>"$ANSWERS/calls"
+while [[ $1 != --jq ]]; do shift; done
+jq -r "$2" "$ANSWERS/$(wc -l <"$ANSWERS/calls").json"
+EOF
+chmod +x "$R/bin/gh"
+test_run() {  # STATUS CONCLUSION ID: a test run from a push to main, as gh run list gives it
+  jq -nc --arg s "$1" --arg c "$2" --argjson id "$3" \
+    '{databaseId: $id, status: $s, conclusion: $c, url: "https://github.com/o/r/actions/runs/\($id)"}'
+}
+gh_answers() {  # one argument for each call: the runs it lists
+  rm -rf "$R/answers"; mkdir "$R/answers"; local i=0 a
+  for a in "$@"; do i=$((i + 1)); jq -s . <<<"$a" >"$R/answers/$i.json"; done
+  : >"$R/answers/calls"
+}
+main_checks() {  # sets rc, said (what it printed) and output (what it wrote to $GITHUB_OUTPUT)
+  : >"$R/output"
+  said=$(ANSWERS=$R/answers PATH=$R/bin:$PATH POLL_SECONDS=0 GITHUB_REPOSITORY=o/r GITHUB_OUTPUT=$R/output "$REPO_DIR/.github/main-checks.sh" abc123 2>&1); rc=$?
+  output=$(cat "$R/output")
+}
+gh_answers "$(test_run completed success 7)"; main_checks
+check "the release reuses main's test run on the commit when it passed (rc=$rc, output=$output)" '[[ $rc == 0 && $output == passed=true ]]'
+check "it asks for the test runs a push to main started on the tagged commit (asked: $(cat "$R/answers/calls"))" \
+  'grep -q -- "run list --repo o/r --workflow test.yml --branch main --event push --commit abc123 " "$R/answers/calls"'
+gh_answers "$(test_run queued '' 7)" "$(test_run in_progress '' 7)" "$(test_run completed success 7)"; main_checks
+check "it waits for main's test run to finish, then reuses it (rc=$rc, output=$output, calls=$(wc -l <"$R/answers/calls"))" \
+  '[[ $rc == 0 && $output == passed=true && $(wc -l <"$R/answers/calls") == 3 && $said == *"Waiting for https://github.com/o/r/actions/runs/7"* ]]'
+gh_answers "$(test_run in_progress '' 7)" "$(test_run completed failure 7)"; main_checks
+check "it fails, naming main's test run, when that run failed (rc=$rc, output=$output): $said" \
+  '[[ $rc == 1 && -z $output && $said == *"::error::"*"https://github.com/o/r/actions/runs/7"* ]]'
+gh_answers ""; main_checks
+check "the suites run when main has no test run on the commit (rc=$rc, output=$output)" '[[ $rc == 0 && $output == passed=false ]]'
+gh_answers "$(test_run completed cancelled 7)"; main_checks
+check "the suites run when main's test runs on the commit were all cancelled (rc=$rc, output=$output)" '[[ $rc == 0 && $output == passed=false ]]'
+gh_answers "$(test_run completed success 7) $(test_run completed cancelled 8)"; main_checks
+check "a cancelled run doesn't hide main's test run that passed (rc=$rc, output=$output)" '[[ $rc == 0 && $output == passed=true ]]'
+
 # Contract: guard/G1
 # Contract: guard/G2
 printf '{}' | CREW_HOME=$L "$G" bash >/dev/null 2>&1; rc=$?

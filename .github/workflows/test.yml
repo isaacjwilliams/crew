@@ -1,5 +1,6 @@
 # Runs crew's suites on every pull request, whatever branch it targets, and on
-# every push to main. The release workflow runs it too, before it publishes.
+# every push to main. The release reuses main's run on the tagged commit
+# (.github/main-checks.sh), and runs this itself only when there's none.
 name: test
 
 on:
