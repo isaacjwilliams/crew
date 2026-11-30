@@ -28,6 +28,12 @@ type mergeCheck struct {
 	LastSync bool
 }
 
+// now is whether the PR can be merged now: it's open, and nothing stands in
+// its way. A task that isn't pr-open has no check.
+func (m *mergeCheck) now() bool {
+	return m != nil && m.Closed == "" && len(m.InTheWay) == 0
+}
+
 // wording words the check as a note: "merge now", "not yet: CI running; draft"
 // or "merged on GitHub", saying when it went by the last sync. The live view
 // shows what stands in the way as its notes show them, and a PR that can merge
@@ -38,14 +44,14 @@ func (m mergeCheck) wording() wording {
 	switch {
 	case m.Closed != "":
 		w = stripOnly(m.Closed + " on GitHub")
-	case len(m.InTheWay) > 0:
-		w = wording{"not yet: " + strings.Join(texts(m.InTheWay), "; "), joinNotes(m.InTheWay).live}
-	default:
+	case m.now():
 		w = wording{"merge now", usersWords.Foreground(lipgloss.Green).Render("merge")}
 		if m.AwaitingUser > 0 {
 			w.text += fmt.Sprintf(", %d finding(s) left for you", m.AwaitingUser)
 			w.live += " " + usersWords.Render(plural(m.AwaitingUser, "finding"))
 		}
+	default:
+		w = wording{"not yet: " + strings.Join(texts(m.InTheWay), "; "), joinNotes(m.InTheWay).live}
 	}
 	if m.LastSync {
 		w.text += " (couldn't read GitHub; as of the last sync)"

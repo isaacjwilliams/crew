@@ -22,12 +22,26 @@ type statusReport struct {
 	Projects        []projectReport
 }
 
+// others is how much a report holds of the projects out of its scope.
+type others int
+
+const (
+	// othersWaiting: only what waits on the user in each, which the plain
+	// text gives a line under elsewhereHeading.
+	othersWaiting others = iota
+	// othersInFull: their goals and tasks too, which the live view lists
+	// folded, for the user to open.
+	othersInFull
+)
+
 // projectReport is one project. Every project has its Name and Waiting; the rest
-// is set only for a project in scope, which status shows in full.
+// is set only for a project the report holds in full: one in scope, or one
+// Folded.
 type projectReport struct {
 	Name          string
 	Waiting       waitingOnUser
-	InScope       bool
+	InScope       bool // status was asked for it: its counts sit above every project, and it starts open
+	Folded        bool // out of scope, but held in full: the live view lists it closed
 	Paused        bool
 	Workers       slots // against this project's MAX_WORKERS
 	WorkersErr    error
@@ -59,6 +73,42 @@ func waitingOf(t Task) waitingOnUser {
 		w.PRs = 1
 	}
 	return w
+}
+
+// ask is what a line asks of the user. They go from least to most pressing, so
+// the greatest of several is the one to show.
+type ask int
+
+const (
+	asksNothing ask = iota
+	asksReview      // a PR to review that can't merge yet
+	asksMerge       // a PR that can merge now
+	asksAnswer      // a question, a worker blocked on the user, or memory suggestions
+)
+
+// asks is what the row's task asks of the user: what the text counts as
+// waiting on them (waitingOf), and an answer too when its worker is blocked,
+// at a permission prompt or on a question.
+func (r taskRow) asks() ask {
+	w := waitingOf(r.Task)
+	switch {
+	case w.Questions > 0 || r.Worker.State == "blocked":
+		return asksAnswer
+	case w.PRs > 0 && r.Merge.now():
+		return asksMerge
+	case w.PRs > 0:
+		return asksReview
+	}
+	return asksNothing
+}
+
+// asks is what the project asks of the user besides its tasks: memory
+// suggestions to read, or to find out why they couldn't be counted.
+func (p projectReport) asks() ask {
+	if p.Waiting.MemorySuggestions > 0 || p.Waiting.MemoryUnread != nil {
+		return asksAnswer
+	}
+	return asksNothing
 }
 
 // waitsOnUser: the task has an open question or a PR to review.
@@ -149,10 +199,10 @@ func (r taskRow) stackAsks() bool {
 }
 
 // buildReport works out what crew status shows: the projects in scope in full,
-// and only what waits on the user in the others. The projects in scope come
-// first, in the order given, then the rest. doneToo adds finished goals and
-// tasks. reads are what it's built from besides the ledger.
-func buildReport(c *Crew, inScope []string, doneToo bool, reads statusReads) statusReport {
+// and the others as much as o says. The projects in scope come first, in the
+// order given, then the rest. doneToo adds finished goals and tasks. reads are
+// what it's built from besides the ledger.
+func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads statusReads) statusReport {
 	var r statusReport
 	if holder := c.holder(); holder != c.Host {
 		r.ReadOnlyOn = cmp.Or(holder, "no machine")
@@ -178,10 +228,18 @@ func buildReport(c *Crew, inScope []string, doneToo bool, reads statusReads) sta
 	r.WorkersUnlisted = reads.workers == nil
 	r.NoneDispatch = s.noProjectDispatches()
 	for _, p := range inScope {
-		r.Projects = append(r.Projects, s.project(p))
+		pr := s.project(p)
+		pr.InScope = true
+		r.Projects = append(r.Projects, pr)
 	}
 	for _, p := range c.projects("") {
-		if !slices.Contains(inScope, p) {
+		switch {
+		case slices.Contains(inScope, p):
+		case o == othersInFull:
+			pr := s.project(p)
+			pr.Folded = true
+			r.Projects = append(r.Projects, pr)
+		default:
 			r.Projects = append(r.Projects, projectReport{Name: p, Waiting: s.waiting(p, s.tasks(p))})
 		}
 	}
@@ -324,11 +382,11 @@ func (s *statusView) waiting(project string, tasks []Task) waitingOnUser {
 	return w
 }
 
-// project works out one project in scope: whether it's paused or full, its goals
+// project works out one project in full: whether it's paused or full, its goals
 // and tasks, and what waits on the user.
 func (s *statusView) project(name string) projectReport {
 	tasks := s.tasks(name)
-	r := projectReport{Name: name, Waiting: s.waiting(name, tasks), InScope: true}
+	r := projectReport{Name: name, Waiting: s.waiting(name, tasks)}
 	s.branches = s.Crew.branches(name)
 	s.settings, s.prs = s.settingsOf(name), s.reads.prs[name]
 	if p, err := s.ledgerProject(name); err == nil {

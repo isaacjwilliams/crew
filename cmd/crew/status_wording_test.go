@@ -157,7 +157,7 @@ func TestLiveViewWordsEveryNote(t *testing.T) {
 			walk(l.kids, depth+1)
 		}
 	}
-	for _, project := range reportLines(buildReport(c, []string{"p"}, false, reads)) {
+	for _, project := range reportLines(buildReport(c, []string{"p"}, othersWaiting, false, reads)) {
 		walk(project.kids, 0)
 	}
 	if got := "\n" + strings.Join(got, "\n") + "\n"; got != everyNoteLive {

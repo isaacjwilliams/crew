@@ -12,9 +12,10 @@ import (
 // (P, or the default project) or of all of them, with their workers' state.
 // Stacked tasks are listed under their parent, and a goal's tasks under the
 // goal, grouped by where they stand. Each task not yet dispatched says what it
-// waits for. Showing one project, it ends with what's waiting on you in the
-// others. In a terminal it's a live view (status_live.go); anywhere else, or with
-// --plain, it prints the text and exits.
+// waits for. Showing one project, the text ends with what's waiting on you in
+// the others. In a terminal it's a live view (status_live.go), which lists the
+// others in full, folded; anywhere else, or with --plain, it prints the text and
+// exits.
 func cmdStatus(c *Crew, args []string) error {
 	all, proj, doneToo, plain := false, "", false, false
 	for len(args) > 0 {
@@ -36,8 +37,8 @@ func cmdStatus(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	feed := feedOf(c, scope, doneToo)
 	if plain || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
+		feed := feedOf(c, scope, othersWaiting, doneToo)
 		feed.pullLedger()
 		r, err := feed.build(statusReads{prs: feed.readPRs(), workers: feed.listWorkers(), branches: feed.readBranches()})
 		if err != nil {
@@ -46,7 +47,7 @@ func cmdStatus(c *Crew, args []string) error {
 		printReport(os.Stdout, r)
 		return nil
 	}
-	return watchStatus(feed)
+	return watchStatus(feedOf(c, scope, othersInFull, doneToo))
 }
 
 // catchUpLedger pulls the ledger when another machine runs the crew and pushes
@@ -103,6 +104,7 @@ type statusLine struct {
 	kids   []statusLine
 	folded bool // the text shows only this line, which counts its kids
 	kind   lineKind
+	asks   ask // what the line itself asks of the user, which the live view marks
 }
 
 // lineKind is what a status line is. The live view gives each kind a look of
@@ -120,6 +122,15 @@ const (
 )
 
 func (l statusLine) hasFields() bool { return l.fields != nil }
+
+// asksInAll is the most that l, or any line under it, asks of the user.
+func (l statusLine) asksInAll() ask {
+	a := l.asks
+	for _, k := range l.kids {
+		a = max(a, k.asksInAll())
+	}
+	return a
+}
 
 // hasRows is whether a line has task or goal lines anywhere under it, which go
 // under the table's headings.
@@ -146,8 +157,8 @@ func leafLine(key, head string, kind lineKind) statusLine {
 }
 
 // reportLines lays the report out as lines: a header, the counts of the
-// projects in scope, the projects themselves, then what waits on the user in
-// the others.
+// projects in scope, the projects themselves, then the others: each folded
+// project closed, and what waits on the user in the rest.
 func reportLines(r statusReport) []statusLine {
 	var lines []statusLine
 	if r.ReadOnlyOn != "" {
@@ -157,15 +168,26 @@ func reportLines(r statusReport) []statusLine {
 		return append(lines, leafLine("no projects", "No projects registered. Run 'crew project add' in a repo.", lineWarning))
 	}
 	lines = append(lines, workersLine(r))
-	var projects []statusLine
+	var projects, elsewhere []statusLine
 	for _, p := range r.Projects {
-		if p.InScope {
+		switch {
+		case p.InScope:
 			lines = append(lines, p.counts()...)
 			projects = append(projects, projectLines(p))
+		case p.Folded:
+			other := projectLines(p)
+			other.folded = true
+			projects = append(projects, other)
+		case p.Waiting != (waitingOnUser{}):
+			kind := lineWaiting
+			if p.Waiting.MemoryUnread != nil {
+				kind = lineWarning
+			}
+			elsewhere = append(elsewhere, leafLine("elsewhere "+p.Name, p.waitingIn(), kind))
 		}
 	}
 	lines = append(lines, projects...)
-	if elsewhere := r.elsewhere(); len(elsewhere) > 0 {
+	if len(elsewhere) > 0 {
 		lines = append(lines, statusLine{key: "elsewhere", head: elsewhereHeading, kids: elsewhere, kind: lineWaiting})
 	}
 	return lines
@@ -191,27 +213,23 @@ func workersLine(r statusReport) statusLine {
 
 const elsewhereHeading = "waiting on you in other projects  (crew status --all)"
 
-// elsewhere is a line for each project out of scope with something waiting on
-// the user: "q: 1 PR(s) to review".
-func (r statusReport) elsewhere() []statusLine {
-	var lines []statusLine
-	for _, p := range r.Projects {
-		if !p.InScope && p.Waiting != (waitingOnUser{}) {
-			kind := lineWaiting
-			if p.Waiting.MemoryUnread != nil {
-				kind = lineWarning
-			}
-			lines = append(lines, leafLine("elsewhere "+p.Name, p.Name+": "+p.Waiting.String(), kind))
-		}
-	}
-	return lines
+// waitingIn is the project's name with what waits on the user there: "q: 1
+// PR(s) to review".
+func (p projectReport) waitingIn() string {
+	return p.Name + ": " + p.Waiting.String()
 }
 
 // projectLines is one project's goals and tasks under its name. Drafts it can
-// fold are counted, and listed only under the count.
+// fold are counted, and listed only under the count. A project out of scope
+// whose memory suggestions crew can't count warns, as its line under
+// elsewhereHeading would.
 func projectLines(p projectReport) statusLine {
 	key := "project " + p.Name
 	l := leafLine(key, projectLine(p), lineProject)
+	if !p.InScope && p.Waiting.MemoryUnread != nil {
+		l.kind = lineWarning
+	}
+	l.asks = p.asks()
 	if len(p.Rows)+len(p.Goals) == 0 {
 		l.kids = append(l.kids, leafLine(key+" none", "(no active tasks)", lineQuiet))
 	}
@@ -227,10 +245,15 @@ func projectLines(p projectReport) statusLine {
 }
 
 // projectLine is the project's name, and says when it's paused or full. A
-// project that can't dispatch, or whose MAX_WORKERS isn't a number, says so
-// with its own limit, which may not be the crew's.
+// project out of scope has no counts above it, so its line says what waits on
+// the user there, as the text's line under elsewhereHeading does. A project
+// that can't dispatch, or whose MAX_WORKERS isn't a number, says so with its
+// own limit, which may not be the crew's.
 func projectLine(p projectReport) string {
 	line := p.Name
+	if !p.InScope && p.Waiting != (waitingOnUser{}) {
+		line = p.waitingIn()
+	}
 	if p.Paused {
 		line += "  paused (crew resume --project " + p.Name + ")"
 	}
@@ -439,7 +462,7 @@ func noNumber(taskRow) string { return "" }
 // rowLines is a task's line, with the tasks stacked on it under it. before is
 // what goes before its ID: its group's number column, or └ for a stacked task.
 func rowLines(r taskRow, before string) statusLine {
-	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), kind: lineTask}
+	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), kind: lineTask, asks: r.asks()}
 	for _, k := range r.Kids {
 		l.kids = append(l.kids, rowLines(k, "└ "))
 	}

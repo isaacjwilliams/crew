@@ -155,7 +155,7 @@ echo '[{"id":"w1","state":"working","pid":1}]'
 // readReport is the report crew status builds for the projects in scope, after
 // asking GitHub for their PRs, listing the workers and reading the branches.
 func readReport(c *Crew, inScope ...string) statusReport {
-	return buildReport(c, inScope, false, statusReads{prs: c.readPRs(inScope), workers: c.listWorkers(), branches: c.readBranches(inScope)})
+	return buildReport(c, inScope, othersWaiting, false, statusReads{prs: c.readPRs(inScope), workers: c.listWorkers(), branches: c.readBranches(inScope)})
 }
 
 func rowIDs(rows []taskRow) []string {
@@ -287,7 +287,7 @@ func TestBuildReportGoesByOneRoundOfReads(t *testing.T) {
 	}}
 	for build := 1; build <= 2; build++ {
 		checks := map[string]string{}
-		for _, row := range buildReport(c, []string{"p"}, false, statusReads{prs: prs, workers: workers, branches: branches}).Projects[0].Rows {
+		for _, row := range buildReport(c, []string{"p"}, othersWaiting, false, statusReads{prs: prs, workers: workers, branches: branches}).Projects[0].Rows {
 			if row.Merge != nil {
 				checks[row.Task.ID()] = row.Merge.wording().text
 			}
@@ -376,7 +376,7 @@ var boardsGoal = []string{
 // goalReportOf is the report of p's one goal, built without reading GitHub,
 // the workers or the branches.
 func goalReportOf(c *Crew) goalReport {
-	return buildReport(c, []string{"p"}, false, statusReads{}).Projects[0].Goals[0]
+	return buildReport(c, []string{"p"}, othersWaiting, false, statusReads{}).Projects[0].Goals[0]
 }
 
 // groupOf is the goal's group of that kind, or nil.
@@ -428,7 +428,7 @@ func afterOnRow(t *testing.T, g goalReport, id string) string {
 // "waiting on other tasks", in order, stacked ones included.
 func waitingInText(t *testing.T, c *Crew) []string {
 	t.Helper()
-	text := plainText(buildReport(c, []string{"p"}, false, statusReads{}))
+	text := plainText(buildReport(c, []string{"p"}, othersWaiting, false, statusReads{}))
 	_, waiting, ok := strings.Cut(text, "    waiting on other tasks\n")
 	if !ok {
 		t.Fatalf("no waiting group in:\n%s", text)

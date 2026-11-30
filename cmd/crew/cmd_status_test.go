@@ -3,6 +3,8 @@ package main
 import (
 	"cmp"
 	"errors"
+	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,7 +25,7 @@ echo '[{"id":"w1","state":"working","pid":1},{"id":"g1","state":"idle","pid":2}]
 	writeFile(t, c, "---\nstatus: open\n---\n# An idea\n", "projects", "p", "proposals", "an-idea.md")
 	suggestFact(t, c, "p", "B")
 	writeFile(t, c, "", "projects", "r", "project.env")
-	reportTask(t, c, "r", "001-asks", true, "status: ready")
+	reportTask(t, c, "r", "001-also-asks", true, "status: ready")
 	return c
 }
 
@@ -415,7 +417,7 @@ p
 
 func TestPrintReportWordsEveryNote(t *testing.T) {
 	c, reads := everyNoteLedger(t)
-	if got := plainText(buildReport(c, []string{"p"}, false, reads)); got != everyNoteText {
+	if got := plainText(buildReport(c, []string{"p"}, othersWaiting, false, reads)); got != everyNoteText {
 		t.Errorf("plain text:\n%s\nwant:\n%s", got, everyNoteText)
 	}
 	// Why the workers can't be seen is the same for every row of a report, so
@@ -434,7 +436,7 @@ func TestPrintReportWordsEveryNote(t *testing.T) {
 		unseen := reads
 		unseen.workers = tc.workers
 		want := "  101-merge-now  pr-open  #101  " + tc.want + "  low: approve from the evidence"
-		if got := rowText(t, buildReport(tc.c, []string{"p"}, false, unseen), "101-merge-now"); got != want {
+		if got := rowText(t, buildReport(tc.c, []string{"p"}, othersWaiting, false, unseen), "101-merge-now"); got != want {
 			t.Errorf("101's row = %q, want %q", got, want)
 		}
 	}
@@ -503,5 +505,72 @@ func TestPrintReportKeepsTheWorkerColumnShortForALongBackgroundCommand(t *testin
 	}
 	if short, long := heading("bin/rails server"), heading(longCommand); long != short {
 		t.Errorf("with a 300-character command the headings read\n%q\nwith a short one\n%q", long, short)
+	}
+}
+
+// The plain text asks GitHub only about the PRs of the projects in its scope,
+// and git only about their branches: with --project, with the default project,
+// and with --all, which takes in every project.
+func TestPlainStatusReadsOnlyTheProjectsInItsScope(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := statusLedger(t)
+	calls := t.TempDir() + "/calls.log"
+	writeFile(t, c, "#!/bin/sh\necho \"gh $*\" >>"+calls+"\nexit 1\n", "bin", "gh")
+	writeFile(t, c, "#!/bin/sh\necho \"git $*\" >>"+calls+"\nexec "+realGit+" \"$@\"\n", "bin", "git")
+	writeFile(t, c, "", "config", "defaults.env")
+	prsOf := map[string]string{"p": "https://github.com/o/r/", "q": "https://github.com/o/q/"} // as statusLedger names them
+	repos := map[string]string{}
+	for _, p := range []string{"p", "q"} {
+		repos[p] = stackRepo(t, "agent/"+p+"-parent", "agent/"+p+"-stacked")
+		writeFile(t, c, "REPO="+repos[p]+"\n", "projects", p, "project.env")
+		reportTask(t, c, p, "030-parent", false, "status: working", "base: main", "branch: agent/"+p+"-parent")
+		reportTask(t, c, p, "031-stacked", false, "status: working", "base: agent/"+p+"-parent", "branch: agent/"+p+"-stacked")
+	}
+	stdout := os.Stdout
+	t.Cleanup(func() { os.Stdout = stdout })
+	os.Stdout, err = os.Create(t.TempDir() + "/stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// read is which projects a crew status asked GitHub and git about.
+	read := func(project string, args ...string) (github, branches []string) {
+		t.Helper()
+		t.Setenv("CREW_PROJECT", project)
+		os.Remove(calls)
+		if err := cmdStatus(c, append([]string{"--plain"}, args...)); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(calls)
+		for _, call := range strings.Split(string(b), "\n") {
+			for _, p := range []string{"p", "q"} {
+				if strings.HasPrefix(call, "gh pr view "+prsOf[p]) && !slices.Contains(github, p) {
+					github = append(github, p)
+				}
+				if strings.HasPrefix(call, "git -C "+repos[p]+" ") && !slices.Contains(branches, p) {
+					branches = append(branches, p)
+				}
+			}
+		}
+		slices.Sort(github)
+		slices.Sort(branches)
+		return github, branches
+	}
+	for _, tc := range []struct {
+		project string
+		args    []string
+		want    []string
+	}{
+		{"", []string{"--project", "q"}, []string{"q"}},
+		{"p", nil, []string{"p"}},
+		{"q", nil, []string{"q"}},
+		{"p", []string{"--all"}, []string{"p", "q"}},
+	} {
+		github, branches := read(tc.project, tc.args...)
+		if !slices.Equal(github, tc.want) || !slices.Equal(branches, tc.want) {
+			t.Errorf("crew status --plain %v, with CREW_PROJECT %q, read GitHub for %v and the branches of %v, want %v for both", tc.args, tc.project, github, branches, tc.want)
+		}
 	}
 }
