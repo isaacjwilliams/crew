@@ -403,8 +403,8 @@ func (r reviewRound) empty() bool {
 }
 
 // add writes the round into the task as its next, before ## Log, and counts it
-// in review_rounds. It returns the round's number and text, or why it couldn't
-// write them. Run it with the ledger lock held.
+// in review_rounds, in one write. It returns the round's number and text, or
+// why it couldn't write them. Run it with the ledger lock held.
 func (r reviewRound) add(t Task, prNumber string) (int, string, error) {
 	n := atoiOr0(t.Get("review_rounds")) + 1
 	var b strings.Builder
@@ -446,11 +446,14 @@ func (r reviewRound) add(t Task, prNumber string) (int, string, error) {
 	if len(r.reviewRequests) > 0 {
 		b.WriteString("\n")
 	}
-	if err := t.InsertBefore("## Log", b.String()); err != nil {
-		return 0, "", fmt.Errorf("can't write review round %d to %s: %w", n, t.ID(), err)
+	// The round and its count are one write, so a write that fails, or a run
+	// that stops, never leaves one without the other.
+	ls, err := t.read()
+	if err == nil {
+		err = t.writeLines(setKey(insertBefore(ls, "## Log", b.String()), "review_rounds", fmt.Sprint(n)))
 	}
-	if err := t.Set("review_rounds", fmt.Sprint(n)); err != nil {
-		return 0, "", fmt.Errorf("can't count review round %d in %s: %w", n, t.ID(), err)
+	if err != nil {
+		return 0, "", fmt.Errorf("can't write review round %d to %s: %w", n, t.ID(), err)
 	}
 	return n, b.String(), nil
 }

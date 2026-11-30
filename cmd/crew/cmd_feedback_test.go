@@ -49,7 +49,7 @@ func TestReviewSummaryPostsThenEditsItsComment(t *testing.T) {
 
 // A review round and its count land together: when a write to the task file
 // fails, or the run stops before one, the file holds both the round and
-// review_rounds' new value, or neither.
+// review_rounds' new value, or neither, and add says which.
 func TestReviewRoundLandsWithItsCount(t *testing.T) {
 	t.Cleanup(func() { rename = os.Rename })
 	for _, c := range []struct {
@@ -68,13 +68,16 @@ func TestReviewRoundLandsWithItsCount(t *testing.T) {
 			}
 			return os.Rename(old, new)
 		}
-		reviewRound{reviewRequests: []string{"crew review"}}.add(task, "7")
+		_, _, err := reviewRound{reviewRequests: []string{"crew review"}}.add(task, "7")
 		rename = os.Rename
 
 		written := strings.Contains(contents(t, task.Doc), "### Round 1 ")
 		counted := task.Get("review_rounds") == "1"
 		if written != counted {
 			t.Errorf("when %s, the round is written: %v, and counted: %v; want both or neither", c.name, written, counted)
+		}
+		if written == (err != nil) {
+			t.Errorf("when %s, the round is written: %v, and add returned %v", c.name, written, err)
 		}
 	}
 }
