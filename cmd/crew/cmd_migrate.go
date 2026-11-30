@@ -737,14 +737,16 @@ func onlyInTheLog(q Item) bool {
 	return slices.ContainsFunc(q.Settled, func(r Record) bool { return r.Answered != nil && r.Answered.Text == putInTheLogOnly })
 }
 
-// waitedAt says whether the question still waited on who it was asked of at
-// the time at, a Log line's: nobody had settled it or handed it on by then.
+// waitedAt says whether the question still waited on the goal lead at the time
+// at, a Log line's: nobody had settled it by then, and it was never handed on.
 // The migration's own settles say nothing of when the item was settled, so
-// they come after every Log line.
+// they come after every Log line. Its hand-ons are for earlier lines, and crew
+// hand-on hands on only what waits on the goal lead, so a question handed on
+// later wasn't this line's either.
 func waitedAt(q Item, at time.Time) bool {
-	by := func(r Record) bool { return !asLogged(r.At).After(at) }
-	settledBy := func(r Record) bool { return r.By != "crew migrate" && by(r) }
-	return !slices.ContainsFunc(q.Settled, settledBy) && !slices.ContainsFunc(q.HandedOn, by)
+	return len(q.HandedOn) == 0 && !slices.ContainsFunc(q.Settled, func(r Record) bool {
+		return r.By != "crew migrate" && !asLogged(r.At).After(at)
+	})
 }
 
 // withMarkers is the task file's lines with each item's question's marker at

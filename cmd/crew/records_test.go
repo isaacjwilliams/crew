@@ -1119,6 +1119,36 @@ func TestMigrateQuestionsSettlesAfterEveryNote(t *testing.T) {
 	}
 }
 
+// crew hand-on only hands on a question that waits on the goal lead, so one it
+// handed on after a note wasn't the note's: the note goes to another.
+func TestMigrateQuestionsPassesOverWhatWasHandedOnLater(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.Local) }
+	before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" +
+		"- [ ] Which header? (question 11111111)\n" +
+		"- [ ] Which port? (question 22222222)\n\n" +
+		"## Log\n" +
+		"- 2026-11-13 09:00 — For the user: the port is theirs.\n" +
+		"- 2026-11-14 09:00 — For the user: the header is theirs.\n"
+	records := []Record{
+		{ID: "11111111", At: day(11), By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header?"}},
+		{ID: "22222222", At: day(12), By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"}},
+		{ID: "33333333", At: day(14), By: "crew hand-on", HandedOn: &HandedOn{Question: "11111111", Why: "the header is theirs."}},
+	}
+	task, _ := migratedTask(t, before, records, now)
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, q := range questions {
+		got = append(got, fmt.Sprintf("%s handed on %d time(s)", q.ID, len(q.HandedOn)))
+	}
+	if want := []string{"11111111 handed on 1 time(s)", "22222222 handed on 1 time(s)"}; !slices.Equal(got, want) {
+		t.Errorf("got %q; want the earlier note on the question not yet handed on, %q", got, want)
+	}
+}
+
 // A Log line has the clock time where it was written, and no time zone. It's
 // matched with the records crew wrote with it at their own clock time, so a
 // machine that has changed time zone since adds nothing they stand for.
