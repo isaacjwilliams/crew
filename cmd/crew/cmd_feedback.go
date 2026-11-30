@@ -423,7 +423,12 @@ func (r reviewRound) empty() bool {
 // in review_rounds, in one write. It returns the round's number and text, or
 // why it couldn't write them. Run it with the ledger lock held.
 func (r reviewRound) add(t Task, prNumber string) (int, string, error) {
-	n := atoiOr0(t.Get("review_rounds")) + 1
+	ls, err := t.read()
+	if err != nil {
+		return 0, "", fmt.Errorf("can't read %s to write a review round: %w", t.ID(), err)
+	}
+	count, _ := lookupKey(ls, "review_rounds")
+	n := atoiOr0(count) + 1
 	var b strings.Builder
 	fmt.Fprintf(&b, "### Round %d — %s (PR #%s)\n\n", n, time.Now().Format(logTime), prNumber)
 	if r.redCI != nil {
@@ -465,10 +470,6 @@ func (r reviewRound) add(t Task, prNumber string) (int, string, error) {
 	}
 	// The round and its count are one write, so a write that fails, or a run
 	// that stops, never leaves one without the other.
-	ls, err := t.read()
-	if err != nil {
-		return 0, "", fmt.Errorf("can't read %s to write review round %d: %w", t.ID(), n, err)
-	}
 	if err := t.writeLines(setKey(insertBefore(ls, "## Log", b.String()), "review_rounds", fmt.Sprint(n))); err != nil {
 		return 0, "", fmt.Errorf("can't write review round %d to %s: %w", n, t.ID(), err)
 	}

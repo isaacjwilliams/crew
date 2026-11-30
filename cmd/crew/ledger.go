@@ -35,7 +35,11 @@ func (d Doc) Get(key string) string {
 // Lookup is the value of a front-matter key, and whether the key is there. A
 // value in double quotes is unquoted.
 func (d Doc) Lookup(key string) (string, bool) {
-	ls := d.lines()
+	return lookupKey(d.lines(), key)
+}
+
+// lookupKey is Lookup on a file's lines.
+func lookupKey(ls []string, key string) (string, bool) {
 	if len(ls) == 0 || ls[0] != "---" {
 		return "", false
 	}
