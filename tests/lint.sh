@@ -3,7 +3,7 @@
 . "$(dirname "$0")/lib.sh"
 cd "$REPO_DIR" || exit 2
 launchers=(bin/crew bin/crew-guard bin/lead)
-scripts=(tests/*.sh tests/stubs/*)
+scripts=(tests/*.sh tests/stubs/* .github/*.sh)
 
 for f in "${launchers[@]}"; do check "sh -n $f" "sh -n '$f'"; done
 for f in "${scripts[@]}"; do check "bash -n $f" "bash -n '$f'"; done
