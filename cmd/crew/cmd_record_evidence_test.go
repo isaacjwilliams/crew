@@ -96,7 +96,7 @@ func TestRecordEvidenceRefuses(t *testing.T) {
 		{"criterion 0", []string{"0", "--on", sha, "--ran", "ok"}, "not 0"},
 		{"not a number", []string{"one", "--on", sha, "--ran", "ok"}, "not one"},
 		{"a commit off the branch", []string{"1", "--on", offBranch, "--ran", "ok"}, "isn't on the task's branch " + testBranch},
-		{"a commit the branch only has from its base", []string{"1", "--on", sha + "~", "--ran", "ok"}, "holds none of the task's own work, only main's"},
+		{"a commit the branch only has from its base", []string{"1", "--on", sha + "~", "--ran", "ok"}, "holds none of the task's own work, only what its branch has from main"},
 		{"no commit at all", []string{"1", "--on", "deadbeef", "--ran", "ok"}, "deadbeef isn't a commit"},
 		{"no commit named", []string{"1", "--ran", "ok"}, "name the commit the check ran on"},
 		{"no word on whether it ran", []string{"1", "--on", sha}, "say whether the check ran"},
@@ -114,6 +114,23 @@ func TestRecordEvidenceRefuses(t *testing.T) {
 	}
 	if err := cmdRecordSecurityReview(f.Crew, []string{testTask, " \n "}); err == nil || !strings.Contains(err.Error(), "say what the security review found") {
 		t.Errorf("record-security-review with nothing to say = %v; want it refused", err)
+	}
+	assertNothingRecorded(t, f, task)
+}
+
+// A commit before the one crew recorded the task's work starting from is the
+// parent's, even once the parent's rebase leaves it off origin/<base>.
+func TestRecordEvidenceRefusesACommitBeforeTheRecordedBase(t *testing.T) {
+	f, task, _ := evidenceCrew(t)
+	g := gitRepo{t, f.worktree()}
+	parent := g.commit("parent's first", "p1.go", "package p\n")
+	cut := g.commit("parent's second", "p2.go", "package p\n")
+	g.commit("own work", "c.go", "package c\n")
+	task.Set("base_sha", cut)
+	runIn(t, f.Home, "git", "commit", "-qam", "task")
+	err := cmdRecordEvidence(f.Crew, []string{testTask, "1", "--on", parent, "--ran", "ok"})
+	if err == nil || !strings.Contains(err.Error(), "holds none of the task's own work") {
+		t.Errorf("record-evidence on a commit before base_sha = %v; want it refused", err)
 	}
 	assertNothingRecorded(t, f, task)
 }

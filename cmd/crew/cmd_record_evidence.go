@@ -106,12 +106,12 @@ func branchCommit(t Task, checkout, on string) (string, error) {
 	if !onBranch {
 		return "", fail("%s isn't on the task's branch %s, here or on origin: record the evidence on a commit of the branch", on, branch)
 	}
-	work, err := workIn(t, checkout, sha)
-	if err != nil {
-		return "", fail("can't tell where the task's own work starts in %s: %v", on, err)
-	}
-	if work.since == sha {
-		return "", fail("%s holds none of the task's own work, only %s's: record the evidence on a commit of the branch's own", on, t.Base())
+	// The task's own work comes after its base, and after each commit crew
+	// recorded it starting from: base_sha, and the earlier_base_shas a restack
+	// moved it from, which a rebased parent no longer has.
+	bases := append([]string{"refs/remotes/origin/" + t.Base()}, strings.Fields(t.Get("base_sha")+" "+t.Get("earlier_base_shas"))...)
+	if slices.ContainsFunc(bases, func(base string) bool { return gitOK(checkout, "merge-base", "--is-ancestor", sha, base) }) {
+		return "", fail("%s holds none of the task's own work, only what its branch has from %s: record the evidence on a commit of the branch's own", on, t.Base())
 	}
 	return sha, nil
 }
