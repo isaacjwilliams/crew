@@ -1,0 +1,216 @@
+package main
+
+// A worker records what shows each of its task's acceptance criteria holds, and
+// a high-risk task's security review, through crew: crew record-evidence and
+// crew record-security-review write them as records, and crew show prints them
+// under ## Evidence. Nothing decides from them yet: crew hand-over, the merge
+// check and crew status still read the prose under ## Evidence.
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const evidenceHeading = "## Evidence"
+
+// crew record-evidence TASK N --on SHA (--ran "<what ran and what it showed>" |
+// --not-run "<why it couldn't run, and what to try>"): records what shows the
+// task's acceptance criterion N holds, on a commit of the task's branch. A
+// later record for N replaces it.
+func cmdRecordEvidence(c *Crew, args []string) error {
+	const use = `crew record-evidence TASK N --on SHA (--ran "<what ran and what it showed>" | --not-run "<why it couldn't run, and what to try>")`
+	if len(args) < 2 {
+		return usage(use)
+	}
+	var on, ran, notRun string
+	if rest, err := parseText(args[2:], map[string]*string{"--on": &on, "--ran": &ran, "--not-run": &notRun}, use); err != nil {
+		return err
+	} else if rest != "" {
+		return usage(use)
+	}
+	t, err := c.resolveTask(args[0])
+	if err != nil {
+		return err
+	}
+	criteria := len(t.AcceptanceCriteria())
+	if criteria == 0 {
+		return fail("%s's ## Acceptance criteria has no '- ' items to record evidence for", t.ID())
+	}
+	n, err := strconv.Atoi(args[1])
+	if err != nil || n < 1 || n > criteria {
+		return fail("%s has acceptance criteria 1 to %d, not %s: give the number of the one this evidence shows", t.ID(), criteria, args[1])
+	}
+	// Whether the check ran is which flag is given; an empty text after it
+	// states nothing.
+	saysRan, saysNotRun := slices.Contains(args[2:], "--ran"), slices.Contains(args[2:], "--not-run")
+	shows := strings.TrimSpace(ran + notRun)
+	switch {
+	case saysRan == saysNotRun:
+		return fail(`say whether the check ran: --ran "<what ran and what it showed>", or --not-run "<why it couldn't run, and what to try>"`)
+	case shows == "" && saysRan:
+		return fail("--ran is empty: say what ran and what it showed")
+	case shows == "":
+		return fail("--not-run is empty: say why the check couldn't run, and what to try")
+	case on == "":
+		return fail("name the commit the check ran on, with --on <sha>")
+	}
+	p, err := c.loadProject(t.Project())
+	if err != nil {
+		return err
+	}
+	sha, err := branchCommit(p.Repo(), t.Branch(), on)
+	if err != nil {
+		return err
+	}
+	if err := c.lock(); err != nil {
+		return err
+	}
+	records, err := t.Records()
+	if err != nil {
+		return fail("%v", err)
+	}
+	r := newRecord("crew record-evidence", records)
+	r.Evidence = &CriterionEvidence{Criterion: n, Commit: sha, Ran: saysRan, Shows: shows}
+	if err := t.AddRecords(r); err != nil {
+		return err
+	}
+	c.commit("record-evidence " + t.ID())
+	fmt.Printf("recorded criterion %d's evidence, on %s\n", n, cut(sha, 12))
+	return nil
+}
+
+// branchCommit is the full SHA of the commit on names, which must be on the
+// task's branch, here or on origin: evidence shows the work the user would
+// merge.
+func branchCommit(repo, branch, on string) (string, error) {
+	sha, _ := git(repo, "rev-parse", "--verify", "--quiet", on+"^{commit}")
+	if sha == "" {
+		return "", fail("%s isn't a commit in %s", on, repo)
+	}
+	for _, ref := range []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch} {
+		if branch != "" && gitOK(repo, "merge-base", "--is-ancestor", sha, ref) {
+			return sha, nil
+		}
+	}
+	return "", fail("%s isn't on the task's branch %s, here or on origin: record the evidence on a commit of the branch", on, branch)
+}
+
+// crew record-security-review TASK "<what it found, and what was done about
+// each>": records a high-risk task's /security-review. A later record replaces
+// it.
+func cmdRecordSecurityReview(c *Crew, args []string) error {
+	if len(args) != 2 {
+		return usage(`crew record-security-review TASK "<what it found, and what was done about each>"`)
+	}
+	t, err := c.resolveTask(args[0])
+	if err != nil {
+		return err
+	}
+	findings := strings.TrimSpace(args[1])
+	if findings == "" {
+		return fail("say what the security review found, and what was done about each finding (or that it found nothing)")
+	}
+	if err := c.lock(); err != nil {
+		return err
+	}
+	records, err := t.Records()
+	if err != nil {
+		return fail("%v", err)
+	}
+	r := newRecord("crew record-security-review", records)
+	r.SecurityReview = &SecurityReview{Findings: findings}
+	if err := t.AddRecords(r); err != nil {
+		return err
+	}
+	c.commit("record-security-review " + t.ID())
+	fmt.Printf("recorded %s's security review\n", t.ID())
+	return nil
+}
+
+// recordedEvidence is the evidence recorded through crew, by the number of the
+// criterion it shows: each criterion's newest record, as newest picks it.
+func recordedEvidence(records []Record) map[int]Record {
+	evidence := map[int]Record{}
+	for _, r := range records {
+		if r.Evidence == nil {
+			continue
+		}
+		if last, ok := evidence[r.Evidence.Criterion]; !ok || !r.At.Before(last.At) {
+			evidence[r.Evidence.Criterion] = r
+		}
+	}
+	return evidence
+}
+
+// securityReviewRecord is the newest security review recorded through crew,
+// if there is one.
+func securityReviewRecord(records []Record) (Record, bool) {
+	return newest(records, func(r Record) bool { return r.SecurityReview != nil })
+}
+
+// withEvidence is the task file's lines with the evidence and security review
+// recorded through crew under ## Evidence, after the section's comment and
+// before what's typed there, which stays as it's written. When crew can't read
+// the records, the section says why; before crew migrate, there are none to
+// show.
+func withEvidence(t Task, ls []string) []string {
+	records, unread := t.Records()
+	var shown []string
+	switch {
+	case errors.Is(unread, errNotMigrated):
+	case unread != nil:
+		shown = []string{"crew can't read the evidence recorded through crew: " + unread.Error()}
+	default:
+		shown = evidenceLines(t, records)
+	}
+	if len(shown) == 0 {
+		return ls
+	}
+	ls, start, end := placeSection(ls, evidenceHeading)
+	section := ls[start+1 : end]
+	// What's typed starts at the first line outside a comment, and runs to the
+	// section's end as written. uncommented blanks out comment lines rather than
+	// dropping them, so its lines line up with the section's.
+	first := slices.IndexFunc(uncommented(section), func(l string) bool { return strings.Trim(l, " \t") != "" })
+	comment, typed := section, []string(nil)
+	if first >= 0 {
+		comment, typed = section[:first], append([]string{""}, trimBlankEnd(section[first:])...)
+	}
+	return slices.Concat(ls[:start+1], trimBlankEnd(slices.Clone(comment)), shown, typed, []string{""}, ls[end:])
+}
+
+// evidenceLines are the evidence records as crew show prints them: each
+// criterion's newest, in order, with whether its check ran and what it shows,
+// then the newest security review.
+func evidenceLines(t Task, records []Record) []string {
+	var out []string
+	entry := func(heading, recorded string, text string) {
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(append(out, heading, recorded), strings.Split(text, "\n")...)
+	}
+	criteria := t.AcceptanceCriteria()
+	evidence := recordedEvidence(records)
+	for _, n := range slices.Sorted(maps.Keys(evidence)) {
+		r := evidence[n]
+		criterion := "(a criterion the brief no longer has)"
+		if n <= len(criteria) {
+			criterion = criteria[n-1]
+		}
+		ran := "Ran"
+		if !r.Evidence.Ran {
+			ran = "Not run"
+		}
+		entry(fmt.Sprintf("### %d. %s (on %s)", n, criterion, cut(r.Evidence.Commit, 12)),
+			fmt.Sprintf("%s; recorded %s:", ran, stamp(r)), r.Evidence.Shows)
+	}
+	if r, ok := securityReviewRecord(records); ok {
+		entry(securityReview, fmt.Sprintf("Recorded %s:", stamp(r)), r.SecurityReview.Findings)
+	}
+	return out
+}

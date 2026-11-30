@@ -156,6 +156,17 @@ Tasks  (TASK = id, number like 7, unique substring, "#<pr-number>", or file path
                                    folder in the project's EVIDENCE_REPO, in one
                                    commit, and print a Markdown link to each, pinned
                                    to that commit, for the PR (used by workers)
+  crew record-evidence TASK N --on SHA (--ran "<text>" | --not-run "<text>")
+                                   Record what shows acceptance criterion N holds,
+                                   on commit SHA of the task's branch: what ran and
+                                   what it showed, or why the check couldn't run and
+                                   what to try. The last one recorded for N stands;
+                                   crew show prints it, and nothing decides from it yet
+  crew record-security-review TASK "<findings>"
+                                   Record a high-risk task's security review: what it
+                                   found, and what was done about each finding. The
+                                   last one recorded stands; crew show prints it, and
+                                   nothing decides from it yet
   crew codex ROOT PROMPT_FILE OUT_PREFIX
                                    A read-only Codex review in ROOT: its reply in
                                    OUT_PREFIX.md, events in OUT_PREFIX.events.jsonl,

@@ -429,11 +429,58 @@ const proseEvidence = "# A\n\n## Evidence\n<!-- One entry for each criterion. --
 	"### 1. It pages (on abc1234)\n```\n$ go test\n  ## not a heading\nok\n```\n\nIt ran.\n\n" +
 	"### Security review\nNothing found.\n\n## Log\n- x\n"
 
-// crew show gives the evidence typed under ## Evidence as it's written.
+// crew show gives the evidence typed under ## Evidence as it's written, and
+// above it the evidence and security review recorded through crew: each
+// criterion's newest record, and the newest review.
 func TestShownTaskEvidence(t *testing.T) {
 	task := learnTask(t, proseEvidence)
 	if got, _ := shownTask(task.Path); got != proseEvidence {
 		t.Errorf("shownTask of a task with prose evidence =\n%s\nwant the file as it is", got)
+	}
+
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	sha := strings.Repeat("abc1234", 5) + "abcde"
+	criteria := "## Acceptance criteria\n- It pages.\n  Check: go test.\n- User check: it looks right.\n\n"
+	task = learnTask(t, "# A\n\n"+criteria+strings.TrimPrefix(proseEvidence, "# A\n\n"))
+	for _, r := range []Record{
+		{ID: "aaaaaaaa", At: at, By: "crew record-evidence", Evidence: &CriterionEvidence{Criterion: 1, Commit: sha, Ran: true, Shows: "go test: FAIL"}},
+		{ID: "bbbbbbbb", At: at, By: "crew record-evidence", Evidence: &CriterionEvidence{Criterion: 2, Commit: sha, Shows: "It needs a browser.\nTo try: open the list."}},
+		{ID: "cccccccc", At: at.Add(time.Hour), By: "crew record-evidence", Evidence: &CriterionEvidence{Criterion: 1, Commit: sha, Ran: true, Shows: "go test: ok\n![the list](https://example.com/list.png)"}},
+		{ID: "dddddddd", At: at, By: "crew record-evidence", Evidence: &CriterionEvidence{Criterion: 3, Commit: sha, Ran: true, Shows: "ok"}},
+		{ID: "eeeeeeee", At: at, By: "crew record-security-review", SecurityReview: &SecurityReview{"Nothing found."}},
+	} {
+		if err := task.AddRecords(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "# A\n\n" + criteria + "## Evidence\n<!-- One entry for each criterion. -->\n" +
+		"### 1. It pages. (on abc1234abc12)\nRan; recorded 2026-11-25 11:00 by crew record-evidence:\ngo test: ok\n![the list](https://example.com/list.png)\n\n" +
+		"### 2. User check: it looks right. (on abc1234abc12)\nNot run; recorded 2026-11-25 10:00 by crew record-evidence:\nIt needs a browser.\nTo try: open the list.\n\n" +
+		"### 3. (a criterion the brief no longer has) (on abc1234abc12)\nRan; recorded 2026-11-25 10:00 by crew record-evidence:\nok\n\n" +
+		"### Security review\nRecorded 2026-11-25 10:00 by crew record-security-review:\nNothing found.\n\n" +
+		strings.TrimPrefix(proseEvidence, "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n")
+	if got, _ := shownTask(task.Path); got != want {
+		t.Errorf("shownTask of a task with evidence records =\n%s\nwant\n%s", got, want)
+	}
+
+	noSection := learnTask(t, "# C\n\n## Log\n- x\n")
+	if err := noSection.AddRecords(Record{ID: "eeeeeeee", At: at, By: "crew record-security-review", SecurityReview: &SecurityReview{"Nothing found."}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := shownTask(noSection.Path); got != "# C\n\n## Evidence\n### Security review\nRecorded 2026-11-25 10:00 by crew record-security-review:\nNothing found.\n\n## Log\n- x\n" {
+		t.Errorf("shownTask of a task with records and no section = %q; want the section before Log", got)
+	}
+	if err := os.WriteFile(noSection.RecordsPath(), []byte("oops\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := shownTask(noSection.Path); !strings.Contains(got, "## Evidence\ncrew can't read the evidence recorded through crew: 001-a.records.jsonl:1: not a record crew can read") {
+		t.Errorf("shownTask with an unreadable records file = %q; want the Evidence section to say so", got)
+	}
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := shownTask(task.Path); !strings.Contains(got, criteria+"## Evidence\n<!-- One entry for each criterion. -->\n### 1. It pages (on abc1234)") {
+		t.Errorf("shownTask before crew migrate = %q; want its Evidence as written", got)
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,6 +45,9 @@ type Record struct {
 	HandedOn  *HandedOn  `json:"handed_on,omitempty"`
 	Answered  *Answered  `json:"answered,omitempty"`
 	Concluded *Concluded `json:"concluded,omitempty"`
+
+	Evidence       *CriterionEvidence `json:"evidence,omitempty"`
+	SecurityReview *SecurityReview    `json:"security_review,omitempty"`
 }
 
 // ToLearn adds an item to a draft's Still to learn: something its objective or
@@ -131,6 +135,24 @@ type Answered struct {
 // stands.
 type Concluded struct {
 	Conclusion string `json:"conclusion"`
+}
+
+// CriterionEvidence shows one of a task's acceptance criteria holds: the commit
+// its check ran on, whether it ran, and what it shows. A later record for the
+// same criterion replaces it.
+type CriterionEvidence struct {
+	Criterion int    `json:"criterion"` // its number, from 1
+	Commit    string `json:"commit"`    // in full
+	Ran       bool   `json:"ran"`
+	// What ran and what it showed, or what was seen and how. For a check that
+	// didn't run, why it couldn't, and what to try.
+	Shows string `json:"shows"`
+}
+
+// SecurityReview records a high-risk task's /security-review: what it found,
+// and what was done about each finding.
+type SecurityReview struct {
+	Findings string `json:"findings"`
 }
 
 // newRecord is a record by the command `by`, with an ID no other record in
@@ -324,7 +346,7 @@ func (r Record) check() error {
 		return errors.New("a record needs an id, an at and a by")
 	}
 	payloads := 0
-	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Answered != nil, r.Concluded != nil} {
+	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Answered != nil, r.Concluded != nil, r.Evidence != nil, r.SecurityReview != nil} {
 		if set {
 			payloads++
 		}
@@ -351,6 +373,10 @@ func (r Record) check() error {
 		return errors.New("a handed_on record needs its question and its why")
 	case r.Answered != nil && (r.Answered.Question == "" || strings.TrimSpace(r.Answered.Text) == ""):
 		return errors.New("an answered record needs its question and its text")
+	case r.Evidence != nil && (r.Evidence.Criterion < 1 || !fullSHA.MatchString(r.Evidence.Commit) || strings.TrimSpace(r.Evidence.Shows) == ""):
+		return errors.New("an evidence record needs its criterion, its commit in full and what it shows")
+	case r.SecurityReview != nil && strings.TrimSpace(r.SecurityReview.Findings) == "":
+		return errors.New("a security_review record needs its findings")
 	}
 	return nil
 }
@@ -375,6 +401,9 @@ func (q Question) check() error {
 	}
 	return nil
 }
+
+// fullSHA is a commit's SHA as git gives it in full.
+var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // AddRecords adds records after the file's records, in one write, so a reader
 // never sees some of them without the rest. The caller holds the ledger lock and
