@@ -103,6 +103,40 @@ func (t Task) tickQuestion(id string) error {
 	return nil
 }
 
+// recordRouted records that crew goal followup sent the task's goal lead the
+// questions sent, by their IDs.
+func (t Task) recordRouted(sent []string) error {
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	if rs := routedRecords("crew goal followup", records, sent); len(rs) > 0 {
+		return t.AddRecords(rs...)
+	}
+	return nil
+}
+
+// routedRecords are the records, by the command by, that say the goal lead was
+// sent each question in sent that it hadn't been sent before. An ID no question
+// record has gets none.
+func routedRecords(by string, records []Record, sent []string) []Record {
+	wasSent := map[string]bool{} // by each question's ID
+	for _, q := range items(records, kindQuestion) {
+		wasSent[q.ID] = len(q.Routed) > 0
+	}
+	var rs []Record
+	for _, id := range sent {
+		if was, ok := wasSent[id]; !ok || was {
+			continue
+		}
+		wasSent[id] = true
+		r := newRecord(by, append(records, rs...))
+		r.Routed = &Routed{Question: id}
+		rs = append(rs, r)
+	}
+	return rs
+}
+
 // SettleNudgeQuestions settles the open questions crew nudge asked the lead,
 // saying what settled them (by): it ticks each open nudge item under Open
 // questions, which is what crew still counts, and records the settling of each
