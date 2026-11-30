@@ -103,6 +103,36 @@ func (t Task) tickQuestion(id string) error {
 	return nil
 }
 
+// recordRouted records that crew goal followup sent the task's goal lead each
+// open question it hadn't been sent.
+func (t Task) recordRouted() error {
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	if rs := routedRecords("crew goal followup", records); len(rs) > 0 {
+		return t.AddRecords(rs...)
+	}
+	return nil
+}
+
+// routedRecords are the records, by the command by, that say the goal lead was
+// sent each open question it hadn't been: every one but those crew puts to the
+// user directly, a collaborator's comment and red CI, as workerQuestions reads
+// them from the items.
+func routedRecords(by string, records []Record) []Record {
+	var rs []Record
+	for _, q := range items(records, kindQuestion) {
+		if k := q.Question.Kind; !q.Open() || len(q.Routed) > 0 || k == QuestionCollaborator || k == QuestionRedCI {
+			continue
+		}
+		r := newRecord(by, append(records, rs...))
+		r.Routed = &Routed{Question: q.ID}
+		rs = append(rs, r)
+	}
+	return rs
+}
+
 // SettleNudgeQuestions settles the open questions crew nudge asked the lead,
 // saying what settled them (by): it ticks each open nudge item under Open
 // questions, which is what crew still counts, and records the settling of each
@@ -202,7 +232,8 @@ func withQuestions(t Task, ls []string) []string {
 }
 
 // questionLines say under a question's item what it's about, who asked it and
-// when, and then who it waits on or what settled it. byHand is how its item
+// when, and then who it waits on or what settled it, and when it was sent to
+// the goal lead or handed on. byHand is how its item
 // was settled by hand under Open questions, "ticked" or "removed", or "".
 func questionLines(q Item, byHand string) []string {
 	line := fmt.Sprintf("  - %s from %s, opened %s", q.Question.about(), askerName(q.Question.Asker), stamp(q.Record))
@@ -214,6 +245,9 @@ func questionLines(q Item, byHand string) []string {
 		line += "; waits on the " + roleName(q.WaitsOn())
 	}
 	out := []string{line}
+	for _, r := range q.Routed {
+		out = append(out, "  - sent to the goal lead "+stamp(r))
+	}
 	for _, h := range q.HandedOn {
 		out = append(out, "  - handed on to the user "+stamp(h)+": "+h.HandedOn.Why)
 	}

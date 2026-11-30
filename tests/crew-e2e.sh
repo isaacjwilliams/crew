@@ -90,6 +90,8 @@ open_questions() {
   jq -rs --arg k "${2:-}" '[.[] | .answered.question // empty] as $settled
     | .[] | select(.question and ($k == "" or .question.kind == $k) and (.id | IN($settled[]) | not)) | .id' "${1%.md}.records.jsonl"
 }
+# The IDs of the questions the task's records say were sent to the goal lead, oldest first.
+routed() { jq -r 'select(.routed) | .routed.question' "${1%.md}.records.jsonl"; }
 # The ID of the last question of a kind that the task's records leave open.
 open_question() { open_questions "$1" "$2" | tail -n 1; }
 # Settles every question the task's records leave open with crew answer, as a lead passing on the user's answers does.
@@ -2041,8 +2043,11 @@ setstate "done" null; n=$(resumes)
 out=$(crew tick 2>&1)
 check "a collaborator's comment and red CI past MAX_CI_FIXES on a goal task aren't sent to the goal lead" '[[ $out != *"goal $G"* && $(resumes) == "$n" ]]'
 HQ=$(crew ask "$GT1" "Which header style? A or B. I recommend A.")
+was=$(routed "$GT1")
 out=$(crew tick 2>&1)
 check "tick sends a goal task's worker question to the goal lead" '[[ $out == *"goal $G: input sent to its goal lead"* && $(last_launch) == "claude --resume $(gget "$GF" lead_session) --bg New input for goal $G"*"$T1: its worker has asked something"* && $(resumes) == $((n + 1)) ]]'
+check "and records it as sent, which it wasn't before, leaving the user's questions unsent" \
+  '[[ $was != *"$HQ"* && $(routed "$GT1") == "$was$NL$HQ" && $(routed "$GT1") != *"$(open_question "$GT1" collaborator)"* && $(routed "$GT1") != *"$(open_question "$GT1" red-ci)"* ]]'
 setstate "done" null
 out=$(crew tick 2>&1)
 check "a question the goal lead has already been sent isn't sent again" '[[ $out != *"goal $G"* && $(resumes) == $((n + 1)) && $(questions "$GT1" | tail -1) == "worker worker goal-lead open" ]]'

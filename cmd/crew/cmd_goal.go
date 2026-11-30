@@ -403,6 +403,9 @@ func (c *Crew) goalFollowup(g Goal) error {
 	g.Log(fmt.Sprintf("followup (%s): goal lead %s", l.mode, l.job))
 	for _, r := range routed {
 		r.task.Set("questions_routed", r.sum)
+		if err := r.task.recordRouted(); err != nil {
+			warn("%s: can't record that its questions were sent to the goal lead: %v", r.task.ID(), err)
+		}
 		r.task.Log("open questions sent to the goal lead")
 	}
 	for _, t := range reported {

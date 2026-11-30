@@ -104,6 +104,8 @@ func TestQuestionRecordsRefuseWhatTheyCantRead(t *testing.T) {
 		`"question":{"kind":"red-ci","asker":"crew","for":"user","text":"Q?"}`:                                              "the head it's about",
 		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":"Q?","head":"abc1234"}`:                              "the head it's about",
 		`"answered":{"question":"aaaaaaaa","text":"A"}`:                                                                     "settles aaaaaaaa, which no line adds as a question",
+		`"routed":{"question":"aaaaaaaa"}`:                                                                                  "routes aaaaaaaa, which no line adds as a question",
+		`"routed":{"question":""}`:                                                                                          "a routed record needs its question",
 		`"answered":{"question":"cccccccc","text":""}`:                                                                      "needs its question and its text",
 		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":"Q?"},"answered":{"question":"aaaaaaaa","text":"A"}`: "not 2",
 	} {
@@ -151,6 +153,34 @@ func TestAskRecordsEachQuestionWithItsItem(t *testing.T) {
 	}
 	if n := task.OpenQuestions(); n != 3 {
 		t.Errorf("OpenQuestions = %d, want the typed one and the two crew asked", n)
+	}
+}
+
+// A goal lead is sent its workers' questions, so routing records each open one
+// it hadn't been sent, and never the ones crew puts to the user directly: a
+// collaborator's comment, or CI still red past MAX_CI_FIXES.
+func TestRoutedRecordsLeaveOutTheUsersAndTheSent(t *testing.T) {
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	question := func(id string, kind QuestionKind, asker, head string) Record {
+		return Record{ID: id, At: at, By: "test", Question: &Question{Kind: kind, Asker: asker, For: "goal-lead", Head: head, Text: "Q?"}}
+	}
+	records := []Record{
+		question("11111111", QuestionWorker, "worker", ""),
+		question("22222222", QuestionSplit, "worker", ""),
+		question("33333333", QuestionNudge, "crew", ""),
+		question("44444444", QuestionCollaborator, "@bob", ""),
+		question("55555555", QuestionRedCI, "crew", "abc1234"),
+		question("66666666", QuestionWorker, "worker", ""),
+		question("77777777", QuestionWorker, "worker", ""),
+		{ID: "88888888", At: at, By: "crew goal followup", Routed: &Routed{Question: "66666666"}},
+		{ID: "99999999", At: at, By: "crew answer", Answered: &Answered{Question: "77777777", Text: "A."}},
+	}
+	var got []string
+	for _, r := range routedRecords("crew goal followup", records) {
+		got = append(got, r.Routed.Question)
+	}
+	if want := []string{"11111111", "22222222", "33333333"}; !slices.Equal(got, want) {
+		t.Errorf("routedRecords route %v; want the open questions but the user's and the one already sent, %v", got, want)
 	}
 }
 
@@ -377,6 +407,7 @@ func TestShownTaskQuestions(t *testing.T) {
 		{ID: "33333333", At: at, By: "crew ask", Question: &Question{Kind: QuestionParked, Asker: "goal-lead", For: "user", Text: "Add a table?"}},
 		{ID: "44444444", At: at.Add(time.Hour), By: "crew hand-on", HandedOn: &HandedOn{Question: "11111111", Why: "A pricing call."}},
 		{ID: "55555555", At: at.Add(time.Hour), By: "crew answer", Answered: &Answered{Question: "33333333", Text: "Yes."}},
+		{ID: "66666666", At: at.Add(time.Hour), By: "crew goal followup", Routed: &Routed{Question: "22222222"}},
 	} {
 		if err := task.AddRecords(r); err != nil {
 			t.Fatal(err)
@@ -400,6 +431,7 @@ func TestShownTaskQuestions(t *testing.T) {
 		"  - handed on to the user 2026-11-25 11:00 by crew hand-on: A pricing call.\n" +
 		"- [ ] Split it in two? (question 22222222)\n" +
 		"  - split proposal from the worker, opened 2026-11-25 10:00 by crew ask; waits on the goal lead\n" +
+		"  - sent to the goal lead 2026-11-25 11:00 by crew goal followup\n" +
 		"- [x] Add a table? (question 33333333)\n" +
 		"  - parked draft from the goal lead, opened 2026-11-25 10:00 by crew ask\n" +
 		"  - settled 2026-11-25 11:00 by crew answer: Yes.\n" +
