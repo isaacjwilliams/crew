@@ -318,6 +318,26 @@ func TestCleanReadsTheSeverityHeld(t *testing.T) {
 	}
 }
 
+// A severity crew doesn't know is held at neither must fix nor should fix, so a
+// fix at it leaves the review clean, and an outcome crew doesn't know counts as
+// other: neither a fix nor one left for the user.
+func TestReviewInUnknownForms(t *testing.T) {
+	task := "## Automated reviews\n### Automated review 1 — 2026-11-10 10:00\n\n- Reviewers: Claude reviewer\n\n" +
+		"#### 1. [must fix] a — `a.go:1`\n- Agreed severity: held firmly\n- Outcome: fixed in abc1234\n\n" +
+		"#### 2. [must fix] b — `b.go:2`\n- Agreed severity: must fix\n- Outcome: acted on at must fix: abc1234\n\n## Log\n"
+	r := Task{docWith(t, task)}.AutomatedReviews()[0]
+	unknownSeverity, unknownOutcome := r.Findings[0], r.Findings[1]
+	if unknownSeverity.mustOrShouldFix() || unknownSeverity.SetAside() {
+		t.Errorf("an unknown severity: mustOrShouldFix = %v, SetAside = %v", unknownSeverity.mustOrShouldFix(), unknownSeverity.SetAside())
+	}
+	if got := unknownOutcome.Outcome(); got != OutcomeOther || unknownOutcome.StillOpen() || unknownOutcome.Decided() {
+		t.Errorf("an unknown outcome: %q, StillOpen = %v, Decided = %v", got, unknownOutcome.StillOpen(), unknownOutcome.Decided())
+	}
+	if !r.Clean() || r.AwaitingUser() != 0 {
+		t.Errorf("Clean = %v, AwaitingUser = %d; want true, 0", r.Clean(), r.AwaitingUser())
+	}
+}
+
 // Three acceptance criteria, the second with nested bullets and a bullet in a
 // comment, neither of which is a criterion.
 const criteria = "## Acceptance criteria\n<!-- Checkable statements:\n- not a criterion -->\n" +
