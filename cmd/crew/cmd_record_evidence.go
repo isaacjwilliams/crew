@@ -91,8 +91,11 @@ func branchCommit(repo, branch, on string) (string, error) {
 	if sha == "" {
 		return "", fail("%s isn't a commit in %s", on, repo)
 	}
+	if branch == "" {
+		return "", fail("the task has no branch yet, so %s can't be on it", on)
+	}
 	for _, ref := range []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch} {
-		if branch != "" && gitOK(repo, "merge-base", "--is-ancestor", sha, ref) {
+		if gitOK(repo, "merge-base", "--is-ancestor", sha, ref) {
 			return sha, nil
 		}
 	}
@@ -136,11 +139,9 @@ func cmdRecordSecurityReview(c *Crew, args []string) error {
 func recordedEvidence(records []Record) map[int]Record {
 	evidence := map[int]Record{}
 	for _, r := range records {
-		if r.Evidence == nil {
-			continue
-		}
-		if last, ok := evidence[r.Evidence.Criterion]; !ok || !r.At.Before(last.At) {
-			evidence[r.Evidence.Criterion] = r
+		if r.Evidence != nil {
+			n := r.Evidence.Criterion
+			evidence[n], _ = newest(records, func(r Record) bool { return r.Evidence != nil && r.Evidence.Criterion == n })
 		}
 	}
 	return evidence
