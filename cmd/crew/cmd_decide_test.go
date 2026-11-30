@@ -221,7 +221,7 @@ func TestShownTaskDecisionsAndUserChecks(t *testing.T) {
 	if err := task.AddRecords(
 		Record{ID: "aaaaaaaa", At: at, By: "crew decide", Decided: &Decided{"Keep the cache", "user"}},
 		Record{ID: "bbbbbbbb", At: at, By: "crew user-check", UserCheck: &UserCheck{"one", "Needs a live session"}},
-		Record{ID: "cccccccc", At: at.Add(time.Hour), By: "crew decide", Decided: &Decided{"Split the reader\nover two lines", ""}},
+		Record{ID: "cccccccc", At: at.Add(time.Hour), By: "crew decide", Decided: &Decided{"Split the reader\nover two lines", "worker"}},
 		Record{ID: "dddddddd", At: at.Add(time.Hour), By: "crew user-check", UserCheck: &UserCheck{"gone", "Needs a terminal"}},
 	); err != nil {
 		t.Fatal(err)
@@ -230,7 +230,7 @@ func TestShownTaskDecisionsAndUserChecks(t *testing.T) {
 		"  - User check, recorded 2026-11-25 10:00 by crew user-check: Needs a live session\n- two\n- three\n\n" +
 		"The user check recorded 2026-11-25 11:00 by crew user-check covers no criterion: the brief no longer has \"gone\".\n\n" +
 		"## Decisions\n<!-- Dated. -->\n- 2026-11-20 — Typed by hand (user)\n- 2026-11-25 — Keep the cache (user)\n" +
-		"- 2026-11-25 — Split the reader\n  over two lines (whose call wasn't recorded)\n\n## Log\n- x\n"
+		"- 2026-11-25 — Split the reader\n  over two lines (worker)\n\n## Log\n- x\n"
 	if got, err := shownTask(task.Path); err != nil || got != want {
 		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
 	}

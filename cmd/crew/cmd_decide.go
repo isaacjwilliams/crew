@@ -137,11 +137,7 @@ func decisionLines(records []Record) []string {
 		if r.Decided == nil {
 			continue
 		}
-		call := "(" + r.Decided.Call + ")"
-		if r.Decided.Call == "" {
-			call = "(whose call wasn't recorded)"
-		}
-		lines := strings.Split(r.Decided.Text+" "+call, "\n")
+		lines := strings.Split(r.Decided.Text+" ("+r.Decided.Call+")", "\n")
 		out = append(out, "- "+r.At.Local().Format("2006-01-02")+" — "+lines[0])
 		for _, l := range lines[1:] {
 			out = append(out, strings.TrimRight("  "+l, " "))

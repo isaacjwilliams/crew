@@ -73,6 +73,7 @@ func TestRecordsRefuseWhatTheyCantRead(t *testing.T) {
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","concluded":{"conclusion":" "}}`:                                     "a concluded record needs its conclusion",
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","decided":{"text":" ","call":"user"}}`:                               "a decided record needs its text",
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","decided":{"text":"Keep it","call":"Isaac"}}`:                        `a decided record's call is user, lead or worker, not "Isaac"`,
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","decided":{"text":"Keep it","call":""}}`:                             `a decided record's call is user, lead or worker, not ""`,
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","user_check":{"criterion":"one","why":""}}`:                          "a user_check record needs its criterion and its why",
 		`{"id":"bbbbbbbb","by":"crew x","to_learn":{"text":"Q"}}`:                                                                        "needs an id, an at and a by",
 		`{"id":"aaaaaaaa","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"}}`:                                            "already taken",
