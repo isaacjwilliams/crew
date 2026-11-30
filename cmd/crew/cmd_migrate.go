@@ -392,6 +392,8 @@ func migrateStatusHistory(t Task) (bool, error) {
 	if len(lines) == 0 {
 		return false, nil
 	}
+	// Records would refuse: the project's ledger-format is older until the
+	// migration ends.
 	records, err := t.readRecords()
 	if err != nil || slices.ContainsFunc(records, func(r Record) bool { return r.Status != nil }) {
 		return false, err

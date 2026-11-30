@@ -229,7 +229,7 @@ func withConclusion(t Task, ls []string) []string {
 // task with no history has no section.
 func withStatusHistory(t Task, ls []string) []string {
 	history, unread := t.StatusHistory()
-	if errors.Is(unread, errNotMigrated) || unread == nil && len(history) == 0 {
+	if errors.Is(unread, errNotMigrated) || (unread == nil && len(history) == 0) {
 		return ls
 	}
 	section := []string{"## Status history"}

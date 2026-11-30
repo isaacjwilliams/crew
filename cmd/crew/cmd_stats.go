@@ -438,9 +438,10 @@ func anyChange(from, to Status) bool { return true }
 // withStatusLines adds the status lines a task dispatched before
 // Task.SetStatus lacks. Back then crew dispatch, crew followup and crew sync
 // changed the status without one, so each status line goes after the line the
-// command did write. crew migrate records the history it gives. crew stats can
-// stop using it after 2026-12-31: tasks merged before then are outside the
-// default 30 days by then.
+// command did write. crew stats can stop using it after 2026-12-31: tasks
+// merged before then are outside the default 30 days by then. crew migrate
+// records the history it gives, so it stays while a home may still migrate to
+// format 4.
 func withStatusLines(log []logEntry) []logEntry {
 	if !dispatchedBeforeSetStatus(log) {
 		return log
