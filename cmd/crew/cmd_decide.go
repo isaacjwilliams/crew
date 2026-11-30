@@ -165,8 +165,10 @@ func decisionLines(records []Record) []string {
 }
 
 // withDecisions is the task file's lines with its recorded decisions after
-// what's typed under Decisions. When crew can't read the records, the section
-// says why. A project not yet migrated has no decisions recorded.
+// what's typed under Decisions, saying crew doesn't count them yet: hand-over
+// and the automated review still read the typed lines alone. When crew can't
+// read the records, the section says why. A project not yet migrated has no
+// decisions recorded.
 func withDecisions(t Task, ls []string) []string {
 	records, unread := t.Records()
 	lines := decisionLines(records)
@@ -176,6 +178,8 @@ func withDecisions(t Task, ls []string) []string {
 	ls, _, end := placeSection(ls, decisionsHeading)
 	if unread != nil {
 		lines = []string{"crew can't read the decisions recorded: " + unread.Error()}
+	} else {
+		lines = slices.Insert(lines, 0, "", "Recorded with crew decide, which crew doesn't count yet:")
 	}
 	return slices.Concat(trimBlankEnd(ls[:end]), lines, []string{""}, ls[end:])
 }
@@ -207,8 +211,9 @@ func indented(l string) bool { return strings.HasPrefix(l, " ") || strings.HasPr
 
 // withUserChecks is the task file's lines with each recorded user check under
 // the criterion it covers, saying when it was recorded and why, and below the
-// criteria any that cover none, their criterion gone from the brief. When crew
-// can't read the records, the section says why.
+// criteria any that cover none. Each says crew doesn't count it yet: hand-over
+// still reads the criteria and the typed decisions alone. When crew can't read
+// the records, the section says why.
 func withUserChecks(t Task, ls []string) []string {
 	records, unread := t.Records()
 	covered, gone := userChecks(t.AcceptanceCriteria(), records)
@@ -230,7 +235,7 @@ func withUserChecks(t Task, ls []string) []string {
 	for i, l := range section {
 		out = append(out, l)
 		for _, r := range covered[criterionAt[i]] {
-			out = append(out, "  - User check, recorded "+stamp(r)+": "+r.UserCheck.Why)
+			out = append(out, "  - User check, recorded "+stamp(r)+", which crew doesn't count yet: "+r.UserCheck.Why)
 		}
 	}
 	if len(gone) > 0 {

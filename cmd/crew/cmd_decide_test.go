@@ -267,9 +267,10 @@ func TestShownTaskDecisionsAndUserChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "# A\n\n## Acceptance criteria\n<!-- One each. -->\n- one\n  and more of one\n  - nested, not a criterion\n" +
-		"  - User check, recorded 2026-11-25 10:00 by crew user-check: Needs a live session\n- two\n- three\n\n" +
+		"  - User check, recorded 2026-11-25 10:00 by crew user-check, which crew doesn't count yet: Needs a live session\n- two\n- three\n\n" +
 		"The user check recorded 2026-11-25 11:00 by crew user-check covers no criterion: no single criterion of the brief starts \"gone\".\n\n" +
-		"## Decisions\n<!-- Dated. -->\n- 2026-11-20 — Typed by hand (user)\n- 2026-11-25 — Keep the cache (user)\n" +
+		"## Decisions\n<!-- Dated. -->\n- 2026-11-20 — Typed by hand (user)\n\n" +
+		"Recorded with crew decide, which crew doesn't count yet:\n- 2026-11-25 — Keep the cache (user)\n" +
 		"- 2026-11-25 — Split the reader\n  over two lines (worker)\n\n## Log\n- x\n"
 	if got, err := shownTask(task.Path); err != nil || got != want {
 		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
@@ -279,7 +280,7 @@ func TestShownTaskDecisionsAndUserChecks(t *testing.T) {
 	if err := noSection.AddRecords(Record{ID: "aaaaaaaa", At: at, By: "crew decide", Decided: &Decided{"Keep it", "lead"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := shownTask(noSection.Path); got != "# B\n\n## Decisions\n- 2026-11-25 — Keep it (lead)\n\n## Log\n- x\n" {
+	if got, _ := shownTask(noSection.Path); got != "# B\n\n## Decisions\n\nRecorded with crew decide, which crew doesn't count yet:\n- 2026-11-25 — Keep it (lead)\n\n## Log\n- x\n" {
 		t.Errorf("shownTask of a task with decisions and no section = %q; want the section before Log", got)
 	}
 
