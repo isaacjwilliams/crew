@@ -66,6 +66,22 @@ func TestRecordedEvidenceReadsBackAsRecorded(t *testing.T) {
 	}
 }
 
+// A commit named relative to a checkout, such as HEAD, is the one the worker
+// has in the task's worktree, not the one the repo's own checkout has.
+func TestRecordEvidenceResolvesHEADInTheTaskWorktree(t *testing.T) {
+	f, task, sha := evidenceCrew(t)
+	if err := cmdRecordEvidence(f.Crew, []string{testTask, "1", "--on", "HEAD", "--ran", "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recordedEvidence(records)[1].Evidence.Commit; got != sha {
+		t.Errorf("--on HEAD recorded %s; want the worktree's HEAD, %s", got, sha)
+	}
+}
+
 // Evidence crew can't record is refused with what's wrong, and the ledger is
 // left as it was.
 func TestRecordEvidenceRefuses(t *testing.T) {

@@ -61,7 +61,12 @@ func cmdRecordEvidence(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	sha, err := branchCommit(p.Repo(), t.Branch(), on)
+	// The worker names the commit from its worktree, so HEAD means its HEAD.
+	checkout := p.Repo()
+	if wt := t.Worktree(); wt != "" && isDir(wt) {
+		checkout = wt
+	}
+	sha, err := branchCommit(checkout, t.Branch(), on)
 	if err != nil {
 		return err
 	}
@@ -82,19 +87,19 @@ func cmdRecordEvidence(c *Crew, args []string) error {
 	return nil
 }
 
-// branchCommit is the full SHA of the commit on names, which must be on the
-// task's branch, here or on origin: evidence shows the work the user would
-// merge.
-func branchCommit(repo, branch, on string) (string, error) {
-	sha, _ := git(repo, "rev-parse", "--verify", "--quiet", on+"^{commit}")
+// branchCommit is the full SHA of the commit on names in checkout, which must
+// be on the task's branch, here or on origin: evidence shows the work the user
+// would merge.
+func branchCommit(checkout, branch, on string) (string, error) {
+	sha, _ := git(checkout, "rev-parse", "--verify", "--quiet", on+"^{commit}")
 	if sha == "" {
-		return "", fail("%s isn't a commit in %s", on, repo)
+		return "", fail("%s isn't a commit in %s", on, checkout)
 	}
 	if branch == "" {
 		return "", fail("the task has no branch yet, so %s can't be on it", on)
 	}
 	for _, ref := range []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch} {
-		if gitOK(repo, "merge-base", "--is-ancestor", sha, ref) {
+		if gitOK(checkout, "merge-base", "--is-ancestor", sha, ref) {
 			return sha, nil
 		}
 	}
