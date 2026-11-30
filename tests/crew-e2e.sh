@@ -77,12 +77,27 @@ fill() { sed -i -e '/^## Goal$/a x' -e '/^## Acceptance criteria$/a - z' -e '/^#
 review() { sed -i "/^## Review rounds\$/i ### Automated review $2\\n${3:+$3\\n}" "$1"; }   # task-file review-number [record-line]
 clear_review() { sed -i '/^### Automated review 1$/,+1d' "$1"; }   # task-file: takes out what review wrote
 section() { awk -v h="$2" '$0==h {on=1; next} on && /^## / {exit} on' "$1"; }
-# The questions a task's records open, one a line: kind, who asked, who it waits on, red CI's
-# head, and whether a record settles it.
+# The questions a task's records open, one a line: kind, who asked, who it waits on (the user,
+# once it's handed on), red CI's head, and whether a record settles it.
 questions() {
-  jq -rs '[.[] | .answered.question // empty] as $settled | .[] | select(.question)
-    | [.question.kind, .question.asker, .question.for, .question.head // empty, if .id | IN($settled[]) then "settled" else "open" end] | join(" ")' \
+  jq -rs '[.[] | .answered.question // empty] as $settled | [.[] | .handed_on.question // empty] as $handed | .[] | select(.question)
+    | [.question.kind, .question.asker, if .id | IN($handed[]) then "user" else .question.for end, .question.head // empty,
+       if .id | IN($settled[]) then "settled" else "open" end] | join(" ")' \
     "${1%.md}.records.jsonl"
+}
+# The IDs of the questions the task's records leave open, oldest first; of one kind, if given.
+open_questions() {
+  jq -rs --arg k "${2:-}" '[.[] | .answered.question // empty] as $settled
+    | .[] | select(.question and ($k == "" or .question.kind == $k) and (.id | IN($settled[]) | not)) | .id' "${1%.md}.records.jsonl"
+}
+# The ID of the last question of a kind that the task's records leave open.
+open_question() { open_questions "$1" "$2" | tail -n 1; }
+# Settles every question the task's records leave open with crew answer, as a lead passing on the user's answers does.
+answer_all() {
+  local id
+  for id in $(open_questions "$1"); do
+    crew answer "$1" "$id" "${2:-Answered.}" >/dev/null
+  done
 }
 # What a worker does before its hand-over: it records the evidence for each acceptance
 # criterion, on its branch as it is now, here or on origin. Recording it again names
@@ -1288,7 +1303,7 @@ ci() {  # head name:conclusion…: the PR's head commit and its check runs; a co
     jq -cn --arg n "${c%%:*}" --arg c "${c#*:}" '{__typename: "CheckRun", name: $n} + if $c == "-" then {status: "IN_PROGRESS"} else {status: "COMPLETED", conclusion: $c} end'
   done | jq -cs . >"$HOME/gh-pr-checks"
 }
-sed -i '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$F13"   # the user has answered them
+answer_all "$F13"   # the user has answered them
 setstate "done" null; crew set 13 status working; n=$(resumes)
 ci aaaa1111ffff test:FAILURE lint:SUCCESS docs:SKIPPED
 out=$(crew tick 2>/dev/null)
@@ -1318,10 +1333,10 @@ check "crew followup won't resume the worker of an abandoned task, or rebuild it
 crew set 13 worktree "$WT13"; crew set 13 status working; hand_over 13
 # Only crew ci-fix asks for headRefOid, so the hook leaves crew sync's read alone.
 printf '#!/bin/sh\ncase "$*" in *headRefOid*) crew set 13 status abandoned ;; esac\n' >"$HOME/gh-pr-view-hook"; chmod +x "$HOME/gh-pr-view-hook"
-sed -i '/^## Open questions$/a - [ ] Euros or pounds?' "$F13"
+EU=$(crew ask 13 "Euros or pounds?")
 crew tick >/dev/null 2>&1
 check "a task abandoned during a tick isn't marked needs-input by it" '[[ $(crew get 13 status) == abandoned ]]'
-rm "$HOME/gh-pr-view-hook"; sed -i '/^- \[ \] Euros or pounds?$/d' "$F13"; crew set 13 status working; hand_over 13
+rm "$HOME/gh-pr-view-hook"; crew set 13 status working; crew answer 13 "$EU" "Euros." >/dev/null; hand_over 13
 echo CLOSED >"$HOME/gh-pr-state"
 out=$(crew tick 2>/dev/null); byhand=$(crew ci-fix 13)
 check "red CI on a PR closed without merging is left alone, by tick and by hand" '[[ -z $out && $byhand == *"PR #12 is closed"* && $(crew get 13 pr_state) == closed && $(crew get 13 status) == pr-open && $(crew get 13 review_rounds) == 9 ]]'
@@ -1329,10 +1344,10 @@ echo OPEN >"$HOME/gh-pr-state"
 crew tick >/dev/null 2>&1; setstate "done" null; hand_over 13; ci cccc3333ffff test:FAILURE lint:FAILURE
 out=$(crew tick 2>/dev/null)
 check "past MAX_CI_FIXES CI rounds, red CI on a new head is a question for you, not a round" '[[ $out == *"013-tick-routing: CI still red after 2 CI rounds the branch caused, for you"* && $out == *"waiting on you (1 open question(s))"* && $(crew get 13 review_rounds) == 10 && $(crew get 13 status) == needs-input ]] && [[ $(section "$F13" "## Open questions") == *"- [ ] CI is still red on cccc333 after 2 CI rounds the branch caused (MAX_CI_FIXES=2): test, lint. Look at it yourself, or tell the worker to try again."* ]]'
-hand_over 13; sed -i 's/^- \[ \] CI is still red/- [x] CI is still red/' "$F13"
-out=$(crew tick 2>/dev/null)
-check "that question is asked once, though its head stays red" '[[ -z $out && $(grep -c "CI is still red on cccc333" "$F13") == 1 && $(questions "$F13" | grep -c "^red-ci ") == 1 ]]'
 check "it is a question record: crew's, on that head, waiting on the user" '[[ $(questions "$F13" | grep "^red-ci ") == "red-ci crew user cccc333 open" ]]'
+hand_over 13; crew answer 13 "$(open_question "$F13" red-ci)" "Leave it red for now." >/dev/null
+out=$(crew tick 2>/dev/null)
+check "that question is asked once, though its head stays red" '[[ -z $out && $(grep -c "CI is still red on cccc333" "$F13") == 1 && $(questions "$F13" | grep "^red-ci ") == "red-ci crew user cccc333 settled" ]]'
 out=$(crew ci-fix 13); code=$?
 check "crew ci-fix by hand says why it does nothing, and exits 3" '[[ $out == *"the red CI on cccc333 is reported already"* && $code == 3 ]]'
 # The worker's comment on why CI was red: one for each commit the task file reports.
@@ -1360,7 +1375,7 @@ setstate "done" null
 base_moves() {  # another PR merges into main on origin; prints main's new short SHA
   git -C "$SB/webapp" commit -q --allow-empty -m "Another PR" && git -C "$SB/webapp" push -q && git -C "$SB/webapp" rev-parse --short=7 HEAD
 }
-sed -i '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$F13"   # the user has answered them
+answer_all "$F13"   # the user has answered them
 crew set 13 status working; n=$(resumes); r=$(crew get 13 review_rounds)
 echo CONFLICTING >"$HOME/gh-pr-mergeable"; echo main >"$HOME/gh-pr-base-12"; B1=$(base_moves)
 out=$(crew tick 2>/dev/null); byhand=$(crew catch-up 13); code=$?
@@ -1432,9 +1447,9 @@ rm -f "$HOME/.claude/projects/stub/$s13.jsonl"
 # it's being worked on, and asks the lead when that doesn't move the task. Task 13's
 # review rounds warn on every tick, so these checks read only what tick prints.
 WT13=$(crew get 13 worktree); STUB=$HOME/.claude/projects/stub
-NUDGE="Your last turn ended while this task's status still says you're working on it. If you're waiting on an answer, record it under Open questions and set the task's status to needs-input. If you started a sub-agent or a background command, check whether it has finished before you rely on its result. Then carry on from your last step."
+NUDGE="Your last turn ended while this task's status still says you're working on it. If you're waiting on an answer, ask it with crew ask and set the task's status to needs-input. If you started a sub-agent or a background command, check whether it has finished before you rely on its result. Then carry on from your last step."
 head13() { git -C "$WT13" rev-parse HEAD | cut -c1-7; }
-answer13() { sed -i '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$F13"; }
+answer13() { answer_all "$F13"; }
 asked13() { section "$F13" "## Open questions" | grep '^- \[ \]'; }
 quiet() { touch -d '20 minutes ago' "$STUB/$(crew get "$1" worker_session).jsonl"; }  # task: its transcript, 20 minutes ago
 stall() {  # task state pid [status]: the task's worker so, its last turn ended 20 minutes ago
@@ -1467,8 +1482,8 @@ settled13() { section "$F13" "## Open questions" | grep -c "^- \[x\] Its worker'
 SETTLED="013-tick-routing: its worker moved on; nudge question settled"
 ask13() { work "$WT13" "ask$((++ASKS)).txt"; stall13 "done" null; crew tick >/dev/null 2>&1; stall13 "done" null; crew tick >/dev/null 2>&1
   [[ $(crew get 13 status) == needs-input && $(asked13 | wc -l) == 1 ]]; }
-sed -i '/^## Open questions$/a - [ ] Which way? A or B.' "$F13"
-sed -i '/^## Open questions$/a - [ ] CI still red on abc1234, for you' "$F13"
+crew ask 13 "Which way? A or B." >/dev/null
+sed -i '/^## Open questions$/a - [ ] CI still red on abc1234, for you' "$F13"   # typed, as before crew kept records
 comment 140 bob COLLABORATOR "Why not B?" >"$HOME/gh-more-comments"; crew set 13 feedback_since 2026-09-25T21:35:00Z
 crew feedback 13 >/dev/null; rm "$HOME/gh-more-comments"
 work "$WT13" settle1.txt; out=$(crew tick 2>/dev/null)
@@ -1479,10 +1494,11 @@ check "its record says the nudge question is settled, and the collaborator's is 
 # under pattern n: in crew show 13's Open questions, the n lines under the last line that matches pattern
 under() { section <(crew show 13) "## Open questions" | grep -A"$2" -- "$1" | tail -n "$2"; }
 nudge=$(under "^- \[x\] Its worker's turn ended mid-task.* Settled: new commit $(head13)" 2); bob=$(under "^  > Why not B?$" 1)
-check "crew show gives each question's record under its item: the nudge question settled and how, bob's comment waiting on the user, and a line with no record as written" \
+check "crew show gives each question's record under its item: the nudge question settled and how, bob's comment waiting on the user, the worker's question, and a line with no record as written" \
   '[[ $nudge == "  - stalled worker from crew, opened "*" by crew nudge$NL  - settled "*" by crew settle: The worker moved on: new commit $(head13)." &&
-     $bob == "  - PR comment from @bob, opened "*" by crew feedback; waits on the user" && $(under "^- \[ \] Which way? A or B\.$" 1) != "  - "* ]]'
-answer13; bob=$(under "^  > Why not B?$" 1)
+     $bob == "  - PR comment from @bob, opened "*" by crew feedback; waits on the user" &&
+     $(under "^- \[ \] Which way? A or B\. (question [0-9a-f]\{8\})$" 1) == "  - question from the worker, opened "*" by crew ask; waits on the user" && $(under "^- \[ \] CI still red on abc1234, for you$" 1) != "  - "* ]]'
+sed -i -e '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$F13"; bob=$(under "^  > Why not B?$" 1)
 check "once the lead ticks bob's question by hand, crew show gives it as settled, not waiting" '[[ $bob == "  - PR comment from @bob, opened "*" by crew feedback; settled: its item was ticked by hand" ]]'
 crew followup 13 --note "Leave B for now." >/dev/null 2>&1; out=$(crew tick 2>/dev/null)
 check "and the lead's followup puts the task back in its worker's turn, with no question counted by tick" '[[ $(crew get 13 status) == working && $out != *"waiting on you"* ]]'
@@ -1552,9 +1568,9 @@ out=$(crew tick 2>/dev/null); byhand=$(crew nudge 13 2>&1); st=$?
 check "nothing is nudged while the project is paused, by tick or by hand; tick holds it back, saying why" '[[ $out == "013-tick-routing: a nudge waits: $(basename "$PD") is paused" && $byhand == *"crew resume --project $(basename "$PD")"* && $st == 4 && $(resumes) == "$n" ]]'
 check "a lead hears the nudge a pause holds back" '[[ $(prompt held) == *"$HELD"*"$NL- $PJ: 013-tick-routing: a nudge waits: $PJ is paused"* ]]'
 crew resume --project "$(basename "$PD")" >/dev/null
-sed -i '/^## Open questions$/a - [ ] Which way? A or B.' "$F13"
+crew ask 13 "Which way? A or B." >/dev/null
 out=$(crew tick 2>/dev/null)
-check "nothing is nudged when the task has an unchecked Open question: it waits on you" '[[ $out == "013-tick-routing: waiting on you (1 open question(s))" && $(resumes) == "$n" ]]'
+check "nothing is nudged when the worker has asked a question: tick marks the task needs-input, as it waits on you" '[[ $out == "013-tick-routing: waiting on you (1 open question(s))" && $(resumes) == "$n" && $(crew get 13 status) == needs-input ]]'
 answer13; out=$(crew tick 2>/dev/null)
 check "nor while it's needs-input" '[[ -z $out && $(resumes) == "$n" ]]'
 record_evidence 13; hand_over 13; out=$(crew tick 2>/dev/null)
@@ -1562,7 +1578,7 @@ check "nor once it's pr-open" '[[ -z $out && $(resumes) == "$n" ]]'
 # The user takes a worker's split: the lead relays it, and the worker leaves the task to
 # the lead, as implementer.md's "split as proposed" says.
 crew set 13 status working; crew followup 13 --note "Split as proposed." >/dev/null 2>&1; n=$(resumes)
-sed -i '/^## Open questions$/a - [ ] Split as proposed: open the pieces as tasks and abandon this one.' "$F13"; crew set 13 status needs-input; stall13 "done" null
+crew ask 13 "Split as proposed: open the pieces as tasks and abandon this one." >/dev/null; crew set 13 status needs-input; stall13 "done" null
 out=$(crew tick 2>/dev/null)
 check "a worker whose split the user took isn't told to carry on" '[[ -z $out && $(resumes) == "$n" && $(crew get 13 status) == needs-input ]]'
 answer13; crew set 13 status working; work "$WT13" nudge6.txt; stall13 "done" null
@@ -1823,7 +1839,7 @@ crew set "$FA" status abandoned >/dev/null
 FB=$(crew new "Busy when its parent moved" --branch busy-child --on "$(tid "$FP")"); fill "$FB"; crew ready "$FB" >/dev/null; setstate "done" null; crew dispatch "$FB" >/dev/null
 FE=$(crew new "Asking when its parent moved" --branch asking-child --on "$(tid "$FP")"); fill "$FE"; crew ready "$FE" >/dev/null; setstate "done" null; crew dispatch "$FE" >/dev/null
 first_run "$FB" 63; first_run "$FE" 66
-sed -i '/^## Open questions$/a - [ ] Which way? A or B.' "$FE"; crew set "$FE" status needs-input
+crew ask "$FE" "Which way? A or B." >/dev/null; crew set "$FE" status needs-input
 work "$WTP" p3.txt; setstate working 4242 busy; n=$(launches)
 out=$(crew tick 2>&1)
 check "tick sends a busy first run nothing when its parent moves, and says its worker rebases it" \
@@ -1837,7 +1853,7 @@ check "a hand-over refused for a stale review hands over after a new one" \
 setstate "done" null; out=$(crew tick 2>&1); byhand=$(crew restack "$FE" 2>&1); st=$?
 check "a needs-input first run gets no restack from tick or by hand, which say who rebases it" \
   '[[ $out == *"$(tid "$FE"): restack ($(tid "$FP") moved) isn'"'"'t crew'"'"'s to send"* && $(restacks_of "$FE") == 0 && $st == 4 && $byhand == *"$(tid "$FE") hasn'"'"'t been handed over: its own worker moves its branch and PR before its first hand-over; crew check-base and crew hand-over tell it how"* ]]'
-sed -i '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$FE"; n=$(fresh_launches); r=$(resumes_of "$FE")
+answer_all "$FE" "A."; n=$(fresh_launches); r=$(resumes_of "$FE")
 crew followup "$FE" --note "A." >/dev/null 2>&1; crew set "$FE" status working
 out=$(crew hand-over "$FE" 2>&1); run_given "$(crew get "$FE" worktree)" "$out"; ranged_review "$FE" 2
 check "once answered, it reaches pr-open on the parent's tip with the answer's followup the only one sent" \
@@ -1968,8 +1984,8 @@ GT2=$(crew new "Season standings" --goal 1); T2=$(basename "$GT2" .md)
 NG=$(crew new "Not in a goal"); fill "$NG"; crew ready "$NG" >/dev/null
 check "new --goal makes the task one of the goal's" '[[ $(crew get "$GT1" goal) == "$G" && -z $(crew get "$NG" goal) ]]'
 check "new --goal refuses a goal that doesn't exist" '! crew new "Stray" --goal 9 2>/dev/null'
-sed -i '/^## Open questions$/a - [ ] Add a standings table? It needs a migration. I recommend yes.' "$GT2"
-check "status lists a goal's drafts with open questions under parked, and the rest under planning" '[[ $(crew status) == *"goal $G"*"running"*"0 of 2 task(s) merged, 0/3 in flight$NL    parked$NL         $T2"*"draft"*"1 open question(s)$NL    planning$NL         $T1"* ]]'
+crew ask "$GT2" "Add a standings table? It needs a migration. I recommend yes." >/dev/null
+check "status lists a goal's draft its goal lead parked with crew ask under parked, and the rest under planning" '[[ $(questions "$GT2") == "parked goal-lead user open" && $(crew status) == *"goal $G"*"running"*"0 of 2 task(s) merged, 0/3 in flight$NL    parked$NL         $T2"*"draft"*"1 open question(s)$NL    planning$NL         $T1"* ]]'
 fill "$GT1"; crew ready "$GT1" >/dev/null
 crew goal cap 1 0 >/dev/null; prompt held >/dev/null
 out=$(crew tick 2>&1)
@@ -2024,12 +2040,16 @@ check "crew opens them on the goal task as question records for the user" \
 setstate "done" null; n=$(resumes)
 out=$(crew tick 2>&1)
 check "a collaborator's comment and red CI past MAX_CI_FIXES on a goal task aren't sent to the goal lead" '[[ $out != *"goal $G"* && $(resumes) == "$n" ]]'
-sed -i '/^## Open questions$/a - [ ] Which header style? A or B. I recommend A.' "$GT1"
+HQ=$(crew ask "$GT1" "Which header style? A or B. I recommend A.")
 out=$(crew tick 2>&1)
 check "tick sends a goal task's worker question to the goal lead" '[[ $out == *"goal $G: input sent to its goal lead"* && $(last_launch) == "claude --resume $(gget "$GF" lead_session) --bg New input for goal $G"*"$T1: its worker has asked something"* && $(resumes) == $((n + 1)) ]]'
 setstate "done" null
 out=$(crew tick 2>&1)
-check "a question the goal lead has already been sent isn't sent again" '[[ $out != *"goal $G"* && $(resumes) == $((n + 1)) ]]'
+check "a question the goal lead has already been sent isn't sent again" '[[ $out != *"goal $G"* && $(resumes) == $((n + 1)) && $(questions "$GT1" | tail -1) == "worker worker goal-lead open" ]]'
+out=$(crew hand-on "$GT1" "$HQ" "The header style is a brand call."); setstate "done" null
+check "the goal lead hands it on to the user with crew hand-on, logging why, and tick doesn't send it to the goal lead again" \
+  '[[ $out == "handed $HQ on to the user" && $(questions "$GT1" | tail -1) == "worker worker user open" && $(tail -1 "$GT1") == *" — For the user: The header style is a brand call." &&
+     $(crew tick 2>&1) != *"goal $G"* && $(resumes) == $((n + 1)) && $(crew get "$GT1" status) == needs-input ]]'
 setstate working 4242
 out=$(crew goal note 1 "Use style B for the header" 2>&1)
 check "a note to a busy goal lead is recorded and waits" '[[ $out == *"crew tick passes it to the goal lead"* && $(section "$GF" "## Decisions") == *"from the user: Use style B for the header"* && $(gget "$GF" unsent_notes) == 1 ]]'
@@ -2082,14 +2102,21 @@ out=$(crew goal note 1 "Keep the logo small" 2>&1)
 check "a goal followup after agents/lead.md changes starts the goal lead fresh: it follows the lead's intake" \
   '[[ $out == *"input sent to its goal lead (fresh: its instructions or settings changed)"* ]]'
 git -C "$L" checkout -q -- agents; install_agents; GJ=$(gget "$GF" lead_job)
+# A goal task whose worker's question the goal lead handed on to the user a day ago, then merged.
+GW=$(crew new "Season badges" --goal 1); crew set "$GW" status working; crew set "$GW" status needs-input
+crew hand-on "$GW" "$(crew ask "$GW" "Gold or silver badges?")" "Badge colours are a brand call." >/dev/null
+sed -i "s/^- [0-9-]* [0-9:]* — \(For the user: Badge colours\)/- $(date -d yesterday '+%Y-%m-%d %H:%M') — \1/" "$GW"
+crew set "$GW" status merged
 crew set "$GT1" status merged; crew set "$GT2" status abandoned; setstate "done" null
 out=$(crew tick 2>&1)
 check "tick closes a goal once every task is finished, removing its goal lead and checkout" '[[ $out == *"goal $G: done"* && $(gget "$GF" status) == done && ! -d $CO && -z $(gget "$GF" checkout) ]] && grep -qx "claude rm $GJ" "$HOME/claude-calls.log"'
 # The collaborator's comment and red CI on $T1 waited on the user from when crew logged them
 # (moved a day back here) until it merged; its goal lead's nudge question didn't.
 sed -i "s/^- [0-9-]* [0-9:]* — \(.*recorded under Open questions for the user\)$/- $(date -d yesterday '+%Y-%m-%d %H:%M') — \1/" "$GT1"
+stats=$(crew stats --project "$PJ" --since 2000-01-01)
 check "crew stats counts a goal task's collaborator and red CI questions as time waiting on the user" \
-  '[[ $(crew stats --project "$PJ" --since 2000-01-01 | awk -v t="$T1" '"'"'$1 == t {print $6}'"'"') == 24h ]]'
+  '[[ $(awk -v t="$T1" '"'"'$1 == t {print $6}'"'"' <<<"$stats") == 24h ]]'
+check "and a worker's question its goal lead handed on, from the hand-on" '[[ $(awk -v t="$(basename "$GW" .md)" '"'"'$1 == t {print $6}'"'"' <<<"$stats") == 24h ]]'
 out=$(crew goal note 1 "Pick up the new cards" 2>&1)
 check "a note reopens a done goal, in a fresh checkout" '[[ $out == *"input sent to its goal lead"* && $(gget "$GF" status) == running && -d $CO ]]'
 GT3=$(crew new "Season footer" --goal 1); fill "$GT3"; crew ready "$GT3" >/dev/null
@@ -2195,7 +2222,7 @@ st=$(crew status)
 check "status doesn't call a goal under its max_in_flight full" '[[ $st == *"goal $G5"*"2/3 in flight"$'"'"'\n'"'"'"    in flight"* && $st != *"in flight: full"* ]]'
 check "status numbers a ready task stacked on one in flight in next, on its parent and not after it" '[[ $(grep -c "$(basename "$SK" .md)" <<<"$st") == 1 && $(heading "$st" "next, in dispatch order" | head -1) == "      1  $(basename "$SK" .md)"*"on $(num "$SN")" ]]'
 check "status shows the first 5 tasks that can go next, and how many more there are" '[[ $(heading "$st" "next, in dispatch order" | grep -c "^      [1-5]  ") == 5 && $(heading "$st" "next, in dispatch order" | tail -1) == "      … (1 more)" ]]'
-SQ=$(crew new "Groups question on the sixth" --goal "$GF5" --on "$SL"); sed -i '/^## Open questions$/a - [ ] Which way? I recommend this one.' "$SQ"
+SQ=$(crew new "Groups question on the sixth" --goal "$GF5" --on "$SL"); crew ask "$SQ" "Which way? I recommend this one." >/dev/null
 st=$(crew status)
 check "status still lists a task past the first 5 that has a question in its stack, with its number" '[[ $(heading "$st" "next, in dispatch order" | grep -A1 "^      6  $(basename "$SL" .md)" | tail -1) == "        └ $(num "$SQ")"*"1 open question(s)" && $(heading "$st" "next, in dispatch order") != *"more)"* ]]'
 crew set "$SQ" status abandoned
@@ -2252,10 +2279,10 @@ sed -i '/^MAX_WORKERS=x$/d' "$PE"; crew goal cap "$GF5" 3 >/dev/null
 # nothing to ask fold into a count.
 OR=$(crew new "Outside ready"); fill "$OR"; crew ready "$OR" >/dev/null
 crew new "Outside draft one" >/dev/null; crew new "Outside draft two" >/dev/null
-OQ=$(crew new "Outside question"); sed -i '/^## Open questions$/a - [ ] Which way? I recommend this one.' "$OQ"
+OQ=$(crew new "Outside question"); crew ask "$OQ" "Which way? I recommend this one." >/dev/null
 st=$(crew status)
 check "status says a ready task outside a goal is dispatched by hand" '[[ $(row "$(basename "$OR" .md)") == *"ready"*"dispatch by hand" ]]'
-check "status folds drafts outside a goal into a count, and lists one with an open question" '[[ $st == *$'"'"'\n'"'"'"  2 draft(s)  (crew list --project $(basename "$PD") --status draft)"* && $st != *"outside-draft"* && $(row "$(basename "$OQ" .md)") == *"draft"*"1 open question(s)"* ]]'
+check "status folds drafts outside a goal into a count, and lists one the lead parked with crew ask" '[[ $(questions "$OQ") == "parked lead user open" && $st == *$'"'"'\n'"'"'"  2 draft(s)  (crew list --project $(basename "$PD") --status draft)"* && $st != *"outside-draft"* && $(row "$(basename "$OQ" .md)") == *"draft"*"1 open question(s)"* ]]'
 check "status says when the workers running have reached MAX_WORKERS" 'echo "MAX_WORKERS=0" >>"$L/config/crew.env" && st=$(crew status) && [[ $(head -1 <<<"$st") == "workers running: "*"/0: full, nothing dispatches" && $st == *"$NL$(basename "$PD")  workers full (MAX_WORKERS 0 here)$NL"* ]]'
 sed -i '/^MAX_WORKERS=0$/d' "$L/config/crew.env"
 crew goal abandon "$GF5" >/dev/null 2>&1; crew goal abandon "$GF6" >/dev/null 2>&1
@@ -2493,7 +2520,7 @@ check "status folds a stack whose middle draft has a done and an abandoned spike
   '[[ $st == *"  3 draft(s)"* &&  $st != *"$(basename "$FS_TOP" .md)"* && $st != *"$(basename "$FS_MID" .md)"* && $st != *"$(basename "$FS_END" .md)"* ]]'
 stack3 FU; FUS=$(crew new "FU spike" --kind spike --informs "$(num "$FU_MID")"); crew set "$FUS" status working
 stack3 FI; crew to-learn "$FI_MID" "Will it fit?" >/dev/null
-stack3 FQ; sed -i '/^## Open questions$/a - [ ] Which way?' "$FQ_MID"
+stack3 FQ; crew ask "$FQ_MID" "Which way?" >/dev/null
 FQS=$(crew new "FQ spike" --kind spike --informs "$(num "$FQ_MID")"); sed -i "s/^status: .*/status: done/" "$FQS"
 st=$(crew status)
 check "status lists a stack in full when its middle draft has an unfinished spike, an open item or an open question" \
@@ -2557,6 +2584,55 @@ check "status shows the problem on that draft's row and still lists every other 
 sh=$(shown "$BT")
 check "show says the records can't be read, in place of the items" '[[ $sh == *"crew can'"'"'t read the items still to learn: $BTI.records.jsonl:3: not a record crew can read"* && $sh != *"- [x] Q?"* ]]'
 crew set "$BT" status abandoned
+# Questions through crew: crew ask opens one, crew hand-on leaves one for the user, and
+# crew answer settles one, each writing a record that names the question. crew opens
+# questions of its own too: AQ's worker stalls twice, and crew asks the lead about it.
+askstate=$(cat "$HOME/gh-pr-state" 2>/dev/null); echo OPEN >"$HOME/gh-pr-state"
+AQ=$(pr_task "Asking through crew"); AQI=$(basename "$AQ" .md); AR=${AQ%.md}.records.jsonl
+stall "$AQ" "done" null; crew tick >/dev/null 2>&1; stall "$AQ" "done" null; crew tick >/dev/null 2>&1
+NQ=$(open_question "$AQ" nudge)
+A1=$(crew ask "$AQ" "Which currency? Euros or pounds. I recommend euros.")
+A2=$(crew ask "$AQ" --split $'Split it in two?\n1. The model.\n2. The view.')
+check "crew ask opens a worker's question and a split proposal outside a goal for the user, prints each one's ID, and commits each" \
+  '[[ $A1 =~ ^[0-9a-f]{8}$ && $A2 =~ ^[0-9a-f]{8}$ && $(questions "$AQ") == "nudge crew lead open${NL}worker worker user open${NL}split worker user open" &&
+     $(git -C "$L" log -1 --format=%s) == "ask $AQI" && $(section "$AQ" "## Open questions" | grep -c "^- \[ \] .*(question [0-9a-f]\{8\})$") == 3 ]]'
+o1=$(crew hand-on "$AQ" "$NQ" "Only you can say whether to bring a fresh worker."); o2=$(crew answer "$AQ" "$A1" "Euros.")
+check "hand-on leaves crew's question for the user and answer settles the worker's: the records say which are open and who each waits on" \
+  '[[ $o1 == "handed $NQ on to the user" && $o2 == "settled $A1; 2 question(s) still open" &&
+     $(questions "$AQ") == "nudge crew user open${NL}worker worker user settled${NL}split worker user open" && $(git -C "$L" log -1 --format=%s) == "answer $AQI" ]]'
+sh=$(crew show "$AQ" | awk '$0=="## Open questions" {on=1; next} on && /^## / {exit} on')
+check "crew show gives the handed-on question as waiting on the user, with why, and the settled one ticked, with its answer" \
+  'has "^  - stalled worker from crew, opened .* by crew nudge; waits on the user$" && has "^  - handed on to the user $(date +%F) [0-9:]{5} by crew hand-on: Only you can say whether to bring a fresh worker\.$" &&
+   has "^- \[x\] Which currency\? Euros or pounds\. I recommend euros\. \(question $A1\)$" && has "^  - settled $(date +%F) [0-9:]{5} by crew answer: Euros\.$" &&
+   has "^- \[ \] Split it in two\? \(question $A2\)$" && has "^  1\. The model\.$" && has "^  - split proposal from the worker, opened .* by crew ask; waits on the user$"'
+head=$(git -C "$L" rev-parse HEAD); sum=$(cat "$AR" "$AQ" | cksum)
+unchanged() { [[ $(git -C "$L" rev-parse HEAD) == "$head" && $(cat "$AR" "$AQ" | cksum) == "$sum" ]]; }
+o1=$(crew ask "$AQ" $' \n ' 2>&1); r1=$?
+check "ask refuses an empty question, changing nothing" '((r1 == 1)) && [[ $o1 == "crew: say what the question is" ]] && unchanged'
+o1=$(crew hand-on "$AQ" deadbeef "Why." 2>&1); r1=$?; o2=$(crew answer "$AQ" deadbeef "A." 2>&1); r2=$?
+check "hand-on and answer refuse a question the task doesn't have, naming it, and change nothing" \
+  '((r1 == 1 && r2 == 1)) && [[ $o1 == "crew: $AQI has no question deadbeef (crew show $AQI lists them)" && $o2 == "$o1" ]] && unchanged'
+o1=$(crew hand-on "$AQ" "$A1" "Why." 2>&1); r1=$?; o2=$(crew answer "$AQ" "$A1" "Pounds." 2>&1); r2=$?
+check "hand-on and answer refuse a question already settled, saying when, and change nothing" \
+  '((r1 == 1 && r2 == 1)) && [[ $o1 == "crew: $A1 is already settled, on $(date +%F) "* && $o2 == "$o1" ]] && unchanged'
+o1=$(crew hand-on "$AQ" "$NQ" "Again." 2>&1); r1=$?; o2=$(crew hand-on "$AQ" "$A2" " " 2>&1); r2=$?; o3=$(crew answer "$AQ" "$A2" " " 2>&1); r3=$?
+check "hand-on refuses a question that already waits on the user and an empty why, answer an empty answer, and none changes anything" \
+  '((r1 == 1 && r2 == 1 && r3 == 1)) && [[ $o1 == "crew: $NQ already waits on the user" && $o2 == "crew: say why $A2 is the user'"'"'s to answer" && $o3 == "crew: give the answer that settles $A2" ]] && unchanged'
+AD=$(crew new "Asked on a draft"); crew set "$AD" status abandoned; ADI=$(basename "$AD" .md)
+o1=$(crew ask "$AD" "Too late?" 2>&1); r1=$?; crew set "$AD" status draft; o2=$(crew ask "$AD" --split "Split it?" 2>&1); r2=$?
+check "ask refuses a finished task, and a split proposal on a draft, saying why and recording nothing" \
+  '((r1 == 1 && r2 == 1)) && [[ $o1 == "crew: $ADI is '"'"'abandoned'"'"': a question is asked on a draft, to park it, or by the worker of a task in flight" && $o2 == "crew: $ADI is a draft: only a worker proposes to split its branch" && ! -e ${AD%.md}.records.jsonl ]]'
+crew set "$AD" status abandoned
+sed -i 's/^status: .*/status: pr-open/' "$AQ"; st=$(crew status 2>/dev/null)
+check "while the questions are open, status's merge check counts them" '[[ $(row "$AQI") == *"not yet: "*"2 open question(s)"* ]]'
+answer_all "$AQ" "Euros, and split it."; st=$(crew status 2>/dev/null)
+check "once they're settled, it counts none" '[[ $(row "$AQI") != *"open question(s)"* ]]'
+sed -i 's/^status: .*/status: needs-input/' "$AQ"; setstate "done" null
+crew followup "$AQ" --note "Euros, and split it." >/dev/null 2>&1; out=$(crew tick 2>&1)
+check "and the lead's followup with the answer puts the task back in its worker's turn, with no question counted by tick" '[[ $(crew get "$AQ" status) == working && $out != *"$AQI: waiting on you"* ]]'
+crew set "$AQ" status abandoned
+if [[ -n $askstate ]]; then echo "$askstate" >"$HOME/gh-pr-state"; else rm "$HOME/gh-pr-state"; fi
+
 # Until crew migrate, a project's records lack the items its task files still hold
 # as checkboxes, and the memory suggestions its memory-suggestions.md holds, so
 # crew refuses to read them rather than count none.
@@ -2585,6 +2661,9 @@ check "in a project not yet migrated, feedback, ci-fix and nudge refuse to open 
 check "and they lose nothing: no question line or record, the comments not marked read, the red head not reported, the worker's status as it was" \
   '[[ -z $(section "$QP" "## Open questions" | grep "^- \[") && -z $(section "$QN" "## Open questions" | grep "^- \[") && ! -e ${QP%.md}.records.jsonl && ! -e ${QN%.md}.records.jsonl &&
      $(crew get "$QP" feedback_since) == 2026-09-25T21:35:00Z && $(crew get "$QP" status) == pr-open && $(crew get "$QN" status) == working ]] && ! grep -q cccc333 "$QP"'
+out=$(crew ask "$UT" "Which way?" 2>&1); r1=$?
+check "in a project not yet migrated, ask refuses to open a question, naming crew migrate, and records nothing" \
+  '((r1 == 1)) && [[ $out == "crew: can'"'"'t open a question on $UTI: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && ! -e ${UT%.md}.records.jsonl && -z $(section "$UT" "## Open questions" | grep "^- \[") ]]'
 out=$(crew ready "$UT" 2>&1); r1=$?; st=$(crew status)
 check "in a project not yet migrated, ready refuses a draft rather than count its items as none, and status says to migrate" \
   '((r1 == 1)) && [[ $out == "crew: can'"'"'t read what $UTI still has to learn: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$UT" status) == draft && $(row "$UTI") == *"run crew migrate"* ]]'
@@ -2731,7 +2810,7 @@ git init -q --bare "$SB/shop.git"; git clone -q "$SB/shop.git" "$SB/shop" 2>/dev
 (cd "$SB/shop" && echo "# Conventions" >AGENTS.md && git add -A && git commit -qm init && git push -q -u origin main && git remote set-head origin main && crew project add >/dev/null)
 P2=$(cd "$SB/shop" && crew config PROJECT)
 S1=$(crew new "Shop checkout" --project "$P2")
-QT=$(crew new "Which currency" --project "$PJ"); sed -i '/^## Open questions$/a - [ ] Euros or pounds?' "$QT"
+QT=$(crew new "Which currency" --project "$PJ"); crew ask "$QT" "Euros or pounds?" >/dev/null
 out=$(cd "$HOME" && crew status)
 check "outside a repo, status shows every project" '[[ $out == *"$NL$PJ$NL"* && $out == *"$NL$P2$NL"* && $out != *"other projects"* ]]'
 out=$(cd "$HOME" && crew find 1 2>&1)
