@@ -328,6 +328,7 @@ func cmdFeedback(c *Crew, args []string) error {
 		for _, r := range rs {
 			asked = append(asked, r.questionItem()...)
 		}
+		t.Log(fmt.Sprintf("%d collaborator comment(s) %s", len(questions), recordedForTheUser))
 	}
 	var n int
 	var round string
@@ -340,9 +341,6 @@ func cmdFeedback(c *Crew, args []string) error {
 			msg += ", with a request for another automated review"
 		}
 		t.Log(msg)
-	}
-	if len(questions) > 0 {
-		t.Log(fmt.Sprintf("%d collaborator comment(s) %s", len(questions), recordedForTheUser))
 	}
 	t.Set("pr", pr)
 	t.Set("feedback_since", stamp)
