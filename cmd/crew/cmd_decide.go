@@ -66,6 +66,9 @@ func cmdUserCheck(c *Crew, args []string) error {
 	if err != nil || n < 1 || n > len(criteria) {
 		return fail("%s has no criterion %s: its Acceptance criteria has %d '- ' item(s)", t.ID(), args[1], len(criteria))
 	}
+	if criterionNumber(criteria, criteria[n-1]) != n {
+		return fail("another criterion of %s starts as criterion %d does, \"%s\": reword one, so a user check can tell them apart", t.ID(), n, criteria[n-1])
+	}
 	records, err := t.Records()
 	if err != nil {
 		return fail("%v", err)
@@ -109,21 +112,36 @@ func cmdUserDecisions(c *Crew, args []string) error {
 
 // userChecks are the user_check records among records: covered holds each
 // under the number of the criterion it covers now, the one whose first line it
-// holds, wherever the criteria put it; gone holds those whose criterion the
-// brief no longer has.
+// holds, wherever the criteria put it; gone holds those that cover none.
 func userChecks(criteria []string, records []Record) (covered map[int][]Record, gone []Record) {
 	covered = map[int][]Record{}
 	for _, r := range records {
 		if r.UserCheck == nil {
 			continue
 		}
-		if i := slices.Index(criteria, r.UserCheck.Criterion); i >= 0 {
-			covered[i+1] = append(covered[i+1], r)
+		if n := criterionNumber(criteria, r.UserCheck.Criterion); n > 0 {
+			covered[n] = append(covered[n], r)
 		} else {
 			gone = append(gone, r)
 		}
 	}
 	return covered, gone
+}
+
+// criterionNumber is the number of the one criterion that starts with first,
+// or 0 when none does, or more than one, so a user check can't tell which.
+func criterionNumber(criteria []string, first string) int {
+	n := 0
+	for i, c := range criteria {
+		if c != first {
+			continue
+		}
+		if n > 0 {
+			return 0
+		}
+		n = i + 1
+	}
+	return n
 }
 
 const decisionsHeading = "## Decisions"
@@ -214,7 +232,7 @@ func withUserChecks(t Task, ls []string) []string {
 	if len(gone) > 0 {
 		out = append(trimBlankEnd(out), "")
 		for _, r := range gone {
-			out = append(out, fmt.Sprintf("The user check recorded %s covers no criterion: the brief no longer has \"%s\".", stamp(r), r.UserCheck.Criterion))
+			out = append(out, fmt.Sprintf("The user check recorded %s covers no criterion: no single criterion of the brief starts \"%s\".", stamp(r), r.UserCheck.Criterion))
 		}
 		out = append(out, "")
 	}

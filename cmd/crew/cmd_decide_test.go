@@ -111,7 +111,8 @@ func TestDecisionsAndUserChecksReadBackAsRecorded(t *testing.T) {
 }
 
 // A user check follows the criterion it was recorded for, by its words, however
-// the criteria are renumbered, and covers none once those words change.
+// the criteria are renumbered, and covers none once those words change or
+// another criterion starts with them too.
 func TestUserChecksFollowTheirCriterion(t *testing.T) {
 	check := func(criterion string) Record { return Record{UserCheck: &UserCheck{criterion, "Needs a terminal"}} }
 	records := []Record{check("one"), check("three")}
@@ -125,6 +126,7 @@ func TestUserChecksFollowTheirCriterion(t *testing.T) {
 		{"reordered", []string{"two", "three", "one"}, []int{2, 3}, nil},
 		{"one inserted ahead", []string{"zero", "one", "two", "three"}, []int{2, 4}, nil},
 		{"one reworded", []string{"zero", "one, reworded", "two", "three"}, []int{4}, []string{"one"}},
+		{"another starting the same inserted", []string{"one", "two", "one", "three"}, []int{4}, []string{"one"}},
 	} {
 		covered, gone := userChecks(c.criteria, records)
 		var goneCriteria []string
@@ -164,6 +166,20 @@ func TestDecideAndUserCheckRefuseWhatTheyCantRecord(t *testing.T) {
 			r.unchanged(t, c.name)
 		})
 	}
+}
+
+// A user check names its criterion by its first line, so it can't be recorded
+// for a criterion that starts as another does.
+func TestUserCheckRefusesACriterionThatStartsAsAnotherDoes(t *testing.T) {
+	r := newRecorder(t, "3")
+	file, _ := os.ReadFile(r.task.Path)
+	os.WriteFile(r.task.Path, []byte(strings.Replace(string(file), "- three\n", "- one\n  in another way\n", 1)), 0o644)
+	runIn(t, r.Home, "git", "commit", "-qam", "the task")
+	want := `another criterion of 001-task starts as criterion 3 does, "one": reword one, so a user check can tell them apart`
+	if _, err := r.run(t, cmdUserCheck, testTask, "3", "Needs a terminal"); err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+	r.unchanged(t, "user-check")
 }
 
 // user-decisions gives the pr-review skill's briefing the user's recorded
@@ -228,7 +244,7 @@ func TestShownTaskDecisionsAndUserChecks(t *testing.T) {
 	}
 	want := "# A\n\n## Acceptance criteria\n<!-- One each. -->\n- one\n  and more of one\n  - nested, not a criterion\n" +
 		"  - User check, recorded 2026-11-25 10:00 by crew user-check: Needs a live session\n- two\n- three\n\n" +
-		"The user check recorded 2026-11-25 11:00 by crew user-check covers no criterion: the brief no longer has \"gone\".\n\n" +
+		"The user check recorded 2026-11-25 11:00 by crew user-check covers no criterion: no single criterion of the brief starts \"gone\".\n\n" +
 		"## Decisions\n<!-- Dated. -->\n- 2026-11-20 — Typed by hand (user)\n- 2026-11-25 — Keep the cache (user)\n" +
 		"- 2026-11-25 — Split the reader\n  over two lines (worker)\n\n## Log\n- x\n"
 	if got, err := shownTask(task.Path); err != nil || got != want {
