@@ -350,13 +350,17 @@ func replaceFile(path string, data []byte) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), path)
+		err = rename(f.Name(), path)
 	}
 	if err != nil {
 		os.Remove(f.Name())
 	}
 	return err
 }
+
+// rename lands a ledger write (replaceFile). It's os.Rename, in a variable so a
+// test can make a write fail to land.
+var rename = os.Rename
 
 // createReplacement makes the temporary file replaceFile writes:
 // <file>.new-<random>, which .gitignore covers. It has the mode os.WriteFile
