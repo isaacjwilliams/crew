@@ -954,19 +954,30 @@ func (t Task) NewestReview() int {
 
 // An automated review in the task's record: its number and when it was
 // recorded, from its heading, the commits it reviewed, the reviewers that ran it
-// and those that didn't report, and each finding.
+// and those that didn't report, and each finding. It is also the payload of an
+// automated_review record (cmd_automated_review.go), which holds the review
+// without its findings: each is a record of its own.
 type AutomatedReview struct {
-	Number int
-	At     time.Time
+	Number int       `json:"number"`
+	At     time.Time `json:"-"`
 	// It read From..Head. Fork is the fork point of the PR it reviewed, so
 	// Fork..Head is the whole PR as it was then. All three are empty when the
 	// review has no Range line crew can read.
-	From, Fork, Head string
+	From string `json:"from"`
+	Fork string `json:"fork"`
+	Head string `json:"head"`
 	// Reviewers ran it, and Failed didn't report: one that failed only in a
 	// round reported first. The text names only the Claude reviewer, and only
 	// when it failed.
-	Reviewers, Failed []string
-	Findings          []Finding
+	Reviewers []string `json:"reviewers"`
+	Failed    []string `json:"failed,omitempty"`
+	// FindingCount is how many findings a recorded review has. Until all of
+	// them are recorded, it isn't clean. The text doesn't give it: 0.
+	FindingCount int `json:"finding_count"`
+	// Replaces is the ID of the record of the same review, recorded again by
+	// a skill that stopped before writing its text.
+	Replaces string    `json:"replaces,omitempty"`
+	Findings []Finding `json:"-"`
 }
 
 // The reviewers an automated review runs.
@@ -981,21 +992,27 @@ var reviewers = []string{reviewerClaude, reviewerCodex}
 func (r AutomatedReview) ClaudeReported() bool { return !slices.Contains(r.Failed, reviewerClaude) }
 
 // A finding of an automated review: its number in the review, the severity the
-// review agreed on and the labels on it, then what the worker did about it.
+// review agreed on and the labels on it, then what the worker did about it. It
+// is also the payload of a finding record, which holds what the review agreed
+// on and names the review's record; outcomes aren't recorded yet.
 type Finding struct {
-	Number   int
-	Severity Severity
+	Review   string   `json:"review"` // the ID of its review's record
+	Number   int      `json:"number"`
+	Title    string   `json:"title"`
+	Severity Severity `json:"severity"`
 	// The labels a severity can carry: one reviewer refutes the finding (Split),
 	// an earlier review settled it as not a defect (Flipped), or the same failure
 	// happens at the fork point (PreExisting).
-	Split, Flipped, PreExisting bool
+	Split       bool `json:"split,omitempty"`
+	Flipped     bool `json:"flipped,omitempty"`
+	PreExisting bool `json:"pre_existing,omitempty"`
 
-	Outcome Outcome
+	Outcome Outcome `json:"-"`
 	// StillOpenFrom is the earlier review that left the finding for the user,
 	// when it repeats one the user hadn't decided when this review ran.
-	StillOpenFrom int
+	StillOpenFrom int `json:"-"`
 	// Decided: the user has decided the finding, after it was left for them.
-	Decided bool
+	Decided bool `json:"-"`
 }
 
 // The agreed severity of a finding, as pr-review's SKILL.md step 7 settles it:
@@ -1015,6 +1032,11 @@ const (
 )
 
 var severities = []Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick, SeverityWithdrawn, SeverityDisputed, SeverityUncertain}
+
+// held: a reviewer holds the finding at the severity, so it can carry labels.
+func (s Severity) held() bool {
+	return slices.Contains([]Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick}, s)
+}
 
 // AutomatedReviews is the reviews under ## Automated reviews, oldest first, in
 // the record's format (pr-review's SKILL.md step 8, and LEDGER.md). A review's
@@ -1134,8 +1156,13 @@ func numberedHeading(rest string) (int, time.Time) {
 
 // Clean is the rule for a review that ends a pass, as implementer.md's
 // "Workflow: automated review" step 3 states it: the worker fixed nothing at
-// must fix or should fix for it, and the Claude reviewer reported.
+// must fix or should fix for it, and the Claude reviewer reported. A recorded
+// review whose findings aren't all recorded yet isn't clean: what's missing
+// might be one.
 func (r AutomatedReview) Clean() bool {
+	if len(r.Findings) < r.FindingCount {
+		return false
+	}
 	for _, f := range r.Findings {
 		if f.Outcome == OutcomeFixed && f.mustOrShouldFix() {
 			return false
