@@ -171,10 +171,7 @@ func TestRoutedRecordsNameTheQuestionsSent(t *testing.T) {
 		question("44444444"),
 		{ID: "88888888", At: at, By: "crew goal followup", Routed: &Routed{Question: "33333333"}},
 	}
-	sent := "- [ ] Q? (question 11111111)\n" +
-		"- [ ] Asked before crew kept records?\n" +
-		"- [ ] Q? (question 33333333)\n" +
-		"- [ ] Q? (question 22222222)"
+	sent := []string{"11111111", "33333333", "22222222"}
 	var got []string
 	for _, r := range routedRecords("crew goal followup", records, sent) {
 		got = append(got, r.Routed.Question)
@@ -929,7 +926,7 @@ func lineAnswers(task Task) string {
 func TestMigrateQuestions(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
 	before := goalTaskBeforeQuestionRecords("")
-	sent := questionsSum(workerQuestions(splitLines(before)))
+	sent := workerQuestions(splitLines(before)).sum()
 	before = goalTaskBeforeQuestionRecords(sent)
 	unmigrated := learnTask(t, before)
 	answersBefore := lineAnswers(unmigrated)
@@ -1079,17 +1076,22 @@ func TestMigrateQuestionsTheLogPutToTheUser(t *testing.T) {
 
 // An item whose words open a comment ends with its marker inside the comment,
 // where crew ask and the migration put it. The migration still reads it, so it
-// opens no second question, and a second run finds the marker it wrote.
+// opens no second question, records both as sent to the goal lead, and a
+// second run finds the marker it wrote.
 func TestMigrateQuestionsReadsAMarkerInAComment(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
-	before := "---\nstatus: working\n---\n# A\n\n## Open questions\n" +
-		"- [ ] Which API? <!-- the old one (question aaaaaaaa)\n  -->\n" +
-		"- [ ] Which port? <!-- the new one\n  -->\n\n## Log\n"
+	file := func(routed string) string {
+		return "---\ngoal: 001-g\nstatus: working\nquestions_routed: " + routed + "\n---\n# A\n\n## Open questions\n" +
+			"- [ ] Which API? <!-- the old one (question aaaaaaaa)\n  -->\n" +
+			"- [ ] Which port? <!-- the new one\n  -->\n\n## Log\n"
+	}
+	before := file(workerQuestions(splitLines(file(""))).sum())
 	asked := []Record{{ID: "aaaaaaaa", At: now, By: "crew ask",
-		Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which API? <!-- the old one\n-->"}}}
+		Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which API? <!-- the old one\n-->"}}}
 	task, n := migratedTask(t, before, asked, now)
-	if got := questionsInBrief(t, task); n != 1 || len(got) != 2 || strings.Contains(strings.Join(got, "\n"), "settled") {
-		t.Errorf("migrateQuestions opened %d question(s), leaving\n%s\nwant one for the item with no marker, and both open", n, strings.Join(got, "\n"))
+	if got := questionsInBrief(t, task); n != 1 || len(got) != 2 || strings.Contains(strings.Join(got, "\n"), "settled") ||
+		strings.Count(strings.Join(got, "\n"), "routed 1") != 2 {
+		t.Errorf("migrateQuestions opened %d question(s), leaving\n%s\nwant one for the item with no marker, and both open and sent", n, strings.Join(got, "\n"))
 	}
 	after := contents(t, task.Doc)
 	os.Remove(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))))

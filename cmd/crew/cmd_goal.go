@@ -259,39 +259,54 @@ func (c *Crew) goalInFlight(g Goal) int {
 	return n
 }
 
+// workerAsks are a task's open questions from its worker, as crew goal
+// followup sends them to the goal lead.
+type workerAsks struct {
+	text string   // the items' first lines without comments, which questions_routed sums
+	ids  []string // the items' questions, each read from its line as written
+}
+
+// sum is the checksum questions_routed keeps of the questions sent.
+func (w workerAsks) sum() string { return fmt.Sprint(cksum([]byte(w.text + "\n"))) }
+
 // workerQuestions are the open questions from its worker in a task file's
 // lines: the unchecked items under Open questions, leaving out the two kinds
 // crew records there for the user: collaborators' PR comments from crew
 // feedback ("@login …"), and crew ci-fix's question once CI is still red past
 // MAX_CI_FIXES.
-func workerQuestions(ls []string) string {
+func workerQuestions(ls []string) workerAsks {
+	var w workerAsks
 	var qs []string
-	for _, l := range strings.Split(section(ls, questionsHeading), "\n") {
+	written := sectionLines(ls, questionsHeading)
+	for i, l := range uncommented(written) {
 		_, redCI := ciLineHead(l, ciStillRedOn)
-		if strings.HasPrefix(l, "- [ ]") && !strings.HasPrefix(l, "- [ ] @") && !redCI {
-			qs = append(qs, l)
+		if !strings.HasPrefix(l, "- [ ]") || strings.HasPrefix(l, "- [ ] @") || redCI {
+			continue
+		}
+		qs = append(qs, l)
+		// An item whose words open a comment has its marker inside it.
+		if id := itemQuestion(strings.TrimRight(written[i], " \t")); id != "" {
+			w.ids = append(w.ids, id)
 		}
 	}
-	return strings.Join(qs, "\n")
+	w.text = strings.Join(qs, "\n")
+	return w
 }
 
 // unroutedQuestions: a task of the goal in flight whose worker has questions the
 // goal lead hasn't been sent. questions_routed is a checksum of the questions last
 // sent, so one the goal lead left for the user isn't sent again, but a new one
 // is. It returns the questions, to record once they're sent.
-func unroutedQuestions(t Task) (string, bool) {
+func unroutedQuestions(t Task) (workerAsks, bool) {
 	if !t.Status().InFlight() {
-		return "", false
+		return workerAsks{}, false
 	}
 	q := workerQuestions(t.lines())
-	if q == "" {
-		return "", false
+	if q.text == "" {
+		return workerAsks{}, false
 	}
-	return q, questionsSum(q) != t.Get("questions_routed")
+	return q, q.sum() != t.Get("questions_routed")
 }
-
-// questionsSum is the checksum questions_routed keeps of the questions sent.
-func questionsSum(questions string) string { return fmt.Sprint(cksum([]byte(questions + "\n"))) }
 
 // unsentReport: a spike of the goal is done, and the goal lead hasn't been sent
 // its report. Only a spike's hand-over sets done. report_sent records that it
@@ -349,7 +364,7 @@ func (c *Crew) goalFollowup(g Goal) error {
 	}
 	type asked struct {
 		task      Task
-		questions string // as workerQuestions reads them
+		questions workerAsks
 	}
 	var routed []asked
 	var reported []Task
@@ -405,8 +420,8 @@ func (c *Crew) goalFollowup(g Goal) error {
 	g.Touch()
 	g.Log(fmt.Sprintf("followup (%s): goal lead %s", l.mode, l.job))
 	for _, r := range routed {
-		r.task.Set("questions_routed", questionsSum(r.questions))
-		if err := r.task.recordRouted(r.questions); err != nil {
+		r.task.Set("questions_routed", r.questions.sum())
+		if err := r.task.recordRouted(r.questions.ids); err != nil {
 			warn("%s: can't record that its questions were sent to the goal lead: %v", r.task.ID(), err)
 		}
 		r.task.Log("open questions sent to the goal lead")

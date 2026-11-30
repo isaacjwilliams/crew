@@ -104,8 +104,8 @@ func (t Task) tickQuestion(id string) error {
 }
 
 // recordRouted records that crew goal followup sent the task's goal lead the
-// questions in sent, the items workerQuestions read.
-func (t Task) recordRouted(sent string) error {
+// questions sent.
+func (t Task) recordRouted(sent []string) error {
 	records, err := t.Records()
 	if err != nil {
 		return err
@@ -117,13 +117,12 @@ func (t Task) recordRouted(sent string) error {
 }
 
 // routedRecords are the records, by the command by, that say the goal lead was
-// sent each question in sent, items under Open questions, that it hadn't been
-// sent before. An item without a marker has no record to name.
-func routedRecords(by string, records []Record, sent string) []Record {
+// sent each question in sent that it hadn't been sent before.
+func routedRecords(by string, records []Record, sent []string) []Record {
 	questions := items(records, kindQuestion)
 	var rs []Record
-	for _, l := range strings.Split(sent, "\n") {
-		i := slices.IndexFunc(questions, func(q Item) bool { return q.ID == itemQuestion(l) })
+	for _, id := range sent {
+		i := slices.IndexFunc(questions, func(q Item) bool { return q.ID == id })
 		if i < 0 || len(questions[i].Routed) > 0 {
 			continue
 		}

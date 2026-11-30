@@ -524,14 +524,15 @@ func (m *questionMigration) handOn(t Task, log []logEntry, olds []oldQuestion, q
 // sent.
 func (m *questionMigration) keepRouted(t Task, ls, marked []string) []string {
 	sent := workerQuestions(ls)
-	if sent == "" || questionsSum(sent) != t.Get("questions_routed") {
+	if sent.text == "" || sent.sum() != t.Get("questions_routed") {
 		return marked
 	}
-	for _, r := range routedRecords("crew migrate", m.records, workerQuestions(marked)) {
+	sent = workerQuestions(marked)
+	for _, r := range routedRecords("crew migrate", m.records, sent.ids) {
 		r.At = m.now
 		m.add(r)
 	}
-	return withKey(marked, "questions_routed", questionsSum(workerQuestions(marked)))
+	return withKey(marked, "questions_routed", sent.sum())
 }
 
 // The answers crew migrate settles a question with, when the task file said it
