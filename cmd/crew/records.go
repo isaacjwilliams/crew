@@ -36,16 +36,15 @@ type Record struct {
 	At time.Time `json:"at"`
 	By string    `json:"by"` // the crew command that wrote it
 
-	ToLearn   *ToLearn   `json:"to_learn,omitempty"`
-	Learned   *Learned   `json:"learned,omitempty"`
-	Suggested *Suggested `json:"suggested,omitempty"`
-	Kept      *Kept      `json:"kept,omitempty"`
-	Declined  *Declined  `json:"declined,omitempty"`
-	Question  *Question  `json:"question,omitempty"`
-	HandedOn  *HandedOn  `json:"handed_on,omitempty"`
-	Answered  *Answered  `json:"answered,omitempty"`
-	Concluded *Concluded `json:"concluded,omitempty"`
-
+	ToLearn        *ToLearn           `json:"to_learn,omitempty"`
+	Learned        *Learned           `json:"learned,omitempty"`
+	Suggested      *Suggested         `json:"suggested,omitempty"`
+	Kept           *Kept              `json:"kept,omitempty"`
+	Declined       *Declined          `json:"declined,omitempty"`
+	Question       *Question          `json:"question,omitempty"`
+	HandedOn       *HandedOn          `json:"handed_on,omitempty"`
+	Answered       *Answered          `json:"answered,omitempty"`
+	Concluded      *Concluded         `json:"concluded,omitempty"`
 	Evidence       *CriterionEvidence `json:"evidence,omitempty"`
 	SecurityReview *SecurityReview    `json:"security_review,omitempty"`
 }

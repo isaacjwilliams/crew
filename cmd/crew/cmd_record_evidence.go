@@ -4,7 +4,8 @@ package main
 // a high-risk task's security review, through crew: crew record-evidence and
 // crew record-security-review write them as records, and crew show prints them
 // under ## Evidence. Nothing decides from them yet: crew hand-over, the merge
-// check and crew status still read the prose under ## Evidence.
+// check and crew status still read the prose under ## Evidence. (crew evidence
+// publishes the screenshots and other files the evidence links to.)
 
 import (
 	"errors"
@@ -14,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 )
-
-const evidenceHeading = "## Evidence"
 
 // crew record-evidence TASK N --on SHA (--ran "<what ran and what it showed>" |
 // --not-run "<why it couldn't run, and what to try>"): records what shows the
@@ -139,8 +138,11 @@ func cmdRecordSecurityReview(c *Crew, args []string) error {
 func recordedEvidence(records []Record) map[int]Record {
 	evidence := map[int]Record{}
 	for _, r := range records {
-		if r.Evidence != nil {
-			n := r.Evidence.Criterion
+		if r.Evidence == nil {
+			continue
+		}
+		n := r.Evidence.Criterion
+		if _, picked := evidence[n]; !picked {
 			evidence[n], _ = newest(records, func(r Record) bool { return r.Evidence != nil && r.Evidence.Criterion == n })
 		}
 	}
@@ -173,15 +175,21 @@ func withEvidence(t Task, ls []string) []string {
 	}
 	ls, start, end := placeSection(ls, evidenceHeading)
 	section := ls[start+1 : end]
-	// What's typed starts at the first line outside a comment, and runs to the
-	// section's end as written. uncommented blanks out comment lines rather than
-	// dropping them, so its lines line up with the section's.
-	first := slices.IndexFunc(uncommented(section), func(l string) bool { return strings.Trim(l, " \t") != "" })
-	comment, typed := section, []string(nil)
-	if first >= 0 {
-		comment, typed = section[:first], append([]string{""}, trimBlankEnd(section[first:])...)
+	// What's typed starts at the first line outside the section's comment.
+	// uncommented blanks out comment lines rather than dropping them, so its
+	// lines line up with the section's.
+	typedAt := slices.IndexFunc(uncommented(section), func(l string) bool { return strings.Trim(l, " \t") != "" })
+	if typedAt < 0 {
+		typedAt = len(section)
 	}
-	return slices.Concat(ls[:start+1], trimBlankEnd(slices.Clone(comment)), shown, typed, []string{""}, ls[end:])
+	comment, typed := trimBlankEnd(section[:typedAt]), trimBlankEnd(section[typedAt:])
+	// The comment, then what crew recorded, then what's typed, each part ending
+	// in a blank line, as a section does before the next.
+	out := slices.Concat(ls[:start+1], comment, shown, []string{""})
+	if len(typed) > 0 {
+		out = append(append(out, typed...), "")
+	}
+	return append(out, ls[end:]...)
 }
 
 // evidenceLines are the evidence records as crew show prints them: each
@@ -189,17 +197,17 @@ func withEvidence(t Task, ls []string) []string {
 // then the newest security review.
 func evidenceLines(t Task, records []Record) []string {
 	var out []string
-	entry := func(heading, recorded string, text string) {
+	entry := func(heading, status, body string) {
 		if len(out) > 0 {
 			out = append(out, "")
 		}
-		out = append(append(out, heading, recorded), strings.Split(text, "\n")...)
+		out = append(append(out, heading, status), strings.Split(body, "\n")...)
 	}
 	criteria := t.AcceptanceCriteria()
 	evidence := recordedEvidence(records)
 	for _, n := range slices.Sorted(maps.Keys(evidence)) {
 		r := evidence[n]
-		criterion := "(a criterion the brief no longer has)"
+		criterion := "(a criterion the brief no longer has)" // its criteria were edited since
 		if n <= len(criteria) {
 			criterion = criteria[n-1]
 		}
