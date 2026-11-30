@@ -119,7 +119,9 @@ type Concluded struct {
 // whose call it was.
 type Decided struct {
 	Text string `json:"text"`
-	Call string `json:"call"` // one of calls, or "" for a decision whose call wasn't recorded
+	// One of calls, or "" when the decision didn't say whose call it was, as a
+	// line typed under Decisions may not: crew decide always records one.
+	Call string `json:"call"`
 }
 
 // calls are who can make a decision: the user, a lead (a goal lead among them)

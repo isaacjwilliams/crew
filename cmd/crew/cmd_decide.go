@@ -101,18 +101,23 @@ func cmdUserDecisions(c *Crew, args []string) error {
 	return nil
 }
 
-// userChecks are the user_check records among records, each under the number
-// of the criterion it covers now: the one whose first line it holds, wherever
-// the criteria put it. One whose criterion the brief no longer has is under 0.
-func userChecks(criteria []string, records []Record) map[int][]Record {
-	checks := map[int][]Record{}
+// userChecks are the user_check records among records: covered holds each
+// under the number of the criterion it covers now, the one whose first line it
+// holds, wherever the criteria put it; gone holds those whose criterion the
+// brief no longer has.
+func userChecks(criteria []string, records []Record) (covered map[int][]Record, gone []Record) {
+	covered = map[int][]Record{}
 	for _, r := range records {
-		if r.UserCheck != nil {
-			n := slices.Index(criteria, r.UserCheck.Criterion) + 1
-			checks[n] = append(checks[n], r)
+		if r.UserCheck == nil {
+			continue
+		}
+		if i := slices.Index(criteria, r.UserCheck.Criterion); i >= 0 {
+			covered[i+1] = append(covered[i+1], r)
+		} else {
+			gone = append(gone, r)
 		}
 	}
-	return checks
+	return covered, gone
 }
 
 const decisionsHeading = "## Decisions"
@@ -163,9 +168,9 @@ const criteriaHeading = "## Acceptance criteria"
 // can't read the records, the section says why.
 func withUserChecks(t Task, ls []string) []string {
 	records, unread := t.Records()
-	checks := userChecks(t.AcceptanceCriteria(), records)
+	covered, gone := userChecks(t.AcceptanceCriteria(), records)
 	start := slices.Index(ls, criteriaHeading)
-	if start < 0 || errors.Is(unread, errNotMigrated) || unread == nil && len(checks) == 0 {
+	if start < 0 || errors.Is(unread, errNotMigrated) || unread == nil && len(covered)+len(gone) == 0 {
 		return ls
 	}
 	if unread != nil {
@@ -187,11 +192,11 @@ func withUserChecks(t Task, ls []string) []string {
 			i++
 			out = append(out, ls[start+1+i])
 		}
-		for _, r := range checks[n] {
+		for _, r := range covered[n] {
 			out = append(out, "  - User check, recorded "+stamp(r)+": "+r.UserCheck.Why)
 		}
 	}
-	if gone := checks[0]; len(gone) > 0 {
+	if len(gone) > 0 {
 		out = append(trimBlankEnd(out), "")
 		for _, r := range gone {
 			out = append(out, fmt.Sprintf("The user check recorded %s covers no criterion: the brief no longer has \"%s\".", stamp(r), r.UserCheck.Criterion))

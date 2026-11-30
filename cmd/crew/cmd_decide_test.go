@@ -55,18 +55,6 @@ func (r recorder) unchanged(t *testing.T, what string) {
 	}
 }
 
-// userCheckNumbers are the criteria the task's recorded user checks cover now.
-func (r recorder) userCheckNumbers(t *testing.T) []int {
-	t.Helper()
-	records, err := r.task.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	checks := userChecks(r.task.AcceptanceCriteria(), records)
-	delete(checks, 0)
-	return slices.Sorted(maps.Keys(checks))
-}
-
 func TestDecisionsAndUserChecksReadBackAsRecorded(t *testing.T) {
 	r := newRecorder(t, "3")
 	today := time.Now().Format("2006-01-02")
@@ -117,32 +105,40 @@ func TestDecisionsAndUserChecksReadBackAsRecorded(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("records =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if got := r.userCheckNumbers(t); !slices.Equal(got, []int{1, 3}) {
-		t.Errorf("user checks = %v, want criteria 1 and 3", got)
+	if covered, gone := userChecks(r.task.AcceptanceCriteria(), records); !slices.Equal(slices.Sorted(maps.Keys(covered)), []int{1, 3}) || gone != nil {
+		t.Errorf("user checks cover %v, and %d cover none; want criteria 1 and 3", slices.Sorted(maps.Keys(covered)), len(gone))
 	}
+}
 
-	// A criterion inserted ahead: the checks follow theirs to 2 and 4.
-	edit := func(old, new string) {
-		t.Helper()
-		b, _ := os.ReadFile(r.task.Path)
-		if err := os.WriteFile(r.task.Path, []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
-			t.Fatal(err)
+// A user check follows the criterion it was recorded for, by its words, however
+// the criteria are renumbered, and covers none once those words change.
+func TestUserChecksFollowTheirCriterion(t *testing.T) {
+	check := func(criterion string) Record { return Record{UserCheck: &UserCheck{criterion, "Needs a terminal"}} }
+	records := []Record{check("one"), check("three")}
+	for _, c := range []struct {
+		name     string
+		criteria []string
+		covered  []int
+		gone     []string
+	}{
+		{"as recorded", []string{"one", "two", "three"}, []int{1, 3}, nil},
+		{"reordered", []string{"two", "three", "one"}, []int{2, 3}, nil},
+		{"one inserted ahead", []string{"zero", "one", "two", "three"}, []int{2, 4}, nil},
+		{"one reworded", []string{"zero", "one, reworded", "two", "three"}, []int{4}, []string{"one"}},
+	} {
+		covered, gone := userChecks(c.criteria, records)
+		var goneCriteria []string
+		for _, r := range gone {
+			goneCriteria = append(goneCriteria, r.UserCheck.Criterion)
+		}
+		if got := slices.Sorted(maps.Keys(covered)); !slices.Equal(got, c.covered) || !slices.Equal(goneCriteria, c.gone) {
+			t.Errorf("%s: checks cover %v, and %v cover none; want %v and %v", c.name, got, goneCriteria, c.covered, c.gone)
 		}
 	}
-	edit("- one\n", "- zero\n- one\n")
-	if got := r.userCheckNumbers(t); !slices.Equal(got, []int{2, 4}) {
-		t.Errorf("user checks after a criterion was inserted ahead = %v, want 2 and 4", got)
-	}
-	// Criterion one reworded: its check covers nothing until it's recorded again.
-	edit("- one\n", "- one, reworded\n")
-	if got := r.userCheckNumbers(t); !slices.Equal(got, []int{4}) {
-		t.Errorf("user checks after criterion 2 was reworded = %v, want 4 alone", got)
-	}
-	if _, err := r.run(t, cmdUserCheck, testTask, "2", "Only a live session shows it"); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.userCheckNumbers(t); !slices.Equal(got, []int{2, 4}) {
-		t.Errorf("user checks once criterion 2 is recorded again = %v, want 2 and 4", got)
+	// Recorded again for the reworded criterion, a check covers it.
+	covered, _ := userChecks([]string{"zero", "one, reworded"}, append(records, check("one, reworded")))
+	if got := slices.Sorted(maps.Keys(covered)); !slices.Equal(got, []int{2}) {
+		t.Errorf("after the check is recorded again, checks cover %v; want 2", got)
 	}
 }
 
