@@ -559,7 +559,10 @@ func oldQuestions(ls []string) []oldQuestion {
 		if !ok || first == "" {
 			continue
 		}
-		o := oldQuestion{line: start + 1 + i, ticked: !strings.HasPrefix(line, "- [ ]"), id: itemQuestion(line)}
+		// The marker is read from the line as written: an item whose words
+		// open a comment has it inside the comment.
+		o := oldQuestion{line: start + 1 + i, ticked: !strings.HasPrefix(line, "- [ ]"),
+			id: itemQuestion(strings.TrimRight(ls[start+1+i], " \t"))}
 		text := []string{first}
 		for i+1 < len(plain) && strings.TrimSpace(plain[i+1]) != "" && strings.TrimLeft(plain[i+1], " \t") != plain[i+1] {
 			i++

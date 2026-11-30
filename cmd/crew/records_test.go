@@ -1012,6 +1012,27 @@ func TestMigrateQuestionsLeavesUnsentQuestionsUnsent(t *testing.T) {
 	}
 }
 
+// An item whose words open a comment ends with its marker inside the comment,
+// where crew ask and the migration put it. The migration still reads it, so it
+// opens no second question, and a second run finds the marker it wrote.
+func TestMigrateQuestionsReadsAMarkerInAComment(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	before := "---\nstatus: working\n---\n# A\n\n## Open questions\n" +
+		"- [ ] Which API? <!-- the old one (question aaaaaaaa)\n  -->\n" +
+		"- [ ] Which port? <!-- the new one\n  -->\n\n## Log\n"
+	asked := []Record{{ID: "aaaaaaaa", At: now, By: "crew ask",
+		Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which API? <!-- the old one\n-->"}}}
+	task, n := migratedTask(t, before, asked, now)
+	if got := questionsInBrief(t, task); n != 1 || len(got) != 2 || strings.Contains(strings.Join(got, "\n"), "settled") {
+		t.Errorf("migrateQuestions opened %d question(s), leaving\n%s\nwant one for the item with no marker, and both open", n, strings.Join(got, "\n"))
+	}
+	after := contents(t, task.Doc)
+	os.Remove(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))))
+	if n, err := migrateQuestions(task, now); err != nil || n != 0 || contents(t, task.Doc) != after {
+		t.Errorf("migrateQuestions run again = %d, %v, leaving\n%s\nwant nothing opened or changed", n, err, contents(t, task.Doc))
+	}
+}
+
 // A draft's question is the lead's, parking it: the goal lead's in a goal.
 // A goal lead's note for the user on a task with no question is a question of
 // its own, handed on and settled, so it isn't left open.
