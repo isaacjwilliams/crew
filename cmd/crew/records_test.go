@@ -423,6 +423,20 @@ func TestShownTaskQuestions(t *testing.T) {
 	}
 }
 
+// proseEvidence is a task whose evidence is typed under ## Evidence, which
+// crew hand-over decides from.
+const proseEvidence = "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n" +
+	"### 1. It pages (on abc1234)\n```\n$ go test\n  ## not a heading\nok\n```\n\nIt ran.\n\n" +
+	"### Security review\nNothing found.\n\n## Log\n- x\n"
+
+// crew show gives the evidence typed under ## Evidence as it's written.
+func TestShownTaskEvidence(t *testing.T) {
+	task := learnTask(t, proseEvidence)
+	if got, _ := shownTask(task.Path); got != proseEvidence {
+		t.Errorf("shownTask of a task with prose evidence =\n%s\nwant the file as it is", got)
+	}
+}
+
 func TestMigrateStillToLearn(t *testing.T) {
 	task := learnTask(t, `---
 status: draft
