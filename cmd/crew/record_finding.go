@@ -7,7 +7,8 @@ import (
 )
 
 // A finding record is a Finding (ledger.go) of an automated review, as crew
-// finding records it.
+// finding records it: a finding under ## Automated reviews reads to the same
+// type, with what the worker did about it.
 func init() { registerPayload("finding", &Finding{}) }
 
 func (r Record) Finding() *Finding { p, _ := r.Payload.(*Finding); return p }

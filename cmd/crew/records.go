@@ -280,6 +280,9 @@ func openItems(items []Item) int {
 
 // parseRecord reads one line of a records file, refusing a field it doesn't
 // know, more or less than one payload, and a payload missing what it needs.
+// encoding/json can't decode into the Payload interface, so decodeRecord reads
+// the object one field at a time. It refuses what a struct with a field for
+// each kind refused, in the same order, and records_test.go pins each message.
 func parseRecord(line []byte) (Record, error) {
 	var raw json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(line))
@@ -296,7 +299,7 @@ func parseRecord(line []byte) (Record, error) {
 	switch ps := slices.Collect(maps.Values(payloads)); {
 	case len(ps) == 1:
 		r.Payload = ps[0]
-	case len(ps) > 1 && r.hasHead():
+	case len(ps) > 1 && r.hasHead(): // check names a missing head first
 		return r, payloadCount(len(ps))
 	}
 	return r, r.check()
