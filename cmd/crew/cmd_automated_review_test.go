@@ -587,9 +587,14 @@ func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
 // finding's outcome, or the user's decision on it, with.
 var workerCommand = regexp.MustCompile("`(crew (outcome|user-decided(?: --undo)?) [^`]*)`")
 
-// emptiesTheLine is implementer.md's instruction to empty a finding's Outcome
-// line before recording a corrected outcome.
-const emptiesTheLine = "To correct an outcome, empty its `- Outcome:` line first"
+// What implementer.md's resume rests on: the worker empties a finding's
+// Outcome line only to correct its outcome, and its resume rule compares a
+// line's decision with the user's. resumeStep is that rule.
+var (
+	emptiesALine      = regexp.MustCompile("empty (?:its|the finding's|that finding's) (?:`- Outcome:` )?line")
+	correctsAnOutcome = "To correct an outcome, empty its `- Outcome:` line first"
+	resumesADecision  = "a finding whose `Outcome:` line doesn't end with the user's latest decision on it, or for a repeat on the finding it repeats, needs"
+)
 
 // implementerMD is agents/implementer.md, as a worker reads it.
 func implementerMD(t *testing.T) string {
@@ -767,34 +772,45 @@ func TestWorkerRecordsOutcomesAsTheTextGivesThem(t *testing.T) {
 
 // A worker stopped before or after a record resumes from the finding's
 // Outcome line alone, as implementer.md's resume rule says: an empty line needs
-// its outcome, and a line whose decision isn't the user's latest needs that
-// decision, or the one there taken back. That holds for first records and for
+// its outcome, and a line whose decision isn't the user's latest (on the
+// finding a repeat repeats) needs that decision, or the one there taken back. That holds for first records and for
 // changes to a filled line: a corrected outcome, which implementer.md has the
 // worker empty the line for first, the user's change of mind, and a decision
 // taken back. Each stop is one the rule finds, and once resumed, the records
 // read back as the text does and the line is the one wanted.
 func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 	f, task, c := reviewCrew(t)
-	if !strings.Contains(implementerMD(t), emptiesTheLine) {
-		t.Fatalf("implementer.md doesn't say %q", emptiesTheLine)
+	md := implementerMD(t)
+	if n := len(emptiesALine.FindAllString(md, -1)); n != 1 || !strings.Contains(md, correctsAnOutcome) {
+		t.Errorf("implementer.md has the worker empty an Outcome line %d times, want only %q", n, correctsAnOutcome)
 	}
+	if !strings.Contains(md, resumesADecision) {
+		t.Errorf("implementer.md's resume rule doesn't say %q", resumesADecision)
+	}
+	// The user made no decision on 2.2: the worker records one there by mistake.
+	mistake := workerStep{"user-decided", "2.2", "take it"}
 	steps := slices.Concat(reviewsForTheWorker(t, f, task, c), userDecidesB, []workerStep{
-		{"user-decided", "1.2", "take it"},      // the user's change of mind
+		{"user-decided", "1.2", "take it"},      // the user's change of mind,
+		{"user-decided", "2.1", "take it"},      // and on 2.1, still open from 1.2
 		{"outcome", "1.3", "left for the user"}, // an outcome corrected
-		{"user-decided --undo", "2.1", ""},      // a decision on the wrong finding
+		mistake,
+		{"user-decided --undo", "2.2", ""}, // and taken back
 	})
-	wanted := map[string]wantedLine{}
+	outcomes, decisions := map[string]string{}, map[string]string{}
 	for i, s := range steps {
-		w := wanted[s.finding]
+		if s == mistake {
+			recordAsWorker(t, f.Crew, task, s, true)
+			continue
+		}
 		if s.command == "outcome" {
-			if w.outcome != "" {
+			if outcomes[s.finding] != "" {
 				setOutcomeLine(t, task, s.finding, "- Outcome:")
 			}
-			w.outcome = s.value
+			outcomes[s.finding] = s.value
 		} else {
-			w.decision = s.value
+			decisions[s.finding] = s.value
 		}
-		wanted[s.finding] = w
+		w := wantedLine{outcomes[s.finding], decisions[s.finding]}
 		when := "before"
 		if i%2 == 0 {
 			when = "after"
@@ -827,7 +843,8 @@ func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 }
 
 // wantedLine is what a finding's Outcome line should say: the outcome the
-// worker recorded, and the user's latest decision on it, if any.
+// worker recorded, and the user's latest decision on it, or on the finding it
+// repeats, if any.
 type wantedLine struct{ outcome, decision string }
 
 func (w wantedLine) line() string {
