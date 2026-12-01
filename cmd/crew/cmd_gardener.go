@@ -180,12 +180,14 @@ type taskToSort struct {
 
 // tasksToSort picks, from tasks, those merged after since that have the
 // user's comments after an automated review, and returns them with the newest
-// of their merge times. A merge time is when crew sync recorded the merge, so
-// a task synced late still comes after since. One crew migrate read from the
-// Log is only to the minute, so a task synced later in now's minute could tie
-// with a cursor set now, and be skipped: one merged in that minute waits for
-// the next run. It fails when it can't read a merged task's status history, so
-// the run never moves its cursor past a task it didn't read.
+// of their merge times. It fails when it can't read a merged task's status
+// history, so the run never moves its cursor past a task it didn't read.
+//
+// A merge time is when crew sync recorded the merge, so a task synced late
+// still comes after since. It's to the second, or to the minute when crew
+// migrate read it from the Log, so another task merged in now's minute could
+// tie with the cursor this run sets, and be skipped: it leaves those for the
+// next run.
 func tasksToSort(tasks []Task, since, now time.Time) ([]taskToSort, time.Time, error) {
 	thisMinute := now.Truncate(time.Minute)
 	var picked []taskToSort

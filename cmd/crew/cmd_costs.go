@@ -603,11 +603,11 @@ func wholeTasks(tasks map[string]Task, elsewhere []tenure, completeFrom, from, t
 }
 
 // latestFinish is the latest a task's finish can be, as another machine's
-// tenure sees it. A finish crew recorded has its zone. One crew migrate read
-// from the Log has only the clock time of the machine that held the lease,
-// read on the migrating machine's clock. If the other machine wrote it, it's
-// the same clock time in that machine's zone, which its tenure's start
-// carries.
+// tenure sees it. A finish crew recorded when it happened has its zone. One
+// crew migrate read from the Log (its records are by "crew migrate") has only
+// the clock time of the machine that held the lease, read on the migrating
+// machine's clock. If the other machine wrote it, it's the same clock time in
+// that machine's zone, which its tenure's start carries.
 func latestFinish(finish Record, other tenure) time.Time {
 	at := finish.At
 	if finish.By != "crew migrate" {

@@ -179,7 +179,7 @@ func statsOf(t Task, h history) (taskStats, error) {
 			return s, err
 		}
 		events = withQuestionsForTheUser(events, questions)
-		asked = func(e event) bool { return e.putToUser }
+		asked = event.putToUser
 	}
 	// A question is answered when the task leaves needs-input, or merges.
 	// crew tick marks it needs-input only once its worker is idle, so the
@@ -214,18 +214,20 @@ func statsOf(t Task, h history) (taskStats, error) {
 }
 
 // An event in a task's history, as crew stats measures its waits: a change of
-// its status, or a question put to the user.
+// its status, or a question put to the user, which changes none.
 type event struct {
-	at        time.Time
-	to        Status // the status it changed to, for a change
-	putToUser bool
+	at time.Time
+	to Status // the status it changed to, or "" for a question
 }
+
+func (e event) putToUser() bool { return e.to == "" }
 
 // statusEvents are the task's changes of status, from its status history,
 // each timed as a Log line written then would be (asLogged). crew migrate
 // recorded the history from before status records from the Log, which gives
-// only the clock time where a line was written, to the minute. So every time
-// is read that way, and all of them compare on one clock.
+// only the clock time where a line was written, to the minute. So every change,
+// and every question put to the user (withQuestionsForTheUser), is timed that
+// way, and the waits between them are measured on one clock.
 func statusEvents(changes []Record) []event {
 	var events []event
 	for _, r := range changes {
@@ -258,7 +260,7 @@ func withQuestionsForTheUser(events []event, questions []Item) []event {
 		if i < 0 {
 			i = len(out)
 		}
-		out = slices.Insert(out, i, event{at: a, putToUser: true})
+		out = slices.Insert(out, i, event{at: a})
 	}
 	return out
 }
@@ -492,15 +494,14 @@ func waited(events []event, starts func(event) bool, ends func(from, to Status) 
 	var since time.Time // when the wait under way began, or zero
 	var status Status   // the task's status before the event
 	for _, e := range events {
-		changed := !e.putToUser
-		if !since.IsZero() && changed && ends(status, e.to) {
+		if !since.IsZero() && !e.putToUser() && ends(status, e.to) {
 			total += e.at.Sub(since)
 			since = time.Time{}
 		}
 		if since.IsZero() && starts(e) {
 			since = e.at
 		}
-		if changed {
+		if !e.putToUser() {
 			status = e.to
 		}
 	}
