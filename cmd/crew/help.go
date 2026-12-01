@@ -57,18 +57,23 @@ var helpHeadings = [...]string{
 // helpEntry is one usage of a command in crew help, and what it does. A
 // section lists its entries by order, and entries with the same order by
 // usage, so two commands added at the same place sit next to each other.
+//
+// An order counts only within its section, and the entries there today are
+// 10 apart: to place a new entry, find its neighbours' orders (grep the
+// section's name, helpTasks say) and pick a number between them.
 type helpEntry struct {
 	section helpSection
 	order   int
 	usage   string // "crew ready TASK"; a second line is indented relative to the first
-	text    string // as wrapped in the help's right-hand column
+	text    string // wrapped by hand at about 50 characters, as the other entries are
 }
 
-// The usage and text columns of crew help. A usage too long to leave two
-// spaces before the text column gets a line of its own.
+// The usage and text columns of crew help. A usage too long to leave
+// helpGap spaces before the text column gets a line of its own.
 const (
 	helpUsageColumn = 2
 	helpTextColumn  = 35
+	helpGap         = 2
 )
 
 var helpEntries []helpEntry
@@ -80,6 +85,8 @@ func addHelp(e helpEntry) {
 }
 
 func helpText(entries []helpEntry) string {
+	// Sorted all together, then taken section by section, so each section's
+	// entries come out in their order.
 	entries = slices.Clone(entries)
 	slices.SortStableFunc(entries, func(a, b helpEntry) int {
 		return cmp.Or(cmp.Compare(a.order, b.order), strings.Compare(a.usage, b.usage))
@@ -102,7 +109,7 @@ func (e helpEntry) writeTo(b *strings.Builder) {
 	text := strings.Split(e.text, "\n")
 	usageIndent := strings.Repeat(" ", helpUsageColumn)
 	usageWidth := helpTextColumn - helpUsageColumn
-	if len(usage) == 1 && len(usage[0])+2 <= usageWidth {
+	if len(usage) == 1 && len(usage[0])+helpGap <= usageWidth {
 		fmt.Fprintf(b, "%s%-*s%s\n", usageIndent, usageWidth, usage[0], text[0])
 		text = text[1:]
 	} else {

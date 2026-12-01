@@ -14,6 +14,8 @@ import (
 // version is stamped in at build time: -ldflags "-X main.version=X.Y.Z".
 var version = "dev"
 
+// crew version has help but no addCommand: run answers it before it reads
+// the crew home.
 func init() {
 	addHelp(helpEntry{
 		section: helpSetup,
@@ -23,7 +25,9 @@ func init() {
 	})
 }
 
-// Every crew command but version, guard and contract, which need no crew home.
+// commands holds every crew command but version, guard and contract, which
+// need no crew home.
+//
 // Each command's file adds its own with addCommand, from an init beside the
 // command's function, so commands added on two branches never touch the same
 // line.
