@@ -62,9 +62,8 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - A command returns its refusal as an error: `fail` (exit 1), `notYet` (exit 4, a dispatch that only has to wait; `crew cleanup` also exits 4 (`exitNotYet`) for a task it leaves, which tick reads) or `exitQuietly(code)`. `warn` is for what doesn't stop it.
 - **Operations:** a command that code inside a long-lived crew process (`crew status`'s live view) calls directly is an operation. Follow "Operations" in `ARCHITECTURE.md`'s `crew` internals: on its path, report through `c.warn` and `c.printf`, never `warn` or `fmt.Print`, and return what happened as a value.
 - **`crew tick`** only runs other `crew` commands, each as a process of its own (`step`), so a refusal skips one step and not the rest. Give it new duties as `crew` commands first.
-- **`crew`** has one `cmd…` function per subcommand. A new subcommand also needs:
-  - an entry in `commands` in `cmd/crew/main.go`;
-  - an entry in the help text, `cmd/crew/help.go`;
+- **`crew`** has one `cmd…` function per subcommand. A new subcommand goes in a file of its own, `cmd/crew/cmd_<name>.go`, with its tests in `cmd_<name>_test.go`, so two branches that each add one change no line in common. It also needs:
+  - an `init` just above its function that adds it with `addCommand` and its `crew help` entry with `addHelp`. The entry's `section` and `order` place it: a section lists its entries by `order`, then by usage. Existing entries are 10 apart, so give it an `order` between those of the two entries it goes between;
   - `fish/completions/crew.fish`;
   - `ARCHITECTURE.md`.
 - **Ledger files:**
