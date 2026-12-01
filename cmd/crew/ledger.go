@@ -799,7 +799,7 @@ func (t Task) Conclusion() (string, error) {
 		return "", fmt.Errorf("can't read %s's conclusion: %w", t.ID(), err)
 	}
 	if r, ok := lastConclusion(records); ok {
-		return r.Concluded.Conclusion, nil
+		return r.Concluded().Conclusion, nil
 	}
 	return "", nil
 }
@@ -809,7 +809,7 @@ func (t Task) Conclusion() (string, error) {
 // by when each was made. That's to the second, and on a tie the later line wins.
 func lastConclusion(records []Record) (last Record, ok bool) {
 	for _, r := range records {
-		if r.Concluded != nil && !r.At.Before(last.At) {
+		if r.Concluded() != nil && !r.At.Before(last.At) {
 			last, ok = r, true
 		}
 	}

@@ -37,7 +37,7 @@ func add(t *testing.T, task Task, r Record) Record {
 	t.Helper()
 	records, _ := task.Records()
 	n := newRecord("test", records)
-	n.ToLearn, n.Learned = r.ToLearn, r.Learned
+	n.Payload = r.Payload
 	if err := task.AddRecords(n); err != nil {
 		t.Fatal(err)
 	}
@@ -139,15 +139,15 @@ func TestStillToLearnReadsRecordsAlone(t *testing.T) {
 	if items, err := task.StillToLearn(); err != nil || len(items) != 0 {
 		t.Fatalf("StillToLearn with only typed lines = %v, %v; want none", items, err)
 	}
-	a := add(t, task, Record{ToLearn: &ToLearn{"Does the API page?"}})
-	b := add(t, task, Record{ToLearn: &ToLearn{"Is a scan fast enough?"}})
-	add(t, task, Record{Learned: &Learned{Item: b.ID, Answer: "Yes, under 50 ms."}})
-	add(t, task, Record{Learned: &Learned{Item: b.ID, Answer: "Yes."}})
+	a := add(t, task, Record{Payload: &ToLearn{"Does the API page?"}})
+	b := add(t, task, Record{Payload: &ToLearn{"Is a scan fast enough?"}})
+	add(t, task, Record{Payload: &Learned{Item: b.ID, Answer: "Yes, under 50 ms."}})
+	add(t, task, Record{Payload: &Learned{Item: b.ID, Answer: "Yes."}})
 	items, err := task.StillToLearn()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 2 || items[0].ID != a.ID || !items[0].Open() || items[1].ID != b.ID || len(items[1].Settled) != 2 || openItems(items) != 1 {
+	if len(items) != 2 || items[0].ID != a.ID || !items[0].Open() || items[1].ID != b.ID || len(items[1].Settled()) != 2 || openItems(items) != 1 {
 		t.Errorf("StillToLearn = %+v; want %s open, then %s with both answers", items, a.ID, b.ID)
 	}
 }
@@ -168,13 +168,13 @@ func TestAskRecordsEachQuestionWithItsItem(t *testing.T) {
 	}
 	var got []string
 	for _, q := range questions {
-		got = append(got, fmt.Sprintf("%s %s %s %s open=%v", q.ID, q.Question.Kind, q.Question.Asker, q.Question.For, q.Open()))
+		got = append(got, fmt.Sprintf("%s %s %s %s open=%v", q.ID, q.Question().Kind, q.Question().Asker, q.Question().For, q.Open()))
 	}
 	if want := []string{rs[0].ID + " collaborator @bob user open=true", rs[1].ID + " red-ci crew user open=true"}; !slices.Equal(got, want) {
 		t.Errorf("Questions = %q, want %q", got, want)
 	}
-	if questions[1].Question.Head != "abc1234" {
-		t.Errorf("the red CI question's head = %q, want abc1234", questions[1].Question.Head)
+	if questions[1].Question().Head != "abc1234" {
+		t.Errorf("the red CI question's head = %q, want abc1234", questions[1].Question().Head)
 	}
 	wantSection := "- [ ] Typed by hand?\n" +
 		"- [ ] @bob commented on PR #7 (question " + rs[0].ID + ")\n  > Why not a scan?\n  > \n  > Just asking.\n" +
@@ -193,19 +193,19 @@ func TestAskRecordsEachQuestionWithItsItem(t *testing.T) {
 func TestRoutedRecordsNameTheQuestionsSent(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	question := func(id string) Record {
-		return Record{ID: id, At: at, By: "test", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Q?"}}
+		return Record{ID: id, At: at, By: "test", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Q?"}}
 	}
 	records := []Record{
 		question("11111111"),
 		question("22222222"),
 		question("33333333"),
 		question("44444444"),
-		{ID: "88888888", At: at, By: "crew goal followup", Routed: &Routed{Question: "33333333"}},
+		{ID: "88888888", At: at, By: "crew goal followup", Payload: &Routed{Question: "33333333"}},
 	}
 	sent := []string{"11111111", "33333333", "22222222", "11111111", "99999999"}
 	var got []string
 	for _, r := range routedRecords("crew goal followup", records, sent) {
-		got = append(got, r.Routed.Question)
+		got = append(got, r.Routed().Question)
 	}
 	if want := []string{"11111111", "22222222"}; !slices.Equal(got, want) {
 		t.Errorf("routedRecords route %v; want each question sent once but the one sent already, %v", got, want)
@@ -261,9 +261,9 @@ func TestSettleNudgeQuestionsChangesNothingBeforeMigrate(t *testing.T) {
 // reads it as it was, and no temporary file is left beside it.
 func TestMigrationWritesReplaceTheFileWhole(t *testing.T) {
 	task := learnTask(t, "## Still to learn\n- [ ] Open?\n")
-	add(t, task, Record{ToLearn: &ToLearn{Text: "First?"}})
+	add(t, task, Record{Payload: &ToLearn{Text: "First?"}})
 	second := newRecord("test", nil)
-	second.ToLearn = &ToLearn{Text: "Second?"}
+	second.Payload = &ToLearn{Text: "Second?"}
 	project := filepath.Dir(filepath.Dir(task.Path))
 	if err := os.WriteFile(ledgerFormatPath(project), []byte("0\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -379,10 +379,10 @@ func TestShownTask(t *testing.T) {
 	}
 	task := learnTask(t, "# A\n\n## Still to learn\n<!-- Items: crew to-learn.\n     More. -->\n- [ ] typed by hand\n\n## Plan\n\n## Log\n- x\n")
 	write(task,
-		Record{ID: "aaaaaaaa", At: at, By: "crew to-learn", ToLearn: &ToLearn{"Does the API page?"}},
-		Record{ID: "bbbbbbbb", At: at, By: "crew migrate", ToLearn: &ToLearn{"Which index?"}},
-		Record{ID: "cccccccc", At: at.Add(time.Hour), By: "crew learned", Learned: &Learned{"bbbbbbbb", "The existing one."}},
-		Record{ID: "dddddddd", At: at.Add(2 * time.Hour), By: "crew learned", Learned: &Learned{"bbbbbbbb", "Either:\n- the existing one\n- a new one"}},
+		Record{ID: "aaaaaaaa", At: at, By: "crew to-learn", Payload: &ToLearn{"Does the API page?"}},
+		Record{ID: "bbbbbbbb", At: at, By: "crew migrate", Payload: &ToLearn{"Which index?"}},
+		Record{ID: "cccccccc", At: at.Add(time.Hour), By: "crew learned", Payload: &Learned{"bbbbbbbb", "The existing one."}},
+		Record{ID: "dddddddd", At: at.Add(2 * time.Hour), By: "crew learned", Payload: &Learned{"bbbbbbbb", "Either:\n- the existing one\n- a new one"}},
 	)
 	got, err := shownTask(task.Path)
 	if err != nil {
@@ -408,7 +408,7 @@ func TestShownTask(t *testing.T) {
 	if got, _ := shownTask(noSection.Path); got != "# C\n\n## Log\n- x\n" {
 		t.Errorf("shownTask of a task with no section and no items = %q; want the file as it is", got)
 	}
-	write(noSection, Record{ID: "aaaaaaaa", At: at, By: "crew to-learn", ToLearn: &ToLearn{"Q?"}})
+	write(noSection, Record{ID: "aaaaaaaa", At: at, By: "crew to-learn", Payload: &ToLearn{"Q?"}})
 	if got, _ := shownTask(noSection.Path); got != "# C\n\n## Still to learn\n- [ ] Q? (aaaaaaaa, added 2026-11-25 10:00 by crew to-learn)\n\n## Log\n- x\n" {
 		t.Errorf("shownTask of a task with items and no section = %q; want the section before Log", got)
 	}
@@ -437,17 +437,17 @@ func TestShownTaskQuestions(t *testing.T) {
 		"- [ ] Split it in two? (question 22222222)\n"+
 		"- [x] Add a table? (question 33333333)\n\n## Log\n- x\n")
 	for _, r := range []Record{
-		{ID: "aaaaaaaa", At: at, By: "crew feedback", Question: &Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 5 — [link](u5)\n> Why not a scan?"}},
-		{ID: "bbbbbbbb", At: at, By: "crew nudge", Question: &Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "Stalled again."}},
-		{ID: "cccccccc", At: at, By: "crew ci-fix", Question: &Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: "ccc3333", Text: "CI is still red on ccc3333: test."}},
-		{ID: "dddddddd", At: at.Add(time.Hour), By: "crew settle", Answered: &Answered{Question: "bbbbbbbb", Text: "The worker moved on: new commit bbb2222."}},
-		{ID: "eeeeeeee", At: at, By: "crew nudge", Question: &Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "Its worktree is gone."}},
-		{ID: "11111111", At: at, By: "crew ask", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which tier?"}},
-		{ID: "22222222", At: at, By: "crew ask", Question: &Question{Kind: QuestionSplit, Asker: "worker", For: "goal-lead", Text: "Split it in two?"}},
-		{ID: "33333333", At: at, By: "crew ask", Question: &Question{Kind: QuestionParked, Asker: "goal-lead", For: "user", Text: "Add a table?"}},
-		{ID: "44444444", At: at.Add(time.Hour), By: "crew hand-on", HandedOn: &HandedOn{Question: "11111111", Why: "A pricing call."}},
-		{ID: "55555555", At: at.Add(time.Hour), By: "crew answer", Answered: &Answered{Question: "33333333", Text: "Yes."}},
-		{ID: "66666666", At: at.Add(time.Hour), By: "crew goal followup", Routed: &Routed{Question: "22222222"}},
+		{ID: "aaaaaaaa", At: at, By: "crew feedback", Payload: &Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 5 — [link](u5)\n> Why not a scan?"}},
+		{ID: "bbbbbbbb", At: at, By: "crew nudge", Payload: &Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "Stalled again."}},
+		{ID: "cccccccc", At: at, By: "crew ci-fix", Payload: &Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: "ccc3333", Text: "CI is still red on ccc3333: test."}},
+		{ID: "dddddddd", At: at.Add(time.Hour), By: "crew settle", Payload: &Answered{Question: "bbbbbbbb", Text: "The worker moved on: new commit bbb2222."}},
+		{ID: "eeeeeeee", At: at, By: "crew nudge", Payload: &Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "Its worktree is gone."}},
+		{ID: "11111111", At: at, By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which tier?"}},
+		{ID: "22222222", At: at, By: "crew ask", Payload: &Question{Kind: QuestionSplit, Asker: "worker", For: "goal-lead", Text: "Split it in two?"}},
+		{ID: "33333333", At: at, By: "crew ask", Payload: &Question{Kind: QuestionParked, Asker: "goal-lead", For: "user", Text: "Add a table?"}},
+		{ID: "44444444", At: at.Add(time.Hour), By: "crew hand-on", Payload: &HandedOn{Question: "11111111", Why: "A pricing call."}},
+		{ID: "55555555", At: at.Add(time.Hour), By: "crew answer", Payload: &Answered{Question: "33333333", Text: "Yes."}},
+		{ID: "66666666", At: at.Add(time.Hour), By: "crew goal followup", Payload: &Routed{Question: "22222222"}},
 	} {
 		if err := task.AddRecords(r); err != nil {
 			t.Fatal(err)
@@ -536,13 +536,13 @@ Some prose that isn't an item.
 	}
 	var got []item
 	for _, i := range learnItems(records) {
-		it := item{text: i.ToLearn.Text}
-		for _, a := range i.Settled {
-			it.answers = append(it.answers, a.Learned.Answer)
+		it := item{text: i.ToLearn().Text}
+		for _, a := range i.Settled() {
+			it.answers = append(it.answers, a.Learned().Answer)
 		}
 		got = append(got, it)
 		if i.By != "crew migrate" {
-			t.Errorf("%q is by %q, want crew migrate", i.ToLearn.Text, i.By)
+			t.Errorf("%q is by %q, want crew migrate", i.ToLearn().Text, i.By)
 		}
 	}
 	want := []item{
@@ -702,7 +702,7 @@ func TestMigrateMemorySuggestionsKeepsCommentMarkersInTheirText(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := suggestions(records)
-	got := []string{all[0].Suggested.Fact, all[0].Suggested.Why, all[0].Settled[0].Declined.Reason, all[1].Suggested.Fact, all[2].Suggested.Fact}
+	got := []string{all[0].Suggested().Fact, all[0].Suggested().Why, all[0].Settled()[0].Declined().Reason, all[1].Suggested().Fact, all[2].Suggested().Fact}
 	want := []string{"Imports keep `<!--private-->` markers", "As `<!-- x -->` in the why", "Only `<!--this-->` one.", "An open `<!--` marker", "The next one"}
 	if !slices.Equal(got, want) {
 		t.Errorf("migrated %q, want %q", got, want)
@@ -758,8 +758,8 @@ func TestConclusionIsTheLastRecorded(t *testing.T) {
 	}
 	// A union merge of two clones' records may put the later conclusion first.
 	for _, r := range []Record{
-		{ID: "bbbbbbbb", At: at.Add(time.Hour), By: "crew conclude", Concluded: &Concluded{"yes, by cursor"}},
-		{ID: "aaaaaaaa", At: at, By: "crew conclude", Concluded: &Concluded{"no, by offset"}},
+		{ID: "bbbbbbbb", At: at.Add(time.Hour), By: "crew conclude", Payload: &Concluded{"yes, by cursor"}},
+		{ID: "aaaaaaaa", At: at, By: "crew conclude", Payload: &Concluded{"no, by offset"}},
 	} {
 		if err := task.AddRecords(r); err != nil {
 			t.Fatal(err)
@@ -769,7 +769,7 @@ func TestConclusionIsTheLastRecorded(t *testing.T) {
 		t.Errorf("Conclusion = %q, %v; want the one recorded last, whatever its line", conclusion, err)
 	}
 	// Within a second, the later line is the later conclusion.
-	if err := task.AddRecords(Record{ID: "cccccccc", At: at.Add(time.Hour), By: "crew conclude", Concluded: &Concluded{"yes, 100 rows a page"}}); err != nil {
+	if err := task.AddRecords(Record{ID: "cccccccc", At: at.Add(time.Hour), By: "crew conclude", Payload: &Concluded{"yes, 100 rows a page"}}); err != nil {
 		t.Fatal(err)
 	}
 	if conclusion, _ := task.Conclusion(); conclusion != "yes, 100 rows a page" {
@@ -788,8 +788,8 @@ func TestShownTaskGivesASpikesConclusion(t *testing.T) {
 		t.Errorf("shownTask of a spike with no conclusion recorded = %q; want no Conclusion section", got)
 	}
 	for _, r := range []Record{
-		{ID: "aaaaaaaa", At: at, By: "crew conclude", Concluded: &Concluded{"no"}},
-		{ID: "bbbbbbbb", At: at.Add(time.Hour), By: "crew conclude", Concluded: &Concluded{"yes, by cursor"}},
+		{ID: "aaaaaaaa", At: at, By: "crew conclude", Payload: &Concluded{"no"}},
+		{ID: "bbbbbbbb", At: at.Add(time.Hour), By: "crew conclude", Payload: &Concluded{"yes, by cursor"}},
 	} {
 		if err := task.AddRecords(r); err != nil {
 			t.Fatal(err)
@@ -826,7 +826,7 @@ func TestReportConclusion(t *testing.T) {
 func TestMigrateSpikeConclusion(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	recorded := spikeTask(t, "done", "## Report\nAnswer: from the report\n\n")
-	if err := recorded.AddRecords(Record{ID: "aaaaaaaa", At: at, By: "crew conclude", Concluded: &Concluded{"as recorded"}}); err != nil {
+	if err := recorded.AddRecords(Record{ID: "aaaaaaaa", At: at, By: "crew conclude", Payload: &Concluded{"as recorded"}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -872,7 +872,7 @@ func TestReportLine(t *testing.T) {
 	if line, err := reportLine(task); err != nil || line != "001-a reported, with no conclusion recorded: read its report; it informs 002-b (task file: "+task.Path+")" {
 		t.Errorf("reportLine of a spike with no conclusion recorded = %q, %v; want it to say so, not send an empty conclusion, should its records have lost it", line, err)
 	}
-	if err := task.AddRecords(Record{ID: "aaaaaaaa", At: time.Now(), By: "crew conclude", Concluded: &Concluded{"yes, by cursor"}}); err != nil {
+	if err := task.AddRecords(Record{ID: "aaaaaaaa", At: time.Now(), By: "crew conclude", Payload: &Concluded{"yes, by cursor"}}); err != nil {
 		t.Fatal(err)
 	}
 	if line, err := reportLine(task); err != nil || line != "001-a reported: yes, by cursor; it informs 002-b (task file: "+task.Path+")" {

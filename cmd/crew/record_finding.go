@@ -1,0 +1,35 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// A finding record is a Finding (ledger.go) of an automated review, as crew
+// finding records it.
+func init() { registerPayload("finding", &Finding{}) }
+
+func (r Record) Finding() *Finding { p, _ := r.Payload.(*Finding); return p }
+
+// check says what's missing from a finding record or wrong with it. Its labels
+// go only with a severity a reviewer holds it at. Flipped goes alone, since a
+// flipped finding's severity line names only its severity now and before
+// (SKILL.md step 7 puts its other labels on its Verdict line).
+func (f Finding) check() error {
+	switch {
+	case f.Review == "" || f.Number < 1 || f.Title == "":
+		return errors.New("a finding record needs its review, its number and its title")
+	case !slices.Contains(severities, f.Severity):
+		return fmt.Errorf("'%s' isn't a severity crew knows: give one of %s", f.Severity, orList(severities))
+	case (f.Split || f.Flipped || f.PreExisting) && !f.Severity.held():
+		return fmt.Errorf("a %s finding isn't held at a severity, so it can't be split, flipped or pre-existing", f.Severity)
+	case f.Flipped && (f.Split || f.PreExisting):
+		return errors.New("a flipped finding's split or pre-existing label goes on its Verdict line, not its severity")
+	case f.Flipped && !f.mustOrShouldFix():
+		return fmt.Errorf("only a finding held at must fix or should fix is flipped, not one at %s", f.Severity)
+	}
+	return nil
+}
+
+func (f Finding) names() link { return link{f.Review, kindReview, "names"} }

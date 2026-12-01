@@ -46,7 +46,7 @@ func (t Task) ask(by string, qs ...Question) ([]Record, error) {
 	var lines []string
 	for _, q := range qs {
 		r := newRecord(by, append(records, rs...))
-		r.Question = &q
+		r.Payload = &q
 		rs = append(rs, r)
 		lines = append(lines, r.questionItem()...)
 	}
@@ -59,7 +59,7 @@ func (t Task) ask(by string, qs ...Question) ([]Record, error) {
 // questionItem is a question as an unchecked item under Open questions: its
 // first line ends with the question's marker, and the rest is indented under it.
 func (r Record) questionItem() []string {
-	first, rest, _ := strings.Cut(r.Question.Text, "\n")
+	first, rest, _ := strings.Cut(r.Question().Text, "\n")
 	out := []string{"- [ ] " + first + questionMarker(r.ID)}
 	for _, l := range splitLines(rest) {
 		out = append(out, "  "+l)
@@ -125,7 +125,7 @@ func (t Task) recordRouted(sent []string) error {
 func routedRecords(by string, records []Record, sent []string) []Record {
 	wasSent := map[string]bool{} // by each question's ID
 	for _, q := range items(records, kindQuestion) {
-		wasSent[q.ID] = len(q.Routed) > 0
+		wasSent[q.ID] = slices.ContainsFunc(q.FollowUps, func(r Record) bool { return r.Routed() != nil })
 	}
 	var rs []Record
 	for _, id := range sent {
@@ -134,7 +134,7 @@ func routedRecords(by string, records []Record, sent []string) []Record {
 		}
 		wasSent[id] = true
 		r := newRecord(by, append(records, rs...))
-		r.Routed = &Routed{Question: id}
+		r.Payload = &Routed{Question: id}
 		rs = append(rs, r)
 	}
 	return rs
@@ -154,7 +154,7 @@ func (t Task) SettleNudgeQuestions(by string) error {
 	}
 	open := map[string]bool{}
 	for _, q := range items(records, kindQuestion) {
-		open[q.ID] = q.Question.Kind == QuestionNudge && q.Open()
+		open[q.ID] = q.Question().Kind == QuestionNudge && q.Open()
 	}
 	ls, err := t.read()
 	if err != nil {
@@ -173,7 +173,7 @@ func (t Task) SettleNudgeQuestions(by string) error {
 		}
 		if id := itemQuestion(l); open[id] {
 			r := newRecord("crew settle", append(records, answers...))
-			r.Answered = &Answered{Question: id, Text: "The worker moved on: " + by + "."}
+			r.Payload = &Answered{Question: id, Text: "The worker moved on: " + by + "."}
 			answers = append(answers, r)
 		}
 		// The marker stays last, to tie the item to its record.
@@ -243,7 +243,7 @@ func withQuestions(t Task, ls []string) []string {
 // lead or handed on to the user. byHand is how its item was settled by hand
 // under Open questions, "ticked" or "removed", or "".
 func questionLines(q Item, byHand string) []string {
-	line := fmt.Sprintf("  - %s from %s, opened %s", q.Question.about(), askerName(q.Question.Asker), stamp(q.Record))
+	line := fmt.Sprintf("  - %s from %s, opened %s", q.Question().about(), askerName(q.Question().Asker), stamp(q.Record))
 	switch {
 	case !q.Open():
 	case byHand != "":
@@ -251,17 +251,7 @@ func questionLines(q Item, byHand string) []string {
 	default:
 		line += "; waits on the " + roleName(q.WaitsOn())
 	}
-	out := []string{line}
-	for _, r := range q.Routed {
-		out = append(out, "  - sent to the goal lead "+stamp(r))
-	}
-	for _, h := range q.HandedOn {
-		out = append(out, "  - handed on to the user "+stamp(h)+": "+h.HandedOn.Why)
-	}
-	for _, a := range q.Settled {
-		out = append(out, settledLines(a, a.Answered.Text)...)
-	}
-	return out
+	return append([]string{line}, q.followUpLines()...)
 }
 
 // about names what opened the question.

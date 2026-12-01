@@ -124,13 +124,13 @@ func migrateStillToLearn(t Task, comment []string) (int, error) {
 	var moved []Record
 	for _, i := range items {
 		r := newRecord("crew migrate", records)
-		r.ToLearn = &ToLearn{Text: i.text}
+		r.Payload = &ToLearn{Text: i.text}
 		records, moved = append(records, r), append(moved, r)
 		if !i.ticked {
 			continue
 		}
 		a := newRecord("crew migrate", records)
-		a.Learned = &Learned{Item: r.ID, Answer: i.answer}
+		a.Payload = &Learned{Item: r.ID, Answer: i.answer}
 		records, moved = append(records, a), append(moved, a)
 	}
 	if len(moved) > 0 {
@@ -268,16 +268,16 @@ func migrateMemorySuggestions(d Doc, project string) (int, error) {
 	var moved []Record
 	for _, o := range found {
 		r := newRecord("crew migrate", records)
-		r.At, r.Suggested = o.made, &o.Suggested
+		r.At, r.Payload = o.made, &o.Suggested
 		records, moved = append(records, r), append(moved, r)
 		if !o.kept && o.declined == "" {
 			continue
 		}
 		settled := newRecord("crew migrate", records)
 		if o.kept {
-			settled.Kept = &Kept{Suggestion: r.ID}
+			settled.Payload = &Kept{Suggestion: r.ID}
 		} else {
-			settled.Declined = &Declined{Suggestion: r.ID, Reason: o.declined}
+			settled.Payload = &Declined{Suggestion: r.ID, Reason: o.declined}
 		}
 		records, moved = append(records, settled), append(moved, settled)
 	}
@@ -343,7 +343,7 @@ func migrateSpikeConclusion(t Task) (bool, error) {
 		return false, nil
 	}
 	r := newRecord("crew migrate", records)
-	r.Concluded = &Concluded{Conclusion: conclusion}
+	r.Payload = &Concluded{Conclusion: conclusion}
 	return true, t.AddRecords(r)
 }
 

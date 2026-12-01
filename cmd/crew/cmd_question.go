@@ -103,7 +103,7 @@ func cmdHandOn(c *Crew, args []string) error {
 		return fail("%s already waits on the user", id)
 	}
 	r := newRecord("crew hand-on", records)
-	r.HandedOn = &HandedOn{Question: id, Why: why}
+	r.Payload = &HandedOn{Question: id, Why: why}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func cmdAnswer(c *Crew, args []string) error {
 		return err
 	}
 	r := newRecord("crew answer", records)
-	r.Answered = &Answered{Question: id, Text: answer}
+	r.Payload = &Answered{Question: id, Text: answer}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
@@ -164,7 +164,7 @@ func (t Task) openQuestion(id string) ([]Record, Item, error) {
 		return nil, Item{}, fail("%s has no question %s (crew show %s lists them)", t.ID(), id, t.ID())
 	}
 	if !questions[i].Open() {
-		return nil, Item{}, fail("%s is already settled, on %s", id, questions[i].Settled[0].At.Local().Format(logTime))
+		return nil, Item{}, fail("%s is already settled, on %s", id, questions[i].Settled()[0].At.Local().Format(logTime))
 	}
 	return records, questions[i], nil
 }

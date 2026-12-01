@@ -36,7 +36,7 @@ func cmdToLearn(c *Crew, args []string) error {
 		return fail("%v", err)
 	}
 	r := newRecord("crew to-learn", records)
-	r.ToLearn = &ToLearn{Text: text}
+	r.Payload = &ToLearn{Text: text}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
@@ -73,10 +73,10 @@ func cmdLearned(c *Crew, args []string) error {
 		return fail("%s has no item %s still to learn (crew show %s lists them)", t.ID(), id, t.ID())
 	}
 	if !items[i].Open() {
-		return fail("%s is already settled, on %s", id, items[i].Settled[0].At.Local().Format(logTime))
+		return fail("%s is already settled, on %s", id, items[i].Settled()[0].At.Local().Format(logTime))
 	}
 	r := newRecord("crew learned", records)
-	r.Learned = &Learned{Item: id, Answer: answer}
+	r.Payload = &Learned{Item: id, Answer: answer}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func cmdConclude(c *Crew, args []string) error {
 		return fail("%v", err)
 	}
 	r := newRecord("crew conclude", records)
-	r.Concluded = &Concluded{Conclusion: conclusion}
+	r.Payload = &Concluded{Conclusion: conclusion}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
@@ -208,7 +208,7 @@ func withConclusion(t Task, ls []string) []string {
 	case unread != nil:
 		body = "crew can't read the conclusion: " + unread.Error()
 	case ok:
-		body = fmt.Sprintf("%s (recorded %s)", r.Concluded.Conclusion, stamp(r))
+		body = fmt.Sprintf("%s (recorded %s)", r.Concluded().Conclusion, stamp(r))
 	default:
 		return ls
 	}
@@ -233,27 +233,21 @@ func learnLines(items []Item) []string {
 		if i.Open() {
 			box = "[ ]"
 		}
-		out = append(out, fmt.Sprintf("- %s %s (%s, added %s)", box, i.ToLearn.Text, i.ID, stamp(i.Record)))
-		for _, a := range i.Settled {
-			out = append(out, settledLines(a, a.Learned.Answer)...)
-		}
+		out = append(out, fmt.Sprintf("- %s %s (%s, added %s)", box, i.ToLearn().Text, i.ID, stamp(i.Record)))
+		out = append(out, i.followUpLines()...)
 	}
 	return out
 }
 
-// settledLines say under an item what settled it: when, by which command, and
-// the text it settled it with, on the same line when that's one line long.
+// settledLines say what settled an item: when, by which command, and the text
+// it settled it with, on the same line when that's one line long.
 func settledLines(r Record, text string) []string {
-	lead := "  - settled " + stamp(r) + ":"
+	lead := "settled " + stamp(r) + ":"
 	lines := strings.Split(text, "\n")
 	if len(lines) == 1 {
 		return []string{lead + " " + lines[0]}
 	}
-	out := []string{lead}
-	for _, l := range lines {
-		out = append(out, strings.TrimRight("    "+l, " "))
-	}
-	return out
+	return append([]string{lead}, lines...)
 }
 
 // stamp says when a record was written, and by which command.

@@ -1,0 +1,73 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// A Question waits on someone: asked by its asker, of its kind, for the one who
+// answers it.
+type Question struct {
+	Kind  QuestionKind `json:"kind"`
+	Asker string       `json:"asker"` // a role (worker, lead, goal-lead or crew), or the collaborator whose comment it is, as @login
+	For   string       `json:"for"`   // who answers it: user, lead or goal-lead
+	Text  string       `json:"text"`
+	Head  string       `json:"head,omitempty"` // red CI's only: the commit CI was red on
+}
+
+// QuestionKind says what opened a question.
+type QuestionKind string
+
+const (
+	QuestionWorker       QuestionKind = "worker"       // a worker needs a decision (crew ask)
+	QuestionSplit        QuestionKind = "split"        // a worker proposes smaller pieces for its branch (crew ask --split)
+	QuestionParked       QuestionKind = "parked"       // a lead parks a draft for the user (crew ask)
+	QuestionCollaborator QuestionKind = "collaborator" // a collaborator commented on the PR (crew feedback)
+	QuestionNudge        QuestionKind = "nudge"        // a worker stalled again, or its worktree is gone (crew nudge)
+	QuestionRedCI        QuestionKind = "red-ci"       // CI is still red past MAX_CI_FIXES (crew ci-fix)
+)
+
+var (
+	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI}
+	answerers     = []string{"user", "lead", "goal-lead"}
+	// askers are the roles that ask each kind of question; a collaborator asks
+	// by their @login.
+	askers = map[QuestionKind][]string{
+		QuestionWorker: {"worker"},
+		QuestionSplit:  {"worker"},
+		QuestionParked: {"lead", "goal-lead"},
+		QuestionNudge:  {"crew"},
+		QuestionRedCI:  {"crew"},
+	}
+)
+
+func init() { registerPayload("question", &Question{}) }
+
+const kindQuestion = "a question"
+
+func (r Record) Question() *Question { p, _ := r.Payload.(*Question); return p }
+
+// check says what's missing from a question or wrong with it. A collaborator's
+// comment is asked by its @login, and the rest by the roles askers gives; only
+// red CI names the commit it was red on.
+func (q Question) check() error {
+	switch {
+	case !slices.Contains(questionKinds, q.Kind):
+		return fmt.Errorf("a question's kind is one of %v, not %q", questionKinds, q.Kind)
+	case q.Kind == QuestionCollaborator && (len(q.Asker) < 2 || q.Asker[0] != '@'):
+		return fmt.Errorf("a collaborator's question is asked by an @login, not %q", q.Asker)
+	case q.Kind != QuestionCollaborator && !slices.Contains(askers[q.Kind], q.Asker):
+		return fmt.Errorf("a %s question is asked by %s, not %q", q.Kind, strings.Join(askers[q.Kind], " or "), q.Asker)
+	case !slices.Contains(answerers, q.For):
+		return fmt.Errorf("a question is for one of %v, not %q", answerers, q.For)
+	case strings.TrimSpace(q.Text) == "":
+		return errors.New("a question needs its text")
+	case (q.Kind == QuestionRedCI) != (q.Head != ""):
+		return errors.New("a question names the head it's about if, and only if, it's about red CI")
+	}
+	return nil
+}
+
+func (*Question) adds() string { return kindQuestion }
