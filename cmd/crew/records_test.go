@@ -1759,11 +1759,38 @@ func TestMigrateNudges(t *testing.T) {
 - 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111
 - 2026-11-01 09:00 — status → pr-open
 `)
-	for task, change := range map[Task]Record{
-		changedThen: {ID: "bbbbbbbb", At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{AddressingFeedback}},
-		nudgedThen:  {ID: "cccccccc", At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{PROpen}},
+	// Format 5 recorded a change from before then at its line's minute.
+	resumedThenSameMinute := learnTask(t, `## Log
+- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111
+- 2026-11-01 09:00 — status → pr-open
+`)
+	askedThenSameMinute := learnTask(t, `## Log
+- 2026-11-01 09:00 — nudge: stalled again at aaa1111; for the lead
+- 2026-11-01 09:00 — status → working
+`)
+	// A Log line has no time zone. These were written five hours behind
+	// this machine, where the records keep their times.
+	_, offset := at(9).Zone()
+	behind := func(minute, second int) time.Time {
+		return time.Date(2026, 11, 1, 9, minute, second, 0, time.FixedZone("behind", offset-5*60*60))
+	}
+	askedElsewhere := learnTask(t, `## Log
+- 2026-11-01 09:00 — status → working
+- 2026-11-01 09:01 — nudged: turn ended mid-task at aaa1111
+- 2026-11-01 09:10 — nudge: stalled again at aaa1111; for the lead
+- 2026-11-01 09:10 — status → needs-input
+`)
+	for task, changes := range map[Task][]Record{
+		changedThen:           {{ID: "bbbbbbbb", At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{AddressingFeedback}}},
+		nudgedThen:            {{ID: "cccccccc", At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{PROpen}}},
+		resumedThenSameMinute: {{ID: "dddddddd", At: at(9), By: "crew migrate", Payload: &StatusChanged{PROpen}}},
+		askedThenSameMinute:   {{ID: "eeeeeeee", At: at(9), By: "crew migrate", Payload: &StatusChanged{Working}}},
+		askedElsewhere: {
+			{ID: "ffffffff", At: behind(0, 12), By: "crew followup", Payload: &StatusChanged{Working}},
+			{ID: "abababab", At: behind(10, 30), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+		},
 	} {
-		if err := task.AddRecords(change); err != nil {
+		if err := task.AddRecords(changes...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1819,6 +1846,20 @@ Stop reading these lines:
 			{At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{PROpen}},
 			{At: at(9), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
 		}, []answers{{"aaa1111", false, "status pr-open"}}},
+		{"a nudge logged just before a change of status recorded to its minute", resumedThenSameMinute, true, []Record{
+			{At: at(9), By: "crew migrate", Payload: &StatusChanged{PROpen}},
+			{At: at(9).Add(-time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
+		}, []answers{{"aaa1111", false, "status pr-open"}}},
+		{"a nudge question logged just before a change of status recorded to its minute", askedThenSameMinute, true, []Record{
+			{At: at(9), By: "crew migrate", Payload: &StatusChanged{Working}},
+			{At: at(9).Add(-time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
+		}, []answers{{"aaa1111", false, "status working"}}},
+		{"nudges logged in another time zone than this machine's", askedElsewhere, true, []Record{
+			{At: behind(0, 12), By: "crew followup", Payload: &StatusChanged{Working}},
+			{At: behind(10, 30), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+			{At: behind(0, 12), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
+			{At: behind(0, 12), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
+		}, []answers{{"aaa1111", false, ""}}},
 		{"a task with its nudges recorded already", recorded, false, []Record{
 			{At: at(9), By: "crew nudge", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
 		}, []answers{{"aaa1111", true, ""}}},

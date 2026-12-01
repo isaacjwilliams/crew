@@ -471,13 +471,14 @@ func migrateDoneSpike(t Task) (bool, error) {
 }
 
 // migrateNudges records the task's nudges and followups from its Log
-// (nudgeInLog), each at the time its line gives, and says whether it recorded
-// any.
+// (nudgeInLog), and says whether it recorded any.
 //
-// A Log line gives only the minute, but a status record crew made since it
-// recorded each change has the second. So when a status line comes before the
-// nudge's line in the same minute, the nudge's record takes that status
-// record's time: it then sorts after the change, as its line does.
+// Each record goes where its line is among the changes of status. The Log's
+// n-th change of status (statusHistoryInLog) is the n-th status record:
+// format 5 made those records from the same lines, and since then SetStatus
+// writes a record and a line for each change. A line's own time could put
+// its record on the wrong side of one: it has only the minute, and no time
+// zone, while a status record has its second, in the zone it was made in.
 //
 // It writes them all in one go, so a task with a nudged or followed_up record
 // has them already, and a second run leaves it as it is: until the migration
@@ -491,37 +492,38 @@ func migrateNudges(t Task) (bool, error) {
 	if err != nil || slices.ContainsFunc(records, func(r Record) bool { return r.Nudged() != nil || r.FollowedUp() != nil }) {
 		return false, err
 	}
-	changes := map[time.Time][]time.Time{} // the status records' times, by the minute their lines give
-	for _, r := range records {
-		if r.StatusChanged() != nil {
-			changes[asLogged(r.At)] = append(changes[asLogged(r.At)], r.At)
-		}
-	}
-	for _, at := range changes {
-		slices.SortFunc(at, time.Time.Compare)
-	}
-	statusLines := map[time.Time]int{} // the status lines read so far, by minute
+	statuses := statusHistory(records)
+	log := logEntries(ls)
 	var added []Record
-	for _, e := range logEntries(ls) {
-		if _, ok := e.status(); ok {
-			statusLines[e.at]++
-		}
+	for i, e := range log {
 		p := nudgeInLog(e.msg)
 		if p == nil {
 			continue
 		}
 		r := newRecord("crew migrate", records)
-		r.At, r.Payload = e.at, p
-		// The minute's n-th status line is its n-th status record.
-		if n := min(statusLines[e.at], len(changes[e.at])); n > 0 {
-			r.At = changes[e.at][n-1]
-		}
+		// A followup's line may give a change of status of its own, made by
+		// the time the line was written.
+		r.At, r.Payload = afterStatuses(e.at, statuses, len(statusHistoryInLog(log[:i+1]))), p
 		records, added = append(records, r), append(added, r)
 	}
 	if len(added) == 0 {
 		return false, nil
 	}
 	return true, t.AddRecords(added...)
+}
+
+// afterStatuses is the time at, moved if need be so that it sorts after the
+// first n status records and before the rest. When the n-th and the next were
+// made in the same second, nothing sorts between them, and it goes after both.
+func afterStatuses(at time.Time, statuses []Record, n int) time.Time {
+	n = min(n, len(statuses))
+	if n < len(statuses) && !at.Before(statuses[n].At) {
+		at = statuses[n].At.Add(-time.Second)
+	}
+	if n > 0 && at.Before(statuses[n-1].At) {
+		at = statuses[n-1].At
+	}
+	return at
 }
 
 // nudgeInLog is the record of a nudge or a followup that a Log line written
