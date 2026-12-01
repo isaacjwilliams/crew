@@ -912,20 +912,17 @@ func newGoAhead(t, after Task, st Status) (*GoAhead, error) {
 
 // GoAhead is the task's go-ahead, or nil when it has none. A task in a goal
 // has none: its goal decides when it's dispatched, so a go_ahead left from
-// before the task joined one is ignored. The value names a task by its ID, which
-// is its file's name beside this one, or by <project>/<ID>, its file's name in
-// that project's tasks. A value crew set wouldn't have written is an error.
+// before the task joined one is ignored. The value names a task by its ID, in
+// the project splitEntry finds. A value crew set wouldn't have written is an
+// error.
 func (t Task) GoAhead() (*GoAhead, error) {
 	v := t.Get("go_ahead")
 	if v == "" || t.Goal() != "" {
 		return nil, nil
 	}
-	id, st, ok := strings.Cut(v, " ")
-	tasks := filepath.Dir(t.Path)
-	if project, other, cross := strings.Cut(id, "/"); cross && filepath.IsLocal(project) {
-		tasks, id = filepath.Join(filepath.Dir(filepath.Dir(tasks)), project, "tasks"), other
-	}
-	after := Task{Doc{filepath.Join(tasks, id+".md")}}
+	entry, st, ok := strings.Cut(v, " ")
+	project, id := t.splitEntry(entry)
+	after := Task{Doc{filepath.Join(filepath.Dir(t.projectDir()), project, "tasks", id+".md")}}
 	if !ok || !exists(after.Path) {
 		return nil, fmt.Errorf("go_ahead '%s' isn't a task in this project and a status", v)
 	}

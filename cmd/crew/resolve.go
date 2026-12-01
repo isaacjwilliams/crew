@@ -103,16 +103,22 @@ func resolveIn(arg string, files []string) (string, []string) {
 	return "", matches
 }
 
-// waitedOn finds the task an entry of t's depends_on or go_ahead names, as
-// resolveIn does, in the project it looked in. An entry <project>/<task>, where
-// project is a project's name, names a task in that project; any other entry
-// names one in t's own project. So an entry naming a project crew doesn't know
+// splitEntry is the project an entry of t's depends_on or go_ahead looks in, and
+// the task's name there. An entry <project>/<task>, where project is a
+// project's name (its folder has a project.env), looks in that project; any
+// other entry looks in t's own. So an entry naming a project crew doesn't know
 // matches no task, as an own-project entry naming no task does.
-func (c *Crew) waitedOn(t Task, entry string) (f string, matches []string, project string) {
-	project, name := taskProjectDir(t), entry
-	if p, n, ok := strings.Cut(entry, "/"); ok && slices.Contains(c.projects(""), p) {
-		project, name = p, n
+func (t Task) splitEntry(entry string) (project, name string) {
+	if p, n, ok := strings.Cut(entry, "/"); ok && filepath.IsLocal(p) && exists(filepath.Join(filepath.Dir(t.projectDir()), p, "project.env")) {
+		return p, n
 	}
+	return taskProjectDir(t), entry
+}
+
+// waitedOn finds the task an entry of t's depends_on or go_ahead names, as
+// resolveIn does, in the project it looked in (splitEntry).
+func (c *Crew) waitedOn(t Task, entry string) (f string, matches []string, project string) {
+	project, name := t.splitEntry(entry)
 	f, matches = resolveIn(name, c.files("tasks", project))
 	return f, matches, project
 }
