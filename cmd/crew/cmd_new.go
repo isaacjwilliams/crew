@@ -435,11 +435,10 @@ func cmdCheckBase(c *Crew, args []string) error {
 // code they would merge (checkEvidence), a high-risk task has a security
 // review (which a branch that touches a sensitive path needs), and automated
 // review has run, while it's on for the task. At the first hand-over, the
-// branch and the PR are also where the task belongs (refuseOffBase: the parent
-// may have moved since the worker last ran crew check-base), and the automated
-// review read the branch's own commits as they are now (staleReview). It reads
-// the branch and the PR first, before crew hand-over takes the lock, so a slow
-// network doesn't hold up other crew commands.
+// branch and the PR are also where the task belongs (refuseOffBase), and the
+// automated review read the branch's own commits as they are now
+// (staleReview). It reads the branch and the PR first, before crew hand-over
+// takes the lock, so a slow network doesn't hold up other crew commands.
 func handOverPR(c *Crew, t Task) (func() error, error) {
 	p, err := c.loadProject(t.Project())
 	if err != nil {
@@ -597,10 +596,10 @@ func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHu
 // staleReview says why the task's newest automated review didn't read its
 // branch's own commits as they are now, or nothing: it read from another fork
 // point than the branch has on its base now, or up to a commit the branch no
-// longer holds. A rebase after the review does both. A review that ended on a
-// commit the branch still holds stays good, since a fix-later or nitpick fix
-// may come after it. A review whose range crew can't read, or a branch with no
-// fork point on origin's base, isn't judged.
+// longer holds. A rebase after the review does both. Commits after the review
+// don't make it stale: fixes for its fix-later and nitpick findings come after
+// it. A review whose range crew can't read, or a branch with no fork point on
+// origin's base, isn't judged.
 func staleReview(t Task, repo string) string {
 	reviews := t.AutomatedReviews()
 	if len(reviews) == 0 {
