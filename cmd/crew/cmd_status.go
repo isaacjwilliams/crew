@@ -439,11 +439,11 @@ func groupLines(goalKey string, g taskGroup) statusLine {
 }
 
 // listed splits a group's rows into those it lists and those it leaves out: of
-// a numbered group, it lists only the first few, and any later one with an open
-// question in its stack, since that waits on the user.
+// a numbered group, it lists only the first few, and any later one that's
+// always listed.
 func (g taskGroup) listed() (rows, more []taskRow) {
 	for _, row := range g.Rows {
-		if row.Number > nextShown && !row.stackAsks() {
+		if row.Number > nextShown && !row.alwaysListed() {
 			more = append(more, row)
 		} else {
 			rows = append(rows, row)

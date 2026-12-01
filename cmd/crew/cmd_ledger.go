@@ -376,7 +376,9 @@ func init() {
 crew hand-over sets that). TASK can be a
 proposal's file; an accepted one keeps its task.
 go_ahead "OTHER STATUS": crew tick dispatches the
-ready TASK once OTHER is pr-open, merged or done`,
+ready TASK once OTHER is pr-open, merged or done.
+In go_ahead and depends_on, a task in another
+project is PROJECT/TASK`,
 	})
 }
 
@@ -460,18 +462,15 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 }
 
 // withoutDelivered is a depends_on value without its merged tasks and done
-// spikes, which hold nothing back. An entry that doesn't name exactly one task
-// stays, for crew dispatch to refuse. Stacking reads base, never depends_on, so
-// dropping a merged parent doesn't unstack the task.
+// spikes, in its own project or another (waitedOn), which hold nothing back. An
+// entry that doesn't name exactly one task stays, for crew dispatch to refuse.
+// Stacking reads base, never depends_on, so dropping a merged parent doesn't
+// unstack the task.
 func (c *Crew) withoutDelivered(t Task, value string) string {
 	names := dependencyNames(value)
-	if len(names) == 0 {
-		return value // listing the project's task files is the costly part
-	}
-	files := c.files("tasks", taskProjectDir(t))
 	var kept []string
 	for _, name := range names {
-		f, _ := resolveIn(name, files)
+		f, _, _ := c.waitedOn(t, name)
 		delivered := f != "" && (Task{Doc{f}}).Status().Delivered()
 		if !delivered {
 			kept = append(kept, name)
@@ -484,9 +483,10 @@ func (c *Crew) withoutDelivered(t Task, value string) string {
 }
 
 // checkGoAhead is the go_ahead crew set records for a ready task outside a
-// goal: value names another task in its project and a status, and is recorded
-// with that task's ID. It refuses a wait that could never end: a status the
-// other task's kind never reaches, or an abandoned task.
+// goal: value names another task, in its project or another (waitedOn), and a
+// status, and is recorded with that task's ID, named from the task's project
+// (namedFrom). It refuses a wait that could never end: a status the other
+// task's kind never reaches, or an abandoned task.
 func (c *Crew) checkGoAhead(t Task, value string) (string, error) {
 	if g := t.Goal(); g != "" {
 		return "", fail("%s is one of goal %s's tasks, which crew tick dispatches while the goal runs; a go-ahead is for a task outside a goal", t.ID(), g)
@@ -498,18 +498,18 @@ func (c *Crew) checkGoAhead(t Task, value string) (string, error) {
 	if !ok {
 		return "", mustBe("go_ahead", "a task and the status it waits for", value)
 	}
-	f, matches := resolveIn(arg, c.files("tasks", taskProjectDir(t)))
+	f, matches, project := c.waitedOn(t, arg)
 	if f == "" {
-		return "", ambiguousFail(arg, matches, "go_ahead: '%s' doesn't match exactly one task in %s", arg, taskProjectDir(t))
+		return "", ambiguousFail(arg, matches, "go_ahead: '%s' doesn't match exactly one task in %s", arg, project)
 	}
 	after := Task{Doc{f}}
 	switch {
 	case after.Path == t.Path:
 		return "", fail("a go-ahead waits on another task, not %s itself", t.ID())
 	case after.Status() == Abandoned:
-		return "", fail("%s is abandoned, so a go-ahead waiting on it would never be met", after.ID())
+		return "", fail("%s is abandoned, so a go-ahead waiting on it would never be met", namedFrom(t, after, after.ID()))
 	}
-	g, err := newGoAhead(after, Status(strings.TrimSpace(st)))
+	g, err := newGoAhead(t, after, Status(strings.TrimSpace(st)))
 	if err != nil {
 		return "", fail("%v", err)
 	}
