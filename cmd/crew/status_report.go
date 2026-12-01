@@ -763,26 +763,35 @@ func (s *statusView) notes(t Task) []wording {
 }
 
 // waitedFromElsewhere are notes on tasks, by file, naming the tasks in other
-// projects that wait on them. Those tasks' rows are in their own project's
-// status, so these notes are how a reader of this one learns of them. A task waits on one here until it's dispatched, through depends_on
-// while that one isn't delivered ("p/010 waits on it"), and through its
-// go-ahead while that isn't met ("go-ahead for p/011 once it's merged").
+// projects that wait on them. A waiting task's row is in its own project's
+// status, so these notes tell a reader of the other project about it. They're
+// built once for the whole report, since a wait can come from any project.
+//
+// A task waits on another until it's dispatched: through depends_on while that
+// task isn't delivered ("p/010 waits on it"), and through its go-ahead while
+// that isn't met ("go-ahead for p/011 once it's merged").
 func (s *statusView) waitedFromElsewhere() map[string][]wording {
 	notes := map[string][]wording{}
-	elsewhere := func(w, on Task) bool { return taskProjectDir(w) != taskProjectDir(on) }
+	add := func(on, w Task, note string) {
+		if taskProjectDir(on) != taskProjectDir(w) {
+			notes[on.Path] = append(notes[on.Path], stripOnly(note))
+		}
+	}
 	for _, w := range s.tasks("") {
 		if st := w.Status(); st.InFlight() || st.Finished() {
 			continue
 		}
 		for _, dep := range dependencyNames(w.Get("depends_on")) {
 			f, _, _ := s.waitedOn(w, dep)
-			if on := (Task{Doc{f}}); f != "" && elsewhere(w, on) && !on.Status().Delivered() {
-				notes[f] = append(notes[f], stripOnly(namedFrom(on, w, taskNumber(w))+" waits on it"))
+			if f == "" {
+				continue
+			}
+			if on := (Task{Doc{f}}); !on.Status().Delivered() {
+				add(on, w, namedFrom(on, w, taskNumber(w))+" waits on it")
 			}
 		}
-		if g, err := w.GoAhead(); err == nil && g != nil && elsewhere(w, g.After) && !g.Met() {
-			note := "go-ahead for " + namedFrom(g.After, w, taskNumber(w)) + " once it's " + string(g.Status)
-			notes[g.After.Path] = append(notes[g.After.Path], stripOnly(note))
+		if g, err := w.GoAhead(); err == nil && g != nil && !g.Met() {
+			add(g.After, w, "go-ahead for "+namedFrom(g.After, w, taskNumber(w))+" once it's "+string(g.Status))
 		}
 	}
 	return notes

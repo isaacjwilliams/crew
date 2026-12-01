@@ -107,7 +107,8 @@ func resolveIn(arg string, files []string) (string, []string) {
 // the task's name there. An entry <project>/<task>, where project is a
 // project's name (its folder has a project.env), looks in that project; any
 // other entry looks in t's own. So an entry naming a project crew doesn't know
-// matches no task, as an own-project entry naming no task does.
+// matches no task, as an own-project entry naming no task does. IsLocal keeps
+// a name like .. from leading out of the projects folder.
 func (t Task) splitEntry(entry string) (project, name string) {
 	if p, n, ok := strings.Cut(entry, "/"); ok && filepath.IsLocal(p) && exists(filepath.Join(filepath.Dir(t.projectDir()), p, "project.env")) {
 		return p, n
@@ -123,11 +124,11 @@ func (c *Crew) waitedOn(t Task, entry string) (f string, matches []string, proje
 	return f, matches, project
 }
 
-// namedFrom is name, which names task to (its ID or its number), as a task in
-// from's project names it: <project>/<name> when to is in another project, so
-// a reader of from's project knows where to look.
-func namedFrom(from, to Task, name string) string {
-	if p := taskProjectDir(to); p != taskProjectDir(from) {
+// namedFrom names task, by name (its ID or its number), for a reader of
+// reader's project: <project>/<name> when task is in another project, so the
+// reader knows where to look.
+func namedFrom(reader, task Task, name string) string {
+	if p := taskProjectDir(task); p != taskProjectDir(reader) {
 		return p + "/" + name
 	}
 	return name
