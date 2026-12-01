@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -42,6 +44,95 @@ func add(t *testing.T, task Task, r Record) Record {
 	return n
 }
 
+// A records file holding every kind of record, with each optional field both
+// set and left out, reads to the records in testdata/every-kind.golden, and
+// each record written back is its line, byte for byte. crew wrote the file, and
+// the golden file holds what crew read from it, at 0f3f11c.
+func TestRecordsReadAndWriteAsTheyAlwaysHave(t *testing.T) {
+	d := Doc{"testdata/every-kind.md"}
+	records, err := d.readRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range records {
+		got = append(got, dumpRecord(r))
+	}
+	want, err := os.ReadFile("testdata/every-kind.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, "\n")+"\n" != string(want) {
+		t.Errorf("read\n%s\nwant\n%s", strings.Join(got, "\n"), want)
+	}
+	lines, err := os.ReadFile(d.RecordsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range strings.Split(strings.TrimSuffix(string(lines), "\n"), "\n") {
+		if b, err := json.Marshal(records[i]); err != nil || string(b) != line {
+			t.Errorf("line %d written back = %s, %v; want\n%s", i+1, b, err, line)
+		}
+	}
+}
+
+// dumpRecord is everything a record holds, in one line: its id, at and by, and
+// its payload with the value of each of its fields.
+func dumpRecord(r Record) string {
+	out := r.ID + " " + r.At.Format(time.RFC3339Nano) + " " + r.By
+	v := reflect.ValueOf(r)
+	for i := range v.NumField() {
+		f := v.Field(i)
+		if (f.Kind() == reflect.Pointer || f.Kind() == reflect.Interface) && !f.IsNil() {
+			out += fmt.Sprintf(" %#v", reflect.Indirect(reflect.ValueOf(f.Interface())).Interface())
+		}
+	}
+	return out
+}
+
+// checkRefusals reads, for each case, a task's records whose second line is the
+// case's, after a first line aaaaaaaa that adds an item to learn, and checks the
+// read fails with the case's message about line 2.
+func checkRefusals(t *testing.T, cases map[string]string) {
+	t.Helper()
+	first := `{"id":"aaaaaaaa","at":"2026-11-25T10:00:00Z","by":"crew to-learn","to_learn":{"text":"Q?"}}`
+	for line, want := range cases {
+		task := learnTask(t, "## Log\n")
+		if err := os.WriteFile(task.RecordsPath(), []byte(first+"\n"+line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := task.Records()
+		if want = "001-a.records.jsonl:2: " + want; err == nil || err.Error() != want {
+			t.Errorf("reading\n%s\n= %v\nwant %s", line, err, want)
+		}
+	}
+}
+
+// checkPayloadRefusals is checkRefusals for a record bbbbbbbb holding each
+// case's payload, given as its key and value.
+func checkPayloadRefusals(t *testing.T, cases map[string]string) {
+	t.Helper()
+	lines := map[string]string{}
+	for payload, want := range cases {
+		lines[`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x",`+payload+`}`] = want
+	}
+	checkRefusals(t, lines)
+}
+
+func TestRecordsRefuseWhatTheyCantRead(t *testing.T) {
+	checkRefusals(t, map[string]string{
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q?"},"extra":1}`:                                 `not a record crew can read: json: unknown field "extra"`,
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q?","why":"newer"}}`:                             `not a record crew can read: json: unknown field "why"`,
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x"}`:                                                                    "a record holds exactly one payload, not 0",
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"},"learned":{"item":"aaaaaaaa","answer":"A"}}`: "a record holds exactly one payload, not 2",
+		`{"id":"bbbbbbbb","by":"crew x","to_learn":{"text":"Q"}}`:                                                                        "a record needs an id, an at and a by",
+		`{"id":"aaaaaaaa","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"}}`:                                            "id aaaaaaaa is already taken by an earlier line",
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"}} {}`:                                         "not a record crew can read: more than one value on the line",
+		`- [ ] typed by hand`: "not a record crew can read: invalid character ' ' in numeric literal",
+		``:                    "not a record crew can read: EOF",
+	})
+}
+
 func TestStillToLearnReadsRecordsAlone(t *testing.T) {
 	// Checkboxes typed into the section count for nothing.
 	task := learnTask(t, "## Still to learn\n- [ ] typed by hand\n- [x] and ticked\n\n## Log\n")
@@ -58,66 +149,6 @@ func TestStillToLearnReadsRecordsAlone(t *testing.T) {
 	}
 	if len(items) != 2 || items[0].ID != a.ID || !items[0].Open() || items[1].ID != b.ID || len(items[1].Settled) != 2 || openItems(items) != 1 {
 		t.Errorf("StillToLearn = %+v; want %s open, then %s with both answers", items, a.ID, b.ID)
-	}
-}
-
-func TestRecordsRefuseWhatTheyCantRead(t *testing.T) {
-	good := `{"id":"aaaaaaaa","at":"2026-11-25T10:00:00Z","by":"crew to-learn","to_learn":{"text":"Q?"}}`
-	for line, want := range map[string]string{
-		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q?"},"extra":1}`:                                 `unknown field "extra"`,
-		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q?","why":"newer"}}`:                             `unknown field "why"`,
-		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x"}`:                                                                    "not 0",
-		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"},"learned":{"item":"aaaaaaaa","answer":"A"}}`: "not 2",
-		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":" "}}`:                                            "needs its text",
-		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","learned":{"item":"aaaaaaaa","answer":""}}`:                          "needs its item and its answer",
-		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","concluded":{"conclusion":" "}}`:                                     "a concluded record needs its conclusion",
-		`{"id":"bbbbbbbb","by":"crew x","to_learn":{"text":"Q"}}`:                                                                        "needs an id, an at and a by",
-		`{"id":"aaaaaaaa","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"}}`:                                            "already taken",
-		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","learned":{"item":"cccccccc","answer":"A"}}`:                         "names cccccccc, which no line adds",
-		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"}} {}`:                                         "more than one value",
-		`- [ ] typed by hand`: "not a record crew can read",
-		``:                    "not a record crew can read",
-	} {
-		task := learnTask(t, "## Log\n")
-		if err := os.WriteFile(task.RecordsPath(), []byte(good+"\n"+line+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		_, err := task.StillToLearn()
-		if err == nil || !strings.Contains(err.Error(), "001-a.records.jsonl:2: ") || !strings.Contains(err.Error(), want) {
-			t.Errorf("StillToLearn with %s = %v; want an error at line 2 saying %q", line, err, want)
-		}
-	}
-}
-
-func TestQuestionRecordsRefuseWhatTheyCantRead(t *testing.T) {
-	good := `{"id":"aaaaaaaa","at":"2026-11-25T10:00:00Z","by":"crew to-learn","to_learn":{"text":"Q?"}}`
-	for question, want := range map[string]string{
-		`"question":{"kind":"lead","asker":"crew","for":"user","text":"Q?"}`:                                                "kind is one of",
-		`"question":{"kind":"worker","asker":"crew","for":"user","text":"Q?"}`:                                              `a worker question is asked by worker, not "crew"`,
-		`"question":{"kind":"parked","asker":"worker","for":"user","text":"Q?"}`:                                            `a parked question is asked by lead or goal-lead, not "worker"`,
-		`"handed_on":{"question":"aaaaaaaa","why":"W"}`:                                                                     "hands on aaaaaaaa, which no line adds as a question",
-		`"handed_on":{"question":"cccccccc","why":" "}`:                                                                     "needs its question and its why",
-		`"question":{"kind":"collaborator","asker":"bob","for":"user","text":"Q?"}`:                                         `asked by an @login, not "bob"`,
-		`"question":{"kind":"nudge","asker":"@bob","for":"lead","text":"Q?"}`:                                               `a nudge question is asked by crew, not "@bob"`,
-		`"question":{"kind":"nudge","asker":"crew","for":"worker","text":"Q?"}`:                                             "is for one of",
-		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":" "}`:                                                "a question needs its text",
-		`"question":{"kind":"red-ci","asker":"crew","for":"user","text":"Q?"}`:                                              "the head it's about",
-		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":"Q?","head":"abc1234"}`:                              "the head it's about",
-		`"answered":{"question":"aaaaaaaa","text":"A"}`:                                                                     "names aaaaaaaa, which no line adds as a question",
-		`"routed":{"question":"aaaaaaaa"}`:                                                                                  "routes aaaaaaaa, which no line adds as a question",
-		`"routed":{"question":""}`:                                                                                          "a routed record needs its question",
-		`"answered":{"question":"cccccccc","text":""}`:                                                                      "needs its question and its text",
-		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":"Q?"},"answered":{"question":"aaaaaaaa","text":"A"}`: "not 2",
-	} {
-		line := `{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x",` + question + `}`
-		task := learnTask(t, "## Log\n")
-		if err := os.WriteFile(task.RecordsPath(), []byte(good+"\n"+line+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		_, err := task.Questions()
-		if err == nil || !strings.Contains(err.Error(), "001-a.records.jsonl:2: ") || !strings.Contains(err.Error(), want) {
-			t.Errorf("Questions with %s = %v; want an error at line 2 saying %q", line, err, want)
-		}
 	}
 }
 
