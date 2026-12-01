@@ -610,7 +610,8 @@ func cmdNudge(c *Crew, args []string) error {
 		return err
 	}
 	// Decided under the ledger lock, held until this command exits (followup
-	// takes it again at no cost), so two runs can't both act.
+	// takes it again at no cost), so two runs can't both act. The worker is
+	// read again here, so one resumed since crew tick looked isn't nudged.
 	if err := c.lock(); err != nil {
 		return err
 	}

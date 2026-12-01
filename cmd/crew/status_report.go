@@ -745,6 +745,8 @@ func (s *statusView) notes(t Task) []wording {
 			notes = append(notes, stripOnly(fmt.Sprintf("priority %d", n)))
 		}
 	}
+	// The task can go once its parent's branch is on origin, which status
+	// can't see, so it names the parent rather than say the task is held.
 	if p, ok := s.branches.liveParent(t); ok && leavesStack(t, p) {
 		notes = append(notes, stripOnly("on "+taskNumber(p)))
 	}
