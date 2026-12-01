@@ -18,7 +18,8 @@ package main
 // followup is the first operation. A command joins when the live view needs it,
 // the same way: its path reports through c.warn and c.printf, it returns a
 // value, and anything that can only be known by trying goes in that value or in
-// an error of its own type.
+// an error of its own type, which its caller tells apart with errors.As, never
+// by reading the message.
 
 import (
 	"fmt"

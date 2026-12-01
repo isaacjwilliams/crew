@@ -17,6 +17,9 @@ import (
 	"strings"
 )
 
+// unknownTool refuses a WORKTREE_TOOL these functions have no case for. A new
+// tool needs a case in both, and in crew doctor's check, its value in
+// config/defaults.env, and a stub in tests/stubs/.
 func unknownTool(tool string) error {
 	return fail("unknown WORKTREE_TOOL '%s' (use git or worktrunk)", tool)
 }

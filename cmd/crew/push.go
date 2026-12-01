@@ -17,7 +17,8 @@ import (
 )
 
 // commit commits the ledger, and nothing else in the home, then starts a push in
-// the background. It never fails the command.
+// the background. It never fails the command. It commits only when the home is
+// its own repo: in a home inside another repo, it would commit to that one.
 func (c *Crew) commit(msg string) {
 	top, _ := git(c.Home, "rev-parse", "--show-toplevel")
 	if real, err := filepath.EvalSymlinks(c.Home); err != nil || top != real {

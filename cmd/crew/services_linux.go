@@ -12,6 +12,7 @@ import (
 )
 
 // crewServices are the units crew host up enables and handing over disables.
+// Each is a file in systemd/.
 var crewServices = []string{"crew-tick.timer", "crew-gardener.timer"}
 
 // enableServices starts the crew's units now, and at every boot.

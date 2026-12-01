@@ -29,7 +29,7 @@ import (
 
 // crewServices are the jobs crew host up turns on and handing over turns off.
 // The tick's comes last: its stand-down turns the jobs off from inside it, and
-// booting it out ends the tick.
+// booting it out ends the tick. Each is a plist in launchd/.
 var crewServices = []string{"crew-gardener", "crew-tick"}
 
 // enableServices loads the crew's jobs now, and at every login.

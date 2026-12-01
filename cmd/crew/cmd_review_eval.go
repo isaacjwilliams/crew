@@ -154,7 +154,8 @@ type evalCase struct {
 // automated review, then every fix task naming it, against its last review. A
 // case reruns its review's range, so a review whose Range line crew can't read
 // gives none. A fix that was abandoned may not have been a defect, so it gives
-// none either.
+// none either. It reads the reviews' headings and Range lines and the user's
+// comments, never a finding.
 func evalCases(tasks []Task) []evalCase {
 	fixes := map[string][]Task{}
 	for _, f := range tasks {
@@ -537,7 +538,8 @@ func (e *evalRun) rerun(t Task, r AutomatedReview, base string) (string, error) 
 		return "", err
 	}
 	// The pr-review skill's prompt for the Claude reviewer, SKILL.md step 4;
-	// tests/guard.sh checks they match.
+	// tests/guard.sh checks they match. --add-dir takes more than one value, so it
+	// never comes right before the prompt.
 	prompt := fmt.Sprintf("Review `%s..HEAD` in `%s`. Use the scope exactly as given; don't widen it or reconstruct it. Follow the rubric at `%s` and the briefing at `%s`.",
 		r.Fork, e.checkout, e.tested.rubric, briefing)
 	cmd := e.c.claude("-p", "--agent", "reviewer", "--add-dir", e.logs, "--add-dir", filepath.Dir(e.tested.rubric),

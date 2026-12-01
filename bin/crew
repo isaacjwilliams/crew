@@ -5,6 +5,7 @@
 releases=https://github.com/isaacjwilliams/crew/releases/download
 code=1; [ "${1-}" = guard ] && code=2   # a guard that can't run must block the edit
 fail() { echo "crew: $*" >&2; exit "$code"; }
+# bin/lead finds its home with the same loop: keep the two in step.
 self=$0
 while [ -L "$self" ]; do
   link=$(readlink "$self")

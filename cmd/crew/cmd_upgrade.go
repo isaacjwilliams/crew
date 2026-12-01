@@ -45,7 +45,8 @@ func cmdUpgrade(c *Crew, args []string) error {
 		return fail("the home has no upstream (the public crew repo) to upgrade from")
 	}
 	// One upgrade at a time: two would share the marks, and one that gave up
-	// would lift them under the other.
+	// would lift them under the other. Not .crew.lock: upgrade lets go of it
+	// while sessions wrap up.
 	upgrading, err := flock(c.path(".crew-upgrade.lock"), 0)
 	if errors.Is(err, errLocked) {
 		return fail("another crew upgrade is running")

@@ -1,4 +1,6 @@
 #!/bin/sh
 # The PreToolUse hook the agents' settings and frontmatter run; crew guard does the work.
 # Not exec: a launcher that can't start exits 126 or 127, which wouldn't block the edit.
+# Keep this file: sessions started before an upgrade still run it, and a hook command
+# that's gone is only a non-blocking error, so their edits would go through.
 "$(dirname "$0")/crew" guard "$@" || exit 2
