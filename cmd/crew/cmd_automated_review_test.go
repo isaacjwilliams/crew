@@ -587,10 +587,9 @@ func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
 // finding's outcome, or the user's decision on it, with.
 var workerCommand = regexp.MustCompile("`(crew (outcome|user-decided(?: --undo)?) [^`]*)`")
 
-// emptiesTheLine is where implementer.md has the worker empty a finding's
-// Outcome line before it records a change to it: a corrected outcome, the
-// user's change of mind, and a decision taken back.
-var emptiesTheLine = regexp.MustCompile("empty (?:its|the finding's|that finding's) (?:`- Outcome:` )?line")
+// emptiesTheLine is implementer.md's instruction to empty a finding's Outcome
+// line before recording a corrected outcome.
+const emptiesTheLine = "To correct an outcome, empty its `- Outcome:` line first"
 
 // implementerMD is agents/implementer.md, as a worker reads it.
 func implementerMD(t *testing.T) string {
@@ -766,46 +765,93 @@ func TestWorkerRecordsOutcomesAsTheTextGivesThem(t *testing.T) {
 	}
 }
 
-// A worker stopped between a record and its line, at each point implementer.md
-// allows, resumes as it says: a finding whose Outcome line is empty, or doesn't
-// have the user's decision yet, is the step to run again. That holds for a
-// first record, and for a change to a filled line, which implementer.md has
-// the worker empty first. The resumed session may word the step otherwise.
-// After each step, the records read back as the text does, and the line is
-// what crew recorded last.
+// A worker stopped before or after a record resumes from the finding's
+// Outcome line alone, as implementer.md's resume rule says: an empty line needs
+// its outcome, and a line whose decision isn't the user's latest needs that
+// decision, or the one there taken back. That holds for first records and for
+// changes to a filled line: a corrected outcome, which implementer.md has the
+// worker empty the line for first, the user's change of mind, and a decision
+// taken back. Each stop is one the rule finds, and once resumed, the records
+// read back as the text does and the line is the one wanted.
 func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 	f, task, c := reviewCrew(t)
-	steps := slices.Concat(reviewsForTheWorker(t, f, task, c), userDecidesB)
-	changes := []workerStep{
-		{"outcome", "1.3", "left for the user"}, // an outcome corrected
+	if !strings.Contains(implementerMD(t), emptiesTheLine) {
+		t.Fatalf("implementer.md doesn't say %q", emptiesTheLine)
+	}
+	steps := slices.Concat(reviewsForTheWorker(t, f, task, c), userDecidesB, []workerStep{
 		{"user-decided", "1.2", "take it"},      // the user's change of mind
+		{"outcome", "1.3", "left for the user"}, // an outcome corrected
 		{"user-decided --undo", "2.1", ""},      // a decision on the wrong finding
-	}
-	if n := len(emptiesTheLine.FindAllString(implementerMD(t), -1)); n != len(changes) {
-		t.Fatalf("implementer.md has the worker empty a filled Outcome line %d times, want once for each change: %d", n, len(changes))
-	}
-	for i, s := range slices.Concat(steps, changes) {
-		if i >= len(steps) {
-			setOutcomeLine(t, task, s.finding, "- Outcome:")
+	})
+	wanted := map[string]wantedLine{}
+	for i, s := range steps {
+		w := wanted[s.finding]
+		if s.command == "outcome" {
+			if w.outcome != "" {
+				setOutcomeLine(t, task, s.finding, "- Outcome:")
+			}
+			w.outcome = s.value
+		} else {
+			w.decision = s.value
 		}
-		recordAsWorker(t, f.Crew, task, s, false)
-		if line := outcomeLine(t, task, s.finding); strings.TrimSpace(line) != "- Outcome:" && (s.command != "user-decided" || strings.Contains(line, decidedByTheUser)) {
-			t.Fatalf("step %d: stopped after recording %s's %s, the line %q is one the resume rule passes over", i+1, s.finding, s.command, line)
+		wanted[s.finding] = w
+		when := "before"
+		if i%2 == 0 {
+			when = "after"
+			recordAsWorker(t, f.Crew, task, s, false)
 		}
-		again := s
-		if i%2 == 1 && s.value != "" {
-			again.value += ", as resumed"
-		}
-		recordAsWorker(t, f.Crew, task, again, true)
 
-		text := task.AutomatedReviews()
+		resumed := 0
+		for ; ; resumed++ {
+			next, ok := resumeStep(s.finding, outcomeLine(t, task, s.finding), w)
+			if !ok {
+				break
+			}
+			if resumed == 2 {
+				t.Fatalf("step %d: resuming %s still needs crew %s after two steps", i+1, s.finding, next.command)
+			}
+			recordAsWorker(t, f.Crew, task, next, true)
+		}
+		if resumed == 0 {
+			t.Errorf("step %d: stopped %s recording %s's %s, the resume rule passes over its line", i+1, when, s.finding, s.command)
+		}
 		got := reviewFacts(recordedOf(t, task))
-		if want := reviewFacts(text); !slices.Equal(got, want) {
-			t.Errorf("step %d: stopped after recording %s's %s, then resumed: recorded\n%s\nwant, as the text gives them:\n%s",
-				i+1, s.finding, s.command, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		if want := reviewFacts(task.AutomatedReviews()); !slices.Equal(got, want) {
+			t.Errorf("step %d: stopped %s recording %s's %s, then resumed: recorded\n%s\nwant, as the text gives them:\n%s",
+				i+1, when, s.finding, s.command, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
-		if line := outcomeLine(t, task, s.finding); !strings.HasSuffix(line, again.value) || again.value == "" && strings.Contains(line, decidedByTheUser) {
-			t.Errorf("step %d: %s's line is %q, not what was recorded last, %q", i+1, s.finding, line, again.value)
+		if line := outcomeLine(t, task, s.finding); line != w.line() {
+			t.Errorf("step %d: %s's line is %q, want %q", i+1, s.finding, line, w.line())
 		}
+	}
+}
+
+// wantedLine is what a finding's Outcome line should say: the outcome the
+// worker recorded, and the user's latest decision on it, if any.
+type wantedLine struct{ outcome, decision string }
+
+func (w wantedLine) line() string {
+	if w.decision == "" {
+		return "- Outcome: " + w.outcome
+	}
+	return "- Outcome: " + w.outcome + decidedByTheUser + ": " + w.decision
+}
+
+// resumeStep is the step implementer.md's resume rule finds for a finding from
+// its Outcome line, if any: an empty line needs its outcome; a line whose
+// decision isn't the user's latest needs it recorded, or, when the user made
+// none, the one there taken back.
+func resumeStep(finding, line string, w wantedLine) (workerStep, bool) {
+	rest := strings.TrimSpace(strings.TrimPrefix(line, "- Outcome:"))
+	_, decision, _ := strings.Cut(rest, decidedByTheUser+": ")
+	switch {
+	case rest == "":
+		return workerStep{"outcome", finding, w.outcome}, true
+	case decision == w.decision:
+		return workerStep{}, false
+	case w.decision == "":
+		return workerStep{"user-decided --undo", finding, ""}, true
+	default:
+		return workerStep{"user-decided", finding, w.decision}, true
 	}
 }
