@@ -93,7 +93,7 @@ If `crew dispatch` refuses because of `MAX_WORKERS`, a goal's `max_in_flight`, a
 
 **A go-ahead that waits** ("dispatch 222 once 221 is pr-open") is crew's to keep, not yours. Once the brief review is in and settled, run `crew ready <task>` and record it: `crew set <task> go_ahead "<other task> <status>"`, where the status is `pr-open`, `merged` or `done`. Tell the user it's recorded. The first `crew tick` after the other task gets there dispatches it, as the caps allow, and you hear that it did with the user's next message. `crew status` shows what it waits for. A go-ahead that waits on anything else (a time, a quiet moment, CI going green) can't be recorded: tell the user, and dispatch when they say. Never set up a watcher, a loop, a sleep or a scheduled wakeup to dispatch at the right moment. The user withdraws a go-ahead with `crew set <task> go_ahead`, and it ends when the task leaves `ready`.
 
-**A wait on another project's task** names it as `<project>/<task>`, in `depends_on` or `go_ahead`: `crew set <task> depends_on davidteren-mutineer/003`, say. crew holds and releases the task as it does for one in its own project. `crew status` shows the wait in both projects: the waiting task names what it waits on, and the task it waits on names it. A bare name or number always means the task's own project.
+**A wait on another project's task** names it as `<project>/<task>`, in `depends_on` or `go_ahead`: `crew set <task> depends_on isaac-webapp/003`, say. crew holds and releases the task as it does for one in its own project. `crew status` shows the wait in both projects: the waiting task names what it waits on, and the task it waits on names it. A bare name or number always means the task's own project.
 
 ### The brief standard
 
