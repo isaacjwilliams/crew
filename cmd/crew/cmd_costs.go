@@ -81,28 +81,41 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   320,
-		usage:   `crew costs [--from YYYY-MM-DD] [--to YYYY-MM-DD]`,
+		usage:   `crew costs [--project P] [--from YYYY-MM-DD] [--to YYYY-MM-DD]`,
 		text: `What each step of crew's process cost from the
 first day to the last, both included (default
 the last 7 days), at API rates: its total, its
 share of all spend, and its median per task
 over the tasks that finished then. Reads this
 machine's Claude Code transcripts, for every
-project`,
+project, or only P's, with how much spend
+that's no one project's it left out`,
 	})
 }
 
-// crew costs [--from YYYY-MM-DD] [--to YYYY-MM-DD]
+// crew costs [--project P] [--from YYYY-MM-DD] [--to YYYY-MM-DD]
 //
 // Prints what each step cost from the first day to the last, both included and
 // in local time (the last 7 days by default), and its median per task over the
-// tasks that finished then. It only reads, so it needs no lock and runs on any
+// tasks that finished then. With --project, only the spend that belongs to that
+// project: unlike other commands, a bare crew costs never takes a default
+// project, so it always reports every project. It only reads, so it needs no lock and runs on any
 // machine, from the transcripts that machine has.
 func cmdCosts(c *Crew, args []string) error {
+	const usageLine = "crew costs [--project P] [--from YYYY-MM-DD] [--to YYYY-MM-DD]"
+	project := "" // every project, and CREW_PROJECT or the repo's don't narrow it
 	y, m, d := time.Now().Date()
 	to := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 	from := to.AddDate(0, 0, -6)
-	for len(args) > 1 && (args[0] == "--from" || args[0] == "--to") {
+	for len(args) > 1 && (args[0] == "--from" || args[0] == "--to" || args[0] == "--project") {
+		if args[0] == "--project" {
+			var err error
+			if project, err = c.scope(args[1], false); err != nil {
+				return err
+			}
+			args = args[2:]
+			continue
+		}
 		day, err := time.ParseInLocation("2006-01-02", args[1], time.Local)
 		if err != nil {
 			return fail("%s takes a date, YYYY-MM-DD, not '%s'", args[0], args[1])
@@ -115,7 +128,7 @@ func cmdCosts(c *Crew, args []string) error {
 		args = args[2:]
 	}
 	if len(args) > 0 {
-		return usage("crew costs [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
+		return usage(usageLine)
 	}
 	if to.Before(from) {
 		return fail("--to %s is before --from %s", to.Format("2006-01-02"), from.Format("2006-01-02"))
@@ -135,13 +148,14 @@ func cmdCosts(c *Crew, args []string) error {
 	if ts.unread > 0 {
 		warn("%d transcript lines didn't read, and aren't counted: a session may be writing them", ts.unread)
 	}
-	costsIn(ts, tasks, elsewhere, from, to).print(os.Stdout)
+	costsIn(ts, tasks, elsewhere, project, from, to).print(os.Stdout)
 	return nil
 }
 
-// owner is who a transcript folder's sessions are charged to: a step, and for a
-// task's worktree the task, as "<project>/<task ID>".
-type owner struct{ step, task string }
+// owner is who a transcript folder's sessions are charged to: a step, for a
+// task's worktree the task, as "<project>/<task ID>", and the project the spend
+// belongs to, or "" when it belongs to no one project.
+type owner struct{ step, task, project string }
 
 // transcriptOwners is the owner of each folder Claude Code keeps crew's
 // transcripts in, and every task in the ledger, by the name its owner gives it.
@@ -151,18 +165,19 @@ func (c *Crew) transcriptOwners() (map[string]owner, map[string]Task, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// A lead's sessions belong to a project by their titles (leadProject).
 	owners := map[string]owner{transcriptFolder(c.path("lead")): {step: stepLead}}
 	tasks := map[string]Task{}
 	for _, p := range projects {
-		owners[transcriptFolder(gardenerCheckout(p))] = owner{step: stepGardener}
-		owners[transcriptFolder(evalCheckout(p))] = owner{step: stepReviewEval}
+		owners[transcriptFolder(gardenerCheckout(p))] = owner{step: stepGardener, project: p.Name}
+		owners[transcriptFolder(evalCheckout(p))] = owner{step: stepReviewEval, project: p.Name}
 		for _, g := range c.goals(p.Name) {
-			owners[transcriptFolder(goalCheckout(p, g))] = owner{step: stepGoalLead}
+			owners[transcriptFolder(goalCheckout(p, g))] = owner{step: stepGoalLead, project: p.Name}
 		}
 		for _, t := range c.tasks(p.Name) {
 			id := p.Name + "/" + t.ID()
 			tasks[id] = t
-			owners[transcriptFolder(p.taskWorktree(t))] = owner{stepWorker, id}
+			owners[transcriptFolder(p.taskWorktree(t))] = owner{stepWorker, id, p.Name}
 		}
 	}
 	return owners, tasks, nil
@@ -255,12 +270,21 @@ type costScan struct {
 // charged to its own step (subagentStep), which needs the main sessions read
 // first: they show which Agent calls a skill made.
 func (s *costScan) folder(dir string, o owner) error {
-	skillAgents := map[string]string{} // the step of each Agent call a skill made, by the call's ID
+	skillAgents := map[string]string{}  // the step of each Agent call a skill made, by the call's ID
+	sessionOwners := map[string]owner{} // who each main session is charged to, by its ID
 	mains, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
 	for _, path := range mains {
+		so := o
+		if o.step == stepLead {
+			var err error
+			if so.project, err = leadProject(path); err != nil {
+				return err
+			}
+		}
+		sessionOwners[strings.TrimSuffix(filepath.Base(path), ".jsonl")] = so
 		var run skillRun
 		err := s.read(path, func(l transcriptLine) {
-			s.charge(o, l)
+			s.charge(so, l)
 			if o.step == stepWorker {
 				for _, u := range l.toolUses() {
 					run.follow(u, skillAgents)
@@ -276,7 +300,11 @@ func (s *costScan) folder(dir string, o owner) error {
 	}
 	agents, _ := filepath.Glob(filepath.Join(dir, "*", "subagents", "agent-*.jsonl"))
 	for _, path := range agents {
-		ao, err := subagentOwner(path, o, skillAgents)
+		so, ok := sessionOwners[filepath.Base(filepath.Dir(filepath.Dir(path)))]
+		if !ok {
+			so = o // its session's own transcript is gone
+		}
+		ao, err := subagentOwner(path, so, skillAgents)
 		if err != nil {
 			return err
 		}
@@ -285,6 +313,23 @@ func (s *costScan) folder(dir string, o owner) error {
 		}
 	}
 	return nil
+}
+
+// leadProject is the project a lead's session at path belongs to: the one in
+// its name, "lead-<project>", which crew lead gives a lead for one project. A
+// lead for every project is named "lead", and a session with no name is no
+// project's. A session renamed later keeps its first name.
+func leadProject(path string) (string, error) {
+	var title string
+	_, err := scanLines(path, `"type":"custom-title"`, func(l transcriptLine) bool {
+		title = l.CustomTitle
+		return l.Type != "custom-title"
+	})
+	project, _ := strings.CutPrefix(title, "lead-")
+	if project == title {
+		project = ""
+	}
+	return project, err
 }
 
 // charge charges the message on line l to o, unless it was charged already.
@@ -386,23 +431,23 @@ func (r *skillRun) follow(u toolUse, agents map[string]string) {
 }
 
 // subagentOwner is who the subagent whose transcript is at path is charged to,
-// when it ran in a folder owned by o: its step (subagentStep), and o's task. A
-// brief review is charged to the task whose file its prompt names instead,
-// wherever it ran: a lead or a goal lead gives it the file's path and nothing
-// else.
+// when it ran in a folder owned by o: its step (subagentStep), and o's task and
+// project. A brief review is charged to the task whose file its prompt names
+// instead, with that task's project, wherever it ran: a lead or a goal lead
+// gives it the file's path and nothing else.
 func subagentOwner(path string, o owner, skillAgents map[string]string) (owner, error) {
 	step := subagentStep(path, o.step, skillAgents)
 	if step != stepBriefReview {
-		return owner{step, o.task}, nil
+		return owner{step, o.task, o.project}, nil
 	}
 	prompt, err := firstPrompt(path)
 	if err != nil {
 		return owner{}, err
 	}
 	if m := briefTask.FindStringSubmatch(prompt); m != nil {
-		return owner{step, m[1] + "/" + m[2]}, nil
+		return owner{step, m[1] + "/" + m[2], m[1]}, nil
 	}
-	return owner{step: step}, nil
+	return owner{step: step, project: o.project}, nil
 }
 
 // briefTask is the task file a brief reviewer's prompt names, under whichever
@@ -466,6 +511,7 @@ func subagentOf(path string) subagentMeta {
 // costReport is what the steps cost over a range of days, and what they cost
 // each task that finished in it.
 type costReport struct {
+	project      string    // the project the report is of, or "" for every project
 	from, to     time.Time // the first and last day
 	completeFrom time.Time // from when this machine's transcripts hold every message
 	steps        map[string]float64
@@ -476,6 +522,9 @@ type costReport struct {
 	perTask    map[string][]float64
 	taskTotals []float64
 	leftOut    leftOut
+	// With a project: the spend in the range that belongs to no one project,
+	// which the report doesn't count.
+	noProject float64
 }
 
 // leftOut is the tasks that finished in the range but that the medians leave
@@ -490,13 +539,29 @@ type leftOut struct {
 
 // costsIn is the report on the transcripts from the first day to the last,
 // both included. Its totals count what was sent in the range. Its medians count
-// all that each of the wholeTasks spent, whenever it was sent.
-func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, from, to time.Time) costReport {
+// all that each of the wholeTasks spent, whenever it was sent. For a project,
+// the report counts only what belongs to it, and its tasks.
+func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project string, from, to time.Time) costReport {
 	end := to.AddDate(0, 0, 1)
-	r := costReport{from: from, to: to, completeFrom: ts.completeFrom,
+	r := costReport{project: project, from: from, to: to, completeFrom: ts.completeFrom,
 		steps: map[string]float64{}, unpriced: map[string]int{}, perTask: map[string][]float64{}}
+	if project != "" {
+		tasks = maps.Collect(func(yield func(string, Task) bool) {
+			for id, t := range tasks {
+				if strings.HasPrefix(id, project+"/") && !yield(id, t) {
+					return
+				}
+			}
+		})
+	}
 	for _, c := range ts.charges {
 		if c.at.Before(from) || !c.at.Before(end) {
+			continue
+		}
+		if project != "" && c.project != project {
+			if rt, ok := apiRates[c.model]; ok && c.project == "" {
+				r.noProject += rt.dollars(c.usage)
+			}
 			continue
 		}
 		if cost, ok := r.price(c); ok {
@@ -627,6 +692,9 @@ func finishedAt(t Task) time.Time {
 func (r costReport) print(w io.Writer) {
 	fmt.Fprintf(w, "Spend from %s to %s, at API rates, from this machine's transcripts:\n\n",
 		r.from.Format("2006-01-02"), r.to.Format("2006-01-02"))
+	if r.project != "" {
+		fmt.Fprintf(w, "Only project %s's: its tasks, goal leads, gardener and review eval, and the sessions of leads started for it alone and their agents.\n\n", r.project)
+	}
 	// A step has a row when something was spent on it in the range, or it has
 	// a median.
 	var agents []string
@@ -661,6 +729,9 @@ func (r costReport) print(w io.Writer) {
 	rows = append(rows, nil, row("All", r.total, r.taskTotals))
 	printTable(w, [][2]string{{"", "step"}, {"", "total"}, {"", "share"}, {"", "tasks"}, {"median", "per task"}}, rows)
 
+	if r.project != "" {
+		fmt.Fprintf(w, "\nLeft out, as it's no one project's: %s, from leads for every project, lead sessions with no project in their name, and sessions outside crew.\n", formatDollars(r.noProject))
+	}
 	fmt.Fprintln(w, "\nA step's median is over the tasks that merged or were done in the range and ran that step. It counts all a task spent, before the range too.")
 	fmt.Fprintf(w, "It counts only tasks this machine's transcripts hold whole: those begun since %s, from when they're complete, and not under way while another machine ran the crew.",
 		r.completeFrom.Local().Format(logTime))
