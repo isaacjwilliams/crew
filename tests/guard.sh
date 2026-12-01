@@ -135,9 +135,12 @@ linux_jobs() {  # [PREFIX]: the five Linux jobs, passed
 }
 no_runner_mac() { job "${1:-}macos" cancelled 0 0; }  # [PREFIX]
 gh_jobs() { jq -s '{jobs: .}' <<<"$*" >"$R/answers/jobs.json"; }  # the jobs `gh api` lists, after gh_answers
-main_checks() {  # sets rc, said (what it printed) and output (what it wrote to $GITHUB_OUTPUT)
+release_script() {  # SCRIPT ARG...: runs a script of .github/ against that gh; sets rc and said (what it printed)
+  said=$(ANSWERS=$R/answers PATH=$R/bin:$PATH GITHUB_REPOSITORY=o/r "$REPO_DIR/.github/$1" "${@:2}" 2>&1); rc=$?
+}
+main_checks() {  # sets rc, said and output (what it wrote to $GITHUB_OUTPUT)
   : >"$R/output"
-  said=$(ANSWERS=$R/answers PATH=$R/bin:$PATH POLL_SECONDS=0 GITHUB_REPOSITORY=o/r GITHUB_OUTPUT=$R/output "$REPO_DIR/.github/main-checks.sh" abc123 2>&1); rc=$?
+  POLL_SECONDS=0 GITHUB_OUTPUT=$R/output release_script main-checks.sh abc123
   output=$(cat "$R/output")
 }
 gh_answers "$(test_run completed success 7)"; main_checks
@@ -177,7 +180,7 @@ check "a cancelled run doesn't hide main's test run that passed (rc=$rc, output=
 own_run() {
   local expected=$1 what=$2; shift 2
   gh_answers; gh_jobs "$(job main-checks success 1000001650 4)" "$(job release '' 1000001651 2)" "$@"
-  said=$(ANSWERS=$R/answers PATH=$R/bin:$PATH GITHUB_REPOSITORY=o/r "$REPO_DIR/.github/suites-passed.sh" 9 "test / " 2>&1); rc=$?
+  release_script suites-passed.sh 9 "test / "
   check "the release's own suites $what (rc=$rc): $said" "[[ \$rc == $expected ]]"
 }
 passed=$(linux_jobs "test / ")
@@ -187,6 +190,8 @@ own_run 1 "fail when the macOS job ran and failed" "$passed" "$(job 'test / maco
 own_run 1 "fail when a Linux job failed" "$passed" "$(job 'test / linux (lint)' failure 1000001654 7)" "$(no_runner_mac "test / ")"
 own_run 1 "fail when a Linux job got no runner" "$passed" "$(job 'test / linux (lint)' cancelled 0 0)" "$(no_runner_mac "test / ")"
 own_run 1 "fail when none of them ran"
+check "the workflows name the Mac job \"test / macos\", as suites-passed.sh expects: release.yml's job test calls test.yml, whose Mac job is macos" \
+  'grep -A3 -x "  test:" "$REPO_DIR/.github/workflows/release.yml" | grep -q "uses: ./.github/workflows/test.yml" && grep -qx "  macos:" "$REPO_DIR/.github/workflows/test.yml"'
 
 # Contract: guard/G1
 # Contract: guard/G2
