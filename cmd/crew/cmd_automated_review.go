@@ -8,11 +8,12 @@ import (
 
 // The pr-review skill records each automated review and its findings through
 // these commands, then writes the review's text in the task file under the
-// numbers they print. The worker records each finding's outcome, and the
-// user's decision on one left for them, the same way, then writes the Outcome
-// line they print. Each writes one record, refusing a value crew doesn't know,
-// and none touches the task file. Nothing decides from the records yet: crew
-// still reads the text (Task.AutomatedReviews).
+// numbers they print. Each writes one record, refusing a value crew doesn't
+// know, and neither touches the task file. The worker records each finding's
+// outcome, and the user's decision on one left for them, the same way, with
+// crew outcome and crew user-decided, which find the finding through
+// reviewRecords below. Nothing decides from the records yet: crew still reads
+// the text (Task.AutomatedReviews).
 
 func init() {
 	addCommand("automated-review", cmdAutomatedReview)
@@ -310,169 +311,6 @@ func reviewRecords(records []Record) []recordedReview {
 		reviews[i].findings = append(reviews[i].findings, *f)
 	}
 	return reviews
-}
-
-func init() {
-	addCommand("outcome", cmdOutcome)
-	addHelp(helpEntry{
-		section: helpTasks,
-		order:   203,
-		usage:   `crew outcome TASK REVIEW.FINDING "<outcome>"`,
-		text: `Record what the worker did about a finding, in
-the words of its Outcome line; prints the line
-(used by workers)`,
-	})
-}
-
-// crew outcome TASK REVIEW.FINDING "<outcome>": records what the worker did
-// about the finding, in the words it writes on the finding's Outcome line, and
-// prints that line. Recording it again in other words replaces it: the last
-// outcome stands.
-func cmdOutcome(c *Crew, args []string) error {
-	const use = `crew outcome TASK REVIEW.FINDING "<outcome>"`
-	words, err := parseArgs(args, nil, nil, use)
-	if err != nil {
-		return err
-	}
-	if len(words) != 3 {
-		return usage(use)
-	}
-	t, err := c.resolveTask(words[0])
-	if err != nil {
-		return err
-	}
-	o, err := parseOutcome(oneLine(words[2]))
-	if err != nil {
-		return err
-	}
-	if err := c.lock(); err != nil {
-		return err
-	}
-	records, err := t.Records()
-	if err != nil {
-		return fail("%v", err)
-	}
-	f, err := findingRecord(t, records, words[1])
-	if err != nil {
-		return err
-	}
-	// The same words as the outcome that stands only print its line again.
-	switch {
-	case o.StillOpenFrom >= f.reviewNumber:
-		return fail("finding %s can only be still open from a review before %d", words[1], f.reviewNumber)
-	case f.outcome == nil || f.outcome.Outcome().Text != o.Text:
-		o.Finding = f.ID
-		r := newRecord("crew outcome", records)
-		r.Payload = &o
-		if err := t.AddRecords(r); err != nil {
-			return fail("%v", err)
-		}
-		c.commit("outcome " + t.ID())
-		f.outcome = &r
-	}
-	fmt.Println(f.line())
-	return nil
-}
-
-// parseOutcome reads an outcome as the worker words it (outcomeKind), refusing
-// one that doesn't start with a kind crew knows, a repeat that doesn't number
-// the review it's still open from, and the user's decision, which crew
-// user-decided records.
-func parseOutcome(text string) (FindingOutcome, error) {
-	o := FindingOutcome{Text: text}
-	o.Kind, o.StillOpenFrom = outcomeKind(text)
-	switch {
-	case o.Kind == OutcomeOpen || o.Kind == OutcomeOther: // empty, or words crew doesn't know
-		kinds := make([]string, len(outcomes))
-		for i, kind := range outcomes {
-			kinds[i] = "'" + string(kind) + "'"
-		}
-		return o, fail("'%s' doesn't start with an outcome crew knows: start it with %s", text, orList(kinds))
-	case strings.HasPrefix(text, stillOpenFromReview) && o.StillOpenFrom < 1:
-		return o, fail("'%s' needs the number of the review it's still open from", text)
-	case strings.Contains(text, decidedByTheUser):
-		return o, fail("record the user's decision with crew user-decided once the outcome is recorded, not in the outcome")
-	}
-	return o, nil
-}
-
-func init() {
-	addCommand("user-decided", cmdUserDecided)
-	addHelp(helpEntry{
-		section: helpTasks,
-		order:   206,
-		usage:   `crew user-decided TASK REVIEW.FINDING "<decision>"`,
-		text: `Record the user's decision on a finding left for
-them; prints its Outcome line (used by workers)`,
-	})
-	addHelp(helpEntry{
-		section: helpTasks,
-		order:   207,
-		usage:   `crew user-decided --undo TASK REVIEW.FINDING`,
-		text: `Take back a decision recorded on the wrong
-finding; prints its Outcome line without it`,
-	})
-}
-
-// crew user-decided TASK REVIEW.FINDING "<decision>": records the user's
-// decision on a finding left for them, and prints the finding's Outcome line
-// with it. Recording it again in other words replaces it: the last decision
-// stands. With --undo and no decision, it takes back the one recorded on the
-// finding, and prints the line without it.
-func cmdUserDecided(c *Crew, args []string) error {
-	const use = `crew user-decided TASK REVIEW.FINDING "<the user's decision>" | crew user-decided --undo TASK REVIEW.FINDING`
-	var undo bool
-	words, err := parseArgs(args, nil, map[string]*bool{"--undo": &undo}, use)
-	if err != nil {
-		return err
-	}
-	// An undo records no decision: the finding then has none.
-	decision := ""
-	switch {
-	case undo && len(words) == 2:
-	case !undo && len(words) == 3 && oneLine(words[2]) != "":
-		decision = oneLine(words[2])
-	default:
-		return usage(use)
-	}
-	t, err := c.resolveTask(words[0])
-	if err != nil {
-		return err
-	}
-	if err := c.lock(); err != nil {
-		return err
-	}
-	records, err := t.Records()
-	if err != nil {
-		return fail("%v", err)
-	}
-	f, err := findingRecord(t, records, words[1])
-	if err != nil {
-		return err
-	}
-	// The decision that stands, empty when there's none (as an undo's is):
-	// the same again only prints the line.
-	stands := ""
-	if f.decided != nil {
-		stands = f.decided.UserDecided().Decision
-	}
-	switch {
-	case f.outcome == nil:
-		return fail("finding %s has no outcome recorded: record the one on its Outcome line first, with crew outcome %s %s \"<outcome>\"", words[1], t.ID(), words[1])
-	case decision != stands:
-		r := newRecord("crew user-decided", records)
-		r.Payload = &UserDecided{Finding: f.ID, Decision: decision, Undone: undo}
-		if err := t.AddRecords(r); err != nil {
-			return fail("%v", err)
-		}
-		c.commit("user-decided " + t.ID())
-		f.decided = &r
-		if undo {
-			f.decided = nil
-		}
-	}
-	fmt.Println(f.line())
-	return nil
 }
 
 // findingRecord is the finding name, "<review>.<finding>", among the reviews
