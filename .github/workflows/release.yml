@@ -7,7 +7,7 @@ on:
   push:
     tags: ["v*"]
 
-# actions: read lets main-checks read main's test runs.
+# actions: read lets main-checks and release read test runs and their jobs.
 permissions:
   contents: write
   actions: read
@@ -41,16 +41,28 @@ jobs:
     # Only the public repo publishes releases: a private crew home that pushes a
     # tag never builds one. It publishes once the suites have passed on the
     # commit, in main's test run (passed is true, and test was skipped) or in
-    # this run's (passed is false, and test ran). !cancelled() lets it run when
-    # test was skipped, which would otherwise skip it too.
+    # this run's (passed is false, and the first step below checks test's jobs).
+    # !cancelled() lets it run when test was skipped or didn't succeed, which
+    # would otherwise skip it too.
     if: >-
       !cancelled() && github.repository == 'isaacjwilliams/crew'
       && needs.main-checks.result == 'success'
-      && (needs.main-checks.outputs.passed == 'true' || needs.test.result == 'success')
     needs: [main-checks, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      # needs.test.result is one value for all of test's jobs, so it can't tell a
+      # Mac test that failed from a macOS job that never got a runner.
+      - name: Check the suites this release ran
+        if: needs.main-checks.outputs.passed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! .github/suites-passed.sh "$GITHUB_RUN_ID" "test / "; then
+            echo "::error::crew's suites didn't pass in this run. Rerun its failed jobs."
+            exit 1
+          fi
 
       # gh takes the release notes from the tag's message, so the annotated tag
       # itself has to be here, not just the commit it points at.

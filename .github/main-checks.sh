@@ -4,15 +4,16 @@
 #
 # It finds the test run (test.yml) that the push to main started on the commit
 # and waits for it to finish. Then it writes one line to $GITHUB_OUTPUT:
-#   passed=true   the run passed, so the release needn't run the suites again;
+#   passed=true   the run passed (as suites-passed.sh judges it), so the release
+#                 needn't run the suites again;
 #   passed=false  there's no run to reuse (none, or only cancelled ones), so
 #                 the release runs the suites itself.
-# When the run failed, it fails too, naming the run, and nothing is published.
+# When the run didn't pass, it fails, naming the run, and nothing is published.
 set -euo pipefail
 commit=$1
 poll_seconds=${POLL_SECONDS:-30}
 
-# Prints "<status> <url> <conclusion>" for the newest test run on the commit
+# Prints "<status> <id> <url> <conclusion>" for the newest test run on the commit
 # that a push to main started and that wasn't cancelled, or nothing. GitHub
 # filters the runs, and gives each one's latest attempt. There's usually one
 # run; pushing the same commit to main again would start another. The
@@ -21,7 +22,7 @@ main_run() {
   gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --branch main --event push --commit "$commit" \
     --json databaseId,status,conclusion,url --jq '
     [.[] | select(.conclusion != "cancelled")] | max_by(.databaseId) // empty
-    | "\(.status) \(.url) \(.conclusion)"'
+    | "\(.status) \(.databaseId) \(.url) \(.conclusion)"'
 }
 
 while :; do
@@ -33,13 +34,14 @@ while :; do
     echo passed=false >>"$GITHUB_OUTPUT"
     exit 0
   fi
-  read -r status url conclusion <<<"$run"
+  read -r status id url conclusion <<<"$run"
   [[ $status == completed ]] && break
   echo "Waiting for $url to finish (it's $status)."
   sleep "$poll_seconds"
 done
 
-if [[ $conclusion != success ]]; then
+# A run that didn't succeed may still have passed, if all it lacked was a Mac.
+if [[ $conclusion != success ]] && ! "$(dirname "$0")/suites-passed.sh" "$id"; then
   echo "::error::main's test run on $commit ended in $conclusion: $url. Rerun its failed jobs, then, once it passes, rerun this release's."
   exit 1
 fi
