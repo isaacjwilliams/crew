@@ -619,9 +619,15 @@ func (s *statusView) rowWaits(rows []taskRow, rowOf map[string]int, tasks func(t
 	return waits
 }
 
+// waitedOnElsewhere: a task in another project waits on t, so status lists t
+// wherever it would only count it.
+func (s *statusView) waitedOnElsewhere(t Task) bool {
+	return len(s.waitedBy[t.Path]) > 0
+}
+
 // row works out one task's row, then the rows of the tasks stacked on it.
 func (s *statusView) row(t Task) taskRow {
-	r := taskRow{Task: t, Worker: s.agent(t.WorkerJob()), Notes: s.notes(t), WaitedOnElsewhere: len(s.waitedBy[t.Path]) > 0}
+	r := taskRow{Task: t, Worker: s.agent(t.WorkerJob()), Notes: s.notes(t), WaitedOnElsewhere: s.waitedOnElsewhere(t)}
 	r.PR, _ = s.prOf(t)
 	r.Merge = s.mergeCheck(t, r.Worker)
 	for _, k := range s.kids[t.Path] {
@@ -657,7 +663,7 @@ func leavesStack(t, parent Task) bool {
 // learning: that names finished spikes too, which a row still shows but which
 // have nothing left to tell the draft.
 func (s *statusView) folds(t Task) bool {
-	if t.Status() != Draft || t.OpenQuestions() > 0 || len(s.waitedBy[t.Path]) > 0 || s.hasUnfinishedSpike(t) {
+	if t.Status() != Draft || t.OpenQuestions() > 0 || s.waitedOnElsewhere(t) || s.hasUnfinishedSpike(t) {
 		return false
 	}
 	if items, err := t.StillToLearn(); err != nil || openItems(items) > 0 {
