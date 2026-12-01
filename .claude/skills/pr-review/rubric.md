@@ -36,9 +36,11 @@ The rule: test behaviour at the narrowest layer that exercises the component res
 reason to fail for each example. The project's own testing guide and its `AGENTS.md` (or `CLAUDE.md`) win wherever
 they say more or say otherwise: a test they ask for is never a finding against this rule.
 
-For each changed behaviour, name the example that owns it and its layer. A behaviour with no owning example is a
-finding only when you can name the regression that would pass unnoticed. Don't manufacture findings: a test that
-follows the rule needs no comment.
+For each changed behaviour, name the example that owns it and its layer. A rule of a lower component, one that a
+higher layer relies on, is owned by a test in that component's own tests: report a changed rule with no test there,
+even when a higher layer's test would catch it breaking. Any other behaviour with no owning example is a finding only
+when you can name the regression that would pass unnoticed. Don't manufacture findings: a test that follows the rule
+needs no comment.
 
 For each added or changed example, ask:
 
@@ -50,6 +52,10 @@ For each added or changed example, ask:
 - **Repetition.** Is the same matrix of cases repeated at several layers? Branches and edge cases belong in focused
   tests. Is inherited behaviour tested at the class that owns it, and shared behaviour once through one
   representative class? Was the existing coverage inspected before the example was added?
+- **What the layer adds.** A test at a higher layer checks only what its own component adds: a test of an endpoint
+  checks what the handler does with an authorization answer, not the authorization rules. Report a test that checks a
+  lower component's rules from a higher layer. The correction keeps those rules covered in that component's own tests.
+- **Framework behaviour.** Report any test of a framework's or library's own behaviour.
 - **Production path.** Does it run the code that changed, and which line's removal must it catch? Report vacuous
   shapes: a stub on an object the code never loads; a negative assertion the arrangement already makes true; a
   recorded request matched without the body that carries the behaviour; an "unchanged" assertion on a value the test
