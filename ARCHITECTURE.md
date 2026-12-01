@@ -90,7 +90,7 @@ One Go package, on the standard library and Charm's modules for the live view. A
 
 Every session crew starts for a project gets its project and the home in the `env` of its `--settings`, never from the environment crew runs in, since one Claude Code daemon serves every project's background sessions at once. crew sets them last, so a project's own `worker-settings.json` can't change them; it can only add.
 
-A resumed session keeps the instructions and settings it started with. A session's fingerprint is a hash of what a fresh session would load, so crew starts a worker or goal lead fresh, instead of resuming it, when a release changes its instructions or settings, and keeps its conversation otherwise.
+A resumed session keeps the instructions and settings it started with. A session's fingerprint is a hash of what a fresh session would load, from crew's agent files and settings to the plugins and skills the user has installed. When the fingerprint changes, or the model or effort does, crew starts a worker or goal lead fresh at its next followup instead of resuming it.
 
 crew never resumes a session whose process is still open and busy, and never starts a fresh one beside it: a resume would start a copy, and a fresh session would work beside the old one in the same directory.
 
@@ -106,7 +106,7 @@ The lead and the implementer have no `tools:` allowlist, so they can start any g
 
 No crew session runs in Claude Code's sandbox. It was tried and dropped. On Linux it gives sandboxed commands their own network, so test suites that need a local database or cache couldn't reach it. Exempting those commands depended on how the agent phrased them. And an exempt test runner runs code the worker wrote, so little protection was left. Wrapping a worker in a sandbox of crew's own doesn't work either: `claude --bg` hands the session to Claude Code's daemon, so it isn't a child of the command crew runs.
 
-Bash is governed instead by the permission mode, which is auto for the lead and workers, as in your own sessions; by the `allow` and `deny` rules in the settings files; and by the agent prompts. The network is left open: a background session has nobody to answer a network prompt. The read-only roles run with no prompts and a read-only allow list, so any other command is denied. An allow rule's `*` goes after the subcommand, never before it: `Bash(git -C * show *)` would also approve `git -C . -c core.pager=<program> show`.
+Bash is governed instead by the permission mode, which is auto for the lead and workers, as in your own sessions; by the `allow` and `deny` rules in the settings files; and by the agent prompts. The network is left open: a background session has nobody to answer a network prompt. The read-only roles have a read-only allow list and no prompts, so a command the list doesn't cover is denied. The exception is `crew review-eval`'s reviewer, which runs in auto mode: there the classifier decides what the list doesn't cover. An allow rule's `*` goes after the subcommand, never before it: `Bash(git -C * show *)` would also approve `git -C . -c core.pager=<program> show`.
 
 ### Agreements between files
 
