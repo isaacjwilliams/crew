@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -47,7 +48,7 @@ func cmdToLearn(c *Crew, args []string) error {
 		return fail("%v", err)
 	}
 	r := newRecord("crew to-learn", records)
-	r.ToLearn = &ToLearn{Text: text}
+	r.Payload = &ToLearn{Text: text}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
@@ -94,10 +95,10 @@ func cmdLearned(c *Crew, args []string) error {
 		return fail("%s has no item %s still to learn (crew show %s lists them)", t.ID(), id, t.ID())
 	}
 	if !items[i].Open() {
-		return fail("%s is already settled, on %s", id, items[i].Settled[0].At.Local().Format(logTime))
+		return fail("%s is already settled, on %s", id, items[i].Settled()[0].At.Local().Format(logTime))
 	}
 	r := newRecord("crew learned", records)
-	r.Learned = &Learned{Item: id, Answer: answer}
+	r.Payload = &Learned{Item: id, Answer: answer}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
@@ -153,7 +154,7 @@ func cmdConclude(c *Crew, args []string) error {
 		return fail("%v", err)
 	}
 	r := newRecord("crew conclude", records)
-	r.Concluded = &Concluded{Conclusion: conclusion}
+	r.Payload = &Concluded{Conclusion: conclusion}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
@@ -162,17 +163,38 @@ func cmdConclude(c *Crew, args []string) error {
 	return nil
 }
 
-const learnHeading = "## Still to learn"
+const (
+	learnHeading      = "## Still to learn"
+	conclusionHeading = "## Conclusion"
+)
 
 // shownTask is a task as crew show prints it: its file, with what its records
-// say put in the sections they belong to.
+// say put in the sections they belong to, by the views kinds register.
 func shownTask(path string) (string, error) {
 	t := Task{Doc{path}}
 	ls, err := t.read()
 	if err != nil {
 		return "", err
 	}
-	return strings.Join(withConclusion(t, withQuestions(t, withLearning(t, ls))), "\n") + "\n", nil
+	for _, heading := range slices.Sorted(maps.Keys(views)) {
+		ls = views[heading](t, ls)
+	}
+	return strings.Join(ls, "\n") + "\n", nil
+}
+
+// views put what a task's records say into its file's lines for crew show, by
+// the heading of the section each fills. crew show runs them in alphabetical
+// order of their headings, so of two sections missing from the file, which a
+// view adds before the Log, the first alphabetically comes first.
+var views = map[string]func(Task, []string) []string{}
+
+// registerView has crew show fill the section under heading with view, from a
+// kind's init. A heading registered twice is a mistake in crew, so it panics.
+func registerView(heading string, view func(Task, []string) []string) {
+	if views[heading] != nil {
+		panic("crew show: " + heading + " is registered twice")
+	}
+	views[heading] = view
 }
 
 // withLearning is the task file's lines with its still-to-learn items from its
@@ -241,7 +263,7 @@ func withConclusion(t Task, ls []string) []string {
 	case unread != nil:
 		body = "crew can't read the conclusion: " + unread.Error()
 	case ok:
-		body = fmt.Sprintf("%s (recorded %s)", r.Concluded.Conclusion, stamp(r))
+		body = fmt.Sprintf("%s (recorded %s)", r.Concluded().Conclusion, stamp(r))
 	default:
 		return ls
 	}
@@ -252,7 +274,7 @@ func withConclusion(t Task, ls []string) []string {
 	if at < 0 {
 		at = len(ls)
 	}
-	return slices.Insert(ls, at, "## Conclusion", body, "")
+	return slices.Insert(ls, at, conclusionHeading, body, "")
 }
 
 // learnLines are the items as Markdown: a checkbox, ticked once the item is
@@ -266,27 +288,21 @@ func learnLines(items []Item) []string {
 		if i.Open() {
 			box = "[ ]"
 		}
-		out = append(out, fmt.Sprintf("- %s %s (%s, added %s)", box, i.ToLearn.Text, i.ID, stamp(i.Record)))
-		for _, a := range i.Settled {
-			out = append(out, settledLines(a, a.Learned.Answer)...)
-		}
+		out = append(out, fmt.Sprintf("- %s %s (%s, added %s)", box, i.ToLearn().Text, i.ID, stamp(i.Record)))
+		out = append(out, i.followUpLines()...)
 	}
 	return out
 }
 
-// settledLines say under an item what settled it: when, by which command, and
-// the text it settled it with, on the same line when that's one line long.
+// settledLines say what settled an item: when, by which command, and the text
+// it settled it with, on the same line when that's one line long.
 func settledLines(r Record, text string) []string {
-	lead := "  - settled " + stamp(r) + ":"
+	lead := "settled " + stamp(r) + ":"
 	lines := strings.Split(text, "\n")
 	if len(lines) == 1 {
 		return []string{lead + " " + lines[0]}
 	}
-	out := []string{lead}
-	for _, l := range lines {
-		out = append(out, strings.TrimRight("    "+l, " "))
-	}
-	return out
+	return append([]string{lead}, lines...)
 }
 
 // stamp says when a record was written, and by which command.

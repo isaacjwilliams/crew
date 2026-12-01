@@ -1302,7 +1302,7 @@ func TestMemorySuggestionsComeFromRecordsAlone(t *testing.T) {
 	kept := suggestFact(t, c, "p", "Kept")
 	suggestFact(t, c, "p", "Open")
 	suggestFact(t, c, "p", "Declined")
-	addSuggestionRecord(t, c, "p", Record{Kept: &Kept{Suggestion: kept}})
+	addSuggestionRecord(t, c, "p", Record{Payload: &Kept{Suggestion: kept}})
 	all, err := c.memorySuggestions("p")
 	if err != nil {
 		t.Fatal(err)
@@ -1310,13 +1310,13 @@ func TestMemorySuggestionsComeFromRecordsAlone(t *testing.T) {
 	var open []string
 	for _, s := range all {
 		if s.Open() {
-			open = append(open, s.Suggested.Fact)
+			open = append(open, s.Suggested().Fact)
 		}
 	}
 	if len(all) != 3 || !slices.Equal(open, []string{"Open", "Declined"}) {
 		t.Errorf("suggestions = %+v; want three, Open and Declined open", all)
 	}
-	addSuggestionRecord(t, c, "p", Record{Declined: &Declined{Suggestion: all[2].ID, Reason: "Not true."}})
+	addSuggestionRecord(t, c, "p", Record{Payload: &Declined{Suggestion: all[2].ID, Reason: "Not true."}})
 	if all, _ := c.memorySuggestions("p"); openItems(all) != 1 {
 		t.Errorf("after a decline, %d open; want 1", openItems(all))
 	}
@@ -1439,8 +1439,8 @@ func TestSettleNudgeQuestionsLeavesOthersOpen(t *testing.T) {
 	var got []string
 	for _, q := range questions {
 		state := "open"
-		for _, a := range q.Settled {
-			state = a.By + ": " + a.Answered.Text
+		for _, a := range q.Settled() {
+			state = a.By + ": " + a.Answered().Text
 		}
 		got = append(got, q.ID+" "+state)
 	}
