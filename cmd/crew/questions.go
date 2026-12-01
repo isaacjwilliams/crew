@@ -149,7 +149,7 @@ func (t Task) recordRouted(sent []string) error {
 func routedRecords(by string, records []Record, sent []string) []Record {
 	wasSent := map[string]bool{} // by each question's ID
 	for _, q := range items(records, kindQuestion) {
-		wasSent[q.ID] = slices.ContainsFunc(q.FollowUps, func(r Record) bool { return r.Routed() != nil })
+		wasSent[q.ID] = q.Routed()
 	}
 	var rs []Record
 	for _, id := range sent {
@@ -260,6 +260,11 @@ func (i Item) WaitsOn() string {
 		return "user"
 	}
 	return i.Question().For
+}
+
+// Routed is whether crew goal followup has sent the question to the goal lead.
+func (i Item) Routed() bool {
+	return slices.ContainsFunc(i.FollowUps, func(r Record) bool { return r.Routed() != nil })
 }
 
 // questionLines say under a question's item what it's about, who asked it and

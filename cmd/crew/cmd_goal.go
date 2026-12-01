@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -329,7 +328,7 @@ func unroutedQuestions(t Task) ([]string, error) {
 	open, err := t.OpenQuestions()
 	var ids []string
 	for _, q := range open {
-		if q.WaitsOn() != "user" && !slices.ContainsFunc(q.FollowUps, func(r Record) bool { return r.Routed() != nil }) {
+		if q.WaitsOn() != "user" && !q.Routed() {
 			ids = append(ids, q.ID)
 		}
 	}
