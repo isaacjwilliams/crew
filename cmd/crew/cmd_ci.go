@@ -107,6 +107,20 @@ type redCI struct {
 	checks []string
 }
 
+func init() {
+	addCommand("ci-fix", cmdCIFix)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   240,
+		usage:   `crew ci-fix TASK`,
+		text: `If CI is red on the head of the task's open PR, and
+the worker handed it over, send it the failure as a
+review round, once a commit; past MAX_CI_FIXES
+rounds the branch caused, ask you instead (run
+by crew tick)`,
+	})
+}
+
 // crew ci-fix TASK: when CI went red on the head of a task's open PR after its
 // worker handed the PR over, sends the worker the failure as a review round,
 // once for each head commit. After MAX_CI_FIXES rounds the branch caused
@@ -204,6 +218,20 @@ func nothingToDo(format string, a ...any) error {
 // ci-summary can find it again.
 func ciSummaryMarker(head string) string {
 	return fmt.Sprintf("<!-- crew ci-summary: %s -->", head)
+}
+
+func init() {
+	addCommand("ci-summary", cmdCISummary)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   260,
+		usage:   `crew ci-summary [--not-the-branch] TASK SHA FILE`,
+		text: `Post FILE on the task's PR as why CI was red on
+commit SHA, which the task reports, or edit the
+one there; --not-the-branch: the branch didn't
+cause it, so its round doesn't count toward
+MAX_CI_FIXES (used by workers)`,
+	})
 }
 
 // crew ci-summary [--not-the-branch] TASK SHA FILE: posts FILE on the task's PR

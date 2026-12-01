@@ -14,85 +14,32 @@ import (
 // version is stamped in at build time: -ldflags "-X main.version=X.Y.Z".
 var version = "dev"
 
-// Every crew command but version, guard and contract, which need no crew home.
-var commands = map[string]func(*Crew, []string) error{
-	"help":           cmdHelp,
-	"-h":             cmdHelp,
-	"--help":         cmdHelp,
-	"config":         cmdConfig,
-	"list":           cmdList,
-	"ls":             cmdList,
-	"show":           cmdShow,
-	"path":           cmdPath,
-	"find":           cmdFind,
-	"get":            cmdGet,
-	"set":            cmdSet,
-	"log":            cmdLog,
-	"commit":         cmdCommit,
-	"push":           cmdPush,
-	"propose":        cmdPropose,
-	"proposals":      cmdProposals,
-	"new":            cmdNew,
-	"ready":          cmdReady,
-	"to-learn":       cmdToLearn,
-	"learned":        cmdLearned,
-	"ask":            cmdAsk,
-	"hand-on":        cmdHandOn,
-	"answer":         cmdAnswer,
-	"conclude":       cmdConclude,
-	"hand-over":      cmdHandOver,
-	"check-base":     cmdCheckBase,
-	"promote":        cmdPromote,
-	"remember":       cmdRemember,
-	"keep":           cmdKeep,
-	"decline":        cmdDecline,
-	"memory":         cmdMemory,
-	"mcp":            cmdMCP,
-	"status":         cmdStatus,
-	"stats":          cmdStats,
-	"costs":          cmdCosts,
-	"project":        cmdProject,
-	"checkout":       cmdCheckout,
-	"observe":        cmdObserve,
-	"feedback":       cmdFeedback,
-	"reply":          cmdReply,
-	"react":          cmdReact,
-	"review":         cmdReview,
-	"review-summary": cmdReviewSummary,
-	"ci-fix":         cmdCIFix,
-	"catch-up":       cmdCatchUp,
-	"ci-summary":     cmdCISummary,
-	"evidence":       cmdEvidence,
-	"codex":          cmdCodex,
-	"review-cost":    cmdReviewCost,
-	"sync":           cmdSync,
-	"dispatch":       cmdDispatch,
-	"followup":       cmdFollowup,
-	"attach":         cmdAttach,
-	"restack":        cmdRestack,
-	"nudge":          cmdNudge,
-	"settle":         cmdSettle,
-	"cleanup":        cmdCleanup,
-	"goal":           cmdGoal,
-	"gardener":       cmdGardener,
-	"review-eval":    cmdReviewEval,
-	"install":        cmdInstall,
-	"doctor":         cmdDoctor,
-	"host":           cmdHost,
-	"lead":           cmdLead,
-	"setup":          cmdSetup,
-	"upgrade":        cmdUpgrade,
-	"migrate":        cmdMigrate,
-	"tick":           cmdTick,
-	"pause":          cmdPause,
-	"resume":         cmdResume,
+// crew version has help but no addCommand: run answers it before it reads
+// the crew home.
+func init() {
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   130,
+		usage:   `crew version`,
+		text:    `Print crew's version`,
+	})
+}
 
-	// The pr-review skill records each review through these, and the worker
-	// what it did about each finding and what the user decided.
-	"automated-review": cmdAutomatedReview,
-	"finding":          cmdFinding,
-	"outcome":          cmdOutcome,
-	"user-decided":     cmdUserDecided,
+// commands holds every crew command but version, guard and contract, which
+// need no crew home.
+//
+// Each command's file adds its own with addCommand, from an init beside the
+// command's function, so commands added on two branches never touch the same
+// line.
+var commands = map[string]func(*Crew, []string) error{}
+
+// addCommand makes `crew <name>` run cmd. A name added twice is a mistake that
+// would leave one of the two commands unreachable, so it panics.
+func addCommand(name string, cmd func(*Crew, []string) error) {
+	if _, ok := commands[name]; ok {
+		panic("crew: two commands named " + name)
+	}
+	commands[name] = cmd
 }
 
 func main() {

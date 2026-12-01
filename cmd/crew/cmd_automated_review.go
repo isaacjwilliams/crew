@@ -1,9 +1,7 @@
 package main
 
 import (
-	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -15,6 +13,23 @@ import (
 // line they print. Each writes one record, refusing a value crew doesn't know,
 // and none touches the task file. Nothing decides from the records yet: crew
 // still reads the text (Task.AutomatedReviews).
+
+func init() {
+	addCommand("automated-review", cmdAutomatedReview)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   190,
+		usage: `crew automated-review TASK N FROM..HEAD --fork SHA --reviewers claude[,codex]
+    [--failed NAME[,NAME]] --findings K`,
+		text: `Record automated review N of the task's PR: the
+commits it read on the task's branch, the reviewers
+that ran it and those that failed, and how many
+findings it has; prints the heading its text goes
+under. N is the next review's number, or the last
+recorded one's, to record it again (used by
+pr-review)`,
+	})
+}
 
 // crew automated-review TASK N FROM..HEAD --fork SHA --reviewers NAME[,NAME]
 // [--failed NAME[,NAME]] --findings K: records review N, which read FROM..HEAD
@@ -69,11 +84,11 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 	// A recorded review the text doesn't have yet is one the skill stopped
 	// before writing: it may record that review again.
 	unwritten := newestReview(records)
-	if unwritten != nil && unwritten.AutomatedReview.Number <= newest {
+	if unwritten != nil && unwritten.AutomatedReview().Number <= newest {
 		unwritten = nil
 	}
 	if unwritten != nil {
-		newest = unwritten.AutomatedReview.Number
+		newest = unwritten.AutomatedReview().Number
 	}
 	switch {
 	case review.Number == newest+1:
@@ -86,7 +101,7 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 		return fail("%s's next automated review is %d, not %d", t.ID(), newest+1, review.Number)
 	}
 	r := newRecord("crew automated-review", records)
-	r.AutomatedReview = &review
+	r.Payload = &review
 	if err := t.AddRecords(r); err != nil {
 		return fail("%v", err)
 	}
@@ -133,6 +148,18 @@ func branchRange(repo, branch, from, fork, head string) (fromID, forkID, headID 
 	return ids[from], ids[fork], ids[head], nil
 }
 
+func init() {
+	addCommand("finding", cmdFinding)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   200,
+		usage:   `crew finding TASK SEVERITY "<title>" [--split | --flipped] [--pre-existing]`,
+		text: `Record the next finding of the task's newest
+automated review, at its agreed severity; prints
+its number, REVIEW.FINDING (used by pr-review)`,
+	})
+}
+
 // crew finding TASK SEVERITY "<title>" [--split | --flipped] [--pre-existing]:
 // records the next finding of the task's newest recorded review, at the
 // severity the review agreed on, and prints its number, REVIEW.FINDING.
@@ -164,28 +191,28 @@ func cmdFinding(c *Crew, args []string) error {
 	}
 	recorded := 0
 	for _, r := range records {
-		if r.Finding != nil && r.Finding.Review == review.ID {
+		if r.Finding() != nil && r.Finding().Review == review.ID {
 			recorded++
 		}
 	}
-	if recorded == review.AutomatedReview.FindingCount {
-		return fail("review %d has all %d of its findings recorded", review.AutomatedReview.Number, recorded)
+	if recorded == review.AutomatedReview().FindingCount {
+		return fail("review %d has all %d of its findings recorded", review.AutomatedReview().Number, recorded)
 	}
 	f.Review, f.Number = review.ID, recorded+1
 	r := newRecord("crew finding", records)
-	r.Finding = &f
+	r.Payload = &f
 	if err := t.AddRecords(r); err != nil {
 		return fail("%v", err)
 	}
 	c.commit("finding " + t.ID())
-	fmt.Printf("%d.%d\n", review.AutomatedReview.Number, f.Number)
+	fmt.Printf("%d.%d\n", review.AutomatedReview().Number, f.Number)
 	return nil
 }
 
 // newestReview is the last automated review record in records, or nil.
 func newestReview(records []Record) *Record {
 	for i := len(records) - 1; i >= 0; i-- {
-		if records[i].AutomatedReview != nil {
+		if records[i].AutomatedReview() != nil {
 			return &records[i]
 		}
 	}
@@ -200,12 +227,12 @@ func newestReview(records []Record) *Record {
 func recordedReviews(records []Record) []AutomatedReview {
 	var reviews []AutomatedReview
 	for _, rr := range reviewRecords(records) {
-		review := *rr.AutomatedReview
+		review := *rr.AutomatedReview()
 		review.At = rr.At
 		for _, f := range rr.findings {
-			finding := *f.Finding
+			finding := *f.Finding()
 			if f.outcome != nil {
-				finding.Outcome, finding.StillOpenFrom = f.outcome.Outcome.Kind, f.outcome.Outcome.StillOpenFrom
+				finding.Outcome, finding.StillOpenFrom = f.outcome.Outcome().Kind, f.outcome.Outcome().StillOpenFrom
 			}
 			finding.Decided = f.decided != nil
 			review.Findings = append(review.Findings, finding)
@@ -239,14 +266,14 @@ type recordedFinding struct {
 func reviewRecords(records []Record) []recordedReview {
 	replaced := map[string]bool{}
 	for _, r := range records {
-		if r.AutomatedReview != nil {
-			replaced[r.AutomatedReview.Replaces] = true
+		if r.AutomatedReview() != nil {
+			replaced[r.AutomatedReview().Replaces] = true
 		}
 	}
 	var reviews []recordedReview
 	at := map[string]int{} // a review record's ID → the review's place in reviews
 	for _, r := range records {
-		if r.AutomatedReview != nil && !replaced[r.ID] {
+		if r.AutomatedReview() != nil && !replaced[r.ID] {
 			at[r.ID] = len(reviews)
 			reviews = append(reviews, recordedReview{Record: r})
 		}
@@ -254,55 +281,47 @@ func reviewRecords(records []Record) []recordedReview {
 	var findings []*recordedFinding
 	byID := map[string]*recordedFinding{} // a finding record's ID → the finding
 	for _, r := range records {
-		if r.Finding == nil {
+		if r.Finding() == nil {
 			continue
 		}
-		if i, ok := at[r.Finding.Review]; ok {
-			f := &recordedFinding{Record: r, reviewNumber: reviews[i].AutomatedReview.Number}
+		if i, ok := at[r.Finding().Review]; ok {
+			f := &recordedFinding{Record: r, reviewNumber: reviews[i].AutomatedReview().Number}
 			findings = append(findings, f)
 			byID[r.ID] = f
 		}
 	}
 	for _, r := range records {
 		switch {
-		case r.Outcome != nil:
-			if f := byID[r.Outcome.Finding]; f != nil && (f.outcome == nil || !r.At.Before(f.outcome.At)) {
+		case r.Outcome() != nil:
+			if f := byID[r.Outcome().Finding]; f != nil && (f.outcome == nil || !r.At.Before(f.outcome.At)) {
 				f.outcome = &r
 			}
-		case r.UserDecided != nil:
-			if f := byID[r.UserDecided.Finding]; f != nil && (f.decided == nil || !r.At.Before(f.decided.At)) {
+		case r.UserDecided() != nil:
+			if f := byID[r.UserDecided().Finding]; f != nil && (f.decided == nil || !r.At.Before(f.decided.At)) {
 				f.decided = &r
 			}
 		}
 	}
 	for _, f := range findings {
-		if f.decided != nil && f.decided.UserDecided.Undone {
+		if f.decided != nil && f.decided.UserDecided().Undone {
 			f.decided = nil
 		}
-		i := at[f.Finding.Review]
+		i := at[f.Finding().Review]
 		reviews[i].findings = append(reviews[i].findings, *f)
 	}
 	return reviews
 }
 
-// FindingOutcome records what the worker did about a finding, in the words it
-// writes on the finding's Outcome line (Text). Kind and StillOpenFrom are what
-// crew decides from: the kind the words start with and, for a repeat of one an
-// earlier review left for the user, that review, read once by outcomeKind when
-// crew outcome records them.
-type FindingOutcome struct {
-	Finding       string  `json:"finding"` // the finding record's ID
-	Kind          Outcome `json:"kind"`
-	StillOpenFrom int     `json:"still_open_from,omitempty"`
-	Text          string  `json:"text"`
-}
-
-// UserDecided records the user's decision on a finding left for them or, when
-// Undone, takes back one recorded on the wrong finding.
-type UserDecided struct {
-	Finding  string `json:"finding"` // the finding record's ID
-	Decision string `json:"decision,omitempty"`
-	Undone   bool   `json:"undone,omitempty"`
+func init() {
+	addCommand("outcome", cmdOutcome)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   203,
+		usage:   `crew outcome TASK REVIEW.FINDING "<outcome>"`,
+		text: `Record what the worker did about a finding, in
+the words of its Outcome line; prints the line
+(used by workers)`,
+	})
 }
 
 // crew outcome TASK REVIEW.FINDING "<outcome>": records what the worker did
@@ -341,10 +360,10 @@ func cmdOutcome(c *Crew, args []string) error {
 	switch {
 	case o.StillOpenFrom >= f.reviewNumber:
 		return fail("finding %s can only be still open from a review before %d", words[1], f.reviewNumber)
-	case f.outcome == nil || f.outcome.Outcome.Text != o.Text:
+	case f.outcome == nil || f.outcome.Outcome().Text != o.Text:
 		o.Finding = f.ID
 		r := newRecord("crew outcome", records)
-		r.Outcome = &o
+		r.Payload = &o
 		if err := t.AddRecords(r); err != nil {
 			return fail("%v", err)
 		}
@@ -375,6 +394,24 @@ func parseOutcome(text string) (FindingOutcome, error) {
 		return o, fail("record the user's decision with crew user-decided once the outcome is recorded, not in the outcome")
 	}
 	return o, nil
+}
+
+func init() {
+	addCommand("user-decided", cmdUserDecided)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   206,
+		usage:   `crew user-decided TASK REVIEW.FINDING "<decision>"`,
+		text: `Record the user's decision on a finding left for
+them; prints its Outcome line (used by workers)`,
+	})
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   207,
+		usage:   `crew user-decided --undo TASK REVIEW.FINDING`,
+		text: `Take back a decision recorded on the wrong
+finding; prints its Outcome line without it`,
+	})
 }
 
 // crew user-decided TASK REVIEW.FINDING "<decision>": records the user's
@@ -417,14 +454,14 @@ func cmdUserDecided(c *Crew, args []string) error {
 	// the same again only prints the line.
 	stands := ""
 	if f.decided != nil {
-		stands = f.decided.UserDecided.Decision
+		stands = f.decided.UserDecided().Decision
 	}
 	switch {
 	case f.outcome == nil:
 		return fail("finding %s has no outcome recorded: record the one on its Outcome line first, with crew outcome %s %s \"<outcome>\"", words[1], t.ID(), words[1])
 	case decision != stands:
 		r := newRecord("crew user-decided", records)
-		r.UserDecided = &UserDecided{Finding: f.ID, Decision: decision, Undone: undo}
+		r.Payload = &UserDecided{Finding: f.ID, Decision: decision, Undone: undo}
 		if err := t.AddRecords(r); err != nil {
 			return fail("%v", err)
 		}
@@ -448,11 +485,11 @@ func findingRecord(t Task, records []Record, name string) (recordedFinding, erro
 		return recordedFinding{}, fail("give the finding as REVIEW.FINDING, 2.1 say, not '%s'", name)
 	}
 	for _, r := range reviewRecords(records) {
-		if r.AutomatedReview.Number != n {
+		if r.AutomatedReview().Number != n {
 			continue
 		}
 		for _, f := range r.findings {
-			if f.Finding.Number == k {
+			if f.Finding().Number == k {
 				return f, nil
 			}
 		}
@@ -464,84 +501,9 @@ func findingRecord(t Task, records []Record, name string) (recordedFinding, erro
 // line is the finding's Outcome line as its records give it: the outcome, then
 // the user's decision.
 func (f recordedFinding) line() string {
-	line := "- Outcome: " + f.outcome.Outcome.Text
+	line := "- Outcome: " + f.outcome.Outcome().Text
 	if f.decided != nil {
-		line += decidedByTheUser + ": " + f.decided.UserDecided.Decision
+		line += decidedByTheUser + ": " + f.decided.UserDecided().Decision
 	}
 	return line
-}
-
-// check says what's missing from a review record or wrong with it.
-func (r AutomatedReview) check() error {
-	switch {
-	case r.Number < 1 || r.From == "" || r.Fork == "" || r.Head == "":
-		return errors.New("an automated_review record needs its number and the commits it read")
-	case len(r.Reviewers) == 0:
-		return errors.New("an automated_review record needs the reviewers that ran it")
-	case r.FindingCount < 0:
-		return errors.New("an automated_review record can't have fewer than no findings")
-	}
-	for _, name := range slices.Concat(r.Reviewers, r.Failed) {
-		if !slices.Contains(reviewers, name) {
-			return fmt.Errorf("'%s' isn't a reviewer crew knows: give %s", name, orList(reviewers))
-		}
-	}
-	for _, name := range r.Failed {
-		if !slices.Contains(r.Reviewers, name) {
-			return fmt.Errorf("'%s' failed but isn't among the reviewers that ran it (%s)", name, strings.Join(r.Reviewers, ", "))
-		}
-	}
-	return nil
-}
-
-// check says what's missing from a finding record or wrong with it. Its labels
-// go only with a severity a reviewer holds it at. Flipped goes alone, since a
-// flipped finding's severity line names only its severity now and before
-// (SKILL.md step 7 puts its other labels on its Verdict line).
-func (f Finding) check() error {
-	switch {
-	case f.Review == "" || f.Number < 1 || f.Title == "":
-		return errors.New("a finding record needs its review, its number and its title")
-	case !slices.Contains(severities, f.Severity):
-		return fmt.Errorf("'%s' isn't a severity crew knows: give one of %s", f.Severity, orList(severities))
-	case (f.Split || f.Flipped || f.PreExisting) && !f.Severity.held():
-		return fmt.Errorf("a %s finding isn't held at a severity, so it can't be split, flipped or pre-existing", f.Severity)
-	case f.Flipped && (f.Split || f.PreExisting):
-		return errors.New("a flipped finding's split or pre-existing label goes on its Verdict line, not its severity")
-	case f.Flipped && !f.mustOrShouldFix():
-		return fmt.Errorf("only a finding held at must fix or should fix is flipped, not one at %s", f.Severity)
-	}
-	return nil
-}
-
-// check says what's missing from an outcome record or wrong with it. Its text
-// starts with its kind, and only a finding left for the user is still open
-// from an earlier review.
-func (o FindingOutcome) check() error {
-	switch {
-	case o.Finding == "":
-		return errors.New("an outcome record needs its finding")
-	case !slices.Contains(outcomes, o.Kind):
-		return fmt.Errorf("'%s' isn't an outcome crew knows: give one of %s", o.Kind, orList(outcomes))
-	case !strings.HasPrefix(o.Text, string(o.Kind)):
-		return fmt.Errorf("an outcome record's text starts with its kind, '%s'", o.Kind)
-	case o.StillOpenFrom < 0:
-		return errors.New("an outcome record can't be still open from before the first review")
-	case o.StillOpenFrom > 0 && o.Kind != OutcomeLeftForUser:
-		return errors.New("only a finding left for the user is still open from an earlier review")
-	}
-	return nil
-}
-
-// check says what's missing from a user_decided record.
-func (d UserDecided) check() error {
-	switch {
-	case d.Finding == "":
-		return errors.New("a user_decided record needs its finding")
-	case d.Undone && d.Decision != "":
-		return errors.New("an undone user_decided record has no decision")
-	case !d.Undone && strings.TrimSpace(d.Decision) == "":
-		return errors.New("a user_decided record needs the user's decision, or undone")
-	}
-	return nil
 }

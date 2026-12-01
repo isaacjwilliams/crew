@@ -37,6 +37,18 @@ var serverName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // settingRef is a ${…} in a string in mcp.json, with what's between the braces.
 var settingRef = regexp.MustCompile(`\$\{([^}]*)\}`)
 
+func init() {
+	addCommand("mcp", cmdMCP)
+	addHelp(helpEntry{
+		section: helpMCP,
+		order:   10,
+		usage:   `crew mcp sync`,
+		text: `Rebuild each project's mcp.local.json and the
+leads' lead/.mcp.json now (crew tick does it too),
+and report any problem`,
+	})
+}
+
 // crew mcp sync
 func cmdMCP(c *Crew, args []string) error {
 	if len(args) != 1 || args[0] != "sync" {

@@ -62,16 +62,24 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - A command returns its refusal as an error: `fail` (exit 1), `notYet` (exit 4, a dispatch that only has to wait; `crew cleanup` also exits 4 (`exitNotYet`) for a task it leaves, which tick reads) or `exitQuietly(code)`. `warn` is for what doesn't stop it.
 - **Operations:** a command that code inside a long-lived crew process (`crew status`'s live view) calls directly is an operation. Follow "Operations" in `ARCHITECTURE.md`'s `crew` internals: on its path, report through `c.warn` and `c.printf`, never `warn` or `fmt.Print`, and return what happened as a value.
 - **`crew tick`** only runs other `crew` commands, each as a process of its own (`step`), so a refusal skips one step and not the rest. Give it new duties as `crew` commands first.
-- **`crew`** has one `cmd…` function per subcommand. A new subcommand also needs:
-  - an entry in `commands` in `cmd/crew/main.go`;
-  - an entry in the help text, `cmd/crew/help.go`;
-  - `fish/completions/crew.fish`;
+- **`crew`** has one `cmd…` function per subcommand. A new subcommand goes in a file of its own, `cmd/crew/cmd_<name>.go`, with its tests in `cmd_<name>_test.go`, so two branches that each add one change no line in common. It also needs:
+  - an `init` just above its function that adds it with `addCommand` and its `crew help` entry with `addHelp`. The entry's `section` and `order` place it: a section lists its entries by `order`, then by usage. Existing entries are 10 apart, so give it an `order` between those of the two entries it goes between;
+  - its fish completions, in a file of its own, `fish/completions/crew/<name>.fish`, even when it completes nothing: fish offers those files' names as crew's commands;
   - `ARCHITECTURE.md`.
 - **Ledger files:**
   - Front matter stays flat `key: value` (there's no YAML parser).
   - `## Log` stays the last section of task files.
   - A new front-matter key goes in `templates/task.md` and `LEDGER.md`.
   - A status is a value of `Status` or `GoalStatus` in `ledger.go`; a Go test checks they match `LEDGER.md`.
+  - **A new record kind** gets files of its own and changes no shared list, so two branches that each add one merge cleanly (see Records in `ARCHITECTURE.md`'s `crew` internals). It needs:
+    - `cmd/crew/record_<kind>.go`, holding:
+      - its payload type, whose doc comment says what the kind means and which command writes it;
+      - an `init` that registers it with `registerPayload`, and its `crew show` section with `registerView` if it has one;
+      - its `check`, and the `adds`, `names`, `settles` and `lines` methods its link to an item needs;
+      - its accessor, `func (r Record) <Kind>() *<Kind>`, for the code that decides from it;
+    - `cmd/crew/record_<kind>_test.go`, asserting each of its refusals with its full message.
+
+    No doc lists the kinds one by one, so it needs no line in `LEDGER.md` or `ARCHITECTURE.md`.
 - **Settings files** (`*.env`) are shell-style but parsed, not sourced (`env.go`): `KEY=value`, quotes, `$VAR`, `${VAR}` and a trailing `# comment`. Anything else is an error naming the file and line. Keep `config/defaults.env` and `templates/crew.env` within that.
 - **Safety boundaries**:
   - The lead, goal lead and implementer have no `tools:` allowlist, only `disallowedTools`, so they get whatever MCP servers their session has. Workers and goal leads run in the repo, so that's its `.mcp.json`. The lead runs in `lead/`, so it never gets a repo's servers. Every session gets your user-scope servers, and a project's sessions get the servers its `projects/<p>/mcp.json` declares (`cmd_mcp.go`): its workers and goal leads through `--mcp-config`, every lead through `lead/.mcp.json`, minus the other projects' for a lead on one project. Every lead starts those servers without asking, so the guard blocks every role, the lead's included, from editing a project's `mcp.json` or `mcp.local.json`; keep it that way. Never add project-specific tools to an agent file. Because they can spawn subagents, their guard hook (`bin/crew-guard`) lives in `lead/.claude/settings.json` and `config/worker-settings.json` as well as the frontmatter; keep both. Goal leads run with the lead's settings minus `agent`.

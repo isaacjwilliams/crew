@@ -6,6 +6,21 @@ import (
 	"strings"
 )
 
+func init() {
+	addCommand("dispatch", cmdDispatch)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   90,
+		usage:   `crew dispatch TASK [--force|--tick]`,
+		text: `Create worktree + branch and start an implementer.
+--force dispatches a task that isn't ready; a
+brief with a plan is refused either way. crew
+tick passes --tick: it holds the dispatch back
+once its goal or go-ahead no longer lets tick
+dispatch it`,
+	})
+}
+
 // crew dispatch TASK [--force|--tick]: makes the task's worktree and branch, and
 // starts its worker.
 func cmdDispatch(c *Crew, args []string) error {

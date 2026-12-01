@@ -89,6 +89,18 @@ func (u claudeUsage) String() string {
 		thousands(u.Input), thousands(u.CacheWrite), thousands(u.CacheRead), thousands(u.Output))
 }
 
+func init() {
+	addCommand("review-cost", cmdReviewCost)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   290,
+		usage:   `crew review-cost AGENT_ID`,
+		text: `What the run of Claude subagent AGENT_ID cost:
+tokens, time, model and effort, from its
+transcript (used by pr-review)`,
+	})
+}
+
 // crew review-cost AGENT_ID
 //
 // Prints what the run of the Claude subagent AGENT_ID cost, read from its

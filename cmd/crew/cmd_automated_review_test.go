@@ -612,12 +612,12 @@ func TestTheOutcomeAndDecisionMadeLastStand(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
 	later := at.Add(time.Minute)
 	got := reviewRecords([]Record{
-		{ID: "aaaaaaaa", At: at, AutomatedReview: &AutomatedReview{Number: 1}},
-		{ID: "ffffffff", At: at, Finding: &Finding{Review: "aaaaaaaa", Number: 1, Severity: "disputed"}},
-		{ID: "11111111", At: later, Outcome: &FindingOutcome{Finding: "ffffffff", Kind: OutcomeLeftForUser, Text: "left for the user"}},
-		{ID: "22222222", At: at, Outcome: &FindingOutcome{Finding: "ffffffff", Kind: OutcomeFixed, Text: "fixed in abc1234"}},
-		{ID: "33333333", At: later, UserDecided: &UserDecided{Finding: "ffffffff", Decision: "take it"}},
-		{ID: "44444444", At: at, UserDecided: &UserDecided{Finding: "ffffffff", Decision: "no change"}},
+		{ID: "aaaaaaaa", At: at, Payload: &AutomatedReview{Number: 1}},
+		{ID: "ffffffff", At: at, Payload: &Finding{Review: "aaaaaaaa", Number: 1, Severity: "disputed"}},
+		{ID: "11111111", At: later, Payload: &FindingOutcome{Finding: "ffffffff", Kind: OutcomeLeftForUser, Text: "left for the user"}},
+		{ID: "22222222", At: at, Payload: &FindingOutcome{Finding: "ffffffff", Kind: OutcomeFixed, Text: "fixed in abc1234"}},
+		{ID: "33333333", At: later, Payload: &UserDecided{Finding: "ffffffff", Decision: "take it"}},
+		{ID: "44444444", At: at, Payload: &UserDecided{Finding: "ffffffff", Decision: "no change"}},
 	})[0].findings[0]
 	if got.outcome.ID != "11111111" || got.decided.ID != "33333333" {
 		t.Errorf("the outcome %s and decision %s stand, want 11111111 and 33333333, the ones made last", got.outcome.ID, got.decided.ID)

@@ -37,7 +37,7 @@ func reportTask(t *testing.T, c *Crew, project, name string, asks bool, fields .
 // and returns its ID.
 func suggestFact(t *testing.T, c *Crew, project, fact string) string {
 	t.Helper()
-	r := Record{Suggested: &Suggested{Fact: fact, Why: "Why not.", Source: "lead"}}
+	r := Record{Payload: &Suggested{Fact: fact, Why: "Why not.", Source: "lead"}}
 	return addSuggestionRecord(t, c, project, r)
 }
 
@@ -58,7 +58,7 @@ func addSuggestionRecord(t *testing.T, c *Crew, project string, r Record) string
 		t.Fatal(err)
 	}
 	n := newRecord("test", records)
-	n.Suggested, n.Kept, n.Declined = r.Suggested, r.Kept, r.Declined
+	n.Payload = r.Payload
 	if err := d.AddRecords(n); err != nil {
 		t.Fatal(err)
 	}
