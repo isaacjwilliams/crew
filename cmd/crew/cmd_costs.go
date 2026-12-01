@@ -524,8 +524,9 @@ type costReport struct {
 	taskTotals []float64
 	leftOut    leftOut
 	// With a project: the spend in the range that belongs to no one project,
-	// which the report doesn't count.
-	noProject float64
+	// which the report doesn't count, and the tokens of it with no rate.
+	noProject         float64
+	noProjectUnpriced int
 }
 
 // leftOut is the tasks that finished in the range but that the medians leave
@@ -561,9 +562,13 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project 
 		}
 		if project != "" && c.project != project {
 			// Another project's spend is ignored. Only spend that's no
-			// project's is reported, as left out; one unpriced message adds nothing.
-			if rt, ok := apiRates[c.model]; ok && c.project == "" {
-				r.noProject += rt.dollars(c.usage)
+			// project's is reported, as left out.
+			if c.project == "" {
+				if rt, ok := apiRates[c.model]; ok {
+					r.noProject += rt.dollars(c.usage)
+				} else {
+					r.noProjectUnpriced += c.usage.total()
+				}
 			}
 			continue
 		}
@@ -733,7 +738,11 @@ func (r costReport) print(w io.Writer) {
 	printTable(w, [][2]string{{"", "step"}, {"", "total"}, {"", "share"}, {"", "tasks"}, {"median", "per task"}}, rows)
 
 	if r.project != "" {
-		fmt.Fprintf(w, "\nLeft out, as it's no one project's: %s, from leads for every project, lead sessions with no project in their name, and sessions outside crew.\n", formatDollars(r.noProject))
+		fmt.Fprintf(w, "\nLeft out, as it's no one project's: %s, from leads for every project, lead sessions with no project in their name, and sessions outside crew.", formatDollars(r.noProject))
+		if r.noProjectUnpriced > 0 {
+			fmt.Fprintf(w, " That's without %s tokens there's no rate for.", thousands(r.noProjectUnpriced))
+		}
+		fmt.Fprintln(w)
 	}
 	fmt.Fprintln(w, "\nA step's median is over the tasks that merged or were done in the range and ran that step. It counts all a task spent, before the range too.")
 	fmt.Fprintf(w, "It counts only tasks this machine's transcripts hold whole: those begun since %s, from when they're complete, and not under way while another machine ran the crew.",
