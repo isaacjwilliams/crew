@@ -1686,66 +1686,6 @@ func (t Task) CIReported(head string) (bool, error) {
 	return slices.ContainsFunc(ofKind(questions, QuestionRedCI), func(q Item) bool { return q.Question().Head == head }), err
 }
 
-// nudgedAt begins the Log line crew nudge writes when it resumes a worker whose
-// turn ended mid-task. The short SHA of the branch's head then follows it.
-const nudgedAt = "nudged: turn ended mid-task at "
-
-// NudgedWithoutProgress: crew nudge last resumed the worker with its branch at
-// head (so there's no new commit since), and the task's status hasn't changed
-// since. Log lines alone aren't progress: a worker could answer every nudge with
-// one.
-func (t Task) NudgedWithoutProgress(head string) bool {
-	for _, e := range slices.Backward(t.LogEntries()) {
-		if _, changed := e.status(); changed {
-			return false
-		}
-		if at, ok := strings.CutPrefix(e.msg, nudgedAt); ok {
-			return at == head
-		}
-	}
-	return false
-}
-
-// The Log lines that record crew nudge asked the lead a question.
-const (
-	nudgeStalledAgain    = "nudge: stalled again at " // then the branch's head, then nudgeForLead
-	nudgeWorktreeMissing = "nudge: worktree missing"
-	nudgeForLead         = "; for the lead"
-	nudgeSettled         = "nudge question settled: " // then what settled it
-)
-
-// WorkerMovedOn is what shows the worker went on after the last question crew
-// nudge asked the lead, or "" when nothing does. Any of these is enough: the
-// branch's head (head, empty when unknown) isn't the commit it asked at; the
-// task's status changed to anything but needs-input, which crew tick sets for
-// the question itself; or the worker was sent a followup, the lead's answer
-// among them.
-func (t Task) WorkerMovedOn(head string) string {
-	for _, e := range slices.Backward(t.LogEntries()) {
-		// The walk stops at the newest nudge question: what happened before it
-		// isn't the worker moving on from it.
-		if at, ok := strings.CutPrefix(e.msg, nudgeStalledAgain); ok {
-			at, _ = strings.CutSuffix(at, nudgeForLead)
-			if head != "" && at != head {
-				return "new commit " + head
-			}
-			return ""
-		}
-		// A missing worktree's question names no commit, so only a status
-		// change or a followup settles it.
-		if strings.HasPrefix(e.msg, nudgeWorktreeMissing) {
-			return ""
-		}
-		if s, ok := e.status(); ok && s != NeedsInput {
-			return "status " + string(s)
-		}
-		if strings.HasPrefix(e.msg, "followup (") {
-			return "a followup to its worker"
-		}
-	}
-	return ""
-}
-
 // FeedbackRounds counts the review rounds that hold the user's feedback: every
 // round but those that only hold crew's own reports (crewReports), of red CI
 // or a conflict with the base. MAX_REVIEW_ROUNDS limits these.

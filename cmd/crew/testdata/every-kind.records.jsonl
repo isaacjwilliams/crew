@@ -21,3 +21,7 @@
 {"id":"a0000015","at":"2026-11-25T10:20:00Z","by":"crew automated-review","automated_review":{"number":2,"from":"2222222222222222222222222222222222222222","fork":"0000000000000000000000000000000000000000","head":"3333333333333333333333333333333333333333","reviewers":["claude"],"finding_count":1,"replaces":"a0000014"}}
 {"id":"a0000016","at":"2026-11-25T10:21:00Z","by":"crew finding","finding":{"review":"a0000015","number":1,"title":"Flipped","severity":"should fix","flipped":true}}
 {"id":"a0000017","at":"2026-11-25T10:22:00Z","by":"crew hand-over","status":{"to":"pr-open"}}
+{"id":"a0000018","at":"2026-11-25T10:23:00Z","by":"crew nudge","followed_up":{}}
+{"id":"a0000019","at":"2026-11-25T10:23:00Z","by":"crew nudge","nudged":{"head":"abc1234","resumed":true}}
+{"id":"a000001a","at":"2026-11-25T10:24:00Z","by":"crew nudge","nudged":{"head":"abc1234"}}
+{"id":"a000001b","at":"2026-11-25T10:25:00Z","by":"crew nudge","nudged":{}}

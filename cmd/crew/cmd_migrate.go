@@ -58,6 +58,9 @@ runs it`,
 // Format 7 dismisses each spike that's done already, so crew status, which
 // now keeps a done spike until a lead dismisses it, doesn't bring back the
 // ones read before (migrateDoneSpike).
+//
+// Format 8 records each task's nudges and followups from its Log, a record
+// for each, at its line's time (migrateNudges). It leaves the Log as it is.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -168,6 +171,19 @@ func cmdMigrate(c *Crew, args []string) error {
 				}
 			}
 			fmt.Printf("%s: dismissed %d spike(s) done already\n", p, spikes)
+		}
+		if have < 8 {
+			histories := 0
+			for _, t := range c.tasks(p) {
+				recorded, err := migrateNudges(t)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				if recorded {
+					histories++
+				}
+			}
+			fmt.Printf("%s: recorded the nudges and followups of %d task(s) from their Logs\n", p, histories)
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
@@ -452,6 +468,57 @@ func migrateDoneSpike(t Task) (bool, error) {
 	r := newRecord("crew migrate", records)
 	r.Payload = &Dismissed{}
 	return true, t.AddRecords(r)
+}
+
+// migrateNudges records the task's nudges and followups from its Log
+// (nudgeInLog), each at the time its line gives, and says whether it recorded
+// any.
+//
+// It writes them all in one go, so a task with a nudged or followed_up record
+// has them already, and a second run leaves it as it is: until the migration
+// ends, crew nudge and crew followup refuse to write one.
+func migrateNudges(t Task) (bool, error) {
+	ls, err := t.read()
+	if err != nil {
+		return false, err
+	}
+	records, err := t.readRecords()
+	if err != nil || slices.ContainsFunc(records, func(r Record) bool { return r.Nudged() != nil || r.FollowedUp() != nil }) {
+		return false, err
+	}
+	var added []Record
+	for _, e := range logEntries(ls) {
+		p := nudgeInLog(e.msg)
+		if p == nil {
+			continue
+		}
+		r := newRecord("crew migrate", records)
+		r.At, r.Payload = e.at, p
+		records, added = append(records, r), append(added, r)
+	}
+	if len(added) == 0 {
+		return false, nil
+	}
+	return true, t.AddRecords(added...)
+}
+
+// nudgeInLog is the record of a nudge or a followup that a Log line written
+// before crew recorded them gives, as crew read the line then, or nil for any
+// other line.
+func nudgeInLog(msg string) Payload {
+	if head, ok := strings.CutPrefix(msg, nudgedAt); ok {
+		return &Nudged{Head: head, Resumed: true}
+	}
+	if head, ok := strings.CutPrefix(msg, nudgeStalledAgain); ok {
+		return &Nudged{Head: strings.TrimSuffix(head, nudgeForLead)}
+	}
+	if strings.HasPrefix(msg, nudgeWorktreeMissing) {
+		return &Nudged{}
+	}
+	if strings.HasPrefix(msg, "followup (") {
+		return &FollowedUp{}
+	}
+	return nil
 }
 
 // reportConclusion is a spike's conclusion as crew read it before records: the
