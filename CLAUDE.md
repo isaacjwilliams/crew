@@ -65,7 +65,7 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - **`crew`** has one `cmd…` function per subcommand. A new subcommand also needs:
   - an entry in `commands` in `cmd/crew/main.go`;
   - an entry in the help text, `cmd/crew/help.go`;
-  - `fish/completions/crew.fish`;
+  - its fish completions, in a file of its own, `fish/completions/crew/<name>.fish`, even when it completes nothing: fish offers those files' names as crew's commands;
   - `ARCHITECTURE.md`.
 - **Ledger files:**
   - Front matter stays flat `key: value` (there's no YAML parser).

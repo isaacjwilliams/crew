@@ -2,6 +2,7 @@ package main
 
 import (
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -39,6 +40,38 @@ func TestFishCompletesASubcommandsFlagsNotTheCommandsOfTheSameName(t *testing.T)
 		}
 		if got := fishCompletes(t, c.subcommand+" --"); len(got) != 0 {
 			t.Errorf("%s offers %q, flags it refuses", c.subcommand, got)
+		}
+	}
+}
+
+// fish offers the names of the files in fish/completions/crew/ as crew's
+// commands, so every command a user types has its file there, named for it,
+// and every file there names a command.
+func TestEveryCommandHasItsFishCompletionsFile(t *testing.T) {
+	files, err := filepath.Glob("../../fish/completions/crew/*.fish")
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := map[string]bool{}
+	for _, f := range files {
+		completed[strings.TrimSuffix(filepath.Base(f), ".fish")] = true
+	}
+	// run handles version, guard and contract before commands. Fish leaves out
+	// guard, which only hooks run, and the aliases of help and list.
+	typed := map[string]bool{"version": true, "contract": true}
+	for name := range commands {
+		if !slices.Contains([]string{"-h", "--help", "ls"}, name) {
+			typed[name] = true
+		}
+	}
+	for name := range typed {
+		if !completed[name] {
+			t.Errorf("crew %s has no fish/completions/crew/%s.fish", name, name)
+		}
+	}
+	for name := range completed {
+		if !typed[name] {
+			t.Errorf("fish/completions/crew/%s.fish names no crew command", name)
 		}
 	}
 }

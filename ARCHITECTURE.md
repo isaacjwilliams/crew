@@ -111,7 +111,8 @@ This repo is the public one, and never contains state: nothing under `projects/`
 | `projects/.gitkeep` | — | Where the ledger goes |
 | `.gitattributes` | — | Merges records files (`*.records.jsonl` in a project's folder and its `tasks/`) with git's union driver, so two clones that each add records keep both sides' lines |
 | `.gitignore` | — | Ignores what crew keeps per machine: `bin/release/`, `logs/`, `news/`, the `.crew*.lock` files, each project's `local.env` and `mcp.local.json`, the temporary files crew writes ledger files through (`*.new-*` under `projects/`), the lead's `settings.local.json` and `.mcp.json`, and `tests/.tmp/` |
-| `fish/completions/crew.fish` | `~/.config/fish/completions/` | Subcommand completion, with task, goal and proposal IDs, and `crew show`'s type words |
+| `fish/completions/crew.fish` | `~/.config/fish/completions/` | What the commands' completions share: the helpers that list task, goal, proposal and project IDs. It sources `crew/` beside it and offers each file's name there as a command |
+| `fish/completions/crew/<command>.fish` | `~/.config/fish/completions/crew/` | One file per command, named for it: what fish completes after it, such as its flags and the IDs it takes. A command that completes nothing still has one, which says so. A Go test checks every command has its file (`completions_test.go`) |
 | `fish/completions/lead.fish` | `~/.config/fish/completions/` | `lead --project` completion |
 | `systemd/crew-gardener.{service,timer}` | `~/.config/systemd/user/` | Weekly `crew gardener --all` (installed but not enabled) |
 | `systemd/crew-tick.{service,timer}` | `~/.config/systemd/user/` | `crew tick` every 3 minutes, `KillMode=process` so the sessions it resumes outlive the run (installed but not enabled) |
@@ -1025,7 +1026,7 @@ What one file produces and another reads. Changing any of these means updating e
 | Tune the brief review | `brief-reviewer.md` (questions, report format, model); where the lead runs it, how it settles the findings and what it shows the user are intake step 8 of `lead.md`, which the goal lead follows too |
 | Tune the gardener or the misses agent | `gardener.md`, `misses.md`; the first run's lookback and the turn limit, which they share, are in `config/defaults.env` (set them in `config/crew.env`) |
 | Allow or deny a command | `config/*-settings.json` (`allow` for fewer prompts, `deny` as a tripwire); what an agent may do on GitHub goes in its prompt |
-| Add a `crew` subcommand | A new `cmd…` function in `cmd/crew/`, its entry in `commands` (`main.go`), the help text (`help.go`), `fish/completions/crew.fish` |
+| Add a `crew` subcommand | A new `cmd…` function in `cmd/crew/`, its entry in `commands` (`main.go`), the help text (`help.go`), its completions in `fish/completions/crew/<name>.fish` |
 | Change how stacks behave | `cmd/crew/stacks.go`; the restack note and the two implementer sections must say the same thing (above) |
 | Give workers MCP tools (e.g. Playwright) | Nothing: configure the server for the repo (`.mcp.json`, or `claude mcp add`). To keep one project's workers off a server, add a `deny` rule to `projects/<p>/worker-settings.json` |
 | Give a project's lead, goal leads and workers an MCP server (its tracker) | `projects/<p>/mcp.json` in the ledger, secrets in its `local.env` as `${NAME}` (see `cmd_mcp.go`) |
