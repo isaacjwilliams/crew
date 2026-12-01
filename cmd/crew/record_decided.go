@@ -8,9 +8,9 @@ import (
 )
 
 // Decided, a decided record, is a decision about a task, made on the day of its
-// record, and whose call it was. crew decide writes it. crew doesn't decide
-// from it yet: hand-over and the automated review still read the lines typed
-// under Decisions.
+// record, and whose call it was. crew decide writes it, and crew migrate wrote
+// one for each item typed under Decisions before. The user's decisions brief
+// the automated review's reviewers (crew user-decisions, crew review-eval).
 type Decided struct {
 	Text string `json:"text"`
 	Call string `json:"call"` // one of decisionCalls
@@ -37,6 +37,18 @@ func (d *Decided) check() error {
 	return nil
 }
 
+// UserDecisions are the decisions recorded as the user's call, oldest first.
+func (t Task) UserDecisions() ([]Record, error) {
+	records, err := t.Records()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(records, func(r Record) bool {
+		d := r.Decided()
+		return d == nil || d.Call != "user"
+	}), nil
+}
+
 const decisionsHeading = "## Decisions"
 
 // decisionLines are the decisions among records as Markdown, one item each:
@@ -58,22 +70,13 @@ func decisionLines(records []Record) []string {
 	return out
 }
 
-// withDecisions is the task file's lines with its recorded decisions after
-// what's typed under Decisions, saying crew doesn't count them yet: hand-over
-// and the automated review still read the typed lines alone. When crew can't
-// read the records, the section says why. A project not yet migrated has no
-// decisions recorded.
+// withDecisions is the task file's lines with its recorded decisions under
+// Decisions (withRecorded).
 func withDecisions(t Task, ls []string) []string {
 	records, unread := t.Records()
-	lines := decisionLines(records)
-	if errors.Is(unread, errNotMigrated) || (unread == nil && len(lines) == 0) {
-		return ls
-	}
-	ls, _, end := placeSection(ls, decisionsHeading)
+	items := decisionLines(records)
 	if unread != nil {
-		lines = []string{"crew can't read the decisions recorded: " + unread.Error()}
-	} else {
-		lines = slices.Insert(lines, 0, "", "Recorded with crew decide, which crew doesn't count yet:")
+		items = []string{"crew can't read the decisions recorded: " + unread.Error()}
 	}
-	return slices.Concat(trimBlankEnd(ls[:end]), lines, []string{""}, ls[end:])
+	return withRecorded(ls, decisionsHeading, items, typedNote(unread, "decisions crew counts (crew decide records one)"))
 }

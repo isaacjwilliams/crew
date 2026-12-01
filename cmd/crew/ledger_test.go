@@ -469,16 +469,6 @@ func TestPREvidenceItemText(t *testing.T) {
 	}
 }
 
-func TestUserChecks(t *testing.T) {
-	task := Task{docWith(t, "## Acceptance criteria\n- one\n- User check: a live smoke test\n- three\n- four\n- five\n\n"+
-		"## Decisions\n- 2026-11-24 — Criterion 3 is a user check: needs a real terminal (user)\n"+
-		"- 2026-11-24 — criterion 4 is a user check, says the lead (lead)\n"+
-		"- 2026-11-24 — Criterion 5 is a user check (user) — no: the line must end with the user's mark\n\n## Log\n")}
-	if got, want := task.UserChecks(), map[int]bool{2: true, 3: true}; !maps.Equal(got, want) {
-		t.Errorf("UserChecks = %v, want %v: the brief's 'User check:' criteria and those a (user) Decision names", got, want)
-	}
-}
-
 // Evidence that leaves its check to the user, as workers wrote it. The first
 // two are 237's original Evidence 5 and 238's Evidence 7 in rolemodel's ledger.
 var notRunEvidence = map[string]string{
@@ -521,11 +511,11 @@ func TestNotRunSign(t *testing.T) {
 }
 
 func TestEvidenceNotRun(t *testing.T) {
-	task := Task{docWith(t, "## Acceptance criteria\n- one\n- User check: two\n- three\n\n## Evidence\n"+
+	task := Task{docWith(t, "## Acceptance criteria\n- one\n- two\n- three\n\n## Evidence\n"+
 		"### 1. one (on 0a1b2c3)\nNot done. To try: open the page.\n"+
 		"### 2. two (on 0a1b2c3)\nNeeds a live session. To try: start one.\n"+
 		"### 3. three (on 0a1b2c3)\n```\nok\n```\n\n## Log\n")}
-	if got, want := task.Evidence().NotRun(task.UserChecks()), "1 ('Not done')"; got != want {
+	if got, want := task.Evidence().NotRun(map[int]bool{2: true}), "1 ('Not done')"; got != want {
 		t.Errorf("NotRun = %q, want %q: only a criterion that isn't the user's check is refused", got, want)
 	}
 	pr := PREvidence("## Evidence\n\n1. one (on 0a1b2c3): Not\n   run: it needs a real terminal.\n")

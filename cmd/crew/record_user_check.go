@@ -9,8 +9,9 @@ import (
 
 // UserCheck, a user_check record, is the user's agreement that one of the
 // task's criteria is theirs to check, a live smoke test say, so its worker may
-// leave it to them. crew user-check writes it. crew doesn't decide from it yet:
-// hand-over still reads the criteria and the lines typed under Decisions.
+// leave it to them: crew hand-over lets its evidence say the check wasn't run.
+// crew user-check writes it, and crew migrate wrote one for each criterion a
+// brief started "User check:" and each a decision of the user's named.
 type UserCheck struct {
 	// The criterion's first line, as AcceptanceCriteria gives it, which finds it
 	// however the criteria are renumbered.
@@ -30,6 +31,22 @@ func (u *UserCheck) check() error {
 		return errors.New("a user_check record needs its criterion and its why")
 	}
 	return nil
+}
+
+// UserChecks are the numbers of the criteria the user checks themselves, which
+// a worker may leave to them: those a user_check record covers. A check whose
+// criterion the brief no longer has covers none, until it's recorded again.
+func (t Task) UserChecks() (map[int]bool, error) {
+	records, err := t.Records()
+	if err != nil {
+		return nil, err
+	}
+	covered, _ := userChecks(t.AcceptanceCriteria(), records)
+	checks := map[int]bool{}
+	for n := range covered {
+		checks[n] = true
+	}
+	return checks, nil
 }
 
 // userChecks are the user_check records among records: covered holds each
@@ -94,14 +111,13 @@ func indented(l string) bool { return strings.HasPrefix(l, " ") || strings.HasPr
 
 // withUserChecks is the task file's lines with each recorded user check under
 // the criterion it covers, saying when it was recorded and why, and below the
-// criteria any that cover none. Each says crew doesn't count it yet: hand-over
-// still reads the criteria and the typed decisions alone. When crew can't read
-// the records, the section says why.
+// criteria any that cover none. When crew can't read the records, the section
+// says why: until crew migrate, a project's records don't hold its user checks.
 func withUserChecks(t Task, ls []string) []string {
 	records, unread := t.Records()
 	covered, gone := userChecks(t.AcceptanceCriteria(), records)
 	start := slices.Index(ls, criteriaHeading)
-	if start < 0 || errors.Is(unread, errNotMigrated) || (unread == nil && len(covered)+len(gone) == 0) {
+	if start < 0 || (unread == nil && len(covered)+len(gone) == 0) {
 		return ls
 	}
 	if unread != nil {
@@ -118,7 +134,7 @@ func withUserChecks(t Task, ls []string) []string {
 	for i, l := range section {
 		out = append(out, l)
 		for _, r := range covered[criterionAt[i]] {
-			out = append(out, "  - User check, recorded "+stamp(r)+", which crew doesn't count yet: "+r.UserCheck().Why)
+			out = append(out, "  - User check, recorded "+stamp(r)+": "+r.UserCheck().Why)
 		}
 	}
 	if len(gone) > 0 {

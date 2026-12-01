@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -51,6 +52,46 @@ func TestUserChecksFollowTheirCriterion(t *testing.T) {
 	}
 }
 
+// A task's user checks are the criteria its user_check records cover, whether
+// recorded at brief time or later, when the user decides it. Text typed into
+// the file makes none: a "User check:" criterion, or a Decision of the user's
+// that names one.
+func TestUserChecksAreTheRecordedOnes(t *testing.T) {
+	task := learnTask(t, "## Acceptance criteria\n- one\n- two\n- User check: three\n- four\n\n"+
+		"## Decisions\n- 2026-11-24 — Criterion 4 is a user check: needs a terminal (user)\n\n## Log\n")
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	if err := task.AddRecords(
+		Record{ID: "aaaaaaaa", At: at, By: "crew user-check", Payload: &UserCheck{"one", "Needs a live session"}},
+		Record{ID: "bbbbbbbb", At: at.Add(time.Hour), By: "crew user-check", Payload: &UserCheck{"two", "The user decided it"}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	userChecks := func(what string, want ...int) {
+		t.Helper()
+		got, err := task.UserChecks()
+		if err != nil || !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
+			t.Errorf("%s: UserChecks = %v, %v; want %v", what, got, err, want)
+		}
+	}
+	userChecks("as recorded", 1, 2)
+
+	rewrite := func(from, to string) {
+		b, _ := os.ReadFile(task.Path)
+		os.WriteFile(task.Path, []byte(strings.Replace(string(b), from, to, 1)), 0o644)
+	}
+	rewrite("- one\n", "- zero\n- one\n")
+	userChecks("with a criterion inserted ahead", 2, 3)
+	rewrite("- two\n", "- two, reworded\n")
+	userChecks("with a criterion reworded", 2)
+	add(t, task, Record{Payload: &UserCheck{"two, reworded", "The user decided it again"}})
+	userChecks("once it's recorded again", 2, 3)
+
+	os.WriteFile(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))), []byte("2\n"), 0o644)
+	if _, err := task.UserChecks(); !errors.Is(err, errNotMigrated) {
+		t.Errorf("UserChecks in a project not yet migrated: %v; want it refused, naming crew migrate", err)
+	}
+}
+
 // A criterion ends at the last indented line under it, across blank lines (a
 // fenced block's, say) and blanked comments, and nothing but an indented line
 // continues it.
@@ -91,7 +132,7 @@ func TestShownTaskUserChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "# A\n\n## Acceptance criteria\n<!-- One each. -->\n- one\n  and more of one\n  - nested, not a criterion\n" +
-		"  - User check, recorded 2026-11-25 10:00 by crew user-check, which crew doesn't count yet: Needs a live session\n- two\n- three\n\n" +
+		"  - User check, recorded 2026-11-25 10:00 by crew user-check: Needs a live session\n- two\n- three\n\n" +
 		"The user check recorded 2026-11-25 11:00 by crew user-check covers no criterion: no single criterion of the brief has the first line \"gone\".\n\n" +
 		"## Log\n- x\n"
 	if got, err := shownTask(task.Path); err != nil || got != want {
@@ -104,10 +145,11 @@ func TestShownTaskUserChecks(t *testing.T) {
 		t.Errorf("shownTask with an unreadable records file =\n%s\nwant it to hold\n%s", got, want)
 	}
 
-	// Before crew migrate, nothing can have been recorded: what's typed is shown as it is.
+	// Before crew migrate, crew can't read the user checks, and says so.
 	os.Remove(task.RecordsPath())
 	os.WriteFile(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))), []byte("2\n"), 0o644)
-	if got, _ := shownTask(task.Path); !strings.Contains(got, file[:strings.Index(file, "\n\n## Log")]) {
-		t.Errorf("shownTask in a project not yet migrated =\n%s\nwant its criteria as typed", got)
+	want = "## Acceptance criteria\ncrew can't read the user checks recorded: p's ledger isn't migrated to this crew's records yet: run crew migrate\n<!-- One each. -->\n- one\n"
+	if got, _ := shownTask(task.Path); !strings.Contains(got, want) {
+		t.Errorf("shownTask in a project not yet migrated =\n%s\nwant it to hold\n%s", got, want)
 	}
 }
