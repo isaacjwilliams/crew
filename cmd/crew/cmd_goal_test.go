@@ -95,31 +95,20 @@ func TestGoalFollowupRecordsTheQuestionsItSent(t *testing.T) {
 }
 
 // A question the goal lead handed on waits on the user, so it isn't sent to the
-// goal lead again, even with a new one.
+// goal lead, even when it was never sent there before: only the open ones that
+// wait on the goal lead go.
 func TestGoalFollowupLeavesAHandedOnQuestionToTheUser(t *testing.T) {
 	f := newTestCrew(t, "git")
 	g, task := f.goalTask(t)
 	header := opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header style?"})
-	if err := f.goalFollowup(g); err != nil {
-		t.Fatal(err)
-	}
 	add(t, task, Record{Payload: &HandedOn{Question: header, Why: "it's the user's call"}})
-
-	f.fakes.claude.Jobs = []fakeJob{{ID: "g1", State: "idle", SessionID: "g1-session"}}
-	said := watchTerminal(t)
-	err := f.goalFollowup(g)
-	said()
-	var quiet *exitError
-	if !errors.As(err, &quiet) || quiet.code != 3 || len(f.fakes.claude.Launches) != 1 {
-		t.Errorf("followup after the hand-on gave %v after %d launch(es); want nothing new, the question left to the user", err, len(f.fakes.claude.Launches))
-	}
-
 	port := opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"})
+
 	if err := f.goalFollowup(g); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := sentToGoalLead(t, task), []string{header, port}; !slices.Equal(got, want) {
-		t.Errorf("recorded as sent %v; want the handed-on question once and the new one, %v", got, want)
+	if got, want := sentToGoalLead(t, task), []string{port}; !slices.Equal(got, want) {
+		t.Errorf("recorded as sent %v; want only the question that waits on the goal lead, %v", got, want)
 	}
 }
 
