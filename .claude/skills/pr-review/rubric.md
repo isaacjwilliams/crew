@@ -36,9 +36,15 @@ The rule: test behaviour at the narrowest layer that exercises the component res
 reason to fail for each example. The project's own testing guide and its `AGENTS.md` (or `CLAUDE.md`) win wherever
 they say more or say otherwise: a test they ask for is never a finding against this rule.
 
+Before you judge the tests, read the project's testing guide in the review root, if it has one: its `AGENTS.md` (or
+`CLAUDE.md`) may name it, or it's among the docs. Read each guide it links that applies to the branch's tests, too.
+Judge the tests by those rules as well, and cite the guide in a finding that rests on one. Your report names the
+guides you read, or says that the project has none.
+
 For each changed behaviour, name the example that owns it and its layer. A behaviour with no owning example is a
-finding only when you can name the regression that would pass unnoticed. Don't manufacture findings: a test that
-follows the rule needs no comment.
+finding only when you can name the regression that would pass unnoticed. One exception: report a changed rule of a
+lower component, one a higher layer relies on, that has no test in that component's own tests, even when the higher
+layer's test would catch it breaking. Don't manufacture findings: a test that follows the rule needs no comment.
 
 For each added or changed example, ask:
 
@@ -50,6 +56,11 @@ For each added or changed example, ask:
 - **Repetition.** Is the same matrix of cases repeated at several layers? Branches and edge cases belong in focused
   tests. Is inherited behaviour tested at the class that owns it, and shared behaviour once through one
   representative class? Was the existing coverage inspected before the example was added?
+- **What the layer adds.** A test at a higher layer checks only what its own component adds: a test of an endpoint
+  checks what the handler does with an authorization answer, not the authorization rules. What an integration test
+  adds is the collaboration. Report a test that checks a lower component's rules from a higher layer: those cases
+  belong in that component's own tests.
+- **Framework behaviour.** Report any test of a framework's or library's own behaviour.
 - **Production path.** Does it run the code that changed, and which line's removal must it catch? Report vacuous
   shapes: a stub on an object the code never loads; a negative assertion the arrangement already makes true; a
   recorded request matched without the body that carries the behaviour; an "unchanged" assertion on a value the test
@@ -161,6 +172,7 @@ Your report goes to a reconciliation step, not to a human, so return findings ra
 ```markdown
 **Derived intent:** <written before you read the stated intent>
 **Stated intent:** <as briefed, in a line>, and whether it agrees with the derived intent
+**Testing guides read:** <each one's path, or "the project has none">
 
 ### Findings
 

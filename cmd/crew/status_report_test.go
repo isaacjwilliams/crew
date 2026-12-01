@@ -597,3 +597,61 @@ func TestGoalAfterNoteNamesTasksThatWaitOnEachOther(t *testing.T) {
 		t.Errorf("c's note = %q, want %q", got, want)
 	}
 }
+
+// crossProjectLedger has, in p, a task waiting on one in q through depends_on
+// and another through its go-ahead.
+func crossProjectLedger(t *testing.T) (c *Crew, waitedOn Task) {
+	t.Helper()
+	c = goalLedger(t)
+	writeFile(t, c, "", "projects", "q", "project.env")
+	waitedOn = reportTask(t, c, "q", "001-checkout", false, "status: working")
+	reportTask(t, c, "p", "010-after", false, "status: ready", "depends_on: q/1")
+	reportTask(t, c, "p", "011-go-ahead", false, "status: ready", "go_ahead: q/001-checkout merged")
+	return c, waitedOn
+}
+
+// notesOn are the notes on the row of a task outside a goal, in the project's
+// status.
+func notesOn(t *testing.T, c *Crew, project, id string) []string {
+	t.Helper()
+	for _, r := range buildReport(c, []string{project}, othersWaiting, false, statusReads{}).Projects {
+		for _, row := range r.Rows {
+			if r.Name == project && row.Task.ID() == id {
+				return texts(row.Notes)
+			}
+		}
+	}
+	t.Fatalf("no row for %s in %s", id, project)
+	return nil
+}
+
+func TestStatusShowsAWaitAcrossProjectsInBoth(t *testing.T) {
+	c, _ := crossProjectLedger(t)
+	for _, tc := range []struct {
+		project, id string
+		want        []string
+	}{
+		{"p", "010-after", []string{"after q/001", "dispatch by hand"}},
+		{"p", "011-go-ahead", []string{"go-ahead once q/001 is merged"}},
+		{"q", "001-checkout", []string{"p/010 waits on it", "go-ahead for p/011 once it's merged"}},
+	} {
+		if got := notesOn(t, c, tc.project, tc.id); !slices.Equal(got, tc.want) {
+			t.Errorf("%s/%s notes = %q, want %q", tc.project, tc.id, got, tc.want)
+		}
+	}
+}
+
+func TestStatusNamesOnlyTheWaitsFromAnotherProjectNotYetOver(t *testing.T) {
+	c, waitedOn := crossProjectLedger(t)
+	goAhead := Task{Doc{c.path("projects", "p", "tasks", "011-go-ahead.md")}}
+	goAhead.Set("go_ahead", "q/001-checkout pr-open")
+	waitedOn.SetStatus(PROpen)
+	waitedOn.SetStatus(AddressingFeedback) // a review round, after the go-ahead was met
+	if got, want := notesOn(t, c, "q", "001-checkout"), []string{"p/010 waits on it"}; !slices.Equal(got, want) {
+		t.Errorf("with p/011's go-ahead met, q's task notes %q, want %q", got, want)
+	}
+	Task{Doc{c.path("projects", "p", "tasks", "010-after.md")}}.SetStatus(Working)
+	if got := notesOn(t, c, "q", "001-checkout"); len(got) != 0 {
+		t.Errorf("with p/010 dispatched too, q's task notes %q", got)
+	}
+}
