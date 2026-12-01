@@ -175,7 +175,9 @@ type taskRow struct {
 	// Merge says whether a pr-open task's PR can merge now; nil for any other task.
 	Merge *mergeCheck
 	Notes []wording
-	Kids  []taskRow // the tasks stacked on it
+	// WaitedOnElsewhere: a task in another project waits on it (waitedBy).
+	WaitedOnElsewhere bool
+	Kids              []taskRow // the tasks stacked on it
 	// Folded: a draft outside a goal that the plain text counts, with its whole
 	// stack, rather than lists (folds).
 	Folded bool
@@ -190,12 +192,13 @@ func (r taskRow) stack() []Task {
 	return tasks
 }
 
-// stackAsks: the task, or one stacked on it, has open questions.
-func (r taskRow) stackAsks() bool {
-	if r.Task.OpenQuestions() > 0 {
+// alwaysListed: the task, or one stacked on it, has open questions, which wait
+// on the user, or is waited on from another project, which only its row shows.
+func (r taskRow) alwaysListed() bool {
+	if r.Task.OpenQuestions() > 0 || r.WaitedOnElsewhere {
 		return true
 	}
-	return slices.ContainsFunc(r.Kids, taskRow.stackAsks)
+	return slices.ContainsFunc(r.Kids, taskRow.alwaysListed)
 }
 
 // buildReport works out what crew status shows: the projects in scope in full,
@@ -618,7 +621,7 @@ func (s *statusView) rowWaits(rows []taskRow, rowOf map[string]int, tasks func(t
 
 // row works out one task's row, then the rows of the tasks stacked on it.
 func (s *statusView) row(t Task) taskRow {
-	r := taskRow{Task: t, Worker: s.agent(t.WorkerJob()), Notes: s.notes(t)}
+	r := taskRow{Task: t, Worker: s.agent(t.WorkerJob()), Notes: s.notes(t), WaitedOnElsewhere: len(s.waitedBy[t.Path]) > 0}
 	r.PR, _ = s.prOf(t)
 	r.Merge = s.mergeCheck(t, r.Worker)
 	for _, k := range s.kids[t.Path] {
@@ -647,13 +650,14 @@ func leavesStack(t, parent Task) bool {
 }
 
 // folds: a draft outside a goal, and every draft stacked on it, has no open
-// question and nothing still to learn (no open item, and every spike finished),
-// so the plain text counts the stack in one line rather than listing it. A draft
+// question, nothing still to learn (no open item, and every spike finished) and
+// no task in another project waiting on it, so the plain text counts the stack
+// in one line rather than listing it. A draft
 // whose items can't be read doesn't fold, so its row can say why. It doesn't ask
 // learning: that names finished spikes too, which a row still shows but which
 // have nothing left to tell the draft.
 func (s *statusView) folds(t Task) bool {
-	if t.Status() != Draft || t.OpenQuestions() > 0 || s.hasUnfinishedSpike(t) {
+	if t.Status() != Draft || t.OpenQuestions() > 0 || len(s.waitedBy[t.Path]) > 0 || s.hasUnfinishedSpike(t) {
 		return false
 	}
 	if items, err := t.StillToLearn(); err != nil || openItems(items) > 0 {
