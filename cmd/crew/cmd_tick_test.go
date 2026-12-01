@@ -45,6 +45,7 @@ func TestTickDispatchesOnceAGoAheadInAnotherProjectIsMet(t *testing.T) {
 		t.Error("not dispatched once q's task is pr-open")
 	}
 }
+
 func TestTickRefusesAProjectCrewDoesntKnow(t *testing.T) {
 	c := newTestCrew(t, "git")
 	err := cmdTick(c.Crew, []string{"--project", "nope"})

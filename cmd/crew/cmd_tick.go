@@ -1,13 +1,13 @@
 package main
 
 // crew tick is one pass over every project, or over one with --project, doing
-// what needs no decision: sync
-// with GitHub, record new PR comments and red CI on PRs handed to the user, send
-// review rounds and restacks to idle workers, nudge workers whose turn ended
-// mid-task, mark tasks that wait on the user, clean up those that delivered
-// (merged, or a spike done), pass goal leads their input and close finished
-// goals. Last, it dispatches the ready tasks of running goals, highest priority
-// first, and those outside a goal whose go-ahead is met.
+// what needs no decision: sync with GitHub, record new PR comments and red CI
+// on PRs handed to the user, send review rounds and restacks to idle workers,
+// nudge workers whose turn ended mid-task, mark tasks that wait on the user,
+// clean up those that delivered (merged, or a spike done), pass goal leads
+// their input and close finished goals. Last, it dispatches the ready tasks of
+// running goals, highest priority first, and those outside a goal whose
+// go-ahead is met.
 // The crew-tick service runs it every few minutes; the lead runs it too. It
 // prints one line per thing it did, and one per thing it held back and why, and
 // keeps them as news for the leads (news.go).
@@ -52,18 +52,18 @@ func cmdTick(c *Crew, args []string) error {
 			return err
 		}
 	}
-	// Every project unless --project says one: a bare tick never takes the default
-	// project (c.scope would), or a one-project lead's tick would leave the rest idle.
+	// Every project unless --project says one ("all" is every project, as in
+	// crew sync). A bare tick never takes the default project (c.scope would), or a
+	// one-project lead's tick would leave the rest idle.
 	scope := ""
-	switch {
-	case len(args) == 0:
-	case len(args) == 2 && args[0] == "--project":
+	if len(args) > 0 {
+		if len(args) != 2 || args[0] != "--project" {
+			return usage("crew tick [--project P]")
+		}
 		var err error
 		if scope, err = c.scope(args[1], false); err != nil {
 			return err
 		}
-	default:
-		return usage("crew tick [--project P]")
 	}
 	lock, err := flock(c.path(".crew-tick.lock"), 0)
 	if errors.Is(err, errLocked) {
@@ -77,7 +77,9 @@ func cmdTick(c *Crew, args []string) error {
 	// A machine that ran the crew, and finds on origin that another one does now,
 	// steps back and does nothing else.
 	if holder, taken := c.leaseTakenElsewhere(); taken {
-		return c.standDown(holder, &tickNews{c: c}) // it holds nothing back, for any project
+		// Its news has no scope: a machine stepping back holds nothing back, for any
+		// project, so its save clears the whole held-back file.
+		return c.standDown(holder, &tickNews{c: c})
 	}
 	if err := c.requireHost(); err != nil {
 		return err
@@ -87,13 +89,14 @@ func cmdTick(c *Crew, args []string) error {
 	}
 	// Sync reports its own problems, a project it can't load among them, so its exit
 	// code is left unread: the rest of the tick goes by the ledger as sync left it.
-	if scope == "" {
+	if scope == "" { // sync takes --all or --project, not --project ""
 		c.step(nil, "sync", "--quiet", "--all")
 	} else {
 		c.step(nil, "sync", "--quiet", "--project", scope)
 	}
 	// So an edit to a project's mcp.json reaches the leads within a tick. It reports
-	// its own problems, which stop nothing else.
+	// its own problems, which stop nothing else. It stays for every project on a
+	// scoped tick: it only rebuilds the home's own mcp files.
 	c.step(nil, "mcp", "sync")
 	as := c.agents()
 	for _, name := range c.projects(scope) {
@@ -364,8 +367,8 @@ func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *work
 }
 
 // dispatchReady dispatches the ready tasks tick dispatches (tickDispatches),
-// across the scope's projects ("" for every one) but the paused ones, highest priority first and then in
-// ledger order. It's the tick's last step, so workers made busy by this tick's
+// across the scope's projects ("" for every one) but the paused ones, highest
+// priority first and then in ledger order. It's the tick's last step, so workers made busy by this tick's
 // review rounds and restacks count against MAX_WORKERS. A task waiting on other
 // tasks is skipped without running crew dispatch, which saves a process; one
 // that dispatch holds back (exit 4), by a cap say, is left for the next tick.

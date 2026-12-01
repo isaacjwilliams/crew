@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -115,14 +116,7 @@ func (n *tickNews) heldBack(project, format string, a ...any) {
 // save replaces news/held-back with what this tick held back, and what the last
 // tick held back for projects outside the tick's scope.
 func (n *tickNews) save() {
-	held := n.held
-	if n.scope != "" {
-		for _, h := range n.c.heldBack() {
-			if h.project != n.scope {
-				held = append(held, h)
-			}
-		}
-	}
+	held := append(slices.Clone(n.held), n.keptHeldBack()...)
 	var b strings.Builder
 	for _, h := range held {
 		fmt.Fprintf(&b, "%s\t%s\n", h.project, h.text)
@@ -130,6 +124,21 @@ func (n *tickNews) save() {
 	if err := replaceNewsFile(n.c.path("news", "held-back"), b.String()); err != nil {
 		warn("couldn't record what this tick held back: %v", err)
 	}
+}
+
+// keptHeldBack is what the last tick held back for the projects outside this
+// tick's scope: none for a tick of every project.
+func (n *tickNews) keptHeldBack() []newsItem {
+	var kept []newsItem
+	if n.scope == "" {
+		return kept
+	}
+	for _, h := range n.c.heldBack() {
+		if h.project != n.scope {
+			kept = append(kept, h)
+		}
+	}
+	return kept
 }
 
 // replaceNewsFile writes a news file in one step, so a hook reading it
