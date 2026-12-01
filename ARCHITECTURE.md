@@ -239,7 +239,7 @@ The user reviews on GitHub. `crew feedback`, which `crew tick` runs whenever a P
 
 The worker reacts to each comment, 👀 when it picks the round up and 🚀 when it starts changing code for a comment, so the user sees on GitHub where each stands. It deals first with a conflict with its base, then with red CI, so the comments are addressed on a branch that merges and passes. It adds commits rather than rewriting what the user has seen, replies to each comment in a line or two when told to, and hands over again.
 
-Some rounds crew writes itself. Red CI on a handed-over PR becomes a round (`crew ci-fix`): the worker fixes it if its branch caused it, and otherwise reruns the failed jobs once and leaves the rest to a person, saying on the PR what it found. A PR that stops merging cleanly into its base becomes a round too (`crew catch-up`), and the worker merges the base in. The user asks for another pass of automated review with `crew review`, or with a PR comment that says only "crew review".
+Some rounds crew writes itself. Red CI on a handed-over PR becomes a round (`crew ci-fix`): the worker fixes it if its branch caused it, and otherwise reruns the failed jobs once and leaves the rest to a person, saying on the PR what it found. After a set number of rounds the branch caused, crew stops sending them and asks the user instead. A PR that stops merging cleanly into its base becomes a round too (`crew catch-up`), and the worker merges the base in. The user asks for another pass of automated review with `crew review`, or with a PR comment that says only "crew review".
 
 ### Stacked tasks
 
@@ -323,7 +323,7 @@ crew fills in each server's secrets from the project's settings, never from the 
 
 ### Public and private repos
 
-crew's code is a public repo with no state in it. `crew setup` clones it into a crew home, turns off pushing to it, so a ledger can never reach the public repo, creates the person's private repo as the home's origin, commits their settings there and claims the lease. Another of the person's machines clones the private repo and claims the lease when it takes over.
+crew's code is a public repo with no state in it. The person clones it, and `crew setup` makes the clone their crew home: it turns off pushing to it, so a ledger can never reach the public repo, creates the person's private repo as the home's origin, commits their settings there and claims the lease. Another of the person's machines clones the private repo and claims the lease when it takes over.
 
 ### Hosting and failover
 
