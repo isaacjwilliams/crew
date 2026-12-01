@@ -130,9 +130,7 @@ func cmdHandOn(c *Crew, args []string) error {
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
-	// The question's item stays as it is, so goal routing doesn't send it to the
-	// goal lead again.
-	t.Log(handedOnToTheUser + why)
+	t.Log("For the user: " + why)
 	c.commit("hand-on " + t.ID())
 	fmt.Printf("handed %s on to the user\n", id)
 	return nil
@@ -181,7 +179,7 @@ func cmdAnswer(c *Crew, args []string) error {
 	first, _, _ := strings.Cut(answer, "\n")
 	t.Log("Answered question " + id + ": " + first)
 	c.commit("answer " + t.ID())
-	fmt.Printf("settled %s; %d question(s) still open\n", id, t.OpenQuestions())
+	fmt.Printf("settled %s; %d question(s) still open\n", id, openItems(items(append(records, r), kindQuestion)))
 	return nil
 }
 

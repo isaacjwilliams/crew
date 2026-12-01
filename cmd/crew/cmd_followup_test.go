@@ -554,7 +554,7 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundSubagent(t *testing.T) {
 		"working-again-for-two-agents-s": reviewLaunched + turnEnd + reviewFinished + reviewWorkingAgain("lead") + reviewFinishedElsewhere +
 			reviewWorkingAgain("reviewer") + reviewFinishedElsewhere + turnEnd,
 	})
-	task := Task{docWith(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")}
+	task := learnTask(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")
 	for _, quiet := range []time.Duration{7 * time.Minute, 9 * time.Minute, 3 * time.Hour} {
 		for job, ends := range map[string]bool{
 			"launched": false, "waiting-on-its-own": false, "resumed": false, "unreadable-after-launch": false, "notice-of-unknown-shape": false,
@@ -595,7 +595,7 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundCommand(t *testing.T) {
 		"unknown-s": waiting + queued(`<status>completed</status>`),
 		"shell-s":   turnEnd, "idle-s": turnEnd, "finished-s": finished, "lags-s": finished,
 	})
-	task := Task{docWith(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")}
+	task := learnTask(t, "---\nid: 001-a\nstatus: working\n---\n# a\n\n## Open questions\n\n## Log\n")
 	for _, quiet := range []time.Duration{9 * time.Minute, 3 * time.Hour} {
 		for job, want := range map[string]bool{
 			"waits": false,
@@ -609,5 +609,22 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundCommand(t *testing.T) {
 				t.Errorf("%s, quiet for %v: stalled = %v; want %v", job, quiet, got, want)
 			}
 		}
+	}
+}
+
+// Before crew migrate, crew nudge can't read a task's questions, so it can't
+// tell whether the worker waits on an answer: it refuses, saying why, rather
+// than take the worker for stalled or for waiting.
+func TestNudgeRefusesBeforeMigrate(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.workers("done", false)
+	task := f.task(t)
+	if err := os.Remove(ledgerFormatPath(f.path("projects", "p"))); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdNudge(f.Crew, []string{task.ID()})
+	want := "can't tell whether 001-task waits on a question: p's ledger isn't migrated to this crew's records yet: run crew migrate"
+	if err == nil || err.Error() != want {
+		t.Errorf("nudge said %v, want %q", err, want)
 	}
 }

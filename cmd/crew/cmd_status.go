@@ -200,7 +200,7 @@ func reportLines(r statusReport) []statusLine {
 			projects = append(projects, other)
 		case p.Waiting != (waitingOnUser{}):
 			kind := lineWaiting
-			if p.Waiting.MemoryUnread != nil {
+			if p.Waiting.MemoryUnread != nil || p.Waiting.QuestionsUnread != nil {
 				kind = lineWarning
 			}
 			elsewhere = append(elsewhere, leafLine("elsewhere "+p.Name, p.waitingIn(), kind))
@@ -241,12 +241,12 @@ func (p projectReport) waitingIn() string {
 
 // projectLines is one project's goals and tasks under its name. Drafts it can
 // fold are counted, and listed only under the count. A project out of scope
-// whose memory suggestions crew can't count warns, as its line under
-// elsewhereHeading would.
+// whose memory suggestions or questions crew can't count warns, as its line
+// under elsewhereHeading would.
 func projectLines(p projectReport) statusLine {
 	key := "project " + p.Name
 	l := leafLine(key, projectLine(p), lineProject)
-	if !p.InScope && p.Waiting.MemoryUnread != nil {
+	if !p.InScope && (p.Waiting.MemoryUnread != nil || p.Waiting.QuestionsUnread != nil) {
 		l.kind = lineWarning
 	}
 	l.asks = p.asks()

@@ -92,6 +92,11 @@ open_questions() {
 }
 # The ID of the last question of a kind that the task's records leave open.
 open_question() { open_questions "$1" "$2" | tail -n 1; }
+# Moves the task's records that the jq filter selects a day back, as if crew had written them then.
+a_day_back() {
+  local f=${1%.md}.records.jsonl
+  jq -c --arg at "$(date -d yesterday -Iseconds)" "if $2 then .at = \$at else . end" "$f" >"$f.new" && mv "$f.new" "$f"
+}
 # Settles every question the task's records leave open with crew answer, as a lead passing on the user's answers does.
 answer_all() {
   local id
@@ -1260,7 +1265,7 @@ out=$(crew tick)
 check "a task with open questions isn't marked waiting on the user while its worker is busy" '[[ -z $out && $(crew get 13 status) == pr-open ]]'
 setstate "done" null
 out=$(crew tick)
-check "an idle worker's task with unchecked open questions is waiting on the user" '[[ $out == "013-tick-routing: waiting on you (2 open question(s))" && $(crew get 13 status) == needs-input ]]'
+check "an idle worker's task with open questions is waiting on the user" '[[ $out == "013-tick-routing: waiting on you (2 open question(s))" && $(crew get 13 status) == needs-input ]]'
 calls=$(grep -c "pulls/12/reviews" "$HOME/gh-calls.log")
 out=$(crew tick)
 check "a tick with nothing to do prints nothing and resumes no one" '[[ -z $out && $(resumes) == $((n + 1)) && $(crew get 13 status) == needs-input ]]'
@@ -1511,7 +1516,8 @@ check "crew show gives each question's record under its item: the nudge question
      $bob == "  - PR comment from @bob, opened "*" by crew feedback; waits on the user" &&
      $(under "^- \[ \] Which way? A or B\. (question [0-9a-f]\{8\})$" 1) == "  - question from the worker, opened "*" by crew ask; waits on the user" && $(under "^- \[ \] CI still red on abc1234, for you$" 1) != "  - "* ]]'
 sed -i -e '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$F13"; bob=$(under "^  > Why not B?$" 1)
-check "once the lead ticks bob's question by hand, crew show gives it as settled, not waiting" '[[ $bob == "  - PR comment from @bob, opened "*" by crew feedback; settled: its item was ticked by hand" ]]'
+check "ticking bob's question by hand settles nothing: crew show still gives it waiting on the user" '[[ $bob == "  - PR comment from @bob, opened "*" by crew feedback; waits on the user" ]]'
+answer13   # the lead passes on the user's answers
 crew followup 13 --note "Leave B for now." >/dev/null 2>&1; out=$(crew tick 2>/dev/null)
 check "and the lead's followup puts the task back in its worker's turn, with no question counted by tick" '[[ $(crew get 13 status) == working && $out != *"waiting on you"* ]]'
 ask13; work "$WT13" settle2.txt; out=$(crew tick 2>/dev/null)
@@ -2117,14 +2123,14 @@ git -C "$L" checkout -q -- agents; install_agents; GJ=$(gget "$GF" lead_job)
 # A goal task whose worker's question the goal lead handed on to the user a day ago, then merged.
 GW=$(crew new "Season badges" --goal 1); crew set "$GW" status working; crew set "$GW" status needs-input
 crew hand-on "$GW" "$(crew ask "$GW" "Gold or silver badges?")" "Badge colours are a brand call." >/dev/null
-sed -i "s/^- [0-9-]* [0-9:]* — \(For the user: Badge colours\)/- $(date -d yesterday '+%Y-%m-%d %H:%M') — \1/" "$GW"
+a_day_back "$GW" '.handed_on'
 crew set "$GW" status merged
 crew set "$GT1" status merged; crew set "$GT2" status abandoned; setstate "done" null
 out=$(crew tick 2>&1)
 check "tick closes a goal once every task is finished, removing its goal lead and checkout" '[[ $out == *"goal $G: done"* && $(gget "$GF" status) == done && ! -d $CO && -z $(gget "$GF" checkout) ]] && grep -qx "claude rm $GJ" "$HOME/claude-calls.log"'
-# The collaborator's comment and red CI on $T1 waited on the user from when crew logged them
+# The collaborator's comment and red CI on $T1 waited on the user from when crew opened them
 # (moved a day back here) until it merged; its goal lead's nudge question didn't.
-sed -i "s/^- [0-9-]* [0-9:]* — \(.*recorded under Open questions for the user\)$/- $(date -d yesterday '+%Y-%m-%d %H:%M') — \1/" "$GT1"
+a_day_back "$GT1" '.question.kind == "collaborator" or .question.kind == "red-ci"'
 stats=$(crew stats --project "$PJ" --since 2000-01-01)
 check "crew stats counts a goal task's collaborator and red CI questions as time waiting on the user" \
   '[[ $(awk -v t="$T1" '"'"'$1 == t {print $6}'"'"' <<<"$stats") == 24h ]]'
@@ -2676,9 +2682,11 @@ mv "$PD/ledger-format" "$HOME/ledger-format"
 comment 150 bob COLLABORATOR "Is this the right place?" >"$HOME/gh-more-comments"; echo 2099-01-01T00:00:00Z >"$HOME/gh-pr-updated"
 crew set "$QP" feedback_since 2026-09-25T21:35:00Z; ci cccc3333ffff test:FAILURE; stall "$QN" "done" null
 out=$(crew tick 2>&1); rounds=$(crew get "$QP" review_rounds)
-check "in a project not yet migrated, feedback, ci-fix and nudge refuse to open a question, naming crew migrate, and tick goes on with its other steps" \
-  '[[ $(grep -c "can'"'"'t open a question on $QPI: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" <<<"$out") == 2 &&
-     $out == *"can'"'"'t open a question on $QNI: $LP'"'"'s ledger isn'"'"'t migrated"*"run crew migrate"* && $(crew get "$QP" ci_state) == failing ]]'
+check "in a project not yet migrated, feedback refuses to open a question and ci-fix to tell whether it reported the red CI, naming crew migrate, and tick goes on with its other steps" \
+  '[[ $out == *"can'"'"'t open a question on $QPI: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate"* &&
+     $out == *"can'"'"'t tell whether $QPI reports the red CI on cccc333 already: $LP'"'"'s ledger isn'"'"'t migrated"*"run crew migrate"* && $(crew get "$QP" ci_state) == failing ]]'
+check "and tick nudges no worker whose questions it can't read, and holds back marking it needs-input, saying why" \
+  '[[ $out != *"$QNI: its worker"* && $out == *"$QNI: can'"'"'t tell whether it waits on you: $LP'"'"'s ledger isn'"'"'t migrated"*"run crew migrate"* ]]'
 check "and they lose nothing: no question line or record, the comments not marked read, the red head not reported, the worker's status as it was" \
   '[[ -z $(section "$QP" "## Open questions" | grep "^- \[") && -z $(section "$QN" "## Open questions" | grep "^- \[") && ! -e ${QP%.md}.records.jsonl && ! -e ${QN%.md}.records.jsonl &&
      $(crew get "$QP" feedback_since) == 2026-09-25T21:35:00Z && $(crew get "$QP" status) == pr-open && $(crew get "$QN" status) == working ]] && ! grep -q cccc333 "$QP"'

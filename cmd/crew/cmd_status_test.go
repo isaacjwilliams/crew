@@ -238,7 +238,12 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	leftForUser := "## Automated reviews\n### Automated review 1 — 2026-11-20 10:00\n- Reviewers: Claude reviewer\n" +
 		"#### 1. [should fix] f1\n- Agreed severity: should fix\n- Outcome: left for the user\n" +
 		"#### 2. [should fix] f2\n- Agreed severity: should fix\n- Outcome: left for the user\n\n"
-	asks := "## Open questions\n- [ ] Which way?\n\n"
+	// asks opens a question on the task, for the user.
+	asks := func(name string) {
+		t.Helper()
+		task := Task{Doc{c.path("projects", "p", "tasks", name+".md")}}
+		opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
+	}
 	secured := "## Evidence\n### Security review\nNothing found.\n\n"
 	prs := map[string]prRead{}
 	// prURL is the URL of the PR numbered as the task is.
@@ -288,7 +293,8 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	prOpen("117-ci-cancelled", "", func(p *gitHubPR) { p.CI = ciCancelled })
 	prOpen("118-changes-requested", "", func(p *gitHubPR) { p.ReviewDecision = "CHANGES_REQUESTED" })
 	prOpen("119-review-required", "", func(p *gitHubPR) { p.ReviewDecision, p.MergeState = "REVIEW_REQUIRED", "BLOCKED" })
-	prOpen("120-asks", asks+reviewed, nil)
+	prOpen("120-asks", "", nil)
+	asks("120-asks")
 	prOpen("121-blocked", "", func(p *gitHubPR) { p.MergeState = "BLOCKED" })
 	prOpen("122-merged", "", func(p *gitHubPR) { p.State = "MERGED" })
 	prOpen("123-closed", "", func(p *gitHubPR) { p.State = "CLOSED" })
@@ -311,7 +317,8 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	task("207-restack", "", "status: working", "base: agent/merged-parent", "branch: agent/207")
 	task("208-retarget", "", "status: working", "pr: https://github.com/o/r/pull/208", "pr_state: open", "pr_base: agent/old")
 	task("209-branches-unread", "", "status: working", "base: agent/open-parent", "branch: agent/209")
-	task("210-asks", asks, "status: needs-input")
+	task("210-asks", "", "status: needs-input")
+	asks("210-asks")
 	task("211-interrupted", "", "status: working", "interrupted: 2026-11-27T10:00:00Z")
 	task("212-review-off", "", "status: working", "auto_review: no")
 	task("213-merged-pr", "", "status: addressing-feedback", "pr: https://github.com/o/r/pull/213", "pr_state: merged")
