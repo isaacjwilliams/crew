@@ -336,6 +336,9 @@ type statusView struct {
 	kids     map[string][]Task // a task's file → the tasks stacked on it
 	spikes   map[string][]Task // a task's ID → the spikes that inform it
 	deps     *dependencies     // what the project's tasks wait on
+	// waitedBy are notes on the project's tasks, by file, naming the tasks in
+	// other projects that wait on them (waitedFromElsewhere).
+	waitedBy map[string][]wording
 	caps     map[string]capOf  // a goal's ID → its tasks in flight against its max_in_flight
 	prs      map[string]prRead // the project's PRs as its tasks name them → what GitHub answered when crew last asked; a PR missing wasn't asked for
 }
@@ -396,6 +399,7 @@ func (s *statusView) project(name string) projectReport {
 	r.Workers, r.WorkersErr = workerSlots(s.settings, s.running)
 	s.kids, s.caps = map[string][]Task{}, map[string]capOf{}
 	s.deps = newDependencies(s.Crew, s.branches)
+	s.waitedBy = s.waitedFromElsewhere(name)
 	s.spikes = map[string][]Task{}
 	for _, t := range tasks {
 		if d := t.Get("informs"); d != "" {
@@ -754,6 +758,37 @@ func (s *statusView) notes(t Task) []wording {
 			}
 		}
 		notes = append(notes, goAheadNotes(t)...)
+	}
+	return append(notes, s.waitedBy[t.Path]...)
+}
+
+// waitedFromElsewhere are notes on this project's tasks, by file, naming the
+// tasks in other projects that wait on them. Those tasks' rows are in their
+// own project's status, so these notes are how a reader of this one learns of
+// them. A task waits on one here until it's dispatched, through depends_on
+// while that one isn't delivered ("p/010 waits on it"), and through its
+// go-ahead while that isn't met ("go-ahead for p/011 once it's merged").
+func (s *statusView) waitedFromElsewhere(project string) map[string][]wording {
+	notes := map[string][]wording{}
+	for _, other := range s.projects("") {
+		if other == project {
+			continue
+		}
+		for _, w := range s.tasks(other) {
+			if st := w.Status(); st.InFlight() || st.Finished() {
+				continue
+			}
+			for _, dep := range dependencyNames(w.Get("depends_on")) {
+				f, _, in := s.waitedOn(w, dep)
+				if on := (Task{Doc{f}}); in == project && f != "" && !on.Status().Delivered() {
+					notes[f] = append(notes[f], stripOnly(namedFrom(on, w, taskNumber(w))+" waits on it"))
+				}
+			}
+			if g, err := w.GoAhead(); err == nil && g != nil && taskProjectDir(g.After) == project && !g.Met() {
+				note := "go-ahead for " + namedFrom(g.After, w, taskNumber(w)) + " once it's " + string(g.Status)
+				notes[g.After.Path] = append(notes[g.After.Path], stripOnly(note))
+			}
+		}
 	}
 	return notes
 }
