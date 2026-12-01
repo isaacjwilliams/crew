@@ -176,7 +176,7 @@ func (c *Crew) transcriptOwners() (map[string]owner, map[string]Task, error) {
 		for _, t := range c.tasks(p.Name) {
 			id := p.Name + "/" + t.ID()
 			tasks[id] = t
-			owners[transcriptFolder(p.taskWorktree(t))] = owner{stepWorker, id, p.Name}
+			owners[transcriptFolder(p.taskWorktree(t))] = owner{step: stepWorker, task: id, project: p.Name}
 		}
 	}
 	return owners, tasks, nil
@@ -299,7 +299,9 @@ func (s *costScan) folder(dir string, o owner) error {
 	}
 	agents, _ := filepath.Glob(filepath.Join(dir, "*", "subagents", "agent-*.jsonl"))
 	for _, path := range agents {
-		so, ok := sessionOwners[filepath.Base(filepath.Dir(filepath.Dir(path)))]
+		// A subagent's transcript is at <session ID>/subagents/agent-<id>.jsonl.
+		sessionID := filepath.Base(filepath.Dir(filepath.Dir(path)))
+		so, ok := sessionOwners[sessionID]
 		if !ok {
 			so = o // its session's own transcript is gone
 		}
@@ -322,9 +324,9 @@ func leadProject(path string) (string, error) {
 	var title string
 	_, err := scanLines(path, `"type":"custom-title"`, func(l transcriptLine) bool {
 		title = l.CustomTitle
-		return l.Type != "custom-title"
+		return l.Type != "custom-title" // keep reading past a line that only mentions one; stop at the first title
 	})
-	project, named := strings.CutPrefix(title, "lead-")
+	project, named := strings.CutPrefix(title, leadNamePrefix)
 	if !named {
 		project = ""
 	}
@@ -437,14 +439,14 @@ func (r *skillRun) follow(u toolUse, agents map[string]string) {
 func subagentOwner(path string, o owner, skillAgents map[string]string) (owner, error) {
 	step := subagentStep(path, o.step, skillAgents)
 	if step != stepBriefReview {
-		return owner{step, o.task, o.project}, nil
+		return owner{step: step, task: o.task, project: o.project}, nil
 	}
 	prompt, err := firstPrompt(path)
 	if err != nil {
 		return owner{}, err
 	}
 	if m := briefTask.FindStringSubmatch(prompt); m != nil {
-		return owner{step, m[1] + "/" + m[2], m[1]}, nil
+		return owner{step: step, task: m[1] + "/" + m[2], project: m[1]}, nil
 	}
 	return owner{step: step, project: o.project}, nil
 }
@@ -558,6 +560,8 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project 
 			continue
 		}
 		if project != "" && c.project != project {
+			// Another project's spend is ignored. Only spend that's no
+			// project's is reported, as left out; one unpriced message adds nothing.
 			if rt, ok := apiRates[c.model]; ok && c.project == "" {
 				r.noProject += rt.dollars(c.usage)
 			}
