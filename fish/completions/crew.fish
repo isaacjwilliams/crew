@@ -2,15 +2,15 @@
 # file, and fish offers those files' names as crew's commands. This file holds
 # what they share.
 complete -c crew -f
-# Whether the crew command being typed is one of the words given: '' for none
-# yet. It checks only the word after crew, so crew goal new isn't taken for
-# crew new.
+# Whether the word after crew is one of the words given, so crew goal new isn't
+# taken for crew new. Given '', whether no command is typed yet.
 function __crew_command
     set -l words (commandline -opc)
     contains -- "$words[2]" $argv
 end
-# Whether it's crew followed by the first word given, with one of the others
-# typed after that as its subcommand: '' for none yet.
+# Whether the command after crew is the first word given, and its subcommand one
+# of the others: __crew_subcommand goal new is crew goal new. Given '' as a
+# subcommand, whether none is typed yet.
 function __crew_subcommand
     set -l words (commandline -opc)
     test "$words[2]" = "$argv[1]"; and contains -- "$words[3]" $argv[2..]
@@ -48,6 +48,7 @@ end
 function __crew_goals
     path basename (crew config CREW_HOME 2>/dev/null)/projects/*/goals/*.md 2>/dev/null | path change-extension ''
 end
+# Offer each command's file name as a command, and load what it completes.
 for f in (path dirname (status filename))/crew/*.fish
     complete -c crew -n "__crew_command ''" -a (path basename -E $f)
     source $f

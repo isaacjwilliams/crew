@@ -56,8 +56,9 @@ func TestEveryCommandHasItsFishCompletionsFile(t *testing.T) {
 	for _, f := range files {
 		completed[strings.TrimSuffix(filepath.Base(f), ".fish")] = true
 	}
-	// run handles version, guard and contract before commands. Fish leaves out
-	// guard, which only hooks run, and the aliases of help and list.
+	// run, in main.go, handles version, guard and contract before it looks in
+	// commands. Fish leaves out guard, which only hooks run, and the aliases of
+	// help and list.
 	typed := map[string]bool{"version": true, "contract": true}
 	for name := range commands {
 		typed[name] = true
