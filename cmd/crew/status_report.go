@@ -738,7 +738,7 @@ func (s *statusView) notes(t Task) []wording {
 		if next, err := s.deps.next(t); err != nil {
 			notes = append(notes, forUser(err.Error(), "depends_on?"))
 		} else if len(next) > 0 {
-			notes = append(notes, afterNote(next))
+			notes = append(notes, afterNote(t, next))
 		}
 	}
 	// crew tick dispatches a goal's ready tasks, and others on a go-ahead, so
@@ -769,7 +769,7 @@ func goAheadNotes(t Task) []wording {
 	case g == nil:
 		return []wording{byHand}
 	}
-	after := taskNumber(g.After)
+	after := namedFrom(t, g.After, taskNumber(g.After))
 	switch {
 	case g.After.Status() == Abandoned:
 		return []wording{stripOnly("go-ahead never met: " + after + " abandoned"), byHand}
@@ -941,21 +941,22 @@ func (d *dependencies) deliveredBefore(t Task) map[string]bool {
 
 const afterNamed = 4 // how many tasks "after" names before it only counts them
 
-// afterNote is a note on the tasks a task waits on (after). An abandoned one
-// will never merge, so it's the user's to act on.
-func afterNote(deps []Task) wording {
+// afterNote is a note on the tasks t waits on (after). An abandoned one will
+// never merge, so it's the user's to act on.
+func afterNote(t Task, deps []Task) wording {
 	if slices.ContainsFunc(deps, func(d Task) bool { return d.Status() == Abandoned }) {
-		return forUser(after(deps), "dep abandoned")
+		return forUser(after(t, deps), "dep abandoned")
 	}
-	return standing(after(deps), waitingSign)
+	return standing(after(t, deps), waitingSign)
 }
 
-// after names the tasks a task waits on by number, or counts them when there are
-// more than a few. An abandoned one will never merge, so it's always named.
-func after(deps []Task) string {
+// after names the tasks t waits on by number, with the project of one in
+// another (namedFrom), or counts them when there are more than a few. An
+// abandoned one will never merge, so it's always named.
+func after(t Task, deps []Task) string {
 	var ns, abandoned []string
 	for _, d := range deps {
-		n := taskNumber(d)
+		n := namedFrom(t, d, taskNumber(d))
 		if d.Status() == Abandoned {
 			abandoned = append(abandoned, n)
 			n += " (abandoned)"

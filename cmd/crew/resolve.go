@@ -103,6 +103,30 @@ func resolveIn(arg string, files []string) (string, []string) {
 	return "", matches
 }
 
+// waitedOn finds the task an entry of t's depends_on or go_ahead names, as
+// resolveIn does, in the project it looked in. An entry <project>/<task>, where
+// project is a project's name, names a task in that project; any other entry
+// names one in t's own project. So an entry naming a project crew doesn't know
+// matches no task, as an own-project entry naming no task does.
+func (c *Crew) waitedOn(t Task, entry string) (f string, matches []string, project string) {
+	project, name := taskProjectDir(t), entry
+	if p, n, ok := strings.Cut(entry, "/"); ok && slices.Contains(c.projects(""), p) {
+		project, name = p, n
+	}
+	f, matches = resolveIn(name, c.files("tasks", project))
+	return f, matches, project
+}
+
+// namedFrom is name, which names task to (its ID or its number), as a task in
+// from's project names it: <project>/<name> when to is in another project, so
+// a reader of from's project knows where to look.
+func namedFrom(from, to Task, name string) string {
+	if p := taskProjectDir(to); p != taskProjectDir(from) {
+		return p + "/" + name
+	}
+	return name
+}
+
 // ambiguous says that arg matches more than one file, and lists them with their
 // projects, since two projects can have files of the same name.
 func ambiguous(arg string, matches []string) string {
