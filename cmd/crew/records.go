@@ -3,12 +3,13 @@ package main
 // Records are typed facts about a ledger file, kept beside it in its records
 // file: tasks/<id>.records.jsonl beside tasks/<id>.md, and
 // memory-suggestions.records.jsonl beside a project's memory-suggestions.md.
-// crew decides from them, never from the file's prose. A kind may be recorded
-// before crew reads it, though: until then, crew decides from the file's text.
-// Only crew commands write records, one JSON line each, appended under the
-// ledger lock, and none is ever changed: a later fact is a new record that
-// names the one it follows. Two clones that each append records merge without
-// a conflict, since git's union driver keeps both sides' lines (.gitattributes).
+// crew decides from the records of every kind it reads, never from the file's
+// prose. A new kind can be recorded before crew reads it, so its writers can
+// land before its readers. Only crew commands write records, one JSON line
+// each, appended under the ledger lock, and none is ever changed: a later fact
+// is a new record that names the one it follows. Two clones that each append
+// records merge without a conflict, since git's union driver keeps both sides'
+// lines (.gitattributes).
 //
 // Reading is strict: a line crew can't read, such as a field from a newer crew
 // or one typed by hand, fails the read, naming the line, so nothing decided
