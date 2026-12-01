@@ -387,7 +387,7 @@ func migrateSpikeConclusion(t Task) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if _, ok := lastConclusion(records); ok {
+	if _, ok := newest(records, concluded); ok {
 		return false, nil
 	}
 	r := newRecord("crew migrate", records)

@@ -493,7 +493,9 @@ func (c *Crew) launchRestack(p *Project) (launcher, error) {
 
 // startRestack starts a fresh session on restackModel to run note, a rebase or
 // a retarget, and makes it the task's worker. Resuming the worker's own
-// conversation would cost far more than the restack does, since it's long.
+// conversation would cost far more than the restack does, since it's long: a
+// median of 491k weighted tokens, measured on workers' restacks in November
+// 2026.
 //
 // It records what it sent as restack_sent (the commit to rebase onto) and
 // retarget_sent (the PR's new base), leaving out an empty one.
@@ -625,7 +627,8 @@ func cmdNudge(c *Crew, args []string) error {
 		return err
 	}
 	// Decided under the ledger lock, held until this command exits (followup
-	// takes it again at no cost), so two runs can't both act.
+	// takes it again at no cost), so two runs can't both act. The worker is
+	// read again here, so one resumed since crew tick looked isn't nudged.
 	if err := c.lock(); err != nil {
 		return err
 	}

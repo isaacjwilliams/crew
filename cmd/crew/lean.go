@@ -61,7 +61,9 @@ const connectorsKeep = "claude.ai"
 // leanSettings is settings, the --settings of a session of role, with what
 // turns off everything of yours the role doesn't use and keep doesn't name.
 // It only adds (addOnly): a value settings already has wins, and a list or map
-// settings already has gains these entries.
+// settings already has gains these entries. What it adds is part of the launch
+// flags, so it counts in the fingerprint: installing a plugin or skill starts a
+// worker or goal lead fresh the next time crew has something for it.
 func leanSettings(settings *object, role string, keep []string) *object {
 	kept := func(name string) bool { return slices.Contains(keep, name) }
 	yours := readYourSetup()
@@ -138,6 +140,9 @@ func readYourSetup() yourSetup {
 // project's KEEP_LOADED names, and what shares a name with what the session gets
 // from crew, the project and the repo. The project's servers come from its
 // mcp.json, since the launch writes them to mcp.local.json only after this.
+// The repo is read in its main checkout, since one project's settings serve
+// every worktree: a server only a task's branch adds is turned off there when
+// you have one of the same name.
 func (c *Crew) keepLoaded(p *Project) []string {
 	keep := strings.Fields(p.Settings["KEEP_LOADED"])
 	var servers []string

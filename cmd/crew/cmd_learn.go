@@ -259,7 +259,7 @@ func withConclusion(t Task, ls []string) []string {
 	}
 	var body string
 	records, unread := t.Records()
-	r, ok := lastConclusion(records)
+	r, ok := newest(records, concluded)
 	switch {
 	case unread != nil:
 		body = "crew can't read the conclusion: " + unread.Error()

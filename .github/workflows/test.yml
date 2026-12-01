@@ -40,7 +40,8 @@ jobs:
         run: tests/run.sh ${{ matrix.suite }}
 
   # The shell suites need Linux. On a Mac, the Go tests check the parsing they
-  # share with Linux, and that the macOS code builds and runs.
+  # share with Linux, and that the macOS code builds and runs. suites-passed.sh
+  # finds this job by its name, macos.
   macos:
     if: github.repository == 'isaacjwilliams/crew'
     runs-on: macos-latest

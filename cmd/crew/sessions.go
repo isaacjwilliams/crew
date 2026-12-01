@@ -539,7 +539,8 @@ func (a Agent) turnStartedAfter(from int64) bool {
 // Resuming it after that writes its whole context to the cache again, which
 // costs more than a fresh session rebuilding from its task file once the
 // context reaches coldContext tokens. Both were measured on workers' rounds in
-// November 2026.
+// November 2026: past that size a fresh worker cost less in 61 of 70 rounds,
+// and below it, more.
 const (
 	cacheLife   = time.Hour
 	coldContext = 100_000
@@ -858,6 +859,8 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	session := d.Get(start.prefix + "_session")
 	// A process that's still open would make Claude Code start a copy of the
 	// session it resumes, and would work beside a fresh session in the same directory.
+	// This refusal isn't notStarted, so relaunch doesn't start a fresh one either:
+	// what the ledger keeps for the session (a round, goal notes) waits for a later tick.
 	if session != "" {
 		if job := c.closeSession(session); job != "" {
 			clash := "a fresh session started now would work beside it"
@@ -924,7 +927,8 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 		c.warn("claude started a copy of session %s as %s; later followups resume the copy", session, started)
 	}
 	// A fresh session replaces the one the file records, so take that one out of
-	// agent view, unless someone is using it.
+	// agent view, unless someone is using it. Then an upgrade that starts every
+	// worker fresh leaves no stopped copy of each behind.
 	if replaced := d.Get(start.prefix + "_job"); !resume && replaced != "" && !c.agents().jobBusy(replaced) {
 		c.removeSession(replaced)
 	}
@@ -1048,7 +1052,8 @@ func readSettings(f string) (*object, error) {
 // sessionSettings is the --settings value of a session crew starts for project
 // p: settings, with CREW_PROJECT and CREW_HOME set in its env, so the session's
 // crew commands and hooks work on p in this home. It changes the settings it's
-// given. Every session crew starts for a project gets them this way, and never
+// given, and runs last, so a project's own worker-settings.json can't change
+// these. Every session crew starts for a project gets them this way, and never
 // through the environment crew runs claude with: a background session gets the
 // environment of Claude Code's daemon, which serves every project at once.
 // CREW_LEAD_FINGERPRINT is set empty for the same reason: a daemon a lead's own

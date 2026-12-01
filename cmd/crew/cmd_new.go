@@ -604,8 +604,10 @@ func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHu
 // staleReview says why the task's newest automated review didn't read its
 // branch's own commits as they are now, or nothing: it read from another fork
 // point than the branch has on its base now, or up to a commit the branch no
-// longer holds. A rebase after the review does both. A review whose range crew
-// can't read, or a branch with no fork point on origin's base, isn't judged.
+// longer holds. A rebase after the review does both. Commits after the review
+// don't make it stale: fixes for its fix-later and nitpick findings come after
+// it. A review whose range crew can't read, or a branch with no fork point on
+// origin's base, isn't judged.
 func staleReview(t Task, repo string) string {
 	reviews := t.AutomatedReviews()
 	if len(reviews) == 0 {

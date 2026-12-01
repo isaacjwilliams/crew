@@ -561,7 +561,8 @@ type taskSpend struct {
 // ("<project>/<task>"), each with nothing spent yet, and how many it left out.
 // A task begun before the transcripts are complete may have lost sessions to
 // Claude Code's age cleanup, and one under way while another machine ran the
-// crew has sessions there.
+// crew has sessions there. Spend that goes missing any other way, such as a
+// brief review a lead ran off the host, it can't see.
 func wholeTasks(tasks map[string]Task, elsewhere []tenure, completeFrom, from, to time.Time) (map[string]*taskSpend, leftOut) {
 	whole, left := map[string]*taskSpend{}, leftOut{}
 	for id, t := range tasks {
