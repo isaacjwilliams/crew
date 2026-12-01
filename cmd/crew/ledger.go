@@ -124,9 +124,12 @@ type logEntry struct {
 // A line that isn't one, such as one that continues a message, is skipped. It
 // reads the lines as written, not the Log's Section: a message may quote a
 // comment's "<!--", which would hide every line after it.
-func (d Doc) LogEntries() []logEntry {
+func (d Doc) LogEntries() []logEntry { return logEntries(d.lines()) }
+
+// logEntries reads the Log of a file whose lines are ls.
+func logEntries(ls []string) []logEntry {
 	var entries []logEntry
-	for _, l := range sectionLines(d.lines(), "## Log") {
+	for _, l := range sectionLines(ls, "## Log") {
 		item, ok := strings.CutPrefix(l, "- ")
 		if !ok {
 			continue
@@ -792,18 +795,21 @@ func (t Task) Conclusion() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("can't read %s's conclusion: %w", t.ID(), err)
 	}
-	if r, ok := lastConclusion(records); ok {
+	if r, ok := newest(records, concluded); ok {
 		return r.Concluded().Conclusion, nil
 	}
 	return "", nil
 }
 
-// lastConclusion is the concluded record that stands, if there is one: the last
-// one made. A merge of two clones' records may put a later one first, so it goes
-// by when each was made. That's to the second, and on a tie the later line wins.
-func lastConclusion(records []Record) (last Record, ok bool) {
+func concluded(r Record) bool { return r.Concluded() != nil }
+
+// newest is the last record made of those is picks, if there is one: where a
+// later record replaces an earlier one, it's the one that stands. A merge of
+// two clones' records may put a later one first, so it goes by when each was
+// made. That's to the second, and on a tie the later line wins.
+func newest(records []Record, is func(Record) bool) (last Record, ok bool) {
 	for _, r := range records {
-		if r.Concluded() != nil && !r.At.Before(last.At) {
+		if is(r) && !r.At.Before(last.At) {
 			last, ok = r, true
 		}
 	}
@@ -815,12 +821,29 @@ func lastConclusion(records []Record) (last Record, ok bool) {
 // from them.
 const statusLogged = "status → "
 
-// SetStatus writes the task's status and logs the change. Every change of a
-// task's status goes through it, so the Log has a line for each. A go-ahead
-// lasts only while the task is ready, so any other status ends it. Its line
-// goes before the status line, which crew stats looks for just before
+// SetStatus records a change of the task's status, made by the crew command
+// `by`, then writes the status and logs the change. Every change of a task's
+// status goes through it, so its records hold the task's status history and
+// the Log has a line for each. It records first, so a task whose records it
+// can't write, in a ledger not yet migrated, say, keeps its status. Setting
+// the status the task already has changes nothing.
+//
+// A go-ahead lasts only while the task is ready, so any other status ends it.
+// Its line goes before the status line, which crew stats looks for just before
 // "dispatched" (dispatchedBeforeSetStatus).
-func (t Task) SetStatus(s Status) error {
+func (t Task) SetStatus(s Status, by string) error {
+	if t.Status() == s {
+		return nil
+	}
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	r := newRecord(by, records)
+	r.Payload = &StatusChanged{To: s}
+	if err := t.AddRecords(r); err != nil {
+		return err
+	}
 	if g := t.Get("go_ahead"); g != "" && s != Ready {
 		if err := t.Set("go_ahead", ""); err != nil {
 			return err
@@ -830,6 +853,36 @@ func (t Task) SetStatus(s Status) error {
 		}
 	}
 	return t.setStatus(string(s))
+}
+
+// canRecordStatus fails when SetStatus couldn't record a change of the task's
+// status: its records can't be read, in a ledger not yet migrated, say. A
+// command that changes the status after it starts or resumes a worker asks it
+// first, so it never sends what it then can't record, and only warns if the
+// change fails all the same: the worker is running by then. A command that
+// changes nothing else returns SetStatus's error.
+func (t Task) canRecordStatus() error {
+	_, err := t.Records()
+	return err
+}
+
+// StatusHistory is the task's status changes, oldest first: the records
+// SetStatus wrote, and those crew migrate made from the Log of a task older
+// than them. A merge of two clones' records may put a later one first, so it
+// goes by when each was made.
+func (t Task) StatusHistory() ([]Record, error) {
+	records, err := t.Records()
+	if err != nil {
+		return nil, err
+	}
+	var history []Record
+	for _, r := range records {
+		if r.StatusChanged() != nil {
+			history = append(history, r)
+		}
+	}
+	slices.SortStableFunc(history, func(a, b Record) int { return a.At.Compare(b.At) })
+	return history, nil
 }
 
 // setStatus writes the file's status and logs the change: a task's, or a
@@ -1013,7 +1066,8 @@ func (r AutomatedReview) ClaudeReported() bool { return !slices.Contains(r.Faile
 // A finding of an automated review: its number in the review, the severity the
 // review agreed on and the labels on it, then what the worker did about it. It
 // is also the payload of a finding record, which holds what the review agreed
-// on and names the review's record; outcomes aren't recorded yet.
+// on and names the review's record. What the worker did, and the user's
+// decision, are records of their own (FindingOutcome, UserDecided).
 type Finding struct {
 	Review   string   `json:"review"` // the ID of its review's record
 	Number   int      `json:"number"`
@@ -1116,31 +1170,42 @@ func (f *Finding) readSeverity(line string) {
 }
 
 // readOutcome takes what the worker did about the finding from the rest of its
-// "- Outcome:" line. Its kind is the first words ("left for the user:
-// pre-existing, …" is OutcomeLeftForUser, say), and a repeat names the review
-// it's still open from ("left for the user: still open from review <N>"). The
-// worker adds the user's decision after what it first wrote, and may add what
-// it did next ("left for the user: …; decided by the user: take it, fixed in
-// <sha>"), so the decision can be anywhere after the kind. A later line
-// replaces what an earlier one read.
+// "- Outcome:" line, as outcomeKind reads it. The worker adds the user's
+// decision after what it first wrote, and may add what it did next ("left for
+// the user: …; decided by the user: take it, fixed in <sha>"), so the decision
+// can be anywhere after the kind. A later line replaces what an earlier one
+// read.
 func (f *Finding) readOutcome(line string) {
-	f.StillOpenFrom = 0
-	if from, ok := strings.CutPrefix(line, string(OutcomeLeftForUser)+": still open from review "); ok {
-		f.StillOpenFrom = atoiOr0(from)
+	f.Outcome, f.StillOpenFrom = outcomeKind(line)
+	f.Decided = strings.Contains(line, decidedByTheUser)
+}
+
+// outcomeKind reads an outcome as the worker words it. Its kind is the first
+// words ("left for the user: pre-existing, …" is OutcomeLeftForUser, say), and
+// a repeat names the review it's still open from ("left for the user: still
+// open from review <N>"); stillOpenFrom is 0 for any other.
+func outcomeKind(text string) (kind Outcome, stillOpenFrom int) {
+	if from, ok := strings.CutPrefix(text, stillOpenFromReview+" "); ok {
+		stillOpenFrom = atoiOr0(from)
 	}
-	f.Decided = strings.Contains(line, "; decided by the user")
-	if line == "" {
-		f.Outcome = OutcomeOpen
-		return
+	if text == "" {
+		return OutcomeOpen, 0
 	}
-	f.Outcome = OutcomeOther
 	for _, o := range outcomes {
-		if strings.HasPrefix(line, string(o)) {
-			f.Outcome = o
-			return
+		if strings.HasPrefix(text, string(o)) {
+			return o, stillOpenFrom
 		}
 	}
+	return OutcomeOther, stillOpenFrom
 }
+
+// stillOpenFromReview starts the outcome of a repeat of a finding an earlier
+// review left for the user, before that review's number.
+const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from review"
+
+// decidedByTheUser follows a finding's outcome on its Outcome line, before
+// the user's decision, once they decide a finding left for them.
+const decidedByTheUser = "; decided by the user"
 
 // reviewedRange reads the rest of a review's Range line: the range it read,
 // from..head, and the fork point of the PR it reviewed. A review that read only
@@ -1435,7 +1500,7 @@ func (t Task) Evidence() Evidence {
 // templates/pr-body.md has them, and the lines under it, up to the next item.
 func PREvidence(body string) Evidence {
 	e := Evidence{}
-	evidence := section(splitLines(strings.ReplaceAll(body, "\r", "")), "## Evidence")
+	evidence := section(splitLines(strings.ReplaceAll(body, "\r", "")), evidenceHeading)
 	for _, entry := range splitEntries(evidence, func(l string) bool { n, _ := itemNumber(l); return n > 0 }) {
 		n, rest := itemNumber(entry.heading)
 		e[n] = evidenceItem(rest, entry.body())
@@ -1470,7 +1535,7 @@ func splitEntries(text string, starts func(string) bool) []evidenceEntry {
 // evidenceEntries is each "### " entry under ## Evidence that has something
 // under it.
 func (t Task) evidenceEntries() []evidenceEntry {
-	entries := splitEntries(t.Section("## Evidence"), func(l string) bool { return strings.HasPrefix(l, "### ") })
+	entries := splitEntries(t.Section(evidenceHeading), func(l string) bool { return strings.HasPrefix(l, "### ") })
 	return slices.DeleteFunc(entries, func(e evidenceEntry) bool { return len(e.lines) == 0 })
 }
 
@@ -1508,9 +1573,14 @@ func fenceOpening(l string) string {
 	return ""
 }
 
-// securityReview heads the entry under ## Evidence that records a high-risk
-// task's security review: what it found and what the worker did about it.
-const securityReview = "### Security review"
+const (
+	// evidenceHeading heads the section where a task's worker shows that the
+	// change works.
+	evidenceHeading = "## Evidence"
+	// securityReview heads the entry under ## Evidence that records a high-risk
+	// task's security review: what it found and what the worker did about it.
+	securityReview = "### Security review"
+)
 
 // SecurityReviewed: ## Evidence has a securityReview entry with something under
 // it, which a high-risk task needs before its hand-over. The entry isn't

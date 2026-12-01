@@ -8,6 +8,9 @@ You talk to a **lead**, at a terminal. It reads the code, asks what it needs to 
 
 ## What's different
 
+<!-- This section and Limits rest on ARCHITECTURE.md's design principles, SETUP.md's
+     "1. Requirements" (the platforms) and its "Several at once" (the leads): keep them true together. -->
+
 - **Your review capacity caps the work.** The lead dispatches a task only when you say go. When you hand the crew a goal to work through without you, the goal's `max_in_flight` caps how many of its tasks are out at once, counting every one dispatched and not yet merged, open PRs included.
 - **You approve the objective before any code is written**, and the gates that will show it's met. How to build it is the worker's call, held to your project's rules and reviewed before you see the PR. Inside a goal, a goal lead approves briefs in your place and parks the decisions that should be yours. You can also tell the lead to just do small, clear tasks.
 - **Agents never merge.** Only you do. Each agent's instructions say exactly what it may do on GitHub, and settings rules catch the obvious slips, like `gh pr merge`. Branch protection, where you can turn it on, is the backstop.

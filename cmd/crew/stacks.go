@@ -2,6 +2,9 @@ package main
 
 // A task is stacked when its base is another task's branch; that task is its
 // parent. Nothing else records the relationship, so it can't disagree with base.
+//
+// These functions read git only through the project's REPO, whose refs every
+// task worktree shares, and never touch its working tree.
 
 import (
 	"fmt"

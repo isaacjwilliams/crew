@@ -92,7 +92,10 @@ func cmdSync(c *Crew, args []string) error {
 			if onGitHub.record(t) {
 				changed = true
 			}
-			if onGitHub.noteMerge(t) {
+			if merged, err := onGitHub.noteMerge(t, "crew sync"); err != nil {
+				warn("%s: merged, but crew can't record it: %v", t.ID(), err)
+				skipped = true
+			} else if merged {
 				changed = true
 				fmt.Printf("%s: merged (run 'crew cleanup %s')\n", t.ID(), t.ID())
 			} else if onGitHub.State == "CLOSED" && st != Abandoned {

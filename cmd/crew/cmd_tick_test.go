@@ -35,7 +35,9 @@ func TestTickDispatchesOnceAGoAheadInAnotherProjectIsMet(t *testing.T) {
 	if c.tickDispatches(waiting) {
 		t.Error("dispatched while q's task is working")
 	}
-	other.SetStatus(PROpen)
+	if err := other.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
+	}
 	if !c.tickDispatches(waiting) {
 		t.Error("not dispatched once q's task is pr-open")
 	}

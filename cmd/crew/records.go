@@ -3,7 +3,9 @@ package main
 // Records are typed facts about a ledger file, kept beside it in its records
 // file: tasks/<id>.records.jsonl beside tasks/<id>.md, and
 // memory-suggestions.records.jsonl beside a project's memory-suggestions.md.
-// crew decides from them, never from the file's prose. Only crew commands write records, one JSON line
+// crew decides from the records of every kind it reads, never from the file's
+// prose. A new kind can be recorded before crew reads it, so its writers can
+// land before its readers. Only crew commands write records, one JSON line
 // each, appended under the ledger lock, and none is ever changed: a later fact
 // is a new record that names the one it follows. Two clones that each append
 // records merge without a conflict, since git's union driver keeps both sides'
@@ -138,7 +140,9 @@ func (d Doc) RecordsPath() string { return strings.TrimSuffix(d.Path, ".md") + "
 
 // Records are the file's records, oldest first, or none when it has no records
 // file. It fails on any line it can't read, naming the line, and when the
-// project's ledger isn't in the format this crew reads (ledgerFormat).
+// project's ledger isn't in the format this crew reads (ledgerFormat). A caller
+// passes that failure on, by refusing or by showing it on the task's row; it
+// never counts the records it could read.
 func (d Doc) Records() ([]Record, error) {
 	if err := checkLedgerFormat(d.projectDir()); err != nil {
 		return nil, err
@@ -402,10 +406,12 @@ func (d Doc) AddRecords(rs ...Record) error {
 // task file and in memory-suggestions.md, which crew migrate moves into records.
 // Format 3 keeps spikes' conclusions in records too; crew migrate records each
 // spike's from its report. Format 4 keeps questions in records; crew migrate
-// opens one for each item under Open questions. Format 5 keeps a done spike
-// in crew status until a lead dismisses it; crew migrate dismisses each spike
-// that was done already. crew project add writes the file for a new project.
-const ledgerFormat = 5
+// opens one for each item under Open questions. Format 5 keeps each task's
+// status history in records; crew migrate records it from the task's Log.
+// Format 6 keeps a done spike in crew status until a lead dismisses it; crew
+// migrate dismisses each spike that was done already. crew project add writes
+// the file for a new project.
+const ledgerFormat = 6
 
 func ledgerFormatPath(projectDir string) string { return filepath.Join(projectDir, "ledger-format") }
 

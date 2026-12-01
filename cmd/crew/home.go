@@ -137,7 +137,8 @@ func (c *Crew) ledgerProject(name string) (*Project, error) {
 }
 
 // projectSettings is a project's settings: the shared ones, then its
-// project.env, then its local.env. Unlike loadProject, it doesn't need the
+// project.env, then its local.env, on a copy of the shared ones, so one
+// project's values never reach the next. Unlike loadProject, it doesn't need the
 // project cloned here.
 func (c *Crew) projectSettings(name string) (Settings, error) {
 	s, dir := c.Settings.clone(), c.path("projects", name)

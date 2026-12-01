@@ -66,7 +66,7 @@ func (f testCrew) resumable(t *testing.T, task Task) {
 func (f testCrew) followupInProcess(t *testing.T, task Task, with followupWith) (followupSent, []string, error) {
 	t.Helper()
 	said := watchTerminal(t)
-	sent, warnings, err := runInProcess(f.Crew, func(op *Crew) (followupSent, error) { return op.followup(task, with) })
+	sent, warnings, err := runInProcess(f.Crew, func(op *Crew) (followupSent, error) { return op.followup(task, "crew followup", with) })
 	if out := said(); out != "" {
 		t.Errorf("followup wrote to the terminal:\n%s", out)
 	}
@@ -260,7 +260,7 @@ func TestFollowupNoteHandsANeedsInputTaskBack(t *testing.T) {
 			f.workers("done", false)
 			task := f.task(t, "status: pr-open")
 			for _, s := range []Status{askedIn, NeedsInput} {
-				if err := task.SetStatus(s); err != nil {
+				if err := task.SetStatus(s, "crew set"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -371,6 +371,8 @@ func TestFollowupRefusals(t *testing.T) {
 			want:  "001-task is merged; not resuming its worker"},
 		{name: "a paused project", setup: func(f testCrew) { writeFile(t, f.Crew, "by: crew pause\n", "projects", "p", "paused") }, state: "done",
 			want: "p is paused; 'crew resume --project p' lets its work go on"},
+		{name: "a project not yet migrated", setup: func(f testCrew) { os.Remove(ledgerFormatPath(f.path("projects", "p"))) }, state: "done",
+			want: "not sending 001-task's worker anything, since crew can't record the status it moves to: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
 		{name: "a machine that doesn't run the crew", setup: func(f testCrew) { writeFile(t, f.Crew, "laptop\n", "host") }, state: "done",
 			want: "crew runs on laptop; this machine can only read (crew host up --take moves it here)"},
 	} {
@@ -381,10 +383,17 @@ func TestFollowupRefusals(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(f)
 			}
+			before := contents(t, task.Doc)
 			_, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 			refused(t, err)
 			if err.Error() != tc.want {
 				t.Errorf("followup said %q, want %q", err, tc.want)
+			}
+			if launches := len(f.fakes.claude.Launches); launches != 0 {
+				t.Errorf("followup started %d worker(s), want none", launches)
+			}
+			if after := contents(t, task.Doc); after != before {
+				t.Errorf("followup changed the task file to\n%s\nfrom\n%s", after, before)
 			}
 			if ask := f.noteRefusal(task); ask == nil || ask.Error() != err.Error() {
 				t.Errorf("asked first, followup said %v, want %q", ask, err)
@@ -608,6 +617,37 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundCommand(t *testing.T) {
 				t.Errorf("%s, quiet for %v: stalled = %v; want %v", job, quiet, got, want)
 			}
 		}
+	}
+}
+
+// Before crew migrate, crew can't record that a task is working again, so
+// restack refuses before it makes a worktree or starts a worker.
+func TestRestackRefusesAChangeItCantRecord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t, "status: pr-open")
+	g := gitRepo{t, f.repo}
+	parentTip := g.git("rev-parse", "origin/"+testBranch)
+	g.git("push", "-q", "origin", parentTip+":refs/heads/agent/child")
+	f.pushFromElsewhere(t, testBranch, "parent.txt", "moved on")
+	child := reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: pr-open", "base: "+testBranch, "branch: agent/child",
+		"base_sha: "+parentTip, "worker_job: w2")
+	if err := child.Log("handed over"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ledgerFormatPath(child.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	before := contents(t, child.Doc)
+
+	err := cmdRestack(f.Crew, []string{"002-child"})
+	if want := "not restacking 002-child, since crew can't record that it's working: p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("restack before crew migrate = %v, want %q", err, want)
+	}
+	if launches := len(f.fakes.claude.Launches); launches != 0 {
+		t.Errorf("restack started %d worker(s), want none", launches)
+	}
+	if after := contents(t, child.Doc); after != before {
+		t.Errorf("restack changed the task file to\n%s\nfrom\n%s", after, before)
 	}
 }
 
