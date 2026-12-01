@@ -226,7 +226,7 @@ for f in "$LS" "$C/worker-settings.json" "$C/gardener-settings.json"; do
 done
 check "readonly-settings.json, crew observe's, has no hooks" "jq -e >/dev/null '.hooks == null' $C/readonly-settings.json"
 GARDENER_CREW='["Bash(crew remember *)","Bash(crew show memory-suggestions)","Bash(crew show memory-suggestions *)","Bash(crew show task *)"]'
-check "the gardener may suggest project memory, and read the suggestions and the task files with crew show, but not any file crew show file is given" \
+check "the gardener may suggest project memory, and read the suggestions and the task files with crew show" \
   "jq -e >/dev/null --argjson g '$GARDENER_CREW' '.permissions.allow | contains(\$g)' $C/gardener-settings.json"
 check "the gardener's allow list is the read-only one, plus crew remember, crew show task and crew show memory-suggestions" \
   "[[ \$(jq -c --argjson g '$GARDENER_CREW' '.permissions.allow - \$g' $C/gardener-settings.json) == \"\$(jq -c .permissions.allow $C/readonly-settings.json)\" ]]"
