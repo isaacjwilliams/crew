@@ -539,7 +539,8 @@ func (a Agent) turnStartedAfter(from int64) bool {
 // Resuming it after that writes its whole context to the cache again, which
 // costs more than a fresh session rebuilding from its task file once the
 // context reaches coldContext tokens. Both were measured on workers' rounds in
-// November 2026.
+// November 2026: past that size a fresh worker cost less in 61 of 70 rounds,
+// and below it, more.
 const (
 	cacheLife   = time.Hour
 	coldContext = 100_000
