@@ -209,17 +209,18 @@ func statsOf(t Task, h history) (taskStats, error) {
 // withQuestionsForTheUser adds an entry to the log for each time a question was
 // put to the user: when it was opened for them (a collaborator's comment, or
 // red CI past MAX_CI_FIXES), or when a goal lead handed it on. A parked
-// draft's question isn't counted: the draft has no worker to wait. Each goes
-// after the entries written in the same minute or before.
+// draft's question isn't counted: the draft has no worker to wait. Each is
+// timed as a Log line written then would be (asLogged), so it compares with
+// the Log on one clock, and goes after the entries of the same minute.
 func withQuestionsForTheUser(log []logEntry, questions []Item) []logEntry {
 	var at []time.Time
 	for _, q := range questions {
 		if q.Question().For == "user" && q.Question().Kind != QuestionParked {
-			at = append(at, q.At)
+			at = append(at, asLogged(q.At))
 		}
 		for _, r := range q.FollowUps {
 			if r.HandedOn() != nil {
-				at = append(at, r.At)
+				at = append(at, asLogged(r.At))
 			}
 		}
 	}

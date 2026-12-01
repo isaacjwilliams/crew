@@ -38,6 +38,14 @@ func TestStatsOfWaits(t *testing.T) {
 	handedOn := func(when, question string) Record {
 		return Record{ID: "h" + when[11:13] + when[14:], At: at(when), By: "crew hand-on", Payload: &HandedOn{Question: question, Why: "theirs"}}
 	}
+	// elsewhere is r written on a machine five hours behind this one: the same
+	// clock time, in another zone, as its Log lines would read.
+	elsewhere := func(r Record) Record {
+		_, offset := r.At.Zone()
+		t := r.At
+		r.At = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.FixedZone("elsewhere", offset-5*60*60))
+		return r
+	}
 	for _, c := range []struct {
 		name, task           string
 		records              []Record
@@ -78,6 +86,19 @@ func TestStatsOfWaits(t *testing.T) {
 				"- 2026-11-10 11:03 — status → needs-input\n- 2026-11-10 13:00 — status → working\n- 2026-11-10 15:00 — status → merged\n",
 			[]Record{question("2026-11-10 11:00", QuestionRedCI, "crew", "user")},
 			at("2026-11-10 15:00"), time.Hour + 3*time.Minute, 2 * time.Hour},
+		{"a question opened for the user on a machine in another zone is timed by its clock, as the Log is",
+			"---\ngoal: 001-g\n---\n## Log\n" +
+				"- 2026-11-10 10:00 — status → needs-input\n- 2026-11-10 12:00 — status → working\n- 2026-11-10 13:00 — status → merged\n",
+			[]Record{elsewhere(question("2026-11-10 10:00", QuestionCollaborator, "@bob", "user"))},
+			at("2026-11-10 13:00"), 0, 2 * time.Hour},
+		{"so is a question handed on to the user there",
+			"---\ngoal: 001-g\n---\n## Log\n" +
+				"- 2026-11-10 09:50 — status → needs-input\n- 2026-11-10 12:00 — status → working\n- 2026-11-10 13:00 — status → merged\n",
+			[]Record{
+				elsewhere(question("2026-11-10 09:50", QuestionWorker, "worker", "goal-lead")),
+				elsewhere(handedOn("2026-11-10 10:00", "q0950")),
+			},
+			at("2026-11-10 13:00"), 0, 2 * time.Hour},
 		{"an older task's waits end at the lines that changed its status without saying so",
 			"---\ngoal:\n---\n## Log\n" +
 				"- 2026-11-01 08:00 — marked ready\n- 2026-11-01 09:00 — dispatched: worker a\n" +

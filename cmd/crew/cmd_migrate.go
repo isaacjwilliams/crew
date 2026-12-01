@@ -736,13 +736,6 @@ func loggedWith(r Record, at time.Time) bool {
 	return at.Equal(logged) || at.Equal(logged.Add(time.Minute))
 }
 
-// asLogged is the time t as a Log line written then reads: the clock time
-// where t was taken, to the minute. A record keeps its time zone, but a Log
-// line has none, so crew reads it in this machine's.
-func asLogged(t time.Time) time.Time {
-	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.Local)
-}
-
 // A handOn is a "For the user:" Log line: a goal lead left a question for the
 // user, saying why.
 type handOn struct {

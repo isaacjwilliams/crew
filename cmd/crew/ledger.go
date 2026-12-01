@@ -139,6 +139,13 @@ func (d Doc) LogEntries() []logEntry {
 	return entries
 }
 
+// asLogged is the time t as a Log line written then reads: the clock time
+// where t was taken, to the minute. A record keeps its time zone, but a Log
+// line has none, so crew reads it in this machine's.
+func asLogged(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.Local)
+}
+
 // status is the status the entry changed the task to, when SetStatus wrote it.
 // A message that only starts like one, with no status after it, isn't one.
 func (e logEntry) status() (Status, bool) {
