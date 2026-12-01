@@ -526,8 +526,8 @@ func TestShownTaskGivesFollowUpsInTheOrderRecorded(t *testing.T) {
 }
 
 // crew show adds each section a task's records need and its file lacks before
-// the Log, in the order of their headings.
-func TestShownTaskAddsMissingSectionsInHeadingOrder(t *testing.T) {
+// the Log, in alphabetical order of their headings, not the template's order.
+func TestShownTaskAddsMissingSectionsInAlphabeticalOrder(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := learnTask(t, "# A\n\n## Log\n- x\n")
 	for _, r := range []Record{

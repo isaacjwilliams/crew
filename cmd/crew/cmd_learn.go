@@ -150,9 +150,9 @@ func shownTask(path string) (string, error) {
 }
 
 // views put what a task's records say into its file's lines for crew show, by
-// the heading of the section each fills. crew show runs them in the order of
-// their headings, so of two sections missing from the file, which a view adds
-// before the Log, the first in that order comes first.
+// the heading of the section each fills. crew show runs them in alphabetical
+// order of their headings, so of two sections missing from the file, which a
+// view adds before the Log, the first alphabetically comes first.
 var views = map[string]func(Task, []string) []string{}
 
 // registerView has crew show fill the section under heading with view, from a
