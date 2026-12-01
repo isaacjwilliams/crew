@@ -219,12 +219,14 @@ func TestOutcomeAndDecisionRefusals(t *testing.T) {
 	refuses(t, f, task, "finding 1.1 has no outcome recorded: record the one on its Outcome line first, with crew outcome "+testTask+" 1.1",
 		"user-decided", testTask, "1.1", "no change")
 	refuses(t, f, task, "review 1 of "+testTask+" has no finding 3 recorded", "user-decided", testTask, "1.3", "no change")
+	refuses(t, f, task, "usage: crew user-decided TASK REVIEW.FINDING \"<the user's decision>\" | crew user-decided --undo TASK REVIEW.FINDING", "user-decided", "--undo", testTask, "1.1", "no change")
 }
 
 // An outcome or the user's decision recorded again in other words replaces the
 // one before it, and the same words again record nothing. A decision goes on
-// any outcome, one that leaves only part of the finding for the user too. Each
-// time, crew prints the line the text reader reads as the records do.
+// any outcome, one that leaves only part of the finding for the user too, and
+// an undo takes it back. Each time, crew prints the line the text reader reads
+// as the records do.
 func TestOutcomeAndDecisionRecordedAgain(t *testing.T) {
 	f, task, c := reviewCrew(t)
 	crewPrints(t, f.Crew, "automated-review", testTask, "1", c[0]+".."+c[1], "--fork", c[0], "--reviewers", "claude", "--findings", "1")
@@ -236,8 +238,15 @@ func TestOutcomeAndDecisionRecordedAgain(t *testing.T) {
 		{"user-decided", "no change", "- Outcome: " + partly + "; decided by the user: no change"},
 		{"user-decided", "no change", "- Outcome: " + partly + "; decided by the user: no change"},
 		{"user-decided", "take it, fixed in def5678", "- Outcome: " + partly + "; decided by the user: take it, fixed in def5678"},
+		{"user-decided --undo", "", "- Outcome: " + partly},
+		{"user-decided --undo", "", "- Outcome: " + partly},
+		{"user-decided", "no change", "- Outcome: " + partly + "; decided by the user: no change"},
 	} {
-		if got := crewPrints(t, f.Crew, step.command, testTask, "1.1", step.value); got != step.line {
+		args := append(strings.Fields(step.command), testTask, "1.1")
+		if step.value != "" {
+			args = append(args, step.value)
+		}
+		if got := crewPrints(t, f.Crew, args...); got != step.line {
 			t.Errorf("crew %s %q printed %q, want %q", step.command, step.value, got, step.line)
 		}
 		var want Finding
@@ -248,8 +257,8 @@ func TestOutcomeAndDecisionRecordedAgain(t *testing.T) {
 				step.command, step.value, got.Outcome, got.Decided, want.Outcome, want.Decided)
 		}
 	}
-	if records, _ := task.Records(); len(records) != 2+4 {
-		t.Errorf("%d records, want the review, its finding, 2 outcomes and 2 decisions", len(records))
+	if records, _ := task.Records(); len(records) != 2+6 {
+		t.Errorf("%d records, want the review, its finding, 2 outcomes, 3 decisions and an undo", len(records))
 	}
 }
 
@@ -576,11 +585,11 @@ func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
 
 // workerCommand is a crew command implementer.md has the worker record a
 // finding's outcome, or the user's decision on it, with.
-var workerCommand = regexp.MustCompile("`(crew (outcome|user-decided) [^`]*)`")
+var workerCommand = regexp.MustCompile("`(crew (outcome|user-decided(?: --undo)?) [^`]*)`")
 
 // emptiesTheLine is where implementer.md has the worker empty a finding's
 // Outcome line before it records a change to it: a corrected outcome, the
-// user's change of mind.
+// user's change of mind, and a decision taken back.
 var emptiesTheLine = regexp.MustCompile("empty (?:its|the finding's|that finding's) (?:`- Outcome:` )?line")
 
 // implementerMD is agents/implementer.md, as a worker reads it.
@@ -770,6 +779,7 @@ func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 	changes := []workerStep{
 		{"outcome", "1.3", "left for the user"}, // an outcome corrected
 		{"user-decided", "1.2", "take it"},      // the user's change of mind
+		{"user-decided --undo", "2.1", ""},      // a decision on the wrong finding
 	}
 	if n := len(emptiesTheLine.FindAllString(implementerMD(t), -1)); n != len(changes) {
 		t.Fatalf("implementer.md has the worker empty a filled Outcome line %d times, want once for each change: %d", n, len(changes))
@@ -783,7 +793,7 @@ func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 			t.Fatalf("step %d: stopped after recording %s's %s, the line %q is one the resume rule passes over", i+1, s.finding, s.command, line)
 		}
 		again := s
-		if i%2 == 1 {
+		if i%2 == 1 && s.value != "" {
 			again.value += ", as resumed"
 		}
 		recordAsWorker(t, f.Crew, task, again, true)
@@ -794,7 +804,7 @@ func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 			t.Errorf("step %d: stopped after recording %s's %s, then resumed: recorded\n%s\nwant, as the text gives them:\n%s",
 				i+1, s.finding, s.command, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
-		if line := outcomeLine(t, task, s.finding); !strings.HasSuffix(line, again.value) {
+		if line := outcomeLine(t, task, s.finding); !strings.HasSuffix(line, again.value) || again.value == "" && strings.Contains(line, decidedByTheUser) {
 			t.Errorf("step %d: %s's line is %q, not what was recorded last, %q", i+1, s.finding, line, again.value)
 		}
 	}

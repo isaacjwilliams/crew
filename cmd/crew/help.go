@@ -150,6 +150,9 @@ Tasks  (TASK = id, number like 7, unique substring, "#<pr-number>", or file path
   crew user-decided TASK REVIEW.FINDING "<decision>"
                                    Record the user's decision on a finding left for
                                    them; prints its Outcome line (used by workers)
+  crew user-decided --undo TASK REVIEW.FINDING
+                                   Take back a decision recorded on the wrong
+                                   finding; prints its Outcome line without it
   crew reply TASK COMMENT_ID TEXT  Reply to a review comment, conversation comment or
                                    review summary on the task's PR (used by workers)
   crew react TASK eyes|rocket COMMENT_ID...

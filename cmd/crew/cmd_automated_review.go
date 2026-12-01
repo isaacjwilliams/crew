@@ -233,8 +233,9 @@ type recordedFinding struct {
 // each finding's with its outcome and the user's decision. A review recorded
 // anew stands in for the one it replaces. A finding's outcome and decision are
 // the last ones recorded for it, by when each was made, as lastConclusion reads
-// a spike's conclusion. A merge may put a record before the one it names, or a
-// later record first, so each kind is read in a pass of its own.
+// a spike's conclusion; when the last decision is undone, it has none. A merge
+// may put a record before the one it names, or a later record first, so each
+// kind is read in a pass of its own.
 func reviewRecords(records []Record) []recordedReview {
 	replaced := map[string]bool{}
 	for _, r := range records {
@@ -275,6 +276,9 @@ func reviewRecords(records []Record) []recordedReview {
 		}
 	}
 	for _, f := range findings {
+		if f.decided != nil && f.decided.UserDecided.Undone {
+			f.decided = nil
+		}
 		i := at[f.Finding.Review]
 		reviews[i].findings = append(reviews[i].findings, *f)
 	}
@@ -293,10 +297,12 @@ type FindingOutcome struct {
 	Text          string  `json:"text"`
 }
 
-// UserDecided records the user's decision on a finding left for them.
+// UserDecided records the user's decision on a finding left for them or, when
+// Undone, takes back one recorded on the wrong finding.
 type UserDecided struct {
 	Finding  string `json:"finding"` // the finding record's ID
-	Decision string `json:"decision"`
+	Decision string `json:"decision,omitempty"`
+	Undone   bool   `json:"undone,omitempty"`
 }
 
 // crew outcome TASK REVIEW.FINDING "<outcome>": records what the worker did
@@ -374,21 +380,28 @@ func parseOutcome(text string) (FindingOutcome, error) {
 // crew user-decided TASK REVIEW.FINDING "<decision>": records the user's
 // decision on a finding left for them, and prints the finding's Outcome line
 // with it. Recording it again in other words replaces it: the last decision
-// stands.
+// stands. With --undo and no decision, it takes back the one recorded on the
+// finding, and prints the line without it.
 func cmdUserDecided(c *Crew, args []string) error {
-	const use = `crew user-decided TASK REVIEW.FINDING "<the user's decision>"`
-	words, err := parseArgs(args, nil, nil, use)
+	const use = `crew user-decided TASK REVIEW.FINDING "<the user's decision>" | crew user-decided --undo TASK REVIEW.FINDING`
+	var undo bool
+	words, err := parseArgs(args, nil, map[string]*bool{"--undo": &undo}, use)
 	if err != nil {
 		return err
 	}
-	if len(words) != 3 || oneLine(words[2]) == "" {
+	// An undo records no decision: the finding then has none.
+	decision := ""
+	switch {
+	case undo && len(words) == 2:
+	case !undo && len(words) == 3 && oneLine(words[2]) != "":
+		decision = oneLine(words[2])
+	default:
 		return usage(use)
 	}
 	t, err := c.resolveTask(words[0])
 	if err != nil {
 		return err
 	}
-	decision := oneLine(words[2])
 	if err := c.lock(); err != nil {
 		return err
 	}
@@ -400,18 +413,26 @@ func cmdUserDecided(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The same words as the decision that stands only print its line again.
+	// The decision that stands, empty when there's none (as an undo's is):
+	// the same again only prints the line.
+	stands := ""
+	if f.decided != nil {
+		stands = f.decided.UserDecided.Decision
+	}
 	switch {
 	case f.outcome == nil:
 		return fail("finding %s has no outcome recorded: record the one on its Outcome line first, with crew outcome %s %s \"<outcome>\"", words[1], t.ID(), words[1])
-	case f.decided == nil || f.decided.UserDecided.Decision != decision:
+	case decision != stands:
 		r := newRecord("crew user-decided", records)
-		r.UserDecided = &UserDecided{Finding: f.ID, Decision: decision}
+		r.UserDecided = &UserDecided{Finding: f.ID, Decision: decision, Undone: undo}
 		if err := t.AddRecords(r); err != nil {
 			return fail("%v", err)
 		}
 		c.commit("user-decided " + t.ID())
 		f.decided = &r
+		if undo {
+			f.decided = nil
+		}
 	}
 	fmt.Println(f.line())
 	return nil
@@ -514,8 +535,13 @@ func (o FindingOutcome) check() error {
 
 // check says what's missing from a user_decided record.
 func (d UserDecided) check() error {
-	if d.Finding == "" || strings.TrimSpace(d.Decision) == "" {
-		return errors.New("a user_decided record needs its finding and the user's decision")
+	switch {
+	case d.Finding == "":
+		return errors.New("a user_decided record needs its finding")
+	case d.Undone && d.Decision != "":
+		return errors.New("an undone user_decided record has no decision")
+	case !d.Undone && strings.TrimSpace(d.Decision) == "":
+		return errors.New("a user_decided record needs the user's decision, or undone")
 	}
 	return nil
 }

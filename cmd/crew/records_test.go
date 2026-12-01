@@ -818,7 +818,8 @@ func TestOutcomeRecordsRefuseWhatTheyCantRead(t *testing.T) {
 		`"outcome":{"finding":"ffffffff","kind":"fixed","still_open_from":1,"text":"fixed in abc1234"}`: "only a finding left for the user is still open",
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded"}`:                          "names aaaaaaaa, which no line adds as a finding",
 		`"outcome":{"finding":"cccccccc","kind":"recorded","text":"recorded"}`:                          "names cccccccc, which no line adds",
-		`"user_decided":{"finding":"ffffffff","decision":" "}`:                                          "a user_decided record needs its finding and the user's decision",
+		`"user_decided":{"finding":"ffffffff","decision":" "}`:                                          "a user_decided record needs the user's decision, or undone",
+		`"user_decided":{"finding":"ffffffff","decision":"no change","undone":true}`:                    "an undone user_decided record has no decision",
 		`"user_decided":{"finding":"cccccccc","decision":"no change"}`:                                  "names cccccccc, which no line adds",
 	} {
 		line := `{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x",` + payload + `}`
