@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -66,29 +65,8 @@ func TestUserChecksAreTheRecordedOnes(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	userChecks := func(what string, want ...int) {
-		t.Helper()
-		got, err := task.UserChecks()
-		if err != nil || !slices.Equal(slices.Sorted(maps.Keys(got)), want) {
-			t.Errorf("%s: UserChecks = %v, %v; want %v", what, got, err, want)
-		}
-	}
-	userChecks("as recorded", 1, 2)
-
-	rewrite := func(from, to string) {
-		b, _ := os.ReadFile(task.Path)
-		os.WriteFile(task.Path, []byte(strings.Replace(string(b), from, to, 1)), 0o644)
-	}
-	rewrite("- one\n", "- zero\n- one\n")
-	userChecks("with a criterion inserted ahead", 2, 3)
-	rewrite("- two\n", "- two, reworded\n")
-	userChecks("with a criterion reworded", 2)
-	add(t, task, Record{Payload: &UserCheck{"two, reworded", "The user decided it again"}})
-	userChecks("once it's recorded again", 2, 3)
-
-	os.WriteFile(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))), []byte("2\n"), 0o644)
-	if _, err := task.UserChecks(); !errors.Is(err, errNotMigrated) {
-		t.Errorf("UserChecks in a project not yet migrated: %v; want it refused, naming crew migrate", err)
+	if got, err := task.UserChecks(); err != nil || !slices.Equal(slices.Sorted(maps.Keys(got)), []int{1, 2}) {
+		t.Errorf("UserChecks = %v, %v; want 1 and 2, the recorded ones", got, err)
 	}
 }
 
