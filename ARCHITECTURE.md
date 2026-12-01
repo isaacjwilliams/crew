@@ -91,8 +91,9 @@ This repo is the public one, and never contains state: nothing under `projects/`
 | — | `bin/release/crew-<version>` | The binary for this machine, from the release; gitignored |
 | `cmd/crew/` | — | The CLI, in Go (below); `go.mod` names the module |
 | `.github/workflows/test.yml` | — | CI, in the public repo: every suite on Linux, a check each, and `go test` on macOS, for every pull request, whatever its base, and every push to `main`; the release runs it too when `main` has no run of it on the tagged commit |
-| `.github/workflows/release.yml` | — | On a pushed `v*` tag in the public repo: waits for `main`'s `test.yml` run on the tagged commit to pass (`main-checks.sh`), or runs `test.yml` itself when there's none, then builds the Linux and macOS binaries and publishes them as the release |
-| `.github/main-checks.sh` | — | The release's first job: finds the `test.yml` run a push to `main` started on the tagged commit, waits for it to finish, and fails if it failed; says when there's none to reuse |
+| `.github/workflows/release.yml` | — | On a pushed `v*` tag in the public repo: waits for `main`'s `test.yml` run on the tagged commit to pass (`main-checks.sh`), or runs `test.yml` itself when there's none and checks its jobs (`suites-passed.sh`), then builds the Linux and macOS binaries and publishes them as the release |
+| `.github/main-checks.sh` | — | The release's first job: finds the `test.yml` run a push to `main` started on the tagged commit, waits for it to finish, and fails unless it passed, as `suites-passed.sh` judges it; says when there's none to reuse |
+| `.github/suites-passed.sh` | — | Whether the suites passed in a run, for a release: every `test.yml` job succeeded, bar a macOS job that never got a runner on any attempt |
 | `.github/release-notes.md` | — | The template for a release's notes, the annotated tag's message. No tool reads it: the lead fills it in by hand when a bump PR merges |
 | `config/defaults.env` | — | Every setting, its default and its comment; read by `crew` |
 | `templates/crew.env` | — | The short starting point for a person's `config/crew.env` (their overrides of `defaults.env`) |
@@ -347,7 +348,7 @@ A home moves only from release to release, so its agents' instructions and its b
 
 A session keeps the instructions and settings it started with. So after an upgrade, crew starts a worker or goal lead fresh, not resumed, the next time it has something for one whose instructions or settings changed; it rebuilds from its task or goal file. The user's own lead sessions are theirs, so crew never restarts one: a hook tells the lead its instructions changed, and the lead tells the user to start a new one.
 
-Releases are made in the public repo, when the user pushes a version tag on a version bump's merge commit. The release workflow waits for the tests that the push to the default branch already ran on that commit, running them itself only when there's no such run, then builds the binaries for Linux and macOS and publishes them with the tag's message as the notes. A private home that pushes a tag builds nothing.
+Releases are made in the public repo, when the user pushes a version tag on a version bump's merge commit. The release workflow waits for the tests that the push to the default branch already ran on that commit, running them itself only when there's no such run, then builds the binaries for Linux and macOS and publishes them with the tag's message as the notes. Whichever run it reads, the tests pass when every job succeeded, with one exception: a macOS job that never got a runner doesn't count, since it ran no tests and GitHub often has no Mac free. A rerun that gets no Mac doesn't undo what an earlier attempt's Mac found, so the Mac job is judged by its last attempt that got a runner. Pull requests' CI makes no such exception. A private home that pushes a tag builds nothing.
 
 ## `crew` internals (`cmd/crew/`)
 
@@ -611,6 +612,7 @@ What one file produces and another reads. Changing any of these means updating e
 | `bin/lead` finds its home through symlinks, as `bin/crew` does, and runs `crew lead` with its arguments; `crew install` links both into `~/.local/bin` | `bin/lead`, `bin/crew` ↔ `link` in `crew install`; checked in `tests/host.sh` (`lead` run through its link, without `CREW_HOME`) |
 | `crew setup` makes `upstream` the public repo, with its push URL `DISABLED`, and `origin` the private one; `crew upgrade` merges the newest `v<version>` tag `upstream` has, once its binary has been fetched | `crew setup` → `crew upgrade`; checked in `tests/host.sh` |
 | `main`'s test run on a commit is the run of the workflow `test.yml` that a push to `main` started (`gh run list --workflow test.yml --branch main --event push`) | `test.yml`'s path and its `push: branches: [main]` trigger → `.github/main-checks.sh` (`release.yml`'s `main-checks` job) |
+| The Mac job of the suites is the job `macos` of `test.yml`, named `test / macos` in a release that runs the suites itself, and a job that never got a runner has `runner_id` 0 in GitHub's REST API | `test.yml`'s `macos` job and `release.yml`'s `test` job, which calls it → `.github/suites-passed.sh` (`main-checks.sh`, and `release.yml`'s `release` job, which passes the prefix `test / `) |
 | A release is the tag `v<version>`, matching `VERSION`, with `crew-Linux-x86_64`, `crew-Linux-aarch64`, `crew-Darwin-arm64` and `crew-Darwin-x86_64` attached, each stamped with that version (`-X main.version`) | `.github/workflows/release.yml` → `crew upgrade` (`newestRelease`), `bin/crew`, `crew doctor` (the binary's version is `VERSION`'s) |
 | `bin/crew` runs `bin/release/crew-<VERSION>` (or `CREW_VERSION`), fetching a missing one from `https://github.com/isaacjwilliams/crew/releases/download/v<version>/crew-<uname -s>-<uname -m>` and checking it with `crew version`; it exits 2 for `crew guard` when it can't, or when the binary can't start, so a missing binary blocks edits | `bin/crew` ↔ the release's asset names, `crew upgrade` (`CREW_VERSION=<new> bin/crew version`); checked in `tests/host.sh`, with `tests/stubs/curl` serving releases |
 | The lead's settings are `lead/.claude/settings.json`; a goal lead's are the same without `agent` (deleted from the parsed file, key order kept), so the two can't drift | `goalLeadSettings`; checked in `tests/guard.sh` and `tests/crew-e2e.sh` |
@@ -754,7 +756,10 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 - A tag push's `GITHUB_SHA` is the tagged commit.
 - `gh run list --workflow <workflow> --branch main --event push --commit <sha>` lists only the run a push to `main` started on that commit, not a run a tag started on the same commit, with its latest attempt's status and its conclusion, empty until it finishes.
 - `gh release create --notes-from-tag` reads the annotated tag's message from the local clone, so the release fetches the tag first.
-- A job whose `needs` was skipped is skipped too, unless its `if:` says otherwise, as `!cancelled()` does.
+- A job whose `needs` was skipped or failed is skipped too, unless its `if:` says otherwise, as `!cancelled()` does. A job GitHub cancels for lack of a runner doesn't make `cancelled()` true.
+- A job that never got a runner has `runner_id` 0 in the REST API.
+- A run's `run_attempt` is the number of its latest attempt, and the jobs of attempt n (`gh api repos/<repo>/actions/runs/<id>/attempts/<n>/jobs`) include those carried over from earlier attempts, all on one page for the suites' few jobs.
+- The jobs of a called workflow are named `<calling job> / <job>`.
 
 ### Codex
 
