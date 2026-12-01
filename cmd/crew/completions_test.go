@@ -52,17 +52,36 @@ func TestFishCompletesASubcommandsFlagsNotTheCommandsOfTheSameName(t *testing.T)
 	}
 }
 
-// fish offers the names of the files in fish/completions/crew/ as crew's
-// commands, so every command a user types has its file there, named for it,
-// and every file there names a command.
-func TestEveryCommandHasItsFishCompletionsFile(t *testing.T) {
+// fishCompletionsFileNames returns the names of the files in
+// fish/completions/crew/, without .fish, sorted.
+func fishCompletionsFileNames(t *testing.T) []string {
+	t.Helper()
 	files, err := filepath.Glob("../../fish/completions/crew/*.fish")
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed := map[string]bool{}
+	var names []string
 	for _, f := range files {
-		completed[strings.TrimSuffix(filepath.Base(f), ".fish")] = true
+		names = append(names, strings.TrimSuffix(filepath.Base(f), ".fish"))
+	}
+	slices.Sort(names)
+	return names
+}
+
+// crew TAB offers the name of each file in fish/completions/crew/ as a command.
+func TestFishOffersEachCompletionsFileNameAsACommand(t *testing.T) {
+	if got, want := fishCompletes(t, "crew "), fishCompletionsFileNames(t); !slices.Equal(got, want) {
+		t.Errorf("crew TAB offers %q, want %q", got, want)
+	}
+}
+
+// fish offers the names of the files in fish/completions/crew/ as crew's
+// commands, so every command a user types has its file there, named for it,
+// and every file there names a command.
+func TestEveryCommandHasItsFishCompletionsFile(t *testing.T) {
+	completed := map[string]bool{}
+	for _, name := range fishCompletionsFileNames(t) {
+		completed[name] = true
 	}
 	// run, in main.go, handles version, guard and contract before it looks in
 	// commands. Fish leaves out guard, which only hooks run, and the aliases of
