@@ -299,8 +299,8 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	// Drafts that are still learning, and the spikes they learn from.
 	task("220-learning", "", "status: draft")
 	learning := Task{Doc{c.path("projects", "p", "tasks", "220-learning.md")}}
-	add(t, learning, Record{ToLearn: &ToLearn{"Does it page?"}})
-	add(t, learning, Record{ToLearn: &ToLearn{"How fast?"}})
+	add(t, learning, Record{Payload: &ToLearn{"Does it page?"}})
+	add(t, learning, Record{Payload: &ToLearn{"How fast?"}})
 	task("221-spike", "", "status: working", "kind: spike", "informs: 220-learning")
 	task("222-spike-done", "", "status: done", "kind: spike", "informs: 220-learning")
 

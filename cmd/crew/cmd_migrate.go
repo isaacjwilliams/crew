@@ -13,6 +13,18 @@ import (
 	"unicode"
 )
 
+func init() {
+	addCommand("migrate", cmdMigrate)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   30,
+		usage:   `crew migrate`,
+		text: `Bring each project's ledger to this crew's format,
+moving still-to-learn checkboxes and spikes'
+conclusions into records; crew upgrade runs it`,
+	})
+}
+
 // crew migrate brings each project's ledger to the format this crew reads
 // (ledgerFormat), once, after an upgrade that changes it. Until then crew
 // refuses to decide from the project's records.
@@ -143,13 +155,13 @@ func migrateStillToLearn(t Task, comment []string) (int, error) {
 	var moved []Record
 	for _, i := range items {
 		r := newRecord("crew migrate", records)
-		r.ToLearn = &ToLearn{Text: i.text}
+		r.Payload = &ToLearn{Text: i.text}
 		records, moved = append(records, r), append(moved, r)
 		if !i.ticked {
 			continue
 		}
 		a := newRecord("crew migrate", records)
-		a.Learned = &Learned{Item: r.ID, Answer: i.answer}
+		a.Payload = &Learned{Item: r.ID, Answer: i.answer}
 		records, moved = append(records, a), append(moved, a)
 	}
 	if len(moved) > 0 {
@@ -287,16 +299,16 @@ func migrateMemorySuggestions(d Doc, project string) (int, error) {
 	var moved []Record
 	for _, o := range found {
 		r := newRecord("crew migrate", records)
-		r.At, r.Suggested = o.made, &o.Suggested
+		r.At, r.Payload = o.made, &o.Suggested
 		records, moved = append(records, r), append(moved, r)
 		if !o.kept && o.declined == "" {
 			continue
 		}
 		settled := newRecord("crew migrate", records)
 		if o.kept {
-			settled.Kept = &Kept{Suggestion: r.ID}
+			settled.Payload = &Kept{Suggestion: r.ID}
 		} else {
-			settled.Declined = &Declined{Suggestion: r.ID, Reason: o.declined}
+			settled.Payload = &Declined{Suggestion: r.ID, Reason: o.declined}
 		}
 		records, moved = append(records, settled), append(moved, settled)
 	}
@@ -362,7 +374,7 @@ func migrateSpikeConclusion(t Task) (bool, error) {
 		return false, nil
 	}
 	r := newRecord("crew migrate", records)
-	r.Concluded = &Concluded{Conclusion: conclusion}
+	r.Payload = &Concluded{Conclusion: conclusion}
 	return true, t.AddRecords(r)
 }
 
@@ -450,7 +462,7 @@ func (m *questionMigration) built(id string) bool {
 
 func (m *questionMigration) settle(id, why string) {
 	r := m.next(m.now)
-	r.Answered = &Answered{Question: id, Text: why}
+	r.Payload = &Answered{Question: id, Text: why}
 	m.add(r)
 }
 
@@ -478,7 +490,7 @@ func (m *questionMigration) openItems(t Task, log []logEntry, olds []oldQuestion
 			r.At = asks[k].at
 			asks = slices.Delete(asks, k, k+1)
 		}
-		r.Question = q
+		r.Payload = q
 		if o.id != "" {
 			r.ID = o.id
 		}
@@ -490,7 +502,7 @@ func (m *questionMigration) openItems(t Task, log []logEntry, olds []oldQuestion
 	}
 	for _, a := range asks {
 		r := m.next(a.at)
-		r.Question = &a.q
+		r.Payload = &a.q
 		m.settle(m.add(r), itemRemoved)
 	}
 	return opened
@@ -517,12 +529,12 @@ func (m *questionMigration) handOn(log []logEntry, questions []Item) {
 		own := id == ""
 		if own {
 			r := m.next(h.at)
-			r.Question = &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: h.why}
+			r.Payload = &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: h.why}
 			id = m.add(r)
 			m.logOnly = append(m.logOnly, id)
 		}
 		r := m.next(h.at)
-		r.HandedOn = &HandedOn{Question: id, Why: h.why}
+		r.Payload = &HandedOn{Question: id, Why: h.why}
 		m.add(r)
 		if own {
 			m.settle(id, putInTheLogOnly)
@@ -692,7 +704,7 @@ func userAsks(log []logEntry, questions []Item) []userAsk {
 	}
 	for _, q := range questions {
 		if i := slices.IndexFunc(asks, func(a userAsk) bool {
-			return a.q.Kind == q.Question.Kind && a.q.Head == q.Question.Head && loggedWith(q.Record, a.at)
+			return a.q.Kind == q.Question().Kind && a.q.Head == q.Question().Head && loggedWith(q.Record, a.at)
 		}); i >= 0 {
 			asks = slices.Delete(asks, i, i+1)
 		}
@@ -728,7 +740,7 @@ type handOn struct {
 func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
 	var recorded []Record
 	for _, q := range questions {
-		recorded = append(recorded, q.HandedOn...)
+		recorded = append(recorded, handOns(q)...)
 	}
 	var out []handOn
 	for _, e := range log {
@@ -737,11 +749,22 @@ func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
 			continue
 		}
 		why = cmp.Or(strings.TrimSpace(why), "The Log gives no reason.")
-		if i := slices.IndexFunc(recorded, func(h Record) bool { return h.HandedOn.Why == why && loggedWith(h, e.at) }); i >= 0 {
+		if i := slices.IndexFunc(recorded, func(h Record) bool { return h.HandedOn().Why == why && loggedWith(h, e.at) }); i >= 0 {
 			recorded = slices.Delete(recorded, i, i+1)
 			continue
 		}
 		out = append(out, handOn{e.at, why})
+	}
+	return out
+}
+
+// handOns are the records that handed the question q on to the user.
+func handOns(q Item) []Record {
+	var out []Record
+	for _, r := range q.FollowUps {
+		if r.HandedOn() != nil {
+			out = append(out, r)
+		}
 	}
 	return out
 }
@@ -768,7 +791,7 @@ func (m *questionMigration) askedOfTheGoalLead(at time.Time) []Item {
 	var unrecorded, recorded []Item
 	for _, q := range items(m.records, kindQuestion) {
 		switch {
-		case q.Question.For != "goal-lead" || slices.Contains(m.logOnly, q.ID):
+		case q.Question().For != "goal-lead" || slices.Contains(m.logOnly, q.ID):
 		case m.built(q.ID):
 			unrecorded = append(unrecorded, q)
 		case !asLogged(q.At).After(at):
@@ -785,7 +808,7 @@ func (m *questionMigration) askedOfTheGoalLead(at time.Time) []Item {
 // doesn't count either: the migration's own hand-ons are for earlier lines,
 // and one crew hand-on recorded later has a line of its own.
 func (m *questionMigration) waitedAt(q Item, at time.Time) bool {
-	return len(q.HandedOn) == 0 && !slices.ContainsFunc(q.Settled, func(r Record) bool {
+	return len(handOns(q)) == 0 && !slices.ContainsFunc(q.Settled(), func(r Record) bool {
 		return !m.built(r.ID) && !asLogged(r.At).After(at)
 	})
 }

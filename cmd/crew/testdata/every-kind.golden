@@ -1,0 +1,22 @@
+a0000001 2026-11-25T10:00:00Z crew to-learn main.ToLearn{Text:"Does the API page <by cursor> & by offset?"}
+a0000002 2026-11-25T10:01:00Z crew learned main.Learned{Item:"a0000001", Answer:"Yes:\n- by cursor\n- 100 rows a page — “quoted”"}
+a0000003 2026-11-25T10:02:00Z crew remember main.Suggested{Fact:"Columns are unlimited", Why:"The user chose it.", Source:"lead"}
+a0000004 2026-11-25T05:03:00-05:00 crew keep main.Kept{Suggestion:"a0000003"}
+a0000005 2026-11-25T10:04:00Z crew remember main.Suggested{Fact:"Specs run in parallel", Why:"It's faster.", Source:"worker:007-shots"}
+a0000006 2026-11-25T10:05:00Z crew decline main.Declined{Suggestion:"a0000005", Reason:"Not on CI."}
+a0000007 2026-11-25T10:06:00Z crew conclude main.Concluded{Conclusion:"yes, by cursor"}
+a0000008 2026-11-25T10:07:00Z crew ask main.Question{Kind:"worker", Asker:"worker", For:"goal-lead", Text:"Which tier?", Head:""}
+a0000009 2026-11-25T10:08:00Z crew ask main.Question{Kind:"split", Asker:"worker", For:"user", Text:"Split it in two?\n- one\n- two", Head:""}
+a000000a 2026-11-25T10:09:00Z crew ask main.Question{Kind:"parked", Asker:"goal-lead", For:"user", Text:"Add a table?", Head:""}
+a000000b 2026-11-25T10:10:00Z crew feedback main.Question{Kind:"collaborator", Asker:"@bob", For:"user", Text:"@bob commented on PR #7\n> Why not a scan?", Head:""}
+a000000c 2026-11-25T10:11:00Z crew nudge main.Question{Kind:"nudge", Asker:"crew", For:"lead", Text:"Stalled again.", Head:""}
+a000000d 2026-11-25T10:12:00Z crew ci-fix main.Question{Kind:"red-ci", Asker:"crew", For:"user", Text:"CI is still red on abc1234.", Head:"abc1234"}
+a000000e 2026-11-25T10:13:00Z crew hand-on main.HandedOn{Question:"a0000008", Why:"A pricing call."}
+a000000f 2026-11-25T10:14:00Z crew goal followup main.Routed{Question:"a0000009"}
+a0000010 2026-11-25T10:15:00Z crew answer main.Answered{Question:"a000000a", Text:"Yes."}
+a0000011 2026-11-25T10:16:00Z crew automated-review main.AutomatedReview{Number:1, At:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), From:"1111111111111111111111111111111111111111", Fork:"0000000000000000000000000000000000000000", Head:"2222222222222222222222222222222222222222", Reviewers:[]string{"claude", "codex"}, Failed:[]string(nil), FindingCount:2, Replaces:"", Findings:[]main.Finding(nil)}
+a0000012 2026-11-25T10:17:00Z crew finding main.Finding{Review:"a0000011", Number:1, Title:"Nil map <write>", Severity:"must fix", Split:false, Flipped:false, PreExisting:false, Outcome:"", StillOpenFrom:0, Decided:false}
+a0000013 2026-11-25T10:18:00Z crew finding main.Finding{Review:"a0000011", Number:2, Title:"Split", Severity:"should fix", Split:true, Flipped:false, PreExisting:true, Outcome:"", StillOpenFrom:0, Decided:false}
+a0000014 2026-11-25T10:19:00Z crew automated-review main.AutomatedReview{Number:2, At:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), From:"2222222222222222222222222222222222222222", Fork:"0000000000000000000000000000000000000000", Head:"3333333333333333333333333333333333333333", Reviewers:[]string{"claude", "codex"}, Failed:[]string{"codex"}, FindingCount:1, Replaces:"", Findings:[]main.Finding(nil)}
+a0000015 2026-11-25T10:20:00Z crew automated-review main.AutomatedReview{Number:2, At:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), From:"2222222222222222222222222222222222222222", Fork:"0000000000000000000000000000000000000000", Head:"3333333333333333333333333333333333333333", Reviewers:[]string{"claude"}, Failed:[]string(nil), FindingCount:1, Replaces:"a0000014", Findings:[]main.Finding(nil)}
+a0000016 2026-11-25T10:21:00Z crew finding main.Finding{Review:"a0000015", Number:1, Title:"Flipped", Severity:"should fix", Split:false, Flipped:true, PreExisting:false, Outcome:"", StillOpenFrom:0, Decided:false}

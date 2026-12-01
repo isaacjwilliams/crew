@@ -1,9 +1,7 @@
 package main
 
 import (
-	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -13,6 +11,23 @@ import (
 // numbers they print. Each writes one record, refusing a value crew doesn't
 // know, and neither touches the task file. Nothing decides from the records
 // yet: crew still reads the text (Task.AutomatedReviews).
+
+func init() {
+	addCommand("automated-review", cmdAutomatedReview)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   190,
+		usage: `crew automated-review TASK N FROM..HEAD --fork SHA --reviewers claude[,codex]
+    [--failed NAME[,NAME]] --findings K`,
+		text: `Record automated review N of the task's PR: the
+commits it read on the task's branch, the reviewers
+that ran it and those that failed, and how many
+findings it has; prints the heading its text goes
+under. N is the next review's number, or the last
+recorded one's, to record it again (used by
+pr-review)`,
+	})
+}
 
 // crew automated-review TASK N FROM..HEAD --fork SHA --reviewers NAME[,NAME]
 // [--failed NAME[,NAME]] --findings K: records review N, which read FROM..HEAD
@@ -67,11 +82,11 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 	// A recorded review the text doesn't have yet is one the skill stopped
 	// before writing: it may record that review again.
 	unwritten := newestReview(records)
-	if unwritten != nil && unwritten.AutomatedReview.Number <= newest {
+	if unwritten != nil && unwritten.AutomatedReview().Number <= newest {
 		unwritten = nil
 	}
 	if unwritten != nil {
-		newest = unwritten.AutomatedReview.Number
+		newest = unwritten.AutomatedReview().Number
 	}
 	switch {
 	case review.Number == newest+1:
@@ -84,7 +99,7 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 		return fail("%s's next automated review is %d, not %d", t.ID(), newest+1, review.Number)
 	}
 	r := newRecord("crew automated-review", records)
-	r.AutomatedReview = &review
+	r.Payload = &review
 	if err := t.AddRecords(r); err != nil {
 		return fail("%v", err)
 	}
@@ -131,6 +146,18 @@ func branchRange(repo, branch, from, fork, head string) (fromID, forkID, headID 
 	return ids[from], ids[fork], ids[head], nil
 }
 
+func init() {
+	addCommand("finding", cmdFinding)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   200,
+		usage:   `crew finding TASK SEVERITY "<title>" [--split | --flipped] [--pre-existing]`,
+		text: `Record the next finding of the task's newest
+automated review, at its agreed severity; prints
+its number, REVIEW.FINDING (used by pr-review)`,
+	})
+}
+
 // crew finding TASK SEVERITY "<title>" [--split | --flipped] [--pre-existing]:
 // records the next finding of the task's newest recorded review, at the
 // severity the review agreed on, and prints its number, REVIEW.FINDING.
@@ -162,28 +189,28 @@ func cmdFinding(c *Crew, args []string) error {
 	}
 	recorded := 0
 	for _, r := range records {
-		if r.Finding != nil && r.Finding.Review == review.ID {
+		if r.Finding() != nil && r.Finding().Review == review.ID {
 			recorded++
 		}
 	}
-	if recorded == review.AutomatedReview.FindingCount {
-		return fail("review %d has all %d of its findings recorded", review.AutomatedReview.Number, recorded)
+	if recorded == review.AutomatedReview().FindingCount {
+		return fail("review %d has all %d of its findings recorded", review.AutomatedReview().Number, recorded)
 	}
 	f.Review, f.Number = review.ID, recorded+1
 	r := newRecord("crew finding", records)
-	r.Finding = &f
+	r.Payload = &f
 	if err := t.AddRecords(r); err != nil {
 		return fail("%v", err)
 	}
 	c.commit("finding " + t.ID())
-	fmt.Printf("%d.%d\n", review.AutomatedReview.Number, f.Number)
+	fmt.Printf("%d.%d\n", review.AutomatedReview().Number, f.Number)
 	return nil
 }
 
 // newestReview is the last automated review record in records, or nil.
 func newestReview(records []Record) *Record {
 	for i := len(records) - 1; i >= 0; i-- {
-		if records[i].AutomatedReview != nil {
+		if records[i].AutomatedReview() != nil {
 			return &records[i]
 		}
 	}
@@ -200,70 +227,27 @@ func newestReview(records []Record) *Record {
 func recordedReviews(records []Record) []AutomatedReview {
 	replaced := map[string]bool{}
 	for _, r := range records {
-		if r.AutomatedReview != nil {
-			replaced[r.AutomatedReview.Replaces] = true
+		if r.AutomatedReview() != nil {
+			replaced[r.AutomatedReview().Replaces] = true
 		}
 	}
 	var reviews []AutomatedReview
 	at := map[string]int{} // a review record's ID → the review's place in reviews
 	for _, r := range records {
-		if r.AutomatedReview != nil && !replaced[r.ID] {
+		if r.AutomatedReview() != nil && !replaced[r.ID] {
 			at[r.ID] = len(reviews)
-			review := *r.AutomatedReview
+			review := *r.AutomatedReview()
 			review.At = r.At
 			reviews = append(reviews, review)
 		}
 	}
 	for _, r := range records {
-		if r.Finding == nil {
+		if r.Finding() == nil {
 			continue
 		}
-		if i, ok := at[r.Finding.Review]; ok {
-			reviews[i].Findings = append(reviews[i].Findings, *r.Finding)
+		if i, ok := at[r.Finding().Review]; ok {
+			reviews[i].Findings = append(reviews[i].Findings, *r.Finding())
 		}
 	}
 	return reviews
-}
-
-// check says what's missing from a review record or wrong with it.
-func (r AutomatedReview) check() error {
-	switch {
-	case r.Number < 1 || r.From == "" || r.Fork == "" || r.Head == "":
-		return errors.New("an automated_review record needs its number and the commits it read")
-	case len(r.Reviewers) == 0:
-		return errors.New("an automated_review record needs the reviewers that ran it")
-	case r.FindingCount < 0:
-		return errors.New("an automated_review record can't have fewer than no findings")
-	}
-	for _, name := range slices.Concat(r.Reviewers, r.Failed) {
-		if !slices.Contains(reviewers, name) {
-			return fmt.Errorf("'%s' isn't a reviewer crew knows: give %s", name, orList(reviewers))
-		}
-	}
-	for _, name := range r.Failed {
-		if !slices.Contains(r.Reviewers, name) {
-			return fmt.Errorf("'%s' failed but isn't among the reviewers that ran it (%s)", name, strings.Join(r.Reviewers, ", "))
-		}
-	}
-	return nil
-}
-
-// check says what's missing from a finding record or wrong with it. Its labels
-// go only with a severity a reviewer holds it at. Flipped goes alone, since a
-// flipped finding's severity line names only its severity now and before
-// (SKILL.md step 7 puts its other labels on its Verdict line).
-func (f Finding) check() error {
-	switch {
-	case f.Review == "" || f.Number < 1 || f.Title == "":
-		return errors.New("a finding record needs its review, its number and its title")
-	case !slices.Contains(severities, f.Severity):
-		return fmt.Errorf("'%s' isn't a severity crew knows: give one of %s", f.Severity, orList(severities))
-	case (f.Split || f.Flipped || f.PreExisting) && !f.Severity.held():
-		return fmt.Errorf("a %s finding isn't held at a severity, so it can't be split, flipped or pre-existing", f.Severity)
-	case f.Flipped && (f.Split || f.PreExisting):
-		return errors.New("a flipped finding's split or pre-existing label goes on its Verdict line, not its severity")
-	case f.Flipped && !f.mustOrShouldFix():
-		return fmt.Errorf("only a finding held at must fix or should fix is flipped, not one at %s", f.Severity)
-	}
-	return nil
 }
