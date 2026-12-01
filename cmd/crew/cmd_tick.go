@@ -386,8 +386,8 @@ func (c *Crew) dispatchReady(news *tickNews) {
 	idx := c.branches("")
 	for _, t := range ready {
 		// Read again, since the dispatch before may have taken minutes. A task
-		// whose go-ahead can't be read now is left for the next tick, which
-		// says why.
+		// whose go-ahead can't be read now is left: the pass above said why,
+		// or the next tick will.
 		if dispatches, _ := c.tickDispatches(t); !dispatches {
 			continue
 		}
@@ -455,6 +455,8 @@ func (c *Crew) tickDispatches(t Task) (bool, error) {
 	if g, ok := c.taskGoal(t); ok {
 		return g.Status() == GoalRunning, nil
 	}
+	// A go_ahead crew can't read is crew status's to show (goAheadNotes): the
+	// task waits for it to be fixed, as it does for no go-ahead at all.
 	g, err := t.GoAhead()
 	if err != nil || g == nil {
 		return false, nil
