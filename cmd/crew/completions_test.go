@@ -30,16 +30,24 @@ func fishCompletes(t *testing.T, line string) []string {
 	return words
 }
 
-// A subcommand named like a crew command takes only its own flags, not that
-// command's: crew goal followup refuses crew followup's, and crew mcp sync
-// crew sync's.
+// A subcommand named like a crew command offers only its own flags, never that
+// command's: crew goal new refuses crew new's --branch, crew goal followup takes
+// none of crew followup's, and crew mcp sync none of crew sync's.
 func TestFishCompletesASubcommandsFlagsNotTheCommandsOfTheSameName(t *testing.T) {
-	for _, c := range []struct{ command, subcommand string }{{"crew followup", "crew goal followup"}, {"crew sync", "crew mcp sync"}} {
-		if got := fishCompletes(t, c.command+" --"); len(got) == 0 {
-			t.Errorf("%s offers no flags, so the check of %s shows nothing", c.command, c.subcommand)
+	for _, c := range []struct {
+		command, subcommand string
+		flags               []string
+	}{
+		{"crew new", "crew goal new", []string{"--max-in-flight", "--project"}},
+		{"crew followup", "crew goal followup", nil},
+		{"crew sync", "crew mcp sync", nil},
+	} {
+		refused := func(flag string) bool { return !slices.Contains(c.flags, flag) }
+		if got := fishCompletes(t, c.command+" --"); !slices.ContainsFunc(got, refused) {
+			t.Errorf("%s offers no flag %s refuses, so the check of it shows nothing", c.command, c.subcommand)
 		}
-		if got := fishCompletes(t, c.subcommand+" --"); len(got) != 0 {
-			t.Errorf("%s offers %q, flags it refuses", c.subcommand, got)
+		if got := fishCompletes(t, c.subcommand+" --"); !slices.Equal(got, c.flags) {
+			t.Errorf("%s offers %q, want %q", c.subcommand, got, c.flags)
 		}
 	}
 }

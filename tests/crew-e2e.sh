@@ -3043,9 +3043,9 @@ if command -v fish >/dev/null; then
   crew decline "$S4" --why "Only a test." --project "$P2" >/dev/null
   check "fish completes nothing but file names and --project after file" \
     '[[ $(completes "crew show file ") == "$(cd "$L" && find reports logs news/*.log projects/*/review-eval -maxdepth 1 -type f -printf "%f\n" 2>/dev/null | sort -u)" && $(completes "crew show file -") == --project ]]'
-  check "fish completes crew goal's subcommands, goal IDs and only goal new's own flags, and crew memory's flags" \
+  check "fish still completes crew goal and crew memory as it did" \
     '[[ $(completes "crew goal ") == "$(printf "%s\n" new start note cap followup done abandon path | sort)" && $(completes "crew goal path ") == "$goal_ids" &&
-       $(completes "crew goal new -") == "$(printf "%s\n" --max-in-flight --project)" && $(completes "crew memory -") == "$(printf "%s\n" --hook --project | sort)" ]]'
+       $(completes "crew goal new -") == *--max-in-flight*--project* && $(completes "crew memory -") == "$(printf "%s\n" --hook --project | sort)" ]]'
 else echo "  (skipped fish completions: fish not installed)"; fi
 rm -r "$L/reports/standup.md" "$L/reports/plan.md" "$L/reports/sprint-a.md" "$L/reports/batch" "$L/logs/hook-output.log" "$L/logs/plan-b.log" "$L/logs/sprint-b.log" \
   "$PD/review-eval" "$PR2/review-eval"
