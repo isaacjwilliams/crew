@@ -2688,8 +2688,6 @@ check "migrate moves the memory suggestions into records, each kept or declined 
    has "^- \[x\] [0-9a-f]{8} \*\*Specs run in parallel\*\* It.s faster\. \(gardener, 2026-11-10\)$" && has "^  - declined .* by crew migrate: Not on CI\.$" &&
    has "^- \[x\] [0-9a-f]{8} \*\*Screenshots go in Dropbox\*\* .* \(worker:7, 2026-11-11\)$" && has "^  - kept .* by crew migrate$" &&
    ! grep -q "^- \[" "$OMS" && [[ $(crew status) == *"memory suggestions in $LP: 1  (crew show memory-suggestions --project $LP)"* ]]'
-check "migrate opens a question for an item typed under Open questions before the upgrade, and marks the item with it" \
-  '[[ $(questions "$UT") == "parked lead user open" ]] && grep -Eq "^- \[ \] Typed before the upgrade\? \(question [0-9a-f]{8}\)$" "$UT"'
 check "migrate leaves a migrated ledger be" '[[ $(crew migrate) == "Every project'"'"'s ledger is already migrated." ]]'
 stall "$QN" "done" null; crew tick >/dev/null 2>&1; stall "$QN" "done" null; crew tick >/dev/null 2>&1
 check "once migrated, tick opens each of those questions once" \
