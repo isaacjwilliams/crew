@@ -414,6 +414,8 @@ the ones first raised in a round. You don't decide what is real; your verdict is
 **Derived intent — Codex:** <verbatim>
 **Stated intent — Claude reviewer:** <verbatim, with its comparison to the derived intent>
 **Stated intent — Codex:** <verbatim, with its comparison to the derived intent>
+**Testing guides read — Claude reviewer:** <verbatim>
+**Testing guides read — Codex:** <verbatim>
 
 #### 1. [<highest severity a reviewer gave it>] <title> — `<path:line>`
 - Raised by: <both | Codex | Claude reviewer>
