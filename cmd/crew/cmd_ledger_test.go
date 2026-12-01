@@ -94,8 +94,8 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 	if !got.finished.Equal(merged) {
 		t.Errorf("costs' finish time = %v, want the merge time %v", got.finished, merged)
 	}
-	if !got.sorted.Equal(merged) {
-		t.Errorf("the gardener's merge time = %v, want the task picked, merged %v", got.sorted, merged)
+	if !got.sorted.Equal(merged.Truncate(time.Minute)) {
+		t.Errorf("the gardener's merge time = %v, want the task picked, merged in the minute of %v", got.sorted, merged)
 	}
 }
 

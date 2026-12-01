@@ -184,10 +184,11 @@ type taskToSort struct {
 // history, so the run never moves its cursor past a task it didn't read.
 //
 // A merge time is when crew sync recorded the merge, so a task synced late
-// still comes after since. It's to the second, or to the minute when crew
-// migrate read it from the Log, so another task merged in now's minute could
-// tie with the cursor this run sets, and be skipped: it leaves those for the
-// next run.
+// still comes after since. It compares merge times to the minute, as the Log
+// gave them before status records: so a cursor an older crew set never comes
+// before the merge it was set from. Another task merged in now's minute would
+// tie with the cursor this run sets, and be skipped, so it leaves those for
+// the next run.
 func tasksToSort(tasks []Task, since, now time.Time) ([]taskToSort, time.Time, error) {
 	thisMinute := now.Truncate(time.Minute)
 	var picked []taskToSort
@@ -200,7 +201,7 @@ func tasksToSort(tasks []Task, since, now time.Time) ([]taskToSort, time.Time, e
 		if err != nil {
 			return nil, time.Time{}, fmt.Errorf("%s: %w", t.ID(), err)
 		}
-		merged := mergedAt(changes)
+		merged := mergedAt(changes).Truncate(time.Minute)
 		if !merged.After(since) || !merged.Before(thisMinute) {
 			continue
 		}

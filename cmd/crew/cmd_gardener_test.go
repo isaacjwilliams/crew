@@ -18,20 +18,20 @@ func TestTasksToSort(t *testing.T) {
 	}
 	// A task with status st, an automated review at 10:00 and a round at 11:00
 	// holding round, merged at merged.
-	task := func(st Status, round, merged string) Task {
+	task := func(st Status, round string, merged time.Time) Task {
 		task := learnTask(t, "---\nstatus: "+string(st)+"\n---\n"+
 			"## Automated reviews\n### Automated review 1 — 2026-11-06 10:00\n- Reviewers: Claude reviewer\nNo findings.\n\n"+
 			"## Review rounds\n### Round 1 — 2026-11-06 11:00 (PR #3)\n"+round+"\n\n## Log\n")
-		recordStatus(t, task, Merged, at(merged))
+		recordStatus(t, task, Merged, merged)
 		return task
 	}
 	comment := "**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it"
 	tasks := []Task{
-		task(Merged, comment, "2026-11-06 12:00"),
-		task(Merged, comment, "2026-11-06 16:00"),                            // merged in now's minute
-		task(Merged, comment, "2026-11-04 12:00"),                            // merged before since
-		task(PROpen, comment, "2026-11-06 12:00"),                            // not merged any more
-		task(Merged, "- [x] CI failed on aaa1111: test", "2026-11-06 13:00"), // no comment after the review
+		task(Merged, comment, at("2026-11-06 12:00").Add(37*time.Second)),        // recorded to the second
+		task(Merged, comment, at("2026-11-06 16:00")),                            // merged in now's minute
+		task(Merged, comment, at("2026-11-04 12:00")),                            // merged before since
+		task(PROpen, comment, at("2026-11-06 12:00")),                            // not merged any more
+		task(Merged, "- [x] CI failed on aaa1111: test", at("2026-11-06 13:00")), // no comment after the review
 	}
 	picked, newest, err := tasksToSort(tasks, at("2026-11-05 00:00"), at("2026-11-06 16:00").Add(30*time.Second))
 	if err != nil {
@@ -48,9 +48,10 @@ func TestTasksToSort(t *testing.T) {
 		t.Errorf("picked %v, want only %s", got, tasks[0].Path)
 	}
 	if !newest.Equal(at("2026-11-06 12:00")) {
-		t.Errorf("newest = %v, want the picked task's merge time", newest)
+		t.Errorf("newest = %v, want the minute of the picked task's merge", newest)
 	}
-	// A minute later, the task merged at 16:00 is picked.
+	// A minute later, the task merged at 16:00 is picked, and the one merged in
+	// the cursor's minute isn't picked again.
 	if picked, _, _ := tasksToSort(tasks, at("2026-11-06 12:00"), at("2026-11-06 16:01")); len(picked) != 1 || picked[0].task.Path != tasks[1].Path {
 		t.Errorf("a minute later, picked %v", picked)
 	}
