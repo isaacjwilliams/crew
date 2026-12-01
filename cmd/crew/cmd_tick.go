@@ -368,8 +368,9 @@ func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *work
 
 // dispatchReady dispatches the ready tasks tick dispatches (tickDispatches),
 // across the scope's projects ("" for every one) but the paused ones, highest
-// priority first and then in ledger order. It's the tick's last step, so workers made busy by this tick's
-// review rounds and restacks count against MAX_WORKERS. A task waiting on other
+// priority first and then in ledger order. It's the tick's last step, so
+// workers made busy by this tick's review rounds and restacks count against
+// MAX_WORKERS. A task waiting on other
 // tasks is skipped without running crew dispatch, which saves a process; one
 // that dispatch holds back (exit 4), by a cap say, is left for the next tick.
 // Either way the next task is tried: dependencies are per task, and caps per

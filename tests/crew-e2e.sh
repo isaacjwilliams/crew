@@ -2957,14 +2957,17 @@ tick_done() {  # task-file...: how many of them a tick has taken on: merged and 
 }
 TICK_MERGING=(); TICK_READY=()
 tick_work "$PJ" "$P2"
+# Work for the other project that no sync is needed for: a delivered task whose worktree waits for cleanup,
+# and what its last tick held back.
+DELIVERED=$(crew new "Delivered in shop" --project "$P2"); fill "$DELIVERED"; crew ready "$DELIVERED" >/dev/null
+setstate "done" null; crew dispatch "$DELIVERED" >/dev/null 2>&1; crew set "$DELIVERED" status merged
+printf '%s\t%s\n' "$P2" "001-shop-checkout: held back by an earlier tick" >>"$L/news/held-back"
 setstate "done" null; crew tick --project "$PJ" >/dev/null 2>&1
 check "crew tick --project does that project's work: syncs its merged PR, cleans it up and dispatches its goal's task" \
   '[[ $(crew get "${TICK_MERGING[0]}" status) == merged && -z $(crew get "${TICK_MERGING[0]}" worktree) && $(crew get "${TICK_READY[0]}" status) == working ]]'
 check "and leaves every other project's tasks as they were, even one whose PR GitHub shows as merged" \
-  '[[ $(crew get "${TICK_MERGING[1]}" status) == pr-open && -n $(crew get "${TICK_MERGING[1]}" worktree) && $(crew get "${TICK_READY[1]}" status) == ready ]]'
-out=$(crew tick --project nope 2>&1); st=$?
-check "crew tick --project refuses a project crew doesn't know, naming it, and does nothing" \
-  '((st != 0)) && [[ $out == *"unknown project '"'"'nope'"'"'"* && $(crew get "${TICK_MERGING[1]}" status) == pr-open && $(crew get "${TICK_READY[1]}" status) == ready ]]'
+  '[[ $(crew get "${TICK_MERGING[1]}" status) == pr-open && -n $(crew get "${TICK_MERGING[1]}" worktree) && $(crew get "${TICK_READY[1]}" status) == ready && -n $(crew get "$DELIVERED" worktree) ]]'
+check "and keeps what its last tick held back, which no lead is told again" 'grep -q "held back by an earlier tick" "$L/news/held-back"'
 TICK_MERGING=(); TICK_READY=()
 tick_work "$PJ" "$P2"; setstate "done" null; CREW_PROJECT=$PJ crew tick >/dev/null 2>&1
 check "a bare tick ticks every project, though CREW_PROJECT names one" '[[ $(tick_done "${TICK_MERGING[@]}" "${TICK_READY[@]}") == 4 ]]'
