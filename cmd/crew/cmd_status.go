@@ -310,9 +310,9 @@ func draftsLine(folded []taskRow, project string) string {
 }
 
 // counts are the project's PRs to review, done spikes to read, memory
-// suggestions and open proposals, each only when there are some, and each naming the project, as
-// they sit above every project's tasks. Memory suggestions crew can't count say
-// why instead.
+// suggestions and open proposals, each only when there are some, and each
+// naming the project, as they sit above every project's tasks. Memory
+// suggestions crew can't count say why instead.
 func (p projectReport) counts() []statusLine {
 	key := "project " + p.Name
 	var lines []statusLine
