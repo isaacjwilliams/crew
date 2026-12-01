@@ -16,6 +16,64 @@ import (
 	"time"
 )
 
+func init() {
+	addCommand("goal", cmdGoal)
+	addHelp(helpEntry{
+		section: helpGoals,
+		order:   10,
+		usage:   `crew goal new "<title>" [--max-in-flight N] [--project P]`,
+		text: `Create a draft goal; prints its path. N is how many
+of its tasks may be in flight at once (default
+GOAL_MAX_IN_FLIGHT)`,
+	})
+	addHelp(helpEntry{
+		section: helpGoals,
+		order:   20,
+		usage:   `crew goal start GOAL`,
+		text:    `Start its goal lead, which plans every item`,
+	})
+	addHelp(helpEntry{
+		section: helpGoals,
+		order:   30,
+		usage:   `crew goal note GOAL TEXT`,
+		text: `Record your words under the goal's Decisions and
+pass them to its goal lead`,
+	})
+	addHelp(helpEntry{
+		section: helpGoals,
+		order:   40,
+		usage:   `crew goal cap GOAL N`,
+		text:    `Let N of the goal's tasks be in flight at once`,
+	})
+	addHelp(helpEntry{
+		section: helpGoals,
+		order:   50,
+		usage:   `crew goal followup GOAL`,
+		text: `Resume the goal lead with your unsent notes, its
+workers' new questions and its spikes' reports
+(run by crew tick)`,
+	})
+	addHelp(helpEntry{
+		section: helpGoals,
+		order:   60,
+		usage:   `crew goal done GOAL`,
+		text: `Close a goal whose tasks are all finished
+(run by crew tick)`,
+	})
+	addHelp(helpEntry{
+		section: helpGoals,
+		order:   70,
+		usage:   `crew goal abandon GOAL`,
+		text:    `Stop the goal lead; its tasks stay as they are`,
+	})
+	addHelp(helpEntry{
+		section: helpGoals,
+		order:   80,
+		usage:   `crew goal path GOAL`,
+		text:    `Print the goal file's path`,
+	})
+}
+
 func cmdGoal(c *Crew, args []string) error {
 	sub := ""
 	if len(args) > 0 {

@@ -28,6 +28,23 @@ import (
 	"time"
 )
 
+func init() {
+	addCommand("tick", cmdTick)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   340,
+		usage:   `crew tick`,
+		text: `Do what needs no decision, across all projects:
+sync, record new PR comments, red CI and
+conflicts, send review rounds and restacks to
+idle workers, nudge workers whose turn ended
+mid-task, mark tasks waiting on you, clean up
+merged tasks and done spikes, dispatch running
+goals' ready tasks and those whose go-ahead is
+met (run by a timer)`,
+	})
+}
+
 func cmdTick(c *Crew, args []string) error {
 	for _, tool := range []string{"gh", "claude"} {
 		if err := c.tools.need(tool); err != nil {

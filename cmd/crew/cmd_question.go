@@ -6,6 +6,19 @@ import (
 	"strings"
 )
 
+func init() {
+	addCommand("ask", cmdAsk)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   50,
+		usage:   `crew ask TASK [--split] "<question>"`,
+		text: `Open a question; prints its ID. On a draft, a
+lead parks it for you; on a task in flight, its
+worker asks its goal lead, or you outside a goal.
+--split proposes smaller pieces for the branch`,
+	})
+}
+
 // crew ask TASK [--split] "<question>": opens a question on the task, and prints
 // its ID. Who asked it, and who it waits on, come from the task. On a draft it's
 // a lead parking the draft for the user: the goal lead in a goal, the lead
@@ -78,6 +91,16 @@ func askedOn(t Task, split bool) (Question, error) {
 	return q, nil
 }
 
+func init() {
+	addCommand("hand-on", cmdHandOn)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   60,
+		usage:   `crew hand-on TASK QUESTION "<why>"`,
+		text:    `Leave an open question for you, saying why`,
+	})
+}
+
 // crew hand-on TASK QUESTION "<why>": leaves an open question for the user,
 // saying why it's theirs to answer. The question stays open.
 func cmdHandOn(c *Crew, args []string) error {
@@ -113,6 +136,16 @@ func cmdHandOn(c *Crew, args []string) error {
 	c.commit("hand-on " + t.ID())
 	fmt.Printf("handed %s on to the user\n", id)
 	return nil
+}
+
+func init() {
+	addCommand("answer", cmdAnswer)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   70,
+		usage:   `crew answer TASK QUESTION "<answer>"`,
+		text:    `Settle an open question with its answer`,
+	})
 }
 
 // crew answer TASK QUESTION "<answer>": settles an open question with its

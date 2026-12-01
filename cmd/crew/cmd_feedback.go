@@ -225,6 +225,17 @@ func byWho(cms []ghComment, who string) []ghComment {
 	return out
 }
 
+func init() {
+	addCommand("feedback", cmdFeedback)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   100,
+		usage:   `crew feedback TASK [--since ISO]`,
+		text: `Pull new PR comments: yours into a review round,
+collaborators' under Open questions for you`,
+	})
+}
+
 // crew feedback TASK [--since ISO]: pulls the PR comments newer than
 // feedback_since. The user's own become a review round for the worker; a
 // comment of theirs that says only `crew review` (isReviewRequest) asks it for
@@ -375,6 +386,18 @@ func cmdFeedback(c *Crew, args []string) error {
 	fmt.Print(round)
 	c.warnManyRounds(p, t)
 	return nil
+}
+
+func init() {
+	addCommand("review", cmdReview)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   160,
+		usage:   `crew review TASK`,
+		text: `Ask the task's worker for another automated review
+of its open PR, as a review round of its own: sent
+now if the worker is idle, else by crew tick`,
+	})
 }
 
 // crew review TASK: asks the task's worker for another automated review pass on
@@ -567,6 +590,17 @@ func (p *Project) prComment(num, id string) (ghComment, commentKind, error) {
 	return ghComment{}, "", fail("%s isn't a review comment, conversation comment or review on PR #%s", id, num)
 }
 
+func init() {
+	addCommand("reply", cmdReply)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   210,
+		usage:   `crew reply TASK COMMENT_ID TEXT`,
+		text: `Reply to a review comment, conversation comment or
+review summary on the task's PR (used by workers)`,
+	})
+}
+
 // crew reply TASK COMMENT_ID TEXT: replies to one of the review comments a round
 // lists, on the task's own PR only. An inline comment gets a reply in its thread.
 // A conversation comment or a review summary has no thread, so the reply is a
@@ -643,6 +677,17 @@ func cmdReply(c *Crew, args []string) error {
 // GraphQL ReactionContent values.
 var reactionContent = map[string]string{"eyes": "EYES", "rocket": "ROCKET"}
 
+func init() {
+	addCommand("react", cmdReact)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   220,
+		usage:   `crew react TASK eyes|rocket COMMENT_ID...`,
+		text: `React to your own review comments on the task's
+PR: picked up, or being changed (used by workers)`,
+	})
+}
+
 // crew react TASK eyes|rocket COMMENT_ID...: reacts to the user's own review
 // comments that a round lists, on the task's own PR only. A worker adds 👀
 // (eyes) to each one when it picks the round up, and 🚀 (rocket) to each one
@@ -706,6 +751,17 @@ func cmdReact(c *Crew, args []string) error {
 // the newest review it covers, so crew review-summary can find it again.
 func summaryMarker(review int) string {
 	return fmt.Sprintf("<!-- crew review-summary: review %d -->", review)
+}
+
+func init() {
+	addCommand("review-summary", cmdReviewSummary)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   230,
+		usage:   `crew review-summary TASK FILE`,
+		text: `Post FILE as the automated-review summary on the
+task's PR, or edit the one there (used by workers)`,
+	})
 }
 
 // crew review-summary TASK FILE: posts FILE on the task's own PR as the summary

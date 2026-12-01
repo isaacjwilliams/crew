@@ -50,6 +50,20 @@ type contractCheck struct {
 	problems    []string
 }
 
+func init() {
+	addHelp(helpEntry{
+		section: helpOther,
+		order:   20,
+		usage:   `crew contract`,
+		text: `In any git repo, wherever in it you are: check
+that every obligation in a component's Contract
+(contract/<component>/README.md) has a test
+tagged for it, and that every tag names one.
+Lists each obligation with its tests' files;
+needs no crew home and writes nothing`,
+	})
+}
+
 func cmdContract(args []string) error {
 	if len(args) > 0 {
 		return usage("crew contract")

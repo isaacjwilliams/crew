@@ -8,6 +8,26 @@ import (
 	"strings"
 )
 
+func init() {
+	addCommand("status", cmdStatus)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   300,
+		usage:   `crew status [--done] [--plain] [--all|--project P]`,
+		text: `Tasks with worker state, and what each one not yet
+dispatched waits for. A goal's tasks are grouped,
+the next ones in dispatch order; stacked tasks are
+listed under their parent. An open PR's row says
+the look it needs. Above the projects come each
+one's PRs to review, cheapest look first, then its
+memory suggestions and open proposals. For one
+project, it ends with what's waiting on you in the
+others. In a terminal it stays open, as a tree
+you can fold, and keeps itself up to date;
+--plain prints the text instead`,
+	})
+}
+
 // crew status [--done] [--plain] [--all|--project P]: the tasks of one project
 // (P, or the default project) or of all of them, with their workers' state.
 // Stacked tasks are listed under their parent, and a goal's tasks under the

@@ -11,6 +11,20 @@ import (
 	"strings"
 )
 
+func init() {
+	addCommand("upgrade", cmdUpgrade)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   20,
+		usage:   `crew upgrade [--yes]`,
+		text: `Pause the crew while sessions wrap up, merge the
+public repo's new version, install it, push,
+and lift the pause.
+It asks first; --yes is the answer without a
+terminal, and answers crew install's questions`,
+	})
+}
+
 // crew upgrade brings in the newest release of crew from the public repo
 // (upstream): the newest v<version> tag there, not its main. The release's
 // binary is fetched first, by the launcher, so a release whose binaries aren't

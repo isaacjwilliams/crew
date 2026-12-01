@@ -10,6 +10,18 @@ import (
 	"time"
 )
 
+func init() {
+	addCommand("migrate", cmdMigrate)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   30,
+		usage:   `crew migrate`,
+		text: `Bring each project's ledger to this crew's format,
+moving still-to-learn checkboxes and spikes'
+conclusions into records; crew upgrade runs it`,
+	})
+}
+
 // crew migrate brings each project's ledger to the format this crew reads
 // (ledgerFormat), once, after an upgrade that changes it. Until then crew
 // refuses to decide from the project's records.

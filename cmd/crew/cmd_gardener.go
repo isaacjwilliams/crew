@@ -9,6 +9,18 @@ import (
 	"time"
 )
 
+func init() {
+	addCommand("gardener", cmdGardener)
+	addHelp(helpEntry{
+		section: helpReview,
+		order:   20,
+		usage:   `crew gardener [--all|--project P]`,
+		text: `Run the gardener over newly merged commits, and
+the misses agent over your comments on newly
+merged PRs`,
+	})
+}
+
 // crew gardener [--all|--project P]: the gardener over each project's commits
 // merged since its last run, and the misses agent over its tasks merged since
 // its last run. It exits 1 if any project's run fails.

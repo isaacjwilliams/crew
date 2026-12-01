@@ -73,6 +73,18 @@ type installer struct {
 	pruned  map[string]bool
 }
 
+func init() {
+	addCommand("install", cmdInstall)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   40,
+		usage:   `crew install [--yes] [--no-fish] [--no-services] [--skip-agents-md-setting]`,
+		text: `Put this machine's files in place: agents, links
+to crew and lead in ~/.local/bin, fish
+completions, the services (not enabled)`,
+	})
+}
+
 func cmdInstall(c *Crew, args []string) error {
 	yes, fish, services, askAgentsMD := false, true, true, true
 	for _, a := range args {

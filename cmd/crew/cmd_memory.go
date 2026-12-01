@@ -28,6 +28,19 @@ const memoryRule = "Where it disagrees with the code or the ledger, they win: su
 // short preview, and isn't told to read the file.
 const hookOutputCap = 10000
 
+func init() {
+	addCommand("remember", cmdRemember)
+	addHelp(helpEntry{
+		section: helpMemory,
+		order:   10,
+		usage:   `crew remember "<fact>" --why TEXT [--source S] [--project P]`,
+		text: `Suggest a fact for the project's memory, and print
+its ID; it waits on you until it's kept or
+declined. S is lead (the default), user,
+gardener, misses or worker:TASK`,
+	})
+}
+
 // crew remember "<fact>" --why TEXT [--source S] [--project P]: suggests a fact
 // for the project's memory.md, as a record, and prints the suggestion's ID. It
 // waits on the user until crew keep or crew decline settles it.
@@ -72,6 +85,17 @@ func cmdRemember(c *Crew, args []string) error {
 	return nil
 }
 
+func init() {
+	addCommand("keep", cmdKeep)
+	addHelp(helpEntry{
+		section: helpMemory,
+		order:   20,
+		usage:   `crew keep ID [--project P]`,
+		text: `Settle a suggestion you kept (the lead writes it
+into memory.md)`,
+	})
+}
+
 // crew keep ID [--project P]: settles a suggestion the user kept. The lead
 // writes it into memory.md itself, in the words the user approved.
 func cmdKeep(c *Crew, args []string) error {
@@ -81,6 +105,16 @@ func cmdKeep(c *Crew, args []string) error {
 		return err
 	}
 	return c.settleSuggestion(proj, id, "keep", "kept", func(r *Record) { r.Kept = &Kept{Suggestion: id} })
+}
+
+func init() {
+	addCommand("decline", cmdDecline)
+	addHelp(helpEntry{
+		section: helpMemory,
+		order:   30,
+		usage:   `crew decline ID --why TEXT [--project P]`,
+		text:    `Settle a suggestion you turned down, with why`,
+	})
 }
 
 // crew decline ID --why TEXT [--project P]: settles a suggestion the user
@@ -245,6 +279,25 @@ func shownSuggestions(path string) (string, error) {
 // oneLine is s with its runs of spaces and newlines made single spaces, so it
 // fits on one line of a list.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func init() {
+	addCommand("memory", cmdMemory)
+	addHelp(helpEntry{
+		section: helpMemory,
+		order:   40,
+		usage:   `crew memory [--project P]`,
+		text: `Print the project's memory, after the rule for
+weighing it`,
+	})
+	addHelp(helpEntry{
+		section: helpMemory,
+		order:   50,
+		usage:   `crew memory --hook`,
+		text: `The same for CREW_PROJECT, from a SessionStart
+hook (nothing for no project or all; always
+exits 0)`,
+	})
+}
 
 // crew memory [--project P] | crew memory --hook
 func cmdMemory(c *Crew, args []string) error {
