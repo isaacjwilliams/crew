@@ -668,3 +668,32 @@ func TestNudgeRefusesBeforeMigrate(t *testing.T) {
 		t.Errorf("nudge said %v, want %q", err, want)
 	}
 }
+
+// Once a nudge question's worker has moved on, crew settle settles it, and a
+// task that waited on nothing else goes back to the status it had before
+// needs-input: a handed-over one to pr-open, not to its worker's turn.
+func TestSettlePutsATaskBackInTheStatusItHadBeforeNeedsInput(t *testing.T) {
+	for _, before := range []Status{PROpen, AddressingFeedback} {
+		t.Run(string(before), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			if err := task.SetStatus(before, "crew hand-over"); err != nil {
+				t.Fatal(err)
+			}
+			// crew nudge asked the lead at a commit the branch has since moved past.
+			opened(t, task, Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "Its worker's turn ended mid-task again."})
+			if err := task.Log(nudgeStalledAgain + "0000000" + nudgeForLead); err != nil {
+				t.Fatal(err)
+			}
+			if err := task.SetStatus(NeedsInput, "crew tick"); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmdSettle(f.Crew, []string{testTask}); err != nil {
+				t.Fatalf("settle refused: %v", err)
+			}
+			if task.Status() != before || openNudgeQuestions(t, task) != 0 {
+				t.Errorf("after settle the task is %s with %d open nudge question(s), want %s and none", task.Status(), openNudgeQuestions(t, task), before)
+			}
+		})
+	}
+}

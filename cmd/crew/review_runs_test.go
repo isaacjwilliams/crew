@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // runsText is each run as "<time> <step> <raised>/<taken>", or "?" for a run of
@@ -125,5 +126,29 @@ func TestAgentFilesWriteReviewRecords(t *testing.T) {
 		if !slices.Equal(got, steps) {
 			t.Errorf("%s records the steps %q, want %q", file, got, steps)
 		}
+	}
+}
+
+// The Evidence's security review is a run at the task's first hand-over, the
+// first time it went to pr-open: a high-risk task can't go there before its
+// security review is recorded. A later hand-over doesn't move it.
+func TestReviewRunsTimesTheEvidencesSecurityReviewByTheFirstHandOver(t *testing.T) {
+	// The first hand-over, as crew left it on 2026-11-10 09:00: its record, and
+	// its Log line.
+	task := learnTask(t, "---\nid: 1\nstatus: pr-open\n---\n## Evidence\n### Security review\nNo findings.\n\n## Log\n"+
+		"- 2026-11-10 09:00 — status → pr-open\n")
+	first := newRecord("crew hand-over", nil)
+	first.At, first.Payload = time.Date(2026, 11, 10, 9, 0, 0, 0, time.Local), &StatusChanged{To: PROpen}
+	if err := task.AddRecords(first); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []Status{AddressingFeedback, PROpen} {
+		if err := task.SetStatus(s, "crew followup"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"2026-11-10 09:00 Security review ?"}
+	if got := runsText(task.ReviewRuns()); !slices.Equal(got, want) {
+		t.Errorf("ReviewRuns = %q, want %q", got, want)
 	}
 }
