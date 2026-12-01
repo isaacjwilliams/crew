@@ -169,13 +169,11 @@ func TestRecordEvidenceBeforeMigrate(t *testing.T) {
 	assertNothingRecorded(t, f, task)
 }
 
-// A home that crew migrate brought to format 3, before these records were
-// added, reads and writes them as it is, beside the records it already has.
+// A home that crew migrate brought to the current format, with records from
+// before these were added, reads and writes them as it is, beside the records
+// it already has: they add no format of their own.
 func TestEvidenceRecordsNeedNoMigrate(t *testing.T) {
 	f, task, sha := evidenceCrew(t)
-	if err := os.WriteFile(ledgerFormatPath(task.projectDir()), []byte("3\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	learn := newRecord("crew migrate", nil)
 	learn.Payload = &ToLearn{Text: "Does it page?"}
 	if err := task.AddRecords(learn); err != nil {

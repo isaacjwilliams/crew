@@ -1570,6 +1570,12 @@ func ciLineHead(l, kind string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	return ciHead(item, kind)
+}
+
+// ciHead is the head commit an item's text reports red CI on, when it's of
+// that kind.
+func ciHead(item, kind string) (string, bool) {
 	rest, ok := strings.CutPrefix(item, kind)
 	if !ok {
 		return "", false
