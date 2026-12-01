@@ -50,6 +50,6 @@ function __crew_goals
 end
 # Offer each command's file name as a command, and load what it completes.
 for f in (path dirname (status filename))/crew/*.fish
-    complete -c crew -n "__crew_command ''" -a (path basename -E $f)
+    complete -c crew -n "__crew_command ''" -a (path basename $f | path change-extension '')
     source $f
 end
