@@ -172,7 +172,7 @@ func statsOf(t Task, h history) (taskStats, error) {
 			return s, err
 		}
 		log = withQuestionsForTheUser(log, questions)
-		asked = func(e logEntry) bool { return e.msg == questionForTheUser }
+		asked = func(e logEntry) bool { return e.putToUser }
 	}
 	// A question is answered when the task leaves needs-input, or merges.
 	// crew tick marks it needs-input only once its worker is idle, so the
@@ -206,11 +206,6 @@ func statsOf(t Task, h history) (taskStats, error) {
 	return s, nil
 }
 
-// questionForTheUser is the message of an entry withQuestionsForTheUser adds to
-// a task's Log as it's read. No Log line has it: crew writes Log lines from
-// command-line arguments, and those can't hold a NUL.
-const questionForTheUser = "\x00a question put to the user"
-
 // withQuestionsForTheUser adds an entry to the log for each time a question was
 // put to the user: when it was opened for them (a collaborator's comment, or
 // red CI past MAX_CI_FIXES), or when a goal lead handed it on. A parked
@@ -234,7 +229,7 @@ func withQuestionsForTheUser(log []logEntry, questions []Item) []logEntry {
 		if i < 0 {
 			i = len(out)
 		}
-		out = slices.Insert(out, i, logEntry{a, questionForTheUser})
+		out = slices.Insert(out, i, logEntry{at: a, putToUser: true})
 	}
 	return out
 }
@@ -512,7 +507,7 @@ func withStatusLines(log []logEntry) []logEntry {
 			status = Merged
 		}
 		if status != "" {
-			out = append(out, logEntry{e.at, statusLogged + string(status)})
+			out = append(out, logEntry{at: e.at, msg: statusLogged + string(status)})
 		}
 	}
 	return out

@@ -115,6 +115,9 @@ func (d Doc) Log(msg string) error {
 type logEntry struct {
 	at  time.Time
 	msg string
+	// putToUser marks an entry crew stats adds, with no message, for when a
+	// question was put to the user. No Log line has it.
+	putToUser bool
 }
 
 // LogEntries is the file's Log, oldest first: the lines Log wrote, read back.
@@ -130,7 +133,7 @@ func (d Doc) LogEntries() []logEntry {
 		}
 		stamp, msg, ok := strings.Cut(item, " — ")
 		if at, err := time.ParseInLocation(logTime, stamp, time.Local); ok && err == nil {
-			entries = append(entries, logEntry{at, msg})
+			entries = append(entries, logEntry{at: at, msg: msg})
 		}
 	}
 	return entries
