@@ -359,7 +359,7 @@ func cmdFeedback(c *Crew, args []string) error {
 		asked = append(asked, r.questionItem()...)
 	}
 	if len(rs) > 0 {
-		t.Log(fmt.Sprintf("%d collaborator comment(s) %s", len(rs), recordedForTheUser))
+		t.Log(fmt.Sprintf("%d collaborator comment(s) recorded under Open questions for the user", len(rs)))
 	}
 	var n int
 	var round string
