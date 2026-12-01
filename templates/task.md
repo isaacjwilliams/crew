@@ -71,9 +71,9 @@ updated: {{NOW}}
      A gate measures the outcome, never a way to reach it. When the objective is about how code
      is organised, the shape is the outcome, so a gate checks it. One "- " item each, any detail
      indented under it: the worker records evidence for each one, by its number. The worker runs
-     every check but a user check: a gate the user makes themselves, a live smoke test say. It
-     starts "User check:", or a Decision of the user's makes it one later: "- <date> — Criterion
-     <n> is a user check: <why> (user)". -->
+     every check but a user check: a gate the user makes themselves, a live smoke test say, which
+     the user agreed to. crew keeps these: record one with crew user-check <this task> <n> "<why>",
+     and crew show marks it under its gate. It holds while the gate's first line stays the same. -->
 
 ## Size
 <!-- "About <n> lines: <areas>": your estimate of the lines the PR will add plus remove, tests
@@ -89,8 +89,9 @@ updated: {{NOW}}
      settles it and ticks its item. Don't write or tick one by hand. -->
 
 ## Decisions
-<!-- Dated decisions made after dispatch, each ending with whose call it was: "(user)" for the
-     user's own words or answer, otherwise "(lead)" or "(worker)". -->
+<!-- Decisions made after dispatch. crew keeps these, each dated and saying whose call it was:
+     record one with crew decide <this task> user|lead|worker "<decision>", user for the user's
+     own words or answer. crew show lists them here; a line typed here isn't one. -->
 
 ## Evidence
 <!-- Written by the worker before the hand-over: one "### <n>. <the criterion, in a line> (on <sha>)"

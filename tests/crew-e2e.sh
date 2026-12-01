@@ -453,23 +453,24 @@ pr_body 1; commit_in "$WT" src/filters.ts
 check "hand-over refuses evidence recorded before a later commit of the branch's own, in the task and the PR body, naming each item" \
   '[[ $(crew hand-over 1 2>&1) == *"evidence ran on other work than the branch has now, here and on origin, in ## Evidence: 1 (on $E1), 2 (on $E1), 3 (on $E1); the PR body: 1 (on $E1), 2 (on $E1), 3 (on $E1). Push the branch, run the evidence again"* && $(crew get 1 status) == needs-input ]]'
 record_evidence 1; pr_body 1
-# Only the user's checks may be left to them: the brief marks one "User check:", or the
-# user makes one theirs later, in a Decision. Criterion 1 is marked; 3 isn't, until then.
-cp "$F1" "$SB/f1-before-user-checks"
+# Only the user's checks may be left to them: those recorded with crew user-check,
+# at brief time or later, when the user decides it. Criterion 1 is recorded; 3
+# isn't, until then, and nothing typed into the file makes it one.
+cp "$F1" "$SB/f1-before-user-checks"; cp "${F1%.md}.records.jsonl" "$SB/f1-records-before-user-checks"
 not_run='Not done: it needs a real terminal. To try: run it.'
-sed -i 's/^- z2$/- User check: z2/' "$F1"
+crew user-check 1 1 "Only a real terminal shows it" >/dev/null
 sed -i "/^### [13]\. .* (on [0-9a-f]*)\$/a $not_run" "$F1"
 sed -i "/^[13]\. /a \\   $not_run" "$HOME/gh-pr-body-12"
 out=$(crew hand-over 1 2>&1); st=$?
-check "hand-over refuses evidence that leaves a check to the user, in the task and the PR body, unless the brief marks it a user check" \
+check "hand-over refuses evidence that leaves a check to the user, in the task and the PR body, unless it's a recorded user check" \
   '((st == 1)) && [[ $out == *"evidence says its check wasn'"'"'t run, in ## Evidence: 3 ('"'"'Not done'"'"'); the PR body: 3 ('"'"'Not done'"'"'). If a check ran, reword its evidence to say what ran and what it showed. If not, run it the ways the project'"'"'s AGENTS.md, docs and memory give"* && $(crew get 1 status) == needs-input ]]'
-sed -i '/^## Decisions$/a - 2026-11-24 — Criterion 3 is a user check: only a real terminal shows it (lead)' "$F1"
-check "a Decision that isn't the user's doesn't make a check theirs" '[[ $(crew hand-over 1 2>&1) == *"in ## Evidence: 3 ("* ]]'
-sed -i 's/^\(- 2026-11-24 — Criterion 3 is a user check: .*\) (lead)$/\1 (user)/' "$F1"
+sed -i '/^## Decisions$/a - 2026-11-24 — Criterion 3 is a user check: only a real terminal shows it (user)' "$F1"
+check "a Decision typed into the file doesn't make a check the user's" '[[ $(crew hand-over 1 2>&1) == *"in ## Evidence: 3 ("* ]]'
+crew user-check 1 3 "Only a real terminal shows it" >/dev/null
 out=$(crew hand-over 1 2>&1)
-check "hand-over accepts evidence that leaves a check to the user once a Decision of theirs makes it a user check" \
+check "hand-over accepts evidence that leaves a check to the user once it's recorded as a user check" \
   '[[ $out != *"wasn'"'"'t run"* && $out == *"automated review hasn'"'"'t run"* ]]'
-cp "$SB/f1-before-user-checks" "$F1"; pr_body 1
+cp "$SB/f1-before-user-checks" "$F1"; cp "$SB/f1-records-before-user-checks" "${F1%.md}.records.jsonl"; pr_body 1
 echo 'SENSITIVE_PATHS=":(nosuchmagic)db"' >>"$PE"
 out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over refuses when it can't check SENSITIVE_PATHS, rather than hand over unchecked" \
@@ -636,7 +637,7 @@ setstate "done" null; touch "$HOME/fail-resume"; crew feedback 1 --since 1970-01
 echo "half done" >"$(crew get 1 worktree)/wip.txt"
 check "failed resume falls back to a fresh worker" 'crew followup 1 2>&1 | grep -q "(fresh)"'
 check "a fresh worker sent a review round starts from the rounds and the brief's bounds, not the whole task file" \
-  '[[ $(last_launch) == *"You are picking up review rounds on task 001-saved-search-filters in project "*", which already has work on its branch."*"Start from the rounds named below and the task file'"'"'s Goal, Acceptance criteria, Out of scope and Decisions: you judge the rounds against them. Don'"'"'t read the whole task file or review the branch first"*"New input for task 001-saved-search-filters"*"under '"'"'## Review rounds'"'"'"* && $(last_launch) != *"Read the whole task file"* ]]'
+  '[[ $(last_launch) == *"You are picking up review rounds on task 001-saved-search-filters in project "*", which already has work on its branch."*"Start from the rounds named below and the task file'"'"'s Goal, Acceptance criteria, Out of scope and Decisions: you judge the rounds against them. crew show "*" prints the file with its decisions. Don'"'"'t read the whole task file or review the branch first"*"New input for task 001-saved-search-filters"*"under '"'"'## Review rounds'"'"'"* && $(last_launch) != *"Read the whole task file"* ]]'
 check "a fresh worker taking over a worktree with uncommitted changes is led to them before it acts" \
   '[[ $(last_launch) == *"An earlier session left changes uncommitted in your worktree. Read git status and git diff before you act"*"New input for task "* ]]'
 rm "$(crew get 1 worktree)/wip.txt"
@@ -723,7 +724,7 @@ check "the next followup resumes it in place, passing no --model" '[[ $out == *"
 out=$(setstate "done" null; crew followup 1 --fresh --note "fresh on sonnet" 2>&1)
 check "a fresh followup starts it on the task's model" '[[ $out == *"(fresh)"* && $(last_launch) == *" --model sonnet "* ]]'
 check "a fresh worker sent a note, in a worktree with nothing uncommitted, is told to read the whole task file and the branch first, and nothing of uncommitted changes" \
-  '[[ $(last_launch) == *"You are picking up task 001-"*"Read the whole task file (including Decisions, Review rounds and Log) and inspect the branch (git log, gh pr view) before acting."*"Note from the lead"*"fresh on sonnet" && $(last_launch) != *uncommitted* ]]'
+  '[[ $(last_launch) == *"You are picking up task 001-"*"Read the whole task file with crew show "*" (including Decisions, Review rounds and Log) and inspect the branch (git log, gh pr view) before acting."*"Note from the lead (also check Decisions, in crew show 001-"*"fresh on sonnet" && $(last_launch) != *uncommitted* ]]'
 echo "half done" >"$(crew get 1 worktree)/wip.txt"
 out=$(setstate "done" null; crew followup 1 --fresh --note "after a question" 2>&1)
 check "a fresh worker sent a note, in a worktree with uncommitted changes, is led to them before it acts" \
@@ -2518,7 +2519,7 @@ check "before crew migrate, hand-over leaves a spike in flight, and the goal lea
   '((r1 == 1 && r2 == 3)) && [[ $o1 == "crew: can'"'"'t read $KWI'"'"'s conclusion: $(basename "$PD")'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$KW" status) == working && $o2 == *"goal $G8: can'"'"'t read $KXI'"'"'s conclusion: "*"run crew migrate; its report is sent once crew can read it"* && $o2 == *"nothing new for goal $G8"* && -z $(crew get "$KX" report_sent) && $(resumes) == "$n" ]]'
 out=$(crew migrate)
 check "migrate records the conclusions from the Answer: lines the spikes' reports start with, and leaves a spike with a conclusion recorded be" \
-  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records$NL$(basename "$PD"): recorded the status history of 0 task(s) from their Logs" && $(cat "$PD/ledger-format") == 5 && $(recorded "$KS" concluded) == 2 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
+  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records$NL$(basename "$PD"): recorded the status history of 0 task(s) from their Logs$NL$(basename "$PD"): moved 0 decision(s) and 0 user check(s) into records" && $(cat "$PD/ledger-format") == 6 && $(recorded "$KS" concluded) == 2 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
 crew hand-over "$KW" >/dev/null; setstate "done" null; crew goal followup "$GF8" >/dev/null
 check "once migrated, hand-over marks the spike done, and the goal lead is sent both reports with their conclusions" \
   '[[ $(crew get "$KW" status) == done && $(last_launch) == *"- $KWI reported: no, the index is too big; it informs $KDI"*"- $KXI reported: yes, a cache halves it; it informs $KDI"* && $(crew get "$KW" report_sent) == yes && $(crew get "$KX" report_sent) == yes && $(resumes) == $((n + 1)) ]]'
@@ -2714,7 +2715,7 @@ check "before the migration, show gives the section as it is under why crew can'
   '[[ $sh == *"crew can'"'"'t read the items still to learn: $LP'"'"'s ledger isn'"'"'t migrated"* && $sh != *"Typed into the file"* ]] && has "^- \[x\] Settled\? Yes: by hand\.$" && has "^- \[ \] Open\?$"'
 out=$(crew migrate); sh=$(shown "$UT")
 check "migrate moves a project's checkboxes into records, settled with their answers, and marks the project migrated" \
-  '[[ $out == "$LP: moved 4 item(s) still to learn into records$NL$LP: moved 3 memory suggestion(s) into records$NL$LP: recorded 0 spike conclusion(s) from their reports$NL$LP: moved 1 question(s) into records$NL$LP: recorded the status history of 0 task(s) from their Logs" && $(cat "$PD/ledger-format") == 5 && $(git -C "$L" log -1 --format=%s) == "migrate the ledger to format 5" && -z $(git -C "$L" status --porcelain -- projects) && $(crew ready "$UT" 2>&1) == *"1 item(s) still to learn are open"* ]] &&
+  '[[ $out == "$LP: moved 4 item(s) still to learn into records$NL$LP: moved 3 memory suggestion(s) into records$NL$LP: recorded 0 spike conclusion(s) from their reports$NL$LP: moved 1 question(s) into records$NL$LP: recorded the status history of 0 task(s) from their Logs$NL$LP: moved 0 decision(s) and 0 user check(s) into records" && $(cat "$PD/ledger-format") == 6 && $(git -C "$L" log -1 --format=%s) == "migrate the ledger to format 6" && -z $(git -C "$L" status --porcelain -- projects) && $(crew ready "$UT" 2>&1) == *"1 item(s) still to learn are open"* ]] &&
    has "^- \[x\] Settled\? \([0-9a-f]{8}, added .* by crew migrate\)$" && has "^  - settled .* by crew migrate: Yes: by hand\.$" && has "^- \[ \] Open\? " && ! section "$UT" "## Still to learn" | grep -q "^- \["'
 sh=$(crew show memory-suggestions)
 check "migrate moves the memory suggestions into records, each kept or declined as its line said, and leaves the file only its head" \

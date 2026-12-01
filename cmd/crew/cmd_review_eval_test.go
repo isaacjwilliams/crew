@@ -63,21 +63,33 @@ func TestEvalCases(t *testing.T) {
 	}
 }
 
+// The briefing gives the user's recorded decisions from before the review's
+// day, and nothing typed under Decisions, whoever it names.
 func TestEvalBriefing(t *testing.T) {
-	task := taskIn(t, t.TempDir(), "020-a", "---\nbase: main\n---\n"+
+	task := learnTask(t, "---\nbase: main\n---\n"+
 		"## Goal\n> Make search fast.\n\nRestatement: an assistant's words.\n\n"+
 		"## Structure\nA cache package of its own.\n\n"+
 		"## Decisions\n"+
-		"- 2026-11-09 — Cache per user (user)\n"+
-		"- 2026-11-09 — Use Redis (lead)\n"+
-		"- 2026-11-10 — Cache per team after all (user)\n\n"+
+		"- 2026-11-08 — Typed by hand (user)\n"+
+		"- 2026-11-08 — Criterion 1 is a user check (user)\n\n"+
 		"## Review rounds\n"+
 		"### Round 1 — 2026-11-10 11:00 (PR #3)\n\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > an earlier point\n  > on two lines\n\n"+
 		"### Round 2 — 2026-11-10 13:00 (PR #3)\n\n**Conversation comments**\n- [x] comment 6 — [link](u6)\n  > the miss itself\n\n"+
 		"## Log\n")
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 18, 0, 0, 0, time.Local) }
+	if err := task.AddRecords(
+		Record{ID: "aaaaaaaa", At: day(9), By: "crew decide", Payload: &Decided{"Cache per user", "user"}},
+		Record{ID: "bbbbbbbb", At: day(9), By: "crew decide", Payload: &Decided{"Use Redis", "lead"}},
+		Record{ID: "cccccccc", At: day(10), By: "crew decide", Payload: &Decided{"Cache per team after all", "user"}},
+	); err != nil {
+		t.Fatal(err)
+	}
 	at, _ := time.ParseInLocation(logTime, "2026-11-10 12:00", time.Local)
 	review := AutomatedReview{Number: 1, At: at, Fork: "f1", Head: "h1"}
-	got := evalBriefing(task, review, "/work/_eval", 2, "----- h1\nAdd a cache\n\n## Why\nIt was slow.\n----- h0\n# Start")
+	got, err := evalBriefing(task, review, "/work/_eval", 2, "----- h1\nAdd a cache\n\n## Why\nIt was slow.\n----- h0\n# Start")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if !strings.HasPrefix(got, "Code review\n") {
 		t.Errorf("first line: %q", strings.SplitN(got, "\n", 2)[0])
@@ -94,7 +106,7 @@ func TestEvalBriefing(t *testing.T) {
 	for _, in := range []string{
 		"`f1..HEAD`, 2 commits from fork point `f1` on `main` to HEAD `h1`", "`/work/_eval`",
 		"### The user's request\n\n> Make search fast.\n",
-		"### The user's decisions\n\n- 2026-11-09 — Cache per user (user)\n",
+		"### The user's decisions\n\n- 2026-11-09 — Cache per user (user)\n\n",
 		"### The user's review comments\n\n#### Round 1\n\n> an earlier point\n> on two lines\n",
 		"### Commits\n\n----- h1\nAdd a cache\n\n#### Why\nIt was slow.\n----- h0\n#### Start",
 	} {
@@ -104,7 +116,7 @@ func TestEvalBriefing(t *testing.T) {
 	}
 	// Nothing from after the review, nobody's words but the user's, and nothing
 	// the briefing can't know as it was then.
-	for _, out := range []string{"the miss itself", "Round 2", "Cache per team", "Redis", "Restatement", "A cache package", "### Pull request"} {
+	for _, out := range []string{"the miss itself", "Round 2", "Cache per team", "Redis", "Typed by hand", "Criterion 1", "Restatement", "A cache package", "### Pull request"} {
 		if strings.Contains(got, out) {
 			t.Errorf("briefing has %q:\n%s", out, got)
 		}
@@ -228,10 +240,19 @@ func TestLastFullEvalSkipsPartialRuns(t *testing.T) {
 	}
 }
 
+func briefOrFail(t *testing.T, task Task, r AutomatedReview) []string {
+	t.Helper()
+	brief, err := briefBefore(task, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return brief
+}
+
 // The judge gets the brief and what the user had said before the review, to
 // tell a change of mind or a settled point from a miss.
 func TestJudgePromptHasTheBrief(t *testing.T) {
-	task := taskIn(t, t.TempDir(), "021-a", "---\nbase: main\n---\n"+
+	task := learnTask(t, "---\nbase: main\n---\n"+
 		"## Goal\n> Make search fast.\n\n"+
 		"## Structure\n<!-- a template's note -->\nA cache package of its own.\n\n"+
 		"## Plan\n1. Add the cache.\n\n"+
@@ -239,7 +260,7 @@ func TestJudgePromptHasTheBrief(t *testing.T) {
 		"## Out of scope\nEviction.\n\n"+
 		"## Log\n")
 	at, _ := time.ParseInLocation(logTime, "2026-11-10 12:00", time.Local)
-	got := judgePrompt("On `a.go:3`: why?", briefBefore(task, AutomatedReview{Number: 1, At: at}), "#### 1. [nitpick] x")
+	got := judgePrompt("On `a.go:3`: why?", briefOrFail(t, task, AutomatedReview{Number: 1, At: at}), "#### 1. [nitpick] x")
 	for _, in := range []string{
 		"## The miss\n\nOn `a.go:3`: why?\n",
 		"## The brief, and what the user had said before the review\n\n### Structure\n\nA cache package of its own.\n\n### Plan\n\n1. Add the cache.\n\n### Out of scope\n\nEviction.\n\n### The user's request\n\n> Make search fast.\n",
@@ -259,14 +280,14 @@ func TestJudgePromptHasTheBrief(t *testing.T) {
 // A brief that says nothing about how settles points in its objective, its
 // Context and its gates, so the judge gets those.
 func TestJudgePromptHasTheObjectiveAndGates(t *testing.T) {
-	task := taskIn(t, t.TempDir(), "022-a", "---\nbase: main\n---\n"+
+	task := learnTask(t, "---\nbase: main\n---\n"+
 		"## Goal\n> Make search fast.\n\nObjective: search answers in under 50ms.\n\n"+
 		"## Context\n- The user decided results may be a minute stale.\n\n"+
 		"## Acceptance criteria\n- p95 under 50ms on the seed data.\n\n"+
 		"## Size\nAbout 200 lines: search.\n\n"+
 		"## Log\n")
 	at, _ := time.ParseInLocation(logTime, "2026-11-10 12:00", time.Local)
-	got := judgePrompt("On `a.go:3`: why?", briefBefore(task, AutomatedReview{Number: 1, At: at}), "#### 1. [nitpick] x")
+	got := judgePrompt("On `a.go:3`: why?", briefOrFail(t, task, AutomatedReview{Number: 1, At: at}), "#### 1. [nitpick] x")
 	want := "## The brief, and what the user had said before the review\n\n" +
 		"### Objective\n\nObjective: search answers in under 50ms.\n\n" +
 		"### Context\n\n- The user decided results may be a minute stale.\n\n" +

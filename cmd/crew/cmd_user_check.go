@@ -39,8 +39,8 @@ func cmdUserCheck(c *Crew, args []string) error {
 	if err != nil || n < 1 || n > len(criteria) {
 		return fail("%s has no criterion %s: its Acceptance criteria has %d '- ' item(s)", t.ID(), args[1], len(criteria))
 	}
-	if criterionNumber(criteria, criteria[n-1]) != n {
-		return fail("another criterion of %s has the same first line as criterion %d, \"%s\": reword one, so a user check can tell them apart", t.ID(), n, criteria[n-1])
+	if err := tellApart(criteria, n); err != nil {
+		return fail("%s: %v", t.ID(), err)
 	}
 	records, err := t.Records()
 	if err != nil {

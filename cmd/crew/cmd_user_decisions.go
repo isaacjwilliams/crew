@@ -13,8 +13,8 @@ func init() {
 }
 
 // crew user-decisions TASK: the decisions recorded as the user's call, oldest
-// first, as crew show lists them. It's for the pr-review skill's briefing,
-// which still reads the (user) lines under Decisions until it switches over.
+// first, as crew show lists them. It's what the pr-review skill briefs its
+// reviewers with as the user's decisions.
 func cmdUserDecisions(c *Crew, args []string) error {
 	if len(args) != 1 {
 		return usage("crew user-decisions TASK")
@@ -23,17 +23,11 @@ func cmdUserDecisions(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	records, err := t.Records()
+	decisions, err := t.UserDecisions()
 	if err != nil {
 		return fail("%v", err)
 	}
-	var users []Record
-	for _, r := range records {
-		if d := r.Decided(); d != nil && d.Call == "user" {
-			users = append(users, r)
-		}
-	}
-	for _, l := range decisionLines(users) {
+	for _, l := range decisionLines(decisions) {
 		fmt.Println(l)
 	}
 	return nil
