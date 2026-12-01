@@ -663,35 +663,27 @@ func decisionFacts(task Task) string {
 }
 
 // Two reviews as the skill records them, with every Outcome line empty, and
-// the worker's outcomes for them: each kind of outcome there is, and repeats
-// of two findings left for the user that are still open in the newest review.
+// the worker's outcomes for them: one fixed, one set aside, and a finding left
+// for the user whose repeat is still open in the newest review, beside a new
+// one left for the user there. TestRecordedReviewsReadBackAsTheText has every
+// kind of outcome.
 func reviewsForTheWorker(t *testing.T, f testCrew, task Task, c []string) []workerStep {
 	t.Helper()
 	recordAsSkill(t, f.Crew, task, skillReview{c[0], c[1], c[0], []skillFinding{
 		{"must fix", "a", "", "must fix", ""},
 		{"disputed", "b", "", "disputed", ""},
-		{"should fix", "c", "", "should fix", ""},
-		{"nitpick", "d", "", "nitpick", ""},
-		{"fix later", "e", "", "fix later", ""},
-		{"withdrawn", "f", "", "withdrawn", ""},
 		{"should fix", "g", "--split", "split: held at should fix, Codex refutes", ""},
 	}}, -1)
 	recordAsSkill(t, f.Crew, task, skillReview{c[1], c[2], c[0], []skillFinding{
 		{"disputed", "b", "", "disputed", ""},
-		{"should fix", "c", "", "should fix", ""},
 		{"must fix", "h", "--flipped", "flipped: must fix, was not a defect in review 1", ""},
 	}}, -1)
 	return []workerStep{
 		{"outcome", "1.1", "fixed in " + c[3]},
 		{"outcome", "1.2", "left for the user"},
-		{"outcome", "1.3", "left for the user: its fix would cross acceptance criterion 2"},
-		{"outcome", "1.4", "recorded"},
-		{"outcome", "1.5", "proposal 012-e.md"},
-		{"outcome", "1.6", "withdrawn in round 1"},
-		{"outcome", "1.7", "not a defect: `g.go:3` checks it first"},
+		{"outcome", "1.3", "not a defect: `g.go:3` checks it first"},
 		{"outcome", "2.1", "left for the user: still open from review 1"},
-		{"outcome", "2.2", "left for the user: still open from review 1"},
-		{"outcome", "2.3", "left for the user: verdict changed since review 1"},
+		{"outcome", "2.2", "left for the user: verdict changed since review 1"},
 	}
 }
 
@@ -727,15 +719,15 @@ func TestWorkerRecordsOutcomesAsTheTextGivesThem(t *testing.T) {
 		outcomes[s.finding] = s.value
 		setOutcomeLine(t, old, s.finding, oldWayLine(s.value, ""))
 	}
-	// Review 2 leaves b, c and h for the user.
-	compare("with every outcome", 3)
+	// Review 2 leaves b and h for the user.
+	compare("with every outcome", 2)
 
 	for _, s := range userDecidesB {
 		recordAsWorker(t, f.Crew, task, s, true)
 		setOutcomeLine(t, old, s.finding, oldWayLine(outcomes[s.finding], s.value))
 	}
-	compare("once the user decided b", 2)
-	if got, want := decisionFacts(task), "merge check: 2 left for the user; stats: 2 reviews, clean after 2, 1 fixed, 2 set aside, 3 left for the user"; got != want {
+	compare("once the user decided b", 1)
+	if got, want := decisionFacts(task), "merge check: 1 left for the user; stats: 2 reviews, clean after 2, 1 fixed, 2 set aside, 2 left for the user"; got != want {
 		t.Errorf("crew decides %q, want %q", got, want)
 	}
 }
