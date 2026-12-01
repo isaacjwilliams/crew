@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -176,6 +177,30 @@ func TestALogLineLikeCrewsOwnChangesNoDecision(t *testing.T) {
 			t.Errorf("statusBeforeNeedsInput = %s, %v; want addressing-feedback", got, err)
 		}
 	})
+}
+
+// Before crew migrate, crew can't read the status history, so each decision
+// from it fails rather than answer as if the history were empty.
+func TestStatusDecisionsFailBeforeMigrate(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	for _, s := range []Status{PROpen, NeedsInput} {
+		if err := task.SetStatus(s, "crew tick"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if handedOver, err := task.HandedOver(); !errors.Is(err, errNotMigrated) {
+		t.Errorf("HandedOver = %v, %v; want %v", handedOver, err, errNotMigrated)
+	}
+	if met, err := (GoAhead{After: task, Status: PROpen}).Met(); !errors.Is(err, errNotMigrated) {
+		t.Errorf("a go-ahead on its pr-open: met %v, %v; want %v", met, err, errNotMigrated)
+	}
+	if got, err := statusBeforeNeedsInput(task); !errors.Is(err, errNotMigrated) {
+		t.Errorf("statusBeforeNeedsInput = %s, %v; want %v", got, err, errNotMigrated)
+	}
 }
 
 // Before crew migrate, crew set can't record a new status, so it refuses and
