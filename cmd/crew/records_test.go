@@ -959,6 +959,507 @@ func TestMigrateSpikeConclusion(t *testing.T) {
 	}
 }
 
+// A task file from before crew kept every question in records: items written
+// before crew ask (lines alone) and after it (records and lines), some of each
+// settled, and a goal lead's notes for the user from before crew hand-on and
+// after it.
+func goalTaskBeforeQuestionRecords(routed string) string {
+	return "---\ngoal: 001-g\nstatus: working\nquestions_routed: " + routed + "\n---\n# A\n\n" +
+		"## Open questions\n<!-- What the worker asks. -->\n" +
+		"- [x] Answered before crew ask?\n" +
+		"- [ ] Which header style?\n" +
+		"- [ ] " + nudgeQuestionStart + " at abc1234: stuck or done?\n" +
+		"- [ ] @bob commented on PR #12 (https://example.com/12)\n  > Can it page?\n" +
+		"- [ ] CI is still red on ccc3333 after 2 CI rounds the branch caused: read the logs.\n" +
+		"- [ ] Will the export page? (question aaaaaaaa)\n" +
+		"- [x] Ticked by hand? (question bbbbbbbb)\n" +
+		"- [x] Answered through crew? (question cccccccc)\n" +
+		"- [x] @carol commented on PR #12 (https://example.com/13) (question eeeeeeee)\n\n" +
+		"## Log\n" +
+		"- 2026-11-10 09:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
+		"- 2026-11-10 10:00 — CI still red on ccc3333 after 2 CI rounds the branch caused; " + recordedForTheUser + "\n" +
+		"- 2026-11-10 11:00 — For the user: it's theirs.\n" +
+		"- 2026-11-10 12:00 — status → needs-input\n" +
+		"- 2026-11-10 13:00 — status → working\n" +
+		"- 2026-11-10 14:00 — For the user: paging is theirs.\n"
+}
+
+// The records the task above had once crew ask kept them: the questions asked
+// through it, one answered, one whose item was removed by hand, one crew goal
+// followup recorded as sent, a collaborator's comment crew feedback recorded
+// before it ticked items, and the hand-on crew hand-on recorded.
+func questionRecordsBeforeMigrating() []Record {
+	at := time.Date(2026, 11, 10, 8, 0, 0, 0, time.Local)
+	question := func(id, text string) Record {
+		return Record{ID: id, At: at, By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: text}}
+	}
+	return []Record{
+		question("aaaaaaaa", "Will the export page?"),
+		{ID: "aaaaaaab", At: at, By: "crew goal followup", Payload: &Routed{Question: "aaaaaaaa"}},
+		question("bbbbbbbb", "Ticked by hand?"),
+		question("cccccccc", "Answered through crew?"),
+		{ID: "cccccccd", At: at, By: "crew answer", Payload: &Answered{Question: "cccccccc", Text: "Yes."}},
+		question("dddddddd", "Its item removed by hand?"),
+		{ID: "eeeeeeee", At: at, By: "crew feedback", Payload: &Question{Kind: QuestionCollaborator, Asker: "@carol", For: "user", Text: "@carol commented on PR #12 (https://example.com/13)"}},
+		{ID: "cccccccf", At: time.Date(2026, 11, 10, 14, 0, 0, 0, time.Local), By: "crew hand-on", Payload: &HandedOn{Question: "cccccccc", Why: "paging is theirs."}},
+	}
+}
+
+// migratedTask is a task file and its records, migrated, as crew migrate
+// leaves them, with the number of questions it opened.
+func migratedTask(t *testing.T, content string, records []Record, now time.Time) (Task, int) {
+	t.Helper()
+	task := learnTask(t, content)
+	os.Remove(task.RecordsPath())
+	if len(records) > 0 {
+		if err := task.AddRecords(records...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := filepath.Dir(filepath.Dir(task.Path))
+	os.Remove(ledgerFormatPath(project))
+	n, err := migrateQuestions(task, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLedgerFormat(project)
+	return task, n
+}
+
+// questionsInBrief are a task's questions as the records give them: each one's
+// kind, who asked it and who it waits on, when, whether it's open or what
+// settled it, how often it was sent to the goal lead, and its first line.
+func questionsInBrief(t *testing.T, task Task) []string {
+	t.Helper()
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, q := range questions {
+		state := "open"
+		if !q.Open() {
+			state = "settled: " + q.Settled()[0].Answered().Text
+		}
+		routed := 0
+		for _, r := range q.FollowUps {
+			if r.Routed() != nil {
+				routed++
+			}
+		}
+		first, _, _ := strings.Cut(q.Question().Text, "\n")
+		out = append(out, fmt.Sprintf("%s by %s for %s, %s, %s, routed %d: %s",
+			q.Question().Kind, q.Question().Asker, q.WaitsOn(), q.At.Format("01-02 15:04"), state, routed, first))
+	}
+	return out
+}
+
+// lineAnswers are what crew decides from the Open questions lines and the Log
+// until it decides from the records: the open questions, which hold a task's
+// status and its merge check; the nudge questions, which hold back another
+// nudge and which crew settle settles; whether red CI on ccc3333 was put to
+// the user; whether the goal lead has questions to be sent; and how long
+// questions waited on the user.
+func lineAnswers(task Task) string {
+	_, unrouted := unroutedQuestions(task)
+	return fmt.Sprintf("open %d, nudge %d, red CI reported %v, unrouted %v, waited %v",
+		task.OpenQuestions(), task.NudgeQuestions(), task.CIReported("ccc3333"), unrouted, statsOf(task, history{}).questionWait)
+}
+
+func TestMigrateQuestions(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	before := goalTaskBeforeQuestionRecords("")
+	sent := workerQuestions(splitLines(before)).sum()
+	before = goalTaskBeforeQuestionRecords(sent)
+	unmigrated := learnTask(t, before)
+	answersBefore := lineAnswers(unmigrated)
+
+	task, n := migratedTask(t, before, questionRecordsBeforeMigrating(), now)
+	if n != 5 {
+		t.Errorf("migrateQuestions opened %d questions; want 5, one for each item with none", n)
+	}
+	want := []string{
+		"worker by worker for goal-lead, 11-10 08:00, open, routed 1: Will the export page?",
+		"worker by worker for goal-lead, 11-10 08:00, settled: " + itemTicked + ", routed 0: Ticked by hand?",
+		"worker by worker for user, 11-10 08:00, settled: Yes., routed 0: Answered through crew?",
+		"worker by worker for goal-lead, 11-10 08:00, settled: " + itemRemoved + ", routed 0: Its item removed by hand?",
+		"collaborator by @carol for user, 11-10 08:00, settled: " + itemTicked + ", routed 0: @carol commented on PR #12 (https://example.com/13)",
+		"worker by worker for user, 11-30 12:00, settled: " + itemTicked + ", routed 0: Answered before crew ask?",
+		"worker by worker for goal-lead, 11-30 12:00, open, routed 1: Which header style?",
+		"nudge by crew for lead, 11-30 12:00, open, routed 1: " + nudgeQuestionStart + " at abc1234: stuck or done?",
+		"collaborator by @bob for user, 11-10 09:00, open, routed 0: @bob commented on PR #12 (https://example.com/12)",
+		"red-ci by crew for user, 11-10 10:00, open, routed 0: CI is still red on ccc3333 after 2 CI rounds the branch caused: read the logs.",
+	}
+	if got := questionsInBrief(t, task); !slices.Equal(got, want) {
+		t.Errorf("questions once migrated:\n%s\nwant each item's, once, open as its item is, and the goal lead's note for the user on the first it could have handed on:\n%s",
+			strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if after := lineAnswers(task); after != answersBefore {
+		t.Errorf("the lines answer %q once migrated; want what they answered before, %q", after, answersBefore)
+	}
+
+	// Only the items' markers and questions_routed change in the file.
+	after := contents(t, task.Doc)
+	unmarked := regexp.MustCompile(` \(question [0-9a-f]+\)|questions_routed: .*`)
+	if unmarked.ReplaceAllString(after, "") != unmarked.ReplaceAllString(before, "") {
+		t.Errorf("migrateQuestions changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+	records, _ := task.Records()
+	for _, l := range splitLines(after) {
+		if id := itemQuestion(l); strings.HasPrefix(l, "- [") && !slices.ContainsFunc(items(records, kindQuestion), func(q Item) bool { return q.ID == id }) {
+			t.Errorf("item %q names no question in the records", l)
+		}
+	}
+
+	// Run again, as after a migration cut short before its records were
+	// written, it opens the questions the markers name, as they were.
+	again, n := migratedTask(t, after, questionRecordsBeforeMigrating(), now)
+	if n != 5 {
+		t.Errorf("migrateQuestions after a run cut short opened %d questions; want the 5 again", n)
+	}
+	if got := questionsInBrief(t, again); !slices.Equal(got, want) {
+		t.Errorf("questions after a run cut short:\n%s\nwant them as the whole run left them:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if contents(t, again.Doc) != after {
+		t.Errorf("migrateQuestions after a run cut short changed the task file to\n%s\nfrom\n%s", contents(t, again.Doc), after)
+	}
+	// And once it's run to the end, it does nothing more.
+	os.Remove(ledgerFormatPath(filepath.Dir(filepath.Dir(again.Path))))
+	if n, err := migrateQuestions(again, now); err != nil || n != 0 {
+		t.Errorf("migrateQuestions run again = %d, %v; want nothing", n, err)
+	}
+	if got, _ := again.readRecords(); len(got) != len(records) {
+		t.Errorf("records after running again = %d; want %d", len(got), len(records))
+	}
+}
+
+// questions_routed is a checksum of the items the goal lead was last sent, so
+// a goal lead that wasn't sent the items is still sent them once they're
+// marked, and none is recorded as sent.
+func TestMigrateQuestionsLeavesUnsentQuestionsUnsent(t *testing.T) {
+	before := goalTaskBeforeQuestionRecords("123")
+	answersBefore := lineAnswers(learnTask(t, before))
+	task, _ := migratedTask(t, before, nil, time.Now())
+	if got := task.Get("questions_routed"); got != "123" {
+		t.Errorf("questions_routed once migrated = %q; want it as it was, 123", got)
+	}
+	records, _ := task.Records()
+	if slices.ContainsFunc(records, func(r Record) bool { return r.Routed() != nil }) {
+		t.Errorf("migrateQuestions recorded questions as sent to a goal lead that wasn't sent them")
+	}
+	if after := lineAnswers(task); after != answersBefore || !strings.Contains(after, "unrouted true") {
+		t.Errorf("the lines answer %q once migrated; want what they answered before, %q, with questions to send", after, answersBefore)
+	}
+}
+
+// A goal lead's note for the user that crew hand-on didn't record hands on a
+// question the goal lead was asked before the note: never a nudge, which waits
+// on the lead, nor one asked after it. A note crew hand-on recorded is the one
+// written with its record, not an earlier one in the same words.
+func TestMigrateQuestionsHandsOnWhatTheGoalLeadWasAsked(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.Local) }
+	before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" +
+		"- [ ] " + nudgeQuestionStart + " at abc1234: stuck or done? (question 11111111)\n" +
+		"- [x] Answered by the user? (question 22222222)\n" +
+		"- [ ] Asked after the note? (question 33333333)\n\n" +
+		"## Log\n" +
+		"- 2026-11-05 09:00 — For the user: it's theirs.\n" +
+		"- 2026-11-15 09:00 — For the user: it's theirs.\n"
+	asked := func(id string, at time.Time, kind QuestionKind, asker, for_ string) Record {
+		return Record{ID: id, At: at, By: "test", Payload: &Question{Kind: kind, Asker: asker, For: for_, Text: "Q?"}}
+	}
+	records := []Record{
+		asked("11111111", day(1), QuestionNudge, "crew", "lead"),
+		asked("22222222", day(2), QuestionWorker, "worker", "goal-lead"),
+		asked("33333333", day(10), QuestionWorker, "worker", "goal-lead"),
+		{ID: "44444444", At: day(15).Add(30 * time.Second), By: "crew hand-on", Payload: &HandedOn{Question: "33333333", Why: "it's theirs."}},
+	}
+	task, _ := migratedTask(t, before, records, now)
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, q := range questions {
+		for _, h := range handOns(q) {
+			got = append(got, q.ID+" handed on "+h.At.Format("01-02"))
+		}
+	}
+	if want := []string{"22222222 handed on 11-05", "33333333 handed on 11-15"}; !slices.Equal(got, want) {
+		t.Errorf("hand-ons once migrated = %q; want the note of 11-05 on the question asked before it, and only crew hand-on's on the later one, %q", got, want)
+	}
+}
+
+// A note hands on the question that still waited on the goal lead at the
+// note's time, though it's been answered since, and though its item has been
+// removed: it opens no question of its own.
+func TestMigrateQuestionsHandsOnWhatWaitedAtTheNote(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.Local) }
+	records := []Record{
+		{ID: "11111111", At: day(1), By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header?"}},
+		{ID: "22222222", At: day(3), By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"}},
+		{ID: "33333333", At: day(6), By: "crew answer", Payload: &Answered{Question: "11111111", Text: "Theirs."}},
+	}
+	log := "## Log\n- 2026-11-05 09:00 — For the user: the header is theirs.\n"
+	for name, items := range map[string]string{
+		"answered since": "- [x] Which header? (question 11111111)\n- [ ] Which port? (question 22222222)\n\n",
+		"removed since":  "- [ ] Which port? (question 22222222)\n\n",
+	} {
+		before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" + items + log
+		task, n := migratedTask(t, before, records, now)
+		questions, err := task.Questions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, q := range questions {
+			got = append(got, q.ID+" waits on "+q.WaitsOn())
+		}
+		if want := []string{"11111111 waits on user", "22222222 waits on goal-lead"}; n != 0 || !slices.Equal(got, want) {
+			t.Errorf("%s: migrateQuestions opened %d, leaving %q; want the note on the question answered after it, and none opened, %q", name, n, got, want)
+		}
+	}
+}
+
+// The migration settles a ticked or removed item's question at its own time,
+// which says nothing of when the item was ticked or removed. So the question
+// still waited at a note from the migration's own minute, or from a later
+// clock time on a machine further east.
+func TestMigrateQuestionsSettlesAfterEveryNote(t *testing.T) {
+	note := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.Local) }
+	records := []Record{
+		{ID: "11111111", At: day(1), By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header?"}},
+		{ID: "22222222", At: day(3), By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"}},
+	}
+	log := "## Log\n- 2026-11-30 12:00 — For the user: the header is theirs.\n"
+	items := map[string]string{
+		"ticked":  "- [x] Which header? (question 11111111)\n- [ ] Which port? (question 22222222)\n\n",
+		"removed": "- [ ] Which port? (question 22222222)\n\n",
+	}
+	nows := map[string]time.Time{
+		"in the note's minute":                    note.Add(30 * time.Second),
+		"an hour behind the clock that logged it": note.Add(-time.Hour),
+	}
+	for settled, items := range items {
+		for when, now := range nows {
+			before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" + items + log
+			task, _ := migratedTask(t, before, records, now)
+			questions, err := task.Questions()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, q := range questions {
+				got = append(got, q.ID+" waits on "+q.WaitsOn())
+			}
+			if want := []string{"11111111 waits on user", "22222222 waits on goal-lead"}; !slices.Equal(got, want) {
+				t.Errorf("%s, migrated %s: got %q; want the note on the question the migration settled, %q", settled, when, got, want)
+			}
+		}
+	}
+}
+
+// crew hand-on only hands on a question that waits on the goal lead, so one it
+// handed on after a note wasn't the note's: the note goes to another.
+func TestMigrateQuestionsPassesOverWhatWasHandedOnLater(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.Local) }
+	before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" +
+		"- [ ] Which header? (question 11111111)\n" +
+		"- [ ] Which port? (question 22222222)\n\n" +
+		"## Log\n" +
+		"- 2026-11-13 09:00 — For the user: the port is theirs.\n" +
+		"- 2026-11-14 09:00 — For the user: the header is theirs.\n"
+	records := []Record{
+		{ID: "11111111", At: day(11), By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header?"}},
+		{ID: "22222222", At: day(12), By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"}},
+		{ID: "33333333", At: day(14), By: "crew hand-on", Payload: &HandedOn{Question: "11111111", Why: "the header is theirs."}},
+	}
+	task, _ := migratedTask(t, before, records, now)
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, q := range questions {
+		got = append(got, fmt.Sprintf("%s handed on %d time(s)", q.ID, len(handOns(q))))
+	}
+	if want := []string{"11111111 handed on 1 time(s)", "22222222 handed on 1 time(s)"}; !slices.Equal(got, want) {
+		t.Errorf("got %q; want the earlier note on the question not yet handed on, %q", got, want)
+	}
+}
+
+// A Log line has the clock time where it was written, and no time zone. It's
+// matched with the records crew wrote with it at their own clock time, so a
+// machine that has changed time zone since adds nothing they stand for.
+func TestMigrateQuestionsMatchesTheLogAtTheRecordsClockTime(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	_, here := now.Zone()
+	elsewhere := time.FixedZone("elsewhere", here-3*60*60)
+	at := func(d, sec int) time.Time { return time.Date(2026, 11, d, 9, 0, sec, 0, elsewhere) }
+	before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" +
+		"- [ ] @bob commented on PR #12 (question aaaaaaaa)\n" +
+		"- [ ] Which port? (question bbbbbbbb)\n" +
+		"- [ ] Which header? (question cccccccc)\n\n" +
+		"## Log\n" +
+		"- 2026-11-10 09:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
+		"- 2026-11-12 09:00 — For the user: the header is theirs.\n" +
+		"- 2026-11-14 09:00 — For the user: the port is theirs.\n"
+	records := []Record{
+		{ID: "aaaaaaaa", At: at(10, 20), By: "crew feedback", Payload: &Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #12"}},
+		{ID: "cccccccc", At: at(12, 0), By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header?"}},
+		{ID: "bbbbbbbb", At: at(13, 0), By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"}},
+		{ID: "dddddddd", At: at(14, 30), By: "crew hand-on", Payload: &HandedOn{Question: "bbbbbbbb", Why: "the port is theirs."}},
+	}
+	task, n := migratedTask(t, before, records, now)
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, q := range questions {
+		got = append(got, fmt.Sprintf("%s handed on %d time(s)", q.ID, len(handOns(q))))
+	}
+	if want := []string{"aaaaaaaa handed on 0 time(s)", "cccccccc handed on 1 time(s)", "bbbbbbbb handed on 1 time(s)"}; n != 0 || !slices.Equal(got, want) {
+		t.Errorf("migrateQuestions opened %d, leaving %q; want only the records' questions, and the header's note on the header, %q", n, got, want)
+	}
+}
+
+// A question crew put to the user whose item was removed before crew kept
+// records still waited on the user: the Log line crew wrote with it gives it a
+// question, settled as removed. One the records stand for gets no other.
+func TestMigrateQuestionsTheLogPutToTheUser(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	before := "---\ngoal: 001-g\nstatus: working\nquestions_routed:\n---\n# A\n\n## Open questions\n" +
+		"- [ ] @bob commented on PR #12 (question aaaaaaaa)\n\n## Log\n" +
+		"- 2026-11-10 11:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
+		"- 2026-11-10 11:00 — status → needs-input\n" +
+		"- 2026-11-10 14:00 — status → working\n" +
+		"- 2026-11-12 09:00 — CI still red on ccc3333 after 2 CI rounds the branch caused; " + recordedForTheUser + "\n" +
+		"- 2026-11-20 09:01 — 1 collaborator comment(s) " + recordedForTheUser + "\n"
+	recorded := Record{ID: "aaaaaaaa", At: time.Date(2026, 11, 20, 9, 0, 59, 0, time.Local), By: "crew feedback",
+		Payload: &Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #12"}}
+	task, n := migratedTask(t, before, []Record{recorded}, now)
+	want := []string{
+		"collaborator by @bob for user, 11-20 09:00, open, routed 0: @bob commented on PR #12",
+		"collaborator by " + unknownCollaborator + " for user, 11-10 11:00, settled: " + itemRemoved + ", routed 0: 1 collaborator comment(s) " + recordedForTheUser,
+		"red-ci by crew for user, 11-12 09:00, settled: " + itemRemoved + ", routed 0: CI still red on ccc3333 after 2 CI rounds the branch caused; " + recordedForTheUser,
+	}
+	if got := questionsInBrief(t, task); n != 0 || !slices.Equal(got, want) {
+		t.Errorf("migrateQuestions opened %d for items, leaving\n%s\nwant none for items, and one settled for each line the records don't stand for:\n%s",
+			n, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// An item whose words open a comment ends with its marker inside the comment,
+// where crew ask and the migration put it, and an item may start after a
+// comment. The migration still reads their markers, so it opens no second
+// question, records each as sent to the goal lead, and a second run finds the
+// markers it wrote, whether the first stopped before writing the records or
+// finished.
+func TestMigrateQuestionsReadsAMarkerInAComment(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	file := func(routed string) string {
+		return "---\ngoal: 001-g\nstatus: working\nquestions_routed: " + routed + "\n---\n# A\n\n## Open questions\n" +
+			"- [ ] Which API? <!-- the old one (question aaaaaaaa)\n  -->\n" +
+			"- [ ] Which port? <!-- the new one\n  -->\n" +
+			"<!-- typed later -->- [ ] Which host?\n\n## Log\n"
+	}
+	before := file(workerQuestions(splitLines(file(""))).sum())
+	asked := []Record{{ID: "aaaaaaaa", At: now, By: "crew ask",
+		Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which API? <!-- the old one\n-->"}}}
+	task, n := migratedTask(t, before, asked, now)
+	got := questionsInBrief(t, task)
+	if n != 2 || len(got) != 3 || strings.Contains(strings.Join(got, "\n"), "settled") ||
+		strings.Count(strings.Join(got, "\n"), "routed 1") != 3 {
+		t.Errorf("migrateQuestions opened %d question(s), leaving\n%s\nwant one for each item with no marker, and all open and sent", n, strings.Join(got, "\n"))
+	}
+	after := contents(t, task.Doc)
+
+	stopped, n := migratedTask(t, after, asked, now)
+	if again := questionsInBrief(t, stopped); n != 2 || !slices.Equal(again, got) || contents(t, stopped.Doc) != after {
+		t.Errorf("migrateQuestions after a run stopped before the records = %d, leaving\n%s\n%s\nwant the same questions opened again, and the file as the first run left it",
+			n, strings.Join(again, "\n"), contents(t, stopped.Doc))
+	}
+	os.Remove(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))))
+	if n, err := migrateQuestions(task, now); err != nil || n != 0 || contents(t, task.Doc) != after {
+		t.Errorf("migrateQuestions run again = %d, %v, leaving\n%s\nwant nothing opened or changed", n, err, contents(t, task.Doc))
+	}
+}
+
+// A question's record has the item's words whole: every paragraph indented
+// under it, with the indent they share taken off and the rest kept. A blank
+// line is blank whatever space it holds: a carriage return, say.
+func TestMigrateQuestionsKeepsAnItemsWholeText(t *testing.T) {
+	task, _ := migratedTask(t, "---\nstatus: working\n---\n# A\n\n## Open questions\n"+
+		"- [ ] Which API?\n    First option:\r\n\r\n      go run ./cmd\n\u00a0\n    Second option.\n\n- [ ] Which port?\n\n## Log\n",
+		nil, time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local))
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, q := range questions {
+		got = append(got, q.Question().Text)
+	}
+	want := []string{"Which API?\nFirst option:\n\n  go run ./cmd\n\nSecond option.", "Which port?"}
+	if !slices.Equal(got, want) {
+		t.Errorf("questions once migrated = %q; want %q", got, want)
+	}
+}
+
+// A draft's question is the lead's, parking it: the goal lead's in a goal.
+// A goal lead's note for the user on a task with no question is a question of
+// its own, put to the goal lead whatever its words start with, then handed on
+// and settled, so it isn't left open.
+func TestMigrateQuestionsOfADraftAndANote(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
+	cases := []struct{ name, file, want string }{
+		{"a draft", "---\nstatus: draft\n---\n# A\n\n## Open questions\n- [ ] Should exports page?\n\n## Log\n",
+			"parked by lead for user, 11-30 12:00, open, routed 0: Should exports page?"},
+		{"a goal's draft", "---\ngoal: 001-g\nstatus: draft\n---\n# A\n\n## Open questions\n- [ ] Should exports page?\n\n## Log\n",
+			"parked by goal-lead for user, 11-30 12:00, open, routed 0: Should exports page?"},
+		{"a note for the user", "---\ngoal: 001-g\nstatus: merged\nquestions_routed:\n---\n# B\n\n## Log\n" +
+			"- 2026-11-10 09:00 — For the user: @isaac sets the release date.\n- 2026-11-10 09:00 — status → needs-input\n" +
+			"- 2026-11-10 11:00 — status → working\n",
+			"worker by worker for user, 11-10 09:00, settled: " + putInTheLogOnly + ", routed 0: @isaac sets the release date."},
+	}
+	for _, c := range cases {
+		answersBefore := lineAnswers(learnTask(t, c.file))
+		task, _ := migratedTask(t, c.file, nil, now)
+		if got := questionsInBrief(t, task); !slices.Equal(got, []string{c.want}) {
+			t.Errorf("%s: questions once migrated = %q; want %q", c.name, got, c.want)
+		}
+		if after := lineAnswers(task); after != answersBefore {
+			t.Errorf("%s: the lines answer %q once migrated; want what they answered before, %q", c.name, after, answersBefore)
+		}
+	}
+}
+
+// Each note for the user with no question to hand on gets a question of its
+// own: a later note doesn't hand on an earlier note's.
+func TestMigrateQuestionsGivesEachNoteItsOwnQuestion(t *testing.T) {
+	file := "---\ngoal: 001-g\nstatus: merged\nquestions_routed:\n---\n# B\n\n## Log\n" +
+		"- 2026-11-10 09:00 — For the user: the release date is theirs.\n" +
+		"- 2026-11-12 09:00 — For the user: the price is theirs too.\n"
+	task, _ := migratedTask(t, file, nil, time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local))
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, q := range questions {
+		got = append(got, fmt.Sprintf("%s, handed on %d", q.Question().Text, len(handOns(q))))
+	}
+	want := []string{"the release date is theirs., handed on 1", "the price is theirs too., handed on 1"}
+	if !slices.Equal(got, want) {
+		t.Errorf("questions once migrated = %q; want one for each note, each handed on once: %q", got, want)
+	}
+}
+
 func TestReportLine(t *testing.T) {
 	task := spikeTask(t, "done", "## Report\nTried paging.\n\n")
 	task.Set("informs", "002-b")
@@ -1136,14 +1637,14 @@ func TestMigrateCarriesOnAfterARunCutShort(t *testing.T) {
 				tasks = append(tasks, task)
 			}
 			project := tasks[1].projectDir()
-			writeFile(t, f.Crew, "3\n", "projects", "p", "ledger-format")
+			writeFile(t, f.Crew, "4\n", "projects", "p", "ledger-format")
 			c.damage(t, tasks[1])
 
 			if err := cmdMigrate(f.Crew, nil); err == nil || !strings.Contains(err.Error(), "002-b") {
 				t.Fatalf("crew migrate = %v, want it to stop at 002-b", err)
 			}
-			if format, _ := os.ReadFile(ledgerFormatPath(project)); string(format) != "3\n" {
-				t.Errorf("ledger-format after the run cut short = %q, want it left at 3", format)
+			if format, _ := os.ReadFile(ledgerFormatPath(project)); string(format) != "4\n" {
+				t.Errorf("ledger-format after the run cut short = %q, want it left at 4", format)
 			}
 			c.mend(t, tasks[1])
 			if err := cmdMigrate(f.Crew, nil); err != nil {

@@ -2512,7 +2512,7 @@ check "before crew migrate, hand-over leaves a spike in flight, and the goal lea
   '((r1 == 1 && r2 == 3)) && [[ $o1 == "crew: can'"'"'t read $KWI'"'"'s conclusion: $(basename "$PD")'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$KW" status) == working && $o2 == *"goal $G8: can'"'"'t read $KXI'"'"'s conclusion: "*"run crew migrate; its report is sent once crew can read it"* && $o2 == *"nothing new for goal $G8"* && -z $(crew get "$KX" report_sent) && $(resumes) == "$n" ]]'
 out=$(crew migrate)
 check "migrate records the conclusions from the Answer: lines the spikes' reports start with, and leaves a spike with a conclusion recorded be" \
-  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports$NL$(basename "$PD"): recorded the status history of 0 task(s) from their Logs" && $(cat "$PD/ledger-format") == 4 && $(recorded "$KS" concluded) == 2 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
+  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records$NL$(basename "$PD"): recorded the status history of 0 task(s) from their Logs" && $(cat "$PD/ledger-format") == 5 && $(recorded "$KS" concluded) == 2 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
 crew hand-over "$KW" >/dev/null; setstate "done" null; crew goal followup "$GF8" >/dev/null
 check "once migrated, hand-over marks the spike done, and the goal lead is sent both reports with their conclusions" \
   '[[ $(crew get "$KW" status) == done && $(last_launch) == *"- $KWI reported: no, the index is too big; it informs $KDI"*"- $KXI reported: yes, a cache halves it; it informs $KDI"* && $(crew get "$KW" report_sent) == yes && $(crew get "$KX" report_sent) == yes && $(resumes) == $((n + 1)) ]]'
@@ -2597,6 +2597,7 @@ check "status shows the problem on that draft's row and still lists every other 
 sh=$(shown "$BT")
 check "show says the records can't be read, in place of the items" '[[ $sh == *"crew can'"'"'t read the items still to learn: $BTI.records.jsonl:3: not a record crew can read"* && $sh != *"- [x] Q?"* ]]'
 crew set "$BT" status abandoned
+sed -i '$d' "${BT%.md}.records.jsonl"   # crew migrate can't read its questions either, and would refuse
 # Questions through crew: crew ask opens one, crew hand-on leaves one for the user, and
 # crew answer settles one, each writing a record that names the question. crew opens
 # questions of its own too: AQ's worker stalls twice, and crew asks the lead about it.
@@ -2691,13 +2692,14 @@ check "in a project not yet migrated, show gives the suggestions file as it is, 
   '[[ $(crew show memory-suggestions) == "$(cat "$OMS")$NL${NL}crew can'"'"'t read the memory suggestions: $LP'"'"'s ledger isn'"'"'t migrated"* ]] && ! crew remember "X" --why "Y" 2>/dev/null'
 rm "$HOME/ledger-format"
 sed -i '/^## Still to learn$/a - [x] Settled? Yes: by hand.\n- [ ] Open?' "$UT"   # with the two typed into $LT, 4 items
+sed -i '/^## Open questions$/a - [ ] Typed before the upgrade?' "$UT"   # typed by hand: the project's one item with no record
 sh=$(shown "$UT")
 check "before the migration, show gives the section as it is under why crew can't read the items, not marked as typed" \
   '[[ $sh == *"crew can'"'"'t read the items still to learn: $LP'"'"'s ledger isn'"'"'t migrated"* && $sh != *"Typed into the file"* ]] && has "^- \[x\] Settled\? Yes: by hand\.$" && has "^- \[ \] Open\?$"'
 out=$(crew migrate); sh=$(shown "$UT")
 check "migrate moves a project's checkboxes into records, settled with their answers, and marks the project migrated" \
-  '[[ $out == "$LP: moved 4 item(s) still to learn into records$NL$LP: moved 3 memory suggestion(s) into records$NL$LP: recorded 0 spike conclusion(s) from their reports$NL$LP: recorded the status history of 0 task(s) from their Logs" && $(cat "$PD/ledger-format") == 4 && $(git -C "$L" log -1 --format=%s) == "migrate the ledger to format 4" && -z $(git -C "$L" status --porcelain -- projects) && $(crew ready "$UT" 2>&1) == *"1 item(s) still to learn are open"* ]] &&
-   has "^- \[x\] Settled\? \([0-9a-f]{8}, added .* by crew migrate\)$" && has "^  - settled .* by crew migrate: Yes: by hand\.$" && has "^- \[ \] Open\? " && ! grep -q "^- \[" "$UT"'
+  '[[ $out == "$LP: moved 4 item(s) still to learn into records$NL$LP: moved 3 memory suggestion(s) into records$NL$LP: recorded 0 spike conclusion(s) from their reports$NL$LP: moved 1 question(s) into records$NL$LP: recorded the status history of 0 task(s) from their Logs" && $(cat "$PD/ledger-format") == 5 && $(git -C "$L" log -1 --format=%s) == "migrate the ledger to format 5" && -z $(git -C "$L" status --porcelain -- projects) && $(crew ready "$UT" 2>&1) == *"1 item(s) still to learn are open"* ]] &&
+   has "^- \[x\] Settled\? \([0-9a-f]{8}, added .* by crew migrate\)$" && has "^  - settled .* by crew migrate: Yes: by hand\.$" && has "^- \[ \] Open\? " && ! section "$UT" "## Still to learn" | grep -q "^- \["'
 sh=$(crew show memory-suggestions)
 check "migrate moves the memory suggestions into records, each kept or declined as its line said, and leaves the file only its head" \
   'has "^- \[ \] [0-9a-f]{8} \*\*Deploys wait for CI\*\* The user said so\. \(lead, 2026-11-09\)$" &&

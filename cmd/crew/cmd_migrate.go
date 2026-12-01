@@ -1,13 +1,16 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func init() {
@@ -40,7 +43,11 @@ records; crew upgrade runs it`,
 // Format 3 records each spike's conclusion, as crew read it from the spike's
 // report before, in a concluded record. It leaves the report as it is.
 //
-// Format 4 records each task's status history from its Log, a status record
+// Format 4 opens a question record for each item under Open questions, as
+// crew counted them before, and ties the item to it with its marker
+// (migrateQuestions).
+//
+// Format 5 records each task's status history from its Log, a status record
 // for each change of status, at its line's time. It leaves the Log as it is.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
@@ -105,6 +112,18 @@ func cmdMigrate(c *Crew, args []string) error {
 			fmt.Printf("%s: recorded %d spike conclusion(s) from their reports\n", p, conclusions)
 		}
 		if have < 4 {
+			now := time.Now().Truncate(time.Second)
+			questions := 0
+			for _, t := range c.tasks(p) {
+				n, err := migrateQuestions(t, now)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				questions += n
+			}
+			fmt.Printf("%s: moved %d question(s) into records\n", p, questions)
+		}
+		if have < 5 {
 			histories := 0
 			for _, t := range c.tasks(p) {
 				recorded, err := migrateStatusHistory(t)
@@ -467,4 +486,439 @@ func setByCommand(e logEntry, status Status, roundUnsent bool) Status {
 		return Working
 	}
 	return ""
+}
+
+// migrateQuestions gives the task's questions records, as crew read them from
+// the task file before it kept them, and says how many questions it opened
+// for items. Each item gets its question's marker, written with
+// questions_routed. It writes the file first and the records after, so if a
+// run stops in between, the next one opens a question for each marker that
+// names no record, with the marker's ID.
+func migrateQuestions(t Task, now time.Time) (int, error) {
+	ls, err := t.read()
+	if err != nil {
+		return 0, err
+	}
+	records, err := t.readRecords()
+	if err != nil {
+		return 0, err
+	}
+	questions := items(records, kindQuestion)
+	olds := oldQuestions(ls)
+	log := t.LogEntries()
+	m := newQuestionMigration(now, records, olds)
+	opened := m.openItems(t, log, olds, questions)
+	m.settleRemoved(questions, olds)
+	m.handOn(log, questions)
+	marked := m.keepRouted(t, ls, withMarkers(ls, olds))
+	if err := t.writeLines(marked); err != nil {
+		return 0, err
+	}
+	if len(m.moved) == 0 {
+		return 0, nil
+	}
+	return opened, t.AddRecords(m.moved...)
+}
+
+// A questionMigration is the records crew migrate builds for one task's
+// questions, at the time now unless a record says when.
+type questionMigration struct {
+	now      time.Time
+	records  []Record // the task's records, and those built so far
+	moved    []Record // the records built so far
+	reserved []Record // one for each ID a marker gives, so no new record takes it
+	logOnly  []string // the questions opened for a "For the user:" line with none to hand on
+}
+
+func newQuestionMigration(now time.Time, records []Record, olds []oldQuestion) *questionMigration {
+	m := &questionMigration{now: now, records: records}
+	for _, o := range olds {
+		if o.id != "" {
+			m.reserved = append(m.reserved, Record{ID: o.id})
+		}
+	}
+	return m
+}
+
+// next is a new record, at the time at.
+func (m *questionMigration) next(at time.Time) Record {
+	r := newRecord("crew migrate", slices.Concat(m.records, m.reserved))
+	r.At = at
+	return r
+}
+
+// add keeps a record built, and gives its ID.
+func (m *questionMigration) add(r Record) string {
+	m.records, m.moved = append(m.records, r), append(m.moved, r)
+	return r.ID
+}
+
+// built says whether the record id is one the migration built.
+func (m *questionMigration) built(id string) bool {
+	return slices.ContainsFunc(m.moved, func(r Record) bool { return r.ID == id })
+}
+
+func (m *questionMigration) settle(id, why string) {
+	r := m.next(m.now)
+	r.Payload = &Answered{Question: id, Text: why}
+	m.add(r)
+}
+
+// openItems opens a question, of the kind its words say, for each item under
+// Open questions that has none, and sets the item's id to its ID, or to the
+// ID its marker gives when it has one. A ticked item's
+// question is settled. It says how many it opened.
+//
+// A question crew put to the user is opened at the time of the Log line crew
+// wrote with it. One the Log tells of whose item is gone is opened too, and
+// settled as removed, so its wait still counts.
+func (m *questionMigration) openItems(t Task, log []logEntry, olds []oldQuestion, questions []Item) int {
+	asks := userAsks(log, questions)
+	opened := 0
+	for i, o := range olds {
+		if j := slices.IndexFunc(questions, func(q Item) bool { return q.ID == o.id }); j >= 0 {
+			if o.ticked && questions[j].Open() {
+				m.settle(o.id, itemTicked)
+			}
+			continue
+		}
+		q := oldQuestionAsked(t, o.text)
+		r := m.next(m.now)
+		if k := slices.IndexFunc(asks, func(a userAsk) bool { return a.q.Kind == q.Kind && a.q.Head == q.Head }); k >= 0 {
+			r.At = asks[k].at
+			asks = slices.Delete(asks, k, k+1)
+		}
+		r.Payload = q
+		if o.id != "" {
+			r.ID = o.id
+		}
+		olds[i].id = m.add(r)
+		opened++
+		if o.ticked {
+			m.settle(r.ID, itemTicked)
+		}
+	}
+	for _, a := range asks {
+		r := m.next(a.at)
+		r.Payload = &a.q
+		m.settle(m.add(r), itemRemoved)
+	}
+	return opened
+}
+
+// settleRemoved settles each open question whose item was removed by hand.
+func (m *questionMigration) settleRemoved(questions []Item, olds []oldQuestion) {
+	for _, q := range questions {
+		if q.Open() && !slices.ContainsFunc(olds, func(o oldQuestion) bool { return o.id == q.ID }) {
+			m.settle(q.ID, itemRemoved)
+		}
+	}
+}
+
+// handOn hands a question on to the user for each "For the user:" Log line
+// that crew hand-on didn't write, at the line's time.
+func (m *questionMigration) handOn(log []logEntry, questions []Item) {
+	for _, h := range unrecordedHandOns(log, questions) {
+		id := m.handOnTarget(h.at)
+		// A lead's note for the user, with no question it could be about, put
+		// something to them all the same: it gets a question of its own, put
+		// to the goal lead in the note's words, and settled once it's handed
+		// on, since no item under Open questions waits on it.
+		own := id == ""
+		if own {
+			r := m.next(h.at)
+			r.Payload = &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: h.why}
+			id = m.add(r)
+			m.logOnly = append(m.logOnly, id)
+		}
+		r := m.next(h.at)
+		r.Payload = &HandedOn{Question: id, Why: h.why}
+		m.add(r)
+		if own {
+			m.settle(id, putInTheLogOnly)
+		}
+	}
+}
+
+// keepRouted keeps questions_routed saying what it said before the markers.
+// It's a checksum of the items crew goal followup last sent the goal lead,
+// and the markers change their words. When it matched the items, it's
+// rewritten to match the marked ones, and each question it covered is
+// recorded as sent. When it didn't match, it's left alone, so they're still
+// sent.
+func (m *questionMigration) keepRouted(t Task, ls, marked []string) []string {
+	before, after := workerQuestions(ls), workerQuestions(marked)
+	if before.text == "" || before.sum() != t.Get("questions_routed") {
+		return marked
+	}
+	for _, r := range routedRecords("crew migrate", m.records, after.ids) {
+		r.At = m.now
+		m.add(r)
+	}
+	return setKey(marked, "questions_routed", after.sum())
+}
+
+// The answers crew migrate settles a question with, when the task file said it
+// was settled.
+const (
+	itemTicked      = "Its item was ticked in the task file."
+	itemRemoved     = "Its item was removed from the task file."
+	putInTheLogOnly = "It was put to the user only in the Log, with no item for it."
+)
+
+// An oldQuestion is an item under Open questions, as crew counted them before
+// it kept question records.
+type oldQuestion struct {
+	line   int    // the index of its first line in the file
+	text   string // its words, without its marker
+	ticked bool
+	id     string // its question's, from its marker, if it has one
+}
+
+// oldQuestions are the items under Open questions, outside comments, each with
+// the indented lines under it.
+func oldQuestions(ls []string) []oldQuestion {
+	start := slices.Index(ls, questionsHeading)
+	if start < 0 {
+		return nil
+	}
+	end := start + 1
+	for end < len(ls) && !strings.HasPrefix(ls[end], "## ") {
+		end++
+	}
+	plain := uncommented(ls[start+1 : end])
+	var olds []oldQuestion
+	for i := 0; i < len(plain); i++ {
+		line := strings.TrimRight(plain[i], " \t")
+		first, ok := checklistItem(line)
+		if !ok {
+			continue
+		}
+		if first = strings.TrimSpace(questionMarkerEnd.ReplaceAllString(first, "")); first == "" {
+			continue
+		}
+		// The marker is read from the line as written: an item whose words
+		// open a comment has it inside the comment.
+		o := oldQuestion{line: start + 1 + i, ticked: !strings.HasPrefix(line, "- [ ]"),
+			id: markedQuestion(strings.TrimRight(ls[start+1+i], " \t"))}
+		body := itemBody(plain[i+1:])
+		o.text = strings.Join(append([]string{first}, body...), "\n")
+		olds = append(olds, o)
+		i += len(body)
+	}
+	return olds
+}
+
+// itemBody is the rest of an item's words: the indented lines that follow its
+// first, blank lines between them included, without the indent they share.
+// A line is blank when it holds only spaces of any kind: a carriage return,
+// say.
+func itemBody(ls []string) []string {
+	n := 0
+	indent := -1
+	for i, l := range ls {
+		l = strings.TrimRightFunc(l, unicode.IsSpace)
+		words := strings.TrimLeft(l, " \t")
+		if l == "" {
+			continue
+		}
+		if words == l {
+			break
+		}
+		n = i + 1
+		if d := len(l) - len(words); indent < 0 || d < indent {
+			indent = d
+		}
+	}
+	body := make([]string, n)
+	for i, l := range ls[:n] {
+		if l = strings.TrimRightFunc(l, unicode.IsSpace); l != "" {
+			body[i] = l[indent:]
+		}
+	}
+	return body
+}
+
+// oldQuestionAsked is the question an item's words say it is, as crew wrote
+// them before it kept question records: a collaborator's comment starts with
+// their @login, crew ci-fix's with ciStillRedOn, and crew nudge's with
+// nudgeQuestionStart. Any other is a lead's on a draft, parking it, or else
+// the worker's.
+func oldQuestionAsked(t Task, text string) *Question {
+	q := Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: text}
+	first, _, _ := strings.Cut(text, "\n")
+	login, _, _ := strings.Cut(first, " ")
+	head, redCI := ciHead(first, ciStillRedOn)
+	inGoal := t.Goal() != ""
+	switch {
+	case len(login) > 1 && login[0] == '@':
+		q.Kind, q.Asker = QuestionCollaborator, login
+	case redCI:
+		q.Kind, q.Asker, q.Head = QuestionRedCI, "crew", head
+	case strings.HasPrefix(text, nudgeQuestionStart):
+		q.Kind, q.Asker, q.For = QuestionNudge, "crew", "lead"
+	case t.Status() == Draft:
+		q.Kind, q.Asker = QuestionParked, "lead"
+		if inGoal {
+			q.Asker = "goal-lead"
+		}
+	case inGoal:
+		q.For = "goal-lead"
+	}
+	return &q
+}
+
+// A userAsk is a question crew put to the user, as the Log line crew feedback
+// or crew ci-fix wrote with it tells it: a collaborator's comment, or red CI on
+// a head.
+type userAsk struct {
+	at time.Time
+	q  Question
+}
+
+// unknownCollaborator asks a collaborator's question whose item is gone: the
+// Log doesn't name who commented. GitHub shows an account it can't name as
+// @ghost too.
+const unknownCollaborator = "@ghost"
+
+// userAsks are the questions crew put to the user that the Log tells of,
+// oldest first, leaving out those the records stand for.
+func userAsks(log []logEntry, questions []Item) []userAsk {
+	var asks []userAsk
+	for _, e := range log {
+		what, ok := strings.CutSuffix(e.msg, " "+recordedForTheUser)
+		if !ok {
+			continue
+		}
+		if n, ok := strings.CutSuffix(what, " collaborator comment(s)"); ok {
+			k, _ := strconv.Atoi(n)
+			for range k {
+				asks = append(asks, userAsk{e.at, Question{Kind: QuestionCollaborator, Asker: unknownCollaborator, For: "user", Text: e.msg}})
+			}
+		} else if head, ok := strings.CutPrefix(what, "CI still red on "); ok {
+			head, _, _ = strings.Cut(head, " ")
+			asks = append(asks, userAsk{e.at, Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: head, Text: e.msg}})
+		}
+	}
+	for _, q := range questions {
+		if i := slices.IndexFunc(asks, func(a userAsk) bool {
+			return a.q.Kind == q.Question().Kind && a.q.Head == q.Question().Head && loggedWith(q.Record, a.at)
+		}); i >= 0 {
+			asks = slices.Delete(asks, i, i+1)
+		}
+	}
+	return asks
+}
+
+// loggedWith says whether a Log line written at the time at could be the one
+// crew wrote with the record r: it writes the record, then the line, in the
+// record's minute or the next.
+func loggedWith(r Record, at time.Time) bool {
+	logged := asLogged(r.At)
+	return at.Equal(logged) || at.Equal(logged.Add(time.Minute))
+}
+
+// asLogged is the time t as a Log line written then reads: the clock time
+// where t was taken, to the minute. A record keeps its time zone, but a Log
+// line has none, so crew reads it in this machine's.
+func asLogged(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.Local)
+}
+
+// A handOn is a "For the user:" Log line: a goal lead left a question for the
+// user, saying why.
+type handOn struct {
+	at  time.Time
+	why string
+}
+
+// unrecordedHandOns are the "For the user:" Log lines that no handed_on record
+// stands for: crew hand-on writes both, but before it a goal lead logged only
+// the line.
+func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
+	var recorded []Record
+	for _, q := range questions {
+		recorded = append(recorded, handOns(q)...)
+	}
+	var out []handOn
+	for _, e := range log {
+		why, ok := strings.CutPrefix(e.msg, strings.TrimSpace(handedOnToTheUser))
+		if !ok {
+			continue
+		}
+		why = cmp.Or(strings.TrimSpace(why), "The Log gives no reason.")
+		if i := slices.IndexFunc(recorded, func(h Record) bool { return h.HandedOn().Why == why && loggedWith(h, e.at) }); i >= 0 {
+			recorded = slices.Delete(recorded, i, i+1)
+			continue
+		}
+		out = append(out, handOn{e.at, why})
+	}
+	return out
+}
+
+// handOns are the records that handed the question q on to the user.
+func handOns(q Item) []Record {
+	var out []Record
+	for _, r := range q.FollowUps {
+		if r.HandedOn() != nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// handOnTarget is the question a "For the user:" line written at the time at
+// handed on, as near as the records say, or "" when there's none. A goal lead
+// hands on a question it was asked, so it's one of the questions it was asked
+// by then: the first still waiting on it then, or else the last.
+func (m *questionMigration) handOnTarget(at time.Time) string {
+	asked := m.askedOfTheGoalLead(at)
+	if i := slices.IndexFunc(asked, func(q Item) bool { return m.waitedAt(q, at) }); i >= 0 {
+		return asked[i].ID
+	}
+	if len(asked) == 0 {
+		return ""
+	}
+	return asked[len(asked)-1].ID
+}
+
+// askedOfTheGoalLead are the questions for the goal lead asked by the time at,
+// oldest first. Those the migration opened for items were asked before crew
+// kept records, so they come before the recorded ones.
+func (m *questionMigration) askedOfTheGoalLead(at time.Time) []Item {
+	var unrecorded, recorded []Item
+	for _, q := range items(m.records, kindQuestion) {
+		switch {
+		case q.Question().For != "goal-lead" || slices.Contains(m.logOnly, q.ID):
+		case m.built(q.ID):
+			unrecorded = append(unrecorded, q)
+		case !asLogged(q.At).After(at):
+			recorded = append(recorded, q)
+		}
+	}
+	return append(unrecorded, recorded...)
+}
+
+// waitedAt says whether the question still waited on the goal lead at the time
+// at, a Log line's: it was never handed on, and nobody had settled it by then.
+// A settle the migration built doesn't count: it says only that the item was
+// ticked or removed by now, not when. A question handed on at any time
+// doesn't count either: the migration's own hand-ons are for earlier lines,
+// and one crew hand-on recorded later has a line of its own.
+func (m *questionMigration) waitedAt(q Item, at time.Time) bool {
+	return len(handOns(q)) == 0 && !slices.ContainsFunc(q.Settled(), func(r Record) bool {
+		return !m.built(r.ID) && !asLogged(r.At).After(at)
+	})
+}
+
+// withMarkers is the task file's lines with each item's question's marker at
+// the end of its first line.
+func withMarkers(ls []string, olds []oldQuestion) []string {
+	out := slices.Clone(ls)
+	for _, o := range olds {
+		if markedQuestion(strings.TrimRight(out[o.line], " \t")) != o.id {
+			out[o.line] = strings.TrimRight(out[o.line], " \t") + questionMarker(o.id)
+		}
+	}
+	return out
 }
