@@ -217,8 +217,6 @@ A task's decisions are your answers and instructions about it, and the leads' an
 
 A **user check** is a criterion whose check is yours to make, a live smoke test say, which you agreed to. `crew user-check <task> <n> "<why>"` records it, naming the criterion by its first line: inserting a criterion ahead of it keeps it covered, and rewording that line drops it until it's recorded again. `crew show` marks each under its criterion.
 
-Ledger format 5 moved both out of the task files: `crew migrate` recorded each line under Decisions as a decision, with its date (or the task's `created` when it had none) and whose call its mark said (none when it had no mark), and each criterion that started `User check:`, or that a decision of yours named as a user check, as a user check. It refused a task where such a criterion had the same first line as another, until one was reworded.
-
 ## Evidence
 
 A task's `## Evidence`, just before `## Automated reviews`, is where its worker shows that the change works: one `### <n>. <the criterion> (on <sha>)` entry for each top-level item of `## Acceptance criteria`, in order, naming the commit it ran on and holding the command that shows it and its output (or, where only a look shows it, what the worker saw and how; or, for a user check, why it can't run there, then `To try:` and what to try). A user check is a criterion recorded with `crew user-check` (see [Decisions](#decisions)). `crew hand-over` refuses evidence that says any other check wasn't run. The worker records it before opening its PR, builds the PR body's Evidence from it, one `<n>. <the criterion> (on <sha>): …` item each, and records it again after any change to its own work.
