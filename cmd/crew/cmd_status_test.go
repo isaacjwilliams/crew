@@ -428,7 +428,7 @@ p
   213-merged-pr            addressing-feedback           #213                 (merged)
   220-learning             draft                                              2 to learn; 221 working, 222 done
   221-spike                working                                            informs 220
-  222-spike-done           done                                               informs 220  report to read, then crew dismiss 222
+  222-spike-done           done                                               informs 220  report to read, then crew dismiss 222-spike-done
   230-by-hand              ready                                              dispatch by hand
   231-bad-go-ahead         ready                                              go_ahead 'nothing' isn't a task in this project and a status  dispatch by hand
   232-go-ahead-lost        ready                                              go-ahead never met: 092 abandoned  dispatch by hand

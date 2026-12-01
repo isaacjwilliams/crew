@@ -782,7 +782,7 @@ func (s *statusView) notes(t Task) []wording {
 		n, _, _ := strings.Cut(d, "-")
 		notes = append(notes, stripOnly("informs "+n))
 	}
-	if d := dismissalNote(t); d != (wording{}) {
+	if d := dismissalNote(s.Crew, t); d != (wording{}) {
 		notes = append(notes, d)
 	}
 	if t.Get("interrupted") != "" {

@@ -103,3 +103,31 @@ func TestNothingButCrewDismissDismissesADoneSpike(t *testing.T) {
 		}
 	}
 }
+
+// A row's crew dismiss dismisses the spike on that row, even when the default
+// project has a spike of the same number.
+func TestDismissalNoteNamesTheSpikeOnItsRow(t *testing.T) {
+	r := newSpike(t, "spike", "done")
+	writeFile(t, r.Crew, "---\nid: "+testTask+"\nproject: q\nkind: spike\nstatus: done\n---\n# Spike\n\n## Log\n",
+		"projects", "q", "tasks", testTask+".md")
+	writeFile(t, r.Crew, fmt.Sprintln(ledgerFormat), "projects", "q", "ledger-format")
+	runIn(t, r.Home, "git", "add", "-A")
+	runIn(t, r.Home, "git", "commit", "-qm", "q's spike")
+	t.Setenv("CREW_PROJECT", "p")
+	qs := Task{Doc{r.path("projects", "q", "tasks", testTask+".md")}}
+
+	note := dismissalNote(r.Crew, qs).text
+	arg, ok := strings.CutPrefix(note, "report to read, then crew dismiss ")
+	if !ok {
+		t.Fatalf("q's spike's note is %q, want a crew dismiss", note)
+	}
+	if _, err := r.run(t, cmdDismiss, strings.Trim(arg, "'")); err != nil {
+		t.Fatalf("crew dismiss %s: %v", arg, err)
+	}
+	if waits, err := qs.AwaitsDismissal(); err != nil || waits {
+		t.Errorf("crew dismiss %s left q's spike waiting: %v, %v", arg, waits, err)
+	}
+	if waits, err := r.task.AwaitsDismissal(); err != nil || !waits {
+		t.Errorf("crew dismiss %s dismissed p's spike: AwaitsDismissal = %v, %v", arg, waits, err)
+	}
+}

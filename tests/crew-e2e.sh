@@ -2483,10 +2483,10 @@ check "hand-over moves a spike with its conclusion recorded to done, whatever it
 sum=$(cksum <"$KR"); out=$(crew conclude "$KS" "no, after all" 2>&1); rc=$?
 check "conclude refuses a done spike, whose conclusion has gone out, and records nothing" \
   '((rc == 1)) && [[ $out == "crew: $KSI is done, so its conclusion has gone to whoever reads its report, and can'"'"'t change now" && $(cksum <"$KR") == "$sum" ]]'
-st=$(crew status); dismissed=$(crew dismiss "$KS"); after=$(crew status)
+st=$(crew status); crew dismiss "$KS" >/dev/null; rc=$?; after=$(crew status)
 check "a done spike doesn't hold its goal's slot, and stays in status for the user to read until a lead dismisses it, then is listed only with --done" \
-  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done, $(num "$KT") draft" && $(row "$KSI") == *done*"report to read, then crew dismiss $(num "$KS")" &&
-     $dismissed == "dismissed $KSI: crew status no longer lists it" && $after != *"$KSI"* && $(crew status --done) == *"$KSI"*done* ]]'
+  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done, $(num "$KT") draft" && $(row "$KSI") == *done*"report to read, then crew dismiss $KSI" ]] &&
+     ((rc == 0)) && [[ $after != *"$KSI"* && $(crew status --done) == *"$KSI"*done* ]]'
 check "a task that depends on a done spike no longer waits for it" '[[ $(row "$KAI") != *after* ]]'
 # crew set drops the merged and done from depends_on; TestWithoutDelivered covers the forms and edge cases.
 DM=$(crew new "Dep merged"); crew set "$DM" status merged

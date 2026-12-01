@@ -110,14 +110,16 @@ func questionsNote(t Task) wording {
 
 // dismissalNote is a note on a done spike whose report is the user's to read
 // before a lead dismisses it, or on why crew can't tell whether one was
-// dismissed, which is the user's to fix. It's empty when there's neither.
-func dismissalNote(t Task) wording {
+// dismissed, which is the user's to fix. It's empty when there's neither. Its
+// crew dismiss names the spike as c.taskArg does, since another project can
+// have a spike of the same number.
+func dismissalNote(c *Crew, t Task) wording {
 	awaits, err := t.AwaitsDismissal()
 	switch {
 	case err != nil:
 		return forUser(err.Error(), "dismissed?")
 	case awaits:
-		return forUser("report to read, then crew dismiss "+taskNumber(t), "to read")
+		return forUser("report to read, then crew dismiss "+c.taskArg(t), "to read")
 	}
 	return wording{}
 }
