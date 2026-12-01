@@ -589,7 +589,7 @@ func oldQuestions(ls []string) []oldQuestion {
 		// The marker is read from the line as written: an item whose words
 		// open a comment has it inside the comment.
 		o := oldQuestion{line: start + 1 + i, ticked: !strings.HasPrefix(line, "- [ ]"),
-			id: itemQuestion(strings.TrimRight(ls[start+1+i], " \t"))}
+			id: markedQuestion(strings.TrimRight(ls[start+1+i], " \t"))}
 		text := []string{first}
 		for i+1 < len(plain) && strings.TrimSpace(plain[i+1]) != "" && strings.TrimLeft(plain[i+1], " \t") != plain[i+1] {
 			i++
@@ -767,7 +767,7 @@ func (m *questionMigration) waitedAt(q Item, at time.Time) bool {
 func withMarkers(ls []string, olds []oldQuestion) []string {
 	out := slices.Clone(ls)
 	for _, o := range olds {
-		if itemQuestion(out[o.line]) != o.id {
+		if markedQuestion(strings.TrimRight(out[o.line], " \t")) != o.id {
 			out[o.line] = strings.TrimRight(out[o.line], " \t") + questionMarker(o.id)
 		}
 	}

@@ -77,6 +77,13 @@ func itemQuestion(l string) string {
 	if _, ok := checklistItem(l); !ok {
 		return ""
 	}
+	return markedQuestion(l)
+}
+
+// markedQuestion is the ID of the question whose marker ends the line l, or ""
+// when none does. It's for a line already known to be an item: one whose words
+// start after a comment, say.
+func markedQuestion(l string) string {
 	if m := questionMarkerEnd.FindStringSubmatch(l); m != nil {
 		return m[1]
 	}

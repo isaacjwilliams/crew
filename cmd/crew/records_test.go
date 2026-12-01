@@ -1225,25 +1225,35 @@ func TestMigrateQuestionsTheLogPutToTheUser(t *testing.T) {
 }
 
 // An item whose words open a comment ends with its marker inside the comment,
-// where crew ask and the migration put it. The migration still reads it, so it
-// opens no second question, records both as sent to the goal lead, and a
-// second run finds the marker it wrote.
+// where crew ask and the migration put it, and an item may start after a
+// comment. The migration still reads their markers, so it opens no second
+// question, records each as sent to the goal lead, and a second run finds the
+// markers it wrote, whether the first stopped before writing the records or
+// finished.
 func TestMigrateQuestionsReadsAMarkerInAComment(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
 	file := func(routed string) string {
 		return "---\ngoal: 001-g\nstatus: working\nquestions_routed: " + routed + "\n---\n# A\n\n## Open questions\n" +
 			"- [ ] Which API? <!-- the old one (question aaaaaaaa)\n  -->\n" +
-			"- [ ] Which port? <!-- the new one\n  -->\n\n## Log\n"
+			"- [ ] Which port? <!-- the new one\n  -->\n" +
+			"<!-- typed later -->- [ ] Which host?\n\n## Log\n"
 	}
 	before := file(workerQuestions(splitLines(file(""))).sum())
 	asked := []Record{{ID: "aaaaaaaa", At: now, By: "crew ask",
 		Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which API? <!-- the old one\n-->"}}}
 	task, n := migratedTask(t, before, asked, now)
-	if got := questionsInBrief(t, task); n != 1 || len(got) != 2 || strings.Contains(strings.Join(got, "\n"), "settled") ||
-		strings.Count(strings.Join(got, "\n"), "routed 1") != 2 {
-		t.Errorf("migrateQuestions opened %d question(s), leaving\n%s\nwant one for the item with no marker, and both open and sent", n, strings.Join(got, "\n"))
+	got := questionsInBrief(t, task)
+	if n != 2 || len(got) != 3 || strings.Contains(strings.Join(got, "\n"), "settled") ||
+		strings.Count(strings.Join(got, "\n"), "routed 1") != 3 {
+		t.Errorf("migrateQuestions opened %d question(s), leaving\n%s\nwant one for each item with no marker, and all open and sent", n, strings.Join(got, "\n"))
 	}
 	after := contents(t, task.Doc)
+
+	stopped, n := migratedTask(t, after, asked, now)
+	if again := questionsInBrief(t, stopped); n != 2 || !slices.Equal(again, got) || contents(t, stopped.Doc) != after {
+		t.Errorf("migrateQuestions after a run stopped before the records = %d, leaving\n%s\n%s\nwant the same questions opened again, and the file as the first run left it",
+			n, strings.Join(again, "\n"), contents(t, stopped.Doc))
+	}
 	os.Remove(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))))
 	if n, err := migrateQuestions(task, now); err != nil || n != 0 || contents(t, task.Doc) != after {
 		t.Errorf("migrateQuestions run again = %d, %v, leaving\n%s\nwant nothing opened or changed", n, err, contents(t, task.Doc))

@@ -286,8 +286,9 @@ func workerQuestions(ls []string) workerAsks {
 		qs = append(qs, l)
 		// The marker ends the item's first line, so when the item's words open
 		// a comment, uncommented drops the marker too: read it from the line as
-		// written, which uncommented keeps at the same index.
-		if id := itemQuestion(strings.TrimRight(written[i], " \t")); id != "" {
+		// written, which uncommented keeps at the same index, and which may
+		// start with a comment.
+		if id := markedQuestion(strings.TrimRight(written[i], " \t")); id != "" {
 			w.ids = append(w.ids, id)
 		}
 	}
