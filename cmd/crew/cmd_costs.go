@@ -526,7 +526,7 @@ type costReport struct {
 	// With a project: the spend in the range that belongs to no one project,
 	// which the report doesn't count, and the tokens of it with no rate.
 	noProject         float64
-	noProjectUnpriced int
+	noProjectUnpriced map[string]int // the tokens of each model there's no rate for
 }
 
 // leftOut is the tasks that finished in the range but that the medians leave
@@ -546,7 +546,7 @@ type leftOut struct {
 func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project string, from, to time.Time) costReport {
 	end := to.AddDate(0, 0, 1)
 	r := costReport{project: project, from: from, to: to, completeFrom: ts.completeFrom,
-		steps: map[string]float64{}, unpriced: map[string]int{}, perTask: map[string][]float64{}}
+		steps: map[string]float64{}, unpriced: map[string]int{}, noProjectUnpriced: map[string]int{}, perTask: map[string][]float64{}}
 	if project != "" {
 		own := map[string]Task{}
 		for id, t := range tasks {
@@ -567,7 +567,7 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project 
 				if rt, ok := apiRates[c.model]; ok {
 					r.noProject += rt.dollars(c.usage)
 				} else {
-					r.noProjectUnpriced += c.usage.total()
+					r.noProjectUnpriced[c.model] += c.usage.total()
 				}
 			}
 			continue
@@ -739,10 +739,10 @@ func (r costReport) print(w io.Writer) {
 
 	if r.project != "" {
 		fmt.Fprintf(w, "\nLeft out, as it's no one project's: %s, from leads for every project, lead sessions with no project in their name, and sessions outside crew.", formatDollars(r.noProject))
-		if r.noProjectUnpriced > 0 {
-			fmt.Fprintf(w, " That's without %s tokens there's no rate for.", thousands(r.noProjectUnpriced))
-		}
 		fmt.Fprintln(w)
+		for _, model := range slices.Sorted(maps.Keys(r.noProjectUnpriced)) {
+			fmt.Fprintf(w, "Not priced there, as there's no rate for it: %s, %s tokens.\n", model, thousands(r.noProjectUnpriced[model]))
+		}
 	}
 	fmt.Fprintln(w, "\nA step's median is over the tasks that merged or were done in the range and ran that step. It counts all a task spent, before the range too.")
 	fmt.Fprintf(w, "It counts only tasks this machine's transcripts hold whole: those begun since %s, from when they're complete, and not under way while another machine ran the crew.",

@@ -729,14 +729,14 @@ func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T
 		"q/b": finishedTask(t, "b", "2026-11-10 08:00", "2026-11-18 12:00"),
 	}
 	r := costsIn(ts, tasks, nil, "p", costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
-	if r.total != 10 || r.noProject != 5 || r.noProjectUnpriced != 4_000 || len(r.taskTotals) != 1 {
-		t.Errorf("total %v, left out %v and %d unpriced tokens, %d tasks; want 10, 5, 4000 and 1",
+	if r.total != 10 || r.noProject != 5 || r.noProjectUnpriced["claude-mystery-1"] != 4_000 || len(r.taskTotals) != 1 {
+		t.Errorf("total %v, left out %v and unpriced %v, %d tasks; want 10, 5, 4000 of claude-mystery-1 and 1",
 			r.total, r.noProject, r.noProjectUnpriced, len(r.taskTotals))
 	}
 	var out strings.Builder
 	r.print(&out)
 	if want := "$5.00, from leads for every project"; !strings.Contains(out.String(), want) ||
-		!strings.Contains(out.String(), "That's without 4,000 tokens there's no rate for.") {
+		!strings.Contains(out.String(), "Not priced there, as there's no rate for it: claude-mystery-1, 4,000 tokens.") {
 		t.Errorf("report:\n%s\nwant it to say %q and how many tokens it couldn't price", out.String(), want)
 	}
 }
