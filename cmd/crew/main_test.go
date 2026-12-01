@@ -41,3 +41,13 @@ func TestParseText(t *testing.T) {
 		}
 	}
 }
+
+func TestParseArgsSetsSwitches(t *testing.T) {
+	var fork string
+	var split, flipped bool
+	words, err := parseArgs([]string{"a", "--split", "--fork", "f", "b"},
+		map[string]*string{"--fork": &fork}, map[string]*bool{"--split": &split, "--flipped": &flipped}, "use")
+	if err != nil || len(words) != 2 || words[0] != "a" || words[1] != "b" || fork != "f" || !split || flipped {
+		t.Errorf("got %q, fork %q, split %v, flipped %v, err %v; want the words apart, the flag set and only --split on", words, fork, split, flipped, err)
+	}
+}

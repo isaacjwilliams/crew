@@ -35,7 +35,11 @@ func (d Doc) Get(key string) string {
 // Lookup is the value of a front-matter key, and whether the key is there. A
 // value in double quotes is unquoted.
 func (d Doc) Lookup(key string) (string, bool) {
-	ls := d.lines()
+	return lookupKey(d.lines(), key)
+}
+
+// lookupKey is Lookup on a file's lines.
+func lookupKey(ls []string, key string) (string, bool) {
 	if len(ls) == 0 || ls[0] != "---" {
 		return "", false
 	}
@@ -58,15 +62,20 @@ func (d Doc) Lookup(key string) (string, bool) {
 // missing. A value goes on one line, and in double quotes when it has ": ", " #"
 // or a quote in it.
 func (d Doc) Set(key, value string) error {
+	ls, err := d.read()
+	if err != nil {
+		return err
+	}
+	return d.writeLines(setKey(ls, key, value))
+}
+
+// setKey is Set on a file's lines.
+func setKey(ls []string, key, value string) []string {
 	value = strings.ReplaceAll(value, "\n", " ")
 	if strings.Contains(value, ": ") || strings.Contains(value, " #") || strings.Contains(value, `"`) {
 		value = `"` + strings.ReplaceAll(value, `"`, `\"`) + `"`
 	}
 	line := key + ": " + value
-	ls, err := d.read()
-	if err != nil {
-		return err
-	}
 	var out []string
 	inFM, done := false, false
 	for i, l := range ls {
@@ -87,7 +96,7 @@ func (d Doc) Set(key, value string) error {
 		}
 		out = append(out, l)
 	}
-	return d.writeLines(out)
+	return out
 }
 
 // Touch sets updated: to now.
@@ -231,13 +240,18 @@ func (d Doc) InsertBefore(heading, text string) error {
 	if err != nil {
 		return err
 	}
+	return d.writeLines(insertBefore(ls, heading, text))
+}
+
+// insertBefore is InsertBefore on a file's lines.
+func insertBefore(ls []string, heading, text string) []string {
 	for i, l := range ls {
 		if l == heading {
 			out := append(append(append([]string{}, ls[:i]...), splitLines(text)...), "")
-			return d.writeLines(append(out, ls[i:]...))
+			return append(out, ls[i:]...)
 		}
 	}
-	return d.appendRaw(text)
+	return append(ls, splitLines(text)...)
 }
 
 // AppendToSection adds text at the end of a section, just before the next
@@ -340,13 +354,17 @@ func replaceFile(path string, data []byte) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), path)
+		err = rename(f.Name(), path)
 	}
 	if err != nil {
 		os.Remove(f.Name())
 	}
 	return err
 }
+
+// rename lands a ledger write (replaceFile). It's os.Rename, in a variable so a
+// test can make a write fail to land.
+var rename = os.Rename
 
 // createReplacement makes the temporary file replaceFile writes:
 // <file>.new-<random>, which .gitignore covers. It has the mode os.WriteFile
@@ -960,34 +978,68 @@ func (t Task) NewestReview() int {
 }
 
 // An automated review in the task's record: its number and when it was
-// recorded, from its heading, the commits it reviewed, whether the Claude
-// reviewer reported, and each finding.
+// recorded, from its heading, the commits it reviewed, the reviewers that ran it
+// and those that didn't report, and each finding. It is also the payload of an
+// automated_review record (cmd_automated_review.go), which holds the review
+// without its findings: each is a record of its own. The text gives fewer
+// facts than the records: no reviewers but a failed Claude reviewer, and no
+// finding count.
 type AutomatedReview struct {
-	Number int
-	At     time.Time
-	// Fork is the fork point of the PR it reviewed, and Head the commit its range
-	// ends at, so Fork..Head is the whole PR as it was then. Both are empty when
-	// the review has no Range line crew can read.
-	Fork, Head     string
-	ClaudeReported bool
-	Findings       []Finding
+	Number int       `json:"number"`
+	At     time.Time `json:"-"`
+	// It read From..Head. Fork is the fork point of the PR it reviewed, so
+	// Fork..Head is the whole PR as it was then. All three are empty when the
+	// review has no Range line crew can read.
+	From string `json:"from"`
+	Fork string `json:"fork"`
+	Head string `json:"head"`
+	// Reviewers ran it, and Failed didn't report: one that failed only in a
+	// round reported first. The text names only the Claude reviewer, and only
+	// when it failed.
+	Reviewers []string `json:"reviewers"`
+	Failed    []string `json:"failed,omitempty"`
+	// FindingCount is how many findings a recorded review has. Until all of
+	// them are recorded, it isn't clean. The text doesn't give it: 0.
+	FindingCount int `json:"finding_count"`
+	// Replaces is the ID of the record of the same review, recorded again by
+	// a skill that stopped before writing its text.
+	Replaces string    `json:"replaces,omitempty"`
+	Findings []Finding `json:"-"`
 }
 
-// A finding of an automated review: the severity the review agreed on and the
-// labels on it, then what the worker did about it.
+// The reviewers an automated review runs.
+const (
+	reviewerClaude = "claude"
+	reviewerCodex  = "codex"
+)
+
+var reviewers = []string{reviewerClaude, reviewerCodex}
+
+// ClaudeReported: the Claude reviewer didn't fail.
+func (r AutomatedReview) ClaudeReported() bool { return !slices.Contains(r.Failed, reviewerClaude) }
+
+// A finding of an automated review: its number in the review, the severity the
+// review agreed on and the labels on it, then what the worker did about it. It
+// is also the payload of a finding record, which holds what the review agreed
+// on and names the review's record; outcomes aren't recorded yet.
 type Finding struct {
-	Severity Severity
+	Review   string   `json:"review"` // the ID of its review's record
+	Number   int      `json:"number"`
+	Title    string   `json:"title"`
+	Severity Severity `json:"severity"`
 	// The labels a severity can carry: one reviewer refutes the finding (Split),
 	// an earlier review settled it as not a defect (Flipped), or the same failure
 	// happens at the fork point (PreExisting).
-	Split, Flipped, PreExisting bool
+	Split       bool `json:"split,omitempty"`
+	Flipped     bool `json:"flipped,omitempty"`
+	PreExisting bool `json:"pre_existing,omitempty"`
 
-	Outcome Outcome
+	Outcome Outcome `json:"-"`
 	// StillOpenFrom is the earlier review that left the finding for the user,
 	// when it repeats one the user hadn't decided when this review ran.
-	StillOpenFrom int
+	StillOpenFrom int `json:"-"`
 	// Decided: the user has decided the finding, after it was left for them.
-	Decided bool
+	Decided bool `json:"-"`
 }
 
 // The agreed severity of a finding, as pr-review's SKILL.md step 7 settles it:
@@ -1008,6 +1060,11 @@ const (
 
 var severities = []Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick, SeverityWithdrawn, SeverityDisputed, SeverityUncertain}
 
+// held: a reviewer holds the finding at the severity, so it can carry labels.
+func (s Severity) held() bool {
+	return slices.Contains([]Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick}, s)
+}
+
 // AutomatedReviews is the reviews under ## Automated reviews, oldest first, in
 // the record's format (pr-review's SKILL.md step 8, and LEDGER.md). A review's
 // "- Reviewers:" line says "Claude reviewer (failed: …)" when that reviewer
@@ -1018,22 +1075,25 @@ func (t Task) AutomatedReviews() []AutomatedReview {
 	var f *Finding         // the finding the line is in
 	for _, l := range strings.Split(t.Section("## Automated reviews"), "\n") {
 		rng, isRange := strings.CutPrefix(l, "- Range: ")
-		reviewers, isReviewers := strings.CutPrefix(l, "- Reviewers: ")
+		ranBy, isReviewers := strings.CutPrefix(l, "- Reviewers: ")
 		severity, isSeverity := strings.CutPrefix(l, "- Agreed severity:")
 		outcome, isOutcome := strings.CutPrefix(l, "- Outcome:")
 		heading, isHeading := strings.CutPrefix(l, "### Automated review ")
 		switch {
 		case isHeading:
 			n, at := numberedHeading(heading)
-			reviews = append(reviews, AutomatedReview{Number: n, At: at, ClaudeReported: true})
+			reviews = append(reviews, AutomatedReview{Number: n, At: at})
 			r, f = &reviews[len(reviews)-1], nil
 		case r == nil:
 		case isRange:
-			r.Fork, r.Head = reviewedRange(rng)
+			r.From, r.Fork, r.Head = reviewedRange(rng)
 		case isReviewers:
-			r.ClaudeReported = !strings.Contains(reviewers, "Claude reviewer (failed:")
+			if strings.Contains(ranBy, "Claude reviewer (failed:") {
+				r.Failed = []string{reviewerClaude}
+			}
 		case strings.HasPrefix(l, "#### "):
-			r.Findings = append(r.Findings, Finding{})
+			n, _, _ := strings.Cut(strings.TrimPrefix(l, "#### "), ".")
+			r.Findings = append(r.Findings, Finding{Number: atoiOr0(n)})
 			f = &r.Findings[len(r.Findings)-1]
 		case f == nil:
 		case isSeverity:
@@ -1090,25 +1150,25 @@ func (f *Finding) readOutcome(line string) {
 	}
 }
 
-// reviewedRange reads the rest of a review's Range line: the fork point of the
-// PR it reviewed, and the head its range ends at. A review that read only the
-// commits since an earlier one starts its range there and names its fork point
-// at the end, "`<from>..<head>`, 2 commits on `b` since review 1 (fork point
-// `<fork>`)"; one that read the whole PR starts its range at the fork point,
-// and older records don't name it again. Both are empty for a line that has no
-// range in backticks.
-func reviewedRange(line string) (fork, head string) {
+// reviewedRange reads the rest of a review's Range line: the range it read,
+// from..head, and the fork point of the PR it reviewed. A review that read only
+// the commits since an earlier one starts its range there and names its fork
+// point at the end, "`<from>..<head>`, 2 commits on `b` since review 1 (fork
+// point `<fork>`)"; one that read the whole PR starts its range at the fork
+// point, and older records don't name it again. All three are empty for a line
+// that has no range in backticks.
+func reviewedRange(line string) (from, fork, head string) {
 	_, rest, _ := strings.Cut(line, "`")
 	rng, _, _ := strings.Cut(rest, "`")
 	from, head, ok := strings.Cut(rng, "..")
 	if !ok || from == "" || head == "" {
-		return "", ""
+		return "", "", ""
 	}
 	if _, named, ok := strings.Cut(line, "(fork point `"); ok {
 		fork, _, _ = strings.Cut(named, "`")
-		return fork, head
+		return from, fork, head
 	}
-	return from, head
+	return from, from, head
 }
 
 // numberedHeading reads what follows "### Round " or "### Automated review " in
@@ -1123,14 +1183,19 @@ func numberedHeading(rest string) (int, time.Time) {
 
 // Clean is the rule for a review that ends a pass, as implementer.md's
 // "Workflow: automated review" step 3 states it: the worker fixed nothing at
-// must fix or should fix for it, and the Claude reviewer reported.
+// must fix or should fix for it, and the Claude reviewer reported. A recorded
+// review whose findings aren't all recorded yet isn't clean: what's missing
+// might be one.
 func (r AutomatedReview) Clean() bool {
+	if len(r.Findings) < r.FindingCount {
+		return false
+	}
 	for _, f := range r.Findings {
 		if f.Outcome == OutcomeFixed && f.mustOrShouldFix() {
 			return false
 		}
 	}
-	return r.ClaudeReported
+	return r.ClaudeReported()
 }
 
 // AwaitingUser counts the review's findings left for the user that the user
