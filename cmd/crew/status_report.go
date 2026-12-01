@@ -655,9 +655,8 @@ func leavesStack(t, parent Task) bool {
 // question and nothing still to learn (no open item, and every spike finished),
 // so the plain text counts the stack in one line rather than listing it. A draft
 // whose items or questions can't be read doesn't fold, so its row can say why.
-// It doesn't ask
-// learning: that names finished spikes too, which a row still shows but which
-// have nothing left to tell the draft.
+// It doesn't ask learning: that names finished spikes too, which a row still
+// shows but which have nothing left to tell the draft.
 func (s *statusView) folds(t Task) bool {
 	if t.Status() != Draft || t.MayHaveOpenQuestions() || s.hasUnfinishedSpike(t) {
 		return false

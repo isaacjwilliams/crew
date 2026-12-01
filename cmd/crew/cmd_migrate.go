@@ -643,7 +643,8 @@ func itemBody(ls []string) []string {
 
 // The words crew wrote before it kept question records, which only the
 // migration reads, to tell what each item and Log line was. crew still writes
-// some of them, for people, but never reads those back.
+// some of them, for people, and may reword them: once a project is migrated,
+// its questions are records, and the migration never reads it again.
 const (
 	ciStillRedOn       = "CI is still red on "              // starts crew ci-fix's red CI item
 	nudgeQuestionStart = "Its worker's turn ended mid-task" // starts crew nudge's item for the lead
@@ -841,7 +842,9 @@ func withMarkers(ls []string, olds []oldQuestion) []string {
 }
 
 // workerAsks are a task's open questions from its worker, as crew goal
-// followup sends them to the goal lead.
+// followup sent them to the goal lead before routed records: questions_routed
+// summed them, and keepRouted keeps that sum true while the migration marks
+// the items.
 type workerAsks struct {
 	text string   // the items' first lines without comments, which questions_routed sums
 	ids  []string // the IDs in the items' question markers; an item written before crew ask has none

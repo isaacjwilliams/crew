@@ -176,6 +176,8 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 	}
 	// First, so the nudge and waiting-on-you rules below see a task whose worker
 	// moved on as the worker's, not as waiting on a settled question.
+	// Questions crew can't read count as none here: crew settle couldn't read
+	// them either, and the needs-input check below holds the task back.
 	if open, _ := t.OpenQuestions(); len(ofKind(open, QuestionNudge)) > 0 {
 		if c.step(nil, "settle", t.Path) == 0 {
 			news.did(p.Name, "%s: its worker moved on; nudge question settled", id)
