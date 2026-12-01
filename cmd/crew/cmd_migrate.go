@@ -474,6 +474,11 @@ func migrateDoneSpike(t Task) (bool, error) {
 // (nudgeInLog), each at the time its line gives, and says whether it recorded
 // any.
 //
+// A Log line gives only the minute, but a status record crew made since it
+// recorded each change has the second. So when a status line comes before the
+// nudge's line in the same minute, the nudge's record takes that status
+// record's time: it then sorts after the change, as its line does.
+//
 // It writes them all in one go, so a task with a nudged or followed_up record
 // has them already, and a second run leaves it as it is: until the migration
 // ends, crew nudge and crew followup refuse to write one.
@@ -486,14 +491,30 @@ func migrateNudges(t Task) (bool, error) {
 	if err != nil || slices.ContainsFunc(records, func(r Record) bool { return r.Nudged() != nil || r.FollowedUp() != nil }) {
 		return false, err
 	}
+	changes := map[time.Time][]time.Time{} // the status records' times, by the minute their lines give
+	for _, r := range records {
+		if r.StatusChanged() != nil {
+			changes[asLogged(r.At)] = append(changes[asLogged(r.At)], r.At)
+		}
+	}
+	for _, at := range changes {
+		slices.SortFunc(at, time.Time.Compare)
+	}
+	statusLines := map[time.Time]int{} // the status lines read so far, by minute
 	var added []Record
 	for _, e := range logEntries(ls) {
+		if _, ok := e.status(); ok {
+			statusLines[e.at]++
+		}
 		p := nudgeInLog(e.msg)
 		if p == nil {
 			continue
 		}
 		r := newRecord("crew migrate", records)
 		r.At, r.Payload = e.at, p
+		if n := min(statusLines[e.at], len(changes[e.at])); n > 0 {
+			r.At = changes[e.at][n-1]
+		}
 		records, added = append(records, r), append(added, r)
 	}
 	if len(added) == 0 {

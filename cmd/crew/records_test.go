@@ -1745,6 +1745,24 @@ func TestMigrateNudges(t *testing.T) {
 	if err := recorded.AddRecords(Record{ID: "aaaaaaaa", At: at(9), By: "crew nudge", Payload: &Nudged{Head: "aaa1111", Resumed: true}}); err != nil {
 		t.Fatal(err)
 	}
+	// Since crew recorded each change of status, its record has the second.
+	changedThen := learnTask(t, `## Log
+- 2026-11-01 09:00 — status → addressing-feedback
+- 2026-11-01 09:00 — followup (resume): worker a, as its turn ended mid-task
+- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111
+`)
+	nudgedThen := learnTask(t, `## Log
+- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111
+- 2026-11-01 09:00 — status → pr-open
+`)
+	for task, change := range map[Task]Record{
+		changedThen: {ID: "bbbbbbbb", At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{AddressingFeedback}},
+		nudgedThen:  {ID: "cccccccc", At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{PROpen}},
+	} {
+		if err := task.AddRecords(change); err != nil {
+			t.Fatal(err)
+		}
+	}
 	type answers struct {
 		head          string
 		stalledAgain  bool   // NudgedWithoutProgress
@@ -1788,6 +1806,15 @@ Stop reading these lines:
 ## Log
 - 2026-11-01 08:00 — created
 `), false, nil, []answers{{"aaa1111", false, ""}}},
+		{"a change of status recorded to the second, logged just before a nudge in its minute", changedThen, true, []Record{
+			{At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{AddressingFeedback}},
+			{At: at(9).Add(41 * time.Second), By: "crew migrate", Payload: &FollowedUp{}},
+			{At: at(9).Add(41 * time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
+		}, []answers{{"aaa1111", true, "a followup to its worker"}}},
+		{"a change of status recorded to the second, logged just after a nudge in its minute", nudgedThen, true, []Record{
+			{At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{PROpen}},
+			{At: at(9), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
+		}, []answers{{"aaa1111", false, "status pr-open"}}},
 		{"a task with its nudges recorded already", recorded, false, []Record{
 			{At: at(9), By: "crew nudge", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
 		}, []answers{{"aaa1111", true, ""}}},
