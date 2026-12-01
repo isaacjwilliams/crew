@@ -36,6 +36,11 @@ The rule: test behaviour at the narrowest layer that exercises the component res
 reason to fail for each example. The project's own testing guide and its `AGENTS.md` (or `CLAUDE.md`) win wherever
 they say more or say otherwise: a test they ask for is never a finding against this rule.
 
+Before you judge the tests, read the project's testing guide in the review root, if it has one: its `AGENTS.md` (or
+`CLAUDE.md`) may name it, or it's among the docs. Read each guide it links that applies to the branch's tests, too.
+Judge the tests by those rules as well, and cite the guide in a finding that rests on one. Your report names the
+guides you read, or says that the project has none.
+
 For each changed behaviour, name the example that owns it and its layer. A behaviour with no owning example is a
 finding only when you can name the regression that would pass unnoticed. One exception: report a changed rule of a
 lower component, one a higher layer relies on, that has no test in that component's own tests, even when the higher
@@ -167,6 +172,7 @@ Your report goes to a reconciliation step, not to a human, so return findings ra
 ```markdown
 **Derived intent:** <written before you read the stated intent>
 **Stated intent:** <as briefed, in a line>, and whether it agrees with the derived intent
+**Testing guides read:** <each one's path, or "the project has none">
 
 ### Findings
 
