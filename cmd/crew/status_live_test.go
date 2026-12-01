@@ -1037,7 +1037,7 @@ func taskRowsOf(r statusReport) []taskRow {
 func wantMark(r taskRow, says string) string {
 	waits := waitsOnUser(r.Task)
 	switch {
-	case waits && r.Task.OpenQuestions() > 0 || r.Worker.State == "blocked":
+	case waits && r.Task.MayHaveOpenQuestions() || r.Worker.State == "blocked":
 		return answerSign.symbol
 	case waits && strings.Contains(says, "merge now"):
 		return mergeSign.symbol

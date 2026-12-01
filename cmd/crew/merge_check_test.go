@@ -35,6 +35,9 @@ func mergeTask(t *testing.T, dir, name string, fields map[string]string, body st
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := writeLedgerFormat(filepath.Join(dir, "projects", "p")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(p, []byte("---\n"+front+"---\n# "+name+"\n\n"+body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -86,10 +89,12 @@ func TestMergeCheck(t *testing.T) {
 		worker   Agent
 		unseen   string            // why the workers can't be seen
 		unbranch bool              // the branches haven't been read yet
+		asks     bool              // the task has an open question
+		unformed bool              // the project's ledger isn't migrated
 		settings map[string]string // over AUTO_REVIEWS=2, DEFAULT_BRANCH=main
 		parent   string            // the status of 020-parent, on branch agent/parent
 		reparent string            // 020-parent's status by the time the report is built, after the branches were read
-		recorded string            // a security review recorded through crew, in a project crew migrate brought up to date
+		recorded string            // a security review recorded through crew
 		want     string
 	}{
 		{name: "nothing in the way", want: "merge now"},
@@ -115,7 +120,9 @@ func TestMergeCheck(t *testing.T) {
 		{name: "high risk without its security review", fields: map[string]string{"risk": "high"}, want: "not yet: no security review yet"},
 		{name: "high risk with its security review recorded through crew only", fields: map[string]string{"risk": "high"}, recorded: "Nothing found.", want: "not yet: no security review yet"},
 		{name: "high risk with its security review", fields: map[string]string{"risk": "high"}, body: "## Evidence\n### Security review\nNothing found.\n\n## Automated reviews\n" + reviewed + "## Log\n", want: "merge now"},
-		{name: "open question", body: "## Open questions\n- [ ] Which way?\n\n## Automated reviews\n" + reviewed + "## Log\n", want: "not yet: 1 open question(s)"},
+		{name: "open question", asks: true, want: "not yet: 1 open question(s)"},
+		{name: "a question typed into the file by hand", body: "## Open questions\n- [ ] Which way?\n\n## Automated reviews\n" + reviewed + "## Log\n", want: "merge now"},
+		{name: "ledger not migrated, so its questions can't be read", unformed: true, want: "not yet: questions: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
 		{name: "review required", pr: func(p *gitHubPR) { p.ReviewDecision, p.MergeState = "REVIEW_REQUIRED", "BLOCKED" }, want: "not yet: review required"},
 		{name: "blocked on GitHub for a reason crew can't name", pr: func(p *gitHubPR) { p.MergeState = "BLOCKED" }, want: "not yet: blocked by a branch rule on GitHub"},
 		{name: "blocked on GitHub, with a reason crew names", pr: func(p *gitHubPR) { p.CI, p.MergeState = ciRunning, "BLOCKED" }, want: "not yet: CI running"},
@@ -160,9 +167,15 @@ func TestMergeCheck(t *testing.T) {
 			if tc.recorded != "" {
 				r := newRecord("crew record-security-review", nil)
 				r.Payload = &SecurityReview{Findings: tc.recorded}
-				if err := errors.Join(writeLedgerFormat(task.projectDir()), task.AddRecords(r)); err != nil {
+				if err := task.AddRecords(r); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tc.asks {
+				opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
+			}
+			if tc.unformed {
+				os.Remove(ledgerFormatPath(filepath.Join(dir, "projects", "p")))
 			}
 			if tc.parent != "" {
 				mergeTask(t, dir, "020-parent", map[string]string{"status": tc.parent, "base": "main", "branch": "agent/parent"}, "## Log\n")

@@ -641,6 +641,22 @@ func itemBody(ls []string) []string {
 	return body
 }
 
+// The words crew wrote before it kept question records, which only the
+// migration reads, to tell what each item and Log line was. crew still writes
+// some of them, for people, and may reword them: once a project is migrated,
+// its questions are records, and the migration never reads it again.
+const (
+	ciStillRedOn       = "CI is still red on "              // starts crew ci-fix's red CI item
+	nudgeQuestionStart = "Its worker's turn ended mid-task" // starts crew nudge's item for the lead
+	// recordedForTheUser ends the Log line crew feedback and crew ci-fix wrote
+	// when they put a question to the user: a collaborator's PR comment, or red
+	// CI past MAX_CI_FIXES.
+	recordedForTheUser = "recorded under Open questions for the user"
+	// handedOnToTheUser starts the Log line a goal lead wrote, with its why,
+	// when it left a question for the user; crew hand-on writes it since.
+	handedOnToTheUser = "For the user: "
+)
+
 // oldQuestionAsked is the question an item's words say it is, as crew wrote
 // them before it kept question records: a collaborator's comment starts with
 // their @login, crew ci-fix's with ciStillRedOn, and crew nudge's with
@@ -718,13 +734,6 @@ func userAsks(log []logEntry, questions []Item) []userAsk {
 func loggedWith(r Record, at time.Time) bool {
 	logged := asLogged(r.At)
 	return at.Equal(logged) || at.Equal(logged.Add(time.Minute))
-}
-
-// asLogged is the time t as a Log line written then reads: the clock time
-// where t was taken, to the minute. A record keeps its time zone, but a Log
-// line has none, so crew reads it in this machine's.
-func asLogged(t time.Time) time.Time {
-	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.Local)
 }
 
 // A handOn is a "For the user:" Log line: a goal lead left a question for the
@@ -823,4 +832,66 @@ func withMarkers(ls []string, olds []oldQuestion) []string {
 		}
 	}
 	return out
+}
+
+// workerAsks are a task's open questions from its worker, as crew goal
+// followup sent them to the goal lead before routed records: questions_routed
+// summed them, and keepRouted keeps that sum true while the migration marks
+// the items.
+type workerAsks struct {
+	text string   // the items' first lines without comments, which questions_routed sums
+	ids  []string // the IDs in the items' question markers; an item written before crew ask has none
+}
+
+// sum is the checksum questions_routed keeps of the questions sent.
+func (w workerAsks) sum() string { return fmt.Sprint(cksum([]byte(w.text + "\n"))) }
+
+// workerQuestions are the open questions from its worker in a task file's
+// lines: the unchecked items under Open questions, leaving out the two kinds
+// crew records there for the user: collaborators' PR comments from crew
+// feedback ("@login …"), and crew ci-fix's question once CI is still red past
+// MAX_CI_FIXES.
+func workerQuestions(ls []string) workerAsks {
+	var w workerAsks
+	var qs []string
+	written := sectionLines(ls, questionsHeading)
+	for i, l := range uncommented(written) {
+		_, redCI := ciLineHead(l, ciStillRedOn)
+		if !strings.HasPrefix(l, "- [ ]") || strings.HasPrefix(l, "- [ ] @") || redCI {
+			continue
+		}
+		qs = append(qs, l)
+		// The marker ends the item's first line, so when the item's words open
+		// a comment, uncommented drops the marker too: read it from the line as
+		// written, which uncommented keeps at the same index, and which may
+		// start with a comment.
+		if id := markedQuestion(strings.TrimRight(written[i], " \t")); id != "" {
+			w.ids = append(w.ids, id)
+		}
+	}
+	w.text = strings.Join(qs, "\n")
+	return w
+}
+
+// cksum is the POSIX cksum of b, the CRC crew has always recorded in
+// questions_routed.
+func cksum(b []byte) uint32 {
+	var crc uint32
+	add := func(c byte) {
+		crc ^= uint32(c) << 24
+		for range 8 {
+			if crc&0x80000000 != 0 {
+				crc = crc<<1 ^ 0x04C11DB7
+			} else {
+				crc <<= 1
+			}
+		}
+	}
+	for _, c := range b {
+		add(c)
+	}
+	for n := len(b); n > 0; n >>= 8 {
+		add(byte(n))
+	}
+	return ^crc
 }

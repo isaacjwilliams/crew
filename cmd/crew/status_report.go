@@ -55,18 +55,22 @@ type projectReport struct {
 // questions, PRs to review, and memory suggestions.
 type waitingOnUser struct {
 	Questions, PRs, MemorySuggestions int
+	QuestionsUnread                   error // why a task's questions couldn't be read, if one's couldn't
 	MemoryUnread                      error // why the suggestions couldn't be counted, if they couldn't
 }
 
 // waitingOf is one task's share of what waits on the user: 1 in Questions when
-// it has any open question, 1 in PRs when its PR is waiting, so a project's sum
-// counts tasks. A finished task's questions and PR wait on no one.
+// it has any open question, or why crew can't read its questions, and 1 in PRs
+// when its PR is waiting, so a project's sum counts tasks. A finished task's
+// questions and PR wait on no one.
 func waitingOf(t Task) waitingOnUser {
 	var w waitingOnUser
 	if t.Status().Finished() {
 		return w
 	}
-	if t.OpenQuestions() > 0 {
+	open, err := t.OpenQuestions()
+	w.QuestionsUnread = err
+	if len(open) > 0 {
 		w.Questions = 1
 	}
 	if t.Status() == PROpen {
@@ -92,7 +96,7 @@ const (
 func (r taskRow) asks() ask {
 	w := waitingOf(r.Task)
 	switch {
-	case w.Questions > 0 || r.Worker.State == "blocked":
+	case w.Questions > 0 || w.QuestionsUnread != nil || r.Worker.State == "blocked":
 		return asksAnswer
 	case w.PRs > 0 && r.Merge.now():
 		return asksMerge
@@ -122,6 +126,9 @@ func (w waitingOnUser) String() string {
 	var parts []string
 	if w.Questions > 0 {
 		parts = append(parts, fmt.Sprintf("%d task(s) with open questions", w.Questions))
+	}
+	if w.QuestionsUnread != nil {
+		parts = append(parts, "questions not counted: "+w.QuestionsUnread.Error())
 	}
 	if w.PRs > 0 {
 		parts = append(parts, fmt.Sprintf("%d PR(s) to review", w.PRs))
@@ -192,10 +199,11 @@ func (r taskRow) stack() []Task {
 	return tasks
 }
 
-// alwaysListed: the task, or one stacked on it, has open questions, which wait
-// on the user, or is waited on from another project, which only its row shows.
+// alwaysListed: the task, or one stacked on it, has open questions, or questions
+// crew can't read, which wait on the user, or is waited on from another project,
+// which only its row shows.
 func (r taskRow) alwaysListed() bool {
-	if r.Task.OpenQuestions() > 0 || r.WaitedOnElsewhere {
+	if r.Task.MayHaveOpenQuestions() || r.WaitedOnElsewhere {
 		return true
 	}
 	return slices.ContainsFunc(r.Kids, taskRow.alwaysListed)
@@ -385,6 +393,7 @@ func (s *statusView) waiting(project string, tasks []Task) waitingOnUser {
 		tw := waitingOf(t)
 		w.Questions += tw.Questions
 		w.PRs += tw.PRs
+		w.QuestionsUnread = cmp.Or(w.QuestionsUnread, tw.QuestionsUnread)
 	}
 	return w
 }
@@ -516,7 +525,7 @@ func (s *statusView) goalGroups(g Goal, tasks []Task) []taskGroup {
 			k = groupNext
 		case st == Ready:
 			k = groupReady
-		case st == Draft && t.OpenQuestions() > 0:
+		case st == Draft && t.MayHaveOpenQuestions():
 			k = groupParked
 		case st == Draft:
 			k = groupPlanning
@@ -658,12 +667,12 @@ func leavesStack(t, parent Task) bool {
 // folds: a draft outside a goal, and every draft stacked on it, has no open
 // question, nothing still to learn (no open item, and every spike finished) and
 // no task in another project waiting on it, so the plain text counts the stack
-// in one line rather than listing it. A draft
-// whose items can't be read doesn't fold, so its row can say why. It doesn't ask
-// learning: that names finished spikes too, which a row still shows but which
-// have nothing left to tell the draft.
+// in one line rather than listing it. A draft whose items or questions can't be
+// read doesn't fold, so its row can say why. It doesn't ask learning: that names
+// finished spikes too, which a row still shows but which have nothing left to
+// tell the draft.
 func (s *statusView) folds(t Task) bool {
-	if t.Status() != Draft || t.OpenQuestions() > 0 || s.waitedOnElsewhere(t) || s.hasUnfinishedSpike(t) {
+	if t.Status() != Draft || t.MayHaveOpenQuestions() || s.waitedOnElsewhere(t) || s.hasUnfinishedSpike(t) {
 		return false
 	}
 	if items, err := t.StillToLearn(); err != nil || openItems(items) > 0 {
@@ -848,8 +857,8 @@ func (s *statusView) prNotes(t Task) []wording {
 			notes = append(notes, standing(b.retarget, mustMoveSign))
 		}
 	}
-	if q := t.OpenQuestions(); q > 0 {
-		notes = append(notes, questionsNote(q))
+	if q := questionsNote(t); q != (wording{}) {
+		notes = append(notes, q)
 	}
 	return notes
 }
