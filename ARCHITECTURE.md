@@ -671,7 +671,7 @@ tests/run.sh            # lint + guard + crew-e2e + host; must pass before a cha
 
 Every suite runs in a fake `HOME` under `tests/.tmp/` with the stubs first on `PATH`, so the tests never start a model session or touch the real setup. The stubs include a `crew` that refuses every call, behind the `bin/` of the home a suite makes, so no `crew` but that home's can run; `make_home` refuses a copy of the repo that isn't a git checkout, and `isolate_home` clears every `CREW_` setting the caller had. CI runs every suite on each pull request and push to `main` (see `tests/README.md`). The shell suites run only on Linux: they use GNU and util-linux tools, and `/proc`. On macOS, `go test ./...` runs in CI, covering the logic both systems share. See `tests/README.md` for how to add cases.
 
-What the tests *can't* cover is the live Claude Code behaviour listed below. After changing anything that depends on it, do a smoke test with a tiny task.
+What the tests *can't* cover is how the outside tools behave. What crew assumes of them is below: when a tool changes, or crew misbehaves with one, start from the assumptions it touches.
 
 ## Assumptions about outside tools
 
