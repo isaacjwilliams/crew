@@ -13,6 +13,27 @@ import (
 	"unicode/utf8"
 )
 
+func init() {
+	addCommand("lead", cmdLead)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   100,
+		usage:   `crew lead [--project P] [claude options] ["<request>"]`,
+		text: `Talk to the lead, in a new session (lead -c
+continues the last one); bin/lead runs it`,
+	})
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   110,
+		usage:   `crew lead --hook`,
+		text: `From the lead's SessionStart and UserPromptSubmit
+hooks: tell the session what crew did since its
+previous prompt, and say when the lead's
+instructions or settings changed since it
+started (always exits 0)`,
+	})
+}
+
 // crew lead [--project P] [claude options] ["<request>"]: talk to the lead. Every
 // run starts a new session; the ledger, not the conversation, carries state
 // between them. `lead -c` continues the most recent lead conversation, and

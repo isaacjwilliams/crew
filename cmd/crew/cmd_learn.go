@@ -8,6 +8,17 @@ import (
 	"strings"
 )
 
+func init() {
+	addCommand("to-learn", cmdToLearn)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   30,
+		usage:   `crew to-learn TASK "<item>"`,
+		text: `Add something a draft's objective or gates rest
+on that nobody has checked yet; prints its ID`,
+	})
+}
+
 // crew to-learn TASK "<item>": adds something the draft's objective or gates
 // rest on that nobody has checked yet, as a record, and prints the item's ID.
 // crew ready refuses the draft until crew learned settles it.
@@ -44,6 +55,16 @@ func cmdToLearn(c *Crew, args []string) error {
 	c.commit("to-learn " + t.ID())
 	fmt.Println(r.ID)
 	return nil
+}
+
+func init() {
+	addCommand("learned", cmdLearned)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   40,
+		usage:   `crew learned TASK ITEM "<answer>"`,
+		text:    `Settle an item still to learn with its answer`,
+	})
 }
 
 // crew learned TASK ITEM "<answer>": settles a still-to-learn item with its
@@ -84,6 +105,18 @@ func cmdLearned(c *Crew, args []string) error {
 	c.commit("learned " + t.ID())
 	fmt.Printf("settled %s; %d item(s) still open\n", id, openItems(items)-1)
 	return nil
+}
+
+func init() {
+	addCommand("conclude", cmdConclude)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   80,
+		usage:   `crew conclude TASK "<conclusion>"`,
+		text: `Record a spike's conclusion, in a line, before
+its hand-over; the last one recorded stands
+(used by workers)`,
+	})
 }
 
 // crew conclude TASK "<conclusion>": records a spike's conclusion, in a line,

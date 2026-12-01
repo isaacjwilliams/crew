@@ -11,6 +11,19 @@ import (
 	"time"
 )
 
+func init() {
+	addCommand("propose", cmdPropose)
+	addHelp(helpEntry{
+		section: helpReview,
+		order:   40,
+		usage: `crew propose "<title>" [--why TEXT] [--revisit-when TEXT] [--source S]
+             [--project P]`,
+		text: `Write down an idea worth keeping as a proposal;
+prints its path. S is lead (the default), user,
+gardener, misses or worker:TASK`,
+	})
+}
+
 // crew propose "<title>" [--why TEXT] [--revisit-when TEXT] [--source S] [--project P]
 func cmdPropose(c *Crew, args []string) error {
 	const use = `crew propose "<title>" [--why TEXT] [--revisit-when TEXT] [--source S] [--project P]`
@@ -83,6 +96,17 @@ func (c *Crew) ledgerSource(s, proj string) (string, error) {
 	return "worker:" + (Doc{f}).ID(), nil
 }
 
+func init() {
+	addCommand("proposals", cmdProposals)
+	addHelp(helpEntry{
+		section: helpReview,
+		order:   50,
+		usage:   `crew proposals [--any-status] [--all|--project P]`,
+		text: `List open proposals (--any-status: every one),
+with who wrote each and when to revisit it`,
+	})
+}
+
 // crew proposals [--any-status] [--all|--project P]
 func cmdProposals(c *Crew, args []string) error {
 	anyStatus, all, p := false, false, ""
@@ -123,6 +147,16 @@ func cmdProposals(c *Crew, args []string) error {
 		}
 	}
 	return nil
+}
+
+func init() {
+	addCommand("promote", cmdPromote)
+	addHelp(helpEntry{
+		section: helpReview,
+		order:   60,
+		usage:   `crew promote PROPOSAL [--branch NAME]`,
+		text:    `Turn a proposal into a draft task`,
+	})
 }
 
 // crew promote PROPOSAL [--branch NAME]: a proposal becomes a draft task.

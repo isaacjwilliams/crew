@@ -52,6 +52,28 @@ func refuseIfPaused(p *Project) error {
 	return nil
 }
 
+func init() {
+	addCommand("pause", cmdPause)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   350,
+		usage:   `crew pause [--project P|--all] [--force]`,
+		text: `Stop the project's work without losing any:
+nothing new starts, sessions mid-turn are told to
+record where they are, and any still mid-turn
+after WRAP_UP_SECONDS are stopped. --force stops
+every session of the project now`,
+	})
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   360,
+		usage:   `crew pause --hook`,
+		text: `From a PostToolUse hook: tell a session crew
+started to wrap up once its project is paused
+(always exits 0)`,
+	})
+}
+
 // crew pause [--project P|--all] [--force] | crew pause --hook
 func cmdPause(c *Crew, args []string) error {
 	if len(args) == 1 && args[0] == "--hook" {
@@ -92,6 +114,17 @@ func cmdPause(c *Crew, args []string) error {
 	}
 	fmt.Println("'crew resume " + scopeFlag(scope) + "' lets the work go on")
 	return nil
+}
+
+func init() {
+	addCommand("resume", cmdResume)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   370,
+		usage:   `crew resume [--project P|--all]`,
+		text: `Let a paused project's work go on; the next tick
+follows up what the pause interrupted`,
+	})
 }
 
 // crew resume [--project P|--all]

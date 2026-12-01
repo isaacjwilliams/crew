@@ -12,6 +12,23 @@ import (
 // know, and neither touches the task file. Nothing decides from the records
 // yet: crew still reads the text (Task.AutomatedReviews).
 
+func init() {
+	addCommand("automated-review", cmdAutomatedReview)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   190,
+		usage: `crew automated-review TASK N FROM..HEAD --fork SHA --reviewers claude[,codex]
+    [--failed NAME[,NAME]] --findings K`,
+		text: `Record automated review N of the task's PR: the
+commits it read on the task's branch, the reviewers
+that ran it and those that failed, and how many
+findings it has; prints the heading its text goes
+under. N is the next review's number, or the last
+recorded one's, to record it again (used by
+pr-review)`,
+	})
+}
+
 // crew automated-review TASK N FROM..HEAD --fork SHA --reviewers NAME[,NAME]
 // [--failed NAME[,NAME]] --findings K: records review N, which read FROM..HEAD
 // of the task's branch and has K findings, and prints the heading its text goes
@@ -127,6 +144,18 @@ func branchRange(repo, branch, from, fork, head string) (fromID, forkID, headID 
 		return "", "", "", fail("the fork point %s doesn't come before %s on %s", fork, from, branch)
 	}
 	return ids[from], ids[fork], ids[head], nil
+}
+
+func init() {
+	addCommand("finding", cmdFinding)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   200,
+		usage:   `crew finding TASK SEVERITY "<title>" [--split | --flipped] [--pre-existing]`,
+		text: `Record the next finding of the task's newest
+automated review, at its agreed severity; prints
+its number, REVIEW.FINDING (used by pr-review)`,
+	})
 }
 
 // crew finding TASK SEVERITY "<title>" [--split | --flipped] [--pre-existing]:
