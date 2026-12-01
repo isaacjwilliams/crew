@@ -792,18 +792,21 @@ func (t Task) Conclusion() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("can't read %s's conclusion: %w", t.ID(), err)
 	}
-	if r, ok := lastConclusion(records); ok {
+	if r, ok := newest(records, concluded); ok {
 		return r.Concluded().Conclusion, nil
 	}
 	return "", nil
 }
 
-// lastConclusion is the concluded record that stands, if there is one: the last
-// one made. A merge of two clones' records may put a later one first, so it goes
-// by when each was made. That's to the second, and on a tie the later line wins.
-func lastConclusion(records []Record) (last Record, ok bool) {
+func concluded(r Record) bool { return r.Concluded() != nil }
+
+// newest is the last record made of those is picks, if there is one: where a
+// later record replaces an earlier one, it's the one that stands. A merge of
+// two clones' records may put a later one first, so it goes by when each was
+// made. That's to the second, and on a tie the later line wins.
+func newest(records []Record, is func(Record) bool) (last Record, ok bool) {
 	for _, r := range records {
-		if r.Concluded() != nil && !r.At.Before(last.At) {
+		if is(r) && !r.At.Before(last.At) {
 			last, ok = r, true
 		}
 	}
@@ -1447,7 +1450,7 @@ func (t Task) Evidence() Evidence {
 // templates/pr-body.md has them, and the lines under it, up to the next item.
 func PREvidence(body string) Evidence {
 	e := Evidence{}
-	evidence := section(splitLines(strings.ReplaceAll(body, "\r", "")), "## Evidence")
+	evidence := section(splitLines(strings.ReplaceAll(body, "\r", "")), evidenceHeading)
 	for _, entry := range splitEntries(evidence, func(l string) bool { n, _ := itemNumber(l); return n > 0 }) {
 		n, rest := itemNumber(entry.heading)
 		e[n] = evidenceItem(rest, entry.body())
@@ -1482,7 +1485,7 @@ func splitEntries(text string, starts func(string) bool) []evidenceEntry {
 // evidenceEntries is each "### " entry under ## Evidence that has something
 // under it.
 func (t Task) evidenceEntries() []evidenceEntry {
-	entries := splitEntries(t.Section("## Evidence"), func(l string) bool { return strings.HasPrefix(l, "### ") })
+	entries := splitEntries(t.Section(evidenceHeading), func(l string) bool { return strings.HasPrefix(l, "### ") })
 	return slices.DeleteFunc(entries, func(e evidenceEntry) bool { return len(e.lines) == 0 })
 }
 
@@ -1520,9 +1523,14 @@ func fenceOpening(l string) string {
 	return ""
 }
 
-// securityReview heads the entry under ## Evidence that records a high-risk
-// task's security review: what it found and what the worker did about it.
-const securityReview = "### Security review"
+const (
+	// evidenceHeading heads the section where a task's worker shows that the
+	// change works.
+	evidenceHeading = "## Evidence"
+	// securityReview heads the entry under ## Evidence that records a high-risk
+	// task's security review: what it found and what the worker did about it.
+	securityReview = "### Security review"
+)
 
 // SecurityReviewed: ## Evidence has a securityReview entry with something under
 // it, which a high-risk task needs before its hand-over. The entry isn't

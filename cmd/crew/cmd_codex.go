@@ -256,7 +256,9 @@ func (t tools) codexSignedIn() bool {
 // trust entries, so a repo's own `.codex/config.toml` isn't loaded, and
 // everything else in the user's home (plugins, skills, AGENTS.md, memories),
 // since a plugin can declare servers too. The sign-in and the rest of the
-// config, the model provider's among it, are the user's.
+// config, the model provider's among it, are the user's. A system-wide or
+// admin-managed Codex config (/etc/codex, MDM) isn't covered: Codex loads it
+// whatever the home.
 type reviewCodexHome struct {
 	dir, real string
 }

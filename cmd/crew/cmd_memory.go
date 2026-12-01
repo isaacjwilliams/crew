@@ -25,7 +25,8 @@ const memoryRule = "Where it disagrees with the code or the ledger, they win: su
 
 // hookOutputCap is the most of a hook's output that Claude Code adds to a
 // session's context, in characters. Past it, the session gets a file path and a
-// short preview, and isn't told to read the file.
+// short preview, and isn't told to read the file. lead.md and LEDGER.md keep
+// memory.md under 9,000 characters so it fits: change them with this.
 const hookOutputCap = 10000
 
 func init() {

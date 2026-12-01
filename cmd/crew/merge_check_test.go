@@ -94,6 +94,7 @@ func TestMergeCheck(t *testing.T) {
 		settings map[string]string // over AUTO_REVIEWS=2, DEFAULT_BRANCH=main
 		parent   string            // the status of 020-parent, on branch agent/parent
 		reparent string            // 020-parent's status by the time the report is built, after the branches were read
+		recorded string            // a security review recorded through crew
 		want     string
 	}{
 		{name: "nothing in the way", want: "merge now"},
@@ -117,6 +118,7 @@ func TestMergeCheck(t *testing.T) {
 		{name: "draft", pr: func(p *gitHubPR) { p.Draft = true }, want: "not yet: draft"},
 		{name: "changes requested", pr: func(p *gitHubPR) { p.ReviewDecision = "CHANGES_REQUESTED" }, want: "not yet: changes requested"},
 		{name: "high risk without its security review", fields: map[string]string{"risk": "high"}, want: "not yet: no security review yet"},
+		{name: "high risk with its security review recorded through crew only", fields: map[string]string{"risk": "high"}, recorded: "Nothing found.", want: "not yet: no security review yet"},
 		{name: "high risk with its security review", fields: map[string]string{"risk": "high"}, body: "## Evidence\n### Security review\nNothing found.\n\n## Automated reviews\n" + reviewed + "## Log\n", want: "merge now"},
 		{name: "open question", asks: true, want: "not yet: 1 open question(s)"},
 		{name: "a question typed into the file by hand", body: "## Open questions\n- [ ] Which way?\n\n## Automated reviews\n" + reviewed + "## Log\n", want: "merge now"},
@@ -162,6 +164,13 @@ func TestMergeCheck(t *testing.T) {
 			}
 			body := cmp.Or(tc.body, clearBody)
 			task := mergeTask(t, dir, "021-task", fields, body)
+			if tc.recorded != "" {
+				r := newRecord("crew record-security-review", nil)
+				r.Payload = &SecurityReview{Findings: tc.recorded}
+				if err := task.AddRecords(r); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.asks {
 				opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
 			}

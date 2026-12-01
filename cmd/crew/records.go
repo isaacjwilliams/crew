@@ -3,7 +3,9 @@ package main
 // Records are typed facts about a ledger file, kept beside it in its records
 // file: tasks/<id>.records.jsonl beside tasks/<id>.md, and
 // memory-suggestions.records.jsonl beside a project's memory-suggestions.md.
-// crew decides from them, never from the file's prose. Only crew commands write records, one JSON line
+// crew decides from the records of every kind it reads, never from the file's
+// prose. A new kind can be recorded before crew reads it, so its writers can
+// land before its readers. Only crew commands write records, one JSON line
 // each, appended under the ledger lock, and none is ever changed: a later fact
 // is a new record that names the one it follows. Two clones that each append
 // records merge without a conflict, since git's union driver keeps both sides'
@@ -138,7 +140,9 @@ func (d Doc) RecordsPath() string { return strings.TrimSuffix(d.Path, ".md") + "
 
 // Records are the file's records, oldest first, or none when it has no records
 // file. It fails on any line it can't read, naming the line, and when the
-// project's ledger isn't in the format this crew reads (ledgerFormat).
+// project's ledger isn't in the format this crew reads (ledgerFormat). A caller
+// passes that failure on, by refusing or by showing it on the task's row; it
+// never counts the records it could read.
 func (d Doc) Records() ([]Record, error) {
 	if err := checkLedgerFormat(d.projectDir()); err != nil {
 		return nil, err

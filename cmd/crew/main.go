@@ -51,6 +51,9 @@ func run(args []string) int {
 	if len(args) > 0 {
 		name, args = args[0], args[1:]
 	}
+	// These run before the home is read: the launcher checks a download with
+	// version, the guard must block edits whatever the home's settings say, and
+	// contract checks any repo, on a machine with no crew home.
 	switch name {
 	case "version":
 		fmt.Println(version)
