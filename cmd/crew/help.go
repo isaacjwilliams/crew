@@ -136,6 +136,19 @@ Tasks  (TASK = id, number like 7, unique substring, "#<pr-number>", or file path
                                    branch holds its parent's latest commit and its PR
                                    targets its base, and if not, give the commands
                                    that move them (used by workers)
+  crew automated-review TASK N FROM..HEAD --fork SHA --reviewers claude[,codex]
+      [--failed NAME[,NAME]] --findings K
+                                   Record automated review N of the task's PR: the
+                                   commits it read on the task's branch, the reviewers
+                                   that ran it and those that failed, and how many
+                                   findings it has; prints the heading its text goes
+                                   under. N is the next review's number, or the last
+                                   recorded one's, to record it again (used by
+                                   pr-review)
+  crew finding TASK SEVERITY "<title>" [--split | --flipped] [--pre-existing]
+                                   Record the next finding of the task's newest
+                                   automated review, at its agreed severity; prints
+                                   its number, REVIEW.FINDING (used by pr-review)
   crew reply TASK COMMENT_ID TEXT  Reply to a review comment, conversation comment or
                                    review summary on the task's PR (used by workers)
   crew react TASK eyes|rocket COMMENT_ID...

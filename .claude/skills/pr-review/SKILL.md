@@ -372,9 +372,28 @@ the record:
 
 ## 8. Record the review
 
-Append the review to the task file under `## Automated reviews`. If the file has no such section (a task created
-before it existed), add the heading just before `## Review rounds`. Number it one past the last `### Automated review`
-heading there.
+Record the review through crew first, then write it in the task file under the heading and numbers crew prints. Its
+number `<N>` is one past the last `### Automated review` heading in the task file, or 1 when there's none.
+
+1. Record the review: `crew automated-review <task> <N> <from sha>..<HEAD sha> --fork <fork sha> --reviewers claude --findings <count>`,
+   with `--reviewers claude,codex` when Codex ran, and `<count>` the number of findings you'll record. Add
+   `--failed claude`, `--failed codex` or `--failed claude,codex` for a reviewer that didn't report: one that failed
+   only in a round reported, so it isn't failed here. crew prints the review's heading.
+2. Record each finding, in the order you number them: `crew finding <task> "<severity>" "<title>"`, with the agreed
+   severity's own words (`must fix`, `withdrawn`, `disputed` and so on), and its labels as switches:
+   - `--split` for `split: held at <severity>, …`, with the severity it's held at;
+   - `--flipped` for `flipped: <severity>, was …`, with the severity it's held at now;
+   - `--pre-existing` for `pre-existing: <severity>`, with that severity, alone or with `--split`.
+
+   crew prints the finding's number, `<N>.<k>`: `<k>` is the number on its `####` heading.
+3. Append the review to the task file under `## Automated reviews`, under the heading crew printed. If the file has
+   no such section (a task created before it existed), add the heading just before `## Review rounds`.
+
+If crew refuses a command, it says why. When it says the ledger `isn't migrated`, this home hasn't run
+`crew migrate` yet: write the review in the task file alone, under a heading of your own with the time now. Otherwise
+correct the command and run it again, since a review crew hasn't recorded doesn't count. If this step stops before
+the review is in the task file, run it again from the start: the same `<N>` records the review anew, in place of what
+crew had recorded of it.
 
 **Every finding any reviewer raised goes in the record**, including the ones you disagree with, the ones withdrawn and
 the ones first raised in a round. You don't decide what is real; your verdict is annotation, not a filter.

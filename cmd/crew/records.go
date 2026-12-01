@@ -46,6 +46,9 @@ type Record struct {
 	Concluded *Concluded `json:"concluded,omitempty"`
 	Decided   *Decided   `json:"decided,omitempty"`
 	UserCheck *UserCheck `json:"user_check,omitempty"`
+
+	AutomatedReview *AutomatedReview `json:"automated_review,omitempty"`
+	Finding         *Finding         `json:"finding,omitempty"`
 }
 
 // ToLearn adds an item to a draft's Still to learn: something its objective or
@@ -217,8 +220,8 @@ func (d Doc) readRecords() ([]Record, error) {
 	}
 	// Checked once every line is in: a merge may put a record before the one it names.
 	for i, r := range records {
-		if item, what := r.follows(); what != "" && adds[item] != what {
-			verb := "settles"
+		if item, what := r.names(); what != "" && adds[item] != what {
+			verb := "names"
 			if r.HandedOn != nil {
 				verb = "hands on"
 			}
@@ -233,6 +236,7 @@ const (
 	kindToLearn    = "an item to learn"
 	kindSuggestion = "a memory suggestion"
 	kindQuestion   = "a question"
+	kindReview     = "an automated review"
 )
 
 // adds is the kind of item the record adds for a later record to settle, or ""
@@ -245,8 +249,24 @@ func (r Record) adds() string {
 		return kindSuggestion
 	case r.Question != nil:
 		return kindQuestion
+	case r.AutomatedReview != nil:
+		return kindReview
 	}
 	return ""
+}
+
+// names is the ID of the record this one names, and that record's kind: the
+// item it follows up, a finding's review, or the review a review replaces. It
+// covers every record follows does and more, so readRecords checks each name
+// with it. what is "" for a record that names none.
+func (r Record) names() (id, what string) {
+	switch {
+	case r.Finding != nil:
+		return r.Finding.Review, kindReview
+	case r.AutomatedReview != nil && r.AutomatedReview.Replaces != "":
+		return r.AutomatedReview.Replaces, kindReview
+	}
+	return r.follows()
 }
 
 // follows is the ID of the item the record follows up, and that item's kind;
@@ -346,7 +366,7 @@ func (r Record) check() error {
 		return errors.New("a record needs an id, an at and a by")
 	}
 	payloads := 0
-	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Answered != nil, r.Concluded != nil, r.Decided != nil, r.UserCheck != nil} {
+	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Answered != nil, r.Concluded != nil, r.Decided != nil, r.UserCheck != nil, r.AutomatedReview != nil, r.Finding != nil} {
 		if set {
 			payloads++
 		}
@@ -379,6 +399,10 @@ func (r Record) check() error {
 		return errors.New("a handed_on record needs its question and its why")
 	case r.Answered != nil && (r.Answered.Question == "" || strings.TrimSpace(r.Answered.Text) == ""):
 		return errors.New("an answered record needs its question and its text")
+	case r.AutomatedReview != nil:
+		return r.AutomatedReview.check()
+	case r.Finding != nil:
+		return r.Finding.check()
 	}
 	return nil
 }

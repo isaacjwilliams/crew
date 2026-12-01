@@ -89,6 +89,10 @@ var commands = map[string]func(*Crew, []string) error{
 	"tick":           cmdTick,
 	"pause":          cmdPause,
 	"resume":         cmdResume,
+
+	// The pr-review skill records each review through these.
+	"automated-review": cmdAutomatedReview,
+	"finding":          cmdFinding,
 }
 
 func main() {
@@ -162,21 +166,35 @@ func usage(text string) error { return fail("usage: %s", text) }
 // it fails with use rather than put the argument into the text. So the text can't
 // have a word that starts with "--".
 func parseText(args []string, flags map[string]*string, use string) (string, error) {
+	words, err := parseArgs(args, flags, nil, use)
+	return strings.Join(words, " "), err
+}
+
+// parseArgs reads the arguments of a command that takes words, flags and
+// switches, like crew finding: it sets each flag named in values to the
+// argument after it and each switch named in switches to true, and returns the
+// other arguments. An argument that starts with "--" but is neither, or a flag
+// with nothing after it, fails with use.
+func parseArgs(args []string, values map[string]*string, switches map[string]*bool, use string) ([]string, error) {
 	var words []string
 	for len(args) > 0 {
-		if flag := flags[args[0]]; flag != nil {
+		if flag := values[args[0]]; flag != nil {
 			if len(args) == 1 {
-				return "", fail("%s needs a value; usage: %s", args[0], use)
+				return nil, fail("%s needs a value; usage: %s", args[0], use)
 			}
 			*flag, args = args[1], args[2:]
 			continue
 		}
+		if on := switches[args[0]]; on != nil {
+			*on, args = true, args[1:]
+			continue
+		}
 		if strings.HasPrefix(args[0], "--") {
-			return "", fail("'%s' isn't an option here; usage: %s", args[0], use)
+			return nil, fail("'%s' isn't an option here; usage: %s", args[0], use)
 		}
 		words, args = append(words, args[0]), args[1:]
 	}
-	return strings.Join(words, " "), nil
+	return words, nil
 }
 
 func warn(format string, a ...any) {

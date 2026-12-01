@@ -77,7 +77,7 @@ func TestRecordsRefuseWhatTheyCantRead(t *testing.T) {
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","user_check":{"criterion":"one","why":""}}`:                          "a user_check record needs its criterion and its why",
 		`{"id":"bbbbbbbb","by":"crew x","to_learn":{"text":"Q"}}`:                                                                        "needs an id, an at and a by",
 		`{"id":"aaaaaaaa","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"}}`:                                            "already taken",
-		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","learned":{"item":"cccccccc","answer":"A"}}`:                         "settles cccccccc, which no line adds",
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","learned":{"item":"cccccccc","answer":"A"}}`:                         "names cccccccc, which no line adds",
 		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x","to_learn":{"text":"Q"}} {}`:                                         "more than one value",
 		`- [ ] typed by hand`: "not a record crew can read",
 		``:                    "not a record crew can read",
@@ -107,7 +107,7 @@ func TestQuestionRecordsRefuseWhatTheyCantRead(t *testing.T) {
 		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":" "}`:                                                "a question needs its text",
 		`"question":{"kind":"red-ci","asker":"crew","for":"user","text":"Q?"}`:                                              "the head it's about",
 		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":"Q?","head":"abc1234"}`:                              "the head it's about",
-		`"answered":{"question":"aaaaaaaa","text":"A"}`:                                                                     "settles aaaaaaaa, which no line adds as a question",
+		`"answered":{"question":"aaaaaaaa","text":"A"}`:                                                                     "names aaaaaaaa, which no line adds as a question",
 		`"answered":{"question":"cccccccc","text":""}`:                                                                      "needs its question and its text",
 		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":"Q?"},"answered":{"question":"aaaaaaaa","text":"A"}`: "not 2",
 	} {
