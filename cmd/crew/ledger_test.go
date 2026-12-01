@@ -237,16 +237,16 @@ func TestAutomatedReviews(t *testing.T) {
 	var outcomes [][]Outcome
 	var reported, clean []bool
 	var setAside []string
-	for i, r := range reviews {
+	for _, r := range reviews {
 		var found []Outcome
-		for k, f := range r.Findings {
+		for _, f := range r.Findings {
 			found = append(found, f.Outcome)
 			if f.SetAside() {
-				setAside = append(setAside, fmt.Sprintf("%d.%d", i+1, k+1))
+				setAside = append(setAside, fmt.Sprintf("%d.%d", r.Number, f.Number))
 			}
 		}
 		outcomes = append(outcomes, found)
-		reported = append(reported, r.ClaudeReported)
+		reported = append(reported, r.ClaudeReported())
 		clean = append(clean, r.Clean())
 	}
 	want := [][]Outcome{
@@ -274,17 +274,17 @@ func TestAutomatedReviews(t *testing.T) {
 }
 
 func TestReviewedRange(t *testing.T) {
-	for line, want := range map[string][2]string{
+	for line, want := range map[string][3]string{
 		// A review of the whole PR, in the record's form before 027 and after.
-		"`f1..h1`, 4 commits on `b` since `main` (fork point from the PR's base)": {"f1", "h1"},
-		"`f1..h1`, 4 commits on `b` since `main` (fork point `f1`)":               {"f1", "h1"},
+		"`f1..h1`, 4 commits on `b` since `main` (fork point from the PR's base)": {"f1", "f1", "h1"},
+		"`f1..h1`, 4 commits on `b` since `main` (fork point `f1`)":               {"f1", "f1", "h1"},
 		// A review of the commits since an earlier one names its fork point.
-		"`h1..h2`, 2 commits on `b` since review 1 (fork point `f1`)": {"f1", "h2"},
-		"not a range":     {"", ""},
-		"`h1`, 2 commits": {"", ""},
+		"`h1..h2`, 2 commits on `b` since review 1 (fork point `f1`)": {"h1", "f1", "h2"},
+		"not a range":     {"", "", ""},
+		"`h1`, 2 commits": {"", "", ""},
 	} {
-		if fork, head := reviewedRange(line); fork != want[0] || head != want[1] {
-			t.Errorf("reviewedRange(%q) = %q, %q; want %q, %q", line, fork, head, want[0], want[1])
+		if from, fork, head := reviewedRange(line); [3]string{from, fork, head} != want {
+			t.Errorf("reviewedRange(%q) = %q, %q, %q; want %q", line, from, fork, head, want)
 		}
 	}
 	task := "## Automated reviews\n### Automated review 1 — 2026-11-10 10:00\n\n- Range: `f1..h1`, 4 commits on `b` since `main` (fork point `f1`)\n" +
@@ -310,7 +310,7 @@ func TestCleanReadsTheSeverityHeld(t *testing.T) {
 		var f Finding
 		f.readSeverity(severity)
 		f.readOutcome("fixed in abc1234")
-		r := AutomatedReview{ClaudeReported: true, Findings: []Finding{f}}
+		r := AutomatedReview{Findings: []Finding{f}}
 		if r.Clean() != clean {
 			t.Errorf("a fix at %q: Clean = %v, want %v", severity, r.Clean(), clean)
 		}
