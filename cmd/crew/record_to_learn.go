@@ -5,8 +5,9 @@ import (
 	"strings"
 )
 
-// ToLearn adds an item to a draft's Still to learn: something its objective or
-// gates rest on that nobody has checked yet.
+// ToLearn, a to_learn record, adds an item to a draft's Still to learn:
+// something its objective or gates rest on that nobody has checked yet. crew
+// to-learn writes it.
 type ToLearn struct {
 	Text string `json:"text"`
 }

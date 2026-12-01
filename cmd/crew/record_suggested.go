@@ -5,8 +5,9 @@ import (
 	"strings"
 )
 
-// Suggested adds a fact suggested for the project's memory.md, which waits on
-// the user until Kept or Declined settles it.
+// Suggested, a suggested record, adds a fact suggested for the project's
+// memory.md, which waits on the user until Kept or Declined settles it. crew
+// remember writes it.
 type Suggested struct {
 	Fact   string `json:"fact"`
 	Why    string `json:"why"`

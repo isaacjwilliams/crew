@@ -5,7 +5,9 @@ import (
 	"strings"
 )
 
-// Answered settles a question, with what settled it.
+// Answered, an answered record, settles a question, with what settled it: its
+// answer, from crew answer, or the worker moving on, for a nudge question crew
+// settle settles.
 type Answered struct {
 	Question string `json:"question"` // the Question record's ID
 	Text     string `json:"text"`

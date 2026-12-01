@@ -2,8 +2,8 @@ package main
 
 import "errors"
 
-// Routed records that crew goal followup sent a question to the task's goal
-// lead. The question stays open.
+// Routed, a routed record, says crew goal followup sent a question to the
+// task's goal lead. The question stays open.
 type Routed struct {
 	Question string `json:"question"` // the Question record's ID
 }

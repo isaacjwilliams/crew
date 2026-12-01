@@ -2,7 +2,8 @@ package main
 
 import "errors"
 
-// Kept settles a suggestion the user kept for memory.md.
+// Kept, a kept record, settles a suggestion the user kept, once the lead has
+// written it into memory.md. crew keep writes it.
 type Kept struct {
 	Suggestion string `json:"suggestion"` // the Suggested record's ID
 }

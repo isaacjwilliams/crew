@@ -9,7 +9,8 @@ import (
 
 // An automated_review record is an AutomatedReview (ledger.go), as crew
 // automated-review records it: the text under ## Automated reviews reads to
-// the same type.
+// the same type. Replaces names the record of the same review that a
+// pr-review step 8 cut short recorded first.
 func init() { registerPayload("automated_review", &AutomatedReview{}) }
 
 const kindReview = "an automated review"

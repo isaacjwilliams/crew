@@ -72,6 +72,15 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - `## Log` stays the last section of task files.
   - A new front-matter key goes in `templates/task.md` and `LEDGER.md`.
   - A status is a value of `Status` or `GoalStatus` in `ledger.go`; a Go test checks they match `LEDGER.md`.
+  - **A new record kind** gets files of its own and changes no shared list, so two branches that each add one merge cleanly (see Records in `ARCHITECTURE.md`'s `crew` internals). It needs:
+    - `cmd/crew/record_<kind>.go`, holding:
+      - its payload type, whose doc comment says what the kind means and which command writes it;
+      - an `init` that registers it with `registerPayload`, and its `crew show` section with `registerView` if it has one;
+      - its `check`, and the `adds`, `names`, `settles` and `lines` methods its link to an item needs;
+      - its accessor, `func (r Record) <Kind>() *<Kind>`, for the code that decides from it;
+    - `cmd/crew/record_<kind>_test.go`, asserting each of its refusals with its full message.
+
+    No doc lists the kinds one by one, so it needs no line in `LEDGER.md` or `ARCHITECTURE.md`.
 - **Settings files** (`*.env`) are shell-style but parsed, not sourced (`env.go`): `KEY=value`, quotes, `$VAR`, `${VAR}` and a trailing `# comment`. Anything else is an error naming the file and line. Keep `config/defaults.env` and `templates/crew.env` within that.
 - **Safety boundaries**:
   - The lead, goal lead and implementer have no `tools:` allowlist, only `disallowedTools`, so they get whatever MCP servers their session has. Workers and goal leads run in the repo, so that's its `.mcp.json`. The lead runs in `lead/`, so it never gets a repo's servers. Every session gets your user-scope servers, and a project's sessions get the servers its `projects/<p>/mcp.json` declares (`cmd_mcp.go`): its workers and goal leads through `--mcp-config`, every lead through `lead/.mcp.json`, minus the other projects' for a lead on one project. Every lead starts those servers without asking, so the guard blocks every role, the lead's included, from editing a project's `mcp.json` or `mcp.local.json`; keep it that way. Never add project-specific tools to an agent file. Because they can spawn subagents, their guard hook (`bin/crew-guard`) lives in `lead/.claude/settings.json` and `config/worker-settings.json` as well as the frontmatter; keep both. Goal leads run with the lead's settings minus `agent`.

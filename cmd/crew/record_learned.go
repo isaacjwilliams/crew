@@ -5,7 +5,9 @@ import (
 	"strings"
 )
 
-// Learned settles a ToLearn item with its answer.
+// Learned, a learned record, settles a ToLearn item with its answer. crew
+// learned writes it. Two clones may each settle one item, and both answers
+// are kept.
 type Learned struct {
 	Item   string `json:"item"` // the ToLearn record's ID
 	Answer string `json:"answer"`

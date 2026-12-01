@@ -7,8 +7,9 @@ import (
 	"strings"
 )
 
-// A Question waits on someone: asked by its asker, of its kind, for the one who
-// answers it.
+// A Question, a question record, waits on someone: asked by its asker, of its
+// kind, for the one who answers it. The command that writes it depends on its
+// kind (below).
 type Question struct {
 	Kind  QuestionKind `json:"kind"`
 	Asker string       `json:"asker"` // a role (worker, lead, goal-lead or crew), or the collaborator whose comment it is, as @login

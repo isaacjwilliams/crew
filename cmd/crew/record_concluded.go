@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// Concluded records a spike's conclusion, its answer to its question, in a
-// line. A spike may record a better one before its hand-over, so the last one
-// stands.
+// Concluded, a concluded record, is a spike's conclusion, its answer to its
+// question, in a line. crew conclude writes it. A spike may record a better one
+// before its hand-over, so the last one stands.
 type Concluded struct {
 	Conclusion string `json:"conclusion"`
 }

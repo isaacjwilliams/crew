@@ -5,7 +5,8 @@ import (
 	"strings"
 )
 
-// Declined settles a suggestion the user turned down, with why.
+// Declined, a declined record, settles a suggestion the user turned down, with
+// why. crew decline writes it.
 type Declined struct {
 	Suggestion string `json:"suggestion"` // the Suggested record's ID
 	Reason     string `json:"reason"`

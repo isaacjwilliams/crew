@@ -6,8 +6,9 @@ import (
 	"strings"
 )
 
-// HandedOn leaves a question for the user, saying why: a goal lead hands on a
-// worker's question it won't answer itself. The question stays open.
+// HandedOn, a handed_on record, leaves a question for the user, saying why: a
+// goal lead hands on a worker's question it won't answer itself, with crew
+// hand-on. The question stays open.
 type HandedOn struct {
 	Question string `json:"question"` // the Question record's ID
 	Why      string `json:"why"`

@@ -977,7 +977,7 @@ func (t Task) NewestReview() int {
 // An automated review in the task's record: its number and when it was
 // recorded, from its heading, the commits it reviewed, the reviewers that ran it
 // and those that didn't report, and each finding. It is also the payload of an
-// automated_review record (cmd_automated_review.go), which holds the review
+// automated_review record (record_automated_review.go), which holds the review
 // without its findings: each is a record of its own. The text gives fewer
 // facts than the records: no reviewers but a failed Claude reviewer, and no
 // finding count.
