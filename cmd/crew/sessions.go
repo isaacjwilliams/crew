@@ -1051,8 +1051,8 @@ func readSettings(f string) (*object, error) {
 // sessionSettings is the --settings value of a session crew starts for project
 // p: settings, with CREW_PROJECT and CREW_HOME set in its env, so the session's
 // crew commands and hooks work on p in this home. It changes the settings it's
-// given, and is the last step in building them, so a project's own
-// worker-settings.json can't change these values. Every session crew starts for a project gets them this way, and never
+// given, and runs last, so a project's own worker-settings.json can't change
+// these. Every session crew starts for a project gets them this way, and never
 // through the environment crew runs claude with: a background session gets the
 // environment of Claude Code's daemon, which serves every project at once.
 // CREW_LEAD_FINGERPRINT is set empty for the same reason: a daemon a lead's own

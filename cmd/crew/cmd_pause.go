@@ -32,7 +32,7 @@ const pausedByUpgrade = "crew upgrade"
 const carryOn = "crew was paused while you were working. Carry on from where your Log says you stopped."
 
 // pauseMark is the file that says the project is paused. It has only front
-// matter: by (what paused it), at and host. Only Paused and PausedBy read it.
+// matter: by (what paused it), at and host.
 func (p *Project) pauseMark() Doc { return Doc{filepath.Join(p.Dir, "paused")} }
 
 // Paused: the project's work is paused, and no session may start for it.

@@ -538,8 +538,7 @@ func (e *evalRun) rerun(t Task, r AutomatedReview, base string) (string, error) 
 		return "", err
 	}
 	// The pr-review skill's prompt for the Claude reviewer, SKILL.md step 4;
-	// tests/guard.sh checks they match. --add-dir takes more than one value, so it
-	// never comes right before the prompt.
+	// tests/guard.sh checks they match.
 	prompt := fmt.Sprintf("Review `%s..HEAD` in `%s`. Use the scope exactly as given; don't widen it or reconstruct it. Follow the rubric at `%s` and the briefing at `%s`.",
 		r.Fork, e.checkout, e.tested.rubric, briefing)
 	cmd := e.c.claude("-p", "--agent", "reviewer", "--add-dir", e.logs, "--add-dir", filepath.Dir(e.tested.rubric),

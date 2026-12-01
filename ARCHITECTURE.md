@@ -98,11 +98,13 @@ crew never resumes a session whose process is still open and busy, and never sta
 
 `crew guard` checks the path of every Edit, Write and NotebookEdit call by the lead, goal leads, workers and the gardener. Its Contract says what it allows. It only ever errs toward blocking: when it can't work out where a path leads, it blocks.
 
-The hook is in two places. The agent file's hook runs only while that agent runs, so it doesn't guard a subagent's edits; the settings file's hook does, since settings hooks fire for subagents' tool calls too. The lead and the implementer can start any general subagent, because they have no `tools:` allowlist: an allowlist can name MCP servers only one by one, so it would hide every repo's servers or show one repo's to all. Their settings deny the crew's own agents, and the agent types no role uses. The agent file's copy stays for a session started without its settings file.
+The hook is in two places. The agent file's hook runs only while that agent runs, so it doesn't guard a subagent's edits. The settings file's hook does, since settings hooks fire for subagents' tool calls too. The agent file's copy stays for a session started without its settings file.
+
+The lead and the implementer have no `tools:` allowlist, so they can start any general subagent. An allowlist can name MCP servers only one by one, so it would hide every repo's servers or show one repo's to all. Their settings deny the crew's own agents, and the agent types no role uses.
 
 ### Bash: no sandbox
 
-No crew session runs in Claude Code's sandbox. It was tried and dropped. On Linux it gives sandboxed commands their own network, so test suites that need a local database or cache couldn't reach it. Exempting those commands depended on how the agent phrased them, and an exempt test runner runs code the worker wrote anyway, so little protection was left. Wrapping a worker in a sandbox of crew's own doesn't work either: `claude --bg` hands the session to Claude Code's daemon, so it isn't a child of the command crew runs.
+No crew session runs in Claude Code's sandbox. It was tried and dropped. On Linux it gives sandboxed commands their own network, so test suites that need a local database or cache couldn't reach it. Exempting those commands depended on how the agent phrased them. And an exempt test runner runs code the worker wrote, so little protection was left. Wrapping a worker in a sandbox of crew's own doesn't work either: `claude --bg` hands the session to Claude Code's daemon, so it isn't a child of the command crew runs.
 
 Bash is governed instead by the permission mode, which is auto for the lead and workers, as in your own sessions; by the `allow` and `deny` rules in the settings files; and by the agent prompts. The network is left open: a background session has nobody to answer a network prompt. The read-only roles run with no prompts and a read-only allow list, so any other command is denied. An allow rule's `*` goes after the subcommand, never before it: `Bash(git -C * show *)` would also approve `git -C . -c core.pager=<program> show`.
 

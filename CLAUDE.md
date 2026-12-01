@@ -2,7 +2,7 @@
 
 Source for a personal Claude Code agent setup: eight agent profiles (lead, goal-lead, implementer, casual-observer, brief-reviewer, reviewer, gardener, misses), the `pr-review` skill in `.claude/skills/`, the `crew` CLI (Go, in `cmd/crew/`) with its write guard, the `lead` command, fish completions, systemd units and their launchd twins for a Mac, and the lead's settings in `lead/`. This checkout becomes the public repo once the user publishes it. A person's *crew home* (`~/crew`) is a private copy of it, made by `crew setup`, which adds their ledger and pulls new versions from here with `crew upgrade`. Development happens here; a home only takes changes from upstream.
 
-Read the [design principles](ARCHITECTURE.md#design-principles) before any structural change. The rest of `ARCHITECTURE.md` says how the pieces fit together, the rules a change must keep across files, and the main flows; its [Where things are](ARCHITECTURE.md#where-things-are) says where the code, the docs and the tests keep each command, setting, format and agreement. `SETUP.md` is the user-facing guide; `tests/README.md` explains the test harness.
+Read the [design principles](ARCHITECTURE.md#design-principles) before any structural change. The rest of `ARCHITECTURE.md` says how the pieces fit together, the rules a change must keep across files, and the main flows; its [Where things are](ARCHITECTURE.md#where-things-are) says where the code, the docs and the tests keep each command, setting and format, and [Agreements between files](ARCHITECTURE.md#agreements-between-files) how each agreement is kept. `SETUP.md` is the user-facing guide; `tests/README.md` explains the test harness.
 
 ## What crew is for
 

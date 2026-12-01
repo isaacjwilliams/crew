@@ -237,7 +237,6 @@ func (c *Crew) runAgent(p *Project, wt, agent, doing, prompt string) error {
 	if err != nil {
 		return err
 	}
-	// --add-dir takes more than one value, so it never comes right before the prompt.
 	cmd := c.claude("-p", "--add-dir", c.Home, "--agent", agent, "--permission-mode", "acceptEdits",
 		"--permission-prompts", "none", "--max-turns", p.Settings["GARDENER_MAX_TURNS"],
 		"--settings", c.sessionSettings(settings, p), prompt)
