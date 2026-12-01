@@ -158,7 +158,7 @@ func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
 	var fresh []Question
 	var unfinished []Record
 	for _, q := range qs {
-		recorded := slices.DeleteFunc(slices.Clone(questions), func(i Item) bool { return *i.Question != q })
+		recorded := slices.DeleteFunc(slices.Clone(questions), func(i Item) bool { return *i.Question() != q })
 		switch {
 		case len(recorded) == 0:
 			fresh = append(fresh, q)

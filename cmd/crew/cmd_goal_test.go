@@ -79,8 +79,8 @@ func sentToGoalLead(t *testing.T, task Task) []string {
 	}
 	var ids []string
 	for _, r := range records {
-		if r.Routed != nil {
-			ids = append(ids, r.Routed.Question)
+		if r.Routed() != nil {
+			ids = append(ids, r.Routed().Question)
 		}
 	}
 	return ids
@@ -128,7 +128,7 @@ func TestGoalFollowupRecordsTheQuestionsItSent(t *testing.T) {
 	}
 	for _, q := range questions {
 		if !q.Open() {
-			t.Errorf("question %s (%s) was settled; sending it should leave it open", q.ID, q.Question.Kind)
+			t.Errorf("question %s (%s) was settled; sending it should leave it open", q.ID, q.Question().Kind)
 		}
 	}
 }

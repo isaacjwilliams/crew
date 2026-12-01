@@ -63,7 +63,7 @@ func cmdRemember(c *Crew, args []string) error {
 		}
 	}
 	r := newRecord("crew remember", records)
-	r.Suggested = &Suggested{Fact: fact, Why: why, Source: source}
+	r.Payload = &Suggested{Fact: fact, Why: why, Source: source}
 	if err := d.AddRecords(r); err != nil {
 		return err
 	}
@@ -80,7 +80,7 @@ func cmdKeep(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.settleSuggestion(proj, id, "keep", "kept", func(r *Record) { r.Kept = &Kept{Suggestion: id} })
+	return c.settleSuggestion(proj, id, "keep", "kept", func(r *Record) { r.Payload = &Kept{Suggestion: id} })
 }
 
 // crew decline ID --why TEXT [--project P]: settles a suggestion the user
@@ -95,7 +95,7 @@ func cmdDecline(c *Crew, args []string) error {
 	if why = oneLine(why); why == "" {
 		return fail("say why the user declined it: %s", use)
 	}
-	return c.settleSuggestion(proj, id, "decline", "declined", func(r *Record) { r.Declined = &Declined{Suggestion: id, Reason: why} })
+	return c.settleSuggestion(proj, id, "decline", "declined", func(r *Record) { r.Payload = &Declined{Suggestion: id, Reason: why} })
 }
 
 // settleSuggestion adds the record crew <verb> writes, with the payload settle
@@ -124,7 +124,7 @@ func (c *Crew) settleSuggestion(proj, id, verb, done string, settle func(*Record
 		return fail("%s has no memory suggestion %s (crew show memory-suggestions --project %s lists them)", proj, id, proj)
 	}
 	if !all[i].Open() {
-		return fail("%s is already settled: %s", id, settledLine(all[i].Settled[0]))
+		return fail("%s is already settled: %s", id, settledLine(all[i].Settled()[0]))
 	}
 	r := newRecord("crew "+verb, records)
 	settle(&r)
@@ -176,12 +176,7 @@ func (s Suggested) entry(day time.Time) string {
 
 // settledLine says how a kept or declined record settled its suggestion, and
 // when: "kept 2026-11-27 13:42 by crew keep".
-func settledLine(r Record) string {
-	if r.Declined != nil {
-		return "declined " + stamp(r) + ": " + r.Declined.Reason
-	}
-	return "kept " + stamp(r)
-}
+func settledLine(r Record) string { return r.Payload.(follower).lines(r)[0] }
 
 // suggestionLines are the suggestions as Markdown: a checkbox, ticked once the
 // suggestion is settled, its ID and its entry, and under it each record that
@@ -193,10 +188,8 @@ func suggestionLines(all []Item) []string {
 		if s.Open() {
 			box = "[ ]"
 		}
-		out = append(out, fmt.Sprintf("- %s %s %s", box, s.ID, s.Suggested.entry(s.At)))
-		for _, r := range s.Settled {
-			out = append(out, "  - "+settledLine(r))
-		}
+		out = append(out, fmt.Sprintf("- %s %s %s", box, s.ID, s.Suggested().entry(s.At)))
+		out = append(out, s.followUpLines()...)
 	}
 	return out
 }
