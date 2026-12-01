@@ -183,7 +183,10 @@ func cmdCIFix(c *Crew, args []string) error {
 	case st != PROpen:
 		return nothingToDo("%s is %s, and its CI is its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
 	}
-	if t.CIReported(head) {
+	switch reported, err := t.CIReported(head); {
+	case err != nil:
+		return fail("can't tell whether %s reports the red CI on %s already: %v", t.ID(), head, err)
+	case reported:
 		return nothingToDo("the red CI on %s is reported already", head)
 	}
 	checks := strings.Join(failed, ", ")
@@ -196,11 +199,11 @@ func cmdCIFix(c *Crew, args []string) error {
 		fmt.Printf("round %d recorded: CI failed on %s (%s); crew tick sends it to the worker\n", n, head, checks)
 	} else {
 		q := Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: head,
-			Text: fmt.Sprintf("%s%s after %d CI rounds the branch caused (MAX_CI_FIXES=%d): %s. Look at it yourself, or tell the worker to try again.", ciStillRedOn, head, fixes, maxFixes, checks)}
+			Text: fmt.Sprintf("CI is still red on %s after %d CI rounds the branch caused (MAX_CI_FIXES=%d): %s. Look at it yourself, or tell the worker to try again.", head, fixes, maxFixes, checks)}
 		if _, err := t.ask("crew ci-fix", q); err != nil {
 			return fail("%v", err)
 		}
-		t.Log(fmt.Sprintf("CI still red on %s after %d CI rounds the branch caused; %s", head, fixes, recordedForTheUser))
+		t.Log(fmt.Sprintf("CI still red on %s after %d CI rounds the branch caused; recorded under Open questions for the user", head, fixes))
 		fmt.Printf("CI is still red on %s after %d CI rounds the branch caused (MAX_CI_FIXES=%d); recorded under Open questions\n", head, fixes, maxFixes)
 	}
 	t.Touch()
@@ -270,8 +273,11 @@ func cmdCISummary(c *Crew, args []string) error {
 	if t.PR() == "" {
 		return fail("task has no PR")
 	}
-	if !t.CIReported(head) {
-		return fail("%s reports no red CI on %s (no '%s' or '%s' line names it)", t.ID(), head, strings.TrimSpace(ciFailedOn), strings.TrimSpace(ciStillRedOn))
+	switch reported, err := t.CIReported(head); {
+	case err != nil:
+		return fail("can't tell whether %s reports red CI on %s: %v", t.ID(), head, err)
+	case !reported:
+		return fail("%s reports no red CI on %s (no '%s' line or red CI question names it)", t.ID(), head, strings.TrimSpace(ciFailedOn))
 	}
 	p, err := c.loadProject(t.Project())
 	if err != nil {

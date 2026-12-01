@@ -176,7 +176,7 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 	}
 	// First, so the nudge and waiting-on-you rules below see a task whose worker
 	// moved on as the worker's, not as waiting on a settled question.
-	if t.NudgeQuestions() > 0 {
+	if open, _ := t.OpenQuestions(); len(ofKind(open, QuestionNudge)) > 0 {
 		if c.step(nil, "settle", t.Path) == 0 {
 			news.did(p.Name, "%s: its worker moved on; nudge question settled", id)
 		}
@@ -184,12 +184,12 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 	if t.PR() != "" && prMayHaveNewComments(t) {
 		// crew feedback reports what it recorded only in the task file, so compare
 		// before and after.
-		rounds, asked := t.Get("review_rounds"), t.OpenQuestions()
+		rounds, asked := t.Get("review_rounds"), openCount(t)
 		if c.step(nil, "feedback", t.Path) == 0 {
 			if now := t.Get("review_rounds"); now != rounds {
 				news.did(p.Name, "%s: review round %s recorded", id, now)
 			}
-			if n := t.OpenQuestions(); n != asked {
+			if n := openCount(t); n != asked {
 				news.did(p.Name, "%s: %d comment(s) from collaborators, for you", id, n-asked)
 			}
 		}
@@ -249,11 +249,11 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 		// The command runs in a process of its own; a question it adds for the
 		// lead lands in the task file, which t reads afresh. A command that fails
 		// counts as tried, so the task isn't marked waiting on the strength of it.
-		asked := t.OpenQuestions()
+		asked := openCount(t)
 		if c.step(nil, append([]string{send.command}, t.Path)...) != 0 {
 			return
 		}
-		if t.OpenQuestions() == asked {
+		if openCount(t) == asked {
 			news.did(p.Name, "%s: %s", id, send.sent)
 			return
 		}
@@ -264,11 +264,27 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 	}
 	// Read the status again: the task may have been merged or abandoned while
 	// the steps above waited on GitHub.
-	if st, waiting := t.Status(), t.OpenQuestions(); st.InFlight() && st != NeedsInput && waiting > 0 {
+	if st := t.Status(); !st.InFlight() || st == NeedsInput {
+		return
+	}
+	// A task whose questions can't be read may be waiting on the user, or not,
+	// so it's left as it is until they can be.
+	switch open, err := t.OpenQuestions(); {
+	case err != nil:
+		news.heldBack(p.Name, "%s: can't tell whether it waits on you: %v", id, err)
+	case len(open) > 0:
 		if c.step(nil, "set", t.Path, "status", string(NeedsInput)) == 0 {
-			news.did(p.Name, "%s: waiting on you (%d open question(s))", id, waiting)
+			news.did(p.Name, "%s: waiting on you (%d open question(s))", id, len(open))
 		}
 	}
+}
+
+// openCount is how many questions on the task are open, for tick to say what a
+// step it ran opened: none when crew can't read them, since a step can't open
+// one then either.
+func openCount(t Task) int {
+	open, _ := t.OpenQuestions()
+	return len(open)
 }
 
 // workerSend is what crew tick resumes a task's idle worker with: the crew
@@ -481,7 +497,7 @@ func (c *Crew) goalHasInput(g Goal) bool {
 		return true
 	}
 	for _, t := range c.goalTasks(g) {
-		if _, ok := unroutedQuestions(t); ok || unsentReport(t) {
+		if ids, _ := unroutedQuestions(t); len(ids) > 0 || unsentReport(t) {
 			return true
 		}
 	}

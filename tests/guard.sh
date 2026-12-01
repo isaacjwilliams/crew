@@ -279,7 +279,7 @@ check "implementer reads CI logs, reruns only failed jobs once and watches them 
 check "implementer names no CI service but GitHub Actions: for any other, the project says how" \
   "! grep -qiE 'semaphore|circleci|buildkite|jenkins|travis|gitlab|teamcity|drone' $A/implementer.md $C/worker-settings.json && grep -q 'For any other CI, read its logs the way the project.s AGENTS.md or memory says' $A/implementer.md"
 check "a red build comes to the implementer as a round's CI line, which it handles before the comments, with the shipped template" \
-  "awk '/^## Workflow: review rounds/ {w=1} w && /^4\\. If a round has a .CI failed on <sha>: <checks>. line/ && !c {c=NR} w && /^5\\. Address every comment/ && !a {a=NR} END {exit !(c && a && c < a)}' $A/implementer.md && grep -q 'fill in .templates/ci-comment.md.' $A/implementer.md && [[ -f $C/../templates/ci-comment.md ]] && grep -qF '\"- [ ] %s%s: %s\\n\\n\", ciFailedOn' <<<\"\$SRC\" && grep -qF 'ciFailedOn   = \"CI failed on \"' <<<\"\$SRC\""
+  "awk '/^## Workflow: review rounds/ {w=1} w && /^4\\. If a round has a .CI failed on <sha>: <checks>. line/ && !c {c=NR} w && /^5\\. Address every comment/ && !a {a=NR} END {exit !(c && a && c < a)}' $A/implementer.md && grep -q 'fill in .templates/ci-comment.md.' $A/implementer.md && [[ -f $C/../templates/ci-comment.md ]] && grep -qF '\"- [ ] %s%s: %s\\n\\n\", ciFailedOn' <<<\"\$SRC\" && grep -qF 'const ciFailedOn = \"CI failed on \"' <<<\"\$SRC\""
 check "a CI line the worker marks as not its branch's ends as lead.md quotes it, and the implementer marks it with ci-summary --not-the-branch" \
   "grep -qF 'const ciNotTheBranch = \" (the branch didn'\''t cause it)\"' <<<\"\$SRC\" && grep -qF 'rounds whose line ends \`(the branch didn'\''t cause it)\` don'\''t count' $A/lead.md && grep -qF 'crew ci-summary --not-the-branch <task> <sha> <file>' $A/implementer.md"
 check "a conflict with the base comes to the implementer as a round's line, which it handles first by merging the base in and pushing without force, then ticks" \
@@ -619,7 +619,7 @@ for h in "## Intake: turning a request into a brief" "### The brief standard" "#
   check "goal-lead reads lead.md's \"${h#\#* }\", which still exists" "grep -qxF '$h' $A/lead.md && grep -qF '\"${h#\#* }\"' $A/goal-lead.md"
 done
 check "goal-lead parks a question with crew ask, and hands one on to the user with crew hand-on, which logs the line lead.md expects" \
-  "grep -q 'ask each question with .crew ask <task> \"<question>\".' $A/goal-lead.md && grep -q 'hand it on with .crew hand-on <task> <id> \"<why>\".: crew logs .For the user: <why>.' $A/goal-lead.md && grep -q 'Log says \"For the user\"' $A/lead.md && grep -q 'Log(handedOnToTheUser + why)' $REPO_DIR/cmd/crew/cmd_question.go && grep -q 'const handedOnToTheUser = \"For the user: \"' $REPO_DIR/cmd/crew/ledger.go"
+  "grep -q 'ask each question with .crew ask <task> \"<question>\".' $A/goal-lead.md && grep -q 'hand it on with .crew hand-on <task> <id> \"<why>\".: crew logs .For the user: <why>.' $A/goal-lead.md && grep -q 'Log says \"For the user\"' $A/lead.md && grep -qF 't.Log(\"For the user: \" + why)' $REPO_DIR/cmd/crew/cmd_question.go"
 check "goal leads may read the installed lead.md without a prompt" "jq -e >/dev/null '.permissions.allow | index(\"Read(~/.claude/agents/lead.md)\")' $LS"
 check "goal-lead never dispatches; crew tick does" "grep -q 'Never .crew dispatch.: .crew tick. dispatches your ready tasks' $A/goal-lead.md"
 
