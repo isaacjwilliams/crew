@@ -308,7 +308,10 @@ func briefBefore(t Task, r AutomatedReview) ([]string, error) {
 		}
 	}
 	said, err := userWordsBefore(t, r)
-	return append(brief, said...), err
+	if err != nil {
+		return nil, err
+	}
+	return append(brief, said...), nil
 }
 
 // splitQuote splits text into its lines that are a quote, "> …", and the rest,

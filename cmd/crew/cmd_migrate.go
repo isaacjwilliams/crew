@@ -922,17 +922,23 @@ type oldDecision struct {
 	made time.Time // the date at its start, or the task's created without one
 }
 
+// callWho is who a mark of whose call a decision was can name.
+const callWho = `(user|lead|worker)`
+
 var (
 	// decisionDate is the date a decision's item starts with, and what parts
 	// it from the text: "2026-11-24 — ", "2026-11-24 10:00: ".
 	decisionDate = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2})?(?:\s*(?:—|–|-|:)\s*|\s+|$)`)
 	// callMark says whose call a decision was, in brackets: "(user)", or a
 	// variant, "(user chose this option)", "(worker, round 1)".
-	callMark       = `\((user|lead|worker)(?:[ ,;:][^()]*)?\)`
-	callAtStart    = regexp.MustCompile(`^` + callMark)
-	callAtLineEnd  = regexp.MustCompile(callMark + `\.?$`)
-	exactCallStart = regexp.MustCompile(`^\((user|lead|worker)\)(?:\s*(?:—|–|-|:)\s*|\s+)`)
-	exactCallEnd   = regexp.MustCompile(`\s*\((user|lead|worker)\)$`)
+	callMark      = `\(` + callWho + `(?:[ ,;:][^()]*)?\)`
+	callAtStart   = regexp.MustCompile(`^` + callMark)
+	callAtLineEnd = regexp.MustCompile(callMark + `\.?$`)
+	// exactCall is a mark that's exactly "(user)", "(lead)" or "(worker)": the
+	// text loses it, while a variant stays in the text, since its words say more.
+	exactCall      = `\(` + callWho + `\)`
+	exactCallStart = regexp.MustCompile(`^` + exactCall + `(?:\s*(?:—|–|-|:)\s*|\s+)`)
+	exactCallEnd   = regexp.MustCompile(`\s*` + exactCall + `$`)
 	// userCheckDecision is a decision of the user's that made a criterion
 	// theirs to check: "Criterion 5 is a user check: …".
 	userCheckDecision = regexp.MustCompile(`(?i)\bcriterion (\d+) is a user check\b`)
