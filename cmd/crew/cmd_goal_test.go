@@ -112,6 +112,15 @@ func TestGoalFollowupLeavesAHandedOnQuestionToTheUser(t *testing.T) {
 	}
 }
 
+// An item typed under Open questions by hand has no record, so it's no question
+// for the goal lead.
+func TestUnroutedQuestionsLeaveOutItemsTypedByHand(t *testing.T) {
+	task := learnTask(t, "---\nstatus: needs-input\ngoal: 001-g\n---\n## Open questions\n- [ ] Which way? A or B.\n\n## Log\n")
+	if ids, err := unroutedQuestions(task); len(ids) > 0 || err != nil {
+		t.Errorf("unroutedQuestions = %v, %v; want none", ids, err)
+	}
+}
+
 // Before crew migrate, crew can't read a task's questions, so it sends the goal
 // lead none of them, and says why. Once migrated, a question asked in the
 // window is sent, once.

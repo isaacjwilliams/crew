@@ -99,6 +99,12 @@ func TestStatsOfWaits(t *testing.T) {
 				elsewhere(handedOn("2026-11-10 10:00", "q0950")),
 			},
 			at("2026-11-10 13:00"), 0, 2 * time.Hour},
+		{"a goal task's Log lines that once said a question was put to the user start no wait without its records",
+			"---\ngoal: 001-g\n---\n## Log\n" +
+				"- 2026-11-10 09:00 — status → needs-input\n- 2026-11-10 09:30 — 1 collaborator comment(s) recorded under Open questions for the user\n" +
+				"- 2026-11-10 10:00 — CI still red on abc1234 after 2 CI rounds the branch caused; recorded under Open questions for the user\n" +
+				"- 2026-11-10 10:30 — For the user: which name?\n- 2026-11-10 12:00 — status → working\n- 2026-11-10 13:00 — status → merged\n",
+			nil, at("2026-11-10 13:00"), 0, 0},
 		{"an older task's waits end at the lines that changed its status without saying so",
 			"---\ngoal:\n---\n## Log\n" +
 				"- 2026-11-01 08:00 — marked ready\n- 2026-11-01 09:00 — dispatched: worker a\n" +

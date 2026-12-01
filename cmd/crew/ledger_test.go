@@ -744,11 +744,12 @@ func TestRecordCICause(t *testing.T) {
 }
 
 // Red CI on a head is reported when a review round's line names it, or when
-// crew ci-fix put it to the user in a red CI question.
+// crew ci-fix put it to the user in a red CI question. A line typed under Open
+// questions in its wording, as on ccc3333, reports nothing.
 func TestCIReported(t *testing.T) {
 	task := learnTask(t, reportsTask)
-	add(t, task, Record{Payload: &Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: "ccc3333", Text: "CI is still red on ccc3333."}})
-	for head, want := range map[string]bool{"aaa1111": true, "bbb2222": true, "ccc3333": true, "0000000": false, "9999999": false, "ddd4444": false} {
+	add(t, task, Record{Payload: &Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: "ddd4444", Text: "CI is still red on ddd4444."}})
+	for head, want := range map[string]bool{"aaa1111": true, "bbb2222": true, "ddd4444": true, "0000000": false, "9999999": false, "ccc3333": false, "eee5555": false} {
 		if got, err := task.CIReported(head); got != want || err != nil {
 			t.Errorf("CIReported(%s) = %v, %v; want %v", head, got, err, want)
 		}
@@ -1459,9 +1460,11 @@ func TestSettleNudgeQuestionsLeavesOthersOpen(t *testing.T) {
 
 // crew settle settles every open nudge question, whatever was done to its item
 // by hand: an item ticked or removed settles nothing. It ticks the items it
-// finds unticked.
-func TestSettleNudgeQuestionsSettlesWhatItsItemsSay(t *testing.T) {
-	task := learnTask(t, "---\nid: 1\nstatus: needs-input\n---\n## Open questions\n\n## Log\n")
+// finds unticked, and leaves an item typed by hand in a nudge's words, which
+// is no question, as it is.
+func TestSettleNudgeQuestionsSettlesEveryOpenOneWhateverItsItem(t *testing.T) {
+	typed := "- [ ] Its worker's turn ended mid-task again after a nudge, with no new commit (the branch is still at abc1234) and no change of status."
+	task := learnTask(t, "---\nid: 1\nstatus: needs-input\n---\n## Open questions\n"+typed+"\n\n## Log\n")
 	nudge := Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "Its worker's turn ended mid-task again after a nudge, with no new commit."}
 	rs, err := task.ask("test", nudge, nudge, nudge)
 	if err != nil {
@@ -1495,6 +1498,9 @@ func TestSettleNudgeQuestionsSettlesWhatItsItemsSay(t *testing.T) {
 	}
 	if want := "- [x] " + ticked.ID + "\n- [x] " + open.ID + "\n"; items != want {
 		t.Errorf("items after settling:\n%swant the one ticked by hand as it was, and the open one ticked:\n%s(removed: %s)", items, want, removed.ID)
+	}
+	if !slices.Contains(splitLines(contents(t, task.Doc)), typed) {
+		t.Errorf("the item typed by hand was changed:\n%s", contents(t, task.Doc))
 	}
 }
 
