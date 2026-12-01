@@ -387,8 +387,8 @@ func (r Record) check() error {
 		return r.Finding.check()
 	case r.Outcome != nil:
 		return r.Outcome.check()
-	case r.UserDecided != nil && (r.UserDecided.Finding == "" || strings.TrimSpace(r.UserDecided.Decision) == ""):
-		return errors.New("a user_decided record needs its finding and the user's decision")
+	case r.UserDecided != nil:
+		return r.UserDecided.check()
 	}
 	return nil
 }

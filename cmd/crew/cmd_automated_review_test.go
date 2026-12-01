@@ -682,12 +682,12 @@ func TestWorkerRecordsOutcomesAsTheTextGivesThem(t *testing.T) {
 		if got, want := decisionFacts(task), decisionFacts(old); got != want {
 			t.Errorf("%s, recorded through crew: %s\nwant, as written alone: %s", when, got, want)
 		}
-		text := task.AutomatedReviews()
-		got := reviewFacts(recordedOf(t, task))
-		if want := reviewFacts(text); !slices.Equal(got, want) {
+		recorded := recordedOf(t, task)
+		got := reviewFacts(recorded)
+		if want := reviewFacts(task.AutomatedReviews()); !slices.Equal(got, want) {
 			t.Errorf("%s, recorded:\n%s\nwant, as the text gives them:\n%s", when, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
-		if got := awaitingUser(recordedOf(t, task)); got != awaiting {
+		if got := awaitingUser(recorded); got != awaiting {
 			t.Errorf("%s, the records leave %d findings of the newest review for the user, want %d", when, got, awaiting)
 		}
 	}
