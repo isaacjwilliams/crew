@@ -593,7 +593,7 @@ var workerCommand = regexp.MustCompile("`(crew (outcome|user-decided(?: --undo)?
 var (
 	emptiesALine      = regexp.MustCompile("empty (?:its|the finding's|that finding's) (?:`- Outcome:` )?line")
 	correctsAnOutcome = "To correct an outcome, empty its `- Outcome:` line first"
-	resumesADecision  = "a finding whose `Outcome:` line doesn't end with the user's latest decision on it, or for a repeat on the finding it repeats, needs"
+	resumesADecision  = "a finding whose `Outcome:` line doesn't end with the user's latest decision on it (for a line `still open from review <N>`, on the finding it's still open from) needs"
 )
 
 // implementerMD is agents/implementer.md, as a worker reads it.
@@ -772,8 +772,10 @@ func TestWorkerRecordsOutcomesAsTheTextGivesThem(t *testing.T) {
 
 // A worker stopped before or after a record resumes from the finding's
 // Outcome line alone, as implementer.md's resume rule says: an empty line needs
-// its outcome, and a line whose decision isn't the user's latest (on the
-// finding a repeat repeats) needs that decision, or the one there taken back. That holds for first records and for
+// its outcome, and a line whose decision isn't the user's latest needs that
+// decision, or the one there taken back. A line still open from an earlier
+// finding takes the user's decision on that finding, so the worker records it
+// on both. That holds for first records and for
 // changes to a filled line: a corrected outcome, which implementer.md has the
 // worker empty the line for first, the user's change of mind, and a decision
 // taken back. Each stop is one the rule finds, and once resumed, the records
@@ -787,14 +789,15 @@ func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 	if !strings.Contains(md, resumesADecision) {
 		t.Errorf("implementer.md's resume rule doesn't say %q", resumesADecision)
 	}
-	// The user made no decision on 2.2: the worker records one there by mistake.
-	mistake := workerStep{"user-decided", "2.2", "take it"}
+	// The user made no decision on 1.1: the worker records one there by mistake.
+	mistake := workerStep{"user-decided", "1.1", "take it"}
 	steps := slices.Concat(reviewsForTheWorker(t, f, task, c), userDecidesB, []workerStep{
 		{"user-decided", "1.2", "take it"},      // the user's change of mind,
 		{"user-decided", "2.1", "take it"},      // and on 2.1, still open from 1.2
 		{"outcome", "1.3", "left for the user"}, // an outcome corrected
 		mistake,
-		{"user-decided --undo", "2.2", ""}, // and taken back
+		{"user-decided --undo", "1.1", ""}, // and taken back
+		{"user-decided", "2.2", "keep it"}, // the user's decision on a flipped finding
 	})
 	outcomes, decisions := map[string]string{}, map[string]string{}
 	for i, s := range steps {
@@ -843,8 +846,7 @@ func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 }
 
 // wantedLine is what a finding's Outcome line should say: the outcome the
-// worker recorded, and the user's latest decision on it, or on the finding it
-// repeats, if any.
+// worker recorded, and the user's latest decision on it, if any.
 type wantedLine struct{ outcome, decision string }
 
 func (w wantedLine) line() string {
