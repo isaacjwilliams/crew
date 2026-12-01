@@ -135,10 +135,17 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 	if len(m.InTheWay) == 0 && pr.MergeState == "BLOCKED" {
 		m.InTheWay = []wording{stripOnly("blocked by a branch rule on GitHub")}
 	}
-	if reviews := t.AutomatedReviews(); len(reviews) > 0 {
-		m.AwaitingUser = reviews[len(reviews)-1].AwaitingUser()
-	}
+	m.AwaitingUser = awaitingUser(t.AutomatedReviews())
 	return m
+}
+
+// awaitingUser counts the findings the newest of the reviews left for the user
+// that the user hasn't decided.
+func awaitingUser(reviews []AutomatedReview) int {
+	if len(reviews) == 0 {
+		return 0
+	}
+	return reviews[len(reviews)-1].AwaitingUser()
 }
 
 // prOf is t's PR as GitHub answered when crew status last asked, or else as
