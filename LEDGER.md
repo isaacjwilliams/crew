@@ -62,7 +62,7 @@ Only the machine named in `host` changes the ledger. On any other, `crew` reads 
 | `done` | a spike's conclusion is recorded (see Kinds of task) | `crew hand-over` |
 | `abandoned` | dropped | you or the lead via `crew set` |
 
-Every change of status, whichever command makes it, adds a `status` record, the task's status history (see [Records](#records)), and a line `status → <status>` to its Log (see Log); setting the status a task already has adds neither. A `crew log` line that reads like one adds nothing to the history. crew still reads the history from the Log's lines, not from the records. `crew show TASK` gives the records under `## Status history`, before the Log: each status, when, and the command that set it. In a project not yet migrated, each command that would change a status refuses before it starts, sends or resumes anything, naming `crew migrate`, and leaves the status as it was: `crew tick` goes on with its other steps, and tries again after the migration.
+Every change of status, whichever command makes it, adds a line `status → <status>` to the task's Log (see Log); setting the status a task already has adds none.
 
 "In flight" means `working`, `needs-input`, `addressing-feedback`, or `pr-open`. "Finished" means `merged`, `done` or `abandoned`; `crew cleanup --merged` and `crew tick` remove the worktree and local branch of a `merged` or `done` task. `MAX_WORKERS` caps how many worker sessions can be running at once, and a goal's `max_in_flight` caps how many of its tasks can be in flight at once (see Goals).
 
