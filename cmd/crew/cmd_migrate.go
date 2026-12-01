@@ -869,18 +869,30 @@ func migrateDecisions(t Task, comment []string) (decisions, checks int, err erro
 	found, rest := oldDecisions(sectionLines(ls, decisionsHeading), created)
 	var moved []Record
 	criteria := t.AcceptanceCriteria()
+	// A user check names its criterion by its first line, so it can't cover
+	// one that another criterion shares that line with.
+	userCheck := func(n int, at time.Time, why string) error {
+		if criterionNumber(criteria, criteria[n-1]) != n {
+			return fmt.Errorf("criterion %d is a user check, but another criterion has the same first line, \"%s\": reword one, so a user check can tell them apart, and run crew migrate again", n, criteria[n-1])
+		}
+		moved = append(moved, Record{At: at, Payload: &UserCheck{Criterion: criteria[n-1], Why: why}})
+		checks++
+		return nil
+	}
 	for _, d := range found {
 		moved = append(moved, Record{At: d.made, Payload: &d.Decided})
 		decisions++
 		if n := userCheckNamed(d); n >= 1 && n <= len(criteria) {
-			moved = append(moved, Record{At: d.made, Payload: &UserCheck{Criterion: criteria[n-1], Why: d.Text}})
-			checks++
+			if err := userCheck(n, d.made, d.Text); err != nil {
+				return 0, 0, err
+			}
 		}
 	}
-	for _, c := range criteria {
+	for i, c := range criteria {
 		if strings.HasPrefix(c, "User check:") {
-			moved = append(moved, Record{At: created, Payload: &UserCheck{Criterion: c, Why: `The brief started it "User check:".`}})
-			checks++
+			if err := userCheck(i+1, created, `The brief started it "User check:".`); err != nil {
+				return 0, 0, err
+			}
 		}
 	}
 	if createdErr != nil && slices.ContainsFunc(moved, func(r Record) bool { return r.At.IsZero() }) {
