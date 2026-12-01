@@ -12,7 +12,7 @@ import (
 // recorder is a home with one draft, testTask, whose criteria are "one"
 // (running over two lines), "two" and "three", and a decision typed under
 // Decisions. Its project's ledger is in the format given: ledgerFormat is a
-// migrated home, and an older one a home that upgraded but hasn't run crew
+// migrated one, and an older one is a home that upgraded but hasn't run crew
 // migrate.
 type recorder struct {
 	testCrew
