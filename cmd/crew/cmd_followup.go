@@ -209,11 +209,13 @@ func (c *Crew) followupRefusal(p *Project, t Task, as Agents, noted bool) error 
 	// A followup may move the task to its worker's turn, which it records. One
 	// that leaves the status as it is records nothing.
 	next, err := followupStatus(t, noted)
-	if err == nil && next != t.Status() {
-		err = t.canRecordStatus()
-	}
 	if err != nil {
-		return fail("not sending %s's worker anything, since crew can't record the status it moves to: %v", t.ID(), err)
+		return fail("not sending %s's worker anything, since crew can't tell which status it moves to: %v", t.ID(), err)
+	}
+	if next != t.Status() {
+		if err := t.canRecordStatus(); err != nil {
+			return fail("not sending %s's worker anything, since crew can't record the status it moves to: %v", t.ID(), err)
+		}
 	}
 	if err := refuseIfPaused(p); err != nil {
 		return err
