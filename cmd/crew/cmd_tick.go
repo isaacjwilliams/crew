@@ -1,6 +1,7 @@
 package main
 
-// crew tick is one pass over every project, doing what needs no decision: sync
+// crew tick is one pass over every project, or over one with --project, doing
+// what needs no decision: sync
 // with GitHub, record new PR comments and red CI on PRs handed to the user, send
 // review rounds and restacks to idle workers, nudge workers whose turn ended
 // mid-task, mark tasks that wait on the user, clean up those that delivered
@@ -33,9 +34,9 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   340,
-		usage:   `crew tick`,
-		text: `Do what needs no decision, across all projects:
-sync, record new PR comments, red CI and
+		usage:   `crew tick [--project P]`,
+		text: `Do what needs no decision, across all projects
+(or one): sync, record new PR comments, red CI and
 conflicts, send review rounds and restacks to
 idle workers, nudge workers whose turn ended
 mid-task, mark tasks waiting on you, clean up
@@ -51,8 +52,18 @@ func cmdTick(c *Crew, args []string) error {
 			return err
 		}
 	}
-	if len(args) > 0 {
-		return usage("crew tick")
+	// Every project unless --project says one: a bare tick never takes the default
+	// project (c.scope would), or a one-project lead's tick would leave the rest idle.
+	scope := ""
+	switch {
+	case len(args) == 0:
+	case len(args) == 2 && args[0] == "--project":
+		var err error
+		if scope, err = c.scope(args[1], false); err != nil {
+			return err
+		}
+	default:
+		return usage("crew tick [--project P]")
 	}
 	lock, err := flock(c.path(".crew-tick.lock"), 0)
 	if errors.Is(err, errLocked) {
@@ -62,11 +73,11 @@ func cmdTick(c *Crew, args []string) error {
 		return err
 	}
 	defer lock.Close()
-	news := &tickNews{c: c}
+	news := &tickNews{c: c, scope: scope}
 	// A machine that ran the crew, and finds on origin that another one does now,
 	// steps back and does nothing else.
 	if holder, taken := c.leaseTakenElsewhere(); taken {
-		return c.standDown(holder, news)
+		return c.standDown(holder, &tickNews{c: c}) // it holds nothing back, for any project
 	}
 	if err := c.requireHost(); err != nil {
 		return err
@@ -76,12 +87,16 @@ func cmdTick(c *Crew, args []string) error {
 	}
 	// Sync reports its own problems, a project it can't load among them, so its exit
 	// code is left unread: the rest of the tick goes by the ledger as sync left it.
-	c.step(nil, "sync", "--quiet", "--all")
+	if scope == "" {
+		c.step(nil, "sync", "--quiet", "--all")
+	} else {
+		c.step(nil, "sync", "--quiet", "--project", scope)
+	}
 	// So an edit to a project's mcp.json reaches the leads within a tick. It reports
 	// its own problems, which stop nothing else.
 	c.step(nil, "mcp", "sync")
 	as := c.agents()
-	for _, name := range c.projects("") {
+	for _, name := range c.projects(scope) {
 		p, err := c.loadProject(name)
 		if err != nil {
 			continue // sync has said why, and that it skipped it
@@ -97,7 +112,7 @@ func cmdTick(c *Crew, args []string) error {
 			c.tickGoal(p, g, as, paused, news)
 		}
 	}
-	c.dispatchReady(news)
+	c.dispatchReady(scope, news)
 	news.save()
 	c.pruneNews()
 	// A catch-all for background pushes that failed, or that a crash cut short.
@@ -349,7 +364,7 @@ func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *work
 }
 
 // dispatchReady dispatches the ready tasks tick dispatches (tickDispatches),
-// across every project but the paused ones, highest priority first and then in
+// across the scope's projects ("" for every one) but the paused ones, highest priority first and then in
 // ledger order. It's the tick's last step, so workers made busy by this tick's
 // review rounds and restacks count against MAX_WORKERS. A task waiting on other
 // tasks is skipped without running crew dispatch, which saves a process; one
@@ -359,9 +374,9 @@ func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *work
 // one can take minutes (worktree hooks) while the ledger is unlocked. That's
 // time enough for someone to dispatch it by hand, abandon its goal or withdraw
 // its go-ahead.
-func (c *Crew) dispatchReady(news *tickNews) {
+func (c *Crew) dispatchReady(scope string, news *tickNews) {
 	var ready []Task
-	for _, name := range c.projects("") {
+	for _, name := range c.projects(scope) {
 		// No clone here, say: sync named it, and the tick skipped it above.
 		p, err := c.loadProject(name)
 		if err != nil {
