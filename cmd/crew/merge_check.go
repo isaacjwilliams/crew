@@ -90,6 +90,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 	restack := branches.restack
 	retarget := s.branches.offBaseReason(t, pr.Base)
 	defaultBranch := s.settings["DEFAULT_BRANCH"]
+	questions := questionsNote(t)
 	// Every reason that holds is listed, even where one leads to another (a
 	// merged parent still the base both needs a restack and may conflict). The
 	// live view leaves to the strip what the PR's marks show.
@@ -123,7 +124,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		{pr.ReviewDecision == "CHANGES_REQUESTED", stripOnly("changes requested")},
 		{pr.ReviewDecision == "REVIEW_REQUIRED", stripOnly("review required")},
 		// Needs the user.
-		{t.OpenQuestions() > 0, questionsNote(t.OpenQuestions())},
+		{questions != (wording{}), questions},
 		{s.workersUnseen != "", stripOnly(s.workersUnseen)},
 	} {
 		if c.holds {

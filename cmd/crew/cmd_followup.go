@@ -481,7 +481,9 @@ func (c *Crew) launchRestack(p *Project) (launcher, error) {
 
 // startRestack starts a fresh session on restackModel to run note, a rebase or
 // a retarget, and makes it the task's worker. Resuming the worker's own
-// conversation would cost far more than the restack does, since it's long.
+// conversation would cost far more than the restack does, since it's long: a
+// median of 491k weighted tokens, measured on workers' restacks in November
+// 2026.
 //
 // It records what it sent as restack_sent (the commit to rebase onto) and
 // retarget_sent (the PR's new base), leaving out an empty one.
@@ -547,8 +549,9 @@ const stalledNote = "Your last turn ended while this task's status still says yo
 
 // stalled reports whether a task's worker a (nil when claude agents doesn't list
 // it) ended its turn by mistake. It did when:
-//   - the task is working or addressing-feedback, with no open question: a worker
-//     waiting on an answer would have asked one and set needs-input;
+//   - the task is working or addressing-feedback, with no open question, and
+//     crew can read its questions: a worker waiting on an answer would have
+//     asked one and set needs-input;
 //   - a is listed and not stopped: a stopped worker was stopped on purpose, by
 //     crew pause, say;
 //   - a isn't mid-turn, whatever other state claude agents gives it;
@@ -558,7 +561,7 @@ const stalledNote = "Your last turn ended while this task's status still says yo
 //   - its transcript has been quiet for stallAfter. A subagent's last notice is
 //     written to it, so the quiet starts no sooner.
 func stalled(t Task, a *Agent) bool {
-	if !t.Status().WorkersTurn() || t.OpenQuestions() > 0 {
+	if !t.Status().WorkersTurn() || t.MayHaveOpenQuestions() {
 		return false
 	}
 	if a == nil || a.State == "stopped" || a.busy() || a.Background.waiting() {
@@ -582,10 +585,10 @@ ask the lead if it stalls again (run by crew tick)`,
 // crew nudge TASK: resumes the worker of a stalled task (see stalled) with
 // stalledNote, and logs the nudge with its branch's head commit. When the task
 // stalls again with no new commit and no change of status since
-// (NudgedWithoutProgress), or its worktree isn't on this machine, it adds an
-// Open question for the lead instead, and crew tick's "waiting on you" rule makes
-// the task needs-input until crew settle settles the question. Exits 3 when the
-// task isn't stalled.
+// (NudgedWithoutProgress), or its worktree isn't on this machine, it asks the
+// lead a question instead, and crew tick's "waiting on you" rule makes the task
+// needs-input until crew settle settles the question. Exits 3 when the task
+// isn't stalled, and fails when crew can't read its questions.
 func cmdNudge(c *Crew, args []string) error {
 	for _, tool := range []string{"git", "claude"} {
 		if err := c.tools.need(tool); err != nil {
@@ -610,9 +613,15 @@ func cmdNudge(c *Crew, args []string) error {
 		return err
 	}
 	// Decided under the ledger lock, held until this command exits (followup
-	// takes it again at no cost), so two runs can't both act.
+	// takes it again at no cost), so two runs can't both act. The worker is
+	// read again here, so one resumed since crew tick looked isn't nudged.
 	if err := c.lock(); err != nil {
 		return err
+	}
+	// A worker waiting on an answer hasn't stalled, so crew doesn't nudge one
+	// whose questions it can't read.
+	if _, err := t.OpenQuestions(); err != nil {
+		return fail("can't tell whether %s waits on a question: %v", t.ID(), err)
 	}
 	worker := c.agents().find(t.WorkerJob())
 	if !stalled(t, worker) {
@@ -631,7 +640,7 @@ func cmdNudge(c *Crew, args []string) error {
 	// Making the worktree again can take minutes of a repo's hooks, and isn't
 	// a tick's to do: it's left to the lead.
 	if wt := t.Worktree(); !isDir(wt) {
-		return ask(fmt.Sprintf(nudgeQuestionStart+", but its worktree, %s, isn't on this machine, so crew didn't nudge it. To have a fresh worker carry on here, run `crew followup %s --fresh --note \"Carry on from where your Log says you stopped.\"`: it makes the worktree again.", wt, c.taskArg(t)),
+		return ask(fmt.Sprintf("Its worker's turn ended mid-task, but its worktree, %s, isn't on this machine, so crew didn't nudge it. To have a fresh worker carry on here, run `crew followup %s --fresh --note \"Carry on from where your Log says you stopped.\"`: it makes the worktree again.", wt, c.taskArg(t)),
 			nudgeWorktreeMissing+nudgeForLead)
 	}
 	sha, err := git(p.Repo(), "rev-parse", "--verify", "--quiet", "refs/heads/"+t.Branch()+"^{commit}")
@@ -640,7 +649,7 @@ func cmdNudge(c *Crew, args []string) error {
 	}
 	head := shortSHA(sha)
 	if t.NudgedWithoutProgress(head) {
-		return ask(fmt.Sprintf(nudgeQuestionStart+" again after a nudge, with no new commit (the branch is still at %s) and no change of status. Its last turn is in its transcript, %s. Answer it with `crew followup %s --note \"…\"`, or look into it yourself.", head, transcript(worker.SessionID), c.taskArg(t)),
+		return ask(fmt.Sprintf("Its worker's turn ended mid-task again after a nudge, with no new commit (the branch is still at %s) and no change of status. Its last turn is in its transcript, %s. Answer it with `crew followup %s --note \"…\"`, or look into it yourself.", head, transcript(worker.SessionID), c.taskArg(t)),
 			nudgeStalledAgain+head+nudgeForLead)
 	}
 	if _, err := c.followup(t, followupWith{stalled: true}); err != nil {
@@ -686,7 +695,10 @@ func cmdSettle(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	if t.NudgeQuestions() == 0 {
+	switch open, err := t.OpenQuestions(); {
+	case err != nil:
+		return fail("can't settle a nudge question on %s: %v", t.ID(), err)
+	case len(ofKind(open, QuestionNudge)) == 0:
 		return nothingToDo("%s has no open nudge question", t.ID())
 	}
 	// A branch that isn't in the repo has no new commit; the worker may still
@@ -705,7 +717,7 @@ func cmdSettle(c *Crew, args []string) error {
 	// The question was all the task waited on, so it goes back to the status it
 	// had before: its worker's turn, or pr-open when tick marked a handed-over
 	// task needs-input.
-	if t.Status() == NeedsInput && t.OpenQuestions() == 0 {
+	if t.Status() == NeedsInput && !t.MayHaveOpenQuestions() {
 		t.SetStatus(statusBeforeNeedsInput(t))
 	}
 	t.Log(nudgeSettled + by)

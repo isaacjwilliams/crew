@@ -624,8 +624,12 @@ func oldWayLine(outcome, decision string) string {
 
 // decisionFacts is what crew decides from a task's reviews: the merge check's
 // count of findings left for the user, and the automated-review stats.
-func decisionFacts(task Task) string {
-	s := statsOf(task, history{})
+func decisionFacts(t *testing.T, task Task) string {
+	t.Helper()
+	s, err := statsOf(task, history{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return fmt.Sprintf("merge check: %d left for the user; stats: %d reviews, clean after %d, %d fixed, %d set aside, %d left for the user",
 		awaitingUser(task.AutomatedReviews()), s.reviews, s.cleanAfter, s.fixed, s.setAside, s.leftForUser)
 }
@@ -669,7 +673,7 @@ func TestWorkerRecordsOutcomesAsTheTextGivesThem(t *testing.T) {
 	outcomes := map[string]string{}
 	compare := func(when string, awaiting int) {
 		t.Helper()
-		if got, want := decisionFacts(task), decisionFacts(old); got != want {
+		if got, want := decisionFacts(t, task), decisionFacts(t, old); got != want {
 			t.Errorf("%s, recorded through crew: %s\nwant, as written alone: %s", when, got, want)
 		}
 		recorded := recordedOf(t, task)
@@ -695,7 +699,7 @@ func TestWorkerRecordsOutcomesAsTheTextGivesThem(t *testing.T) {
 		setOutcomeLine(t, old, s.finding, oldWayLine(outcomes[s.finding], s.value))
 	}
 	compare("once the user decided b", 1)
-	if got, want := decisionFacts(task), "merge check: 1 left for the user; stats: 2 reviews, clean after 2, 1 fixed, 2 set aside, 2 left for the user"; got != want {
+	if got, want := decisionFacts(t, task), "merge check: 1 left for the user; stats: 2 reviews, clean after 2, 1 fixed, 2 set aside, 2 left for the user"; got != want {
 		t.Errorf("crew decides %q, want %q", got, want)
 	}
 }
