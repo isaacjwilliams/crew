@@ -56,7 +56,7 @@ func (r Record) Question() *Question { p, _ := r.Payload.(*Question); return p }
 // check says what's missing from a question or wrong with it. A collaborator's
 // comment is asked by its @login, and the rest by the roles askers gives; only
 // red CI names the commit it was red on.
-func (q Question) check() error {
+func (q *Question) check() error {
 	switch {
 	case !slices.Contains(questionKinds, q.Kind):
 		return fmt.Errorf("a question's kind is one of %v, not %q", questionKinds, q.Kind)

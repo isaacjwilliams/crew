@@ -17,7 +17,7 @@ func (r Record) Finding() *Finding { p, _ := r.Payload.(*Finding); return p }
 // go only with a severity a reviewer holds it at. Flipped goes alone, since a
 // flipped finding's severity line names only its severity now and before
 // (SKILL.md step 7 puts its other labels on its Verdict line).
-func (f Finding) check() error {
+func (f *Finding) check() error {
 	switch {
 	case f.Review == "" || f.Number < 1 || f.Title == "":
 		return errors.New("a finding record needs its review, its number and its title")
@@ -33,4 +33,4 @@ func (f Finding) check() error {
 	return nil
 }
 
-func (f Finding) names() link { return link{f.Review, kindReview, "names"} }
+func (f *Finding) names() link { return link{f.Review, kindReview, "names"} }
