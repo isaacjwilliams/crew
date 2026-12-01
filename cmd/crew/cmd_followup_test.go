@@ -610,3 +610,20 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundCommand(t *testing.T) {
 		}
 	}
 }
+
+// Before crew migrate, crew nudge can't read a task's questions, so it can't
+// tell whether the worker waits on an answer: it refuses, saying why, rather
+// than take the worker for stalled or for waiting.
+func TestNudgeRefusesBeforeMigrate(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.workers("done", false)
+	task := f.task(t)
+	if err := os.Remove(ledgerFormatPath(f.path("projects", "p"))); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdNudge(f.Crew, []string{task.ID()})
+	want := "can't tell whether 001-task waits on a question: p's ledger isn't migrated to this crew's records yet: run crew migrate"
+	if err == nil || err.Error() != want {
+		t.Errorf("nudge said %v, want %q", err, want)
+	}
+}
