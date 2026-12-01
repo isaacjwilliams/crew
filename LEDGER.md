@@ -214,6 +214,8 @@ A project's `ledger-format` says which records its ledger has. crew refuses to r
 
 A task's `## Decisions` holds one dated line per decision about the task: your answers and instructions, and the leads' and the worker's own calls. Each line ends with whose call it was: `(user)` when it records your own words or answer, otherwise `(lead)` or `(worker)`. Only a `(user)` line counts as yours: a worker's automated review gives its reviewer those lines as your decisions, and no others.
 
+`crew decide` can also record a decision as a record beside the task file, with its date and whose call it was, and `crew user-check` your agreement that a criterion is yours to check; `crew show` lists them with the section's lines. crew doesn't decide from these records yet: the lines typed under Decisions are what count.
+
 ## Evidence
 
 A task's `## Evidence`, just before `## Automated reviews`, is where its worker shows that the change works: one `### <n>. <the criterion> (on <sha>)` entry for each top-level item of `## Acceptance criteria`, in order, naming the commit it ran on and holding the command that shows it and its output (or, where only a look shows it, what the worker saw and how; or, for a user check, why it can't run there, then `To try:` and what to try). A user check is a criterion that starts `User check:`, or one a Decision of yours makes yours: `- <date> — Criterion <n> is a user check: <why> (user)`. `crew hand-over` refuses evidence that says any other check wasn't run. The worker records it before opening its PR, builds the PR body's Evidence from it, one `<n>. <the criterion> (on <sha>): …` item each, and records it again after any change to its own work.
