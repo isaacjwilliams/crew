@@ -1018,7 +1018,8 @@ func (r AutomatedReview) ClaudeReported() bool { return !slices.Contains(r.Faile
 // A finding of an automated review: its number in the review, the severity the
 // review agreed on and the labels on it, then what the worker did about it. It
 // is also the payload of a finding record, which holds what the review agreed
-// on and names the review's record; outcomes aren't recorded yet.
+// on and names the review's record. What the worker did, and the user's
+// decision, are records of their own (FindingOutcome, UserDecided).
 type Finding struct {
 	Review   string   `json:"review"` // the ID of its review's record
 	Number   int      `json:"number"`

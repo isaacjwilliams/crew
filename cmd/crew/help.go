@@ -143,6 +143,13 @@ Tasks  (TASK = id, number like 7, unique substring, "#<pr-number>", or file path
                                    Record the next finding of the task's newest
                                    automated review, at its agreed severity; prints
                                    its number, REVIEW.FINDING (used by pr-review)
+  crew outcome TASK REVIEW.FINDING "<outcome>"
+                                   Record what the worker did about a finding, in
+                                   the words of its Outcome line; prints the line
+                                   (used by workers)
+  crew user-decided TASK REVIEW.FINDING "<decision>"
+                                   Record the user's decision on a finding left for
+                                   them; prints its Outcome line (used by workers)
   crew reply TASK COMMENT_ID TEXT  Reply to a review comment, conversation comment or
                                    review summary on the task's PR (used by workers)
   crew react TASK eyes|rocket COMMENT_ID...

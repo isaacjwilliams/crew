@@ -87,9 +87,12 @@ var commands = map[string]func(*Crew, []string) error{
 	"pause":          cmdPause,
 	"resume":         cmdResume,
 
-	// The pr-review skill records each review through these.
+	// The pr-review skill records each review through these, and the worker
+	// what it did about each finding and what the user decided.
 	"automated-review": cmdAutomatedReview,
 	"finding":          cmdFinding,
+	"outcome":          cmdOutcome,
+	"user-decided":     cmdUserDecided,
 }
 
 func main() {

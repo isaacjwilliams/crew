@@ -47,6 +47,8 @@ type Record struct {
 
 	AutomatedReview *AutomatedReview `json:"automated_review,omitempty"`
 	Finding         *Finding         `json:"finding,omitempty"`
+	Outcome         *FindingOutcome  `json:"outcome,omitempty"`
+	UserDecided     *UserDecided     `json:"user_decided,omitempty"`
 }
 
 // ToLearn adds an item to a draft's Still to learn: something its objective or
@@ -215,6 +217,7 @@ const (
 	kindSuggestion = "a memory suggestion"
 	kindQuestion   = "a question"
 	kindReview     = "an automated review"
+	kindFinding    = "a finding"
 )
 
 // adds is the kind of item the record adds for a later record to settle, or ""
@@ -229,20 +232,27 @@ func (r Record) adds() string {
 		return kindQuestion
 	case r.AutomatedReview != nil:
 		return kindReview
+	case r.Finding != nil:
+		return kindFinding
 	}
 	return ""
 }
 
 // names is the ID of the record this one names, and that record's kind: the
-// item it follows up, a finding's review, or the review a review replaces. It
-// covers every record follows does and more, so readRecords checks each name
-// with it. what is "" for a record that names none.
+// item it follows up, a finding's review, the review a review replaces, or the
+// finding an outcome or the user's decision is about. It covers every record
+// follows does and more, so readRecords checks each name with it. what is ""
+// for a record that names none.
 func (r Record) names() (id, what string) {
 	switch {
 	case r.Finding != nil:
 		return r.Finding.Review, kindReview
 	case r.AutomatedReview != nil && r.AutomatedReview.Replaces != "":
 		return r.AutomatedReview.Replaces, kindReview
+	case r.Outcome != nil:
+		return r.Outcome.Finding, kindFinding
+	case r.UserDecided != nil:
+		return r.UserDecided.Finding, kindFinding
 	}
 	return r.follows()
 }
@@ -344,7 +354,7 @@ func (r Record) check() error {
 		return errors.New("a record needs an id, an at and a by")
 	}
 	payloads := 0
-	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Answered != nil, r.Concluded != nil, r.AutomatedReview != nil, r.Finding != nil} {
+	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Answered != nil, r.Concluded != nil, r.AutomatedReview != nil, r.Finding != nil, r.Outcome != nil, r.UserDecided != nil} {
 		if set {
 			payloads++
 		}
@@ -375,6 +385,10 @@ func (r Record) check() error {
 		return r.AutomatedReview.check()
 	case r.Finding != nil:
 		return r.Finding.check()
+	case r.Outcome != nil:
+		return r.Outcome.check()
+	case r.UserDecided != nil && (r.UserDecided.Finding == "" || strings.TrimSpace(r.UserDecided.Decision) == ""):
+		return errors.New("a user_decided record needs its finding and the user's decision")
 	}
 	return nil
 }

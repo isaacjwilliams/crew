@@ -56,22 +56,24 @@ func recordedOf(t *testing.T, task Task) []AutomatedReview {
 func reviewFacts(reviews []AutomatedReview) []string {
 	var lines []string
 	for _, r := range reviews {
-		lines = append(lines, fmt.Sprintf("review %d at %s, %s..%s (fork point %s), Claude reported %v, clean %v",
-			r.Number, r.At.Local().Format(logTime), r.From, r.Head, r.Fork, r.ClaudeReported(), r.Clean()))
+		lines = append(lines, fmt.Sprintf("review %d at %s, %s..%s (fork point %s), Claude reported %v, clean %v, awaiting the user %d",
+			r.Number, r.At.Local().Format(logTime), r.From, r.Head, r.Fork, r.ClaudeReported(), r.Clean(), r.AwaitingUser()))
 		for _, f := range r.Findings {
-			lines = append(lines, fmt.Sprintf("  %d.%d %s split %v flipped %v pre-existing %v must or should fix %v",
-				r.Number, f.Number, f.Severity, f.Split, f.Flipped, f.PreExisting, f.mustOrShouldFix()))
+			lines = append(lines, fmt.Sprintf("  %d.%d %s split %v flipped %v pre-existing %v must or should fix %v: %q, still open from %d, decided %v, set aside %v",
+				r.Number, f.Number, f.Severity, f.Split, f.Flipped, f.PreExisting, f.mustOrShouldFix(), f.Outcome, f.StillOpenFrom, f.Decided, f.SetAside()))
 		}
 	}
 	return lines
 }
 
-// withOutcomesOf gives each recorded finding the outcome the text gives it:
-// crew doesn't record outcomes yet, and a review's Clean rests on them.
+// withOutcomesOf gives each recorded finding the outcome the text gives it, for
+// a review recorded as the skill records it: the worker records outcomes, after
+// the skill, and a review's Clean rests on them.
 func withOutcomesOf(text, recorded []AutomatedReview) []AutomatedReview {
 	for i := range min(len(text), len(recorded)) {
 		for j := range min(len(text[i].Findings), len(recorded[i].Findings)) {
-			recorded[i].Findings[j].Outcome = text[i].Findings[j].Outcome
+			f, from := &recorded[i].Findings[j], text[i].Findings[j]
+			f.Outcome, f.StillOpenFrom, f.Decided = from.Outcome, from.StillOpenFrom, from.Decided
 		}
 	}
 	return recorded
@@ -80,22 +82,49 @@ func withOutcomesOf(text, recorded []AutomatedReview) []AutomatedReview {
 // reviewHeading matches the heading of an automated review in reviewedTask.
 var reviewHeading = regexp.MustCompile(`### Automated review (\d+) — [^\n]*\n`)
 
-// reviewedTask's reviews, recorded through crew, read back with the values the
-// text gives once the skill writes it under crew's headings, with the commits
-// each review read.
+// decidedReviewedTask is reviewedTask once the user decided two of the
+// findings review 3 left for them, and a fifth review repeated two of them:
+// the repeat of the one the user decided is decided too.
+var decidedReviewedTask = strings.NewReplacer(
+	"- Outcome: left for the user\n", "- Outcome: left for the user; decided by the user: no change\n",
+	"- Outcome: left for the user: pre-existing, proposal 013-h.md\n", "- Outcome: left for the user: pre-existing, proposal 013-h.md; decided by the user: take it, fixed in fed4321\n",
+	"## Review rounds", "### Automated review 5 — 2026-11-12 09:00\n\n- Reviewers: Claude reviewer\n\n"+
+		"#### 1. [must fix] g — `g.go:7`\n- Earlier: repeat of review 3 #1\n- Agreed severity: disputed\n- Outcome: left for the user: still open from review 3; decided by the user: no change\n\n"+
+		"#### 2. [must fix] i — `i.go:9`\n- Earlier: repeat of review 3 #3\n- Agreed severity: must fix\n- Outcome: left for the user: still open from review 3\n\n"+
+		"## Review rounds",
+).Replace(reviewedTask)
+
+// decidedReviewedTask's reviews, recorded through crew with their findings'
+// outcomes and the user's decisions, read back with the values the text gives
+// once the skill and the worker write it in the lines crew prints, with the
+// commits each review read.
 func TestRecordedReviewsReadBackAsTheText(t *testing.T) {
 	f, task, c := reviewCrew(t)
-	type finding struct{ severity, title, labels string }
+	type finding struct{ severity, title, labels, outcome, decision string }
 	headings := map[string]string{}
 	for _, r := range []struct {
 		from, head int
 		failed     string
 		findings   []finding
 	}{
-		{0, 1, "", []finding{{"must fix", "a", ""}, {"should fix", "b", "--split --pre-existing"}, {"nitpick", "c", ""}, {"fix later", "d", ""}}},
-		{1, 2, "claude", []finding{{"nitpick", "e", ""}, {"withdrawn", "f", ""}}},
-		{2, 3, "codex", []finding{{"disputed", "g", ""}, {"must fix", "h", "--pre-existing"}, {"must fix", "i", "--flipped"}, {"nitpick", "j", ""}}},
+		{0, 1, "", []finding{
+			{"must fix", "a", "", "fixed in abc1234", ""},
+			{"should fix", "b", "--split --pre-existing", "not a defect: `b.go:2` checks it first", ""},
+			{"nitpick", "c", "", "recorded", ""},
+			{"fix later", "d", "", "proposal 012-d.md", ""},
+		}},
+		{1, 2, "claude", []finding{{"nitpick", "e", "", "fixed in def5678", ""}, {"withdrawn", "f", "", "withdrawn in round 1", ""}}},
+		{2, 3, "codex", []finding{
+			{"disputed", "g", "", "left for the user", "no change"},
+			{"must fix", "h", "--pre-existing", "left for the user: pre-existing, proposal 013-h.md", "take it, fixed in fed4321"},
+			{"must fix", "i", "--flipped", "left for the user: verdict changed since review 2", ""},
+			{"nitpick", "j", "", "", ""},
+		}},
 		{3, 4, "", nil},
+		{0, 4, "", []finding{
+			{"disputed", "g", "", "left for the user: still open from review 3", "no change"},
+			{"must fix", "i", "", "left for the user: still open from review 3", ""},
+		}},
 	} {
 		n := fmt.Sprint(len(headings) + 1)
 		args := []string{"automated-review", testTask, n, c[r.from] + ".." + c[r.head], "--fork", c[0],
@@ -111,18 +140,36 @@ func TestRecordedReviewsReadBackAsTheText(t *testing.T) {
 				t.Errorf("crew finding printed %q, want %q", got, want)
 			}
 		}
+		for i, fd := range r.findings {
+			name := fmt.Sprintf("%s.%d", n, i+1)
+			if fd.outcome == "" {
+				continue
+			}
+			line := crewPrints(t, f.Crew, "outcome", testTask, name, fd.outcome)
+			if fd.decision != "" {
+				line = crewPrints(t, f.Crew, "user-decided", testTask, name, fd.decision)
+			}
+			if !strings.Contains(decidedReviewedTask, line+"\n") {
+				t.Errorf("finding %s's line, %q, isn't the one the text has", name, line)
+			}
+		}
 	}
-	written := reviewHeading.ReplaceAllStringFunc(reviewedTask, func(h string) string {
+	written := reviewHeading.ReplaceAllStringFunc(decidedReviewedTask, func(h string) string {
 		return headings[reviewHeading.FindStringSubmatch(h)[1]]
 	})
 	text := Task{docWith(t, written)}.AutomatedReviews()
 
-	got := reviewFacts(withOutcomesOf(text, recordedOf(t, task)))
+	got := reviewFacts(recordedOf(t, task))
 	if want := reviewFacts(text); !slices.Equal(got, want) {
 		t.Errorf("recorded:\n%s\nwant, as the text gives them:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if len(got) != 4+10 {
-		t.Errorf("read back %d reviews and findings, want 4 and 10", len(got))
+	if len(got) != 5+12 {
+		t.Errorf("read back %d reviews and findings, want 5 and 12", len(got))
+	}
+	// Review 3 waits on the user for the flipped finding alone, and review 5
+	// for its repeat.
+	if got := []int{text[2].AwaitingUser(), text[4].AwaitingUser()}; !slices.Equal(got, []int{1, 1}) {
+		t.Errorf("reviews 3 and 5 await the user on %v findings, want 1 each", got)
 	}
 }
 
@@ -142,6 +189,43 @@ func refuses(t *testing.T, f testCrew, task Task, want string, args ...string) {
 	if after := gitOut(t, f.Home, "rev-parse", "HEAD"); after != head {
 		t.Errorf("crew %s committed to the ledger", strings.Join(args, " "))
 	}
+}
+
+// crew outcome and crew user-decided refuse what crew doesn't know, a finding
+// it hasn't recorded, and a second outcome or decision in other words.
+func TestOutcomeAndDecisionRefusals(t *testing.T) {
+	f, task, c := reviewCrew(t)
+	crewPrints(t, f.Crew, "automated-review", testTask, "1", c[0]+".."+c[1], "--fork", c[0], "--reviewers", "claude", "--findings", "2")
+	crewPrints(t, f.Crew, "finding", testTask, "disputed", "a")
+	crewPrints(t, f.Crew, "finding", testTask, "nitpick", "b")
+	crewPrints(t, f.Crew, "automated-review", testTask, "2", c[1]+".."+c[2], "--fork", c[0], "--reviewers", "claude", "--findings", "1")
+	crewPrints(t, f.Crew, "finding", testTask, "disputed", "a")
+
+	for _, r := range []struct{ name, finding, outcome, want string }{
+		{"a misspelled kind", "1.1", "left for user", "'left for user' doesn't start with an outcome crew knows"},
+		{"no kind", "1.1", "acted on at nitpick: fixed in abc1234", "doesn't start with an outcome crew knows"},
+		{"a repeat with no review", "2.1", "left for the user: still open from review", "needs the number of the review it's still open from"},
+		{"a repeat of a later review", "1.1", "left for the user: still open from review 2", "can only be still open from a review before 1"},
+		{"the user's decision", "1.1", "left for the user; decided by the user: no change", "with crew user-decided"},
+		{"a finding not recorded", "1.3", "recorded", "review 1 of " + testTask + " has no finding 3 recorded: it has 2"},
+		{"a review not recorded", "3.1", "recorded", "has no automated review 3 recorded"},
+		{"no finding named", "1", "recorded", "give the finding as REVIEW.FINDING"},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			refuses(t, f, task, r.want, "outcome", testTask, r.finding, r.outcome)
+		})
+	}
+	refuses(t, f, task, "finding 1.1 has no outcome recorded: record the one on its Outcome line first, with crew outcome "+testTask+" 1.1",
+		"user-decided", testTask, "1.1", "no change")
+	refuses(t, f, task, "review 1 of "+testTask+" has no finding 3 recorded", "user-decided", testTask, "1.3", "no change")
+
+	crewPrints(t, f.Crew, "outcome", testTask, "1.1", "left for the user")
+	crewPrints(t, f.Crew, "outcome", testTask, "1.2", "recorded")
+	refuses(t, f, task, "finding 1.1 already has its outcome, recorded", "outcome", testTask, "1.1", "left for the user: its fix is big")
+	refuses(t, f, task, "Its line is\n- Outcome: left for the user", "outcome", testTask, "1.1", "left for the user: its fix is big")
+	refuses(t, f, task, "finding 1.2 wasn't left for the user: its outcome is 'recorded'", "user-decided", testTask, "1.2", "no change")
+	crewPrints(t, f.Crew, "user-decided", testTask, "1.1", "no change")
+	refuses(t, f, task, "Its line is\n- Outcome: left for the user; decided by the user: no change", "user-decided", testTask, "1.1", "take it")
 }
 
 func TestFindingRefusesAnUnknownSeverity(t *testing.T) {
