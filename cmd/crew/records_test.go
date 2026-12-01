@@ -153,8 +153,8 @@ func TestStillToLearnReadsRecordsAlone(t *testing.T) {
 	}
 }
 
-// crew's own questions are records, each with its item under Open questions,
-// which crew still counts until it decides from the records.
+// crew's own questions are records, each with its item under Open questions
+// for people reading the file.
 func TestAskRecordsEachQuestionWithItsItem(t *testing.T) {
 	task := learnTask(t, "## Open questions\n- [ ] Typed by hand?\n\n## Log\n")
 	rs, err := task.ask("test",
@@ -183,9 +183,6 @@ func TestAskRecordsEachQuestionWithItsItem(t *testing.T) {
 	if got := strings.TrimSpace(task.Section(questionsHeading)); got != wantSection {
 		t.Errorf("Open questions =\n%s\nwant\n%s", got, wantSection)
 	}
-	if n := task.OpenQuestions(); n != 3 {
-		t.Errorf("OpenQuestions = %d, want the typed one and the two crew asked", n)
-	}
 }
 
 // Routing records each question crew goal followup sent the goal lead once:
@@ -213,18 +210,6 @@ func TestRoutedRecordsNameTheQuestionsSent(t *testing.T) {
 	}
 }
 
-// Before crew migrate, a goal lead sent only items with no question marker, as
-// written before crew ask, has nothing to record, so crew has nothing to warn of.
-func TestRecordRoutedNeedsNoRecordsForUnmarkedItems(t *testing.T) {
-	task := learnTask(t, "## Open questions\n- [ ] Which header style?\n\n## Log\n")
-	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
-		t.Fatal(err)
-	}
-	if err := task.recordRouted(workerQuestions(task.lines()).ids); err != nil {
-		t.Errorf("recording the sends of unmarked items before migrate = %v, want nothing to record", err)
-	}
-}
-
 // Before crew migrate, ask writes nothing, so the command that asked can refuse
 // and lose nothing.
 func TestAskWritesNothingBeforeMigrate(t *testing.T) {
@@ -243,7 +228,7 @@ func TestAskWritesNothingBeforeMigrate(t *testing.T) {
 }
 
 func TestSettleNudgeQuestionsChangesNothingBeforeMigrate(t *testing.T) {
-	task := learnTask(t, "## Open questions\n- [ ] "+nudgeQuestionStart+" again after a nudge, with no new commit.\n\n## Log\n")
+	task := learnTask(t, "## Open questions\n- [ ] Its worker's turn ended mid-task again after a nudge, with no new commit.\n\n## Log\n")
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
 		t.Fatal(err)
 	}
@@ -459,8 +444,9 @@ func TestShownTaskStatusHistory(t *testing.T) {
 
 // crew show gives each question's record under its item: what it's about, who
 // asked it and when, and who it waits on or what settled it. A line with no
-// record is shown as written, and a question whose item was ticked or removed
-// by hand is settled, since crew counts only the unticked items.
+// record is shown as written. An item ticked or removed by hand settles
+// nothing: its question still waits, and one whose item is gone is shown
+// with an item again.
 func TestShownTaskQuestions(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := learnTask(t, "# A\n\n## Open questions\n<!-- Questions. -->\n"+
@@ -495,7 +481,7 @@ func TestShownTaskQuestions(t *testing.T) {
 	want := "# A\n\n## Open questions\n<!-- Questions. -->\n" +
 		"- [ ] Which way? A or B.\n" +
 		"- [X] @bob commented on PR #7, comment 5 — [link](u5) (question aaaaaaaa)\n  > Why not a scan?\n" +
-		"  - PR comment from @bob, opened 2026-11-25 10:00 by crew feedback; settled: its item was ticked by hand\n" +
+		"  - PR comment from @bob, opened 2026-11-25 10:00 by crew feedback; waits on the user\n" +
 		"- [x] Stalled again. Settled: new commit bbb2222. (question bbbbbbbb)\n" +
 		"  - stalled worker from crew, opened 2026-11-25 10:00 by crew nudge\n" +
 		"  - settled 2026-11-25 11:00 by crew settle: The worker moved on: new commit bbb2222.\n\n" +
@@ -510,8 +496,8 @@ func TestShownTaskQuestions(t *testing.T) {
 		"- [x] Add a table? (question 33333333)\n" +
 		"  - parked draft from the goal lead, opened 2026-11-25 10:00 by crew ask\n" +
 		"  - settled 2026-11-25 11:00 by crew answer: Yes.\n" +
-		"- [x] Its worktree is gone. (question eeeeeeee)\n" +
-		"  - stalled worker from crew, opened 2026-11-25 10:00 by crew nudge; settled: its item was removed by hand\n" +
+		"- [ ] Its worktree is gone. (question eeeeeeee)\n" +
+		"  - stalled worker from crew, opened 2026-11-25 10:00 by crew nudge; waits on the lead\n" +
 		"\n## Log\n- x\n"
 	if got != want {
 		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
@@ -578,8 +564,8 @@ func TestShownTaskAddsMissingSectionsInAlphabeticalOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "# A\n\n## Open questions\n" +
-		"- [x] Which tier? (question 11111111)\n" +
-		"  - question from the worker, opened 2026-11-25 10:00 by crew ask; settled: its item was removed by hand\n" +
+		"- [ ] Which tier? (question 11111111)\n" +
+		"  - question from the worker, opened 2026-11-25 10:00 by crew ask; waits on the user\n" +
 		"\n## Still to learn\n" +
 		"- [ ] Does the API page? (aaaaaaaa, added 2026-11-25 10:00 by crew to-learn)\n" +
 		"\n## Log\n- x\n"
@@ -959,6 +945,43 @@ func TestMigrateSpikeConclusion(t *testing.T) {
 	}
 }
 
+// crew migrate counts as sent to a goal lead only what crew sent it before it
+// kept question records: its workers' questions, and never the ones crew
+// recorded for the user, a collaborator's comment or CI still red past
+// MAX_CI_FIXES.
+func TestMigrateReadsWorkerQuestionsAsCrewSentThem(t *testing.T) {
+	task := Task{docWith(t, "## Open questions\n"+
+		"- [ ] Should the export include archived seasons?\n"+
+		"- [ ] @bob commented on PR #12, comment 5 — [link](u5)\n"+
+		"- [ ] CI is still red on ccc3333 after 2 CI rounds (MAX_CI_FIXES=2): test. Look at it yourself, or tell the worker to try again.\n"+
+		"- [x] An answered question\n\n## Log\n")}
+	if got, want := workerQuestions(task.lines()).text, "- [ ] Should the export include archived seasons?"; got != want {
+		t.Errorf("workerQuestions = %q, want %q", got, want)
+	}
+}
+
+// crew migrate reads from questions_routed which questions a goal lead was
+// sent before crew kept routed records, so it must sum them as crew wrote it:
+// otherwise it would record them as unsent, and they'd be sent again. The
+// want is POSIX cksum of the three items' first lines with their comments left
+// out, as crew always summed them.
+func TestMigrateSumsQuestionsAsQuestionsRoutedHolds(t *testing.T) {
+	const want = "79294697"
+	file := func(routed string) Task {
+		return Task{docWith(t, "---\nstatus: working\nquestions_routed: "+routed+"\n---\n# A\n\n## Open questions\n"+
+			"<!-- Questions waiting on the user, one unchecked item each (\"- [ ] …\").\n     - [ ] not an item -->\n"+
+			"- [ ] Which API? <!-- the old one (question aaaaaaaa)\n  - [ ] still in the comment -->\n"+
+			"- [ ] Which port? (question bbbbbbbb)\n  Its second line.\n  - [ ] an indented line\n"+
+			"- [ ] Asked before crew kept records? <!-- a note --> And after.\n"+
+			"- [ ] @bob commented on PR #12, comment 5 — [link](u5) (question cccccccc)\n"+
+			"- [ ] CI is still red on ccc3333 after 2 CI rounds (MAX_CI_FIXES=2): test. Look at it yourself, or tell the worker to try again. (question dddddddd)\n"+
+			"- [x] An answered question (question eeeeeeee)\n\n## Log\n")}
+	}
+	if got := workerQuestions(file(want).lines()).sum(); got != want {
+		t.Errorf("workerQuestions sum to %q; want %q, as questions_routed holds them", got, want)
+	}
+}
+
 // A task file from before crew kept every question in records: items written
 // before crew ask (lines alone) and after it (records and lines), some of each
 // settled, and a goal lead's notes for the user from before crew hand-on and
@@ -976,6 +999,7 @@ func goalTaskBeforeQuestionRecords(routed string) string {
 		"- [x] Answered through crew? (question cccccccc)\n" +
 		"- [x] @carol commented on PR #12 (https://example.com/13) (question eeeeeeee)\n\n" +
 		"## Log\n" +
+		"- 2026-11-10 08:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
 		"- 2026-11-10 09:00 — 1 collaborator comment(s) " + recordedForTheUser + "\n" +
 		"- 2026-11-10 10:00 — CI still red on ccc3333 after 2 CI rounds the branch caused; " + recordedForTheUser + "\n" +
 		"- 2026-11-10 11:00 — For the user: it's theirs.\n" +
@@ -1054,25 +1078,47 @@ func questionsInBrief(t *testing.T, task Task) []string {
 	return out
 }
 
-// lineAnswers are what crew decides from the Open questions lines and the Log
-// until it decides from the records: the open questions, which hold a task's
-// status and its merge check; the nudge questions, which hold back another
-// nudge and which crew settle settles; whether red CI on ccc3333 was put to
-// the user; whether the goal lead has questions to be sent; and how long
-// questions waited on the user.
-func lineAnswers(task Task) string {
-	_, unrouted := unroutedQuestions(task)
+// answers are what crew decides from a task's questions: how many are open,
+// which holds its status and its merge check; how many are nudge questions,
+// which hold back another nudge and which crew settle settles; whether red CI
+// on ccc3333 was put to the user; whether the goal lead has questions to be
+// sent; and how long questions waited on the user.
+func answers(t *testing.T, task Task) string {
+	t.Helper()
+	open, err := task.OpenQuestions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reported, err := task.CIReported("ccc3333")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, err := statsOf(task, history{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrouted, err := unroutedQuestions(task)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return fmt.Sprintf("open %d, nudge %d, red CI reported %v, unrouted %v, waited %v",
-		task.OpenQuestions(), task.NudgeQuestions(), task.CIReported("ccc3333"), unrouted, statsOf(task, history{}).questionWait)
+		len(open), len(ofKind(open, QuestionNudge)), reported, len(unrouted) > 0, stats.questionWait)
 }
+
+// The answers crew gave for goalTaskBeforeQuestionRecords before it decided
+// from question records, when it read the Open questions lines and the Log, as
+// main at 846a315 gives them: with every question sent to the goal lead, and
+// with none.
+const (
+	answersBeforeRecords       = "open 5, nudge 1, red CI reported true, unrouted false, waited 5h0m0s"
+	answersBeforeRecordsUnsent = "open 5, nudge 1, red CI reported true, unrouted true, waited 5h0m0s"
+)
 
 func TestMigrateQuestions(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
 	before := goalTaskBeforeQuestionRecords("")
 	sent := workerQuestions(splitLines(before)).sum()
 	before = goalTaskBeforeQuestionRecords(sent)
-	unmigrated := learnTask(t, before)
-	answersBefore := lineAnswers(unmigrated)
 
 	task, n := migratedTask(t, before, questionRecordsBeforeMigrating(), now)
 	if n != 5 {
@@ -1094,8 +1140,8 @@ func TestMigrateQuestions(t *testing.T) {
 		t.Errorf("questions once migrated:\n%s\nwant each item's, once, open as its item is, and the goal lead's note for the user on the first it could have handed on:\n%s",
 			strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if after := lineAnswers(task); after != answersBefore {
-		t.Errorf("the lines answer %q once migrated; want what they answered before, %q", after, answersBefore)
+	if got := answers(t, task); got != answersBeforeRecords {
+		t.Errorf("the records answer %q once migrated; want what the lines answered before, %q", got, answersBeforeRecords)
 	}
 
 	// Only the items' markers and questions_routed change in the file.
@@ -1138,7 +1184,6 @@ func TestMigrateQuestions(t *testing.T) {
 // marked, and none is recorded as sent.
 func TestMigrateQuestionsLeavesUnsentQuestionsUnsent(t *testing.T) {
 	before := goalTaskBeforeQuestionRecords("123")
-	answersBefore := lineAnswers(learnTask(t, before))
 	task, _ := migratedTask(t, before, nil, time.Now())
 	if got := task.Get("questions_routed"); got != "123" {
 		t.Errorf("questions_routed once migrated = %q; want it as it was, 123", got)
@@ -1147,8 +1192,8 @@ func TestMigrateQuestionsLeavesUnsentQuestionsUnsent(t *testing.T) {
 	if slices.ContainsFunc(records, func(r Record) bool { return r.Routed() != nil }) {
 		t.Errorf("migrateQuestions recorded questions as sent to a goal lead that wasn't sent them")
 	}
-	if after := lineAnswers(task); after != answersBefore || !strings.Contains(after, "unrouted true") {
-		t.Errorf("the lines answer %q once migrated; want what they answered before, %q, with questions to send", after, answersBefore)
+	if got := answers(t, task); got != answersBeforeRecordsUnsent {
+		t.Errorf("the records answer %q once migrated; want what the lines answered before, %q, with questions to send", got, answersBeforeRecordsUnsent)
 	}
 }
 
@@ -1417,24 +1462,28 @@ func TestMigrateQuestionsKeepsAnItemsWholeText(t *testing.T) {
 // and settled, so it isn't left open.
 func TestMigrateQuestionsOfADraftAndANote(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
-	cases := []struct{ name, file, want string }{
+	// answers is what main at 846a315 answered for each file before it decided
+	// from question records.
+	cases := []struct{ name, file, want, answers string }{
 		{"a draft", "---\nstatus: draft\n---\n# A\n\n## Open questions\n- [ ] Should exports page?\n\n## Log\n",
-			"parked by lead for user, 11-30 12:00, open, routed 0: Should exports page?"},
+			"parked by lead for user, 11-30 12:00, open, routed 0: Should exports page?",
+			"open 1, nudge 0, red CI reported false, unrouted false, waited 0s"},
 		{"a goal's draft", "---\ngoal: 001-g\nstatus: draft\n---\n# A\n\n## Open questions\n- [ ] Should exports page?\n\n## Log\n",
-			"parked by goal-lead for user, 11-30 12:00, open, routed 0: Should exports page?"},
+			"parked by goal-lead for user, 11-30 12:00, open, routed 0: Should exports page?",
+			"open 1, nudge 0, red CI reported false, unrouted false, waited 0s"},
 		{"a note for the user", "---\ngoal: 001-g\nstatus: merged\nquestions_routed:\n---\n# B\n\n## Log\n" +
 			"- 2026-11-10 09:00 — For the user: @isaac sets the release date.\n- 2026-11-10 09:00 — status → needs-input\n" +
 			"- 2026-11-10 11:00 — status → working\n",
-			"worker by worker for user, 11-10 09:00, settled: " + putInTheLogOnly + ", routed 0: @isaac sets the release date."},
+			"worker by worker for user, 11-10 09:00, settled: " + putInTheLogOnly + ", routed 0: @isaac sets the release date.",
+			"open 0, nudge 0, red CI reported false, unrouted false, waited 2h0m0s"},
 	}
 	for _, c := range cases {
-		answersBefore := lineAnswers(learnTask(t, c.file))
 		task, _ := migratedTask(t, c.file, nil, now)
 		if got := questionsInBrief(t, task); !slices.Equal(got, []string{c.want}) {
 			t.Errorf("%s: questions once migrated = %q; want %q", c.name, got, c.want)
 		}
-		if after := lineAnswers(task); after != answersBefore {
-			t.Errorf("%s: the lines answer %q once migrated; want what they answered before, %q", c.name, after, answersBefore)
+		if got := answers(t, task); got != c.answers {
+			t.Errorf("%s: the records answer %q once migrated; want what the lines answered before, %q", c.name, got, c.answers)
 		}
 	}
 }

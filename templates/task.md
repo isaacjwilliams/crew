@@ -40,7 +40,6 @@ review_rounds: 0
 last_round_sent: 0
 interrupted:
 feedback_since:
-questions_routed:
 report_sent:
 created: {{NOW}}
 updated: {{NOW}}

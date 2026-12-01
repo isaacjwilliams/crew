@@ -86,7 +86,11 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 	set(Merged)
 	end := time.Now().Truncate(time.Minute)
 
-	merged := statsOf(task, history{}).merged
+	stats, err := statsOf(task, history{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := stats.merged
 	if merged.Before(start) || merged.After(end) {
 		t.Errorf("stats' merge time = %v, want the minute of the merge, between %v and %v", merged, start, end)
 	}
