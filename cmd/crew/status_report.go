@@ -49,23 +49,37 @@ type projectReport struct {
 	Rows          []taskRow // the tasks outside a goal, folded drafts included
 	OpenProposals int
 	ToReview      []Task // the PRs waiting on the user, cheapest look first (toReview)
+	ToRead        []Task // the done spikes waiting on the user (toRead)
 }
 
 // waitingOnUser counts what waits on the user in a project: tasks with open
-// questions, PRs to review, and memory suggestions.
+// questions, PRs to review, done spikes to read or dismiss, and memory
+// suggestions.
 type waitingOnUser struct {
-	Questions, PRs, MemorySuggestions int
-	QuestionsUnread                   error // why a task's questions couldn't be read, if one's couldn't
-	MemoryUnread                      error // why the suggestions couldn't be counted, if they couldn't
+	Questions, PRs, Spikes, MemorySuggestions int
+	QuestionsUnread                           error // why a task's questions couldn't be read, if one's couldn't
+	SpikesUnread                              error // why crew can't tell whether a done spike was dismissed, if it can't
+	MemoryUnread                              error // why the suggestions couldn't be counted, if they couldn't
+}
+
+// uncounted: crew couldn't count some of what waits, and says why instead.
+func (w waitingOnUser) uncounted() bool {
+	return w.QuestionsUnread != nil || w.SpikesUnread != nil || w.MemoryUnread != nil
 }
 
 // waitingOf is one task's share of what waits on the user: 1 in Questions when
-// it has any open question, or why crew can't read its questions, and 1 in PRs
-// when its PR is waiting, so a project's sum counts tasks. A finished task's
+// it has any open question, or why crew can't read its questions, 1 in PRs
+// when its PR is waiting, and 1 in Spikes when it's a done spike no lead has
+// dismissed, so a project's sum counts tasks. Once a task is finished, its
 // questions and PR wait on no one.
 func waitingOf(t Task) waitingOnUser {
 	var w waitingOnUser
 	if t.Status().Finished() {
+		awaits, err := t.AwaitsDismissal()
+		w.SpikesUnread = err
+		if awaits {
+			w.Spikes = 1
+		}
 		return w
 	}
 	open, err := t.OpenQuestions()
@@ -85,6 +99,7 @@ type ask int
 
 const (
 	asksNothing ask = iota
+	asksRead        // a done spike's report to read, before a lead dismisses it
 	asksReview      // a PR to review that can't merge yet
 	asksMerge       // a PR that can merge now
 	asksAnswer      // a question, a worker blocked on the user, or memory suggestions
@@ -92,16 +107,19 @@ const (
 
 // asks is what the row's task asks of the user: what the text counts as
 // waiting on them (waitingOf), and an answer too when its worker is blocked,
-// at a permission prompt or on a question.
+// at a permission prompt or on a question. What crew couldn't count is the
+// user's to fix, so it asks for an answer too.
 func (r taskRow) asks() ask {
 	w := waitingOf(r.Task)
 	switch {
-	case w.Questions > 0 || w.QuestionsUnread != nil || r.Worker.State == "blocked":
+	case w.Questions > 0 || w.uncounted() || r.Worker.State == "blocked":
 		return asksAnswer
 	case w.PRs > 0 && r.Merge.now():
 		return asksMerge
 	case w.PRs > 0:
 		return asksReview
+	case w.Spikes > 0:
+		return asksRead
 	}
 	return asksNothing
 }
@@ -115,13 +133,15 @@ func (p projectReport) asks() ask {
 	return asksNothing
 }
 
-// waitsOnUser: the task has an open question or a PR to review.
+// waitsOnUser: the task has an open question, a PR to review, or a report to
+// read before a lead dismisses it.
 func waitsOnUser(t Task) bool {
 	return waitingOf(t) != waitingOnUser{}
 }
 
 // String words what's waiting: "5 task(s) with open questions, 2 PR(s) to
-// review, 2 memory suggestion(s)". It's empty when nothing is.
+// review, 1 spike(s) to read or dismiss, 2 memory suggestion(s)". It's empty
+// when nothing is.
 func (w waitingOnUser) String() string {
 	var parts []string
 	if w.Questions > 0 {
@@ -132,6 +152,12 @@ func (w waitingOnUser) String() string {
 	}
 	if w.PRs > 0 {
 		parts = append(parts, fmt.Sprintf("%d PR(s) to review", w.PRs))
+	}
+	if w.Spikes > 0 {
+		parts = append(parts, fmt.Sprintf("%d spike(s) to read or dismiss", w.Spikes))
+	}
+	if w.SpikesUnread != nil {
+		parts = append(parts, "spikes not counted: "+w.SpikesUnread.Error())
 	}
 	if w.MemoryUnread != nil {
 		parts = append(parts, "memory suggestions not counted: "+w.MemoryUnread.Error())
@@ -167,7 +193,7 @@ const (
 	groupWaiting            // ready tasks waiting on other tasks
 	groupParked             // drafts with open questions
 	groupPlanning           // the other drafts
-	groupFinished           // merged, done or abandoned, listed with --done
+	groupFinished           // merged, done or abandoned: listed with --done, and a done spike until it's dismissed
 )
 
 // taskRow is one task, with the tasks stacked on it.
@@ -394,7 +420,9 @@ func (s *statusView) waiting(project string, tasks []Task) waitingOnUser {
 		tw := waitingOf(t)
 		w.Questions += tw.Questions
 		w.PRs += tw.PRs
+		w.Spikes += tw.Spikes
 		w.QuestionsUnread = cmp.Or(w.QuestionsUnread, tw.QuestionsUnread)
+		w.SpikesUnread = cmp.Or(w.SpikesUnread, tw.SpikesUnread)
 	}
 	return w
 }
@@ -430,7 +458,9 @@ func (s *statusView) project(name string) projectReport {
 	var roots []Task
 	goalRoots := map[string][]Task{}
 	for _, t := range tasks {
-		if !s.shown(t.Get("status")) {
+		// A finished task waits on the user only as a done spike no lead has
+		// dismissed (waitingOf), so that's the one --done doesn't hide.
+		if !s.shown(t.Get("status")) && !waitsOnUser(t) {
 			continue
 		}
 		if p, ok := s.branches.liveParent(t); ok && !p.Status().Finished() && !leavesStack(t, p) {
@@ -454,8 +484,20 @@ func (s *statusView) project(name string) projectReport {
 			r.OpenProposals++
 		}
 	}
-	r.ToReview = toReview(tasks)
+	r.ToReview, r.ToRead = toReview(tasks), toRead(tasks)
 	return r
+}
+
+// toRead are the done spikes waiting on the user: each one's report is theirs
+// to read with a lead, who dismisses it after.
+func toRead(tasks []Task) []Task {
+	var done []Task
+	for _, t := range tasks {
+		if waitingOf(t).Spikes > 0 {
+			done = append(done, t)
+		}
+	}
+	return done
 }
 
 // toReview are the PRs waiting on the user, cheapest look first, so the ones
@@ -530,7 +572,7 @@ func (s *statusView) goalGroups(g Goal, tasks []Task) []taskGroup {
 			k = groupParked
 		case st == Draft:
 			k = groupPlanning
-		default: // merged, done or abandoned, listed with --done
+		default: // merged, done or abandoned
 			k = groupFinished
 		}
 		byKind[k] = append(byKind[k], t)
@@ -740,6 +782,9 @@ func (s *statusView) notes(t Task) []wording {
 	if d := t.Get("informs"); d != "" {
 		n, _, _ := strings.Cut(d, "-")
 		notes = append(notes, stripOnly("informs "+n))
+	}
+	if d := dismissalNote(s.Crew, t); d != (wording{}) {
+		notes = append(notes, d)
 	}
 	if t.Get("interrupted") != "" {
 		notes = append(notes, standing("interrupted by a pause", pausedSign))

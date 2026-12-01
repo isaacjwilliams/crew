@@ -164,3 +164,36 @@ func TestGoalFollowupSendsQuestionsOnceMigrated(t *testing.T) {
 		t.Errorf("once migrated, followup twice launched %d time(s) and recorded %v as sent; want the question sent once, %s", len(f.fakes.claude.Launches), sentToGoalLead(t, task), header)
 	}
 }
+
+// A goal's done spike is sent to its goal lead once, whether a lead dismissed
+// it before then or after: dismissing it only takes it off crew status.
+func TestGoalFollowupSendsADoneSpikeOnceDismissedOrNot(t *testing.T) {
+	for _, dismissedFirst := range []bool{false, true} {
+		f := newTestCrew(t, "git")
+		g, task := f.goalTask(t)
+		task.Set("kind", "spike")
+		task.Set("status", "done")
+		add(t, task, Record{Payload: &Concluded{"yes, by cursor"}})
+		followup := func() {
+			t.Helper()
+			f.fakes.claude.Jobs = []fakeJob{{ID: "g1", State: "idle", SessionID: "g1-session"}}
+			said := watchTerminal(t)
+			err := f.goalFollowup(g)
+			said()
+			if quiet := (*exitError)(nil); err != nil && !errors.As(err, &quiet) {
+				t.Fatal(err)
+			}
+		}
+		if dismissedFirst {
+			add(t, task, Record{Payload: &Dismissed{}})
+			followup()
+		} else {
+			followup()
+			add(t, task, Record{Payload: &Dismissed{}})
+		}
+		followup()
+		if n := len(f.fakes.claude.Launches); n != 1 || !strings.Contains(strings.Join(f.fakes.claude.Launches[0], " "), testTask+" reported: yes, by cursor") {
+			t.Errorf("dismissed first %v: followup twice launched %d time(s), %q; want the spike's report sent once", dismissedFirst, n, f.fakes.claude.Launches)
+		}
+	}
+}

@@ -1,0 +1,41 @@
+package main
+
+import "fmt"
+
+// Dismissed, a dismissed record, takes a done spike off crew status. A lead
+// dismisses it once its report has been talked over with the user, or used to
+// settle its draft's item. crew dismiss writes it, and crew migrate writes one
+// for each spike that was done before crew kept them.
+type Dismissed struct{}
+
+func init() { registerPayload("dismissed", &Dismissed{}) }
+
+func (r Record) Dismissed() *Dismissed { p, _ := r.Payload.(*Dismissed); return p }
+
+func (*Dismissed) check() error { return nil }
+
+// AwaitsDismissal: the task is a done spike no lead has dismissed yet, so
+// crew status keeps it as waiting on the user. It reads the records only for
+// a done spike, and reads them again on each call, as OpenQuestions does:
+// status asks a few times for each one, which costs a few small reads.
+func (t Task) AwaitsDismissal() (bool, error) {
+	if t.Kind() != KindSpike || t.Status() != Done {
+		return false, nil
+	}
+	records, err := t.Records()
+	if err != nil {
+		return false, fmt.Errorf("can't tell whether %s was dismissed: %w", t.ID(), err)
+	}
+	_, dismissed := dismissal(records)
+	return !dismissed, nil
+}
+
+// dismissal is the task's dismissed record, if it has one.
+func dismissal(records []Record) (Record, bool) {
+	for _, r := range records {
+		if r.Dismissed() != nil {
+			return r, true
+		}
+	}
+	return Record{}, false
+}

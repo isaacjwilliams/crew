@@ -370,6 +370,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 // everyNoteText is what crew status prints for everyNoteLedger.
 const everyNoteText = `workers running: 1/9
 to review in p: 127 low, #91 low, #101 low, #103 low, #104 low, #105 low, #106 low, #107 low, #108 low, #109 low, #110 low, #111 low, #112 low, #113 low, #114 low, #116 low, #117 low, #118 low, #119 low, #120 low, #121 low, #122 low, #123 low, #124 low, #125 low, #126 low, #128 low, #102 medium, #115 high (no security review yet), #130 high, #129 no risk tier
+spikes to read or dismiss in p: 222
 
 p
   task                     status               worker   PR    model  effort  notes
@@ -427,6 +428,7 @@ p
   213-merged-pr            addressing-feedback           #213                 (merged)
   220-learning             draft                                              2 to learn; 221 working, 222 done
   221-spike                working                                            informs 220
+  222-spike-done           done                                               informs 220  report to read, then crew dismiss 222-spike-done
   230-by-hand              ready                                              dispatch by hand
   231-bad-go-ahead         ready                                              go_ahead 'nothing' isn't a task in this project and a status  dispatch by hand
   232-go-ahead-lost        ready                                              go-ahead never met: 092 abandoned  dispatch by hand

@@ -21,8 +21,9 @@ func init() {
 		usage:   `crew migrate`,
 		text: `Bring each project's ledger to this crew's format,
 moving what crew reads from task files (questions,
-decisions, user checks, …) into records; crew
-upgrade runs it`,
+decisions, user checks, …) into records, and
+dismissing the spikes already done; crew upgrade
+runs it`,
 	})
 }
 
@@ -53,6 +54,10 @@ upgrade runs it`,
 // Format 6 moves the items under a task's Decisions into decided records, and
 // its user checks into user_check records: the criteria its brief started
 // "User check:", and those a decision of the user's named (migrateDecisions).
+//
+// Format 7 dismisses each spike that's done already, so crew status, which
+// now keeps a done spike until a lead dismisses it, doesn't bring back the
+// ones read before (migrateDoneSpike).
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -150,6 +155,19 @@ func cmdMigrate(c *Crew, args []string) error {
 				decisions, checks = decisions+d, checks+u
 			}
 			fmt.Printf("%s: moved %d decision(s) and %d user check(s) into records\n", p, decisions, checks)
+		}
+		if have < 7 {
+			spikes := 0
+			for _, t := range c.tasks(p) {
+				dismissed, err := migrateDoneSpike(t)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				if dismissed {
+					spikes++
+				}
+			}
+			fmt.Printf("%s: dismissed %d spike(s) done already\n", p, spikes)
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
@@ -413,6 +431,26 @@ func migrateSpikeConclusion(t Task) (bool, error) {
 	}
 	r := newRecord("crew migrate", records)
 	r.Payload = &Concluded{Conclusion: conclusion}
+	return true, t.AddRecords(r)
+}
+
+// migrateDoneSpike dismisses a spike that was done before crew kept done spikes
+// in status, as crew dismiss would, and says whether it did. It leaves a spike
+// that was dismissed already, by a run cut short, and never changes the task
+// file.
+func migrateDoneSpike(t Task) (bool, error) {
+	if t.Kind() != KindSpike || t.Status() != Done {
+		return false, nil
+	}
+	records, err := t.readRecords()
+	if err != nil {
+		return false, err
+	}
+	if _, ok := dismissal(records); ok {
+		return false, nil
+	}
+	r := newRecord("crew migrate", records)
+	r.Payload = &Dismissed{}
 	return true, t.AddRecords(r)
 }
 

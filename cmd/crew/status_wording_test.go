@@ -127,6 +127,7 @@ goal 002-bad-cap |  | max_in_flight?
 213-merged-pr | #213 CI- ⋈ |
 220-learning |  | ⌕
 221-spike |  |
+222-spike-done |  | to read
 230-by-hand |  | dispatch
 231-bad-go-ahead |  | go_ahead? dispatch
 232-go-ahead-lost |  | dispatch

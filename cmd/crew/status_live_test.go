@@ -1001,7 +1001,8 @@ func TestLiveStatusQuietensOnlyTheQuietLines(t *testing.T) {
 
 // markedReport is the every-note ledger's report, finished tasks and all, with
 // workers that say three of its tasks' workers are blocked on the user, with
-// the prompt they wait on or without, and one is working.
+// the prompt they wait on or without, and one is working, and a done spike a
+// lead has dismissed.
 func markedReport(t *testing.T) statusReport {
 	t.Helper()
 	c, reads := everyNoteLedger(t)
@@ -1009,6 +1010,7 @@ func markedReport(t *testing.T) statusReport {
 	reportTask(t, c, "p", "402-blocked", false, "status: working", "worker_job: stuck")
 	reportTask(t, c, "p", "403-merged-asks", true, "status: merged")
 	reportTask(t, c, "p", "404-working", false, "status: working", "worker_job: busy")
+	add(t, reportTask(t, c, "p", "405-spike-dismissed", false, "status: done", "kind: spike"), Record{Payload: &Dismissed{}})
 	reads.workers.agents = append(reads.workers.agents,
 		Agent{ID: "prompting", State: "blocked", WaitingFor: "Allow Bash?", PID: true},
 		Agent{ID: "stuck", State: "blocked", PID: true})
@@ -1032,8 +1034,9 @@ func taskRowsOf(r statusReport) []taskRow {
 // wantMark is the sign a task's row is marked with, as the text and the
 // workers' states say: a question, or a worker blocked on the user, asks for
 // an answer; a PR waiting on the user asks for a merge when its merge check
-// says it can merge now, and for a review when it can't yet. A row that asks
-// nothing shows a space.
+// says it can merge now, and for a review when it can't yet; a done spike
+// waiting on the user asks for its report to be read. A row that asks nothing
+// shows a space.
 func wantMark(r taskRow, says string) string {
 	waits := waitsOnUser(r.Task)
 	switch {
@@ -1041,6 +1044,8 @@ func wantMark(r taskRow, says string) string {
 		return answerSign.symbol
 	case waits && strings.Contains(says, "merge now"):
 		return mergeSign.symbol
+	case waits && strings.Contains(says, "report to read"):
+		return readSign.symbol
 	case waits:
 		return reviewSign.symbol
 	}
@@ -1087,6 +1092,7 @@ func TestLiveStatusMarksWhatWaitsOnTheUser(t *testing.T) {
 			"120-asks": answerSign.symbol, "210-asks": answerSign.symbol,
 			"401-blocked-on-a-prompt": answerSign.symbol, "402-blocked": answerSign.symbol,
 			"403-merged-asks": " ", "404-working": " ",
+			"222-spike-done": readSign.symbol, "405-spike-dismissed": " ",
 		} {
 			if got := marks[id].text; got != want {
 				t.Errorf("ascii %v: %s is marked %q, want %q", ascii, id, got, want)
@@ -1249,7 +1255,7 @@ func TestLiveStatusMarksAFoldedProjectThatWaitsOnTheUser(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "3"}}
 	writeFile(t, c, "here\n", "host")
-	for _, p := range []string{"home", "pr", "question", "blocked", "memory", "quiet"} {
+	for _, p := range []string{"home", "pr", "question", "blocked", "memory", "spike", "quiet"} {
 		writeFile(t, c, "", "projects", p, "project.env")
 	}
 	reportTask(t, c, "home", "001-home", false, "status: working")
@@ -1257,8 +1263,10 @@ func TestLiveStatusMarksAFoldedProjectThatWaitsOnTheUser(t *testing.T) {
 	reportTask(t, c, "question", "001-asks", true, "status: draft")
 	reportTask(t, c, "blocked", "001-blocked", false, "status: working", "worker_job: stuck")
 	suggestFact(t, c, "memory", "A")
+	reportTask(t, c, "spike", "001-done", false, "status: done", "kind: spike")
 	reportTask(t, c, "quiet", "001-working", false, "status: working", "worker_job: busy")
 	reportTask(t, c, "quiet", "002-merged-asks", true, "status: merged")
+	add(t, reportTask(t, c, "quiet", "003-spike-dismissed", false, "status: done", "kind: spike"), Record{Payload: &Dismissed{}})
 	reads := statusReads{workers: &workerList{agents: Agents{{ID: "stuck", State: "blocked", PID: true}, {ID: "busy", State: "working", PID: true}}}}
 
 	m := liveOn(buildReport(c, []string{"home"}, othersInFull, false, reads))
@@ -1266,7 +1274,7 @@ func TestLiveStatusMarksAFoldedProjectThatWaitsOnTheUser(t *testing.T) {
 	text := strings.Split(plainText(buildReport(c, []string{"home"}, othersWaiting, false, reads)), "\n")
 	for project, want := range map[string]string{
 		"pr": reviewSign.symbol, "question": answerSign.symbol, "blocked": answerSign.symbol,
-		"memory": answerSign.symbol, "quiet": " ",
+		"memory": answerSign.symbol, "spike": readSign.symbol, "quiet": " ",
 	} {
 		key := "project " + project
 		if got := cellsWithLooks(rows[key], false)[0].text; got != want {

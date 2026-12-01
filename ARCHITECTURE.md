@@ -162,6 +162,8 @@ A spike leaves nothing in the shared repo. Its worker commits only locally, neve
 
 In a goal, crew sends the goal lead each spike's conclusion once. Outside one, `crew status` shows a draft's open items and its spikes on its row. Whoever owns the draft, the lead or the goal lead, puts the conclusions side by side and settles the item: workers never edit other tasks, and weighing several answers is a judgment.
 
+A done spike stays in `crew status`, waiting on the user like a PR to review, until a lead dismisses it with `crew dismiss`: its report may hold something the user should hear even once its item is settled. A lead dismisses it once the report has been talked over with the user, or used to settle the draft's item. Nothing else dismisses one, so a spike leaves status only on a lead's call. Dismissal is a record of its own rather than a status, since done already means the conclusion is recorded, and it changes nothing else: the goal lead is still sent the conclusion once, and the draft's row still lists the spike as done.
+
 ### Fixes
 
 A **fix** is a build for a defect live in production. Its task also names the merged task that caused the defect, or says it's unknown, and the check that should have caught it, from a short fixed list rather than free text, so that a later count can trace each fix to where the defect came in and which check missed it. Its worker commits a failing test that reproduces the defect before the fix, and its evidence shows both runs. crew doesn't check the order of the commits: it can't tell a test from a fix in an arbitrary repo, so the evidence is what the user checks.

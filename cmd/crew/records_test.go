@@ -946,6 +946,49 @@ func TestMigrateSpikeConclusion(t *testing.T) {
 	}
 }
 
+// crew migrate dismisses each spike that's done already, once, and no other
+// task, and it leaves every task file as it was.
+func TestMigrateDoneSpike(t *testing.T) {
+	dismissed := spikeTask(t, "done", "")
+	if err := dismissed.AddRecords(Record{ID: "aaaaaaaa", At: time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local), By: "crew dismiss", Payload: &Dismissed{}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name  string
+		task  Task
+		moved bool
+		by    string // who dismissed it, once it's run
+	}{
+		{"a done spike", spikeTask(t, "done", ""), true, "crew migrate"},
+		{"one dismissed already", dismissed, false, "crew dismiss"},
+		{"a spike at work", spikeTask(t, "working", ""), false, ""},
+		{"a done task that isn't a spike", learnTask(t, "---\nstatus: done\n---\n# B\n\n## Log\n"), false, ""},
+	} {
+		project := filepath.Dir(filepath.Dir(c.task.Path))
+		before, _ := os.ReadFile(c.task.Path)
+		os.Remove(ledgerFormatPath(project))
+		if moved, err := migrateDoneSpike(c.task); err != nil || moved != c.moved {
+			t.Errorf("%s: migrateDoneSpike = %v, %v; want %v", c.name, moved, err, c.moved)
+		}
+		// Run again, as after a migration cut short, it dismisses nothing more.
+		if moved, err := migrateDoneSpike(c.task); err != nil || moved {
+			t.Errorf("%s: migrateDoneSpike run again = %v, %v; want nothing dismissed", c.name, moved, err)
+		}
+		writeLedgerFormat(project)
+		records, err := c.task.Records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, _ := dismissal(records)
+		if r.By != c.by || len(records) > 1 {
+			t.Errorf("%s: dismissed by %q in %d record(s); want by %q in at most one", c.name, r.By, len(records), c.by)
+		}
+		if after, _ := os.ReadFile(c.task.Path); string(after) != string(before) {
+			t.Errorf("%s: migrateDoneSpike changed the task file to\n%s\nfrom\n%s", c.name, after, before)
+		}
+	}
+}
+
 // crew migrate counts as sent to a goal lead only what crew sent it before it
 // kept question records: its workers' questions, and never the ones crew
 // recorded for the user, a collaborator's comment or CI still red past
