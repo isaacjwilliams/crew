@@ -2578,6 +2578,14 @@ check "typed checkboxes count for nothing in ready or status, and show sets them
 crew learned "$LT" "$L2" $'Yes, under 50 ms\nfor 10,000 rows.' >/dev/null; sh=$(shown "$LT")
 check "once every item is settled, ready accepts the draft, typed checkboxes or not, and show gives a long answer under its item" \
   'crew ready "$LT" >/dev/null && [[ $(crew get "$LT" status) == ready ]] && has "^- \[x\] Is a full scan fast enough\? \($L2, " && has "^  - settled .* by crew learned:$" && has "^    Yes, under 50 ms$" && has "^    for 10,000 rows\.$"'
+# Decisions and user checks are records too: crew decide and crew user-check
+# write them, and crew user-decisions reads them back. (Which decisions it
+# lists, and how, is TestUserDecisionsListsTheUsersRecordedDecisions's; crew
+# show's rendering is TestShownTaskDecisions' and TestShownTaskUserChecks'.)
+crew decide "$LT" user "Ship the filters behind no flag" >/dev/null
+crew user-check "$LT" 1 "Only a live session shows it" >/dev/null
+check "decide and user-check record through crew, and user-decisions reads the decision back" \
+  '[[ $(crew user-decisions "$LT") == *"Ship the filters behind no flag"* && $(grep -c "\"user_check\":" "$LR") == 1 ]]'
 # A ready waiting for the ledger lock counts the items as they are once it has
 # it: the line appended meanwhile is what a crew to-learn holding the lock writes
 # (-o: crew ready mustn't inherit the lock flock holds).

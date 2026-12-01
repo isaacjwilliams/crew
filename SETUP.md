@@ -620,6 +620,12 @@ crew status              # a stack is listed bottom first, each task under its p
 - **A goal's `max_in_flight`** counts every task of a stack, as `MAX_WORKERS` counts every running worker.
 - To stack a task that already exists, set its base to the parent's branch: `crew set 046 base $(crew get 045 branch)`. Leave `depends_on` as it is.
 
+### Decisions as records
+
+crew can keep a task's decisions as records beside its task file, each with its date and whose call it was: `crew decide 040 user "Keep the old export for a release"` (or `lead`, or `worker`). So can your agreement that a criterion is yours to check, a live smoke test say: `crew user-check 040 3 "Only a real terminal shows it"`, at brief time or later. A user check follows its criterion when the criteria are renumbered, and covers none once the criterion's words change, until it's recorded again. Each criterion needs a first line of its own for this, so `crew user-check` refuses one with the same first line as another. `crew show 040` lists the recorded decisions under `## Decisions`, after the lines typed there, and each user check under its criterion, each saying crew doesn't count it yet, and `crew user-decisions 040` prints the ones recorded as your call (not the lines typed under Decisions).
+
+crew doesn't decide from these records yet, and no agent is told to write them: `crew hand-over` and the automated review still read your decisions and user checks from the lines typed under Decisions and the criteria. They need no `crew migrate` beyond the one you've run; in a project not yet migrated, each command refuses and says to run it.
+
 ### Spikes: try a path before planning on it
 
 Some objectives rest on something nobody has checked: whether an API pages, whether a query can be fast enough at all. Rather than guess, the lead adds each question as an item still to learn (`crew to-learn 040 "Does the API page by cursor?"`), and `crew ready` refuses the draft until every item is settled (`crew learned 040 <item> "<answer>"`). crew keeps the items as records beside the task file, and `crew show 040` lists them under `## Still to learn`, each with its answer; a checkbox typed into the file isn't an item. A **spike** answers one by trying it: its worker tries the path on a branch nobody merges, never pushes it, writes a report in its task file, and records its conclusion in a line with `crew conclude`. It opens no PR, so there's nothing for you to review.
