@@ -11,21 +11,21 @@ import (
 
 // recorder is a home with one draft, testTask, whose criteria are "one"
 // (running over two lines), "two" and "three", and a decision typed under
-// Decisions. Its project's ledger is in the format given: 3 is as crew migrate
-// left it before decisions and user checks were records, which need no
-// migration; 2 is a home that upgraded but hasn't run crew migrate.
+// Decisions. Its project's ledger is in the format given: ledgerFormat is a
+// migrated one, and an older one is a home that upgraded but hasn't run crew
+// migrate.
 type recorder struct {
 	testCrew
 	task Task
 }
 
-func newRecorder(t *testing.T, ledgerFormat string) recorder {
+func newRecorder(t *testing.T, format int) recorder {
 	t.Helper()
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "---\nid: "+testTask+"\nproject: p\nstatus: draft\n---\n# Task\n\n"+
 		"## Acceptance criteria\n<!-- One each. -->\n- one\n  and more of one\n- two\n- three\n\n"+
 		"## Decisions\n- 2026-11-20 — Typed by hand (user)\n\n## Log\n", "projects", "p", "tasks", testTask+".md")
-	writeFile(t, f.Crew, ledgerFormat+"\n", "projects", "p", "ledger-format")
+	writeFile(t, f.Crew, fmt.Sprintln(format), "projects", "p", "ledger-format")
 	runIn(t, f.Home, "git", "add", "-A")
 	runIn(t, f.Home, "git", "commit", "-qm", "the task")
 	return recorder{f, Task{Doc{f.path("projects", "p", "tasks", testTask+".md")}}}
@@ -59,7 +59,7 @@ func (r recorder) unchanged(t *testing.T, what string) {
 // writes nothing: the project's records can't be read.
 func refusesBeforeMigrate(t *testing.T, name string, cmd func(*Crew, []string) error, args ...string) {
 	t.Helper()
-	r := newRecorder(t, "2")
+	r := newRecorder(t, ledgerFormat-1)
 	out, err := r.run(t, cmd, append([]string{testTask}, args...)...)
 	if want := "p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want || out != "" {
 		t.Errorf("got %q, %v; want nothing printed and %q", out, err, want)
@@ -68,7 +68,7 @@ func refusesBeforeMigrate(t *testing.T, name string, cmd func(*Crew, []string) e
 }
 
 func TestDecisionsReadBackAsRecorded(t *testing.T) {
-	r := newRecorder(t, "3")
+	r := newRecorder(t, ledgerFormat)
 	today := time.Now().Format("2006-01-02")
 	for _, d := range []struct{ call, text, printed string }{
 		{"user", "Keep the cache", "- " + today + " — Keep the cache (user)\n"},
@@ -112,7 +112,7 @@ func TestDecideRefusesWhatItCantRecord(t *testing.T) {
 		{"an unknown whose-call", []string{"Isaac", "Keep it"}, "whose call was it: user, lead or worker? Not 'Isaac'"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRecorder(t, "3")
+			r := newRecorder(t, ledgerFormat)
 			if _, err := r.run(t, cmdDecide, append([]string{testTask}, c.args...)...); err == nil || err.Error() != c.want {
 				t.Errorf("got %v, want %q", err, c.want)
 			}
