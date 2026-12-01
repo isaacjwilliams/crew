@@ -495,6 +495,64 @@ func TestShownTaskQuestions(t *testing.T) {
 	}
 }
 
+// A question's follow-ups are shown in the order they were recorded, whatever
+// their kinds.
+func TestShownTaskGivesFollowUpsInTheOrderRecorded(t *testing.T) {
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	task := learnTask(t, "# A\n\n## Open questions\n- [ ] Which tier? (question 11111111)\n\n## Log\n")
+	for _, r := range []Record{
+		{ID: "11111111", At: at, By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which tier?"}},
+		{ID: "22222222", At: at.Add(time.Hour), By: "crew goal followup", Payload: &Routed{Question: "11111111"}},
+		{ID: "33333333", At: at.Add(2 * time.Hour), By: "crew hand-on", Payload: &HandedOn{Question: "11111111", Why: "A pricing call."}},
+		{ID: "44444444", At: at.Add(3 * time.Hour), By: "crew goal followup", Payload: &Routed{Question: "11111111"}},
+	} {
+		if err := task.AddRecords(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := shownTask(task.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# A\n\n## Open questions\n- [ ] Which tier? (question 11111111)\n" +
+		"  - question from the worker, opened 2026-11-25 10:00 by crew ask; waits on the user\n" +
+		"  - sent to the goal lead 2026-11-25 11:00 by crew goal followup\n" +
+		"  - handed on to the user 2026-11-25 12:00 by crew hand-on: A pricing call.\n" +
+		"  - sent to the goal lead 2026-11-25 13:00 by crew goal followup\n" +
+		"\n## Log\n"
+	if got != want {
+		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// crew show adds each section a task's records need and its file lacks before
+// the Log, in the order of their headings.
+func TestShownTaskAddsMissingSectionsInHeadingOrder(t *testing.T) {
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	task := learnTask(t, "# A\n\n## Log\n- x\n")
+	for _, r := range []Record{
+		{ID: "aaaaaaaa", At: at, By: "crew to-learn", Payload: &ToLearn{"Does the API page?"}},
+		{ID: "11111111", At: at, By: "crew ask", Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which tier?"}},
+	} {
+		if err := task.AddRecords(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := shownTask(task.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# A\n\n## Open questions\n" +
+		"- [x] Which tier? (question 11111111)\n" +
+		"  - question from the worker, opened 2026-11-25 10:00 by crew ask; settled: its item was removed by hand\n" +
+		"\n## Still to learn\n" +
+		"- [ ] Does the API page? (aaaaaaaa, added 2026-11-25 10:00 by crew to-learn)\n" +
+		"\n## Log\n- x\n"
+	if got != want {
+		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestMigrateStillToLearn(t *testing.T) {
 	task := learnTask(t, `---
 status: draft
