@@ -1739,9 +1739,9 @@ func TestMigrateDecisionsRefusesAUserCheckItCantTellApart(t *testing.T) {
 	}
 }
 
-// crew migrate records each nudge and followup from its Log line, at the
-// line's time, and nudge's and settle's readers then give the answers the Log
-// gave. It reads only the Log, records nothing for a task that has these
+// crew migrate records each nudge and followup from its Log line, placed where
+// the line falls among the changes of status and after the lines before it, and
+// nudge's and settle's readers then give the answers the Log gave. It reads only the Log, records nothing for a task that has these
 // records already, and leaves every task file as it was.
 func TestMigrateNudges(t *testing.T) {
 	at := func(hour int) time.Time { return time.Date(2026, 11, 1, hour, 0, 0, 0, time.Local) }
@@ -1780,7 +1780,18 @@ func TestMigrateNudges(t *testing.T) {
 - 2026-11-01 09:10 — nudge: stalled again at aaa1111; for the lead
 - 2026-11-01 09:10 — status → needs-input
 `)
+	// The clock was set back an hour after the followup was logged.
+	clockSetBack := learnTask(t, `## Log
+- 2026-11-01 09:00 — status → working
+- 2026-11-01 10:50 — followup (resume): worker a
+- 2026-11-01 10:10 — nudge: stalled again at aaa1111; for the lead
+- 2026-11-01 10:10 — status → needs-input
+`)
 	for task, changes := range map[Task][]Record{
+		clockSetBack: {
+			{ID: "cdcdcdcd", At: at(9), By: "crew dispatch", Payload: &StatusChanged{Working}},
+			{ID: "efefefef", At: at(10).Add(10*time.Minute + 30*time.Second), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+		},
 		changedThen:           {{ID: "bbbbbbbb", At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{AddressingFeedback}}},
 		nudgedThen:            {{ID: "cccccccc", At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{PROpen}}},
 		resumedThenSameMinute: {{ID: "dddddddd", At: at(9), By: "crew migrate", Payload: &StatusChanged{PROpen}}},
@@ -1859,6 +1870,12 @@ Stop reading these lines:
 			{At: behind(10, 30), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
 			{At: behind(0, 12), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
 			{At: behind(0, 12), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
+		}, []answers{{"aaa1111", false, ""}}},
+		{"a nudge question logged after a followup, on a clock set back between them", clockSetBack, true, []Record{
+			{At: at(9), By: "crew dispatch", Payload: &StatusChanged{Working}},
+			{At: at(10).Add(10*time.Minute + 30*time.Second), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+			{At: at(10).Add(10*time.Minute + 29*time.Second), By: "crew migrate", Payload: &FollowedUp{}},
+			{At: at(10).Add(10*time.Minute + 29*time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
 		}, []answers{{"aaa1111", false, ""}}},
 		{"a task with its nudges recorded already", recorded, false, []Record{
 			{At: at(9), By: "crew nudge", Payload: &Nudged{Head: "aaa1111", Resumed: true}},

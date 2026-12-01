@@ -479,6 +479,8 @@ func migrateDoneSpike(t Task) (bool, error) {
 // writes a record and a line for each change. A line's own time could put
 // its record on the wrong side of one: it has only the minute, and no time
 // zone, while a status record has its second, in the zone it was made in.
+// Between two changes, the records keep their lines' order: a clock set back
+// between two lines mustn't swap them.
 //
 // It writes them all in one go, so a task with a nudged or followed_up record
 // has them already, and a second run leaves it as it is: until the migration
@@ -495,6 +497,7 @@ func migrateNudges(t Task) (bool, error) {
 	statuses := statusHistory(records)
 	log := logEntries(ls)
 	var added []Record
+	var last time.Time // where the record before this one went
 	for i, e := range log {
 		p := nudgeInLog(e.msg)
 		if p == nil {
@@ -503,7 +506,11 @@ func migrateNudges(t Task) (bool, error) {
 		r := newRecord("crew migrate", records)
 		// A followup's line may give a change of status of its own, made by
 		// the time the line was written.
-		r.At, r.Payload = afterStatuses(e.at, statuses, len(statusHistoryInLog(log[:i+1]))), p
+		at := afterStatuses(e.at, statuses, len(statusHistoryInLog(log[:i+1])))
+		if at.Before(last) {
+			at = last
+		}
+		r.At, r.Payload, last = at, p, at
 		records, added = append(records, r), append(added, r)
 	}
 	if len(added) == 0 {
