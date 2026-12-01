@@ -776,26 +776,25 @@ func (s *statusView) notes(t Task) []wording {
 // that isn't met ("go-ahead for p/011 once it's merged").
 func (s *statusView) waitedFromElsewhere() map[string][]wording {
 	notes := map[string][]wording{}
-	add := func(on, w Task, note string) {
-		if taskProjectDir(on) != taskProjectDir(w) {
-			notes[on.Path] = append(notes[on.Path], stripOnly(note))
-		}
+	add := func(on Task, note string) {
+		notes[on.Path] = append(notes[on.Path], stripOnly(note))
 	}
 	for _, w := range s.tasks("") {
 		if st := w.Status(); st.InFlight() || st.Finished() {
 			continue
 		}
+		here := taskProjectDir(w)
 		for _, dep := range dependencyNames(w.Get("depends_on")) {
-			f, _, _ := s.waitedOn(w, dep)
-			if f == "" {
+			if p, _ := w.splitEntry(dep); p == here {
 				continue
 			}
-			if on := (Task{Doc{f}}); !on.Status().Delivered() {
-				add(on, w, namedFrom(on, w, taskNumber(w))+" waits on it")
+			f, _, _ := s.waitedOn(w, dep)
+			if on := (Task{Doc{f}}); f != "" && !on.Status().Delivered() {
+				add(on, namedFrom(on, w, taskNumber(w))+" waits on it")
 			}
 		}
-		if g, err := w.GoAhead(); err == nil && g != nil && !g.Met() {
-			add(g.After, w, "go-ahead for "+namedFrom(g.After, w, taskNumber(w))+" once it's "+string(g.Status))
+		if g, err := w.GoAhead(); err == nil && g != nil && taskProjectDir(g.After) != here && !g.Met() {
+			add(g.After, "go-ahead for "+namedFrom(g.After, w, taskNumber(w))+" once it's "+string(g.Status))
 		}
 	}
 	return notes
