@@ -9,7 +9,7 @@ import (
 // decisions alone, with their dates: not a lead's or a worker's, and not what's
 // typed under Decisions.
 func TestUserDecisionsListsTheUsersRecordedDecisions(t *testing.T) {
-	r := newRecorder(t, true)
+	r := newRecorder(t, ledgerFormat)
 	for _, d := range [][2]string{{"lead", "Use Redis"}, {"user", "Keep the cache"}, {"worker", "Split the reader out"}, {"user", "Ship it\nbehind no flag"}} {
 		if _, err := r.run(t, cmdDecide, testTask, d[0], d[1]); err != nil {
 			t.Fatal(err)

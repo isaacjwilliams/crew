@@ -12,7 +12,7 @@ import (
 
 // A user check can be recorded at brief time, or later as the user's decision.
 func TestUserChecksReadBackAsRecorded(t *testing.T) {
-	r := newRecorder(t, true)
+	r := newRecorder(t, ledgerFormat)
 	if out, err := r.run(t, cmdUserCheck, testTask, "1", "Only a live session shows it"); err != nil || out != "criterion 1 is a user check\n" {
 		t.Errorf("user-check on the draft printed %q, %v", out, err)
 	}
@@ -60,7 +60,7 @@ func TestUserCheckRefusesWhatItCantRecord(t *testing.T) {
 		{"a user check with no why", []string{"2", " "}, "say why only the user can check it"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRecorder(t, true)
+			r := newRecorder(t, ledgerFormat)
 			if _, err := r.run(t, cmdUserCheck, append([]string{testTask}, c.args...)...); err == nil || err.Error() != c.want {
 				t.Errorf("got %v, want %q", err, c.want)
 			}
@@ -72,7 +72,7 @@ func TestUserCheckRefusesWhatItCantRecord(t *testing.T) {
 // A user check names its criterion by its first line, so it can't be recorded
 // for a criterion with the same first line as another.
 func TestUserCheckRefusesACriterionWithAnothersFirstLine(t *testing.T) {
-	r := newRecorder(t, true)
+	r := newRecorder(t, ledgerFormat)
 	file, _ := os.ReadFile(r.task.Path)
 	os.WriteFile(r.task.Path, []byte(strings.Replace(string(file), "- three\n", "- one\n  in another way\n", 1)), 0o644)
 	runIn(t, r.Home, "git", "commit", "-qam", "the task")
