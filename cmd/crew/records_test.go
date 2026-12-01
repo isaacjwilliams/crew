@@ -109,6 +109,8 @@ func TestQuestionRecordsRefuseWhatTheyCantRead(t *testing.T) {
 		`"question":{"kind":"red-ci","asker":"crew","for":"user","text":"Q?"}`:                                              "the head it's about",
 		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":"Q?","head":"abc1234"}`:                              "the head it's about",
 		`"answered":{"question":"aaaaaaaa","text":"A"}`:                                                                     "names aaaaaaaa, which no line adds as a question",
+		`"routed":{"question":"aaaaaaaa"}`:                                                                                  "routes aaaaaaaa, which no line adds as a question",
+		`"routed":{"question":""}`:                                                                                          "a routed record needs its question",
 		`"answered":{"question":"cccccccc","text":""}`:                                                                      "needs its question and its text",
 		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":"Q?"},"answered":{"question":"aaaaaaaa","text":"A"}`: "not 2",
 	} {
@@ -156,6 +158,43 @@ func TestAskRecordsEachQuestionWithItsItem(t *testing.T) {
 	}
 	if n := task.OpenQuestions(); n != 3 {
 		t.Errorf("OpenQuestions = %d, want the typed one and the two crew asked", n)
+	}
+}
+
+// Routing records each question crew goal followup sent the goal lead once:
+// not one sent already, nor one named twice. An ID that no question record has,
+// a marker typed by hand say, has nothing to record.
+func TestRoutedRecordsNameTheQuestionsSent(t *testing.T) {
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	question := func(id string) Record {
+		return Record{ID: id, At: at, By: "test", Question: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Q?"}}
+	}
+	records := []Record{
+		question("11111111"),
+		question("22222222"),
+		question("33333333"),
+		question("44444444"),
+		{ID: "88888888", At: at, By: "crew goal followup", Routed: &Routed{Question: "33333333"}},
+	}
+	sent := []string{"11111111", "33333333", "22222222", "11111111", "99999999"}
+	var got []string
+	for _, r := range routedRecords("crew goal followup", records, sent) {
+		got = append(got, r.Routed.Question)
+	}
+	if want := []string{"11111111", "22222222"}; !slices.Equal(got, want) {
+		t.Errorf("routedRecords route %v; want each question sent once but the one sent already, %v", got, want)
+	}
+}
+
+// Before crew migrate, a goal lead sent only items with no question marker, as
+// written before crew ask, has nothing to record, so crew has nothing to warn of.
+func TestRecordRoutedNeedsNoRecordsForUnmarkedItems(t *testing.T) {
+	task := learnTask(t, "## Open questions\n- [ ] Which header style?\n\n## Log\n")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.recordRouted(workerQuestions(task.lines()).ids); err != nil {
+		t.Errorf("recording the sends of unmarked items before migrate = %v, want nothing to record", err)
 	}
 }
 
@@ -382,6 +421,7 @@ func TestShownTaskQuestions(t *testing.T) {
 		{ID: "33333333", At: at, By: "crew ask", Question: &Question{Kind: QuestionParked, Asker: "goal-lead", For: "user", Text: "Add a table?"}},
 		{ID: "44444444", At: at.Add(time.Hour), By: "crew hand-on", HandedOn: &HandedOn{Question: "11111111", Why: "A pricing call."}},
 		{ID: "55555555", At: at.Add(time.Hour), By: "crew answer", Answered: &Answered{Question: "33333333", Text: "Yes."}},
+		{ID: "66666666", At: at.Add(time.Hour), By: "crew goal followup", Routed: &Routed{Question: "22222222"}},
 	} {
 		if err := task.AddRecords(r); err != nil {
 			t.Fatal(err)
@@ -405,6 +445,7 @@ func TestShownTaskQuestions(t *testing.T) {
 		"  - handed on to the user 2026-11-25 11:00 by crew hand-on: A pricing call.\n" +
 		"- [ ] Split it in two? (question 22222222)\n" +
 		"  - split proposal from the worker, opened 2026-11-25 10:00 by crew ask; waits on the goal lead\n" +
+		"  - sent to the goal lead 2026-11-25 11:00 by crew goal followup\n" +
 		"- [x] Add a table? (question 33333333)\n" +
 		"  - parked draft from the goal lead, opened 2026-11-25 10:00 by crew ask\n" +
 		"  - settled 2026-11-25 11:00 by crew answer: Yes.\n" +
