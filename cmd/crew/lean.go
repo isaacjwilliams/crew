@@ -63,7 +63,7 @@ const connectorsKeep = "claude.ai"
 // It only adds (addOnly): a value settings already has wins, and a list or map
 // settings already has gains these entries. What it adds is part of the launch
 // flags, so it counts in the fingerprint: installing a plugin or skill starts a
-// worker or goal lead fresh at its next followup.
+// worker or goal lead fresh the next time crew has something for it.
 func leanSettings(settings *object, role string, keep []string) *object {
 	kept := func(name string) bool { return slices.Contains(keep, name) }
 	yours := readYourSetup()
