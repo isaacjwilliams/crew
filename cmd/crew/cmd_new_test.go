@@ -61,9 +61,10 @@ func TestCheckBaseRecordsTheMergeOfAParent(t *testing.T) {
 	}
 }
 
-// Before crew migrate, hand-over can't read the records it decides from, or
-// record that the task moves to pr-open, so it refuses: the task stays the
-// worker's, with no word it was handed over.
+// Before crew migrate, hand-over can't read the records it decides from, such
+// as whether this is the task's first hand-over, or record that the task moves
+// to pr-open, so it refuses: the task stays the worker's, with no word it was
+// handed over.
 func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "pr_mode: none")
@@ -77,8 +78,8 @@ func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
 	}
 
 	err := cmdHandOver(f.Crew, []string{testTask})
-	if err == nil || !strings.HasSuffix(err.Error(), "p's ledger isn't migrated to this crew's records yet: run crew migrate") {
-		t.Errorf("hand-over before crew migrate = %v, want it refused, naming crew migrate", err)
+	if want := "can't tell whether this is " + testTask + "'s first hand-over: p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("hand-over before crew migrate = %v, want %q", err, want)
 	}
 	if st := task.Status(); st != Working {
 		t.Errorf("hand-over left the task %s, want working", st)
