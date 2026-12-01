@@ -21,7 +21,8 @@ func init() {
 		usage:   `crew migrate`,
 		text: `Bring each project's ledger to this crew's format,
 moving still-to-learn checkboxes and spikes'
-conclusions into records; crew upgrade runs it`,
+conclusions into records, and dismissing the
+spikes already done; crew upgrade runs it`,
 	})
 }
 
@@ -45,6 +46,10 @@ conclusions into records; crew upgrade runs it`,
 // Format 4 opens a question record for each item under Open questions, as
 // crew counted them before, and ties the item to it with its marker
 // (migrateQuestions).
+//
+// Format 5 dismisses each spike that's done already, so crew status, which
+// now keeps a done spike until a lead dismisses it, doesn't bring back the
+// ones read before (migrateDoneSpike).
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -118,6 +123,19 @@ func cmdMigrate(c *Crew, args []string) error {
 				questions += n
 			}
 			fmt.Printf("%s: moved %d question(s) into records\n", p, questions)
+		}
+		if have < 5 {
+			spikes := 0
+			for _, t := range c.tasks(p) {
+				dismissed, err := migrateDoneSpike(t)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				if dismissed {
+					spikes++
+				}
+			}
+			fmt.Printf("%s: dismissed %d spike(s) done already\n", p, spikes)
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
@@ -375,6 +393,26 @@ func migrateSpikeConclusion(t Task) (bool, error) {
 	}
 	r := newRecord("crew migrate", records)
 	r.Payload = &Concluded{Conclusion: conclusion}
+	return true, t.AddRecords(r)
+}
+
+// migrateDoneSpike dismisses a spike that was done before crew kept done spikes
+// in status, as crew dismiss would, and says whether it did. It leaves a spike
+// that was dismissed already, by a run cut short, and never changes the task
+// file.
+func migrateDoneSpike(t Task) (bool, error) {
+	if t.Kind() != KindSpike || t.Status() != Done {
+		return false, nil
+	}
+	records, err := t.readRecords()
+	if err != nil {
+		return false, err
+	}
+	if _, ok := dismissal(records); ok {
+		return false, nil
+	}
+	r := newRecord("crew migrate", records)
+	r.Payload = &Dismissed{}
 	return true, t.AddRecords(r)
 }
 

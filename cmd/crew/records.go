@@ -402,9 +402,10 @@ func (d Doc) AddRecords(rs ...Record) error {
 // task file and in memory-suggestions.md, which crew migrate moves into records.
 // Format 3 keeps spikes' conclusions in records too; crew migrate records each
 // spike's from its report. Format 4 keeps questions in records; crew migrate
-// opens one for each item under Open questions. crew project add writes the
-// file for a new project.
-const ledgerFormat = 4
+// opens one for each item under Open questions. Format 5 keeps a done spike
+// in crew status until a lead dismisses it; crew migrate dismisses each spike
+// that was done already. crew project add writes the file for a new project.
+const ledgerFormat = 5
 
 func ledgerFormatPath(projectDir string) string { return filepath.Join(projectDir, "ledger-format") }
 
