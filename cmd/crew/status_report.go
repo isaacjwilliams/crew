@@ -457,7 +457,8 @@ func (s *statusView) project(name string) projectReport {
 	var roots []Task
 	goalRoots := map[string][]Task{}
 	for _, t := range tasks {
-		// A done spike stays, as waiting on the user, until it's dismissed.
+		// A finished task waits on the user only as a done spike no lead has
+		// dismissed (waitingOf), so that's the one --done doesn't hide.
 		if !s.shown(t.Get("status")) && !waitsOnUser(t) {
 			continue
 		}

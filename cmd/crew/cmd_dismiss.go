@@ -29,8 +29,9 @@ func cmdDismiss(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	// Read under the lock, so a hand-over or a dismissal that ran meanwhile
-	// is seen.
+	// t was found before the lock, but its kind, status and records are read
+	// from the ledger now, so a hand-over or a dismissal that ran meanwhile is
+	// seen.
 	if t.Kind() != KindSpike {
 		return fail("%s is a %s: only a done spike waits to be dismissed", t.ID(), t.Kind())
 	}

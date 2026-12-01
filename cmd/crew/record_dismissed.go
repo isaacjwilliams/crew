@@ -16,7 +16,8 @@ func (*Dismissed) check() error { return nil }
 
 // AwaitsDismissal: the task is a done spike no lead has dismissed yet, so
 // crew status keeps it as waiting on the user. It reads the records only for
-// a done spike.
+// a done spike, and reads them again on each call, as OpenQuestions does:
+// status asks a few times for each one, which costs a few small reads.
 func (t Task) AwaitsDismissal() (bool, error) {
 	if t.Kind() != KindSpike || t.Status() != Done {
 		return false, nil
