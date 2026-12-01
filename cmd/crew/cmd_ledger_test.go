@@ -154,23 +154,34 @@ func TestStatusAnswersForATaskMergedBeforeStatusLines(t *testing.T) {
 	}
 }
 
-// A line crew log writes changes none of those answers, even one that reads
-// like crew's own.
+// A line crew log wrote changes none of those answers, even one that reads like
+// crew's own. Each goes where a reader of the Log would take it for a change of
+// status: crew migrate, which reads the Log, gives the task other answers with
+// it.
 func TestALogLineLikeCrewsOwnChangesNoStatusAnswer(t *testing.T) {
-	for _, line := range []string{"status → pr-open", "status → needs-input", "PR merged", "dispatched: worker w2", "followup (resume): worker w2"} {
-		t.Run(line, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.task(t)
-			if err := os.WriteFile(task.Path, []byte(mergedBeforeStatusLines), 0o644); err != nil {
-				t.Fatal(err)
-			}
+	for _, tc := range []struct{ line, before string }{
+		{"- 2026-11-01 10:00 — status → pr-open", "- 2026-11-01 13:00"},             // starts a PR wait early
+		{"- 2026-11-01 14:00 — status → needs-input", "- 2026-11-01 15:55"},         // ends a PR wait, starts a question
+		{"- 2026-11-01 18:00 — PR merged", "- 2026-11-01 19:30"},                    // ends the last PR wait
+		{"- 2026-11-01 14:00 — dispatched: worker w2", "- 2026-11-01 15:55"},        // ends a PR wait
+		{"- 2026-11-01 15:57 — followup (resume): worker w2", "- 2026-11-01 16:00"}, // sends the round, ending a PR wait
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			forged := strings.Replace(mergedBeforeStatusLines, tc.before, tc.line+"\n"+tc.before, 1)
+			task := learnTask(t, mergedBeforeStatusLines)
 			migrateHistory(t, task)
-			before := statusAnswersOf(t, task, time.Time{}, time.Now().Add(time.Minute))
-			if err := cmdLog(f.Crew, []string{testTask, line}); err != nil {
+			want := statusAnswersOf(t, task, time.Time{}, time.Now())
+			if err := os.WriteFile(task.Path, []byte(forged), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if after := statusAnswersOf(t, task, time.Time{}, time.Now().Add(time.Minute)); after != before {
-				t.Errorf("after crew log: %+v; want %+v, as before", after, before)
+			if got := statusAnswersOf(t, task, time.Time{}, time.Now()); got != want {
+				t.Errorf("with the line: %+v; want %+v, as without it", got, want)
+			}
+
+			readFromTheLog := learnTask(t, forged)
+			migrateHistory(t, readFromTheLog)
+			if statusAnswersOf(t, readFromTheLog, time.Time{}, time.Now()) == want {
+				t.Errorf("crew migrate reads the line as no change of status, so it tests nothing")
 			}
 		})
 	}
