@@ -12,7 +12,10 @@ type Concluded struct {
 	Conclusion string `json:"conclusion"`
 }
 
-func init() { registerPayload("concluded", &Concluded{}) }
+func init() {
+	registerPayload("concluded", &Concluded{})
+	registerView(conclusionHeading, withConclusion)
+}
 
 func (r Record) Concluded() *Concluded { p, _ := r.Payload.(*Concluded); return p }
 

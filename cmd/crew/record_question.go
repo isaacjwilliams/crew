@@ -43,7 +43,10 @@ var (
 	}
 )
 
-func init() { registerPayload("question", &Question{}) }
+func init() {
+	registerPayload("question", &Question{})
+	registerView(questionsHeading, withQuestions)
+}
 
 const kindQuestion = "a question"
 

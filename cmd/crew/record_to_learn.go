@@ -11,7 +11,10 @@ type ToLearn struct {
 	Text string `json:"text"`
 }
 
-func init() { registerPayload("to_learn", &ToLearn{}) }
+func init() {
+	registerPayload("to_learn", &ToLearn{})
+	registerView(learnHeading, withLearning)
+}
 
 const kindToLearn = "an item to learn"
 

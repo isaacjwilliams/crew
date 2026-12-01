@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -129,17 +130,38 @@ func cmdConclude(c *Crew, args []string) error {
 	return nil
 }
 
-const learnHeading = "## Still to learn"
+const (
+	learnHeading      = "## Still to learn"
+	conclusionHeading = "## Conclusion"
+)
 
 // shownTask is a task as crew show prints it: its file, with what its records
-// say put in the sections they belong to.
+// say put in the sections they belong to, by the views kinds register.
 func shownTask(path string) (string, error) {
 	t := Task{Doc{path}}
 	ls, err := t.read()
 	if err != nil {
 		return "", err
 	}
-	return strings.Join(withConclusion(t, withQuestions(t, withLearning(t, ls))), "\n") + "\n", nil
+	for _, heading := range slices.Sorted(maps.Keys(views)) {
+		ls = views[heading](t, ls)
+	}
+	return strings.Join(ls, "\n") + "\n", nil
+}
+
+// views put what a task's records say into its file's lines for crew show, by
+// the heading of the section each fills. crew show runs them in the order of
+// their headings, so of two sections missing from the file, which a view adds
+// before the Log, the first in that order comes first.
+var views = map[string]func(Task, []string) []string{}
+
+// registerView has crew show fill the section under heading with view, from a
+// kind's init. A heading registered twice is a mistake in crew, so it panics.
+func registerView(heading string, view func(Task, []string) []string) {
+	if views[heading] != nil {
+		panic("crew show: " + heading + " is registered twice")
+	}
+	views[heading] = view
 }
 
 // withLearning is the task file's lines with its still-to-learn items from its
@@ -219,7 +241,7 @@ func withConclusion(t Task, ls []string) []string {
 	if at < 0 {
 		at = len(ls)
 	}
-	return slices.Insert(ls, at, "## Conclusion", body, "")
+	return slices.Insert(ls, at, conclusionHeading, body, "")
 }
 
 // learnLines are the items as Markdown: a checkbox, ticked once the item is
