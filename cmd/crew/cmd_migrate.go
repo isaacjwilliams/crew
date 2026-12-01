@@ -512,6 +512,7 @@ func migrateNudges(t Task) (bool, error) {
 		}
 		r := newRecord("crew migrate", records)
 		r.At, r.Payload = e.at, p
+		// The minute's n-th status line is its n-th status record.
 		if n := min(statusLines[e.at], len(changes[e.at])); n > 0 {
 			r.At = changes[e.at][n-1]
 		}

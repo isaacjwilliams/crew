@@ -6,11 +6,14 @@ import (
 )
 
 // Nudged, a nudged record, says crew nudge found that the task's worker had
-// ended its turn mid-task, with the task's branch at Head. It resumed the
-// worker, or, when the worker had stalled again at the same head with no change
-// of status since, asked the lead a nudge question instead. A question about a
-// worktree that isn't on this machine has no Head. crew nudge writes it, and
-// crew migrate wrote one for each nudge a task's Log held before then.
+// ended its turn mid-task, and what it did about it:
+//   - Resumed, with Head: it resumed the worker, with the branch at Head.
+//   - Head alone: the worker had stalled again at Head, with no change of
+//     status since, so it asked the lead a nudge question instead.
+//   - Neither: the worktree isn't on this machine, so it asked the lead.
+//
+// crew nudge writes it, and crew migrate wrote one for each nudge a task's Log
+// held before then.
 //
 // It records the nudge beside the question rather than in it: a question crew
 // migrate opened from an older ledger carries the time of the migration, not

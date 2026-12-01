@@ -599,9 +599,9 @@ ask the lead if it stalls again (run by crew tick)`,
 	})
 }
 
-// The Log lines crew nudge and crew settle write for people. crew reads them
-// only in crew migrate, which made records of the nudges in a Log from before
-// crew recorded them (migrateNudges).
+// The Log lines crew nudge and crew settle write for people. crew decides
+// from the records instead; only crew migrate parses the first four, once, to
+// record the nudges a Log held from before (migrateNudges).
 const (
 	nudgedAt             = "nudged: turn ended mid-task at " // then the branch's head
 	nudgeStalledAgain    = "nudge: stalled again at "        // then the branch's head, then nudgeForLead
@@ -692,7 +692,8 @@ func cmdNudge(c *Crew, args []string) error {
 	if _, err := c.followup(t, "crew nudge", followupWith{stalled: true}); err != nil {
 		return err
 	}
-	// Last, so NudgedWithoutProgress finds it only once the worker was resumed.
+	// Recorded after the followup, so NudgedWithoutProgress finds it only once
+	// the worker was resumed.
 	if err := t.recordNudge(Nudged{Head: head, Resumed: true}); err != nil {
 		return fail("resumed %s's worker, but couldn't record the nudge: %v", t.ID(), err)
 	}
