@@ -630,7 +630,7 @@ setstate "done" null; touch "$HOME/fail-resume"; crew feedback 1 --since 1970-01
 echo "half done" >"$(crew get 1 worktree)/wip.txt"
 check "failed resume falls back to a fresh worker" 'crew followup 1 2>&1 | grep -q "(fresh)"'
 check "a fresh worker sent a review round starts from the rounds and the brief's bounds, not the whole task file" \
-  '[[ $(last_launch) == *"You are picking up review rounds on task 001-saved-search-filters in project "*", which already has work on its branch."*"Start from the rounds named below and the task file'"'"'s Goal, Acceptance criteria, Out of scope and Decisions: you judge the rounds against them. Don'"'"'t read the whole task file or review the branch first"*"New input for task 001-saved-search-filters"*"under '"'"'## Review rounds'"'"'"* && $(last_launch) != *"Read the whole task file"* ]]'
+  '[[ $(last_launch) == *"You are picking up review rounds on task 001-saved-search-filters in project "*", which already has work on its branch."*"Start from the rounds named below and the task file'"'"'s Goal, Acceptance criteria, Out of scope and Decisions: you judge the rounds against them. crew show "*" prints the file with its decisions. Don'"'"'t read the whole task file or review the branch first"*"New input for task 001-saved-search-filters"*"under '"'"'## Review rounds'"'"'"* && $(last_launch) != *"Read the whole task file"* ]]'
 check "a fresh worker taking over a worktree with uncommitted changes is led to them before it acts" \
   '[[ $(last_launch) == *"An earlier session left changes uncommitted in your worktree. Read git status and git diff before you act"*"New input for task "* ]]'
 rm "$(crew get 1 worktree)/wip.txt"
@@ -717,7 +717,7 @@ check "the next followup resumes it in place, passing no --model" '[[ $out == *"
 out=$(setstate "done" null; crew followup 1 --fresh --note "fresh on sonnet" 2>&1)
 check "a fresh followup starts it on the task's model" '[[ $out == *"(fresh)"* && $(last_launch) == *" --model sonnet "* ]]'
 check "a fresh worker sent a note, in a worktree with nothing uncommitted, is told to read the whole task file and the branch first, and nothing of uncommitted changes" \
-  '[[ $(last_launch) == *"You are picking up task 001-"*"Read the whole task file (including Decisions, Review rounds and Log) and inspect the branch (git log, gh pr view) before acting."*"Note from the lead"*"fresh on sonnet" && $(last_launch) != *uncommitted* ]]'
+  '[[ $(last_launch) == *"You are picking up task 001-"*"Read the whole task file with crew show "*" (including Decisions, Review rounds and Log) and inspect the branch (git log, gh pr view) before acting."*"Note from the lead (also check Decisions, in crew show 001-"*"fresh on sonnet" && $(last_launch) != *uncommitted* ]]'
 echo "half done" >"$(crew get 1 worktree)/wip.txt"
 out=$(setstate "done" null; crew followup 1 --fresh --note "after a question" 2>&1)
 check "a fresh worker sent a note, in a worktree with uncommitted changes, is led to them before it acts" \
@@ -2966,7 +2966,7 @@ check "the lead and a goal lead, on the project or on every project, read every 
 check "a worker, in its project's repo, reads them with a command its settings allow" \
   'jq -e >/dev/null ".permissions.allow | index(\"Bash(crew *)\")" "$L/config/worker-settings.json" && all_shown env -u CREW_PROJECT crew show memory-suggestions'
 check "the gardener reads them with a command its settings allow, in the session its project's CREW_PROJECT gives it" \
-  'jq -e >/dev/null ".permissions.allow | index(\"Bash(crew show memory-suggestions)\")" "$L/config/gardener-settings.json" && (cd "$HOME" && all_shown env CREW_PROJECT="$PJ" crew show memory-suggestions)'
+  'jq -e >/dev/null ".permissions.allow | index(\"Bash(crew show *)\")" "$L/config/gardener-settings.json" && (cd "$HOME" && all_shown env CREW_PROJECT="$PJ" crew show memory-suggestions)'
 check "the user reads them with the command crew status names" '(cd "$HOME" && all_shown crew show memory-suggestions --project "$PJ")'
 out=$(crew memory --project "$PJ" 2>&1)
 check "memory says so when the project has none yet" '[[ $out == "No project memory for $PJ yet." ]]'
