@@ -225,7 +225,7 @@ type recordedReview struct {
 // records of its outcome and the user's decision, when it has them.
 type recordedFinding struct {
 	Record
-	review           int
+	reviewNumber     int
 	outcome, decided *Record
 }
 
@@ -250,41 +250,42 @@ func reviewRecords(records []Record) []recordedReview {
 			reviews = append(reviews, recordedReview{Record: r})
 		}
 	}
-	type place struct{ review, finding int }
-	placed := map[string]place{} // a finding record's ID → the finding's place in reviews
+	var findings []*recordedFinding
+	byID := map[string]*recordedFinding{} // a finding record's ID → the finding
 	for _, r := range records {
 		if r.Finding == nil {
 			continue
 		}
 		if i, ok := at[r.Finding.Review]; ok {
-			placed[r.ID] = place{i, len(reviews[i].findings)}
-			reviews[i].findings = append(reviews[i].findings, recordedFinding{Record: r, review: reviews[i].AutomatedReview.Number})
+			f := &recordedFinding{Record: r, reviewNumber: reviews[i].AutomatedReview.Number}
+			findings = append(findings, f)
+			byID[r.ID] = f
 		}
-	}
-	finding := func(id string) *recordedFinding {
-		if p, ok := placed[id]; ok {
-			return &reviews[p.review].findings[p.finding]
-		}
-		return nil
 	}
 	for _, r := range records {
 		switch {
 		case r.Outcome != nil:
-			if f := finding(r.Outcome.Finding); f != nil && f.outcome == nil {
+			if f := byID[r.Outcome.Finding]; f != nil && f.outcome == nil {
 				f.outcome = &r
 			}
 		case r.UserDecided != nil:
-			if f := finding(r.UserDecided.Finding); f != nil && f.decided == nil {
+			if f := byID[r.UserDecided.Finding]; f != nil && f.decided == nil {
 				f.decided = &r
 			}
 		}
+	}
+	for _, f := range findings {
+		i := at[f.Finding.Review]
+		reviews[i].findings = append(reviews[i].findings, *f)
 	}
 	return reviews
 }
 
 // FindingOutcome records what the worker did about a finding, in the words it
-// writes on the finding's Outcome line (Text), with the kind they start with
-// and, for a repeat of one an earlier review left for the user, that review.
+// writes on the finding's Outcome line (Text). Kind and StillOpenFrom are what
+// crew decides from: the kind the words start with and, for a repeat of one an
+// earlier review left for the user, that review, read once by outcomeKind when
+// crew outcome records them.
 type FindingOutcome struct {
 	Finding       string  `json:"finding"` // the finding record's ID
 	Kind          Outcome `json:"kind"`
@@ -330,11 +331,10 @@ func cmdOutcome(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The first outcome is recorded; the same words again only print its line.
 	switch {
-	case o.StillOpenFrom >= f.review:
-		return fail("finding %s can only be still open from a review before %d", words[1], f.review)
-	case f.outcome != nil && f.outcome.Outcome.Text != o.Text:
-		return fail("finding %s already has its outcome, recorded %s. Its line is\n%s", words[1], stamp(*f.outcome), f.line())
+	case o.StillOpenFrom >= f.reviewNumber:
+		return fail("finding %s can only be still open from a review before %d", words[1], f.reviewNumber)
 	case f.outcome == nil:
 		o.Finding = f.ID
 		r := newRecord("crew outcome", records)
@@ -344,6 +344,8 @@ func cmdOutcome(c *Crew, args []string) error {
 		}
 		c.commit("outcome " + t.ID())
 		f.outcome = &r
+	case f.outcome.Outcome.Text != o.Text:
+		return fail("finding %s already has its outcome, recorded %s. Its line is\n%s", words[1], stamp(*f.outcome), f.line())
 	}
 	fmt.Println(f.line())
 	return nil
@@ -357,7 +359,7 @@ func parseOutcome(text string) (FindingOutcome, error) {
 	o := FindingOutcome{Text: text}
 	o.Kind, o.StillOpenFrom = outcomeKind(text)
 	switch {
-	case o.Kind == OutcomeOpen || o.Kind == OutcomeOther:
+	case o.Kind == OutcomeOpen || o.Kind == OutcomeOther: // empty, or words crew doesn't know
 		kinds := make([]string, len(outcomes))
 		for i, kind := range outcomes {
 			kinds[i] = "'" + string(kind) + "'"
@@ -400,13 +402,12 @@ func cmdUserDecided(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The first decision is recorded; the same words again only print its line.
 	switch {
 	case f.outcome == nil:
 		return fail("finding %s has no outcome recorded: record the one on its Outcome line first, with crew outcome %s %s \"<outcome>\"", words[1], t.ID(), words[1])
 	case f.outcome.Outcome.Kind != OutcomeLeftForUser:
 		return fail("finding %s wasn't left for the user: its outcome is '%s'", words[1], f.outcome.Outcome.Text)
-	case f.decided != nil && f.decided.UserDecided.Decision != decision:
-		return fail("the user's decision on finding %s is already recorded, %s. Its line is\n%s", words[1], stamp(*f.decided), f.line())
 	case f.decided == nil:
 		r := newRecord("crew user-decided", records)
 		r.UserDecided = &UserDecided{Finding: f.ID, Decision: decision}
@@ -415,6 +416,8 @@ func cmdUserDecided(c *Crew, args []string) error {
 		}
 		c.commit("user-decided " + t.ID())
 		f.decided = &r
+	case f.decided.UserDecided.Decision != decision:
+		return fail("the user's decision on finding %s is already recorded, %s. Its line is\n%s", words[1], stamp(*f.decided), f.line())
 	}
 	fmt.Println(f.line())
 	return nil
@@ -424,7 +427,7 @@ func cmdUserDecided(c *Crew, args []string) error {
 // the task's records hold, with what it has recorded since.
 func findingRecord(t Task, records []Record, name string) (recordedFinding, error) {
 	review, finding, _ := strings.Cut(name, ".")
-	n, _ := strconv.Atoi(review)
+	n, _ := strconv.Atoi(review) // 0 when it isn't a number
 	k, _ := strconv.Atoi(finding)
 	if n < 1 || k < 1 {
 		return recordedFinding{}, fail("give the finding as REVIEW.FINDING, 2.1 say, not '%s'", name)
@@ -507,8 +510,10 @@ func (o FindingOutcome) check() error {
 		return fmt.Errorf("'%s' isn't an outcome crew knows: give one of %s", o.Kind, orList(outcomes))
 	case !strings.HasPrefix(o.Text, string(o.Kind)):
 		return fmt.Errorf("an outcome record's text starts with its kind, '%s'", o.Kind)
-	case o.StillOpenFrom < 0 || o.StillOpenFrom > 0 && o.Kind != OutcomeLeftForUser:
-		return errors.New("only a finding left for the user is still open, from a review before its own")
+	case o.StillOpenFrom < 0:
+		return errors.New("an outcome record can't be still open from before the first review")
+	case o.StillOpenFrom > 0 && o.Kind != OutcomeLeftForUser:
+		return errors.New("only a finding left for the user is still open from an earlier review")
 	}
 	return nil
 }
