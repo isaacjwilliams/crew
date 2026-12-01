@@ -20,10 +20,10 @@ func init() {
 		order:   30,
 		usage:   `crew migrate`,
 		text: `Bring each project's ledger to this crew's format,
-moving still-to-learn checkboxes, spikes'
-conclusions and each task's status history into
-records, and dismissing the spikes already done;
-crew upgrade runs it`,
+moving what crew reads from task files (questions,
+decisions, user checks, …) into records, and
+dismissing the spikes already done; crew upgrade
+runs it`,
 	})
 }
 
@@ -51,7 +51,11 @@ crew upgrade runs it`,
 // Format 5 records each task's status history from its Log, a status record
 // for each change of status, at its line's time. It leaves the Log as it is.
 //
-// Format 6 dismisses each spike that's done already, so crew status, which
+// Format 6 moves the items under a task's Decisions into decided records, and
+// its user checks into user_check records: the criteria its brief started
+// "User check:", and those a decision of the user's named (migrateDecisions).
+//
+// Format 7 dismisses each spike that's done already, so crew status, which
 // now keeps a done spike until a lead dismisses it, doesn't bring back the
 // ones read before (migrateDoneSpike).
 func cmdMigrate(c *Crew, args []string) error {
@@ -71,7 +75,7 @@ func cmdMigrate(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	comment := sectionLines(template, learnHeading)
+	learnComment, decisionsComment := sectionLines(template, learnHeading), sectionLines(template, decisionsHeading)
 	migrated := 0
 	for _, p := range c.projects("") {
 		pdir := c.path("projects", p)
@@ -88,7 +92,7 @@ func cmdMigrate(c *Crew, args []string) error {
 		if have < 1 {
 			items := 0
 			for _, t := range c.tasks(p) {
-				n, err := migrateStillToLearn(t, comment)
+				n, err := migrateStillToLearn(t, learnComment)
 				if err != nil {
 					return fail("%s: %v", t.ID(), err)
 				}
@@ -142,6 +146,17 @@ func cmdMigrate(c *Crew, args []string) error {
 			fmt.Printf("%s: recorded the status history of %d task(s) from their Logs\n", p, histories)
 		}
 		if have < 6 {
+			decisions, checks := 0, 0
+			for _, t := range c.tasks(p) {
+				d, u, err := migrateDecisions(t, decisionsComment)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				decisions, checks = decisions+d, checks+u
+			}
+			fmt.Printf("%s: moved %d decision(s) and %d user check(s) into records\n", p, decisions, checks)
+		}
+		if have < 7 {
 			spikes := 0
 			for _, t := range c.tasks(p) {
 				dismissed, err := migrateDoneSpike(t)
@@ -264,8 +279,17 @@ func checkboxes(section []string) (items []checkbox, rest []string) {
 // answerFrom is the answer the lines under a ticked item give: the lines
 // without the indent they share, and a lone list item without its "- ".
 func answerFrom(under []string) string {
+	out := dedent(under)
+	if len(out) == 1 {
+		return strings.TrimPrefix(out[0], "- ")
+	}
+	return strings.Join(out, "\n")
+}
+
+// dedent is lines without the indent they share.
+func dedent(lines []string) []string {
 	indent := -1
-	for _, l := range under {
+	for _, l := range lines {
 		if strings.TrimSpace(l) == "" {
 			continue
 		}
@@ -274,16 +298,13 @@ func answerFrom(under []string) string {
 		}
 	}
 	var out []string
-	for _, l := range under {
+	for _, l := range lines {
 		if len(l) >= indent && indent >= 0 {
 			l = l[indent:]
 		}
 		out = append(out, l)
 	}
-	if len(out) == 1 {
-		return strings.TrimPrefix(out[0], "- ")
-	}
-	return strings.Join(out, "\n")
+	return out
 }
 
 // migrateMemorySuggestions moves the suggestions in a project's
@@ -968,6 +989,207 @@ func withMarkers(ls []string, olds []oldQuestion) []string {
 		}
 	}
 	return out
+}
+
+// migrateDecisions moves the items under the task's Decisions into decided
+// records, and its user checks into user_check records. It gives the section
+// the template's comment, keeping any line that wasn't part of an item, and
+// leaves the criteria as they are. It says how many decisions and user checks
+// it moved. It refuses a task with a user check on a criterion whose first line
+// another criterion shares, and writes nothing for it (tellApart).
+//
+// It writes the records in one go before it changes the file, so a run
+// stopped in between is safe to run again: when crew migrate has written
+// either kind of record for the task already, it writes none and only
+// rewrites the file, and says it moved none.
+func migrateDecisions(t Task, comment []string) (decisions, checks int, err error) {
+	ls, err := t.read()
+	if err != nil {
+		return 0, 0, err
+	}
+	// A task's created dates only what has no date of its own, so a task
+	// without one still migrates when nothing needs it. What needs it has the
+	// zero time, below.
+	created, createdErr := time.Parse(time.RFC3339, t.Get("created"))
+	found, rest := oldDecisions(sectionLines(ls, decisionsHeading), created)
+	var moved []Record
+	criteria := t.AcceptanceCriteria()
+	userCheck := func(n int, at time.Time, why string) error {
+		if err := tellApart(criteria, n); err != nil {
+			return fmt.Errorf("%v, and run crew migrate again", err)
+		}
+		moved = append(moved, Record{At: at, Payload: &UserCheck{Criterion: criteria[n-1], Why: why}})
+		checks++
+		return nil
+	}
+	for _, d := range found {
+		moved = append(moved, Record{At: d.made, Payload: &d.Decided})
+		decisions++
+		if n := userCheckNamed(d); n >= 1 && n <= len(criteria) {
+			if err := userCheck(n, d.made, d.Text); err != nil {
+				return 0, 0, err
+			}
+		}
+	}
+	for i, c := range criteria {
+		if strings.HasPrefix(c, "User check:") {
+			if err := userCheck(i+1, created, `The brief started it "User check:".`); err != nil {
+				return 0, 0, err
+			}
+		}
+	}
+	if createdErr != nil && slices.ContainsFunc(moved, func(r Record) bool { return r.At.IsZero() }) {
+		return 0, 0, fmt.Errorf("its created isn't a time, to date a decision or user check that has no date by: %v", createdErr)
+	}
+	var records []Record
+	if len(moved) > 0 {
+		if records, err = t.readRecords(); err != nil {
+			return 0, 0, err
+		}
+	}
+	if slices.ContainsFunc(records, func(r Record) bool {
+		return r.By == "crew migrate" && (r.Decided() != nil || r.UserCheck() != nil)
+	}) {
+		moved, decisions, checks = nil, 0, 0 // moved on an earlier run
+	}
+	for i, m := range moved {
+		r := newRecord("crew migrate", records)
+		r.At, r.Payload = m.At, m.Payload
+		moved[i], records = r, append(records, r)
+	}
+	if len(moved) > 0 {
+		if err := t.AddRecords(moved...); err != nil {
+			return 0, 0, err
+		}
+	}
+	if !slices.Contains(ls, decisionsHeading) {
+		return decisions, checks, nil
+	}
+	body := trimBlankEnd(comment)
+	if len(rest) > 0 {
+		body = slices.Concat(body, []string{""}, rest)
+	}
+	return decisions, checks, t.ReplaceSection(decisionsHeading, strings.Join(body, "\n"))
+}
+
+// An oldDecision is a decision as a task's Decisions section kept it before
+// records: a "- " item, with any lines indented under it.
+type oldDecision struct {
+	Decided
+	made time.Time // the date at its start, or the task's created without one
+}
+
+// callWho is who a mark of whose call a decision was can name.
+const callWho = `(user|lead|worker)`
+
+var (
+	// decisionDate is the date a decision's item starts with, and what parts
+	// it from the text: "2026-11-24 — ", "2026-11-24 10:00: ".
+	decisionDate = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2})?(?:\s*(?:—|–|-|:)\s*|\s+|$)`)
+	// callMark says whose call a decision was, in brackets: "(user)", or a
+	// variant, "(user chose this option)", "(worker, round 1)".
+	callMark      = `\(` + callWho + `(?:[ ,;:][^()]*)?\)`
+	callAtStart   = regexp.MustCompile(`^` + callMark)
+	callAtLineEnd = regexp.MustCompile(callMark + `\.?$`)
+	// exactCall is a mark that's exactly "(user)", "(lead)" or "(worker)": the
+	// text loses it, while a variant stays in the text, since its words say more.
+	exactCall      = `\(` + callWho + `\)`
+	exactCallStart = regexp.MustCompile(`^` + exactCall + `(?:\s*(?:—|–|-|:)\s*|\s+)`)
+	exactCallEnd   = regexp.MustCompile(`\s*` + exactCall + `$`)
+	// userCheckDecision is a decision of the user's that made a criterion
+	// theirs to check: "Criterion 5 is a user check: …".
+	userCheckDecision = regexp.MustCompile(`(?i)\bcriterion (\d+) is a user check\b`)
+)
+
+// oldDecisions splits a Decisions section, as task files kept it before
+// records, into its decisions and the lines that weren't part of one, without
+// their comments.
+func oldDecisions(section []string, created time.Time) (found []oldDecision, rest []string) {
+	items, rest := listItems(uncommented(section))
+	for _, item := range items {
+		found = append(found, oldDecisionFrom(item, created))
+	}
+	return found, rest
+}
+
+// listItems splits lines into their "- " items, each with the indented lines
+// under it, and the other lines that aren't blank. It trims the space at each
+// line's end.
+func listItems(lines []string) (items [][]string, rest []string) {
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimRight(lines[i], " \t")
+		if !strings.HasPrefix(line, "- ") {
+			if line != "" {
+				rest = append(rest, line)
+			}
+			continue
+		}
+		item := []string{line}
+		for ; i+1 < len(lines); i++ {
+			l := strings.TrimRight(lines[i+1], " \t")
+			if l != "" && strings.TrimLeft(l, " \t") == l {
+				break // a line at the margin ends the item
+			}
+			item = append(item, l)
+		}
+		items = append(items, trimBlankEnd(item))
+	}
+	return items, rest
+}
+
+// oldDecisionFrom is the decision an item under Decisions held. Its text is
+// the item's, without the date it starts with, and without a mark of whose
+// call it was that's exactly "(user)", "(lead)" or "(worker)" at its start or
+// end. Without a date, the task's created dates it.
+func oldDecisionFrom(item []string, created time.Time) oldDecision {
+	first, under := strings.TrimPrefix(item[0], "- "), item[1:]
+	d := oldDecision{made: created}
+	if m := decisionDate.FindStringSubmatch(first); m != nil {
+		if day, err := time.ParseInLocation("2006-01-02", m[1], time.Local); err == nil {
+			d.made, first = day, first[len(m[0]):]
+		}
+	}
+	d.Call = callOf(append([]string{first}, under...))
+	lines := append([]string{exactCallStart.ReplaceAllString(first, "")}, dedent(under)...)
+	lines[len(lines)-1] = exactCallEnd.ReplaceAllString(lines[len(lines)-1], "")
+	if d.Text = strings.TrimSpace(strings.Join(lines, "\n")); d.Text == "" {
+		d.Text = strings.TrimSpace(strings.TrimPrefix(item[0], "- ")) // the item was only a date or a mark
+	}
+	return d
+}
+
+// callOf is whose call a decision's lines say it was, from its marks: one at
+// the start of its text, and one at the end of any line. A mark of the user's
+// makes it the user's call, wherever it is; otherwise the last mark says. With
+// no mark, it's "": whose call it was isn't known.
+func callOf(lines []string) string {
+	var marks []string
+	if m := callAtStart.FindStringSubmatch(lines[0]); m != nil {
+		marks = append(marks, m[1])
+	}
+	for _, l := range lines {
+		if m := callAtLineEnd.FindStringSubmatch(l); m != nil {
+			marks = append(marks, m[1])
+		}
+	}
+	if slices.Contains(marks, "user") {
+		return "user"
+	}
+	if len(marks) == 0 {
+		return ""
+	}
+	return marks[len(marks)-1]
+}
+
+// userCheckNamed is the number of the criterion a decision of the user's made
+// theirs to check, or 0.
+func userCheckNamed(d oldDecision) int {
+	m := userCheckDecision.FindStringSubmatch(d.Text)
+	if m == nil || d.Call != "user" {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
 }
 
 // workerAsks are a task's open questions from its worker, as crew goal

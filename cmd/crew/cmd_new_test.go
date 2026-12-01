@@ -1,10 +1,23 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 )
+
+// In a home that upgraded but hasn't run crew migrate, hand-over can't read
+// which criteria are user checks, so it refuses, naming crew migrate, rather
+// than take there to be none.
+func TestCheckEvidenceRefusesBeforeMigrate(t *testing.T) {
+	task := learnTask(t, "## Acceptance criteria\n- one\n\n## Evidence\n### 1. one (on 0a1b2c3)\nok\n\n## Log\n")
+	os.WriteFile(ledgerFormatPath(task.projectDir()), []byte(fmt.Sprintln(ledgerFormat-1)), 0o644)
+	err := checkEvidence(task, t.TempDir(), PREvidence("## Evidence\n\n1. one (on 0a1b2c3): ok\n"))
+	if want := "can't tell which criteria are the user's to check: p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("checkEvidence = %v; want %q", err, want)
+	}
+}
 
 // crew check-base notes the merge of a first run's parent that crew sync hasn't
 // seen yet, recording the change of status as its own. Before crew migrate it
@@ -46,8 +59,9 @@ func TestCheckBaseRecordsTheMergeOfAParent(t *testing.T) {
 	}
 }
 
-// Before crew migrate, hand-over can't record that the task moves to pr-open,
-// so it refuses: the task stays the worker's, with no word it was handed over.
+// Before crew migrate, hand-over can't read the records it decides from, or
+// record that the task moves to pr-open, so it refuses: the task stays the
+// worker's, with no word it was handed over.
 func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "pr_mode: none")
@@ -61,8 +75,8 @@ func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
 	}
 
 	err := cmdHandOver(f.Crew, []string{testTask})
-	if want := "p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
-		t.Errorf("hand-over before crew migrate = %v, want %q", err, want)
+	if err == nil || !strings.HasSuffix(err.Error(), "p's ledger isn't migrated to this crew's records yet: run crew migrate") {
+		t.Errorf("hand-over before crew migrate = %v, want it refused, naming crew migrate", err)
 	}
 	if st := task.Status(); st != Working {
 		t.Errorf("hand-over left the task %s, want working", st)

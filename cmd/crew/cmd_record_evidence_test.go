@@ -211,6 +211,9 @@ func TestHandOverDecidesFromEvidenceProse(t *testing.T) {
 	if err := cmdRecordSecurityReview(f.Crew, []string{testTask, "Nothing found."}); err != nil {
 		t.Fatal(err)
 	}
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Needs a browser."}); err != nil {
+		t.Fatal(err)
+	}
 	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "evidence missing for acceptance criteria 1, 2, 3 of 3") {
 		t.Fatalf("hand-over with evidence recorded through crew alone = %v; want it refused for missing evidence", err)
 	}
@@ -285,7 +288,7 @@ func TestShownTaskEvidence(t *testing.T) {
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := shownTask(task.Path); !strings.Contains(got, criteria+"## Evidence\n<!-- One entry for each criterion. -->\n### 1. It pages (on abc1234)") {
+	if got, _ := shownTask(task.Path); !strings.Contains(got, "## Evidence\n<!-- One entry for each criterion. -->\n### 1. It pages (on abc1234)") {
 		t.Errorf("shownTask before crew migrate = %q; want its Evidence as written", got)
 	}
 }

@@ -199,22 +199,34 @@ func registerView(heading string, view func(Task, []string) []string) {
 }
 
 // withLearning is the task file's lines with its still-to-learn items from its
-// records under Still to learn. Anything typed into the file's section stays
-// below them, marked as not being items crew counts. When crew can't read the
-// items, the section says why. In a project not yet migrated, what's typed in
-// it is the items, so it's shown as it is.
+// records under Still to learn (withRecorded).
 func withLearning(t Task, ls []string) []string {
-	var items []string
 	learning, unread := t.StillToLearn()
+	items := learnLines(learning)
 	if unread != nil {
 		items = []string{"crew can't read the items still to learn: " + unread.Error()}
-	} else {
-		items = learnLines(learning)
 	}
-	if !slices.Contains(ls, learnHeading) && len(items) == 0 {
+	return withRecorded(ls, learnHeading, items, typedNote(unread, "items crew counts (crew to-learn adds one)"))
+}
+
+// typedNote says that what's typed into a section isn't what crew reads from
+// records instead. In a project not yet migrated, crew can't read the records
+// yet, so it gives no note: the typed lines are shown as they are.
+func typedNote(unread error, what string) string {
+	if errors.Is(unread, errNotMigrated) {
+		return ""
+	}
+	return "Typed into the file, so not " + what + ":"
+}
+
+// withRecorded is the lines with items, what crew read from the records (or
+// why it couldn't), at the top of the section under heading. Anything typed
+// into the section stays below them, under note, or as it is when note is "".
+func withRecorded(ls []string, heading string, items []string, note string) []string {
+	if !slices.Contains(ls, heading) && len(items) == 0 {
 		return ls
 	}
-	ls, start, end := placeSection(ls, learnHeading)
+	ls, start, end := placeSection(ls, heading)
 	// uncommented blanks out comment lines rather than dropping them, so its
 	// lines line up with the section's.
 	var kept, typed []string // the section's comments and blank lines, and the rest
@@ -227,10 +239,10 @@ func withLearning(t Task, ls []string) []string {
 	}
 	body := append(trimBlankEnd(kept), items...)
 	switch {
-	case errors.Is(unread, errNotMigrated):
+	case note == "":
 		body = append(body, typed...)
 	case len(typed) > 0:
-		body = append(append(body, "", "Typed into the file, so not items crew counts (crew to-learn adds one):"), typed...)
+		body = append(append(body, "", note), typed...)
 	}
 	return slices.Concat(ls[:start+1], body, []string{""}, ls[end:])
 }

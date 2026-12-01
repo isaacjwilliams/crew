@@ -294,6 +294,7 @@ func TestFollowupLeadsAFreshWorkerToUncommittedChanges(t *testing.T) {
 	for _, want := range []string{
 		"You are picking up review rounds on task 001-task in project p, which already has work on its branch.",
 		"Start from the rounds named below and the task file's Goal, Acceptance criteria, Out of scope and Decisions",
+		"crew show " + task.Path + " prints the file with its decisions.",
 		"An earlier session left changes uncommitted in your worktree. Read git status and git diff before you act",
 		"New input for task 001-task",
 	} {
