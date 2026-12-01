@@ -13,6 +13,31 @@ import (
 	"syscall"
 )
 
+func init() {
+	addCommand("host", cmdHost)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   70,
+		usage:   `crew host`,
+		text:    `Which machine runs the crew, and this one's name`,
+	})
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   80,
+		usage:   `crew host up [--take]`,
+		text: `Run the crew on this machine: install, claim the
+lease (--take: from another machine), clone missing
+projects, enable the services`,
+	})
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   90,
+		usage:   `crew host down [--force]`,
+		text: `Hand over: stop the crew here and release the lease
+(refused while a worktree has unpushed commits)`,
+	})
+}
+
 func cmdHost(c *Crew, args []string) error {
 	sub := ""
 	if len(args) > 0 {
@@ -236,6 +261,18 @@ func (c *Crew) hostDown(force bool) error {
 	}
 	fmt.Println("crew runs on no machine now; crew host up starts it on the next one")
 	return nil
+}
+
+func init() {
+	addCommand("setup", cmdSetup)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   10,
+		usage:   `crew setup [--name NAME]`,
+		text: `Once, in a fresh clone of the public crew repo: make
+your private repo (NAME, default crew) its origin,
+with the public one as upstream, and run the crew here`,
+	})
 }
 
 // crew setup [--name NAME] turns a fresh clone of the public crew repo into a

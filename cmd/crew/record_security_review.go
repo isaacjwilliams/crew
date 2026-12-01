@@ -1,0 +1,24 @@
+package main
+
+import (
+	"errors"
+	"strings"
+)
+
+// SecurityReview, a security_review record, is a high-risk task's
+// /security-review: what it found, and what was done about each finding. crew
+// record-security-review writes it. A later record replaces it.
+type SecurityReview struct {
+	Findings string `json:"findings"`
+}
+
+func init() { registerPayload("security_review", &SecurityReview{}) }
+
+func (r Record) SecurityReview() *SecurityReview { p, _ := r.Payload.(*SecurityReview); return p }
+
+func (s *SecurityReview) check() error {
+	if strings.TrimSpace(s.Findings) == "" {
+		return errors.New("a security_review record needs its findings")
+	}
+	return nil
+}

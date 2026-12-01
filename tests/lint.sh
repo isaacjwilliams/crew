@@ -16,7 +16,7 @@ check "go vet" 'go vet ./...'
 check "go vet for macOS" 'GOOS=darwin go vet ./...'
 check "go test" 'go test ./... >/dev/null'
 if command -v fish >/dev/null; then
-  for f in fish/*/*.fish; do check "fish syntax $f" "fish --no-execute '$f'"; done
+  check "fish syntax of every file under fish/" "find fish -name '*.fish' -print0 | xargs -0 -n1 fish --no-execute"
 else echo "  (skipped fish syntax: fish not installed)"; fi
 for f in config/*.json lead/.claude/settings.json; do check "valid JSON $f" "jq -e . '$f' >/dev/null"; done
 if command -v claude >/dev/null; then

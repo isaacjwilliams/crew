@@ -17,6 +17,26 @@ import (
 // (with Worktrunk) the per-worktree databases, so it's short and filesystem-safe.
 var branchName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
+func init() {
+	addCommand("new", cmdNew)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   10,
+		usage:   `crew new "<title>" [--kind KIND] [--informs TASK] [--fixes TASK] [--branch NAME] [--on TASK] [--goal GOAL] [--project P]`,
+		text: `Create a draft task; prints its path. KIND is build
+(the default); fix, for a defect live in production;
+refine, for any other change to existing work; or
+spike, which tries a path and reports instead of
+making a PR. --informs ties a spike to the draft
+TASK whose question it answers; --fixes ties a fix
+to the merged TASK that introduced the defect, or
+unknown.
+NAME is the branch without BRANCH_PREFIX (default:
+from title). --on stacks it on TASK's unmerged
+branch; --goal makes it one of GOAL's tasks`,
+	})
+}
+
 // crew new "<title>" [--kind KIND] [--informs TASK] [--fixes TASK] [--branch NAME] [--on TASK] [--goal GOAL] [--project P]
 func cmdNew(c *Crew, args []string) error {
 	_, err := c.newTask(args, true)
@@ -217,6 +237,21 @@ func (c *Crew) branchTaken(p *Project, branch string) bool {
 	return false
 }
 
+func init() {
+	addCommand("ready", cmdReady)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   20,
+		usage:   `crew ready TASK`,
+		text: `Check the brief is complete for its kind, with
+nothing open still to learn, and mark it
+ready. A build needs a Goal, Acceptance criteria,
+a Size and a risk tier, and nothing under
+Structure, Plan or Constraints and conventions. A
+fix also needs fixes and missed_by`,
+	})
+}
+
 // crew ready TASK: the brief is complete, so the task can be dispatched.
 func cmdReady(c *Crew, args []string) error {
 	if len(args) == 0 {
@@ -281,6 +316,24 @@ func cmdReady(c *Crew, args []string) error {
 	return nil
 }
 
+func init() {
+	addCommand("hand-over", cmdHandOver)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   170,
+		usage:   `crew hand-over TASK`,
+		text: `Hand a build's PR over to you (status pr-open),
+once every acceptance criterion has evidence
+under ## Evidence and in the PR body, from a commit
+that holds the branch's own work as it is now and
+saying its check ran, unless it's a user check, and
+a high-risk task a security review; a branch that
+touches SENSITIVE_PATHS makes it high risk. Mark a
+spike done once its conclusion is recorded (crew
+conclude) (used by workers)`,
+	})
+}
+
 // crew hand-over TASK: the worker's work is ready for whoever reads it next.
 // The task's kind says what that needs (handOverPR, handOverReport) and which
 // status it moves to. It's the only way into pr-open (crew set refuses it), so
@@ -324,6 +377,19 @@ func cmdHandOver(c *Crew, args []string) error {
 	c.commit("hand over " + t.ID())
 	fmt.Printf("handed over: %s (%s)\n", t.ID(), rules.handedOver)
 	return nil
+}
+
+func init() {
+	addCommand("check-base", cmdCheckBase)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   180,
+		usage:   `crew check-base TASK`,
+		text: `Before a task's first hand-over: say whether its
+branch holds its parent's latest commit and its PR
+targets its base, and if not, give the commands
+that move them (used by workers)`,
+	})
 }
 
 // crew check-base TASK: whether the task's branch and PR are where the task

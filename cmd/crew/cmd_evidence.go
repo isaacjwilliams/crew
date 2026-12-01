@@ -18,6 +18,19 @@ import (
 	"time"
 )
 
+func init() {
+	addCommand("evidence", cmdEvidence)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   270,
+		usage:   `crew evidence TASK FILE...`,
+		text: `Publish screenshots and other files to the task's
+folder in the project's EVIDENCE_REPO, in one
+commit, and print a Markdown link to each, pinned
+to that commit, for the PR (used by workers)`,
+	})
+}
+
 // crew evidence TASK FILE...
 func cmdEvidence(c *Crew, args []string) error {
 	if len(args) < 2 {

@@ -12,6 +12,17 @@ import (
 	"strings"
 )
 
+func init() {
+	addCommand("project", cmdProject)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   50,
+		usage:   `crew project add [PATH]`,
+		text: `Register a repo (default: current) with the ledger,
+or this machine's clone of one registered already`,
+	})
+}
+
 func cmdProject(c *Crew, args []string) error {
 	if len(args) > 0 && args[0] == "add" {
 		return c.projectAdd(args[1:])
@@ -147,6 +158,17 @@ func addLines(path string, lines ...string) error {
 	return nil
 }
 
+func init() {
+	addCommand("checkout", cmdCheckout)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   60,
+		usage:   `crew checkout PROJECT`,
+		text: `Bring the lead's reading copy of PROJECT up to date
+with origin; prints its path`,
+	})
+}
+
 // crew checkout PROJECT: the lead's reading copy of a project, a detached checkout
 // of a freshly fetched origin/DEFAULT_BRANCH beside the task worktrees. Prints its
 // path.
@@ -211,6 +233,16 @@ func need(tool string) error {
 		return fail("'%s' is required but not installed", tool)
 	}
 	return nil
+}
+
+func init() {
+	addCommand("observe", cmdObserve)
+	addHelp(helpEntry{
+		section: helpReview,
+		order:   10,
+		usage:   `crew observe [TASK|PATH] [--base REF]`,
+		text:    `Run the casual observer headless on a branch`,
+	})
 }
 
 // crew observe [TASK|PATH] [--base REF]: the casual observer, headless, on a

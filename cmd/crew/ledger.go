@@ -799,12 +799,12 @@ func (t Task) Conclusion() (string, error) {
 		return "", fmt.Errorf("can't read %s's conclusion: %w", t.ID(), err)
 	}
 	if r, ok := newest(records, concluded); ok {
-		return r.Concluded.Conclusion, nil
+		return r.Concluded().Conclusion, nil
 	}
 	return "", nil
 }
 
-func concluded(r Record) bool { return r.Concluded != nil }
+func concluded(r Record) bool { return r.Concluded() != nil }
 
 // newest is the last record made of those is picks, if there is one: where a
 // later record replaces an earlier one, it's the one that stands. A merge of
@@ -980,7 +980,7 @@ func (t Task) NewestReview() int {
 // An automated review in the task's record: its number and when it was
 // recorded, from its heading, the commits it reviewed, the reviewers that ran it
 // and those that didn't report, and each finding. It is also the payload of an
-// automated_review record (cmd_automated_review.go), which holds the review
+// automated_review record (record_automated_review.go), which holds the review
 // without its findings: each is a record of its own. The text gives fewer
 // facts than the records: no reviewers but a failed Claude reviewer, and no
 // finding count.

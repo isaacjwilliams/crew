@@ -71,7 +71,7 @@ Clone your private repo, not the public one: `git clone <your private repo> ~/cr
 |---|---|
 | `~/.claude/agents/{lead,implementer,casual-observer,brief-reviewer,reviewer,gardener,misses,goal-lead}.md` | Agent profiles (user-level, so they're project-agnostic and not in any repo) |
 | `~/.local/bin/crew`, `~/.local/bin/lead` | Links to the home's `bin/crew` and `bin/lead`, so the two commands are on your `PATH` |
-| `~/.config/fish/completions/{crew,lead}.fish` | Tab completion in fish, including task IDs |
+| `~/.config/fish/completions/{crew,lead}.fish`, `~/.config/fish/completions/crew/` | Tab completion in fish, including task IDs |
 | Linux: `~/.config/systemd/user/crew-gardener.{service,timer}`<br>Mac: `~/Library/LaunchAgents/crew-gardener.plist` | Weekly gardener and misses agent |
 | Linux: `~/.config/systemd/user/crew-tick.{service,timer}`<br>Mac: `~/Library/LaunchAgents/crew-tick.plist` | `crew tick` every 3 minutes |
 
@@ -894,6 +894,7 @@ crew host down                       # releases the lease and turns the services
                                      # over unpushed work, push it, or use --force to drop it
 rm ~/.claude/agents/{lead,implementer,casual-observer,brief-reviewer,reviewer,gardener,misses,goal-lead}.md
 rm ~/.local/bin/{crew,lead} ~/.config/fish/completions/{crew,lead}.fish
+rm -r ~/.config/fish/completions/crew
 rm ~/.config/systemd/user/crew-{gardener,tick}.{service,timer}
 rm ~/Library/LaunchAgents/crew-{tick,gardener}.plist      # on a Mac, instead
 # Remove env.CREW_HOME from ~/.claude/settings.json.

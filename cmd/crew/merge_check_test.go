@@ -159,7 +159,7 @@ func TestMergeCheck(t *testing.T) {
 			task := mergeTask(t, dir, "021-task", fields, body)
 			if tc.recorded != "" {
 				r := newRecord("crew record-security-review", nil)
-				r.SecurityReview = &SecurityReview{Findings: tc.recorded}
+				r.Payload = &SecurityReview{Findings: tc.recorded}
 				if err := errors.Join(writeLedgerFormat(task.projectDir()), task.AddRecords(r)); err != nil {
 					t.Fatal(err)
 				}

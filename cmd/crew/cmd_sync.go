@@ -5,6 +5,19 @@ import (
 	"strings"
 )
 
+func init() {
+	addCommand("sync", cmdSync)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   330,
+		usage:   `crew sync [--quiet] [--all|--project P]`,
+		text: `Pull PR URLs/states from GitHub; mark merged tasks;
+raise to high the risk of tasks whose branch
+touches SENSITIVE_PATHS; report tasks that need a
+restack or a retarget`,
+	})
+}
+
 // crew sync [--quiet] [--all]: finds missing PR URLs, records each PR's state, its
 // base and when it last changed, marks merged tasks, raises the risk of tasks that
 // touch a sensitive path, and reports tasks that need a restack, in the current

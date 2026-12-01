@@ -16,6 +16,20 @@ import (
 	"strings"
 )
 
+func init() {
+	addCommand("record-evidence", cmdRecordEvidence)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   273,
+		usage:   `crew record-evidence TASK N --on SHA (--ran "<text>" | --not-run "<text>")`,
+		text: `Record what shows acceptance criterion N holds,
+on commit SHA of the task's branch: what ran and
+what it showed, or why the check couldn't run and
+what to try. The last one recorded for N stands;
+crew show prints it, and nothing decides from it yet`,
+	})
+}
+
 // crew record-evidence TASK N --on SHA (--ran "<what ran and what it showed>" |
 // --not-run "<why it couldn't run, and what to try>"): records what shows the
 // task's acceptance criterion N holds, on a commit of the task's branch. A
@@ -78,7 +92,7 @@ func cmdRecordEvidence(c *Crew, args []string) error {
 		return fail("%v", err)
 	}
 	r := newRecord("crew record-evidence", records)
-	r.Evidence = &CriterionEvidence{Criterion: n, Commit: sha, Ran: saysRan, Shows: shows}
+	r.Payload = &CriterionEvidence{Criterion: n, Commit: sha, Ran: saysRan, Shows: shows}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
@@ -116,6 +130,19 @@ func branchCommit(t Task, checkout, on string) (string, error) {
 	return sha, nil
 }
 
+func init() {
+	addCommand("record-security-review", cmdRecordSecurityReview)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   276,
+		usage:   `crew record-security-review TASK "<findings>"`,
+		text: `Record a high-risk task's security review: what it
+found, and what was done about each finding. The
+last one recorded stands; crew show prints it, and
+nothing decides from it yet`,
+	})
+}
+
 // crew record-security-review TASK "<what it found, and what was done about
 // each>": records a high-risk task's /security-review. A later record replaces
 // it.
@@ -139,7 +166,7 @@ func cmdRecordSecurityReview(c *Crew, args []string) error {
 		return fail("%v", err)
 	}
 	r := newRecord("crew record-security-review", records)
-	r.SecurityReview = &SecurityReview{Findings: findings}
+	r.Payload = &SecurityReview{Findings: findings}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
@@ -153,12 +180,12 @@ func cmdRecordSecurityReview(c *Crew, args []string) error {
 func recordedEvidence(records []Record) map[int]Record {
 	evidence := map[int]Record{}
 	for _, r := range records {
-		if r.Evidence == nil {
+		if r.Evidence() == nil {
 			continue
 		}
-		n := r.Evidence.Criterion
+		n := r.Evidence().Criterion
 		if _, picked := evidence[n]; !picked {
-			evidence[n], _ = newest(records, func(r Record) bool { return r.Evidence != nil && r.Evidence.Criterion == n })
+			evidence[n], _ = newest(records, func(r Record) bool { e := r.Evidence(); return e != nil && e.Criterion == n })
 		}
 	}
 	return evidence
@@ -167,7 +194,7 @@ func recordedEvidence(records []Record) map[int]Record {
 // securityReviewRecord is the newest security review recorded through crew,
 // if there is one.
 func securityReviewRecord(records []Record) (Record, bool) {
-	return newest(records, func(r Record) bool { return r.SecurityReview != nil })
+	return newest(records, func(r Record) bool { return r.SecurityReview() != nil })
 }
 
 // withEvidence is the task file's lines with the evidence and security review
@@ -226,15 +253,16 @@ func evidenceLines(t Task, records []Record) []string {
 		if n <= len(criteria) {
 			criterion = criteria[n-1]
 		}
+		e := r.Evidence()
 		ran := "Ran"
-		if !r.Evidence.Ran {
+		if !e.Ran {
 			ran = "Not run"
 		}
-		entry(fmt.Sprintf("### %d. %s (on %s)", n, criterion, cut(r.Evidence.Commit, 12)),
-			fmt.Sprintf("%s; recorded %s:", ran, stamp(r)), r.Evidence.Shows)
+		entry(fmt.Sprintf("### %d. %s (on %s)", n, criterion, cut(e.Commit, 12)),
+			fmt.Sprintf("%s; recorded %s:", ran, stamp(r)), e.Shows)
 	}
 	if r, ok := securityReviewRecord(records); ok {
-		entry(securityReview, fmt.Sprintf("Recorded %s:", stamp(r)), r.SecurityReview.Findings)
+		entry(securityReview, fmt.Sprintf("Recorded %s:", stamp(r)), r.SecurityReview().Findings)
 	}
 	return out
 }
