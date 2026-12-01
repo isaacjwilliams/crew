@@ -1066,6 +1066,50 @@ func TestResolveIn(t *testing.T) {
 	}
 }
 
+// twoProjects is a ledger with two projects, p and q, for tasks that wait on
+// each other across them.
+func twoProjects(t *testing.T) *Crew {
+	t.Helper()
+	c := &Crew{Home: t.TempDir()}
+	for _, p := range []string{"p", "q"} {
+		writeFile(t, c, "", "projects", p, "project.env")
+	}
+	return c
+}
+
+func TestWaitedOnLooksInTheProjectAnEntryNames(t *testing.T) {
+	c := twoProjects(t)
+	own := reportTask(t, c, "p", "001-own", false, "status: working")
+	other := reportTask(t, c, "q", "001-checkout", false, "status: working")
+	waiting := reportTask(t, c, "p", "010-waiting", false, "status: ready")
+	for _, tc := range []struct{ entry, want, project string }{
+		{"1", own.Path, "p"},
+		{"q/1", other.Path, "q"},
+		{"q/001-checkout", other.Path, "q"},
+		{"q/checkout", other.Path, "q"},
+		{"q/nonesuch", "", "q"},
+		{"nowhere/1", "", "p"}, // not a project's name, so a name in p, which matches nothing
+		{"q/", "", "p"},        // no task's name, so a name in p, which matches nothing
+	} {
+		if f, _, project := c.waitedOn(waiting, tc.entry); f != tc.want || project != tc.project {
+			t.Errorf("waitedOn(%q) = %q in %s, want %q in %s", tc.entry, f, project, tc.want, tc.project)
+		}
+	}
+}
+
+func TestNamedFromGivesTheProjectOfATaskInAnother(t *testing.T) {
+	c := twoProjects(t)
+	own := reportTask(t, c, "p", "001-own", false, "status: working")
+	other := reportTask(t, c, "q", "001-checkout", false, "status: working")
+	from := reportTask(t, c, "p", "010-waiting", false, "status: ready")
+	if got := namedFrom(from, own, "001"); got != "001" {
+		t.Errorf("a task in its own project is named %q, want 001", got)
+	}
+	if got := namedFrom(from, other, "001"); got != "q/001" {
+		t.Errorf("a task in another project is named %q, want q/001", got)
+	}
+}
+
 func TestResolveName(t *testing.T) {
 	files := []string{"/h/news/2026-11-24.log", "/h/reports/2026-11-24-standup.md", "/h/reports/plan.md", "/h/logs/plan-b.log", "/h/logs/push.log"}
 	for arg, want := range map[string]string{
@@ -1489,5 +1533,27 @@ func TestStatusBeforeNeedsInputKeepsAHandOver(t *testing.T) {
 	}
 	if got := backToWorker(task); got != Working {
 		t.Errorf("backToWorker = %s, want working: a followup note sends the worker back to work", got)
+	}
+}
+
+func TestGoAheadOnATaskInAnotherProject(t *testing.T) {
+	c := twoProjects(t)
+	other := reportTask(t, c, "q", "001-checkout", false, "status: working")
+	waiting := reportTask(t, c, "p", "010-waiting", false, "status: ready", "go_ahead: q/001-checkout merged")
+	g, err := waiting.GoAhead()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.After.Path != other.Path || g.Status != Merged {
+		t.Errorf("go-ahead waits for %s to be %s, want %s merged", g.After.Path, g.Status, other.Path)
+	}
+	for value, want := range map[string]string{
+		"nowhere/001-checkout merged": "go_ahead 'nowhere/001-checkout merged' isn't a task in this project and a status",
+		"q/009-gone merged":           "go_ahead 'q/009-gone merged' isn't a task in q and a status",
+	} {
+		waiting.Set("go_ahead", value)
+		if _, err := waiting.GoAhead(); err == nil || err.Error() != want {
+			t.Errorf("reading go_ahead %q: %v, want %q", value, err, want)
+		}
 	}
 }

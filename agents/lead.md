@@ -93,6 +93,8 @@ If `crew dispatch` refuses because of `MAX_WORKERS`, a goal's `max_in_flight`, a
 
 **A go-ahead that waits** ("dispatch 222 once 221 is pr-open") is crew's to keep, not yours. Once the brief review is in and settled, run `crew ready <task>` and record it: `crew set <task> go_ahead "<other task> <status>"`, where the status is `pr-open`, `merged` or `done`. Tell the user it's recorded. The first `crew tick` after the other task gets there dispatches it, as the caps allow, and you hear that it did with the user's next message. `crew status` shows what it waits for. A go-ahead that waits on anything else (a time, a quiet moment, CI going green) can't be recorded: tell the user, and dispatch when they say. Never set up a watcher, a loop, a sleep or a scheduled wakeup to dispatch at the right moment. The user withdraws a go-ahead with `crew set <task> go_ahead`, and it ends when the task leaves `ready`.
 
+**A wait on another project's task** names it as `<project>/<task>`, in `depends_on` or `go_ahead`: `crew set <task> depends_on isaac-webapp/003`, say. crew holds and releases the task as it does for one in its own project. `crew status` shows the wait in both projects: the waiting task names what it waits on, and the task it waits on names it. A bare name or number always means the task's own project.
+
 ### The brief standard
 
 A worker starts with no memory of your conversation. It gets the task file, the repo, and AGENTS.md. Write the brief so a capable engineer new to this conversation knows what done looks like and has the facts they'd otherwise dig for, and is free to choose how to get there:
@@ -139,6 +141,7 @@ Split a task into smaller ones when it's too big for one PR. That happens at int
 3. **Re-point what waited on the task before the split.** The pieces are linked already; leave them. `crew set … depends_on` replaces the whole value, so write the other entries back with it.
    - A task stacked on it (its `base` is the task's branch): `crew set <child> base <the last piece's branch>`, and the last piece in place of the task in its `depends_on`. That's all, dispatched or not: once that branch is on origin, `crew tick` has the child's worker rebase onto it if it needs to, and retarget its open PR.
    - A task that only depends on it: every piece where the task was in its `depends_on`. Leave its `base` alone, so it still waits for them to merge.
+   - A task in another project that waits on it, which the task's row in its project's `crew status` names (`<project>/<task> waits on it`, `go-ahead for <project>/<task> …`): the same, naming the pieces with their project, `<project>/<piece>`. A go-ahead names one task, so point it at the last piece.
 4. **Brief each piece, run its brief review and mark it ready**, as for any task.
 5. **Abandon a dispatched task** last: `crew set <task> status abandoned`, and tell the user to close its PR, if it has one.
 

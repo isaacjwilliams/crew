@@ -377,7 +377,7 @@ func (c *Crew) dispatchReady(news *tickNews) {
 		// has read it without an error.
 		because := "for goal " + t.Goal()
 		if g, _ := t.GoAhead(); g != nil {
-			because = fmt.Sprintf("on its go-ahead: %s reached %s", g.After.ID(), g.Status)
+			because = fmt.Sprintf("on its go-ahead: %s reached %s", namedFrom(t, g.After, g.After.ID()), g.Status)
 		}
 		var errs strings.Builder
 		switch c.step(&errs, "dispatch", t.Path, "--tick") {
@@ -397,7 +397,7 @@ func (c *Crew) dispatchReady(news *tickNews) {
 // waits for the parent's dispatch.
 func waitsFor(deps *dependencies, t Task) string {
 	if next, _ := deps.next(t); len(next) > 0 {
-		return "it comes " + after(next)
+		return "it comes " + after(t, next)
 	}
 	p, _ := deps.branches.liveParent(t)
 	return "it's stacked on " + p.ID() + ", which hasn't been dispatched yet"

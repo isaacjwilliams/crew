@@ -199,7 +199,7 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 		return err
 	}
 	if len(deps) > 0 {
-		return notYet("%s depends on %s, which is '%s' (must be merged or done)", t.ID(), deps[0].ID(), deps[0].Status())
+		return notYet("%s depends on %s, which is '%s' (must be merged or done)", t.ID(), namedFrom(t, deps[0], deps[0].ID()), deps[0].Status())
 	}
 	workers, err := workerSlots(p.Settings, c.runningWorkers(c.agents()))
 	if err != nil {
@@ -221,7 +221,8 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 }
 
 // pendingDeps are the tasks this one waits on: its dependencies that aren't
-// delivered yet (merged, or for a spike, done). A stacked task's parent (liveParent, the one dispatch stacks it on)
+// delivered yet (merged, or for a spike, done), in its own project or another
+// (waitedOn). A stacked task's parent (liveParent, the one dispatch stacks it on)
 // needn't merge, since dispatch needs only its branch on origin, so it's listed
 // only when it's abandoned, whether or not it's in depends_on. A dependency
 // that doesn't name exactly one task is an error.
@@ -229,18 +230,12 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 // task file, so a caller checking many tasks builds it once.
 func (c *Crew) pendingDeps(idx Branches, t Task) ([]Task, error) {
 	var deps []Task
-	project := taskProjectDir(t)
 	if parent, ok := idx.abandonedParent(t); ok {
 		deps = append(deps, parent)
 	}
-	names := dependencyNames(t.Get("depends_on"))
-	if len(names) == 0 {
-		return deps, nil // listing the project's task files is the costly part
-	}
 	parent, stacked := idx.liveParent(t)
-	files := c.files("tasks", project)
-	for _, dep := range names {
-		f, matches := resolveIn(dep, files)
+	for _, dep := range dependencyNames(t.Get("depends_on")) {
+		f, matches, project := c.waitedOn(t, dep)
 		if f == "" {
 			return nil, ambiguousFail(dep, matches, "%s depends on '%s', which doesn't match exactly one task in %s", t.ID(), dep, project)
 		}
