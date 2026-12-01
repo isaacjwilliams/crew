@@ -1099,6 +1099,7 @@ func TestWaitedOnLooksInTheProjectAnEntryNames(t *testing.T) {
 		{"q/checkout", other.Path, "q"},
 		{"q/nonesuch", "", "q"},
 		{"nowhere/1", "", "p"}, // not a project's name, so a name in p, which matches nothing
+		{"q/", "", "p"},        // no task's name, so a name in p, which matches nothing
 	} {
 		if f, _, project := c.waitedOn(waiting, tc.entry); f != tc.want || project != tc.project {
 			t.Errorf("waitedOn(%q) = %q in %s, want %q in %s", tc.entry, f, project, tc.want, tc.project)

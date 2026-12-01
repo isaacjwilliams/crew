@@ -105,12 +105,13 @@ func resolveIn(arg string, files []string) (string, []string) {
 
 // splitEntry is the project an entry of t's depends_on or go_ahead looks in, and
 // the task's name there. An entry <project>/<task>, where project is a
-// project's name (its folder has a project.env), looks in that project; any
-// other entry looks in t's own. So an entry naming a project crew doesn't know
-// matches no task, as an own-project entry naming no task does. IsLocal keeps
-// a name like .. from leading out of the projects folder.
+// project's name (its folder has a project.env) and task isn't empty, looks in
+// that project; any other entry looks in t's own. So an entry naming a project
+// crew doesn't know, or no task, matches nothing, as an own-project entry
+// naming no task does. IsLocal keeps a name like .. from leading out of the
+// projects folder.
 func (t Task) splitEntry(entry string) (project, name string) {
-	if p, n, ok := strings.Cut(entry, "/"); ok && filepath.IsLocal(p) && exists(filepath.Join(filepath.Dir(t.projectDir()), p, "project.env")) {
+	if p, n, ok := strings.Cut(entry, "/"); ok && n != "" && filepath.IsLocal(p) && exists(filepath.Join(filepath.Dir(t.projectDir()), p, "project.env")) {
 		return p, n
 	}
 	return taskProjectDir(t), entry
