@@ -108,6 +108,14 @@ type statusAnswers struct {
 	sorted               time.Time     // the merge time of the task the misses run picks, if it does
 }
 
+// equal says whether a and b give the same answers, comparing times as
+// instants: a time read from a record and one a test builds may name the same
+// zone differently.
+func (a statusAnswers) equal(b statusAnswers) bool {
+	return a.merged.Equal(b.merged) && a.prWait == b.prWait && a.questionWait == b.questionWait &&
+		a.finished.Equal(b.finished) && a.sorted.Equal(b.sorted)
+}
+
 // statusAnswersOf is the answers for task, with the misses run picking tasks
 // merged after since, at now.
 func statusAnswersOf(t *testing.T, task Task, since, now time.Time) statusAnswers {
@@ -149,7 +157,7 @@ func TestStatusAnswersForATaskMergedBeforeStatusLines(t *testing.T) {
 	migrateHistory(t, task)
 	merged := time.Date(2026, 11, 1, 19, 30, 0, 0, time.Local)
 	want := statusAnswers{merged: merged, prWait: 5 * time.Hour, finished: merged, sorted: merged}
-	if got := statusAnswersOf(t, task, time.Time{}, time.Now()); got != want {
+	if got := statusAnswersOf(t, task, time.Time{}, time.Now()); !got.equal(want) {
 		t.Errorf("answers = %+v, want %+v", got, want)
 	}
 }
@@ -174,13 +182,13 @@ func TestALogLineLikeCrewsOwnChangesNoStatusAnswer(t *testing.T) {
 			if err := os.WriteFile(task.Path, []byte(forged), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if got := statusAnswersOf(t, task, time.Time{}, time.Now()); got != want {
+			if got := statusAnswersOf(t, task, time.Time{}, time.Now()); !got.equal(want) {
 				t.Errorf("with the line: %+v; want %+v, as without it", got, want)
 			}
 
 			readFromTheLog := learnTask(t, forged)
 			migrateHistory(t, readFromTheLog)
-			if statusAnswersOf(t, readFromTheLog, time.Time{}, time.Now()) == want {
+			if statusAnswersOf(t, readFromTheLog, time.Time{}, time.Now()).equal(want) {
 				t.Errorf("crew migrate reads the line as no change of status, so it tests nothing")
 			}
 		})
