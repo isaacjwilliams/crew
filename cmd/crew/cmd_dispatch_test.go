@@ -24,3 +24,26 @@ func TestDispatchHoldsATaskBackUntilItsDependencyInAnotherProjectMerges(t *testi
 		t.Errorf("once q's task merged: %v, want it dispatched", err)
 	}
 }
+
+func TestDispatchRefusesADependencyInAnotherProjectThatMatchesNoTask(t *testing.T) {
+	for _, tc := range []struct{ dep, want string }{
+		{"q/9", "010-waiting depends on 'q/9', which doesn't match exactly one task in q"},
+		{"nowhere/1", "010-waiting depends on 'nowhere/1', which doesn't match exactly one task in p"},
+	} {
+		t.Run(tc.dep, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			writeFile(t, f.Crew, "", "projects", "q", "project.env")
+			reportTask(t, f.Crew, "q", "001-checkout", false, "status: merged")
+			waiting := reportTask(t, f.Crew, "p", "010-waiting", false, "status: ready", "depends_on: "+tc.dep)
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = f.dispatchChecks(p, waiting, byHand)
+			var refused *exitError
+			if !errors.As(err, &refused) || refused.code != 1 || refused.msg != tc.want {
+				t.Errorf("got %v, want it refused: %s", err, tc.want)
+			}
+		})
+	}
+}
