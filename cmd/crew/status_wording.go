@@ -108,6 +108,20 @@ func questionsNote(t Task) wording {
 	return wording{}
 }
 
+// dismissalNote is a note on a done spike whose report is the user's to read
+// before a lead dismisses it, or on why crew can't tell whether one was
+// dismissed, which is the user's to fix. It's empty when there's neither.
+func dismissalNote(t Task) wording {
+	awaits, err := t.AwaitsDismissal()
+	switch {
+	case err != nil:
+		return forUser(err.Error(), "dismissed?")
+	case awaits:
+		return forUser("report to read, then crew dismiss "+taskNumber(t), "to read")
+	}
+	return wording{}
+}
+
 // capNote is a note on a goal whose max_in_flight crew can't read.
 func capNote(err error) wording { return forUser(err.Error(), "max_in_flight?") }
 
@@ -169,12 +183,13 @@ var (
 // The signs the live view marks a line with, at the screen's left edge, for
 // what it asks of the user.
 var (
+	readSign   = sign{"¶", lipgloss.Cyan}    // a done spike's report to read, before a lead dismisses it
 	reviewSign = sign{"○", lipgloss.Blue}    // a PR to review that can't merge yet
 	mergeSign  = sign{"●", lipgloss.Green}   // a PR that can merge now
 	answerSign = sign{"?", lipgloss.Magenta} // something to answer
 )
 
-var asksSigns = map[ask]sign{asksReview: reviewSign, asksMerge: mergeSign, asksAnswer: answerSign}
+var asksSigns = map[ask]sign{asksRead: readSign, asksReview: reviewSign, asksMerge: mergeSign, asksAnswer: answerSign}
 
 // prMarks are the facts about a PR the live view shows beside its number: its
 // checks, then whether it merged or closed, or else what GitHub says stands in

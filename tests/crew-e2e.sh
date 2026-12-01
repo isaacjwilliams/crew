@@ -2483,9 +2483,10 @@ check "hand-over moves a spike with its conclusion recorded to done, whatever it
 sum=$(cksum <"$KR"); out=$(crew conclude "$KS" "no, after all" 2>&1); rc=$?
 check "conclude refuses a done spike, whose conclusion has gone out, and records nothing" \
   '((rc == 1)) && [[ $out == "crew: $KSI is done, so its conclusion has gone to whoever reads its report, and can'"'"'t change now" && $(cksum <"$KR") == "$sum" ]]'
-st=$(crew status)
-check "a done spike doesn't hold its goal's slot, and is listed only with --done" \
-  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done, $(num "$KT") draft" && $st != *"$KSI"* && $(crew status --done) == *"$KSI"*done* ]]'
+st=$(crew status); dismissed=$(crew dismiss "$KS"); after=$(crew status)
+check "a done spike doesn't hold its goal's slot, and stays in status for the user to read until a lead dismisses it, then is listed only with --done" \
+  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done, $(num "$KT") draft" && $(row "$KSI") == *done*"report to read, then crew dismiss $(num "$KS")" &&
+     $dismissed == "dismissed $KSI: crew status no longer lists it" && $after != *"$KSI"* && $(crew status --done) == *"$KSI"*done* ]]'
 check "a task that depends on a done spike no longer waits for it" '[[ $(row "$KAI") != *after* ]]'
 # crew set drops the merged and done from depends_on; TestWithoutDelivered covers the forms and edge cases.
 DM=$(crew new "Dep merged"); crew set "$DM" status merged
@@ -2516,7 +2517,7 @@ check "before crew migrate, hand-over leaves a spike in flight, and the goal lea
   '((r1 == 1 && r2 == 3)) && [[ $o1 == "crew: can'"'"'t read $KWI'"'"'s conclusion: $(basename "$PD")'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$KW" status) == working && $o2 == *"goal $G8: can'"'"'t read $KXI'"'"'s conclusion: "*"run crew migrate; its report is sent once crew can read it"* && $o2 == *"nothing new for goal $G8"* && -z $(crew get "$KX" report_sent) && $(resumes) == "$n" ]]'
 out=$(crew migrate)
 check "migrate records the conclusions from the Answer: lines the spikes' reports start with, and leaves a spike with a conclusion recorded be" \
-  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records" && $(cat "$PD/ledger-format") == 4 && $(wc -l <"$KR") == 2 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
+  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records" && $(cat "$PD/ledger-format") == 4 && $(wc -l <"$KR") == 3 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
 crew hand-over "$KW" >/dev/null; setstate "done" null; crew goal followup "$GF8" >/dev/null
 check "once migrated, hand-over marks the spike done, and the goal lead is sent both reports with their conclusions" \
   '[[ $(crew get "$KW" status) == done && $(last_launch) == *"- $KWI reported: no, the index is too big; it informs $KDI"*"- $KXI reported: yes, a cache halves it; it informs $KDI"* && $(crew get "$KW" report_sent) == yes && $(crew get "$KX" report_sent) == yes && $(resumes) == $((n + 1)) ]]'

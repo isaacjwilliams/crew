@@ -76,3 +76,30 @@ func TestDismissRefusesBeforeMigrate(t *testing.T) {
 	}
 	r.unchanged(t, "dismiss")
 }
+
+// Only a lead dismisses a done spike: crew migrate on a migrated ledger, crew
+// sync and crew cleanup, which crew tick and crew upgrade run, leave it
+// waiting on the user.
+func TestNothingButCrewDismissDismissesADoneSpike(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "kind: spike", "status: done")
+	writeFile(t, f.Crew, "# Task\n", "templates", "task.md")
+	for _, c := range []struct {
+		name string
+		cmd  func(*Crew, []string) error
+		args []string
+	}{
+		{"migrate", cmdMigrate, nil},
+		{"sync", cmdSync, []string{"--quiet", "--all"}},
+		{"cleanup", cmdCleanup, []string{testTask}},
+	} {
+		done := watchTerminal(t)
+		err := c.cmd(f.Crew, c.args)
+		if out := done(); err != nil {
+			t.Fatalf("crew %s: %v\n%s", c.name, err, out)
+		}
+		if waits, err := task.AwaitsDismissal(); err != nil || !waits {
+			t.Errorf("after crew %s, AwaitsDismissal = %v, %v; want it still waiting", c.name, waits, err)
+		}
+	}
+}
