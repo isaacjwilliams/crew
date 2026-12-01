@@ -668,3 +668,206 @@ func TestNudgeRefusesBeforeMigrate(t *testing.T) {
 		t.Errorf("nudge said %v, want %q", err, want)
 	}
 }
+
+// stalls has the task's worker end its turn mid-task, its transcript quiet
+// for longer than stallAfter, as crew nudge finds a stalled worker.
+func (f testCrew) stalls(t *testing.T, task Task) {
+	t.Helper()
+	session := task.Get("worker_session")
+	f.fakes.claude.Jobs = []fakeJob{{ID: task.WorkerJob(), State: "done", Status: "idle", SessionID: session}}
+	if transcript(session) == "" {
+		if err := appendTranscript(session, f.worktree(), map[string]any{"type": "system", "subtype": "turn_duration"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now().Add(-2 * stallAfter)
+	if err := os.Chtimes(transcript(session), at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// nudge stalls the task's worker and runs crew nudge on it. It says what crew
+// nudge did: "resumed" the worker, "asked" the lead a nudge question, or ""
+// for neither.
+func (f testCrew) nudge(t *testing.T, task Task) string {
+	t.Helper()
+	f.stalls(t, task)
+	launches, questions := len(f.fakes.claude.Launches), openNudgeQuestions(t, task)
+	if err := cmdNudge(f.Crew, []string{task.ID()}); err != nil {
+		t.Fatalf("nudge: %v", err)
+	}
+	switch {
+	case len(f.fakes.claude.Launches) > launches:
+		return "resumed"
+	case openNudgeQuestions(t, task) > questions:
+		return "asked"
+	}
+	return ""
+}
+
+// askTheLead has crew nudge ask the lead about the task's stalled worker, and
+// crew tick mark the task needs-input for the question.
+func (f testCrew) askTheLead(t *testing.T, task Task) {
+	t.Helper()
+	if got := f.nudge(t, task); got != "asked" {
+		t.Fatalf("nudge did %q, want it to ask the lead", got)
+	}
+	if err := task.SetStatus(NeedsInput, "crew tick"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// settle runs crew settle on the task, and gives what its answer to the nudge
+// question says settled it, or "" when crew settle left the question open.
+func (f testCrew) settle(t *testing.T, task Task) string {
+	t.Helper()
+	err := cmdSettle(f.Crew, []string{task.ID()})
+	if quiet := (*exitError)(nil); errors.As(err, &quiet) && quiet.code == 3 {
+		return ""
+	}
+	if err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nudges := ofKind(questions, QuestionNudge)
+	settled := nudges[len(nudges)-1].Settled()
+	if len(settled) == 0 {
+		t.Fatal("settle succeeded, leaving the nudge question open")
+	}
+	return settled[0].Answered().Text
+}
+
+// newCommit commits to the task's branch, in its worktree, and gives the
+// commit's short SHA.
+func (f testCrew) newCommit(t *testing.T) string {
+	t.Helper()
+	return shortSHA(gitRepo{t, f.worktree()}.commit("more work"))
+}
+
+// crew nudge resumes a stalled worker once. When it stalls again at the same
+// head with no change of status since, it asks the lead instead.
+func TestNudgeResumesOnceThenAsksTheLead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	f.resumable(t, task)
+	if got := f.nudge(t, task); got != "resumed" {
+		t.Fatalf("the first nudge did %q, want it to resume the worker", got)
+	}
+	if got := f.nudge(t, task); got != "asked" {
+		t.Errorf("the second nudge at the same head did %q, want it to ask the lead", got)
+	}
+}
+
+// A new commit or a change of status since the last nudge is progress, so a
+// worker that stalls after either is resumed again.
+func TestNudgeResumesAgainAfterProgress(t *testing.T) {
+	for name, progress := range map[string]func(f testCrew, task Task){
+		"a new commit": func(f testCrew, _ Task) { f.newCommit(t) },
+		"a change of status": func(_ testCrew, task Task) {
+			if err := task.SetStatus(AddressingFeedback, "crew feedback"); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			f.resumable(t, task)
+			f.nudge(t, task)
+			progress(f, task)
+			if got := f.nudge(t, task); got != "resumed" {
+				t.Fatalf("the nudge after %s did %q, want it to resume the worker", name, got)
+			}
+			if got := f.nudge(t, task); got != "asked" {
+				t.Errorf("the next nudge at the same head did %q, want it to ask the lead", got)
+			}
+		})
+	}
+}
+
+// crew settle settles the lead's nudge question once the worker moved on after
+// it: a new commit, a change of status other than needs-input, or a followup.
+// What came before the question doesn't settle it: here a change of status, a
+// new commit and the nudges' own followups.
+func TestSettleOnceTheWorkerMovesOnAfterTheQuestion(t *testing.T) {
+	for name, tc := range map[string]struct {
+		moveOn func(f testCrew, task Task) string // what crew settle should say settled it
+	}{
+		"a new commit": {func(f testCrew, _ Task) string { return "new commit " + f.newCommit(t) }},
+		"a change of status": {func(_ testCrew, task Task) string {
+			if err := task.SetStatus(Working, "crew set"); err != nil {
+				t.Fatal(err)
+			}
+			return "status working"
+		}},
+		"a followup": {func(f testCrew, task Task) string {
+			if _, err := f.followup(task, "crew followup", followupWith{note: "Carry on."}); err != nil {
+				t.Fatal(err)
+			}
+			return "a followup to its worker"
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			f.resumable(t, task)
+			f.nudge(t, task)
+			if err := task.SetStatus(AddressingFeedback, "crew feedback"); err != nil {
+				t.Fatal(err)
+			}
+			f.nudge(t, task)
+			f.newCommit(t)
+			f.nudge(t, task)
+			f.askTheLead(t, task)
+			if got := f.settle(t, task); got != "" {
+				t.Fatalf("settle before the worker moved on said %q, want the question left open", got)
+			}
+			want := "The worker moved on: " + tc.moveOn(f, task) + "."
+			if got := f.settle(t, task); got != want {
+				t.Errorf("settle after %s said %q, want %q", name, got, want)
+			}
+		})
+	}
+}
+
+// A question about a missing worktree names no commit, so only a change of
+// status or a followup settles it.
+func TestSettleAfterAMissingWorktree(t *testing.T) {
+	for name, tc := range map[string]struct {
+		moveOn func(f testCrew, task Task)
+		want   string
+	}{
+		"a change of status": {func(_ testCrew, task Task) {
+			if err := task.SetStatus(Working, "crew set"); err != nil {
+				t.Fatal(err)
+			}
+		}, "status working"},
+		"a followup": {func(f testCrew, task Task) {
+			if _, err := f.followup(task, "crew followup", followupWith{note: "Carry on."}); err != nil {
+				t.Fatal(err)
+			}
+		}, "a followup to its worker"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			f.resumable(t, task)
+			g := gitRepo{t, f.repo}
+			g.git("worktree", "remove", "--force", f.worktree())
+			f.askTheLead(t, task)
+			// A commit to the branch from elsewhere moves its head.
+			commit := g.git("commit-tree", testBranch+"^{tree}", "-p", testBranch, "-m", "from elsewhere")
+			g.git("update-ref", "refs/heads/"+testBranch, commit)
+			if got := f.settle(t, task); got != "" {
+				t.Fatalf("settle after a new commit said %q, want the question left open", got)
+			}
+			tc.moveOn(f, task)
+			if got, want := f.settle(t, task), "The worker moved on: "+tc.want+"."; got != want {
+				t.Errorf("settle after %s said %q, want %q", name, got, want)
+			}
+		})
+	}
+}
