@@ -114,4 +114,4 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - Update the **Agreements** table in `ARCHITECTURE.md` if you change anything listed there, and update every side of that agreement.
 - Update `SETUP.md` for anything the user sees: commands, config keys, workflow.
 - Update `LEDGER.md` for ledger conventions: statuses, keys, layout.
-- Claude Code changes quickly. Before relying on a flag, a frontmatter field or a JSON shape, check https://code.claude.com/docs (for example `sub-agents`, `cli-reference`, `agent-view`, `memory`) or `claude --help`. Keep the "Assumptions to re-check" list in `ARCHITECTURE.md` current.
+- Claude Code changes quickly. Before relying on a flag, a frontmatter field or a JSON shape, check https://code.claude.com/docs (for example `sub-agents`, `cli-reference`, `agent-view`, `memory`) or `claude --help`. Keep "Assumptions about outside tools" in `ARCHITECTURE.md` current: add what a change newly assumes of a tool, and drop what crew no longer relies on.
