@@ -875,6 +875,11 @@ func (t Task) StatusHistory() ([]Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	return statusHistory(records), nil
+}
+
+// statusHistory is the status records among records, oldest first.
+func statusHistory(records []Record) []Record {
 	var history []Record
 	for _, r := range records {
 		if r.StatusChanged() != nil {
@@ -882,7 +887,7 @@ func (t Task) StatusHistory() ([]Record, error) {
 		}
 	}
 	slices.SortStableFunc(history, func(a, b Record) int { return a.At.Compare(b.At) })
-	return history, nil
+	return history
 }
 
 // setStatus writes the file's status and logs the change: a task's, or a
