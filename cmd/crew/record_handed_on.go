@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"slices"
 	"strings"
 )
 
@@ -29,13 +28,4 @@ func (h *HandedOn) names() link { return link{h.Question, kindQuestion, "hands o
 func (*HandedOn) settles() bool { return false }
 func (h *HandedOn) lines(r Record) []string {
 	return []string{"handed on to the user " + stamp(r) + ": " + h.Why}
-}
-
-// WaitsOn is who a question waits on: the one it was asked of, until someone
-// hands it on to the user.
-func (i Item) WaitsOn() string {
-	if slices.ContainsFunc(i.FollowUps, func(r Record) bool { return r.HandedOn() != nil }) {
-		return "user"
-	}
-	return i.Question().For
 }

@@ -238,6 +238,15 @@ func withQuestions(t Task, ls []string) []string {
 	return slices.Concat(ls[:start+1], body, []string{""}, ls[end:])
 }
 
+// WaitsOn is who a question waits on: the one it was asked of, until someone
+// hands it on to the user.
+func (i Item) WaitsOn() string {
+	if slices.ContainsFunc(i.FollowUps, func(r Record) bool { return r.HandedOn() != nil }) {
+		return "user"
+	}
+	return i.Question().For
+}
+
 // questionLines say under a question's item what it's about, who asked it and
 // when, who it waits on or what settled it, and when it was sent to the goal
 // lead or handed on to the user. byHand is how its item was settled by hand
