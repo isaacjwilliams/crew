@@ -99,10 +99,9 @@ that's no one project's it left out`,
 // in local time (the last 7 days by default), and its median per task over the
 // tasks that finished then. With --project, only the spend that belongs to that
 // project: unlike other commands, a bare crew costs never takes a default
-// project, so it always reports every project. It only reads, so it needs no lock and runs on any
-// machine, from the transcripts that machine has.
+// project, so it always reports every project. It only reads, so it needs no
+// lock and runs on any machine, from the transcripts that machine has.
 func cmdCosts(c *Crew, args []string) error {
-	const usageLine = "crew costs [--project P] [--from YYYY-MM-DD] [--to YYYY-MM-DD]"
 	project := "" // every project, and CREW_PROJECT or the repo's don't narrow it
 	y, m, d := time.Now().Date()
 	to := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
@@ -128,7 +127,7 @@ func cmdCosts(c *Crew, args []string) error {
 		args = args[2:]
 	}
 	if len(args) > 0 {
-		return usage(usageLine)
+		return usage("crew costs [--project P] [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
 	}
 	if to.Before(from) {
 		return fail("--to %s is before --from %s", to.Format("2006-01-02"), from.Format("2006-01-02"))
@@ -325,8 +324,8 @@ func leadProject(path string) (string, error) {
 		title = l.CustomTitle
 		return l.Type != "custom-title"
 	})
-	project, _ := strings.CutPrefix(title, "lead-")
-	if project == title {
+	project, named := strings.CutPrefix(title, "lead-")
+	if !named {
 		project = ""
 	}
 	return project, err
@@ -546,13 +545,13 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project 
 	r := costReport{project: project, from: from, to: to, completeFrom: ts.completeFrom,
 		steps: map[string]float64{}, unpriced: map[string]int{}, perTask: map[string][]float64{}}
 	if project != "" {
-		tasks = maps.Collect(func(yield func(string, Task) bool) {
-			for id, t := range tasks {
-				if strings.HasPrefix(id, project+"/") && !yield(id, t) {
-					return
-				}
+		own := map[string]Task{}
+		for id, t := range tasks {
+			if strings.HasPrefix(id, project+"/") {
+				own[id] = t
 			}
-		})
+		}
+		tasks = own
 	}
 	for _, c := range ts.charges {
 		if c.at.Before(from) || !c.at.Before(end) {
