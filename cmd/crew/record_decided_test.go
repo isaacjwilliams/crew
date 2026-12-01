@@ -11,8 +11,7 @@ import (
 func TestDecidedRecordRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
 		`"decided":{"text":" ","call":"user"}`:        "a decided record needs its text",
-		`"decided":{"text":"Keep it","call":"Isaac"}`: `a decided record's call is user, lead or worker, not "Isaac"`,
-		`"decided":{"text":"Keep it","call":""}`:      `a decided record's call is user, lead or worker, not ""`,
+		`"decided":{"text":"Keep it","call":"Isaac"}`: `a decided record's call is user, lead or worker, or none, not "Isaac"`,
 	})
 }
 

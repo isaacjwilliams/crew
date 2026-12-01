@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1436,5 +1437,147 @@ func TestReportLine(t *testing.T) {
 	}
 	if line, err := reportLine(task); err != nil || line != "001-a reported: yes, by cursor; it informs 002-b (task file: "+task.Path+")" {
 		t.Errorf("reportLine = %q, %v; want the recorded conclusion", line, err)
+	}
+}
+
+// decisionsBefore is a task file from before decisions and user checks were
+// records, with each kind of Decisions line workers and leads typed.
+const decisionsBefore = `---
+created: 2026-11-01T09:00:00Z
+---
+## Acceptance criteria
+- one
+- User check: two
+- three
+
+## Decisions
+<!-- The old comment: dated, ending with whose call. -->
+- 2026-11-02 — Keep the cache (user)
+- 2026-11-03 — Use Redis (lead)
+- 2026-11-04: Split the reader out (worker)
+- 2026-11-05 — No mark of whose call this was
+- Undated, and the user's (user)
+- 2026-11-06 — Cache per team,
+  over three lines,
+
+  with a gap (lead)
+- 2026-11-07 — Ship it behind no flag (user).
+- 2026-11-08 — Take option B (user chose this option)
+- 2026-11-09 — Rename it to filters,
+  as the user said (user)
+- 2026-11-10 — Criterion 3 is a user check: needs a real terminal (user)
+Some prose that isn't a decision.
+
+## Log
+`
+
+// migratedDecisions is each decision and user check record among records, in
+// a line: its kind, when it was made, by, whose call it was or which criterion
+// it covers, and its text or why.
+func migratedDecisions(records []Record) []string {
+	var out []string
+	for _, r := range records {
+		at := r.At.Local().Format("2006-01-02 15:04")
+		if d := r.Decided(); d != nil {
+			out = append(out, fmt.Sprintf("decided %s %s (%s) %q", at, r.By, d.Call, d.Text))
+		}
+		if u := r.UserCheck(); u != nil {
+			out = append(out, fmt.Sprintf("user_check %s %s [%s] %q", at, r.By, u.Criterion, u.Why))
+		}
+	}
+	return out
+}
+
+// Each decision becomes a decided record on its day, with its whole text and
+// whose call it was: the user's when any mark names them, variants included.
+// Each "User check:" criterion, and each a decision of the user's names,
+// becomes a user_check record. One recorded with crew decide stays as it was.
+func TestMigrateDecisions(t *testing.T) {
+	task := learnTask(t, decisionsBefore)
+	if err := task.AddRecords(Record{ID: "0a0b0c0d", At: time.Date(2026, 11, 30, 10, 0, 0, 0, time.Local), By: "crew decide",
+		Payload: &Decided{"Recorded already", "lead"}}); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))), []byte("4\n"), 0o644)
+	decisions, checks, err := migrateDecisions(task, []string{"<!-- The new comment. -->", ""})
+	if err != nil || decisions != 10 || checks != 2 {
+		t.Fatalf("migrateDecisions = %d, %d, %v; want 10 decisions and 2 user checks", decisions, checks, err)
+	}
+	records, err := task.readRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC).Local().Format("2006-01-02 15:04")
+	want := []string{
+		`decided 2026-11-30 10:00 crew decide (lead) "Recorded already"`,
+		`decided 2026-11-02 00:00 crew migrate (user) "Keep the cache"`,
+		`decided 2026-11-03 00:00 crew migrate (lead) "Use Redis"`,
+		`decided 2026-11-04 00:00 crew migrate (worker) "Split the reader out"`,
+		`decided 2026-11-05 00:00 crew migrate () "No mark of whose call this was"`,
+		`decided ` + created + ` crew migrate (user) "Undated, and the user's"`,
+		`decided 2026-11-06 00:00 crew migrate (lead) "Cache per team,\nover three lines,\n\nwith a gap"`,
+		`decided 2026-11-07 00:00 crew migrate (user) "Ship it behind no flag (user)."`,
+		`decided 2026-11-08 00:00 crew migrate (user) "Take option B (user chose this option)"`,
+		`decided 2026-11-09 00:00 crew migrate (user) "Rename it to filters,\nas the user said"`,
+		`decided 2026-11-10 00:00 crew migrate (user) "Criterion 3 is a user check: needs a real terminal"`,
+		`user_check 2026-11-10 00:00 crew migrate [three] "Criterion 3 is a user check: needs a real terminal"`,
+		`user_check ` + created + ` crew migrate [User check: two] "The brief started it \"User check:\"."`,
+	}
+	if got := migratedDecisions(records); !slices.Equal(got, want) {
+		t.Errorf("records =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	b, _ := os.ReadFile(task.Path)
+	wantFile := strings.Replace(decisionsBefore, decisionsBefore[strings.Index(decisionsBefore, "<!-- The old"):strings.Index(decisionsBefore, "Some prose")],
+		"<!-- The new comment. -->\n\n", 1)
+	if string(b) != wantFile {
+		t.Errorf("task file =\n%s\nwant\n%s", b, wantFile)
+	}
+
+	writeLedgerFormat(filepath.Dir(filepath.Dir(task.Path)))
+	if checks, err := task.UserChecks(); err != nil || !maps.Equal(checks, map[int]bool{2: true, 3: true}) {
+		t.Errorf("UserChecks after migrating = %v, %v; want 2 and 3, as before", checks, err)
+	}
+}
+
+// A crew migrate stopped after writing a task's records, and before taking the
+// decisions out of its file, leaves both. Run again, it only takes them out.
+func TestMigrateDecisionsAfterARunCutShort(t *testing.T) {
+	task := learnTask(t, decisionsBefore)
+	os.WriteFile(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))), []byte("4\n"), 0o644)
+	if _, _, err := migrateDecisions(task, nil); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(task.RecordsPath())
+	migratedFile, _ := os.ReadFile(task.Path)
+	if err := os.WriteFile(task.Path, []byte(decisionsBefore), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d, u, err := migrateDecisions(task, nil); err != nil || d+u != 0 {
+		t.Fatalf("migrateDecisions run again = %d, %d, %v; want nothing moved", d, u, err)
+	}
+	if after, _ := os.ReadFile(task.RecordsPath()); string(after) != string(before) {
+		t.Errorf("records run again =\n%s\nwant them as the first run left them\n%s", after, before)
+	}
+	if b, _ := os.ReadFile(task.Path); string(b) != string(migratedFile) {
+		t.Errorf("task file run again =\n%s\nwant it as the first run left it\n%s", b, migratedFile)
+	}
+}
+
+// A task with no created migrates while nothing needs it to date by, and
+// refuses, writing nothing, once something does.
+func TestMigrateDecisionsDatesByCreatedOnlyWhenItMust(t *testing.T) {
+	dated := learnTask(t, "## Decisions\n- 2026-11-02 — Keep the cache (user)\n")
+	os.WriteFile(ledgerFormatPath(filepath.Dir(filepath.Dir(dated.Path))), []byte("4\n"), 0o644)
+	if d, _, err := migrateDecisions(dated, nil); err != nil || d != 1 {
+		t.Errorf("migrateDecisions of a dated decision, with no created = %d, %v; want it moved", d, err)
+	}
+	undated := learnTask(t, "## Decisions\n- Keep the cache (user)\n")
+	os.WriteFile(ledgerFormatPath(filepath.Dir(filepath.Dir(undated.Path))), []byte("4\n"), 0o644)
+	_, _, err := migrateDecisions(undated, nil)
+	if want := `its created isn't a time, to date a decision or user check that has no date by: parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"`; err == nil || err.Error() != want {
+		t.Errorf("migrateDecisions of an undated decision, with no created = %v; want %q", err, want)
+	}
+	if _, err := os.Stat(undated.RecordsPath()); err == nil {
+		t.Error("it wrote records")
 	}
 }

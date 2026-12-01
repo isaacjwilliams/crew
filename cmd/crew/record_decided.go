@@ -13,7 +13,7 @@ import (
 // the automated review's reviewers (crew user-decisions, crew review-eval).
 type Decided struct {
 	Text string `json:"text"`
-	Call string `json:"call"` // one of decisionCalls
+	Call string `json:"call"` // one of decisionCalls, or "" when crew migrate found no mark of whose it was
 }
 
 // decisionCalls are who can make a decision: the user, a lead (a goal lead
@@ -31,13 +31,14 @@ func (d *Decided) check() error {
 	if strings.TrimSpace(d.Text) == "" {
 		return errors.New("a decided record needs its text")
 	}
-	if !slices.Contains(decisionCalls, d.Call) {
-		return fmt.Errorf("a decided record's call is %s, not %q", orList(decisionCalls), d.Call)
+	if d.Call != "" && !slices.Contains(decisionCalls, d.Call) {
+		return fmt.Errorf("a decided record's call is %s, or none, not %q", orList(decisionCalls), d.Call)
 	}
 	return nil
 }
 
-// UserDecisions are the decisions recorded as the user's call, oldest first.
+// UserDecisions are the decisions recorded as the user's call, in the order
+// they were recorded.
 func (t Task) UserDecisions() ([]Record, error) {
 	records, err := t.Records()
 	if err != nil {
@@ -53,7 +54,8 @@ const decisionsHeading = "## Decisions"
 
 // decisionLines are the decisions among records as Markdown, one item each:
 // "- <date> — <text> (<whose call>)", with any further lines of its text
-// indented under it.
+// indented under it. A decision crew migrate found no mark of whose call it
+// was on has none.
 func decisionLines(records []Record) []string {
 	var out []string
 	for _, r := range records {
@@ -61,7 +63,11 @@ func decisionLines(records []Record) []string {
 		if d == nil {
 			continue
 		}
-		lines := strings.Split(d.Text+" ("+d.Call+")", "\n")
+		text := d.Text
+		if d.Call != "" {
+			text += " (" + d.Call + ")"
+		}
+		lines := strings.Split(text, "\n")
 		out = append(out, "- "+r.At.Local().Format("2006-01-02")+" — "+lines[0])
 		for _, l := range lines[1:] {
 			out = append(out, strings.TrimRight("  "+l, " "))
