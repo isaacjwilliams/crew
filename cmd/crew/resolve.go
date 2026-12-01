@@ -103,6 +103,38 @@ func resolveIn(arg string, files []string) (string, []string) {
 	return "", matches
 }
 
+// splitEntry is the project an entry of t's depends_on or go_ahead looks in, and
+// the task's name there. An entry <project>/<task>, where project is a
+// project's name (its folder has a project.env) and task isn't empty, looks in
+// that project; any other entry looks in t's own. So an entry naming a project
+// crew doesn't know, or no task, matches nothing, as an own-project entry
+// naming no task does. IsLocal keeps a name like .. from leading out of the
+// projects folder.
+func (t Task) splitEntry(entry string) (project, name string) {
+	if p, n, ok := strings.Cut(entry, "/"); ok && n != "" && filepath.IsLocal(p) && exists(filepath.Join(filepath.Dir(t.projectDir()), p, "project.env")) {
+		return p, n
+	}
+	return taskProjectDir(t), entry
+}
+
+// waitedOn finds the task an entry of t's depends_on or go_ahead names, as
+// resolveIn does, in the project it looked in (splitEntry).
+func (c *Crew) waitedOn(t Task, entry string) (f string, matches []string, project string) {
+	project, name := t.splitEntry(entry)
+	f, matches = resolveIn(name, c.files("tasks", project))
+	return f, matches, project
+}
+
+// namedFrom names task, by name (its ID or its number), for a reader of
+// reader's project: <project>/<name> when task is in another project, so the
+// reader knows where to look.
+func namedFrom(reader, task Task, name string) string {
+	if p := taskProjectDir(task); p != taskProjectDir(reader) {
+		return p + "/" + name
+	}
+	return name
+}
+
 // ambiguous says that arg matches more than one file, and lists them with their
 // projects, since two projects can have files of the same name.
 func ambiguous(arg string, matches []string) string {

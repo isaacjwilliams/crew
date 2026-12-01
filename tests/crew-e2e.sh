@@ -2905,6 +2905,22 @@ check "crew observe runs with the read-only settings and no project, so its obse
   '[[ $(cat "$HOME/claude-settings.last") == "$L/config/readonly-settings.json" && $(grep -- "--agent casual-observer" "$HOME/claude-env.log" | tail -1) == "unset claude "* ]]'
 check "gardener takes --project, not a bare project name" '! crew gardener "$P2" 2>/dev/null'
 
+# A task can wait on one in another project, named <project>/<task>: tick holds
+# it back and lets it go as it does for one in its own project.
+prstate=$(cat "$HOME/gh-pr-state" 2>/dev/null); echo OPEN >"$HOME/gh-pr-state"   # no PR merges but by crew set
+GFX=$(crew goal new "Waits on the shop" --project "$PJ"); GX=$(basename "$GFX" .md)
+sed -i '/^## Goal$/a "Wait on the shop."' "$GFX"; crew goal start "$GFX" >/dev/null
+XA=$(ready_task "After the shop's go-ahead"); TXA=$(basename "$XA" .md); crew set "$XA" go_ahead "$P2/$(num "$S1") merged"
+XB=$(goal_task "$GFX" "After the shop's checkout"); TXB=$(basename "$XB" .md); crew set "$XB" depends_on "$P2/$(num "$S1")"
+setstate "done" null; out=$(crew tick 2>&1)
+check "tick holds back tasks waiting on another project's task, naming its project" \
+  '[[ $out == *"$TXB: dispatch waits: it comes after $P2/001"* && $out != *"$TXA: dispatched"* && $(crew get "$XA" status) == ready && $(crew get "$XB" status) == ready ]]'
+crew set "$S1" status merged; setstate "done" null; out=$(crew tick 2>&1)
+check "once that task merges, tick dispatches them, naming its project" \
+  '[[ $out == *"$TXA: dispatched on its go-ahead: $P2/001-shop-checkout reached merged"* && $out == *"$TXB: dispatched for goal $GX"* && $(crew get "$XA" status) == working && $(crew get "$XB" status) == working ]]'
+no_feedback "$XA"; no_feedback "$XB"
+if [[ -n $prstate ]]; then echo "$prstate" >"$HOME/gh-pr-state"; else rm "$HOME/gh-pr-state"; fi
+
 # Project memory: agents suggest facts with crew remember; the lead moves the ones
 # the user approves into memory.md, which every agent of the project loads, and
 # settles each suggestion with crew keep or crew decline.

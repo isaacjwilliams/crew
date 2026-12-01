@@ -182,7 +182,9 @@ type taskRow struct {
 	// Merge says whether a pr-open task's PR can merge now; nil for any other task.
 	Merge *mergeCheck
 	Notes []wording
-	Kids  []taskRow // the tasks stacked on it
+	// WaitedOnElsewhere: a task in another project waits on it (waitedBy).
+	WaitedOnElsewhere bool
+	Kids              []taskRow // the tasks stacked on it
 	// Folded: a draft outside a goal that the plain text counts, with its whole
 	// stack, rather than lists (folds).
 	Folded bool
@@ -197,13 +199,14 @@ func (r taskRow) stack() []Task {
 	return tasks
 }
 
-// stackAsks: the task, or one stacked on it, has open questions, or questions
-// crew can't read.
-func (r taskRow) stackAsks() bool {
-	if r.Task.MayHaveOpenQuestions() {
+// alwaysListed: the task, or one stacked on it, has open questions, or questions
+// crew can't read, which wait on the user, or is waited on from another project,
+// which only its row shows.
+func (r taskRow) alwaysListed() bool {
+	if r.Task.MayHaveOpenQuestions() || r.WaitedOnElsewhere {
 		return true
 	}
-	return slices.ContainsFunc(r.Kids, taskRow.stackAsks)
+	return slices.ContainsFunc(r.Kids, taskRow.alwaysListed)
 }
 
 // buildReport works out what crew status shows: the projects in scope in full,
@@ -219,6 +222,7 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 		return r
 	}
 	s := statusView{Crew: c, doneToo: doneToo, reads: reads}
+	s.waitedBy = s.waitedFromElsewhere()
 	var listErr error
 	if w := reads.workers; w != nil {
 		s.agents, listErr = w.agents, w.err
@@ -338,6 +342,9 @@ type statusView struct {
 	// run yet, or it failed. It's empty when they can be seen.
 	workersUnseen string
 	reads         statusReads // project picks out its own PRs as prs
+	// waitedBy are notes on tasks, by file, naming the tasks in other projects
+	// that wait on them (waitedFromElsewhere).
+	waitedBy map[string][]wording
 
 	branches Branches
 	settings Settings          // the project's, or the crew's when they can't be read (settingsOf)
@@ -621,9 +628,15 @@ func (s *statusView) rowWaits(rows []taskRow, rowOf map[string]int, tasks func(t
 	return waits
 }
 
+// waitedOnElsewhere: a task in another project waits on t, so status lists t
+// wherever it would only count it.
+func (s *statusView) waitedOnElsewhere(t Task) bool {
+	return len(s.waitedBy[t.Path]) > 0
+}
+
 // row works out one task's row, then the rows of the tasks stacked on it.
 func (s *statusView) row(t Task) taskRow {
-	r := taskRow{Task: t, Worker: s.agent(t.WorkerJob()), Notes: s.notes(t)}
+	r := taskRow{Task: t, Worker: s.agent(t.WorkerJob()), Notes: s.notes(t), WaitedOnElsewhere: s.waitedOnElsewhere(t)}
 	r.PR, _ = s.prOf(t)
 	r.Merge = s.mergeCheck(t, r.Worker)
 	for _, k := range s.kids[t.Path] {
@@ -652,13 +665,14 @@ func leavesStack(t, parent Task) bool {
 }
 
 // folds: a draft outside a goal, and every draft stacked on it, has no open
-// question and nothing still to learn (no open item, and every spike finished),
-// so the plain text counts the stack in one line rather than listing it. A draft
-// whose items or questions can't be read doesn't fold, so its row can say why.
-// It doesn't ask learning: that names finished spikes too, which a row still
-// shows but which have nothing left to tell the draft.
+// question, nothing still to learn (no open item, and every spike finished) and
+// no task in another project waiting on it, so the plain text counts the stack
+// in one line rather than listing it. A draft whose items or questions can't be
+// read doesn't fold, so its row can say why. It doesn't ask learning: that names
+// finished spikes too, which a row still shows but which have nothing left to
+// tell the draft.
 func (s *statusView) folds(t Task) bool {
-	if t.Status() != Draft || t.MayHaveOpenQuestions() || s.hasUnfinishedSpike(t) {
+	if t.Status() != Draft || t.MayHaveOpenQuestions() || s.waitedOnElsewhere(t) || s.hasUnfinishedSpike(t) {
 		return false
 	}
 	if items, err := t.StillToLearn(); err != nil || openItems(items) > 0 {
@@ -747,7 +761,7 @@ func (s *statusView) notes(t Task) []wording {
 		if next, err := s.deps.next(t); err != nil {
 			notes = append(notes, forUser(err.Error(), "depends_on?"))
 		} else if len(next) > 0 {
-			notes = append(notes, afterNote(next))
+			notes = append(notes, afterNote(t, next))
 		}
 	}
 	// crew tick dispatches a goal's ready tasks, and others on a go-ahead, so
@@ -764,6 +778,40 @@ func (s *statusView) notes(t Task) []wording {
 		}
 		notes = append(notes, goAheadNotes(t)...)
 	}
+	return append(notes, s.waitedBy[t.Path]...)
+}
+
+// waitedFromElsewhere are notes on tasks, by file, naming the tasks in other
+// projects that wait on them. A waiting task's row is in its own project's
+// status, so these notes tell a reader of the other project about it. They're
+// built once for the whole report, since a wait can come from any project.
+//
+// A task waits on another until it's dispatched: through depends_on while that
+// task isn't delivered ("p/010 waits on it"), and through its go-ahead while
+// that isn't met ("go-ahead for p/011 once it's merged").
+func (s *statusView) waitedFromElsewhere() map[string][]wording {
+	notes := map[string][]wording{}
+	add := func(on Task, note string) {
+		notes[on.Path] = append(notes[on.Path], stripOnly(note))
+	}
+	for _, w := range s.tasks("") {
+		if st := w.Status(); st.InFlight() || st.Finished() {
+			continue
+		}
+		here := taskProjectDir(w)
+		for _, dep := range dependencyNames(w.Get("depends_on")) {
+			if p, _ := w.splitEntry(dep); p == here {
+				continue
+			}
+			f, _, _ := s.waitedOn(w, dep)
+			if on := (Task{Doc{f}}); f != "" && !on.Status().Delivered() {
+				add(on, namedFrom(on, w, taskNumber(w))+" waits on it")
+			}
+		}
+		if g, err := w.GoAhead(); err == nil && g != nil && taskProjectDir(g.After) != here && !g.Met() {
+			add(g.After, "go-ahead for "+namedFrom(g.After, w, taskNumber(w))+" once it's "+string(g.Status))
+		}
+	}
 	return notes
 }
 
@@ -778,7 +826,7 @@ func goAheadNotes(t Task) []wording {
 	case g == nil:
 		return []wording{byHand}
 	}
-	after := taskNumber(g.After)
+	after := namedFrom(t, g.After, taskNumber(g.After))
 	switch {
 	case g.After.Status() == Abandoned:
 		return []wording{stripOnly("go-ahead never met: " + after + " abandoned"), byHand}
@@ -950,21 +998,22 @@ func (d *dependencies) deliveredBefore(t Task) map[string]bool {
 
 const afterNamed = 4 // how many tasks "after" names before it only counts them
 
-// afterNote is a note on the tasks a task waits on (after). An abandoned one
-// will never merge, so it's the user's to act on.
-func afterNote(deps []Task) wording {
+// afterNote is a note on the tasks t waits on (after). An abandoned one will
+// never merge, so it's the user's to act on.
+func afterNote(t Task, deps []Task) wording {
 	if slices.ContainsFunc(deps, func(d Task) bool { return d.Status() == Abandoned }) {
-		return forUser(after(deps), "dep abandoned")
+		return forUser(after(t, deps), "dep abandoned")
 	}
-	return standing(after(deps), waitingSign)
+	return standing(after(t, deps), waitingSign)
 }
 
-// after names the tasks a task waits on by number, or counts them when there are
-// more than a few. An abandoned one will never merge, so it's always named.
-func after(deps []Task) string {
+// after names the tasks t waits on by number, with the project of one in
+// another (namedFrom), or counts them when there are more than a few. An
+// abandoned one will never merge, so it's always named.
+func after(t Task, deps []Task) string {
 	var ns, abandoned []string
 	for _, d := range deps {
-		n := taskNumber(d)
+		n := namedFrom(t, d, taskNumber(d))
 		if d.Status() == Abandoned {
 			abandoned = append(abandoned, n)
 			n += " (abandoned)"

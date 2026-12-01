@@ -99,6 +99,26 @@ func TestPrintReportWithoutProjects(t *testing.T) {
 	}
 }
 
+// A task that one in another project waits on is listed where the plain text
+// would only count it: a draft outside a goal, and a goal's next task past the
+// first few. Its row is where its project's status shows the wait.
+func TestReportLinesListATaskWaitedOnFromAnotherProject(t *testing.T) {
+	c := fullStatusLedger(t)
+	reportTask(t, c, "q", "020-after-idea", false, "status: ready", "depends_on: p/012-idea")
+	reportTask(t, c, "q", "021-after-next", false, "status: ready", "go_ahead: p/007-next merged")
+	parents, _ := treeOf(asPrinted(reportLines(readReport(c, "p"))))
+	for text, under := range map[string]string{
+		"012-idea":    "p",
+		"6  007-next": "next, in dispatch order",
+	} {
+		if got, ok := parents[text]; !ok {
+			t.Errorf("%q isn't printed", text)
+		} else if got != under {
+			t.Errorf("%q is under %q, want %q", text, got, under)
+		}
+	}
+}
+
 // treeOf maps each line of the tree to the line it's under ("" at the top) by
 // their heads, and lists every line's key in order.
 func treeOf(lines []statusLine) (parents map[string]string, keys []string) {
