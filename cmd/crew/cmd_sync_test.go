@@ -153,3 +153,20 @@ func TestSyncRaisesTheRiskOfAChangeToASensitivePath(t *testing.T) {
 		t.Errorf("the task's risk is %q and its Log ends %q, want high and the raise", task.Risk(), lastLog(task))
 	}
 }
+
+// Before crew migrate, a raise can't tell whether a task that makes no PR has
+// handed over, so it says the pre-PR passes are back on only if it hasn't.
+func TestSyncRaiseBeforeMigrateSaysItCantTellWhetherThePrePRPassesAreBehind(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.setting(t, "SENSITIVE_PATHS=config/auth.yml")
+	task := f.task(t, "risk: low", "pre_pr_review: no", "pr_mode: none")
+	f.pushFromElsewhere(t, testBranch, "config/auth.yml", "secret: x\n")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	f.sync(t)
+	want := "risk → high: touches config/auth.yml; pre-PR passes back on unless it has handed over, which crew can't tell: p's ledger isn't migrated to this crew's records yet: run crew migrate"
+	if task.Risk() != RiskHigh || lastLog(task) != want {
+		t.Errorf("the task's risk is %q and its Log ends %q, want high and %q", task.Risk(), lastLog(task), want)
+	}
+}

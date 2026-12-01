@@ -1603,15 +1603,18 @@ func TestSettleNudgeQuestionsSettlesEveryOpenOneWhateverItsItem(t *testing.T) {
 	}
 }
 
-// A handed-over task that tick marked needs-input for a nudge question goes
-// back to pr-open, not to its worker's turn.
-func TestStatusBeforeNeedsInputKeepsAHandOver(t *testing.T) {
-	task := nudgeQuestionTask(t, "status → pr-open", "status → needs-input")
-	if got := statusBeforeNeedsInput(task); got != PROpen {
-		t.Errorf("statusBeforeNeedsInput = %s, want pr-open", got)
+// A note to a handed-over task that tick marked needs-input sends its worker
+// back to work: the pr-open it had before isn't the worker's turn. (crew
+// settle puts it back in pr-open.)
+func TestBackToWorkerFromAHandedOverTaskIsWorking(t *testing.T) {
+	task := learnTask(t, "---\nid: 1\nstatus: working\n---\n## Log\n")
+	for _, s := range []Status{PROpen, NeedsInput} {
+		if err := task.SetStatus(s, "crew tick"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := backToWorker(task); got != Working {
-		t.Errorf("backToWorker = %s, want working: a followup note sends the worker back to work", got)
+	if got, err := backToWorker(task); err != nil || got != Working {
+		t.Errorf("backToWorker = %s, %v; want working", got, err)
 	}
 }
 

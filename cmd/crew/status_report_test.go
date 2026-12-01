@@ -673,6 +673,27 @@ func TestStatusShowsAWaitAcrossProjectsInBoth(t *testing.T) {
 	}
 }
 
+// Until q runs crew migrate, status can't tell whether p/011's go-ahead on q's
+// task is met. It still shows both tasks, and p/011's row says why it can't
+// tell, rather than show the go-ahead as met or as waiting.
+func TestStatusSaysWhichGoAheadItCantRead(t *testing.T) {
+	c, waitedOn := crossProjectLedger(t)
+	if err := os.Remove(ledgerFormatPath(waitedOn.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		project, id string
+		want        []string
+	}{
+		{"p", "011-go-ahead", []string{"can't tell whether the go-ahead on q/001 is met: q's ledger isn't migrated to this crew's records yet: run crew migrate"}},
+		{"q", "001-checkout", []string{"questions: q's ledger isn't migrated to this crew's records yet: run crew migrate", "p/010 waits on it"}},
+	} {
+		if got := notesOn(t, c, tc.project, tc.id); !slices.Equal(got, tc.want) {
+			t.Errorf("%s/%s notes = %q, want %q", tc.project, tc.id, got, tc.want)
+		}
+	}
+}
+
 func TestStatusNamesOnlyTheWaitsFromAnotherProjectNotYetOver(t *testing.T) {
 	c, waitedOn := crossProjectLedger(t)
 	goAhead := Task{Doc{c.path("projects", "p", "tasks", "011-go-ahead.md")}}

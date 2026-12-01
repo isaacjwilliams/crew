@@ -65,21 +65,35 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 		}
 	}
 	onPROpen := GoAhead{After: task, Status: PROpen}
+	// handedOver says whether the task has been handed over, and whether a
+	// go-ahead on its pr-open is met.
+	handedOver := func() (bool, bool) {
+		t.Helper()
+		handedOver, err := task.HandedOver()
+		if err != nil {
+			t.Fatal(err)
+		}
+		met, err := onPROpen.Met()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return handedOver, met
+	}
 	start := time.Now().Truncate(time.Minute)
 
 	set(Ready)
 	set(Working)
-	if task.HandedOver() || onPROpen.Met() {
-		t.Errorf("before its hand-over: handed over %v, a go-ahead on pr-open met %v; want neither", task.HandedOver(), onPROpen.Met())
+	if handedOver, met := handedOver(); handedOver || met {
+		t.Errorf("before its hand-over: handed over %v, a go-ahead on pr-open met %v; want neither", handedOver, met)
 	}
 	handOver()
 	set(AddressingFeedback)
 	set(NeedsInput)
-	if !task.HandedOver() || !onPROpen.Met() {
-		t.Errorf("after its hand-over: handed over %v, a go-ahead on pr-open met %v; want both", task.HandedOver(), onPROpen.Met())
+	if handedOver, met := handedOver(); !handedOver || !met {
+		t.Errorf("after its hand-over: handed over %v, a go-ahead on pr-open met %v; want both", handedOver, met)
 	}
-	if got := statusBeforeNeedsInput(task); got != AddressingFeedback {
-		t.Errorf("statusBeforeNeedsInput = %s, want addressing-feedback", got)
+	if got, err := statusBeforeNeedsInput(task); err != nil || got != AddressingFeedback {
+		t.Errorf("statusBeforeNeedsInput = %s, %v; want addressing-feedback", got, err)
 	}
 	set(AddressingFeedback)
 	handOver()
@@ -103,6 +117,17 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 	}
 }
 
+// logLikeCrew writes, with crew log, the Log lines crew once read as changes of
+// the task's status.
+func logLikeCrew(t *testing.T, f testCrew) {
+	t.Helper()
+	for _, line := range []string{"status → pr-open", "status → merged", "PR merged", "dispatched: worker w2", "followup (resume): worker w2"} {
+		if err := cmdLog(f.Crew, []string{testTask, line}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A line crew log writes is the Log's alone, even one that reads like crew's
 // own: it changes neither the status nor its history.
 func TestALogLineLikeCrewsOwnChangesNoStatus(t *testing.T) {
@@ -111,15 +136,46 @@ func TestALogLineLikeCrewsOwnChangesNoStatus(t *testing.T) {
 	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"status → merged", "PR merged", "dispatched: worker w2", "followup (resume): worker w2"} {
-		if err := cmdLog(f.Crew, []string{testTask, line}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	logLikeCrew(t, f)
 	history, err := task.StatusHistory()
 	if err != nil || len(history) != 1 || history[0].StatusChanged().To != PROpen || task.Status() != PROpen {
 		t.Errorf("after crew log: status %s, history %+v, %v; want pr-open, by crew hand-over alone", task.Status(), history, err)
 	}
+}
+
+// Nor does it change what crew decides from the status history.
+func TestALogLineLikeCrewsOwnChangesNoDecision(t *testing.T) {
+	t.Run("whether the task has been handed over", func(t *testing.T) {
+		f := newTestCrew(t, "git")
+		task := f.task(t)
+		logLikeCrew(t, f)
+		if handedOver, err := task.HandedOver(); err != nil || handedOver {
+			t.Errorf("a working task's HandedOver = %v, %v; want false", handedOver, err)
+		}
+	})
+	t.Run("whether a go-ahead is met", func(t *testing.T) {
+		f := newTestCrew(t, "git")
+		task := f.task(t)
+		logLikeCrew(t, f)
+		for _, s := range []Status{PROpen, Merged} {
+			if met, err := (GoAhead{After: task, Status: s}).Met(); err != nil || met {
+				t.Errorf("a go-ahead on a working task's %s: met %v, %v; want unmet", s, met, err)
+			}
+		}
+	})
+	t.Run("the status before needs-input", func(t *testing.T) {
+		f := newTestCrew(t, "git")
+		task := f.task(t)
+		for _, s := range []Status{AddressingFeedback, NeedsInput} {
+			if err := task.SetStatus(s, "crew tick"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		logLikeCrew(t, f)
+		if got, err := statusBeforeNeedsInput(task); err != nil || got != AddressingFeedback {
+			t.Errorf("statusBeforeNeedsInput = %s, %v; want addressing-feedback", got, err)
+		}
+	})
 }
 
 // Before crew migrate, crew set can't record a new status, so it refuses and

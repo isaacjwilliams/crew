@@ -91,7 +91,8 @@ func (c *Crew) followup(t Task, by string, with followupWith) (followupSent, err
 		return followupSent{}, err
 	}
 	as := c.agents()
-	if err := c.followupRefusal(p, t, as); err != nil {
+	noted := with.note != ""
+	if err := c.followupRefusal(p, t, as, noted); err != nil {
 		return followupSent{}, err
 	}
 	rounds, sent := atoiOr0(t.Get("review_rounds")), atoiOr0(t.Get("last_round_sent"))
@@ -132,7 +133,11 @@ func (c *Crew) followup(t Task, by string, with followupWith) (followupSent, err
 	// it, or while an earlier tick step read GitHub, keeps its worker stopped, and
 	// so does a pause. It reads the workers from the same listing, since listing
 	// them again would cost another claude agents call.
-	if err := c.followupRefusal(p, t, as); err != nil {
+	if err := c.followupRefusal(p, t, as, noted); err != nil {
+		return followupSent{}, err
+	}
+	next, err := followupStatus(t, noted)
+	if err != nil {
 		return followupSent{}, err
 	}
 	// Why crew starts a fresh worker where the caller didn't ask for one: after
@@ -156,16 +161,6 @@ func (c *Crew) followup(t Task, by string, with followupWith) (followupSent, err
 	l.record(t.Doc)
 	t.Set("last_round_sent", fmt.Sprint(rounds))
 	t.Set("interrupted", "")
-	// Word of a pause alone leaves the status as the worker last set it: a pause
-	// can land after it set pr-open.
-	next := t.Status()
-	switch {
-	case newRound:
-		next = AddressingFeedback
-	case with.note != "" && !next.WorkersTurn():
-		// A note hands a task that waits on you back to its worker.
-		next = backToWorker(t)
-	}
 	if err := t.SetStatus(next, by); err != nil {
 		c.warn("%s's worker has it, but crew couldn't record that the task is %s: %v", t.ID(), next, err)
 	}
@@ -195,13 +190,14 @@ type followupSent struct {
 	worktree string // "" when it was here
 }
 
-// followupRefusal is why followup would send t's worker nothing now, whatever
-// it was given to send, or nil when it would send: the task has no worker,
-// it's finished, crew can't record the status it would move to, its project is
-// paused, its worker is busy (as is what claude agents lists), or this machine
-// doesn't run the crew, in that order. followup asks it before it sends and
-// again under the ledger lock, and noteRefusal for a caller that asks first.
-func (c *Crew) followupRefusal(p *Project, t Task, as Agents) error {
+// followupRefusal is why followup would send t's worker nothing now, with a
+// note from the lead or without (noted), or nil when it would send: the task
+// has no worker, it's finished, crew can't record the status it would move to,
+// its project is paused, its worker is busy (as is what claude agents lists),
+// or this machine doesn't run the crew, in that order. followup asks it before
+// it sends and again under the ledger lock, and noteRefusal for a caller that
+// asks first.
+func (c *Crew) followupRefusal(p *Project, t Task, as Agents, noted bool) error {
 	if !t.Dispatched() {
 		return fail("%s has no worker yet; dispatch it first", t.ID())
 	}
@@ -210,8 +206,13 @@ func (c *Crew) followupRefusal(p *Project, t Task, as Agents) error {
 	if st := t.Status(); st.Finished() {
 		return fail("%s is %s; not resuming its worker", t.ID(), st)
 	}
-	// A followup may move the task to its worker's turn, which it records.
-	if err := t.canRecordStatus(); err != nil {
+	// A followup may move the task to its worker's turn, which it records. One
+	// that leaves the status as it is records nothing.
+	next, err := followupStatus(t, noted)
+	if err == nil && next != t.Status() {
+		err = t.canRecordStatus()
+	}
+	if err != nil {
 		return fail("not sending %s's worker anything, since crew can't record the status it moves to: %v", t.ID(), err)
 	}
 	if err := refuseIfPaused(p); err != nil {
@@ -237,7 +238,7 @@ func (c *Crew) noteRefusal(t Task) error {
 	if err != nil {
 		return err
 	}
-	return c.followupRefusal(p, t, c.agents())
+	return c.followupRefusal(p, t, c.agents(), true)
 }
 
 // unsentRounds names the review rounds the task's worker hasn't been sent yet:
@@ -250,28 +251,53 @@ func unsentRounds(t Task) string {
 	return fmt.Sprintf("rounds %d to %d", from, to)
 }
 
-// backToWorker is the status a note gives a task that waits on you. A question
-// goes back to the worker's turn it was asked in, which the Log tells, so one
-// asked in a review round goes back to addressing-feedback. Anything else goes
-// to working.
-func backToWorker(t Task) Status {
-	if t.Status() == NeedsInput {
-		if s := statusBeforeNeedsInput(t); s.WorkersTurn() {
-			return s
-		}
+// followupStatus is the status a followup moves the task to: addressing-feedback
+// when it sends a review round, its worker's turn when a note from the lead
+// (noted) answers a task that waits on you (backToWorker), and otherwise the
+// status the task has. Word of a pause alone leaves the status as the worker
+// last set it: a pause can land after it set pr-open.
+func followupStatus(t Task, noted bool) (Status, error) {
+	switch st := t.Status(); {
+	case atoiOr0(t.Get("review_rounds")) > atoiOr0(t.Get("last_round_sent")):
+		return AddressingFeedback, nil
+	case noted && !st.WorkersTurn():
+		return backToWorker(t)
+	default:
+		return st, nil
 	}
-	return Working
 }
 
-// statusBeforeNeedsInput is the last status in the task's Log that isn't
-// needs-input, or working when it has none.
-func statusBeforeNeedsInput(t Task) Status {
-	for _, e := range slices.Backward(t.LogEntries()) {
-		if s, ok := e.status(); ok && s != NeedsInput {
-			return s
+// backToWorker is the status a note gives a task that waits on you. A question
+// goes back to the worker's turn it was asked in, which the status history
+// tells, so one asked in a review round goes back to addressing-feedback.
+// Anything else goes to working.
+func backToWorker(t Task) (Status, error) {
+	if t.Status() != NeedsInput {
+		return Working, nil
+	}
+	s, err := statusBeforeNeedsInput(t)
+	if err != nil {
+		return "", err
+	}
+	if !s.WorkersTurn() {
+		return Working, nil
+	}
+	return s, nil
+}
+
+// statusBeforeNeedsInput is the last status in the task's status history that
+// isn't needs-input, or working when it has none.
+func statusBeforeNeedsInput(t Task) (Status, error) {
+	history, err := t.StatusHistory()
+	if err != nil {
+		return "", err
+	}
+	for _, r := range slices.Backward(history) {
+		if s := r.StatusChanged().To; s != NeedsInput {
+			return s, nil
 		}
 	}
-	return Working
+	return Working, nil
 }
 
 func init() {
@@ -368,7 +394,10 @@ func cmdRestack(c *Crew, args []string) error {
 		return fail("%s has nothing to restack: it isn't stacked (its base '%s' isn't another task's branch), and no open PR of its targets another branch", t.ID(), t.Base())
 	}
 	if st := t.Status(); st != PROpen {
-		if !t.HandedOver() {
+		switch handedOver, err := t.HandedOver(); {
+		case err != nil:
+			return fail("not restacking %s, since crew can't tell whether it has been handed over: %v", t.ID(), err)
+		case !handedOver:
 			return notYet("%s hasn't been handed over: %s", t.ID(), movesBeforeHandOver)
 		}
 		return notYet("%s is %s; a restack waits until it's %s", t.ID(), st, PROpen)
@@ -732,7 +761,11 @@ func cmdSettle(c *Crew, args []string) error {
 	// had before: its worker's turn, or pr-open when tick marked a handed-over
 	// task needs-input.
 	if t.Status() == NeedsInput && !t.MayHaveOpenQuestions() {
-		if err := t.SetStatus(statusBeforeNeedsInput(t), "crew settle"); err != nil {
+		before, err := statusBeforeNeedsInput(t)
+		if err == nil {
+			err = t.SetStatus(before, "crew settle")
+		}
+		if err != nil {
 			return err
 		}
 	}

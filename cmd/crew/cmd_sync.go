@@ -166,7 +166,10 @@ func cmdSync(c *Crew, args []string) error {
 // mover says who moves a task whose branch or PR is off its base: crew restack,
 // or, before its first hand-over, the task's own worker.
 func mover(t Task) string {
-	if !t.HandedOver() {
+	switch handedOver, err := t.HandedOver(); {
+	case err != nil:
+		return "crew can't tell who moves it: " + err.Error()
+	case !handedOver:
 		return movesBeforeHandOver
 	}
 	return fmt.Sprintf("run 'crew restack %s'", t.ID())

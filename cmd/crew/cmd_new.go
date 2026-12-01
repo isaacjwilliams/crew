@@ -410,7 +410,10 @@ func cmdCheckBase(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	if t.HandedOver() {
+	switch handedOver, err := t.HandedOver(); {
+	case err != nil:
+		return fail("can't tell whether %s has been handed over: %v", t.ID(), err)
+	case handedOver:
 		return fail("%s has been handed over: crew restacks it when its base moves", t.ID())
 	}
 	p, err := c.loadProject(t.Project())
@@ -456,7 +459,11 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 		}
 		pr = PREvidence(string(body))
 	}
-	first := !t.HandedOver()
+	handedOver, err := t.HandedOver()
+	if err != nil {
+		return nil, fail("can't tell whether this is %s's first hand-over: %v", t.ID(), err)
+	}
+	first := !handedOver
 	var onGitHub, parentOnGitHub *gitHubPR
 	if first {
 		if onGitHub, parentOnGitHub, err = c.readTaskPRs(p, t); err != nil {
