@@ -807,3 +807,28 @@ func TestReportLine(t *testing.T) {
 		t.Errorf("reportLine = %q, %v; want the recorded conclusion", line, err)
 	}
 }
+
+func TestOutcomeRecordsRefuseWhatTheyCantRead(t *testing.T) {
+	good := `{"id":"aaaaaaaa","at":"2026-11-25T10:00:00Z","by":"crew automated-review","automated_review":{"number":1,"from":"abc1234","fork":"abc1234","head":"def5678","reviewers":["claude"],"finding_count":1}}` + "\n" +
+		`{"id":"ffffffff","at":"2026-11-25T10:00:00Z","by":"crew finding","finding":{"review":"aaaaaaaa","number":1,"title":"a","severity":"should fix"}}`
+	for payload, want := range map[string]string{
+		`"outcome":{"finding":"","kind":"recorded","text":"recorded"}`:                                  "an outcome record needs its finding",
+		`"outcome":{"finding":"ffffffff","kind":"left for user","text":"left for user"}`:                "'left for user' isn't an outcome crew knows",
+		`"outcome":{"finding":"ffffffff","kind":"fixed","text":"recorded"}`:                             "an outcome record's text starts with its kind, 'fixed'",
+		`"outcome":{"finding":"ffffffff","kind":"fixed","still_open_from":1,"text":"fixed in abc1234"}`: "only a finding left for the user is still open",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded"}`:                          "names aaaaaaaa, which no line adds as a finding",
+		`"outcome":{"finding":"cccccccc","kind":"recorded","text":"recorded"}`:                          "names cccccccc, which no line adds",
+		`"user_decided":{"finding":"ffffffff","decision":" "}`:                                          "a user_decided record needs its finding and the user's decision",
+		`"user_decided":{"finding":"cccccccc","decision":"no change"}`:                                  "names cccccccc, which no line adds",
+	} {
+		line := `{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew x",` + payload + `}`
+		task := learnTask(t, "## Log\n")
+		if err := os.WriteFile(task.RecordsPath(), []byte(good+"\n"+line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := task.Records()
+		if err == nil || !strings.Contains(err.Error(), "001-a.records.jsonl:3: ") || !strings.Contains(err.Error(), want) {
+			t.Errorf("Records with %s = %v; want an error at line 3 saying %q", line, err, want)
+		}
+	}
+}
