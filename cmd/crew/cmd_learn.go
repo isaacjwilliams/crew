@@ -164,8 +164,9 @@ func cmdConclude(c *Crew, args []string) error {
 }
 
 const (
-	learnHeading      = "## Still to learn"
-	conclusionHeading = "## Conclusion"
+	learnHeading         = "## Still to learn"
+	conclusionHeading    = "## Conclusion"
+	statusHistoryHeading = "## Status history"
 )
 
 // shownTask is a task as crew show prints it: its file, with what its records
@@ -275,6 +276,30 @@ func withConclusion(t Task, ls []string) []string {
 		at = len(ls)
 	}
 	return slices.Insert(ls, at, conclusionHeading, body, "")
+}
+
+// withStatusHistory gives the task's status history a section of its own,
+// ## Status history, just before the Log: each status it changed to, with when
+// and by which command. When crew can't read the records, the section says why.
+// In a project not yet migrated, the Log is all the history there is, and a
+// task with no history has no section.
+func withStatusHistory(t Task, ls []string) []string {
+	history, unread := t.StatusHistory()
+	if errors.Is(unread, errNotMigrated) || (unread == nil && len(history) == 0) {
+		return ls
+	}
+	section := []string{statusHistoryHeading}
+	if unread != nil {
+		section = append(section, "crew can't read the status history: "+unread.Error())
+	}
+	for _, r := range history {
+		section = append(section, fmt.Sprintf("- %s (%s)", r.StatusChanged().To, stamp(r)))
+	}
+	at := slices.Index(ls, "## Log")
+	if at < 0 {
+		at = len(ls)
+	}
+	return slices.Insert(ls, at, append(section, "")...)
 }
 
 // learnLines are the items as Markdown: a checkbox, ticked once the item is

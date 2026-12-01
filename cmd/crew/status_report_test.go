@@ -645,12 +645,19 @@ func TestStatusNamesOnlyTheWaitsFromAnotherProjectNotYetOver(t *testing.T) {
 	c, waitedOn := crossProjectLedger(t)
 	goAhead := Task{Doc{c.path("projects", "p", "tasks", "011-go-ahead.md")}}
 	goAhead.Set("go_ahead", "q/001-checkout pr-open")
-	waitedOn.SetStatus(PROpen)
-	waitedOn.SetStatus(AddressingFeedback) // a review round, after the go-ahead was met
+	if err := waitedOn.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
+	}
+	// A review round, after the go-ahead was met.
+	if err := waitedOn.SetStatus(AddressingFeedback, "crew followup"); err != nil {
+		t.Fatal(err)
+	}
 	if got, want := notesOn(t, c, "q", "001-checkout"), []string{"p/010 waits on it"}; !slices.Equal(got, want) {
 		t.Errorf("with p/011's go-ahead met, q's task notes %q, want %q", got, want)
 	}
-	Task{Doc{c.path("projects", "p", "tasks", "010-after.md")}}.SetStatus(Working)
+	if err := (Task{Doc{c.path("projects", "p", "tasks", "010-after.md")}}).SetStatus(Working, "crew dispatch"); err != nil {
+		t.Fatal(err)
+	}
 	if got := notesOn(t, c, "q", "001-checkout"); len(got) != 0 {
 		t.Errorf("with p/010 dispatched too, q's task notes %q", got)
 	}

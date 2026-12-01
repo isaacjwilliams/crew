@@ -124,9 +124,12 @@ type logEntry struct {
 // A line that isn't one, such as one that continues a message, is skipped. It
 // reads the lines as written, not the Log's Section: a message may quote a
 // comment's "<!--", which would hide every line after it.
-func (d Doc) LogEntries() []logEntry {
+func (d Doc) LogEntries() []logEntry { return logEntries(d.lines()) }
+
+// logEntries reads the Log of a file whose lines are ls.
+func logEntries(ls []string) []logEntry {
 	var entries []logEntry
-	for _, l := range sectionLines(d.lines(), "## Log") {
+	for _, l := range sectionLines(ls, "## Log") {
 		item, ok := strings.CutPrefix(l, "- ")
 		if !ok {
 			continue
@@ -818,12 +821,29 @@ func newest(records []Record, is func(Record) bool) (last Record, ok bool) {
 // from them.
 const statusLogged = "status → "
 
-// SetStatus writes the task's status and logs the change. Every change of a
-// task's status goes through it, so the Log has a line for each. A go-ahead
-// lasts only while the task is ready, so any other status ends it. Its line
-// goes before the status line, which crew stats looks for just before
+// SetStatus records a change of the task's status, made by the crew command
+// `by`, then writes the status and logs the change. Every change of a task's
+// status goes through it, so its records hold the task's status history and
+// the Log has a line for each. It records first, so a task whose records it
+// can't write, in a ledger not yet migrated, say, keeps its status. Setting
+// the status the task already has changes nothing.
+//
+// A go-ahead lasts only while the task is ready, so any other status ends it.
+// Its line goes before the status line, which crew stats looks for just before
 // "dispatched" (dispatchedBeforeSetStatus).
-func (t Task) SetStatus(s Status) error {
+func (t Task) SetStatus(s Status, by string) error {
+	if t.Status() == s {
+		return nil
+	}
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	r := newRecord(by, records)
+	r.Payload = &StatusChanged{To: s}
+	if err := t.AddRecords(r); err != nil {
+		return err
+	}
 	if g := t.Get("go_ahead"); g != "" && s != Ready {
 		if err := t.Set("go_ahead", ""); err != nil {
 			return err
@@ -833,6 +853,36 @@ func (t Task) SetStatus(s Status) error {
 		}
 	}
 	return t.setStatus(string(s))
+}
+
+// canRecordStatus fails when SetStatus couldn't record a change of the task's
+// status: its records can't be read, in a ledger not yet migrated, say. A
+// command that changes the status after it starts or resumes a worker asks it
+// first, so it never sends what it then can't record, and only warns if the
+// change fails all the same: the worker is running by then. A command that
+// changes nothing else returns SetStatus's error.
+func (t Task) canRecordStatus() error {
+	_, err := t.Records()
+	return err
+}
+
+// StatusHistory is the task's status changes, oldest first: the records
+// SetStatus wrote, and those crew migrate made from the Log of a task older
+// than them. A merge of two clones' records may put a later one first, so it
+// goes by when each was made.
+func (t Task) StatusHistory() ([]Record, error) {
+	records, err := t.Records()
+	if err != nil {
+		return nil, err
+	}
+	var history []Record
+	for _, r := range records {
+		if r.StatusChanged() != nil {
+			history = append(history, r)
+		}
+	}
+	slices.SortStableFunc(history, func(a, b Record) int { return a.At.Compare(b.At) })
+	return history, nil
 }
 
 // setStatus writes the file's status and logs the change: a task's, or a

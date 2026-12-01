@@ -1,0 +1,73 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// crew check-base notes the merge of a first run's parent that crew sync hasn't
+// seen yet, recording the change of status as its own. Before crew migrate it
+// can't record it, so it refuses and leaves the parent as it was.
+func TestCheckBaseRecordsTheMergeOfAParent(t *testing.T) {
+	f := newTestCrew(t, "git")
+	parent := f.task(t, "status: pr-open", "pr: "+testPR)
+	merged := prOpen()
+	merged.State = "MERGED"
+	f.fakes.gh.PRs = []fakePR{merged}
+	g := gitRepo{t, f.repo}
+	parentTip := g.git("rev-parse", "origin/"+testBranch)
+	reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: working", "base: "+testBranch, "branch: agent/child", "base_sha: "+parentTip)
+	checkBase := func() (string, error) {
+		said := watchTerminal(t)
+		err := cmdCheckBase(f.Crew, []string{"002-child"})
+		f.unlock()
+		return said(), err
+	}
+
+	if err := os.Remove(ledgerFormatPath(parent.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkBase(); err == nil || !strings.Contains(err.Error(), "001-task merged, but crew can't record it: ") || !strings.Contains(err.Error(), "run crew migrate") {
+		t.Errorf("check-base before crew migrate = %v; want it to refuse, naming crew migrate", err)
+	}
+	if parent.Status() != PROpen {
+		t.Errorf("the parent is %s; want it left pr-open", parent.Status())
+	}
+
+	if err := writeLedgerFormat(parent.projectDir()); err != nil {
+		t.Fatal(err)
+	}
+	checkBase()
+	checkBase()
+	history, err := parent.StatusHistory()
+	if err != nil || len(history) != 1 || history[0].StatusChanged().To != Merged || history[0].By != "crew check-base" {
+		t.Errorf("the parent's status history %+v, %v; want merged by crew check-base, once", history, err)
+	}
+}
+
+// Before crew migrate, hand-over can't record that the task moves to pr-open,
+// so it refuses: the task stays the worker's, with no word it was handed over.
+func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "pr_mode: none")
+	g := gitRepo{t, f.worktree()}
+	g.commit("the work", "work.txt", "the work")
+	g.git("push", "-q", "origin", "HEAD")
+	work := g.git("rev-parse", "--short", "HEAD")
+	task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works. (on "+work+")\nRan it: it works.\n\n")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+
+	err := cmdHandOver(f.Crew, []string{testTask})
+	if want := "p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("hand-over before crew migrate = %v, want %q", err, want)
+	}
+	if st := task.Status(); st != Working {
+		t.Errorf("hand-over left the task %s, want working", st)
+	}
+	if log := contents(t, task.Doc); strings.Contains(log, "handed over") {
+		t.Errorf("hand-over logged that it handed the task over:\n%s", log)
+	}
+}

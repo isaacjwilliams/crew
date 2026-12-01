@@ -47,7 +47,8 @@ func add(t *testing.T, task Task, r Record) Record {
 // A records file holding every kind of record, with each optional field both
 // set and left out, reads to the records in testdata/every-kind.golden, and
 // each record written back is its line, byte for byte. crew wrote the file, and
-// the golden file holds what crew read from it, at 0f3f11c.
+// the golden file holds what crew read from it: at 0f3f11c, and for a kind
+// added since, when it was added.
 func TestRecordsReadAndWriteAsTheyAlwaysHave(t *testing.T) {
 	d := Doc{"testdata/every-kind.md"}
 	records, err := d.readRecords()
@@ -404,6 +405,40 @@ func TestShownTask(t *testing.T) {
 	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
 	if got, _ := shownTask(task.Path); !strings.Contains(got, "\n\nTyped into the file, so not items crew counts (crew to-learn adds one):\n- [ ] typed by hand\n") {
 		t.Errorf("shownTask with an unreadable records file in a migrated project = %q; want what's typed still marked as not items", got)
+	}
+}
+
+// crew show gives the task's status history its own section, just before the
+// Log, oldest change first.
+func TestShownTaskStatusHistory(t *testing.T) {
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	task := learnTask(t, "# A\n\n## Still to learn\n\n## Plan\n\n## Log\n- x\n")
+	if err := task.AddRecords(
+		Record{ID: "bbbbbbbb", At: at.Add(time.Hour), By: "crew hand-over", Payload: &StatusChanged{PROpen}},
+		Record{ID: "aaaaaaaa", At: at, By: "crew dispatch", Payload: &StatusChanged{Working}},
+		Record{ID: "cccccccc", At: at, By: "crew to-learn", Payload: &ToLearn{"Q?"}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	got, err := shownTask(task.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "## Status history\n- working (2026-11-25 10:00 by crew dispatch)\n- pr-open (2026-11-25 11:00 by crew hand-over)\n\n## Log\n- x\n"
+	if !strings.HasSuffix(got, want) {
+		t.Errorf("shownTask =\n%s\nwant it to end\n%s", got, want)
+	}
+
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := shownTask(task.Path); strings.Contains(got, "## Status history") {
+		t.Errorf("shownTask in a project not yet migrated =\n%s\nwant no status history: its Log is the history there", got)
+	}
+	writeLedgerFormat(task.projectDir())
+	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
+	if got, _ := shownTask(task.Path); !regexp.MustCompile("\n## Status history\ncrew can't read the status history: 001-a.records.jsonl:1: not a record crew can read[^\n]*\n\n## Log\n").MatchString(got) {
+		t.Errorf("shownTask with an unreadable records file =\n%s\nwant the section to say so", got)
 	}
 }
 
@@ -1485,5 +1520,191 @@ func TestReportLine(t *testing.T) {
 	}
 	if line, err := reportLine(task); err != nil || line != "001-a reported: yes, by cursor; it informs 002-b (task file: "+task.Path+")" {
 		t.Errorf("reportLine = %q, %v; want the recorded conclusion", line, err)
+	}
+}
+
+func TestMigrateStatusHistory(t *testing.T) {
+	at := func(day, hour, minute int) time.Time { return time.Date(2026, 11, day, hour, minute, 0, 0, time.Local) }
+	recorded := learnTask(t, "---\nstatus: working\n---\n## Log\n- 2026-11-01 09:00 — status → working\n")
+	if err := recorded.AddRecords(Record{ID: "aaaaaaaa", At: at(1, 9, 0), By: "crew dispatch", Payload: &StatusChanged{Working}}); err != nil {
+		t.Fatal(err)
+	}
+	type change struct {
+		to Status
+		at time.Time
+		by string
+	}
+	for _, c := range []struct {
+		name     string
+		task     Task
+		recorded bool
+		history  []change
+	}{
+		{"a task with status lines", learnTask(t, `---
+status: merged
+---
+## Log
+- 2026-11-01 09:00 — created
+- 2026-11-01 09:05 — status → ready
+- 2026-11-01 09:10 — go-ahead (002-b pr-open) ended: the task is working now
+- 2026-11-01 09:10 — status → working
+- 2026-11-01 09:10 — dispatched: worker a
+- 2026-11-02 10:00 — status → pr-open
+- 2026-11-02 11:00 — followup (resume): worker a
+- 2026-11-03 12:00 — status → merged
+- 2026-11-03 12:00 — PR merged
+`), true, []change{
+			{Ready, at(1, 9, 5), "crew migrate"}, {Working, at(1, 9, 10), "crew migrate"},
+			{PROpen, at(2, 10, 0), "crew migrate"}, {Merged, at(3, 12, 0), "crew migrate"},
+		}},
+		{"an old task, dispatched before every change was logged", learnTask(t, `---
+status: merged
+---
+## Log
+- 2026-11-01 09:05 — status → ready
+- 2026-11-01 09:10 — dispatched: worker a
+- 2026-11-01 09:20 — status → working
+- 2026-11-01 14:00 — followup (resume): worker a — note: use the cursor
+- 2026-11-02 10:00 — status → pr-open
+- 2026-11-02 10:55 — review round 1 recorded (1 reviews, 2 inline, 0 conversation)
+- 2026-11-02 11:00 — followup (resume): worker a
+- 2026-11-02 11:30 — status → needs-input
+- 2026-11-02 12:00 — followup (resume): worker a — note: take option b
+- 2026-11-02 13:00 — status → pr-open
+- 2026-11-02 14:00 — followup (resume): worker a, carrying on after a pause
+- 2026-11-03 12:00 — PR merged
+`), true, []change{
+			{Ready, at(1, 9, 5), "crew migrate"}, {Working, at(1, 9, 10), "crew migrate"},
+			{PROpen, at(2, 10, 0), "crew migrate"}, {AddressingFeedback, at(2, 11, 0), "crew migrate"},
+			{NeedsInput, at(2, 11, 30), "crew migrate"}, {Working, at(2, 12, 0), "crew migrate"},
+			{PROpen, at(2, 13, 0), "crew migrate"}, {Merged, at(3, 12, 0), "crew migrate"},
+		}},
+		{"an old task whose later commands logged their own changes", learnTask(t, `---
+status: merged
+---
+## Log
+- 2026-11-01 09:05 — status → ready
+- 2026-11-01 09:10 — dispatched: worker a
+- 2026-11-01 12:00 — followup (resume): worker a, as its turn ended mid-task
+- 2026-11-02 10:00 — status → pr-open
+- 2026-11-16 09:00 — status → needs-input
+- 2026-11-16 10:00 — status → addressing-feedback
+- 2026-11-16 10:00 — followup (resume): worker a — note: carry on
+- 2026-11-16 12:00 — followup (resume): worker a, as its turn ended mid-task
+- 2026-11-17 12:00 — status → pr-open
+- 2026-11-17 13:00 — review round 2 recorded: a request for another automated review
+- 2026-11-17 13:00 — status → addressing-feedback
+- 2026-11-17 13:00 — followup (resume): worker a
+- 2026-11-17 15:00 — status → pr-open
+- 2026-11-18 12:00 — status → merged
+- 2026-11-18 12:00 — PR merged
+`), true, []change{
+			{Ready, at(1, 9, 5), "crew migrate"}, {Working, at(1, 9, 10), "crew migrate"},
+			{PROpen, at(2, 10, 0), "crew migrate"}, {NeedsInput, at(16, 9, 0), "crew migrate"},
+			{AddressingFeedback, at(16, 10, 0), "crew migrate"}, {PROpen, at(17, 12, 0), "crew migrate"},
+			{AddressingFeedback, at(17, 13, 0), "crew migrate"}, {PROpen, at(17, 15, 0), "crew migrate"},
+			{Merged, at(18, 12, 0), "crew migrate"},
+		}},
+		{"a task with its history recorded already", recorded, false, []change{{Working, at(1, 9, 0), "crew dispatch"}}},
+		{"a task with no status line", learnTask(t, "---\nstatus: draft\n---\n## Log\n- 2026-11-01 09:00 — created\n"), false, nil},
+	} {
+		project := c.task.projectDir()
+		before, _ := os.ReadFile(c.task.Path)
+		os.Remove(ledgerFormatPath(project))
+		if recorded, err := migrateStatusHistory(c.task); err != nil || recorded != c.recorded {
+			t.Errorf("%s: migrateStatusHistory = %v, %v; want %v", c.name, recorded, err, c.recorded)
+		}
+		// Run again, as after a migration cut short, it records nothing more.
+		if recorded, err := migrateStatusHistory(c.task); err != nil || recorded {
+			t.Errorf("%s: migrateStatusHistory run again = %v, %v; want nothing recorded", c.name, recorded, err)
+		}
+		writeLedgerFormat(project)
+		history, err := c.task.StatusHistory()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []change
+		for _, r := range history {
+			got = append(got, change{r.StatusChanged().To, r.At, r.By})
+		}
+		if !slices.EqualFunc(got, c.history, func(a, b change) bool { return a.to == b.to && a.at.Equal(b.at) && a.by == b.by }) {
+			t.Errorf("%s: status history = %v, want %v", c.name, got, c.history)
+		}
+		if after, _ := os.ReadFile(c.task.Path); string(after) != string(before) {
+			t.Errorf("%s: migrateStatusHistory changed the task file to\n%s\nfrom\n%s", c.name, after, before)
+		}
+	}
+}
+
+// A crew migrate stopped partway through a project, by a task whose records,
+// or whose file, it can't read, and run again once it's mended, leaves each
+// task one history. The project stays at its format until then.
+func TestMigrateCarriesOnAfterARunCutShort(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		damage, mend func(t *testing.T, task Task)
+	}{
+		{"records it can't read",
+			func(t *testing.T, task Task) {
+				if err := os.WriteFile(task.RecordsPath(), []byte("- [ ] typed by hand\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			func(t *testing.T, task Task) {
+				if err := os.Remove(task.RecordsPath()); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{"a task file it can't read",
+			func(t *testing.T, task Task) {
+				if os.Geteuid() == 0 {
+					t.Skip("root reads a file whatever its mode")
+				}
+				if err := os.Chmod(task.Path, 0); err != nil {
+					t.Fatal(err)
+				}
+			},
+			func(t *testing.T, task Task) {
+				if err := os.Chmod(task.Path, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			template, err := os.ReadFile("../../templates/task.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, f.Crew, string(template), "templates", "task.md")
+			var tasks []Task
+			for _, id := range []string{"001-a", "002-b", "003-c"} {
+				task := reportTask(t, f.Crew, "p", id, false, "status: working")
+				if err := task.Log(statusLogged + string(Working)); err != nil {
+					t.Fatal(err)
+				}
+				tasks = append(tasks, task)
+			}
+			project := tasks[1].projectDir()
+			writeFile(t, f.Crew, "4\n", "projects", "p", "ledger-format")
+			c.damage(t, tasks[1])
+
+			if err := cmdMigrate(f.Crew, nil); err == nil || !strings.Contains(err.Error(), "002-b") {
+				t.Fatalf("crew migrate = %v, want it to stop at 002-b", err)
+			}
+			if format, _ := os.ReadFile(ledgerFormatPath(project)); string(format) != "4\n" {
+				t.Errorf("ledger-format after the run cut short = %q, want it left at 4", format)
+			}
+			c.mend(t, tasks[1])
+			if err := cmdMigrate(f.Crew, nil); err != nil {
+				t.Fatalf("crew migrate run again: %v", err)
+			}
+			for _, task := range tasks {
+				history, err := task.StatusHistory()
+				if err != nil || len(history) != 1 || history[0].StatusChanged().To != Working {
+					t.Errorf("%s: status history %+v, %v; want working, once", task.ID(), history, err)
+				}
+			}
+		})
 	}
 }
