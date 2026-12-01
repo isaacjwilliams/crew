@@ -310,9 +310,20 @@ F1=$(crew new "Saved search filters")
 check "a ledger commit reaches origin soon after the command" 'pushed && [[ $(git --git-dir="$SB/home.git" log -1 --format=%s main) == "new "*"/001-saved-search-filters" ]]'
 config=$(stat -c %i "$L/.git/config"); crew log 1 "pushed" >/dev/null
 check "a ledger push leaves the home's git config alone, so crew tick always finds the upstream there" 'pushed && [[ $(stat -c %i "$L/.git/config") == "$config" ]]'
-printf '#!/bin/sh\nsleep 2\n' >"$SB/home.git/hooks/pre-receive"; chmod +x "$SB/home.git/hooks/pre-receive"   # a slow push
+# A slow push: origin's hook says it has been reached, then waits for the test to let it go. If nothing
+# lets it go within 10 seconds it leaves a note, so the check can't pass on a push that has already ended.
+# While the hook waits the push is still running, so the check looks at .crew.lock and .crew-tick.lock then.
+# The test never probes .crew-push.lock: a starting background push would find it taken and leave its push to the probe.
+cat >"$SB/home.git/hooks/pre-receive" <<HOOK
+#!/bin/sh
+touch "$SB/push-reached-origin"
+for _ in \$(seq 1 100); do [ -e "$SB/let-push-go" ] && exit 0; sleep 0.1; done
+touch "$SB/push-gave-up-waiting"
+HOOK
+chmod +x "$SB/home.git/hooks/pre-receive"
 F2=$(crew new "Saved search filters")
-check "a push still running holds none of crew's locks" 'wait_for "! flock -n \"$L/.crew-push.lock\" true" && flock -n "$L/.crew.lock" true && flock -n "$L/.crew-tick.lock" true'
+check "a push still running holds none of crew's locks" 'wait_for "[[ -e \"$SB/push-reached-origin\" ]]" && flock -n "$L/.crew.lock" true && flock -n "$L/.crew-tick.lock" true && [[ ! -e $SB/push-gave-up-waiting ]]'
+touch "$SB/let-push-go"   # let the held push finish before the next check
 rm "$SB/home.git/hooks/pre-receive"
 F3=$(crew new "修复登录")
 check "two quick commands both reach origin" 'pushed && [[ $(git --git-dir="$SB/home.git" log -2 --format=%s main) == *"003-task-3"*"002-saved-search-filters"* ]]'

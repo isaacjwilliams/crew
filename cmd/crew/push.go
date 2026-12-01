@@ -152,6 +152,17 @@ func (c *Crew) pushSoon() {
 	cmd.Process.Release()
 }
 
+func init() {
+	addCommand("push", cmdPush)
+	addHelp(helpEntry{
+		section: helpOther,
+		order:   10,
+		usage:   `crew push`,
+		text: `Push the ledger to origin now (crew pushes it in
+the background after every change)`,
+	})
+}
+
 // crew push [--soon]. With --soon, what each change starts in the background: a
 // push that finds another running leaves the work to it. So the running one,
 // after it lets go of the lock, checks again whether origin has everything: a

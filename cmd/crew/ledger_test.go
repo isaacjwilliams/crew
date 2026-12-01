@@ -874,9 +874,9 @@ func TestSetStatusRecordsAndLogsTheChange(t *testing.T) {
 	}
 	var got []string
 	for _, r := range history {
-		got = append(got, string(r.Status.To)+" by "+r.By)
+		got = append(got, string(r.StatusChanged().To)+" by "+r.By)
 		if r.At.Before(before) || r.At.After(time.Now()) {
-			t.Errorf("%s was recorded at %v, want the time of the change", r.Status.To, r.At)
+			t.Errorf("%s was recorded at %v, want the time of the change", r.StatusChanged().To, r.At)
 		}
 	}
 	if want := []string{"pr-open by crew hand-over", "merged by crew sync"}; !slices.Equal(got, want) {
@@ -938,7 +938,7 @@ func TestStatusHistoryGoesByWhenEachChangeWasMade(t *testing.T) {
 	}
 	var got []Status
 	for _, r := range history {
-		got = append(got, r.Status.To)
+		got = append(got, r.StatusChanged().To)
 	}
 	if want := []Status{Working, PROpen, Merged}; !slices.Equal(got, want) {
 		t.Errorf("StatusHistory = %v, want %v", got, want)
@@ -1367,7 +1367,7 @@ func TestMemorySuggestionsComeFromRecordsAlone(t *testing.T) {
 	kept := suggestFact(t, c, "p", "Kept")
 	suggestFact(t, c, "p", "Open")
 	suggestFact(t, c, "p", "Declined")
-	addSuggestionRecord(t, c, "p", Record{Kept: &Kept{Suggestion: kept}})
+	addSuggestionRecord(t, c, "p", Record{Payload: &Kept{Suggestion: kept}})
 	all, err := c.memorySuggestions("p")
 	if err != nil {
 		t.Fatal(err)
@@ -1375,13 +1375,13 @@ func TestMemorySuggestionsComeFromRecordsAlone(t *testing.T) {
 	var open []string
 	for _, s := range all {
 		if s.Open() {
-			open = append(open, s.Suggested.Fact)
+			open = append(open, s.Suggested().Fact)
 		}
 	}
 	if len(all) != 3 || !slices.Equal(open, []string{"Open", "Declined"}) {
 		t.Errorf("suggestions = %+v; want three, Open and Declined open", all)
 	}
-	addSuggestionRecord(t, c, "p", Record{Declined: &Declined{Suggestion: all[2].ID, Reason: "Not true."}})
+	addSuggestionRecord(t, c, "p", Record{Payload: &Declined{Suggestion: all[2].ID, Reason: "Not true."}})
 	if all, _ := c.memorySuggestions("p"); openItems(all) != 1 {
 		t.Errorf("after a decline, %d open; want 1", openItems(all))
 	}
@@ -1504,8 +1504,8 @@ func TestSettleNudgeQuestionsLeavesOthersOpen(t *testing.T) {
 	var got []string
 	for _, q := range questions {
 		state := "open"
-		for _, a := range q.Settled {
-			state = a.By + ": " + a.Answered.Text
+		for _, a := range q.Settled() {
+			state = a.By + ": " + a.Answered().Text
 		}
 		got = append(got, q.ID+" "+state)
 	}

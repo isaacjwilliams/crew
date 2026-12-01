@@ -69,7 +69,7 @@ func TestSyncLeavesAMergeItCantRecordUntilTheMigration(t *testing.T) {
 	f.sync(t)
 	f.sync(t)
 	history, err := task.StatusHistory()
-	if err != nil || len(history) != 1 || history[0].Status.To != Merged || history[0].By != "crew sync" {
+	if err != nil || len(history) != 1 || history[0].StatusChanged().To != Merged || history[0].By != "crew sync" {
 		t.Errorf("status history %+v, %v; want merged by crew sync, once", history, err)
 	}
 }

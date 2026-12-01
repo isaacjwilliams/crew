@@ -27,6 +27,19 @@ const exitCodexStalled = 124
 // codexReadOnly goes on every call: Codex reviews and never changes anything.
 var codexReadOnly = []string{"-c", `sandbox_mode="read-only"`, "-c", `approval_policy="never"`}
 
+func init() {
+	addCommand("codex", cmdCodex)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   280,
+		usage:   `crew codex ROOT PROMPT_FILE OUT_PREFIX`,
+		text: `A read-only Codex review in ROOT: its reply in
+OUT_PREFIX.md, events in OUT_PREFIX.events.jsonl,
+what it cost in OUT_PREFIX.cost; exits 124 when
+Codex stalls (used by pr-review)`,
+	})
+}
+
 // crew codex ROOT PROMPT_FILE OUT_PREFIX
 //
 // Runs `codex exec` in ROOT with the prompt in PROMPT_FILE, in a new session

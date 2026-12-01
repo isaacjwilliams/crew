@@ -76,6 +76,22 @@ func (r rate) dollars(u claudeUsage) float64 {
 		float64(u.CacheRead)*r.cacheRead + float64(u.Output)*r.output) / 1e6
 }
 
+func init() {
+	addCommand("costs", cmdCosts)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   320,
+		usage:   `crew costs [--from YYYY-MM-DD] [--to YYYY-MM-DD]`,
+		text: `What each step of crew's process cost from the
+first day to the last, both included (default
+the last 7 days), at API rates: its total, its
+share of all spend, and its median per task
+over the tasks that finished then. Reads this
+machine's Claude Code transcripts, for every
+project`,
+	})
+}
+
 // crew costs [--from YYYY-MM-DD] [--to YYYY-MM-DD]
 //
 // Prints what each step cost from the first day to the last, both included and

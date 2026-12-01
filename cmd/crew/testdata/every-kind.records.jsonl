@@ -1,0 +1,23 @@
+{"id":"a0000001","at":"2026-11-25T10:00:00Z","by":"crew to-learn","to_learn":{"text":"Does the API page \u003cby cursor\u003e \u0026 by offset?"}}
+{"id":"a0000002","at":"2026-11-25T10:01:00Z","by":"crew learned","learned":{"item":"a0000001","answer":"Yes:\n- by cursor\n- 100 rows a page — “quoted”"}}
+{"id":"a0000003","at":"2026-11-25T10:02:00Z","by":"crew remember","suggested":{"fact":"Columns are unlimited","why":"The user chose it.","source":"lead"}}
+{"id":"a0000004","at":"2026-11-25T05:03:00-05:00","by":"crew keep","kept":{"suggestion":"a0000003"}}
+{"id":"a0000005","at":"2026-11-25T10:04:00Z","by":"crew remember","suggested":{"fact":"Specs run in parallel","why":"It's faster.","source":"worker:007-shots"}}
+{"id":"a0000006","at":"2026-11-25T10:05:00Z","by":"crew decline","declined":{"suggestion":"a0000005","reason":"Not on CI."}}
+{"id":"a0000007","at":"2026-11-25T10:06:00Z","by":"crew conclude","concluded":{"conclusion":"yes, by cursor"}}
+{"id":"a0000008","at":"2026-11-25T10:07:00Z","by":"crew ask","question":{"kind":"worker","asker":"worker","for":"goal-lead","text":"Which tier?"}}
+{"id":"a0000009","at":"2026-11-25T10:08:00Z","by":"crew ask","question":{"kind":"split","asker":"worker","for":"user","text":"Split it in two?\n- one\n- two"}}
+{"id":"a000000a","at":"2026-11-25T10:09:00Z","by":"crew ask","question":{"kind":"parked","asker":"goal-lead","for":"user","text":"Add a table?"}}
+{"id":"a000000b","at":"2026-11-25T10:10:00Z","by":"crew feedback","question":{"kind":"collaborator","asker":"@bob","for":"user","text":"@bob commented on PR #7\n\u003e Why not a scan?"}}
+{"id":"a000000c","at":"2026-11-25T10:11:00Z","by":"crew nudge","question":{"kind":"nudge","asker":"crew","for":"lead","text":"Stalled again."}}
+{"id":"a000000d","at":"2026-11-25T10:12:00Z","by":"crew ci-fix","question":{"kind":"red-ci","asker":"crew","for":"user","text":"CI is still red on abc1234.","head":"abc1234"}}
+{"id":"a000000e","at":"2026-11-25T10:13:00Z","by":"crew hand-on","handed_on":{"question":"a0000008","why":"A pricing call."}}
+{"id":"a000000f","at":"2026-11-25T10:14:00Z","by":"crew goal followup","routed":{"question":"a0000009"}}
+{"id":"a0000010","at":"2026-11-25T10:15:00Z","by":"crew answer","answered":{"question":"a000000a","text":"Yes."}}
+{"id":"a0000011","at":"2026-11-25T10:16:00Z","by":"crew automated-review","automated_review":{"number":1,"from":"1111111111111111111111111111111111111111","fork":"0000000000000000000000000000000000000000","head":"2222222222222222222222222222222222222222","reviewers":["claude","codex"],"finding_count":2}}
+{"id":"a0000012","at":"2026-11-25T10:17:00Z","by":"crew finding","finding":{"review":"a0000011","number":1,"title":"Nil map \u003cwrite\u003e","severity":"must fix"}}
+{"id":"a0000013","at":"2026-11-25T10:18:00Z","by":"crew finding","finding":{"review":"a0000011","number":2,"title":"Split","severity":"should fix","split":true,"pre_existing":true}}
+{"id":"a0000014","at":"2026-11-25T10:19:00Z","by":"crew automated-review","automated_review":{"number":2,"from":"2222222222222222222222222222222222222222","fork":"0000000000000000000000000000000000000000","head":"3333333333333333333333333333333333333333","reviewers":["claude","codex"],"failed":["codex"],"finding_count":1}}
+{"id":"a0000015","at":"2026-11-25T10:20:00Z","by":"crew automated-review","automated_review":{"number":2,"from":"2222222222222222222222222222222222222222","fork":"0000000000000000000000000000000000000000","head":"3333333333333333333333333333333333333333","reviewers":["claude"],"finding_count":1,"replaces":"a0000014"}}
+{"id":"a0000016","at":"2026-11-25T10:21:00Z","by":"crew finding","finding":{"review":"a0000015","number":1,"title":"Flipped","severity":"should fix","flipped":true}}
+{"id":"a0000017","at":"2026-11-25T10:22:00Z","by":"crew hand-over","status":{"to":"pr-open"}}

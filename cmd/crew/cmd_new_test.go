@@ -41,7 +41,7 @@ func TestCheckBaseRecordsTheMergeOfAParent(t *testing.T) {
 	checkBase()
 	checkBase()
 	history, err := parent.StatusHistory()
-	if err != nil || len(history) != 1 || history[0].Status.To != Merged || history[0].By != "crew check-base" {
+	if err != nil || len(history) != 1 || history[0].StatusChanged().To != Merged || history[0].By != "crew check-base" {
 		t.Errorf("the parent's status history %+v, %v; want merged by crew check-base, once", history, err)
 	}
 }

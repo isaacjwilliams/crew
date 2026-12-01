@@ -97,7 +97,7 @@ func TestAskOnceLeavesOutQuestionsAskedAlready(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs) != 1 || *rs[0].Question != fresh {
+	if len(rs) != 1 || *rs[0].Question() != fresh {
 		t.Errorf("askOnce asked %+v, want only the question not asked yet, %+v", rs, fresh)
 	}
 }

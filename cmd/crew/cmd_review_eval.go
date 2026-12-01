@@ -25,6 +25,20 @@ import (
 
 const reviewEvalUsage = "crew review-eval [--project P] [--task T] [--limit N] [--rubric PATH]"
 
+func init() {
+	addCommand("review-eval", cmdReviewEval)
+	addHelp(helpEntry{
+		section: helpReview,
+		order:   30,
+		usage:   `crew review-eval [--project P] [--task T] [--limit N] [--rubric PATH]`,
+		text: `Rerun the reviewer on past misses (your comments
+and later fixes after automated review) and
+report which it finds now, compared with the
+last run. Each case costs a review: --limit N
+runs the first N. --rubric tests another rubric`,
+	})
+}
+
 // crew review-eval [--project P] [--task T] [--limit N] [--rubric PATH]: every
 // case of the project's test set, or only T's, or the first N. Each costs a
 // review and a judgement, so crew never runs it on its own.

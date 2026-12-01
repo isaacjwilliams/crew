@@ -110,7 +110,7 @@ func TestALogLineLikeCrewsOwnChangesNoStatus(t *testing.T) {
 		}
 	}
 	history, err := task.StatusHistory()
-	if err != nil || len(history) != 1 || history[0].Status.To != PROpen || task.Status() != PROpen {
+	if err != nil || len(history) != 1 || history[0].StatusChanged().To != PROpen || task.Status() != PROpen {
 		t.Errorf("after crew log: status %s, history %+v, %v; want pr-open, by crew hand-over alone", task.Status(), history, err)
 	}
 }

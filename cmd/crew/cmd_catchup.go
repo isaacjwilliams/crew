@@ -23,6 +23,19 @@ type baseConflict struct {
 	at   string // the base's commit, short SHA
 }
 
+func init() {
+	addCommand("catch-up", cmdCatchUp)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   250,
+		usage:   `crew catch-up TASK`,
+		text: `If the task's open PR conflicts with its base, the
+task isn't stacked, and the worker handed it over,
+send it the conflict as a review round, once a
+commit of the base, to merge it in (run by crew tick)`,
+	})
+}
+
 // crew catch-up TASK: when the open PR of a task its worker handed over
 // conflicts with the task's base, and the task isn't stacked, sends the worker
 // the conflict as a review round, once for each commit of the base. Exits 3

@@ -21,134 +21,103 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// A Record holds exactly one payload, one of the pointers below.
+// A Record holds exactly one payload, of one of the kinds crew knows. Each
+// kind has a file of its own, record_<kind>.go, which registers its payload
+// (registerPayload) and gives what it needs (check) and what it adds, follows
+// up or names (adder, follower, namer). A record is written as one JSON
+// object: its id, at and by, then its payload under the kind's key.
 type Record struct {
+	ID      string
+	At      time.Time
+	By      string // the crew command that wrote it
+	Payload Payload
+}
+
+// A Payload is what a record says. Each kind's is a struct, used by pointer.
+type Payload interface {
+	// check says what's missing from the payload or wrong with it.
+	check() error
+}
+
+// The payload types by the key each is written under, and the keys by type.
+// Only registerPayload changes them, from a kind's init.
+var (
+	payloadTypes = map[string]reflect.Type{}
+	payloadKeys  = map[reflect.Type]string{}
+)
+
+// registerPayload makes p's type a kind of record crew reads and writes, under
+// key. A key or a type registered twice is a mistake in crew, so it panics.
+func registerPayload(key string, p Payload) {
+	t := reflect.TypeOf(p)
+	if _, taken := payloadTypes[key]; taken || payloadKeys[t] != "" {
+		panic(fmt.Sprintf("records: %s (%s) is registered twice", key, t))
+	}
+	payloadTypes[key], payloadKeys[t] = t, key
+}
+
+// An adder is a payload that adds an item for later records to follow up.
+type adder interface {
+	// adds is the kind of item it adds: kindQuestion, say.
+	adds() string
+}
+
+// A namer is a payload that names an earlier record: the item it follows up,
+// or another it names, such as a finding's review.
+type namer interface {
+	// names is the record it names; its id is "" when it names none.
+	names() link
+}
+
+// A link is the record a payload names: its ID, the kind of item it adds, and
+// how an error says the payload names it ("hands on", "names").
+type link struct {
+	id, kind, verb string
+}
+
+// A follower is a payload that follows up the item it names: it either leaves
+// it open or settles it.
+type follower interface {
+	namer
+	settles() bool
+	// lines say, under the item, what the record did to it and when: a
+	// first line, and any more that go on from it.
+	lines(r Record) []string
+}
+
+// MarshalJSON writes the record as one object: its id, at and by, then its
+// payload under its kind's key.
+func (r Record) MarshalJSON() ([]byte, error) {
+	key, ok := payloadKeys[reflect.TypeOf(r.Payload)]
+	if !ok {
+		return nil, fmt.Errorf("%T isn't a kind of record crew knows", r.Payload)
+	}
+	head, err := json.Marshal(recordHead{r.ID, r.At, r.By})
+	if err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(r.Payload)
+	if err != nil {
+		return nil, err
+	}
+	return fmt.Appendf(head[:len(head)-1], ",%q:%s}", key, payload), nil
+}
+
+// recordHead is what every record has, whatever its kind.
+type recordHead struct {
 	ID string    `json:"id"`
 	At time.Time `json:"at"`
-	By string    `json:"by"` // the crew command that wrote it
-
-	ToLearn   *ToLearn       `json:"to_learn,omitempty"`
-	Learned   *Learned       `json:"learned,omitempty"`
-	Suggested *Suggested     `json:"suggested,omitempty"`
-	Kept      *Kept          `json:"kept,omitempty"`
-	Declined  *Declined      `json:"declined,omitempty"`
-	Question  *Question      `json:"question,omitempty"`
-	HandedOn  *HandedOn      `json:"handed_on,omitempty"`
-	Routed    *Routed        `json:"routed,omitempty"`
-	Answered  *Answered      `json:"answered,omitempty"`
-	Concluded *Concluded     `json:"concluded,omitempty"`
-	Status    *StatusChanged `json:"status,omitempty"`
-
-	AutomatedReview *AutomatedReview `json:"automated_review,omitempty"`
-	Finding         *Finding         `json:"finding,omitempty"`
-}
-
-// ToLearn adds an item to a draft's Still to learn: something its objective or
-// gates rest on that nobody has checked yet.
-type ToLearn struct {
-	Text string `json:"text"`
-}
-
-// Learned settles a ToLearn item with its answer.
-type Learned struct {
-	Item   string `json:"item"` // the ToLearn record's ID
-	Answer string `json:"answer"`
-}
-
-// Suggested adds a fact suggested for the project's memory.md, which waits on
-// the user until Kept or Declined settles it.
-type Suggested struct {
-	Fact   string `json:"fact"`
-	Why    string `json:"why"`
-	Source string `json:"source"` // who suggested it, as ledgerSource checks it
-}
-
-// Kept settles a suggestion the user kept for memory.md.
-type Kept struct {
-	Suggestion string `json:"suggestion"` // the Suggested record's ID
-}
-
-// Declined settles a suggestion the user turned down, with why.
-type Declined struct {
-	Suggestion string `json:"suggestion"` // the Suggested record's ID
-	Reason     string `json:"reason"`
-}
-
-// A Question waits on someone: asked by its asker, of its kind, for the one who
-// answers it.
-type Question struct {
-	Kind  QuestionKind `json:"kind"`
-	Asker string       `json:"asker"` // a role (worker, lead, goal-lead or crew), or the collaborator whose comment it is, as @login
-	For   string       `json:"for"`   // who answers it: user, lead or goal-lead
-	Text  string       `json:"text"`
-	Head  string       `json:"head,omitempty"` // red CI's only: the commit CI was red on
-}
-
-// QuestionKind says what opened a question.
-type QuestionKind string
-
-const (
-	QuestionWorker       QuestionKind = "worker"       // a worker needs a decision (crew ask)
-	QuestionSplit        QuestionKind = "split"        // a worker proposes smaller pieces for its branch (crew ask --split)
-	QuestionParked       QuestionKind = "parked"       // a lead parks a draft for the user (crew ask)
-	QuestionCollaborator QuestionKind = "collaborator" // a collaborator commented on the PR (crew feedback)
-	QuestionNudge        QuestionKind = "nudge"        // a worker stalled again, or its worktree is gone (crew nudge)
-	QuestionRedCI        QuestionKind = "red-ci"       // CI is still red past MAX_CI_FIXES (crew ci-fix)
-)
-
-var (
-	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI}
-	answerers     = []string{"user", "lead", "goal-lead"}
-	// askers are the roles that ask each kind of question; a collaborator asks
-	// by their @login.
-	askers = map[QuestionKind][]string{
-		QuestionWorker: {"worker"},
-		QuestionSplit:  {"worker"},
-		QuestionParked: {"lead", "goal-lead"},
-		QuestionNudge:  {"crew"},
-		QuestionRedCI:  {"crew"},
-	}
-)
-
-// HandedOn leaves a question for the user, saying why: a goal lead hands on a
-// worker's question it won't answer itself. The question stays open.
-type HandedOn struct {
-	Question string `json:"question"` // the Question record's ID
-	Why      string `json:"why"`
-}
-
-// Routed records that crew goal followup sent a question to the task's goal
-// lead. The question stays open.
-type Routed struct {
-	Question string `json:"question"` // the Question record's ID
-}
-
-// Answered settles a question, with what settled it.
-type Answered struct {
-	Question string `json:"question"` // the Question record's ID
-	Text     string `json:"text"`
-}
-
-// Concluded records a spike's conclusion, its answer to its question, in a
-// line. A spike may record a better one before its hand-over, so the last one
-// stands.
-type Concluded struct {
-	Conclusion string `json:"conclusion"`
-}
-
-// StatusChanged records that a task's status changed to To. Task.SetStatus
-// writes one for every change, so a task's records hold its status history
-// (StatusHistory).
-type StatusChanged struct {
-	To Status `json:"to"`
+	By string    `json:"by"`
 }
 
 // newRecord is a record by the command `by`, with an ID no other record in
@@ -213,105 +182,72 @@ func (d Doc) readRecords() ([]Record, error) {
 	}
 	// Checked once every line is in: a merge may put a record before the one it names.
 	for i, r := range records {
-		if item, what := r.names(); what != "" && adds[item] != what {
-			verb := "names"
-			switch {
-			case r.HandedOn != nil:
-				verb = "hands on"
-			case r.Routed != nil:
-				verb = "routes"
-			}
-			return nil, fmt.Errorf("%s:%d: it %s %s, which no line adds as %s", name, i+1, verb, item, what)
+		if l := r.names(); l.id != "" && adds[l.id] != l.kind {
+			return nil, fmt.Errorf("%s:%d: it %s %s, which no line adds as %s", name, i+1, l.verb, l.id, l.kind)
 		}
 	}
 	return records, nil
 }
 
-// The kinds of item records add. Each is also the words an error names it by.
-const (
-	kindToLearn    = "an item to learn"
-	kindSuggestion = "a memory suggestion"
-	kindQuestion   = "a question"
-	kindReview     = "an automated review"
-)
-
-// adds is the kind of item the record adds for a later record to settle, or ""
-// when it adds nothing.
+// adds is the kind of item the record adds for later records to follow up, or
+// "" when it adds none. Each kind of item is also the words an error names it
+// by: kindQuestion is "a question".
 func (r Record) adds() string {
-	switch {
-	case r.ToLearn != nil:
-		return kindToLearn
-	case r.Suggested != nil:
-		return kindSuggestion
-	case r.Question != nil:
-		return kindQuestion
-	case r.AutomatedReview != nil:
-		return kindReview
+	if a, ok := r.Payload.(adder); ok {
+		return a.adds()
 	}
 	return ""
 }
 
-// names is the ID of the record this one names, and that record's kind: the
-// item it follows up, a finding's review, or the review a review replaces. It
-// covers every record follows does and more, so readRecords checks each name
-// with it. what is "" for a record that names none.
-func (r Record) names() (id, what string) {
-	switch {
-	case r.Finding != nil:
-		return r.Finding.Review, kindReview
-	case r.AutomatedReview != nil && r.AutomatedReview.Replaces != "":
-		return r.AutomatedReview.Replaces, kindReview
+// names is the record this one names, if any: the item it follows up, or
+// another, such as a finding's review. readRecords checks each name.
+func (r Record) names() link {
+	if n, ok := r.Payload.(namer); ok {
+		return n.names()
 	}
-	return r.follows()
+	return link{}
 }
 
-// follows is the ID of the item the record follows up, and that item's kind;
-// what is "" for a record that follows up none. A hand-on and a routing follow
-// up a question without settling it; every other follow-up settles its item.
-func (r Record) follows() (item, what string) {
-	switch {
-	case r.HandedOn != nil:
-		return r.HandedOn.Question, kindQuestion
-	case r.Routed != nil:
-		return r.Routed.Question, kindQuestion
-	case r.Learned != nil:
-		return r.Learned.Item, kindToLearn
-	case r.Kept != nil:
-		return r.Kept.Suggestion, kindSuggestion
-	case r.Declined != nil:
-		return r.Declined.Suggestion, kindSuggestion
-	case r.Answered != nil:
-		return r.Answered.Question, kindQuestion
-	}
-	return "", ""
-}
-
-// An Item is something a record adds for later records to settle, an item
-// still to learn, a memory suggestion or a question, and the records that
-// follow it up, oldest first: those that hand a question on to the user, those
-// that say it was sent to the goal lead, and those that settle it. Two clones
-// may each settle it, so it can have more than one. It's open until one does.
+// An Item is something a record adds for later records to follow up, such as
+// an item still to learn, a memory suggestion or a question, with the records
+// that followed it up, oldest first. Some leave it open, such as a question
+// handed on to the user, and the rest settle it. Two clones may each settle it,
+// so it can have more than one. It's open until one does.
 type Item struct {
 	Record
-	HandedOn []Record
-	Routed   []Record
-	Settled  []Record
+	FollowUps []Record
 }
 
-func (i Item) Open() bool { return len(i.Settled) == 0 }
-
-// WaitsOn is who a question waits on: the one it was asked of, until someone
-// hands it on to the user.
-func (i Item) WaitsOn() string {
-	if len(i.HandedOn) > 0 {
-		return "user"
+// Settled are the records that settled the item, oldest first.
+func (i Item) Settled() []Record {
+	var settled []Record
+	for _, r := range i.FollowUps {
+		if r.Payload.(follower).settles() {
+			settled = append(settled, r)
+		}
 	}
-	return i.Question.For
+	return settled
+}
+
+func (i Item) Open() bool { return len(i.Settled()) == 0 }
+
+// followUpLines say under the item what each record that followed it up did,
+// oldest first, as a list.
+func (i Item) followUpLines() []string {
+	var out []string
+	for _, r := range i.FollowUps {
+		ls := r.Payload.(follower).lines(r)
+		out = append(out, "  - "+ls[0])
+		for _, l := range ls[1:] {
+			out = append(out, strings.TrimRight("    "+l, " "))
+		}
+	}
+	return out
 }
 
 // items are the items of one kind the records add, in the order they were
-// added, each with what settles it. Records from readRecords settle only items
-// of the kind they name, which it checks.
+// added, each with what followed it up. Records from readRecords follow up only
+// items of the kind they name, which it checks.
 func items(records []Record, kind string) []Item {
 	var items []Item
 	for _, r := range records {
@@ -320,16 +256,12 @@ func items(records []Record, kind string) []Item {
 		}
 	}
 	for _, r := range records {
-		item, _ := r.follows()
-		i := slices.IndexFunc(items, func(i Item) bool { return i.ID == item })
-		switch {
-		case item == "" || i < 0:
-		case r.HandedOn != nil:
-			items[i].HandedOn = append(items[i].HandedOn, r)
-		case r.Routed != nil:
-			items[i].Routed = append(items[i].Routed, r)
-		default:
-			items[i].Settled = append(items[i].Settled, r)
+		if _, ok := r.Payload.(follower); !ok {
+			continue
+		}
+		id := r.names().id
+		if i := slices.IndexFunc(items, func(i Item) bool { return i.ID == id }); i >= 0 {
+			items[i].FollowUps = append(items[i].FollowUps, r)
 		}
 	}
 	return items
@@ -348,84 +280,100 @@ func openItems(items []Item) int {
 
 // parseRecord reads one line of a records file, refusing a field it doesn't
 // know, more or less than one payload, and a payload missing what it needs.
+// encoding/json can't decode into the Payload interface, so decodeRecord reads
+// the object one field at a time. It refuses what a struct with a field for
+// each kind refused, in the same order, and records_test.go pins each message.
 func parseRecord(line []byte) (Record, error) {
-	var r Record
+	var raw json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(line))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
-		return r, fmt.Errorf("not a record crew can read: %v", err)
+	if err := dec.Decode(&raw); err != nil {
+		return Record{}, fmt.Errorf("not a record crew can read: %v", err)
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return r, errors.New("not a record crew can read: more than one value on the line")
+		return Record{}, errors.New("not a record crew can read: more than one value on the line")
+	}
+	r, payloads, err := decodeRecord(raw)
+	if err != nil {
+		return r, fmt.Errorf("not a record crew can read: %v", err)
+	}
+	switch ps := slices.Collect(maps.Values(payloads)); {
+	case len(ps) == 1:
+		r.Payload = ps[0]
+	case len(ps) > 1 && r.hasHead(): // check names a missing head first
+		return r, payloadCount(len(ps))
 	}
 	return r, r.check()
 }
 
-// check says what's missing from a record or wrong with it.
-func (r Record) check() error {
-	if r.ID == "" || r.At.IsZero() || r.By == "" {
-		return errors.New("a record needs an id, an at and a by")
+// decodeRecord is the record a JSON object holds, but for its payload, and
+// the payloads it holds, by key. It reads the object's fields in the order
+// they're written, so of two faults it names the first, and refuses a field it
+// doesn't know, in the record or in a payload.
+func decodeRecord(object []byte) (r Record, payloads map[string]Payload, err error) {
+	dec := json.NewDecoder(bytes.NewReader(object))
+	if t, _ := dec.Token(); t != json.Delim('{') {
+		return r, nil, errors.New("a record is a JSON object")
 	}
-	payloads := 0
-	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Routed != nil, r.Answered != nil, r.Concluded != nil, r.Status != nil, r.AutomatedReview != nil, r.Finding != nil} {
-		if set {
-			payloads++
+	payloads = map[string]Payload{}
+	for dec.More() {
+		t, _ := dec.Token() // parseRecord has read the object, so each key is a string
+		key := t.(string)
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return r, nil, err
+		}
+		switch key {
+		case "id":
+			err = json.Unmarshal(value, &r.ID)
+		case "at":
+			err = json.Unmarshal(value, &r.At)
+		case "by":
+			err = json.Unmarshal(value, &r.By)
+		default:
+			var p Payload
+			if p, err = decodePayload(key, value); p != nil {
+				payloads[key] = p
+			} else {
+				delete(payloads, key) // a later null clears it, as it would a field
+			}
+		}
+		if err != nil {
+			return r, nil, err
 		}
 	}
-	if payloads != 1 {
-		return fmt.Errorf("a record holds exactly one payload, not %d", payloads)
-	}
-	switch {
-	case r.ToLearn != nil && strings.TrimSpace(r.ToLearn.Text) == "":
-		return errors.New("a to_learn record needs its text")
-	case r.Learned != nil && (r.Learned.Item == "" || strings.TrimSpace(r.Learned.Answer) == ""):
-		return errors.New("a learned record needs its item and its answer")
-	case r.Suggested != nil && (strings.TrimSpace(r.Suggested.Fact) == "" || strings.TrimSpace(r.Suggested.Why) == "" || r.Suggested.Source == ""):
-		return errors.New("a suggested record needs its fact, its why and its source")
-	case r.Kept != nil && r.Kept.Suggestion == "":
-		return errors.New("a kept record needs its suggestion")
-	case r.Declined != nil && (r.Declined.Suggestion == "" || strings.TrimSpace(r.Declined.Reason) == ""):
-		return errors.New("a declined record needs its suggestion and its reason")
-	case r.Concluded != nil && strings.TrimSpace(r.Concluded.Conclusion) == "":
-		return errors.New("a concluded record needs its conclusion")
-	case r.Question != nil:
-		return r.Question.check()
-	case r.HandedOn != nil && (r.HandedOn.Question == "" || strings.TrimSpace(r.HandedOn.Why) == ""):
-		return errors.New("a handed_on record needs its question and its why")
-	case r.Routed != nil && r.Routed.Question == "":
-		return errors.New("a routed record needs its question")
-	case r.Answered != nil && (r.Answered.Question == "" || strings.TrimSpace(r.Answered.Text) == ""):
-		return errors.New("an answered record needs its question and its text")
-	case r.Status != nil && !slices.Contains(taskStatuses, r.Status.To):
-		return fmt.Errorf("a status record needs a task's status, not %q", r.Status.To)
-	case r.AutomatedReview != nil:
-		return r.AutomatedReview.check()
-	case r.Finding != nil:
-		return r.Finding.check()
-	}
-	return nil
+	return r, payloads, nil
 }
 
-// check says what's missing from a question or wrong with it. A collaborator's
-// comment is asked by its @login, and the rest by the roles askers gives; only
-// red CI names the commit it was red on.
-func (q Question) check() error {
-	switch {
-	case !slices.Contains(questionKinds, q.Kind):
-		return fmt.Errorf("a question's kind is one of %v, not %q", questionKinds, q.Kind)
-	case q.Kind == QuestionCollaborator && (len(q.Asker) < 2 || q.Asker[0] != '@'):
-		return fmt.Errorf("a collaborator's question is asked by an @login, not %q", q.Asker)
-	case q.Kind != QuestionCollaborator && !slices.Contains(askers[q.Kind], q.Asker):
-		return fmt.Errorf("a %s question is asked by %s, not %q", q.Kind, strings.Join(askers[q.Kind], " or "), q.Asker)
-	case !slices.Contains(answerers, q.For):
-		return fmt.Errorf("a question is for one of %v, not %q", answerers, q.For)
-	case strings.TrimSpace(q.Text) == "":
-		return errors.New("a question needs its text")
-	case (q.Kind == QuestionRedCI) != (q.Head != ""):
-		return errors.New("a question names the head it's about if, and only if, it's about red CI")
+// decodePayload is the payload of the kind written under key, or nil for a
+// payload written as null.
+func decodePayload(key string, value json.RawMessage) (Payload, error) {
+	t, ok := payloadTypes[key]
+	if !ok {
+		return nil, fmt.Errorf("json: unknown field %q", key)
 	}
-	return nil
+	if string(value) == "null" {
+		return nil, nil
+	}
+	p := reflect.New(t.Elem()).Interface().(Payload)
+	dec := json.NewDecoder(bytes.NewReader(value))
+	dec.DisallowUnknownFields()
+	return p, dec.Decode(p)
 }
+
+// check says what's missing from a record or wrong with it.
+func (r Record) check() error {
+	switch {
+	case !r.hasHead():
+		return errors.New("a record needs an id, an at and a by")
+	case r.Payload == nil:
+		return payloadCount(0)
+	}
+	return r.Payload.check()
+}
+
+func (r Record) hasHead() bool { return r.ID != "" && !r.At.IsZero() && r.By != "" }
+
+func payloadCount(n int) error { return fmt.Errorf("a record holds exactly one payload, not %d", n) }
 
 // AddRecords adds records after the file's records, in one write, so a reader
 // never sees some of them without the rest. The caller holds the ledger lock and

@@ -36,6 +36,16 @@ func (d *doctor) check(desc string, ok bool, hint string) {
 	d.ok = false
 }
 
+func init() {
+	addCommand("doctor", cmdDoctor)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   120,
+		usage:   `crew doctor`,
+		text:    `Check dependencies, versions, trust and settings`,
+	})
+}
+
 // crew doctor: dependencies, versions, trust and settings.
 func cmdDoctor(c *Crew, args []string) error {
 	d := &doctor{ok: true}

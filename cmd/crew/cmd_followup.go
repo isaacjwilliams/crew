@@ -12,6 +12,16 @@ import (
 	"time"
 )
 
+func init() {
+	addCommand("followup", cmdFollowup)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   110,
+		usage:   `crew followup TASK [--fresh] [--note TEXT]`,
+		text:    `Resume the task's worker on the latest round/note`,
+	})
+}
+
 // crew followup TASK [--fresh] [--note TEXT]
 func cmdFollowup(c *Crew, args []string) error {
 	if err := c.tools.need("claude"); err != nil {
@@ -264,6 +274,17 @@ func statusBeforeNeedsInput(t Task) Status {
 	return Working
 }
 
+func init() {
+	addCommand("attach", cmdAttach)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   120,
+		usage:   `crew attach TASK`,
+		text: `Attach this terminal to the task's worker; a
+followup or tick that resumes the worker ends it`,
+	})
+}
+
 // crew attach TASK: attaches this terminal to the task's worker, as `claude
 // attach <job>` does. crew holds no lock while attached: a followup or a tick that
 // resumes the worker stops its idle process first, and that ends the attach.
@@ -284,6 +305,20 @@ func cmdAttach(c *Crew, args []string) error {
 		return fail("no worker has run for %s yet", t.ID())
 	}
 	return c.tools.execClaude(c.claude("attach", t.WorkerJob()))
+}
+
+func init() {
+	addCommand("restack", cmdRestack)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   130,
+		usage:   `crew restack TASK [--again]`,
+		text: `Start a fresh worker on Sonnet to rebase a stacked
+task after its parent moved or merged (bottom of the
+stack first), or to retarget a PR that targets another
+branch than its base; only for a pr-open task;
+--again resends a restack the worker already has`,
+	})
 }
 
 // crew restack TASK [--again]: has a task's worker rebase its branch after its
@@ -547,6 +582,17 @@ func stalled(t Task, a *Agent) bool {
 	return ok && quiet >= stallAfter
 }
 
+func init() {
+	addCommand("nudge", cmdNudge)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   140,
+		usage:   `crew nudge TASK`,
+		text: `Resume, once, a worker whose turn ended mid-task;
+ask the lead if it stalls again (run by crew tick)`,
+	})
+}
+
 // crew nudge TASK: resumes the worker of a stalled task (see stalled) with
 // stalledNote, and logs the nudge with its branch's head commit. When the task
 // stalls again with no new commit and no change of status since
@@ -618,6 +664,17 @@ func cmdNudge(c *Crew, args []string) error {
 	t.Log(nudgedAt + head)
 	c.commit("nudge " + p.Name + "/" + t.ID())
 	return nil
+}
+
+func init() {
+	addCommand("settle", cmdSettle)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   150,
+		usage:   `crew settle TASK`,
+		text: `Check off the questions crew nudge asked the lead
+once the task's worker has moved on (run by crew tick)`,
+	})
 }
 
 // crew settle TASK: when the worker of a task with an open nudge question has

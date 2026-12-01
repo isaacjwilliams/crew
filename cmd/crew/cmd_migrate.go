@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+func init() {
+	addCommand("migrate", cmdMigrate)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   30,
+		usage:   `crew migrate`,
+		text: `Bring each project's ledger to this crew's format,
+moving still-to-learn checkboxes, spikes'
+conclusions and each task's status history into
+records; crew upgrade runs it`,
+	})
+}
+
 // crew migrate brings each project's ledger to the format this crew reads
 // (ledgerFormat), once, after an upgrade that changes it. Until then crew
 // refuses to decide from the project's records.
@@ -140,13 +153,13 @@ func migrateStillToLearn(t Task, comment []string) (int, error) {
 	var moved []Record
 	for _, i := range items {
 		r := newRecord("crew migrate", records)
-		r.ToLearn = &ToLearn{Text: i.text}
+		r.Payload = &ToLearn{Text: i.text}
 		records, moved = append(records, r), append(moved, r)
 		if !i.ticked {
 			continue
 		}
 		a := newRecord("crew migrate", records)
-		a.Learned = &Learned{Item: r.ID, Answer: i.answer}
+		a.Payload = &Learned{Item: r.ID, Answer: i.answer}
 		records, moved = append(records, a), append(moved, a)
 	}
 	if len(moved) > 0 {
@@ -284,16 +297,16 @@ func migrateMemorySuggestions(d Doc, project string) (int, error) {
 	var moved []Record
 	for _, o := range found {
 		r := newRecord("crew migrate", records)
-		r.At, r.Suggested = o.made, &o.Suggested
+		r.At, r.Payload = o.made, &o.Suggested
 		records, moved = append(records, r), append(moved, r)
 		if !o.kept && o.declined == "" {
 			continue
 		}
 		settled := newRecord("crew migrate", records)
 		if o.kept {
-			settled.Kept = &Kept{Suggestion: r.ID}
+			settled.Payload = &Kept{Suggestion: r.ID}
 		} else {
-			settled.Declined = &Declined{Suggestion: r.ID, Reason: o.declined}
+			settled.Payload = &Declined{Suggestion: r.ID, Reason: o.declined}
 		}
 		records, moved = append(records, settled), append(moved, settled)
 	}
@@ -359,7 +372,7 @@ func migrateSpikeConclusion(t Task) (bool, error) {
 		return false, nil
 	}
 	r := newRecord("crew migrate", records)
-	r.Concluded = &Concluded{Conclusion: conclusion}
+	r.Payload = &Concluded{Conclusion: conclusion}
 	return true, t.AddRecords(r)
 }
 
@@ -393,14 +406,14 @@ func migrateStatusHistory(t Task) (bool, error) {
 	// Records would refuse: the project's ledger-format is older until the
 	// migration ends.
 	records, err := t.readRecords()
-	if err != nil || slices.ContainsFunc(records, func(r Record) bool { return r.Status != nil }) {
+	if err != nil || slices.ContainsFunc(records, func(r Record) bool { return r.StatusChanged() != nil }) {
 		return false, err
 	}
 	var history []Record
 	for _, e := range changes {
 		s, _ := e.status()
 		r := newRecord("crew migrate", records)
-		r.At, r.Status = e.at, &StatusChanged{To: s}
+		r.At, r.Payload = e.at, &StatusChanged{To: s}
 		records, history = append(records, r), append(history, r)
 	}
 	return true, t.AddRecords(history...)
