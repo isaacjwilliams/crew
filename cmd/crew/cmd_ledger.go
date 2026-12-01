@@ -375,7 +375,9 @@ func init() {
 crew hand-over sets that). TASK can be a
 proposal's file; an accepted one keeps its task.
 go_ahead "OTHER STATUS": crew tick dispatches the
-ready TASK once OTHER is pr-open, merged or done`,
+ready TASK once OTHER is pr-open, merged or done.
+In go_ahead and depends_on, a task in another
+project is PROJECT/TASK`,
 	})
 }
 
