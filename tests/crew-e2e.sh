@@ -311,7 +311,7 @@ check "a ledger push leaves the home's git config alone, so crew tick always fin
 # A slow push: origin's hook says it has been reached, then waits for the test to let it go. If nothing
 # lets it go within 10 seconds it leaves a note, so the check can't pass on a push that has already ended.
 # While the hook waits the push is still running, so the check looks at .crew.lock and .crew-tick.lock then.
-# The test never probes .crew-push.lock: taking it could make a starting background push stand down.
+# The test never probes .crew-push.lock: a starting background push would find it taken and leave its push to the probe.
 cat >"$SB/home.git/hooks/pre-receive" <<HOOK
 #!/bin/sh
 touch "$SB/push-reached-origin"
