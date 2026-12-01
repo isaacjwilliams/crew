@@ -69,7 +69,9 @@ func cmdLead(c *Crew, args []string) error {
 	}
 	cmd := c.claude(slices.Concat([]string{"--name", name}, flags, claudeArgs)...)
 	cmd.Env = append(cmd.Env, "CREW_PROJECT="+sessionProject, "CREW_LEAD_FINGERPRINT="+c.leadFingerprint(flags))
-	// The session loads lead/.mcp.json and the lead's settings from lead/.
+	// The session loads lead/.mcp.json and the lead's settings from lead/, and
+	// crew's skills from the home's .claude/, as its project's. Workers and goal
+	// leads get those skills through --add-dir.
 	if err := os.Chdir(c.path("lead")); err != nil {
 		return fail("%s is missing", c.path("lead"))
 	}

@@ -154,7 +154,8 @@ type evalCase struct {
 // automated review, then every fix task naming it, against its last review. A
 // case reruns its review's range, so a review whose Range line crew can't read
 // gives none. A fix that was abandoned may not have been a defect, so it gives
-// none either.
+// none either. It reads the reviews' headings and Range lines and the user's
+// comments, never a finding.
 func evalCases(tasks []Task) []evalCase {
 	fixes := map[string][]Task{}
 	for _, f := range tasks {

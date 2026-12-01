@@ -233,6 +233,25 @@ func TestBuildReportStacksAndFoldsTasksOutsideAGoal(t *testing.T) {
 	}
 }
 
+// Until status decides from the records, a security review recorded through
+// crew alone leaves a high-risk PR waiting for one in its to-review line and its
+// look note.
+func TestStatusWaitsForASecurityReviewInProse(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	task := reportTask(t, c, "p", "013-risky", false, "status: pr-open", "risk: high", "pr: https://github.com/o/r/pull/9")
+	r := newRecord("crew record-security-review", nil)
+	r.Payload = &SecurityReview{Findings: "Nothing found."}
+	if err := task.AddRecords(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := toReviewLine([]Task{task}, "p"); got != "to review in p: #9 high (no security review yet)" {
+		t.Errorf("to-review line = %q; want the PR still waiting for its security review", got)
+	}
+	if got := lookNote(task).text; got != "high" {
+		t.Errorf("look note = %q; want only its tier, while it waits for its security review", got)
+	}
+}
+
 // Until crew migrate, a project's suggestions are still lines in its file, which
 // crew no longer reads: status says it can't count them rather than show none.
 func TestBuildReportDoesntCountSuggestionsBeforeTheMigration(t *testing.T) {
@@ -626,12 +645,19 @@ func TestStatusNamesOnlyTheWaitsFromAnotherProjectNotYetOver(t *testing.T) {
 	c, waitedOn := crossProjectLedger(t)
 	goAhead := Task{Doc{c.path("projects", "p", "tasks", "011-go-ahead.md")}}
 	goAhead.Set("go_ahead", "q/001-checkout pr-open")
-	waitedOn.SetStatus(PROpen)
-	waitedOn.SetStatus(AddressingFeedback) // a review round, after the go-ahead was met
+	if err := waitedOn.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
+	}
+	// A review round, after the go-ahead was met.
+	if err := waitedOn.SetStatus(AddressingFeedback, "crew followup"); err != nil {
+		t.Fatal(err)
+	}
 	if got, want := notesOn(t, c, "q", "001-checkout"), []string{"p/010 waits on it"}; !slices.Equal(got, want) {
 		t.Errorf("with p/011's go-ahead met, q's task notes %q, want %q", got, want)
 	}
-	Task{Doc{c.path("projects", "p", "tasks", "010-after.md")}}.SetStatus(Working)
+	if err := (Task{Doc{c.path("projects", "p", "tasks", "010-after.md")}}).SetStatus(Working, "crew dispatch"); err != nil {
+		t.Fatal(err)
+	}
 	if got := notesOn(t, c, "q", "001-checkout"); len(got) != 0 {
 		t.Errorf("with p/010 dispatched too, q's task notes %q", got)
 	}

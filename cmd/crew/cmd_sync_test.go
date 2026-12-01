@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -38,6 +39,38 @@ func TestSyncMarksAMergedPRsTaskMerged(t *testing.T) {
 	}
 	if task.Status() != Merged || task.Get("pr_state") != "merged" || lastLog(task) != "PR merged" {
 		t.Errorf("the task is %s, its PR %q, its Log ending %q; want merged, merged and PR merged", task.Status(), task.Get("pr_state"), lastLog(task))
+	}
+}
+
+// Before crew migrate, sync leaves a merge it can't record for the sync after
+// the migration, which notes it once.
+func TestSyncLeavesAMergeItCantRecordUntilTheMigration(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "status: pr-open", "pr: "+testPR)
+	merged := prOpen()
+	merged.State = "MERGED"
+	f.fakes.gh.PRs = []fakePR{merged}
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	said := watchTerminal(t)
+	err := cmdSync(f.Crew, []string{"--project", "p"})
+	f.unlock()
+	if out := said(); err == nil || !strings.Contains(out, "001-task: merged, but crew can't record it: ") || !strings.Contains(out, "run crew migrate") {
+		t.Errorf("sync before crew migrate = %v, saying %q; want it to fail, naming crew migrate", err, out)
+	}
+	if task.Status() != PROpen || lastLog(task) == "PR merged" {
+		t.Errorf("the task is %s, its Log ending %q; want it left pr-open", task.Status(), lastLog(task))
+	}
+
+	if err := writeLedgerFormat(task.projectDir()); err != nil {
+		t.Fatal(err)
+	}
+	f.sync(t)
+	f.sync(t)
+	history, err := task.StatusHistory()
+	if err != nil || len(history) != 1 || history[0].StatusChanged().To != Merged || history[0].By != "crew sync" {
+		t.Errorf("status history %+v, %v; want merged by crew sync, once", history, err)
 	}
 }
 

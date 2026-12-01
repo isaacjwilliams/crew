@@ -207,8 +207,9 @@ func init() {
 		order:   10,
 		usage:   `crew show [task] TASK`,
 		text: `Print a task file, with its items still to
-learn and their answers, and what crew
-recorded of each question it opened`,
+learn and their answers, what crew recorded
+of each question it opened, and its status
+history`,
 	})
 	addHelp(helpEntry{
 		section: helpReading,
@@ -415,7 +416,7 @@ func cmdSet(c *Crew, args []string) error {
 	case key == "status" && isProposal(f): // a proposal has no go-ahead to end
 		err = d.setStatus(value)
 	case key == "status":
-		err = Task{d}.SetStatus(Status(value))
+		err = Task{d}.SetStatus(Status(value), "crew set")
 	default:
 		err = d.Set(key, value)
 	}
@@ -666,7 +667,9 @@ func cmdCommit(c *Crew, args []string) error {
 // whatever the call changed in the ledger is committed (and so pushed) at once,
 // as crew's own changes are. Agents often edit the ledger with a script run
 // through Bash, so the hook asks git what changed rather than reading a path
-// from the hook JSON on in.
+// from the hook JSON on in. A call that changed nothing costs one git status,
+// about 4 ms on a home with a few hundred task files, so it can run after every
+// Bash call.
 func (c *Crew) commitHook(in io.Reader) {
 	io.Copy(io.Discard, in)
 	if len(c.ledgerChanges()) == 0 {

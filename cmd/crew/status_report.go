@@ -212,7 +212,8 @@ func (r taskRow) alwaysListed() bool {
 // buildReport works out what crew status shows: the projects in scope in full,
 // and the others as much as o says. The projects in scope come first, in the
 // order given, then the rest. doneToo adds finished goals and tasks. reads are
-// what it's built from besides the ledger.
+// what it's built from besides the ledger. It runs no gh, claude or git itself,
+// so a report can be built again from the same reads.
 func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads statusReads) statusReport {
 	var r statusReport
 	if holder := c.holder(); holder != c.Host {

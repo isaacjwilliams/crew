@@ -85,6 +85,8 @@ questions() {
        if .id | IN($settled[]) then "settled" else "open" end] | join(" ")' \
     "${1%.md}.records.jsonl"
 }
+recorded() { jq -s --arg p "$2" 'map(select(has($p))) | length' "${1%.md}.records.jsonl" 2>/dev/null || echo 0; }   # task-file payload: how many of its records carry it
+status_history() { jq -rs 'map(select(.status)) | sort_by(.at) | .[] | "\(.status.to) \(.by)"' "${1%.md}.records.jsonl" 2>/dev/null; }   # task-file: a line for each change: the status, then the command that made it
 # The IDs of the questions the task's records leave open, oldest first; of one kind, if given.
 open_questions() {
   jq -rs --arg k "${2:-}" '[.[] | .answered.question // empty] as $settled
@@ -454,7 +456,7 @@ record_evidence 1; pr_body 1
 # Only the user's checks may be left to them: those recorded with crew user-check,
 # at brief time or later, when the user decides it. Criterion 1 is recorded; 3
 # isn't, until then, and nothing typed into the file makes it one.
-cp "$F1" "$SB/f1-before-user-checks"
+cp "$F1" "$SB/f1-before-user-checks"; cp "${F1%.md}.records.jsonl" "$SB/f1-records-before-user-checks"
 not_run='Not done: it needs a real terminal. To try: run it.'
 crew user-check 1 1 "Only a real terminal shows it" >/dev/null
 sed -i "/^### [13]\. .* (on [0-9a-f]*)\$/a $not_run" "$F1"
@@ -468,7 +470,7 @@ crew user-check 1 3 "Only a real terminal shows it" >/dev/null
 out=$(crew hand-over 1 2>&1)
 check "hand-over accepts evidence that leaves a check to the user once it's recorded as a user check" \
   '[[ $out != *"wasn'"'"'t run"* && $out == *"automated review hasn'"'"'t run"* ]]'
-cp "$SB/f1-before-user-checks" "$F1"; rm "${F1%.md}.records.jsonl"; pr_body 1
+cp "$SB/f1-before-user-checks" "$F1"; cp "$SB/f1-records-before-user-checks" "${F1%.md}.records.jsonl"; pr_body 1
 echo 'SENSITIVE_PATHS=":(nosuchmagic)db"' >>"$PE"
 out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over refuses when it can't check SENSITIVE_PATHS, rather than hand over unchecked" \
@@ -1959,8 +1961,8 @@ echo MERGED >"$HOME/gh-pr-state-61"; rm "\$0"
 HOOK
 chmod +x "$HOME/gh-pr-view-hook"
 e=$(edits main); out=$(crew hand-over "$FC" 2>&1); run_given "$(crew get "$FC" worktree)" "$out"; git pull -q --ff-only
-check "a first hand-over notes the merge of a parent that crew sync hasn't seen" \
-  '[[ $(crew get "$FP" status) == merged && $(crew get "$FP" pr_state) == merged ]] && section "$FP" "## Log" | grep -q "PR merged"'
+check "a first hand-over notes the merge of a parent that crew sync hasn't seen, and records it as its change" \
+  '[[ $(crew get "$FP" status) == merged && $(crew get "$FP" pr_state) == merged && $(status_history "$FP" | tail -1) == "merged crew hand-over" ]] && section "$FP" "## Log" | grep -q "PR merged"'
 (($(edits main) > e)) && echo main >"$HOME/gh-pr-base-64"  # GitHub moves the PR
 check "after a merge, the refusal has the worker rebase onto the default branch as merged, retarget its PR and record its base" \
   '[[ $out == *"($(tid "$FP") merged)"*"git rebase --onto $(git rev-parse origin/main) "*"Your base is now main: after pushing, run \`gh pr edit --base main\` and \`crew set $(tid "$FC") base main\`."* && $(crew get "$FC" base) == main && $(cat "$HOME/gh-pr-base-64") == main && $(git log -1 --format=%s origin/main) == "First-run parent (#61)" ]]'
@@ -2468,11 +2470,11 @@ check "hand-over refuses a spike whose report starts with an Answer: line, but h
 KR=${KS%.md}.records.jsonl; head=$(git -C "$L" rev-parse HEAD)
 o1=$(crew conclude "$KS" "  " 2>&1); r1=$?; o2=$(crew conclude "$KA" "yes" 2>&1); r2=$?
 check "conclude refuses an empty conclusion, and a task that isn't a spike, saying why and changing nothing" \
-  '((r1 == 1 && r2 == 1)) && [[ $o1 == "crew: give $KSI'"'"'s conclusion, in a line: an empty one tells whoever reads it nothing" && $o2 == "crew: $KAI is a build: only a spike records a conclusion" && ! -e $KR && ! -e ${KA%.md}.records.jsonl && $(git -C "$L" rev-parse HEAD) == "$head" ]]'
+  '((r1 == 1 && r2 == 1)) && [[ $o1 == "crew: give $KSI'"'"'s conclusion, in a line: an empty one tells whoever reads it nothing" && $o2 == "crew: $KAI is a build: only a spike records a conclusion" && $(recorded "$KS" concluded) == 0 && $(recorded "$KA" concluded) == 0 && $(git -C "$L" rev-parse HEAD) == "$head" ]]'
 sed -i 's/^Answer: yes, from the report$/We tried paging by cursor./' "$KS"
 out=$(crew conclude "$KS" "no, it pages by offset"); crew conclude "$KS" $'yes, 100 rows a page\n  by cursor' >/dev/null
 check "conclude records a spike's conclusion beside the task, in a line, and commits it, leaving the task file be" \
-  '[[ $out == "recorded $KSI'"'"'s conclusion; hand it over with crew hand-over $KSI" && $(wc -l <"$KR") == 2 && $(git -C "$L" log -1 --format=%s) == "conclude $KSI" && -z $(git -C "$L" status --porcelain -- projects) && $(section "$KS" "## Report") != *"100 rows"* ]]'
+  '[[ $out == "recorded $KSI'"'"'s conclusion; hand it over with crew hand-over $KSI" && $(recorded "$KS" concluded) == 2 && $(git -C "$L" log -1 --format=%s) == "conclude $KSI" && -z $(git -C "$L" status --porcelain -- projects) && $(section "$KS" "## Report") != *"100 rows"* ]]'
 check "show gives the last conclusion recorded, under ## Conclusion after the report, and not the one it replaced" \
   '[[ $(crew show "$KS" | section /dev/stdin "## Conclusion") =~ ^"yes, 100 rows a page by cursor (recorded "[0-9-]{10}" "[0-9:]{5}" by crew conclude)"$ && $(crew show "$KS") != *"offset"* && $(crew show "$KS" | grep -n "^## " | grep -A1 ":## Report$") == *":## Conclusion" ]]'
 touch "$KWT/scratch.log"; head=$(git -C "$L" rev-parse HEAD); sum=$(cksum <"$KS")
@@ -2517,7 +2519,7 @@ check "before crew migrate, hand-over leaves a spike in flight, and the goal lea
   '((r1 == 1 && r2 == 3)) && [[ $o1 == "crew: can'"'"'t read $KWI'"'"'s conclusion: $(basename "$PD")'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$KW" status) == working && $o2 == *"goal $G8: can'"'"'t read $KXI'"'"'s conclusion: "*"run crew migrate; its report is sent once crew can read it"* && $o2 == *"nothing new for goal $G8"* && -z $(crew get "$KX" report_sent) && $(resumes) == "$n" ]]'
 out=$(crew migrate)
 check "migrate records the conclusions from the Answer: lines the spikes' reports start with, and leaves a spike with a conclusion recorded be" \
-  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" user check(s) into records" && $(cat "$PD/ledger-format") == 5 && $(wc -l <"$KR") == 2 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
+  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records$NL$(basename "$PD"): recorded the status history of 0 task(s) from their Logs$NL$(basename "$PD"): moved 0 decision(s) and 0 user check(s) into records" && $(cat "$PD/ledger-format") == 6 && $(recorded "$KS" concluded) == 2 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
 crew hand-over "$KW" >/dev/null; setstate "done" null; crew goal followup "$GF8" >/dev/null
 check "once migrated, hand-over marks the spike done, and the goal lead is sent both reports with their conclusions" \
   '[[ $(crew get "$KW" status) == done && $(last_launch) == *"- $KWI reported: no, the index is too big; it informs $KDI"*"- $KXI reported: yes, a cache halves it; it informs $KDI"* && $(crew get "$KW" report_sent) == yes && $(crew get "$KX" report_sent) == yes && $(resumes) == $((n + 1)) ]]'
@@ -2573,7 +2575,7 @@ check "learned refuses an item the task doesn't have, and one already settled, s
   '((r1 == 1 && r2 == 1)) && [[ $o1 == "crew: $LTI has no item deadbeef still to learn (crew show $LTI lists them)" && $o2 == "crew: $L1 is already settled, on $(date +%F) "* && $(git -C "$L" rev-parse HEAD) == "$head" && $(cksum <"$LR") == "$sum" ]]'
 o1=$(crew to-learn "$KA" "Too late?" 2>&1); r1=$?; o2=$(crew learned "$LT" "$L2" " " 2>&1); r2=$?
 check "to-learn refuses a task that isn't a draft, and learned an empty answer" \
-  '((r1 == 1 && r2 == 1)) && [[ $o1 == *"only a draft has things still to learn"* && $o2 == *"give the answer that settles $L2"* && ! -e ${KA%.md}.records.jsonl && $(cksum <"$LR") == "$sum" ]]'
+  '((r1 == 1 && r2 == 1)) && [[ $o1 == *"only a draft has things still to learn"* && $o2 == *"give the answer that settles $L2"* && $(recorded "$KA" to_learn) == 0 && $(cksum <"$LR") == "$sum" ]]'
 # Checkboxes typed into the task file aren't items: crew neither counts them nor
 # shows them as its own.
 sed -i '/^## Still to learn$/a - [ ] Typed by hand?\n- [x] Ticked by hand' "$LT"
@@ -2648,7 +2650,7 @@ check "hand-on refuses a question that already waits on the user and an empty wh
 AD=$(crew new "Asked on a draft"); crew set "$AD" status abandoned; ADI=$(basename "$AD" .md)
 o1=$(crew ask "$AD" "Too late?" 2>&1); r1=$?; crew set "$AD" status draft; o2=$(crew ask "$AD" --split "Split it?" 2>&1); r2=$?
 check "ask refuses a finished task, and a split proposal on a draft, saying why and recording nothing" \
-  '((r1 == 1 && r2 == 1)) && [[ $o1 == "crew: $ADI is '"'"'abandoned'"'"': a question is asked on a draft, to park it, or by the worker of a task in flight" && $o2 == "crew: $ADI is a draft: only a worker proposes to split its branch" && ! -e ${AD%.md}.records.jsonl ]]'
+  '((r1 == 1 && r2 == 1)) && [[ $o1 == "crew: $ADI is '"'"'abandoned'"'"': a question is asked on a draft, to park it, or by the worker of a task in flight" && $o2 == "crew: $ADI is a draft: only a worker proposes to split its branch" && $(recorded "$AD" question) == 0 ]]'
 crew set "$AD" status abandoned
 sed -i 's/^status: .*/status: pr-open/' "$AQ"; st=$(crew status 2>/dev/null)
 check "while the questions are open, status's merge check counts them" '[[ $(row "$AQI") == *"not yet: "*"2 open question(s)"* ]]'
@@ -2678,6 +2680,9 @@ sed -i '/^## Review rounds$/a - [x] CI failed on aaaa111: test\n- [x] CI failed 
 QN=$(crew new "Questions from a stall"); QNI=$(basename "$QN" .md); fill "$QN"; crew ready "$QN" >/dev/null; setstate "done" null; crew dispatch "$QN" >/dev/null 2>&1
 crew set "$QN" feedback_since 2099-01-01T00:00:00Z   # the stub finds PR #12 for it too
 stall "$QN" "done" null; crew tick >/dev/null 2>&1
+# Until crew migrate, crew can't record a change of status either, so WD, which
+# tick would dispatch on its go-ahead, waits too.
+WD=$(ready_task "Held back by the migration"); WDI=$(basename "$WD" .md); crew set "$WD" go_ahead "$(num "$QP") pr-open"
 mv "$PD/ledger-format" "$HOME/ledger-format"
 comment 150 bob COLLABORATOR "Is this the right place?" >"$HOME/gh-more-comments"; echo 2099-01-01T00:00:00Z >"$HOME/gh-pr-updated"
 crew set "$QP" feedback_since 2026-09-25T21:35:00Z; ci cccc3333ffff test:FAILURE; stall "$QN" "done" null
@@ -2688,8 +2693,10 @@ check "in a project not yet migrated, feedback refuses to open a question and ci
 check "and tick nudges no worker whose questions it can't read, and holds back marking it needs-input, saying why" \
   '[[ $out != *"$QNI: its worker"* && $out == *"$QNI: can'"'"'t tell whether it waits on you: $LP'"'"'s ledger isn'"'"'t migrated"*"run crew migrate"* ]]'
 check "and they lose nothing: no question line or record, the comments not marked read, the red head not reported, the worker's status as it was" \
-  '[[ -z $(section "$QP" "## Open questions" | grep "^- \[") && -z $(section "$QN" "## Open questions" | grep "^- \[") && ! -e ${QP%.md}.records.jsonl && ! -e ${QN%.md}.records.jsonl &&
+  '[[ -z $(section "$QP" "## Open questions" | grep "^- \[") && -z $(section "$QN" "## Open questions" | grep "^- \[") && $(recorded "$QP" question) == 0 && $(recorded "$QN" question) == 0 &&
      $(crew get "$QP" feedback_since) == 2026-09-25T21:35:00Z && $(crew get "$QP" status) == pr-open && $(crew get "$QN" status) == working ]] && ! grep -q cccc333 "$QP"'
+check "in a project not yet migrated, tick holds back a dispatch it can't record, naming crew migrate" \
+  '[[ $out == *"not dispatching $WDI, since crew can'"'"'t record that it'"'"'s working: $LP'"'"'s ledger isn'"'"'t migrated"*"run crew migrate"* && $(crew get "$WD" status) == ready ]]'
 out=$(crew ask "$UT" "Which way?" 2>&1); r1=$?
 check "in a project not yet migrated, ask refuses to open a question, naming crew migrate, and records nothing" \
   '((r1 == 1)) && [[ $out == "crew: can'"'"'t open a question on $UTI: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && ! -e ${UT%.md}.records.jsonl && -z $(section "$UT" "## Open questions" | grep "^- \[") ]]'
@@ -2708,7 +2715,7 @@ check "before the migration, show gives the section as it is under why crew can'
   '[[ $sh == *"crew can'"'"'t read the items still to learn: $LP'"'"'s ledger isn'"'"'t migrated"* && $sh != *"Typed into the file"* ]] && has "^- \[x\] Settled\? Yes: by hand\.$" && has "^- \[ \] Open\?$"'
 out=$(crew migrate); sh=$(shown "$UT")
 check "migrate moves a project's checkboxes into records, settled with their answers, and marks the project migrated" \
-  '[[ $out == "$LP: moved 4 item(s) still to learn into records$NL$LP: moved 3 memory suggestion(s) into records$NL$LP: recorded 0 spike conclusion(s) from their reports$NL$LP: moved 1 question(s) into records$NL$LP: moved 0 decision(s) and 0 user check(s) into records" && $(cat "$PD/ledger-format") == 5 && $(git -C "$L" log -1 --format=%s) == "migrate the ledger to format 5" && -z $(git -C "$L" status --porcelain -- projects) && $(crew ready "$UT" 2>&1) == *"1 item(s) still to learn are open"* ]] &&
+  '[[ $out == "$LP: moved 4 item(s) still to learn into records$NL$LP: moved 3 memory suggestion(s) into records$NL$LP: recorded 0 spike conclusion(s) from their reports$NL$LP: moved 1 question(s) into records$NL$LP: recorded the status history of 0 task(s) from their Logs$NL$LP: moved 0 decision(s) and 0 user check(s) into records" && $(cat "$PD/ledger-format") == 6 && $(git -C "$L" log -1 --format=%s) == "migrate the ledger to format 6" && -z $(git -C "$L" status --porcelain -- projects) && $(crew ready "$UT" 2>&1) == *"1 item(s) still to learn are open"* ]] &&
    has "^- \[x\] Settled\? \([0-9a-f]{8}, added .* by crew migrate\)$" && has "^  - settled .* by crew migrate: Yes: by hand\.$" && has "^- \[ \] Open\? " && ! section "$UT" "## Still to learn" | grep -q "^- \["'
 sh=$(crew show memory-suggestions)
 check "migrate moves the memory suggestions into records, each kept or declined as its line said, and leaves the file only its head" \
@@ -2721,7 +2728,10 @@ stall "$QN" "done" null; crew tick >/dev/null 2>&1; stall "$QN" "done" null; cre
 check "once migrated, tick opens each of those questions once" \
   '[[ $(questions "$QP") == "collaborator @bob user open$NL""red-ci crew user cccc333 open" && $(questions "$QN") == "nudge crew lead open" &&
      $(section "$QP" "## Open questions" | grep -c "^- \[ \]") == 2 && $(section "$QN" "## Open questions" | grep -c "^- \[ \]") == 1 && $(crew get "$QP" review_rounds) == "$rounds" ]]'
-crew set "$QP" status abandoned; crew set "$QN" status abandoned
+# The fake GitHub has comments on every PR, so the second tick sends WD's worker a round.
+check "once migrated, tick dispatches what it held back, once, and its history holds each change once" \
+  '[[ $(section "$WD" "## Log" | grep -c " — dispatched: ") == 1 && $(status_history "$WD") == "ready crew ready${NL}working crew dispatch${NL}addressing-feedback crew followup" ]]'
+crew set "$QP" status abandoned; crew set "$QN" status abandoned; crew set "$WD" status abandoned
 rm -f "$HOME/gh-more-comments" "$HOME/gh-pr-updated" "$HOME/gh-pr-head" "$HOME/gh-pr-checks"
 if [[ -n $prstate ]]; then echo "$prstate" >"$HOME/gh-pr-state"; else rm "$HOME/gh-pr-state"; fi
 # The memory suggestions below start from none.
@@ -3689,5 +3699,17 @@ check "dispatch waits for the unmerged dependency a merged one was written besid
   '[[ $(crew dispatch "$DT" 2>&1) == *"depends on $(basename "$DW" .md), which is '"'"'working'"'"'"* && $(crew get "$DT" status) == ready ]]'
 crew set "$DW" status merged
 check "dispatch goes ahead once that dependency merges" 'crew dispatch "$DT" >/dev/null && [[ $(crew get "$DT" status) == working ]]'
+
+# End to end: each change of status this run made through crew's commands is a record, in the order
+# its task's Log gives them. The tasks crew new didn't write have Logs written by hand. (crew check-base
+# noting a parent's merge is a Go test's.)
+logged_statuses() { section "$1" "## Log" | sed -n -E 's/^- [0-9-]+ [0-9:]+ — status → ([a-z-]+)$/\1/p'; }
+astray=$(for f in $(grep -l " — created as a" "$PD"/tasks/*.md); do [[ $(logged_statuses "$f") == "$(status_history "$f" | cut -d" " -f1)" ]] || basename "$f"; done)
+bys=$(cat "$PD"/tasks/*.records.jsonl | jq -r 'select(.status) | .by' 2>/dev/null | sort -u | paste -sd,)
+check "every task's status records follow the status lines in its Log, made by each command that changes a status" \
+  '[[ -z $astray && $bys == "crew dispatch,crew followup,crew hand-over,crew ready,crew restack,crew review,crew set,crew settle,crew sync" ]]'
+sh=$(crew show "$DT")
+check "show gives the task's status history, oldest change first, just before its Log" \
+  '[[ $sh == *"$NL## Status history$NL- ready ("*" by crew ready)$NL- working ("*" by crew dispatch)$NL$NL## Log$NL"* ]]'
 
 summary crew-e2e

@@ -35,7 +35,7 @@ you can fold, and keeps itself up to date;
 // waits for. Showing one project, the text ends with what's waiting on you in
 // the others. In a terminal it's a live view (status_live.go), which lists the
 // others in full, folded; anywhere else, or with --plain, it prints the text and
-// exits.
+// exits. It writes nothing it learns to the ledger.
 func cmdStatus(c *Crew, args []string) error {
 	all, proj, doneToo, plain := false, "", false, false
 	for len(args) > 0 {

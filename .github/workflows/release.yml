@@ -31,7 +31,8 @@ jobs:
 
   # The checks every pull request gets: every suite, lint included, on Linux,
   # and the Go tests on a Mac. They run here only when main has no test run on
-  # the commit to reuse.
+  # the commit to reuse. Its jobs are named "test / <job>", the prefix the
+  # release job gives suites-passed.sh.
   test:
     needs: main-checks
     if: needs.main-checks.outputs.passed == 'false'

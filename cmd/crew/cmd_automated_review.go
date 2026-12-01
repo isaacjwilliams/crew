@@ -9,8 +9,11 @@ import (
 // The pr-review skill records each automated review and its findings through
 // these commands, then writes the review's text in the task file under the
 // numbers they print. Each writes one record, refusing a value crew doesn't
-// know, and neither touches the task file. Nothing decides from the records
-// yet: crew still reads the text (Task.AutomatedReviews).
+// know, and neither touches the task file. The worker records each finding's
+// outcome, and the user's decision on one left for them, the same way, with
+// crew outcome and crew user-decided, which find the finding through
+// reviewRecords below. Nothing decides from the records yet: crew still reads
+// the text (Task.AutomatedReviews).
 
 func init() {
 	addCommand("automated-review", cmdAutomatedReview)
@@ -218,36 +221,127 @@ func newestReview(records []Record) *Record {
 }
 
 // recordedReviews are the automated reviews in records, in the order they were
-// recorded, each with its findings: the same reviews Task.AutomatedReviews
-// reads from the text, without the worker's outcomes, which aren't recorded
-// yet. Only the tests read them for now, to show the records agree with the
-// text; crew decides from them once it stops reading the text. A review
-// recorded anew stands in for the one it replaces. A merge may put a record before the one it
-// names, so each kind is read in a pass of its own.
+// recorded, each with its findings and what the worker did about them: the
+// same reviews Task.AutomatedReviews reads from the text. Only the tests read
+// them for now, to show the records agree with the text; crew decides from
+// them once it stops reading the text.
 func recordedReviews(records []Record) []AutomatedReview {
+	var reviews []AutomatedReview
+	for _, rr := range reviewRecords(records) {
+		review := *rr.AutomatedReview()
+		review.At = rr.At
+		for _, f := range rr.findings {
+			finding := *f.Finding()
+			if f.outcome != nil {
+				finding.Outcome, finding.StillOpenFrom = f.outcome.Outcome().Kind, f.outcome.Outcome().StillOpenFrom
+			}
+			finding.Decided = f.decided != nil
+			review.Findings = append(review.Findings, finding)
+		}
+		reviews = append(reviews, review)
+	}
+	return reviews
+}
+
+// A recordedReview is a review's record, with its findings'.
+type recordedReview struct {
+	Record
+	findings []recordedFinding
+}
+
+// A recordedFinding is a finding's record, with its review's number and the
+// records of its outcome and the user's decision, when it has them.
+type recordedFinding struct {
+	Record
+	reviewNumber     int
+	outcome, decided *Record
+}
+
+// reviewRecords pairs each review record in records with its findings', and
+// each finding's with its outcome and the user's decision. A review recorded
+// anew stands in for the one it replaces. A finding's outcome and decision are
+// the last ones recorded for it, by when each was made, as lastConclusion reads
+// a spike's conclusion; when the last decision is undone, it has none. A merge
+// may put a record before the one it names, or a later record first, so each
+// kind is read in a pass of its own.
+func reviewRecords(records []Record) []recordedReview {
 	replaced := map[string]bool{}
 	for _, r := range records {
 		if r.AutomatedReview() != nil {
 			replaced[r.AutomatedReview().Replaces] = true
 		}
 	}
-	var reviews []AutomatedReview
+	var reviews []recordedReview
 	at := map[string]int{} // a review record's ID → the review's place in reviews
 	for _, r := range records {
 		if r.AutomatedReview() != nil && !replaced[r.ID] {
 			at[r.ID] = len(reviews)
-			review := *r.AutomatedReview()
-			review.At = r.At
-			reviews = append(reviews, review)
+			reviews = append(reviews, recordedReview{Record: r})
 		}
 	}
+	var findings []*recordedFinding
+	byID := map[string]*recordedFinding{} // a finding record's ID → the finding
 	for _, r := range records {
 		if r.Finding() == nil {
 			continue
 		}
 		if i, ok := at[r.Finding().Review]; ok {
-			reviews[i].Findings = append(reviews[i].Findings, *r.Finding())
+			f := &recordedFinding{Record: r, reviewNumber: reviews[i].AutomatedReview().Number}
+			findings = append(findings, f)
+			byID[r.ID] = f
 		}
 	}
+	for _, r := range records {
+		switch {
+		case r.Outcome() != nil:
+			if f := byID[r.Outcome().Finding]; f != nil && (f.outcome == nil || !r.At.Before(f.outcome.At)) {
+				f.outcome = &r
+			}
+		case r.UserDecided() != nil:
+			if f := byID[r.UserDecided().Finding]; f != nil && (f.decided == nil || !r.At.Before(f.decided.At)) {
+				f.decided = &r
+			}
+		}
+	}
+	for _, f := range findings {
+		if f.decided != nil && f.decided.UserDecided().Undone {
+			f.decided = nil
+		}
+		i := at[f.Finding().Review]
+		reviews[i].findings = append(reviews[i].findings, *f)
+	}
 	return reviews
+}
+
+// findingRecord is the finding name, "<review>.<finding>", among the reviews
+// the task's records hold, with what it has recorded since.
+func findingRecord(t Task, records []Record, name string) (recordedFinding, error) {
+	review, finding, _ := strings.Cut(name, ".")
+	n, _ := strconv.Atoi(review) // 0 when it isn't a number
+	k, _ := strconv.Atoi(finding)
+	if n < 1 || k < 1 {
+		return recordedFinding{}, fail("give the finding as REVIEW.FINDING, 2.1 say, not '%s'", name)
+	}
+	for _, r := range reviewRecords(records) {
+		if r.AutomatedReview().Number != n {
+			continue
+		}
+		for _, f := range r.findings {
+			if f.Finding().Number == k {
+				return f, nil
+			}
+		}
+		return recordedFinding{}, fail("review %d of %s has no finding %d recorded: it has %d", n, t.ID(), k, len(r.findings))
+	}
+	return recordedFinding{}, fail("%s has no automated review %d recorded: a review written before crew recorded reviews takes its outcomes in the task file alone", t.ID(), n)
+}
+
+// line is the finding's Outcome line as its records give it: the outcome, then
+// the user's decision.
+func (f recordedFinding) line() string {
+	line := "- Outcome: " + f.outcome.Outcome().Text
+	if f.decided != nil {
+		line += decidedByTheUser + ": " + f.decided.UserDecided().Decision
+	}
+	return line
 }

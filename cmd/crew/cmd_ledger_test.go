@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestWithoutDelivered(t *testing.T) {
 	c := twoProjects(t)
@@ -33,6 +38,106 @@ func TestWithoutDelivered(t *testing.T) {
 				t.Errorf("withoutDelivered(%q) = %q, want %q", tc.value, got, tc.want)
 			}
 		})
+	}
+}
+
+// What crew decides from a task's statuses, on changes crew's own commands
+// made: crew set, and crew hand-over's change to pr-open (crew set refuses it).
+func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "status: draft")
+	if err := os.WriteFile(task.Path, []byte(strings.Replace(contents(t, task.Doc), "## Log\n",
+		"## Automated reviews\n### Automated review 1 — 2026-11-06 10:00\n- Reviewers: Claude reviewer\nNo findings.\n\n"+
+			"## Review rounds\n### Round 1 — 2026-11-06 11:00 (PR #3)\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it\n\n"+
+			"## Log\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set := func(s Status) {
+		t.Helper()
+		if err := cmdSet(f.Crew, []string{task.Path, "status", string(s)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handOver := func() {
+		t.Helper()
+		if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	onPROpen := GoAhead{After: task, Status: PROpen}
+	start := time.Now().Truncate(time.Minute)
+
+	set(Ready)
+	set(Working)
+	if task.HandedOver() || onPROpen.Met() {
+		t.Errorf("before its hand-over: handed over %v, a go-ahead on pr-open met %v; want neither", task.HandedOver(), onPROpen.Met())
+	}
+	handOver()
+	set(AddressingFeedback)
+	set(NeedsInput)
+	if !task.HandedOver() || !onPROpen.Met() {
+		t.Errorf("after its hand-over: handed over %v, a go-ahead on pr-open met %v; want both", task.HandedOver(), onPROpen.Met())
+	}
+	if got := statusBeforeNeedsInput(task); got != AddressingFeedback {
+		t.Errorf("statusBeforeNeedsInput = %s, want addressing-feedback", got)
+	}
+	set(AddressingFeedback)
+	handOver()
+	set(Merged)
+	end := time.Now().Truncate(time.Minute)
+
+	stats, err := statsOf(task, history{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := stats.merged
+	if merged.Before(start) || merged.After(end) {
+		t.Errorf("stats' merge time = %v, want the minute of the merge, between %v and %v", merged, start, end)
+	}
+	if got := finishedAt(task); !got.Equal(merged) {
+		t.Errorf("costs' finish time = %v, want the merge time %v", got, merged)
+	}
+	picked, newest := tasksToSort([]Task{task}, start.Add(-time.Minute), end.Add(time.Minute))
+	if len(picked) != 1 || !newest.Equal(merged) {
+		t.Errorf("the gardener picked %d task(s), newest merge %v; want the task, merged %v", len(picked), newest, merged)
+	}
+}
+
+// A line crew log writes is the Log's alone, even one that reads like crew's
+// own: it changes neither the status nor its history.
+func TestALogLineLikeCrewsOwnChangesNoStatus(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"status → merged", "PR merged", "dispatched: worker w2", "followup (resume): worker w2"} {
+		if err := cmdLog(f.Crew, []string{testTask, line}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := task.StatusHistory()
+	if err != nil || len(history) != 1 || history[0].StatusChanged().To != PROpen || task.Status() != PROpen {
+		t.Errorf("after crew log: status %s, history %+v, %v; want pr-open, by crew hand-over alone", task.Status(), history, err)
+	}
+}
+
+// Before crew migrate, crew set can't record a new status, so it refuses and
+// leaves the task as it was.
+func TestCrewSetRefusesAStatusItCantRecord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: working")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	before := contents(t, task.Doc)
+
+	err := cmdSet(f.Crew, []string{task.Path, "status", "needs-input"})
+	if want := "p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("crew set status before crew migrate = %v, want %q", err, want)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("crew set changed the task file to\n%s\nfrom\n%s", after, before)
 	}
 }
 

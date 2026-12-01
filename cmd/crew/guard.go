@@ -97,6 +97,9 @@ func (g guard) check(input []byte) error {
 	if err != nil {
 		return fmt.Errorf("can't work out where the crew home %s is (%v)", g.home, err)
 	}
+	// Paths are compared as spelled, so on a case-insensitive volume a home
+	// spelled with other case is blocked, never allowed. Lowercasing them would
+	// judge a case-sensitive volume wrongly.
 	if under(path, home) {
 		// Some agents may not edit memory.md, and none may edit mcp.json or
 		// ledger-format. They're in projects/, a state path, so this comes before
@@ -105,7 +108,8 @@ func (g guard) check(input []byte) error {
 		if filepath.Dir(filepath.Dir(path)) == filepath.Join(home, "projects") {
 			switch strings.ToLower(filepath.Base(path)) {
 			case "memory.md":
-				// Only the lead writes it, and only on the user's say-so.
+				// Only the lead writes it, and only on the user's say-so. A goal lead
+				// shares the lead's role, so only its prompt keeps it out.
 				if g.role != "lead" {
 					return fmt.Errorf("%s holds the facts the user approved, and only the lead edits it. Suggest a fact with 'crew remember' instead.", path)
 				}

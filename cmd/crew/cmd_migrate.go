@@ -47,7 +47,10 @@ upgrade runs it`,
 // crew counted them before, and ties the item to it with its marker
 // (migrateQuestions).
 //
-// Format 5 moves the items under a task's Decisions into decided records, and
+// Format 5 records each task's status history from its Log, a status record
+// for each change of status, at its line's time. It leaves the Log as it is.
+//
+// Format 6 moves the items under a task's Decisions into decided records, and
 // its user checks into user_check records: the criteria its brief started
 // "User check:", and those a decision of the user's named (migrateDecisions).
 func cmdMigrate(c *Crew, args []string) error {
@@ -125,6 +128,19 @@ func cmdMigrate(c *Crew, args []string) error {
 			fmt.Printf("%s: moved %d question(s) into records\n", p, questions)
 		}
 		if have < 5 {
+			histories := 0
+			for _, t := range c.tasks(p) {
+				recorded, err := migrateStatusHistory(t)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				if recorded {
+					histories++
+				}
+			}
+			fmt.Printf("%s: recorded the status history of %d task(s) from their Logs\n", p, histories)
+		}
+		if have < 6 {
 			decisions, checks := 0, 0
 			for _, t := range c.tasks(p) {
 				d, u, err := migrateDecisions(t, decisionsComment)
@@ -392,7 +408,7 @@ func migrateSpikeConclusion(t Task) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if _, ok := lastConclusion(records); ok {
+	if _, ok := newest(records, concluded); ok {
 		return false, nil
 	}
 	r := newRecord("crew migrate", records)
@@ -410,6 +426,87 @@ func reportConclusion(t Task) string {
 		return ""
 	}
 	return strings.TrimSpace(conclusion)
+}
+
+// migrateStatusHistory records the task's status history from its Log
+// (statusHistoryInLog): a status record for each change, at the time its line
+// gives. It says whether it recorded any.
+//
+// It writes them all in one go, so a task with a status record has its
+// history already, and a second run leaves it as it is.
+func migrateStatusHistory(t Task) (bool, error) {
+	ls, err := t.read()
+	if err != nil {
+		return false, err
+	}
+	changes := statusHistoryInLog(logEntries(ls))
+	if len(changes) == 0 {
+		return false, nil
+	}
+	// Records would refuse: the project's ledger-format is older until the
+	// migration ends.
+	records, err := t.readRecords()
+	if err != nil || slices.ContainsFunc(records, func(r Record) bool { return r.StatusChanged() != nil }) {
+		return false, err
+	}
+	var history []Record
+	for _, e := range changes {
+		s, _ := e.status()
+		r := newRecord("crew migrate", records)
+		r.At, r.Payload = e.at, &StatusChanged{To: s}
+		records, history = append(records, r), append(history, r)
+	}
+	return true, t.AddRecords(history...)
+}
+
+// statusHistoryInLog is each change of status the Log gives, as status lines.
+// Before v0.20.0, crew dispatch, crew followup and crew sync changed a status
+// without writing a status line, so each of their own lines gives the status
+// its command set (setByCommand). Since then each writes a status line just
+// before its own, so the change is made by the time its own line is read. A
+// status the same as the one before it isn't a change.
+func statusHistoryInLog(log []logEntry) []logEntry {
+	var changes []logEntry
+	var status Status    // the task's status before the entry
+	roundUnsent := false // a review round recorded since the last followup
+	for _, e := range log {
+		to, ok := e.status()
+		if !ok {
+			to = setByCommand(e, status, roundUnsent)
+		}
+		if to != "" && to != status {
+			changes = append(changes, logEntry{at: e.at, msg: statusLogged + string(to)})
+			status = to
+		}
+		switch {
+		case strings.HasPrefix(e.msg, "review round "):
+			roundUnsent = true
+		case strings.HasPrefix(e.msg, "followup ("):
+			roundUnsent = false
+		}
+	}
+	return changes
+}
+
+// setByCommand is the status set by the command that wrote e, or "" when e
+// isn't a line of dispatch, followup or sync or the command left the status
+// as it was. A followup sends any review round not yet sent, which moves the
+// task to addressing-feedback; otherwise its note hands a task that waits on
+// you back to the worker.
+func setByCommand(e logEntry, status Status, roundUnsent bool) Status {
+	switch {
+	case strings.HasPrefix(e.msg, "dispatched"):
+		return Working
+	case e.msg == "PR merged":
+		return Merged
+	case !strings.HasPrefix(e.msg, "followup ("):
+		return ""
+	case roundUnsent:
+		return AddressingFeedback
+	case strings.Contains(e.msg, " — note: ") && !status.WorkersTurn():
+		return Working
+	}
+	return ""
 }
 
 // migrateQuestions gives the task's questions records, as crew read them from
