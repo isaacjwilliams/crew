@@ -1741,8 +1741,9 @@ func TestMigrateDecisionsRefusesAUserCheckItCantTellApart(t *testing.T) {
 
 // crew migrate records each nudge and followup from its Log line, placed where
 // the line falls among the changes of status and after the lines before it, and
-// nudge's and settle's readers then give the answers the Log gave. It reads only the Log, records nothing for a task that has these
-// records already, and leaves every task file as it was.
+// nudge's and settle's readers then give the answers the Log gave. It reads
+// only the Log, records nothing for a task that has these records already, and
+// leaves every task file as it was.
 func TestMigrateNudges(t *testing.T) {
 	at := func(hour int) time.Time { return time.Date(2026, 11, 1, hour, 0, 0, 0, time.Local) }
 	recorded := learnTask(t, "## Log\n- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111\n")
