@@ -11,6 +11,8 @@ import (
 // type, with what the worker did about it.
 func init() { registerPayload("finding", &Finding{}) }
 
+const kindFinding = "a finding"
+
 func (r Record) Finding() *Finding { p, _ := r.Payload.(*Finding); return p }
 
 // check says what's missing from a finding record or wrong with it. Its labels
@@ -32,5 +34,8 @@ func (f *Finding) check() error {
 	}
 	return nil
 }
+
+// adds a finding, for its outcome and the user's decision to name.
+func (*Finding) adds() string { return kindFinding }
 
 func (f *Finding) names() link { return link{f.Review, kindReview, "names"} }

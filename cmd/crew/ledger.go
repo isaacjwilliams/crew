@@ -1016,7 +1016,8 @@ func (r AutomatedReview) ClaudeReported() bool { return !slices.Contains(r.Faile
 // A finding of an automated review: its number in the review, the severity the
 // review agreed on and the labels on it, then what the worker did about it. It
 // is also the payload of a finding record, which holds what the review agreed
-// on and names the review's record; outcomes aren't recorded yet.
+// on and names the review's record. What the worker did, and the user's
+// decision, are records of their own (FindingOutcome, UserDecided).
 type Finding struct {
 	Review   string   `json:"review"` // the ID of its review's record
 	Number   int      `json:"number"`
@@ -1119,31 +1120,42 @@ func (f *Finding) readSeverity(line string) {
 }
 
 // readOutcome takes what the worker did about the finding from the rest of its
-// "- Outcome:" line. Its kind is the first words ("left for the user:
-// pre-existing, …" is OutcomeLeftForUser, say), and a repeat names the review
-// it's still open from ("left for the user: still open from review <N>"). The
-// worker adds the user's decision after what it first wrote, and may add what
-// it did next ("left for the user: …; decided by the user: take it, fixed in
-// <sha>"), so the decision can be anywhere after the kind. A later line
-// replaces what an earlier one read.
+// "- Outcome:" line, as outcomeKind reads it. The worker adds the user's
+// decision after what it first wrote, and may add what it did next ("left for
+// the user: …; decided by the user: take it, fixed in <sha>"), so the decision
+// can be anywhere after the kind. A later line replaces what an earlier one
+// read.
 func (f *Finding) readOutcome(line string) {
-	f.StillOpenFrom = 0
-	if from, ok := strings.CutPrefix(line, string(OutcomeLeftForUser)+": still open from review "); ok {
-		f.StillOpenFrom = atoiOr0(from)
+	f.Outcome, f.StillOpenFrom = outcomeKind(line)
+	f.Decided = strings.Contains(line, decidedByTheUser)
+}
+
+// outcomeKind reads an outcome as the worker words it. Its kind is the first
+// words ("left for the user: pre-existing, …" is OutcomeLeftForUser, say), and
+// a repeat names the review it's still open from ("left for the user: still
+// open from review <N>"); stillOpenFrom is 0 for any other.
+func outcomeKind(text string) (kind Outcome, stillOpenFrom int) {
+	if from, ok := strings.CutPrefix(text, stillOpenFromReview+" "); ok {
+		stillOpenFrom = atoiOr0(from)
 	}
-	f.Decided = strings.Contains(line, "; decided by the user")
-	if line == "" {
-		f.Outcome = OutcomeOpen
-		return
+	if text == "" {
+		return OutcomeOpen, 0
 	}
-	f.Outcome = OutcomeOther
 	for _, o := range outcomes {
-		if strings.HasPrefix(line, string(o)) {
-			f.Outcome = o
-			return
+		if strings.HasPrefix(text, string(o)) {
+			return o, stillOpenFrom
 		}
 	}
+	return OutcomeOther, stillOpenFrom
 }
+
+// stillOpenFromReview starts the outcome of a repeat of a finding an earlier
+// review left for the user, before that review's number.
+const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from review"
+
+// decidedByTheUser follows a finding's outcome on its Outcome line, before
+// the user's decision, once they decide a finding left for them.
+const decidedByTheUser = "; decided by the user"
 
 // reviewedRange reads the rest of a review's Range line: the range it read,
 // from..head, and the fork point of the PR it reviewed. A review that read only
