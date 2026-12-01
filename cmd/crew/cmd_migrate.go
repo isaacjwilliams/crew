@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // crew migrate brings each project's ledger to the format this crew reads
@@ -600,12 +601,15 @@ func oldQuestions(ls []string) []oldQuestion {
 
 // itemBody is the rest of an item's words: the indented lines that follow its
 // first, blank lines between them included, without the indent they share.
+// A line is blank when it holds only spaces of any kind: a carriage return,
+// say.
 func itemBody(ls []string) []string {
 	n := 0
 	indent := -1
 	for i, l := range ls {
+		l = strings.TrimRightFunc(l, unicode.IsSpace)
 		words := strings.TrimLeft(l, " \t")
-		if strings.TrimSpace(words) == "" {
+		if l == "" {
 			continue
 		}
 		if words == l {
@@ -618,7 +622,7 @@ func itemBody(ls []string) []string {
 	}
 	body := make([]string, n)
 	for i, l := range ls[:n] {
-		if l = strings.TrimRight(l, " \t"); l != "" {
+		if l = strings.TrimRightFunc(l, unicode.IsSpace); l != "" {
 			body[i] = l[indent:]
 		}
 	}

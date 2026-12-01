@@ -1261,10 +1261,11 @@ func TestMigrateQuestionsReadsAMarkerInAComment(t *testing.T) {
 }
 
 // A question's record has the item's words whole: every paragraph indented
-// under it, with the indent they share taken off and the rest kept.
+// under it, with the indent they share taken off and the rest kept. A blank
+// line is blank whatever space it holds: a carriage return, say.
 func TestMigrateQuestionsKeepsAnItemsWholeText(t *testing.T) {
 	task, _ := migratedTask(t, "---\nstatus: working\n---\n# A\n\n## Open questions\n"+
-		"- [ ] Which API?\n    First option:\n\n      go run ./cmd\n\n    Second option.\n\n- [ ] Which port?\n\n## Log\n",
+		"- [ ] Which API?\n    First option:\r\n\r\n      go run ./cmd\n\u00a0\n    Second option.\n\n- [ ] Which port?\n\n## Log\n",
 		nil, time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local))
 	questions, err := task.Questions()
 	if err != nil {
