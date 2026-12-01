@@ -395,7 +395,7 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 	questions := items(records, kindQuestion)
 	olds := oldQuestions(ls)
 	log := t.LogEntries()
-	m := &questionMigration{now: now, records: records}
+	m := newQuestionMigration(now, records, olds)
 	opened := m.openItems(t, log, olds, questions)
 	m.settleRemoved(questions, olds)
 	m.handOn(t, log, questions)
@@ -416,6 +416,17 @@ type questionMigration struct {
 	records  []Record // the task's records, and those built so far
 	moved    []Record // the records built so far
 	reserved []Record // one for each ID a marker gives, so no new record takes it
+	logOnly  []string // the questions opened for a "For the user:" line with none to hand on
+}
+
+func newQuestionMigration(now time.Time, records []Record, olds []oldQuestion) *questionMigration {
+	m := &questionMigration{now: now, records: records}
+	for _, o := range olds {
+		if o.id != "" {
+			m.reserved = append(m.reserved, Record{ID: o.id})
+		}
+	}
+	return m
 }
 
 // next is a new record, at the time at.
@@ -443,18 +454,14 @@ func (m *questionMigration) settle(id, why string) {
 }
 
 // openItems opens a question, of the kind its words say, for each item under
-// Open questions that has none, and gives the item its ID. A ticked item's
+// Open questions that has none, and sets the item's id to its ID, or to the
+// ID its marker gives when it has one. A ticked item's
 // question is settled. It says how many it opened.
 //
 // A question crew put to the user is opened at the time of the Log line crew
 // wrote with it. One the Log tells of whose item is gone is opened too, and
 // settled as removed, so its wait still counts.
 func (m *questionMigration) openItems(t Task, log []logEntry, olds []oldQuestion, questions []Item) int {
-	for _, o := range olds {
-		if o.id != "" {
-			m.reserved = append(m.reserved, Record{ID: o.id})
-		}
-	}
 	asks := userAsks(log, questions)
 	opened := 0
 	for i, o := range olds {
@@ -511,6 +518,7 @@ func (m *questionMigration) handOn(t Task, log []logEntry, questions []Item) {
 			r := m.next(h.at)
 			r.Question = oldQuestionAsked(t, h.why)
 			id = m.add(r)
+			m.logOnly = append(m.logOnly, id)
 		}
 		r := m.next(h.at)
 		r.HandedOn = &HandedOn{Question: id, Why: h.why}
@@ -528,16 +536,15 @@ func (m *questionMigration) handOn(t Task, log []logEntry, questions []Item) {
 // recorded as sent. When it didn't match, it's left alone, so they're still
 // sent.
 func (m *questionMigration) keepRouted(t Task, ls, marked []string) []string {
-	sent := workerQuestions(ls)
-	if sent.text == "" || sent.sum() != t.Get("questions_routed") {
+	before, after := workerQuestions(ls), workerQuestions(marked)
+	if before.text == "" || before.sum() != t.Get("questions_routed") {
 		return marked
 	}
-	sent = workerQuestions(marked)
-	for _, r := range routedRecords("crew migrate", m.records, sent.ids) {
+	for _, r := range routedRecords("crew migrate", m.records, after.ids) {
 		r.At = m.now
 		m.add(r)
 	}
-	return setKey(marked, "questions_routed", sent.sum())
+	return setKey(marked, "questions_routed", after.sum())
 }
 
 // The answers crew migrate settles a question with, when the task file said it
@@ -712,23 +719,11 @@ func unrecordedHandOns(log []logEntry, questions []Item) []handOn {
 }
 
 // handOnTarget is the question a "For the user:" line written at the time at
-// handed on, as near as the records say. A goal lead hands on what it was
-// asked, so it's a question for the goal lead asked by then: the first still
-// waiting on it then, or else the last. The questions the migration opened
-// were asked before crew kept records, so before the rest. It's "" when there's
-// none.
+// handed on, as near as the records say, or "" when there's none. A goal lead
+// hands on a question it was asked, so it's one of the questions it was asked
+// by then: the first still waiting on it then, or else the last.
 func (m *questionMigration) handOnTarget(at time.Time) string {
-	var unrecorded, recorded []Item
-	for _, q := range items(m.records, kindQuestion) {
-		switch {
-		case q.Question.For != "goal-lead" || onlyInTheLog(q):
-		case m.built(q.ID):
-			unrecorded = append(unrecorded, q)
-		case !asLogged(q.At).After(at):
-			recorded = append(recorded, q)
-		}
-	}
-	asked := append(unrecorded, recorded...)
+	asked := m.askedOfTheGoalLead(at)
 	if i := slices.IndexFunc(asked, func(q Item) bool { return m.waitedAt(q, at) }); i >= 0 {
 		return asked[i].ID
 	}
@@ -738,18 +733,29 @@ func (m *questionMigration) handOnTarget(at time.Time) string {
 	return asked[len(asked)-1].ID
 }
 
-// onlyInTheLog says whether the migration opened the question for a "For the
-// user:" line with none to hand on.
-func onlyInTheLog(q Item) bool {
-	return slices.ContainsFunc(q.Settled, func(r Record) bool { return r.Answered != nil && r.Answered.Text == putInTheLogOnly })
+// askedOfTheGoalLead are the questions for the goal lead asked by the time at,
+// oldest first. Those the migration opened for items were asked before crew
+// kept records, so they come before the recorded ones.
+func (m *questionMigration) askedOfTheGoalLead(at time.Time) []Item {
+	var unrecorded, recorded []Item
+	for _, q := range items(m.records, kindQuestion) {
+		switch {
+		case q.Question.For != "goal-lead" || slices.Contains(m.logOnly, q.ID):
+		case m.built(q.ID):
+			unrecorded = append(unrecorded, q)
+		case !asLogged(q.At).After(at):
+			recorded = append(recorded, q)
+		}
+	}
+	return append(unrecorded, recorded...)
 }
 
 // waitedAt says whether the question still waited on the goal lead at the time
-// at, a Log line's: nobody had settled it by then, and it was never handed on.
-// The migration's own settles say nothing of when the item was settled, so
-// they come after every Log line. Its hand-ons are for earlier lines, and crew
-// hand-on hands on only what waits on the goal lead, so a question handed on
-// later wasn't this line's either.
+// at, a Log line's: it was never handed on, and nobody had settled it by then.
+// A settle the migration built doesn't count: it says only that the item was
+// ticked or removed by now, not when. A question handed on at any time
+// doesn't count either: the migration's own hand-ons are for earlier lines,
+// and one crew hand-on recorded later has a line of its own.
 func (m *questionMigration) waitedAt(q Item, at time.Time) bool {
 	return len(q.HandedOn) == 0 && !slices.ContainsFunc(q.Settled, func(r Record) bool {
 		return !m.built(r.ID) && !asLogged(r.At).After(at)

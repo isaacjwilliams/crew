@@ -1277,6 +1277,27 @@ func TestMigrateQuestionsOfADraftAndANote(t *testing.T) {
 	}
 }
 
+// Each note for the user with no question to hand on gets a question of its
+// own: a later note doesn't hand on an earlier note's.
+func TestMigrateQuestionsGivesEachNoteItsOwnQuestion(t *testing.T) {
+	file := "---\ngoal: 001-g\nstatus: merged\nquestions_routed:\n---\n# B\n\n## Log\n" +
+		"- 2026-11-10 09:00 — For the user: the release date is theirs.\n" +
+		"- 2026-11-12 09:00 — For the user: the price is theirs too.\n"
+	task, _ := migratedTask(t, file, nil, time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local))
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, q := range questions {
+		got = append(got, fmt.Sprintf("%s, handed on %d", q.Question.Text, len(q.HandedOn)))
+	}
+	want := []string{"the release date is theirs., handed on 1", "the price is theirs too., handed on 1"}
+	if !slices.Equal(got, want) {
+		t.Errorf("questions once migrated = %q; want one for each note, each handed on once: %q", got, want)
+	}
+}
+
 func TestReportLine(t *testing.T) {
 	task := spikeTask(t, "done", "## Report\nTried paging.\n\n")
 	task.Set("informs", "002-b")
