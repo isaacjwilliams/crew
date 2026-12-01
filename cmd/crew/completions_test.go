@@ -60,10 +60,11 @@ func TestEveryCommandHasItsFishCompletionsFile(t *testing.T) {
 	// guard, which only hooks run, and the aliases of help and list.
 	typed := map[string]bool{"version": true, "contract": true}
 	for name := range commands {
-		if !slices.Contains([]string{"-h", "--help", "ls"}, name) {
-			typed[name] = true
-		}
+		typed[name] = true
 	}
+	delete(typed, "-h")
+	delete(typed, "--help")
+	delete(typed, "ls")
 	for name := range typed {
 		if !completed[name] {
 			t.Errorf("crew %s has no fish/completions/crew/%s.fish", name, name)

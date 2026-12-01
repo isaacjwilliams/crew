@@ -49,6 +49,6 @@ function __crew_goals
     path basename (crew config CREW_HOME 2>/dev/null)/projects/*/goals/*.md 2>/dev/null | path change-extension ''
 end
 for f in (path dirname (status filename))/crew/*.fish
-    complete -c crew -n "__crew_command ''" -a (path basename $f | path change-extension '')
+    complete -c crew -n "__crew_command ''" -a (path basename -E $f)
     source $f
 end
