@@ -578,6 +578,21 @@ func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
 // finding's outcome, or the user's decision on it, with.
 var workerCommand = regexp.MustCompile("`(crew (outcome|user-decided) [^`]*)`")
 
+// emptiesTheLine is where implementer.md has the worker empty a finding's
+// Outcome line before it records a change to it: a corrected outcome, the
+// user's change of mind.
+var emptiesTheLine = regexp.MustCompile("empty (?:its|the finding's|that finding's) (?:`- Outcome:` )?line")
+
+// implementerMD is agents/implementer.md, as a worker reads it.
+func implementerMD(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../../agents/implementer.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 // A merge may put a finding's outcome or decision after one made later: the
 // one made last stands, whatever its line.
 func TestTheOutcomeAndDecisionMadeLastStand(t *testing.T) {
@@ -605,12 +620,8 @@ type workerStep struct{ command, finding, value string }
 // With line false it stops before the line, as a session cut short would.
 func recordAsWorker(t *testing.T, c *Crew, task Task, s workerStep, line bool) {
 	t.Helper()
-	b, err := os.ReadFile("../../agents/implementer.md")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var template string
-	for _, m := range workerCommand.FindAllStringSubmatch(string(b), -1) {
+	for _, m := range workerCommand.FindAllStringSubmatch(implementerMD(t), -1) {
 		if m[2] == s.command {
 			template = m[1]
 			break
@@ -631,18 +642,32 @@ func recordAsWorker(t *testing.T, c *Crew, task Task, s workerStep, line bool) {
 // in the task file.
 func setOutcomeLine(t *testing.T, task Task, finding, line string) {
 	t.Helper()
+	doc, at, end := outcomeLineIn(t, task, finding)
+	if err := os.WriteFile(task.Path, []byte(doc[:at]+line+doc[end:]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// outcomeLine is finding REVIEW.FINDING's Outcome line in the task file.
+func outcomeLine(t *testing.T, task Task, finding string) string {
+	t.Helper()
+	doc, at, end := outcomeLineIn(t, task, finding)
+	return doc[at:end]
+}
+
+// outcomeLineIn is the task file, and where in it finding REVIEW.FINDING's
+// Outcome line starts and ends.
+func outcomeLineIn(t *testing.T, task Task, finding string) (doc string, at, end int) {
+	t.Helper()
 	review, k, _ := strings.Cut(finding, ".")
-	doc := contents(t, task.Doc)
-	at := strings.Index(doc, "### Automated review "+review+" — ")
+	doc = contents(t, task.Doc)
+	at = strings.Index(doc, "### Automated review "+review+" — ")
 	if at < 0 {
 		t.Fatalf("the task file has no automated review %s", review)
 	}
 	at += strings.Index(doc[at:], "#### "+k+". ")
 	at += strings.Index(doc[at:], "- Outcome:")
-	end := at + strings.Index(doc[at:], "\n")
-	if err := os.WriteFile(task.Path, []byte(doc[:at]+line+doc[end:]), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	return doc, at, at + strings.Index(doc[at:], "\n")
 }
 
 // oldWayLine is the Outcome line the worker wrote alone before crew recorded
@@ -733,16 +758,30 @@ func TestWorkerRecordsOutcomesAsTheTextGivesThem(t *testing.T) {
 }
 
 // A worker stopped between a record and its line, at each point implementer.md
-// allows, resumes as it says: the line still empty, or without the user's
-// decision, is the step to run again. Then the records read back as the text
-// does, whether it runs the step again in the same words or in others.
+// allows, resumes as it says: a finding whose Outcome line is empty, or doesn't
+// have the user's decision yet, is the step to run again. That holds for a
+// first record, and for a change to a filled line, which implementer.md has
+// the worker empty first. The resumed session may word the step otherwise.
+// After each step, the records read back as the text does, and the line is
+// what crew recorded last.
 func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 	f, task, c := reviewCrew(t)
 	steps := slices.Concat(reviewsForTheWorker(t, f, task, c), userDecidesB)
-	for i, s := range steps {
+	changes := []workerStep{
+		{"outcome", "1.3", "left for the user"}, // an outcome corrected
+		{"user-decided", "1.2", "take it"},      // the user's change of mind
+	}
+	if n := len(emptiesTheLine.FindAllString(implementerMD(t), -1)); n != len(changes) {
+		t.Fatalf("implementer.md has the worker empty a filled Outcome line %d times, want once for each change: %d", n, len(changes))
+	}
+	for i, s := range slices.Concat(steps, changes) {
+		if i >= len(steps) {
+			setOutcomeLine(t, task, s.finding, "- Outcome:")
+		}
 		recordAsWorker(t, f.Crew, task, s, false)
-		// The resumed session runs the step again, in the same words or, every
-		// other step, in others, which crew records in place of the first.
+		if line := outcomeLine(t, task, s.finding); strings.TrimSpace(line) != "- Outcome:" && (s.command != "user-decided" || strings.Contains(line, decidedByTheUser)) {
+			t.Fatalf("step %d: stopped after recording %s's %s, the line %q is one the resume rule passes over", i+1, s.finding, s.command, line)
+		}
 		again := s
 		if i%2 == 1 {
 			again.value += ", as resumed"
@@ -752,13 +791,11 @@ func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 		text := task.AutomatedReviews()
 		got := reviewFacts(recordedOf(t, task))
 		if want := reviewFacts(text); !slices.Equal(got, want) {
-			t.Errorf("stopped after recording %s's %s, then resumed: recorded\n%s\nwant, as the text gives them:\n%s",
-				s.finding, s.command, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			t.Errorf("step %d: stopped after recording %s's %s, then resumed: recorded\n%s\nwant, as the text gives them:\n%s",
+				i+1, s.finding, s.command, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
-		if line := strings.Split(contents(t, task.Doc), "\n"); !slices.ContainsFunc(line, func(l string) bool {
-			return strings.HasSuffix(l, again.value) && strings.HasPrefix(l, "- Outcome: ")
-		}) {
-			t.Errorf("step %d: no Outcome line ends with what was recorded last, %q", i+1, again.value)
+		if line := outcomeLine(t, task, s.finding); !strings.HasSuffix(line, again.value) {
+			t.Errorf("step %d: %s's line is %q, not what was recorded last, %q", i+1, s.finding, line, again.value)
 		}
 	}
 }
