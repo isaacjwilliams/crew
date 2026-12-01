@@ -10,7 +10,7 @@ package main
 //
 // crew decides from these records alone. Each question is also an item under
 // Open questions, for people reading the task file: crew writes it with the
-// question and ticks it when the question is settled, and never reads it back.
+// question, ticks it when the question is settled, and decides nothing from it.
 // Its first line ends with "(question <id>)", which ties it to its record.
 
 import (
