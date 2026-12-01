@@ -2,7 +2,9 @@
   "permissions": {
     "allow": [
       "Bash(crew remember *)",
-      "Bash(crew show *)",
+      "Bash(crew show memory-suggestions)",
+      "Bash(crew show memory-suggestions *)",
+      "Bash(crew show task *)",
       "Bash(git status)",
       "Bash(git status *)",
       "Bash(git diff *)",

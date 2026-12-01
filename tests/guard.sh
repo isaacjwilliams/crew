@@ -225,10 +225,10 @@ for f in "$LS" "$C/worker-settings.json" "$C/gardener-settings.json"; do
     "jq -e >/dev/null '.hooks.SessionStart | length == 1 and (.[0] | has(\"matcher\") | not) and .[0].hooks[0].command == \"\\\"\${CREW_HOME:-\$HOME/crew}/bin/crew\\\" memory --hook\"' $f"
 done
 check "readonly-settings.json, crew observe's, has no hooks" "jq -e >/dev/null '.hooks == null' $C/readonly-settings.json"
-GARDENER_CREW='["Bash(crew remember *)","Bash(crew show *)"]'
-check "the gardener may suggest project memory, and read the suggestions and the task files with crew show" \
+GARDENER_CREW='["Bash(crew remember *)","Bash(crew show memory-suggestions)","Bash(crew show memory-suggestions *)","Bash(crew show task *)"]'
+check "the gardener may suggest project memory, and read the suggestions and the task files with crew show, but not any file crew show file is given" \
   "jq -e >/dev/null --argjson g '$GARDENER_CREW' '.permissions.allow | contains(\$g)' $C/gardener-settings.json"
-check "the gardener's allow list is the read-only one, plus crew remember and crew show" \
+check "the gardener's allow list is the read-only one, plus crew remember, crew show task and crew show memory-suggestions" \
   "[[ \$(jq -c --argjson g '$GARDENER_CREW' '.permissions.allow - \$g' $C/gardener-settings.json) == \"\$(jq -c .permissions.allow $C/readonly-settings.json)\" ]]"
 # --- the misses agent: the gardener's powers, its own job
 MS=$A/misses.md
