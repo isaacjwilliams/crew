@@ -128,16 +128,16 @@ gh_answers() {  # one argument for each call: the runs it lists
   for a in "$@"; do i=$((i + 1)); jq -s . <<<"$a" >"$R/answers/$i.json"; done
   : >"$R/answers/calls"
 }
-job() {  # NAME CONCLUSION RUNNER_ID STEPS: a job of a run, as GitHub's REST API gives it
-  jq -nc --arg n "$1" --arg c "$2" --argjson r "$3" --argjson steps "$4" \
-    '{name: $n, conclusion: $c, runner_id: $r, steps: [range($steps) | {}]}'
+job() {  # NAME CONCLUSION RUNNER_ID: a job of a run, as GitHub's REST API gives it
+  jq -nc --arg n "$1" --arg c "$2" --argjson r "$3" \
+    '{name: $n, conclusion: $c, runner_id: $r}'
 }
 # Jobs as test run 46707643401's ended: Linux passed, macOS got no runner.
 linux_jobs() {  # [PREFIX]: the five Linux jobs, passed
   local suite
-  for suite in lint contract guard crew-e2e host; do job "${1:-}linux ($suite)" success 1000001653 7; done
+  for suite in lint contract guard crew-e2e host; do job "${1:-}linux ($suite)" success 1000001653; done
 }
-no_runner_mac() { job "${1:-}macos" cancelled 0 0; }  # [PREFIX]
+no_runner_mac() { job "${1:-}macos" cancelled 0; }  # [PREFIX]
 gh_attempt() {  # JOB...: after gh_answers, the run's next attempt, with these jobs
   local n=1
   while [[ -e $R/answers/jobs-$n.json ]]; do n=$((n + 1)); done
@@ -171,10 +171,10 @@ fails_main_run() {
   check "it fails, naming main's test run, when $when (rc=$rc, output=$output): $said" \
     '[[ $rc == 1 && -z $output && $said == *"::error::"*"https://github.com/o/r/actions/runs/7"* ]]'
 }
-fails_main_run "its macOS job ran and failed" "$(linux_jobs)" "$(job macos failure 1000001660 7)"
-fails_main_run "its macOS job was cancelled after it started its steps" "$(linux_jobs)" "$(job macos cancelled 1000001660 3)"
-fails_main_run "a Linux job failed" "$(linux_jobs)" "$(job 'linux (lint)' failure 1000001654 7)" "$(no_runner_mac)"
-fails_main_run "a Linux job got no runner" "$(linux_jobs)" "$(job 'linux (lint)' cancelled 0 0)" "$(no_runner_mac)"
+fails_main_run "its macOS job ran and failed" "$(linux_jobs)" "$(job macos failure 1000001660)"
+fails_main_run "its macOS job was cancelled after it got a runner" "$(linux_jobs)" "$(job macos cancelled 1000001660)"
+fails_main_run "a Linux job failed" "$(linux_jobs)" "$(job 'linux (lint)' failure 1000001654)" "$(no_runner_mac)"
+fails_main_run "a Linux job got no runner" "$(linux_jobs)" "$(job 'linux (lint)' cancelled 0)" "$(no_runner_mac)"
 fails_main_run "it has no jobs"
 gh_answers ""; main_checks
 check "the suites run when main has no test run on the commit (rc=$rc, output=$output)" '[[ $rc == 0 && $output == passed=false ]]'
@@ -188,16 +188,16 @@ check "a cancelled run doesn't hide main's test run that passed (rc=$rc, output=
 # own_run EXPECTED_RC WHAT JOB...
 own_run() {
   local expected=$1 what=$2; shift 2
-  gh_answers; gh_attempt "$(job main-checks success 1000001650 4)" "$(job release '' 1000001651 2)" "$@"
+  gh_answers; gh_attempt "$(job main-checks success 1000001650)" "$(job release '' 1000001651)" "$@"
   release_script suites-passed.sh 9 "test / "
   check "the release's own suites $what (rc=$rc): $said" "[[ \$rc == $expected ]]"
 }
 passed=$(linux_jobs "test / ")
-own_run 0 "pass when every job passed" "$passed" "$(job 'test / macos' success 1000001660 7)"
+own_run 0 "pass when every job passed" "$passed" "$(job 'test / macos' success 1000001660)"
 own_run 0 "pass when only the macOS job didn't, having got no runner" "$passed" "$(no_runner_mac "test / ")"
-own_run 1 "fail when the macOS job ran and failed" "$passed" "$(job 'test / macos' failure 1000001660 7)"
-own_run 1 "fail when a Linux job failed" "$passed" "$(job 'test / linux (lint)' failure 1000001654 7)" "$(no_runner_mac "test / ")"
-own_run 1 "fail when a Linux job got no runner" "$passed" "$(job 'test / linux (lint)' cancelled 0 0)" "$(no_runner_mac "test / ")"
+own_run 1 "fail when the macOS job ran and failed" "$passed" "$(job 'test / macos' failure 1000001660)"
+own_run 1 "fail when a Linux job failed" "$passed" "$(job 'test / linux (lint)' failure 1000001654)" "$(no_runner_mac "test / ")"
+own_run 1 "fail when a Linux job got no runner" "$passed" "$(job 'test / linux (lint)' cancelled 0)" "$(no_runner_mac "test / ")"
 own_run 1 "fail when the run lists none of test.yml's jobs"
 # own_reruns EXPECTED_RC WHAT MAC_JOB...: an attempt for each Mac job, in order,
 # beside Linux jobs that passed.
@@ -207,7 +207,7 @@ own_reruns() {
   release_script suites-passed.sh 9 "test / "
   check "the release's own suites $what (rc=$rc): $said" "[[ \$rc == $expected ]]"
 }
-mac_passed=$(job 'test / macos' success 1000001660 7) mac_failed=$(job 'test / macos' failure 1000001660 7)
+mac_passed=$(job 'test / macos' success 1000001660) mac_failed=$(job 'test / macos' failure 1000001660)
 no_mac=$(no_runner_mac "test / ")
 own_reruns 1 "fail when the macOS job failed and its rerun got no runner" "$mac_failed" "$no_mac"
 own_reruns 0 "pass when the macOS job passed on a rerun after failing, whatever a later rerun got" "$mac_failed" "$mac_passed" "$no_mac"
