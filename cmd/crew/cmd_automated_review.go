@@ -231,10 +231,10 @@ type recordedFinding struct {
 
 // reviewRecords pairs each review record in records with its findings', and
 // each finding's with its outcome and the user's decision. A review recorded
-// anew stands in for the one it replaces. A finding's first outcome and
-// decision stand, as crew outcome and crew user-decided record no other. A
-// merge may put a record before the one it names, so each kind is read in a
-// pass of its own.
+// anew stands in for the one it replaces. A finding's outcome and decision are
+// the last ones recorded for it, by when each was made, as lastConclusion reads
+// a spike's conclusion. A merge may put a record before the one it names, or a
+// later record first, so each kind is read in a pass of its own.
 func reviewRecords(records []Record) []recordedReview {
 	replaced := map[string]bool{}
 	for _, r := range records {
@@ -265,11 +265,11 @@ func reviewRecords(records []Record) []recordedReview {
 	for _, r := range records {
 		switch {
 		case r.Outcome != nil:
-			if f := byID[r.Outcome.Finding]; f != nil && f.outcome == nil {
+			if f := byID[r.Outcome.Finding]; f != nil && (f.outcome == nil || !r.At.Before(f.outcome.At)) {
 				f.outcome = &r
 			}
 		case r.UserDecided != nil:
-			if f := byID[r.UserDecided.Finding]; f != nil && f.decided == nil {
+			if f := byID[r.UserDecided.Finding]; f != nil && (f.decided == nil || !r.At.Before(f.decided.At)) {
 				f.decided = &r
 			}
 		}
@@ -301,8 +301,8 @@ type UserDecided struct {
 
 // crew outcome TASK REVIEW.FINDING "<outcome>": records what the worker did
 // about the finding, in the words it writes on the finding's Outcome line, and
-// prints that line. A finding has one outcome: the same words again only print
-// its line again, and other words are refused.
+// prints that line. Recording it again in other words replaces it: the last
+// outcome stands.
 func cmdOutcome(c *Crew, args []string) error {
 	const use = `crew outcome TASK REVIEW.FINDING "<outcome>"`
 	words, err := parseArgs(args, nil, nil, use)
@@ -331,11 +331,11 @@ func cmdOutcome(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The first outcome is recorded; the same words again only print its line.
+	// The same words as the outcome that stands only print its line again.
 	switch {
 	case o.StillOpenFrom >= f.reviewNumber:
 		return fail("finding %s can only be still open from a review before %d", words[1], f.reviewNumber)
-	case f.outcome == nil:
+	case f.outcome == nil || f.outcome.Outcome.Text != o.Text:
 		o.Finding = f.ID
 		r := newRecord("crew outcome", records)
 		r.Outcome = &o
@@ -344,8 +344,6 @@ func cmdOutcome(c *Crew, args []string) error {
 		}
 		c.commit("outcome " + t.ID())
 		f.outcome = &r
-	case f.outcome.Outcome.Text != o.Text:
-		return fail("finding %s already has its outcome, recorded %s. Its line is\n%s", words[1], stamp(*f.outcome), f.line())
 	}
 	fmt.Println(f.line())
 	return nil
@@ -375,8 +373,8 @@ func parseOutcome(text string) (FindingOutcome, error) {
 
 // crew user-decided TASK REVIEW.FINDING "<decision>": records the user's
 // decision on a finding left for them, and prints the finding's Outcome line
-// with it. A finding has one decision: the same words again only print its
-// line again, and other words are refused.
+// with it. Recording it again in other words replaces it: the last decision
+// stands.
 func cmdUserDecided(c *Crew, args []string) error {
 	const use = `crew user-decided TASK REVIEW.FINDING "<the user's decision>"`
 	words, err := parseArgs(args, nil, nil, use)
@@ -402,13 +400,11 @@ func cmdUserDecided(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The first decision is recorded; the same words again only print its line.
+	// The same words as the decision that stands only print its line again.
 	switch {
 	case f.outcome == nil:
 		return fail("finding %s has no outcome recorded: record the one on its Outcome line first, with crew outcome %s %s \"<outcome>\"", words[1], t.ID(), words[1])
-	case f.outcome.Outcome.Kind != OutcomeLeftForUser:
-		return fail("finding %s wasn't left for the user: its outcome is '%s'", words[1], f.outcome.Outcome.Text)
-	case f.decided == nil:
+	case f.decided == nil || f.decided.UserDecided.Decision != decision:
 		r := newRecord("crew user-decided", records)
 		r.UserDecided = &UserDecided{Finding: f.ID, Decision: decision}
 		if err := t.AddRecords(r); err != nil {
@@ -416,8 +412,6 @@ func cmdUserDecided(c *Crew, args []string) error {
 		}
 		c.commit("user-decided " + t.ID())
 		f.decided = &r
-	case f.decided.UserDecided.Decision != decision:
-		return fail("the user's decision on finding %s is already recorded, %s. Its line is\n%s", words[1], stamp(*f.decided), f.line())
 	}
 	fmt.Println(f.line())
 	return nil
