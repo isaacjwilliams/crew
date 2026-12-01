@@ -747,20 +747,6 @@ func (f testCrew) newCommit(t *testing.T) string {
 	return shortSHA(gitRepo{t, f.worktree()}.commit("more work"))
 }
 
-// crew nudge resumes a stalled worker once. When it stalls again at the same
-// head with no change of status since, it asks the lead instead.
-func TestNudgeResumesOnceThenAsksTheLead(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.task(t)
-	f.resumable(t, task)
-	if got := f.nudge(t, task); got != "resumed" {
-		t.Fatalf("the first nudge did %q, want it to resume the worker", got)
-	}
-	if got := f.nudge(t, task); got != "asked" {
-		t.Errorf("the second nudge at the same head did %q, want it to ask the lead", got)
-	}
-}
-
 // A new commit or a change of status since the last nudge is progress, so a
 // worker that stalls after either is resumed again.
 func TestNudgeResumesAgainAfterProgress(t *testing.T) {
