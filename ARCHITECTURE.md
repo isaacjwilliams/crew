@@ -187,541 +187,167 @@ The home's own files (code, config, templates) are never part of a ledger commit
 
 ## Main flows
 
-### Intake and dispatch
-```
-you ⇄ lead (a session in <home>/lead, for one project or every one; reads code in crew checkout <p>)
-  lead: confirm goal → crew new "<title>" --branch <name> → investigate
-        → its kind: a fix only for a defect live in production, naming fixes and missed_by (see "Fixes")
-        → what's still to learn, if anything: spikes (see "Spikes") → the objective, with its risk tier → its gates (Acceptance criteria)
-        → size estimate (## Size); past MAX_PR_LINES or two concerns → split ("Splitting a task")
-        → brief-reviewer subagent in the background (task file path only) → summary right away
-        → review arrives → findings settled in the brief, never as a gate on the method → Raise findings to you
-        (each point written into the draft task file as it's agreed)
-  you: "go"                             # if the review is still running, the lead dispatches once it's settled
-  lead: crew ready TASK                 # checks the sections and keys its kind needs (a build: Goal / Acceptance criteria /
-                                        #   Size, and a risk tier) and the ones it leaves empty (a build: Structure / Plan /
-                                        #   Constraints and conventions), the criteria are '- ' items,
-                                        #   and no item still to learn is open (its records)
-        crew dispatch TASK
-          ├─ lock; check status, the brief says nothing about how (as crew ready), with --tick (crew tick's) that tick
-          │     still dispatches it (tickDispatches), depends_on (this project or another, must be merged or done),
-          │     MAX_WORKERS, the goal's max_in_flight; unlock
-          │     a stacked task's parent is exempt from "must be merged or done";
-          │     a parent that has already merged → base rewritten to its base
-          ├─ git fetch origin <base> (must succeed for a stacked task: the parent's branch has to be pushed);
-          │   create ~/agent-work/<p>/<id> on a new <branch> from origin/<base>, recorded as base_sha:
-          │     WORKTREE_TOOL=git        git worktree add --no-track -b …
-          │     WORKTREE_TOOL=worktrunk  wt switch --create … --no-cd --format json --config-set worktree-path=…
-          │                              (runs the repo's pre-start hooks; output → logs/worktree-<p>-<id>.log)
-          ├─ copy WORKTREE_COPY files
-          ├─ lock; record worktree; repeat the checks
-          ├─ cd worktree; claude --add-dir <home> --bg --agent implementer --permission-mode … \
-          │     --autocompact <WORKER_AUTOCOMPACT_WINDOW> --settings <worker settings, env: project and home> --name crew-<project>-<id> "<prompt>"
-          ├─ strip color codes; parse "backgrounded · <job>"; poll `claude agents --json --all` until the job's
-          │     process reports a session ID that starts with the job ID (job `failed` → stop, record nothing)
-          └─ record worktree, worker_name/job/session; status → working
-```
+Each flow says who does what, in what order, and why. How each step is done is in the code of the command that does it, its help and its tests, and in the agents' own instructions; this section doesn't repeat it.
 
-Size is checked against one setting, `MAX_PR_LINES`, three times: at intake, where the brief's `## Size` is the lead's estimate and the brief reviewer's Size question checks it against the code; by the worker on its real diff before it opens a PR; and again when its automated review doesn't converge (both below).
+### Intake and dispatch
+
+The user talks to a **lead**, a session of its own outside every repo, for one project or for all of them. It runs on the user's machine rather than as a cloud session: cloud sessions load no user-level agents or plugins, run on throwaway machines and can't start background sessions. Once the user and the lead agree on what a piece of work is for, the lead opens a draft task and writes each point into it as it's agreed, so nothing that matters lives only in the conversation (principle 2).
+
+The lead reads the code in a checkout of its own and writes the brief: the user's words, one objective a single task can reach, the gates that show it's met, the facts a worker needs that the code doesn't make obvious, a risk tier and a size estimate. It says nothing about how to meet the objective (principle 4). It picks the task's kind: a build, a fix for a defect live in production, a refine for any other change to existing work, or a spike that tries a path. Anything the objective or the gates rest on that nobody has checked becomes an item still to learn (see [Spikes](#spikes)). A plan past the size limit, or one holding two concerns that would be reviewed for different things, becomes several tasks before any of them is ready.
+
+Before the user approves a brief, the lead has the brief reviewer read it in the background, given the task file and nothing else, so its read doesn't lean on the conversation. It asks whether the objective and the gates will get the user's problem solved, and never proposes a design. The lead settles what it can in the brief and raises the rest with the user. On the user's word, crew marks the task ready, refusing a brief that lacks what its kind needs, says how to do the work, or still has an item to learn.
+
+Dispatch starts a worker. The lead dispatches a task on the user's word, and `crew tick` dispatches a goal's ready tasks and any task the user gave a go-ahead for (see [`crew tick`](#crew-tick)). crew checks that the task can go: what it depends on is merged or done (an abandoned dependency holds it back for good), the project isn't paused, and there's room under the cap on workers and the goal's cap on work in flight (principle 5). It makes a worktree on a new branch from the base as origin has it, with the project's worktree tool, which may run the repo's own setup hooks. Setting up can take minutes, so the checks run again under the ledger lock once it's done. Then crew starts the worker as a background Claude Code session in the worktree, waits until Claude Code lists it with a session, and records in the task how to reach it (principle 3). A launch that fails records nothing.
+
+The size limit is checked three times: at intake, where the brief's size is the lead's estimate and the brief reviewer checks it against the code; by the worker on its real diff before it opens a PR; and again when its automated review doesn't converge (below).
 
 ### Worker first run
-The worker reads the task file, then implements with commits, pushing its branch after each one so its work is never only on one machine, and runs the checks from `AGENTS.md`. When its plan changes existing code that no test covers yet, refactors included, its first commit adds tests that pin its behaviour as it is, and it logs that commit's SHA (`Pinned in …`) or why it skipped the pin. Once the checks pass, it checks its base with `crew check-base TASK` before each step that reads the branch and costs a lot: the exhale, the pre-PR review, the evidence and each automated review (see below). Then, if `crew config PRE_PR_REVIEW --task` says `yes` (always, for a high-risk task), it runs `/simplify` on its branch's changes, starting that skill's review agents (`general-purpose` agents) on Sonnet, not on its own model, keeps what stays inside its change as a commit of its own, and logs what it folded (`Exhale: …`). Then it checks the branch's size once, against `MAX_PR_LINES`: past it, it goes to "Workflow: split proposal" (below) instead of opening a PR. Next it spawns casual-observer (if `crew config PRE_PR_REVIEW --task` says `yes`), fixes the findings it agrees with, design ones included, asks the user about one whose fix would cross a bound (a gate, Out of scope or a project rule), and logs the ones it declines, with its reasons, under "Findings declined" for the lead to pass on. A high-risk task's worker then runs Claude Code's `/security-review` and records what came of it as `### Security review` under `## Evidence`. For each acceptance criterion it runs what shows it holds and records the command and its output under `## Evidence`, one `### <n>.` entry per criterion. Screenshots and other files a reviewer should open never go on the branch: when the project has an `EVIDENCE_REPO`, the worker publishes them with `crew evidence` and puts the Markdown line it prints for each in the entry, so they show on the PR. It pushes, runs `gh pr create --draft` (a draft whatever `pr_mode` says, until the hand-over) with a body filled in from `templates/pr-body.md`, its Evidence built from the task's, and records the PR with `crew set TASK pr …` and `crew log`.
 
-Then, unless its task's `AUTO_REVIEWS` is 0, it reviews its own PR. It reads that with `crew config AUTO_REVIEWS --task`: the project's, or 0 when the lead turned the task's `auto_review` off at intake and the task isn't high risk.
+The worker builds its context from the task file and the code, never from the lead's conversation. It commits in logical steps and pushes after each one, so its work is never only on one machine. Before it changes code that no test covers, it first commits tests that pin what the code does now, so the PR's diff shows what changed. A fix's worker first commits a test that reproduces the defect and fails.
 
-```
-worker: crew check-base TASK  (before each review, until the first hand-over)
-              → readTaskPRs and git fetch origin, then refuseOffBase under the lock, as the first hand-over below
-              → refused: the rebase, push and retarget to run (Workflow: restack), then check again
-              → "nothing to move: carry on"
-        → /pr-review TASK  (the skill, from the home's .claude/skills/)
-          ├─ range: fork point of the PR's baseRefOid and HEAD (the change); a later review reads only the commits
-          │    since the last reviewed head (the new commits), unless that head isn't an ancestor or the fork point moved
-          ├─ briefing (Scope, How to verify, Hard constraints, Stated intent) in a temp dir
-          ├─ from the second review: earlier-reviews.md beside it, quoting each earlier finding, severity and outcome (and a withdrawal's reply)
-          ├─ CODEX_REVIEW=yes: crew codex, in the background: the same briefing, rubric and earlier reviews
-          ├─ reviewer subagent: the range, the rubric's path, the briefing's path, the earlier reviews' path
-          │    (read only after it has written its findings; it marks each new or a repeat)
-          ├─ each run's cost, as crew writes it: crew review-cost <agent id>, and crew codex's <out>.cost
-          ├─ both reported: up to AUTO_REVIEW_REBUTTALS rounds between them, while anything is open
-          │    (each reviewer started fresh, with a round file: its report, earlier rounds, this round's items)
-          └─ checks each finding and repeat mark, settles its severity (flipped: when an earlier review set it aside),
-               crew automated-review TASK N FROM..HEAD --fork SHA --reviewers … --findings K (N one past the last
-               heading; prints the heading) and crew finding TASK SEVERITY "<title>" [labels] for each (prints N.K),
-               then appends "### Automated review N" under "## Automated reviews", with crew's heading and numbers
-        → per finding, by agreed severity: fix and push (a small fix later in the PR's own lines too) / crew propose
-          (a fix later outside them) / settle a split / left for the user (flips, and repeats of what was already
-          left for the user, among them) → its Outcome line, with "; decided by the user: …" added once the user decides it
-        → evidence the fixes changed, rerun and updated in the task and the PR body
-        → again, until a review is clean or AUTO_REVIEWS have run
-        → templates/review-comment.md → crew review-summary TASK FILE → "Summary posted"
-        → converged: crew hand-over TASK
-              ├─ before the lock: gh pr view --json body (PREvidence), unless pr_mode is none; at the first
-              │    hand-over, the PR and its parent's as crew sync reads them (readPR); then git fetch origin,
-              │    so the refs hold whatever those PRs say merged
-              ├─ first hand-over (refuseOffBase): records each PR in its own task (gitHubPR.record), and the
-              │    parent's merge (noteMerge), as crew sync does, and moves base_sha (noteBaseSHA), as crew sync
-              │    and crew restack do, then refuses while a stacked branch doesn't hold its parent's latest
-              │    commit, with the rebase (rebaseFor) and, after a merge, the new base to record (afterPush), or
-              │    while the PR targets another branch (retargetReason), with the gh pr edit --base to run: with
-              │    the rebase, alone (onBase), or, for an unstacked branch that doesn't start on its base, a word
-              │    to ask
-              ├─ refuses until every acceptance criterion has an entry and a PR-body item (Evidence.Gaps)
-              │    naming the commit it ran on (Evidence.Unnamed), and that commit holds the branch's own
-              │    work at each tip, here and on origin (ownWork, branchWork.unchangedSince: its work,
-              │    from where it starts (workIn: base_sha, earlier_base_shas), replayed with
-              │    git merge-tree --merge-base onto where the tip's starts, gives the tip's tree)
-              ├─ refuses an entry or item whose words say its check wasn't run (Evidence.NotRun),
-              │    unless its criterion is a user check (Task.UserChecks)
-              ├─ raiseRisk: the branch changes a file matching SENSITIVE_PATHS → risk: high, logged
-              ├─ refuses a high-risk task without "### Security review" under ## Evidence
-              ├─ first hand-over, automated review on (staleReview): refuses a newest review whose fork point
-              │    isn't where the branch leaves origin/<base> now, or whose head the branch no longer holds
-              └─ status pr-open, "handed over" in the Log
-          → gh pr ready (pr_mode ready, PR still a draft)
-        → didn't converge (fixes for the last review): the summary, then a question, never another review
-              ├─ past MAX_PR_LINES or two concerns: split proposal, the summary with the proposed pieces
-              └─ otherwise: review it anyway or take it as it is
-```
-The risk tier is the lead's call at intake; `raiseRisk` only checks it against the diff. It works on the project's clone, without the worktree: `git diff --name-only` from where the branch left `origin/<base>` to the branch, limited to the `SENSITIVE_PATHS` pathspecs, so git does the matching. It looks at the local branch and origin's, after a fetch, since either may have commits the other lacks: the worker's own commits are in the local branch (its worktree is on the clone), and a suggestion applied on GitHub only on origin. For a stacked task whose parent was rebased, or whose merged parent's branch is gone from origin, the diff starts at `base_sha` instead, as a restack cuts there, so the parent's changes aren't counted as the task's. A check that fails (a fetch, no merge base, a pathspec git rejects) refuses the hand-over. It runs again at every `crew sync`, so a commit after the hand-over raises the tier too; that can't refuse anything, so `crew status` says `not yet: no security review yet` in the row's merge check instead, and the lead sends the worker back to run the review before it hands over again. Nothing lowers a tier. `crew status` gives each `pr-open` row the look its tier asks for (`lookNote`), and puts each project's `to review in` line above the projects, its open PRs cheapest look first, then by number (`toReview` sorts them into the report, and the printer words the line).
+Several later steps read the whole branch and cost a lot, so before each one the worker checks its base with `crew check-base`. If its parent moved or merged, or the lead moved the task to another base, the check gives it the commands to move the branch and the PR, and the worker runs them in its own session and carries on. A review of commits that a rebase then replaced would have to be paid for again. Before the first hand-over this is the worker's job, not a restack's: a fresh restack session would take over from a session in the middle of its own work, so `crew tick` and `crew restack` leave such a task alone and say why.
 
-A pass that didn't converge ends in a question, never another review, so no pass runs more than `AUTO_REVIEWS` reviews without an answer: the user's, or in a goal the goal lead's. When the branch is past `MAX_PR_LINES` or holds two concerns, it's the split question, the one a worker also asks before a PR past `MAX_PR_LINES`, in the implementer's "Workflow: split proposal": the worker says what got in the way, proposes smaller pieces to replace the branch (each naming the commits and paths it carries over), and asks under Open questions: split as proposed, review it anyway, or take it as it is. The question takes the usual path to the user, or in a goal to the goal lead, which answers it: to split, it opens the pieces with `crew new … --goal`, moves the tasks stacked on or depending on the old one to the pieces, and abandons it (`lead.md` "Splitting a task"). Otherwise the branch has nothing to split, and the worker asks only whether to review it anyway or take it as it is.
-That's the first pass of automated review. A review round with an `Automated review requested` line (below) has the worker run another, once it has addressed the round's comments. A pass is the reviews after the last `Summary posted`, derived from the record rather than stored: it runs up to `AUTO_REVIEWS` reviews (at least one when the user asked for it), numbered on from the last pass, and posts a summary comment of its own.
+When the task asks for a review before the PR (always, for a high-risk task), the worker first simplifies its own diff, with review agents on a cheaper model, and keeps only what stays inside its change. Then it checks the branch's size once: past the limit, it proposes smaller pieces and asks, rather than open a PR too big to review well. When the task asks for that review, a casual observer reads the diff cold, knowing only what the change is for, as a teammate skimming the PR would. The worker fixes the findings that are right, asks about any whose fix would cross a bound of the brief or the project's rules, and records the ones it declines with its reasons, which go to the user with the PR. A high-risk task's worker also runs a security review.
 
-**Before the first hand-over, a task's own worker moves its branch and PR.** A parent can get new commits or merge while its child's first run is still making the branch, and the lead can move a task to another base (`crew set TASK base`). `crew hand-over` is where every first run ends, so that's where crew checks (`refuseOffBase`), and the worker makes the same check earlier, with `crew check-base TASK`, before each costly step of its first run: `/simplify`, the pre-PR review, the evidence and each automated review. Each of those reads the branch, and a rebase after it would leave a review of commits the PR no longer holds, to be paid for again. `crew check-base` reads the PRs (`readTaskPRs`) and fetches as the first hand-over does, runs `refuseOffBase` under the lock, and says `nothing to move: carry on` when it passes; it refuses a task already handed over, since `crew tick` restacks those. Both refuse while a stacked branch doesn't hold the parent's latest commit, or the PR targets another branch than the task's base, and the refusal is what `crew restack` would send: the restack note's rebase and leased push (`rebaseFor`), plus, after a merge, the base to record and the PR to retarget, or a retarget alone (`afterPush`, `retargetReason`, `onBase`). It reads the PR and the parent's PR from GitHub and moves `base_sha` first, as `crew sync` would, so a PR the worker just moved, a parent that just merged, or a branch the worker just rebased, isn't judged by what sync last saw. The worker runs them in its own session, on its own model, keeps its uncommitted work, and carries on. `crew tick`, `crew restack` and `crew sync` leave such a task alone and say so (`movesBeforeHandOver`): a fresh restack session would take over a session mid-way through its own work. A worker idle before it reached the hand-over is nudged as any stalled worker is, and meets the refusal at its next check. The check runs before the one for a PR, since a merged parent's deleted branch can't take one. The hand-over's own check stays for a parent that moves after the worker's last `crew check-base`. A rebase after the automated review would still leave the review describing other commits than the PR holds, so the first hand-over also refuses a newest review that read from another fork point than the branch's now, or whose head the branch no longer holds (`staleReview`). It accepts a head the branch still holds, since a fix-later or nitpick fix may follow the last review (implementer "Workflow: automated review" step 3). Later hand-overs skip both checks: a restack is crew tick's then, and a review round's new commits aren't automated review's.
+For each gate, the worker runs what shows it holds and records the command and its output in the task, naming the commit it ran on. Screenshots and other files a reviewer should open never go onto the branch: they go to the project's evidence repo, when it has one. Then it opens its PR as a draft, unless the task wants none, its body built from the task, Evidence included.
 
-With `AUTO_REVIEWS` at 0 it goes straight from opening the PR to `crew hand-over`. A task's `auto_review: no` doesn't hold once the task is high risk (`AutomatedReviewOff`), so crew works that out from `risk` rather than storing it: a raise (`raiseRisk`) logs that review is back on, and `crew hand-over` refuses such a task until it records a review. The hand-over is the only way into `pr-open`, since `crew set` refuses that status, so every later move there, after a review round, a restack or a question, checks the branch as it is then. Only the first marks the PR ready.
+**Automated review.** Unless the project turns it off, or the lead did for a task that isn't high risk, the worker reviews its own PR before the user does. Independent reviewers read the change cold from a briefing: the reviewer agent and, when the project turns it on, Codex. Each writes its findings before it sees earlier reviews, and the two answer each other's findings in rebuttal rounds. The worker checks every finding against the code, records the review in the task (crew numbers it), and acts on each finding by its agreed severity: it fixes defects in the PR, writes a proposal for a later fix outside the PR's lines, and leaves for the user anything the reviewers dispute, anything whose fix would cross a bound, and a verdict that flipped since an earlier review. A finding already left for the user stays with them when it comes back, so the reviews don't argue it again. A later review reads only the commits since the last one. The worker reviews again until a review needs no fix, up to the project's limit for a pass, then posts one summary comment for the pass. Which reviews make up a pass is read from the task's record each time, never stored, so it can't disagree with the record. A pass that ends with fixes still unreviewed ends with a question, never another review, so no pass runs more reviews than the limit without an answer: split the branch, review it anyway, or take it as it is. The user can ask for another pass later, in a review round.
 
-The task file's record holds the loop's whole state, so a worker resumed or compacted in the middle carries on from it. If it gets blocked, it asks with `crew ask`, sets `status needs-input`, and ends its turn with the question.
+**Hand-over.** `crew hand-over` is the only way into `pr-open`, so every time a task gets there, after its first run, a review round or a restack, crew checks the branch as it is then. It refuses until every gate has evidence in the task and in the PR body, naming a commit that still holds the branch's own work. A restack, or a merge of the base without conflicts, leaves that work as it was, so the evidence stays good; any other change to it makes all of it stale. It refuses evidence that says its check wasn't run, unless the user made that check theirs. At the first hand-over it also refuses a branch that's off its base or a PR that targets another branch, with the commands to fix them, and an automated review of other commits than the branch now holds. When the task asks for a ready PR, the worker marks it ready after its first hand-over and never after a later one, since by then the user may have made it a draft again.
+
+**Risk.** The tier is the lead's call at intake. crew only raises it: when the branch changes a file that matches the project's sensitive paths, it becomes high, at every hand-over and every sync. A high-risk task needs a security review before it hands over, and automated review can't be off for it: whether it's off is worked out from the tier each time rather than stored, so a raise turns it back on with nothing else to change. After the hand-over a raise can't refuse anything, so `crew status` says the security review is missing and the lead sends the worker back. Nothing lowers a tier. `crew status` lists each project's open PRs to review with the cheapest look first, by tier.
+
+The task file holds the whole state of the loop, so a worker resumed or compacted in the middle carries on from it. A blocked worker asks its question through crew, which lists it under Open questions; then the worker marks the task as waiting on input and ends its turn with the question.
 
 ### Spikes
-A draft whose objective or gates rest on something nobody has checked has each question as an item still to learn, a record crew keeps beside the task file (see "Records" under `crew` internals), and `crew ready` refuses it until every item is settled. A **spike** answers one by trying a path:
 
-```
-lead: crew to-learn DRAFT "<question>"   # an item still to learn: a to_learn record; prints its ID
-      crew new "<what it tries>" --kind spike --informs DRAFT [--goal GOAL]   # refuses an informs that isn't a draft
-      brief: Goal (the question), Plan (what to try, a time box), Acceptance criteria (what would answer it)
-      crew ready SPIKE      # no Size, no risk, and its Plan is allowed: the kind tries a path
-      crew dispatch SPIKE   (or crew tick, for a goal's)                  # in flight while it runs, like any task
-worker: first-run steps 1-3 → "Workflow: spike": try the path, commits local only → "## Report", prose for people
-        crew conclude SPIKE "<the conclusion, in a line>"   # a concluded record; the last one stands
-        crew hand-over SPIKE → checks a conclusion is recorded (handOverReport) → status done
-crew tick: a done task's worktree and local branch → crew cleanup
-           a goal's done spike, report_sent not yes → crew goal followup: "<spike> reported: <conclusion>; it informs <draft>"
-lead or goal lead: crew learned DRAFT ITEM "<the spikes' conclusions, side by side>" (a learned record) → finish the brief
-```
+A draft whose objective or gates rest on something nobody has checked keeps each such question as an item still to learn, and crew won't mark it ready until every item is settled. A **spike** answers one by trying a path. It's a task of its own that informs the draft, with a time box and gates that say what would answer the question.
 
-- **What a kind asks is one table**, `kinds` in `ledger.go`: the sections `crew ready` needs, whether it makes a PR (`pr`: then it needs a risk tier and takes part in stacks), the other front-matter keys it needs set (a fix's `fixes` and `missed_by`), each checked as `crew set` checks it (`checkValue`), the link key `crew new` may set and the status the linked task must have (a spike's `informs`, a draft; a fix's `fixes`, a merged task or `unknown`), and the check `crew hand-over` runs and the status it moves to. `crew new`, `crew ready` and `crew hand-over` ask the task's rules (`Task.rules`) and never a kind's name. A task without a `kind` is a build.
-- **A spike leaves nothing in the shared repo.** Its worker never pushes, and opens no PR: the code is thrown away, and the report in the ledger is the record. So nothing needs cleaning up on origin, and `crew cleanup` deletes the local branch as it does a merged task's (`Status.Delivered`: merged or done). `crew hand-over` refuses a spike whose worktree has changes it didn't commit, since cleanup skips a dirty worktree. `crew sync` looks for no PR for a spike: one under its branch's name would be an old one, and could mark it merged. A spike takes no part in stacks: a restack has its worker push, and a task stacked on it would wait for a branch that never reaches origin. So `stackRefusal` refuses both ways up, wherever a stack is made: `crew new --on`, and `crew set` of a `base` or a `kind`. A plain `depends_on` a spike clears once it's done (`pendingDeps`).
-- **`done` always means the conclusion is recorded**: only `crew hand-over` sets it, after `Task.Conclusion` finds a `concluded` record, and `crew set` refuses it. `crew conclude` refuses a done spike, so the conclusion the goal lead is sent is the one that stands, and `report_sent` keeps it from being sent twice. crew reads nothing in `## Report`: the report is prose for people, and only `crew migrate` reads its first line, once, for spikes from before the records.
-- **Before `crew migrate`, a spike waits.** In a home that upgraded but hasn't migrated, `Task.Conclusion` fails as every records reader does: `crew hand-over` refuses, and `crew goal followup` leaves the report unsent, with a warning, and sends the rest of the goal lead's input. Both go on once the ledger is migrated.
-- **Spikes count toward `max_in_flight`** while they run. Not counting them would change what the cap is for (principle 5); they're short, and `MAX_WORKERS` counts them either way.
-- **The conclusions are put side by side by whoever owns the draft**, not by the spikes' workers: workers never edit other tasks, and weighing several conclusions is a judgment. Outside a goal, `crew status` shows the draft's open items and its spikes on its row.
+A spike leaves nothing in the shared repo. Its worker commits only locally, never pushes, and opens no PR: its code is thrown away, and its report in the task file is what lasts, written for people. It records its conclusion in a line with crew, and its hand-over checks that the conclusion is there and that nothing is left uncommitted, since cleanup skips a worktree with changes, then marks it done. The latest conclusion stands, and a done spike's can't change, so what its reader is sent is the one that stands. Because it never pushes, a spike takes no part in stacks: a restack has its worker push, and a task stacked on it would wait for a branch that never reaches origin. Nor does crew look for a spike's PR: one under its branch's name would be an old one, and could mark it merged. A plain dependency on one clears once it's done. Spikes count toward a goal's cap while they run, since the cap is about work in flight (principle 5).
+
+In a goal, crew sends the goal lead each spike's conclusion once. Outside one, `crew status` shows a draft's open items and its spikes on its row. Whoever owns the draft, the lead or the goal lead, puts the conclusions side by side and settles the item: workers never edit other tasks, and weighing several answers is a judgment.
 
 ### Fixes
-A **fix** is a build for a defect live in production; any other correction is a **refine**, with a build's rules. The two keys a fix needs let a later count trace each fix to the task that caused it and to the check that missed it:
 
-```
-lead: crew new "<title>" --kind fix [--fixes TASK|unknown]   # refuses a TASK that isn't merged
-      crew set FIX fixes TASK|unknown; crew set FIX missed_by <check>   # one of missedBy in ledger.go
-      crew ready FIX        # a build's brief, plus fixes and missed_by
-worker: step 4: a failing test that reproduces the defect, committed before the fix → ## Evidence shows both runs
-```
-
-- **A short list, not free text, for `missed_by`**, so the misses can be counted. A new check joins the list when one exists.
-- **crew doesn't check the order of commits.** It can't tell a test from a fix in an arbitrary repo; the evidence of the two runs is what the user checks.
+A **fix** is a build for a defect live in production. Its task also names the merged task that caused the defect, or says it's unknown, and the check that should have caught it, from a short fixed list rather than free text, so that a later count can trace each fix to where the defect came in and which check missed it. Its worker commits a failing test that reproduces the defect before the fix, and its evidence shows both runs. crew doesn't check the order of the commits: it can't tell a test from a fix in an arbitrary repo, so the evidence is what the user checks.
 
 ### Review feedback
-```
-you review on GitHub → tell the lead (or run it yourself):
-  crew feedback TASK     # your comments newer than feedback_since → "### Round N" before "## Log"
-                         # collaborators' comments (write access, not bots) → unchecked items under Open questions
-                         # skips: anyone else's comments, replies tagged <!-- crew -->,
-                         #        comments in PENDING reviews; inline comments timed by review submitted_at
-  crew followup TASK     # refuses if the worker is busy (mid-turn or on an open prompt), or if there's no new round and no --note
-                         # refuses a finished task (merged, done or abandoned), checked under the ledger lock
-                         # a worker that isn't busy but whose process is still open (pid set) → claude stop <job> first,
-                         #   whether crew resumes it or starts a fresh worker in its place; still open after that, or busy
-                         #   again → sends nothing, "job <job> is still running … Stop it in claude agents, then try again",
-                         #   and a round waits for crew tick
-                         # what a fresh worker would load (worker_fingerprint) changed since it started, or it has none,
-                         #   or the task's model or effort isn't the one it started with (worker_model, worker_effort)
-                         #   → fresh worker instead, "(fresh: <why>)" in the log line and the output
-                         # otherwise, its last request (its transcript's last reply of its own, not a subagent's) was over an
-                         #   hour ago with 100k tokens of context or more (coldResume) → fresh worker, "(fresh: idle 9h, with 143k
-                         #   tokens of context)": resuming would write that whole context to the cache again
-                         # resume: claude --resume <worker_session> --bg "<prompt>" in the worktree, with no launch flags:
-                         #   the session keeps its own agent, permission mode, settings and --add-dir, and
-                         #   passing any of them again makes Claude Code start a copy instead, as does an open process
-                         # waits until the resumed process has taken its prompt, so the next command finds it busy
-                         # a copy anyway (session ID changed) → warn, record the copy's job and session
-                         # if resume fails, or its job ends `failed` → fresh worker with a "pick up this task" prompt
-                         # a fresh worker's prompt (pickUpPrompt) has it read the whole task file and the branch first,
-                         #   but for a new round, start from the rounds and the Goal, Acceptance criteria, Out of scope
-                         #   and Decisions; and if the worktree has uncommitted changes, read git status and git diff
-                         #   before acting
-                         # a new round's prompt says whether to reply on the PR (REPLY_TO_THREADS)
-                         # records last_round_sent; status → addressing-feedback for a new round;
-                         #   a note alone → working from needs-input or pr-open, but back to addressing-feedback for a question asked
-                         #   in a review round (the Log tells); it leaves working or addressing-feedback as they are
-  crew review TASK       # another automated review: a round holding only "- [ ] Automated review requested (crew review)";
-                         # refuses a task with no open PR; sends it now (crew followup) if the worker is idle,
-                         # else leaves it for crew tick. Your PR comment "crew review" (its whole text, any case)
-                         # becomes the same line in crew feedback's round: "(comment <id>)", one line for each
-  crew ci-fix TASK       # red CI: run by crew tick (below); a round holding only "- [ ] CI failed on <sha>: <checks>"
-  crew settle TASK       # a nudge question whose worker moved on: run by crew tick (below)
-  crew catch-up TASK     # a conflict with the base: run by crew tick (below); a round holding only
-                         # "- [ ] Conflicts with <base> at <sha>"
-worker: crew react TASK eyes <every ID in the unsent rounds>
-        → a "Conflicts with" line first: git fetch origin, git merge origin/<base>, resolve, run the checks,
-          commit the merge, git push (never force) → tick the line; no PR comment
-        → then a "CI failed on" line: find why (gh run view --log-failed for GitHub Actions, else as the project says)
-          → the branch caused it: fix, commit, push; or not: rerun the failed jobs once (gh run rerun --failed), and
-          if still red, leave it to a person, without asking → crew ci-summary [--not-the-branch] TASK SHA FILE
-          (templates/ci-comment.md) → tick the line
-        → address each comment, oldest round first (crew react TASK rocket <id> before changing code for it)
-        → commit (no force-push) → push
-        → crew reply TASK <id> "…" (if told to) → an "Automated review requested" line: a new pass → crew hand-over TASK
-                         # crew reply: an inline comment → reply in its thread (to the thread root);
-                         #   a conversation comment or review summary → a PR comment quoting it;
-                         #   refuses an ID that isn't a comment or review on the task's own PR
-                         # crew react: GraphQL addReaction on each one's node_id, the same for all three kinds;
-                         #   eyes or rocket only; checks every ID first (on the task's own PR, the user's own)
-                         #   and reacts to none if one fails
-```
+
+The user reviews on GitHub. `crew feedback`, which `crew tick` runs whenever a PR has changed, turns the user's own comments since it last read into a review round in the task file. Comments from collaborators with write access become open questions for the user instead, since only the user directs the work. It skips everyone else's, its own replies, and comments in reviews still pending.
+
+`crew followup` sends the worker its unsent rounds once its turn has ended: delivering a message mid-turn takes something only a Claude session can do. It resumes the worker's own session when it can, and starts a fresh worker in its place when resuming would be wrong or wasteful: when what a worker loads (its instructions, its settings) has changed since it started, when the task's model or effort has, or when the session has been idle for over an hour with a big context. The prompt cache lasts an hour, so resuming a cold session writes its whole context again, and past about 100k tokens a fresh worker reading the task file costs less: it did in 61 of 70 such rounds on this machine's workers in November 2026, and cost more below that size. A resume that fails also starts a fresh worker. A fresh worker is told to start from the rounds and the brief's bounds, and from any uncommitted work it finds.
+
+The worker reacts to each comment, 👀 when it picks the round up and 🚀 when it starts changing code for a comment, so the user sees on GitHub where each stands. It deals first with a conflict with its base, then with red CI, so the comments are addressed on a branch that merges and passes. It adds commits rather than rewriting what the user has seen, replies to each comment in a line or two when told to, and hands over again.
+
+Some rounds crew writes itself. Red CI on a handed-over PR becomes a round (`crew ci-fix`): the worker fixes it if its branch caused it, and otherwise reruns the failed jobs once and leaves the rest to a person, saying on the PR what it found. A PR that stops merging cleanly into its base becomes a round too (`crew catch-up`), and the worker merges the base in. The user asks for another pass of automated review with `crew review`, or with a PR comment that says only "crew review".
 
 ### Stacked tasks
-A task is *stacked* when its `base` is another task's `branch`; that task is its *parent*. Nothing else records the relationship (`parentOf` looks the base up among the project's task branches), so it can't disagree with `base`, and `crew set TASK base <a task's branch>` stacks an existing task. `crew set TASK depends_on` drops the merged tasks and done spikes from what it writes, since they hold nothing back (`withoutDelivered`); abandoned ones stay, because they block for good. Entries already in a task file stay until crew next writes the list.
 
-```
-crew new "<title>" --on PARENT   # base = parent's branch, depends_on = parent; refuses a finished parent or a spike
-crew dispatch TASK               # needs origin/<parent branch>, not a merged parent; records base_sha = the parent's tip
-worker                           # gh pr create --base <parent branch>; PR body starts "Stacked on #N."
-crew sync                        # the PR pass records pr_base (baseRefName); then git fetch origin (only for
-                                 #   projects with a live stacked task, SENSITIVE_PATHS or a PR on another
-                                 #   branch), move base_sha forward, print "<task>: needs a restack,
-                                 #   <parent> moved|merged" and, for any task, "<task>: PR targets <pr_base>,
-                                 #   not <base>"
-crew status                      # children listed under their parent, with "needs restack: …"; a pr-open row's merge check
-                                 #   says "PR targets …" and "stacked on …";
-                                 #   a ready child of a parent in flight is listed on its own, "on <parent>"
-crew restack TASK                # nothing to rebase but a PR to retarget → a "Retarget (…)" note: gh pr edit --base <base>;
-                                 #   no rebase, never waiting on the parent; not twice (retarget_sent) unless --again
-                                 # otherwise refuses while a live parent needs a restack itself (bottom-up),
-                                 #   and a restack onto the commit it already sent (restack_sent) unless --again
-  ├─ git fetch origin; target = origin/<effective base>:
-  │     parent unmerged → the parent's branch; parent merged → the parent's base, following merged parents
-  │     upwards (the default branch when a stack merges bottom-up)
-  └─ crew followup TASK --note "…git rebase --onto <target sha> <base_sha>…
-                                  git push --force-with-lease=<branch>:<origin/<branch> sha> origin <branch>…"
-worker: rebase → checks → the note's push, as a command on its own
-        → if the base changed: gh pr edit --base <new>; crew set TASK base <new>
-        → if the PR targets another branch than base: gh pr edit --base <base>
-        → crew hand-over TASK if it was pr-open, else its status as it was
-```
+A task is **stacked** when its base is another task's branch; that task is its parent. Nothing else records the relationship, so it can never disagree with the base, and moving a task onto another base is one change. Dispatch needs the parent's branch on origin, and records the parent's newest commit in the task's branch as the point where a later rebase cuts. The PR targets the parent's branch, so it shows only the task's own commits.
 
-- **`base_sha`** is the newest commit of the parent's branch that the task's own branch contains, the cut point for `git rebase --onto`. `crew dispatch` records it and `noteBaseSHA` (from `crew sync` and `crew restack`) moves it to the two branches' merge base. Once the parent is squash-merged or rebased, that merge base falls back to a commit before the parent's work, so the recorded value is kept for as long as the task's branch still contains it. When it moves, the old value goes to the front of `earlier_base_shas`, so `crew hand-over` can still find where the work in evidence from before the restack starts (`workIn`). Only `crew` writes either.
-- **Whether a restack is needed is computed, never stored** (`restackReason`): the parent is `merged` or `abandoned`, or `origin/<parent branch>` isn't an ancestor of the task's local branch. It reads the refs as last fetched, so `crew status` is as fresh as the last `crew sync`.
-- **Whether a PR needs retargeting is a question of its own** (`retargetReason`): the task is in flight with an open PR, `pr_base` (what `crew sync` last read from GitHub) isn't empty and isn't the branch the task belongs on now (`effectiveBase`: its `base`, or what a merged parent merged into, where GitHub moves the PR itself when it deletes the parent's branch), and `origin/<that branch>` exists, since GitHub can't target a branch it doesn't have. `crew sync` fetches for such a PR, so a branch pushed from elsewhere is seen. It applies to any task with a PR, stacked or not, and makes no GitHub call. `restackReason` doesn't consult it, so a parent whose PR targets the wrong branch never holds back its child's rebase. A rebase note carries the retarget whenever it's due; a retarget alone goes out only when the branch needs no rebase (`onBase`): a stacked task's holds its parent's latest commit, and an unstacked task's starts on its base (`base_sha` is on it). crew never rebases an unstacked task, so one whose branch doesn't start on its new base (moved to `main` off an abandoned parent, say) gets no note, and `crew restack` says why. This is what lets the lead move a task with `crew set TASK base` alone.
-- **Before its first hand-over, a task isn't crew restack's.** Its own worker moves the branch and PR when `crew check-base` or `crew hand-over` refuses (see "Worker first run"), so `crew restack` refuses it (exit 4), `crew tick` holds it back and says why, and `crew sync` names who moves it.
-- **A restack runs in a fresh session on Sonnet** (`startRestack`, `launchRestack`), which takes over as the task's worker. Resuming the worker's own conversation cost far more than the rebase: a median of 491k weighted tokens a restack on this machine, in November 2026, mostly for rereading a long context. The session gets the restack note and the task file's path, and nothing else: an unsent round, or word of a pause, waits for the next followup, which starts afresh on the task's model: the restack session's fingerprint takes in its prompt, so `followup` tells it from a worker's, even on a task whose own model is Sonnet, and gives that as the reason. It starts only while the task is `pr-open` and its worker isn't busy, and once the worker's process has closed (`launchSession`). A conflict with an unstacked task's base isn't a restack: `crew catch-up` sends it to the worker as a round.
-- **The worker changes `base` and the PR's base, last.** `crew restack` returns as soon as the restack session has started. If it rewrote `base` itself, a rebase that then failed would leave a task that no longer looks stacked, with the parent's commits still in it.
-- **A goal's `max_in_flight`** (`goalInFlight`) counts every task of a stack, as `MAX_WORKERS` counts every session. A deep stack is the case it's for.
-- **`restack_sent`** is the commit the last `crew restack` asked the worker to rebase onto, and **`retarget_sent`** the base it last asked the worker to point the PR at. `crew restack` refuses to send the same one again unless `--again`, so a worker that couldn't restack isn't sent the same note in a loop. Only `crew` writes them.
-- **`crew sync` never restacks.** `crew tick` does, through `crew restack`. Nothing restacks a whole stack at once: each restack is a background worker, and the next task up only needs one after the worker below it has pushed.
-- **`crew observe TASK`** compares against `base_sha` when `origin/<base>` is gone.
+Whether a task needs a restack is worked out from git each time, never stored: it does when its parent merged or was abandoned, or when the parent's branch on origin has commits the task's branch lacks. The cut point is kept for as long as the task's branch contains it, since after a squash merge or a rebase of the parent, git's merge base falls back to before the parent's work. Whether the PR needs retargeting, because it points at another branch than the task's base, is a question of its own, so a parent whose PR points the wrong way never holds back its child's rebase. crew never rebases a task that isn't stacked.
+
+After the hand-over, `crew tick` restacks, bottom-up, a task whose worker is idle. `crew sync` reports what needs a restack but never does one. A restack starts a fresh session on Sonnet that takes over as the task's worker, with the exact rebase and push to run and the task file's path, and nothing else: an unsent round waits for the next followup, which starts a fresh worker on the task's model. Resuming the worker's own conversation cost far more than the rebase: a median of 491k weighted tokens a restack on this machine in November 2026, mostly to reread a long context. crew never sends the same restack or retarget twice, so a worker that couldn't do it isn't sent the same note in a loop. The worker rebases only its own commits, force-pushes with a lease, and only then retargets the PR and records the new base, so a restack that fails still shows as needed. Nothing restacks a whole stack at once: each restack is a background session, and the task above needs its own only once the one below has pushed.
 
 ### Sync and cleanup
-- `crew sync` finds missing PR URLs by branch (`gh pr list --head`), records `pr_state`, `pr_base`, `pr_updated`, `ci_state` (from `statusCheckRollup`, by `rollup` in `cmd_ci.go`), `mergeable` (`conflicting` when GitHub says the PR conflicts with its base, `unknown` while it works that out) and `merge_state` (GitHub's `mergeStateStatus`, in lower case), and sets `status: merged` when GitHub says merged. Then, for each task in flight, it raises the risk of one whose branch touches a sensitive path (`raiseRisk`, see "Worker first run") and checks the stacks and each PR's base, as above. A project it can't load, with no clone on this machine say, holds up no other: sync names it, skips it, and exits 1 once it has synced the rest.
-- `crew cleanup TASK|--merged` stops the worker and removes it from agent view (`removeSession`), then ends any background process still running in the worktree (`stopProcessesIn`: TERM, then KILL after 10 seconds), then removes the worktree (`git worktree remove`, or `wt remove --no-delete-branch --foreground` so the repo's remove hooks run) and deletes the local branch (merged tasks and done spikes only: `Status.Delivered`). It removes the worktree the task file records and any at the task's own path `$WORK_ROOT/<p>/<id>`: a failed Worktrunk dispatch leaves one there, unrecorded, and its branch goes too when it has no commits of its own. A task with no worktree anywhere gets no ledger change and no log line. The worker goes first so that it doesn't carry on in a deleted directory. Its leftover processes go next: a dev server it started in a background shell outlives `claude stop`, and would otherwise keep running, holding its port, after the worktree is gone. They're found by working directory: in `/proc` on Linux, with `lsof` and `ps` on a Mac. Only processes without a terminal are ended: one with a terminal is the user's, such as their shell sitting in the worktree. crew's own process and those that started it are left alone too. A worker whose process won't close keeps its worktree until a later cleanup; one that `claude rm` won't delete only gets a warning. A task whose worktree stays (not finished, uncommitted changes, a worker that won't stop, a remove that fails, such as a directory that isn't a worktree) is warned of last, as "<task>: worktree stays: <why>", and cleanup exits `exitNotYet`; crew tick then holds back that line rather than reporting the worktree cleaned up, so the leads hear it once. Cleaning up a merged parent is safe while tasks are still stacked on it: their branches contain its commits, a restack cuts at `base_sha`, and nothing reads the parent's local branch.
+
+`crew sync` reads each task's PR from GitHub, finding it by its branch when the task doesn't name one yet: its state, the branch it targets, when it last changed, its CI and whether it merges cleanly. It marks a task merged when GitHub says so. Then it raises the risk of any branch that touches a sensitive path, and reports stacks that need a restack and PRs that need retargeting. A project it can't read, one with no clone on this machine say, holds up no other.
+
+`crew cleanup` removes a finished task's worktree. It stops the worker first, so it doesn't carry on in a deleted directory, and removes it from Claude Code's list of sessions. Then it ends any background process still running in the worktree, a dev server say, which outlives the worker and would keep its port; a process with a terminal is the user's own, and is left alone. It removes the worktree with the project's worktree tool, so the repo's own remove hooks run, and deletes the local branch only once the work is delivered: merged, or a spike that's done. A worktree that has to stay, because of uncommitted changes or a worker that won't stop, is reported once with why. Cleaning up a merged parent is safe while tasks are stacked on it: their branches hold its commits, and a restack cuts at the point their task recorded.
 
 ### `crew tick`
-One pass over every project, run by `crew-tick.timer` every 3 minutes (the `crew-tick` job on a Mac), by the lead (at session start and for status), or by hand. A second tick while one runs exits at once (it doesn't wait for `.crew-tick.lock`). Each step is a `crew` command run as a process of its own, so one that refuses doesn't stop the rest. It prints one line per thing it did, and one per thing it holds back, with why; nothing otherwise. It keeps both for the leads (see [What the lead hears](#what-the-lead-hears)).
 
-```
-crew tick
-  ├─ git fetch origin (soft). origin's host names another machine, and this one held the lease
-  │    → stand down: crew-* sessions stopped, unpushed ledger work kept on
-  │      lost/<host>-<time>, home reset to origin, services disabled; nothing else happens
-  ├─ require_host: this machine holds the lease, or the tick stops
-  ├─ crew sync --all: names any project it can't load, which the rest of the tick skips
-  ├─ crew mcp sync: every project's mcp.local.json, then lead/.mcp.json
-  ├─ for each task (a paused project's get only cleanup, feedback, ci-fix, catch-up and needs-input):
-  │    merged or done, worktree still recorded   → crew cleanup (exit 4: held back, with why it stays)
-  │    in flight, PR changed since last read     → crew feedback (the user's comments → a round;
-  │                                                  collaborators' → unchecked Open questions)
-  │    pr-open, ci_state failing                 → crew ci-fix: reads the head's checks again; once all have finished
-  │                                                  and one failed, a round "CI failed on <sha>", once a head; past
-  │                                                  MAX_CI_FIXES rounds the branch caused, an unchecked Open
-  │                                                  question instead
-  │    pr-open, unstacked, mergeable conflicting → crew catch-up: reads the PR again; while it conflicts with the
-  │                                                  task's base, a round "Conflicts with <base> at <sha>", once for
-  │                                                  each commit of the base on origin (git ls-remote)
-  │    working or addressing-feedback, its job   → crew followup --fresh --note "This task moved to <host>…"
-  │      unknown here and no worktree here          (moved_here: a task that moved here; next tick its new job is listed)
-  │    worker busy (mid-turn, or a prompt open)  → stop here, holding back what it would send; the next tick tries again
-  │    review_rounds > last_round_sent           → crew followup
-  │    interrupted (a pause cut its turn short)  → crew followup, which tells it to carry on
-  │    working or addressing-feedback, no Open   → crew nudge: resumes it once to carry on; stalled again with
-  │      question, worker not stopped, its turn     no new commit or change of status, or no worktree here,
-  │      ended, no background work of its own     → an unchecked Open question for the lead instead
-  │      running, and its transcript 8 min quiet
-  │    an unchecked nudge question, worker moved   → crew settle: checks it off, and a needs-input task
-  │      on since (commit, status, followup)          waiting on nothing else goes back to its old status
-  │    pr-open, needs a restack, parent doesn't, → crew restack (held back, with why, before the first hand-over,
-  │      and restack_sent isn't the target yet      when the task isn't pr-open, its parent's restack comes first,
-  │                                                 or its parent was abandoned)
-  │    pr-open, no rebase needed, PR targets     → crew restack (a retarget alone)
-  │      another branch, retarget_sent isn't base
-  │    not needs-input, unchecked Open questions → crew set TASK status needs-input
-  ├─ for each running goal:
-  │    a note, a worker question it hasn't had,  → crew goal followup, once the goal lead is free and its project
-  │      a spike's unsent report, or interrupted    isn't paused (held back, with why, until then)
-  │    every task finished                        → crew goal done
-  ├─ dispatchReady: the ready tasks of running goals, and those outside a goal whose
-  │    go-ahead is met (tickDispatches), every unpaused project's together,
-  │    highest priority first, then by project and ID (sortForDispatch)
-  │    waiting on other tasks (pendingDeps)     → held back, naming those it waits for next
-  │    the rest                                  → crew dispatch, each in turn (exit 4, a dispatch that has to
-  │                                                  wait: held back with its reason, and the next task is tried)
-  ├─ news/held-back: what this tick held back, replacing the last tick's
-  └─ push_ledger in the foreground (soft): whatever a background push missed
-```
+`crew tick` is one pass over every project, run by a timer every three minutes, by the lead, or by hand. Only one runs at a time. Each of its steps is a `crew` command run as a process of its own, so a step that refuses skips itself and not the rest. It prints a line for each thing it did and each thing it held back, with why, and nothing otherwise.
 
-The stand-down and the lease check are gates, not steps: they decide whether the tick does anything, so they run in the tick's own process rather than as `crew` commands of their own.
+It starts with two gates, run in its own process because they decide whether the tick does anything at all: if another machine has taken the lease, this one stands down (see [Hosting and failover](#hosting-and-failover)), and if this machine doesn't hold the lease, the tick stops. Then it syncs every project with GitHub and rebuilds the MCP servers' files. For each task it cleans up the finished, turns new comments, red CI and conflicts into rounds, gives a task that moved here from another machine a fresh worker, sends unsent rounds and carry-on notes to idle workers, nudges a worker that stalled, restacks and retargets, and marks a task with an open question as waiting on input. For each running goal it sends the goal lead what's new and closes a goal whose tasks are all finished. It dispatches last, and finally pushes the ledger in case a background push missed something.
 
-- **One rule for "waiting on you":** a task whose worker is idle and that has an unchecked item under Open questions is `needs-input`. `crew tick` sets it, and clears it only for a question crew asked itself: `crew settle` checks off a nudge question once its worker moves on, and puts the task back in the status it had before `needs-input`. Whoever settles any other last question sets the status back: the worker when it's resumed with the answer, the lead otherwise. Going back automatically for those would hide the questions of workers still running on a prompt from before questions were checkboxes.
-- **A worker whose turn ended mid-task is nudged, once** (`crew nudge`). A worker waiting on the user sets `needs-input`, so a turn that ended while the task still says `working` or `addressing-feedback`, with no Open question, ended by mistake (see "Stalls" under Assumptions to re-check). That holds whatever `claude agents` lists for it, short of `stopped`, which a pause or the user did on purpose. A worker waiting on background work it started (`Background`), a command or a subagent, hasn't stalled either, however long that runs: its status row names each piece, and the user judges the wait. When the transcript can't say what runs, the worker stalls as before, unless it shows a background subagent started: then crew can't tell whether its last notice has come, and holds the nudge. Once every subagent's last notice has come, the quiet time runs from it, since the notice is written to the transcript. The transcript must have been quiet for 8 minutes (`stallAfter`), since a worker you're talking to through `crew attach` ends its turn after every reply, and a resume ends the attach. Only a new commit on the branch or a change of status counts as progress after a nudge: a worker could answer every nudge with a Log line. A second stall without either becomes an Open question for the lead, naming the branch's head and the worker's transcript, which outlives its process. So does a stall whose worktree isn't on this machine: making it again can take minutes of a repo's hooks, and `crew followup --fresh` does it once the lead asks. The question stands until its worker moves on, and `crew tick` runs `crew settle` first for any task with one open: it checks the question off with `Settled: <what>` (a new commit since the question's head, a status change to anything but `needs-input` (tick's own mark for the question isn't one), or a followup logged since), logs `nudge question settled: <what>`, and puts a `needs-input` task with no question left back in the status it had before (`statusBeforeNeedsInput`): its worker's turn, or `pr-open` when tick marked a handed-over task. Only nudge questions are settled this way (`nudgeQuestionStart`): a worker's own, a collaborator's and a CI or conflict question wait for a person. A question about a missing worktree has no commit to compare, so only a status change or a followup settles it. `crew nudge` reads `claude agents` again under the ledger lock before it resumes anyone, so a worker resumed since tick looked isn't nudged.
-- **Rounds wait for the end of the worker's turn.** Delivering one mid-turn would need `SendMessage`, which only a Claude session can call.
-- **Only changed PRs are read.** `crew sync` records each PR's `updatedAt` as `pr_updated`, and `crew tick` runs `crew feedback` only when that is newer than `feedback_since`. A quiet PR then costs one API call per tick instead of four.
-- **Nothing is sent twice:** `last_round_sent` for rounds, `restack_sent` for restacks, `retarget_sent` for retargets, and a nudge's Log line, `nudged: turn ended mid-task at <short sha>`, for nudges, until a new commit or a change of status. Red CI is recorded once for each head commit: the `CI failed on` and `CI is still red on` lines in the task file are the record (`Task.CIReported`), not a key. So is what the worker found: `crew ci-summary --not-the-branch` ends the round's line with `(the branch didn't cause it)`, and such a round doesn't count toward `MAX_CI_FIXES` (`Task.CIFixes`). A conflict with the base is recorded once for each base commit, the same way: its `Conflicts with` line is the record (`Task.ConflictReported`).
-- **CI is the worker's own business until it hands the PR over.** `crew ci-fix` acts only on a `pr-open` task whose PR is still open and whose head's checks have all finished, so a red build while the worker is still at it, or before a rerun ends, isn't sent. `ci_state` only spares a tick the call while CI isn't failing; `crew ci-fix` reads the checks again and decides.
-- **So is a conflict with the base, and after the hand-over it's merged, never rebased.** `crew catch-up` acts only on a `pr-open` task that isn't stacked, whose PR is open, targets the task's base and conflicts with it; `UNKNOWN` (GitHub still working it out) waits for a later tick. The base commit is the base branch's tip on origin (`git ls-remote`), not GitHub's `baseRefOid`, which can lag behind it. The worker merges the base in and pushes without force, so the commits the user may have reviewed stay as they were. A stacked task's conflicts are a restack's. `mergeable` is crew tick's filter, like `ci_state`, and what crew status goes by when it can't read GitHub; neither acts on it without reading the PR afresh.
-- **Dispatch comes last.** A review round resumes an idle worker, and a restack starts a fresh one in its place, without checking `MAX_WORKERS`, and a merged task's cleanup can stop a worker that is still busy. Dispatching after every other step means `crew dispatch`, which counts busy workers afresh, sees what this tick has already done. Rounds and restacks still don't check `MAX_WORKERS` themselves, so one sent while every worker slot is taken puts the crew over it until that worker's turn ends.
-- **A task's `priority` orders the dispatch** (a whole number, higher first, empty is 0; set with `crew set`). It's one order across every goal and project, because `MAX_WORKERS` counts busy workers across them all: a free worker slot goes to the highest-priority task that its caps and dependencies let through. A task they hold doesn't hold back the ones after it, since caps are per goal and dependencies per task. (A project can set a lower `MAX_WORKERS` of its own, which holds back its tasks while another project's go ahead.) A value written by hand that isn't a whole number counts as 0, with a warning.
-- **Outside a goal, tick dispatches only on a go-ahead.** The user's word to dispatch a task once another reaches `pr-open`, `merged` or `done` is its `go_ahead` key (`GoAhead`), which the lead records with `crew set`; the lead never watches for the moment itself. It's met once the other task's Log has the status line, or that task is merged or done, so a task that went past the status between two ticks still counts, and an abandoned one never does. It lasts only while the task is `ready`: `Task.SetStatus` clears it on any other status, so a task sent back to draft and made ready again needs a new word. Dispatching ends it the same way, and the news says what it was. Tick runs `crew dispatch --tick`, which checks `tickDispatches` again under the lock once the worktree is set up, so a go-ahead withdrawn or a goal abandoned meanwhile starts no worker.
-- **A paused project gets nothing new** (see [Pausing](#pausing)). The tick checks each project once, and holds back the steps that would start a session, saying so: followups, restacks, goal followups, dispatches. The ones that only record still run.
-- **Restacks need no word from the user any more.** `crew sync` still never restacks; `crew tick` does, bottom-up, only for a task that has been handed over, is `pr-open` and whose worker is idle. Before the first hand-over, `crew check-base` and `crew hand-over` have the task's own worker do it. A restack force-pushes the task's branch.
+**One rule for "waiting on you":** a task whose worker is idle and that has an open question waits on input. crew clears that only for a question it asked itself; whoever answers any other question sets the status back.
+
+**A worker whose turn ended mid-task is nudged once.** A worker waiting on the user says so with a question, so a turn that ended with the task still in progress, and no question asked, ended by mistake. It's resumed once with a note to carry on. Only a new commit or a change of status counts as progress after that, since a worker could answer every nudge with a line in its Log, so a second stall becomes a question for the lead. A worker waiting on background work of its own, a long command or a subagent, isn't stalled however long that takes, and its row in `crew status` says what it's waiting on. The transcript must also have been quiet for eight minutes, since a worker the user is talking to directly ends its turn after every reply. crew settles its own nudge question once the worker moves on.
+
+**Only changed PRs are read.** A PR's last-changed time from the sync decides whether feedback reads it, so a quiet PR costs one API call a tick instead of four.
+
+**Nothing is sent twice.** Each round, restack, retarget, nudge, red build and conflict is recorded when it's sent, and checked before the next.
+
+**CI and conflicts are the worker's own business until it hands over.** A red build while the worker is still at it, or before a rerun ends, isn't sent. After the hand-over, a conflict with the base is resolved by merging the base in, never by a rebase, so the commits the user may have reviewed stay as they were. A stacked task's conflicts are a restack's. crew reads the PR afresh before it acts on either, and takes the base's commit from origin, since what GitHub reports as the base can lag behind it.
+
+**Dispatch comes last.** Rounds and restacks wake workers without counting the cap on workers, and a cleanup can stop one, so dispatching after them means the count sees what this tick already did. The cap is a soft limit: a round sent while every slot is taken puts the crew over it until that worker's turn ends.
+
+**Priority orders the dispatch** across every goal and project, since the cap on workers counts them all: a free slot goes to the highest-priority task that its caps and dependencies let through. A task held back doesn't hold back those after it.
+
+**Outside a goal, tick dispatches only on a go-ahead**, the user's word to start a task once another reaches a given status. The lead records it and never has to watch for the moment. It's met once the other task has reached that status, even if it went past it between two ticks. It lasts only while the task is ready, so a task sent back to draft and made ready again needs a new word, and dispatch checks it again once the worktree is set up, so a go-ahead withdrawn meanwhile starts nothing.
+
+**A paused project gets nothing new** (see [Pausing](#pausing)): the steps that would start a session are held back, and the ones that only record still run.
 
 ### What the lead hears
-A lead hears, with each message the user sends it, what crew did since the previous one, and what `crew tick` is holding back. It doesn't have to run `crew tick` to find out, or wait to be asked.
 
-```
-crew tick, each thing it did                     → news/<day>.log: the time, the project, the line
-crew set TASK status, crew hand-over, run by a   → news/<day>.log, the same way
-  worker or goal lead
-crew tick, what it held back                     → news/held-back, replaced at the end of each tick
-crew lead --hook (SessionStart, UserPromptSubmit) → the news since the session's previous prompt;
-                                                    its record is news/sessions/<session_id>
-```
+A lead hears, with each message the user sends it, what crew did since the previous one and what `crew tick` is holding back. It doesn't have to run a tick or ask. crew writes a timed line of news for each thing a tick does, and for each status a worker or goal lead sets and each hand-over; each tick also replaces the list of what it held back. A hook on each lead's prompts prints what's new for that session.
 
-- **A session hears nothing from before it started.** Its start (SessionStart) or, failing that, its first prompt only begins its record: the time, and the held-back lines as they are. Each prompt after that hears the lines written since the record's time, then the held-back lines it hasn't been told. Each session keeps its own record, so two leads each hear everything.
-- **No line is missed.** A line is timed and written under `.crew-news.lock`, and a session reads the news and moves its record's time under it too, so no line can land behind a time a session has already passed.
-- **A held-back line is told once while it's held back.** The record keeps the held-back lines the session has been told, and drops one once a tick no longer holds it back. A reason that changes is a new line, so it's told; a task held back again later is told again.
-- **Each lead hears its own scope:** `CREW_PROJECT`, so a lead for one project hears that project and a lead for every project (`all`) hears every one, with each line's project before it, since two projects can have tasks of the same name. A line about every project (a stand-down) reaches every lead.
-- **Only leads hear it.** Workers and goal leads have an empty `CREW_LEAD_FINGERPRINT` (`inWorkerOrGoalLead`), so the hook prints nothing for them. What they do that the lead would want to know, a status they set or a hand-over, is written to the news instead. The lead's own `crew set` isn't: it knows what it did.
-- **What doesn't fit is left out, oldest first.** A hook's output is cut at 10,000 characters (`hookOutputCap`), so the news gets what's left after the hook's other line, and a first line says how many lines were left out and where to read them.
-- **News is this machine's own**, like `logs/`: it isn't ledger, and isn't committed. After a lease moves, the new machine's leads hear only what happened there. `crew tick` removes day files and session records older than 30 days.
+Each session keeps its own record of what it has been told, so two leads each hear everything, and a session hears nothing from before it started. Writing and reading the news take the same lock, so no line lands behind a time a session has already passed. A held-back line is told once while it's held back, and again only if its reason changes or it's held back again later. Each lead hears its own scope, one project or all; only leads hear it, and the lead's own changes aren't news to it. When the news doesn't fit in what Claude Code passes on from a hook, the oldest lines are left out, with a line saying where to read them. News is this machine's own, not part of the ledger: after the lease moves, the new machine's leads hear only what happened there.
 
 ### Goals
-The user hands the crew a goal, a list of items or a column on the project's tracker, and a **goal lead** works through it without them. The interactive lead stays the user's interface to everything, goal leads included.
 
-```
-you ⇄ lead: what the goal is for, where its items come from, what bounds it
-  lead: crew goal new "<title>" → the user's words into the goal file's Goal → your go-ahead
-        crew goal start GOAL
-          ├─ detached checkout ~/agent-work/<p>/_goal-<id> at origin/<default> (plain git, like the gardener's)
-          └─ claude --name crew-<p>-goal-<id> --add-dir <home> --bg --agent goal-lead
-               --permission-mode <LEAD_PERMISSION_MODE> --settings "<lead settings without agent, env: project and home>" "<prompt>"
-  goal lead, for every item, in one turn: crew new … --goal GOAL → intake to the brief standard
-        → brief-reviewer → findings settled → crew ready TASK, or parked (draft, with Open questions)
-  crew tick: dispatches the goal's ready tasks, highest priority first, as MAX_WORKERS / the goal's max_in_flight allow;
-             resumes the goal lead (crew goal followup) with the user's notes, its workers' questions and its spikes' reports;
-             closes the goal (crew goal done) once every task is finished
-```
+The user hands the crew a **goal**, a list of items or a column on the project's tracker, and a **goal lead** works through it without them. The lead stays the user's interface to everything, goal leads included. The user and the lead agree what the goal is for, where its items come from and what bounds it; the lead writes the user's words into a goal file, and on their go-ahead starts the goal lead as a background session in a checkout of its own.
 
-- **A goal is a ledger file**, `projects/<p>/goals/NNN-<slug>.md`, with flat front matter (`status`: `draft`, `running`, `done` or `abandoned`; the goal lead's `checkout`, `lead_name`, `lead_job`, `lead_session` and `lead_fingerprint`; `unsent_notes`; `max_in_flight`) and the sections Goal (the user's words, quoted, including where the items come from), Items (each one with its task, written by the goal lead), Decisions and Log. Like a task file, it is the goal lead's record, and the session can be replaced.
-- **A task belongs to a goal through its `goal:` key**, set by `crew new --goal`. `crew status` lists each goal with its tasks under it, grouped by where they stand: in flight; next, numbered in the order `crew tick` dispatches them (`sortForDispatch`); waiting on other tasks, with `after <tasks>`, in the order they can run (`inRunOrder`): each row after every row holding a task one of its own waits for (when two rows wait for each other, by what their top tasks wait for), and otherwise in dispatch order; drafts with open questions, under `parked`; and the other drafts, under `planning`. A goal that isn't running lists its ready tasks under `ready`, unnumbered.
-- **Parked is a task state, not a goal one.** The goal lead parks an item by leaving its task in `draft` and asking its question with `crew ask`, so the rest of the goal carries on. The user answers through the lead, which records the answer in the task, settles the question with `crew answer` and passes it on with `crew goal note`.
-- **The goal lead is told only what's new.** `crew goal note` records the user's words under the goal's Decisions and counts them in `unsent_notes`. A goal task's worker that asks something is found from its Open questions (not the `@login` lines `crew feedback` writes for collaborators); `questions_routed`, a checksum of the questions last sent, keeps one the goal lead handed on to the user (`crew hand-on`, which leaves its item as it was) from being sent again, and a `routed` record for each question sent says which ones the goal lead has had. A done spike's report is sent once too, with its answer and the draft it informs, and `report_sent` records it. `crew goal followup` sends all three, once the goal lead is free, and resets them.
-- **The goal lead works one turn per input** and never polls (its prompt, and `disallowedTools` without `ScheduleWakeup` or cron). Every turn starts in a freshly fetched checkout. It doesn't count toward `MAX_WORKERS`, which caps workers: what it produces is capped where it reaches the user, by the goal's `max_in_flight`.
-- **Dispatches wait, saying why.** `dispatchChecks` refuses with exit 4 (`notYet`) when a task only has to wait: a paused project (checked first), a goal or go-ahead that no longer lets tick dispatch it (with `--tick`, which tick passes, since either can change while the worktree is set up), a dependency that isn't merged or done yet (`pendingDeps`), a cap, or a stacked parent that hasn't pushed. It counts the caps only once the dependencies are through, since counting the workers running asks `claude agents`. `crew tick` leaves out paused projects' tasks, skips a task with pending dependencies without running `crew dispatch` for it, and holds back the rest of exit 4 with the reason `crew dispatch` gave (the last line it printed, after `crew: `); it tries them all again next tick, and the leads hear each reason (see [What the lead hears](#what-the-lead-hears)). Any other refusal is a warning.
-- **A wait can cross projects.** An entry of `depends_on` or `go_ahead` that starts `<project>/`, where project is a project's name, names a task in that project (`waitedOn`); any other entry names one in the task's own project, so a project crew doesn't know matches nothing, as an own-project name that matches nothing does. crew holds and releases the task the same way either way. Wherever it shows another project's task, it names it with its project (`namedFrom`), and the task waited on names, in its own project's status, the tasks elsewhere that wait on it until they're dispatched: `<project>/<task> waits on it` and `go-ahead for <project>/<task> once it's <status>`. Stacking never crosses projects: a parent is found among the project's own branches.
-- **`crew status` shows what holds dispatch back**, from the same `pendingDeps`, `workerSlots`, `goalSlots` and `sortForDispatch`, so the two agree on dependencies, caps and order. It counts the caps once for each project and goal, not for each task. A cap set to something that isn't a whole number shows as `?`, with the error on that project's or goal's line. Each note means one thing:
-  - `after <tasks>`: the dependencies that haven't merged, less any that another of them, or the task's stack parent, waits for too (`dependencies.next`); `crew tick`'s held-back news names the same ones. An abandoned one is always named, `<task> (abandoned)`, since it never will. A stacked task's abandoned parent counts, whether it's in `depends_on` or only the `base`.
-  - `on <parent>`: a ready task whose parent is in flight. It can go once the parent's branch is on origin, which status can't see. When the task's own parent has merged, the parent named is the first task down the stack that hasn't (`liveParent`), since that's where `crew dispatch` puts the task.
-  - `full` on a goal's line: the goal is at its `max_in_flight`.
-  - `full` on the `workers running` line: no project has a worker slot free. A project may set its own `MAX_WORKERS`, higher or lower, so each full project's line says `workers full` with its own limit.
-  - `go-ahead once <task> is <status>`: a ready task outside a goal that `crew tick` dispatches once that task gets there, and `go-ahead met: <task> reached <status>` once it has: the next tick dispatches it, as its caps allow. `go-ahead never met: <task> abandoned`, with `dispatch by hand`, when the task it waits on was abandoned.
-  - `dispatch by hand`: a ready task no running or draft goal, and no go-ahead, will dispatch. `goal <id> full` beside it means a done or abandoned goal's cap still holds it; a bad cap on that goal is said there too, since status doesn't list the goal.
-  - `N to learn; <spike> <status>, …` on a draft: its open items still to learn, from its records, and the spikes that inform it. `informs <draft>` on a spike.
-  - `N draft(s)`: drafts outside a goal with no open questions and nothing to learn (no open item, every spike finished), counted rather than listed.
-  - `automated review off` on a task: the lead's choice at intake (`auto_review`). Its other choices, `model` and `effort`, have columns of their own.
-  - `paused (crew resume --project <p>)` on a project's line: nothing dispatches for it, whatever its groups say, until it's resumed. `interrupted by a pause` on a task: the pause cut its worker's turn short, and `crew tick` tells it to carry on once the project is resumed.
-  - Status lists a project's next tasks even when it isn't cloned here, though `crew tick` dispatches only projects cloned on its machine.
-- **Ending a goal** (`crew goal done` or `abandon`) stops and removes the goal lead, any background process still running in its checkout, and the checkout, and leaves the tasks alone. A note to a done goal reopens it, for items added later. The ready tasks of an abandoned goal are the lead's to dispatch.
-- **Items come from wherever the goal says.** If that's an external tracker, the goal lead reads it with the tools its session has and changes nothing there. How to reach a project's tracker belongs in that project's `AGENTS.md`, never in this repo.
+Like a task file, the goal file is the goal lead's record, so the session can be replaced. The goal lead does the lead's intake for every item, to the same standard, brief review included, and marks each task ready. An item it can't settle with confidence it parks: it leaves the task a draft with a question for the user, and the rest of the goal carries on. `crew tick` dispatches the goal's ready tasks as the caps allow, and resumes the goal lead, once it's free, with what's new: the user's notes, its workers' questions, its spikes' conclusions. Each is sent once, and a question the goal lead handed on to the user isn't sent to it again. The goal lead works one turn per input and never polls. It doesn't count toward the cap on workers; what it produces is capped where it reaches the user, by the goal's cap on work in flight. When every task is finished, crew closes the goal; ending a goal stops its goal lead and removes its checkout, and leaves its tasks alone. A note to a done goal reopens it, and an abandoned goal's ready tasks are the lead's to dispatch.
+
+A task can wait on another in a different project, for a dependency or a go-ahead, and crew holds and releases it the same way. Stacks never cross projects. `crew status` works out what holds each task back with the same code the tick dispatches with, so the two agree on dependencies, caps and order.
+
+Items come from wherever the goal says. From an external tracker, the goal lead reads them with the tools its session has and changes nothing there; how to reach a project's tracker belongs in that project's own instructions, never in crew.
 
 ### Gardener
-`crew gardener [--all|--project P]` runs two agents over each project, one after the other. Each has a cursor of its own, so one failing doesn't hold back the other. It exits non-zero if any run fails.
 
-1. Fetches the default branch and moves `_gardener` to `origin/<default>`. This checkout always uses plain `git worktree`, whatever `WORKTREE_TOOL` says: both agents only read, so they don't need the project's per-worktree setup.
-2. **The gardener** (`reviewCommits`): sets the review range to `gardener.last..HEAD`. On the first run it starts from the commit before `GARDENER_LOOKBACK`. With no new commits, it starts no session.
-3. **The misses agent** (`sortMisses`, `tasksToSort`): picks the project's merged tasks whose merge (the Log's, `mergedAt`) is after the time in `misses.last` and that have a comment of the user's after an automated review (`Task.CommentsAfterReview`). On the first run it starts from the date of the default branch's newest commit before `GARDENER_LOOKBACK`. A task merged in the current minute waits for the next run, so one synced later in that minute can't tie with the cursor. With no tasks, it starts no session.
-4. Each runs `claude -p --add-dir <home> --agent <gardener|misses> --permission-mode acceptEdits --permission-prompts none --max-turns … --settings "<gardener settings, env: project and home>" "<prompt>"` (`runAgent`), writing its output to `logs/`. The misses agent's prompt lists the task files, and under each the comments to sort (`tasksToSort`), so the agent doesn't pick them again.
-5. On success, each updates its cursor and commits (`advance`): `gardener.last` to the head it reviewed, `misses.last` to the newest merge time it read.
+Once a week a timer runs two agents over each project, one after the other, each from where it last stopped, so one failing doesn't hold back the other. The **gardener** reads the commits that reached the default branch since its last run, whoever made them, and turns what it finds into at most three refactor proposals. The **misses agent** reads the user's comments on merged PRs that automated review had already been through, each named in its prompt so it doesn't sort one twice, sorts each as a miss or not, and proposes a fix at the source: the repo's instructions, a lint rule, the user's taste file or crew's review rubric. Both read a checkout of the default branch made with plain git, since they only read and don't need the project's worktree setup. Neither starts a session when there's nothing new, and each moves its mark forward only when its run succeeds.
 
 ### Review eval
-`crew review-eval [--project P] [--task T] [--limit N] [--rubric PATH]` reruns the reviewer on code automated review once passed, where the user then found something it missed, and reports which of those misses it finds now. The user runs it by hand after changing the rubric, the reviewer's prompt or its model. crew never starts it: each case costs a review.
 
-1. **The test set** is derived from the ledger, never stored (`evalCases`). For each merged task, each comment the user made in a round after an automated review (`Task.CommentsAfterReview`) is a case, and so is each fix task naming it (`Task.Fixes`), unless abandoned, against the task's last review. A case's ID is the same in every run: `<task>/round-<n>/comment-<id>` (`review-<id>` for a review summary) or `<task>/fix-<fix task>`. A review whose `Range:` line crew can't read gives no case. `--task` keeps one task's cases (a task of the project `--project` names, when it's given), and `--limit N` the first N. A paused project's eval waits (exit 4), and a project runs one eval at a time (`.crew-eval-<p>.lock`): two would move each other's checkout. Before it starts each session, the run checks that the project isn't paused and that the rubric and the installed reviewer still have the hashes it started with (`evalRun.goOn`). If not, it stops for good: the remaining cases are `not run`, and the report says the run was cut short. The hashes catch `crew upgrade`, which replaces both, even when its pause starts and ends inside one review.
-2. **Rerunning a review** (`evalRun.rerun`): `_eval` is a detached checkout (`detachedCheckout`), moved to the review's head. When the clone doesn't have that commit, crew fetches `refs/pull/<n>/head`: a squash-merged PR's commits aren't on the default branch. The range is always the whole PR as it was, `<fork point>..<reviewed head>`, also for a review that read only the commits since an earlier one. Cases on the same review share one rerun, since the reviewer gets the same briefing for each.
-3. **The briefing** (`evalBriefing`) has the skill's first line and four headings (SKILL.md step 3), holding only what existed when the review ran: the Goal's quote, the `(user)` Decisions dated before the review's day (a decision has no time), the user's comments in rounds before the review, and the range's commits. The PR's text isn't recorded as it was then, so it's left out. Nothing later goes in: it could hold the miss itself.
-4. The reviewer runs as `claude -p --agent reviewer --add-dir <run's log dir> --add-dir <rubric's dir> --permission-mode auto --permission-prompts none --settings config/readonly-settings.json "<SKILL.md step 4's prompt>"` in `_eval`: in auto mode, as it does under a worker, with the read-only `allow` list.
-5. **The judge** (`judge`, `parseJudgement`) is `claude -p --tools "" --permission-prompts none "<prompt>"`, run in the temp directory, away from any repo's CLAUDE.md. Its prompt holds the miss (an inline comment after its place, ``On `a.go:3`: …``), the brief and what the user had said before the review (`briefBefore`: the Goal's objective and the task's Context, Acceptance criteria and Out of scope, with an older brief's Structure, Plan and Constraints, which the reviewer's briefing leaves out, then the briefing's request, decisions and comments) and the report, and asks for `found`, `missed` or `not a review finding` on the first line (the kinds in `notAFinding`, which are `agents/misses.md`'s not-a-miss items), then the finding that matches. The reviewer never sees the miss. A case whose rerun or judgement failed is `not run`, and counts in neither total.
-6. **The report** goes to `projects/<p>/review-eval/<YYYY-MM-DD-HHMMSS>.md` and is committed (`evalRun.record`): what the run tested with (the rubric's and the installed reviewer's paths with a short hash of each, `claude --version`, and the `--task`/`--limit` that narrowed it, or `all`, then why it was cut short, if it was), the totals (found, of found and missed), a comparison with the project's newest earlier full run (`lastFullEval`: a narrowed run is a trial, and a cut-short run or one that judged nothing is partial, so neither is ever the baseline) on the cases both judged (`compareEvals`: now found, now missed, new cases, and which of the three changed), and a line per case. Totals alone wouldn't compare: the test set grows as tasks merge. What each session was given and said is in `logs/review-eval-<p>-<time>/`, which the report names.
+`crew review-eval` reruns the reviewer on code automated review once passed and the user then found something in, and reports which of those misses it finds now. The user runs it by hand after changing the rubric, the reviewer's instructions or its model; crew never starts it, since each case costs a review.
+
+The test set is derived from the ledger each time, never stored: each comment the user made after an automated review on a merged task, and each fix that names that task, is a case. Each case's review is rerun at the head it reviewed, from a briefing that holds only what existed when it ran, since anything later could hold the miss itself. The PR's description isn't kept as it was then, so the briefing leaves it out. A separate judge, with no tools and away from any repo, reads the miss and the reviewer's report and says whether it was found. The report compares the run with the project's last full run on the cases both judged, since the set grows as tasks merge and totals alone wouldn't compare. A run stops if the project is paused, or the rubric or the reviewer changes under it, which catches an upgrade even when its pause starts and ends inside one review.
 
 ### Proposals
-A proposal is an idea worth keeping that isn't ready to be a task: a gardener refactor, a misses agent's fix at the source, or something the user, a lead or a worker wants written down. `crew status` shows only how many are open, so they don't look like work in progress.
 
-- **One shape for every source.** Each is a file from `templates/proposal.md`. Its `source` says who wrote it: `gardener`, `misses`, `user`, `lead` or `worker:<task id>`. `revisit_when`, optional, is the condition that makes it worth acting on.
-- **`crew propose "<title>" [--why TEXT] [--revisit-when TEXT] [--source S]`** writes one from a title and a paragraph (under Why it matters), with `source: lead` by default and the evidence sections left empty. A `worker:` source must name one task of the project; crew records its full ID.
-- **`crew proposals [--any-status] [--all|--project P]`** lists the open ones, or all of them with `--any-status` (for P, the default project, or every project), with their source, and `revisit_when` on a line below. The lead runs it at intake and raises any whose title or `revisit_when` touches the task.
-- **`crew promote`** turns an `open` or `deferred` proposal into a draft task. The task's Context names the proposal and who wrote it, its `revisit_when`, and whichever of Why it matters, Proposal and First step have text (`Proposal.TaskContext`).
-- **An accepted proposal stays with its task.** `crew set` given a proposal's file runs the proposal's check (`Proposal.CheckSet`) and none of a task's: once it's `accepted` with a `task`, it refuses a new or empty `task` and any other status, so a promoted proposal can't quietly lose the task it became. `crew` can't tell a lead from a worker, so this catches mistakes rather than locking the file: the lead repairs a wrong link by editing the front matter by hand.
+A **proposal** is an idea worth keeping that isn't a task yet: a gardener refactor, a misses agent's fix at the source, or anything the user, a lead or a worker wants written down. Every source writes the same shape, naming who wrote it and, optionally, the condition that would make it worth acting on. `crew status` only counts them, so they don't look like work in progress. The lead reads the open ones at intake and raises any that touch the task. Promoting one makes a draft task whose context says where the idea came from; a proposal accepted for a task stays linked to it, so it can't quietly lose the task it became. crew can't tell a lead from a worker, so that check catches mistakes rather than locks the file.
 
 ### Project memory
-A project's memory is `projects/<p>/memory.md`: durable facts about the project that the user approved and every agent working on it should know, mostly settled domain decisions that outlive their task and private working facts collaborators shouldn't see. It isn't status, work, the repo's conventions (AGENTS.md) or the user's taste (`~/.claude/CLAUDE.md`). Claude Code's auto memory can't do this job: it's per repository, so the lead and brief-reviewer, which run outside every repo, never see it, and nobody reviews what goes in.
 
-```
-any agent: crew remember "<fact>" --why "<reason>" --source S
-  → a suggested record in memory-suggestions.records.jsonl; prints its ID   crew status counts it
-lead ⇄ user: keep it? (crew show memory-suggestions: - [ ] <id> **<fact>** <reason>. (<source>, <date>))
-             → the text after the ID, unchanged, into memory.md, then crew keep <id>;
-             or crew decline <id> --why "<reason>"
-session start, resume, clear, compaction: SessionStart hook → crew memory --hook
-             → the memory of CREW_PROJECT, into the session's context
-```
+A project's **memory** is a file in the ledger of durable facts about the project that the user approved and every agent working on it should know: mostly settled domain decisions that outlive their task, and private facts collaborators shouldn't see. It isn't status, work, the repo's conventions or the user's taste. Claude Code's own memory can't do this job: it's kept per repository, so the lead and the brief reviewer, which run outside every repo, would never see it, and nobody reviews what goes into it.
 
-- **Agents suggest, the user approves.** Only the lead writes `memory.md`, on the user's say-so; `crew guard` blocks the worker and gardener roles from editing it. Everyone else suggests with `crew remember`, whose `--source` is checked by `ledgerSource`, as for proposals.
-- **Every agent loads the whole file**, mechanically. A SessionStart hook with no matcher, in `lead/.claude/settings.json` (so goal leads too), `config/worker-settings.json` and `config/gardener-settings.json`, runs `crew memory --hook`, and Claude Code adds its stdout to the session's context. It runs again at every resume, clear, fork and compaction, so a session gets the memory as it is at that moment; a change made since reaches it at the next one. Launch-prompt lines would load only if the agent obeyed, and `--append-system-prompt-file` would keep a resumed session on its old copy.
-- **The hook prints the memory of `CREW_PROJECT`**, after a line naming the file and the rule for weighing it (`memoryRule`, the only place that rule is written). It prints nothing for no project or `all`, so a lead started for every project, and brief-reviewer (a subagent gets no SessionStart), run `crew memory --project <p>` instead, as their prompts say. It always exits 0.
-- **casual-observer gets none**, on purpose: its value is the read of a teammate who knows little. `crew observe` runs it with `readonly-settings.json`, which has no hooks, and without `CREW_PROJECT`.
-- **The whole file is loaded**, and Claude Code passes on at most 10,000 characters of a hook's output, so the lead keeps `memory.md` under 9,000. Past the cap, Claude Code would replace the output with a 2,000-character preview and a file path, without asking the agent to read it, so `crew memory --hook` prints its header and an instruction to read the file instead (`hookOutputCap`). Loading an index and fetching entries on demand is the next step once a memory nears that.
+Agents suggest facts with `crew remember`; the lead asks the user, and only the lead writes the file, on their say-so. Every session loads the whole file through a hook that runs at its start, resume and compaction, so it always has the memory as it is then; an instruction in a launch prompt would load only if the agent obeyed it, and a file passed as the system prompt would leave a resumed session on its old copy. A lead for every project has no one project's memory to load, and the brief reviewer, a subagent, gets no session-start hook, so both read a project's memory with a command instead, as their instructions say. The casual observer gets none on purpose: its value is the read of a teammate who knows little. The file is kept under what Claude Code passes on from a hook; past that, the hook tells the agent to read the file.
 
 ### MCP servers for one project
-A project's MCP servers, a tracker say, go in `projects/<p>/mcp.json`, the same shape as a repo's `.mcp.json`. A repo's `.mcp.json` doesn't fit: collaborators see it, and the lead, which doesn't run in the repo, never reads it. User scope doesn't either: it reaches every session in every project.
 
-```
-projects/<p>/mcp.json  (committed; a secret only as ${NAME}, a setting from the project's settings files, local.env for a secret)
-  → projects/<p>/mcp.local.json   each server named <p>_<server>, ${NAME}s filled in
-       → workers and goal leads of <p>: claude --mcp-config <it>   (rebuilt before every launch, resumes too)
-  → lead/.mcp.json                every project's mcp.local.json servers
-       → every lead, as the servers of its folder, approved by enableAllProjectMcpServers
-       → a lead for Q: --settings {"disabledMcpjsonServers": [every server not in Q's mcp.local.json]}
-```
+A project's own MCP servers, its tracker say, go in a file in the project's folder in the ledger. The repo's own MCP config doesn't fit, since collaborators see it and the lead, which doesn't run in the repo, never reads it; nor does the user's, which reaches every session in every project.
 
-- **crew fills in the values,** not Claude Code, so the rule is the same for every kind of session and no secret goes in a session's environment or on a command line. A value comes only from crew's settings, not the environment, so a worker the timer dispatches gets what one dispatched from your shell gets, as long as `local.env` holds the value itself: a `$VAR` in a settings file is still read from the environment.
-- **Names are `<project>_<server>`** in both generated files. A project's name is `[a-z0-9-]`, so names can't clash between projects. A repo's own `.mcp.json` could still use such a name, which the prefix makes unlikely but doesn't prevent. One permission rule or `AGENTS.md` line works in every kind of session.
-- **A resume takes no flags,** so a resumed worker keeps the `--mcp-config` path it started with. `launchSession` rebuilds the file first, so it's current. Every worker and goal lead starts with the path, whether or not its project has an `mcp.json` yet, so one added later reaches sessions already running. Generated files are never deleted: a project that drops its `mcp.json` gets one with no servers, which a resumed session can still load.
-- **A lead for one project switches the others off** by exact name, from its own project's `mcp.local.json`, never by parsing names. It reads `lead/.mcp.json` as it is on disk, the file the session loads, so a server the last sync left there is switched off too. Leads get their servers from a file in `lead/`. The fallback, if `disabledMcpjsonServers` doesn't work as assumed, is a lead folder per project.
-- **Keeping it current:** `crew tick` runs `crew mcp sync`. `crew install` and `crew lead` call the same code, `crew lead` before it starts. Building one project's file, as a dispatch does, never reads another project's.
-- **A broken `mcp.json`** stops its project's dispatches and followups before anything starts, with an error naming the file and the setting, and `crew doctor` reports it. `crew mcp sync` reports it and leaves that project's `mcp.local.json` as it was.
+crew fills in each server's secrets from the project's settings, never from the environment, so a worker the timer starts gets what one started from the user's shell gets, and no secret goes on a command line. It names each server for its project, so names can't clash between projects and one permission rule works in every kind of session. It rebuilds the project's file before every launch, resumes included, and passes it to every worker and goal lead whether or not the project has servers yet, so one added later reaches sessions already running; a project that drops its servers gets an empty file, which a resumed session can still load. Leads load every project's servers from their own folder, and a lead for one project switches the others off by name. A project whose config is broken has its launches refused, naming the file, and holds up no other project.
 
 ### Public and private repos
-```
-public crew repo (code, no state)
-  └─ git clone → ~/crew; crew setup
-       ├─ origin → upstream, its push URL DISABLED: a ledger can never reach the public repo
-       ├─ gh repo create <login>/crew --private --source . --remote origin
-       ├─ config/crew.env from templates/crew.env → commit → push
-       └─ crew host up (below)
-another machine of the person's: git clone <their private repo> ~/crew; crew host up [--take]
-```
+
+crew's code is a public repo with no state in it. `crew setup` clones it into a crew home, turns off pushing to it, so a ledger can never reach the public repo, creates the person's private repo as the home's origin, commits their settings there and claims the lease. Another of the person's machines clones the private repo and claims the lease when it takes over.
 
 ### Hosting and failover
 
-**Claiming the lease** (`crew host up [--take]`):
-1. `crew install`.
-2. Pull, write this machine's name in `host`, commit, push. A rejected push means another machine moved first: drop the claim and look again. Without `--take`, a lease another machine holds is refused.
-3. Clone each project this machine has no clone of into `$WORK_ROOT/<p>/repo`, and record it in `local.env`.
-4. If `$WORK_ROOT` isn't trusted yet, open Claude Code there for the user to accept the trust dialog (`trustWorkRoot`), since workers' background sessions can't show it. crew catches Ctrl+C and hangup until `claude` exits, so leaving it any way goes on to step 5. Without a terminal, `crew doctor` says how.
-5. Enable the services (`crewServices`: `crew-tick.timer` and `crew-gardener.timer`, or on a Mac the jobs `crew-tick` and `crew-gardener`), and run `crew doctor`.
+One machine runs the crew at a time (principle 8). Claiming the lease means installing crew, writing this machine's name into the home's host file and pushing it; a rejected push means another machine moved first, so the claim is dropped. A lease another machine holds is taken only on purpose. The new machine then clones each project it lacks, has the user accept Claude Code's trust prompt for the work folder, since background sessions can't show it, and turns on its timers.
 
-**Holding it:** every change takes `lock`, which runs `requireHost`: `host` must name this machine, and `.crew-lease-lost` must not exist. Every ledger commit starts a background push (`pushSoon`).
+Every change to the ledger checks that this machine holds the lease, and every commit pushes in the background. When another machine takes the lease, this one's next push is rejected, and from then on it refuses every change. Its next tick stands down: it stops its sessions, keeps on a branch of its own whatever origin lacks, resets the home to origin, and turns its timers off last, so a stand-down that fails on the way is tried again by the next tick. On the new machine, a task in progress whose worker and worktree aren't there gets a fresh worker, and its worktree is made again from its pushed branch, or from its base if it never pushed. Handing over on purpose is refused while a task has unpushed commits; then it stops everything, pushes, and empties the lease, so the next machine needs no force.
 
-**Losing it** (another machine ran `crew host up --take`):
-1. This machine's next background push is rejected, finds origin's `host` names the other machine, and creates `.crew-lease-lost`. From then on this machine refuses every change.
-2. Its next `crew tick` fetches, sees the same, and stands down: its `crew-*` sessions stopped, what origin lacks kept on a branch `lost/<host>-<time>`, the home reset to origin, and its services off. That removes `.crew-lease-lost`, as a later `crew host up` would. The services go off last, so a stand-down that fails on the way leaves the tick on, and the next tick tries again.
-
-**Carrying on, on the new machine:** its `crew tick` gives a working task whose worker and worktree aren't there a fresh worker (`movedHere`, `crew followup --fresh`). `crew followup` and `crew restack` recreate a missing worktree from `origin/<branch>`, or start over from `origin/<base>` when the branch was never pushed.
-
-**Handing over on purpose** (`crew host down [--force]`): refused while a task worktree has unpushed commits; then the services off, sessions stopped, the ledger pushed, and an empty `host` pushed. `crew host up` on the next machine needs no `--take`.
-
-
-- **Losing a machine loses little:** the ledger is pushed seconds after each change, and workers push their branch after every commit. Session transcripts stay on the old machine, which is why a moved task gets a fresh worker: principle 3 already lets any worker be replaced.
+Losing a machine loses little: the ledger is pushed seconds after each change, and workers push their branch after every commit. Session transcripts stay behind, which is why a moved task gets a fresh worker (principle 3).
 
 ### Pausing
-```
-crew pause [--project P|--all] [--force]
-  lock → projects/<p>/paused (by: crew pause, at, host), unless a pause other than crew upgrade's is there
-       → busySessions: the projects' workers and goal leads mid-turn → interrupted: <time> on the file of each
-         whose task or goal isn't finished
-       → commit → unlock
-  wrap-up: up to WRAP_UP_SECONDS (180, one tick), polling claude agents; then, under the lock, claude stop
-           on any still mid-turn whose project is still paused, logged "stopped by crew pause before it ended
-           its turn". Idle sessions are left as they are. A session that won't stop is named, and the pause exits 1
-  --force: claude stop on every open worker and goal lead the projects' files record, busy or idle, finished
-           or not, logged "stopped by crew pause --force"; then ends what closed ones left running in the
-           background in their worktrees and checkouts (endBackgroundWork)
-  every stop also ends the background processes in the session's worktree or checkout (stopProcessesIn), and
-  sets interrupted on its file unless its task or goal is finished
-  each worker's and goal lead's PostToolUse hook, crew pause --hook: CREW_PROJECT is paused → "record where you are, end your turn",
-  and interrupted on the session's own file (markInterrupted, by the session_id on its input)
-crew resume [--project P|--all]
-  lock → remove the marks → commit; the next crew tick follows up each file with interrupted
-```
 
-- **The mark is in the ledger**, so it's committed, pushed, and holds on whichever machine runs the crew. `Project.Paused` and `Project.PausedBy` are the only readers. `by` is for code to read: a pause leaves another's mark alone, except one `crew upgrade` wrote, and the upgrade lifts only a mark it wrote, so the user's pause outlasts an upgrade.
-- **Nothing starts a session for a paused project.** `crew dispatch` (once it takes the lock, and in `dispatchChecks`), `crew followup`, `crew restack`, `crew nudge`, `crew goal start` and `crew goal followup` refuse with exit 4 (`refuseIfPaused`), before their first side effect and again under the ledger lock, so a pause written in between holds. `launchSession` doesn't check: it runs after its callers' side effects, too late to hold them back. `crew gardener` skips the project. `crew review-eval` refuses with exit 4 before it starts, and checks again before each session it starts. The user's interactive leads are untouched.
-- **Interrupted work carries on.** `interrupted` is set before the wait, so a pause cut short (Ctrl-C, a Bash timeout) still records it. A session the pause stops gets it too, busy or idle: an idle one may have been waiting on a background review, which the stop ends. `crew followup` and `crew goal followup` deliver it ("crew was paused while you were working…", `carryOn`) and clear it once the session has started, the way `crew followup` owns `last_round_sent`. `crew tick` only reads it. A session started before its settings had the hook starts fresh (its fingerprint changed) and rebuilds from its file.
-- **The hook is added by `addPauseHook`**, not listed in a settings file, so only workers and goal leads get it. A lead running `crew pause` would otherwise be told to stop itself. The gardener doesn't get it either: it has no file to note where it stopped, and `crew gardener` would take an early end for a finished review and move `gardener.last` past what it didn't read. A gardener run that started before the pause runs to its end. Until the project is paused, the hook reads only `CREW_PROJECT` and the mark, since it runs after every tool call. Once it is, the hook also finds its session's file by the `session_id` on its input and marks it interrupted, once: a session idle when the pause began can start a turn later, when a background review reports back, and nothing else would record that it was cut short.
-- **The wait holds no lock**, so workers can `crew log` where they stopped while it runs. The stop holds it, and stops only the sessions whose project is still paused, so a `crew resume` during the wait lets them go on, and no followup can start one between the check and the stop. `stopJobs` stops them together, with one 10-second wait, and `stopProcessesIn` then ends their background processes with one more, to keep that hold short.
-- **A failed `claude agents` is never read as nothing running** (`listAgents`, where `agents` gives an empty list): the pause fails before it writes anything, a failed poll in the wait counts for nothing, and a job counts as stopped only once it's listed closed or not at all.
+`crew pause` stops new work on a project, or on every one, without losing work in progress. Its mark is in the ledger, so it's pushed and holds on whichever machine runs the crew. Nothing starts a session for a paused project: every command that would checks before its first side effect and again under the ledger lock, so a pause written in between still holds. The gardener skips the project, and a review eval waits. The user's own lead sessions are untouched.
+
+A worker or goal lead in the middle of a turn is marked interrupted, and a hook that runs after each of its tool calls tells it to record where it is and end its turn. A session is marked interrupted before the wait, so a pause cut short still records it; so is one the pause stops while idle, since it may have been waiting on a background review that the stop ends. After a wrap-up time of about one tick, crew stops any still at work; forcing the pause stops them all at once. Stopping a session also ends the background processes it left in its worktree. The wait holds no lock, so workers can write where they stopped, and the stop takes the lock and stops only sessions whose project is still paused, so a resume during the wait lets them carry on. A failed listing of Claude Code's sessions is never read as nothing running. When the project resumes, the next tick tells each interrupted session to carry on.
+
+Only workers and goal leads get the hook. A lead that ran the pause would be told to stop itself, and the gardener has nowhere to record where it stopped, so an early end would look like a finished review and move its mark past what it didn't read. A pause made by an upgrade is marked as the upgrade's, and the upgrade lifts only its own, so the user's pause outlasts an upgrade.
 
 ### Upgrading
-```
-crew upgrade [--yes]
-               .crew-upgrade.lock, held to the end; a second upgrade refuses at once
-               → lock (the host only) → refuse a dirty home
-               → the newest v<version> tag upstream has (git ls-remote --tags upstream) → unlock
-               → CREW_VERSION=<version> bin/crew version: the launcher downloads that release's binary;
-                 if it can't (the release may still be building), refuse, with nothing changed
-               → confirmUpgrade: the versions, the sessions mid-turn (busySessions), what happens to them;
-                 then the y/N prompt on a terminal, or --yes; without either, refuse, with nothing changed
-               → unless HEAD has the tag already (a run that stopped after its merge), pauseAndMerge:
-                 pause every project, by: crew upgrade (see Pausing): the wait holds no lock
-                 → lock → refuse a dirty home or a newer tag → git fetch upstream tag v<version>
-                   → stillPaused: refuse a project resumed or added during the wait, or a session mid-turn
-                     (one that woke during it)
-                 → git merge --no-edit v<version> → unlock
-                 a refusal lifts this run's marks, not an earlier run's; a conflict (only the person's own edits to crew's files can
-                 conflict) stops with the merge left in progress, the crew still paused
-               → the new version's bin/crew install (--yes with --yes); a failure stops, the crew still paused
-               → resume the projects whose mark says crew upgrade
-               → remove the other versions' binaries from bin/release/
-```
 
-- **The upgrade pauses the crew**, so no worker or goal lead is mid-turn when the release is merged. A session that wakes during the install isn't caught: the install takes seconds. It's what `crew upgrade` always does, behind a yes: the user chose a confirmation over an option to wrap up or a refusal while sessions work. A lead runs it once without `--yes` to get the text to show the user, then again with `--yes` on their go-ahead.
-- **The upgrade knows its pause by the mark**, not by memory: it lifts every mark whose `by` is `crew upgrade`, so a run cut short (Ctrl-C, a closed terminal, a lead's Bash timeout) leaves marks the next one lifts. A project the user paused keeps its own mark. A failure before the merge lifts the pause it made, but not marks an earlier run left, whose release may be merged and not installed. Once the merge has begun, the crew stays paused until the release is installed and the ledger migrated (`runNewVersion` runs the new version's `crew install`, then its `crew migrate`): after a conflict git takes no ledger commit until the merge is settled, and after a failed install the sessions would resume on a half-installed release. `crew upgrade` run again then finds the tag in HEAD, so it pauses nothing, installs, and lifts the marks.
+A home moves only from release to release, so its agents' instructions and its binary always come from the same version. `crew upgrade` finds the newest release, fetches its binary first, refusing with nothing changed if the release isn't built yet, and asks the user to confirm, saying which sessions are mid-turn: the user chose a confirmation over refusing, or offering to wrap up, while sessions work. Then it pauses every project, so no session is mid-turn when the new version is merged, merges the release, installs it and migrates the ledger, and resumes the projects it paused. It knows its pause by the mark, not by memory, so marks a run cut short leaves are lifted by the next run. Once the merge has begun, the crew stays paused until the release is installed and the ledger migrated: after a conflict, git takes no ledger commit until the merge is settled, and sessions resumed on a half-installed release would act on the wrong instructions. Run again, the upgrade finds the release already merged, installs it and lifts the marks.
 
-A session keeps the agent file and settings it started with, so after an upgrade:
+A session keeps the instructions and settings it started with. So after an upgrade, crew starts a worker or goal lead fresh, not resumed, the next time it has something for one whose instructions or settings changed; it rebuilds from its task or goal file. The user's own lead sessions are theirs, so crew never restarts one: a hook tells the lead its instructions changed, and the lead tells the user to start a new one.
 
-- **Workers and goal leads** start fresh, not resumed, the next time crew has something for them, when their instructions or settings changed (`<prefix>_fingerprint`, see `relaunch`), or a worker's model or effort did (`worker_model`, `worker_effort`). They rebuild from their task or goal file. One whose didn't change keeps its conversation.
-- **A cold worker with a big context starts fresh too** (`coldResume`, in `followup`). Its prompt cache lasts an hour after its last request, so resuming it later writes the whole context to the cache again. Once that context reaches 100k tokens, a fresh worker rebuilding from the task file costs less: on this machine's workers in November 2026, it did in 61 of 70 such rounds, and lost below 100k. crew reads the last request from the session's transcript, by its reply's timestamp rather than the file's, since a session writes other entries after it, and leaves out its subagents' requests, which keep no cache of the session's. A transcript that can't say, because there's none, it holds no request, or a line in it doesn't read (a reply cut off as it was written, say), resumes as before. Goal leads always resume: they don't go through `followup`.
-- **Interactive leads** are the user's sessions, so crew never restarts them. `crew lead` puts `leadFingerprint` in the session's environment as `CREW_LEAD_FINGERPRINT`, and the lead's UserPromptSubmit hook, `crew lead --hook`, prints a line once it differs from the current one, which Claude Code adds to the prompt. The lead tells the user to start a new `lead`. `claude` strips the variable, and `sessionSettings` sets it empty, since a background session takes the environment of whatever started Claude Code's daemon (a lead's own `claude agents`, say). So goal leads, which share the lead's settings, never hear it.
-
-A home moves only from release to release, so its agent prompts and its binary always come from the same one. Releases are made in the public repo: pushing the tag `v<version>` (it must match `VERSION`) runs `.github/workflows/release.yml`. The tagged commit is a bump PR's merge commit, whose push to `main` already started the tests every pull request gets (`test.yml`), so the release waits for that run (`.github/main-checks.sh`) rather than run them again: it fails, naming the run, if that run failed, and runs `test.yml` itself only when `main` has no run on the commit, or only cancelled ones. Once the tests have passed, one way or the other, it builds `crew-Linux-x86_64`, `crew-Linux-aarch64`, `crew-Darwin-arm64` and `crew-Darwin-x86_64` with the version stamped in, and publishes them as the tag's release, titled `crew <version>`, the tag's message as its notes. It refuses a lightweight tag, for which `gh` would publish the commit's message instead. The workflow runs only in the public repo, so a private home that pushes a tag builds nothing.
+Releases are made in the public repo, when the user pushes a version tag on a version bump's merge commit. The release workflow waits for the tests that the push to the default branch already ran on that commit, running them itself only when there's no such run, then builds the binaries for Linux and macOS and publishes them with the tag's message as the notes. A private home that pushes a tag builds nothing.
 
 ## `crew` internals (`cmd/crew/`)
 
