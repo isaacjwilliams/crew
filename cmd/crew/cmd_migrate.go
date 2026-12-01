@@ -398,7 +398,7 @@ func migrateQuestions(t Task, now time.Time) (int, error) {
 	m := newQuestionMigration(now, records, olds)
 	opened := m.openItems(t, log, olds, questions)
 	m.settleRemoved(questions, olds)
-	m.handOn(t, log, questions)
+	m.handOn(log, questions)
 	marked := m.keepRouted(t, ls, withMarkers(ls, olds))
 	if err := t.writeLines(marked); err != nil {
 		return 0, err
@@ -506,17 +506,17 @@ func (m *questionMigration) settleRemoved(questions []Item, olds []oldQuestion) 
 
 // handOn hands a question on to the user for each "For the user:" Log line
 // that crew hand-on didn't write, at the line's time.
-func (m *questionMigration) handOn(t Task, log []logEntry, questions []Item) {
+func (m *questionMigration) handOn(log []logEntry, questions []Item) {
 	for _, h := range unrecordedHandOns(log, questions) {
 		id := m.handOnTarget(h.at)
 		// A lead's note for the user, with no question it could be about, put
-		// something to them all the same: it gets a question of its own,
-		// settled once it's handed on, since no item under Open questions
-		// waits on it.
+		// something to them all the same: it gets a question of its own, put
+		// to the goal lead in the note's words, and settled once it's handed
+		// on, since no item under Open questions waits on it.
 		own := id == ""
 		if own {
 			r := m.next(h.at)
-			r.Question = oldQuestionAsked(t, h.why)
+			r.Question = &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: h.why}
 			id = m.add(r)
 			m.logOnly = append(m.logOnly, id)
 		}

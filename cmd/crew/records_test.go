@@ -1282,7 +1282,8 @@ func TestMigrateQuestionsKeepsAnItemsWholeText(t *testing.T) {
 
 // A draft's question is the lead's, parking it: the goal lead's in a goal.
 // A goal lead's note for the user on a task with no question is a question of
-// its own, handed on and settled, so it isn't left open.
+// its own, put to the goal lead whatever its words start with, then handed on
+// and settled, so it isn't left open.
 func TestMigrateQuestionsOfADraftAndANote(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
 	cases := []struct{ name, file, want string }{
@@ -1291,9 +1292,9 @@ func TestMigrateQuestionsOfADraftAndANote(t *testing.T) {
 		{"a goal's draft", "---\ngoal: 001-g\nstatus: draft\n---\n# A\n\n## Open questions\n- [ ] Should exports page?\n\n## Log\n",
 			"parked by goal-lead for user, 11-30 12:00, open, routed 0: Should exports page?"},
 		{"a note for the user", "---\ngoal: 001-g\nstatus: merged\nquestions_routed:\n---\n# B\n\n## Log\n" +
-			"- 2026-11-10 09:00 — For the user: the release date is theirs.\n- 2026-11-10 09:00 — status → needs-input\n" +
+			"- 2026-11-10 09:00 — For the user: @isaac sets the release date.\n- 2026-11-10 09:00 — status → needs-input\n" +
 			"- 2026-11-10 11:00 — status → working\n",
-			"worker by worker for user, 11-10 09:00, settled: " + putInTheLogOnly + ", routed 0: the release date is theirs."},
+			"worker by worker for user, 11-10 09:00, settled: " + putInTheLogOnly + ", routed 0: @isaac sets the release date."},
 	}
 	for _, c := range cases {
 		answersBefore := lineAnswers(learnTask(t, c.file))
