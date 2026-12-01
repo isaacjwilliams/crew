@@ -666,7 +666,9 @@ func cmdCommit(c *Crew, args []string) error {
 // whatever the call changed in the ledger is committed (and so pushed) at once,
 // as crew's own changes are. Agents often edit the ledger with a script run
 // through Bash, so the hook asks git what changed rather than reading a path
-// from the hook JSON on in.
+// from the hook JSON on in. A call that changed nothing costs one git status,
+// about 4 ms on a home with a few hundred task files, so it can run after every
+// Bash call.
 func (c *Crew) commitHook(in io.Reader) {
 	io.Copy(io.Discard, in)
 	if len(c.ledgerChanges()) == 0 {

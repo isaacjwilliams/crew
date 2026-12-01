@@ -2,7 +2,7 @@
 
 Source for a personal Claude Code agent setup: eight agent profiles (lead, goal-lead, implementer, casual-observer, brief-reviewer, reviewer, gardener, misses), the `pr-review` skill in `.claude/skills/`, the `crew` CLI (Go, in `cmd/crew/`) with its write guard, the `lead` command, fish completions, systemd units and their launchd twins for a Mac, and the lead's settings in `lead/`. This checkout becomes the public repo once the user publishes it. A person's *crew home* (`~/crew`) is a private copy of it, made by `crew setup`, which adds their ledger and pulls new versions from here with `crew upgrade`. Development happens here; a home only takes changes from upstream.
 
-Read `ARCHITECTURE.md` before any structural change. It has the design principles, the flows, and the **Agreements** table of cross-file dependencies. `SETUP.md` is the user-facing guide; `tests/README.md` explains the test harness.
+Read the [design principles](ARCHITECTURE.md#design-principles) before any structural change. The rest of `ARCHITECTURE.md` says how the pieces fit together, the rules a change must keep across files, and the main flows; its [Where things are](ARCHITECTURE.md#where-things-are) says where the code, the docs and the tests keep each command, setting and format, and [Agreements between files](ARCHITECTURE.md#agreements-between-files) how each agreement is kept. `SETUP.md` is the user-facing guide; `tests/README.md` explains the test harness.
 
 ## What crew is for
 
@@ -60,18 +60,17 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - **Services** are `systemd/` units on Linux and `launchd/` plists on a Mac, one plist per `.service`. `services_linux.go` and `services_darwin.go` define the same functions and are the only places crew runs `systemctl` or `launchctl`; callers never branch on the system. A change to a unit needs the same change to its plist: `services_test.go` checks that they agree.
   - Binaries are never committed. A release's workflow builds them (`.github/workflows/release.yml`), and `bin/crew` downloads the one for the home's `VERSION` into the gitignored `bin/release/`.
   - A command returns its refusal as an error: `fail` (exit 1), `notYet` (exit 4, a dispatch that only has to wait; `crew cleanup` also exits 4 (`exitNotYet`) for a task it leaves, which tick reads) or `exitQuietly(code)`. `warn` is for what doesn't stop it.
-- **Operations:** a command that code inside a long-lived crew process (`crew status`'s live view) calls directly is an operation. Follow "Operations" in `ARCHITECTURE.md`'s `crew` internals: on its path, report through `c.warn` and `c.printf`, never `warn` or `fmt.Print`, and return what happened as a value.
+- **Operations:** a command that code inside a long-lived crew process (`crew status`'s live view) calls directly is an operation. Follow the comment at the top of `cmd/crew/operation.go`: on its path, report through `c.warn` and `c.printf`, never `warn` or `fmt.Print`, and return what happened as a value.
 - **`crew tick`** only runs other `crew` commands, each as a process of its own (`step`), so a refusal skips one step and not the rest. Give it new duties as `crew` commands first.
 - **`crew`** has one `cmd…` function per subcommand. A new subcommand goes in a file of its own, `cmd/crew/cmd_<name>.go`, with its tests in `cmd_<name>_test.go`, so two branches that each add one change no line in common. It also needs:
   - an `init` just above its function that adds it with `addCommand` and its `crew help` entry with `addHelp`. The entry's `section` and `order` place it: a section lists its entries by `order`, then by usage. Existing entries are 10 apart, so give it an `order` between those of the two entries it goes between;
-  - its fish completions, in a file of its own, `fish/completions/crew/<name>.fish`, even when it completes nothing: fish offers those files' names as crew's commands;
-  - `ARCHITECTURE.md`.
+  - its fish completions, in a file of its own, `fish/completions/crew/<name>.fish`, even when it completes nothing: fish offers those files' names as crew's commands.
 - **Ledger files:**
   - Front matter stays flat `key: value` (there's no YAML parser).
   - `## Log` stays the last section of task files.
   - A new front-matter key goes in `templates/task.md` and `LEDGER.md`.
   - A status is a value of `Status` or `GoalStatus` in `ledger.go`; a Go test checks they match `LEDGER.md`.
-  - **A new record kind** gets files of its own and changes no shared list, so two branches that each add one merge cleanly (see Records in `ARCHITECTURE.md`'s `crew` internals). It needs:
+  - **A new record kind** gets files of its own and changes no shared list, so two branches that each add one merge cleanly (see the comments at the top of `records.go`). It needs:
     - `cmd/crew/record_<kind>.go`, holding:
       - its payload type, whose doc comment says what the kind means and which command writes it;
       - an `init` that registers it with `registerPayload`, and its `crew show` section with `registerView` if it has one;
@@ -98,9 +97,9 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - Frontmatter field names are exact and camelCase (`disallowedTools`, `initialPrompt`, …). Unknown fields are silently ignored, so check the subagent docs.
 - **`crew install`** must stay safe to re-run.
   - It changes nothing tracked in the home (it writes the gitignored `lead/.claude/settings.local.json`), and backs up anything it replaces or removes to `~/.local/share/agent-crew/backups/`.
-  - It discovers what to ship from the source dirs, so a new file under `agents/`, `fish/`, `systemd/` or `launchd/` is installed automatically, and one you delete is removed on the next run. New files still need a line in the ARCHITECTURE.md layout table.
+  - It discovers what to ship from the source dirs, so a new file under `agents/`, `fish/`, `systemd/` or `launchd/` is installed automatically, and one you delete is removed on the next run.
 - **Ledger commits** (`commit`) take only the state paths (`statePaths`), never the home's code or config.
-- **`--add-dir` is variadic** in the Claude CLI. Never place it immediately before a positional prompt.
+- **`--add-dir` and `--mcp-config` are variadic** in the Claude CLI. Never place either immediately before a positional prompt.
 
 ## When behaviour changes
 
@@ -111,7 +110,7 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - When the bump PR merges, the lead writes the release notes from `.github/release-notes.md`, for the people who run crew: what changed for them, and anything to do before or after upgrading. It checks every claim against the changes the tag will release (`git log <last tag>..<merge sha>`, and the diff), where `<merge sha>` is the full SHA of the bump PR's merge commit. It writes the notes to a file.
   - Then the lead shows the user the notes, so they can read them before tagging, and gives them the commands to run in their clone: `git fetch origin`, `git tag -a v<version> <merge sha> -F <notes file>`, `git push origin v<version>`. When their clone is on another machine, they save the notes there first. Only the user pushes the tag.
 - Update **`plans/review-findings.md`** when your change finishes one of its items: set its state there, in the same PR. "Keeping the list true" in that file says how a spike's item, which has no PR, is marked.
-- Update the **Agreements** table in `ARCHITECTURE.md` if you change anything listed there, and update every side of that agreement.
+- When you change one side of an agreement between files, one no compiler sees (wording one file writes and another matches, a field one writes and another reads), change every other side too. [Agreements between files](ARCHITECTURE.md#agreements-between-files) says how each is kept and found, and how to keep a new one.
 - Update `SETUP.md` for anything the user sees: commands, config keys, workflow.
 - Update `LEDGER.md` for ledger conventions: statuses, keys, layout.
 - Claude Code changes quickly. Before relying on a flag, a frontmatter field or a JSON shape, check https://code.claude.com/docs (for example `sub-agents`, `cli-reference`, `agent-view`, `memory`) or `claude --help`. Keep "Assumptions about outside tools" in `ARCHITECTURE.md` current: add what a change newly assumes of a tool, and drop what crew no longer relies on.

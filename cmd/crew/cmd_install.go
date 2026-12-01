@@ -53,7 +53,7 @@ const minGit = "2.40"
 var linkedCommands = []string{"crew", "lead"}
 
 // addLocalBinToPath is how to put ~/.local/bin on a shell's PATH, for crew
-// install and crew doctor to suggest.
+// install and crew doctor to suggest. crew never edits a shell's startup file.
 const addLocalBinToPath = `add it in your shell's startup file: fish_add_path ~/.local/bin in fish, or export PATH="$HOME/.local/bin:$PATH" in bash or zsh`
 
 // onShellPath: dir is one of the directories on the PATH crew runs with.

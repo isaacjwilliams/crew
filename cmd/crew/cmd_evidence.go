@@ -80,6 +80,7 @@ func cmdEvidence(c *Crew, args []string) error {
 		link := fmt.Sprintf("https://github.com/%s/%s/blob/%s/%s/%s", owner, repo, sha, t.ID(), url.PathEscape(name))
 		if isImage(name) {
 			// GitHub shows a blob page, not the image, unless asked for the raw file.
+			// Not a raw.githubusercontent.com link: those carry a token that expires.
 			fmt.Printf("![%s](%s?raw=true)\n", name, link)
 		} else {
 			fmt.Printf("[%s](%s)\n", name, link)
