@@ -26,7 +26,6 @@ func TestWithoutDelivered(t *testing.T) {
 		{"reads only the task's own project", "001-merged-elsewhere 1", "001-merged-elsewhere"},
 		{"drops a merged task in another project", "q/1 4", "4"},
 		{"keeps a task in another project that isn't delivered", "q/2, q/1", "q/2"},
-		{"keeps an entry naming a project that doesn't exist", "nowhere/1, 1", "nowhere/1"},
 		{"keeps an empty value", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

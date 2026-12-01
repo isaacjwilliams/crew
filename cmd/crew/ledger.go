@@ -888,8 +888,9 @@ func parsePriority(s string) (int, bool) {
 // <that task's ID> <the status>, the ID as <project>/<ID> for a task in another
 // project, and crew tick dispatches the task once it's met.
 type GoAhead struct {
-	After  Task
-	Status Status
+	Waiting Task // the task it dispatches
+	After   Task
+	Status  Status
 }
 
 // newGoAhead is t's go-ahead waiting for after to reach st, or an error when
@@ -907,7 +908,7 @@ func newGoAhead(t, after Task, st Status) (*GoAhead, error) {
 	if !slices.Contains(waits, st) {
 		return nil, fmt.Errorf("a go-ahead can wait for %s to be %s, not '%s'", namedFrom(t, after, after.ID()), orList(waits), st)
 	}
-	return &GoAhead{after, st}, nil
+	return &GoAhead{t, after, st}, nil
 }
 
 // GoAhead is the task's go-ahead, or nil when it has none. A task in a goal
@@ -924,7 +925,11 @@ func (t Task) GoAhead() (*GoAhead, error) {
 	project, id := t.splitEntry(entry)
 	after := Task{Doc{filepath.Join(filepath.Dir(t.projectDir()), project, "tasks", id+".md")}}
 	if !ok || !exists(after.Path) {
-		return nil, fmt.Errorf("go_ahead '%s' isn't a task in this project and a status", v)
+		where := "this project"
+		if project != taskProjectDir(t) {
+			where = project
+		}
+		return nil, fmt.Errorf("go_ahead '%s' isn't a task in %s and a status", v, where)
 	}
 	return newGoAhead(t, after, Status(st))
 }
@@ -942,10 +947,10 @@ func (g GoAhead) Met() bool {
 	return slices.ContainsFunc(g.After.LogEntries(), changedTo(g.Status))
 }
 
-// Value is the go-ahead as t's go_ahead records it: the ID of the task it
-// waits on, named from t's project (namedFrom), and the status.
-func (g GoAhead) Value(t Task) string {
-	return namedFrom(t, g.After, g.After.ID()) + " " + string(g.Status)
+// String is the go-ahead as its task's go_ahead records it: the ID of the task
+// it waits on, named from its task's project (namedFrom), and the status.
+func (g GoAhead) String() string {
+	return namedFrom(g.Waiting, g.After, g.After.ID()) + " " + string(g.Status)
 }
 
 // PRNumber is the number at the end of the task's PR URL.

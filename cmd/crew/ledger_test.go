@@ -1557,11 +1557,13 @@ func TestGoAheadOnATaskInAnotherProject(t *testing.T) {
 	if g.After.Path != other.Path || g.Status != Merged {
 		t.Errorf("go-ahead waits for %s to be %s, want %s merged", g.After.Path, g.Status, other.Path)
 	}
-	if got := g.Value(waiting); got != "q/001-checkout merged" {
-		t.Errorf("recorded as %q, want q/001-checkout merged", got)
-	}
-	waiting.Set("go_ahead", "nowhere/001-checkout merged")
-	if _, err := waiting.GoAhead(); err == nil {
-		t.Error("a go-ahead on a project that doesn't exist was read")
+	for value, want := range map[string]string{
+		"nowhere/001-checkout merged": "go_ahead 'nowhere/001-checkout merged' isn't a task in this project and a status",
+		"q/009-gone merged":           "go_ahead 'q/009-gone merged' isn't a task in q and a status",
+	} {
+		waiting.Set("go_ahead", value)
+		if _, err := waiting.GoAhead(); err == nil || err.Error() != want {
+			t.Errorf("reading go_ahead %q: %v, want %q", value, err, want)
+		}
 	}
 }

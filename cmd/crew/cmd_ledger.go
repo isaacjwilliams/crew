@@ -512,7 +512,7 @@ func (c *Crew) checkGoAhead(t Task, value string) (string, error) {
 	if err != nil {
 		return "", fail("%v", err)
 	}
-	return g.Value(t), nil
+	return g.String(), nil
 }
 
 // checkStacks refuses a base or kind that would put a task in a stack its kind
