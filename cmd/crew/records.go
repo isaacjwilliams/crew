@@ -42,6 +42,7 @@ type Record struct {
 	Declined  *Declined  `json:"declined,omitempty"`
 	Question  *Question  `json:"question,omitempty"`
 	HandedOn  *HandedOn  `json:"handed_on,omitempty"`
+	Routed    *Routed    `json:"routed,omitempty"`
 	Answered  *Answered  `json:"answered,omitempty"`
 	Concluded *Concluded `json:"concluded,omitempty"`
 
@@ -125,6 +126,12 @@ type HandedOn struct {
 	Why      string `json:"why"`
 }
 
+// Routed records that crew goal followup sent a question to the task's goal
+// lead. The question stays open.
+type Routed struct {
+	Question string `json:"question"` // the Question record's ID
+}
+
 // Answered settles a question, with what settled it.
 type Answered struct {
 	Question string `json:"question"` // the Question record's ID
@@ -202,8 +209,11 @@ func (d Doc) readRecords() ([]Record, error) {
 	for i, r := range records {
 		if item, what := r.names(); what != "" && adds[item] != what {
 			verb := "names"
-			if r.HandedOn != nil {
+			switch {
+			case r.HandedOn != nil:
 				verb = "hands on"
+			case r.Routed != nil:
+				verb = "routes"
 			}
 			return nil, fmt.Errorf("%s:%d: it %s %s, which no line adds as %s", name, i+1, verb, item, what)
 		}
@@ -258,12 +268,14 @@ func (r Record) names() (id, what string) {
 }
 
 // follows is the ID of the item the record follows up, and that item's kind;
-// what is "" for a record that follows up none. A hand-on follows up a question
-// without settling it; every other follow-up settles its item.
+// what is "" for a record that follows up none. A hand-on and a routing follow
+// up a question without settling it; every other follow-up settles its item.
 func (r Record) follows() (item, what string) {
 	switch {
 	case r.HandedOn != nil:
 		return r.HandedOn.Question, kindQuestion
+	case r.Routed != nil:
+		return r.Routed.Question, kindQuestion
 	case r.Learned != nil:
 		return r.Learned.Item, kindToLearn
 	case r.Kept != nil:
@@ -278,12 +290,13 @@ func (r Record) follows() (item, what string) {
 
 // An Item is something a record adds for later records to settle, an item
 // still to learn, a memory suggestion or a question, and the records that
-// follow it up, oldest first: those that hand a question on to the user, and
-// those that settle it. Two clones may each settle it, so it can have more
-// than one. It's open until one does.
+// follow it up, oldest first: those that hand a question on to the user, those
+// that say it was sent to the goal lead, and those that settle it. Two clones
+// may each settle it, so it can have more than one. It's open until one does.
 type Item struct {
 	Record
 	HandedOn []Record
+	Routed   []Record
 	Settled  []Record
 }
 
@@ -315,6 +328,8 @@ func items(records []Record, kind string) []Item {
 		case item == "" || i < 0:
 		case r.HandedOn != nil:
 			items[i].HandedOn = append(items[i].HandedOn, r)
+		case r.Routed != nil:
+			items[i].Routed = append(items[i].Routed, r)
 		default:
 			items[i].Settled = append(items[i].Settled, r)
 		}
@@ -354,7 +369,7 @@ func (r Record) check() error {
 		return errors.New("a record needs an id, an at and a by")
 	}
 	payloads := 0
-	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Answered != nil, r.Concluded != nil, r.AutomatedReview != nil, r.Finding != nil, r.Outcome != nil, r.UserDecided != nil} {
+	for _, set := range []bool{r.ToLearn != nil, r.Learned != nil, r.Suggested != nil, r.Kept != nil, r.Declined != nil, r.Question != nil, r.HandedOn != nil, r.Routed != nil, r.Answered != nil, r.Concluded != nil, r.AutomatedReview != nil, r.Finding != nil, r.Outcome != nil, r.UserDecided != nil} {
 		if set {
 			payloads++
 		}
@@ -379,6 +394,8 @@ func (r Record) check() error {
 		return r.Question.check()
 	case r.HandedOn != nil && (r.HandedOn.Question == "" || strings.TrimSpace(r.HandedOn.Why) == ""):
 		return errors.New("a handed_on record needs its question and its why")
+	case r.Routed != nil && r.Routed.Question == "":
+		return errors.New("a routed record needs its question")
 	case r.Answered != nil && (r.Answered.Question == "" || strings.TrimSpace(r.Answered.Text) == ""):
 		return errors.New("an answered record needs its question and its text")
 	case r.AutomatedReview != nil:

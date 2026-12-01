@@ -103,6 +103,43 @@ func (t Task) tickQuestion(id string) error {
 	return nil
 }
 
+// recordRouted records that crew goal followup sent the task's goal lead the
+// questions whose IDs are in sent.
+func (t Task) recordRouted(sent []string) error {
+	if len(sent) == 0 {
+		return nil
+	}
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	if rs := routedRecords("crew goal followup", records, sent); len(rs) > 0 {
+		return t.AddRecords(rs...)
+	}
+	return nil
+}
+
+// routedRecords are the records, by the command by, that say the goal lead was
+// sent each question in sent that it hadn't been sent before. An ID no question
+// record has gets none.
+func routedRecords(by string, records []Record, sent []string) []Record {
+	wasSent := map[string]bool{} // by each question's ID
+	for _, q := range items(records, kindQuestion) {
+		wasSent[q.ID] = len(q.Routed) > 0
+	}
+	var rs []Record
+	for _, id := range sent {
+		if was, ok := wasSent[id]; !ok || was {
+			continue
+		}
+		wasSent[id] = true
+		r := newRecord(by, append(records, rs...))
+		r.Routed = &Routed{Question: id}
+		rs = append(rs, r)
+	}
+	return rs
+}
+
 // SettleNudgeQuestions settles the open questions crew nudge asked the lead,
 // saying what settled them (by): it ticks each open nudge item under Open
 // questions, which is what crew still counts, and records the settling of each
@@ -202,8 +239,9 @@ func withQuestions(t Task, ls []string) []string {
 }
 
 // questionLines say under a question's item what it's about, who asked it and
-// when, and then who it waits on or what settled it. byHand is how its item
-// was settled by hand under Open questions, "ticked" or "removed", or "".
+// when, who it waits on or what settled it, and when it was sent to the goal
+// lead or handed on to the user. byHand is how its item was settled by hand
+// under Open questions, "ticked" or "removed", or "".
 func questionLines(q Item, byHand string) []string {
 	line := fmt.Sprintf("  - %s from %s, opened %s", q.Question.about(), askerName(q.Question.Asker), stamp(q.Record))
 	switch {
@@ -214,6 +252,9 @@ func questionLines(q Item, byHand string) []string {
 		line += "; waits on the " + roleName(q.WaitsOn())
 	}
 	out := []string{line}
+	for _, r := range q.Routed {
+		out = append(out, "  - sent to the goal lead "+stamp(r))
+	}
 	for _, h := range q.HandedOn {
 		out = append(out, "  - handed on to the user "+stamp(h)+": "+h.HandedOn.Why)
 	}
