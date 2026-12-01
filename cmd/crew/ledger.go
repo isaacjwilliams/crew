@@ -115,9 +115,6 @@ func (d Doc) Log(msg string) error {
 type logEntry struct {
 	at  time.Time
 	msg string
-	// putToUser marks an entry crew stats adds, with no message, for when a
-	// question was put to the user. No Log line has it.
-	putToUser bool
 }
 
 // LogEntries is the file's Log, oldest first: the lines Log wrote, read back.
@@ -817,8 +814,7 @@ func newest(records []Record, is func(Record) bool) (last Record, ok bool) {
 }
 
 // statusLogged begins the Log line of every change to a task's or a proposal's
-// status: "status → pr-open", say. crew stats reads a task's waits on the user
-// from them.
+// status: "status → pr-open", say.
 const statusLogged = "status → "
 
 // SetStatus records a change of the task's status, made by the crew command
@@ -829,8 +825,6 @@ const statusLogged = "status → "
 // the status the task already has changes nothing.
 //
 // A go-ahead lasts only while the task is ready, so any other status ends it.
-// Its line goes before the status line, which crew stats looks for just before
-// "dispatched" (dispatchedBeforeSetStatus).
 func (t Task) SetStatus(s Status, by string) error {
 	if t.Status() == s {
 		return nil
@@ -982,7 +976,10 @@ func (g GoAhead) Met() bool {
 	case st.Delivered():
 		return true
 	}
-	return slices.ContainsFunc(g.After.LogEntries(), changedTo(g.Status))
+	return slices.ContainsFunc(g.After.LogEntries(), func(e logEntry) bool {
+		s, ok := e.status()
+		return ok && s == g.Status
+	})
 }
 
 // String is the go-ahead as its task's go_ahead records it: the ID of the task

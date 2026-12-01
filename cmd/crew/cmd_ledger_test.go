@@ -65,7 +65,7 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 		}
 	}
 	onPROpen := GoAhead{After: task, Status: PROpen}
-	start := time.Now().Truncate(time.Minute)
+	start := time.Now().Truncate(time.Second)
 
 	set(Ready)
 	set(Working)
@@ -84,22 +84,95 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 	set(AddressingFeedback)
 	handOver()
 	set(Merged)
-	end := time.Now().Truncate(time.Minute)
+	end := time.Now()
 
-	stats, err := statsOf(task, history{})
+	got := statusAnswersOf(t, task, start.Add(-time.Minute), end.Add(time.Minute))
+	merged := got.merged
+	if merged.Before(start) || merged.After(end) {
+		t.Errorf("stats' merge time = %v, want the time of the merge, between %v and %v", merged, start, end)
+	}
+	if !got.finished.Equal(merged) {
+		t.Errorf("costs' finish time = %v, want the merge time %v", got.finished, merged)
+	}
+	if !got.sorted.Equal(merged) {
+		t.Errorf("the gardener's merge time = %v, want the task picked, merged %v", got.sorted, merged)
+	}
+}
+
+// statusAnswers is what crew stats, crew costs and the gardener's misses run
+// read from a task's status history.
+type statusAnswers struct {
+	merged               time.Time     // stats' merge time
+	prWait, questionWait time.Duration // stats' waits on the user
+	finished             time.Time     // costs' finish time
+	sorted               time.Time     // the merge time of the task the misses run picks, if it does
+}
+
+// statusAnswersOf is the answers for task, with the misses run picking tasks
+// merged after since, at now.
+func statusAnswersOf(t *testing.T, task Task, since, now time.Time) statusAnswers {
+	t.Helper()
+	s, err := statsOf(task, history{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged := stats.merged
-	if merged.Before(start) || merged.After(end) {
-		t.Errorf("stats' merge time = %v, want the minute of the merge, between %v and %v", merged, start, end)
+	finish, err := finishOf(task)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := finishedAt(task); !got.Equal(merged) {
-		t.Errorf("costs' finish time = %v, want the merge time %v", got, merged)
+	a := statusAnswers{merged: s.merged, prWait: s.prWait, questionWait: s.questionWait, finished: finish.At}
+	picked, newest, err := tasksToSort([]Task{task}, since, now)
+	if err != nil {
+		t.Fatal(err)
 	}
-	picked, newest := tasksToSort([]Task{task}, start.Add(-time.Minute), end.Add(time.Minute))
-	if len(picked) != 1 || !newest.Equal(merged) {
-		t.Errorf("the gardener picked %d task(s), newest merge %v; want the task, merged %v", len(picked), newest, merged)
+	if len(picked) == 1 {
+		a.sorted = newest
+	}
+	return a
+}
+
+// A task merged before crew wrote status lines: crew dispatch, crew followup
+// and crew sync logged only their own lines. Its PR waited 3h before the
+// review round and 2h after it, and it has a comment of the user's after an
+// automated review.
+const mergedBeforeStatusLines = "---\nproject: p\nstatus: merged\n---\n" +
+	"## Automated reviews\n### Automated review 1 — 2026-11-01 12:00\n- Reviewers: Claude reviewer\nNo findings.\n\n" +
+	"## Review rounds\n### Round 1 — 2026-11-01 15:55 (PR #3)\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it\n\n" +
+	"## Log\n- 2026-11-01 09:00 — created\n- 2026-11-01 09:10 — dispatched: worker a\n" +
+	"- 2026-11-01 13:00 — status → pr-open\n- 2026-11-01 15:55 — review round 1 recorded (1 reviews, 0 inline, 1 conversation)\n" +
+	"- 2026-11-01 16:00 — followup (resume): worker a\n- 2026-11-01 17:30 — status → pr-open\n- 2026-11-01 19:30 — PR merged\n"
+
+// Such a task counts in stats, costs and the misses run, with the history crew
+// migrate read from its Log.
+func TestStatusAnswersForATaskMergedBeforeStatusLines(t *testing.T) {
+	task := learnTask(t, mergedBeforeStatusLines)
+	migrateHistory(t, task)
+	merged := time.Date(2026, 11, 1, 19, 30, 0, 0, time.Local)
+	want := statusAnswers{merged: merged, prWait: 5 * time.Hour, finished: merged, sorted: merged}
+	if got := statusAnswersOf(t, task, time.Time{}, time.Now()); got != want {
+		t.Errorf("answers = %+v, want %+v", got, want)
+	}
+}
+
+// A line crew log writes changes none of those answers, even one that reads
+// like crew's own.
+func TestALogLineLikeCrewsOwnChangesNoStatusAnswer(t *testing.T) {
+	for _, line := range []string{"status → pr-open", "status → needs-input", "PR merged", "dispatched: worker w2", "followup (resume): worker w2"} {
+		t.Run(line, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			if err := os.WriteFile(task.Path, []byte(mergedBeforeStatusLines), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			migrateHistory(t, task)
+			before := statusAnswersOf(t, task, time.Time{}, time.Now().Add(time.Minute))
+			if err := cmdLog(f.Crew, []string{testTask, line}); err != nil {
+				t.Fatal(err)
+			}
+			if after := statusAnswersOf(t, task, time.Time{}, time.Now().Add(time.Minute)); after != before {
+				t.Errorf("after crew log: %+v; want %+v, as before", after, before)
+			}
+		})
 	}
 }
 

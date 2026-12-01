@@ -669,7 +669,7 @@ var userDecidesB = []workerStep{{"user-decided", "1.2", "no change"}, {"user-dec
 func TestWorkerRecordsOutcomesAsTheTextGivesThem(t *testing.T) {
 	f, task, c := reviewCrew(t)
 	steps := reviewsForTheWorker(t, f, task, c)
-	old := Task{docWith(t, contents(t, task.Doc))}
+	old := learnTask(t, contents(t, task.Doc))
 	outcomes := map[string]string{}
 	compare := func(when string, awaiting int) {
 		t.Helper()

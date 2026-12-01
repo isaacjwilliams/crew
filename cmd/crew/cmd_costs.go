@@ -135,7 +135,11 @@ func cmdCosts(c *Crew, args []string) error {
 	if ts.unread > 0 {
 		warn("%d transcript lines didn't read, and aren't counted: a session may be writing them", ts.unread)
 	}
-	costsIn(ts, tasks, elsewhere, from, to).print(os.Stdout)
+	r, err := costsIn(ts, tasks, elsewhere, from, to)
+	if err != nil {
+		return fail("%v", err)
+	}
+	r.print(os.Stdout)
 	return nil
 }
 
@@ -491,7 +495,7 @@ type leftOut struct {
 // costsIn is the report on the transcripts from the first day to the last,
 // both included. Its totals count what was sent in the range. Its medians count
 // all that each of the wholeTasks spent, whenever it was sent.
-func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, from, to time.Time) costReport {
+func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, from, to time.Time) (costReport, error) {
 	end := to.AddDate(0, 0, 1)
 	r := costReport{from: from, to: to, completeFrom: ts.completeFrom,
 		steps: map[string]float64{}, unpriced: map[string]int{}, perTask: map[string][]float64{}}
@@ -506,7 +510,10 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, from, to
 			r.unpriced[c.model] += c.usage.total()
 		}
 	}
-	whole, leftOut := wholeTasks(tasks, elsewhere, ts.completeFrom, from, end)
+	whole, leftOut, err := wholeTasks(tasks, elsewhere, ts.completeFrom, from, end)
+	if err != nil {
+		return costReport{}, err
+	}
 	for _, c := range ts.charges {
 		if spend := whole[c.task]; spend != nil {
 			if cost, ok := r.price(c); ok {
@@ -533,7 +540,7 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, from, to
 	}
 	r.leftOut = leftOut
 	slices.Sort(r.rated)
-	return r
+	return r, nil
 }
 
 // price is what a message cost, at its model's rate, which the report then
@@ -563,11 +570,14 @@ type taskSpend struct {
 // Claude Code's age cleanup, and one under way while another machine ran the
 // crew has sessions there. Spend that goes missing any other way, such as a
 // brief review a lead ran off the host, it can't see.
-func wholeTasks(tasks map[string]Task, elsewhere []tenure, completeFrom, from, to time.Time) (map[string]*taskSpend, leftOut) {
+func wholeTasks(tasks map[string]Task, elsewhere []tenure, completeFrom, from, to time.Time) (map[string]*taskSpend, leftOut, error) {
 	whole, left := map[string]*taskSpend{}, leftOut{}
 	for id, t := range tasks {
-		finished := finishedAt(t)
-		if finished.Before(from) || !finished.Before(to) {
+		finish, err := finishOf(t)
+		if err != nil {
+			return nil, leftOut{}, fmt.Errorf("%s: %w", id, err)
+		}
+		if finish.At.Before(from) || !finish.At.Before(to) {
 			continue
 		}
 		// A task with no created date is zero, so it counts as begun early.
@@ -575,7 +585,7 @@ func wholeTasks(tasks map[string]Task, elsewhere []tenure, completeFrom, from, t
 		// The machines that ran the crew while the task was under way.
 		var during []string
 		for _, e := range elsewhere {
-			if e.during(created, latestFinish(finished, e)) {
+			if e.during(created, latestFinish(finish, e)) {
 				during = append(during, e.holder)
 			}
 		}
@@ -589,36 +599,40 @@ func wholeTasks(tasks map[string]Task, elsewhere []tenure, completeFrom, from, t
 			whole[id] = &taskSpend{steps: map[string]float64{}}
 		}
 	}
-	return whole, left
+	return whole, left, nil
 }
 
 // latestFinish is the latest a task's finish can be, as another machine's
-// tenure sees it. The finish's Log line gives the clock of the machine that
-// held the lease, with no zone, and LogEntries reads it on this machine's
-// clock. If the other machine wrote it, it's the same clock time in that
-// machine's zone, which its tenure's start carries.
-func latestFinish(logged time.Time, other tenure) time.Time {
-	y, mo, d := logged.Date()
-	there := time.Date(y, mo, d, logged.Hour(), logged.Minute(), 0, 0, other.from.Location())
-	if there.After(logged) {
-		return there
-	}
-	return logged
-}
-
-// finishedAt is when the task last merged or was done, or zero if it isn't
-// merged or done. Its Log runs oldest first, so the last change wins.
-func finishedAt(t Task) time.Time {
-	var at time.Time
-	if !t.Status().Delivered() {
+// tenure sees it. A finish crew recorded has its zone. One crew migrate read
+// from the Log has only the clock time of the machine that held the lease,
+// read on the migrating machine's clock. If the other machine wrote it, it's
+// the same clock time in that machine's zone, which its tenure's start
+// carries.
+func latestFinish(finish Record, other tenure) time.Time {
+	at := finish.At
+	if finish.By != "crew migrate" {
 		return at
 	}
-	for _, e := range withStatusLines(t.LogEntries()) {
-		if s, ok := e.status(); ok && s.Delivered() {
-			at = e.at
-		}
+	y, mo, d := at.Date()
+	there := time.Date(y, mo, d, at.Hour(), at.Minute(), 0, 0, other.from.Location())
+	if there.After(at) {
+		return there
 	}
 	return at
+}
+
+// finishOf is the task's last change of status to merged or done, or a zero
+// Record if it isn't merged or done.
+func finishOf(t Task) (Record, error) {
+	if !t.Status().Delivered() {
+		return Record{}, nil
+	}
+	changes, err := t.StatusHistory()
+	if err != nil {
+		return Record{}, err
+	}
+	finish, _ := lastChange(changes, Status.Delivered)
+	return finish, nil
 }
 
 // print writes the report: a row for each step, with its total, its share of

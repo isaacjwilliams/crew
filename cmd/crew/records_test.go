@@ -1090,6 +1090,9 @@ func migratedTask(t *testing.T, content string, records []Record, now time.Time)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := migrateStatusHistory(task); err != nil {
+		t.Fatal(err)
+	}
 	writeLedgerFormat(project)
 	return task, n
 }
