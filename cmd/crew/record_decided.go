@@ -13,7 +13,9 @@ import (
 // the automated review's reviewers (crew user-decisions, crew review-eval).
 type Decided struct {
 	Text string `json:"text"`
-	Call string `json:"call"` // one of decisionCalls, or "" when crew migrate found no mark of whose it was
+	// One of decisionCalls, or "" on a decision crew migrate moved from a
+	// line that didn't say whose call it was. crew decide always gives one.
+	Call string `json:"call"`
 }
 
 // decisionCalls are who can make a decision: the user, a lead (a goal lead

@@ -853,16 +853,18 @@ func withMarkers(ls []string, olds []oldQuestion) []string {
 // leaves the criteria as they are. It says how many decisions and user checks
 // it moved.
 //
-// Like migrateStillToLearn, it writes the records in one go before it changes
-// the file, so a run stopped in between is safe to run again: when crew migrate
-// has written either kind of record already, it only rewrites the file.
+// It writes the records in one go before it changes the file, so a run
+// stopped in between is safe to run again: when crew migrate has written
+// either kind of record for the task already, it writes none and only
+// rewrites the file, and says it moved none.
 func migrateDecisions(t Task, comment []string) (decisions, checks int, err error) {
 	ls, err := t.read()
 	if err != nil {
 		return 0, 0, err
 	}
 	// A task's created dates only what has no date of its own, so a task
-	// without one still migrates when nothing needs it.
+	// without one still migrates when nothing needs it. What needs it has the
+	// zero time, below.
 	created, createdErr := time.Parse(time.RFC3339, t.Get("created"))
 	found, rest := oldDecisions(sectionLines(ls, decisionsHeading), created)
 	var moved []Record
@@ -893,7 +895,7 @@ func migrateDecisions(t Task, comment []string) (decisions, checks int, err erro
 	if slices.ContainsFunc(records, func(r Record) bool {
 		return r.By == "crew migrate" && (r.Decided() != nil || r.UserCheck() != nil)
 	}) {
-		moved, decisions, checks = nil, 0, 0
+		moved, decisions, checks = nil, 0, 0 // moved on an earlier run
 	}
 	for i, m := range moved {
 		r := newRecord("crew migrate", records)
@@ -946,59 +948,82 @@ var (
 
 // oldDecisions splits a Decisions section, as task files kept it before
 // records, into its decisions and the lines that weren't part of one, without
-// their comments. A decision's text is its item's, without its date and
-// without a mark of whose call it was that's exactly "(user)", "(lead)" or
-// "(worker)" at its start or end. It was the user's call when any mark at the
-// start of its text or the end of one of its lines names the user, and
-// otherwise the last such mark's. With no mark, whose call it was isn't known.
+// their comments.
 func oldDecisions(section []string, created time.Time) (found []oldDecision, rest []string) {
-	plain := uncommented(section)
-	for i := 0; i < len(plain); i++ {
-		line := strings.TrimRight(plain[i], " \t")
-		first, ok := strings.CutPrefix(line, "- ")
-		if !ok {
-			if strings.TrimSpace(line) != "" {
+	items, rest := listItems(uncommented(section))
+	for _, item := range items {
+		found = append(found, oldDecisionFrom(item, created))
+	}
+	return found, rest
+}
+
+// listItems splits lines into their "- " items, each with the indented lines
+// under it, and the other lines that aren't blank. It trims the space at each
+// line's end.
+func listItems(lines []string) (items [][]string, rest []string) {
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimRight(lines[i], " \t")
+		if !strings.HasPrefix(line, "- ") {
+			if line != "" {
 				rest = append(rest, line)
 			}
 			continue
 		}
-		end := i + 1 // past its last line
-		for j := i + 1; j < len(plain); j++ {
-			l := strings.TrimRight(plain[j], " \t")
+		item := []string{line}
+		for ; i+1 < len(lines); i++ {
+			l := strings.TrimRight(lines[i+1], " \t")
 			if l != "" && strings.TrimLeft(l, " \t") == l {
-				break
+				break // a line at the margin ends the item
 			}
-			if l != "" {
-				end = j + 1
-			}
+			item = append(item, l)
 		}
-		under := plain[i+1 : end]
-		for k := range under {
-			under[k] = strings.TrimRight(under[k], " \t")
-		}
-		i = end - 1
-		d := oldDecision{made: created}
-		if m := decisionDate.FindStringSubmatch(first); m != nil {
-			if day, err := time.ParseInLocation("2006-01-02", m[1], time.Local); err == nil {
-				d.made, first = day, first[len(m[0]):]
-			}
-		}
-		if m := callAtStart.FindStringSubmatch(first); m != nil {
-			d.Call = m[1]
-		}
-		for _, l := range append([]string{first}, under...) {
-			if m := callAtLineEnd.FindStringSubmatch(l); m != nil && d.Call != "user" {
-				d.Call = m[1]
-			}
-		}
-		lines := append([]string{exactCallStart.ReplaceAllString(first, "")}, dedent(under)...)
-		lines[len(lines)-1] = exactCallEnd.ReplaceAllString(lines[len(lines)-1], "")
-		if d.Text = strings.TrimSpace(strings.Join(lines, "\n")); d.Text == "" {
-			d.Text = strings.TrimSpace(line[2:])
-		}
-		found = append(found, d)
+		items = append(items, trimBlankEnd(item))
 	}
-	return found, rest
+	return items, rest
+}
+
+// oldDecisionFrom is the decision an item under Decisions held. Its text is
+// the item's, without the date it starts with, and without a mark of whose
+// call it was that's exactly "(user)", "(lead)" or "(worker)" at its start or
+// end. Without a date, the task's created dates it.
+func oldDecisionFrom(item []string, created time.Time) oldDecision {
+	first, under := strings.TrimPrefix(item[0], "- "), item[1:]
+	d := oldDecision{made: created}
+	if m := decisionDate.FindStringSubmatch(first); m != nil {
+		if day, err := time.ParseInLocation("2006-01-02", m[1], time.Local); err == nil {
+			d.made, first = day, first[len(m[0]):]
+		}
+	}
+	d.Call = callOf(append([]string{first}, under...))
+	lines := append([]string{exactCallStart.ReplaceAllString(first, "")}, dedent(under)...)
+	lines[len(lines)-1] = exactCallEnd.ReplaceAllString(lines[len(lines)-1], "")
+	if d.Text = strings.TrimSpace(strings.Join(lines, "\n")); d.Text == "" {
+		d.Text = strings.TrimSpace(strings.TrimPrefix(item[0], "- ")) // the item was only a date or a mark
+	}
+	return d
+}
+
+// callOf is whose call a decision's lines say it was, from its marks: one at
+// the start of its text, and one at the end of any line. A mark of the user's
+// makes it the user's call, wherever it is; otherwise the last mark says. With
+// no mark, it's "": whose call it was isn't known.
+func callOf(lines []string) string {
+	var marks []string
+	if m := callAtStart.FindStringSubmatch(lines[0]); m != nil {
+		marks = append(marks, m[1])
+	}
+	for _, l := range lines {
+		if m := callAtLineEnd.FindStringSubmatch(l); m != nil {
+			marks = append(marks, m[1])
+		}
+	}
+	if slices.Contains(marks, "user") {
+		return "user"
+	}
+	if len(marks) == 0 {
+		return ""
+	}
+	return marks[len(marks)-1]
 }
 
 // userCheckNamed is the number of the criterion a decision of the user's made
