@@ -590,15 +590,39 @@ func oldQuestions(ls []string) []oldQuestion {
 		// open a comment has it inside the comment.
 		o := oldQuestion{line: start + 1 + i, ticked: !strings.HasPrefix(line, "- [ ]"),
 			id: markedQuestion(strings.TrimRight(ls[start+1+i], " \t"))}
-		text := []string{first}
-		for i+1 < len(plain) && strings.TrimSpace(plain[i+1]) != "" && strings.TrimLeft(plain[i+1], " \t") != plain[i+1] {
-			i++
-			text = append(text, strings.TrimSpace(plain[i]))
-		}
-		o.text = strings.Join(text, "\n")
+		body := itemBody(plain[i+1:])
+		o.text = strings.Join(append([]string{first}, body...), "\n")
 		olds = append(olds, o)
+		i += len(body)
 	}
 	return olds
+}
+
+// itemBody is the rest of an item's words: the indented lines that follow its
+// first, blank lines between them included, without the indent they share.
+func itemBody(ls []string) []string {
+	n := 0
+	indent := -1
+	for i, l := range ls {
+		words := strings.TrimLeft(l, " \t")
+		if strings.TrimSpace(words) == "" {
+			continue
+		}
+		if words == l {
+			break
+		}
+		n = i + 1
+		if d := len(l) - len(words); indent < 0 || d < indent {
+			indent = d
+		}
+	}
+	body := make([]string, n)
+	for i, l := range ls[:n] {
+		if l = strings.TrimRight(l, " \t"); l != "" {
+			body[i] = l[indent:]
+		}
+	}
+	return body
 }
 
 // oldQuestionAsked is the question an item's words say it is, as crew wrote

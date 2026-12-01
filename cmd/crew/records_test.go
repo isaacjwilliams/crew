@@ -1260,6 +1260,26 @@ func TestMigrateQuestionsReadsAMarkerInAComment(t *testing.T) {
 	}
 }
 
+// A question's record has the item's words whole: every paragraph indented
+// under it, with the indent they share taken off and the rest kept.
+func TestMigrateQuestionsKeepsAnItemsWholeText(t *testing.T) {
+	task, _ := migratedTask(t, "---\nstatus: working\n---\n# A\n\n## Open questions\n"+
+		"- [ ] Which API?\n    First option:\n\n      go run ./cmd\n\n    Second option.\n\n- [ ] Which port?\n\n## Log\n",
+		nil, time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local))
+	questions, err := task.Questions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, q := range questions {
+		got = append(got, q.Question.Text)
+	}
+	want := []string{"Which API?\nFirst option:\n\n  go run ./cmd\n\nSecond option.", "Which port?"}
+	if !slices.Equal(got, want) {
+		t.Errorf("questions once migrated = %q; want %q", got, want)
+	}
+}
+
 // A draft's question is the lead's, parking it: the goal lead's in a goal.
 // A goal lead's note for the user on a task with no question is a question of
 // its own, handed on and settled, so it isn't left open.
