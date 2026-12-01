@@ -869,11 +869,9 @@ func migrateDecisions(t Task, comment []string) (decisions, checks int, err erro
 	found, rest := oldDecisions(sectionLines(ls, decisionsHeading), created)
 	var moved []Record
 	criteria := t.AcceptanceCriteria()
-	// A user check names its criterion by its first line, so it can't cover
-	// one that another criterion shares that line with.
 	userCheck := func(n int, at time.Time, why string) error {
-		if criterionNumber(criteria, criteria[n-1]) != n {
-			return fmt.Errorf("criterion %d is a user check, but another criterion has the same first line, \"%s\": reword one, so a user check can tell them apart, and run crew migrate again", n, criteria[n-1])
+		if err := tellApart(criteria, n); err != nil {
+			return fmt.Errorf("%v, and run crew migrate again", err)
 		}
 		moved = append(moved, Record{At: at, Payload: &UserCheck{Criterion: criteria[n-1], Why: why}})
 		checks++

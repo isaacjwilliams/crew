@@ -76,7 +76,7 @@ func TestUserCheckRefusesACriterionWithAnothersFirstLine(t *testing.T) {
 	file, _ := os.ReadFile(r.task.Path)
 	os.WriteFile(r.task.Path, []byte(strings.Replace(string(file), "- three\n", "- one\n  in another way\n", 1)), 0o644)
 	runIn(t, r.Home, "git", "commit", "-qam", "the task")
-	want := `another criterion of 001-task has the same first line as criterion 3, "one": reword one, so a user check can tell them apart`
+	want := `001-task: another criterion has the same first line as criterion 3, "one": reword one, so a user check can tell them apart`
 	if _, err := r.run(t, cmdUserCheck, testTask, "3", "Needs a terminal"); err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}

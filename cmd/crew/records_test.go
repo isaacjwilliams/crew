@@ -1589,10 +1589,10 @@ func TestMigrateDecisionsRefusesAUserCheckItCantTellApart(t *testing.T) {
 	for _, c := range []struct{ name, file, want string }{
 		{"two User check: criteria",
 			"created: 2026-11-01T09:00:00Z\n\n## Acceptance criteria\n- User check: smoke test\n  on Linux\n- User check: smoke test\n  on a Mac\n\n## Decisions\n",
-			`criterion 1 is a user check, but another criterion has the same first line, "User check: smoke test": reword one, so a user check can tell them apart, and run crew migrate again`},
+			`another criterion has the same first line as criterion 1, "User check: smoke test": reword one, so a user check can tell them apart, and run crew migrate again`},
 		{"a decision naming one of two",
 			"## Acceptance criteria\n- one\n- runs\n  on Linux\n- runs\n  on a Mac\n\n## Decisions\n- 2026-11-02 — Criterion 3 is a user check: needs a Mac (user)\n",
-			`criterion 3 is a user check, but another criterion has the same first line, "runs": reword one, so a user check can tell them apart, and run crew migrate again`},
+			`another criterion has the same first line as criterion 3, "runs": reword one, so a user check can tell them apart, and run crew migrate again`},
 	} {
 		task := learnTask(t, c.file)
 		os.WriteFile(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))), []byte("4\n"), 0o644)

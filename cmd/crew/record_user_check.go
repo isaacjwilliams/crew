@@ -68,6 +68,15 @@ func userChecks(criteria []string, records []Record) (covered map[int][]Record, 
 	return covered, gone
 }
 
+// tellApart refuses criterion n when another criterion has the same first
+// line, since a user check names its criterion by that line.
+func tellApart(criteria []string, n int) error {
+	if criterionNumber(criteria, criteria[n-1]) != n {
+		return fmt.Errorf("another criterion has the same first line as criterion %d, \"%s\": reword one, so a user check can tell them apart", n, criteria[n-1])
+	}
+	return nil
+}
+
 // criterionNumber is the number of the one criterion whose first line is first,
 // or 0 when none is, or more than one, so a user check can't tell which.
 func criterionNumber(criteria []string, first string) int {

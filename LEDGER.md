@@ -216,7 +216,7 @@ A task's decisions are your answers and instructions about it, and the leads' an
 
 A **user check** is a criterion whose check is yours to make, a live smoke test say, which you agreed to. `crew user-check <task> <n> "<why>"` records it, naming the criterion by its first line: inserting a criterion ahead of it keeps it covered, and rewording that line drops it until it's recorded again. `crew show` marks each under its criterion.
 
-Ledger format 5 moved both out of the task files: `crew migrate` recorded each line under Decisions as a decision, with its date (or the task's `created` when it had none) and whose call its mark said (none when it had no mark), and each criterion that started `User check:`, or that a decision of yours named as a user check, as a user check.
+Ledger format 5 moved both out of the task files: `crew migrate` recorded each line under Decisions as a decision, with its date (or the task's `created` when it had none) and whose call its mark said (none when it had no mark), and each criterion that started `User check:`, or that a decision of yours named as a user check, as a user check. It refused a task where such a criterion had the same first line as another, until one was reworded.
 
 ## Evidence
 
