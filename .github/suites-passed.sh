@@ -14,14 +14,14 @@ run=$1 prefix=${2:-}
 
 # GitHub gives a job that never got a runner the runner ID 0. This lists the
 # jobs of the run's latest attempt, those carried over from earlier ones too.
-verdict=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq "
-  [.jobs[] | select(.name | startswith(\"$prefix\"))]
-  | map(select(.conclusion != \"success\")) as \$unsuccessful
+verdict=$(PREFIX=$prefix gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '
+  [.jobs[] | select(.name | startswith(env.PREFIX))] as $jobs
+  | ($jobs | map(select(.conclusion != "success"))) as $unsuccessful
   # A run in which nothing succeeded, one with no jobs included, passed nothing.
-  | if all(.conclusion != \"success\") then \"failed\"
-    elif \$unsuccessful == [] then \"passed\"
-    elif \$unsuccessful | all(.name == \"${prefix}macos\" and .runner_id == 0) then \"passed-without-macos\"
-    else \"failed\" end")
+  | if ($jobs | any(.conclusion == "success") | not) then "failed"
+    elif $unsuccessful == [] then "passed"
+    elif $unsuccessful | all(.name == env.PREFIX + "macos" and .runner_id == 0) then "passed-without-macos"
+    else "failed" end')
 
 case $verdict in
   passed) ;;

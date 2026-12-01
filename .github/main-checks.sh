@@ -4,8 +4,8 @@
 #
 # It finds the test run (test.yml) that the push to main started on the commit
 # and waits for it to finish. Then it writes one line to $GITHUB_OUTPUT:
-#   passed=true   the run passed (as suites-passed.sh judges it), so the release
-#                 needn't run the suites again;
+#   passed=true   the run succeeded, or all it lacked was a Mac (suites-passed.sh),
+#                 so the release needn't run the suites again;
 #   passed=false  there's no run to reuse (none, or only cancelled ones), so
 #                 the release runs the suites itself.
 # When the run didn't pass, it fails, naming the run, and nothing is published.

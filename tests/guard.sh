@@ -106,8 +106,8 @@ check "CI runs the suites tests/run.sh runs (run.sh: $run_suites; CI: $ci_suites
 R=$SB/release; mkdir -p "$R/bin"
 cat >"$R/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-# `api` gets $ANSWERS/jobs.json, and any other Nth call $ANSWERS/N.json, through
-# the filter that follows --jq.
+# `api` gets $ANSWERS/jobs.json. Any other call gets $ANSWERS/N.json, where it's
+# the Nth call. Both go through the filter that follows --jq.
 args="$*"; printf '%s\n' "${args//$'\n'/ }" >>"$ANSWERS/calls"
 answer=$ANSWERS/$(wc -l <"$ANSWERS/calls").json
 [[ $1 == api ]] && answer=$ANSWERS/jobs.json
@@ -189,7 +189,7 @@ own_run 0 "pass when only the macOS job didn't, having got no runner" "$passed" 
 own_run 1 "fail when the macOS job ran and failed" "$passed" "$(job 'test / macos' failure 1000001660 7)"
 own_run 1 "fail when a Linux job failed" "$passed" "$(job 'test / linux (lint)' failure 1000001654 7)" "$(no_runner_mac "test / ")"
 own_run 1 "fail when a Linux job got no runner" "$passed" "$(job 'test / linux (lint)' cancelled 0 0)" "$(no_runner_mac "test / ")"
-own_run 1 "fail when none of them ran"
+own_run 1 "fail when the run lists none of test.yml's jobs"
 check "the workflows name the Mac job \"test / macos\", as suites-passed.sh expects: release.yml's job test calls test.yml, whose Mac job is macos" \
   'grep -A3 -x "  test:" "$REPO_DIR/.github/workflows/release.yml" | grep -q "uses: ./.github/workflows/test.yml" && grep -qx "  macos:" "$REPO_DIR/.github/workflows/test.yml"'
 

@@ -41,7 +41,7 @@ jobs:
     # Only the public repo publishes releases: a private crew home that pushes a
     # tag never builds one. It publishes once the suites have passed on the
     # commit, in main's test run (passed is true, and test was skipped) or in
-    # this run's (passed is false, and the first step below checks test's jobs).
+    # this run's (passed is false, and a step below checks test's jobs).
     # !cancelled() lets it run when test was skipped or didn't succeed, which
     # would otherwise skip it too.
     if: >-
@@ -53,7 +53,8 @@ jobs:
       - uses: actions/checkout@v7
 
       # needs.test.result is one value for all of test's jobs, so it can't tell a
-      # Mac test that failed from a macOS job that never got a runner.
+      # Mac test that failed from a macOS job that never got a runner. Anything but
+      # true is checked, so a missing output can't publish unchecked.
       - name: Check the suites this release ran
         if: needs.main-checks.outputs.passed != 'true'
         env:
