@@ -192,8 +192,8 @@ type followupSent struct {
 
 // followupRefusal is why followup would send t's worker nothing now, with a
 // note from the lead or without (noted), or nil when it would send: the task
-// has no worker, it's finished, crew can't record the status it would move to,
-// its project is paused, its worker is busy (as is what claude agents lists),
+// has no worker, it's finished, crew can't tell or can't record the status it
+// would move to, its project is paused, its worker is busy (as is what claude agents lists),
 // or this machine doesn't run the crew, in that order. followup asks it before
 // it sends and again under the ledger lock, and noteRefusal for a caller that
 // asks first.
