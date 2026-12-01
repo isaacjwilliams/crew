@@ -34,11 +34,15 @@ func learnTask(t *testing.T, content string) Task {
 }
 
 // add appends a record, as crew to-learn or crew learned does, and returns it.
+// It's made now, unless r says when.
 func add(t *testing.T, task Task, r Record) Record {
 	t.Helper()
 	records, _ := task.Records()
 	n := newRecord("test", records)
 	n.Payload = r.Payload
+	if !r.At.IsZero() {
+		n.At = r.At
+	}
 	if err := task.AddRecords(n); err != nil {
 		t.Fatal(err)
 	}

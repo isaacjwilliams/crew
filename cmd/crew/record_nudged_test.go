@@ -15,15 +15,7 @@ func TestNudgedRecordRefusals(t *testing.T) {
 // given, as a record merged in from another clone may be.
 func recordAt(t *testing.T, task Task, minute int, payload Payload) {
 	t.Helper()
-	records, err := task.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := newRecord("test", records)
-	r.At, r.Payload = time.Date(2026, 11, 24, 16, minute, 0, 0, time.UTC), payload
-	if err := task.AddRecords(r); err != nil {
-		t.Fatal(err)
-	}
+	add(t, task, Record{At: time.Date(2026, 11, 24, 16, minute, 0, 0, time.UTC), Payload: payload})
 }
 
 // A merge of two clones' records may put a later one first in the file, so the
