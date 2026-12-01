@@ -379,10 +379,10 @@ func reportConclusion(t Task) string {
 
 // migrateQuestions gives the task's questions records, as crew read them from
 // the task file before it kept them, and says how many questions it opened
-// for items. Each item gets its question's marker, in one write of the file
-// with questions_routed. The file is written before the records, so a run
-// stopped in between left markers that name no record yet, and a second run
-// opens those questions with the IDs their markers give.
+// for items. Each item gets its question's marker, written with
+// questions_routed. It writes the file first and the records after, so if a
+// run stops in between, the next one opens a question for each marker that
+// names no record, with the marker's ID.
 func migrateQuestions(t Task, now time.Time) (int, error) {
 	ls, err := t.read()
 	if err != nil {
@@ -429,6 +429,11 @@ func (m *questionMigration) next(at time.Time) Record {
 func (m *questionMigration) add(r Record) string {
 	m.records, m.moved = append(m.records, r), append(m.moved, r)
 	return r.ID
+}
+
+// built says whether the record id is one the migration built.
+func (m *questionMigration) built(id string) bool {
+	return slices.ContainsFunc(m.moved, func(r Record) bool { return r.ID == id })
 }
 
 func (m *questionMigration) settle(id, why string) {
@@ -568,8 +573,10 @@ func oldQuestions(ls []string) []oldQuestion {
 	for i := 0; i < len(plain); i++ {
 		line := strings.TrimRight(plain[i], " \t")
 		first, ok := checklistItem(line)
-		first = strings.TrimSpace(questionMarkerEnd.ReplaceAllString(first, ""))
-		if !ok || first == "" {
+		if !ok {
+			continue
+		}
+		if first = strings.TrimSpace(questionMarkerEnd.ReplaceAllString(first, "")); first == "" {
 			continue
 		}
 		// The marker is read from the line as written: an item whose words
@@ -594,15 +601,15 @@ func oldQuestions(ls []string) []oldQuestion {
 // the worker's.
 func oldQuestionAsked(t Task, text string) *Question {
 	q := Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: text}
-	login, _, _ := strings.Cut(text, " ")
-	head, redCI := strings.CutPrefix(text, ciStillRedOn)
+	first, _, _ := strings.Cut(text, "\n")
+	login, _, _ := strings.Cut(first, " ")
+	head, redCI := ciHead(first, ciStillRedOn)
 	inGoal := t.Goal() != ""
 	switch {
 	case len(login) > 1 && login[0] == '@':
 		q.Kind, q.Asker = QuestionCollaborator, login
 	case redCI:
-		head, _, _ = strings.Cut(head, " ")
-		q.Kind, q.Asker, q.Head = QuestionRedCI, "crew", strings.TrimSuffix(head, ":")
+		q.Kind, q.Asker, q.Head = QuestionRedCI, "crew", head
 	case strings.HasPrefix(text, nudgeQuestionStart):
 		q.Kind, q.Asker, q.For = QuestionNudge, "crew", "lead"
 	case t.Status() == Draft:
@@ -715,14 +722,14 @@ func (m *questionMigration) handOnTarget(at time.Time) string {
 	for _, q := range items(m.records, kindQuestion) {
 		switch {
 		case q.Question.For != "goal-lead" || onlyInTheLog(q):
-		case q.At.Equal(m.now):
+		case m.built(q.ID):
 			unrecorded = append(unrecorded, q)
 		case !asLogged(q.At).After(at):
 			recorded = append(recorded, q)
 		}
 	}
 	asked := append(unrecorded, recorded...)
-	if i := slices.IndexFunc(asked, func(q Item) bool { return waitedAt(q, at) }); i >= 0 {
+	if i := slices.IndexFunc(asked, func(q Item) bool { return m.waitedAt(q, at) }); i >= 0 {
 		return asked[i].ID
 	}
 	if len(asked) == 0 {
@@ -743,9 +750,9 @@ func onlyInTheLog(q Item) bool {
 // they come after every Log line. Its hand-ons are for earlier lines, and crew
 // hand-on hands on only what waits on the goal lead, so a question handed on
 // later wasn't this line's either.
-func waitedAt(q Item, at time.Time) bool {
+func (m *questionMigration) waitedAt(q Item, at time.Time) bool {
 	return len(q.HandedOn) == 0 && !slices.ContainsFunc(q.Settled, func(r Record) bool {
-		return r.By != "crew migrate" && !asLogged(r.At).After(at)
+		return !m.built(r.ID) && !asLogged(r.At).After(at)
 	})
 }
 
