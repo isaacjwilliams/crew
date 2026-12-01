@@ -18,6 +18,23 @@ import (
 	"time"
 )
 
+func init() {
+	addCommand("stats", cmdStats)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   310,
+		usage:   `crew stats [--since YYYY-MM-DD] [--all|--project P]`,
+		text: `For each task merged since the date (default 30
+days ago): your review rounds and comments, how
+long its PR and questions waited on you, how its
+automated reviews went, and its later fixes and
+reverts. Then the tasks by risk tier, and each
+fix and revert since the date, traced to the
+task that caused it. Reads the ledger, and
+fetches the project's clone to read its reverts`,
+	})
+}
+
 // crew stats [--since YYYY-MM-DD] [--all|--project P]: a row for each task
 // merged since the date, 30 days ago by default, then totals and the median
 // waits, the same tasks by risk tier, and the fixes merged and reverts made

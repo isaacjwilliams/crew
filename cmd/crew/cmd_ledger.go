@@ -16,6 +16,18 @@ var configKeys = []string{"MAX_WORKERS", "GOAL_MAX_IN_FLIGHT", "BRANCH_PREFIX", 
 	"MAX_PR_LINES", "CODEX_REVIEW", "CODEX_MODEL", "CODEX_MODEL_EFFORT", "AUTO_REVIEW_REBUTTALS",
 	"SENSITIVE_PATHS", "WORKTREE_COPY", "WORKTREE_TOOL", "EVIDENCE_REPO", "GARDENER_LOOKBACK", "GARDENER_MAX_TURNS", "REMOTE", "REPO", "DEFAULT_BRANCH"}
 
+func init() {
+	addCommand("config", cmdConfig)
+	addHelp(helpEntry{
+		section: helpSetup,
+		order:   140,
+		usage:   `crew config [KEY] [--project P|--task T]`,
+		text: `Show effective config, with the project's
+overrides, and with --task, the task's
+AUTO_REVIEWS`,
+	})
+}
+
 // crew config [KEY] [--project P|--task T]: the effective settings, with the
 // overrides of P or the default project (defaultProject), or of T's project,
 // with the AUTO_REVIEWS and PRE_PR_REVIEW T's worker reads (the settings a task
@@ -81,6 +93,17 @@ func cmdConfig(c *Crew, args []string) error {
 		fmt.Printf("%s=%s\n", k, value(k))
 	}
 	return nil
+}
+
+func init() {
+	addCommand("list", cmdList)
+	addCommand("ls", cmdList)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   380,
+		usage:   `crew list [--all|--project P] [--status S]`,
+		text:    `Compact task list`,
+	})
 }
 
 // crew list [--all|--project P] [--status S]
@@ -177,6 +200,51 @@ func (k showKind) synopsis(cmd string) string {
 	return s
 }
 
+func init() {
+	addCommand("show", cmdShow)
+	addHelp(helpEntry{
+		section: helpReading,
+		order:   10,
+		usage:   `crew show [task] TASK`,
+		text: `Print a task file, with its items still to
+learn and their answers, and what crew
+recorded of each question it opened`,
+	})
+	addHelp(helpEntry{
+		section: helpReading,
+		order:   20,
+		usage:   `crew show proposal PROPOSAL`,
+		text:    `Print a proposal`,
+	})
+	addHelp(helpEntry{
+		section: helpReading,
+		order:   30,
+		usage:   `crew show goal GOAL`,
+		text:    `Print a goal`,
+	})
+	addHelp(helpEntry{
+		section: helpReading,
+		order:   40,
+		usage:   `crew show memory [--project P]`,
+		text:    `Print the project's memory.md as it is on disk`,
+	})
+	addHelp(helpEntry{
+		section: helpReading,
+		order:   50,
+		usage:   `crew show memory-suggestions [--project P]`,
+		text: `Print the project's memory suggestions, each with
+its ID and whether it was kept or declined, and why`,
+	})
+	addHelp(helpEntry{
+		section: helpReading,
+		order:   60,
+		usage:   `crew show file NAME [--project P]`,
+		text: `Print a file in the home's reports/ or logs/, a
+news/<date>.log, or a project's review-eval
+report, by its name or a unique part of it`,
+	})
+}
+
 // crew show [TYPE] ARG: a ledger file as it is on disk, or a task with its
 // records (shownTask).
 func cmdShow(c *Crew, args []string) error {
@@ -196,6 +264,16 @@ func cmdShow(c *Crew, args []string) error {
 	defer f.Close()
 	_, err = io.Copy(os.Stdout, f)
 	return err
+}
+
+func init() {
+	addCommand("path", cmdPath)
+	addHelp(helpEntry{
+		section: helpReading,
+		order:   70,
+		usage:   `crew path ...`,
+		text:    `Print the path of the file crew show would print`,
+	})
 }
 
 // crew path [TYPE] ARG: the path of the file crew show prints.
@@ -238,6 +316,16 @@ func (c *Crew) ledgerFile(cmd string, args []string) (showKind, string, error) {
 	return k, path, err
 }
 
+func init() {
+	addCommand("find", cmdFind)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   390,
+		usage:   `crew find TASK`,
+		text:    `Print the resolved task id`,
+	})
+}
+
 func cmdFind(c *Crew, args []string) error {
 	if len(args) == 0 {
 		return usage("crew find TASK")
@@ -248,6 +336,16 @@ func cmdFind(c *Crew, args []string) error {
 	}
 	fmt.Println(t.ID())
 	return nil
+}
+
+func init() {
+	addCommand("get", cmdGet)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   400,
+		usage:   `crew get TASK KEY`,
+		text:    `Read a front-matter field`,
+	})
 }
 
 func cmdGet(c *Crew, args []string) error {
@@ -265,6 +363,20 @@ func cmdGet(c *Crew, args []string) error {
 		fmt.Println(v)
 	}
 	return nil
+}
+
+func init() {
+	addCommand("set", cmdSet)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   410,
+		usage:   `crew set TASK KEY VALUE...`,
+		text: `Write a front-matter field (not status pr-open:
+crew hand-over sets that). TASK can be a
+proposal's file; an accepted one keeps its task.
+go_ahead "OTHER STATUS": crew tick dispatches the
+ready TASK once OTHER is pr-open, merged or done`,
+	})
 }
 
 // crew set TASK KEY VALUE...: TASK can also be a proposal's file, by its path,
@@ -479,6 +591,16 @@ func mustBe(key, takes, value string) error {
 	return fail("%s must be %s, not '%s'", key, takes, value)
 }
 
+func init() {
+	addCommand("log", cmdLog)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   420,
+		usage:   `crew log TASK MESSAGE...`,
+		text:    `Append to the task's Log`,
+	})
+}
+
 // crew log TASK MESSAGE...
 func cmdLog(c *Crew, args []string) error {
 	if len(args) == 0 {
@@ -501,6 +623,23 @@ func cmdLog(c *Crew, args []string) error {
 	t.Touch()
 	c.commit("log " + t.ID())
 	return nil
+}
+
+func init() {
+	addCommand("commit", cmdCommit)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   440,
+		usage:   `crew commit [MESSAGE]`,
+		text:    `Commit pending ledger edits`,
+	})
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   450,
+		usage:   `crew commit --hook`,
+		text: `The same for one file, from an agent's PostToolUse
+hook JSON on stdin (always exits 0)`,
+	})
 }
 
 // crew commit [MESSAGE] | crew commit --hook

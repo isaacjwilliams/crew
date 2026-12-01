@@ -5,6 +5,17 @@ import (
 	"slices"
 )
 
+func init() {
+	addCommand("cleanup", cmdCleanup)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   430,
+		usage:   `crew cleanup TASK|--merged [--project P] [--force]`,
+		text: `Remove worktree/local branch of merged tasks and
+done spikes`,
+	})
+}
+
 // crew cleanup TASK|--merged [--force]: stops a finished task's worker and
 // removes it from agent view, ends what it left running in the worktree,
 // removes the worktree, and deletes the local branch of a task that delivered
