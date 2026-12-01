@@ -309,6 +309,8 @@ worker: first-run steps 1-3 → "Workflow: spike": try the path, commits local o
 crew tick: a done task's worktree and local branch → crew cleanup
            a goal's done spike, report_sent not yes → crew goal followup: "<spike> reported: <conclusion>; it informs <draft>"
 lead or goal lead: crew learned DRAFT ITEM "<the spikes' conclusions, side by side>" (a learned record) → finish the brief
+crew status: a done spike waits on the user, marked ¶, on "spikes to read or dismiss in <p>"
+lead or goal lead: crew dismiss SPIKE   # a dismissed record, once the report is talked over with the user or settles the item
 ```
 
 - **What a kind asks is one table**, `kinds` in `ledger.go`: the sections `crew ready` needs, whether it makes a PR (`pr`: then it needs a risk tier and takes part in stacks), the other front-matter keys it needs set (a fix's `fixes` and `missed_by`), each checked as `crew set` checks it (`checkValue`), the link key `crew new` may set and the status the linked task must have (a spike's `informs`, a draft; a fix's `fixes`, a merged task or `unknown`), and the check `crew hand-over` runs and the status it moves to. `crew new`, `crew ready` and `crew hand-over` ask the task's rules (`Task.rules`) and never a kind's name. A task without a `kind` is a build.
@@ -316,6 +318,7 @@ lead or goal lead: crew learned DRAFT ITEM "<the spikes' conclusions, side by si
 - **`done` always means the conclusion is recorded**: only `crew hand-over` sets it, after `Task.Conclusion` finds a `concluded` record, and `crew set` refuses it. `crew conclude` refuses a done spike, so the conclusion the goal lead is sent is the one that stands, and `report_sent` keeps it from being sent twice. crew reads nothing in `## Report`: the report is prose for people, and only `crew migrate` reads its first line, once, for spikes from before the records.
 - **Before `crew migrate`, a spike waits.** In a home that upgraded but hasn't migrated, `Task.Conclusion` fails as every records reader does: `crew hand-over` refuses, and `crew goal followup` leaves the report unsent, with a warning, and sends the rest of the goal lead's input. Both go on once the ledger is migrated.
 - **Spikes count toward `max_in_flight`** while they run. Not counting them would change what the cap is for (principle 5); they're short, and `MAX_WORKERS` counts them either way.
+- **A done spike stays until a lead dismisses it.** Its report may hold something the user should hear even when the item it informed is settled, so `crew status` keeps it, counted as waiting on the user beside the PRs to review (`waitingOf`, `Task.AwaitsDismissal`), until `crew dismiss` records that a lead is through with it. Only `crew dismiss` writes a `dismissed` record, and `crew migrate` once, for the spikes done before format 5: tick, sync and cleanup never do, so a spike can't leave status unread. Dismissal changes nothing else: `crew goal followup` sends the report as it would, and the draft's row lists the spike as `done` either way.
 - **The conclusions are put side by side by whoever owns the draft**, not by the spikes' workers: workers never edit other tasks, and weighing several conclusions is a judgment. Outside a goal, `crew status` shows the draft's open items and its spikes on its row.
 
 ### Fixes
