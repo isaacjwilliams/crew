@@ -23,8 +23,12 @@ func (r Record) AutomatedReview() *AutomatedReview { p, _ := r.Payload.(*Automat
 // check says what's missing from a review record or wrong with it.
 func (r *AutomatedReview) check() error {
 	switch {
-	case r.Number < 1 || r.From == "" || r.Fork == "" || r.Head == "":
-		return errors.New("an automated_review record needs its number and the commits it read")
+	case r.Number < 1:
+		return errors.New("an automated_review record needs its number")
+	case (r.From == "" || r.Fork == "" || r.Head == "") && r.From+r.Fork+r.Head != "":
+		// crew migrate records a review whose Range line it couldn't read
+		// with none of the three.
+		return errors.New("an automated_review record needs the commits it read: from, fork point and head")
 	case len(r.Reviewers) == 0:
 		return errors.New("an automated_review record needs the reviewers that ran it")
 	case r.FindingCount < 0:

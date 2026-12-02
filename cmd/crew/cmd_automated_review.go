@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -258,7 +260,9 @@ type recordedFinding struct {
 }
 
 // reviewRecords pairs each review record in records with its findings', and
-// each finding's with its outcome and the user's decision. A review recorded
+// each finding's with its outcome and the user's decision, in the order of
+// their numbers: crew migrate records a review from the text after the ones
+// recorded since, which may have later numbers. A review recorded
 // anew stands in for the one it replaces. A finding's outcome and decision are
 // the last ones recorded for it, by when each was made, as lastConclusion reads
 // a spike's conclusion; when the last decision is undone, it has none. A merge
@@ -309,6 +313,14 @@ func reviewRecords(records []Record) []recordedReview {
 		}
 		i := at[f.Finding().Review]
 		reviews[i].findings = append(reviews[i].findings, *f)
+	}
+	slices.SortStableFunc(reviews, func(a, b recordedReview) int {
+		return cmp.Compare(a.AutomatedReview().Number, b.AutomatedReview().Number)
+	})
+	for _, r := range reviews {
+		slices.SortStableFunc(r.findings, func(a, b recordedFinding) int {
+			return cmp.Compare(a.Finding().Number, b.Finding().Number)
+		})
 	}
 	return reviews
 }

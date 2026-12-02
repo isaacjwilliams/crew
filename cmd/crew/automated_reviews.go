@@ -115,24 +115,6 @@ func (s Severity) held() bool {
 	return slices.Contains([]Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick}, s)
 }
 
-// readSeverity takes the finding's severity and its labels from the rest of
-// its "- Agreed severity:" line, which reads "[flipped: ][split: held at ]
-// [pre-existing: ]<severity>[<notes>]": each label is optional, but they come
-// in that order. Notes may follow the severity ("should fix (lowered from must
-// fix: …)"). A later line replaces what an earlier one read.
-func (f *Finding) readSeverity(line string) {
-	line, f.Flipped = strings.CutPrefix(line, "flipped: ")
-	line, f.Split = strings.CutPrefix(line, "split: held at ")
-	line, f.PreExisting = strings.CutPrefix(line, "pre-existing: ")
-	f.Severity = ""
-	for _, s := range severities {
-		if strings.HasPrefix(line, string(s)) {
-			f.Severity = s
-			return
-		}
-	}
-}
-
 // agreed is the finding's severity with its labels, as its Agreed severity
 // line starts: what readSeverity reads.
 func (f Finding) agreed() string {
@@ -182,31 +164,6 @@ func outcomeKind(text string) (kind Outcome, stillOpenFrom int) {
 // stillOpenFromReview starts the outcome of a repeat of a finding an earlier
 // review left for the user, before that review's number.
 const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from review"
-
-// decidedByTheUser follows a finding's outcome on its Outcome line, before
-// the user's decision, once they decide a finding left for them.
-const decidedByTheUser = "; decided by the user"
-
-// reviewedRange reads the rest of a review's Range line: the range it read,
-// from..head, and the fork point of the PR it reviewed. A review that read only
-// the commits since an earlier one starts its range there and names its fork
-// point at the end, "`<from>..<head>`, 2 commits on `b` since review 1 (fork
-// point `<fork>`)"; one that read the whole PR starts its range at the fork
-// point, and older records don't name it again. All three are empty for a line
-// that has no range in backticks.
-func reviewedRange(line string) (from, fork, head string) {
-	_, rest, _ := strings.Cut(line, "`")
-	rng, _, _ := strings.Cut(rest, "`")
-	from, head, ok := strings.Cut(rng, "..")
-	if !ok || from == "" || head == "" {
-		return "", "", ""
-	}
-	if _, named, ok := strings.Cut(line, "(fork point `"); ok {
-		fork, _, _ = strings.Cut(named, "`")
-		return from, fork, head
-	}
-	return from, from, head
-}
 
 // Clean is the rule for a review that ends a pass, as implementer.md's
 // "Workflow: automated review" step 3 states it: the worker fixed nothing at
