@@ -810,7 +810,7 @@ The driver commits twice for each call: `called`, before the process starts; the
 | `is_error` with a usage limit | the call hit a limit | `call_ended` `failed`, with the time the limit lifts if the return says it; no call starts for the project until then |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 
-So a call outlives its driver by one tick at most, and only one call runs a task at a time: a new driver ends the old call before it starts another. The tick starts that driver even while the project is paused; it ends the call and starts none.
+So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused; it ends the call and starts none.
 
 Crew may have died after some of the step's work on GitHub, so the next driver may do it again. Every piece of it is safe to run twice:
 
