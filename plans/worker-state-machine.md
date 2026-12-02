@@ -229,8 +229,8 @@ type (
 		once
 		Then BaseChecked
 	}
-	// Blocked waits on an answer to a question the worker asked, then resumes
-	// the step that asked it, with the answer in its prompt.
+	// Blocked waits on an answer to a question asked from a step, by its call or
+	// by crew at a retry limit, then resumes that step with the answer in its prompt.
 	Blocked struct {
 		once
 		Question string // the question record's ID
@@ -324,7 +324,8 @@ func (ResolvingRestack) Resolved(Resolved) HandingOver { return HandingOver{} }
 func (b Blocked) Answered(string) Caller               { return b.Then }
 func (Trying) Concluded(Concluded) Delivered           { return Delivered{} }
 
-// Asked stops a step whose call asked a question; the answer resumes that same
+// Asked stops a step on a question: one its call asked, or crew's own to the
+// lead at a retry limit, before the step's call. The answer resumes that same
 // step. A step that makes no call can't be passed in.
 func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: question, Then: s} }
 
@@ -382,7 +383,7 @@ Each move is tested in Go on the tools seam (item 22), with no real model sessio
 
 - **The moves themselves** are pure: one table test in `worker/moves_test.go`, a row per move, asserts the step each returns, including what `Then` carries.
 - **The driver** is tested a move at a time, with `newTestCrew` on a real git repo and a temp ledger. `fakeClaude` already records every `-p` run in `Prints`; it grows a queue of returns keyed by the step's name, so a test says "the `exhaling` call returns this". The test asserts the call's arguments (fresh or resumed, which session, which model and schema), the `called`, `call_ended` and `stepped` records written, and what crew did on GitHub through `fakeGH` (a reply posted, the PR opened, the PR marked ready). One test starts from a task M1 brought in at `WithUser`, with its PR open and no `opening-pr` record: an evidence rerun goes straight to `HandingOver`. Another adopts a task whose `--bg` session is still busy after its hand-over: the driver makes no call and writes nothing until the session is idle, then stops its job.
-- **crew's own steps** (`CheckingSize`, `MergingBase`, `Restacking`, `HandingOver`) run on real git: a branch over the limit, a base that merges cleanly, one that conflicts, a third refused hand-over that asks the lead from the refusal's step and starts no call.
+- **crew's own steps** (`CheckingSize`, `MergingBase`, `Restacking`, `HandingOver`) run on real git: a branch over the limit, a base that merges cleanly, one that conflicts, a third refused hand-over that asks the lead from the step the refusal leads to and starts no call.
 - **Stops partway** have a test each: a run file with no return (the call died); no return and a free lock, with the call still running in the worktree (its driver died), including while the project is paused, and with a call that won't stop, which starts no second call; and a return but no `call_ended`, before and after the step's work on GitHub (crew died). Each asserts the move is made once, and no second call starts while the first is alive.
 
 A driver test would read like this; `taskAt`, `Returns`, `drive` and the two asserts are helpers the machine's first item adds:
