@@ -42,10 +42,11 @@ func currentNowLine(records []Record) (Record, bool) {
 }
 
 // nowNote is a note on what the task's worker said it's doing, with how long
-// ago it said it. The live view leaves it to the strip. Only a task in flight
-// has one: a line never outlasts a change of status, so for any other task
-// status needn't read the records. A task whose records crew can't read has
-// none either: its other notes say why.
+// ago it said it. The live view shows it in the strip under the table, not on
+// the task's row. A task whose records crew can't read has none: its other
+// notes say why. Checking the status first only saves reading the records: a
+// task not in flight got there by a status change, so currentNowLine would
+// drop its line anyway.
 func nowNote(t Task) []wording {
 	if !t.Status().InFlight() {
 		return nil
