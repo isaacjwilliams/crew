@@ -1132,7 +1132,7 @@ func (t Task) AutomatedReviews() []AutomatedReview {
 	var reviews []AutomatedReview
 	var r *AutomatedReview // the review the line is in
 	var f *Finding         // the finding the line is in
-	for _, l := range strings.Split(t.Section("## Automated reviews"), "\n") {
+	for _, l := range strings.Split(t.Section(reviewsHeading), "\n") {
 		rng, isRange := strings.CutPrefix(l, "- Range: ")
 		ranBy, isReviewers := strings.CutPrefix(l, "- Reviewers: ")
 		severity, isSeverity := strings.CutPrefix(l, "- Agreed severity:")

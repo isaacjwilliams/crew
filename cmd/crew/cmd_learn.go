@@ -308,7 +308,7 @@ func withConclusion(t Task, ls []string) []string {
 	default:
 		return ls
 	}
-	at := slices.Index(ls, "## Automated reviews")
+	at := slices.Index(ls, reviewsHeading)
 	if at < 0 {
 		at = slices.Index(ls, "## Log")
 	}
