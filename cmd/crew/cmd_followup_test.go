@@ -1063,3 +1063,18 @@ func TestSettleAcrossTheMigration(t *testing.T) {
 		t.Errorf("settle after crew migrate and a new commit said %q, want %q", got, want)
 	}
 }
+
+// A note to a handed-over task that tick marked needs-input sends its worker
+// back to work: the pr-open it had before isn't the worker's turn. (crew
+// settle puts it back in pr-open.)
+func TestBackToWorkerFromAHandedOverTaskIsWorking(t *testing.T) {
+	task := learnTask(t, "---\nid: 1\nstatus: working\n---\n## Log\n")
+	for _, s := range []Status{PROpen, NeedsInput} {
+		if err := task.SetStatus(s, "crew tick"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := backToWorker(task); err != nil || got != Working {
+		t.Errorf("backToWorker = %s, %v; want working", got, err)
+	}
+}

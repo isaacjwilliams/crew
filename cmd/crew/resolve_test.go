@@ -1,0 +1,142 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestResolveIn(t *testing.T) {
+	dir := t.TempDir()
+	var files []string
+	for _, f := range []string{"001-saved-filters", "002-saved-search", "010-other", "100-big"} {
+		p := filepath.Join(dir, f+".md")
+		pr := ""
+		if f == "010-other" {
+			pr = "https://github.com/o/r/pull/12"
+		}
+		os.WriteFile(p, []byte("---\npr: "+pr+"\n---\n"), 0o644)
+		files = append(files, p)
+	}
+	for arg, want := range map[string]string{
+		"001-saved-filters": "001-saved-filters",
+		"1":                 "001-saved-filters",
+		"010":               "010-other",
+		"10":                "010-other",
+		"other":             "010-other",
+		"#12":               "010-other",
+		"big":               "100-big",
+	} {
+		f, _ := resolveIn(arg, files)
+		if (Doc{f}).ID() != want {
+			t.Errorf("resolveIn(%q) = %q, want %s", arg, f, want)
+		}
+	}
+	if f, _ := resolveIn(files[0], files); f != files[0] {
+		t.Errorf("a path to one of the files: %q, want %s", f, files[0])
+	}
+	elsewhere := filepath.Join(t.TempDir(), "001-saved-filters.md")
+	os.WriteFile(elsewhere, nil, 0o644)
+	if f, m := resolveIn(elsewhere, files); f != "" || len(m) != 0 {
+		t.Errorf("a path to a file that isn't one of them: %q, %v", f, m)
+	}
+	if f, m := resolveIn("saved", files); f != "" || len(m) != 2 {
+		t.Errorf("an ambiguous substring: %q, %v", f, m)
+	}
+	if f, m := resolveIn("nothing", files); f != "" || len(m) != 0 {
+		t.Errorf("no match: %q, %v", f, m)
+	}
+	twin := filepath.Join(t.TempDir(), "001-saved-filters.md")
+	os.WriteFile(twin, nil, 0o644)
+	if f, m := resolveIn("001-saved-filters", append(files, twin)); f != "" || len(m) != 2 {
+		t.Errorf("an ID two projects share: %q, %v", f, m)
+	}
+}
+
+// twoProjects is a ledger with two projects, p and q, for tasks that wait on
+// each other across them.
+func twoProjects(t *testing.T) *Crew {
+	t.Helper()
+	c := &Crew{Home: t.TempDir()}
+	for _, p := range []string{"p", "q"} {
+		writeFile(t, c, "", "projects", p, "project.env")
+	}
+	return c
+}
+
+func TestWaitedOnLooksInTheProjectAnEntryNames(t *testing.T) {
+	c := twoProjects(t)
+	own := reportTask(t, c, "p", "001-own", false, "status: working")
+	other := reportTask(t, c, "q", "001-checkout", false, "status: working")
+	waiting := reportTask(t, c, "p", "010-waiting", false, "status: ready")
+	for _, tc := range []struct{ entry, want, project string }{
+		{"1", own.Path, "p"},
+		{"q/1", other.Path, "q"},
+		{"q/001-checkout", other.Path, "q"},
+		{"q/checkout", other.Path, "q"},
+		{"q/nonesuch", "", "q"},
+		{"nowhere/1", "", "p"}, // not a project's name, so a name in p, which matches nothing
+		{"q/", "", "p"},        // no task's name, so a name in p, which matches nothing
+	} {
+		if f, _, project := c.waitedOn(waiting, tc.entry); f != tc.want || project != tc.project {
+			t.Errorf("waitedOn(%q) = %q in %s, want %q in %s", tc.entry, f, project, tc.want, tc.project)
+		}
+	}
+}
+
+func TestNamedFromGivesTheProjectOfATaskInAnother(t *testing.T) {
+	c := twoProjects(t)
+	own := reportTask(t, c, "p", "001-own", false, "status: working")
+	other := reportTask(t, c, "q", "001-checkout", false, "status: working")
+	from := reportTask(t, c, "p", "010-waiting", false, "status: ready")
+	if got := namedFrom(from, own, "001"); got != "001" {
+		t.Errorf("a task in its own project is named %q, want 001", got)
+	}
+	if got := namedFrom(from, other, "001"); got != "q/001" {
+		t.Errorf("a task in another project is named %q, want q/001", got)
+	}
+}
+
+func TestResolveName(t *testing.T) {
+	files := []string{"/h/news/2026-11-24.log", "/h/reports/2026-11-24-standup.md", "/h/reports/plan.md", "/h/logs/plan-b.log", "/h/logs/push.log"}
+	for arg, want := range map[string]string{
+		"2026-11-24":     "/h/news/2026-11-24.log",
+		"2026-11-24.log": "/h/news/2026-11-24.log",
+		"standup":        "/h/reports/2026-11-24-standup.md",
+		"plan":           "/h/reports/plan.md",
+		"plan.md":        "/h/reports/plan.md",
+		"plan-b":         "/h/logs/plan-b.log",
+		"push":           "/h/logs/push.log",
+	} {
+		if f, _ := resolveName(arg, files); f != want {
+			t.Errorf("resolveName(%q) = %q, want %s", arg, f, want)
+		}
+	}
+	if f, m := resolveName("2026", files); f != "" || len(m) != 2 {
+		t.Errorf("a part of two names: %q, %v", f, m)
+	}
+	if f, m := resolveName("news", files); f != "" || len(m) != 0 {
+		t.Errorf("a part of the directories, not of a name: %q, %v", f, m)
+	}
+}
+
+func TestFilesAreInNumberOrder(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	for _, f := range []string{"a/tasks/1000-x", "a/tasks/101-x", "a/tasks/100-x", "a/tasks/999-x", "b/tasks/002-x", "b/tasks/1001-x"} {
+		p := c.path("projects", f+".md")
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, nil, 0o644)
+	}
+	var got []string
+	for _, f := range c.files("tasks", "") {
+		got = append(got, filepath.Base(filepath.Dir(filepath.Dir(f)))+"/"+(Doc{f}).ID())
+	}
+	want := "a/100-x a/101-x a/999-x a/1000-x b/002-x b/1001-x"
+	if strings.Join(got, " ") != want {
+		t.Errorf("files = %v, want %s", got, want)
+	}
+	if n := c.nextNumber("tasks", "a"); n != 1001 {
+		t.Errorf("nextNumber = %d, want 1001", n)
+	}
+}

@@ -1,0 +1,58 @@
+package main
+
+// A proposal's file: who wrote it, the context of the task it becomes, and the
+// changes crew set refuses on it.
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
+type Proposal struct{ Doc }
+
+// CheckSet refuses a crew set that would take an accepted proposal away from
+// the task that took up its work: a new or empty task, or another status. It
+// guards against mistakes: a lead who means it edits the front matter by hand.
+// Any other key passes, and so does the value a key already has.
+func (p Proposal) CheckSet(key, value string) error {
+	if (key != "task" && key != "status") || value == p.Get(key) {
+		return nil
+	}
+	task := p.Get("task")
+	if p.Get("status") != "accepted" || task == "" {
+		return nil
+	}
+	return fail("proposal %s is accepted for task %s, which took up its work, so crew set won't change its %s. Leave it as it is, and raise it with the lead.", p.ID(), task, key)
+}
+
+// Author is who wrote the proposal, from its source, as a sentence names them.
+// It's empty for a proposal without a source.
+func (p Proposal) Author() string {
+	s := p.Get("source")
+	if task, ok := strings.CutPrefix(s, "worker:"); ok {
+		return "the worker on " + task
+	}
+	return map[string]string{"gardener": "the gardener", "misses": "the misses agent", "user": "the user", "lead": "a lead"}[s]
+}
+
+// TaskContext is the Context of the task the proposal becomes: where it came
+// from, then each of its sections that has text. A short proposal may have
+// only Why it matters.
+func (p Proposal) TaskContext() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "From proposal `%s` (%s)", filepath.Base(p.Path), p.Path)
+	if a := p.Author(); a != "" {
+		fmt.Fprintf(&b, ", written by %s", a)
+	}
+	b.WriteString(". Run normal intake: confirm the objective and its gates with the user.\n")
+	if r := p.Get("revisit_when"); r != "" {
+		fmt.Fprintf(&b, "\nRevisit when: %s\n", r)
+	}
+	for _, h := range []string{"Why it matters", "Proposal", "First step"} {
+		if text := p.Section("## " + h); text != "" {
+			fmt.Fprintf(&b, "\n%s:\n%s\n", h, text)
+		}
+	}
+	return b.String()
+}
