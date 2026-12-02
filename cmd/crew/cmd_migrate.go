@@ -205,7 +205,7 @@ func cmdMigrate(c *Crew, args []string) error {
 				}
 				moved = moved.add(m)
 			}
-			fmt.Printf("%s: recorded the evidence of %d criteria and %d security review(s) from ## Evidence\n", p, moved.criteria, moved.reviews)
+			fmt.Printf("%s: recorded the evidence of %d criterion(s) and %d security review(s) from ## Evidence\n", p, moved.criteria, moved.reviews)
 			if moved.notInClone > 0 {
 				fmt.Printf("%s: left %d evidence entries as prose only: the commits they name aren't in %s\n", p, moved.notInClone, project.Repo())
 			}
@@ -566,8 +566,9 @@ func (m evidenceMoved) add(o evidenceMoved) evidenceMoved {
 // check it either.
 //
 // The last ### Security review entry with something under it is the task's
-// security review, recorded at the task's first hand-over, which it let
-// through, or now for a task not handed over yet.
+// security review. It's dated at the task's first hand-over, the earliest date
+// crew knows it existed by, or now for a task not handed over yet. A review run
+// after a raise to high risk past that hand-over gets that earlier date.
 //
 // A criterion or a security review that has a record already keeps it, so a
 // second run, after one cut short, records nothing twice, and a record a
