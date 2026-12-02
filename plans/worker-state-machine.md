@@ -40,9 +40,9 @@ claude -p --output-format json --json-schema '<the result type's schema>' \
 
 `crew tick` stays a one-shot run every 3 minutes, and only runs other crew commands. When a task has a move to make, tick starts `crew drive TASK` as a detached process of its own and goes on. Tick tells that from what `crew sync`, `crew feedback` and the records already hold, and makes no GitHub call of its own. The driver:
 
-1. takes the task's driver lock (`flock` on a file per task outside the ledger, as `takeLock` does, so only one driver runs a task);
+1. takes the task's driver lock (`flock` on a file per task outside the ledger, as `takeLock` does, so only one driver runs a task), and passes it to each call it starts as an inherited file (`ExtraFiles`), so the lock is held while either of them is alive;
 2. reads the task's step from its records, and asks the step what it needs: a check of crew's own, or a call;
-3. for a call: writes the `called` record and commits, starts `claude -p` with stdout to `runs/<task>/<call>.json` in a new `runs/` folder in the home, gitignored like `logs/`, and waits for it;
+3. for a call: writes the `called` record and commits, starts `claude -p` in a process group of its own with stdout to `runs/<task>/<call>.json` in a new `runs/` folder in the home, gitignored like `logs/`, writes the call's pid to `<call>.pid` beside it (and its own to `runs/<task>/driver.pid`), and waits for it, reading the ledger every 30 seconds for a pause, an abandon or a merge;
 4. reads the return, makes crew's checks, does the step's own work (post the replies, open the PR), then makes the move: `call_ended`, the records the step's work wrote and the next `stepped` record, in one commit (item 13's "a transition is one write");
 5. carries on with the next step until the task waits on someone outside crew (the user, the lead, a parent task, CI), then exits.
 
@@ -383,7 +383,7 @@ Each move is tested in Go on the tools seam (item 22), with no real model sessio
 - **The moves themselves** are pure: one table test in `worker/moves_test.go`, a row per move, asserts the step each returns, including what `Then` carries.
 - **The driver** is tested a move at a time, with `newTestCrew` on a real git repo and a temp ledger. `fakeClaude` already records every `-p` run in `Prints`; it grows a queue of returns keyed by the step's name, so a test says "the `exhaling` call returns this". The test asserts the call's arguments (fresh or resumed, which session, which model and schema), the `called`, `call_ended` and `stepped` records written, and what crew did on GitHub through `fakeGH` (a reply posted, the PR opened, the PR marked ready).
 - **crew's own steps** (`CheckingSize`, `MergingBase`, `Restacking`, `HandingOver`) run on real git: a branch over the limit, a base that merges cleanly, one that conflicts.
-- **Stops partway** have a test each: a run file with no return (the call died), and one with a return but no `call_ended`, before and after the step's work on GitHub (crew died). Each asserts the move is made once.
+- **Stops partway** have a test each: a run file with no return (the call died); no return while the call still holds the driver lock (its driver died); and a return but no `call_ended`, before and after the step's work on GitHub (crew died). Each asserts the move is made once, and no second call starts while the first is alive.
 
 A driver test would read like this; `taskAt`, `Returns`, `drive` and the two asserts are helpers the machine's first item adds:
 
@@ -559,10 +559,10 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | a restack | `crew restack` → `startRestack` → `relaunch`, fresh, Sonnet | `WithUser.ParentMoved` → `Restacking`, crew's; a session only for `Restacking.Conflicted`, a side one |
 | a retarget | the same, with the retarget in the note | `WithUser.BaseChanged` → `Retargeting`, crew's alone |
 | a split answer | the answer, then followup | `SizeQuestion` and `PassQuestion`'s moves |
-| a pause | `pause` → `markPaused` (busy sessions `interrupted`), `waitForTurnsToEnd`, then `stopSessions` → `stopJobs`; with `--force`, no wait, and `endBackgroundWork` | drivers start no call while the mark is there; a running call gets `WRAP_UP_SECONDS` (none with `--force`), then the driver ends it (SIGTERM to `claude -p`). Its `call_ended` says `cut_short` |
+| a pause | `pause` → `markPaused` (busy sessions `interrupted`), `waitForTurnsToEnd`, then `stopSessions` → `stopJobs`; with `--force`, no wait, and `endBackgroundWork` | drivers start no call while the mark is there; a running call gets `WRAP_UP_SECONDS` (none with `--force`), then its driver, which reads the pause mark while it waits, ends it (SIGTERM to the call's process group, from its pid file). Its `call_ended` says `cut_short` |
 | the pause hook | `pauseHook`, a PostToolUse hook in worker settings | stays, only to tell a running call to wrap up. It no longer marks anything: see [Other hooks](#other-hooks) |
 | the `interrupted` key | `pauseHook` sets it through `markInterrupted`; `markPaused` and `stopSessions` set it too | goes: `call_ended` with `cut_short` replaces it |
-| stand-down and host down | `standDown`, `hostDown` → `stopCrewJobs` | stop every driver and its call on this host; each call's `call_ended` says `cut_short`. The host that takes over sees calls named for another host, and runs them again fresh |
+| stand-down and host down | `standDown`, `hostDown` → `stopCrewJobs` | stop every driver on this host (SIGTERM, from `driver.pid`), and each driver ends its call first; each call's `call_ended` says `cut_short`. The host that takes over sees calls named for another host, and runs them again fresh |
 | a session refused because it's busy | `closeSession` | the driver lock: one call per task at a time |
 | the old job removed when a fresh one starts | `launchSession` → `removeSession` | goes: `-p` leaves no job to remove |
 | cleanup of a merged or done task | `crew cleanup` → `removeSession`, then the worktree | the worktree and the task's run files go; there's no job to stop |
@@ -642,7 +642,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 
 | Fact | Read today | In the design |
 |---|---|---|
-| a worker is busy (`busy()`: working and mid-turn, or waiting) | `claude agents --json` | a `called` record with no `call_ended`, whose run file has no return yet and whose process is alive |
+| a worker is busy (`busy()`: working and mid-turn, or waiting) | `claude agents --json` | a `called` record with no `call_ended`, whose run file has no return yet and whose driver lock is held |
 | its turn ended (`turn_duration`) | the transcript | the return in the run file |
 | it waits on background work (`readBackground`) | the transcript's task notifications | not read: a call returns only when its work is done (L5) |
 | quiet for `stallAfter` | the transcript | goes with the nudge. A call past its step's deadline is ended and run again once |
@@ -799,10 +799,12 @@ The driver commits twice for each call: `called`, before the process starts; the
 | What the tick finds | What it means | What crew does |
 |---|---|---|
 | a return in the run file | the call ended; crew stopped before it committed the move | reads it and makes the move, work and all |
-| no return, the process alive on this host (`stillRunning`) | the call is running; its driver died | starts a driver that waits for it (by its pid) |
-| no return, no process | the call died with no return: a crash, a kill | `call_ended` `cut_short`; the step's call runs again, resuming the same session with "your last call was cut short; carry on from the branch and the task file" |
+| no return, the driver lock held | the call is running and holds the lock its driver passed it; its driver died | nothing yet: the call's end frees the lock, and a later tick finds its return |
+| no return, the lock free | the call died with no return: a crash, a kill | `call_ended` `cut_short`; the step's call runs again, resuming the same session with "your last call was cut short; carry on from the branch and the task file" |
 | `is_error` with a usage limit | the call hit a limit | `call_ended` `failed`, with the time the limit lifts if the return says it; no call starts for the project until then |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
+
+A driver that dies between starting a call and writing its pid file leaves a call no one can signal: it still holds the lock, so no second call starts, and a pause or a stand-down waits for it to end.
 
 Crew may have died after some of the step's work on GitHub, so the next driver may do it again. Every piece of it is safe to run twice:
 
@@ -828,7 +830,7 @@ Per kind of move:
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
 
-A merge or abandon while a call runs: the driver ends the call (`cut_short`) and makes the move. An abandoned task's call isn't resumed.
+A merge or abandon while a call runs: the driver, which reads the ledger while it waits, ends the call (`cut_short`) and makes the move. An abandoned task's call isn't resumed.
 
 ## Migration plan
 
