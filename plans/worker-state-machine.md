@@ -382,7 +382,7 @@ Each move is tested in Go on the tools seam (item 22), with no real model sessio
 
 - **The moves themselves** are pure: one table test in `worker/moves_test.go`, a row per move, asserts the step each returns, including what `Then` carries.
 - **The driver** is tested a move at a time, with `newTestCrew` on a real git repo and a temp ledger. `fakeClaude` already records every `-p` run in `Prints`; it grows a queue of returns keyed by the step's name, so a test says "the `exhaling` call returns this". The test asserts the call's arguments (fresh or resumed, which session, which model and schema), the `called`, `call_ended` and `stepped` records written, and what crew did on GitHub through `fakeGH` (a reply posted, the PR opened, the PR marked ready).
-- **crew's own steps** (`CheckingSize`, `MergingBase`, `Restacking`, `HandingOver`) run on real git: a branch over the limit, a base that merges cleanly, one that conflicts.
+- **crew's own steps** (`CheckingSize`, `MergingBase`, `Restacking`, `HandingOver`) run on real git: a branch over the limit, a base that merges cleanly, one that conflicts, a third refused hand-over that asks the lead from the refusal's step and starts no call.
 - **Stops partway** have a test each: a run file with no return (the call died); no return and a free lock, with the call still running in the worktree (its driver died), including while the project is paused; and a return but no `call_ended`, before and after the step's work on GitHub (crew died). Each asserts the move is made once, and no second call starts while the first is alive.
 
 A driver test would read like this; `taskAt`, `Returns`, `drive` and the two asserts are helpers the machine's first item adds:
@@ -484,7 +484,7 @@ One row per move, with the call the step it enters makes, if any. "Decides" is w
 | dispatch | ready → `Implementing` | implementer, session (a new one), the task's model | `Return[Implemented]` | outside: `crew dispatch`'s checks (paused, slots, dependencies, go-ahead), from the ledger |
 | dispatch a spike | ready → `Trying` | implementer, session (a new one), the task's model, with a deadline | `Return[Concluded]` | `kind` is spike |
 | `Implementing.Implemented` | → `Exhaling` | implementer, session, `/simplify` | `Return[Exhaled]` | a result that passes crew's checks |
-| `Asked` | any `Caller` step → `Blocked` | none: crew records the question | | a question in the return, not a result. The observer's result isn't a `Return`, so it can't ask |
+| `Asked` | any `Caller` step → `Blocked` | none: crew records the question | | a question in the return, not a result; or crew's own question to the lead at a retry limit. The observer's result isn't a `Return`, so it can't ask |
 | `Exhaling.Skipped` | → `CheckingSize` | none | | `PRE_PR_REVIEW` is no |
 | `Exhaling.Exhaled` | → `CheckingSize` | none | | a result that passes crew's checks |
 | `Conflicted` | any `BaseChecked` step → `Resolving` | implementer, session | `Return[Resolved]` | crew's base check, as the step starts, finds a conflict |
@@ -792,7 +792,7 @@ One row per step that makes a call, and one for the rest. "Checks" is what crew 
 | `Trying` | nothing pushed; the worktree clean; a conclusion | the report and the conclusion: a spike's answer is its judgment |
 | no call: crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) and the waits (`WithUser`, `SizeQuestion`, `PassQuestion`, `Blocked`, `SplitChosen`); `Delivered` and `Abandoned` end the task | no agent's result: crew reads what its own git and GitHub work did, and a wait reads the record that ends it | nothing |
 
-A return that fails a check isn't a move. crew records `call_ended` with `refused` and the reason, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." After three refused returns in a step (`called` records since its `stepped`), crew asks the lead instead, and the task is `Blocked` with the step as its `Then`. Three refused hand-overs in a row (no `HandedOver` between them) ask the lead the same way, since each enters a new step and so restarts the count. 078 found background workers act well on a refusal: none of about 100 refused calls was retried as it was, and none ended the turn.
+A return that fails a check isn't a move. crew records `call_ended` with `refused` and the reason, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." After three refused returns in a step (`called` records since its `stepped`), crew asks the lead instead, and the task is `Blocked` with the step as its `Then`. Each refused hand-over enters a new step and so restarts that count, so crew counts them apart: the `stepped` records out of `HandingOver` with a `Refused…` move since the last `HandedOver` or answered question. At the third, crew makes the refusal's move as usual, then asks the lead from the step it leads to, before that step's call: `Asked(RecordingEvidence{}, q)` for an evidence refusal. The answer resumes that step, with the refusal and the answer in its prompt, and starts the count again. 078 found background workers act well on a refusal: none of about 100 refused calls was retried as it was, and none ended the turn.
 
 ## Stops partway
 
