@@ -6,6 +6,7 @@ package main
 // Callers use the names in crewServices only to pass back to these functions.
 
 import (
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,17 @@ func systemctlNow(action string) {
 // is-enabled).
 func serviceEnabled(unit string) bool {
 	return exec.Command("systemctl", "--user", "is-enabled", "--quiet", unit).Run() == nil
+}
+
+// readTickTimer is what systemd says of crew tick's timer: whether it's on,
+// and when it starts the tick next.
+func readTickTimer() (tickTimer, error) {
+	const unit = "crew-tick.timer"
+	out, err := exec.Command("systemctl", "--user", "list-timers", "--state=active", unit, "--output=json").Output()
+	if err != nil {
+		return tickTimer{}, fmt.Errorf("systemctl --user list-timers: %w", err)
+	}
+	return tickTimerOf(out, unit)
 }
 
 // servicePath is the PATH an enabled unit runs crew with: service is what runs

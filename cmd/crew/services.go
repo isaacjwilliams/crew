@@ -1,10 +1,12 @@
 package main
 
 // What both systems' services share, so it's tested on Linux: how crew install
-// renders a unit or a plist for a home, and reading a plist.
+// renders a unit or a plist for a home, reading a plist, and what systemd says
+// of the tick's timer.
 
 import (
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -12,7 +14,44 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// tickTimer is what this machine's services say of the timer that runs crew
+// tick (readTickTimer).
+type tickTimer struct {
+	on bool // it's on here: crew host up turned it on
+	// next is when it starts the tick next. It's zero when the system doesn't
+	// say, which launchd never does, and while ticking.
+	next time.Time
+	// ticking: the tick it started is running. systemd says when the next
+	// starts only once that one ends.
+	ticking bool
+}
+
+// tickTimerOf reads systemctl list-timers --state=active --output=json for the
+// tick's timer, which it lists only while it's on. Its next is when the timer
+// starts its service next, in microseconds since 1970, and null while the
+// service runs.
+func tickTimerOf(listTimers []byte, unit string) (tickTimer, error) {
+	var timers []struct {
+		Unit string `json:"unit"`
+		Next *int64 `json:"next"`
+	}
+	if err := json.Unmarshal(listTimers, &timers); err != nil {
+		return tickTimer{}, fmt.Errorf("systemctl list-timers: %w", err)
+	}
+	for _, t := range timers {
+		if t.Unit != unit {
+			continue
+		}
+		if t.Next == nil {
+			return tickTimer{on: true, ticking: true}, nil
+		}
+		return tickTimer{on: true, next: time.UnixMicro(*t.Next)}, nil
+	}
+	return tickTimer{}, nil
+}
 
 // renderUnit is a systemd unit as installed for a crew home other than ~/crew:
 // its %h/crew paths name the home, and its commented CREW_HOME line is set.
