@@ -115,9 +115,6 @@ func (d Doc) Log(msg string) error {
 type logEntry struct {
 	at  time.Time
 	msg string
-	// putToUser marks an entry crew stats adds, with no message, for when a
-	// question was put to the user. No Log line has it.
-	putToUser bool
 }
 
 // LogEntries is the file's Log, oldest first: the lines Log wrote, read back.
@@ -817,8 +814,7 @@ func newest(records []Record, is func(Record) bool) (last Record, ok bool) {
 }
 
 // statusLogged begins the Log line of every change to a task's or a proposal's
-// status: "status → pr-open", say. crew stats reads a task's waits on the user
-// from them.
+// status: "status → pr-open", say.
 const statusLogged = "status → "
 
 // SetStatus records a change of the task's status, made by the crew command
@@ -829,8 +825,6 @@ const statusLogged = "status → "
 // the status the task already has changes nothing.
 //
 // A go-ahead lasts only while the task is ready, so any other status ends it.
-// Its line goes before the status line, which crew stats looks for just before
-// "dispatched" (dispatchedBeforeSetStatus).
 func (t Task) SetStatus(s Status, by string) error {
 	if t.Status() == s {
 		return nil
@@ -875,6 +869,11 @@ func (t Task) StatusHistory() ([]Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	return statusHistory(records), nil
+}
+
+// statusHistory is the status records among records, oldest first.
+func statusHistory(records []Record) []Record {
 	var history []Record
 	for _, r := range records {
 		if r.StatusChanged() != nil {
@@ -882,7 +881,7 @@ func (t Task) StatusHistory() ([]Record, error) {
 		}
 	}
 	slices.SortStableFunc(history, func(a, b Record) int { return a.At.Compare(b.At) })
-	return history, nil
+	return history
 }
 
 // firstChangeTo is when the task's status first changed to s, by its status
@@ -1705,66 +1704,6 @@ func (t Task) CIReported(head string) (bool, error) {
 	}
 	questions, err := t.Questions()
 	return slices.ContainsFunc(ofKind(questions, QuestionRedCI), func(q Item) bool { return q.Question().Head == head }), err
-}
-
-// nudgedAt begins the Log line crew nudge writes when it resumes a worker whose
-// turn ended mid-task. The short SHA of the branch's head then follows it.
-const nudgedAt = "nudged: turn ended mid-task at "
-
-// NudgedWithoutProgress: crew nudge last resumed the worker with its branch at
-// head (so there's no new commit since), and the task's status hasn't changed
-// since. Log lines alone aren't progress: a worker could answer every nudge with
-// one.
-func (t Task) NudgedWithoutProgress(head string) bool {
-	for _, e := range slices.Backward(t.LogEntries()) {
-		if _, changed := e.status(); changed {
-			return false
-		}
-		if at, ok := strings.CutPrefix(e.msg, nudgedAt); ok {
-			return at == head
-		}
-	}
-	return false
-}
-
-// The Log lines that record crew nudge asked the lead a question.
-const (
-	nudgeStalledAgain    = "nudge: stalled again at " // then the branch's head, then nudgeForLead
-	nudgeWorktreeMissing = "nudge: worktree missing"
-	nudgeForLead         = "; for the lead"
-	nudgeSettled         = "nudge question settled: " // then what settled it
-)
-
-// WorkerMovedOn is what shows the worker went on after the last question crew
-// nudge asked the lead, or "" when nothing does. Any of these is enough: the
-// branch's head (head, empty when unknown) isn't the commit it asked at; the
-// task's status changed to anything but needs-input, which crew tick sets for
-// the question itself; or the worker was sent a followup, the lead's answer
-// among them.
-func (t Task) WorkerMovedOn(head string) string {
-	for _, e := range slices.Backward(t.LogEntries()) {
-		// The walk stops at the newest nudge question: what happened before it
-		// isn't the worker moving on from it.
-		if at, ok := strings.CutPrefix(e.msg, nudgeStalledAgain); ok {
-			at, _ = strings.CutSuffix(at, nudgeForLead)
-			if head != "" && at != head {
-				return "new commit " + head
-			}
-			return ""
-		}
-		// A missing worktree's question names no commit, so only a status
-		// change or a followup settles it.
-		if strings.HasPrefix(e.msg, nudgeWorktreeMissing) {
-			return ""
-		}
-		if s, ok := e.status(); ok && s != NeedsInput {
-			return "status " + string(s)
-		}
-		if strings.HasPrefix(e.msg, "followup (") {
-			return "a followup to its worker"
-		}
-	}
-	return ""
 }
 
 // FeedbackRounds counts the review rounds that hold the user's feedback: every

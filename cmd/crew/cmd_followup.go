@@ -164,6 +164,9 @@ func (c *Crew) followup(t Task, by string, with followupWith) (followupSent, err
 	if err := t.SetStatus(next, by); err != nil {
 		c.warn("%s's worker has it, but crew couldn't record that the task is %s: %v", t.ID(), next, err)
 	}
+	if err := t.recordFollowup(by); err != nil {
+		c.warn("%s's worker has it, but crew couldn't record the followup: %v", t.ID(), err)
+	}
 	t.Touch()
 	msg := fmt.Sprintf("followup (%s): worker %s", l.mode, l.job)
 	if interrupted {
@@ -627,9 +630,20 @@ ask the lead if it stalls again (run by crew tick)`,
 	})
 }
 
+// The Log lines crew nudge and crew settle write for people. crew decides
+// from the records instead; only crew migrate parses the first four, once, to
+// record the nudges a Log held from before (migrateNudges).
+const (
+	nudgedAt             = "nudged: turn ended mid-task at " // then the branch's head
+	nudgeStalledAgain    = "nudge: stalled again at "        // then the branch's head, then nudgeForLead
+	nudgeWorktreeMissing = "nudge: worktree missing"
+	nudgeForLead         = "; for the lead"
+	nudgeSettled         = "nudge question settled: " // then what settled it
+)
+
 // crew nudge TASK: resumes the worker of a stalled task (see stalled) with
-// stalledNote, and logs the nudge with its branch's head commit. When the task
-// stalls again with no new commit and no change of status since
+// stalledNote, and records the nudge with its branch's head commit (Nudged).
+// When the task stalls again with no new commit and no change of status since
 // (NudgedWithoutProgress), or its worktree isn't on this machine, it asks the
 // lead a question instead, and crew tick's "waiting on you" rule makes the task
 // needs-input until crew settle settles the question. Exits 3 when the task
@@ -672,7 +686,12 @@ func cmdNudge(c *Crew, args []string) error {
 	if !stalled(t, worker) {
 		return nothingToDo("%s hasn't stalled", t.ID())
 	}
-	ask := func(question, log string) error {
+	// The nudge is recorded before its question, so crew settle never finds a
+	// question without the nudge that asked it.
+	ask := func(nudge Nudged, question, log string) error {
+		if err := t.recordNudge(nudge); err != nil {
+			return fail("%v", err)
+		}
 		if _, err := t.ask("crew nudge", Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: question}); err != nil {
 			return fail("%v", err)
 		}
@@ -685,7 +704,7 @@ func cmdNudge(c *Crew, args []string) error {
 	// Making the worktree again can take minutes of a repo's hooks, and isn't
 	// a tick's to do: it's left to the lead.
 	if wt := t.Worktree(); !isDir(wt) {
-		return ask(fmt.Sprintf("Its worker's turn ended mid-task, but its worktree, %s, isn't on this machine, so crew didn't nudge it. To have a fresh worker carry on here, run `crew followup %s --fresh --note \"Carry on from where your Log says you stopped.\"`: it makes the worktree again.", wt, c.taskArg(t)),
+		return ask(Nudged{}, fmt.Sprintf("Its worker's turn ended mid-task, but its worktree, %s, isn't on this machine, so crew didn't nudge it. To have a fresh worker carry on here, run `crew followup %s --fresh --note \"Carry on from where your Log says you stopped.\"`: it makes the worktree again.", wt, c.taskArg(t)),
 			nudgeWorktreeMissing+nudgeForLead)
 	}
 	sha, err := git(p.Repo(), "rev-parse", "--verify", "--quiet", "refs/heads/"+t.Branch()+"^{commit}")
@@ -693,14 +712,22 @@ func cmdNudge(c *Crew, args []string) error {
 		return fail("%s's branch %s isn't in %s", t.ID(), t.Branch(), p.Repo())
 	}
 	head := shortSHA(sha)
-	if t.NudgedWithoutProgress(head) {
-		return ask(fmt.Sprintf("Its worker's turn ended mid-task again after a nudge, with no new commit (the branch is still at %s) and no change of status. Its last turn is in its transcript, %s. Answer it with `crew followup %s --note \"…\"`, or look into it yourself.", head, transcript(worker.SessionID), c.taskArg(t)),
+	again, err := t.NudgedWithoutProgress(head)
+	if err != nil {
+		return fail("can't tell whether %s's worker stalled again: %v", t.ID(), err)
+	}
+	if again {
+		return ask(Nudged{Head: head}, fmt.Sprintf("Its worker's turn ended mid-task again after a nudge, with no new commit (the branch is still at %s) and no change of status. Its last turn is in its transcript, %s. Answer it with `crew followup %s --note \"…\"`, or look into it yourself.", head, transcript(worker.SessionID), c.taskArg(t)),
 			nudgeStalledAgain+head+nudgeForLead)
 	}
 	if _, err := c.followup(t, "crew nudge", followupWith{stalled: true}); err != nil {
 		return err
 	}
-	// Last, so NudgedWithoutProgress finds it only once the worker was resumed.
+	// Recorded after the followup, so NudgedWithoutProgress finds it only once
+	// the worker was resumed.
+	if err := t.recordNudge(Nudged{Head: head, Resumed: true}); err != nil {
+		return fail("resumed %s's worker, but couldn't record the nudge: %v", t.ID(), err)
+	}
 	t.Log(nudgedAt + head)
 	c.commit("nudge " + p.Name + "/" + t.ID())
 	return nil
@@ -752,7 +779,10 @@ func cmdSettle(c *Crew, args []string) error {
 	if sha, err := git(p.Repo(), "rev-parse", "--verify", "--quiet", "refs/heads/"+t.Branch()+"^{commit}"); err == nil {
 		head = shortSHA(sha)
 	}
-	by := t.WorkerMovedOn(head)
+	by, err := t.WorkerMovedOn(head)
+	if err != nil {
+		return fail("can't tell whether %s's worker moved on: %v", t.ID(), err)
+	}
 	if by == "" {
 		return nothingToDo("%s's worker hasn't moved on since its nudge question", t.ID())
 	}

@@ -34,11 +34,15 @@ func learnTask(t *testing.T, content string) Task {
 }
 
 // add appends a record, as crew to-learn or crew learned does, and returns it.
+// It's made now, unless r says when.
 func add(t *testing.T, task Task, r Record) Record {
 	t.Helper()
 	records, _ := task.Records()
 	n := newRecord("test", records)
 	n.Payload = r.Payload
+	if !r.At.IsZero() {
+		n.At = r.At
+	}
 	if err := task.AddRecords(n); err != nil {
 		t.Fatal(err)
 	}
@@ -1090,6 +1094,9 @@ func migratedTask(t *testing.T, content string, records []Record, now time.Time)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := migrateStatusHistory(task); err != nil {
+		t.Fatal(err)
+	}
 	writeLedgerFormat(project)
 	return task, n
 }
@@ -1731,6 +1738,183 @@ func TestMigrateDecisionsRefusesAUserCheckItCantTellApart(t *testing.T) {
 		}
 		if b, _ := os.ReadFile(task.Path); string(b) != c.file {
 			t.Errorf("%s: it changed the task file:\n%s", c.name, b)
+		}
+	}
+}
+
+// crew migrate records each nudge and followup from its Log line, placed where
+// the line falls among the changes of status and after the lines before it, and
+// nudge's and settle's readers then give the answers the Log gave. It reads
+// only the Log, records nothing for a task that has these records already, and
+// leaves every task file as it was.
+func TestMigrateNudges(t *testing.T) {
+	at := func(hour int) time.Time { return time.Date(2026, 11, 1, hour, 0, 0, 0, time.Local) }
+	recorded := learnTask(t, "## Log\n- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111\n")
+	if err := recorded.AddRecords(Record{ID: "aaaaaaaa", At: at(9), By: "crew nudge", Payload: &Nudged{Head: "aaa1111", Resumed: true}}); err != nil {
+		t.Fatal(err)
+	}
+	// Since crew recorded each change of status, its record has the second.
+	changedThen := learnTask(t, `## Log
+- 2026-11-01 09:00 — status → addressing-feedback
+- 2026-11-01 09:00 — followup (resume): worker a, as its turn ended mid-task
+- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111
+`)
+	nudgedThen := learnTask(t, `## Log
+- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111
+- 2026-11-01 09:00 — status → pr-open
+`)
+	// Format 5 recorded a change from before then at its line's minute.
+	resumedThenSameMinute := learnTask(t, `## Log
+- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111
+- 2026-11-01 09:00 — status → pr-open
+`)
+	askedThenSameMinute := learnTask(t, `## Log
+- 2026-11-01 09:00 — nudge: stalled again at aaa1111; for the lead
+- 2026-11-01 09:00 — status → working
+`)
+	// A Log line has no time zone. These were written five hours behind
+	// this machine, where the records keep their times.
+	_, offset := at(9).Zone()
+	behind := func(minute, second int) time.Time {
+		return time.Date(2026, 11, 1, 9, minute, second, 0, time.FixedZone("behind", offset-5*60*60))
+	}
+	askedElsewhere := learnTask(t, `## Log
+- 2026-11-01 09:00 — status → working
+- 2026-11-01 09:01 — nudged: turn ended mid-task at aaa1111
+- 2026-11-01 09:10 — nudge: stalled again at aaa1111; for the lead
+- 2026-11-01 09:10 — status → needs-input
+`)
+	// The clock was set back an hour after the followup was logged.
+	clockSetBack := learnTask(t, `## Log
+- 2026-11-01 09:00 — status → working
+- 2026-11-01 10:50 — followup (resume): worker a
+- 2026-11-01 10:10 — nudge: stalled again at aaa1111; for the lead
+- 2026-11-01 10:10 — status → needs-input
+`)
+	for task, changes := range map[Task][]Record{
+		clockSetBack: {
+			{ID: "cdcdcdcd", At: at(9), By: "crew dispatch", Payload: &StatusChanged{Working}},
+			{ID: "efefefef", At: at(10).Add(10*time.Minute + 30*time.Second), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+		},
+		changedThen:           {{ID: "bbbbbbbb", At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{AddressingFeedback}}},
+		nudgedThen:            {{ID: "cccccccc", At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{PROpen}}},
+		resumedThenSameMinute: {{ID: "dddddddd", At: at(9), By: "crew migrate", Payload: &StatusChanged{PROpen}}},
+		askedThenSameMinute:   {{ID: "eeeeeeee", At: at(9), By: "crew migrate", Payload: &StatusChanged{Working}}},
+		askedElsewhere: {
+			{ID: "ffffffff", At: behind(0, 12), By: "crew followup", Payload: &StatusChanged{Working}},
+			{ID: "abababab", At: behind(10, 30), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+		},
+	} {
+		if err := task.AddRecords(changes...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type answers struct {
+		head          string
+		stalledAgain  bool   // NudgedWithoutProgress
+		workerMovedOn string // WorkerMovedOn
+	}
+	for _, c := range []struct {
+		name     string
+		task     Task
+		recorded bool     // whether migrateNudges records anything
+		records  []Record // At, By and Payload
+		answers  []answers
+	}{
+		{"a worker nudged, asked about, followed up and nudged again", learnTask(t, `## Log
+- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111
+- 2026-11-01 10:00 — nudge: stalled again at aaa1111; for the lead
+- 2026-11-01 11:00 — followup (resume): worker a — note: carry on
+- 2026-11-01 12:00 — nudged: turn ended mid-task at bbb2222
+- 2026-11-01 13:00 — nudge: stalled again at bbb2222; for the lead
+- 2026-11-01 13:00 — nudge question settled: new commit ccc3333
+`), true, []Record{
+			{At: at(9), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
+			{At: at(10), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
+			{At: at(11), By: "crew migrate", Payload: &FollowedUp{}},
+			{At: at(12), By: "crew migrate", Payload: &Nudged{Head: "bbb2222", Resumed: true}},
+			{At: at(13), By: "crew migrate", Payload: &Nudged{Head: "bbb2222"}},
+		}, []answers{{"bbb2222", true, ""}, {"ccc3333", false, "new commit ccc3333"}}},
+		{"a worktree gone missing, then a followup", learnTask(t, `## Log
+- 2026-11-01 09:00 — nudge: worktree missing; for the lead
+- 2026-11-01 10:00 — followup (resume): worker a
+`), true, []Record{
+			{At: at(9), By: "crew migrate", Payload: &Nudged{}},
+			{At: at(10), By: "crew migrate", Payload: &FollowedUp{}},
+		}, []answers{{"aaa1111", false, "a followup to its worker"}}},
+		{"a brief that quotes the lines outside its Log", learnTask(t, `## Goal
+Stop reading these lines:
+- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111
+- 2026-11-01 10:00 — nudge: stalled again at aaa1111; for the lead
+- 2026-11-01 10:00 — nudge: worktree missing; for the lead
+- 2026-11-01 11:00 — followup (resume): worker a
+
+## Log
+- 2026-11-01 08:00 — created
+`), false, nil, []answers{{"aaa1111", false, ""}}},
+		{"a change of status recorded to the second, logged just before a nudge in its minute", changedThen, true, []Record{
+			{At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{AddressingFeedback}},
+			{At: at(9).Add(41 * time.Second), By: "crew migrate", Payload: &FollowedUp{}},
+			{At: at(9).Add(41 * time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
+		}, []answers{{"aaa1111", true, "a followup to its worker"}}},
+		{"a change of status recorded to the second, logged just after a nudge in its minute", nudgedThen, true, []Record{
+			{At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{PROpen}},
+			{At: at(9), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
+		}, []answers{{"aaa1111", false, "status pr-open"}}},
+		{"a nudge logged just before a change of status recorded to its minute", resumedThenSameMinute, true, []Record{
+			{At: at(9), By: "crew migrate", Payload: &StatusChanged{PROpen}},
+			{At: at(9).Add(-time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
+		}, []answers{{"aaa1111", false, "status pr-open"}}},
+		{"a nudge question logged just before a change of status recorded to its minute", askedThenSameMinute, true, []Record{
+			{At: at(9), By: "crew migrate", Payload: &StatusChanged{Working}},
+			{At: at(9).Add(-time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
+		}, []answers{{"aaa1111", false, "status working"}}},
+		{"nudges logged in another time zone than this machine's", askedElsewhere, true, []Record{
+			{At: behind(0, 12), By: "crew followup", Payload: &StatusChanged{Working}},
+			{At: behind(10, 30), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+			{At: behind(0, 12), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
+			{At: behind(0, 12), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
+		}, []answers{{"aaa1111", false, ""}}},
+		{"a nudge question logged after a followup, on a clock set back between them", clockSetBack, true, []Record{
+			{At: at(9), By: "crew dispatch", Payload: &StatusChanged{Working}},
+			{At: at(10).Add(10*time.Minute + 30*time.Second), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+			{At: at(10).Add(10*time.Minute + 29*time.Second), By: "crew migrate", Payload: &FollowedUp{}},
+			{At: at(10).Add(10*time.Minute + 29*time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
+		}, []answers{{"aaa1111", false, ""}}},
+		{"a task with its nudges recorded already", recorded, false, []Record{
+			{At: at(9), By: "crew nudge", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
+		}, []answers{{"aaa1111", true, ""}}},
+	} {
+		project := c.task.projectDir()
+		before, _ := os.ReadFile(c.task.Path)
+		os.Remove(ledgerFormatPath(project))
+		if got, err := migrateNudges(c.task); err != nil || got != c.recorded {
+			t.Errorf("%s: migrateNudges = %v, %v; want %v", c.name, got, err, c.recorded)
+		}
+		// Run again, as after a migration cut short, it records nothing more.
+		if got, err := migrateNudges(c.task); err != nil || got {
+			t.Errorf("%s: migrateNudges run again = %v, %v; want nothing recorded", c.name, got, err)
+		}
+		writeLedgerFormat(project)
+		records, err := c.task.Records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.EqualFunc(records, c.records, func(a, b Record) bool {
+			return a.At.Equal(b.At) && a.By == b.By && reflect.DeepEqual(a.Payload, b.Payload)
+		}) {
+			t.Errorf("%s: records = %v, want %v", c.name, records, c.records)
+		}
+		for _, a := range c.answers {
+			if got, err := c.task.NudgedWithoutProgress(a.head); err != nil || got != a.stalledAgain {
+				t.Errorf("%s: NudgedWithoutProgress(%s) = %v, %v; want %v", c.name, a.head, got, err, a.stalledAgain)
+			}
+			if got, err := c.task.WorkerMovedOn(a.head); err != nil || got != a.workerMovedOn {
+				t.Errorf("%s: WorkerMovedOn(%s) = %q, %v; want %q", c.name, a.head, got, err, a.workerMovedOn)
+			}
+		}
+		if after, _ := os.ReadFile(c.task.Path); string(after) != string(before) {
+			t.Errorf("%s: migrateNudges changed the task file to\n%s\nfrom\n%s", c.name, after, before)
 		}
 	}
 }

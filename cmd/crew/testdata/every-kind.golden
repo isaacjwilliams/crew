@@ -21,3 +21,7 @@ a0000014 2026-11-25T10:19:00Z crew automated-review main.AutomatedReview{Number:
 a0000015 2026-11-25T10:20:00Z crew automated-review main.AutomatedReview{Number:2, At:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), From:"2222222222222222222222222222222222222222", Fork:"0000000000000000000000000000000000000000", Head:"3333333333333333333333333333333333333333", Reviewers:[]string{"claude"}, Failed:[]string(nil), FindingCount:1, Replaces:"a0000014", Findings:[]main.Finding(nil)}
 a0000016 2026-11-25T10:21:00Z crew finding main.Finding{Review:"a0000015", Number:1, Title:"Flipped", Severity:"should fix", Split:false, Flipped:true, PreExisting:false, Outcome:"", StillOpenFrom:0, Decided:false}
 a0000017 2026-11-25T10:22:00Z crew hand-over main.StatusChanged{To:"pr-open"}
+a0000018 2026-11-25T10:23:00Z crew nudge main.FollowedUp{}
+a0000019 2026-11-25T10:23:00Z crew nudge main.Nudged{Head:"abc1234", Resumed:true}
+a000001a 2026-11-25T10:24:00Z crew nudge main.Nudged{Head:"abc1234", Resumed:false}
+a000001b 2026-11-25T10:25:00Z crew nudge main.Nudged{Head:"", Resumed:false}

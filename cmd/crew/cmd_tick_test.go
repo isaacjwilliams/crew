@@ -86,7 +86,7 @@ func TestTickHoldsBackADispatchWhoseGoAheadItCantRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	news := &tickNews{c: f.Crew}
-	f.dispatchReady(news)
+	f.dispatchReady("", news)
 	var held []string
 	for _, h := range news.held {
 		held = append(held, h.project+": "+h.text)
@@ -97,5 +97,25 @@ func TestTickHoldsBackADispatchWhoseGoAheadItCantRead(t *testing.T) {
 	}
 	if !slices.Equal(held, want) {
 		t.Errorf("tick held back\n%s\nwant\n%s", strings.Join(held, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestTickRefusesAProjectCrewDoesntKnow(t *testing.T) {
+	c := newTestCrew(t, "git")
+	err := cmdTick(c.Crew, []string{"--project", "nope"})
+	if err == nil || !strings.Contains(err.Error(), "unknown project 'nope'") {
+		t.Fatalf("crew tick --project nope = %v, want a refusal naming the project", err)
+	}
+	if isDir(c.path("news")) {
+		t.Error("the refused tick wrote news")
+	}
+}
+
+func TestTickRefusesArgumentsItDoesntTake(t *testing.T) {
+	c := newTestCrew(t, "git")
+	for _, args := range [][]string{{"p"}, {"--project"}, {"--project", "p", "x"}} {
+		if err := cmdTick(c.Crew, args); err == nil || !strings.Contains(err.Error(), "usage: crew tick [--project P]") {
+			t.Errorf("crew tick %v = %v, want its usage", args, err)
+		}
 	}
 }
