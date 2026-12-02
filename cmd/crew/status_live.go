@@ -9,7 +9,10 @@ package main
 // line's notes and whatever its line cut.
 
 import (
+	"cmp"
 	"fmt"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -137,6 +140,10 @@ func (j job) overdue(now time.Time) bool { return j.running && now.Sub(j.last) >
 type liveStatus struct {
 	feed statusFeed
 	now  func() time.Time
+	// handOver gives the terminal to a program until it ends, then sends the
+	// view what the callback makes of how it ended: tea.ExecProcess, or a
+	// stand-in in a test.
+	handOver func(*exec.Cmd, tea.ExecCallback) tea.Cmd
 	// reads is what the reports are built from besides the ledger. Each is nil
 	// before its first read ends, so the first reports say what isn't read
 	// yet, until the read that ends builds another.
@@ -165,6 +172,9 @@ type liveStatus struct {
 	// about.
 	stripTop int
 	stripOf  string
+	// said is what the view says of the last key, in a line above the bar:
+	// why it did nothing, or what went wrong. The next key clears it.
+	said string
 	// table is the report's columns fitted to the screen, and inColumns whether
 	// they fit; when they don't, each task and goal is a card. headings are
 	// the table's, pinned at the top of the screen: none for cards.
@@ -201,11 +211,18 @@ type (
 		report      statusReport
 		settingsErr error
 	}
+	// pagerEnded: the user quit the pager showing a task, or it failed, as
+	// err says; stderr is what it wrote there, which says why.
+	pagerEnded struct {
+		task   string
+		err    error
+		stderr string
+	}
 )
 
 func newLiveStatus(feed statusFeed) *liveStatus {
 	return &liveStatus{
-		feed: feed, now: time.Now,
+		feed: feed, now: time.Now, handOver: tea.ExecProcess,
 		building: job{every: buildEvery}, listingWorkers: job{every: listWorkersEvery},
 		readingBranches: job{every: readBranchesEvery}, readingGitHub: job{every: readGitHubEvery},
 		readingTick: job{every: readTickEvery}, pulling: job{every: pullLedgerEvery},
@@ -289,7 +306,13 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.settingsErr = msg.settingsErr
 		m.show(msg.report, m.building.last)
 		return m, m.startDue()
+	case pagerEnded:
+		if msg.err != nil {
+			said := strings.TrimSpace(msg.stderr)
+			m.say("the pager couldn't show " + msg.task + ": " + cmp.Or(said[strings.LastIndex(said, "\n")+1:], msg.err.Error()))
+		}
 	case tea.KeyPressMsg:
+		m.clearSaid()
 		return m, m.press(msg.String())
 	case tea.MouseWheelMsg:
 		switch msg.Button {
@@ -397,6 +420,8 @@ func (m *liveStatus) press(key string) tea.Cmd {
 		if l, ok := m.current(); ok {
 			m.setOpen(!l.open)
 		}
+	case "s":
+		return m.showTask()
 	case "r":
 		// A read or pull under way may have started before what the user
 		// wants to see, so another follows it. Each builds when it ends.
@@ -408,6 +433,43 @@ func (m *liveStatus) press(key string) tea.Cmd {
 		return m.startDue()
 	}
 	return nil
+}
+
+// showTask opens what crew show prints for the cursor's task in the user's
+// pager, which has the terminal until the user quits it. The pager is $PAGER,
+// or less when that's unset or empty. It runs through sh, as git runs it,
+// since PAGER often holds arguments (less -R).
+func (m *liveStatus) showTask() tea.Cmd {
+	l, _ := m.current()
+	if l.task == nil {
+		m.say("s shows a task, and this line isn't one")
+		return nil
+	}
+	id := l.task.ID()
+	text, err := shownTask(l.task.Path)
+	if err != nil {
+		m.say("couldn't show " + id + ": " + err.Error())
+		return nil
+	}
+	pager := exec.Command("sh", "-c", cmp.Or(os.Getenv("PAGER"), "less"))
+	pager.Stdin = strings.NewReader(text)
+	var stderr strings.Builder
+	pager.Stderr = &stderr
+	return m.handOver(pager, func(err error) tea.Msg { return pagerEnded{id, err, stderr.String()} })
+}
+
+// say puts words in the line above the bar, and keeps the cursor's line on
+// the screen.
+func (m *liveStatus) say(words string) {
+	m.said = words
+	m.scroll()
+}
+
+// clearSaid takes the line above the bar away. The screen stays where it is,
+// unless that would leave room empty under the report's last line.
+func (m *liveStatus) clearSaid() {
+	m.said = ""
+	m.top = min(m.top, m.lastTop())
 }
 
 func (m *liveStatus) current() (shownLine, bool) {
@@ -546,9 +608,25 @@ func (m *liveStatus) isOpen(l statusLine) bool {
 }
 
 // bodyHeight is how many screen lines the report's lines get: the screen less
-// the headings, the strip and the bar under it. It's at least 1, so a short
-// screen still shows the cursor's line.
-func (m *liveStatus) bodyHeight() int { return max(1, m.height-1-len(m.headings)-len(m.strip())) }
+// the headings, the strip, the line the view says something in and the bar
+// under them. It's at least 1, so a short screen still shows the cursor's line.
+func (m *liveStatus) bodyHeight() int {
+	return max(1, m.height-1-len(m.headings)-len(m.strip())-len(m.saying()))
+}
+
+// spareRows is how many screen lines are left beside the headings, a line of
+// the report and the bar. The line the view says something in takes the first
+// of them, and the strip the rest.
+func (m *liveStatus) spareRows() int { return m.height - len(m.headings) - 2 }
+
+// saying is the line above the bar that says what the view said, cut to the
+// screen: none when it has nothing to say, or no spare row to say it in.
+func (m *liveStatus) saying() []string {
+	if m.said == "" || m.spareRows() < 1 {
+		return nil
+	}
+	return []string{cutWithEllipsis(m.said, m.width)}
+}
 
 // strip is what it words of the cursor's line, between the report's lines and
 // the bar. It leaves the report's lines at least one screen line. Words too long
@@ -566,9 +644,9 @@ func (m *liveStatus) strip() []string {
 	return lines
 }
 
-// stripRoom is how many screen lines the strip may take: all but the
-// headings, the bar and a line of the report.
-func (m *liveStatus) stripRoom() int { return m.height - len(m.headings) - 2 }
+// stripRoom is how many screen lines the strip may take: the spare rows the
+// line the view says something in leaves.
+func (m *liveStatus) stripRoom() int { return m.spareRows() - len(m.saying()) }
 
 // stripWords are the strip's lines for the cursor's line: each value the line
 // cuts short, in full, then the line's notes as the plain text has them.
@@ -746,7 +824,8 @@ func highlight(line string, width int) string {
 	return lipgloss.NewStyle().Reverse(true).Width(width).Render(strings.ReplaceAll(line, reset, reset+reverse))
 }
 
-// View is the headings, the lines on show from the top, the strip and the bar.
+// View is the headings, the lines on show from the top, the strip, what the
+// view says and the bar.
 // Each line on show has its mark at the left edge. The cursor's line is
 // highlighted across the screen, all of a card.
 func (m *liveStatus) View() tea.View {
@@ -776,6 +855,7 @@ func (m *liveStatus) View() tea.View {
 		screen = append(screen, "")
 	}
 	screen = append(screen, m.strip()...)
+	screen = append(screen, m.saying()...)
 	v := tea.NewView(strings.Join(append(screen, fit(m.bar(), m.width)), "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
@@ -823,7 +903,8 @@ func (l shownLine) marker() string {
 func indentWidth(depth int) int { return 2*depth + 2 }
 
 // bar is the line at the bottom: how fresh the report is, when crew tick runs
-// next, and the keys.
+// next, and the keys. s comes before r and q, which an 80-column screen cuts
+// while the tick counts down and GitHub is read.
 func (m *liveStatus) bar() string {
 	state := "loading…"
 	if m.lines != nil {
@@ -838,7 +919,7 @@ func (m *liveStatus) bar() string {
 	if m.settingsErr != nil {
 		state += ", on the settings crew started with: " + m.settingsErr.Error()
 	}
-	return state + "   ↑↓ move  ←→ fold  r refresh  q quit"
+	return state + "   ↑↓ move  ←→ fold  s show  r refresh  q quit"
 }
 
 // tickWords is what the bar says of crew tick: how long until its timer runs

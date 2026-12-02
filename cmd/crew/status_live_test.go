@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -98,13 +99,15 @@ func screen(m *liveStatus) []string {
 // and the strip.
 func body(m *liveStatus) []string {
 	lines := screen(m)
-	return lines[len(m.headings) : len(lines)-1-len(m.strip())]
+	return lines[len(m.headings) : len(lines)-1-len(m.saying())-len(m.strip())]
 }
 
-// stripOn is the screen lines the strip takes, above the bar.
+// stripOn is the screen lines the strip takes, above what the view says and
+// the bar.
 func stripOn(m *liveStatus) []string {
 	lines := screen(m)
-	return lines[len(lines)-1-len(m.strip()) : len(lines)-1]
+	end := len(lines) - 1 - len(m.saying())
+	return lines[end-len(m.strip()) : end]
 }
 
 // ansiCodes are the escapes that style the view: its colors and the cursor's
@@ -3100,5 +3103,141 @@ func TestLiveStatusLeavesTheTickOutWhileAReadOfTheTimerHangs(t *testing.T) {
 	m.Update(beat{})
 	if got := m.bar(); strings.Contains(got, "tick") || !strings.HasPrefix(got, "updated 10:00:00") {
 		t.Errorf("once that read has hung until the next was due, the bar says %q, want the report's time and no tick", got)
+	}
+}
+
+// handedOver is what the view handed the terminal to, and what it does once
+// that ends.
+type handedOver struct {
+	pager *exec.Cmd
+	ended tea.ExecCallback
+}
+
+// handingOver has m hand the terminal to the test instead: each program it
+// would run goes on the list.
+func handingOver(m *liveStatus) *[]handedOver {
+	var got []handedOver
+	m.handOver = func(c *exec.Cmd, ended tea.ExecCallback) tea.Cmd {
+		got = append(got, handedOver{c, ended})
+		return nil
+	}
+	return &got
+}
+
+// pagerView is a live view of fullStatusLedger's report, with the cursor on
+// 010-parent's line, which handingOver records the pager of.
+func pagerView(t *testing.T) (*liveStatus, *[]handedOver, Task) {
+	t.Helper()
+	m := liveOn(readReport(fullStatusLedger(t), "p"))
+	goTo(t, m, "010-parent")
+	return m, handingOver(m), *m.shown[m.cursor].task
+}
+
+// On a task's line, s hands the terminal to the user's pager, run through sh
+// so PAGER may hold arguments, on what crew show prints for that task. Once
+// the user quits it, the view is as it was.
+func TestLiveStatusShowsTheCursorsTaskInThePager(t *testing.T) {
+	m, handed, task := pagerView(t)
+	out := filepath.Join(t.TempDir(), "shown")
+	t.Setenv("PAGER", "cat > '"+out+"'")
+	before := m.shown[m.cursor].key
+	press(m, "s")
+	if len(*handed) != 1 {
+		t.Fatalf("s handed the terminal over %d times, want once", len(*handed))
+	}
+	pager := (*handed)[0].pager
+	if want := []string{"sh", "-c", "cat > '" + out + "'"}; !slices.Equal(pager.Args, want) {
+		t.Errorf("s runs %q, want %q", pager.Args, want)
+	}
+	if err := pager.Run(); err != nil {
+		t.Fatal(err)
+	}
+	want, err := shownTask(task.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Errorf("the pager was given\n%s\nwant what crew show prints:\n%s", got, want)
+	}
+	m.Update((*handed)[0].ended(nil))
+	if m.shown[m.cursor].key != before || m.said != "" {
+		t.Errorf("after the pager, the cursor is on %q and the view says %q, want it on %q, saying nothing", m.shown[m.cursor].key, m.said, before)
+	}
+
+	t.Setenv("PAGER", "")
+	press(m, "s")
+	if got := (*handed)[1].pager.Args; !slices.Equal(got, []string{"sh", "-c", "less"}) {
+		t.Errorf("with PAGER empty, s runs %q, want less", got)
+	}
+}
+
+// When s can't show a task, or the pager fails, a line above the bar says
+// why, without pushing the cursor's line or the bar off the screen; the next
+// key takes it away.
+func TestLiveStatusSaysWhyItShowedNoTaskAboveTheBar(t *testing.T) {
+	missing := "no-such-pager-" + strconv.Itoa(os.Getpid())
+	for _, height := range []int{4, 12} {
+		for _, c := range []struct {
+			name, line, pager, says string
+		}{
+			{"on a line that isn't a task", "--status draft)", "", "s shows a task, and this line isn't one"},
+			{"with a pager that doesn't exist", "010-parent", missing, missing},
+			{"with a pager that exits with an error", "010-parent", "exit 3", "the pager couldn't show 010-parent: exit status 3"},
+		} {
+			t.Run(fmt.Sprintf("%s at %d rows", c.name, height), func(t *testing.T) {
+				m, handed, _ := pagerView(t)
+				t.Setenv("PAGER", c.pager)
+				m.Update(tea.WindowSizeMsg{Width: 80, Height: height})
+				// From the top, the cursor's line is the last the body shows.
+				press(m, "home")
+				goTo(t, m, c.line)
+				m.scroll()
+				before := m.shown[m.cursor].key
+				press(m, "s")
+				if c.pager != "" {
+					if len(*handed) != 1 {
+						t.Fatalf("s handed the terminal over %d times, want once", len(*handed))
+					}
+					h := (*handed)[0]
+					m.Update(h.ended(h.pager.Run()))
+				} else if len(*handed) != 0 {
+					t.Fatalf("s on %q ran %q", c.line, (*handed)[0].pager.Args)
+				}
+				lines := uncoloredLines(screen(m))
+				if len(lines) != height || !onScreen(m) || m.shown[m.cursor].key != before {
+					t.Fatalf("the view is %d lines, want %d, with %q all on it:\n%s", len(lines), height, before, strings.Join(lines, "\n"))
+				}
+				if said := lines[height-2]; !strings.Contains(said, c.says) {
+					t.Errorf("above the bar, the view says %q, want %q in it", said, c.says)
+				}
+				if bar := lines[height-1]; !strings.HasPrefix(bar, "updated") {
+					t.Errorf("the last line is %q, want the bar", bar)
+				}
+				press(m, "x")
+				if m.said != "" || !onScreen(m) {
+					t.Errorf("after another key, the view still says %q", m.said)
+				}
+			})
+		}
+	}
+}
+
+// s stays on the drawn bar at 80 columns while the tick counts down and the
+// view reads GitHub, the longest the bar's state gets without a settings error.
+func TestLiveStatusOffersShowOnTheBarAt80Columns(t *testing.T) {
+	m := liveOn(readReport(fullStatusLedger(t), "p"))
+	m.now = func() time.Time { return tenOClock }
+	m.tick = &tickTimer{on: true, next: tenOClock.Add(4*time.Minute + 59*time.Second)}
+	m.readingGitHub.running = true
+	shows := terminal(t, drawnWithoutColour(t, m, 80, 12), 80, 12)
+	bar := shows[len(shows)-1]
+	for _, want := range []string{"tick in 4:59", "reading GitHub…", "s show"} {
+		if !strings.Contains(bar, want) {
+			t.Errorf("at 80 columns, the bar shows %q, want %q in it", bar, want)
+		}
 	}
 }
