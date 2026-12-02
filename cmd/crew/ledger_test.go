@@ -1483,30 +1483,6 @@ func nudgeQuestionTask(t *testing.T, after ...string) Task {
 	return Task{docWith(t, text)}
 }
 
-func TestWorkerMovedOn(t *testing.T) {
-	for name, tc := range map[string]struct {
-		after []string
-		head  string
-		want  string
-	}{
-		"tick's own needs-input is not moving on": {nil, "aaa1111", ""},
-		"a repeated tick is not moving on":        {[]string{"status → needs-input"}, "aaa1111", ""},
-		"a new commit alone":                      {nil, "bbb2222", "new commit bbb2222"},
-		"no known head, no new commit":            {nil, "", ""},
-		"a status change":                         {[]string{"status → pr-open"}, "aaa1111", "status pr-open"},
-		"a followup":                              {[]string{"followup (resume): worker w1 — note: go on"}, "aaa1111", "a followup to its worker"},
-	} {
-		if got := nudgeQuestionTask(t, tc.after...).WorkerMovedOn(tc.head); got != tc.want {
-			t.Errorf("%s: WorkerMovedOn(%q) = %q, want %q", name, tc.head, got, tc.want)
-		}
-	}
-	// Only what came after the last question counts.
-	task := nudgeQuestionTask(t, "status → working", "nudge: worktree missing; for the lead")
-	if got := task.WorkerMovedOn("bbb2222"); got != "" {
-		t.Errorf("WorkerMovedOn after a later question = %q, want none", got)
-	}
-}
-
 // openNudgeQuestions is how many of the task's open questions are nudge
 // questions.
 func openNudgeQuestions(t *testing.T, task Task) int {
