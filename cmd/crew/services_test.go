@@ -183,6 +183,14 @@ func tickTimerReports(t *testing.T) []timerReport {
 	return reports
 }
 
+// The live view counts down to the time systemd gives for the tick's next run,
+// and by default systemd may start it up to a minute after that.
+func TestTickTimerRunsOnTime(t *testing.T) {
+	if got := readUnit(t, "../../systemd/crew-tick.timer")["AccuracySec"]; got != "1s" {
+		t.Errorf("crew-tick.timer's AccuracySec is %q, want 1s", got)
+	}
+}
+
 func TestTickTimerOfReadsWhatSystemdSaid(t *testing.T) {
 	reports := tickTimerReports(t)
 	waiting, running, after := reports[0], reports[5], reports[12]
