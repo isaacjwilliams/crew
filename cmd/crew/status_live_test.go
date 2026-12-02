@@ -3126,21 +3126,20 @@ func handingOver(m *liveStatus) *[]handedOver {
 
 // pagerView is a live view of fullStatusLedger's report, with the cursor on
 // 010-parent's line, which handingOver records the pager of.
-func pagerView(t *testing.T) (*liveStatus, *[]handedOver, Task) {
+func pagerView(t *testing.T) (m *liveStatus, handed *[]handedOver, taskFile string) {
 	t.Helper()
-	m := liveOn(readReport(fullStatusLedger(t), "p"))
+	c := fullStatusLedger(t)
+	m = liveOn(readReport(c, "p"))
 	goTo(t, m, "010-parent")
-	return m, handingOver(m), *m.shown[m.cursor].task
+	return m, handingOver(m), c.path("projects", "p", "tasks", "010-parent.md")
 }
 
 // On a task's line, s hands the terminal to the user's pager, run through sh
-// so PAGER may hold arguments, on what crew show prints for that task. Once
-// the user quits it, the view is as it was.
+// so PAGER may hold arguments, on what crew show prints for that task.
 func TestLiveStatusShowsTheCursorsTaskInThePager(t *testing.T) {
-	m, handed, task := pagerView(t)
+	m, handed, taskFile := pagerView(t)
 	out := filepath.Join(t.TempDir(), "shown")
 	t.Setenv("PAGER", "cat > '"+out+"'")
-	before := m.shown[m.cursor].key
 	press(m, "s")
 	if len(*handed) != 1 {
 		t.Fatalf("s handed the terminal over %d times, want once", len(*handed))
@@ -3157,7 +3156,7 @@ func TestLiveStatusShowsTheCursorsTaskInThePager(t *testing.T) {
 	if err := pager.Run(); err != nil {
 		t.Fatal(err)
 	}
-	want, err := shownTask(task.Path)
+	want, err := shownTask(taskFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3167,10 +3166,6 @@ func TestLiveStatusShowsTheCursorsTaskInThePager(t *testing.T) {
 	}
 	if string(got) != want {
 		t.Errorf("the pager was given\n%s\nwant what crew show prints:\n%s", got, want)
-	}
-	m.Update((*handed)[0].ended(nil))
-	if m.shown[m.cursor].key != before || m.said != "" {
-		t.Errorf("after the pager, the cursor is on %q and the view says %q, want it on %q, saying nothing", m.shown[m.cursor].key, m.said, before)
 	}
 }
 

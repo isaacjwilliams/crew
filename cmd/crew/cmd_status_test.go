@@ -661,3 +661,17 @@ func TestPlainStatusReadsOnlyTheProjectsInItsScope(t *testing.T) {
 		}
 	}
 }
+
+// Each task's line, and each line stacked under it, carries its own task, the
+// one the live view's s shows.
+func TestRowLinesCarryEachLinesOwnTask(t *testing.T) {
+	parent := Task{Doc: Doc{Path: "/ledger/projects/p/tasks/010-parent.md"}}
+	child := Task{Doc: Doc{Path: "/ledger/projects/p/tasks/011-child.md"}}
+	l := rowLines(taskRow{Task: parent, Kids: []taskRow{{Task: child}}}, "")
+	if l.task == nil || l.task.Path != parent.Path {
+		t.Errorf("the parent's line carries %v, want %s", l.task, parent.Path)
+	}
+	if len(l.kids) != 1 || l.kids[0].task == nil || l.kids[0].task.Path != child.Path {
+		t.Errorf("the line under it carries %v, want %s", l.kids, child.Path)
+	}
+}
