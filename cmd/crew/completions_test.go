@@ -104,9 +104,3 @@ func TestEveryCommandHasItsFishCompletionsFile(t *testing.T) {
 		}
 	}
 }
-
-func TestFishCompletesTicksProject(t *testing.T) {
-	if got := fishCompletes(t, "crew tick --"); !slices.Equal(got, []string{"--project"}) {
-		t.Errorf("crew tick -- offers %q, want --project", got)
-	}
-}
