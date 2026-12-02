@@ -20,19 +20,20 @@ import (
 
 // How often the live view builds its report from the ledger and what it last
 // read, and how often it reads again: the workers claude agents lists, the
-// tasks' branches in git, the PRs on GitHub, crew tick's timer (more often
-// once the time it gave has come, until it gives the next) and, on a machine
-// that doesn't run the crew, the ledger. A build starts no process, so it's
-// cheap to run often. A beat every second starts whichever is due.
+// tasks' branches in git, the PRs on GitHub, crew tick's timer and, on a
+// machine that doesn't run the crew, the ledger. A build starts no process, so
+// it's cheap to run often. A beat every second starts whichever is due.
 const (
 	buildEvery        = 3 * time.Second
 	listWorkersEvery  = 15 * time.Second
 	readBranchesEvery = 15 * time.Second
 	readGitHubEvery   = 30 * time.Second
 	readTickEvery     = 15 * time.Second
-	readDueTickEvery  = 2 * time.Second
 	pullLedgerEvery   = time.Minute
 	beatEvery         = time.Second
+	// Once the tick's time has come, its timer is read more often, so the bar
+	// soon shows the run, then the next one's time.
+	readDueTickEvery = 2 * time.Second
 )
 
 // statusFeed is what crew status runs: pulling the ledger, listing the
@@ -142,7 +143,7 @@ type liveStatus struct {
 
 	lines   []statusLine // the latest report's; nil before the first
 	builtAt time.Time
-	// allPaused: every project in the latest report is paused.
+	// allPaused: every project in the latest report is paused. show sets it.
 	allPaused bool
 	// tick is what crew tick's timer last said: nil before its first read
 	// ends, and after one that failed.
@@ -260,10 +261,7 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layOut()
 		m.scroll()
 	case beat:
-		m.readingTick.every = readTickEvery
-		if m.tick != nil && m.tick.outOfDate(m.now()) {
-			m.readingTick.every = readDueTickEvery
-		}
+		m.readingTick.every = m.tickReadEvery()
 		return m, m.startDue()
 	case ledgerPulled:
 		return m, m.readEnded(&m.pulling)
@@ -843,6 +841,7 @@ func (m *liveStatus) bar() string {
 // tickWords is what the bar says of crew tick: how long until its timer runs
 // it, counted in whole seconds rounded up, or why there's no time to count
 // down to. Nothing before the view has read the timer, or when it couldn't.
+// Each case below wins over the ones after it.
 func (m *liveStatus) tickWords() string {
 	t := m.tick
 	switch {
@@ -854,7 +853,7 @@ func (m *liveStatus) tickWords() string {
 		return "tick paused"
 	case t.ticking:
 		return "tick running"
-	case t.next.IsZero():
+	case t.next.IsZero(): // launchd never says when a job runs next
 		return "tick on"
 	}
 	left := t.next.Sub(m.now())
@@ -865,11 +864,15 @@ func (m *liveStatus) tickWords() string {
 	return fmt.Sprintf("tick in %d:%02d", seconds/60, seconds%60)
 }
 
-// outOfDate: the timer has more to say than it did when read. The time it gave
-// has come, or the tick it started is running, so it will soon give the run
-// after.
-func (t tickTimer) outOfDate(now time.Time) bool {
-	return t.ticking || !t.next.IsZero() && !now.Before(t.next)
+// tickReadEvery is how often the view reads the tick's timer now: every
+// readDueTickEvery from the time it last gave until it gives the next, which it
+// does once the run has ended, and every readTickEvery otherwise.
+func (m *liveStatus) tickReadEvery() time.Duration {
+	t := m.tick
+	if t != nil && (t.ticking || (!t.next.IsZero() && !m.now().Before(t.next))) {
+		return readDueTickEvery
+	}
+	return readTickEvery
 }
 
 // fit cuts a line to the screen's width: the bar, or a line indented past the

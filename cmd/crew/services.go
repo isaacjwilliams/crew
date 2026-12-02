@@ -20,12 +20,12 @@ import (
 // tickTimer is what this machine's services say of the timer that runs crew
 // tick (readTickTimer).
 type tickTimer struct {
-	on bool // it's on here: crew host up turned it on
-	// next is when it starts the tick next. It's zero when the system doesn't
-	// say, which launchd never does, and while ticking.
+	on bool // it's on here: crew host up turns it on, and crew host down off
+	// next is when it starts the tick next, or zero when the system doesn't
+	// say: launchd never does.
 	next time.Time
-	// ticking: the tick it started is running. systemd says when the next
-	// starts only once that one ends.
+	// ticking: the tick it started is running, so there's no next yet.
+	// systemd gives it once the run ends.
 	ticking bool
 }
 
