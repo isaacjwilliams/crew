@@ -94,6 +94,11 @@ open_questions() {
 }
 # The ID of the last question of a kind that the task's records leave open.
 open_question() { open_questions "$1" "$2" | tail -n 1; }
+# Records a change of the task's status, as if crew set had made it at the time given: task-file "YYYY-MM-DD HH:MM" status.
+status_at() {
+  printf '{"id":"%s","at":"%s","by":"crew set","status":{"to":"%s"}}\n' "$(printf '%s' "$*" | sha1sum | cut -c1-8)" \
+    "$(date -d "$2" -Iseconds)" "$3" >>"${1%.md}.records.jsonl"
+}
 # Moves the task's records that the jq filter selects a day back, as if crew had written them then.
 a_day_back() {
   local f=${1%.md}.records.jsonl
@@ -3411,11 +3416,16 @@ sed -i -e '/^## Automated reviews$/a ### Automated review 1 — 2026-11-06 11:00
 sed -i 's/^risk:$/risk: low/' "$SP/tasks/001-stats-one.md" "$SP/tasks/004-stats-cause.md" "$SP/tasks/005-stats-fix.md"
 sed -i -e 's/^risk:$/risk: medium/' -e 's|^pr:$|pr: https://github.com/o/stats/pull/35|' "$SP/tasks/002-stats-two.md"
 sed -i -e 's/^kind: .*/kind: fix/' -e 's/^fixes:$/fixes: 004-stats-cause/' -e 's/^missed_by:$/missed_by: tests/' "$SP/tasks/005-stats-fix.md"
-printf -- '- 2026-11-06 09:00 — status → working\n- 2026-11-06 12:00 — status → pr-open\n- 2026-11-06 13:00 — status → addressing-feedback\n- 2026-11-06 14:00 — status → pr-open\n- 2026-11-06 16:00 — status → merged\n' >>"$SP/tasks/001-stats-one.md"
-printf -- '- 2026-11-07 09:00 — status → needs-input\n- 2026-11-07 11:00 — status → working\n- 2026-11-07 12:00 — status → pr-open\n- 2026-11-08 12:00 — status → merged\n' >>"$SP/tasks/002-stats-two.md"
-printf -- '- 2026-10-20 12:00 — status → merged\n' >>"$SP/tasks/003-stats-old.md"
-printf -- '- 2026-09-06 12:00 — status → merged\n' >>"$SP/tasks/004-stats-cause.md"
-printf -- '- 2026-11-09 12:00 — status → merged\n' >>"$SP/tasks/005-stats-fix.md"
+cp "$PD/ledger-format" "$SP/ledger-format"
+for c in "2026-11-06 09:00 working" "2026-11-06 12:00 pr-open" "2026-11-06 13:00 addressing-feedback" "2026-11-06 14:00 pr-open" "2026-11-06 16:00 merged"; do
+  status_at "$SP/tasks/001-stats-one.md" "${c% *}" "${c##* }"
+done
+for c in "2026-11-07 09:00 needs-input" "2026-11-07 11:00 working" "2026-11-07 12:00 pr-open" "2026-11-08 12:00 merged"; do
+  status_at "$SP/tasks/002-stats-two.md" "${c% *}" "${c##* }"
+done
+status_at "$SP/tasks/003-stats-old.md" "2026-10-20 12:00" merged
+status_at "$SP/tasks/004-stats-cause.md" "2026-09-06 12:00" merged
+status_at "$SP/tasks/005-stats-fix.md" "2026-11-09 12:00" merged
 crew commit "stats fixtures" >/dev/null
 git init -q --bare "$SB/stats.git" && git clone -q "$SB/stats.git" "$SB/stats" 2>/dev/null
 (cd "$SB/stats" && echo two >two && git add two && git commit -qm "Merge pull request #35 from me/two" &&
@@ -3495,9 +3505,9 @@ review_then_round() {  # file day: a review at 11:00 that day, then a round at 1
 review_then_round "$MT/090-misses-one.md" 2026-11-06 '**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > name it for the domain'
 review_then_round "$MT/091-misses-ci.md" 2026-11-07 '- [x] CI failed on aaa1111: test'
 review_then_round "$MT/092-misses-old.md" 2026-11-04 '**Conversation comments**\n- [x] comment 6 — [link](u6)\n  > too late'
-printf -- '- 2026-11-06 16:00 — status → merged\n' >>"$MT/090-misses-one.md"
-printf -- '- 2026-11-07 16:00 — status → merged\n' >>"$MT/091-misses-ci.md"
-printf -- '- 2026-11-04 16:00 — status → merged\n' >>"$MT/092-misses-old.md"
+status_at "$MT/090-misses-one.md" "2026-11-06 16:00" merged
+status_at "$MT/091-misses-ci.md" "2026-11-07 16:00" merged
+status_at "$MT/092-misses-old.md" "2026-11-04 16:00" merged
 date -d '2026-11-05 00:00' --iso-8601=seconds >"$PD/misses.last"
 git -C "$SB/webapp" rev-parse origin/main >"$PD/gardener.last"   # no new commits for the gardener
 crew commit "misses fixtures" >/dev/null
@@ -3517,7 +3527,7 @@ check "a second run with nothing new starts no session" \
 # The gardener fails on a new commit; the misses agent still runs and records its own progress.
 sed 's/^status: .*/status: merged/' "$L/templates/task.md" >"$MT/093-misses-two.md"
 review_then_round "$MT/093-misses-two.md" 2026-11-08 '**Conversation comments**\n- [x] comment 7 — [link](u7)\n  > split this'
-printf -- '- 2026-11-08 16:00 — status → merged\n' >>"$MT/093-misses-two.md"
+status_at "$MT/093-misses-two.md" "2026-11-08 16:00" merged
 crew commit "misses fixture" >/dev/null
 (cd "$SB/webapp" && git commit -q --allow-empty -m "more" && git push -q)
 glast=$(cat "$PD/gardener.last"); echo gardener >"$HOME/fail-agent"

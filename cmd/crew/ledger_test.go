@@ -936,21 +936,16 @@ func TestStatusHistoryGoesByWhenEachChangeWasMade(t *testing.T) {
 	}
 }
 
-// crew stats takes a task whose "dispatched" line doesn't follow a status line
-// for one dispatched before SetStatus, so the go-ahead's line goes first.
-func TestSetStatusEndsAGoAheadBeforeTheStatusLine(t *testing.T) {
+func TestSetStatusEndsAGoAhead(t *testing.T) {
 	task := learnTask(t, strings.Replace(sampleTask, "status: draft\n", "status: ready\ngo_ahead: 002-b pr-open\n", 1))
 	if err := task.SetStatus(Working, "crew dispatch"); err != nil {
-		t.Fatal(err)
-	}
-	if err := task.Log("dispatched: worker a"); err != nil {
 		t.Fatal(err)
 	}
 	if g := task.Get("go_ahead"); g != "" {
 		t.Errorf("go_ahead = %q after SetStatus(working), want it ended", g)
 	}
-	if dispatchedBeforeSetStatus(task.LogEntries()) {
-		t.Errorf("crew stats takes the task for one dispatched before SetStatus:\n%s", contents(t, task.Doc))
+	if !strings.Contains(contents(t, task.Doc), "go-ahead (002-b pr-open) ended: the task is working now\n") {
+		t.Errorf("the Log doesn't say the go-ahead ended:\n%s", contents(t, task.Doc))
 	}
 }
 

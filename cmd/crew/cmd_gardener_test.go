@@ -18,21 +18,25 @@ func TestTasksToSort(t *testing.T) {
 	}
 	// A task with status st, an automated review at 10:00 and a round at 11:00
 	// holding round, merged at merged.
-	task := func(st Status, round, merged string) Task {
-		return Task{docWith(t, "---\nstatus: "+string(st)+"\n---\n"+
+	task := func(st Status, round string, merged time.Time) Task {
+		task := learnTask(t, "---\nstatus: "+string(st)+"\n---\n"+
 			"## Automated reviews\n### Automated review 1 — 2026-11-06 10:00\n- Reviewers: Claude reviewer\nNo findings.\n\n"+
-			"## Review rounds\n### Round 1 — 2026-11-06 11:00 (PR #3)\n"+round+"\n\n"+
-			"## Log\n- "+merged+" — status → merged\n")}
+			"## Review rounds\n### Round 1 — 2026-11-06 11:00 (PR #3)\n"+round+"\n\n## Log\n")
+		recordStatus(t, task, Merged, merged)
+		return task
 	}
 	comment := "**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it"
 	tasks := []Task{
-		task(Merged, comment, "2026-11-06 12:00"),
-		task(Merged, comment, "2026-11-06 16:00"),                            // merged in now's minute
-		task(Merged, comment, "2026-11-04 12:00"),                            // merged before since
-		task(PROpen, comment, "2026-11-06 12:00"),                            // not merged any more
-		task(Merged, "- [x] CI failed on aaa1111: test", "2026-11-06 13:00"), // no comment after the review
+		task(Merged, comment, at("2026-11-06 12:00").Add(37*time.Second)),        // recorded to the second
+		task(Merged, comment, at("2026-11-06 16:00")),                            // merged in now's minute
+		task(Merged, comment, at("2026-11-04 12:00")),                            // merged before since
+		task(PROpen, comment, at("2026-11-06 12:00")),                            // not merged any more
+		task(Merged, "- [x] CI failed on aaa1111: test", at("2026-11-06 13:00")), // no comment after the review
 	}
-	picked, newest := tasksToSort(tasks, at("2026-11-05 00:00"), at("2026-11-06 16:00").Add(30*time.Second))
+	picked, newest, err := tasksToSort(tasks, at("2026-11-05 00:00"), at("2026-11-06 16:00").Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got []string
 	for _, p := range picked {
 		got = append(got, p.task.Path)
@@ -44,11 +48,46 @@ func TestTasksToSort(t *testing.T) {
 		t.Errorf("picked %v, want only %s", got, tasks[0].Path)
 	}
 	if !newest.Equal(at("2026-11-06 12:00")) {
-		t.Errorf("newest = %v, want the picked task's merge time", newest)
+		t.Errorf("newest = %v, want the minute of the picked task's merge", newest)
 	}
-	// A minute later, the task merged at 16:00 is picked.
-	if picked, _ := tasksToSort(tasks, at("2026-11-06 12:00"), at("2026-11-06 16:01")); len(picked) != 1 || picked[0].task.Path != tasks[1].Path {
+	// A minute later, the task merged at 16:00 is picked, and the one merged in
+	// the cursor's minute isn't picked again.
+	if picked, _, _ := tasksToSort(tasks, at("2026-11-06 12:00"), at("2026-11-06 16:01")); len(picked) != 1 || picked[0].task.Path != tasks[1].Path {
 		t.Errorf("a minute later, picked %v", picked)
+	}
+}
+
+// Before crew migrate, the misses run can't read a merged task's status
+// history, so it fails without starting the misses agent, and leaves its cursor
+// where it was: the next run, after the migration, reads the task.
+func TestSortMissesBeforeCrewMigrateLeavesItsCursor(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+	task := f.task(t)
+	if err := os.WriteFile(task.Path, []byte(mergedBeforeStatusLines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := filepath.Join(p.Dir, "misses.last")
+	if err := os.WriteFile(cursor, []byte("2026-10-01T00:00:00Z\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err = f.sortMisses(p, f.repo)
+	if want := testTask + ": p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("the misses run before crew migrate = %v, want %q", err, want)
+	}
+	if b, _ := os.ReadFile(cursor); string(b) != "2026-10-01T00:00:00Z\n" {
+		t.Errorf("misses.last = %q, want it left at 2026-10-01T00:00:00Z", b)
+	}
+	if len(f.fakes.claude.Prints) != 0 {
+		t.Errorf("claude ran %q; want no misses agent", f.fakes.claude.Prints)
 	}
 }
 

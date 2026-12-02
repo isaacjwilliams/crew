@@ -26,3 +26,9 @@ func (s *StatusChanged) check() error {
 	}
 	return nil
 }
+
+// lastChange is the newest change in a task's status history (StatusHistory)
+// to a status that picks, if there is one.
+func lastChange(history []Record, picks func(Status) bool) (Record, bool) {
+	return newest(history, func(r Record) bool { return picks(r.StatusChanged().To) })
+}
