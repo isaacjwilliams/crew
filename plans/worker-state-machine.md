@@ -661,8 +661,9 @@ type Stepped struct {
 	Move  string `json:"move"`            // the method that made it: "Implemented"
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Why   string `json:"why,omitempty"`   // a refusal's reason, for the step it sends back to
-	// OldPath: written by today's commands for a task still on the old path, which
-	// crew shows but no driver acts on. The machine's own records leave it out.
+	// OldPath: written by today's commands for a task still on the old path. No
+	// driver acts on it until the task is with-user, where no worker is mid-step.
+	// The machine's own records leave it out.
 	OldPath bool `json:"old_path,omitempty"`
 	// The step's own fields (a review's number, a restack's target, the step a
 	// Resolving or Blocked goes back to), as the step marshals them. load reads
@@ -871,10 +872,10 @@ Each item's docs go in its own PR, as CLAUDE.md asks; item 9 sweeps what's left.
 ### Tasks in flight at each release
 
 - **R1:** nothing changes for a task in flight. A restack due after the upgrade runs the new way; one already sent finishes its old session.
-- **R2:** M1 writes one `stepped` record per task in flight, from its newest status: working → `implementing`, needs-input → `blocked`, pr-open → `with-user`, addressing-feedback → `answering`. M1's records, and those today's commands write (item 4), carry `old_path`. A driver acts only on a task whose newest `stepped` record doesn't, so a task on the old path is shown, never driven. Run twice, the second run finds every task has one. A restack conflict already running finishes as today's `--bg` session.
-- **R3:** a pr-open task's next round runs through the driver, resuming its `--bg` session with `claude -p --resume` (L3). A task mid-round finishes the round the old way; its hand-over now writes `with-user` without `old_path`, and the driver has it from then on.
+- **R2:** M1 writes one `stepped` record per task in flight, from its newest status: working → `implementing`, needs-input → `blocked`, pr-open → `with-user`, addressing-feedback → `answering`. M1's records, and those today's commands write (item 4), carry `old_path`. A driver doesn't act on a task whose newest `stepped` record has it, unless that record is `with-user`: a task waiting on its PR has no worker mid-step, so the driver can take its next round whichever path handed it over. A task on the old path is shown, never driven, until then. Run twice, the second run finds every task has one. A restack conflict already running finishes as today's `--bg` session.
+- **R3:** rounds start through the driver, no longer through followup. A pr-open task's next round runs through the driver, resuming its `--bg` session with `claude -p --resume` (L3): its `with-user` record lets the driver act, `old_path` and all. A task mid-round finishes the round the old way; its hand-over now writes `with-user` without `old_path`, and the driver has it from then on.
 - **R4:** a task dispatched before R4 runs its first run the old way to its hand-over, then joins the machine at `WithUser`. Dispatch now writes `implementing` without `old_path`, so one dispatched after runs the machine's first run.
-- **R5:** M2 refuses while any task is still on the old path (its newest `stepped` record has `old_path`), naming each, so nothing is lost: the lead lets it reach its hand-over, or restarts it. Once none is, it drops the retired keys. Run twice, the second run finds none.
+- **R5:** M2 refuses while any task is still on the old path (its newest `stepped` record has `old_path` and isn't `with-user`), naming each, so nothing is lost: the lead lets it reach its hand-over, or restarts it. Once none is, it drops the retired keys. Run twice, the second run finds none.
 
 So the old path lives for two releases, R3 and R4, with an end date: R5's migration, which can't run while anything still needs it.
 
