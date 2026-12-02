@@ -20,15 +20,17 @@ import (
 
 // How often the live view builds its report from the ledger and what it last
 // read, and how often it reads again: the workers claude agents lists, the
-// tasks' branches in git, the PRs on GitHub, crew tick's timer and, on a
-// machine that doesn't run the crew, the ledger. A build starts no process, so
-// it's cheap to run often. A beat every second starts whichever is due.
+// tasks' branches in git, the PRs on GitHub, crew tick's timer (more often
+// once the time it gave has come, until it gives the next) and, on a machine
+// that doesn't run the crew, the ledger. A build starts no process, so it's
+// cheap to run often. A beat every second starts whichever is due.
 const (
 	buildEvery        = 3 * time.Second
 	listWorkersEvery  = 15 * time.Second
 	readBranchesEvery = 15 * time.Second
 	readGitHubEvery   = 30 * time.Second
 	readTickEvery     = 15 * time.Second
+	readDueTickEvery  = 2 * time.Second
 	pullLedgerEvery   = time.Minute
 	beatEvery         = time.Second
 )
@@ -258,8 +260,9 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layOut()
 		m.scroll()
 	case beat:
+		m.readingTick.every = readTickEvery
 		if m.tick != nil && m.tick.outOfDate(m.now()) {
-			m.readingTick.ask()
+			m.readingTick.every = readDueTickEvery
 		}
 		return m, m.startDue()
 	case ledgerPulled:

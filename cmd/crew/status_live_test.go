@@ -2957,15 +2957,17 @@ func TestLiveStatusCountsDownToTheTickSystemdReports(t *testing.T) {
 		settle(m, cmd)
 	}
 	// The first beat is at 1796244474.62. systemd gave 1796244478.89 for the
-	// run and, once the run had ended, 1796244659.66 for the next.
-	running := slices.Repeat([]string{"tick running"}, 7)
-	want := slices.Concat([]string{"tick in 0:05", "tick in 0:04", "tick in 0:03", "tick in 0:02", "tick in 0:01", "tick due"},
+	// run, said it was running from 1796244479.65 and, once it had ended,
+	// gave 1796244659.66 for the next. From the run's time, the view read it
+	// again every 2s.
+	running := slices.Repeat([]string{"tick running"}, 6)
+	want := slices.Concat([]string{"tick in 0:05", "tick in 0:04", "tick in 0:03", "tick in 0:02", "tick in 0:01", "tick due", "tick due"},
 		running, []string{"tick in 2:53", "tick in 2:52"})
 	if !slices.Equal(said, want) {
 		t.Errorf("a beat a second, the bar said\n%q\nwant\n%q", said, want)
 	}
-	if reads != 10 {
-		t.Errorf("the view read the timer %d times, want 10: once to start, then a beat a second from the run's time until systemd said when the next is", reads)
+	if reads != 6 {
+		t.Errorf("the view read the timer %d times, want 6: once to start, then every 2s from the run's time until systemd said when the next is", reads)
 	}
 	if got := m.bar(); !strings.Contains(got, ", tick in 2:51") {
 		t.Errorf("the bar says %q, want the countdown in it", got)
