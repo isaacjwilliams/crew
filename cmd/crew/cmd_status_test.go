@@ -523,24 +523,37 @@ func TestPrintReportShowsWhatAWorkerWaitsOnInTheBackground(t *testing.T) {
 	}
 }
 
+// nowLedger is a home with one working task in project p, for its worker's
+// lines, and reportOn builds p's report without asking GitHub or the workers.
+func nowLedger(t *testing.T) (*Crew, Task) {
+	t.Helper()
+	c := &Crew{Home: t.TempDir(), Host: "here"}
+	writeFile(t, c, "here\n", "host")
+	writeFile(t, c, "", "projects", "p", "project.env")
+	return c, reportTask(t, c, "p", "001-task", false, "status: working", "base: main")
+}
+
+func reportOn(c *Crew) statusReport {
+	return buildReport(c, []string{"p"}, othersWaiting, false, statusReads{})
+}
+
 // A task's row says what its worker last said it's doing, and how long ago:
 // in its notes in the plain text, and in the live view only in the strip, when
 // the cursor is on it.
 func TestStatusShowsTheWorkersLatestLineWithItsAge(t *testing.T) {
-	c := statusLedger(t)
-	task := Task{Doc{c.path("projects", "p", "tasks", "001-in-flight.md")}}
+	c, task := nowLedger(t)
 	recordNow(t, task, "running the gates on a59f8f5", time.Now().Add(-9*time.Minute))
 	recordNow(t, task, "waiting for CI on dda4dd9e (about 20m), then checking gate 2", time.Now().Add(-4*time.Minute))
-	r := readReport(c, "p")
+	r := reportOn(c)
 	note := "now: waiting for CI on dda4dd9e (about 20m), then checking gate 2 (4m ago)"
-	if got, want := rowText(t, r, "001-in-flight"), "  001-in-flight  working  working  "+note; got != want {
-		t.Errorf("001's row = %q, want %q", got, want)
+	if row := rowText(t, r, "001-task"); !strings.HasSuffix(row, "  "+note) || strings.Contains(row, "a59f8f5") {
+		t.Errorf("001's row = %q, want it to end with only the latest line: %q", row, note)
 	}
 
 	m := liveOn(r)
 	openAll(m)
 	m.Update(tea.WindowSizeMsg{Width: 200, Height: 60})
-	goTo(t, m, "001-in-flight")
+	goTo(t, m, "001-task")
 	if strip := stripSays(m); strip != note {
 		t.Errorf("on 001 the strip says %q, want %q", strip, note)
 	}
@@ -552,17 +565,16 @@ func TestStatusShowsTheWorkersLatestLineWithItsAge(t *testing.T) {
 // A line recorded before the task's status changed is from an earlier stage,
 // so the row leaves it out: once the task is handed over, say.
 func TestStatusLeavesOutALineFromBeforeTheStatusChanged(t *testing.T) {
-	c := statusLedger(t)
-	task := Task{Doc{c.path("projects", "p", "tasks", "010-parent.md")}}
+	c, task := nowLedger(t)
 	recordNow(t, task, "running the gates", time.Now().Add(-4*time.Minute))
-	if row := rowText(t, readReport(c, "p"), "010-parent"); !strings.HasSuffix(row, "now: running the gates (4m ago)") {
-		t.Fatalf("010's row while working = %q, want it to end with the line", row)
+	if row := rowText(t, reportOn(c), "001-task"); !strings.HasSuffix(row, "now: running the gates (4m ago)") {
+		t.Fatalf("001's row while working = %q, want it to end with the line", row)
 	}
 	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
 		t.Fatal(err)
 	}
-	if row := rowText(t, readReport(c, "p"), "010-parent"); strings.Contains(row, "now:") {
-		t.Errorf("010's row once handed over = %q, want no line from before", row)
+	if row := rowText(t, reportOn(c), "001-task"); strings.Contains(row, "now:") {
+		t.Errorf("001's row once handed over = %q, want no line from before", row)
 	}
 }
 
