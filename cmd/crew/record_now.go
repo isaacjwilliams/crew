@@ -42,9 +42,14 @@ func currentNowLine(records []Record) (Record, bool) {
 }
 
 // nowNote is a note on what the task's worker said it's doing, with how long
-// ago it said it. The live view leaves it to the strip. A task whose records
-// crew can't read has none: its other notes say why.
+// ago it said it. The live view leaves it to the strip. Only a task in flight
+// has one: a line never outlasts a change of status, so for any other task
+// status needn't read the records. A task whose records crew can't read has
+// none either: its other notes say why.
 func nowNote(t Task) []wording {
+	if !t.Status().InFlight() {
+		return nil
+	}
 	records, err := t.Records()
 	if err != nil {
 		return nil
@@ -54,15 +59,6 @@ func nowNote(t Task) []wording {
 		return nil
 	}
 	return []wording{stripOnly(fmt.Sprintf("now: %s (%s)", r.NowLine().Line, ago(time.Since(r.At))))}
-}
-
-// ago is how long ago something happened, as a person needs it: "just now"
-// within the minute, then "4m ago", "3h ago" or "2d ago".
-func ago(d time.Duration) string {
-	if d < time.Minute {
-		return "just now"
-	}
-	return roughly(d) + " ago"
 }
 
 const nowLinesHeading = "## Now"

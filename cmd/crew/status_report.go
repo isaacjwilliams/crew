@@ -765,8 +765,9 @@ func (s *statusView) goalDispatches(t Task) bool {
 }
 
 // notes are what a task's row says after its merge check: its PR's state,
-// what it waits for or on, and what its worker last said it's doing. A pr-open task's merge check already says what
-// stands in its PR's way, so its notes give only the look it needs.
+// what it waits for or on, and what its worker last said it's doing. A pr-open
+// task's merge check already says what stands in its PR's way, so its notes
+// give only the look it needs.
 func (s *statusView) notes(t Task) []wording {
 	st := t.Status()
 	var notes []wording
