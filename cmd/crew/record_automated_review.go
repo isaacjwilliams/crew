@@ -11,7 +11,10 @@ import (
 // automated-review records it: the text under ## Automated reviews reads to
 // the same type. Replaces names the record of the same review that a
 // pr-review step 8 cut short recorded first.
-func init() { registerPayload("automated_review", &AutomatedReview{}) }
+func init() {
+	registerPayload("automated_review", &AutomatedReview{})
+	registerView(reviewsHeading, withReviews)
+}
 
 const kindReview = "an automated review"
 
@@ -48,4 +51,64 @@ func (r *AutomatedReview) names() link {
 		return link{}
 	}
 	return link{r.Replaces, kindReview, "names"}
+}
+
+const reviewsHeading = "## Automated reviews"
+
+// withReviews is the task file's lines with the automated reviews recorded
+// through crew under Automated reviews, above the reviews' text
+// (withRecordedAbove), which keeps the reasoning the records don't. When crew
+// can't read the records, the section says why; before crew migrate, there are
+// none to show.
+func withReviews(t Task, ls []string) []string {
+	records, unread := t.Records()
+	var shown []string
+	switch {
+	case errors.Is(unread, errNotMigrated):
+	case unread != nil:
+		shown = []string{"crew can't read the automated reviews recorded through crew: " + unread.Error()}
+	default:
+		// The text below holds the same reviews again, so the records' view
+		// says where it comes from.
+		if reviews := reviewRecords(records); len(reviews) > 0 {
+			shown = append([]string{"Recorded through crew:"}, reviewLines(reviews)...)
+		}
+	}
+	return withRecordedAbove(ls, reviewsHeading, shown)
+}
+
+// reviewLines are the reviews as Markdown: each review, the commits it read
+// and its reviewers, and under it each finding with its severity and outcome,
+// and the user's decision.
+func reviewLines(reviews []recordedReview) []string {
+	var out []string
+	for _, review := range reviews {
+		r := review.AutomatedReview()
+		who := andList(r.Reviewers)
+		if len(r.Failed) > 0 {
+			who += " (" + andList(r.Failed) + " didn't report)"
+		}
+		out = append(out, fmt.Sprintf("- Review %d, %s: `%s..%s` (fork point `%s`), by %s",
+			r.Number, review.At.Local().Format(logTime), cut(r.From, 12), cut(r.Head, 12), cut(r.Fork, 12), who))
+		for _, f := range review.findings {
+			outcome := "no outcome yet"
+			if f.outcome != nil {
+				outcome = f.outcome.Outcome().Text
+			}
+			finding := f.Finding()
+			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, finding.agreed(), finding.Title, outcome))
+			if f.decided != nil {
+				out = append(out, "    - decided by the user: "+f.decided.UserDecided().Decision)
+			}
+		}
+		// The review's record says how many findings it has; the skill records
+		// each one after it.
+		missing := r.FindingCount - len(review.findings)
+		if r.FindingCount == 0 {
+			out = append(out, "  - no findings")
+		} else if missing > 0 {
+			out = append(out, fmt.Sprintf("  - %d of its %d findings not recorded yet", missing, r.FindingCount))
+		}
+	}
+	return out
 }

@@ -198,10 +198,9 @@ func securityReviewRecord(records []Record) (Record, bool) {
 }
 
 // withEvidence is the task file's lines with the evidence and security review
-// recorded through crew under ## Evidence, after the section's comment and
-// before what's typed there, which stays as it's written. When crew can't read
-// the records, the section says why; before crew migrate, there are none to
-// show.
+// recorded through crew under ## Evidence, above what's typed there
+// (withRecordedAbove). When crew can't read the records, the section says why;
+// before crew migrate, there are none to show.
 func withEvidence(t Task, ls []string) []string {
 	records, unread := t.Records()
 	var shown []string
@@ -212,26 +211,7 @@ func withEvidence(t Task, ls []string) []string {
 	default:
 		shown = evidenceLines(t, records)
 	}
-	if len(shown) == 0 {
-		return ls
-	}
-	ls, start, end := placeSection(ls, evidenceHeading)
-	section := ls[start+1 : end]
-	// What's typed starts at the first line outside the section's comment.
-	// uncommented blanks out comment lines rather than dropping them, so its
-	// lines line up with the section's.
-	typedAt := slices.IndexFunc(uncommented(section), func(l string) bool { return strings.Trim(l, " \t") != "" })
-	if typedAt < 0 {
-		typedAt = len(section)
-	}
-	comment, typed := trimBlankEnd(section[:typedAt]), trimBlankEnd(section[typedAt:])
-	// The comment, then what crew recorded, then what's typed, each part ending
-	// in a blank line, as a section does before the next.
-	out := slices.Concat(ls[:start+1], comment, shown, []string{""})
-	if len(typed) > 0 {
-		out = append(append(out, typed...), "")
-	}
-	return append(out, ls[end:]...)
+	return withRecordedAbove(ls, evidenceHeading, shown)
 }
 
 // evidenceLines are the evidence records as crew show prints them: each

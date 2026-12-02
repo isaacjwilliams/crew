@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestAutomatedReviewRecordRefusals(t *testing.T) {
 	const commits = `"from":"1111111","fork":"0000000","head":"2222222"`
@@ -17,4 +22,70 @@ func TestAutomatedReviewRecordRefusals(t *testing.T) {
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude","codex"],"failed":["gpt"],"finding_count":0}`:          "'gpt' isn't a reviewer crew knows: give claude or codex",
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude","codex"],"failed":["claude"],"finding_count":0,"x":1}`: `not a record crew can read: json: unknown field "x"`,
 	})
+}
+
+// A review written before crew recorded reviews, and its findings' reasoning.
+const textReview = "### Automated review 1 — 2026-11-20 09:00\n" +
+	"- Range: `1111111..2222222`, 2 commits on `b` since `main` (fork point `1111111`)\n" +
+	"- Reviewers: Claude reviewer\n\n" +
+	"#### 1. [should fix] a slow scan — `a.go:3`\n" +
+	"It reads every row to find one.\n" +
+	"- Agreed severity: should fix\n" +
+	"- Outcome: fixed in 3333333\n"
+
+// crew show lists the reviews recorded through crew at the top of Automated
+// reviews, and keeps every review's text below as it's written: one from
+// before crew recorded reviews, and the reasoning of one it recorded.
+func TestShownTaskReviews(t *testing.T) {
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	fork, from, head := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	recordedText := "### Automated review 2 — 2026-11-25 10:00\n" +
+		"- Range: `bbbbbbb..ccccccc`, 1 commit on `b` since review 1 (fork point `aaaaaaa`)\n" +
+		"- Reviewers: Claude reviewer and Codex (failed: timed out)\n\n" +
+		"#### 1. [must fix] a nil map — `b.go:7`\n" +
+		"It panics on the first write.\n" +
+		"- Agreed severity: must fix\n" +
+		"- Outcome: fixed in abc1234\n"
+	file := "# A\n\n## Automated reviews\n<!-- Reviews. -->\n\n" + textReview + "\n" + recordedText + "\n## Log\n- x\n"
+	task := learnTask(t, file)
+	if got, _ := shownTask(task.Path); got != file {
+		t.Errorf("shownTask of a task with no review records =\n%s\nwant the file as it is", got)
+	}
+	if err := task.AddRecords(
+		Record{ID: "r2", At: at, By: "crew automated-review", Payload: &AutomatedReview{Number: 2, From: from, Fork: fork, Head: head, Reviewers: []string{"claude", "codex"}, Failed: []string{"codex"}, FindingCount: 4}},
+		Record{ID: "f1", At: at, By: "crew finding", Payload: &Finding{Review: "r2", Number: 1, Title: "a nil map", Severity: SeverityMustFix}},
+		Record{ID: "f2", At: at, By: "crew finding", Payload: &Finding{Review: "r2", Number: 2, Title: "an old race", Severity: SeverityShouldFix, Split: true, PreExisting: true}},
+		Record{ID: "f3", At: at, By: "crew finding", Payload: &Finding{Review: "r2", Number: 3, Title: "a name", Severity: SeverityNitpick}},
+		Record{ID: "o1", At: at, By: "crew outcome", Payload: &FindingOutcome{Finding: "f1", Kind: OutcomeFixed, Text: "fixed in abc1234"}},
+		Record{ID: "o2", At: at, By: "crew outcome", Payload: &FindingOutcome{Finding: "f2", Kind: OutcomeLeftForUser, Text: "left for the user: pre-existing, a day's work"}},
+		Record{ID: "d2", At: at, By: "crew user-decided", Payload: &UserDecided{Finding: "f2", Decision: "leave it for now"}},
+		Record{ID: "r3", At: at.Add(time.Hour), By: "crew automated-review", Payload: &AutomatedReview{Number: 3, From: head, Fork: fork, Head: head, Reviewers: []string{"claude"}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	want := "# A\n\n## Automated reviews\n<!-- Reviews. -->\nRecorded through crew:\n" +
+		"- Review 2, 2026-11-25 10:00: `bbbbbbbbbbbb..cccccccccccc` (fork point `aaaaaaaaaaaa`), by claude and codex (codex didn't report)\n" +
+		"  - 2.1 [must fix] a nil map: fixed in abc1234\n" +
+		"  - 2.2 [split: held at pre-existing: should fix] an old race: left for the user: pre-existing, a day's work\n" +
+		"    - decided by the user: leave it for now\n" +
+		"  - 2.3 [nitpick] a name: no outcome yet\n" +
+		"  - 1 of its 4 findings not recorded yet\n" +
+		"- Review 3, 2026-11-25 11:00: `cccccccccccc..cccccccccccc` (fork point `aaaaaaaaaaaa`), by claude\n" +
+		"  - no findings\n\n" +
+		textReview + "\n" + recordedText + "\n## Log\n- x\n"
+	if got, err := shownTask(task.Path); err != nil || got != want {
+		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// When crew can't read a task's records, crew show still prints the whole task,
+// and says so under Automated reviews.
+func TestShownTaskUnreadableReviews(t *testing.T) {
+	task := learnTask(t, "# A\n\n## Automated reviews\n\n"+textReview+"\n## Log\n- x\n")
+	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
+	got, err := shownTask(task.Path)
+	want := "## Automated reviews\ncrew can't read the automated reviews recorded through crew: 001-a.records.jsonl:1: not a record crew can read"
+	if err != nil || !strings.Contains(got, want) || !strings.Contains(got, textReview) || !strings.HasSuffix(got, "## Log\n- x\n") {
+		t.Errorf("shownTask with an unreadable records file =\n%s\nwant the whole task, saying under Automated reviews\n%s", got, want)
+	}
 }

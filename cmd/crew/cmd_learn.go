@@ -222,6 +222,8 @@ func typedNote(unread error, what string) string {
 // withRecorded is the lines with items, what crew read from the records (or
 // why it couldn't), at the top of the section under heading. Anything typed
 // into the section stays below them, under note, or as it is when note is "".
+// It's for a section whose typed lines aren't part of the record; for one whose
+// are, withRecordedAbove keeps them as they're written.
 func withRecorded(ls []string, heading string, items []string, note string) []string {
 	if !slices.Contains(ls, heading) && len(items) == 0 {
 		return ls
@@ -245,6 +247,34 @@ func withRecorded(ls []string, heading string, items []string, note string) []st
 		body = append(append(body, "", note), typed...)
 	}
 	return slices.Concat(ls[:start+1], body, []string{""}, ls[end:])
+}
+
+// withRecordedAbove is the lines with shown, what crew read from the records
+// (or why it couldn't), at the top of the section under heading: after the
+// section's comment and before what's typed there, which stays as it's written.
+// It's for a section whose typed text is part of the record, where withRecorded
+// would mark it as not counted. With nothing to show, the lines stay as they are.
+func withRecordedAbove(ls []string, heading string, shown []string) []string {
+	if len(shown) == 0 {
+		return ls
+	}
+	ls, start, end := placeSection(ls, heading)
+	section := ls[start+1 : end]
+	// What's typed starts at the first line outside the section's comment.
+	// uncommented blanks out comment lines rather than dropping them, so its
+	// lines line up with the section's.
+	typedAt := slices.IndexFunc(uncommented(section), func(l string) bool { return strings.Trim(l, " \t") != "" })
+	if typedAt < 0 {
+		typedAt = len(section)
+	}
+	comment, typed := trimBlankEnd(section[:typedAt]), trimBlankEnd(section[typedAt:])
+	// The comment, then what crew recorded, then what's typed, each part ending
+	// in a blank line, as a section does before the next.
+	out := slices.Concat(ls[:start+1], comment, shown, []string{""})
+	if len(typed) > 0 {
+		out = append(append(out, typed...), "")
+	}
+	return append(out, ls[end:]...)
 }
 
 // placeSection is the lines with the section's heading in them, added before
@@ -280,7 +310,7 @@ func withConclusion(t Task, ls []string) []string {
 	default:
 		return ls
 	}
-	at := slices.Index(ls, "## Automated reviews")
+	at := slices.Index(ls, reviewsHeading)
 	if at < 0 {
 		at = slices.Index(ls, "## Log")
 	}

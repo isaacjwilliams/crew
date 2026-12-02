@@ -2756,6 +2756,21 @@ if [[ -n $prstate ]]; then echo "$prstate" >"$HOME/gh-pr-state"; else rm "$HOME/
 git -C "$L" rm -q "$OMS" "${OMS%.md}.records.jsonl" && git -C "$L" commit -qm "no memory suggestions"
 crew set "$UT" status abandoned
 
+# Automated reviews: pr-review records each review and its findings through
+# crew, and the worker each outcome and the user's decision. crew show lists
+# them above the reviews' text.
+RV=$(crew new "Reviewed through crew"); fill "$RV"; crew set "$RV" branch agent/reviewed
+fork=$(git -C "$SB/webapp" rev-parse main); tree=$(git -C "$SB/webapp" rev-parse "main^{tree}")
+c1=$(git -C "$SB/webapp" commit-tree -p "$fork" -m "First" "$tree"); git -C "$SB/webapp" branch -q agent/reviewed "$c1"
+crew automated-review "$RV" 1 "$fork..$c1" --fork "$fork" --reviewers claude --findings 1 >/dev/null
+K1=$(crew finding "$RV" "should fix" "An old race")
+crew outcome "$RV" "$K1" "left for the user" >/dev/null; crew user-decided "$RV" "$K1" "leave it for now" >/dev/null
+sh=$(crew show "$RV" | awk '$0=="## Automated reviews" {on=1; next} on && /^## / {exit} on')
+check "show lists what crew automated-review, finding, outcome and user-decided recorded" \
+  'has "^- Review 1, .*: \`${fork:0:12}\.\.${c1:0:12}\`" && has "^  - 1\.1 \[should fix\] An old race: left for the user$" &&
+   has "^    - decided by the user: leave it for now$"'
+crew set "$RV" status abandoned; git -C "$SB/webapp" branch -q -D agent/reviewed
+
 # Two crew processes at once on one machine both get the ledger lock in turn, so
 # neither loses a record.
 CT=$(crew new "Busy draft"); CTI=$(basename "$CT" .md); CR=${CT%.md}.records.jsonl
