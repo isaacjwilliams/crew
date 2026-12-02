@@ -123,7 +123,7 @@ func (s Severity) held() bool {
 }
 
 // agreed is the finding's severity with its labels, as its Agreed severity
-// line starts: what readSeverity reads.
+// line starts: what crew migrate read from that line.
 func (f Finding) agreed() string {
 	s := string(f.Severity)
 	if f.PreExisting {

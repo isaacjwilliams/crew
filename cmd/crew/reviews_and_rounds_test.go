@@ -101,12 +101,13 @@ func commentedTask(t *testing.T) Task {
 }
 
 func TestCommentsAfterReview(t *testing.T) {
-	comments, err := commentedTask(t).CommentsAfterReview()
+	task := commentedTask(t)
+	reviews, err := task.AutomatedReviews()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, c := range comments {
+	for _, c := range task.CommentsAfterReview(reviews) {
 		got = append(got, fmt.Sprintf("round %d, %s, after review %d", c.Round, c.Comment.Item, c.Review.Number))
 	}
 	// Round 1 came before any review, round 2 holds no comment, and round 5

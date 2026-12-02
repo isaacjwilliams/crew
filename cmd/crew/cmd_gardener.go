@@ -206,11 +206,11 @@ func tasksToSort(tasks []Task, since, now time.Time) ([]taskToSort, time.Time, e
 		if !merged.After(since) || !merged.Before(thisMinute) {
 			continue
 		}
-		comments, err := t.CommentsAfterReview()
+		reviews, err := t.AutomatedReviews()
 		if err != nil {
 			return nil, time.Time{}, fmt.Errorf("%s: %w", t.ID(), err)
 		}
-		if len(comments) > 0 {
+		if comments := t.CommentsAfterReview(reviews); len(comments) > 0 {
 			picked = append(picked, taskToSort{t, comments})
 			if merged.After(newest) {
 				newest = merged

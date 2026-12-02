@@ -19,15 +19,11 @@ func numberedHeading(rest string) (int, time.Time) {
 	return atoiOr0(num), at
 }
 
-// CommentsAfterReview is the user's comments in the rounds recorded after an
-// automated review, oldest first: each is a point that review could have
-// raised first. A round without a time in its heading can't be placed, so its
-// comments aren't among them. It fails when crew can't read the task's reviews.
-func (t Task) CommentsAfterReview() ([]CommentAfterReview, error) {
-	reviews, err := t.AutomatedReviews()
-	if err != nil {
-		return nil, err
-	}
+// CommentsAfterReview is the user's comments in the rounds recorded after one
+// of reviews, the task's automated reviews, oldest first: each is a point that
+// review could have raised first. A round without a time in its heading can't
+// be placed, so its comments aren't among them.
+func (t Task) CommentsAfterReview(reviews []AutomatedReview) []CommentAfterReview {
 	var after []CommentAfterReview
 	for _, round := range t.ReviewRounds() {
 		var followed *AutomatedReview // the last before the round: reviews are oldest first
@@ -43,5 +39,5 @@ func (t Task) CommentsAfterReview() ([]CommentAfterReview, error) {
 			after = append(after, CommentAfterReview{Round: round.Number, Comment: cm, Review: *followed})
 		}
 	}
-	return after, nil
+	return after
 }

@@ -175,19 +175,21 @@ func TestReviewedRange(t *testing.T) {
 	}
 }
 
-// The Agreed severity line gives the labels before the severity, and the
-// Outcome line the user's decision after the outcome.
+// The Agreed severity line gives the labels before the severity, and they drop
+// with a severity crew doesn't know. The Outcome line gives the user's
+// decision after the outcome.
 func TestMigrateReadsLabelsAndDecisions(t *testing.T) {
 	for line, want := range map[string]Finding{
 		"split: held at pre-existing: fix later, Codex refutes":   {Severity: SeverityFixLater, Split: true, PreExisting: true},
 		"flipped: must fix, was withdrawn in review 2":            {Severity: SeverityMustFix, Flipped: true},
 		"should fix (lowered from must fix: the pass still runs)": {Severity: SeverityShouldFix},
-		"disputed": {Severity: SeverityDisputed},
+		"disputed":                   {Severity: SeverityDisputed},
+		"split: held at held firmly": {Severity: SeverityUncertain},
 	} {
-		var f Finding
+		var f proseFinding
 		f.readSeverity(line)
-		if f != want {
-			t.Errorf("readSeverity(%q) = %+v, want %+v", line, f, want)
+		if f.Finding != want {
+			t.Errorf("readSeverity(%q) = %+v, want %+v", line, f.Finding, want)
 		}
 	}
 	for line, want := range map[string][2]string{

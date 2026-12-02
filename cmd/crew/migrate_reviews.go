@@ -149,11 +149,6 @@ func proseReviews(section []string) ([]proseReview, error) {
 			f.readOutcome(strings.TrimSpace(outcome))
 		}
 	}
-	for i := range reviews {
-		for j := range reviews[i].findings {
-			reviews[i].findings[j].knownSeverity()
-		}
-	}
 	return reviews, nil
 }
 
@@ -191,7 +186,8 @@ func proseReviewers(line string) (ran, failed []string) {
 }
 
 // proseFindingHeading is the finding a heading "N. [<severity>] <title> —
-// `<place>`" names: its number, or n when it gives none, and its title.
+// `<place>`" names: its number, or n when it gives none, and its title. Its
+// severity is uncertain until its Agreed severity line says otherwise.
 func proseFindingHeading(heading string, n int) Finding {
 	num, title, _ := strings.Cut(heading, ". ")
 	if number := atoiOr0(num); number > 0 {
@@ -208,7 +204,7 @@ func proseFindingHeading(heading string, n int) Finding {
 	if title = strings.TrimSpace(title); title == "" {
 		title = fmt.Sprint("finding ", n)
 	}
-	return Finding{Number: n, Title: title}
+	return Finding{Number: n, Title: title, Severity: SeverityUncertain}
 }
 
 // readSeverity takes the finding's severity and its labels from the rest of
@@ -216,27 +212,21 @@ func proseFindingHeading(heading string, n int) Finding {
 // [pre-existing: ]<severity>[<notes>]": each label is optional, but they come
 // in that order. Notes may follow the severity ("should fix (lowered from must
 // fix: …)"). A later line replaces what an earlier one read.
-func (f *Finding) readSeverity(line string) {
+//
+// A severity crew doesn't know reads as uncertain, the severity of a finding
+// the user has to settle, without labels. crew decided on one the same way:
+// it's neither must fix nor should fix, nor set aside.
+func (f *proseFinding) readSeverity(line string) {
 	line, f.Flipped = strings.CutPrefix(line, "flipped: ")
 	line, f.Split = strings.CutPrefix(line, "split: held at ")
 	line, f.PreExisting = strings.CutPrefix(line, "pre-existing: ")
-	f.Severity = ""
 	for _, s := range severities {
 		if strings.HasPrefix(line, string(s)) {
 			f.Severity = s
 			return
 		}
 	}
-}
-
-// knownSeverity makes a severity crew doesn't know uncertain, the severity of
-// a finding the user has to settle, without labels. crew decided on one the
-// same way: it's neither must fix nor should fix, nor set aside. A finding
-// with no severity line is one too.
-func (f *proseFinding) knownSeverity() {
-	if f.Severity == "" {
-		f.Severity, f.Split, f.Flipped, f.PreExisting = SeverityUncertain, false, false, false
-	}
+	f.Severity, f.Split, f.Flipped, f.PreExisting = SeverityUncertain, false, false, false
 }
 
 // readOutcome takes what the worker did about the finding from the rest of

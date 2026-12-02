@@ -176,11 +176,7 @@ func evalCases(tasks []Task) ([]evalCase, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", t.ID(), err)
 		}
-		comments, err := t.CommentsAfterReview()
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", t.ID(), err)
-		}
-		for _, cm := range comments {
+		for _, cm := range t.CommentsAfterReview(reviews) {
 			if cm.Review.Head != "" {
 				id := fmt.Sprintf("%s/round-%d/%s", t.ID(), cm.Round, caseCommentID(cm.Comment.Item))
 				cases = append(cases, evalCase{id, t, cm.Review, commentMiss(cm.Comment)})

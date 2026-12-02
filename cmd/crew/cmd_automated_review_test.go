@@ -409,10 +409,10 @@ func TestSkillRecordsAReview(t *testing.T) {
 		t.Errorf("review 1's findings = %q, want %q", findings, want)
 	}
 	awaited, err := task.AwaitsAutomatedReview("2")
-	comments, err2 := task.CommentsAfterReview()
-	if err != nil || err2 != nil {
-		t.Fatal(err, err2)
+	if err != nil {
+		t.Fatal(err)
 	}
+	comments := task.CommentsAfterReview(reviews)
 	newest := reviews[len(reviews)-1]
 	var after []string
 	for _, cm := range comments {

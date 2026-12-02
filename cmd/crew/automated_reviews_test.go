@@ -125,10 +125,10 @@ func TestFindingAgreedReadsBackAsTheFinding(t *testing.T) {
 		if got := f.agreed(); got != want {
 			t.Errorf("agreed of %+v = %q, want %q", f, got, want)
 		}
-		var read Finding
+		var read proseFinding
 		read.readSeverity(want)
-		if read != f {
-			t.Errorf("readSeverity(%q) = %+v, want %+v", want, read, f)
+		if read.Finding != f {
+			t.Errorf("readSeverity(%q) = %+v, want %+v", want, read.Finding, f)
 		}
 	}
 }
@@ -174,12 +174,8 @@ func TestTypedReviewTextDecidesNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		comments, err := task.CommentsAfterReview()
-		if err != nil {
-			t.Fatal(err)
-		}
 		var after []string
-		for _, c := range comments {
+		for _, c := range task.CommentsAfterReview(reviews) {
 			after = append(after, fmt.Sprintf("round %d, %s, after review %d", c.Round, c.Comment.Item, c.Review.Number))
 		}
 		stats, err := statsOf(task, history{})
