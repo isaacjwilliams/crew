@@ -808,14 +808,14 @@ Crew may have died after some of the step's work on GitHub, so the next driver m
 | opening the PR | `gh pr list --head <branch>` first; an open PR is recorded, not opened again |
 | `gh pr ready`, `gh pr edit --base` | the same state twice is no change |
 | a crew rebase or merge | it starts from origin's branch and the recorded lease; a push refused because origin moved stops the move, and the next tick sees why |
-| rerunning CI | crew reruns a run's failed jobs only when `call_ended` has no rerun noted; at most once per run |
+| rerunning CI | crew reruns a run's failed jobs only while the run is on its first attempt (`gh run view --json attempt`), so at most once per run |
 | the records | a move's records, its `call_ended` and its `stepped` are one commit, written together or not at all |
 
 Per kind of move:
 
 | Moves | Pause | Crash of the call | Crash of crew | Usage limit |
 |---|---|---|---|---|
-| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `SecurityReviewing`, `RecordingEvidence`, `OpeningPR`, `Reviewing`, `FixingCI`, `Answering`, `ProposingSplit`, `Trying`) | the pause hook asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
+| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `SecurityReviewing`, `RecordingEvidence`, `OpeningPR`, `Reviewing`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the pause hook asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
 | a side call (`Observing`, `ResolvingRestack`) | the same, but a cut-short side call simply runs again fresh: the observer is cheap (58k weighted median), and a restack's conflict starts again from origin | the same | the same | the same |
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
