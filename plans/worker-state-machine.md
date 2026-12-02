@@ -911,8 +911,12 @@ So the old path lives for two releases, R3 and R4, with an end date: R5's migrat
 
 | Rule | Where | Change |
 |---|---|---|
-| Principle 10, small and quiet: "One process stays up while the crew is idle, and it's Claude Code's" | ARCHITECTURE.md | idle, no process runs; while a task has a move to make, its `crew drive` process runs. Plain crew commands still coordinate; agents still don't supervise agents. Isaac accepted relaxing it (2026-12-02) |
-| Principle 3, work has identity, sessions are disposable | ARCHITECTURE.md | kept, and stronger: every step can start fresh from the records and the branch |
+| Principle 10, small and quiet: "One process stays up while the crew is idle, and it's Claude Code's" | ARCHITECTURE.md | idle, no process of the workers' runs (goal leads keep `--bg`, and Claude Code's daemon with it); while a task has a move to make, its `crew drive` process runs. Plain crew commands still coordinate; agents still don't supervise agents. Isaac accepted relaxing it (2026-12-02) |
+| Principle 3, work has identity, sessions are disposable | ARCHITECTURE.md | kept, and stronger: every step can start fresh from the records and the branch. Its "A task file records how to reach its worker (`worker_session`, `worker_job`, `worker_name`)" changes: the `called` records do |
+| Principle 1: "the PRs workers open", what "a worker edits" | ARCHITECTURE.md | crew opens the PR and writes its body; the worker still edits only the task's branch |
+| Principle 2: "Task files hold … the worker's identifiers" | ARCHITECTURE.md | records hold them; the keys are retired (M2) |
+| Principle 5: "`MAX_WORKERS` limits concurrent sessions" | ARCHITECTURE.md | it limits tasks with a call running |
+| Principle 6: what workers may do on GitHub | ARCHITECTURE.md | the shorter list in the CLAUDE.md row below |
 | Sessions, `crew tick`, Pausing, Worker first run, Review feedback, Stacked tasks | ARCHITECTURE.md, How it's built and Main flows | rewritten for the driver and the steps |
 | "`crew tick` only runs other `crew` commands" | CLAUDE.md | kept: tick starts `crew drive` |
 | "`syscall.Exec` (`crew attach`, `crew lead`)" | CLAUDE.md | `crew attach` runs `claude` as a child, to hold and release the task |
@@ -960,23 +964,23 @@ L1 to L5 decide whether the design works as written; the goal's item 2 is a spik
 
 ## Measurements
 
-Read from this machine's worker transcripts (goal leads left out) and its ledger, 2026-11-02 to 2026-12-02, with read-only scripts. Tokens are weighted as `crew costs` and 077 weigh them: input 1, cache write 2, cache read 0.1, output 5.
+Read from this machine's worker transcripts (goal leads left out) and its ledger, 2026-11-02 to 2026-12-01 (30 days, nothing after), with read-only scripts. Tokens are weighted as `crew costs` and 077 weigh them: input 1, cache write 2, cache read 0.1, output 5.
 
 | What | Today | Expected |
 |---|---|---|
-| fresh worker sessions | 501 for 354 tasks (1.42 a task): 355 dispatches, 102 "picking up", 44 restacks | 355 dispatches and about 79 picking up (the 22 after a restack go); 7 restack sessions (only the conflicts) |
+| fresh worker sessions | 486 for 343 tasks (1.42 a task): 344 dispatches, 98 "picking up", 44 restacks | 344 dispatches and 76 picking up (the 22 after a restack go); 7 restack sessions (only the conflicts) |
 | fresh sessions after a restack | 22 (`followup (fresh: its last session only ran a restack)`) | none: a conflict call isn't the worker's session. About 9M weighted saved (22 × 405k, 077's median for a fresh pick-up) |
 | restack sessions | 44: 7 hit a conflict, 37 clean. 5.20M weighted, median 98k; the clean ones 3.76M | 7 fresh Sonnet calls; 3.76M saved, 0.2% of worker spend |
-| resumes of a worker session by crew | 501: 267 notes, 176 rounds, 52 nudges, 6 carry-ons | notes and rounds the same; the 52 nudges become re-calls after a refused return, which should be rarer: 078 found 4 real refusals in 108 hand-overs |
-| calls in a first run | 1 session, resumed by crew only to nudge or carry on | 7 to 9 calls in the worker's session (implement, exhale, observer findings, evidence, PR text, 1 to 2 reviews), plus a side call for the observer |
-| cost of a same-session call's boundary | first request after a warm resume: median 18.2k weighted, p75 23.2k, context median 136k (395 resumes within an hour; 96 later, cold) | about 6 boundaries in a first run: about 110k, 3.2% of the median task (3.41M weighted, p75 6.04M) |
-| requests that run a deterministic command crew would run itself | 922 requests in 291 tasks, 16.68M weighted, 57k a task: `crew hand-over` 335, `gh pr ready` 151, `crew check-base` 142, `crew config` 132, `crew review-summary` 73, `crew ci-summary` 30, `git diff --shortstat` 27, `crew react` 25, `gh run watch` 7 | up to 57k a task saved. It's an upper bound: some of those requests did other work too |
-| the model running steps | main-thread worker requests: 65,018 on Opus, 10,239 on Sonnet (86% Opus) | crew's own steps leave the model entirely; the observer stays on Sonnet; restack conflicts stay on Sonnet |
-| the casual observer | 304 runs, all Sonnet, median 58k weighted, first-request context median 13k | the same agent and model, as a fresh `-p` session. Its start may cost more than a subagent's (a session's own system prompt and tools); to measure in item 7a |
-| worker turns ending with background work still running | 1,931 of 3,800 (51%) | none should: a call returns when its work is done (L5). The 8-minute stall rule and its nudges go |
-| total worker spend in the window | 1,653M weighted: dispatched sessions 1,487M (90%), picking up 161M (10%), restacks 5.2M (0.3%) | |
+| resumes of a worker session by crew | 485: 259 notes, 170 rounds, 50 nudges, 6 carry-ons | notes and rounds the same; the 50 nudges become re-calls after a refused return, which should be rarer: 078 found 4 real refusals in 108 hand-overs |
+| calls in a first run | 1 session, resumed by crew only to nudge or carry on | 6 to 7 calls in the worker's session (implement, exhale, observer findings, evidence, PR text, 1 to 2 reviews), plus a side call for the observer |
+| cost of a same-session call's boundary | first request after a warm resume: median 18.2k weighted, p75 23.6k, context median 136k (386 resumes within an hour; 93 later, cold) | 5 to 6 boundaries in a first run, one before each call after the first: 91k to 109k, about 3% of the median task (3.48M weighted, p75 5.98M) |
+| requests that run a deterministic command crew would run itself | 885 requests in 278 tasks, 16.02M weighted, 58k a task: `crew hand-over` 326, `gh pr ready` 143, `crew config` 130, `crew check-base` 129, `crew review-summary` 71, `crew ci-summary` 30, `git diff --shortstat` 25, `crew react` 24, `gh run watch` 7 | up to 58k a task saved. It's an upper bound: some of those requests did other work too |
+| the model running steps | main-thread worker requests: 62,713 on Opus, 9,981 on Sonnet (86% Opus) | crew's own steps leave the model entirely; the observer stays on Sonnet; restack conflicts stay on Sonnet |
+| the casual observer | 293 runs, all Sonnet, median 58k weighted, first-request context median 13k | the same agent and model, as a fresh `-p` session. Its start may cost more than a subagent's (a session's own system prompt and tools); to measure in item 7a |
+| worker turns ending with background work still running | 1,877 of 3,672 (51%) | none should: a call returns when its work is done (L5). The 8-minute stall rule and its nudges go |
+| total worker spend in the window | 1,599M weighted: dispatched sessions 1,435M (90%), picking up 158M (10%), restacks 5.2M (0.3%) | |
 
-So the design costs about 110k weighted a task in call boundaries, and saves about 57k at most in deterministic work, 25k a task in fresh sessions after restacks (9M over 354 tasks) and 11k a task in clean restacks (3.76M). The net is close to even, within a few percent of a task's cost either way. What it buys is that crew knows where every task is, and checks each step's result before it moves on.
+So the design costs about 100k weighted a task in call boundaries, and saves about 58k at most in deterministic work, 26k a task in fresh sessions after restacks (9M over 343 tasks) and 11k a task in clean restacks (3.76M). The net is close to even, within a few percent of a task's cost either way. What it buys is that crew knows where every task is, and checks each step's result before it moves on.
 
 ## Open choices
 
