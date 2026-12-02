@@ -3149,6 +3149,11 @@ func TestLiveStatusShowsTheCursorsTaskInThePager(t *testing.T) {
 	if want := []string{"sh", "-c", "cat > '" + out + "'"}; !slices.Equal(pager.Args, want) {
 		t.Errorf("s runs %q, want %q", pager.Args, want)
 	}
+	// Left unset, they're the terminal: some pagers (more, vim -) read the
+	// user's keys from stderr.
+	if pager.Stdout != nil || pager.Stderr != nil {
+		t.Errorf("the pager's stdout is %v and its stderr %v, want both left to the terminal", pager.Stdout, pager.Stderr)
+	}
 	if err := pager.Run(); err != nil {
 		t.Fatal(err)
 	}
@@ -3188,8 +3193,8 @@ func TestLiveStatusSaysWhyItShowedNoTaskAboveTheBar(t *testing.T) {
 			name, line, pager, says string
 		}{
 			{"on a line that isn't a task", "--status draft)", "", "s shows a task, and this line isn't one"},
-			{"with a pager that doesn't exist", "010-parent", missing, missing},
-			{"with a pager that exits with an error", "010-parent", "exit 3", "couldn't show 010-parent: exit status 3"},
+			{"with a pager that doesn't exist", "010-parent", missing, "couldn't show 010-parent: " + missing + ": command not found"},
+			{"with a pager that exits with an error", "010-parent", "exit 3", "couldn't show 010-parent: exit 3: exit status 3"},
 		} {
 			t.Run(fmt.Sprintf("%s at %d rows", c.name, height), func(t *testing.T) {
 				m, handed, _ := pagerView(t)

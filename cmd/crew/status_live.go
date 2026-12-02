@@ -10,6 +10,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -211,12 +212,12 @@ type (
 		report      statusReport
 		settingsErr error
 	}
-	// pagerEnded: the user quit the pager showing a task, or it failed, as
-	// err says; stderr is what it wrote there, which says why.
+	// pagerEnded: the user quit the pager showing a task, or the pager
+	// failed, as err says.
 	pagerEnded struct {
 		taskID string
+		pager  string
 		err    error
-		stderr string
 	}
 )
 
@@ -310,7 +311,7 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Back from the pager, the view carries on as it was, and says why
 		// if the pager failed.
 		if msg.err != nil {
-			m.say("couldn't show " + msg.taskID + ": " + cmp.Or(lastLine(msg.stderr), msg.err.Error()))
+			m.say("couldn't show " + msg.taskID + ": " + pagerFailure(msg.pager, msg.err))
 		}
 	case tea.KeyPressMsg:
 		m.clearSaid()
@@ -452,19 +453,22 @@ func (m *liveStatus) showTask() tea.Cmd {
 		m.say("couldn't show " + id + ": " + err.Error())
 		return nil
 	}
-	// The pager reads the text on stdin, and handOver gives it the terminal
-	// for the rest. Its stderr is kept for the view, to say why it failed.
-	pager := exec.Command("sh", "-c", cmp.Or(os.Getenv("PAGER"), "less"))
+	// The pager reads the text on stdin. handOver gives it the terminal on
+	// stdout and stderr, as git does: some pagers (more, vim -) read the
+	// user's keys from stderr.
+	command := cmp.Or(os.Getenv("PAGER"), "less")
+	pager := exec.Command("sh", "-c", command)
 	pager.Stdin = strings.NewReader(text)
-	var stderr strings.Builder
-	pager.Stderr = &stderr
-	return m.handOver(pager, func(err error) tea.Msg { return pagerEnded{id, err, stderr.String()} })
+	return m.handOver(pager, func(err error) tea.Msg { return pagerEnded{id, command, err} })
 }
 
-// lastLine is the last line of what a program wrote, which says why it failed.
-func lastLine(written string) string {
-	written = strings.TrimSpace(written)
-	return written[strings.LastIndex(written, "\n")+1:]
+// pagerFailure says what went wrong with the pager command, in a line. What
+// the pager wrote went to the terminal, which the view has drawn over since.
+func pagerFailure(command string, err error) string {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 127 {
+		return command + ": command not found" // sh's exit code when it can't find the command
+	}
+	return command + ": " + err.Error()
 }
 
 // say puts words in the line above the bar, and keeps the cursor's line on
