@@ -122,17 +122,23 @@ answer_all() {
     crew answer "$1" "$id" "${2:-Answered.}" >/dev/null
   done
 }
-# What a worker does before its hand-over: it records the evidence for each acceptance
-# criterion, on its branch as it is now, here or on origin. Recording it again names
-# the new commit.
+# What a worker does before its hand-over, as implementer.md's first-run step 6 says: it
+# records the evidence for each acceptance criterion through crew, on its branch as it is
+# now, here or on origin, and writes the same under ## Evidence, which hand-over reads.
+# Recording it again names the new commit. crew can't record evidence for a branch with no
+# commits of its own, as some fixtures have, so those have only the entries.
 record_evidence() {  # task
-  local f b sha n i repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
+  local f b sha n i out repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
   [[ $(crew get "$1" project) == "${P2:-}" ]] && repo=$SB/shop   # the second project's clone, once there is one
   sha=$(git -C "$repo" rev-parse --short --verify -q "refs/heads/$b" || git -C "$repo" rev-parse --short --verify -q "refs/remotes/origin/$b")
+  n=$(section "$f" "## Acceptance criteria" | grep -c '^- ')
+  for ((i = 1; i <= n; i++)); do
+    out=$(crew record-evidence "$1" "$i" --on "$sha" --ran "ok" 2>&1) || [[ $out == *"holds none of the task's own work"* ]] ||
+      { FAIL=$((FAIL + 1)); printf '  FAIL: record_evidence %s %s refused at line %s\n' "$1" "$i" "${BASH_LINENO[0]}"; }
+  done
   if section "$f" "## Evidence" | grep -q '^### [0-9]'; then
     sed -i -E -e "/^## Evidence\$/,/^## /s/^(### [0-9]+\..*) \(on [0-9a-f]+\)\$/\1/" -e "/^## Evidence\$/,/^## /s/^(### [0-9]+\..*)\$/\1 (on $sha)/" "$f"
   else
-    n=$(section "$f" "## Acceptance criteria" | grep -c '^- ')
     for ((i = n; i >= 1; i--)); do  # each lands just under the heading, so the last goes first
       sed -i "/^## Evidence\$/a ### $i. (on $sha)\\nok" "$f"
     done
@@ -533,7 +539,7 @@ crew set 1 status addressing-feedback; crew set 1 risk medium; crew set 1 auto_r
 git -C "$WT" pull -q --ff-only; commit_in "$WT" db/migrate/001_add_filters.sql app/auth.rb; git -C "$WT" push -q origin HEAD; record_evidence 1; pr_body 1
 out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over after a review round raises the risk of a branch whose own commits and origin's both touch sensitive paths, naming the first, then refuses it without a security review" \
-  '((st == 1)) && [[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out == *"high risk: run /security-review, act on its findings, record them under ## Evidence as '"'"'### Security review'"'"', then hand over again"* && $(crew get 1 risk) == high && $(crew get 1 status) == addressing-feedback ]]'
+  '((st == 1)) && [[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out == *"high risk: run /security-review, act on its findings, record them with crew record-security-review and under ## Evidence as '"'"'### Security review'"'"', then hand over again"* && $(crew get 1 risk) == high && $(crew get 1 status) == addressing-feedback ]]'
 check "a raise at the hand-over turns the task's automated review back on, and logs why" \
   '[[ $(crew config AUTO_REVIEWS --task 1) == 3 && $(section "$F1" "## Log" | grep -c " — risk → high: touches app/auth.rb (+2 more); automated review back on$") == 1 ]]'
 # A task that makes no PR has no pr to tell its hand-over raise from a raise before its passes.
@@ -543,7 +549,7 @@ out=$(crew hand-over 1 2>&1)
 hand_overs_back "$F1"; crew set 1 pre_pr_review yes; crew set 1 pr_mode "$mode"; crew set 1 pr "$pr"
 check "a raise at the hand-over of a task that makes no PR says nothing of the pre-PR passes: they're behind it" \
   '[[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out != *"pre-PR passes"* ]]'
-sed -i '/^### 3. z (on /i ### Security review\nNo findings.' "$F1"
+crew record-security-review 1 "No findings." >/dev/null; sed -i '/^### 3. z (on /i ### Security review\nNo findings.' "$F1"
 git -C "$SB/webapp" remote set-url origin "$SB/nowhere.git"; out=$(crew hand-over 1 2>&1); st=$?
 git -C "$SB/webapp" remote set-url origin "$SB/remote.git"
 check "hand-over refuses when it can't fetch, since origin may have commits it hasn't seen" \
@@ -553,8 +559,8 @@ out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over refuses a task whose automated review was turned back on until a review is recorded" \
   '((st == 1)) && [[ $out == *"automated review hasn'"'"'t run for this task: run a pass of automated review, then hand over again"* && $(crew get 1 status) == addressing-feedback ]]'
 review "$F1" 1
-check "hand-over hands a high-risk task over once its security review is under Evidence and its automated review recorded" \
-  'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(crew status | grep "^  001-saved-search-filters ") == *"  high: read the diff; security review ran" ]]'
+check "hand-over hands a high-risk task over once its evidence and security review are recorded and under Evidence, and its automated review recorded" \
+  'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(crew status | grep "^  001-saved-search-filters ") == *"  high: read the diff; security review ran" && $(crew show 1 | grep -c "^Ran; recorded ") == 3 && $(crew show 1 | grep -c "^### Security review$") == 2 ]]'
 # Whether a pr-open task's PR can merge now: crew status reads the PR on GitHub as it
 # runs. The ledger's last sync says the PR is open and clear throughout.
 merge_note() { crew status | grep "^  001-saved-search-filters "; }
