@@ -283,8 +283,8 @@ func (AddressingObserver) Addressed(Addressed) SecurityReviewing { return Securi
 func (SecurityReviewing) Reviewed(Recorded) RecordingEvidence    { return RecordingEvidence{} }
 func (SecurityReviewing) Skipped() RecordingEvidence             { return RecordingEvidence{} } // risk isn't high
 
-func (s RecordingEvidence) Recorded(Recorded) OpeningPR { return OpeningPR{} }
-func (s RecordingEvidence) Rerun(Recorded) HandingOver  { return HandingOver{} } // OpeningPR was passed, or pr_mode none
+func (s RecordingEvidence) Recorded(Recorded) OpeningPR     { return OpeningPR{} }
+func (s RecordingEvidence) NoPRToOpen(Recorded) HandingOver { return HandingOver{} } // a PR is open already, or pr_mode none
 
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} }
 func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} } // AUTO_REVIEWS 0
@@ -335,7 +335,7 @@ func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
 
 **A step that's turned off is still entered.** `Exhaling.Skipped`, `Observing.Skipped` and `SecurityReviewing.Skipped` move on at once when `PRE_PR_REVIEW` or the risk says so. The `stepped` record still shows the step was passed, which is what 081 and 083 want to count.
 
-**With `pr_mode` none there's no PR.** `RecordingEvidence.Rerun` goes straight to `HandingOver`, so `OpeningPR` and its call never run, and the task waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead moves it on. Its `withPR` moves never fire, since GitHub has no PR to report on.
+**With `pr_mode` none there's no PR.** `RecordingEvidence.NoPRToOpen` goes straight to `HandingOver`, so `OpeningPR` and its call never run, and the task waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead moves it on. Its `withPR` moves never fire, since GitHub has no PR to report on.
 
 ### What the compiler rejects
 
@@ -381,7 +381,7 @@ exit 1
 Each move is tested in Go on the tools seam (item 22), with no real model session.
 
 - **The moves themselves** are pure: one table test in `worker/moves_test.go`, a row per move, asserts the step each returns, including what `Then` carries.
-- **The driver** is tested a move at a time, with `newTestCrew` on a real git repo and a temp ledger. `fakeClaude` already records every `-p` run in `Prints`; it grows a queue of returns keyed by the step's name, so a test says "the `exhaling` call returns this". The test asserts the call's arguments (fresh or resumed, which session, which model and schema), the `called`, `call_ended` and `stepped` records written, and what crew did on GitHub through `fakeGH` (a reply posted, the PR opened, the PR marked ready).
+- **The driver** is tested a move at a time, with `newTestCrew` on a real git repo and a temp ledger. `fakeClaude` already records every `-p` run in `Prints`; it grows a queue of returns keyed by the step's name, so a test says "the `exhaling` call returns this". The test asserts the call's arguments (fresh or resumed, which session, which model and schema), the `called`, `call_ended` and `stepped` records written, and what crew did on GitHub through `fakeGH` (a reply posted, the PR opened, the PR marked ready). One test starts from a task M1 brought in at `WithUser`, with its PR open and no `opening-pr` record: an evidence rerun goes straight to `HandingOver`.
 - **crew's own steps** (`CheckingSize`, `MergingBase`, `Restacking`, `HandingOver`) run on real git: a branch over the limit, a base that merges cleanly, one that conflicts, a third refused hand-over that asks the lead from the refusal's step and starts no call.
 - **Stops partway** have a test each: a run file with no return (the call died); no return and a free lock, with the call still running in the worktree (its driver died), including while the project is paused; and a return but no `call_ended`, before and after the step's work on GitHub (crew died). Each asserts the move is made once, and no second call starts while the first is alive.
 
@@ -498,8 +498,8 @@ One row per move, with the call the step it enters makes, if any. "Decides" is w
 | `AddressingObserver.Addressed` | → `SecurityReviewing` | implementer, session, `/security-review` | `Return[Recorded]` | every finding taken or declined |
 | `SecurityReviewing.Skipped` | → `RecordingEvidence` | implementer, session | `Return[Recorded]` | the risk isn't high |
 | `SecurityReviewing.Reviewed` | → `RecordingEvidence` | implementer, session | `Return[Recorded]` | a `security_review` record |
-| `RecordingEvidence.Recorded` | → `OpeningPR` | implementer, session | `Return[PRText]` | evidence for every criterion; `OpeningPR` not passed yet, and `pr_mode` isn't none |
-| `RecordingEvidence.Rerun` | → `HandingOver` | none | | evidence for every criterion; `OpeningPR` passed already (a `stepped` record), or `pr_mode` none |
+| `RecordingEvidence.Recorded` | → `OpeningPR` | implementer, session | `Return[PRText]` | evidence for every criterion; no `pr` yet, and `pr_mode` isn't none |
+| `RecordingEvidence.NoPRToOpen` | → `HandingOver` | none | | evidence for every criterion; a `pr` already (a refused hand-over, a round, or a task that joined the machine with its PR open), or `pr_mode` none |
 | `OpeningPR.Opened` | → `Reviewing` | implementer, session, `/pr-review` | `Return[Recorded]` | `AUTO_REVIEWS` above 0 and a PR to review |
 | `OpeningPR.NoReview` | → `HandingOver` | none | | `AUTO_REVIEWS` is 0 |
 | `Reviewing.Clean` | → `HandingOver` | none | | the review is clean (`AutomatedReview.Clean()`: the Claude reviewer reported, nothing fixed at must or should fix) |
@@ -594,7 +594,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | `kind` | dispatch (the spike branch is the worker's) | front matter, the brief's | dispatch → `Implementing` or `Trying`; a fix's checks in `Implementing` |
 | `risk` | the worker, through `crew config` | front matter, the brief's | `SecurityReviewing.Skipped` |
 | `pre_pr_review` | the worker, through `crew config` | front matter, the brief's | `Exhaling.Skipped`, `Observing.Skipped` |
-| `pr_mode` | the worker | front matter, the brief's | `RecordingEvidence.Rerun` when none, so `OpeningPR` never runs; `gh pr ready` at the first hand-over |
+| `pr_mode` | the worker | front matter, the brief's | `RecordingEvidence.NoPRToOpen` when none, so `OpeningPR` never runs; `gh pr ready` at the first hand-over |
 | `auto_review` | the worker, through `crew config` | front matter, the lead's | the reviews a pass may run (`AUTO_REVIEWS`): `Reviewing.Again` or `NotConverged`, `OpeningPR.NoReview` |
 | `model` | `launchWorker`, `changedSince` | front matter, the brief's | a worker call's model |
 | `effort` | `launchWorker`, `changedSince` | front matter, the brief's | a worker call's effort |
@@ -615,7 +615,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | `depends_on` | `tickDispatches`, `dispatchChecks` | front matter, as today | dispatch |
 | `go_ahead` | `dispatchChecks` | front matter, as today | dispatch |
 | `goal` | `tickDispatches`, `dispatchChecks` | front matter, as today | dispatch (a goal's slots) |
-| `pr` | everything after the PR | front matter, written by crew at `OpeningPR` (today the worker sets it) | the `withPR` steps |
+| `pr` | everything after the PR | front matter, written by crew at `OpeningPR` (today the worker sets it) | the `withPR` steps; which move leaves `RecordingEvidence` |
 | `pr_state` | `tickTask`, `crew sync` | front matter, `crew sync`'s read of GitHub | `Merged` |
 | `pr_base` | `retargetReason` | front matter, `crew sync`'s read | `BaseChanged` |
 | `ci_state` | `tickTask` (`crew ci-fix`) | front matter, `crew sync`'s read | `CIRed` |
@@ -848,7 +848,7 @@ The goal's items in dispatch order. It waits on goal 002, whose records (rounds,
 | 4 | Steps on record | the `worker` package's step types, their names and `load`; today's commands write a `stepped` record where they already know the step (dispatch, ask, hand-over, followup, restack), and `crew status` shows the step and since when (220) | ~900 | M1: give each task in flight a `stepped` record from its status history |
 | 5 | Costs per step | `crew costs` and `crew stats` group `call_ended` usage by step (076, 075) | ~400 | none |
 | 6a | Rounds through the machine: conflicts and CI | `crew drive`; `WithUser`'s `Conflict` and `CIRed` moves, `MergingBase`, `FixingCI`, `HandingOver` with its refresh of the PR body's Evidence, the retry limit, stops partway | ~900 | none |
-| 6b | Rounds through the machine: comments and review requests | `Answering`, `Reviewing` for a requested pass, `RecordingEvidence`'s rerun; crew posts replies (tagged per comment, so a second run posts none) and summaries | ~800 | none |
+| 6b | Rounds through the machine: comments and review requests | `Answering`, `Reviewing` for a requested pass, `RecordingEvidence.NoPRToOpen`; crew posts replies (tagged per comment, so a second run posts none) and summaries | ~800 | none |
 | 7a | The first run through the machine, to the PR | `Implementing` to `OpeningPR` as calls and crew's steps; `crew dispatch` starts a driver; the implementer's profile splits into per-step prompts (review-plan item 20) | ~1000: it may split at the observer | none |
 | 7b | The first run: automated review and hand-over | `Reviewing`'s pass, `PassQuestion`, the first `HandingOver` and `gh pr ready` | ~700 | none |
 | 7c | Spikes through the machine | `Trying` and its conclusion | ~300 | none |
