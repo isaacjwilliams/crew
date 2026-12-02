@@ -566,9 +566,9 @@ func (m evidenceMoved) add(o evidenceMoved) evidenceMoved {
 // check it either.
 //
 // The last ### Security review entry with something under it is the task's
-// security review. It's dated at the task's first hand-over, the earliest date
-// crew knows it existed by, or now for a task not handed over yet. A review run
-// after a raise to high risk past that hand-over gets that earlier date.
+// security review. It's dated at the task's first hand-over, or now for a task
+// not handed over yet. A review written after a later raise to high risk gets a
+// date from before it was written.
 //
 // A criterion or a security review that has a record already keeps it, so a
 // second run, after one cut short, records nothing twice, and a record a
