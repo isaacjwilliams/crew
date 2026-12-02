@@ -3167,6 +3167,11 @@ func TestLiveStatusShowsTheCursorsTaskInThePager(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("the pager was given\n%s\nwant what crew show prints:\n%s", got, want)
 	}
+	// Quitting the pager isn't a failure: the view says nothing of it.
+	m.Update((*handed)[0].ended(nil))
+	if m.said != "" {
+		t.Errorf("after the user quit the pager, the view says %q, want nothing", m.said)
+	}
 }
 
 func TestLiveStatusShowsATaskInLessWithoutAPager(t *testing.T) {
