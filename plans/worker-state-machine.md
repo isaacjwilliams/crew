@@ -33,17 +33,17 @@ claude -p --output-format json --json-schema '<the result type's schema>' \
 
 - **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (review-plan item 20). It names the task file and what the step must return.
 - **The schema** is generated from the step's result type (`Return[R]`, below) with the standard library's `reflect`, so the prompt, the schema and the Go code can't disagree.
-- **The session.** crew chooses a fresh session's ID before it starts (`--session-id`), so the `called` record names the session before there is one (review-plan item 13's "a session is on record before it starts"). A same-session call resumes the ID the task's last worker call recorded.
+- **The session.** crew chooses a fresh session's ID before it starts (`--session-id`), so the `called` record names the session before there is one (review-plan item 13's "a session is on record before it starts"). Whether a worker call resumes the task's worker session or starts it afresh is one function, `sessionFor`, over the `called` and `call_ended` records: afresh when there's none yet, it can't be resumed, the last call ran on another host, the model, effort or fingerprint changed, or it's cold (`coldResume`'s rule). A side session (the observer, a restack's conflict) is always fresh, and no later call resumes it.
 - **The return.** `--output-format json` prints one JSON object when the run ends: `structured_output` (the result, held to the schema), `session_id`, `is_error`, `subtype`, `num_turns`, `usage` and `total_cost_usd`. crew reads it from a run file, not a pipe, so it survives crew stopping first.
 
 ### Who runs it
 
-`crew tick` stays a one-shot run every 3 minutes, and only runs other crew commands. When a task has a move to make, tick starts `crew drive TASK` as a detached process of its own and goes on. The driver:
+`crew tick` stays a one-shot run every 3 minutes, and only runs other crew commands. When a task has a move to make, tick starts `crew drive TASK` as a detached process of its own and goes on. Tick tells that from what `crew sync`, `crew feedback` and the records already hold, and makes no GitHub call of its own. The driver:
 
-1. takes the task's driver lock (a file lock outside the ledger, so only one driver runs a task);
+1. takes the task's driver lock (`flock` on a file per task outside the ledger, as `takeLock` does, so only one driver runs a task);
 2. reads the task's step from its records, and asks the step what it needs: a check of crew's own, or a call;
 3. for a call: writes the `called` record and commits, starts `claude -p` with stdout to `runs/<task>/<call>.json` in a new `runs/` folder in the home, gitignored like `logs/`, and waits for it;
-4. reads the return, writes `call_ended`, makes crew's checks, does the step's own work (post the replies, open the PR), then makes the move: the next `stepped` record, committed with the records the step's work wrote (item 13's "a transition is one write");
+4. reads the return, makes crew's checks, does the step's own work (post the replies, open the PR), then makes the move: `call_ended`, the records the step's work wrote and the next `stepped` record, in one commit (item 13's "a transition is one write");
 5. carries on with the next step until the task waits on someone outside crew (the user, the lead, a parent task, CI), then exits.
 
 A driver runs only while its task has a move to make, so an idle crew runs no process at all: there's no worker daemon either. systemd's `KillMode=process` and launchd's `AbandonProcessGroup` already let a process a tick started outlive the tick (Assumptions, "systemd and launchd"). If the driver dies, the next tick sees a `called` record with no `call_ended` and picks up from the run file (see [Stops partway](#stops-partway)).
@@ -75,8 +75,11 @@ type Step interface {
 type Session int
 
 const (
-	SameSession  Session = iota // resume the task's worker session
-	FreshSession                // a new session, with an ID crew chooses
+	// WorkerSession is the task's worker session. crew resumes it, or starts
+	// it afresh when it can't or shouldn't resume it (sessionFor, in How a call runs).
+	WorkerSession Session = iota
+	// SideSession is a fresh session that no later call resumes.
+	SideSession
 )
 
 // A Call is one agent call a step makes: `claude -p --output-format json
@@ -98,15 +101,8 @@ type Caller interface {
 // question that stops the task until someone answers it. Exactly one is set;
 // crew refuses a return with both or neither.
 type Return[R any] struct {
-	Result   *R        `json:"result,omitempty"`
-	Question *Question `json:"question,omitempty"`
-}
-
-// Question is what a worker asks when it's blocked.
-type Question struct {
-	Text      string   `json:"text"`
-	Options   []string `json:"options"`
-	Recommend string   `json:"recommend"`
+	Result   *R     `json:"result,omitempty"`
+	Question string `json:"question,omitempty"` // with its options and a recommendation
 }
 
 // Results: one type for each step that makes a call. crew gives the call the
@@ -215,7 +211,9 @@ type (
 		withPR
 		Target string
 	}
-	Retargeting struct {
+	// ResolvingRestack settles a restack's conflict in a side session.
+	ResolvingRestack struct{ withPR }
+	Retargeting      struct {
 		withPR
 		Base string
 	}
@@ -227,15 +225,14 @@ type (
 	// found it.
 	Resolving struct {
 		once
-		Then  BaseChecked
-		Fresh bool // a restack's: a fresh Sonnet call, not the worker's session
+		Then BaseChecked
 	}
 	// Blocked waits on an answer to a question the worker asked, then resumes
 	// the step that asked it, with the answer in its prompt.
 	Blocked struct {
 		once
-		Question Question
-		Then     Resumable
+		Question string // the question record's ID
+		Then     Caller
 	}
 	// SplitChosen waits on the lead to open the pieces and abandon this task.
 	SplitChosen struct{ once }
@@ -245,32 +242,12 @@ type (
 	Abandoned struct{}
 )
 
-// Resumable is a step whose worker call can stop on a question. Only those
-// steps implement it, so an answer can't send a task anywhere else.
-type Resumable interface {
-	Caller
-	resumable()
-}
-
 // BaseChecked is a step that checks the branch is on its base as it starts.
 // A conflict found there can only send the task back to one of these.
 type BaseChecked interface {
 	Step
 	baseChecked()
 }
-
-func (Implementing) resumable()       {}
-func (Exhaling) resumable()           {}
-func (ProposingSplit) resumable()     {}
-func (AddressingObserver) resumable() {}
-func (SecurityReviewing) resumable()  {}
-func (RecordingEvidence) resumable()  {}
-func (OpeningPR) resumable()          {}
-func (Reviewing) resumable()          {}
-func (FixingCI) resumable()           {}
-func (Answering) resumable()          {}
-func (Resolving) resumable()          {}
-func (Trying) resumable()             {}
 
 func (Exhaling) baseChecked()          {}
 func (Observing) baseChecked()         {}
@@ -290,7 +267,6 @@ func (s Implementing) Implemented(Implemented) Exhaling { return Exhaling{} }
 
 func (s Exhaling) Exhaled(Exhaled) CheckingSize { return CheckingSize{} }
 func (s Exhaling) Skipped() CheckingSize        { return CheckingSize{} } // PRE_PR_REVIEW is no
-func (s Exhaling) Conflicted() Resolving        { return Resolving{Then: s} }
 
 func (CheckingSize) Under() Observing                    { return Observing{} }
 func (CheckingSize) Over() ProposingSplit                { return ProposingSplit{} }
@@ -300,7 +276,6 @@ func (SizeQuestion) ReviewAnyway() Observing             { return Observing{} }
 
 func (s Observing) Observed(Observed) AddressingObserver { return AddressingObserver{} }
 func (s Observing) Skipped() RecordingEvidence           { return RecordingEvidence{} }
-func (s Observing) Conflicted() Resolving                { return Resolving{Then: s} }
 
 func (AddressingObserver) Addressed(Addressed) SecurityReviewing { return SecurityReviewing{} }
 func (SecurityReviewing) Reviewed(Recorded) RecordingEvidence    { return RecordingEvidence{} }
@@ -308,7 +283,6 @@ func (SecurityReviewing) Skipped() RecordingEvidence             { return Record
 
 func (s RecordingEvidence) Recorded(Recorded) OpeningPR { return OpeningPR{} }
 func (s RecordingEvidence) Rerun(Recorded) HandingOver  { return HandingOver{} } // the PR is open already
-func (s RecordingEvidence) Conflicted() Resolving       { return Resolving{Then: s} }
 
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} }
 func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} } // AUTO_REVIEWS 0, or pr_mode none
@@ -316,14 +290,12 @@ func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} } // AUTO_R
 func (s Reviewing) Clean(Recorded) HandingOver         { return HandingOver{} }
 func (s Reviewing) Fixed(Recorded) Reviewing           { return Reviewing{Review: s.Review + 1} }
 func (s Reviewing) NotConverged(Recorded) PassQuestion { return PassQuestion{} }
-func (s Reviewing) Conflicted() Resolving              { return Resolving{Then: s} }
 func (PassQuestion) ReviewAnyway() Reviewing           { return Reviewing{Review: 1} }
 func (PassQuestion) TakeIt() HandingOver               { return HandingOver{} }
 func (PassQuestion) Split() SplitChosen                { return SplitChosen{} }
 
 func (s HandingOver) Refused(why string) RecordingEvidence { return RecordingEvidence{} }
 func (s HandingOver) HandedOver() WithUser                 { return WithUser{} }
-func (s HandingOver) Conflicted() Resolving                { return Resolving{Then: s} }
 
 func (WithUser) Conflict() MergingBase            { return MergingBase{} }
 func (WithUser) CIRed() FixingCI                  { return FixingCI{} }
@@ -332,39 +304,43 @@ func (WithUser) ReviewAsked() Reviewing           { return Reviewing{Review: 1} 
 func (WithUser) ParentMoved(t string) Restacking  { return Restacking{Target: t} }
 func (WithUser) BaseChanged(b string) Retargeting { return Retargeting{Base: b} }
 
-func (MergingBase) Clean() HandingOver                { return HandingOver{} }
-func (MergingBase) Conflicted() Resolving             { return Resolving{Then: RecordingEvidence{}} }
-func (FixingCI) Fixed(CIExplained) RecordingEvidence  { return RecordingEvidence{} }
-func (FixingCI) NotTheBranch(CIExplained) HandingOver { return HandingOver{} }
-func (Answering) Changed(Answered) RecordingEvidence  { return RecordingEvidence{} }
-func (Answering) Unchanged(Answered) HandingOver      { return HandingOver{} }
-func (Restacking) Clean() HandingOver                 { return HandingOver{} }
-func (Restacking) Conflicted() Resolving              { return Resolving{Then: HandingOver{}, Fresh: true} }
-func (Retargeting) Retargeted() HandingOver           { return HandingOver{} }
+func (MergingBase) Clean() HandingOver             { return HandingOver{} }
+func (MergingBase) Conflicted() Resolving          { return Resolving{Then: RecordingEvidence{}} }
+func (FixingCI) Explained(CIExplained) HandingOver { return HandingOver{} }
+func (Answering) Answered(Answered) HandingOver    { return HandingOver{} }
+func (Restacking) Clean() HandingOver              { return HandingOver{} }
+func (Restacking) Conflicted() ResolvingRestack    { return ResolvingRestack{} }
+func (Retargeting) Retargeted() HandingOver        { return HandingOver{} }
 
-func (r Resolving) Resolved(Resolved) BaseChecked { return r.Then }
-func (b Blocked) Answered(string) Resumable       { return b.Then }
-func (Trying) Concluded(Concluded) Delivered      { return Delivered{} }
+func (r Resolving) Resolved(Resolved) BaseChecked      { return r.Then }
+func (ResolvingRestack) Resolved(Resolved) HandingOver { return HandingOver{} }
+func (b Blocked) Answered(string) Caller               { return b.Then }
+func (Trying) Concluded(Concluded) Delivered           { return Delivered{} }
 
-// Asked stops any step whose call can ask a question. The answer resumes that
-// same step: a step that makes no call can't be passed in.
-func Asked[S Resumable](s S, q Question) Blocked { return Blocked{Question: q, Then: s} }
+// Asked stops a step whose call asked a question; the answer resumes that same
+// step. A step that makes no call can't be passed in.
+func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: question, Then: s} }
+
+// Conflicted sends a step whose base check found a conflict to Resolving, which
+// comes back to it. Only a step that checks its base can be passed in.
+func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
 ```
 
 **A step that's turned off is still entered.** `Exhaling.Skipped`, `Observing.Skipped` and `SecurityReviewing.Skipped` move on at once when `PRE_PR_REVIEW` or the risk says so. The `stepped` record still shows the step was passed, which is what 081 and 083 want to count.
 
 ### What the compiler rejects
 
-The compiler rejects a move a step has no method for (`Merged` comes only with `withPR`), a move to another step than the method declares, a question from or an answer to a step that makes no call (`Asked` and `Blocked.Then` take only a `Resumable`), and a conflict sent back to a step that doesn't check its base (`Resolving.Then` takes only a `BaseChecked`). This scratch file tries six, and `go build` refuses each:
+The compiler rejects a move a step has no method for (`Merged` comes only with `withPR`), a move to another step than the method declares, a question from or an answer to a step that makes no call (`Asked` and `Blocked.Then` take only a `Caller`), and a conflict found by, or resolved back into, a step that doesn't check its base (`Conflicted` and `Resolving.Then` take only a `BaseChecked`). This scratch file tries seven, and `go build` refuses each:
 
 ```go
 func moves() {
-	_ = worker.Implementing{}.HandedOver()                                            // hand over before the PR's steps
-	_ = worker.Implementing{}.Merged()                                                // merge before there's a PR
-	_ = worker.Blocked{Then: worker.CheckingSize{}}                                   // an answer resuming a step that makes no call
-	_ = worker.Resolving{Then: worker.OpeningPR{}}                                    // a conflict sending the task to a step that doesn't check its base
-	_ = worker.Asked(worker.CheckingSize{}, worker.Question{})                        // a question from a step that makes no call
-	var next worker.Exhaling = worker.Asked(worker.Implementing{}, worker.Question{}) // a question that doesn't stop the task
+	_ = worker.Implementing{}.HandedOver()                               // hand over before the PR's steps
+	_ = worker.Implementing{}.Merged()                                   // merge before there's a PR
+	_ = worker.Blocked{Then: worker.CheckingSize{}}                      // an answer resuming a step that makes no call
+	_ = worker.Asked(worker.CheckingSize{}, "q1")                        // a question from a step that makes no call
+	var next worker.Exhaling = worker.Asked(worker.Implementing{}, "q1") // a question that doesn't stop the task
+	_ = worker.Conflicted(worker.OpeningPR{})                            // a conflict found by a step that doesn't check its base
+	_ = worker.Resolving{Then: worker.OpeningPR{}}                       // a conflict resolved back into such a step
 	_ = next
 }
 ```
@@ -374,16 +350,17 @@ $ go build ./bad
 # sm/bad
 bad/bad.go:7:28: worker.Implementing{}.HandedOver undefined (type worker.Implementing has no field or method HandedOver)
 bad/bad.go:8:28: worker.Implementing{}.Merged undefined (type worker.Implementing has no field or method Merged)
-bad/bad.go:9:27: cannot use worker.CheckingSize{} (value of struct type worker.CheckingSize) as worker.Resumable value in struct literal: worker.CheckingSize does not implement worker.Resumable (missing method Call)
-bad/bad.go:10:29: cannot use worker.OpeningPR{} (value of struct type worker.OpeningPR) as worker.BaseChecked value in struct literal: worker.OpeningPR does not implement worker.BaseChecked (missing method baseChecked)
-bad/bad.go:11:18: in call to worker.Asked, S (type worker.CheckingSize) does not satisfy worker.Resumable (missing method Call)
-bad/bad.go:12:29: cannot use worker.Asked(worker.Implementing{}, worker.Question{}) (value of struct type worker.Blocked) as worker.Exhaling value in variable declaration
+bad/bad.go:9:27: cannot use worker.CheckingSize{} (value of struct type worker.CheckingSize) as worker.Caller value in struct literal: worker.CheckingSize does not implement worker.Caller (missing method Call)
+bad/bad.go:10:18: in call to worker.Asked, S (type worker.CheckingSize) does not satisfy worker.Caller (missing method Call)
+bad/bad.go:11:29: cannot use worker.Asked(worker.Implementing{}, "q1") (value of struct type worker.Blocked) as worker.Exhaling value in variable declaration
+bad/bad.go:12:23: in call to worker.Conflicted, S (type worker.OpeningPR) does not satisfy worker.BaseChecked (missing method baseChecked)
+bad/bad.go:13:29: cannot use worker.OpeningPR{} (value of struct type worker.OpeningPR) as worker.BaseChecked value in struct literal: worker.OpeningPR does not implement worker.BaseChecked (missing method baseChecked)
 exit 1
 ```
 
 ### What's refused only at run time, and why
 
-- **Reading a step back from its record.** A `stepped` record stores the step's name; `load` turns it into a type with a `switch`. A name it doesn't know (a newer crew wrote it, say) is refused, as records are today. Types don't survive a file.
+- **Reading a step back from its record.** A `stepped` record stores the step's name and its fields; `load` turns the name into a type with a `switch` and unmarshals the fields into it. A name it doesn't know (a newer crew wrote it, say) is refused, as records are today. Types don't survive a file.
 - **Which of a step's moves to make.** The choice rests on values: the size against `MAX_PR_LINES`, the number of reviews against `AUTO_REVIEWS`, whether `crew hand-over`'s checks pass, whether the base merges cleanly. The driver's `switch` on the result picks the method; the method fixes the target.
 - **Outside moves into steps that share both halves of the run.** `Resolving` and `Blocked` come before and after the PR, so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it stops the call if one runs and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
 - **A call's return.** Its JSON is held to the schema by Claude Code, then decoded into the result type by crew. A return that doesn't decode, or holds both a result and a question, is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
@@ -397,7 +374,7 @@ Each move is tested in Go on the tools seam (item 22), with no real model sessio
 - **The moves themselves** are pure: one table test in `worker/moves_test.go`, a row per move, asserts the step each returns, including what `Then` carries.
 - **The driver** is tested a move at a time, with `newTestCrew` on a real git repo and a temp ledger. `fakeClaude` already records every `-p` run in `Prints`; it grows a queue of returns keyed by the step's name, so a test says "the `exhaling` call returns this". The test asserts the call's arguments (fresh or resumed, which session, which model and schema), the `called`, `call_ended` and `stepped` records written, and what crew did on GitHub through `fakeGH` (a reply posted, the PR opened, the PR marked ready).
 - **crew's own steps** (`CheckingSize`, `MergingBase`, `Restacking`, `HandingOver`) run on real git: a branch over the limit, a base that merges cleanly, one that conflicts.
-- **Stops partway** have a test each: a run file with no return (the call died), one with a return but no `call_ended` (crew died), a `call_ended` with no `stepped` (crew died before the move). Each asserts the move is made once.
+- **Stops partway** have a test each: a run file with no return (the call died), and one with a return but no `call_ended`, before and after the step's work on GitHub (crew died). Each asserts the move is made once.
 
 A driver test would read like this; `taskAt`, `Returns`, `drive` and the two asserts are helpers the machine's first item adds:
 
@@ -407,20 +384,20 @@ func TestExhalingMovesToCheckingSize(t *testing.T) {
 	task := tc.taskAt(t, worker.Exhaling{})
 	tc.claude.Returns("exhaling", `{"result":{"raised":3,"taken":2,"kept":"…"}}`)
 	tc.drive(t, task)
-	tc.assertCall(t, task, "exhaling", worker.SameSession, "")
+	tc.assertCall(t, task, "exhaling", worker.WorkerSession, "")
 	tc.assertStep(t, task, "checking-size")
 }
 ```
 
 ## The steps
 
-Every step of every workflow in `agents/implementer.md`, as a state or as work within one. "Session" is the worker's session resumed; "fresh" is a new session; "crew" is crew's own code, with no model. A call runs on the task's `model` unless its row names another (Opus for 86% of worker requests in the last 30 days; see [Measurements](#measurements)).
+Every step of every workflow in `agents/implementer.md`, as a state or as work within one. "Session" is the worker's session (resumed, or started afresh by `sessionFor`); "side" is a fresh session no later call resumes; "crew" is crew's own code, with no model. A call runs on the task's `model` unless its row names another (Opus for 86% of worker requests in the last 30 days; see [Measurements](#measurements)).
 
 ### First run
 
 | implementer.md | State | How it runs | What crew checks before it moves on |
 |---|---|---|---|
-| 1–3. Read the task and the code, set up, design and plan | work within `Implementing` | the first call, fresh, the task's model | nothing: they leave no trace crew could check, and "set up" is the repo's, in AGENTS.md. A spike branches at step 3 today; crew branches at dispatch instead, from `kind`, to `Trying` |
+| 1–3. Read the task and the code, set up, design and plan | work within `Implementing` | the first call, in a new worker session, the task's model | nothing: they leave no trace crew could check, and "set up" is the repo's, in AGENTS.md. A spike branches at step 3 today; crew branches at dispatch instead, from `kind`, to `Trying` |
 | 4. Pin behaviour, or prove a fix's defect | work within `Implementing` | as above | the commits the return names exist on the branch, in order (pin, or failing test, before the fix). That the pinned tests passed and the fix's test failed first is the agent's word: crew can't run a project's tests |
 | 4. Implement, commit, push, run the checks | `Implementing` | as above | origin has the commit the return names, the worktree is clean. That the checks pass is the agent's word; CI checks it on the PR |
 | 4. Check the base | work within each `BaseChecked` step, as it starts | crew | the branch is on its base (`restackReason`, `refuseOffBase`). A clean rebase crew makes and pushes with a lease; a conflict moves to `Resolving` |
@@ -429,14 +406,14 @@ Every step of every workflow in `agents/implementer.md`, as a state or as work w
 | Workflow: split proposal 1–2 | `ProposingSplit` | session | the return lists pieces whose commits are on the branch |
 | Split proposal 3 (at the size check, no summary) and 4 (ask) | `SizeQuestion` | crew asks the question (`crew ask --split`'s record) | an `answered` record on it |
 | Split proposal 4, "split as proposed" | `SplitChosen` | crew asks the lead to open the pieces | nothing: the lead's abandon ends it |
-| 5. Pre-PR review: the observer | `Observing` | fresh: `claude -p --agent casual-observer --model sonnet`, given the base ref and the summary `Implementing` returned | the return decodes; it starts the base check first |
+| 5. Pre-PR review: the observer | `Observing` | side: `claude -p --agent casual-observer --model sonnet`, given the base ref and the summary `Implementing` returned | the return decodes; it starts the base check first |
 | 5. Act on the observer's findings | `AddressingObserver` | session | every finding is taken or declined with a reason; a taken one has a commit. crew logs "Pre-PR review: raised, taken" itself |
 | 5. The repo's own review agents | work within `Implementing` | session | nothing: crew can't know a repo's agents; the return's summary names them for the Log |
 | 5. Security review | `SecurityReviewing` | session: `/security-review` | a `security_review` record for the task. Skipped unless the risk is high |
 | 6. Record the evidence | `RecordingEvidence` | session | an `evidence` record for every criterion, each naming a commit the branch holds (`crew hand-over`'s checks, run early) |
 | 7. Open the PR | `OpeningPR` | session writes the text; crew opens it | the return decodes. crew fills `templates/pr-body.md` from it and the evidence records, and runs `gh pr create --draft` |
 | 8. Record the PR and the proposals | work within `OpeningPR` | crew records the PR; proposals stay the worker's, in any call | that `crew propose` records exist is the agent's word: what's worth keeping is judgment |
-| 9. Automated review (each review) | `Reviewing` | session: `/pr-review <task>`, then the outcomes | a new `automated_review` record whose findings each have an `outcome` |
+| 9. Automated review (each review) | `Reviewing` | session: `/pr-review <task>`, then the outcomes, and the evidence rerun when it fixed something | a new `automated_review` record whose findings each have an `outcome`; after a fix, evidence on the new head |
 | Automated review 3: clean, again, or not converged | the move out of `Reviewing` | crew | from the outcome and finding records: no must-fix or should-fix fixed means clean. The number of reviews in the pass against `AUTO_REVIEWS` |
 | Automated review 3: the question | `PassQuestion` | crew asks | an `answered` record |
 | Automated review 4: the summary | work within the move out of `Reviewing` | crew renders `templates/review-comment.md` from the records and posts it | the comment is on the PR (`crew review-summary` already edits one rather than post twice) |
@@ -448,7 +425,7 @@ Every step of every workflow in `agents/implementer.md`, as a state or as work w
 
 | implementer.md | State | How it runs | What crew checks |
 |---|---|---|---|
-| 1. Try the path, within the time box | `Trying` | fresh, the task's model; the time box is the call's deadline | nothing is pushed: origin has no branch for it |
+| 1. Try the path, within the time box | `Trying` | a new worker session, the task's model; the time box is the call's deadline | nothing is pushed: origin has no branch for it |
 | 2. Write the report | work within `Trying` | as above | nothing: the report is the task file's context, and crew doesn't read prose |
 | 3–4. Record the conclusion, hand over | the move `Trying.Concluded` | crew records `concluded` from the return | the return has a conclusion; the worktree is clean, as `crew hand-over` checks today |
 
@@ -459,10 +436,10 @@ Every step of every workflow in `agents/implementer.md`, as a state or as work w
 | 1. React 👀 | work within the move out of `WithUser` | crew, through `crew react`'s code | nothing more: it's crew's own call to GitHub |
 | 2. Read the rounds and the decisions | work within the round's call | session | nothing |
 | 3. A conflict with the base | `MergingBase` | crew merges `origin/<base>`; a clean merge it commits and pushes | conflicted: `Resolving`, then the evidence |
-| 4. Red CI | `FixingCI` | session diagnoses and fixes; crew reruns failed jobs once (`gh run rerun --failed`, `gh run watch`) when the return says the branch didn't cause it | a fix has a pushed commit; crew posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code |
+| 4. Red CI | `FixingCI` | session diagnoses and fixes; crew reruns failed jobs once (`gh run rerun --failed`, `gh run watch`) when the return says the branch didn't cause it | a fix has a pushed commit and evidence on it; crew posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code |
 | 5. Address each comment | `Answering` | session | every comment the round lists has a reply in the return; each change has a pushed commit |
 | 5. React 🚀 as work starts | work within `Answering` | the worker runs `crew react` mid-call | the agent's word: it's a courtesy to the reviewer, not a state |
-| 6. Commit, push, rerun the evidence | `RecordingEvidence`, after `Answering.Changed` | session | as in the first run |
+| 6. Commit, push, rerun the evidence | work within `Answering` or `FixingCI`, when the head moved | session | an `evidence` record for every criterion, naming the new head |
 | 7. Reply | work within the move out of `Answering` | crew posts the return's replies, tagged as `crew reply` tags them | each reply is on the PR |
 | 8. Automated review requested | `Reviewing` | as in the first run | as in the first run |
 | 9. Close proposals | work within `Answering` | session runs `crew set` on its proposals | the agent's word: whether a round did a proposal's work is judgment |
@@ -475,8 +452,8 @@ Every step of every workflow in `agents/implementer.md`, as a state or as work w
 |---|---|---|---|
 | Stacked tasks: the parent moved, before hand-over | work within each `BaseChecked` step | crew | as "Check the base" above |
 | Restack 1: run the rebase | `Restacking` | crew, in the worktree, after checking it's clean | the rebase applies; `git log <onto>..HEAD` holds only the task's commits |
-| Restack 2: resolve conflicts | `Resolving`, with `Then: HandingOver` | fresh, Sonnet (as today's restack session) | the return's head is pushed and on the new base |
-| Restack 3: run the project's checks | work within `Resolving` only | the conflict's call | the agent's word. A clean rebase by crew runs no checks: CI on the PR runs them, which is a change from today |
+| Restack 2: resolve conflicts | `ResolvingRestack` | side session, Sonnet (as today's restack session) | the return's head is pushed and on the new base |
+| Restack 3: run the project's checks | work within `ResolvingRestack` only | the conflict's call | the agent's word. A clean rebase by crew runs no checks: CI on the PR runs them, which is a change from today |
 | Restack 4: force-push with the lease | work within `Restacking` | crew, with the lease it recorded | origin has the rebased head |
 | Restack 5: retarget, record the base, "Stacked on #" | `Retargeting`, or work within `Restacking` | crew: `gh pr edit --base`, the body's first line, `base` | the PR's base is the task's base |
 | Restack 6: log, hand over | `HandingOver` | crew | as above |
@@ -485,7 +462,7 @@ Every step of every workflow in `agents/implementer.md`, as a state or as work w
 
 | implementer.md | State | How it runs | What crew checks |
 |---|---|---|---|
-| 1. Ask with `crew ask` | the move `Asked(step, question)`, from any `Resumable` step | the call returns a `Question`; crew records it | the return has the question and no result |
+| 1. Ask with `crew ask` | the move `Asked(step, question)`, from any `Caller` step | the call returns a question; crew records it with `crew ask`'s code | the return has the question and no result |
 | 2. Set needs-input | `Blocked` | crew: the status follows from the step | nothing more |
 | 3. The answer comes back | `Blocked.Answered` | crew resumes the step the question stopped, with the answer in its prompt | an `answered` record on the question |
 
@@ -495,39 +472,35 @@ One row per move. "Call" is the call the step it enters makes, if any. "Decides"
 
 | Move | From → to | Call it starts | It returns | Decides |
 |---|---|---|---|---|
-| dispatch | ready → `Implementing` | implementer, fresh, the task's model | `Return[Implemented]` | outside: `crew dispatch`'s checks (paused, slots, dependencies, go-ahead), from the ledger |
-| dispatch a spike | ready → `Trying` | implementer, fresh, the task's model, with a deadline | `Return[Concluded]` | `kind` is spike |
+| dispatch | ready → `Implementing` | implementer, session (a new one), the task's model | `Return[Implemented]` | outside: `crew dispatch`'s checks (paused, slots, dependencies, go-ahead), from the ledger |
+| dispatch a spike | ready → `Trying` | implementer, session (a new one), the task's model, with a deadline | `Return[Concluded]` | `kind` is spike |
 | `Implementing.Implemented` | → `Exhaling` | implementer, session, `/simplify` | `Return[Exhaled]` | a result that passes crew's checks |
-| `Asked` | any `Resumable` step → `Blocked` | none: crew records the question | | a question in the return, not a result |
+| `Asked` | any `Caller` step → `Blocked` | none: crew records the question | | a question in the return, not a result. The observer's result isn't a `Return`, so it can't ask |
 | `Exhaling.Skipped` | → `CheckingSize` | none | | `PRE_PR_REVIEW` is no |
 | `Exhaling.Exhaled` | → `CheckingSize` | none | | a result that passes crew's checks |
-| `Exhaling.Conflicted` | → `Resolving` | implementer, session | `Return[Resolved]` | crew's base check finds a conflict |
-| `CheckingSize.Under` | → `Observing` | casual-observer, fresh, Sonnet | `Observed` | size within `MAX_PR_LINES`, or 0, or a split answered already |
+| `Conflicted` | any `BaseChecked` step → `Resolving` | implementer, session | `Return[Resolved]` | crew's base check, as the step starts, finds a conflict |
+| `CheckingSize.Under` | → `Observing` | casual-observer, side, Sonnet | `Observed` | size within `MAX_PR_LINES`, or 0, or a split answered already |
 | `CheckingSize.Over` | → `ProposingSplit` | implementer, session | `Return[SplitPlan]` | size past `MAX_PR_LINES` |
 | `ProposingSplit.Proposed` | → `SizeQuestion` | none: crew asks | | a plan that passes crew's checks |
 | `SizeQuestion.Split` | → `SplitChosen` | none | | outside: the answer "split as proposed" |
-| `SizeQuestion.ReviewAnyway` | → `Observing` | casual-observer, fresh, Sonnet | `Observed` | outside: either other answer |
+| `SizeQuestion.ReviewAnyway` | → `Observing` | casual-observer, side, Sonnet | `Observed` | outside: either other answer |
 | `Observing.Observed` | → `AddressingObserver` | implementer, session | `Return[Addressed]` | the observer's return decodes |
 | `Observing.Skipped` | → `RecordingEvidence` | implementer, session | `Return[Recorded]` | `PRE_PR_REVIEW` is no and the risk isn't high |
-| `Observing.Conflicted` | → `Resolving` | implementer, session | `Return[Resolved]` | crew's base check |
 | `AddressingObserver.Addressed` | → `SecurityReviewing` | implementer, session, `/security-review` | `Return[Recorded]` | every finding taken or declined |
 | `SecurityReviewing.Skipped` | → `RecordingEvidence` | implementer, session | `Return[Recorded]` | the risk isn't high |
 | `SecurityReviewing.Reviewed` | → `RecordingEvidence` | implementer, session | `Return[Recorded]` | a `security_review` record |
 | `RecordingEvidence.Recorded` | → `OpeningPR` | implementer, session | `Return[PRText]` | evidence for every criterion; no PR yet |
 | `RecordingEvidence.Rerun` | → `HandingOver` | none | | evidence for every criterion; the PR is open |
-| `RecordingEvidence.Conflicted` | → `Resolving` | implementer, session | `Return[Resolved]` | crew's base check |
 | `OpeningPR.Opened` | → `Reviewing` | implementer, session, `/pr-review` | `Return[Recorded]` | `AUTO_REVIEWS` above 0 and a PR to review |
 | `OpeningPR.NoReview` | → `HandingOver` | none | | `AUTO_REVIEWS` is 0, or `pr_mode` none |
 | `Reviewing.Clean` | → `HandingOver` | none | | the review's outcome records: nothing fixed at must or should fix |
 | `Reviewing.Fixed` | → `Reviewing` | implementer, session | `Return[Recorded]` | something fixed, and the pass has reviews left |
 | `Reviewing.NotConverged` | → `PassQuestion` | none: crew posts the summary and asks | | something fixed, and the pass has none left |
-| `Reviewing.Conflicted` | → `Resolving` | implementer, session | `Return[Resolved]` | crew's base check, before the first hand-over |
 | `PassQuestion.ReviewAnyway` | → `Reviewing` | implementer, session | `Return[Recorded]` | outside: the answer |
 | `PassQuestion.TakeIt` | → `HandingOver` | none | | outside: the answer |
 | `PassQuestion.Split` | → `SplitChosen` | none | | outside: the answer |
 | `HandingOver.HandedOver` | → `WithUser` | none | | `crew hand-over`'s checks pass |
 | `HandingOver.Refused` | → `RecordingEvidence` | implementer, session, with the refusal | `Return[Recorded]` | they don't |
-| `HandingOver.Conflicted` | → `Resolving` | implementer, session | `Return[Resolved]` | the off-base check, at the first hand-over |
 | `WithUser.Conflict` | → `MergingBase` | none: crew merges | | outside: GitHub says the PR conflicts (`mergeable`), the task isn't stacked |
 | `WithUser.CIRed` | → `FixingCI` | implementer, session | `Return[CIExplained]` | outside: GitHub's checks are red (`ci_state`, then `crew ci-fix`'s read) |
 | `WithUser.Comments` | → `Answering` | implementer, session | `Return[Answered]` | outside: a review round from GitHub or the lead (`crew review`) |
@@ -538,12 +511,11 @@ One row per move. "Call" is the call the step it enters makes, if any. "Decides"
 | `once.Abandon` | → `Abandoned` | none | | outside: the lead abandons the task |
 | `MergingBase.Clean` | → `HandingOver` | none | | the merge has no conflict |
 | `MergingBase.Conflicted` | → `Resolving` | implementer, session | `Return[Resolved]` | it has one |
-| `FixingCI.Fixed` | → `RecordingEvidence` | implementer, session | `Return[Recorded]` | the branch caused it and a commit fixes it |
-| `FixingCI.NotTheBranch` | → `HandingOver` | none: crew reruns the failed jobs once | | the return says the branch didn't cause it |
-| `Answering.Changed` | → `RecordingEvidence` | implementer, session | `Return[Recorded]` | the head moved |
-| `Answering.Unchanged` | → `HandingOver` | none | | it didn't |
+| `FixingCI.Explained` | → `HandingOver` | none: crew posts the CI comment, and reruns the failed jobs once when the branch didn't cause it | | a return that passes crew's checks |
+| `Answering.Answered` | → `HandingOver` | none: crew posts the replies | | a return that passes crew's checks |
 | `Restacking.Clean` | → `HandingOver` | none | | the rebase applied |
-| `Restacking.Conflicted` | → `Resolving` | implementer, fresh, Sonnet | `Return[Resolved]` | it didn't |
+| `Restacking.Conflicted` | → `ResolvingRestack` | implementer, side session, Sonnet | `Return[Resolved]` | it didn't |
+| `ResolvingRestack.Resolved` | → `HandingOver` | none | | the head is pushed and on the new base |
 | `Retargeting.Retargeted` | → `HandingOver` | none | | `gh pr edit --base` succeeded |
 | `Resolving.Resolved` | → its `Then` | that step's call | that step's return | the head is pushed and on the base |
 | `Blocked.Answered` | → its `Then` | that step's call, same session, with the answer | that step's return | outside: an `answered` record |
@@ -568,12 +540,12 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | automated review requested | a round line, then followup | `WithUser.ReviewAsked` → `Reviewing` |
 | a nudge: turn ended mid-task | `forWorker`'s `stalled` → `crew nudge` → `followup` | goes. A call always ends with a return; one that fails crew's checks is called again, in the same step, with what was missing (see [What crew checks](#what-crew-checks-of-a-result)) |
 | a carry-on after a pause | `interrupted` → followup with `carryOn` | not a move: the step's call ran short, its `call_ended` says so, and the same step's call runs again once the pause ends |
-| a task moved here | `movedHere` → `followup --fresh` with a note | not a move: the next call in the task's step is fresh, because the newest `called` record names another host |
-| a fresh session for a changed model, effort or settings | `relaunch`'s `changedSince` | not a move: the next call is fresh when the `called` record's model, effort or fingerprint differs |
-| a fresh session after a cold resume | `coldResume` | not a move: the same rule, from the last `call_ended`'s time and context size |
+| a task moved here | `movedHere` → `followup --fresh` with a note | not a move: `sessionFor` starts the next worker call afresh, because the newest `called` record names another host |
+| a fresh session for a changed model, effort or settings | `relaunch`'s `changedSince` | not a move: `sessionFor`, when the `called` record's model, effort or fingerprint differs |
+| a fresh session after a cold resume | `coldResume` | not a move: `sessionFor`, from the last `call_ended`'s time and context size |
 | a resume that fails, started again fresh; a resume that started a copy | `relaunch` (sessions.go) | not a move: a same-session call that can't resume runs fresh with the picking-up prompt, and its `called` record says so. A copy shouldn't happen with `-p --resume` (L3) |
-| a fresh session after a restack session | `followup`'s `afterRestack` | goes: a `Resolving` call in a fresh session isn't the worker's session, so the next worker call resumes the worker's own |
-| a restack | `crew restack` → `startRestack` → `relaunch`, fresh, Sonnet | `WithUser.ParentMoved` → `Restacking`, crew's; a session only for `Restacking.Conflicted` |
+| a fresh session after a restack session | `followup`'s `afterRestack` | goes: `ResolvingRestack` runs in a side session, so the next worker call resumes the worker's own |
+| a restack | `crew restack` → `startRestack` → `relaunch`, fresh, Sonnet | `WithUser.ParentMoved` → `Restacking`, crew's; a session only for `Restacking.Conflicted`, a side one |
 | a retarget | the same, with the retarget in the note | `WithUser.BaseChanged` → `Retargeting`, crew's alone |
 | a split answer | the answer, then followup | `SizeQuestion` and `PassQuestion`'s moves |
 | a pause | `pause` → `markPaused` (busy sessions `interrupted`), `waitForTurnsToEnd`, then `stopSessions` → `stopJobs`; with `--force`, no wait, and `endBackgroundWork` | drivers start no call while the mark is there; a running call gets `WRAP_UP_SECONDS` (none with `--force`), then the driver ends it (SIGTERM to `claude -p`). Its `call_ended` says `cut_short` |
@@ -673,14 +645,14 @@ Three record kinds, written only by crew, in the task's records file like the ot
 // Stepped: the task entered a step. Written by the move, in the same commit as
 // the records the move's own work wrote. Its time is "since when".
 type Stepped struct {
-	Step   string `json:"step"`             // the Step's Name()
-	Move   string `json:"move"`             // the method that made it: "Implemented"
-	Then   string `json:"then,omitempty"`   // Resolving and Blocked: where it goes next
-	Fresh  bool   `json:"fresh,omitempty"`  // Resolving's, after a restack
-	Round  int    `json:"round,omitempty"`  // the round a round step addresses
-	Target string `json:"target,omitempty"` // Restacking's onto, Retargeting's base
-	Review int    `json:"review,omitempty"` // Reviewing's number in its pass
-	Why    string `json:"why,omitempty"`    // a refusal's reason, for the step it sends back to
+	Step  string `json:"step"`            // the Step's Name()
+	Move  string `json:"move"`            // the method that made it: "Implemented"
+	Round int    `json:"round,omitempty"` // the round the move took up
+	Why   string `json:"why,omitempty"`   // a refusal's reason, for the step it sends back to
+	// The step's own fields (a review's number, a restack's target, the step a
+	// Resolving or Blocked goes back to), as the step marshals them. load reads
+	// them back through the step's type, a nested step through load again.
+	Data json.RawMessage `json:"data,omitempty"`
 }
 
 // Called: crew is about to start a call. Written and committed before the
@@ -705,7 +677,7 @@ type CallEnded struct {
 	Why     string          `json:"why,omitempty"`
 	Turns   int             `json:"turns"`
 	Context int             `json:"context"` // input tokens of its last request
-	Usage   Usage           `json:"usage"`   // input, cache write, cache read, output
+	Usage   claudeUsage     `json:"usage"`   // crew costs' own type, and its weights
 	CostUSD float64         `json:"cost_usd"`
 	Result  json.RawMessage `json:"result,omitempty"` // the return, once crew's checks pass
 }
@@ -714,7 +686,7 @@ type CallEnded struct {
 What each gives:
 
 - **The step a task is in:** its newest `stepped` record. **Since when:** that record's `at`. `crew status` shows both, with the call running if there is one ("reviewing, review 2, call running 6 min") — 220's objective.
-- **Every session and call each step made:** the `called` records whose `step` is that step's `stepped` ID. A session is on record before it starts (item 13). Subagents a call runs (the reviewer inside `/pr-review`, `/simplify`'s agents) have their transcripts under the session's `subagents` folder; crew reads them after the call ends and adds their usage to the `call_ended`'s, by the `toolUseId` the `.meta.json` names (to check live, L8: whether `-p`'s own `usage` already counts them).
+- **Every session and call each step made:** the `called` records whose `step` is that step's `stepped` ID. A session is on record before it starts (item 13). Subagents a call runs (the reviewer inside `/pr-review`, `/simplify`'s agents) have their transcripts under the session's `subagents` folder; if L8 finds `-p`'s own `usage` leaves them out, crew reads them after the call ends and adds their usage to the `call_ended`'s, by the `toolUseId` the `.meta.json` names.
 - **Costs per step:** the `call_ended` records of the step's calls, with the same weights `crew costs` uses — 076's objective, and what 075 compares against value.
 - **What a step yielded:** the records its work wrote (findings, outcomes, evidence), and the return kept in its `call_ended`. The exhale's and the observer's raised and taken come from `Exhaled` and `Addressed` there, after crew's checks have held them to the commits: 083's objective.
 
@@ -746,46 +718,41 @@ Task `301-example` (risk low, pre-PR review on, `AUTO_REVIEWS` 2, `pr_mode` read
 {"at":"10:10","stepped":{"step":"opening-pr","move":"Recorded"}}                          # s8
 {"at":"10:10","called":{"call":"c6","step":"s8","session":"7f3a…","worker":true, …}}
 {"at":"10:11","call_ended":{"call":"c6","outcome":"returned", …}}                         # crew opens the PR, sets pr
-{"at":"10:11","stepped":{"step":"reviewing","move":"Opened","review":1}}                  # s9
+{"at":"10:11","stepped":{"step":"reviewing","move":"Opened","data":{"Review":1}}}         # s9
 {"at":"10:11","called":{"call":"c7","step":"s9","session":"7f3a…","worker":true, …}}
 {"at":"10:30","automated_review":{"number":1, …}}                                         # the pr-review skill's
 {"at":"10:30","finding":{"review":1,"n":1,"severity":"should fix", …}}
 {"at":"10:36","outcome":{"finding":"1.1","outcome":"fixed in 9d0e5a1"}}
-{"at":"10:37","call_ended":{"call":"c7","outcome":"returned", …}}
-{"at":"10:37","stepped":{"step":"reviewing","move":"Fixed","review":2}}                   # s10
-{"at":"10:37","called":{"call":"c8","step":"s10","session":"7f3a…","worker":true, …}}
+{"at":"10:37","evidence":{"criterion":1,"commit":"9d0e5a1", …}}                           # rerun after the fix
+{"at":"10:37","evidence":{"criterion":2,"commit":"9d0e5a1", …}}
+{"at":"10:38","call_ended":{"call":"c7","outcome":"returned", …}}
+{"at":"10:38","stepped":{"step":"reviewing","move":"Fixed","data":{"Review":2}}}          # s10
+{"at":"10:38","called":{"call":"c8","step":"s10","session":"7f3a…","worker":true, …}}
 {"at":"10:52","automated_review":{"number":2, …}}                                         # no findings fixed
-{"at":"10:53","call_ended":{"call":"c8","outcome":"returned", …}}                         # crew posts the summary
+{"at":"10:53","call_ended":{"call":"c8","outcome":"returned","context":142000, …}}        # crew posts the summary
 {"at":"10:53","stepped":{"step":"handing-over","move":"Clean"}}                           # s11
-{"at":"10:53","stepped":{"step":"recording-evidence","move":"Refused","why":"evidence names 4be21c0; the branch has 9d0e5a1"}}  # s12
-{"at":"10:53","called":{"call":"c9","step":"s12","session":"7f3a…","worker":true, …}}
-{"at":"11:01","evidence":{"criterion":1,"commit":"9d0e5a1", …}}
-{"at":"11:01","evidence":{"criterion":2,"commit":"9d0e5a1", …}}
-{"at":"11:02","call_ended":{"call":"c9","outcome":"returned","context":142000, …}}
-{"at":"11:02","stepped":{"step":"handing-over","move":"Rerun"}}                           # s13
-{"at":"11:02","stepped":{"step":"with-user","move":"HandedOver"}}                         # s14; crew ran gh pr ready
+{"at":"10:53","stepped":{"step":"with-user","move":"HandedOver"}}                         # s12; crew ran gh pr ready
 ```
 
 That afternoon the user leaves two comments, and `crew feedback` records round 1.
 
 ```jsonl
 {"at":"14:20","round":{"n":1,"comments":["c-881","c-882"], …}}                            # goal 002's round record
-{"at":"14:21","stepped":{"step":"answering","move":"Comments","round":1}}                 # s15; crew reacted 👀
-{"at":"14:21","called":{"call":"c10","step":"s15","session":"b2d4…","fresh":true,"worker":true, …}}  # cold: see below
-{"at":"14:33","call_ended":{"call":"c10","outcome":"returned", …}}                        # crew posts the two replies
-{"at":"14:33","stepped":{"step":"recording-evidence","move":"Changed","round":1}}         # s16
-{"at":"14:33","called":{"call":"c11","step":"s16","session":"b2d4…","worker":true, …}}
-{"at":"14:40","call_ended":{"call":"c11","outcome":"returned", …}}
-{"at":"14:40","stepped":{"step":"handing-over","move":"Rerun"}}                           # s17
-{"at":"14:40","stepped":{"step":"with-user","move":"HandedOver"}}                         # s18
+{"at":"14:21","stepped":{"step":"answering","move":"Comments","round":1}}                 # s13; crew reacted 👀
+{"at":"14:21","called":{"call":"c9","step":"s13","session":"b2d4…","fresh":true,"worker":true, …}}  # cold: see below
+{"at":"14:31","evidence":{"criterion":1,"commit":"e27f9b3", …}}                           # the change moved the head
+{"at":"14:31","evidence":{"criterion":2,"commit":"e27f9b3", …}}
+{"at":"14:33","call_ended":{"call":"c9","outcome":"returned", …}}                         # crew posts the two replies
+{"at":"14:33","stepped":{"step":"handing-over","move":"Answered","round":1}}              # s14
+{"at":"14:33","stepped":{"step":"with-user","move":"HandedOver"}}                         # s15
 ```
 
 From these records alone:
 
 - At 10:20 the task was "reviewing, review 1, since 10:11, call c7 running".
-- Its first run made 9 calls in 2 sessions, 8 of them in the worker's. The two reviews cost c7 and c8.
-- Round 1 was sent at 14:21 (the `stepped` record that names it) and done at 14:40.
-- c10 started a fresh worker session, by today's rule (`coldResume`) read from the records: the last call ended 3 h 19 min earlier, past `cacheLife`, with 142k of context at its last request. c11 resumed that new session.
+- Its first run made 8 calls in 2 sessions, 7 of them in the worker's. The two reviews cost c7 and c8.
+- Round 1 was sent at 14:21 (the `stepped` record that names it) and done at 14:33.
+- c9 started a fresh worker session, by `sessionFor`'s cold rule: the last call ended 3 h 28 min earlier, past `cacheLife`, with 142k of context at its last request.
 
 ## What crew checks of a result
 
@@ -802,10 +769,10 @@ One row per step that makes a call. "Checks" is what crew sees for itself; "on t
 | `SecurityReviewing` | a `security_review` record | its content |
 | `RecordingEvidence` | an `evidence` record per criterion, naming a commit on the branch; a user check only where a `user_check` record allows one | that the output is what the command printed: crew doesn't rerun checks. The PR shows the output for the user to judge |
 | `OpeningPR` | each field present | the text: crew assembles the body around it |
-| `Reviewing` | a new `automated_review` for this pass; every finding has an `outcome`; a "fixed in" commit is on the branch | that a fix fixes its finding; the next review reads it |
-| `FixingCI` | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
-| `Answering` | a reply for every comment in the round; changes moved the head | that each reply is right; `crew react` 🚀 sent as work started |
-| `Resolving` | the head is on the base and pushed; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence rerun and CI check it |
+| `Reviewing` | a new `automated_review` for this pass; every finding has an `outcome`; a "fixed in" commit is on the branch, and the evidence names the new head | that a fix fixes its finding; the next review reads it |
+| `FixingCI` | a fix moved the head, and the evidence names it; after a rerun, the checks' state from GitHub | `BranchCaused`: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
+| `Answering` | a reply for every comment in the round; if the head moved, the evidence names it | that each reply is right; `crew react` 🚀 sent as work started |
+| `Resolving`, `ResolvingRestack` | the head is on the base and pushed; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence rerun and CI check it |
 | `Trying` | nothing pushed; the worktree clean; a conclusion | the report and the conclusion: a spike's answer is its judgment |
 
 A return that fails a check isn't a move. crew records `call_ended` with `refused` and the reason, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." After three refused returns in a step (`called` records since its `stepped`), crew asks the lead instead, and the task is `Blocked` with the step as its `Then`. 078 found background workers act well on a refusal: none of about 100 refused calls was retried as it was, and none ended the turn.
@@ -814,17 +781,17 @@ A return that fails a check isn't a move. crew records `call_ended` with `refuse
 
 For each kind of move, what happens when the call or crew stops partway (a pause, a crash, a usage limit), and how crew carries on so the move happens once.
 
-The driver writes in this order, each a ledger commit: `called` → (the call runs) → `call_ended` → the step's own work on GitHub → `stepped` with the records of that work. A tick that finds a task whose newest `called` has no `call_ended` looks at its run file:
+The driver commits twice for each call: `called`, before the process starts; then, after the call and the step's own work on GitHub, `call_ended`, the records of that work and the next `stepped`, together. A tick that finds a task whose newest `called` has no `call_ended` looks at its run file:
 
 | What the tick finds | What it means | What crew does |
 |---|---|---|
-| a return in the run file | the call ended; crew stopped before reading it | reads it and carries on as the driver would have |
-| no return, the process alive on this host | the call is running; its driver died | starts a driver that waits for it (by its pid) |
+| a return in the run file | the call ended; crew stopped before it committed the move | reads it and makes the move, work and all |
+| no return, the process alive on this host (`stillRunning`) | the call is running; its driver died | starts a driver that waits for it (by its pid) |
 | no return, no process | the call died with no return: a crash, a kill | `call_ended` `cut_short`; the step's call runs again, resuming the same session with "your last call was cut short; carry on from the branch and the task file" |
 | `is_error` with a usage limit | the call hit a limit | `call_ended` `failed`, with the time the limit lifts if the return says it; no call starts for the project until then |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 
-A `call_ended` with no `stepped` after it means crew died between reading the return and making the move: the next driver runs the move again from the stored return. Every piece of a move's own work is safe to run twice:
+Crew may have died after some of the step's work on GitHub, so the next driver may do it again. Every piece of it is safe to run twice:
 
 | Move's work | Why running it twice is safe |
 |---|---|
@@ -836,14 +803,14 @@ A `call_ended` with no `stepped` after it means crew died between reading the re
 | `gh pr ready`, `gh pr edit --base` | the same state twice is no change |
 | a crew rebase or merge | it starts from origin's branch and the recorded lease; a push refused because origin moved stops the move, and the next tick sees why |
 | rerunning CI | crew reruns a run's failed jobs only when `call_ended` has no rerun noted; at most once per run |
-| the records | a move's records and its `stepped` are one commit, written together or not at all; a driver that finds the `stepped` already there doesn't make the move again |
+| the records | a move's records, its `call_ended` and its `stepped` are one commit, written together or not at all |
 
 Per kind of move:
 
 | Moves | Pause | Crash of the call | Crash of crew | Usage limit |
 |---|---|---|---|---|
-| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `SecurityReviewing`, `RecordingEvidence`, `OpeningPR`, `Reviewing`, `FixingCI`, `Answering`, `ProposingSplit`) | the pause hook asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
-| a fresh call (`Observing`, `Trying`, `Resolving` after a restack) | the same, but a cut-short observer simply runs again fresh: it's cheap (57k weighted median) and holds nothing | the same | the same | the same |
+| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `SecurityReviewing`, `RecordingEvidence`, `OpeningPR`, `Reviewing`, `FixingCI`, `Answering`, `ProposingSplit`, `Trying`) | the pause hook asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
+| a side call (`Observing`, `ResolvingRestack`) | the same, but a cut-short side call simply runs again fresh: the observer is cheap (57k weighted median), and a restack's conflict starts again from origin | the same | the same | the same |
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
 
@@ -865,7 +832,7 @@ The goal's items in dispatch order. It waits on goal 002, whose records (rounds,
 | 7a | The first run through the machine, to the PR | `Implementing` to `OpeningPR` as calls and crew's steps; `crew dispatch` starts a driver; the implementer's profile splits into per-step prompts (review-plan item 20) | ~1000: it may split at the observer | none |
 | 7b | The first run: automated review and hand-over | `Reviewing`'s pass, `PassQuestion`, the first `HandingOver` and `gh pr ready` | ~700 | none |
 | 7c | Spikes through the machine | `Trying` and its conclusion | ~300 | none |
-| 8 | Retire the old path | `crew nudge`, `stalled`, followup's resume path, `markInterrupted`, and the keys `interrupted`, `last_round_sent`, `restack_sent`, `retarget_sent`, `worker_job` and the other `worker_*` keys go | ~700, mostly deletion | M2: drop the retired keys from every task |
+| 8 | Retire the old path | `crew nudge`, `stalled`, followup's resume path, `markInterrupted`, and the keys [Keys and other facts](#keys-and-other-facts) marks retired go | ~700, mostly deletion | M2: drop the retired keys from every task |
 | 9 | The rules | ARCHITECTURE.md's principles, Sessions, Main flows and Assumptions, CLAUDE.md and LEDGER.md say what the machine does, where earlier items left them | docs only | none |
 
 Each item adds the moves it makes, with their rows in the moves' table test, so no type waits unused for a later PR.
@@ -933,7 +900,7 @@ So the old path lives for two releases, R3 and R4, with an end date: R5's migrat
 | Stacks: "`crew restack` only starts a fresh worker on Sonnet…", "The worker pushes, retargets its PR and sets `base` last", "The restack note and … `implementer.md` must say the same" | CLAUDE.md | crew rebases, pushes, retargets and sets `base`; a conflict is a fresh Sonnet call; the restack note goes, and its `tests/guard.sh` check with it |
 | "What workers may do on GitHub is spelled out in `implementer.md`" | CLAUDE.md, `config/worker-settings.json` | the list shrinks: crew opens the PR, marks it ready, posts summaries and replies, and reruns CI. The worker keeps push, force-push with lease (for its own rebase in `Resolving`), `gh pr view`/`diff`/`checks`, `gh run view` and `crew react` |
 | `Status` values | LEDGER.md | the same values; for a task in the machine they're worked out from `stepped` records, and LEDGER.md says which step gives which |
-| front-matter keys | LEDGER.md, `templates/task.md` | retired: `worker_job`, `worker_session`, `worker_name`, `worker_fingerprint`, `worker_model`, `worker_effort`, `interrupted`, `last_round_sent`, `restack_sent`, `retarget_sent`. None added |
+| front-matter keys | LEDGER.md, `templates/task.md` | retired: those [Keys and other facts](#keys-and-other-facts) marks so. None added |
 | The pause | ARCHITECTURE.md, Pausing | the pause stops calls, not sessions; `interrupted` goes |
 | MAX_WORKERS is a soft limit | project memory | kept: counted from running calls, at dispatch only |
 
@@ -982,15 +949,15 @@ Read from this machine's worker transcripts (goal leads left out) and its ledger
 | fresh sessions after a restack | 22 (`followup (fresh: its last session only ran a restack)`) | none: a conflict call isn't the worker's session. About 9M weighted saved (22 × 405k, 077's median for a fresh pick-up) |
 | restack sessions | 44: 7 hit a conflict, 37 clean. 5.20M weighted, median 98k; the clean ones 3.76M | 7 fresh Sonnet calls; 3.76M saved, 0.2% of worker spend |
 | resumes of a worker session by crew | 498: 267 notes, 174 rounds, 51 nudges, 6 carry-ons | notes and rounds the same; the 51 nudges become re-calls after a refused return, which should be rarer: 078 found 4 real refusals in 108 hand-overs |
-| calls in a first run | 1 session, resumed by crew only to nudge or carry on | 8 to 10 calls in the worker's session (implement, exhale, observer findings, evidence, PR text, 1 to 2 reviews, a rerun of the evidence), plus a fresh observer call |
-| cost of a same-session call's boundary | first request after a warm resume: median 18.2k weighted, p75 23.5k, context median 136k (392 resumes within an hour; 96 later, cold) | about 7 boundaries in a first run: about 130k, 3.8% of the median task (3.37M weighted, p75 6.04M) |
+| calls in a first run | 1 session, resumed by crew only to nudge or carry on | 7 to 9 calls in the worker's session (implement, exhale, observer findings, evidence, PR text, 1 to 2 reviews), plus a side call for the observer |
+| cost of a same-session call's boundary | first request after a warm resume: median 18.2k weighted, p75 23.5k, context median 136k (392 resumes within an hour; 96 later, cold) | about 6 boundaries in a first run: about 110k, 3.3% of the median task (3.37M weighted, p75 6.04M) |
 | requests that run a deterministic command crew would run itself | 907 requests in 286 tasks, 16.44M weighted, 57k a task: `crew hand-over` 334, `gh pr ready` 147, `crew check-base` 136, `crew config` 132, `crew review-summary` 71, `crew ci-summary` 30, `crew react` 25, `git diff --shortstat` 25, `gh run watch` 7 | up to 57k a task saved. It's an upper bound: some of those requests did other work too |
 | the model running steps | main-thread worker requests: 64,458 on Opus, 10,239 on Sonnet (86% Opus) | crew's own steps leave the model entirely; the observer stays on Sonnet; restack conflicts stay on Sonnet |
 | the casual observer | 301 runs, all Sonnet, median 57k weighted, first-request context median 13k | the same agent and model, as a fresh `-p` session. Its start may cost more than a subagent's (a session's own system prompt and tools); to measure in item 7a |
 | worker turns ending with background work still running | 1,915 of 3,772 (51%) | none should: a call returns when its work is done (L5). The 8-minute stall rule and its nudges go |
 | total worker spend in the window | 1,642M weighted: dispatched sessions 1,476M (90%), picking up 161M (10%), restacks 5.2M (0.3%) | |
 
-So the design costs about 130k weighted a task in call boundaries, and saves about 57k at most in deterministic work, 25k a task in fresh sessions after restacks (9M over 354 tasks) and 11k a task in clean restacks (3.76M). The net is close to even, within a few percent of a task's cost either way. What it buys is that crew knows where every task is, and checks each step's result before it moves on.
+So the design costs about 110k weighted a task in call boundaries, and saves about 57k at most in deterministic work, 25k a task in fresh sessions after restacks (9M over 354 tasks) and 11k a task in clean restacks (3.76M). The net is close to even, within a few percent of a task's cost either way. What it buys is that crew knows where every task is, and checks each step's result before it moves on.
 
 ## Open choices
 
