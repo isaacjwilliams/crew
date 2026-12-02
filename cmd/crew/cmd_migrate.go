@@ -576,7 +576,8 @@ func (m evidenceMoved) add(o evidenceMoved) evidenceMoved {
 // worker made through crew stands over the prose.
 func migrateEvidence(t Task, repo string) (evidenceMoved, error) {
 	var moved evidenceMoved
-	// Task.Evidence reads a file it can't read as empty.
+	// Task.Evidence reads a file it can't read as empty, so a task whose file
+	// can't be read fails here rather than migrating as if it had no evidence.
 	if _, err := t.read(); err != nil {
 		return moved, err
 	}
@@ -613,7 +614,9 @@ func migrateEvidence(t Task, repo string) (evidenceMoved, error) {
 	}
 	_, reviewed := securityReviewRecord(records)
 	if review, ok := t.securityReviewEntry(); ok && !reviewed {
-		add(&SecurityReview{Findings: strings.TrimSpace(review.body())}, firstChangeIn(statusHistory(records), PROpen))
+		// Zero for a task not handed over yet, which add dates now.
+		handedOver := firstChangeIn(statusHistory(records), PROpen)
+		add(&SecurityReview{Findings: strings.TrimSpace(review.body())}, handedOver)
 		moved.reviews++
 	}
 	if len(added) == 0 {
