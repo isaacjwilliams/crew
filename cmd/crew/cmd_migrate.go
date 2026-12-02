@@ -624,6 +624,14 @@ func statusHistoryInLog(log []logEntry) []logEntry {
 	return changes
 }
 
+// status is the status the entry changed the task to, when SetStatus wrote it.
+// A message that only starts like one, with no status after it, isn't one.
+// Only the migration reads it: crew decides from status records.
+func (e logEntry) status() (Status, bool) {
+	s, ok := strings.CutPrefix(e.msg, statusLogged)
+	return Status(s), ok && slices.Contains(taskStatuses, Status(s))
+}
+
 // setByCommand is the status set by the command that wrote e, or "" when e
 // isn't a line of dispatch, followup or sync or the command left the status
 // as it was. A followup sends any review round not yet sent, which moves the

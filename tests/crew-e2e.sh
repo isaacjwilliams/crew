@@ -87,6 +87,17 @@ questions() {
 }
 recorded() { jq -s --arg p "$2" 'map(select(has($p))) | length' "${1%.md}.records.jsonl" 2>/dev/null || echo 0; }   # task-file payload: how many of its records carry it
 status_history() { jq -rs 'map(select(.status)) | sort_by(.at) | .[] | "\(.status.to) \(.by)"' "${1%.md}.records.jsonl" 2>/dev/null; }   # task-file: a line for each change: the status, then the command that made it
+# Sets the task's hand-overs, its changes to pr-open, aside, as if it hadn't handed over before;
+# hand_overs_back puts them back where they were, before any records written since.
+hand_overs_aside() {
+  local f=${1%.md}.records.jsonl
+  cp "$f" "$f.all" && jq -c 'select(.status.to != "pr-open")' "$f.all" >"$f"
+}
+hand_overs_back() {
+  local f=${1%.md}.records.jsonl kept
+  kept=$(jq -c 'select(.status.to != "pr-open")' "$f.all" | wc -l)
+  { cat "$f.all"; tail -n +$((kept + 1)) "$f"; } >"$f.new" && mv "$f.new" "$f" && rm "$f.all"
+}
 # The IDs of the questions the task's records leave open, oldest first; of one kind, if given.
 open_questions() {
   jq -rs --arg k "${2:-}" '[.[] | .answered.question // empty] as $settled
@@ -526,10 +537,10 @@ check "hand-over after a review round raises the risk of a branch whose own comm
 check "a raise at the hand-over turns the task's automated review back on, and logs why" \
   '[[ $(crew config AUTO_REVIEWS --task 1) == 3 && $(section "$F1" "## Log" | grep -c " — risk → high: touches app/auth.rb (+2 more); automated review back on$") == 1 ]]'
 # A task that makes no PR has no pr to tell its hand-over raise from a raise before its passes.
-sed -i 's/status → pr-open/status → xpr-open/' "$F1"   # as if it hadn't handed over before
+hand_overs_aside "$F1"
 crew set 1 risk low; crew set 1 pre_pr_review no; crew set 1 pr_mode none; crew set 1 pr ""
 out=$(crew hand-over 1 2>&1)
-sed -i 's/status → xpr-open/status → pr-open/' "$F1"; crew set 1 pre_pr_review yes; crew set 1 pr_mode "$mode"; crew set 1 pr "$pr"
+hand_overs_back "$F1"; crew set 1 pre_pr_review yes; crew set 1 pr_mode "$mode"; crew set 1 pr "$pr"
 check "a raise at the hand-over of a task that makes no PR says nothing of the pre-PR passes: they're behind it" \
   '[[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out != *"pre-PR passes"* ]]'
 sed -i '/^### 3. z (on /i ### Security review\nNo findings.' "$F1"
@@ -1184,7 +1195,7 @@ check "a raise by sync turns the task's automated review back on, and logs why" 
 # (nothing for sync to find), then with pr_mode none, handed over, and with pre_pr_review yes.
 check "a raise after the PR is open turns pre_pr_review's passes back on for the worker, and says nothing of them" \
   '[[ $(crew config PRE_PR_REVIEW --task 10) == yes && $(tail -1 "$F10") != *"pre-PR passes"* ]]'
-sed -i 's/status → pr-open/status → xpr-open/' "$F10"; crew set 10 risk low; crew set 10 pr ""; touch "$HOME/gh-no-pr"; out=$(crew sync 2>&1)
+hand_overs_aside "$F10"; crew set 10 risk low; crew set 10 pr ""; touch "$HOME/gh-no-pr"; out=$(crew sync 2>&1)
 check "a raise before the PR is open logs that the pre-PR passes are back on" \
   '[[ $out == *"010-season-admin: risk → high: touches admin.txt; automated review back on; pre-PR passes back on"* && $(crew config PRE_PR_REVIEW --task 10) == yes ]]'
 crew set 10 risk low; crew set 10 pr_mode none; out=$(crew sync 2>&1)
@@ -1193,7 +1204,7 @@ check "a raise of a task that makes no PR, before it hands over, logs that the p
 crew set 10 risk low; crew set 10 pr_mode draft; crew set 10 pre_pr_review yes; out=$(crew sync 2>&1)
 check "a raise of a task with pre_pr_review yes says nothing of the pre-PR passes, even before its PR is open" \
   '[[ $out == *"010-season-admin: risk → high: touches admin.txt"* && $(tail -1 "$F10") != *"pre-PR passes"* ]]'
-sed -i 's/status → xpr-open/status → pr-open/' "$F10"
+hand_overs_back "$F10"
 crew set 10 risk low; crew set 10 pre_pr_review no; crew set 10 pr_mode none; out=$(crew sync 2>&1); crew set 10 pr_mode draft; crew set 10 pre_pr_review yes; rm "$HOME/gh-no-pr"; crew set 10 pr https://github.com/isaac/webapp/pull/22
 check "a raise of a task that makes no PR, after it hands over, says nothing of the pre-PR passes" \
   '[[ $out == *"010-season-admin: risk → high: touches admin.txt"* && $(tail -1 "$F10") != *"pre-PR passes"* ]]'
@@ -2687,8 +2698,8 @@ sed -i '/^## Review rounds$/a - [x] CI failed on aaaa111: test\n- [x] CI failed 
 QN=$(crew new "Questions from a stall"); QNI=$(basename "$QN" .md); fill "$QN"; crew ready "$QN" >/dev/null; setstate "done" null; crew dispatch "$QN" >/dev/null 2>&1
 crew set "$QN" feedback_since 2099-01-01T00:00:00Z   # the stub finds PR #12 for it too
 stall "$QN" "done" null; crew tick >/dev/null 2>&1
-# Until crew migrate, crew can't record a change of status either, so WD, which
-# tick would dispatch on its go-ahead, waits too.
+# Until crew migrate, crew can't read a status history either, so WD, which tick
+# would dispatch on its go-ahead, waits too.
 WD=$(ready_task "Held back by the migration"); WDI=$(basename "$WD" .md); crew set "$WD" go_ahead "$(num "$QP") pr-open"
 mv "$PD/ledger-format" "$HOME/ledger-format"
 comment 150 bob COLLABORATOR "Is this the right place?" >"$HOME/gh-more-comments"; echo 2099-01-01T00:00:00Z >"$HOME/gh-pr-updated"
@@ -2702,8 +2713,8 @@ check "and tick nudges no worker whose questions it can't read, and holds back m
 check "and they lose nothing: no question line or record, the comments not marked read, the red head not reported, the worker's status as it was" \
   '[[ -z $(section "$QP" "## Open questions" | grep "^- \[") && -z $(section "$QN" "## Open questions" | grep "^- \[") && $(recorded "$QP" question) == 0 && $(recorded "$QN" question) == 0 &&
      $(crew get "$QP" feedback_since) == 2026-09-25T21:35:00Z && $(crew get "$QP" status) == pr-open && $(crew get "$QN" status) == working ]] && ! grep -q cccc333 "$QP"'
-check "in a project not yet migrated, tick holds back a dispatch it can't record, naming crew migrate" \
-  '[[ $out == *"not dispatching $WDI, since crew can'"'"'t record that it'"'"'s working: $LP'"'"'s ledger isn'"'"'t migrated"*"run crew migrate"* && $(crew get "$WD" status) == ready ]]'
+check "in a project not yet migrated, tick holds back a dispatch whose go-ahead it can't read, naming crew migrate" \
+  '[[ $out == *"$WDI: dispatch held back: can'"'"'t tell whether its go-ahead ("*" pr-open) is met: $LP'"'"'s ledger isn'"'"'t migrated"*"run crew migrate"* && $(crew get "$WD" status) == ready ]]'
 out=$(crew ask "$UT" "Which way?" 2>&1); r1=$?
 check "in a project not yet migrated, ask refuses to open a question, naming crew migrate, and records nothing" \
   '((r1 == 1)) && [[ $out == "crew: can'"'"'t open a question on $UTI: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && ! -e ${UT%.md}.records.jsonl && -z $(section "$UT" "## Open questions" | grep "^- \[") ]]'

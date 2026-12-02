@@ -854,8 +854,11 @@ func (s *statusView) waitedFromElsewhere() map[string][]wording {
 				add(on, namedFrom(on, w, taskNumber(w))+" waits on it")
 			}
 		}
-		if g, err := w.GoAhead(); err == nil && g != nil && taskProjectDir(g.After) != here && !g.Met() {
-			add(g.After, "go-ahead for "+namedFrom(g.After, w, taskNumber(w))+" once it's "+string(g.Status))
+		// A go-ahead crew can't read says so on its own task's row (goAheadNotes).
+		if g, err := w.GoAhead(); err == nil && g != nil && taskProjectDir(g.After) != here {
+			if met, err := g.Met(); err == nil && !met {
+				add(g.After, "go-ahead for "+namedFrom(g.After, w, taskNumber(w))+" once it's "+string(g.Status))
+			}
 		}
 	}
 	return notes
@@ -873,10 +876,13 @@ func goAheadNotes(t Task) []wording {
 		return []wording{byHand}
 	}
 	after := namedFrom(t, g.After, taskNumber(g.After))
+	met, err := g.Met()
 	switch {
 	case g.After.Status() == Abandoned:
 		return []wording{stripOnly("go-ahead never met: " + after + " abandoned"), byHand}
-	case g.Met():
+	case err != nil:
+		return []wording{forUser("can't tell whether the go-ahead on "+after+" is met: "+err.Error(), "go-ahead?")}
+	case met:
 		return []wording{standing("go-ahead met: "+after+" reached "+string(g.Status), goAheadSign)}
 	}
 	return []wording{standing("go-ahead once "+after+" is "+string(g.Status), waitingSign)}

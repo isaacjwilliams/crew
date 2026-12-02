@@ -75,3 +75,24 @@ func TestDispatchRefusesADependencyInAnotherProjectThatMatchesNoTask(t *testing.
 		})
 	}
 }
+
+// Until q runs crew migrate, dispatch --tick can't tell whether a go-ahead on
+// q's task is met, so it holds the task back, saying why, rather than take the
+// go-ahead as unmet or as met.
+func TestDispatchByTickHoldsBackAGoAheadItCantRead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "", "projects", "q", "project.env")
+	other := reportTask(t, f.Crew, "q", "001-checkout", false, "status: pr-open")
+	reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: ready", "base: main", "branch: "+testBranch, "go_ahead: q/001-checkout pr-open")
+	if err := os.Remove(ledgerFormatPath(other.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdDispatch(f.Crew, []string{testTask, "--tick"})
+	var held *exitError
+	if want := "can't tell whether its go-ahead (q/001-checkout pr-open) is met: q's ledger isn't migrated to this crew's records yet: run crew migrate; leaving 001-task ready"; !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
+		t.Errorf("dispatch --tick = %v, want it held back: %q", err, want)
+	}
+	if launches := len(f.fakes.claude.Launches); launches != 0 {
+		t.Errorf("dispatch started %d worker(s), want none", launches)
+	}
+}

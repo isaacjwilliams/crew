@@ -137,6 +137,26 @@ func TestSyncReportsAStackedChildWhoseParentMoved(t *testing.T) {
 	}
 }
 
+// Before crew migrate, sync can't tell whether that child has been handed
+// over, so it can't say whether crew restack or the child's worker moves it.
+func TestSyncBeforeMigrateSaysItCantTellWhoMovesAStackedChild(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	g := gitRepo{t, f.repo}
+	parentTip := g.git("rev-parse", "origin/"+testBranch)
+	g.git("checkout", "-q", "-b", "agent/child", "origin/"+testBranch)
+	g.commit("child's work", "child.txt", "child\n")
+	reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: addressing-feedback", "base: "+testBranch, "branch: agent/child", "base_sha: "+parentTip)
+	f.pushFromElsewhere(t, testBranch, "parent.txt", "more\n")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	out := f.sync(t)
+	if want := "002-child: needs a restack, 001-task moved (crew can't tell who moves it: p's ledger isn't migrated to this crew's records yet: run crew migrate)"; !strings.Contains(out, want) {
+		t.Errorf("sync said %q, want %q", out, want)
+	}
+}
+
 // A task handed over before its branch touched a sensitive path is raised to
 // high risk once someone else pushes that change: sync fetches to see it.
 func TestSyncRaisesTheRiskOfAChangeToASensitivePath(t *testing.T) {
@@ -151,5 +171,22 @@ func TestSyncRaisesTheRiskOfAChangeToASensitivePath(t *testing.T) {
 	}
 	if task.Risk() != RiskHigh || lastLog(task) != "risk → high: touches config/auth.yml" {
 		t.Errorf("the task's risk is %q and its Log ends %q, want high and the raise", task.Risk(), lastLog(task))
+	}
+}
+
+// Before crew migrate, a raise can't tell whether a task that makes no PR has
+// handed over, so it says the pre-PR passes are back on only if it hasn't.
+func TestSyncRaiseBeforeMigrateSaysItCantTellWhetherThePrePRPassesAreBehind(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.setting(t, "SENSITIVE_PATHS=config/auth.yml")
+	task := f.task(t, "risk: low", "pre_pr_review: no", "pr_mode: none")
+	f.pushFromElsewhere(t, testBranch, "config/auth.yml", "secret: x\n")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	f.sync(t)
+	want := "risk → high: touches config/auth.yml; pre-PR passes back on unless it has handed over, which crew can't tell: p's ledger isn't migrated to this crew's records yet: run crew migrate"
+	if task.Risk() != RiskHigh || lastLog(task) != want {
+		t.Errorf("the task's risk is %q and its Log ends %q, want high and %q", task.Risk(), lastLog(task), want)
 	}
 }

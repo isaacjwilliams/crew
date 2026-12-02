@@ -173,8 +173,13 @@ func raiseRisk(t Task, p *Project, handingOver bool) (string, error) {
 	// The worker may not have reached its pre-PR passes while it has neither
 	// opened its PR nor handed over: a task that makes no PR (pr_mode none)
 	// never opens one, so only its hand-over tells.
-	if t.PrePRReviewOff() && !handingOver && t.PR() == "" && !t.HandedOver() {
-		line += "; pre-PR passes back on"
+	if t.PrePRReviewOff() && !handingOver && t.PR() == "" {
+		switch handedOver, err := t.HandedOver(); {
+		case err != nil:
+			line += "; pre-PR passes back on unless it has handed over, which crew can't tell: " + err.Error()
+		case !handedOver:
+			line += "; pre-PR passes back on"
+		}
 	}
 	t.Set("risk", string(RiskHigh))
 	t.Touch()

@@ -146,13 +146,6 @@ func asLogged(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.Local)
 }
 
-// status is the status the entry changed the task to, when SetStatus wrote it.
-// A message that only starts like one, with no status after it, isn't one.
-func (e logEntry) status() (Status, bool) {
-	s, ok := strings.CutPrefix(e.msg, statusLogged)
-	return Status(s), ok && slices.Contains(taskStatuses, Status(s))
-}
-
 // Section is a section's text, without HTML comments and blank lines.
 func (d Doc) Section(heading string) string { return section(d.lines(), heading) }
 
@@ -884,6 +877,21 @@ func statusHistory(records []Record) []Record {
 	return history
 }
 
+// firstChangeTo is when the task's status first changed to s, by its status
+// history, or the zero time when it never has.
+func (t Task) firstChangeTo(s Status) (time.Time, error) {
+	history, err := t.StatusHistory()
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, r := range history {
+		if r.StatusChanged().To == s {
+			return r.At, nil
+		}
+	}
+	return time.Time{}, nil
+}
+
 // setStatus writes the file's status and logs the change: a task's, or a
 // proposal's through crew set. It takes a string, since a proposal's statuses
 // aren't a task's. Setting the status a file already has logs nothing, so a
@@ -971,20 +979,19 @@ func (t Task) GoAhead() (*GoAhead, error) {
 	return newGoAhead(t, after, Status(st))
 }
 
-// Met: the task the go-ahead waits on has reached its status at some point. Its
-// Log shows the change, or it's merged or done (Delivered), which comes after
-// every status a go-ahead can wait for. An abandoned task never meets one.
-func (g GoAhead) Met() bool {
+// Met: the task the go-ahead waits on has reached its status at some point.
+// Its status history has the change, or it's merged or done (Delivered), which
+// comes after every status a go-ahead can wait for. An abandoned task never
+// meets one. It fails when it can't read the history.
+func (g GoAhead) Met() (bool, error) {
 	switch st := g.After.Status(); {
 	case st == Abandoned:
-		return false
+		return false, nil
 	case st.Delivered():
-		return true
+		return true, nil
 	}
-	return slices.ContainsFunc(g.After.LogEntries(), func(e logEntry) bool {
-		s, ok := e.status()
-		return ok && s == g.Status
-	})
+	at, err := g.After.firstChangeTo(g.Status)
+	return !at.IsZero(), err
 }
 
 // String is the go-ahead as its task's go_ahead records it: the ID of the task
@@ -1003,10 +1010,14 @@ func (t Task) PRNumber() string {
 func (t Task) Dispatched() bool { return t.WorkerJob() != "" || t.Worktree() != "" }
 
 // HandedOver: the task has been in pr-open, which only crew hand-over moves it
-// to. Until then, its first run is still making the branch. It reads the Log's
-// first "status → pr-open", not the status: a task back at work on a review
-// round, or waiting on an answer after one, was handed over all the same.
-func (t Task) HandedOver() bool { return !firstHandOver(t.LogEntries()).IsZero() }
+// to. Until then, its first run is still making the branch. It reads the status
+// history, not the status: a task back at work on a review round, or waiting on
+// an answer after one, was handed over all the same. It fails when it can't
+// read the history.
+func (t Task) HandedOver() (bool, error) {
+	at, err := t.firstChangeTo(PROpen)
+	return !at.IsZero(), err
+}
 
 // HasOpenPR: the task is in flight and has a PR that wasn't closed unmerged.
 // crew sync leaves the status of a task whose PR was closed as it was.

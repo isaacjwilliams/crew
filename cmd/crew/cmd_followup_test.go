@@ -372,7 +372,11 @@ func TestFollowupRefusals(t *testing.T) {
 			want:  "001-task is merged; not resuming its worker"},
 		{name: "a paused project", setup: func(f testCrew) { writeFile(t, f.Crew, "by: crew pause\n", "projects", "p", "paused") }, state: "done",
 			want: "p is paused; 'crew resume --project p' lets its work go on"},
-		{name: "a project not yet migrated", setup: func(f testCrew) { os.Remove(ledgerFormatPath(f.path("projects", "p"))) }, state: "done",
+		{name: "a project not yet migrated, with a note that hands the task back", fields: []string{"status: needs-input"},
+			setup: func(f testCrew) { os.Remove(ledgerFormatPath(f.path("projects", "p"))) }, state: "done",
+			want: "not sending 001-task's worker anything, since crew can't tell which status it moves to: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
+		{name: "a project not yet migrated, with a round that moves the task to addressing-feedback", fields: []string{"status: pr-open", "review_rounds: 1"},
+			setup: func(f testCrew) { os.Remove(ledgerFormatPath(f.path("projects", "p"))) }, state: "done",
 			want: "not sending 001-task's worker anything, since crew can't record the status it moves to: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
 		{name: "a machine that doesn't run the crew", setup: func(f testCrew) { writeFile(t, f.Crew, "laptop\n", "host") }, state: "done",
 			want: "crew runs on laptop; this machine can only read (crew host up --take moves it here)"},
@@ -400,6 +404,26 @@ func TestFollowupRefusals(t *testing.T) {
 				t.Errorf("asked first, followup said %v, want %q", ask, err)
 			}
 		})
+	}
+}
+
+// Before crew migrate, a followup that leaves the status as it is has nothing
+// to record, so it goes: a note to a task in its worker's turn, here.
+func TestFollowupThatChangesNoStatusGoesBeforeMigrate(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.workers("done", false)
+	task := f.task(t)
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.noteRefusal(task); err != nil {
+		t.Errorf("asked first, followup said %v, want it to send", err)
+	}
+	if _, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"}); err != nil {
+		t.Fatalf("followup refused: %v", err)
+	}
+	if launches := len(f.fakes.claude.Launches); launches != 1 || task.Status() != Working {
+		t.Errorf("followup started %d worker(s) and left the task %s, want one, and working", launches, task.Status())
 	}
 }
 
@@ -621,34 +645,67 @@ func TestStalledLeavesAWorkerWaitingOnItsBackgroundCommand(t *testing.T) {
 	}
 }
 
-// Before crew migrate, crew can't record that a task is working again, so
-// restack refuses before it makes a worktree or starts a worker.
-func TestRestackRefusesAChangeItCantRecord(t *testing.T) {
-	f := newTestCrew(t, "git")
+// stackedOnAMovedParent writes 002-child, a task with a worker, in status st,
+// stacked on 001-task, whose branch has moved on since the child's base_sha.
+func stackedOnAMovedParent(t *testing.T, f testCrew, st Status) Task {
+	t.Helper()
 	f.task(t, "status: pr-open")
 	g := gitRepo{t, f.repo}
 	parentTip := g.git("rev-parse", "origin/"+testBranch)
 	g.git("push", "-q", "origin", parentTip+":refs/heads/agent/child")
 	f.pushFromElsewhere(t, testBranch, "parent.txt", "moved on")
-	child := reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: pr-open", "base: "+testBranch, "branch: agent/child",
+	return reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: "+string(st), "base: "+testBranch, "branch: agent/child",
 		"base_sha: "+parentTip, "worker_job: w2")
-	if err := child.Log("handed over"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(ledgerFormatPath(child.projectDir())); err != nil {
-		t.Fatal(err)
-	}
-	before := contents(t, child.Doc)
+}
 
-	err := cmdRestack(f.Crew, []string{"002-child"})
-	if want := "not restacking 002-child, since crew can't record that it's working: p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
-		t.Errorf("restack before crew migrate = %v, want %q", err, want)
+// Before crew migrate, restack refuses: it can't record that a pr-open task is
+// working again, nor tell whether a task in another status has been handed
+// over. It refuses before it makes a worktree or starts a worker.
+func TestRestackRefusesBeforeMigrate(t *testing.T) {
+	for st, want := range map[Status]string{
+		PROpen:             "not restacking 002-child, since crew can't record that it's working: p's ledger isn't migrated to this crew's records yet: run crew migrate",
+		AddressingFeedback: "not restacking 002-child, since crew can't tell whether it has been handed over: p's ledger isn't migrated to this crew's records yet: run crew migrate",
+	} {
+		t.Run(string(st), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			child := stackedOnAMovedParent(t, f, st)
+			if err := os.Remove(ledgerFormatPath(child.projectDir())); err != nil {
+				t.Fatal(err)
+			}
+			before := contents(t, child.Doc)
+
+			if err := cmdRestack(f.Crew, []string{"002-child"}); err == nil || err.Error() != want {
+				t.Errorf("restack before crew migrate = %v, want %q", err, want)
+			}
+			if launches := len(f.fakes.claude.Launches); launches != 0 {
+				t.Errorf("restack started %d worker(s), want none", launches)
+			}
+			if after := contents(t, child.Doc); after != before {
+				t.Errorf("restack changed the task file to\n%s\nfrom\n%s", after, before)
+			}
+		})
 	}
-	if launches := len(f.fakes.claude.Launches); launches != 0 {
-		t.Errorf("restack started %d worker(s), want none", launches)
+}
+
+// Before crew migrate, settle can't read the task's questions, so it refuses
+// and leaves the task needs-input rather than guess the status it had before.
+func TestSettleRefusesBeforeMigrate(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	for _, s := range []Status{PROpen, NeedsInput} {
+		if err := task.SetStatus(s, "crew tick"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if after := contents(t, child.Doc); after != before {
-		t.Errorf("restack changed the task file to\n%s\nfrom\n%s", after, before)
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdSettle(f.Crew, []string{testTask})
+	if want := "can't settle a nudge question on 001-task: p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("settle before crew migrate = %v, want %q", err, want)
+	}
+	if task.Status() != NeedsInput {
+		t.Errorf("settle left the task %s, want needs-input", task.Status())
 	}
 }
 
@@ -666,6 +723,35 @@ func TestNudgeRefusesBeforeMigrate(t *testing.T) {
 	want := "can't tell whether 001-task waits on a question: p's ledger isn't migrated to this crew's records yet: run crew migrate"
 	if err == nil || err.Error() != want {
 		t.Errorf("nudge said %v, want %q", err, want)
+	}
+}
+
+// Once a nudge question's worker has moved on, crew settle settles it, and a
+// task that waited on nothing else goes back to the status it had before
+// needs-input: a handed-over one to pr-open, not to its worker's turn.
+func TestSettlePutsATaskBackInTheStatusItHadBeforeNeedsInput(t *testing.T) {
+	for _, before := range []Status{PROpen, AddressingFeedback} {
+		t.Run(string(before), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			if err := task.SetStatus(before, "crew hand-over"); err != nil {
+				t.Fatal(err)
+			}
+			// crew nudge asked the lead at a commit the branch has since moved past.
+			if err := task.recordNudge(Nudged{Head: "0000000"}); err != nil {
+				t.Fatal(err)
+			}
+			opened(t, task, Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "Its worker's turn ended mid-task again."})
+			if err := task.SetStatus(NeedsInput, "crew tick"); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmdSettle(f.Crew, []string{testTask}); err != nil {
+				t.Fatalf("settle refused: %v", err)
+			}
+			if task.Status() != before || openNudgeQuestions(t, task) != 0 {
+				t.Errorf("after settle the task is %s with %d open nudge question(s), want %s and none", task.Status(), openNudgeQuestions(t, task), before)
+			}
+		})
 	}
 }
 
