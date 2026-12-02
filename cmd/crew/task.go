@@ -68,13 +68,6 @@ func (t Task) PrePRReview() string {
 	return "yes"
 }
 
-// AwaitsAutomatedReview: the task has a PR and automated review should run on
-// it (project is the project's AUTO_REVIEWS), but no review is recorded yet. A
-// task without a PR (pr_mode none) has nothing to review.
-func (t Task) AwaitsAutomatedReview(project string) bool {
-	return atoiOr0(t.AutoReviews(project)) > 0 && t.PR() != "" && t.NewestReview() == 0
-}
-
 // StillToLearn are the task's still-to-learn items, from its records alone, in
 // the order they were added: each to_learn record with the learned records that
 // answer it. crew ready refuses a draft while one is open.

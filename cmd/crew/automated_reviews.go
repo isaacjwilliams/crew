@@ -19,6 +19,13 @@ func (t Task) NewestReview() int {
 	return reviews[len(reviews)-1].Number
 }
 
+// AwaitsAutomatedReview: the task has a PR and automated review should run on
+// it (project is the project's AUTO_REVIEWS), but no review is recorded yet. A
+// task without a PR (pr_mode none) has nothing to review.
+func (t Task) AwaitsAutomatedReview(project string) bool {
+	return atoiOr0(t.AutoReviews(project)) > 0 && t.PR() != "" && t.NewestReview() == 0
+}
+
 // An automated review in the task's record: its number and when it was
 // recorded, from its heading, the commits it reviewed, the reviewers that ran it
 // and those that didn't report, and each finding. It is also the payload of an
