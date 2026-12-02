@@ -715,3 +715,23 @@ func TestStatusNamesOnlyTheWaitsFromAnotherProjectNotYetOver(t *testing.T) {
 		t.Errorf("with p/010 dispatched too, q's task notes %q", got)
 	}
 }
+
+func TestAllPausedTakesEveryProjectPaused(t *testing.T) {
+	p, q := projectReport{Name: "p"}, projectReport{Name: "q"}
+	pausedP, pausedQ := p, q
+	pausedP.Paused, pausedQ.Paused = true, true
+	cases := []struct {
+		name     string
+		projects []projectReport
+		want     bool
+	}{
+		{"no projects", nil, false},
+		{"one of two paused", []projectReport{pausedP, q}, false},
+		{"both paused", []projectReport{pausedP, pausedQ}, true},
+	}
+	for _, tc := range cases {
+		if got := (statusReport{Projects: tc.projects}).allPaused(); got != tc.want {
+			t.Errorf("with %s, allPaused is %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

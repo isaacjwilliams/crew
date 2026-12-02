@@ -2989,7 +2989,6 @@ func TestLiveStatusSaysWhenTickWontRun(t *testing.T) {
 		{"the timer off", tickTimer{}, []projectReport{p, q}, "tick disabled"},
 		{"the timer off, and every project paused", tickTimer{}, []projectReport{pausedP, pausedQ}, "tick disabled"},
 		{"every project paused", inNinety, []projectReport{pausedP, pausedQ}, "tick paused"},
-		{"one project paused", inNinety, []projectReport{pausedP, q}, "tick in 1:30"},
 	}
 	for _, tc := range cases {
 		m := newLiveStatus(tickFeed(statusReport{Projects: tc.projects}, func() (tickTimer, error) { return tc.timer, nil }))
