@@ -82,9 +82,9 @@ func reviewLines(reviews []recordedReview) []string {
 	var out []string
 	for _, rr := range reviews {
 		r := rr.AutomatedReview()
-		who := strings.Join(r.Reviewers, " and ")
+		who := andList(r.Reviewers)
 		if len(r.Failed) > 0 {
-			who += " (" + strings.Join(r.Failed, " and ") + " didn't report)"
+			who += " (" + andList(r.Failed) + " didn't report)"
 		}
 		out = append(out, fmt.Sprintf("- Review %d, %s: `%s..%s` (fork point `%s`), by %s",
 			r.Number, rr.At.Local().Format(logTime), cut(r.From, 12), cut(r.Head, 12), cut(r.Fork, 12), who))
@@ -93,7 +93,8 @@ func reviewLines(reviews []recordedReview) []string {
 			if f.outcome != nil {
 				outcome = f.outcome.Outcome().Text
 			}
-			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, f.Finding().Number, f.Finding().agreed(), f.Finding().Title, outcome))
+			finding := f.Finding()
+			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, finding.agreed(), finding.Title, outcome))
 			if f.decided != nil {
 				out = append(out, "    - decided by the user: "+f.decided.UserDecided().Decision)
 			}
@@ -106,20 +107,4 @@ func reviewLines(reviews []recordedReview) []string {
 		}
 	}
 	return out
-}
-
-// agreed is the finding's severity with its labels, as its Agreed severity
-// line starts (Finding.readSeverity).
-func (f Finding) agreed() string {
-	s := string(f.Severity)
-	if f.PreExisting {
-		s = "pre-existing: " + s
-	}
-	switch {
-	case f.Split:
-		s = "split: held at " + s
-	case f.Flipped:
-		s = "flipped: " + s
-	}
-	return s
 }

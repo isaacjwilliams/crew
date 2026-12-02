@@ -1182,6 +1182,22 @@ func (f *Finding) readSeverity(line string) {
 	}
 }
 
+// agreed is the finding's severity with its labels, as its Agreed severity
+// line starts: what readSeverity reads.
+func (f Finding) agreed() string {
+	s := string(f.Severity)
+	if f.PreExisting {
+		s = "pre-existing: " + s
+	}
+	switch {
+	case f.Split:
+		s = "split: held at " + s
+	case f.Flipped:
+		s = "flipped: " + s
+	}
+	return s
+}
+
 // readOutcome takes what the worker did about the finding from the rest of its
 // "- Outcome:" line, as outcomeKind reads it. The worker adds the user's
 // decision after what it first wrote, and may add what it did next ("left for
