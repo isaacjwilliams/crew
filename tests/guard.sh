@@ -318,7 +318,7 @@ check "misses.md marks a taste-file or rubric proposal as the user's to make, as
 GD=$REPO_DIR/cmd/crew/cmd_gardener.go
 check "crew gardener launches its agents from one call site, which takes the agent's name" \
   "[[ \$(grep -c '\"--agent\"' $GD) == 1 ]] && grep -q '\"--agent\", agent,' $GD"
-check "crew gardener reads rounds and merges through ledger.go, with no parser of its own" "! grep -n 'PR merged\\|### Round' $GD"
+check "crew gardener reads rounds and merges through reviews_and_rounds.go and task_status.go, with no parser of its own" "! grep -n 'PR merged\\|### Round' $GD"
 check "the gardener's unit, its plist and crew help name the misses agent too" \
   "grep -q '^Description=.*misses agent' $REPO_DIR/systemd/crew-gardener.service && grep -q 'misses agent' $REPO_DIR/launchd/crew-gardener.plist && grep -A3 'usage: *\`crew gardener \[' $REPO_DIR/cmd/crew/cmd_gardener.go | grep -q 'misses agent'"
 check "lead.md names the misses agent among the proposals' writers" "grep -q 'the misses agent (\`misses\`' $A/lead.md"
@@ -493,7 +493,7 @@ check "lead relays answers to a finished worker with crew followup, not SendMess
   "grep -q 'Only if .crew followup. refuses' $A/lead.md"
 # --- a brief sets the objective and the gates that measure it; the design is the worker's
 check "the template's brief has a Size, a Plan only for a spike, and no Structure or Constraints, as a Go test checks against crew ready's rules" \
-  "T=$C/../templates/task.md && grep -qx '## Size' \$T && ! grep -qx '## Structure' \$T && ! grep -qx '## Constraints and conventions' \$T && grep -A1 -x '## Plan' \$T | grep -q 'A spike.s only' && grep -q '^func TestTemplateHasTheBriefSections' $C/../cmd/crew/ledger_test.go"
+  "T=$C/../templates/task.md && grep -qx '## Size' \$T && ! grep -qx '## Structure' \$T && ! grep -qx '## Constraints and conventions' \$T && grep -A1 -x '## Plan' \$T | grep -q 'A spike.s only' && grep -q '^func TestTemplateHasTheBriefSections' $C/../cmd/crew/kinds_test.go"
 check "the lead shows the objective and its gates first, and its briefs say nothing about how" \
   "grep -q 'Lead with the objective and the gates: they.re what the user approves' $A/lead.md && section '### The brief standard' $A/lead.md | grep -q '^- Nothing about how: no structure, plan steps, names for new code' && ! grep -qi 'prescribe structure\\|Give structure its own line\\|alternative that lost' $A/lead.md $A/goal-lead.md $REPO_DIR/templates/task.md"
 check "crew's refusal of a brief with a plan names the SETUP.md section whose prompt rewrites one, which holds it" \

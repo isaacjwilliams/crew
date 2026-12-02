@@ -142,7 +142,7 @@ func TestStatsRefusesBeforeCrewMigrate(t *testing.T) {
 }
 
 func TestStatsOfReview(t *testing.T) {
-	// reviewedTask (ledger_test.go): four reviews, clean from the third, and a
+	// reviewedTask (reviews_and_rounds_test.go): four reviews, clean from the third, and a
 	// fifth that repeats two findings still left for the user, one of them
 	// disputed, with one review round of two comments.
 	round := "## Review rounds\n### Round 1 — 2026-11-10 16:00 (PR #12)\n\n" +

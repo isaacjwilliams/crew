@@ -69,7 +69,7 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - Front matter stays flat `key: value` (there's no YAML parser).
   - `## Log` stays the last section of task files.
   - A new front-matter key goes in `templates/task.md` and `LEDGER.md`.
-  - A status is a value of `Status` or `GoalStatus` in `ledger.go`; a Go test checks they match `LEDGER.md`.
+  - A status is a value of `Status` in `task_status.go` or `GoalStatus` in `goal.go`; a Go test checks they match `LEDGER.md`.
   - **A new record kind** gets files of its own and changes no shared list, so two branches that each add one merge cleanly (see the comments at the top of `records.go`). It needs:
     - `cmd/crew/record_<kind>.go`, holding:
       - its payload type, whose doc comment says what the kind means and which command writes it;

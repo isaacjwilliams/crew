@@ -1,0 +1,154 @@
+package main
+
+// A task's status: the statuses there are, and how each change of status is
+// recorded, logged and read back as the task's history.
+
+import (
+	"fmt"
+	"slices"
+	"time"
+)
+
+// A task's status. "In flight" means working, needs-input, addressing-feedback
+// or pr-open.
+type Status string
+
+const (
+	Draft              Status = "draft"
+	Ready              Status = "ready"
+	Working            Status = "working"
+	NeedsInput         Status = "needs-input"
+	PROpen             Status = "pr-open"
+	AddressingFeedback Status = "addressing-feedback"
+	Merged             Status = "merged"
+	Done               Status = "done"
+	Abandoned          Status = "abandoned"
+)
+
+var taskStatuses = []Status{Draft, Ready, Working, NeedsInput, PROpen, AddressingFeedback, Merged, Done, Abandoned}
+
+func (s Status) InFlight() bool {
+	return s == Working || s == NeedsInput || s == AddressingFeedback || s == PROpen
+}
+
+// WorkersTurn is working or addressing-feedback: the worker has the task. The
+// other statuses in flight, needs-input and pr-open, wait on you.
+func (s Status) WorkersTurn() bool { return s == Working || s == AddressingFeedback }
+
+// Finished is merged, done or abandoned: nothing more happens to the task.
+func (s Status) Finished() bool { return s.Delivered() || s == Abandoned }
+
+// Delivered is merged or done: what the task was for is in, on the default
+// branch or in its report, so nothing is left to merge and its worktree and
+// local branch can go.
+func (s Status) Delivered() bool { return s == Merged || s == Done }
+
+// statusLogged begins the Log line of every change to a task's or a proposal's
+// status: "status → pr-open", say.
+const statusLogged = "status → "
+
+// SetStatus records a change of the task's status, made by the crew command
+// `by`, then writes the status and logs the change. Every change of a task's
+// status goes through it, so its records hold the task's status history and
+// the Log has a line for each. It records first, so a task whose records it
+// can't write, in a ledger not yet migrated, say, keeps its status. Setting
+// the status the task already has changes nothing.
+//
+// A go-ahead lasts only while the task is ready, so any other status ends it.
+func (t Task) SetStatus(s Status, by string) error {
+	if t.Status() == s {
+		return nil
+	}
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	r := newRecord(by, records)
+	r.Payload = &StatusChanged{To: s}
+	if err := t.AddRecords(r); err != nil {
+		return err
+	}
+	if g := t.Get("go_ahead"); g != "" && s != Ready {
+		if err := t.Set("go_ahead", ""); err != nil {
+			return err
+		}
+		if err := t.Log(fmt.Sprintf("go-ahead (%s) ended: the task is %s now", g, s)); err != nil {
+			return err
+		}
+	}
+	return t.setStatus(string(s))
+}
+
+// canRecordStatus fails when SetStatus couldn't record a change of the task's
+// status: its records can't be read, in a ledger not yet migrated, say. A
+// command that changes the status after it starts or resumes a worker asks it
+// first, so it never sends what it then can't record, and only warns if the
+// change fails all the same: the worker is running by then. A command that
+// changes nothing else returns SetStatus's error.
+func (t Task) canRecordStatus() error {
+	_, err := t.Records()
+	return err
+}
+
+// StatusHistory is the task's status changes, oldest first: the records
+// SetStatus wrote, and those crew migrate made from the Log of a task older
+// than them. A merge of two clones' records may put a later one first, so it
+// goes by when each was made.
+func (t Task) StatusHistory() ([]Record, error) {
+	records, err := t.Records()
+	if err != nil {
+		return nil, err
+	}
+	return statusHistory(records), nil
+}
+
+// statusHistory is the status records among records, oldest first.
+func statusHistory(records []Record) []Record {
+	var history []Record
+	for _, r := range records {
+		if r.StatusChanged() != nil {
+			history = append(history, r)
+		}
+	}
+	slices.SortStableFunc(history, func(a, b Record) int { return a.At.Compare(b.At) })
+	return history
+}
+
+// firstChangeTo is when the task's status first changed to s, by its status
+// history, or the zero time when it never has.
+func (t Task) firstChangeTo(s Status) (time.Time, error) {
+	history, err := t.StatusHistory()
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, r := range history {
+		if r.StatusChanged().To == s {
+			return r.At, nil
+		}
+	}
+	return time.Time{}, nil
+}
+
+// setStatus writes the file's status and logs the change: a task's, or a
+// proposal's through crew set. It takes a string, since a proposal's statuses
+// aren't a task's. Setting the status a file already has logs nothing, so a
+// status line always means the status changed.
+func (d Doc) setStatus(s string) error {
+	if d.Get("status") == s {
+		return nil
+	}
+	if err := d.Set("status", s); err != nil {
+		return err
+	}
+	return d.Log(statusLogged + s)
+}
+
+// HandedOver: the task has been in pr-open, which only crew hand-over moves it
+// to. Until then, its first run is still making the branch. It reads the status
+// history, not the status: a task back at work on a review round, or waiting on
+// an answer after one, was handed over all the same. It fails when it can't
+// read the history.
+func (t Task) HandedOver() (bool, error) {
+	at, err := t.firstChangeTo(PROpen)
+	return !at.IsZero(), err
+}
