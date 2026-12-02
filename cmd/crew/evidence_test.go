@@ -183,3 +183,12 @@ func TestSecurityReviewed(t *testing.T) {
 		}
 	}
 }
+
+// A task reviewed twice has the later review, and an empty entry after it
+// doesn't replace it.
+func TestSecurityReviewEntryIsTheLastWithSomethingUnderIt(t *testing.T) {
+	task := Task{docWith(t, criteria+"## Evidence\n### Security review\nOne finding, fixed.\n\n### 1. one\nok\n\n### Security review\nNothing found.\n\n### Security review\n\n## Log\n")}
+	if entry, ok := task.securityReviewEntry(); !ok || entry.body() != "Nothing found." {
+		t.Errorf("securityReviewEntry = %q, %v; want the second review", entry.body(), ok)
+	}
+}
