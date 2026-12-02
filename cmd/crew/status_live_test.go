@@ -3167,10 +3167,13 @@ func TestLiveStatusShowsTheCursorsTaskInThePager(t *testing.T) {
 	if m.shown[m.cursor].key != before || m.said != "" {
 		t.Errorf("after the pager, the cursor is on %q and the view says %q, want it on %q, saying nothing", m.shown[m.cursor].key, m.said, before)
 	}
+}
 
+func TestLiveStatusShowsATaskInLessWithoutAPager(t *testing.T) {
+	m, handed, _ := pagerView(t)
 	t.Setenv("PAGER", "")
 	press(m, "s")
-	if got := (*handed)[1].pager.Args; !slices.Equal(got, []string{"sh", "-c", "less"}) {
+	if got := (*handed)[0].pager.Args; !slices.Equal(got, []string{"sh", "-c", "less"}) {
 		t.Errorf("with PAGER empty, s runs %q, want less", got)
 	}
 }
@@ -3186,7 +3189,7 @@ func TestLiveStatusSaysWhyItShowedNoTaskAboveTheBar(t *testing.T) {
 		}{
 			{"on a line that isn't a task", "--status draft)", "", "s shows a task, and this line isn't one"},
 			{"with a pager that doesn't exist", "010-parent", missing, missing},
-			{"with a pager that exits with an error", "010-parent", "exit 3", "the pager couldn't show 010-parent: exit status 3"},
+			{"with a pager that exits with an error", "010-parent", "exit 3", "couldn't show 010-parent: exit status 3"},
 		} {
 			t.Run(fmt.Sprintf("%s at %d rows", c.name, height), func(t *testing.T) {
 				m, handed, _ := pagerView(t)

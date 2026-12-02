@@ -308,8 +308,7 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.startDue()
 	case pagerEnded:
 		if msg.err != nil {
-			said := strings.TrimSpace(msg.stderr)
-			m.say("the pager couldn't show " + msg.task + ": " + cmp.Or(said[strings.LastIndex(said, "\n")+1:], msg.err.Error()))
+			m.say("couldn't show " + msg.task + ": " + cmp.Or(lastLine(msg.stderr), msg.err.Error()))
 		}
 	case tea.KeyPressMsg:
 		m.clearSaid()
@@ -456,6 +455,12 @@ func (m *liveStatus) showTask() tea.Cmd {
 	var stderr strings.Builder
 	pager.Stderr = &stderr
 	return m.handOver(pager, func(err error) tea.Msg { return pagerEnded{id, err, stderr.String()} })
+}
+
+// lastLine is the last line of what a program wrote, which says why it failed.
+func lastLine(written string) string {
+	written = strings.TrimSpace(written)
+	return written[strings.LastIndex(written, "\n")+1:]
 }
 
 // say puts words in the line above the bar, and keeps the cursor's line on
