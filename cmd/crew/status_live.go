@@ -9,6 +9,7 @@ package main
 // line's notes and whatever its line cut.
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -19,27 +20,33 @@ import (
 
 // How often the live view builds its report from the ledger and what it last
 // read, and how often it reads again: the workers claude agents lists, the
-// tasks' branches in git, the PRs on GitHub and, on a machine that doesn't run
-// the crew, the ledger. A build starts no process, so it's cheap to run often.
-// A beat every second starts whichever is due.
+// tasks' branches in git, the PRs on GitHub, crew tick's timer and, on a
+// machine that doesn't run the crew, the ledger. A build starts no process, so
+// it's cheap to run often. A beat every second starts whichever is due.
 const (
 	buildEvery        = 3 * time.Second
 	listWorkersEvery  = 15 * time.Second
 	readBranchesEvery = 15 * time.Second
 	readGitHubEvery   = 30 * time.Second
+	readTickEvery     = 15 * time.Second
 	pullLedgerEvery   = time.Minute
 	beatEvery         = time.Second
+	// Once the tick's time has come, its timer is read more often, so the bar
+	// soon shows the run, then the next one's time.
+	readDueTickEvery = 2 * time.Second
 )
 
 // statusFeed is what crew status runs: pulling the ledger, listing the
 // workers, reading the tasks' branches, reading GitHub for the open PRs, and
 // building a report from those reads. The live view runs each in the
-// background, on its own, so one that hangs holds back none of the others.
+// background, on its own, so one that hangs holds back none of the others. It
+// also reads crew tick's timer, for its bar.
 type statusFeed struct {
 	pullLedger   func()
 	listWorkers  func() *workerList
 	readBranches func() branchReads
 	readPRs      func() prReads
+	readTick     func() (tickTimer, error)
 	// build's error says the shared settings couldn't be read again, so the
 	// report went by the ones crew started with.
 	build func(statusReads) (statusReport, error)
@@ -62,6 +69,7 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		listWorkers:  c.listWorkers,
 		readBranches: func() branchReads { return c.readBranches(readFor()) },
 		readPRs:      func() prReads { return c.readPRs(readFor()) },
+		readTick:     readTickTimer,
 		build: func(reads statusReads) (statusReport, error) {
 			// The shared settings are read again for each report, so a change
 			// to crew.env shows while the view is open.
@@ -121,6 +129,9 @@ func (j *job) starts(now time.Time) bool {
 	return true
 }
 
+// overdue: it's still running when it would have started again.
+func (j job) overdue(now time.Time) bool { return j.running && now.Sub(j.last) >= j.every }
+
 // liveStatus is the live view: the latest report's lines, which of them are on
 // show, and the line the cursor is on.
 type liveStatus struct {
@@ -131,10 +142,15 @@ type liveStatus struct {
 	// yet, until the read that ends builds another.
 	reads statusReads
 
-	building, listingWorkers, readingBranches, readingGitHub, pulling job
+	building, listingWorkers, readingBranches, readingGitHub, readingTick, pulling job
 
 	lines   []statusLine // the latest report's; nil before the first
 	builtAt time.Time
+	// allPaused: every project in the latest report is paused. show sets it.
+	allPaused bool
+	// tick is what crew tick's timer last said: nil before its first read
+	// ends, and after one that failed.
+	tick *tickTimer
 	// settingsErr is why the latest report went by the settings crew started
 	// with: the shared settings couldn't be read again.
 	settingsErr error
@@ -177,7 +193,11 @@ type (
 	workersListed struct{ workers *workerList }
 	branchesRead  struct{ branches branchReads }
 	prsRead       struct{ reads prReads }
-	reportBuilt   struct {
+	tickRead      struct {
+		timer tickTimer
+		err   error
+	}
+	reportBuilt struct {
 		report      statusReport
 		settingsErr error
 	}
@@ -187,7 +207,8 @@ func newLiveStatus(feed statusFeed) *liveStatus {
 	return &liveStatus{
 		feed: feed, now: time.Now,
 		building: job{every: buildEvery}, listingWorkers: job{every: listWorkersEvery},
-		readingBranches: job{every: readBranchesEvery}, readingGitHub: job{every: readGitHubEvery}, pulling: job{every: pullLedgerEvery},
+		readingBranches: job{every: readBranchesEvery}, readingGitHub: job{every: readGitHubEvery},
+		readingTick: job{every: readTickEvery}, pulling: job{every: pullLedgerEvery},
 		open: map[string]bool{}, width: 80, height: 24,
 	}
 }
@@ -209,6 +230,12 @@ func (m *liveStatus) startDue() tea.Cmd {
 	}
 	if m.readingGitHub.starts(now) {
 		cmds = append(cmds, func() tea.Msg { return prsRead{feed.readPRs()} })
+	}
+	if m.readingTick.starts(now) {
+		cmds = append(cmds, func() tea.Msg {
+			t, err := feed.readTick()
+			return tickRead{t, err}
+		})
 	}
 	if m.building.starts(now) {
 		reads := m.reads
@@ -237,6 +264,7 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layOut()
 		m.scroll()
 	case beat:
+		m.readingTick.every = m.tickReadEvery()
 		return m, m.startDue()
 	case ledgerPulled:
 		return m, m.readEnded(&m.pulling)
@@ -249,6 +277,13 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prsRead:
 		m.reads.prs = msg.reads
 		return m, m.readEnded(&m.readingGitHub)
+	case tickRead:
+		// Only the bar shows it, so it needs no build.
+		m.readingTick.running = false
+		m.tick = nil
+		if msg.err == nil {
+			m.tick = &msg.timer
+		}
 	case reportBuilt:
 		m.building.running = false
 		m.settingsErr = msg.settingsErr
@@ -275,7 +310,10 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // as near to where it was as there's a line, when that one's gone. The screen
 // doesn't move: the first line on it that's still in the report stays at the
 // same screen line, as far as the report's end allows, wherever the cursor is.
-func (m *liveStatus) show(r statusReport, at time.Time) { m.showLines(reportLines(r), at) }
+func (m *liveStatus) show(r statusReport, at time.Time) {
+	m.allPaused = r.allPaused()
+	m.showLines(reportLines(r), at)
+}
 
 // showLines is show for a report that's already lines, so a test can change
 // the lines on show and put them back.
@@ -365,6 +403,7 @@ func (m *liveStatus) press(key string) tea.Cmd {
 		m.listingWorkers.ask()
 		m.readingBranches.ask()
 		m.readingGitHub.ask()
+		m.readingTick.ask()
 		m.pulling.ask()
 		return m.startDue()
 	}
@@ -783,11 +822,15 @@ func (l shownLine) marker() string {
 // then the fold marker and a space (shownLine.indent).
 func indentWidth(depth int) int { return 2*depth + 2 }
 
-// bar is the line at the bottom: how fresh the report is, and the keys.
+// bar is the line at the bottom: how fresh the report is, when crew tick runs
+// next, and the keys.
 func (m *liveStatus) bar() string {
 	state := "loading…"
 	if m.lines != nil {
 		state = "updated " + m.builtAt.Format("15:04:05")
+	}
+	if tick := m.tickWords(); tick != "" {
+		state += ", " + tick
 	}
 	if m.readingGitHub.running {
 		state += ", reading GitHub…"
@@ -796,6 +839,44 @@ func (m *liveStatus) bar() string {
 		state += ", on the settings crew started with: " + m.settingsErr.Error()
 	}
 	return state + "   ↑↓ move  ←→ fold  r refresh  q quit"
+}
+
+// tickWords is what the bar says of crew tick: how long until its timer runs
+// it, counted in whole seconds rounded up, or why there's no time to count
+// down to. Nothing before the view has read the timer, when it couldn't, or
+// while a read hangs, since what the timer last said may no longer hold. Each
+// case below wins over the ones after it.
+func (m *liveStatus) tickWords() string {
+	t := m.tick
+	switch {
+	case t == nil, m.readingTick.overdue(m.now()):
+		return ""
+	case !t.on:
+		return "tick disabled"
+	case m.allPaused:
+		return "tick paused"
+	case t.ticking:
+		return "tick running"
+	case t.next.IsZero(): // launchd never says when a job runs next
+		return "tick on"
+	}
+	left := t.next.Sub(m.now())
+	if left <= 0 {
+		return "tick due"
+	}
+	seconds := int((left + time.Second - 1) / time.Second)
+	return fmt.Sprintf("tick in %d:%02d", seconds/60, seconds%60)
+}
+
+// tickReadEvery is how often the view reads the tick's timer now: every
+// readDueTickEvery from the time it last gave until it gives the next, which it
+// does once the run has ended, and every readTickEvery otherwise.
+func (m *liveStatus) tickReadEvery() time.Duration {
+	t := m.tick
+	if t != nil && (t.ticking || (!t.next.IsZero() && !m.now().Before(t.next))) {
+		return readDueTickEvery
+	}
+	return readTickEvery
 }
 
 // fit cuts a line to the screen's width: the bar, or a line indented past the

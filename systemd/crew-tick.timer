@@ -4,6 +4,9 @@ Description=Run crew tick every few minutes
 [Timer]
 OnBootSec=2min
 OnUnitActiveSec=3min
+# On time, to the second: crew status counts down to the run systemd reports,
+# and by default systemd may start it up to a minute after that.
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target
