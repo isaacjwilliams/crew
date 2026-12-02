@@ -20,7 +20,9 @@ the next ones in dispatch order; stacked tasks are
 listed under their parent. An open PR's row says
 the look it needs. Above the projects come each
 one's PRs to review, cheapest look first, then its
-memory suggestions and open proposals. For one
+done spikes to read or dismiss, its memory
+suggestions and open proposals. A done spike stays
+until a lead dismisses it. For one
 project, it ends with what's waiting on you in the
 others. In a terminal it stays open, as a tree
 you can fold, and keeps itself up to date;
@@ -200,7 +202,7 @@ func reportLines(r statusReport) []statusLine {
 			projects = append(projects, other)
 		case p.Waiting != (waitingOnUser{}):
 			kind := lineWaiting
-			if p.Waiting.MemoryUnread != nil || p.Waiting.QuestionsUnread != nil {
+			if p.Waiting.uncounted() {
 				kind = lineWarning
 			}
 			elsewhere = append(elsewhere, leafLine("elsewhere "+p.Name, p.waitingIn(), kind))
@@ -241,12 +243,12 @@ func (p projectReport) waitingIn() string {
 
 // projectLines is one project's goals and tasks under its name. Drafts it can
 // fold are counted, and listed only under the count. A project out of scope
-// whose memory suggestions or questions crew can't count warns, as its line
-// under elsewhereHeading would.
+// where crew can't count what waits on the user warns, as its line under
+// elsewhereHeading would.
 func projectLines(p projectReport) statusLine {
 	key := "project " + p.Name
 	l := leafLine(key, projectLine(p), lineProject)
-	if !p.InScope && (p.Waiting.MemoryUnread != nil || p.Waiting.QuestionsUnread != nil) {
+	if !p.InScope && p.Waiting.uncounted() {
 		l.kind = lineWarning
 	}
 	l.asks = p.asks()
@@ -307,15 +309,18 @@ func draftsLine(folded []taskRow, project string) string {
 	return fmt.Sprintf("%d draft(s)  (crew list --project %s --status draft)", n, project)
 }
 
-// counts are the project's PRs to review, memory suggestions and open
-// proposals, each only when there are some, and each naming the project, as
-// they sit above every project's tasks. Memory suggestions crew can't count say
-// why instead.
+// counts are the project's PRs to review, done spikes to read, memory
+// suggestions and open proposals, each only when there are some, and each
+// naming the project, as they sit above every project's tasks. Memory
+// suggestions crew can't count say why instead.
 func (p projectReport) counts() []statusLine {
 	key := "project " + p.Name
 	var lines []statusLine
 	if len(p.ToReview) > 0 {
 		lines = append(lines, leafLine(key+" to review", toReviewLine(p.ToReview, p.Name), lineWaiting))
+	}
+	if len(p.ToRead) > 0 {
+		lines = append(lines, leafLine(key+" to read", toReadLine(p.ToRead, p.Name), lineWaiting))
 	}
 	if err := p.Waiting.MemoryUnread; err != nil {
 		lines = append(lines, leafLine(key+" memory", fmt.Sprintf("memory suggestions in %s: can't count them: %v", p.Name, err), lineWarning))
@@ -352,6 +357,16 @@ func toReviewLine(open []Task, project string) string {
 		}
 	}
 	return "to review in " + project + ": " + strings.Join(items, ", ")
+}
+
+// toReadLine words a project's done spikes waiting on the user: "spikes to read
+// or dismiss in p: 041, 042". Each one's row says how to dismiss it.
+func toReadLine(done []Task, project string) string {
+	numbers := make([]string, len(done))
+	for i, t := range done {
+		numbers[i] = taskNumber(t)
+	}
+	return "spikes to read or dismiss in " + project + ": " + strings.Join(numbers, ", ")
 }
 
 // goalLines is a goal's line, with its groups of tasks under it.

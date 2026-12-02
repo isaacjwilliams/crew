@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestWaitsForSaysWhatATaskWaitsForNext(t *testing.T) {
 	c := goalLedger(t, boardsGoal...)
@@ -40,5 +43,25 @@ func TestTickDispatchesOnceAGoAheadInAnotherProjectIsMet(t *testing.T) {
 	}
 	if !c.tickDispatches(waiting) {
 		t.Error("not dispatched once q's task is pr-open")
+	}
+}
+
+func TestTickRefusesAProjectCrewDoesntKnow(t *testing.T) {
+	c := newTestCrew(t, "git")
+	err := cmdTick(c.Crew, []string{"--project", "nope"})
+	if err == nil || !strings.Contains(err.Error(), "unknown project 'nope'") {
+		t.Fatalf("crew tick --project nope = %v, want a refusal naming the project", err)
+	}
+	if isDir(c.path("news")) {
+		t.Error("the refused tick wrote news")
+	}
+}
+
+func TestTickRefusesArgumentsItDoesntTake(t *testing.T) {
+	c := newTestCrew(t, "git")
+	for _, args := range [][]string{{"p"}, {"--project"}, {"--project", "p", "x"}} {
+		if err := cmdTick(c.Crew, args); err == nil || !strings.Contains(err.Error(), "usage: crew tick [--project P]") {
+			t.Errorf("crew tick %v = %v, want its usage", args, err)
+		}
 	}
 }

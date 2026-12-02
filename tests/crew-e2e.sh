@@ -94,6 +94,11 @@ open_questions() {
 }
 # The ID of the last question of a kind that the task's records leave open.
 open_question() { open_questions "$1" "$2" | tail -n 1; }
+# Records a change of the task's status, as if crew set had made it at the time given: task-file "YYYY-MM-DD HH:MM" status.
+status_at() {
+  printf '{"id":"%s","at":"%s","by":"crew set","status":{"to":"%s"}}\n' "$(printf '%s' "$*" | sha1sum | cut -c1-8)" \
+    "$(date -d "$2" -Iseconds)" "$3" >>"${1%.md}.records.jsonl"
+}
 # Moves the task's records that the jq filter selects a day back, as if crew had written them then.
 a_day_back() {
   local f=${1%.md}.records.jsonl
@@ -110,8 +115,9 @@ answer_all() {
 # criterion, on its branch as it is now, here or on origin. Recording it again names
 # the new commit.
 record_evidence() {  # task
-  local f b sha n i; f=$(crew path "$1"); b=$(crew get "$1" branch)
-  sha=$(git -C "$SB/webapp" rev-parse --short --verify -q "refs/heads/$b" || git -C "$SB/webapp" rev-parse --short --verify -q "refs/remotes/origin/$b")
+  local f b sha n i repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
+  [[ $(crew get "$1" project) == "${P2:-}" ]] && repo=$SB/shop   # the second project's clone, once there is one
+  sha=$(git -C "$repo" rev-parse --short --verify -q "refs/heads/$b" || git -C "$repo" rev-parse --short --verify -q "refs/remotes/origin/$b")
   if section "$f" "## Evidence" | grep -q '^### [0-9]'; then
     sed -i -E -e "/^## Evidence\$/,/^## /s/^(### [0-9]+\..*) \(on [0-9a-f]+\)\$/\1/" -e "/^## Evidence\$/,/^## /s/^(### [0-9]+\..*)\$/\1 (on $sha)/" "$f"
   else
@@ -2486,9 +2492,10 @@ check "hand-over moves a spike with its conclusion recorded to done, whatever it
 sum=$(cksum <"$KR"); out=$(crew conclude "$KS" "no, after all" 2>&1); rc=$?
 check "conclude refuses a done spike, whose conclusion has gone out, and records nothing" \
   '((rc == 1)) && [[ $out == "crew: $KSI is done, so its conclusion has gone to whoever reads its report, and can'"'"'t change now" && $(cksum <"$KR") == "$sum" ]]'
-st=$(crew status)
-check "a done spike doesn't hold its goal's slot, and is listed only with --done" \
-  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done, $(num "$KT") draft" && $st != *"$KSI"* && $(crew status --done) == *"$KSI"*done* ]]'
+st=$(crew status); crew dismiss "$KS" >/dev/null; rc=$?; after=$(crew status)
+check "a done spike doesn't hold its goal's slot, and stays in status for the user to read until a lead dismisses it, then is listed only with --done" \
+  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done, $(num "$KT") draft" && $(row "$KSI") == *done*"report to read, then crew dismiss $KSI" ]] &&
+     ((rc == 0)) && [[ $after != *"$KSI"* && $(crew status --done) == *"$KSI"*done* ]]'
 check "a task that depends on a done spike no longer waits for it" '[[ $(row "$KAI") != *after* ]]'
 # crew set drops the merged and done from depends_on; TestWithoutDelivered covers the forms and edge cases.
 DM=$(crew new "Dep merged"); crew set "$DM" status merged
@@ -2518,8 +2525,8 @@ o1=$(crew hand-over "$KW" 2>&1); r1=$?; setstate "done" null; n=$(resumes); o2=$
 check "before crew migrate, hand-over leaves a spike in flight, and the goal lead isn't sent a report without its conclusion, each saying to migrate" \
   '((r1 == 1 && r2 == 3)) && [[ $o1 == "crew: can'"'"'t read $KWI'"'"'s conclusion: $(basename "$PD")'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$KW" status) == working && $o2 == *"goal $G8: can'"'"'t read $KXI'"'"'s conclusion: "*"run crew migrate; its report is sent once crew can read it"* && $o2 == *"nothing new for goal $G8"* && -z $(crew get "$KX" report_sent) && $(resumes) == "$n" ]]'
 out=$(crew migrate)
-check "migrate records the conclusions from the Answer: lines the spikes' reports start with, and leaves a spike with a conclusion recorded be" \
-  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records$NL$(basename "$PD"): recorded the status history of 0 task(s) from their Logs$NL$(basename "$PD"): moved 0 decision(s) and 0 user check(s) into records" && $(cat "$PD/ledger-format") == 6 && $(recorded "$KS" concluded) == 2 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
+check "migrate records the conclusions from the Answer: lines the spikes' reports start with, but not over one recorded before, and dismisses the done spike no lead dismissed" \
+  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records$NL$(basename "$PD"): recorded the status history of 0 task(s) from their Logs$NL$(basename "$PD"): moved 0 decision(s) and 0 user check(s) into records$NL$(basename "$PD"): dismissed 1 spike(s) done already$NL$(basename "$PD"): recorded the nudges and followups of "*" task(s) from their Logs" && $(cat "$PD/ledger-format") == 8 && $(recorded "$KS" concluded) == 2 && $(recorded "$KS" dismissed) == 1 && $(recorded "$KX" dismissed) == 1 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
 crew hand-over "$KW" >/dev/null; setstate "done" null; crew goal followup "$GF8" >/dev/null
 check "once migrated, hand-over marks the spike done, and the goal lead is sent both reports with their conclusions" \
   '[[ $(crew get "$KW" status) == done && $(last_launch) == *"- $KWI reported: no, the index is too big; it informs $KDI"*"- $KXI reported: yes, a cache halves it; it informs $KDI"* && $(crew get "$KW" report_sent) == yes && $(crew get "$KX" report_sent) == yes && $(resumes) == $((n + 1)) ]]'
@@ -2715,7 +2722,7 @@ check "before the migration, show gives the section as it is under why crew can'
   '[[ $sh == *"crew can'"'"'t read the items still to learn: $LP'"'"'s ledger isn'"'"'t migrated"* && $sh != *"Typed into the file"* ]] && has "^- \[x\] Settled\? Yes: by hand\.$" && has "^- \[ \] Open\?$"'
 out=$(crew migrate); sh=$(shown "$UT")
 check "migrate moves a project's checkboxes into records, settled with their answers, and marks the project migrated" \
-  '[[ $out == "$LP: moved 4 item(s) still to learn into records$NL$LP: moved 3 memory suggestion(s) into records$NL$LP: recorded 0 spike conclusion(s) from their reports$NL$LP: moved 1 question(s) into records$NL$LP: recorded the status history of 0 task(s) from their Logs$NL$LP: moved 0 decision(s) and 0 user check(s) into records" && $(cat "$PD/ledger-format") == 6 && $(git -C "$L" log -1 --format=%s) == "migrate the ledger to format 6" && -z $(git -C "$L" status --porcelain -- projects) && $(crew ready "$UT" 2>&1) == *"1 item(s) still to learn are open"* ]] &&
+  '[[ $out == "$LP: moved 4 item(s) still to learn into records$NL$LP: moved 3 memory suggestion(s) into records$NL$LP: recorded 0 spike conclusion(s) from their reports$NL$LP: moved 1 question(s) into records$NL$LP: recorded the status history of 0 task(s) from their Logs$NL$LP: moved 0 decision(s) and 0 user check(s) into records$NL$LP: dismissed 3 spike(s) done already$NL$LP: recorded the nudges and followups of 0 task(s) from their Logs" && $(cat "$PD/ledger-format") == 8 && $(git -C "$L" log -1 --format=%s) == "migrate the ledger to format 8" && -z $(git -C "$L" status --porcelain -- projects) && $(crew ready "$UT" 2>&1) == *"1 item(s) still to learn are open"* ]] &&
    has "^- \[x\] Settled\? \([0-9a-f]{8}, added .* by crew migrate\)$" && has "^  - settled .* by crew migrate: Yes: by hand\.$" && has "^- \[ \] Open\? " && ! section "$UT" "## Still to learn" | grep -q "^- \["'
 sh=$(crew show memory-suggestions)
 check "migrate moves the memory suggestions into records, each kept or declined as its line said, and leaves the file only its head" \
@@ -2931,6 +2938,51 @@ check "once that task merges, tick dispatches them, naming its project" \
   '[[ $out == *"$TXA: dispatched on its go-ahead: $P2/001-shop-checkout reached merged"* && $out == *"$TXB: dispatched for goal $GX"* && $(crew get "$XA" status) == working && $(crew get "$XB" status) == working ]]'
 no_feedback "$XA"; no_feedback "$XB"
 if [[ -n $prstate ]]; then echo "$prstate" >"$HOME/gh-pr-state"; else rm "$HOME/gh-pr-state"; fi
+
+# A tick scoped with --project does that project's work and no other's; a bare tick does every
+# project's, whatever CREW_PROJECT or the current directory says. Each project below has a task
+# whose PR GitHub shows as merged (sync records it, then cleanup removes its worktree) and a goal's
+# ready task (dispatch starts its worker).
+tick_work() {  # project...: gives each a task that's pr-open with its PR merged, and a ready goal task
+  local proj f g
+  echo OPEN >"$HOME/gh-pr-state"   # so no PR merges while the tasks are handed over
+  for proj in "$@"; do
+    f=$(crew new "Merged in $proj" --project "$proj"); fill "$f"; crew ready "$f" >/dev/null
+    setstate "done" null; crew dispatch "$f" >/dev/null 2>&1
+    crew set "$f" pr https://github.com/isaac/webapp/pull/12; no_feedback "$f"; hand_over "$f"
+    g=$(crew goal new "Goal in $proj" --project "$proj"); sed -i '/^## Goal$/a "Work."' "$g"; crew goal start "$g" >/dev/null
+    TICK_MERGING+=("$f"); TICK_READY+=("$(crew new "Ready in $proj" --goal "$(basename "$g" .md)" --project "$proj")")
+    fill "${TICK_READY[-1]}"; crew ready "${TICK_READY[-1]}" >/dev/null
+  done
+  rm -f "$HOME/gh-pr-state"   # the stub shows a PR as merged without this file
+}
+tick_done() {  # task-file...: how many of them a tick has taken on: merged and cleaned up, or dispatched
+  local n=0 f
+  for f in "$@"; do [[ $(crew get "$f" status) == merged || $(crew get "$f" status) == working ]] && n=$((n + 1)); done
+  echo "$n"
+}
+TICK_MERGING=(); TICK_READY=()
+tick_work "$PJ" "$P2"
+# Work for the other project that no sync is needed for: a delivered task whose worktree waits for cleanup,
+# and what its last tick held back.
+DELIVERED=$(crew new "Delivered in shop" --project "$P2"); fill "$DELIVERED"; crew ready "$DELIVERED" >/dev/null
+setstate "done" null; crew dispatch "$DELIVERED" >/dev/null 2>&1; crew set "$DELIVERED" status merged
+printf '%s\t%s\n' "$P2" "001-shop-checkout: held back by an earlier tick" >>"$L/news/held-back"
+setstate "done" null; crew tick --project "$PJ" >/dev/null 2>&1
+check "crew tick --project does that project's work: syncs its merged PR, cleans it up and dispatches its goal's task" \
+  '[[ $(crew get "${TICK_MERGING[0]}" status) == merged && -z $(crew get "${TICK_MERGING[0]}" worktree) && $(crew get "${TICK_READY[0]}" status) == working ]]'
+check "and leaves every other project's tasks as they were, even one whose PR GitHub shows as merged" \
+  '[[ $(crew get "${TICK_MERGING[1]}" status) == pr-open && -n $(crew get "${TICK_MERGING[1]}" worktree) && $(crew get "${TICK_READY[1]}" status) == ready && -n $(crew get "$DELIVERED" worktree) ]]'
+check "and keeps what the last tick held back for every other project" 'grep -q "held back by an earlier tick" "$L/news/held-back"'
+TICK_MERGING=(); TICK_READY=()
+tick_work "$PJ" "$P2"; setstate "done" null; CREW_PROJECT=$PJ crew tick >/dev/null 2>&1
+check "a bare tick ticks every project, though CREW_PROJECT names one" '[[ $(tick_done "${TICK_MERGING[@]}" "${TICK_READY[@]}") == 4 ]]'
+TICK_MERGING=(); TICK_READY=()
+tick_work "$PJ" "$P2"; setstate "done" null; (cd "$SB/shop" && crew tick >/dev/null 2>&1)
+check "a bare tick ticks every project, though it runs inside one project's repo" '[[ $(tick_done "${TICK_MERGING[@]}" "${TICK_READY[@]}") == 4 ]]'
+TICK_MERGING=(); TICK_READY=()
+tick_work "$PJ" "$P2"; setstate "done" null; (cd "$HOME" && env -u CREW_PROJECT crew tick >/dev/null 2>&1)
+check "a bare tick ticks every project, from outside any" '[[ $(tick_done "${TICK_MERGING[@]}" "${TICK_READY[@]}") == 4 ]]'
 
 # Project memory: agents suggest facts with crew remember; the lead moves the ones
 # the user approves into memory.md, which every agent of the project loads, and
@@ -3364,11 +3416,16 @@ sed -i -e '/^## Automated reviews$/a ### Automated review 1 — 2026-11-06 11:00
 sed -i 's/^risk:$/risk: low/' "$SP/tasks/001-stats-one.md" "$SP/tasks/004-stats-cause.md" "$SP/tasks/005-stats-fix.md"
 sed -i -e 's/^risk:$/risk: medium/' -e 's|^pr:$|pr: https://github.com/o/stats/pull/35|' "$SP/tasks/002-stats-two.md"
 sed -i -e 's/^kind: .*/kind: fix/' -e 's/^fixes:$/fixes: 004-stats-cause/' -e 's/^missed_by:$/missed_by: tests/' "$SP/tasks/005-stats-fix.md"
-printf -- '- 2026-11-06 09:00 — status → working\n- 2026-11-06 12:00 — status → pr-open\n- 2026-11-06 13:00 — status → addressing-feedback\n- 2026-11-06 14:00 — status → pr-open\n- 2026-11-06 16:00 — status → merged\n' >>"$SP/tasks/001-stats-one.md"
-printf -- '- 2026-11-07 09:00 — status → needs-input\n- 2026-11-07 11:00 — status → working\n- 2026-11-07 12:00 — status → pr-open\n- 2026-11-08 12:00 — status → merged\n' >>"$SP/tasks/002-stats-two.md"
-printf -- '- 2026-10-20 12:00 — status → merged\n' >>"$SP/tasks/003-stats-old.md"
-printf -- '- 2026-09-06 12:00 — status → merged\n' >>"$SP/tasks/004-stats-cause.md"
-printf -- '- 2026-11-09 12:00 — status → merged\n' >>"$SP/tasks/005-stats-fix.md"
+cp "$PD/ledger-format" "$SP/ledger-format"
+for c in "2026-11-06 09:00 working" "2026-11-06 12:00 pr-open" "2026-11-06 13:00 addressing-feedback" "2026-11-06 14:00 pr-open" "2026-11-06 16:00 merged"; do
+  status_at "$SP/tasks/001-stats-one.md" "${c% *}" "${c##* }"
+done
+for c in "2026-11-07 09:00 needs-input" "2026-11-07 11:00 working" "2026-11-07 12:00 pr-open" "2026-11-08 12:00 merged"; do
+  status_at "$SP/tasks/002-stats-two.md" "${c% *}" "${c##* }"
+done
+status_at "$SP/tasks/003-stats-old.md" "2026-10-20 12:00" merged
+status_at "$SP/tasks/004-stats-cause.md" "2026-09-06 12:00" merged
+status_at "$SP/tasks/005-stats-fix.md" "2026-11-09 12:00" merged
 crew commit "stats fixtures" >/dev/null
 git init -q --bare "$SB/stats.git" && git clone -q "$SB/stats.git" "$SB/stats" 2>/dev/null
 (cd "$SB/stats" && echo two >two && git add two && git commit -qm "Merge pull request #35 from me/two" &&
@@ -3448,9 +3505,9 @@ review_then_round() {  # file day: a review at 11:00 that day, then a round at 1
 review_then_round "$MT/090-misses-one.md" 2026-11-06 '**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > name it for the domain'
 review_then_round "$MT/091-misses-ci.md" 2026-11-07 '- [x] CI failed on aaa1111: test'
 review_then_round "$MT/092-misses-old.md" 2026-11-04 '**Conversation comments**\n- [x] comment 6 — [link](u6)\n  > too late'
-printf -- '- 2026-11-06 16:00 — status → merged\n' >>"$MT/090-misses-one.md"
-printf -- '- 2026-11-07 16:00 — status → merged\n' >>"$MT/091-misses-ci.md"
-printf -- '- 2026-11-04 16:00 — status → merged\n' >>"$MT/092-misses-old.md"
+status_at "$MT/090-misses-one.md" "2026-11-06 16:00" merged
+status_at "$MT/091-misses-ci.md" "2026-11-07 16:00" merged
+status_at "$MT/092-misses-old.md" "2026-11-04 16:00" merged
 date -d '2026-11-05 00:00' --iso-8601=seconds >"$PD/misses.last"
 git -C "$SB/webapp" rev-parse origin/main >"$PD/gardener.last"   # no new commits for the gardener
 crew commit "misses fixtures" >/dev/null
@@ -3470,7 +3527,7 @@ check "a second run with nothing new starts no session" \
 # The gardener fails on a new commit; the misses agent still runs and records its own progress.
 sed 's/^status: .*/status: merged/' "$L/templates/task.md" >"$MT/093-misses-two.md"
 review_then_round "$MT/093-misses-two.md" 2026-11-08 '**Conversation comments**\n- [x] comment 7 — [link](u7)\n  > split this'
-printf -- '- 2026-11-08 16:00 — status → merged\n' >>"$MT/093-misses-two.md"
+status_at "$MT/093-misses-two.md" "2026-11-08 16:00" merged
 crew commit "misses fixture" >/dev/null
 (cd "$SB/webapp" && git commit -q --allow-empty -m "more" && git push -q)
 glast=$(cat "$PD/gardener.last"); echo gardener >"$HOME/fail-agent"

@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,5 +45,41 @@ func TestRecordNewsTimesALineOnceItHoldsTheLock(t *testing.T) {
 	<-written
 	if items := c.newsSince(since); len(items) != 1 {
 		t.Fatalf("newsSince(the lock's release) = %v, want the line written after it", items)
+	}
+}
+
+// A tick scoped to one project held back nothing for the others, so what the
+// last tick held back for them stays held back, and no lead is told it again.
+func TestScopedTickKeepsWhatOtherProjectsHeldBack(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	full := &tickNews{c: c}
+	full.heldBack("a", "001: round 1 waits")
+	full.heldBack("b", "002: round 2 waits")
+	full.save()
+	leadForB, leadForAll := "lead-b", "lead-all"
+	c.leadNews(leadForB, "b", false, 10000)
+	c.leadNews(leadForAll, "", false, 10000)
+
+	scoped := &tickNews{c: c, scope: "a"}
+	scoped.heldBack("a", "001: round 3 waits")
+	scoped.save()
+
+	var got []string
+	for _, h := range c.heldBack() {
+		got = append(got, h.project+" "+h.text)
+	}
+	want := []string{"a 001: round 3 waits", "b 002: round 2 waits"}
+	if !slices.Equal(got, want) {
+		t.Errorf("held back after a tick scoped to a = %q, want %q", got, want)
+	}
+	if msg := c.leadNews(leadForB, "b", false, 10000); msg != "" {
+		t.Errorf("a lead for b was told %q because of a's tick", msg)
+	}
+	msg := c.leadNews(leadForAll, "", false, 10000)
+	if strings.Contains(msg, "002") {
+		t.Errorf("a lead for every project was told about b again: %q", msg)
+	}
+	if !strings.Contains(msg, "001: round 3 waits") {
+		t.Errorf("a lead for every project wasn't told what a's tick held back: %q", msg)
 	}
 }

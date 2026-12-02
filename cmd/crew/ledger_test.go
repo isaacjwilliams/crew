@@ -936,21 +936,16 @@ func TestStatusHistoryGoesByWhenEachChangeWasMade(t *testing.T) {
 	}
 }
 
-// crew stats takes a task whose "dispatched" line doesn't follow a status line
-// for one dispatched before SetStatus, so the go-ahead's line goes first.
-func TestSetStatusEndsAGoAheadBeforeTheStatusLine(t *testing.T) {
+func TestSetStatusEndsAGoAhead(t *testing.T) {
 	task := learnTask(t, strings.Replace(sampleTask, "status: draft\n", "status: ready\ngo_ahead: 002-b pr-open\n", 1))
 	if err := task.SetStatus(Working, "crew dispatch"); err != nil {
-		t.Fatal(err)
-	}
-	if err := task.Log("dispatched: worker a"); err != nil {
 		t.Fatal(err)
 	}
 	if g := task.Get("go_ahead"); g != "" {
 		t.Errorf("go_ahead = %q after SetStatus(working), want it ended", g)
 	}
-	if dispatchedBeforeSetStatus(task.LogEntries()) {
-		t.Errorf("crew stats takes the task for one dispatched before SetStatus:\n%s", contents(t, task.Doc))
+	if !strings.Contains(contents(t, task.Doc), "go-ahead (002-b pr-open) ended: the task is working now\n") {
+		t.Errorf("the Log doesn't say the go-ahead ended:\n%s", contents(t, task.Doc))
 	}
 }
 
@@ -1481,30 +1476,6 @@ func nudgeQuestionTask(t *testing.T, after ...string) Task {
 		text += "- 2026-11-24 17:00 — " + l + "\n"
 	}
 	return Task{docWith(t, text)}
-}
-
-func TestWorkerMovedOn(t *testing.T) {
-	for name, tc := range map[string]struct {
-		after []string
-		head  string
-		want  string
-	}{
-		"tick's own needs-input is not moving on": {nil, "aaa1111", ""},
-		"a repeated tick is not moving on":        {[]string{"status → needs-input"}, "aaa1111", ""},
-		"a new commit alone":                      {nil, "bbb2222", "new commit bbb2222"},
-		"no known head, no new commit":            {nil, "", ""},
-		"a status change":                         {[]string{"status → pr-open"}, "aaa1111", "status pr-open"},
-		"a followup":                              {[]string{"followup (resume): worker w1 — note: go on"}, "aaa1111", "a followup to its worker"},
-	} {
-		if got := nudgeQuestionTask(t, tc.after...).WorkerMovedOn(tc.head); got != tc.want {
-			t.Errorf("%s: WorkerMovedOn(%q) = %q, want %q", name, tc.head, got, tc.want)
-		}
-	}
-	// Only what came after the last question counts.
-	task := nudgeQuestionTask(t, "status → working", "nudge: worktree missing; for the lead")
-	if got := task.WorkerMovedOn("bbb2222"); got != "" {
-		t.Errorf("WorkerMovedOn after a later question = %q, want none", got)
-	}
 }
 
 // openNudgeQuestions is how many of the task's open questions are nudge

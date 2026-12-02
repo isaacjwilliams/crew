@@ -79,6 +79,8 @@ func writeFile(t *testing.T, c *Crew, content string, path ...string) {
 
 func TestWaitingOf(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
+	dismissed := reportTask(t, c, "p", "006-spike", false, "status: done", "kind: spike")
+	add(t, dismissed, Record{Payload: &Dismissed{}})
 	for _, tc := range []struct {
 		name string
 		task Task
@@ -88,6 +90,9 @@ func TestWaitingOf(t *testing.T) {
 		{"a pr-open task", reportTask(t, c, "p", "002-pr", false, "status: pr-open"), waitingOnUser{PRs: 1}},
 		{"a finished task with an open question", reportTask(t, c, "p", "003-merged", true, "status: merged"), waitingOnUser{}},
 		{"a working task", reportTask(t, c, "p", "004-working", false, "status: working"), waitingOnUser{}},
+		{"a done spike", reportTask(t, c, "p", "005-spike", false, "status: done", "kind: spike"), waitingOnUser{Spikes: 1}},
+		{"a done spike a lead dismissed", dismissed, waitingOnUser{}},
+		{"a done task that isn't a spike", reportTask(t, c, "p", "007-done", false, "status: done"), waitingOnUser{}},
 	} {
 		if got := waitingOf(tc.task); got != tc.want {
 			t.Errorf("%s: waitingOf = %+v, want %+v", tc.name, got, tc.want)
@@ -103,7 +108,8 @@ func TestWaitingOnUserWording(t *testing.T) {
 		w    waitingOnUser
 		want string
 	}{
-		{waitingOnUser{Questions: 5, PRs: 2, MemorySuggestions: 2}, "5 task(s) with open questions, 2 PR(s) to review, 2 memory suggestion(s)"},
+		{waitingOnUser{Questions: 5, PRs: 2, Spikes: 1, MemorySuggestions: 2}, "5 task(s) with open questions, 2 PR(s) to review, 1 spike(s) to read or dismiss, 2 memory suggestion(s)"},
+		{waitingOnUser{SpikesUnread: errors.New("can't tell whether 001-s was dismissed: bad line")}, "spikes not counted: can't tell whether 001-s was dismissed: bad line"},
 		{waitingOnUser{PRs: 1}, "1 PR(s) to review"},
 		{waitingOnUser{}, ""},
 	} {
@@ -371,6 +377,32 @@ func goalLedger(t *testing.T, tasks ...string) *Crew {
 		reportTask(t, c, "p", id, false, fields...)
 	}
 	return c
+}
+
+// A goal's done spike stays in its goal, as waiting on the user, in every
+// report crew builds until a lead dismisses it; then it leaves, like any
+// finished task. Its draft lists it as done all along.
+func TestBuildReportKeepsADoneSpikeUntilItsDismissed(t *testing.T) {
+	c := goalLedger(t, "040-draft draft", "041-spike done kind: spike; informs: 040-draft")
+	spike := Task{Doc{c.path("projects", "p", "tasks", "041-spike.md")}}
+	check := func(when string, waits bool) {
+		t.Helper()
+		p := buildReport(c, []string{"p"}, othersWaiting, false, statusReads{}).Projects[0]
+		g := p.Goals[0]
+		if listed := slices.Equal(rowIDs(groupOf(g, groupFinished)), []string{"041-spike"}); listed != waits {
+			t.Errorf("%s: the goal's finished tasks are %v; want 041-spike listed %v", when, rowIDs(groupOf(g, groupFinished)), waits)
+		}
+		if waiting := p.Waiting.Spikes == 1 && len(p.ToRead) == 1; waiting != waits {
+			t.Errorf("%s: %d spike(s) waiting, %d to read; want 041-spike waiting %v", when, p.Waiting.Spikes, len(p.ToRead), waits)
+		}
+		if notes := texts(rowOf(t, g, "040-draft").Notes); !slices.Contains(notes, "041 done") {
+			t.Errorf("%s: 040-draft's notes are %q, want 041 done", when, notes)
+		}
+	}
+	check("once it's done", true)
+	check("in a later report", true)
+	add(t, spike, Record{Payload: &Dismissed{}})
+	check("once it's dismissed", false)
 }
 
 // boardsGoal is shaped like a real goal whose 12 tasks wait on each other in a

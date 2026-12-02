@@ -72,7 +72,10 @@ func cmdStats(c *Crew, args []string) error {
 			return err
 		}
 		tasks := c.tasks(name)
-		h := historyOf(p, tasks)
+		h, err := historyOf(p, tasks)
+		if err != nil {
+			return fail("%v", err)
+		}
 		var stats []taskStats
 		for _, t := range tasks {
 			if t.Status() != Merged {
@@ -155,13 +158,17 @@ func (s taskStats) cleanAfterText() string {
 // statsOf measures a task from its file and its records, and from the
 // project's history for its later fixes and reverts.
 func statsOf(t Task, h history) (taskStats, error) {
-	log := withStatusLines(t.LogEntries())
+	changes, err := t.StatusHistory()
+	if err != nil {
+		return taskStats{}, err
+	}
+	events := statusEvents(changes)
 	s := taskStats{
 		task:     t,
-		merged:   mergedAt(log),
+		merged:   mergedAt(changes),
 		rounds:   t.FeedbackRounds(),
 		comments: t.ReviewComments(),
-		prWait:   waited(log, changedTo(PROpen), anyChange),
+		prWait:   waited(events, changedTo(PROpen), anyChange),
 	}
 	asked := changedTo(NeedsInput)
 	if t.Goal() != "" {
@@ -171,15 +178,15 @@ func statsOf(t Task, h history) (taskStats, error) {
 		if err != nil {
 			return s, err
 		}
-		log = withQuestionsForTheUser(log, questions)
-		asked = func(e logEntry) bool { return e.putToUser }
+		events = withQuestionsForTheUser(events, questions)
+		asked = event.putToUser
 	}
 	// A question is answered when the task leaves needs-input, or merges.
 	// crew tick marks it needs-input only once its worker is idle, so the
 	// worker's own changes before then (a review round sent, say) answer
 	// nothing.
 	answered := func(from, to Status) bool { return from == NeedsInput && to != NeedsInput || to == Merged }
-	s.questionWait = waited(log, asked, answered)
+	s.questionWait = waited(events, asked, answered)
 	s.laterFixes, s.reverts = tally(h.causedBy(t))
 
 	reviews := t.AutomatedReviews()
@@ -206,13 +213,36 @@ func statsOf(t Task, h history) (taskStats, error) {
 	return s, nil
 }
 
-// withQuestionsForTheUser adds an entry to the log for each time a question was
-// put to the user: when it was opened for them (a collaborator's comment, or
-// red CI past MAX_CI_FIXES), or when a goal lead handed it on. A parked
-// draft's question isn't counted: the draft has no worker to wait. Each is
-// timed as a Log line written then would be (asLogged), so it compares with
-// the Log on one clock, and goes after the entries of the same minute.
-func withQuestionsForTheUser(log []logEntry, questions []Item) []logEntry {
+// An event in a task's history, as crew stats measures its waits: a change of
+// its status, or a question put to the user, which changes none.
+type event struct {
+	at time.Time
+	to Status // the status it changed to, or "" for a question
+}
+
+func (e event) putToUser() bool { return e.to == "" }
+
+// statusEvents are the task's changes of status, from its status history,
+// each timed as a Log line written then would be (asLogged). crew migrate
+// recorded the history from before status records from the Log, which gives
+// only the clock time where a line was written, to the minute. So every change,
+// and every question put to the user (withQuestionsForTheUser), is timed that
+// way, and the waits between them are measured on one clock.
+func statusEvents(changes []Record) []event {
+	var events []event
+	for _, r := range changes {
+		events = append(events, event{at: asLogged(r.At), to: r.StatusChanged().To})
+	}
+	return events
+}
+
+// withQuestionsForTheUser adds an event for each time a question was put to
+// the user: when it was opened for them (a collaborator's comment, or red CI
+// past MAX_CI_FIXES), or when a goal lead handed it on. A parked draft's
+// question isn't counted: the draft has no worker to wait. Each is timed as
+// the changes of status are (statusEvents), and goes after those of the same
+// minute.
+func withQuestionsForTheUser(events []event, questions []Item) []event {
 	var at []time.Time
 	for _, q := range questions {
 		if q.Question().For == "user" && q.Question().Kind != QuestionParked {
@@ -224,13 +254,13 @@ func withQuestionsForTheUser(log []logEntry, questions []Item) []logEntry {
 			}
 		}
 	}
-	out := slices.Clone(log)
+	out := slices.Clone(events)
 	for _, a := range at {
-		i := slices.IndexFunc(out, func(e logEntry) bool { return e.at.After(a) })
+		i := slices.IndexFunc(out, func(e event) bool { return e.at.After(a) })
 		if i < 0 {
 			i = len(out)
 		}
-		out = slices.Insert(out, i, logEntry{at: a, putToUser: true})
+		out = slices.Insert(out, i, event{at: a})
 	}
 	return out
 }
@@ -254,7 +284,7 @@ type correction struct {
 
 // historyOf traces the project's merged fixes, by their fixes key, and the
 // reverts on its default branch, by the PR each reverted, to their tasks.
-func historyOf(p *Project, tasks []Task) history {
+func historyOf(p *Project, tasks []Task) (history, error) {
 	byID, byPR := map[string]*Task{}, map[string]*Task{}
 	for _, t := range tasks {
 		byID[t.ID()] = &t
@@ -266,8 +296,11 @@ func historyOf(p *Project, tasks []Task) history {
 	for _, t := range tasks {
 		// A fix whose fixes is "unknown" finds no task, so its cause stays nil.
 		if t.Kind() == KindFix && t.Status() == Merged {
-			fixedAt := mergedAt(withStatusLines(t.LogEntries()))
-			h.corrections = append(h.corrections, correction{at: fixedAt, fix: &t, cause: byID[t.Fixes()]})
+			changes, err := t.StatusHistory()
+			if err != nil {
+				return history{}, fmt.Errorf("%s: %w", t.ID(), err)
+			}
+			h.corrections = append(h.corrections, correction{at: mergedAt(changes), fix: &t, cause: byID[t.Fixes()]})
 		}
 	}
 	reverts, err := p.reverts()
@@ -278,7 +311,7 @@ func historyOf(p *Project, tasks []Task) history {
 		r.cause = byPR[r.pr]
 		h.corrections = append(h.corrections, r)
 	}
-	return h
+	return h, nil
 }
 
 // causedBy is the corrections traced to t.
@@ -440,44 +473,36 @@ func revertedPRs(log string) []correction {
 	return reverts
 }
 
-// mergedAt is when the task's Log says it merged, the last time if it says so
-// more than once, or zero if it never does: such a task isn't reported.
-func mergedAt(log []logEntry) time.Time {
-	var at time.Time
-	for _, e := range log {
-		if changedTo(Merged)(e) {
-			at = e.at
-		}
-	}
-	return at
+// mergedAt is when the task's status history says it merged, the last time if
+// it says so more than once, or zero if it never does: such a task isn't
+// reported.
+func mergedAt(changes []Record) time.Time {
+	r, _ := lastChange(changes, func(s Status) bool { return s == Merged })
+	return r.At
 }
 
-// changedTo picks the Log entries that change the task's status to s.
-func changedTo(s Status) func(logEntry) bool {
-	return func(e logEntry) bool {
-		st, ok := e.status()
-		return ok && st == s
-	}
+// changedTo picks the events that change the task's status to s.
+func changedTo(s Status) func(event) bool {
+	return func(e event) bool { return e.to == s }
 }
 
-// waited adds up the time from each Log entry that starts a wait on the user
-// to the next change of status that ends it: ends is given the status the task
+// waited adds up the time from each event that starts a wait on the user to
+// the next change of status that ends it: ends is given the status the task
 // had and the one it changed to.
-func waited(log []logEntry, starts func(logEntry) bool, ends func(from, to Status) bool) time.Duration {
+func waited(events []event, starts func(event) bool, ends func(from, to Status) bool) time.Duration {
 	var total time.Duration
 	var since time.Time // when the wait under way began, or zero
-	var status Status   // the task's status before the entry
-	for _, e := range log {
-		to, changed := e.status()
-		if !since.IsZero() && changed && ends(status, to) {
+	var status Status   // the task's status before the event
+	for _, e := range events {
+		if !since.IsZero() && !e.putToUser() && ends(status, e.to) {
 			total += e.at.Sub(since)
 			since = time.Time{}
 		}
 		if since.IsZero() && starts(e) {
 			since = e.at
 		}
-		if changed {
-			status = to
+		if !e.putToUser() {
+			status = e.to
 		}
 	}
 	return total
@@ -485,45 +510,6 @@ func waited(log []logEntry, starts func(logEntry) bool, ends func(from, to Statu
 
 // anyChange ends a wait at every change of status.
 func anyChange(from, to Status) bool { return true }
-
-// withStatusLines adds the status lines a task dispatched before
-// Task.SetStatus lacks. Back then crew dispatch, crew followup and crew sync
-// changed the status without one, so each status line goes after the line the
-// command did write. Remove this after 2026-12-31: tasks merged before then are
-// outside the default 30 days by then.
-func withStatusLines(log []logEntry) []logEntry {
-	if !dispatchedBeforeSetStatus(log) {
-		return log
-	}
-	var out []logEntry
-	for _, e := range log {
-		out = append(out, e)
-		var status Status
-		switch {
-		case strings.HasPrefix(e.msg, "dispatched"):
-			status = Working
-		case strings.HasPrefix(e.msg, "followup ("):
-			status = AddressingFeedback // or working, after a note: the worker's turn either way
-		case e.msg == "PR merged":
-			status = Merged
-		}
-		if status != "" {
-			out = append(out, logEntry{at: e.at, msg: statusLogged + string(status)})
-		}
-	}
-	return out
-}
-
-// dispatchedBeforeSetStatus: the task's "dispatched" line has no status line
-// just before it, as crew dispatch writes one now.
-func dispatchedBeforeSetStatus(log []logEntry) bool {
-	for i, e := range log {
-		if strings.HasPrefix(e.msg, "dispatched") {
-			return i == 0 || !changedTo(Working)(log[i-1])
-		}
-	}
-	return false
-}
 
 // The report's columns, each headed by two lines.
 var statsHeadings = [][2]string{
