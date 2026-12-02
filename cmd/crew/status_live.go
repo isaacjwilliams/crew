@@ -214,7 +214,7 @@ type (
 	// pagerEnded: the user quit the pager showing a task, or it failed, as
 	// err says; stderr is what it wrote there, which says why.
 	pagerEnded struct {
-		task   string
+		taskID string
 		err    error
 		stderr string
 	}
@@ -307,8 +307,10 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.show(msg.report, m.building.last)
 		return m, m.startDue()
 	case pagerEnded:
+		// Back from the pager, the view carries on as it was, and says why
+		// if the pager failed.
 		if msg.err != nil {
-			m.say("couldn't show " + msg.task + ": " + cmp.Or(lastLine(msg.stderr), msg.err.Error()))
+			m.say("couldn't show " + msg.taskID + ": " + cmp.Or(lastLine(msg.stderr), msg.err.Error()))
 		}
 	case tea.KeyPressMsg:
 		m.clearSaid()
@@ -450,6 +452,8 @@ func (m *liveStatus) showTask() tea.Cmd {
 		m.say("couldn't show " + id + ": " + err.Error())
 		return nil
 	}
+	// The pager reads the text on stdin, and handOver gives it the terminal
+	// for the rest. Its stderr is kept for the view, to say why it failed.
 	pager := exec.Command("sh", "-c", cmp.Or(os.Getenv("PAGER"), "less"))
 	pager.Stdin = strings.NewReader(text)
 	var stderr strings.Builder
