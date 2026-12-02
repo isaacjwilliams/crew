@@ -344,6 +344,27 @@ func TestFindingReadsItsLabelsAndTheReviewItsStillOpenFrom(t *testing.T) {
 	}
 }
 
+// A finding's severity with its labels reads back as the same finding, so
+// crew show prints it as the Agreed severity line gives it.
+func TestFindingAgreedReadsBackAsTheFinding(t *testing.T) {
+	for want, f := range map[string]Finding{
+		"must fix":                                {Severity: SeverityMustFix},
+		"pre-existing: should fix":                {Severity: SeverityShouldFix, PreExisting: true},
+		"split: held at fix later":                {Severity: SeverityFixLater, Split: true},
+		"split: held at pre-existing: should fix": {Severity: SeverityShouldFix, Split: true, PreExisting: true},
+		"flipped: must fix":                       {Severity: SeverityMustFix, Flipped: true},
+	} {
+		if got := f.agreed(); got != want {
+			t.Errorf("agreed of %+v = %q, want %q", f, got, want)
+		}
+		var read Finding
+		read.readSeverity(want)
+		if read != f {
+			t.Errorf("readSeverity(%q) = %+v, want %+v", want, read, f)
+		}
+	}
+}
+
 // A severity crew doesn't know is held at neither must fix nor should fix, so a
 // fix at it leaves the review clean, and an outcome crew doesn't know counts as
 // other: neither a fix nor one left for the user.
