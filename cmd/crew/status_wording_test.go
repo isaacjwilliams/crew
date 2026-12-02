@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/lipgloss/v2"
 )
@@ -297,5 +298,15 @@ func TestNoTwoSignsLookAlike(t *testing.T) {
 	})
 	if len(signs) < 16 {
 		t.Fatalf("found %d signs in status_wording.go: %v", len(signs), signs)
+	}
+}
+
+func TestAgo(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		0: "just now", 59 * time.Second: "just now", time.Minute: "1m ago", 4 * time.Minute: "4m ago", 3 * time.Hour: "3h ago",
+	} {
+		if got := ago(d); got != want {
+			t.Errorf("ago(%v) = %q, want %q", d, got, want)
+		}
 	}
 }
