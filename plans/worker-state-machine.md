@@ -42,7 +42,7 @@ claude -p --output-format json --json-schema '<the result type's schema>' \
 
 1. takes the task's driver lock (`flock` on a file per task outside the ledger, as `takeLock` does, so only one driver runs a task), and writes its pid into the lock file. Like every crew lock it's close-on-exec (`lock.go`), so no process the driver starts holds it: a held lock means the driver is alive, and the pid in the file is the driver's;
 2. reads the task's step from its records, and asks the step what it needs: a check of crew's own, or a call;
-3. for a call: writes the `called` record and commits, starts `claude -p` in a process group of its own with stdout to `runs/<task>/<call>.json` in a new `runs/` folder in the home, gitignored like `logs/`, in the task's worktree, and waits for it, reading the ledger every 30 seconds for a pause, an abandon or a merge;
+3. for a call: writes the `called` record and commits, starts `claude -p` in a session of its own (`Setsid`, as `crew push --soon` starts itself), so the call is its own process group and has no terminal, with stdout to `runs/<task>/<call>.json` in a new `runs/` folder in the home, gitignored like `logs/`, in the task's worktree, and waits for it, reading the ledger every 30 seconds for a pause, an abandon or a merge;
 4. reads the return, makes crew's checks, does the step's own work (post the replies, open the PR), then makes the move: `call_ended`, the records the step's work wrote and the next `stepped` record, in one commit (item 13's "a transition is one write");
 5. carries on with the next step until the task waits on someone outside crew (the user, the lead, a parent task, CI), then exits.
 
@@ -383,7 +383,7 @@ Each move is tested in Go on the tools seam (item 22), with no real model sessio
 - **The moves themselves** are pure: one table test in `worker/moves_test.go`, a row per move, asserts the step each returns, including what `Then` carries.
 - **The driver** is tested a move at a time, with `newTestCrew` on a real git repo and a temp ledger. `fakeClaude` already records every `-p` run in `Prints`; it grows a queue of returns keyed by the step's name, so a test says "the `exhaling` call returns this". The test asserts the call's arguments (fresh or resumed, which session, which model and schema), the `called`, `call_ended` and `stepped` records written, and what crew did on GitHub through `fakeGH` (a reply posted, the PR opened, the PR marked ready). One test starts from a task M1 brought in at `WithUser`, with its PR open and no `opening-pr` record: an evidence rerun goes straight to `HandingOver`. Another adopts a task whose `--bg` session is still busy after its hand-over: the driver makes no call and writes nothing until the session is idle, then stops its job.
 - **crew's own steps** (`CheckingSize`, `MergingBase`, `Restacking`, `HandingOver`) run on real git: a branch over the limit, a base that merges cleanly, one that conflicts, a third refused hand-over that asks the lead from the refusal's step and starts no call.
-- **Stops partway** have a test each: a run file with no return (the call died); no return and a free lock, with the call still running in the worktree (its driver died), including while the project is paused; and a return but no `call_ended`, before and after the step's work on GitHub (crew died). Each asserts the move is made once, and no second call starts while the first is alive.
+- **Stops partway** have a test each: a run file with no return (the call died); no return and a free lock, with the call still running in the worktree (its driver died), including while the project is paused, and with a call that won't stop, which starts no second call; and a return but no `call_ended`, before and after the step's work on GitHub (crew died). Each asserts the move is made once, and no second call starts while the first is alive.
 
 A driver test would read like this; `taskAt`, `Returns`, `drive` and the two asserts are helpers the machine's first item adds:
 
@@ -562,7 +562,7 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | a pause | `pause` → `markPaused` (busy sessions `interrupted`), `waitForTurnsToEnd`, then `stopSessions` → `stopJobs`; with `--force`, no wait, and `endBackgroundWork` | drivers start no call while the mark is there; a running call gets `WRAP_UP_SECONDS` (none with `--force`), then its driver, which reads the pause mark while it waits, ends it (SIGTERM to the call's process group). A call whose driver died is ended by the next driver, which a pause doesn't stop from doing that (see [Stops partway](#stops-partway)). Its `call_ended` says `cut_short` |
 | the pause hook | `pauseHook`, a PostToolUse hook in worker settings | stays, only to tell a running call to wrap up. It no longer marks anything: see [Other hooks](#other-hooks) |
 | the `interrupted` key | `pauseHook` sets it through `markInterrupted`; `markPaused` and `stopSessions` set it too | goes: `call_ended` with `cut_short` replaces it |
-| stand-down and host down | `standDown`, `hostDown` → `stopCrewJobs` | stop every driver on this host (SIGTERM to the pid in each held lock's file), and each driver ends its call first; then end each call whose driver had died, as the next driver would. Each call's `call_ended` says `cut_short`. The host that takes over sees calls named for another host, and runs them again fresh |
+| stand-down and host down | `standDown`, `hostDown` → `stopCrewJobs` | stop every driver on this host (SIGTERM to the pid in each held lock's file), and each driver ends its call first; then end each call whose driver had died, as the next driver would. A call that won't stop fails the stand-down before the services go off, so the next tick tries again, as `standDown` does today. Each call's `call_ended` says `cut_short`. The host that takes over sees calls named for another host, and runs them again fresh |
 | a session refused because it's busy | `closeSession` | the driver lock: one call per task at a time |
 | the old job removed when a fresh one starts | `launchSession` → `removeSession` | goes: `-p` leaves no job to remove |
 | cleanup of a merged or done task | `crew cleanup` → `removeSession`, then the worktree | the worktree and the task's run files go; there's no job to stop |
@@ -805,7 +805,7 @@ The driver commits twice for each call: `called`, before the process starts; the
 |---|---|---|
 | a return in the run file | the call ended; crew stopped before it committed the move | reads it and makes the move, work and all |
 | no return, the driver lock held | the call is running, and its driver waits for it | nothing |
-| no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends what still runs in the task's worktree with `stopProcessesIn`, as `pause --force` and `crew cleanup` do: it finds the call by its working directory, so it needs no pid. Then `call_ended` `cut_short`; the step's call runs again, resuming the same session with "your last call was cut short; carry on from the branch and the task file" |
+| no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends what still runs in the task's worktree with `stopProcessesIn`, as `pause --force` and `crew cleanup` do: it finds the call by its working directory (L11), so it needs no pid, and the call has no terminal for it to skip. `stopProcessesIn` grows a result: what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `cut_short`; the step's call runs again, resuming the same session with "your last call was cut short; carry on from the branch and the task file" |
 | `is_error` with a usage limit | the call hit a limit | `call_ended` `failed`, with the time the limit lifts if the return says it; no call starts for the project until then |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 
@@ -844,7 +844,7 @@ The goal's items in dispatch order. It waits on goal 002, whose records (rounds,
 | # | Item | Objective | Size | Migrations |
 |---|---|---|---|---|
 | 1 | Clean restacks by crew | a clean restack or retarget runs no model session: crew rebases, pushes with the lease, retargets and sets `base`. A conflict still starts today's fresh Sonnet restack session (167, review-plan item 5) | ~600 | none: `restack_sent` and `retarget_sent` keep their meaning |
-| 2 | Spike: `claude -p` for worker calls | run L1 to L5 below, one real call each, and say whether the call runner works as designed | no PR | none |
+| 2 | Spike: `claude -p` for worker calls | run L1 to L5 and L11 below, one real call each, and say whether the call runner works as designed | no PR | none |
 | 3 | The call runner | crew runs an agent call with `claude -p`, a schema made from a Go type, a run file, and `called` and `call_ended` records. A restack's conflict is its first call, a fresh Sonnet call that isn't the worker's session, so the fresh pick-up after a restack goes | ~700 | none: new records, written and read by the same code |
 | 4 | Steps on record | the `worker` package's step types, their names and `load`; today's commands write a `stepped` record where they already know the step (dispatch, ask, hand-over, followup, restack), and `crew status` shows the step and since when (220) | ~900 | M1: give each task in flight a `stepped` record from its status history |
 | 5 | Costs per step | `crew costs` and `crew stats` group `call_ended` usage by step (076, 075) | ~400 | none |
@@ -961,8 +961,9 @@ So the old path lives for two releases, R3 and R4, with an end date: R5's migrat
 | L8: skills (`/pr-review`, `/simplify`, `/security-review`) run in `-p`, and whether `-p`'s `usage` and `total_cost_usd` include subagents | to check live |
 | L9: SIGTERM to a `-p` run leaves its transcript resumable | to check live |
 | L10: what a `-p` run returns at a usage limit | to check live |
+| L11: a `claude -p` process keeps the worktree as its own working directory whatever its Bash tool `cd`s to, so `stopProcessesIn` finds it | to check live |
 
-L1 to L5 decide whether the design works as written; the goal's item 2 is a spike that runs them, one real call each. L6 to L10 change details (attach, the pause, retries).
+L1 to L5 and L11 decide whether the design works as written; the goal's item 2 is a spike that runs them, one real call each. L6 to L10 change details (attach, the pause, retries).
 
 ## Measurements
 
