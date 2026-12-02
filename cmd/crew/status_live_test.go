@@ -3057,6 +3057,26 @@ func TestLiveStatusLeavesTheTickOutWhenItCantReadTheTimer(t *testing.T) {
 	}
 }
 
+func TestJobIsOverdueOnceItRunsPastItsNextStart(t *testing.T) {
+	started := tenOClock
+	cases := []struct {
+		name    string
+		running bool
+		at      time.Time
+		want    bool
+	}{
+		{"running, before its next start", true, started.Add(14 * time.Second), false},
+		{"running, at its next start", true, started.Add(15 * time.Second), true},
+		{"done, long after", false, started.Add(time.Hour), false},
+	}
+	for _, tc := range cases {
+		j := job{every: 15 * time.Second, running: tc.running, last: started}
+		if got := j.overdue(tc.at); got != tc.want {
+			t.Errorf("%s, overdue is %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestLiveStatusLeavesTheTickOutWhileAReadOfTheTimerHangs(t *testing.T) {
 	hang := make(chan struct{})
 	defer close(hang)
