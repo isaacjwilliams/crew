@@ -419,10 +419,10 @@ It reads the ledger, and for reverts the default branch in the project's clone, 
 ### What each step cost
 
 ```sh
-crew costs         # the last 7 days (--from YYYY-MM-DD, --to YYYY-MM-DD; both days included)
+crew costs         # the last 7 days (--from YYYY-MM-DD, --to YYYY-MM-DD; both days included; --project P for one project)
 ```
 
-What each step of crew's process cost over those days, at Anthropic's API rates, read from this machine's Claude Code transcripts for every project, and what each step costs a task. Run it on the weeks before and after a change to see whether a step got cheaper.
+What each step of crew's process cost over those days, at Anthropic's API rates, read from this machine's Claude Code transcripts for every project, and what each step costs a task. With `--project P` it counts only what belongs to P: its tasks, goal leads, gardener and review eval, and the sessions of leads started for P alone (`crew lead --project P`, named `lead-P`) and their agents. It then says how much it left out because it's no one project's: leads for every project, lead sessions with no project in their name, and sessions outside crew. A brief review counts toward its task's project, whichever lead ran it. A bare `crew costs` always reports every project, even where `CREW_PROJECT` or the repo you're in names one. Run it on the weeks before and after a change to see whether a step got cheaper.
 
 ```
                                                       median

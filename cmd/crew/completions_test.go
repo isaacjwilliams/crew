@@ -104,3 +104,10 @@ func TestEveryCommandHasItsFishCompletionsFile(t *testing.T) {
 		}
 	}
 }
+
+// crew costs offers --project, like crew stats.
+func TestFishCompletesCostsProject(t *testing.T) {
+	if got := fishCompletes(t, "crew costs --"); !slices.Contains(got, "--project") {
+		t.Errorf("crew costs -- offers %q, want it to offer --project", got)
+	}
+}

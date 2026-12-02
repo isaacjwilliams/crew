@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -180,9 +182,9 @@ func TestCostsChargeEachAgentToItsStep(t *testing.T) {
 	subagent("-crew-lead", "unnamed-brief", "brief-reviewer", "t17", "Review the brief I pasted.", 26)
 
 	ts, err := scanTranscripts(dir, map[string]owner{
-		task:              {stepWorker, "p/001-a"},
+		task:              {stepWorker, "p/001-a", "p"},
 		"-crew-lead":      {step: stepLead},
-		"-work-p-_goal-g": {step: stepGoalLead},
+		"-work-p-_goal-g": {step: stepGoalLead, project: "p"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -192,23 +194,23 @@ func TestCostsChargeEachAgentToItsStep(t *testing.T) {
 		got[c.usage.Output] = c.owner
 	}
 	for output, want := range map[int]owner{
-		1:  {stepWorker, "p/001-a"},
-		10: {"general-purpose", "p/001-a"},
-		11: {stepExhale, "p/001-a"},
-		12: {stepExhale, "p/001-a"},
-		13: {"general-purpose", "p/001-a"},
-		14: {stepSecurityReview, "p/001-a"},
-		15: {stepPrePRReview, "p/001-a"},
-		16: {stepAutomatedReview, "p/001-a"},
-		17: {"Explore", "p/001-a"},
-		18: {"unnamed agent", "p/001-a"},
-		19: {"test-review", "p/001-a"},
-		20: {stepBriefReview, "p/001-a"},
+		1:  {stepWorker, "p/001-a", "p"},
+		10: {"general-purpose", "p/001-a", "p"},
+		11: {stepExhale, "p/001-a", "p"},
+		12: {stepExhale, "p/001-a", "p"},
+		13: {"general-purpose", "p/001-a", "p"},
+		14: {stepSecurityReview, "p/001-a", "p"},
+		15: {stepPrePRReview, "p/001-a", "p"},
+		16: {stepAutomatedReview, "p/001-a", "p"},
+		17: {"Explore", "p/001-a", "p"},
+		18: {"unnamed agent", "p/001-a", "p"},
+		19: {"test-review", "p/001-a", "p"},
+		20: {stepBriefReview, "p/001-a", "p"},
 		21: {step: stepLeadAgents},
-		22: {stepBriefReview, "p/002-b"},
+		22: {stepBriefReview, "p/002-b", "p"},
 		23: {step: stepOther},
-		24: {stepExhale, "p/001-a"},
-		25: {step: stepGoalLeadAgents},
+		24: {stepExhale, "p/001-a", "p"},
+		25: {step: stepGoalLeadAgents, project: "p"},
 		26: {step: stepBriefReview},
 	} {
 		if got[output] != want {
@@ -320,7 +322,7 @@ func migratedFinish(t *testing.T, id, created, merged string) Task {
 // task's status history.
 func costs(t *testing.T, ts transcripts, tasks map[string]Task, elsewhere []tenure, from, to time.Time) costReport {
 	t.Helper()
-	r, err := costsIn(ts, tasks, elsewhere, from, to)
+	r, err := costsIn(ts, tasks, elsewhere, "", from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +378,7 @@ func TestCostsMedianOverTasksThatFinishedInTheRange(t *testing.T) {
 	}
 	owners := map[string]owner{"-crew-lead": {step: stepLead}, "-work-p-_goal-g": {step: stepGoalLead}}
 	for id := range tasks {
-		owners["-work-"+strings.Replace(id, "/", "-", 1)] = owner{stepWorker, id}
+		owners["-work-"+strings.Replace(id, "/", "-", 1)] = owner{stepWorker, id, "p"}
 	}
 	ts, err := scanTranscripts(dir, owners)
 	if err != nil {
@@ -455,8 +457,8 @@ func TestCostsLeaveOutTasksBegunBeforeTheTranscriptsAreComplete(t *testing.T) {
 			}
 			ts, err := scanTranscripts(dir, map[string]owner{
 				"-crew-lead":    {step: stepLead},
-				"-work-p-whole": {stepWorker, "p/whole"},
-				"-work-p-early": {stepWorker, "p/early"},
+				"-work-p-whole": {stepWorker, "p/whole", "p"},
+				"-work-p-early": {stepWorker, "p/early", "p"},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -485,7 +487,7 @@ func TestCostsLeaveOutTasksBegunBeforeTheTranscriptsAreComplete(t *testing.T) {
 func TestCostsLeaveOutTasksUnderWayWhileAnotherMachineRanTheCrew(t *testing.T) {
 	at := func(s string) time.Time { return costsDay(t, s) }
 	spent := func(task string, dollars float64) *charge {
-		return &charge{owner{stepWorker, task}, &message{"claude-opus-5-5", at("2026-11-18 09:00"), claudeUsage{Output: int(dollars * 50_000)}}}
+		return &charge{owner{stepWorker, task, "p"}, &message{"claude-opus-5-5", at("2026-11-18 09:00"), claudeUsage{Output: int(dollars * 50_000)}}}
 	}
 	tasks := map[string]Task{
 		"p/whole":      finishedTask(t, "whole", "2026-11-13 10:00", "2026-11-18 12:00"),
@@ -519,7 +521,7 @@ func TestCostsLeaveOutTasksUnderWayWhileAnotherMachineRanTheCrew(t *testing.T) {
 func TestCostsLeaveOutTasksWhoseCostIsUnknown(t *testing.T) {
 	at := func(s string) time.Time { return costsDay(t, s) }
 	spent := func(task, model string) *charge {
-		return &charge{owner{stepWorker, task}, &message{model, at("2026-11-18 09:00"), claudeUsage{Output: 500_000}}}
+		return &charge{owner{stepWorker, task, "p"}, &message{model, at("2026-11-18 09:00"), claudeUsage{Output: 500_000}}}
 	}
 	tasks := map[string]Task{
 		"p/rated":   finishedTask(t, "rated", "2026-11-13 10:00", "2026-11-18 12:00"),
@@ -561,7 +563,7 @@ func TestCostsTimeAFinishAroundAnotherMachinesTenureByItsClock(t *testing.T) {
 		{"migrated", migratedFinish(t, "west", "2026-11-13 10:00", "2026-11-18 06:30"), true},
 	} {
 		ts := transcripts{completeFrom: at("2026-11-01 09:00"), charges: []*charge{
-			{owner{stepWorker, "p/west"}, &message{"claude-opus-5-5", at("2026-11-17 09:00"), claudeUsage{Output: 500_000}}},
+			{owner{stepWorker, "p/west", "p"}, &message{"claude-opus-5-5", at("2026-11-17 09:00"), claudeUsage{Output: 500_000}}},
 		}}
 		var out strings.Builder
 		costs(t, ts, map[string]Task{"p/west": c.task}, elsewhere, at("2026-11-16 00:00"), at("2026-11-22 00:00")).print(&out)
@@ -581,7 +583,7 @@ func TestCostsKeepATaskThatFinishedBeforeAnotherMachineTookOver(t *testing.T) {
 	at := func(s string) time.Time { return costsDay(t, s) }
 	tasks := map[string]Task{"p/a": migratedFinish(t, "a", "2026-11-13 10:00", "2026-11-18 10:00")}
 	ts := transcripts{completeFrom: at("2026-11-01 09:00"), charges: []*charge{
-		{owner{stepWorker, "p/a"}, &message{"claude-opus-5-5", at("2026-11-17 09:00"), claudeUsage{Output: 500_000}}},
+		{owner{stepWorker, "p/a", "p"}, &message{"claude-opus-5-5", at("2026-11-17 09:00"), claudeUsage{Output: 500_000}}},
 	}}
 	elsewhere := []tenure{{holder: "laptop", from: at("2026-11-18 12:00")}}
 	var out strings.Builder
@@ -598,7 +600,7 @@ func TestCostsRefuseBeforeCrewMigrate(t *testing.T) {
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
 		t.Fatal(err)
 	}
-	_, err := costsIn(transcripts{}, map[string]Task{"p/a": task}, nil, costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
+	_, err := costsIn(transcripts{}, map[string]Task{"p/a": task}, nil, "", costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
 	if want := "p/a: p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
 		t.Errorf("costs before crew migrate = %v, want %q", err, want)
 	}
@@ -618,5 +620,210 @@ func TestTranscriptFolderCutsAndHashesWhatPassesTwoHundredCharacters(t *testing.
 		if got := transcriptFolder(tc.dir); got != tc.want {
 			t.Errorf("%s: transcriptFolder = %q; want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// costsFixture is two projects, p and q, each with a task that merged on
+// 2026-11-18, and the sessions that spent $1 to $30 on them, at Opus's rates:
+//
+//	p's worker $10, and a brief review of p's task from the lead for all projects $1
+//	q's worker $30, and a brief review of q's task from p's lead $2
+//	p's lead (named lead-p, then renamed) $5, and its general-purpose agent $3
+//	the lead for all projects $7, an untitled lead session $4, a session outside crew $11
+//
+// It returns the crew home, with the range the spend is in as arguments to
+// crew costs.
+func costsFixture(t *testing.T) (testCrew, []string) {
+	t.Helper()
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL=git\n", "projects", "q", "project.env")
+	at := func(s string) time.Time { return costsDay(t, s) }
+	sent := at("2026-11-18 09:00")
+	text := `{"type":"text"}`
+	transcripts := claudeTranscripts()
+	for project, task := range map[string]string{"p": "001-a", "q": "001-b"} {
+		if err := writeLedgerFormat(f.path("projects", project)); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, f.Crew, "---\nstatus: merged\ncreated: "+at("2026-11-10 08:00").Format(time.RFC3339)+"\n---\n## Log\n",
+			"projects", project, "tasks", task+".md")
+		recordStatus(t, Task{Doc{f.path("projects", project, "tasks", task+".md")}}, Merged, at("2026-11-18 12:00"))
+	}
+	workers := map[string]float64{"p": 10, "q": 30}
+	for project, task := range map[string]string{"p": "001-a", "q": "001-b"} {
+		writeTranscript(t, transcripts, transcriptFolder(filepath.Join(f.work, project, task))+"/s.jsonl",
+			dollarsLine("worker-"+project, sent, workers[project], text))
+	}
+	lead := transcriptFolder(f.path("lead"))
+	title := func(name string) string { return `{"type":"custom-title","customTitle":"` + name + `"}` + "\n" }
+	writeTranscript(t, transcripts, lead+"/p-lead.jsonl", title("lead-p"), title("renamed"), dollarsLine("p-lead", sent, 5, text))
+	writeTranscript(t, transcripts, lead+"/all-leads.jsonl", title("lead"), dollarsLine("all-leads", sent, 7, text))
+	writeTranscript(t, transcripts, lead+"/untitled.jsonl", dollarsLine("untitled", sent, 4, text))
+	subagent := func(session, id, agentType, prompt string, dollars float64) {
+		path := lead + "/" + session + "/subagents/agent-" + id
+		writeTranscript(t, transcripts, path+".meta.json", fmt.Sprintf(`{"agentType":%q}`, agentType))
+		writeTranscript(t, transcripts, path+".jsonl",
+			fmt.Sprintf(`{"type":"user","message":{"role":"user","content":%q}}`+"\n", prompt),
+			dollarsLine(id, sent, dollars, text))
+	}
+	subagent("p-lead", "helper", "general-purpose", "Find it.", 3)
+	subagent("all-leads", "brief-p", "brief-reviewer", "/home/u/crew/projects/p/tasks/001-a.md", 1)
+	subagent("p-lead", "brief-q", "brief-reviewer", "/home/u/crew/projects/q/tasks/001-b.md", 2)
+	writeTranscript(t, transcripts, "-home-u-elsewhere/s.jsonl", dollarsLine("elsewhere", sent, 11, text))
+	// Every session was last written before the tasks began.
+	filepath.WalkDir(transcripts, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			os.Chtimes(path, at("2026-11-01 09:00"), at("2026-11-01 09:00"))
+		}
+		return nil
+	})
+	return f, []string{"--from", "2026-11-16", "--to", "2026-11-22"}
+}
+
+// crew costs --project P reports P's spend alone and says how much it left out
+// as no project's. The rules that decide whose spend each message is are tested
+// where they're kept: transcriptOwners, scanTranscripts and costsIn.
+func TestCostsForAProjectReportsItsSpendAndWhatItLeftOut(t *testing.T) {
+	c, dates := costsFixture(t)
+	got := crewPrints(t, c.Crew, append([]string{"costs", "--project", "p"}, dates...)...)
+	for _, want := range []string{
+		"Only project p's:",
+		`All +\$19 +100% +1 +\$11\n`,
+		`Left out, as it's no one project's: \$22,`,
+	} {
+		if !regexp.MustCompile(want).MatchString(got) {
+			t.Errorf("report:\n%s\nwant it to match %s", got, want)
+		}
+	}
+}
+
+// The folders of a project's gardener, review eval, goal leads and tasks are
+// owned by it, and the lead's folder by no project: a lead's sessions belong to
+// a project by their names.
+func TestTranscriptOwnersBelongToTheirProject(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t)
+	writeFile(t, f.Crew, "---\nstatus: working\n---\n", "projects", "p", "goals", "001-g.md")
+	owners, _, err := f.transcriptOwners()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for folder, want := range map[string]owner{
+		transcriptFolder(filepath.Join(f.work, "p", "_gardener")):   {step: stepGardener, project: "p"},
+		transcriptFolder(filepath.Join(f.work, "p", "_eval")):       {step: stepReviewEval, project: "p"},
+		transcriptFolder(filepath.Join(f.work, "p", "_goal-001-g")): {step: stepGoalLead, project: "p"},
+		transcriptFolder(filepath.Join(f.work, "p", testTask)):      {stepWorker, "p/" + testTask, "p"},
+		transcriptFolder(f.path("lead")):                            {step: stepLead},
+	} {
+		if got := owners[folder]; got != want {
+			t.Errorf("%s is owned by %+v; want %+v", folder, got, want)
+		}
+	}
+}
+
+// A lead's session belongs to the project in its first name, "lead-<project>",
+// and its agents with it. A lead for every project, a session with no name and
+// one outside crew belong to none. A brief review belongs to its task's
+// project, wherever it ran, and to its session's when its prompt names no task.
+func TestCostsChargeALeadsSpendToTheProjectInItsName(t *testing.T) {
+	dir := t.TempDir()
+	at := costsDay(t, "2026-11-18 10:00")
+	text := `{"type":"text"}`
+	title := func(name string) string { return `{"type":"custom-title","customTitle":"` + name + `"}` + "\n" }
+	// Each message's output tokens say which session it's from.
+	writeTranscript(t, dir, "-crew-lead/p.jsonl", title("lead-p"), title("renamed"), assistantLine("m1", "claude-opus-5-5", at, 1, text))
+	writeTranscript(t, dir, "-crew-lead/all.jsonl", title("lead"), assistantLine("m2", "claude-opus-5-5", at, 2, text))
+	writeTranscript(t, dir, "-crew-lead/untitled.jsonl", assistantLine("m3", "claude-opus-5-5", at, 3, text))
+	subagent := func(id, agentType, prompt string, output int) {
+		path := "-crew-lead/p/subagents/agent-" + id
+		writeTranscript(t, dir, path+".meta.json", fmt.Sprintf(`{"agentType":%q}`, agentType))
+		writeTranscript(t, dir, path+".jsonl",
+			fmt.Sprintf(`{"type":"user","message":{"role":"user","content":%q}}`+"\n", prompt),
+			assistantLine(id, "claude-opus-5-5", at, output, text))
+	}
+	subagent("helper", "general-purpose", "Find it.", 4)
+	subagent("brief-q", "brief-reviewer", "/home/u/crew/projects/q/tasks/001-b.md", 5)
+	subagent("brief-none", "brief-reviewer", "Review the brief I pasted.", 6)
+	writeTranscript(t, dir, "-elsewhere/s.jsonl", assistantLine("m7", "claude-opus-5-5", at, 7, text))
+
+	ts, err := scanTranscripts(dir, map[string]owner{"-crew-lead": {step: stepLead}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int]string{}
+	for _, c := range ts.charges {
+		got[c.usage.Output] = c.project
+	}
+	want := map[int]string{1: "p", 2: "", 3: "", 4: "p", 5: "q", 6: "p", 7: ""}
+	if !maps.Equal(got, want) {
+		t.Errorf("the project of each message, by its output tokens, is %v; want %v", got, want)
+	}
+}
+
+// With a project, costsIn counts what belongs to it and the tasks of it,
+// leaves another project's spend out unmentioned, and totals the spend that's
+// no project's apart from what it counts, with the tokens it couldn't price.
+func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T) {
+	at := costsDay(t, "2026-11-18 10:00")
+	sent := func(project, task, model string, output int) *charge {
+		return &charge{owner{step: stepWorker, task: task, project: project}, &message{model, at, claudeUsage{Output: output}}}
+	}
+	ts := transcripts{completeFrom: costsDay(t, "2026-11-01 09:00"), charges: []*charge{
+		sent("p", "p/a", "claude-opus-5-5", 500_000),   // $10
+		sent("q", "q/b", "claude-opus-5-5", 1_500_000), // $30, another project's
+		sent("", "", "claude-opus-5-5", 250_000),       // $5, no project's
+		sent("", "", "claude-mystery-1", 4_000),        // no project's, no rate
+	}}
+	tasks := map[string]Task{
+		"p/a": finishedTask(t, "a", "2026-11-10 08:00", "2026-11-18 12:00"),
+		"q/b": finishedTask(t, "b", "2026-11-10 08:00", "2026-11-18 12:00"),
+	}
+	r, err := costsIn(ts, tasks, nil, "p", costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.total != 10 || r.noProject != 5 || r.noProjectUnpriced["claude-mystery-1"] != 4_000 || len(r.taskTotals) != 1 {
+		t.Errorf("total %v, left out %v and unpriced %v, %d tasks; want 10, 5, 4000 of claude-mystery-1 and 1",
+			r.total, r.noProject, r.noProjectUnpriced, len(r.taskTotals))
+	}
+	var out strings.Builder
+	r.print(&out)
+	if want := "$5.00, from leads for every project"; !strings.Contains(out.String(), want) ||
+		!strings.Contains(out.String(), "Not priced there, as there's no rate for it: claude-mystery-1, 4,000 tokens.") {
+		t.Errorf("report:\n%s\nwant it to say %q and how many tokens it couldn't price", out.String(), want)
+	}
+}
+
+// Without --project, crew costs reports every project, whatever project
+// CREW_PROJECT names or the directory it runs in belongs to: those only default
+// the commands that work on one project.
+func TestCostsWithoutAProjectCountEveryProjectWherever(t *testing.T) {
+	c, dates := costsFixture(t)
+	t.Setenv("CREW_PROJECT", "")
+	everywhere := crewPrints(t, c.Crew, append([]string{"costs"}, dates...)...)
+	if !regexp.MustCompile(`All +\$73 `).MatchString(everywhere) || strings.Contains(everywhere, "Left out, as it's no one project's") {
+		t.Fatalf("a bare crew costs doesn't report all $73 of spend:\n%s", everywhere)
+	}
+	t.Setenv("CREW_PROJECT", "p")
+	if got := crewPrints(t, c.Crew, append([]string{"costs"}, dates...)...); got != everywhere {
+		t.Errorf("with CREW_PROJECT set, the report is:\n%s\nwant:\n%s", got, everywhere)
+	}
+	t.Setenv("CREW_PROJECT", "")
+	// A repo with no origin is named for its directory, so this one is project p's.
+	repo := filepath.Join(t.TempDir(), "p")
+	runIn(t, filepath.Dir(repo), "git", "init", "-q", repo)
+	if project, ok := c.projectFromDir(repo); !ok || project != "p" {
+		t.Fatalf("the repo at %s is project %q, %v; the check needs it to be p's", repo, project, ok)
+	}
+	t.Chdir(repo)
+	if got := crewPrints(t, c.Crew, append([]string{"costs"}, dates...)...); got != everywhere {
+		t.Errorf("run in a project's repo, the report is:\n%s\nwant:\n%s", got, everywhere)
+	}
+}
+
+func TestCostsRefuseAnUnknownProject(t *testing.T) {
+	c, _ := costsFixture(t)
+	if _, err := runCrew(t, c.Crew, "costs", "--project", "nope"); err == nil || !strings.Contains(err.Error(), "unknown project 'nope'") {
+		t.Errorf("crew costs --project nope: %v; want it to name the unknown project", err)
 	}
 }

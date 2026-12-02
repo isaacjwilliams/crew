@@ -174,6 +174,7 @@ type transcriptLine struct {
 	UUID        string
 	Timestamp   time.Time
 	Effort      string
+	CustomTitle string // a custom-title line's: the name the session was given
 	Entrypoint  string // how the session was run: "cli" for claude, "sdk-cli" for claude -p
 	IsSidechain bool   // a subagent's line, where a session's own transcript holds one
 	// A tool's result as Claude Code read it, beside the message's own result block.

@@ -34,6 +34,10 @@ started (always exits 0)`,
 	})
 }
 
+// leadNamePrefix starts the name of a lead for one project, "lead-<project>".
+// crew costs reads it back from the transcript to tell whose spend a lead's is.
+const leadNamePrefix = "lead-"
+
 // crew lead [--project P] [claude options] ["<request>"]: talk to the lead. Every
 // run starts a new session; the ledger, not the conversation, carries state
 // between them. `lead -c` continues the most recent lead conversation, and
@@ -61,7 +65,7 @@ func cmdLead(c *Crew, args []string) error {
 	c.syncMCP()
 	name, sessionProject := "lead", allProjects
 	if proj != "" {
-		name, sessionProject = "lead-"+proj, proj
+		name, sessionProject = leadNamePrefix+proj, proj
 	}
 	flags, err := c.leadFlags(proj)
 	if err != nil {
