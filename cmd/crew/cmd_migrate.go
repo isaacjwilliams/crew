@@ -194,8 +194,10 @@ func cmdMigrate(c *Crew, args []string) error {
 			// Without a clone here, no commit the evidence names can be found,
 			// so it all stays prose, which the counts below say.
 			repo := ""
-			if p, err := c.loadProject(p); err == nil {
-				repo = p.Repo()
+			if project, err := c.loadProject(p); err == nil {
+				repo = project.Repo()
+			} else {
+				warn("%v", err)
 			}
 			var moved evidenceMoved
 			for _, t := range c.tasks(p) {
@@ -609,11 +611,10 @@ func migrateEvidence(t Task, repo string) (evidenceMoved, error) {
 		add(&CriterionEvidence{Criterion: n, Commit: commit, Ran: notRunSign(item.Text) == "", Shows: strings.TrimSpace(item.Text)}, time.Time{})
 		moved.criteria++
 	}
-	if review, ok := t.securityReviewEntry(); ok {
-		if _, has := securityReviewRecord(records); !has {
-			add(&SecurityReview{Findings: strings.TrimSpace(review.body())}, firstChangeIn(statusHistory(records), PROpen))
-			moved.reviews++
-		}
+	_, reviewed := securityReviewRecord(records)
+	if review, ok := t.securityReviewEntry(); ok && !reviewed {
+		add(&SecurityReview{Findings: strings.TrimSpace(review.body())}, firstChangeIn(statusHistory(records), PROpen))
+		moved.reviews++
 	}
 	if len(added) == 0 {
 		return moved, nil
