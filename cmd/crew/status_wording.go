@@ -12,6 +12,7 @@ import (
 	"image/color"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 )
@@ -92,6 +93,15 @@ func joinNotes(notes []wording) wording {
 		}
 	}
 	return wording{strings.Join(texts(notes), "  "), strings.Join(lives, " ")}
+}
+
+// ago is how long ago something happened, as a person needs it: "just now"
+// within the minute, then "4m ago", "3h ago" or "2d ago".
+func ago(d time.Duration) string {
+	if d < time.Minute {
+		return "just now"
+	}
+	return roughly(d) + " ago"
 }
 
 // questionsNote is a note on a task's open questions, which are the user's to
