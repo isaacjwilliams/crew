@@ -258,7 +258,19 @@ const (
 // it, which a high-risk task needs before its hand-over. The entry isn't
 // numbered, so it's no criterion's evidence.
 func (t Task) SecurityReviewed() bool {
-	return slices.ContainsFunc(t.evidenceEntries(), func(e evidenceEntry) bool { return e.heading == securityReview })
+	_, ok := t.securityReviewEntry()
+	return ok
+}
+
+// securityReviewEntry is the last securityReview entry under ## Evidence with
+// something under it, if there is one.
+func (t Task) securityReviewEntry() (entry evidenceEntry, ok bool) {
+	for _, e := range t.evidenceEntries() {
+		if e.heading == securityReview {
+			entry, ok = e, true
+		}
+	}
+	return entry, ok
 }
 
 // AwaitsSecurityReview: the task is high risk and its security review isn't

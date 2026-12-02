@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -61,6 +62,10 @@ runs it`,
 //
 // Format 8 records each task's nudges and followups from its Log, a record
 // for each, at its line's time (migrateNudges). It leaves the Log as it is.
+//
+// Format 9 records each task's evidence and security review from the prose
+// under its ## Evidence, as crew hand-over reads them there (migrateEvidence).
+// It leaves the prose as it is.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -184,6 +189,26 @@ func cmdMigrate(c *Crew, args []string) error {
 				}
 			}
 			fmt.Printf("%s: recorded the nudges and followups of %d task(s) from their Logs\n", p, histories)
+		}
+		if have < 9 {
+			// Without a clone here, no commit the evidence names can be found,
+			// so it all stays prose, which the counts below say.
+			repo := ""
+			if p, err := c.loadProject(p); err == nil {
+				repo = p.Repo()
+			}
+			var moved evidenceMoved
+			for _, t := range c.tasks(p) {
+				m, err := migrateEvidence(t, repo)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				moved = moved.add(m)
+			}
+			fmt.Printf("%s: recorded the evidence of %d criteria and %d security review(s) from ## Evidence\n", p, moved.criteria, moved.reviews)
+			if moved.notInClone > 0 {
+				fmt.Printf("%s: left %d evidence entries as prose only: the commits they name aren't in %s\n", p, moved.notInClone, cmp.Or(repo, "a clone on this machine"))
+			}
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
@@ -517,6 +542,83 @@ func migrateNudges(t Task) (bool, error) {
 		return false, nil
 	}
 	return true, t.AddRecords(added...)
+}
+
+// evidenceMoved counts what migrateEvidence recorded: criteria's evidence and
+// security reviews, and the evidence entries it left as prose only because the
+// commit they name isn't in the project's clone.
+type evidenceMoved struct{ criteria, reviews, notInClone int }
+
+func (m evidenceMoved) add(o evidenceMoved) evidenceMoved {
+	return evidenceMoved{m.criteria + o.criteria, m.reviews + o.reviews, m.notInClone + o.notInClone}
+}
+
+// migrateEvidence records the task's evidence and security review as crew
+// hand-over reads them from the prose under ## Evidence, and never changes the
+// task file.
+//
+// Each acceptance criterion's evidence is the last entry for it that has
+// something under it (Task.Evidence). It's recorded on the commit its heading
+// names, in full as repo has it, with what follows that as what it shows, and
+// as run unless notRunSign reads it as not run. An entry that names no commit
+// stays prose only: hand-over refused it, as it refuses a criterion with no
+// evidence. So does one whose commit repo doesn't have: hand-over couldn't
+// check it either.
+//
+// The last ### Security review entry with something under it is the task's
+// security review, recorded at the task's first hand-over, which it let
+// through, or now for a task not handed over yet.
+//
+// A criterion or a security review that has a record already keeps it, so a
+// second run, after one cut short, records nothing twice, and a record a
+// worker made through crew stands over the prose.
+func migrateEvidence(t Task, repo string) (evidenceMoved, error) {
+	var moved evidenceMoved
+	// Task.Evidence reads a file it can't read as empty.
+	if _, err := t.read(); err != nil {
+		return moved, err
+	}
+	records, err := t.readRecords()
+	if err != nil {
+		return moved, err
+	}
+	recorded := recordedEvidence(records)
+	var added []Record
+	add := func(p Payload, at time.Time) {
+		r := newRecord("crew migrate", records)
+		if !at.IsZero() {
+			r.At = at
+		}
+		r.Payload = p
+		records, added = append(records, r), append(added, r)
+	}
+	evidence := t.Evidence().Within(len(t.AcceptanceCriteria()))
+	for _, n := range slices.Sorted(maps.Keys(evidence)) {
+		item := evidence[n]
+		if _, ok := recorded[n]; ok || item.Commit == "" {
+			continue
+		}
+		commit := ""
+		if repo != "" {
+			commit, _ = git(repo, "rev-parse", "--verify", "--quiet", item.Commit+"^{commit}")
+		}
+		if commit == "" {
+			moved.notInClone++
+			continue
+		}
+		add(&CriterionEvidence{Criterion: n, Commit: commit, Ran: notRunSign(item.Text) == "", Shows: strings.TrimSpace(item.Text)}, time.Time{})
+		moved.criteria++
+	}
+	if review, ok := t.securityReviewEntry(); ok {
+		if _, has := securityReviewRecord(records); !has {
+			add(&SecurityReview{Findings: strings.TrimSpace(review.body())}, firstChangeIn(statusHistory(records), PROpen))
+			moved.reviews++
+		}
+	}
+	if len(added) == 0 {
+		return moved, nil
+	}
+	return moved, t.AddRecords(added...)
 }
 
 // afterStatuses is the time at, moved if need be so that it sorts after the
