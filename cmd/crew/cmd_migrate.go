@@ -191,17 +191,15 @@ func cmdMigrate(c *Crew, args []string) error {
 			fmt.Printf("%s: recorded the nudges and followups of %d task(s) from their Logs\n", p, histories)
 		}
 		if have < 9 {
-			// Without a clone here, no commit the evidence names can be found,
-			// so it all stays prose, which the counts below say.
-			repo := ""
-			if project, err := c.loadProject(p); err == nil {
-				repo = project.Repo()
-			} else {
-				warn("%v", err)
+			// The evidence is recorded on the commits the clone has, so with no
+			// clone the project stays unmigrated until it has one.
+			project, err := c.loadProject(p)
+			if err != nil {
+				return err
 			}
 			var moved evidenceMoved
 			for _, t := range c.tasks(p) {
-				m, err := migrateEvidence(t, repo)
+				m, err := migrateEvidence(t, project.Repo())
 				if err != nil {
 					return fail("%s: %v", t.ID(), err)
 				}
@@ -209,7 +207,7 @@ func cmdMigrate(c *Crew, args []string) error {
 			}
 			fmt.Printf("%s: recorded the evidence of %d criteria and %d security review(s) from ## Evidence\n", p, moved.criteria, moved.reviews)
 			if moved.notInClone > 0 {
-				fmt.Printf("%s: left %d evidence entries as prose only: the commits they name aren't in %s\n", p, moved.notInClone, cmp.Or(repo, "a clone on this machine"))
+				fmt.Printf("%s: left %d evidence entries as prose only: the commits they name aren't in %s\n", p, moved.notInClone, project.Repo())
 			}
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
@@ -601,10 +599,7 @@ func migrateEvidence(t Task, repo string) (evidenceMoved, error) {
 		if _, ok := recorded[n]; ok || item.Commit == "" {
 			continue
 		}
-		commit := ""
-		if repo != "" {
-			commit, _ = git(repo, "rev-parse", "--verify", "--quiet", item.Commit+"^{commit}")
-		}
+		commit, _ := git(repo, "rev-parse", "--verify", "--quiet", item.Commit+"^{commit}")
 		if commit == "" {
 			moved.notInClone++
 			continue

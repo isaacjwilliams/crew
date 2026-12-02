@@ -2271,25 +2271,49 @@ func TestMigrateEvidenceKeepsWhatWasRecorded(t *testing.T) {
 	}
 }
 
-// Evidence whose commit isn't in the project's clone, or that has no clone on
-// this machine, stays prose only: hand-over couldn't check it either. The
-// migration counts it, and records the rest.
+// Evidence whose commit isn't in the project's clone stays prose only:
+// hand-over couldn't check it either. The migration counts it, and records the
+// rest.
 func TestMigrateEvidenceLeavesCommitsTheCloneDoesntHave(t *testing.T) {
 	g := gitRepo{t, t.TempDir()}
 	g.git("init", "-q")
 	head := g.commit("the work", "work.txt", "the work")
-	entries := "### 1. It builds. (on " + head[:7] + ")\nIt builds.\n\n### 2. It runs in CI. (on 0123abc)\nCI is green.\n\n### Security review\nNothing found.\n"
-	for _, c := range []struct {
-		name, repo string
-		want       evidenceMoved
-	}{
-		{"a commit the clone doesn't have", g.repo, evidenceMoved{criteria: 1, reviews: 1, notInClone: 1}},
-		{"no clone", "", evidenceMoved{reviews: 1, notInClone: 2}},
-	} {
-		task := evidenceTask(t, entries)
-		if moved, err := migrateEvidence(task, c.repo); err != nil || moved != c.want {
-			t.Errorf("%s: migrateEvidence = %+v, %v; want %+v", c.name, moved, err, c.want)
-		}
+	task := evidenceTask(t, "### 1. It builds. (on "+head[:7]+")\nIt builds.\n\n### 2. It runs in CI. (on 0123abc)\nCI is green.\n\n### Security review\nNothing found.\n")
+	want := evidenceMoved{criteria: 1, reviews: 1, notInClone: 1}
+	if moved, err := migrateEvidence(task, g.repo); err != nil || moved != want {
+		t.Errorf("migrateEvidence = %+v, %v; want %+v", moved, err, want)
+	}
+}
+
+// A project with no clone on this machine stays unmigrated, since none of the
+// commits its evidence names could be found, and is migrated once it has one.
+func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "---\n---\n## Still to learn\n\n## Decisions\n\n## Log\n", "templates", "task.md")
+	head := gitRepo{t, f.repo}.commit("the work", "work.txt", "the work")
+	task := reportTask(t, f.Crew, "p", "001-a", false, "status: working")
+	task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works. (on "+head[:7]+")\nRan it: it works.\n\n")
+	writeFile(t, f.Crew, fmt.Sprintln(ledgerFormat-1), "projects", "p", "ledger-format")
+	moved := f.repo + ".moved"
+	if err := os.Rename(f.repo, moved); err != nil {
+		t.Fatal(err)
+	}
+
+	err := cmdMigrate(f.Crew, nil)
+	if err == nil || !strings.Contains(err.Error(), "no clone of p on this machine") {
+		t.Fatalf("crew migrate with no clone = %v, want it to stop for the clone", err)
+	}
+	if format, _ := os.ReadFile(task.projectDir() + "/ledger-format"); string(format) != fmt.Sprintln(ledgerFormat-1) {
+		t.Errorf("ledger-format = %q, want it left at %d", format, ledgerFormat-1)
+	}
+	if err := os.Rename(moved, f.repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdMigrate(f.Crew, nil); err != nil {
+		t.Fatalf("crew migrate with the clone back: %v", err)
+	}
+	if records, err := task.Records(); err != nil || recordedEvidence(records)[1].Evidence() == nil {
+		t.Errorf("records %+v, %v; want criterion 1's evidence recorded", records, err)
 	}
 }
 

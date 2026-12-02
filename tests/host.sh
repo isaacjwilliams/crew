@@ -331,8 +331,10 @@ committed() { git -C "$H" cat-file -e "HEAD:$1" 2>/dev/null; }  # PATH: the home
 paused() { compgen -G "$H/projects/*/paused" >/dev/null; }      # some project has a pause mark
 mkdir -p "$H/reports"; echo "a note" >"$H/reports/n.md"
 # Three projects: one with a worker mid-turn and one idle, one the user pauses,
-# and one an upgrade cut short left paused.
-for p in busy mine left; do mkdir -p "$H/projects/$p"; touch "$H/projects/$p/project.env"; done
+# and one an upgrade cut short left paused. Each has a clone here, which crew
+# migrate reads the commits their evidence names in.
+git init -q "$SB/clone"
+for p in busy mine left; do mkdir -p "$H/projects/$p"; touch "$H/projects/$p/project.env"; echo "REPO=$SB/clone" >"$H/projects/$p/local.env"; done
 BT=$H/projects/busy/tasks/001-busy.md; mkdir -p "${BT%/*}"
 printf -- '---\nid: 001-busy\nstatus: working\nworker_job: b0b0b0b0\nworker_session: b0b0b0b0-s\n---\n# Busy\n\n## Log\n' >"$BT"
 printf -- '---\nid: 002-wakes\nstatus: working\nworker_job: w0w0w0w0\nworker_session: w0w0w0w0-s\n---\n# Wakes\n\n## Log\n' >"${BT%/*}/002-wakes.md"
