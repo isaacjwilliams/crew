@@ -6,7 +6,7 @@ import (
 	"slices"
 )
 
-// A finding record is a Finding (ledger.go) of an automated review, as crew
+// A finding record is a Finding (automated_reviews.go) of an automated review, as crew
 // finding records it: a finding under ## Automated reviews reads to the same
 // type, with what the worker did about it.
 func init() { registerPayload("finding", &Finding{}) }

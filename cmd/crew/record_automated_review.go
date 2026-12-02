@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// An automated_review record is an AutomatedReview (ledger.go), as crew
+// An automated_review record is an AutomatedReview (automated_reviews.go), as crew
 // automated-review records it: the text under ## Automated reviews reads to
 // the same type. Replaces names the record of the same review that a
 // pr-review step 8 cut short recorded first.
