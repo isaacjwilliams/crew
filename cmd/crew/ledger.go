@@ -146,13 +146,6 @@ func asLogged(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.Local)
 }
 
-// status is the status the entry changed the task to, when SetStatus wrote it.
-// A message that only starts like one, with no status after it, isn't one.
-func (e logEntry) status() (Status, bool) {
-	s, ok := strings.CutPrefix(e.msg, statusLogged)
-	return Status(s), ok && slices.Contains(taskStatuses, Status(s))
-}
-
 // Section is a section's text, without HTML comments and blank lines.
 func (d Doc) Section(heading string) string { return section(d.lines(), heading) }
 

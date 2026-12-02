@@ -1942,6 +1942,7 @@ status: merged
 ## Log
 - 2026-11-01 09:00 — created
 - 2026-11-01 09:05 — status → ready
+- 2026-11-01 09:07 — status → nonsense
 - 2026-11-01 09:10 — go-ahead (002-b pr-open) ended: the task is working now
 - 2026-11-01 09:10 — status → working
 - 2026-11-01 09:10 — dispatched: worker a

@@ -954,19 +954,12 @@ func TestLogEntries(t *testing.T) {
 		"- 2026-11-01 09:00 — created\n- 2026-11-01 09:05 — a message\n  that goes on\n- not dated — skipped\n"+
 		"- 2026-11-02 10:30 — status → pr-open\n- 2026-11-02 10:31 — status → nonsense\n")
 	var got []string
-	var statuses []Status
 	for _, e := range d.LogEntries() {
 		got = append(got, e.at.Format(logTime)+" "+e.msg)
-		if s, ok := e.status(); ok {
-			statuses = append(statuses, s)
-		}
 	}
 	want := []string{"2026-11-01 09:00 created", "2026-11-01 09:05 a message", "2026-11-02 10:30 status → pr-open", "2026-11-02 10:31 status → nonsense"}
 	if !slices.Equal(got, want) {
 		t.Errorf("LogEntries = %q\nwant %q", got, want)
-	}
-	if !slices.Equal(statuses, []Status{PROpen}) {
-		t.Errorf("statuses = %q, want only pr-open", statuses)
 	}
 	// Log writes what LogEntries reads.
 	d.Log("did a thing")
