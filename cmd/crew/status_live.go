@@ -463,7 +463,7 @@ func (m *liveStatus) showTask() tea.Cmd {
 }
 
 // pagerFailure says what went wrong with the pager command, in a line. What
-// the pager wrote went to the terminal, which the view has drawn over since.
+// the pager wrote is behind the view, on the terminal's main screen.
 func pagerFailure(command string, err error) string {
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 127 {
 		return command + ": command not found" // sh's exit code when it can't find the command

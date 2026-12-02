@@ -398,7 +398,7 @@ As of `wt` 0.78:
 
 ### The user's pager
 
-- The live view runs `sh -c "$PAGER"` (or `less`), as git does, so `PAGER` may hold arguments (`less -R`). The pager reads what it shows on stdin, and has the terminal on stdout and stderr, where some pagers (`more`, `vim -`) read the user's keys. If one reads its keys from stdin, it can't take them while it shows the text. When it fails, the view says so from its exit status, and from `sh`'s 127 that the command wasn't found: what it wrote is drawn over when the view comes back.
+- The live view runs `sh -c "$PAGER"` (or `less`), as git does, so `PAGER` may hold arguments (`less -R`). The pager reads what it shows on stdin, and has the terminal on stdout and stderr, where some pagers (`more`, `vim -`) read the user's keys. If one reads its keys from stdin, it can't take them while it shows the text. When it fails, the view says so from its exit status, and from `sh`'s 127 that the command wasn't found: what it wrote is hidden behind the view until it quits.
 
 ### The model
 
