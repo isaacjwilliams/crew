@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -91,10 +92,13 @@ func (c *Crew) newsSince(since time.Time) []newsItem {
 
 // tickNews is what one crew tick did and held back. It prints each line, as
 // tick always has, and keeps it for the leads: what it did at once, what it
-// held back when the tick is over (save).
+// held back when the tick is over (save). A tick scoped to one project ("" is
+// every project) held back nothing for the others, so save leaves what they
+// held back as it was.
 type tickNews struct {
-	c    *Crew
-	held []newsItem
+	c     *Crew
+	scope string
+	held  []newsItem
 }
 
 func (n *tickNews) did(project, format string, a ...any) {
@@ -109,15 +113,32 @@ func (n *tickNews) heldBack(project, format string, a ...any) {
 	n.held = append(n.held, newsItem{project: project, text: line})
 }
 
-// save replaces news/held-back with what this tick held back.
+// save replaces news/held-back with what this tick held back, and what the last
+// tick held back for projects outside the tick's scope.
 func (n *tickNews) save() {
+	held := append(slices.Clone(n.held), n.keptHeldBack()...)
 	var b strings.Builder
-	for _, h := range n.held {
+	for _, h := range held {
 		fmt.Fprintf(&b, "%s\t%s\n", h.project, h.text)
 	}
 	if err := replaceNewsFile(n.c.path("news", "held-back"), b.String()); err != nil {
 		warn("couldn't record what this tick held back: %v", err)
 	}
+}
+
+// keptHeldBack is what the last tick held back for the projects outside this
+// tick's scope: none for a tick of every project.
+func (n *tickNews) keptHeldBack() []newsItem {
+	var kept []newsItem
+	if n.scope == "" {
+		return kept
+	}
+	for _, h := range n.c.heldBack() {
+		if h.project != n.scope {
+			kept = append(kept, h)
+		}
+	}
+	return kept
 }
 
 // replaceNewsFile writes a news file in one step, so a hook reading it

@@ -110,8 +110,9 @@ answer_all() {
 # criterion, on its branch as it is now, here or on origin. Recording it again names
 # the new commit.
 record_evidence() {  # task
-  local f b sha n i; f=$(crew path "$1"); b=$(crew get "$1" branch)
-  sha=$(git -C "$SB/webapp" rev-parse --short --verify -q "refs/heads/$b" || git -C "$SB/webapp" rev-parse --short --verify -q "refs/remotes/origin/$b")
+  local f b sha n i repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
+  [[ $(crew get "$1" project) == "${P2:-}" ]] && repo=$SB/shop   # the second project's clone, once there is one
+  sha=$(git -C "$repo" rev-parse --short --verify -q "refs/heads/$b" || git -C "$repo" rev-parse --short --verify -q "refs/remotes/origin/$b")
   if section "$f" "## Evidence" | grep -q '^### [0-9]'; then
     sed -i -E -e "/^## Evidence\$/,/^## /s/^(### [0-9]+\..*) \(on [0-9a-f]+\)\$/\1/" -e "/^## Evidence\$/,/^## /s/^(### [0-9]+\..*)\$/\1 (on $sha)/" "$f"
   else
@@ -2932,6 +2933,51 @@ check "once that task merges, tick dispatches them, naming its project" \
   '[[ $out == *"$TXA: dispatched on its go-ahead: $P2/001-shop-checkout reached merged"* && $out == *"$TXB: dispatched for goal $GX"* && $(crew get "$XA" status) == working && $(crew get "$XB" status) == working ]]'
 no_feedback "$XA"; no_feedback "$XB"
 if [[ -n $prstate ]]; then echo "$prstate" >"$HOME/gh-pr-state"; else rm "$HOME/gh-pr-state"; fi
+
+# A tick scoped with --project does that project's work and no other's; a bare tick does every
+# project's, whatever CREW_PROJECT or the current directory says. Each project below has a task
+# whose PR GitHub shows as merged (sync records it, then cleanup removes its worktree) and a goal's
+# ready task (dispatch starts its worker).
+tick_work() {  # project...: gives each a task that's pr-open with its PR merged, and a ready goal task
+  local proj f g
+  echo OPEN >"$HOME/gh-pr-state"   # so no PR merges while the tasks are handed over
+  for proj in "$@"; do
+    f=$(crew new "Merged in $proj" --project "$proj"); fill "$f"; crew ready "$f" >/dev/null
+    setstate "done" null; crew dispatch "$f" >/dev/null 2>&1
+    crew set "$f" pr https://github.com/isaac/webapp/pull/12; no_feedback "$f"; hand_over "$f"
+    g=$(crew goal new "Goal in $proj" --project "$proj"); sed -i '/^## Goal$/a "Work."' "$g"; crew goal start "$g" >/dev/null
+    TICK_MERGING+=("$f"); TICK_READY+=("$(crew new "Ready in $proj" --goal "$(basename "$g" .md)" --project "$proj")")
+    fill "${TICK_READY[-1]}"; crew ready "${TICK_READY[-1]}" >/dev/null
+  done
+  rm -f "$HOME/gh-pr-state"   # the stub shows a PR as merged without this file
+}
+tick_done() {  # task-file...: how many of them a tick has taken on: merged and cleaned up, or dispatched
+  local n=0 f
+  for f in "$@"; do [[ $(crew get "$f" status) == merged || $(crew get "$f" status) == working ]] && n=$((n + 1)); done
+  echo "$n"
+}
+TICK_MERGING=(); TICK_READY=()
+tick_work "$PJ" "$P2"
+# Work for the other project that no sync is needed for: a delivered task whose worktree waits for cleanup,
+# and what its last tick held back.
+DELIVERED=$(crew new "Delivered in shop" --project "$P2"); fill "$DELIVERED"; crew ready "$DELIVERED" >/dev/null
+setstate "done" null; crew dispatch "$DELIVERED" >/dev/null 2>&1; crew set "$DELIVERED" status merged
+printf '%s\t%s\n' "$P2" "001-shop-checkout: held back by an earlier tick" >>"$L/news/held-back"
+setstate "done" null; crew tick --project "$PJ" >/dev/null 2>&1
+check "crew tick --project does that project's work: syncs its merged PR, cleans it up and dispatches its goal's task" \
+  '[[ $(crew get "${TICK_MERGING[0]}" status) == merged && -z $(crew get "${TICK_MERGING[0]}" worktree) && $(crew get "${TICK_READY[0]}" status) == working ]]'
+check "and leaves every other project's tasks as they were, even one whose PR GitHub shows as merged" \
+  '[[ $(crew get "${TICK_MERGING[1]}" status) == pr-open && -n $(crew get "${TICK_MERGING[1]}" worktree) && $(crew get "${TICK_READY[1]}" status) == ready && -n $(crew get "$DELIVERED" worktree) ]]'
+check "and keeps what the last tick held back for every other project" 'grep -q "held back by an earlier tick" "$L/news/held-back"'
+TICK_MERGING=(); TICK_READY=()
+tick_work "$PJ" "$P2"; setstate "done" null; CREW_PROJECT=$PJ crew tick >/dev/null 2>&1
+check "a bare tick ticks every project, though CREW_PROJECT names one" '[[ $(tick_done "${TICK_MERGING[@]}" "${TICK_READY[@]}") == 4 ]]'
+TICK_MERGING=(); TICK_READY=()
+tick_work "$PJ" "$P2"; setstate "done" null; (cd "$SB/shop" && crew tick >/dev/null 2>&1)
+check "a bare tick ticks every project, though it runs inside one project's repo" '[[ $(tick_done "${TICK_MERGING[@]}" "${TICK_READY[@]}") == 4 ]]'
+TICK_MERGING=(); TICK_READY=()
+tick_work "$PJ" "$P2"; setstate "done" null; (cd "$HOME" && env -u CREW_PROJECT crew tick >/dev/null 2>&1)
+check "a bare tick ticks every project, from outside any" '[[ $(tick_done "${TICK_MERGING[@]}" "${TICK_READY[@]}") == 4 ]]'
 
 # Project memory: agents suggest facts with crew remember; the lead moves the ones
 # the user approves into memory.md, which every agent of the project loads, and

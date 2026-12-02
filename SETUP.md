@@ -300,7 +300,7 @@ From any terminal, `crew attach TASK` attaches to a task's worker (`crew attach 
 
 ### Let `crew tick` keep things moving
 
-`crew tick` does everything that needs no decision from you, across all your projects:
+`crew tick` does everything that needs no decision from you, across all your projects, or one with `crew tick --project P`:
 
 - syncs PR states from GitHub;
 - records your new review comments as a round and resumes the task's worker with it as soon as the worker is free: not mid-turn, and not holding a prompt open. A worker that ended its turn on a question for you is free; your answer is what it's waiting for. A worker idle for over an hour with 100k tokens of context or more is replaced by a fresh one instead, which costs less than resuming it: its prompt cache has expired, so a resume would pay to cache that whole context again. The task's Log says so, with how long it was idle and how big its context was;
