@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // fullStatusLedger is statusLedger with what's left to show: a goal lead, a
@@ -517,6 +520,49 @@ func TestPrintReportShowsWhatAWorkerWaitsOnInTheBackground(t *testing.T) {
 				t.Errorf("%s's row = %q, want %q", id, got, want)
 			}
 		}
+	}
+}
+
+// A task's row says what its worker last said it's doing, and how long ago:
+// in its notes in the plain text, and in the live view only in the strip, when
+// the cursor is on it.
+func TestStatusShowsTheWorkersLatestLineWithItsAge(t *testing.T) {
+	c := statusLedger(t)
+	task := Task{Doc{c.path("projects", "p", "tasks", "001-in-flight.md")}}
+	recordNow(t, task, "running the gates on a59f8f5", time.Now().Add(-9*time.Minute))
+	recordNow(t, task, "waiting for CI on dda4dd9e (about 20m), then checking gate 2", time.Now().Add(-4*time.Minute))
+	r := readReport(c, "p")
+	note := "now: waiting for CI on dda4dd9e (about 20m), then checking gate 2 (4m ago)"
+	if got, want := rowText(t, r, "001-in-flight"), "  001-in-flight  working  working  "+note; got != want {
+		t.Errorf("001's row = %q, want %q", got, want)
+	}
+
+	m := liveOn(r)
+	openAll(m)
+	m.Update(tea.WindowSizeMsg{Width: 200, Height: 60})
+	goTo(t, m, "001-in-flight")
+	if strip := stripSays(m); strip != note {
+		t.Errorf("on 001 the strip says %q, want %q", strip, note)
+	}
+	if row := words(strings.Join(m.shown[m.cursor].drawn, " ")); strings.Contains(row, "now:") {
+		t.Errorf("001's row in the live view = %q, want the line left to the strip", row)
+	}
+}
+
+// A line recorded before the task's status changed is from an earlier stage,
+// so the row leaves it out: once the task is handed over, say.
+func TestStatusLeavesOutALineFromBeforeTheStatusChanged(t *testing.T) {
+	c := statusLedger(t)
+	task := Task{Doc{c.path("projects", "p", "tasks", "010-parent.md")}}
+	recordNow(t, task, "running the gates", time.Now().Add(-4*time.Minute))
+	if row := rowText(t, readReport(c, "p"), "010-parent"); !strings.HasSuffix(row, "now: running the gates (4m ago)") {
+		t.Fatalf("010's row while working = %q, want it to end with the line", row)
+	}
+	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
+	}
+	if row := rowText(t, readReport(c, "p"), "010-parent"); strings.Contains(row, "now:") {
+		t.Errorf("010's row once handed over = %q, want no line from before", row)
 	}
 }
 
