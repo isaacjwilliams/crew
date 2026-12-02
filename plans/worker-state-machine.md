@@ -1,6 +1,6 @@
 # The worker state machine
 
-A design for Isaac to read before any of it is built. It becomes a goal that waits on goal 002, and the drafts parked on it (082, 079, 080, 081, 083, 076, 075, 220, 227) are settled by it in [Parked drafts](#parked-drafts).
+A design for Isaac to read before any of it is built. It becomes a goal that waits on goal 002 (moving crew's text-read facts onto records), and the drafts parked on it (082, 079, 080, 081, 083, 076, 075, 220, 227) are settled by it in [Parked drafts](#parked-drafts).
 
 > "I wonder if we need a 'real boy' state machine that orchestrates worker calls. Those calls can be on the same session, but they are calls nonetheless -- crew defines the state machine, and when a step executes, it executes with an agent." (Isaac, 2026-12-01)
 >
@@ -31,7 +31,7 @@ claude -p --output-format json --json-schema '<the result type's schema>' \
   [--model <m>] [--effort <e>] '<the step's prompt>'
 ```
 
-- **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (review-plan item 20). It names the task file and what the step must return.
+- **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (item 20 of the review plan, `plans/review-findings.md`). It names the task file and what the step must return.
 - **The schema** is generated from the step's result type (`Return[R]`, below) with the standard library's `reflect`, so the prompt, the schema and the Go code can't disagree.
 - **The session.** crew chooses a fresh session's ID before it starts (`--session-id`), so the `called` record names the session before there is one (review-plan item 13's "a session is on record before it starts"). Whether a worker call resumes the task's worker session or starts it afresh is one function, `sessionFor`, over the `called` and `call_ended` records: afresh when there's none yet, it can't be resumed, the last call ran on another host, the model, effort or fingerprint changed, or it's cold (`coldResume`'s rule). A side session (the observer, a restack's conflict) is always fresh, and no later call resumes it.
 - **The return.** `--output-format json` prints one JSON object when the run ends: `structured_output` (the result, held to the schema), `session_id`, `is_error`, `subtype`, `num_turns`, `usage` and `total_cost_usd`. crew reads it from a run file, not a pipe, so it survives crew stopping first.
@@ -54,12 +54,14 @@ A driver runs only while its task has a move to make, so an idle crew runs no pr
 
 ### What `-p` costs the user
 
-- **Agent view.** A `-p` session may not show in `claude agents` (to check live, L6). `crew status` shows each task's step and the call running instead, from the records.
+- **Agent view.** A `-p` session may not show in `claude agents` (to check live, L6: the live checks are listed in [Claude Code behaviour it relies on](#claude-code-behaviour-it-relies-on)). `crew status` shows each task's step and the call running instead, from the records.
 - **Attaching.** You can't attach to a `-p` run mid-call. `crew attach TASK` becomes: if no call runs, hold the task (the driver lock) and open the worker's session with `claude --resume <session>`; when you leave, the driver carries on. If a call runs, it says which step and since when, and offers to wait for it to end. This changes CLAUDE.md's `syscall.Exec` line: attach would run `claude` as a child so it can release the lock.
 
 ## The Go types
 
-The types live in a package of their own, `cmd/crew/worker` (crew's first package beside `main`), so the compiler holds every caller to them. The code below is quoted from a scratch module that `go vet` and `go build` pass; the one file it leaves out gives each step its `Name()`, and each step that makes a call its `Call()`: the agent, the session and the model its row in [the moves](#the-moves) names.
+The types live in a package of their own, `cmd/crew/worker` (crew's first package beside `main`), so the compiler holds every caller to them. The code below is quoted from a scratch module, not committed, that `go vet` and `go build` pass; the one file it leaves out gives each step its `Name()`, and each step that makes a call its `Call()`: the agent, the session and the model its row in [the moves](#the-moves) names. The Go is the design: [The steps](#the-steps) and [The moves](#the-moves) below say the same in words, workflow by workflow and move by move, and where they disagree the Go wins.
+
+A step named for an action (`Exhaling`, `Answering`) is crew or an agent at work; any other name (`WithUser`, `PassQuestion`, `Blocked`) is the task waiting on someone, or done.
 
 ### Steps, calls and returns
 
@@ -165,7 +167,7 @@ type (
 )
 ```
 
-### The steps
+### Step types
 
 ```go
 // once is embedded in every step: what can happen to a task wherever it is.
@@ -256,12 +258,12 @@ func (Reviewing) baseChecked()         {}
 func (HandingOver) baseChecked()       {}
 ```
 
-### The moves
+### Move methods
 
 ```go
 // Each move returns the one step it enters. Where a result can lead two ways
 // there are two moves, and the driver picks one from the result and the
-// records.
+// records. A move out of a step that makes a call takes the call's result.
 
 func (s Implementing) Implemented(Implemented) Exhaling { return Exhaling{} }
 
@@ -275,7 +277,7 @@ func (SizeQuestion) Split() SplitChosen                  { return SplitChosen{} 
 func (SizeQuestion) ReviewAnyway() Observing             { return Observing{} }
 
 func (s Observing) Observed(Observed) AddressingObserver { return AddressingObserver{} }
-func (s Observing) Skipped() RecordingEvidence           { return RecordingEvidence{} }
+func (s Observing) Skipped() SecurityReviewing           { return SecurityReviewing{} } // PRE_PR_REVIEW is no
 
 func (AddressingObserver) Addressed(Addressed) SecurityReviewing { return SecurityReviewing{} }
 func (SecurityReviewing) Reviewed(Recorded) RecordingEvidence    { return RecordingEvidence{} }
@@ -304,7 +306,9 @@ func (WithUser) ReviewAsked() Reviewing           { return Reviewing{Review: 1} 
 func (WithUser) ParentMoved(t string) Restacking  { return Restacking{Target: t} }
 func (WithUser) BaseChanged(b string) Retargeting { return Retargeting{Base: b} }
 
-func (MergingBase) Clean() HandingOver             { return HandingOver{} }
+func (MergingBase) Clean() HandingOver { return HandingOver{} }
+
+// A resolved merge changed the branch's own work, so the evidence is run again.
 func (MergingBase) Conflicted() Resolving          { return Resolving{Then: RecordingEvidence{}} }
 func (FixingCI) Explained(CIExplained) HandingOver { return HandingOver{} }
 func (Answering) Answered(Answered) HandingOver    { return HandingOver{} }
@@ -330,7 +334,7 @@ func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
 
 ### What the compiler rejects
 
-The compiler rejects a move a step has no method for (`Merged` comes only with `withPR`), a move to another step than the method declares, a question from or an answer to a step that makes no call (`Asked` and `Blocked.Then` take only a `Caller`), and a conflict found by, or resolved back into, a step that doesn't check its base (`Conflicted` and `Resolving.Then` take only a `BaseChecked`). This scratch file tries seven, and `go build` refuses each:
+The compiler rejects a move a step has no method for (`Merged` comes only with `withPR`), a move to another step than the method declares, a question from or an answer to a step that makes no call (`Asked` and `Blocked.Then` take only a `Caller`), and a conflict found by, or resolved back into, a step that doesn't check its base (`Conflicted` and `Resolving.Then` take only a `BaseChecked`). `Resolving` and `Blocked` are the exception to the first: they have no `Merged`, and a merge while a task is in one is handled at run time ([below](#whats-refused-only-at-run-time-and-why)). This scratch file tries seven, and `go build` refuses each:
 
 ```go
 func moves() {
@@ -468,9 +472,9 @@ Every step of every workflow in `agents/implementer.md`, as a state or as work w
 
 ## The moves
 
-One row per move. "Call" is the call the step it enters makes, if any. "Decides" is what picks this move over the step's others.
+One row per move, with the call the step it enters makes, if any. "Decides" is what picks this move over the step's others.
 
-| Move | From → to | Call it starts | It returns | Decides |
+| Move | From → to | Call the entered step makes | It returns | Decides |
 |---|---|---|---|---|
 | dispatch | ready → `Implementing` | implementer, session (a new one), the task's model | `Return[Implemented]` | outside: `crew dispatch`'s checks (paused, slots, dependencies, go-ahead), from the ledger |
 | dispatch a spike | ready → `Trying` | implementer, session (a new one), the task's model, with a deadline | `Return[Concluded]` | `kind` is spike |
@@ -485,7 +489,7 @@ One row per move. "Call" is the call the step it enters makes, if any. "Decides"
 | `SizeQuestion.Split` | → `SplitChosen` | none | | outside: the answer "split as proposed" |
 | `SizeQuestion.ReviewAnyway` | → `Observing` | casual-observer, side, Sonnet | `Observed` | outside: either other answer |
 | `Observing.Observed` | → `AddressingObserver` | implementer, session | `Return[Addressed]` | the observer's return decodes |
-| `Observing.Skipped` | → `RecordingEvidence` | implementer, session | `Return[Recorded]` | `PRE_PR_REVIEW` is no and the risk isn't high |
+| `Observing.Skipped` | → `SecurityReviewing` | implementer, session, `/security-review`, when the risk is high | `Return[Recorded]` | `PRE_PR_REVIEW` is no |
 | `AddressingObserver.Addressed` | → `SecurityReviewing` | implementer, session, `/security-review` | `Return[Recorded]` | every finding taken or declined |
 | `SecurityReviewing.Skipped` | → `RecordingEvidence` | implementer, session | `Return[Recorded]` | the risk isn't high |
 | `SecurityReviewing.Reviewed` | → `RecordingEvidence` | implementer, session | `Return[Recorded]` | a `security_review` record |
@@ -581,7 +585,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | Fact | Read today by | Record that holds it | Decides |
 |---|---|---|---|
 | `kind` | dispatch (the spike branch is the worker's) | front matter, the brief's | dispatch → `Implementing` or `Trying`; a fix's checks in `Implementing` |
-| `risk` | the worker, through `crew config` | front matter, the brief's | `SecurityReviewing.Skipped`, `Observing.Skipped` |
+| `risk` | the worker, through `crew config` | front matter, the brief's | `SecurityReviewing.Skipped` |
 | `pre_pr_review` | the worker, through `crew config` | front matter, the brief's | `Exhaling.Skipped`, `Observing.Skipped` |
 | `pr_mode` | the worker | front matter, the brief's | `OpeningPR.NoReview` when none; `gh pr ready` at the first hand-over |
 | `auto_review` | the worker, through `crew config` | front matter, the lead's | the reviews a pass may run (`AUTO_REVIEWS`): `Reviewing.Fixed` or `NotConverged`, `OpeningPR.NoReview` |
@@ -810,7 +814,7 @@ Per kind of move:
 | Moves | Pause | Crash of the call | Crash of crew | Usage limit |
 |---|---|---|---|---|
 | a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `SecurityReviewing`, `RecordingEvidence`, `OpeningPR`, `Reviewing`, `FixingCI`, `Answering`, `ProposingSplit`, `Trying`) | the pause hook asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
-| a side call (`Observing`, `ResolvingRestack`) | the same, but a cut-short side call simply runs again fresh: the observer is cheap (57k weighted median), and a restack's conflict starts again from origin | the same | the same | the same |
+| a side call (`Observing`, `ResolvingRestack`) | the same, but a cut-short side call simply runs again fresh: the observer is cheap (58k weighted median), and a restack's conflict starts again from origin | the same | the same | the same |
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
 
@@ -948,14 +952,14 @@ Read from this machine's worker transcripts (goal leads left out) and its ledger
 | fresh worker sessions | 501 for 354 tasks (1.42 a task): 355 dispatches, 102 "picking up", 44 restacks | 355 dispatches and about 79 picking up (the 22 after a restack go); 7 restack sessions (only the conflicts) |
 | fresh sessions after a restack | 22 (`followup (fresh: its last session only ran a restack)`) | none: a conflict call isn't the worker's session. About 9M weighted saved (22 × 405k, 077's median for a fresh pick-up) |
 | restack sessions | 44: 7 hit a conflict, 37 clean. 5.20M weighted, median 98k; the clean ones 3.76M | 7 fresh Sonnet calls; 3.76M saved, 0.2% of worker spend |
-| resumes of a worker session by crew | 498: 267 notes, 174 rounds, 51 nudges, 6 carry-ons | notes and rounds the same; the 51 nudges become re-calls after a refused return, which should be rarer: 078 found 4 real refusals in 108 hand-overs |
+| resumes of a worker session by crew | 501: 267 notes, 176 rounds, 52 nudges, 6 carry-ons | notes and rounds the same; the 52 nudges become re-calls after a refused return, which should be rarer: 078 found 4 real refusals in 108 hand-overs |
 | calls in a first run | 1 session, resumed by crew only to nudge or carry on | 7 to 9 calls in the worker's session (implement, exhale, observer findings, evidence, PR text, 1 to 2 reviews), plus a side call for the observer |
-| cost of a same-session call's boundary | first request after a warm resume: median 18.2k weighted, p75 23.5k, context median 136k (392 resumes within an hour; 96 later, cold) | about 6 boundaries in a first run: about 110k, 3.3% of the median task (3.37M weighted, p75 6.04M) |
-| requests that run a deterministic command crew would run itself | 907 requests in 286 tasks, 16.44M weighted, 57k a task: `crew hand-over` 334, `gh pr ready` 147, `crew check-base` 136, `crew config` 132, `crew review-summary` 71, `crew ci-summary` 30, `crew react` 25, `git diff --shortstat` 25, `gh run watch` 7 | up to 57k a task saved. It's an upper bound: some of those requests did other work too |
-| the model running steps | main-thread worker requests: 64,458 on Opus, 10,239 on Sonnet (86% Opus) | crew's own steps leave the model entirely; the observer stays on Sonnet; restack conflicts stay on Sonnet |
-| the casual observer | 301 runs, all Sonnet, median 57k weighted, first-request context median 13k | the same agent and model, as a fresh `-p` session. Its start may cost more than a subagent's (a session's own system prompt and tools); to measure in item 7a |
-| worker turns ending with background work still running | 1,915 of 3,772 (51%) | none should: a call returns when its work is done (L5). The 8-minute stall rule and its nudges go |
-| total worker spend in the window | 1,642M weighted: dispatched sessions 1,476M (90%), picking up 161M (10%), restacks 5.2M (0.3%) | |
+| cost of a same-session call's boundary | first request after a warm resume: median 18.2k weighted, p75 23.2k, context median 136k (395 resumes within an hour; 96 later, cold) | about 6 boundaries in a first run: about 110k, 3.2% of the median task (3.41M weighted, p75 6.04M) |
+| requests that run a deterministic command crew would run itself | 922 requests in 291 tasks, 16.68M weighted, 57k a task: `crew hand-over` 335, `gh pr ready` 151, `crew check-base` 142, `crew config` 132, `crew review-summary` 73, `crew ci-summary` 30, `git diff --shortstat` 27, `crew react` 25, `gh run watch` 7 | up to 57k a task saved. It's an upper bound: some of those requests did other work too |
+| the model running steps | main-thread worker requests: 65,018 on Opus, 10,239 on Sonnet (86% Opus) | crew's own steps leave the model entirely; the observer stays on Sonnet; restack conflicts stay on Sonnet |
+| the casual observer | 304 runs, all Sonnet, median 58k weighted, first-request context median 13k | the same agent and model, as a fresh `-p` session. Its start may cost more than a subagent's (a session's own system prompt and tools); to measure in item 7a |
+| worker turns ending with background work still running | 1,931 of 3,800 (51%) | none should: a call returns when its work is done (L5). The 8-minute stall rule and its nudges go |
+| total worker spend in the window | 1,653M weighted: dispatched sessions 1,487M (90%), picking up 161M (10%), restacks 5.2M (0.3%) | |
 
 So the design costs about 110k weighted a task in call boundaries, and saves about 57k at most in deterministic work, 25k a task in fresh sessions after restacks (9M over 354 tasks) and 11k a task in clean restacks (3.76M). The net is close to even, within a few percent of a task's cost either way. What it buys is that crew knows where every task is, and checks each step's result before it moves on.
 
