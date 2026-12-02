@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -486,5 +487,69 @@ func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 		if b := as.find(job).Background; b.waiting() {
 			t.Errorf("%s: Background = %+v; want none", job, b)
 		}
+	}
+}
+
+// A field whose type changes in a later Claude Code loses only that field.
+func TestAgentsReadEachFieldOnItsOwn(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
+echo '[{"id":"a1","state":"working","pid":4242,"status":"busy","sessionId":"a1-s","name":"crew-x"},
+{"id":"b2","state":"blocked","pid":"4243","waitingFor":{"tool":"Bash"},"sessionId":"b2-s"}]'
+`), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HOME", t.TempDir())
+	as := (&Crew{Home: t.TempDir()}).agents()
+	if len(as) != 2 || !as.jobBusy("a1") || as.jobBusy("b2") || !as.find("b2").open() || as.jobState("b2") != "blocked" {
+		t.Errorf("agents = %+v", as)
+	}
+}
+
+func TestAgentFilesAreTheAgentsOwnAndEverySubagents(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	os.Mkdir(c.path("agents"), 0o755)
+	for _, a := range []string{"lead", "goal-lead", "implementer", "gardener", "reviewer", "casual-observer"} {
+		os.WriteFile(c.path("agents", a+".md"), []byte(a), 0o644)
+	}
+	t.Setenv("HOME", t.TempDir())
+	installed := installedAgents()
+	want := []string{installed + "/implementer.md", installed + "/casual-observer.md", installed + "/reviewer.md"}
+	if got := c.agentFiles("implementer"); !slices.Equal(got, want) {
+		t.Errorf("agentFiles(implementer) = %v, want %v", got, want)
+	}
+	want = []string{installed + "/goal-lead.md", installed + "/lead.md", installed + "/casual-observer.md", installed + "/reviewer.md"}
+	if got := c.agentFiles("goal-lead"); !slices.Equal(got, want) {
+		t.Errorf("agentFiles(goal-lead) = %v, want %v: a goal lead follows the lead's intake", got, want)
+	}
+}
+
+func TestSessionRolesAreTheAgentsTheLeadMayNotRunAsSubagents(t *testing.T) {
+	settings, err := readSettings("../../lead/.claude/settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The settings deny some of Claude Code's own agents too; only crew's count here.
+	var denied []string
+	for _, rule := range settings.child("permissions").vals["deny"].([]any) {
+		name, ok := strings.CutPrefix(rule.(string), "Agent(")
+		name = strings.TrimSuffix(name, ")")
+		if ok && isFile(filepath.Join("../../agents", name+".md")) {
+			denied = append(denied, name)
+		}
+	}
+	slices.Sort(denied)
+	roles := slices.Sorted(slices.Values(sessionRoles))
+	if !slices.Equal(denied, roles) {
+		t.Errorf("the lead's settings deny the agents %v; sessionRoles is %v", denied, roles)
+	}
+}
+
+func TestFingerprintCountsAMissingFileAsMissing(t *testing.T) {
+	c, f := &Crew{}, filepath.Join(t.TempDir(), "x.md")
+	missing := c.fingerprint([]string{"--agent", "x"}, f)
+	os.WriteFile(f, nil, 0o644)
+	empty := c.fingerprint([]string{"--agent", "x"}, f)
+	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(missing) || missing == empty {
+		t.Errorf("fingerprint with the file missing = %q, empty = %q", missing, empty)
 	}
 }
