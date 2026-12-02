@@ -430,13 +430,14 @@ func TestLiveStatusStaysUsableWhileItsFeedHangs(t *testing.T) {
 	c := statusLedger(t)
 	hang, letBuild := make(chan struct{}), make(chan struct{})
 	defer close(hang)
-	var pulls, listings, branchesRead, reads atomic.Int32
+	var pulls, listings, branchesRead, reads, tickReads atomic.Int32
 	feed := feedOf(c, "p", othersInFull, false)
 	build := feed.build
 	feed.pullLedger = func() { pulls.Add(1); <-hang }
 	feed.listWorkers = func() *workerList { listings.Add(1); <-hang; return nil }
 	feed.readBranches = func() branchReads { branchesRead.Add(1); <-hang; return nil }
 	feed.readPRs = func() prReads { reads.Add(1); <-hang; return nil }
+	feed.readTick = func() (tickTimer, error) { tickReads.Add(1); <-hang; return tickTimer{on: true}, nil }
 	feed.build = func(r statusReads) (statusReport, error) { <-letBuild; return build(r) }
 	clock := tenOClock
 	m := newLiveStatus(feed)
@@ -457,6 +458,9 @@ func TestLiveStatusStaysUsableWhileItsFeedHangs(t *testing.T) {
 	m.Update(next(t, msgs))
 	if lineOf(m, "010-parent") < 0 {
 		t.Fatal("the first report isn't on show")
+	}
+	if got := m.bar(); strings.Contains(got, "tick") {
+		t.Errorf("while its read of the tick's timer hangs, the bar says %q, want no tick", got)
 	}
 	clock = clock.Add(buildEvery)
 	_, cmd := m.Update(beat{})
@@ -483,9 +487,9 @@ func TestLiveStatusStaysUsableWhileItsFeedHangs(t *testing.T) {
 	if _, later := m.Update(beat{}); refresh != nil || later != nil {
 		t.Error("the view started a job while the same one was under way")
 	}
-	if pulls.Load() != 1 || listings.Load() != 1 || branchesRead.Load() != 1 || reads.Load() != 1 {
-		t.Errorf("the view pulled the ledger %d times, listed the workers %d times, read the branches %d times and read GitHub %d times, want once each",
-			pulls.Load(), listings.Load(), branchesRead.Load(), reads.Load())
+	if pulls.Load() != 1 || listings.Load() != 1 || branchesRead.Load() != 1 || reads.Load() != 1 || tickReads.Load() != 1 {
+		t.Errorf("the view pulled the ledger %d times, listed the workers %d times, read the branches %d times, read GitHub %d times and read the tick's timer %d times, want once each",
+			pulls.Load(), listings.Load(), branchesRead.Load(), reads.Load(), tickReads.Load())
 	}
 	if !quits(press(m, "q")) {
 		t.Error("q doesn't quit while a report is being built")
@@ -494,8 +498,8 @@ func TestLiveStatusStaysUsableWhileItsFeedHangs(t *testing.T) {
 }
 
 // TestLiveStatusKeepsBuildingWhileItsReadsHang changes a task while the view's
-// first reads (GitHub, the workers and the branches) and its pull of the ledger
-// hang, and sees it on screen within 5 seconds.
+// first reads (GitHub, the workers, the branches and the tick's timer) and its
+// pull of the ledger hang, and sees it on screen within 5 seconds.
 func TestLiveStatusKeepsBuildingWhileItsReadsHang(t *testing.T) {
 	c := statusLedger(t)
 	hang := make(chan struct{})
@@ -505,6 +509,7 @@ func TestLiveStatusKeepsBuildingWhileItsReadsHang(t *testing.T) {
 	feed.listWorkers = func() *workerList { <-hang; return nil }
 	feed.readBranches = func() branchReads { <-hang; return nil }
 	feed.readPRs = func() prReads { <-hang; return nil }
+	feed.readTick = func() (tickTimer, error) { <-hang; return tickTimer{}, nil }
 	clock := tenOClock
 	m := newLiveStatus(feed)
 	m.now = func() time.Time { return clock }
@@ -2910,5 +2915,143 @@ func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
 		if !failed && !strings.Contains(got, "merge now") {
 			t.Errorf("at %v, after a listing succeeded, 024-ready shows %q", run.open(), got)
 		}
+	}
+}
+
+// tickFeed is a feed whose builds give r and whose reads bring in nothing but
+// crew tick's timer, which readTick reads.
+func tickFeed(r statusReport, readTick func() (tickTimer, error)) statusFeed {
+	return statusFeed{
+		pullLedger:   func() {},
+		listWorkers:  func() *workerList { return nil },
+		readBranches: func() branchReads { return nil },
+		readPRs:      func() prReads { return nil },
+		readTick:     readTick,
+		build:        func(statusReads) (statusReport, error) { return r, nil },
+	}
+}
+
+// TestLiveStatusCountsDownToTheTickSystemdReports replays what this machine's
+// systemd said of the tick's timer around one of its runs, a beat a second.
+func TestLiveStatusCountsDownToTheTickSystemdReports(t *testing.T) {
+	reports := tickTimerReports(t)
+	clock := reports[0].at
+	reads := 0
+	m := newLiveStatus(tickFeed(statusReport{}, func() (tickTimer, error) {
+		reads++
+		latest := reports[0]
+		for _, r := range reports {
+			if !r.at.After(clock) {
+				latest = r
+			}
+		}
+		return tickTimerOf(latest.listTimers, "crew-tick.timer")
+	}))
+	m.now = func() time.Time { return clock }
+	settle(m, m.Init())
+	var said []string
+	for range 15 {
+		said = append(said, m.tickWords())
+		clock = clock.Add(time.Second)
+		_, cmd := m.Update(beat{})
+		settle(m, cmd)
+	}
+	// The first beat is at 1796244474.62. systemd gave 1796244478.89 for the
+	// run and, once the run had ended, 1796244659.66 for the next.
+	running := slices.Repeat([]string{"tick running"}, 7)
+	want := slices.Concat([]string{"tick in 0:05", "tick in 0:04", "tick in 0:03", "tick in 0:02", "tick in 0:01", "tick due"},
+		running, []string{"tick in 2:53", "tick in 2:52"})
+	if !slices.Equal(said, want) {
+		t.Errorf("a beat a second, the bar said\n%q\nwant\n%q", said, want)
+	}
+	if reads != 10 {
+		t.Errorf("the view read the timer %d times, want 10: once to start, then a beat a second from the run's time until systemd said when the next is", reads)
+	}
+	if got := m.bar(); !strings.Contains(got, ", tick in 2:51") {
+		t.Errorf("the bar says %q, want the countdown in it", got)
+	}
+}
+
+func TestLiveStatusSaysWhenTickWontRun(t *testing.T) {
+	inNinety := tickTimer{on: true, next: tenOClock.Add(90 * time.Second)}
+	p, q := projectReport{Name: "p", InScope: true}, projectReport{Name: "q", Folded: true}
+	pausedP, pausedQ := p, q
+	pausedP.Paused, pausedQ.Paused = true, true
+	cases := []struct {
+		name     string
+		timer    tickTimer
+		projects []projectReport
+		want     string
+	}{
+		{"a loaded launchd job, which gives no time", tickTimer{on: true}, []projectReport{p, q}, "tick on"},
+		{"the timer off", tickTimer{}, []projectReport{p, q}, "tick disabled"},
+		{"the timer off, and every project paused", tickTimer{}, []projectReport{pausedP, pausedQ}, "tick disabled"},
+		{"every project paused", inNinety, []projectReport{pausedP, pausedQ}, "tick paused"},
+		{"one project paused", inNinety, []projectReport{pausedP, q}, "tick in 1:30"},
+	}
+	for _, tc := range cases {
+		m := newLiveStatus(tickFeed(statusReport{Projects: tc.projects}, func() (tickTimer, error) { return tc.timer, nil }))
+		m.now = func() time.Time { return tenOClock }
+		settle(m, m.Init())
+		if got := m.tickWords(); got != tc.want {
+			t.Errorf("with %s, the bar says %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestLiveStatusSeesTheTickTimerTurnOff turns the timer off, as crew host down
+// does, and sees the bar say so at the view's next read of it; then turns it on
+// and sees it at once with r.
+func TestLiveStatusSeesTheTickTimerTurnOff(t *testing.T) {
+	timer := tickTimer{on: true, next: tenOClock.Add(time.Hour)}
+	clock := tenOClock
+	m := newLiveStatus(tickFeed(statusReport{}, func() (tickTimer, error) { return timer, nil }))
+	m.now = func() time.Time { return clock }
+	settle(m, m.Init())
+	timer = tickTimer{}
+	for clock.Sub(tenOClock) < readTickEvery {
+		if got := m.tickWords(); got == "tick disabled" {
+			t.Fatalf("%v after the timer turned off, before the view read it again, the bar says %q", clock.Sub(tenOClock), got)
+		}
+		clock = clock.Add(time.Second)
+		_, cmd := m.Update(beat{})
+		settle(m, cmd)
+	}
+	if got := m.tickWords(); got != "tick disabled" {
+		t.Errorf("%v after the timer turned off, the bar says %q, want tick disabled", readTickEvery, got)
+	}
+	// r reads it at once, as after crew host up.
+	timer = tickTimer{on: true, next: clock.Add(time.Minute)}
+	settle(m, press(m, "r"))
+	if got := m.tickWords(); got != "tick in 1:00" {
+		t.Errorf("after the timer turned on and r, the bar says %q, want tick in 1:00", got)
+	}
+}
+
+func TestLiveStatusLeavesTheTickOutWhenItCantReadTheTimer(t *testing.T) {
+	var readErr error
+	clock := tenOClock
+	m := newLiveStatus(tickFeed(statusReport{}, func() (tickTimer, error) {
+		return tickTimer{on: true, next: clock.Add(time.Minute)}, readErr
+	}))
+	m.now = func() time.Time { return clock }
+	readErr = errors.New("systemctl --user list-timers: exit status 1")
+	settle(m, m.Init())
+	if got := m.bar(); strings.Contains(got, "tick") || !strings.HasPrefix(got, "updated 10:00:00") {
+		t.Errorf("when its first read of the timer fails, the bar says %q, want the report's time and no tick", got)
+	}
+	readErr = nil
+	clock = clock.Add(readTickEvery)
+	_, cmd := m.Update(beat{})
+	settle(m, cmd)
+	if got := m.bar(); !strings.Contains(got, "tick in 1:00") {
+		t.Fatalf("once the timer's read works, the bar says %q, want a countdown", got)
+	}
+	readErr = errors.New("systemctl --user list-timers: exit status 1")
+	clock = clock.Add(readTickEvery)
+	_, cmd = m.Update(beat{})
+	settle(m, cmd)
+	if got := m.bar(); strings.Contains(got, "tick") || !strings.HasPrefix(got, "updated 10:00:30") {
+		t.Errorf("when a later read of the timer fails, the bar says %q, want the latest report's time and no tick", got)
 	}
 }

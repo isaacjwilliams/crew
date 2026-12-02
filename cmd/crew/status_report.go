@@ -22,6 +22,12 @@ type statusReport struct {
 	Projects        []projectReport
 }
 
+// allPaused: every project the report holds is paused. Only a project held in
+// full says whether it's paused, and the live view holds them all in full.
+func (r statusReport) allPaused() bool {
+	return len(r.Projects) > 0 && !slices.ContainsFunc(r.Projects, func(p projectReport) bool { return !p.Paused })
+}
+
 // others is how much a report holds of the projects out of its scope.
 type others int
 
