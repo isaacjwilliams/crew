@@ -68,6 +68,8 @@ func withReviews(t Task, ls []string) []string {
 	case unread != nil:
 		shown = []string{"crew can't read the automated reviews recorded through crew: " + unread.Error()}
 	default:
+		// The text below holds the same reviews again, so the records' view
+		// says where it comes from.
 		if reviews := reviewRecords(records); len(reviews) > 0 {
 			shown = append([]string{"Recorded through crew:"}, reviewLines(reviews)...)
 		}
@@ -80,15 +82,15 @@ func withReviews(t Task, ls []string) []string {
 // and the user's decision.
 func reviewLines(reviews []recordedReview) []string {
 	var out []string
-	for _, rr := range reviews {
-		r := rr.AutomatedReview()
+	for _, review := range reviews {
+		r := review.AutomatedReview()
 		who := andList(r.Reviewers)
 		if len(r.Failed) > 0 {
 			who += " (" + andList(r.Failed) + " didn't report)"
 		}
 		out = append(out, fmt.Sprintf("- Review %d, %s: `%s..%s` (fork point `%s`), by %s",
-			r.Number, rr.At.Local().Format(logTime), cut(r.From, 12), cut(r.Head, 12), cut(r.Fork, 12), who))
-		for _, f := range rr.findings {
+			r.Number, review.At.Local().Format(logTime), cut(r.From, 12), cut(r.Head, 12), cut(r.Fork, 12), who))
+		for _, f := range review.findings {
 			outcome := "no outcome yet"
 			if f.outcome != nil {
 				outcome = f.outcome.Outcome().Text
@@ -99,10 +101,12 @@ func reviewLines(reviews []recordedReview) []string {
 				out = append(out, "    - decided by the user: "+f.decided.UserDecided().Decision)
 			}
 		}
-		switch missing := r.FindingCount - len(rr.findings); {
-		case r.FindingCount == 0:
+		// The review's record says how many findings it has; the skill records
+		// each one after it.
+		missing := r.FindingCount - len(review.findings)
+		if r.FindingCount == 0 {
 			out = append(out, "  - no findings")
-		case missing > 0:
+		} else if missing > 0 {
 			out = append(out, fmt.Sprintf("  - %d of its %d findings not recorded yet", missing, r.FindingCount))
 		}
 	}

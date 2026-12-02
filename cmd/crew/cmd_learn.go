@@ -222,6 +222,8 @@ func typedNote(unread error, what string) string {
 // withRecorded is the lines with items, what crew read from the records (or
 // why it couldn't), at the top of the section under heading. Anything typed
 // into the section stays below them, under note, or as it is when note is "".
+// It's for a section whose typed lines aren't part of the record; for one whose
+// are, withRecordedAbove keeps them as they're written.
 func withRecorded(ls []string, heading string, items []string, note string) []string {
 	if !slices.Contains(ls, heading) && len(items) == 0 {
 		return ls
