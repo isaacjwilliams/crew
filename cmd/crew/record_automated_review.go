@@ -102,7 +102,7 @@ func reviewLines(reviews []recordedReview) []string {
 			finding := f.Finding()
 			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, finding.agreed(), finding.Title, outcome))
 			if f.decided != nil {
-				out = append(out, "    - decided by the user: "+f.decided.UserDecided().Decision)
+				out = append(out, "    - the user decided: "+f.decided.UserDecided().Decision)
 			}
 		}
 		// The review's record says how many findings it has; the skill records

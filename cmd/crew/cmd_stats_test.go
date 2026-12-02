@@ -142,40 +142,47 @@ func TestStatsRefusesBeforeCrewMigrate(t *testing.T) {
 }
 
 func TestStatsOfReview(t *testing.T) {
-	// reviewedTask (reviews_and_rounds_test.go): four reviews, clean from the third, and a
-	// fifth that repeats two findings still left for the user, one of them
-	// disputed, with one review round of two comments.
+	// reviewedReviews (reviews_and_rounds_test.go): four reviews, clean from the
+	// third, and a fifth that repeats two findings still left for the user, one
+	// of them disputed, with one review round of two comments.
 	round := "## Review rounds\n### Round 1 — 2026-11-10 16:00 (PR #12)\n\n" +
 		"**Review summaries**\n- [x] review 7 (commented)\n  > see inline\n\n" +
 		"**Inline comments**\n- [x] `a.go:3` — comment 9 — [link](u9)\n  > why?\n\n## Log\n"
-	reviews, _, _ := strings.Cut(reviewedTask, "## Review rounds")
-	reviews += "### Automated review 5 — 2026-11-12 09:00\n\n- Reviewers: Claude reviewer\n\n" +
-		"#### 1. [must fix] h — `h.go:8`\n- Earlier: repeat of review 3 #2\n- Agreed severity: must fix\n- Outcome: left for the user: still open from review 3\n\n" +
-		"#### 2. [must fix] g — `g.go:7`\n- Earlier: repeat of review 3 #1\n- Agreed severity: disputed\n- Outcome: left for the user: still open from review 3\n\n"
-	s, _ := statsOf(learnTask(t, reviews+round), history{})
+	reviews := append(slices.Clone(reviewedReviews), testReview{"2026-11-12 09:00", nil, []testFinding{
+		{Finding{Severity: SeverityMustFix, Title: "h"}, "left for the user: still open from review 3", ""},
+		{Finding{Severity: SeverityDisputed, Title: "g"}, "left for the user: still open from review 3", ""},
+	}})
+	s, _ := statsOf(recordReviews(t, learnTask(t, round), reviews...), history{})
 	got := []int{s.rounds, s.comments, s.reviews, s.cleanAfter, s.fixed, s.setAside, s.leftForUser}
 	if want := []int{1, 2, 5, 3, 2, 2, 3}; !slices.Equal(got, want) {
 		t.Errorf("rounds, comments, reviews, clean after, fixed, set aside, left for the user = %v, want %v", got, want)
 	}
 
-	// The user later decided what review 3 left for them, the repeat included:
+	// The user later decided what review 3 left for them, the repeats included:
 	// stats still counts what automated review couldn't settle on its own.
-	decided := reviews + round
-	for _, o := range []string{"left for the user\n", "left for the user: pre-existing, proposal 013-h.md\n", "left for the user: still open from review 3\n"} {
-		decided = strings.ReplaceAll(decided, "- Outcome: "+o, "- Outcome: "+strings.TrimSuffix(o, "\n")+"; decided by the user: no change\n")
+	decided := make([]testReview, len(reviews))
+	n := 0
+	for i, r := range reviews {
+		decided[i] = r
+		decided[i].findings = slices.Clone(r.findings)
+		for k, f := range decided[i].findings {
+			if strings.HasPrefix(f.outcome, string(OutcomeLeftForUser)) && i >= 2 {
+				decided[i].findings[k].decision = "no change"
+				n++
+			}
+		}
 	}
-	if n := strings.Count(decided, "; decided by the user"); n != 4 {
-		t.Fatalf("decided %d findings, want 4", n)
+	if n != 5 {
+		t.Fatalf("decided %d findings, want 5", n)
 	}
-	s, _ = statsOf(learnTask(t, decided), history{})
+	s, _ = statsOf(recordReviews(t, learnTask(t, round), decided...), history{})
 	got = []int{s.rounds, s.comments, s.reviews, s.cleanAfter, s.fixed, s.setAside, s.leftForUser}
 	if want := []int{1, 2, 5, 3, 2, 2, 3}; !slices.Equal(got, want) {
 		t.Errorf("with the findings decided: rounds, comments, reviews, clean after, fixed, set aside, left for the user = %v, want %v", got, want)
 	}
 
 	// Only the first review, which needed fixes: it never came back clean.
-	first, _, _ := strings.Cut(reviewedTask, "### Automated review 2")
-	if s, _ := statsOf(learnTask(t, first+"## Log\n"), history{}); s.reviews != 1 || s.cleanAfter != 0 {
+	if s, _ := statsOf(recordReviews(t, learnTask(t, "## Log\n"), reviewedReviews[0]), history{}); s.reviews != 1 || s.cleanAfter != 0 {
 		t.Errorf("a task never clean: reviews %d, clean after %d", s.reviews, s.cleanAfter)
 	}
 }
@@ -236,12 +243,16 @@ func recordStatus(t *testing.T, task Task, s Status, at time.Time) {
 	}
 }
 
-// migrateHistory records the task's status history from its Log, as crew
-// migrate does for a task older than status records.
-func migrateHistory(t *testing.T, task Task) {
+// migrateFromText records the task's status history from its Log, and its
+// automated reviews from their text, as crew migrate does for a task older
+// than their records.
+func migrateFromText(t *testing.T, task Task) {
 	t.Helper()
 	if recorded, err := migrateStatusHistory(task); err != nil || !recorded {
 		t.Fatalf("migrateStatusHistory = %v, %v; want the task's history recorded", recorded, err)
+	}
+	if _, err := migrateReviews(task, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 }
 

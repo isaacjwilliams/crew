@@ -1,7 +1,7 @@
 package main
 
-// An automated review and its findings, as a task's ## Automated reviews
-// records them: their severities and outcomes, and what they say of the review.
+// An automated review and its findings, as crew records them: their
+// severities and outcomes, and what they say of the review.
 
 import (
 	"slices"
@@ -9,49 +9,57 @@ import (
 	"time"
 )
 
-// NewestReview is the number of the newest automated review the task records,
-// or 0 when it records none.
-func (t Task) NewestReview() int {
-	reviews := t.AutomatedReviews()
-	if len(reviews) == 0 {
-		return 0
+// AutomatedReviews is the task's automated reviews, oldest first, each with its
+// findings, what the worker did about them and whether the user decided them,
+// as the pr-review skill and the worker recorded them through crew
+// (recordedReviews). It fails when crew can't read the task's records, so a
+// caller never takes a task whose reviews it couldn't read for one with none.
+func (t Task) AutomatedReviews() ([]AutomatedReview, error) {
+	records, err := t.Records()
+	if err != nil {
+		return nil, err
 	}
-	return reviews[len(reviews)-1].Number
+	return recordedReviews(records), nil
 }
 
 // AwaitsAutomatedReview: the task has a PR and automated review should run on
 // it (project is the project's AUTO_REVIEWS), but no review is recorded yet. A
-// task without a PR (pr_mode none) has nothing to review.
-func (t Task) AwaitsAutomatedReview(project string) bool {
-	return atoiOr0(t.AutoReviews(project)) > 0 && t.PR() != "" && t.NewestReview() == 0
+// task without a PR (pr_mode none) has nothing to review. It fails when crew
+// can't read the task's reviews.
+func (t Task) AwaitsAutomatedReview(project string) (bool, error) {
+	if atoiOr0(t.AutoReviews(project)) == 0 || t.PR() == "" {
+		return false, nil
+	}
+	reviews, err := t.AutomatedReviews()
+	if err != nil {
+		return false, err
+	}
+	return len(reviews) == 0, nil
 }
 
-// An automated review in the task's record: its number and when it was
-// recorded, from its heading, the commits it reviewed, the reviewers that ran it
-// and those that didn't report, and each finding. It is also the payload of an
-// automated_review record (record_automated_review.go), which holds the review
-// without its findings: each is a record of its own. The text gives fewer
-// facts than the records: no reviewers but a failed Claude reviewer, and no
-// finding count.
+// An automated review: its number and when it was recorded, the commits it
+// reviewed, the reviewers that ran it and those that didn't report, and each
+// finding. It is also the payload of an automated_review record
+// (record_automated_review.go), which holds the review without its findings:
+// each is a record of its own.
 type AutomatedReview struct {
 	Number int       `json:"number"`
 	At     time.Time `json:"-"`
 	// It read From..Head. Fork is the fork point of the PR it reviewed, so
-	// Fork..Head is the whole PR as it was then. All three are empty when the
-	// review has no Range line crew can read.
+	// Fork..Head is the whole PR as it was then. All three are empty for a
+	// review crew migrate recorded from a Range line it couldn't read.
 	From string `json:"from"`
 	Fork string `json:"fork"`
 	Head string `json:"head"`
 	// Reviewers ran it, and Failed didn't report: one that failed only in a
-	// round reported first. The text names only the Claude reviewer, and only
-	// when it failed.
+	// round reported first.
 	Reviewers []string `json:"reviewers"`
 	Failed    []string `json:"failed,omitempty"`
-	// FindingCount is how many findings a recorded review has. Until all of
-	// them are recorded, it isn't clean. The text doesn't give it: 0.
+	// FindingCount is how many findings the review has. Until all of them are
+	// recorded, it isn't clean.
 	FindingCount int `json:"finding_count"`
 	// Replaces is the ID of the record of the same review, recorded again by
-	// a skill that stopped before writing its text.
+	// a skill that stopped before it finished recording it.
 	Replaces string    `json:"replaces,omitempty"`
 	Findings []Finding `json:"-"`
 }
@@ -94,8 +102,7 @@ type Finding struct {
 
 // The agreed severity of a finding, as pr-review's SKILL.md step 7 settles it:
 // one that a reviewer holds it at, or how it stands when no reviewer does
-// (withdrawn) or the user has to settle it (disputed, uncertain). It's empty
-// when the record gives none crew knows.
+// (withdrawn) or the user has to settle it (disputed, uncertain).
 type Severity string
 
 const (
@@ -129,17 +136,6 @@ func (f Finding) agreed() string {
 		s = "flipped: " + s
 	}
 	return s
-}
-
-// readOutcome takes what the worker did about the finding from the rest of its
-// "- Outcome:" line, as outcomeKind reads it. The worker adds the user's
-// decision after what it first wrote, and may add what it did next ("left for
-// the user: …; decided by the user: take it, fixed in <sha>"), so the decision
-// can be anywhere after the kind. A later line replaces what an earlier one
-// read.
-func (f *Finding) readOutcome(line string) {
-	f.Outcome, f.StillOpenFrom = outcomeKind(line)
-	f.Decided = strings.Contains(line, decidedByTheUser)
 }
 
 // outcomeKind reads an outcome as the worker words it. Its kind is the first
@@ -211,7 +207,7 @@ const (
 	OutcomeWithdrawn   Outcome = "withdrawn"         // withdrawn in round <n>
 	OutcomeNotADefect  Outcome = "not a defect"      // not a defect: <evidence>
 	OutcomeLeftForUser Outcome = "left for the user" // left for the user[: <reason>]
-	OutcomeOpen        Outcome = ""                  // nothing yet: the zero value, so a finding with no Outcome line is open
+	OutcomeOpen        Outcome = ""                  // nothing yet: the zero value, so a finding with no outcome recorded is open
 	OutcomeOther       Outcome = "other"             // a form crew doesn't know (not a prefix)
 )
 

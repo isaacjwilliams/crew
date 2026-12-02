@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,8 +21,8 @@ func TestTasksToSort(t *testing.T) {
 	// holding round, merged at merged.
 	task := func(st Status, round string, merged time.Time) Task {
 		task := learnTask(t, "---\nstatus: "+string(st)+"\n---\n"+
-			"## Automated reviews\n### Automated review 1 — 2026-11-06 10:00\n- Reviewers: Claude reviewer\nNo findings.\n\n"+
 			"## Review rounds\n### Round 1 — 2026-11-06 11:00 (PR #3)\n"+round+"\n\n## Log\n")
+		recordReviews(t, task, testReview{"2026-11-06 10:00", nil, nil})
 		recordStatus(t, task, Merged, merged)
 		return task
 	}
@@ -58,8 +59,10 @@ func TestTasksToSort(t *testing.T) {
 }
 
 // Before crew migrate, the misses run can't read a merged task's status
-// history, so it fails without starting the misses agent, and leaves its cursor
-// where it was: the next run, after the migration, reads the task.
+// history or its automated reviews, which are still only text, so it fails
+// without starting the misses agent, and leaves its cursor where it was: the
+// next run, after the migration, reads the task and the comment after its
+// review.
 func TestSortMissesBeforeCrewMigrateLeavesItsCursor(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
@@ -67,7 +70,7 @@ func TestSortMissesBeforeCrewMigrateLeavesItsCursor(t *testing.T) {
 	if err := os.WriteFile(task.Path, []byte(mergedBeforeStatusLines), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+	if err := os.WriteFile(ledgerFormatPath(task.projectDir()), []byte(fmt.Sprintln(ledgerFormat-1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	p, err := f.loadProject("p")

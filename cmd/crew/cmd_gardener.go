@@ -181,7 +181,8 @@ type taskToSort struct {
 // tasksToSort picks, from tasks, those merged after since that have the
 // user's comments after an automated review, and returns them with the newest
 // of their merge times. It fails when it can't read a merged task's status
-// history, so the run never moves its cursor past a task it didn't read.
+// history or automated reviews, so the run never moves its cursor past a task
+// it didn't read.
 //
 // A merge time is when crew sync recorded the merge, so a task synced late
 // still comes after since. It compares merge times to the minute, as the Log
@@ -205,7 +206,11 @@ func tasksToSort(tasks []Task, since, now time.Time) ([]taskToSort, time.Time, e
 		if !merged.After(since) || !merged.Before(thisMinute) {
 			continue
 		}
-		if comments := t.CommentsAfterReview(); len(comments) > 0 {
+		comments, err := t.CommentsAfterReview()
+		if err != nil {
+			return nil, time.Time{}, fmt.Errorf("%s: %w", t.ID(), err)
+		}
+		if len(comments) > 0 {
 			picked = append(picked, taskToSort{t, comments})
 			if merged.After(newest) {
 				newest = merged

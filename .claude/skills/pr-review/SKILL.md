@@ -59,10 +59,11 @@ Read the PR's base and text: `gh pr view <pr> --json baseRefOid,baseRefName,head
 - **Resolve the fork point once:** `git merge-base <baseRefOid> HEAD`. Every range in this review starts from it or
   from a commit after it. Never `<base name>..HEAD`: a two-dot diff compares two endpoint trees, so once the base
   branch gains a commit after your fork, that commit shows up as a deletion the branch never made.
-- **Find the last reviewed head.** Take the newest review in the task's record in which the Claude reviewer reported:
-  its Reviewers line doesn't mark it `(failed: …)` (failing in a round still counts as reporting). Its `Range:` line
-  (step 8) gives the last reviewed head, the `HEAD` SHA its range ends at, and that review's fork point, the SHA in
-  `(fork point …)`.
+- **Find the last reviewed head.** `crew show <task>` lists the reviews crew recorded, at the top of
+  `## Automated reviews`, one line each: `- Review <N>, <time>: \`<from>..<head>\` (fork point \`<fork>\`), by …`.
+  Take the newest one in which the Claude reviewer reported: its line doesn't end `(claude didn't report)` (failing in
+  a round still counts as reporting). Its `<head>` is the last reviewed head, and its `<fork>` that review's fork
+  point.
 - **Choose where the range starts**, the `<from sha>`. It's the last reviewed head when all of these hold:
   - there is a last reviewed head;
   - it's an ancestor of `HEAD` (`git merge-base --is-ancestor <last reviewed head> HEAD`);
@@ -146,7 +147,9 @@ downstream can tell.
 it has written its own findings, so its first read of the code stays cold. They go in a file of their own, not in the
 briefing: the briefing's four headings and their order are what keep stated intent last. When the task's record
 already has a review, write `earlier-reviews.md` beside the briefing. For every review in the record, oldest first,
-quote from the record:
+quote from the record, taking each finding's agreed severity, outcome and the user's decision from its line in
+`crew show <task>` (`- <N>.<k> [<agreed severity>] <title>: <outcome>`, and under it `- the user decided: …` when the
+user has) and the rest from the task file:
 
 ```markdown
 ### Automated review <N>
@@ -155,8 +158,9 @@ quote from the record:
 #### <k>. [<severity>] <title> — `<path:line>`
 - Finding:
   > <its Finding quote>
-- Agreed severity: <the rest of its line>
-- Outcome: <the rest of its line>
+- Agreed severity: <its agreed severity>
+- Outcome: <its outcome>
+- The user decided: <their decision, when crew lists one>
 - Round <n>, <reviewer>:
   > <the reply in which its raiser withdrew it>
 ```
@@ -357,8 +361,8 @@ that code on the Verdict line:
   `uncertain`, so whether to fix it is the user's call.
 - It doesn't: the agreed severity stays as it is.
 
-A repeat may also have changed its verdict. Look up the earlier finding's `Agreed severity:` and `Outcome:` lines in
-the record:
+A repeat may also have changed its verdict. Look up the earlier finding's agreed severity and outcome on its line in
+`crew show <task>`:
 
 - **Flipped**: the earlier review settled it as not a defect (agreed severity `withdrawn`, or outcome
   `not a defect: …`), and a reviewer holds it at must fix or should fix now. The reviews disagree, so it goes to the
@@ -373,7 +377,7 @@ the record:
 ## 8. Record the review
 
 Record the review through crew first, then write it in the task file under the heading and numbers crew prints. Its
-number `<N>` is one past the last `### Automated review` heading in the task file, or 1 when there's none.
+number `<N>` is one past the newest review `crew show <task>` lists, or 1 when there's none.
 
 1. Record the review: `crew automated-review <task> <N> <from sha>..<HEAD sha> --fork <fork sha> --reviewers claude --findings <count>`,
    with `--reviewers claude,codex` when Codex ran, and `<count>` the number of findings you'll record. Add

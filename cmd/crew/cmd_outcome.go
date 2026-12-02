@@ -63,14 +63,13 @@ func cmdOutcome(c *Crew, args []string) error {
 		c.commit("outcome " + t.ID())
 		f.outcome = &r
 	}
-	fmt.Println(f.line())
+	fmt.Println("- Outcome: " + f.outcome.Outcome().Text)
 	return nil
 }
 
 // parseOutcome reads an outcome as the worker words it (outcomeKind), refusing
-// one that doesn't start with a kind crew knows, a repeat that doesn't number
-// the review it's still open from, and the user's decision, which crew
-// user-decided records.
+// one that doesn't start with a kind crew knows, and a repeat that doesn't
+// number the review it's still open from.
 func parseOutcome(text string) (FindingOutcome, error) {
 	o := FindingOutcome{Text: text}
 	o.Kind, o.StillOpenFrom = outcomeKind(text)
@@ -83,8 +82,6 @@ func parseOutcome(text string) (FindingOutcome, error) {
 		return o, fail("'%s' doesn't start with an outcome crew knows: start it with %s", text, orList(kinds))
 	case strings.HasPrefix(text, stillOpenFromReview) && o.StillOpenFrom < 1:
 		return o, fail("'%s' needs the number of the review it's still open from", text)
-	case strings.Contains(text, decidedByTheUser):
-		return o, fail("record the user's decision with crew user-decided once the outcome is recorded, not in the outcome")
 	}
 	return o, nil
 }

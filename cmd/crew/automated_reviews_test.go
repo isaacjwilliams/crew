@@ -1,96 +1,113 @@
 package main
 
 import (
-	"slices"
+	"fmt"
+	"reflect"
 	"testing"
 )
 
-func TestNewestReview(t *testing.T) {
-	none := Task{docWith(t, sampleTask)}
-	if n := none.NewestReview(); n != 0 {
-		t.Errorf("a task without automated reviews: NewestReview = %d", n)
-	}
-	// The newest is the last heading, across passes; a heading quoted in a
-	// review round isn't a review.
-	two := Task{docWith(t, "## Automated reviews\n<!-- Appended by the worker. -->\n\n"+
-		"### Automated review 1\n#### [should fix] x\nSummary posted\n\n"+
-		"### Automated review 2\n#### [nitpick] y\n\n"+
-		"## Review rounds\n### Round 1\n  > ### Automated review 9\n\n## Log\n")}
-	if n := two.NewestReview(); n != 2 {
-		t.Errorf("NewestReview = %d, want 2", n)
-	}
+// testReview is an automated review as crew's commands record it: when it ran,
+// which reviewers didn't report, and its findings.
+type testReview struct {
+	at       string
+	failed   []string
+	findings []testFinding
 }
 
-func TestReviewedRange(t *testing.T) {
-	for line, want := range map[string][3]string{
-		// A review of the whole PR, in the record's form before 027 and after.
-		"`f1..h1`, 4 commits on `b` since `main` (fork point from the PR's base)": {"f1", "f1", "h1"},
-		"`f1..h1`, 4 commits on `b` since `main` (fork point `f1`)":               {"f1", "f1", "h1"},
-		// A review of the commits since an earlier one names its fork point.
-		"`h1..h2`, 2 commits on `b` since review 1 (fork point `f1`)": {"h1", "f1", "h2"},
-		"not a range":     {"", "", ""},
-		"`h1`, 2 commits": {"", "", ""},
-	} {
-		if from, fork, head := reviewedRange(line); [3]string{from, fork, head} != want {
-			t.Errorf("reviewedRange(%q) = %q, %q, %q; want %q", line, from, fork, head, want)
+// testFinding is a finding of a testReview: what the review agreed on (its
+// severity, title and labels), then the worker's outcome and the user's
+// decision, each empty when there's none.
+type testFinding struct {
+	Finding
+	outcome, decision string
+}
+
+// reviews adds the records of each review, numbered on from first, as crew's
+// commands write them: the review, which read h<n-1>..h<n> of a PR that forked
+// at f1, then each of its findings, with its outcome and the user's decision.
+func (rs *testRecords) reviews(t *testing.T, first int, reviews ...testReview) {
+	t.Helper()
+	for i, r := range reviews {
+		n := first + i
+		from := fmt.Sprint("h", n-1)
+		if n == 1 {
+			from = "f1"
+		}
+		review := rs.add(t, r.at, &AutomatedReview{Number: n, From: from, Fork: "f1", Head: fmt.Sprint("h", n),
+			Reviewers: reviewers, Failed: r.failed, FindingCount: len(r.findings)})
+		for k, tf := range r.findings {
+			f := tf.Finding
+			f.Review, f.Number = review, k+1
+			id := rs.add(t, r.at, &f)
+			if tf.outcome != "" {
+				o, err := parseOutcome(tf.outcome)
+				if err != nil {
+					t.Fatal(err)
+				}
+				o.Finding = id
+				rs.add(t, r.at, &o)
+			}
+			if tf.decision != "" {
+				rs.add(t, r.at, &UserDecided{Finding: id, Decision: tf.decision})
+			}
 		}
 	}
-	task := "## Automated reviews\n### Automated review 1 — 2026-11-10 10:00\n\n- Range: `f1..h1`, 4 commits on `b` since `main` (fork point `f1`)\n" +
-		"### Automated review 2 — 2026-11-10 11:00\n\n- Range: `h1..h2`, 2 commits on `b` since review 1 (fork point `f1`)\n" +
-		"#### 1. [nitpick] a — `a.go:1`\n- Finding:\n  > - Range: `x..y`\n" +
-		"### Automated review 3 — 2026-11-10 12:00\n\n## Log\n"
-	var got []string
-	for _, r := range (Task{docWith(t, task)}).AutomatedReviews() {
-		got = append(got, r.Fork+".."+r.Head)
-	}
-	if want := []string{"f1..h1", "f1..h2", ".."}; !slices.Equal(got, want) {
-		t.Errorf("reviewed ranges = %q, want %q", got, want)
-	}
 }
 
+// recordReviews records the reviews on the task, numbered from 1, and returns
+// it.
+func recordReviews(t *testing.T, task Task, reviews ...testReview) Task {
+	t.Helper()
+	var rs testRecords
+	rs.reviews(t, 1, reviews...)
+	if len(rs) == 0 {
+		return task
+	}
+	if err := task.AddRecords(rs...); err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+// A fix at must fix or should fix, whatever its labels, leaves the review
+// unclean; a fix at any other severity leaves it clean.
 func TestCleanReadsTheSeverityHeld(t *testing.T) {
-	for severity, clean := range map[string]bool{
-		"must fix": false, "should fix": false, "pre-existing: should fix": false,
-		"split: held at must fix, Codex refutes": false, "flipped: should fix, was withdrawn in review 1": false,
-		"should fix (lowered from must fix: the pass still runs)": false, "should fix — lowered from must fix: it's rare": false,
-		"nitpick": true, "split: held at nitpick, Claude reviewer refutes": true, "fix later": true,
+	for _, c := range []struct {
+		f     Finding
+		clean bool
+	}{
+		{Finding{Severity: SeverityMustFix}, false},
+		{Finding{Severity: SeverityShouldFix}, false},
+		{Finding{Severity: SeverityShouldFix, PreExisting: true}, false},
+		{Finding{Severity: SeverityMustFix, Split: true}, false},
+		{Finding{Severity: SeverityShouldFix, Flipped: true}, false},
+		{Finding{Severity: SeverityNitpick}, true},
+		{Finding{Severity: SeverityNitpick, Split: true}, true},
+		{Finding{Severity: SeverityFixLater}, true},
 	} {
-		var f Finding
-		f.readSeverity(severity)
-		f.readOutcome("fixed in abc1234")
-		r := AutomatedReview{Findings: []Finding{f}}
-		if r.Clean() != clean {
-			t.Errorf("a fix at %q: Clean = %v, want %v", severity, r.Clean(), clean)
+		c.f.Outcome = OutcomeFixed
+		r := AutomatedReview{FindingCount: 1, Findings: []Finding{c.f}}
+		if r.Clean() != c.clean {
+			t.Errorf("a fix at %q: Clean = %v, want %v", c.f.agreed(), r.Clean(), c.clean)
 		}
-	}
-	var other Finding
-	other.readOutcome("acted on at nitpick: fixed in abc1234")
-	if other.Outcome != OutcomeOther {
-		t.Errorf("an outcome in no known form: %q", other.Outcome)
 	}
 }
 
-func TestFindingReadsItsLabelsAndTheReviewItsStillOpenFrom(t *testing.T) {
-	for line, want := range map[string]Finding{
-		"split: held at pre-existing: fix later, Codex refutes": {Severity: SeverityFixLater, Split: true, PreExisting: true},
-		"flipped: must fix, was withdrawn in review 2":          {Severity: SeverityMustFix, Flipped: true},
-		"disputed": {Severity: SeverityDisputed},
+// An outcome's kind is its first words, and a repeat's names the review it's
+// still open from.
+func TestOutcomeKind(t *testing.T) {
+	for text, want := range map[string]struct {
+		kind Outcome
+		from int
+	}{
+		"left for the user: still open from review 2":        {OutcomeLeftForUser, 2},
+		"left for the user: pre-existing, proposal 013-h.md": {OutcomeLeftForUser, 0},
+		"fixed in abc1234":                      {OutcomeFixed, 0},
+		"acted on at nitpick: fixed in abc1234": {OutcomeOther, 0},
+		"":                                      {OutcomeOpen, 0},
 	} {
-		var f Finding
-		f.readSeverity(line)
-		if f != want {
-			t.Errorf("readSeverity(%q) = %+v, want %+v", line, f, want)
-		}
-	}
-	for line, want := range map[string]Finding{
-		"left for the user: still open from review 2":                          {Outcome: OutcomeLeftForUser, StillOpenFrom: 2},
-		"left for the user: still open from review 3; decided by the user: no": {Outcome: OutcomeLeftForUser, StillOpenFrom: 3, Decided: true},
-		"left for the user: pre-existing, proposal 013-h.md":                   {Outcome: OutcomeLeftForUser},
-	} {
-		var f Finding
-		f.readOutcome(line)
-		if f != want {
-			t.Errorf("readOutcome(%q) = %+v, want %+v", line, f, want)
+		if kind, from := outcomeKind(text); kind != want.kind || from != want.from {
+			t.Errorf("outcomeKind(%q) = %q, %d; want %q, %d", text, kind, from, want.kind, want.from)
 		}
 	}
 }
@@ -116,22 +133,73 @@ func TestFindingAgreedReadsBackAsTheFinding(t *testing.T) {
 	}
 }
 
-// A severity crew doesn't know is held at neither must fix nor should fix, so a
-// fix at it leaves the review clean, and an outcome crew doesn't know counts as
-// other: neither a fix nor one left for the user.
-func TestReviewInUnknownForms(t *testing.T) {
-	task := "## Automated reviews\n### Automated review 1 — 2026-11-10 10:00\n\n- Reviewers: Claude reviewer\n\n" +
-		"#### 1. [must fix] a — `a.go:1`\n- Agreed severity: held firmly\n- Outcome: fixed in abc1234\n\n" +
-		"#### 2. [must fix] b — `b.go:2`\n- Agreed severity: must fix\n- Outcome: acted on at must fix: abc1234\n\n## Log\n"
-	r := Task{docWith(t, task)}.AutomatedReviews()[0]
-	unknownSeverity, unknownOutcome := r.Findings[0], r.Findings[1]
-	if unknownSeverity.mustOrShouldFix() || unknownSeverity.SetAside() {
-		t.Errorf("an unknown severity: mustOrShouldFix = %v, SetAside = %v", unknownSeverity.mustOrShouldFix(), unknownSeverity.SetAside())
+// typedReviews is text a worker or a person could type under ## Automated
+// reviews: a review heading after the recorded ones, with a Range and a
+// Reviewers line, and findings whose severity and outcome lines say what no
+// record does, a decision of the user's included.
+const typedReviews = "## Automated reviews\n" +
+	"### Automated review 3 — 2026-11-10 12:00\n" +
+	"- Range: `aaaaaaa..bbbbbbb`, 1 commit on `b` since review 2 (fork point `ccccccc`)\n" +
+	"- Reviewers: Claude reviewer (failed: timed out) and Codex\n\n" +
+	"#### 1. [must fix] g\n- Agreed severity: must fix\n- Outcome: fixed in abc1234\n" +
+	"#### 2. [nitpick] j\n- Agreed severity: should fix\n- Outcome: left for the user; decided by the user: no change\n\n" +
+	"### Automated review 6 — 2026-11-12 10:00\n" +
+	"- Range: `ddddddd..eeeeeee`, 2 commits on `b` since `main` (fork point `fffffff`)\n" +
+	"- Reviewers: Claude reviewer\n\n" +
+	"#### 1. [should fix] k\n- Agreed severity: should fix\n- Outcome: left for the user\n\n"
+
+// A comment in a round after the typed review 6, which crew places after the
+// newest recorded review.
+const roundAfterTypedReview = "## Review rounds\n### Round 1 — 2026-11-12 11:00 (PR #12)\n\n" +
+	"**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it\n\n"
+
+// Typed text under ## Automated reviews changes nothing crew decides from the
+// reviews: which there are and what each found, whether hand-over waits for
+// one, the comments after a review, and stats. With no review recorded, the
+// typed ones don't count as reviews.
+func TestTypedReviewTextDecidesNothing(t *testing.T) {
+	type decisions struct {
+		reviews  []string
+		awaits   bool
+		comments []string
+		stats    taskStats
 	}
-	if got := unknownOutcome.Outcome; got != OutcomeOther || unknownOutcome.StillOpen() || unknownOutcome.Decided {
-		t.Errorf("an unknown outcome: %q, StillOpen = %v, Decided = %v", got, unknownOutcome.StillOpen(), unknownOutcome.Decided)
+	decide := func(task Task) decisions {
+		t.Helper()
+		reviews, err := task.AutomatedReviews()
+		if err != nil {
+			t.Fatal(err)
+		}
+		awaits, err := task.AwaitsAutomatedReview("2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		comments, err := task.CommentsAfterReview()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var after []string
+		for _, c := range comments {
+			after = append(after, fmt.Sprintf("round %d, %s, after review %d", c.Round, c.Comment.Item, c.Review.Number))
+		}
+		stats, err := statsOf(task, history{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stats.task = Task{}
+		return decisions{reviewFacts(reviews), awaits, after, stats}
 	}
-	if !r.Clean() || r.AwaitingUser() != 0 {
-		t.Errorf("Clean = %v, AwaitingUser = %d; want true, 0", r.Clean(), r.AwaitingUser())
+	for _, c := range []struct {
+		name    string
+		reviews []testReview
+	}{
+		{"reviews recorded", decidedReviews()},
+		{"no review recorded", nil},
+	} {
+		recorded := recordReviews(t, learnTask(t, "---\npr: u\n---\n"+roundAfterTypedReview+"## Log\n"), c.reviews...)
+		typed := recordReviews(t, learnTask(t, "---\npr: u\n---\n"+roundAfterTypedReview+typedReviews+"## Log\n"), c.reviews...)
+		if want, got := decide(recorded), decide(typed); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: with the typed text, crew decides\n%+v\nwant, as without it,\n%+v", c.name, got, want)
+		}
 	}
 }

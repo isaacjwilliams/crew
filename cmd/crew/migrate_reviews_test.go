@@ -158,3 +158,46 @@ func TestMigrateReviewsInOddForms(t *testing.T) {
 		t.Errorf("a review with no time: %v, want %q", err, want)
 	}
 }
+
+func TestReviewedRange(t *testing.T) {
+	for line, want := range map[string][3]string{
+		// A review of the whole PR, in the record's form before 027 and after.
+		"`f1..h1`, 4 commits on `b` since `main` (fork point from the PR's base)": {"f1", "f1", "h1"},
+		"`f1..h1`, 4 commits on `b` since `main` (fork point `f1`)":               {"f1", "f1", "h1"},
+		// A review of the commits since an earlier one names its fork point.
+		"`h1..h2`, 2 commits on `b` since review 1 (fork point `f1`)": {"h1", "f1", "h2"},
+		"not a range":     {"", "", ""},
+		"`h1`, 2 commits": {"", "", ""},
+	} {
+		if from, fork, head := reviewedRange(line); [3]string{from, fork, head} != want {
+			t.Errorf("reviewedRange(%q) = %q, %q, %q; want %q", line, from, fork, head, want)
+		}
+	}
+}
+
+// The Agreed severity line gives the labels before the severity, and the
+// Outcome line the user's decision after the outcome.
+func TestMigrateReadsLabelsAndDecisions(t *testing.T) {
+	for line, want := range map[string]Finding{
+		"split: held at pre-existing: fix later, Codex refutes":   {Severity: SeverityFixLater, Split: true, PreExisting: true},
+		"flipped: must fix, was withdrawn in review 2":            {Severity: SeverityMustFix, Flipped: true},
+		"should fix (lowered from must fix: the pass still runs)": {Severity: SeverityShouldFix},
+		"disputed": {Severity: SeverityDisputed},
+	} {
+		var f Finding
+		f.readSeverity(line)
+		if f != want {
+			t.Errorf("readSeverity(%q) = %+v, want %+v", line, f, want)
+		}
+	}
+	for line, want := range map[string][2]string{
+		"left for the user: still open from review 3; decided by the user: no change": {"left for the user: still open from review 3", "no change"},
+		"left for the user: pre-existing, proposal 013-h.md":                          {"left for the user: pre-existing, proposal 013-h.md", ""},
+	} {
+		var f proseFinding
+		f.readOutcome(line)
+		if got := [2]string{f.outcome.Text, f.decision}; got != want {
+			t.Errorf("readOutcome(%q) = %q, want %q", line, got, want)
+		}
+	}
+}

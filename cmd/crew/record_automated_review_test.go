@@ -67,7 +67,7 @@ func TestShownTaskReviews(t *testing.T) {
 		"- Review 2, 2026-11-25 10:00: `bbbbbbbbbbbb..cccccccccccc` (fork point `aaaaaaaaaaaa`), by claude and codex (codex didn't report)\n" +
 		"  - 2.1 [must fix] a nil map: fixed in abc1234\n" +
 		"  - 2.2 [split: held at pre-existing: should fix] an old race: left for the user: pre-existing, a day's work\n" +
-		"    - decided by the user: leave it for now\n" +
+		"    - the user decided: leave it for now\n" +
 		"  - 2.3 [nitpick] a name: no outcome yet\n" +
 		"  - 1 of its 4 findings not recorded yet\n" +
 		"- Review 3, 2026-11-25 11:00: `cccccccccccc..cccccccccccc` (fork point `aaaaaaaaaaaa`), by claude\n" +

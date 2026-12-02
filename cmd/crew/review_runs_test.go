@@ -30,7 +30,7 @@ func runsText(t *testing.T, task Task) []string {
 }
 
 func TestReviewRuns(t *testing.T) {
-	recorded := learnTask(t, "## Evidence\n### Security review\nNo findings.\n\n"+reviewedTask+
+	recorded := recordReviews(t, learnTask(t, "## Evidence\n### Security review\nNo findings.\n\n## Log\n"+
 		// An old record from before the step's first counted one is a run.
 		"- 2026-11-09 07:00 — Plan review: 3 of 4 taken.\n"+
 		// Records in the form the agent files give, a rerun's label included.
@@ -42,7 +42,7 @@ func TestReviewRuns(t *testing.T) {
 		"- 2026-11-10 09:30 — Security review: 0 raised, 0 taken\n"+
 		// Later entries that name a step in an old form don't add a run to it,
 		// and nor does the Evidence's security review.
-		"- 2026-11-10 09:40 — PR #70 opened. Pre-PR review (casual-observer, test-review): declined (3) …\n")
+		"- 2026-11-10 09:40 — PR #70 opened. Pre-PR review (casual-observer, test-review): declined (3) …\n"), reviewedReviews...)
 	want := []string{
 		"2026-11-09 07:00 Brief review ?",
 		"2026-11-09 08:00 Brief review 5/3",
@@ -51,7 +51,7 @@ func TestReviewRuns(t *testing.T) {
 		"2026-11-10 09:10 test-review 2/1",
 		"2026-11-10 09:20 Pre-PR review 3/2",
 		"2026-11-10 09:30 Security review 0/0",
-		// reviewedTask's automated reviews: every finding raised, the fixed ones taken.
+		// reviewedReviews: every finding raised, the fixed ones taken.
 		"2026-11-10 10:00 Automated review 4/1",
 		"2026-11-10 11:00 Automated review 2/1",
 		"2026-11-10 12:00 Automated review 4/0",
@@ -61,7 +61,7 @@ func TestReviewRuns(t *testing.T) {
 		t.Errorf("ReviewRuns =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
-	old := Task{docWith(t, "## Log\n"+
+	old := learnTask(t, "## Log\n"+
 		// The old forms: each counts as a run, of unknown value.
 		"- 2026-11-11 08:00 — Plan review: 3 of 4 taken. Rewritten as objective + gates.\n"+
 		"- 2026-11-11 08:01 — Plan review 2: (1) Raise, taken: …\n"+
@@ -75,7 +75,7 @@ func TestReviewRuns(t *testing.T) {
 		"- 2026-11-11 08:07 — Plan review skipped: a one-condition fix.\n"+
 		"- 2026-11-11 08:08 — Plan review 3 settled with the user: (1) …\n"+
 		"- 2026-11-11 08:09 — Plan review of 057 changed this brief too: …\n"+
-		"- 2026-11-11 08:10 — Pre-PR review findings declined: see the entry above. No re-review: …\n")}
+		"- 2026-11-11 08:10 — Pre-PR review findings declined: see the entry above. No re-review: …\n")
 	want = []string{
 		"2026-11-11 08:00 Brief review ?",
 		"2026-11-11 08:01 Brief review ?",
@@ -95,7 +95,7 @@ func TestReviewRuns(t *testing.T) {
 		t.Errorf("old records: ReviewRuns =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
-	if got := runsText(t, Task{docWith(t, sampleTask)}); got != nil {
+	if got := runsText(t, learnTask(t, sampleTask)); got != nil {
 		t.Errorf("a task with no review step: %v", got)
 	}
 }
