@@ -46,7 +46,7 @@ claude -p --output-format json --json-schema '<the result type's schema>' \
 4. reads the return, makes crew's checks, does the step's own work (post the replies, open the PR), then makes the move: `call_ended`, the records the step's work wrote and the next `stepped` record, in one commit (item 13's "a transition is one write");
 5. carries on with the next step until the task waits on someone outside crew (the user, the lead, a parent task, CI), then exits.
 
-A driver runs only while its task has a move to make, so an idle crew runs no process at all: there's no worker daemon either. systemd's `KillMode=process` and launchd's `AbandonProcessGroup` already let a process a tick started outlive the tick (Assumptions, "systemd and launchd"). If the driver dies, the next tick sees a `called` record with no `call_ended` and a free lock, and starts a driver that ends the call if it still runs, then picks up from the run file (see [Stops partway](#stops-partway)).
+A driver runs only while its task has a move to make, so an idle crew runs no process for its workers: there's no worker daemon either. Goal leads keep `--bg`, and Claude Code's daemon with it (see [Rules the design changes](#rules-the-design-changes)). systemd's `KillMode=process` and launchd's `AbandonProcessGroup` already let a process a tick started outlive the tick (Assumptions, "systemd and launchd"). If the driver dies, the next tick sees a `called` record with no `call_ended` and a free lock, and starts a driver that ends the call if it still runs, then picks up from the run file (see [Stops partway](#stops-partway)).
 
 ### Why `claude -p`, not `--bg`
 
@@ -922,7 +922,7 @@ So the old path lives for two releases, R3 and R4, with an end date: R5's migrat
 | "`crew tick` only runs other `crew` commands" | CLAUDE.md | kept: tick starts `crew drive` |
 | "`syscall.Exec` (`crew attach`, `crew lead`)" | CLAUDE.md | `crew attach` runs `claude` as a child, to hold and release the task |
 | Stacks: "`crew restack` only starts a fresh worker on Sonnet…", "The worker pushes, retargets its PR and sets `base` last", "The restack note and … `implementer.md` must say the same" | CLAUDE.md | crew rebases, pushes, retargets and sets `base`; a conflict is a fresh Sonnet call; the restack note goes, and its `tests/guard.sh` check with it |
-| "What workers may do on GitHub is spelled out in `implementer.md`" | CLAUDE.md, `config/worker-settings.json` | the list shrinks: crew opens the PR, edits its body, marks it ready, posts summaries and replies, and reruns CI. The worker keeps push, force-push with lease (for its own rebase in `Resolving`), `gh pr view`/`diff`/`checks`, `gh run view` and `crew react` |
+| "What workers may do on GitHub is spelled out in `implementer.md`" | CLAUDE.md, `config/worker-settings.json` | the list shrinks: crew opens the PR, edits its body, marks it ready, posts summaries and replies, and reruns CI. The worker keeps push, force-push with lease (for its own rebase in `Resolving`), `gh pr view`/`diff`/`checks`, `gh run view`, `crew react` and `crew evidence` |
 | `Status` values | LEDGER.md | the same values; for a task in the machine they're worked out from `stepped` records, and LEDGER.md says which step gives which |
 | front-matter keys | LEDGER.md, `templates/task.md` | retired: those [Keys and other facts](#keys-and-other-facts) marks so. None added |
 | The pause | ARCHITECTURE.md, Pausing | the pause stops calls, not sessions; `interrupted` goes |
