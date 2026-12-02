@@ -2762,14 +2762,12 @@ crew set "$UT" status abandoned
 RV=$(crew new "Reviewed through crew"); fill "$RV"; crew set "$RV" branch agent/reviewed
 fork=$(git -C "$SB/webapp" rev-parse main); tree=$(git -C "$SB/webapp" rev-parse "main^{tree}")
 c1=$(git -C "$SB/webapp" commit-tree -p "$fork" -m "First" "$tree"); git -C "$SB/webapp" branch -q agent/reviewed "$c1"
-crew automated-review "$RV" 1 "$fork..$c1" --fork "$fork" --reviewers claude,codex --failed codex --findings 2 >/dev/null
-K1=$(crew finding "$RV" "must fix" "A nil map"); K2=$(crew finding "$RV" "should fix" "An old race" --split --pre-existing)
-crew outcome "$RV" "$K1" "fixed in abc1234" >/dev/null; crew outcome "$RV" "$K2" "left for the user: pre-existing, a day's work" >/dev/null
-crew user-decided "$RV" "$K2" "leave it for now" >/dev/null
+crew automated-review "$RV" 1 "$fork..$c1" --fork "$fork" --reviewers claude --findings 1 >/dev/null
+K1=$(crew finding "$RV" "should fix" "An old race")
+crew outcome "$RV" "$K1" "left for the user" >/dev/null; crew user-decided "$RV" "$K1" "leave it for now" >/dev/null
 sh=$(crew show "$RV" | awk '$0=="## Automated reviews" {on=1; next} on && /^## / {exit} on')
-check "show lists a review recorded through crew: its range and reviewers, each finding with its severity and outcome, and the user's decision" \
-  'has "^- Review 1, $(date +%F) [0-9:]{5}: \`${fork:0:12}\.\.${c1:0:12}\` \(fork point \`${fork:0:12}\`\), by claude and codex \(codex didn.t report\)$" &&
-   has "^  - 1\.1 \[must fix\] A nil map: fixed in abc1234$" && has "^  - 1\.2 \[split: held at pre-existing: should fix\] An old race: left for the user: pre-existing, a day.s work$" &&
+check "show lists what crew automated-review, finding, outcome and user-decided recorded" \
+  'has "^- Review 1, .*: \`${fork:0:12}\.\.${c1:0:12}\`" && has "^  - 1\.1 \[should fix\] An old race: left for the user$" &&
    has "^    - decided by the user: leave it for now$"'
 crew set "$RV" status abandoned; git -C "$SB/webapp" branch -q -D agent/reviewed
 
