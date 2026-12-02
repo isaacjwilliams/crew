@@ -446,10 +446,10 @@ Every step of every workflow in `agents/implementer.md`, as a state or as work w
 | 2. Read the rounds and the decisions | work within the round's call | session | nothing |
 | 3. A conflict with the base | `MergingBase` | crew merges `origin/<base>`; a clean merge it commits and pushes | conflicted: `Resolving`, then the evidence |
 | 4. Red CI | `FixingCI` | session diagnoses and fixes; crew reruns failed jobs once (`gh run rerun --failed`, `gh run watch`) when the return says the branch didn't cause it | a fix has a pushed commit and evidence on it; crew posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code |
-| 5. Address each comment | `Answering` | session | every comment the round lists has a reply in the return; each change has a pushed commit |
+| 5. Address each comment | `Answering` | session | every comment the round lists has a reply in the return, or none has when `REPLY_TO_THREADS` is off (the prompt says which); each change has a pushed commit |
 | 5. React 🚀 as work starts | work within `Answering` | the worker runs `crew react` mid-call | the agent's word: it's a courtesy to the reviewer, not a state |
 | 6. Commit, push, rerun the evidence | work within `Answering` or `FixingCI`, when the head moved | session | an `evidence` record for every criterion, naming the new head |
-| 7. Reply | work within the move out of `Answering` | crew posts the return's replies, tagged as `crew reply` tags them | each reply is on the PR |
+| 7. Reply | work within the move out of `Answering` | crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's ID | each reply is on the PR |
 | 8. Automated review requested | `Reviewing` | as in the first run | as in the first run |
 | 9. Close proposals | work within `Answering` | session runs `crew set` on its proposals | the agent's word: whether a round did a proposal's work is judgment |
 | 10. Tick the rounds and hand over | `HandingOver` | crew | the round is recorded as addressed by the `stepped` record that left it |
@@ -523,13 +523,13 @@ One row per move, with the call the step it enters makes, if any. "Decides" is w
 | `MergingBase.Clean` | → `HandingOver` | none | | the merge has no conflict |
 | `MergingBase.Conflicted` | → `Resolving` | implementer, session | `Return[Resolved]` | it has one |
 | `FixingCI.Explained` | → `HandingOver` | none: crew posts the CI comment, and reruns the failed jobs once when the branch didn't cause it | | a return that passes crew's checks |
-| `Answering.Answered` | → `HandingOver` | none: crew posts the replies | | a return that passes crew's checks |
+| `Answering.Answered` | → `HandingOver` | none: crew posts the replies when `REPLY_TO_THREADS` is yes | | a return that passes crew's checks |
 | `Restacking.Clean` | → `HandingOver` | none | | the rebase applied |
 | `Restacking.Conflicted` | → `ResolvingRestack` | implementer, side session, Sonnet | `Return[Resolved]` | it didn't |
 | `ResolvingRestack.Resolved` | → `HandingOver` | none | | the head is pushed and on the new base |
 | `Retargeting.Retargeted` | → `HandingOver` | none | | `gh pr edit --base` succeeded |
 | `Resolving.Resolved` | → its `Then` | that step's call | that step's return | the head is pushed and on the base |
-| `Blocked.Answered` | → its `Then` | that step's call, same session, with the answer | that step's return | outside: an `answered` record |
+| `Blocked.Answered` | → its `Then` | that step's call, in the session `sessionFor` picks (a side step's is fresh), with the question and the answer in its prompt | that step's return | outside: an `answered` record |
 | `Trying.Concluded` | → `Delivered` | none | | the return has a conclusion; nothing pushed |
 
 Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments) or git (a parent that moved). A pause makes no move at all: it stops calls, and the step stays as it was.
@@ -646,7 +646,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | its turn ended (`turn_duration`) | the transcript | the return in the run file |
 | it waits on background work (`readBackground`) | the transcript's task notifications | not read: a call returns only when its work is done (L5) |
 | quiet for `stallAfter` | the transcript | goes with the nudge. A call past its step's deadline is ended and run again once |
-| resume or fresh (`coldResume`: idle past `cacheLife` with 100k+ of context) | `claude agents` and the transcript | the last `call_ended`'s time and the context size of its last request, from its `usage` |
+| resume or fresh (`coldResume`: idle past `cacheLife` with 100k+ of context) | `claude agents` and the transcript | the last `call_ended`'s time and its `Context`: the last request's, read from the transcript as `coldResume` does, since `-p`'s `usage` may be the run's total (L1) |
 | workers running, for `MAX_WORKERS` | `runningWorkers(c.agents())` | tasks with a call running, from the records. Still a soft limit (project memory) |
 
 ## Where a task is
@@ -661,6 +661,9 @@ type Stepped struct {
 	Move  string `json:"move"`            // the method that made it: "Implemented"
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Why   string `json:"why,omitempty"`   // a refusal's reason, for the step it sends back to
+	// OldPath: written by today's commands for a task still on the old path, which
+	// crew shows but no driver acts on. The machine's own records leave it out.
+	OldPath bool `json:"old_path,omitempty"`
 	// The step's own fields (a review's number, a restack's target, the step a
 	// Resolving or Blocked goes back to), as the step marshals them. load reads
 	// them back through the step's type, a nested step through load again.
@@ -688,7 +691,7 @@ type CallEnded struct {
 	Outcome string          `json:"outcome"` // returned, refused, cut_short, failed, timed_out
 	Why     string          `json:"why,omitempty"`
 	Turns   int             `json:"turns"`
-	Context int             `json:"context"` // input tokens of its last request
+	Context int             `json:"context"` // input tokens of its last request, from the transcript
 	Usage   claudeUsage     `json:"usage"`   // crew costs' own type, and its weights
 	CostUSD float64         `json:"cost_usd"`
 	Result  json.RawMessage `json:"result,omitempty"` // the return, once crew's checks pass
@@ -704,7 +707,7 @@ What each gives:
 
 ### A worked example
 
-Task `301-example` (risk low, pre-PR review on, `AUTO_REVIEWS` 2, `pr_mode` ready), through its first run and one review round. Each line is a record in `301-example.records.jsonl`, shortened: `id` and `by` left out, times in UTC.
+Task `301-example` (risk low, pre-PR review on, `AUTO_REVIEWS` 2, `pr_mode` ready, `REPLY_TO_THREADS` yes), through its first run and one review round. Each line is a record in `301-example.records.jsonl`, shortened: `id` and `by` left out, times in UTC.
 
 ```jsonl
 {"at":"09:00","status":{"to":"ready"}}
@@ -783,7 +786,7 @@ One row per step that makes a call, and one for the rest. "Checks" is what crew 
 | `OpeningPR` | each field present | the text: crew assembles the body around it |
 | `Reviewing` | a new `automated_review` for this pass, and whether the Claude reviewer reported; every finding has an `outcome`; a "fixed in" commit is on the branch, and the evidence names the new head | that a fix fixes its finding; the next review reads it |
 | `FixingCI` | a fix moved the head, and the evidence names it; after a rerun, the checks' state from GitHub | `BranchCaused`: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
-| `Answering` | a reply for every comment in the round; if the head moved, the evidence names it | that each reply is right; `crew react` 🚀 sent as work started |
+| `Answering` | a reply for every comment in the round, or none when `REPLY_TO_THREADS` is off; if the head moved, the evidence names it | that each reply is right; `crew react` 🚀 sent as work started |
 | `Resolving`, `ResolvingRestack` | the head is on the base and pushed; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence rerun and CI check it |
 | `Trying` | nothing pushed; the worktree clean; a conclusion | the report and the conclusion: a spike's answer is its judgment |
 | no call: crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) and the waits (`WithUser`, `SizeQuestion`, `PassQuestion`, `Blocked`, `SplitChosen`); `Delivered` and `Abandoned` end the task | no agent's result: crew reads what its own git and GitHub work did, and a wait reads the record that ends it | nothing |
@@ -811,7 +814,7 @@ Crew may have died after some of the step's work on GitHub, so the next driver m
 | Move's work | Why running it twice is safe |
 |---|---|
 | reactions | GitHub keeps one reaction of each kind per person |
-| replies | `crew reply` tags each reply with its comment's ID; crew looks for the tag before posting |
+| replies | crew tags each reply with its comment's ID and looks for the tag on the PR before posting. Today's `crew reply` does neither (one tag for every reply, posted unconditionally), so item 6b adds both |
 | the review summary | `crew review-summary` edits the pass's comment rather than post another |
 | the PR body's Evidence | it's written whole from the records, so a second write changes nothing |
 | the CI comment | one per sha: crew looks for its own on that sha first |
@@ -844,7 +847,7 @@ The goal's items in dispatch order. It waits on goal 002, whose records (rounds,
 | 4 | Steps on record | the `worker` package's step types, their names and `load`; today's commands write a `stepped` record where they already know the step (dispatch, ask, hand-over, followup, restack), and `crew status` shows the step and since when (220) | ~900 | M1: give each task in flight a `stepped` record from its status history |
 | 5 | Costs per step | `crew costs` and `crew stats` group `call_ended` usage by step (076, 075) | ~400 | none |
 | 6a | Rounds through the machine: conflicts and CI | `crew drive`; `WithUser`'s `Conflict` and `CIRed` moves, `MergingBase`, `FixingCI`, `HandingOver` with its refresh of the PR body's Evidence, the retry limit, stops partway | ~900 | none |
-| 6b | Rounds through the machine: comments and review requests | `Answering`, `Reviewing` for a requested pass, `RecordingEvidence`'s rerun; crew posts replies and summaries | ~800 | none |
+| 6b | Rounds through the machine: comments and review requests | `Answering`, `Reviewing` for a requested pass, `RecordingEvidence`'s rerun; crew posts replies (tagged per comment, so a second run posts none) and summaries | ~800 | none |
 | 7a | The first run through the machine, to the PR | `Implementing` to `OpeningPR` as calls and crew's steps; `crew dispatch` starts a driver; the implementer's profile splits into per-step prompts (review-plan item 20) | ~1000: it may split at the observer | none |
 | 7b | The first run: automated review and hand-over | `Reviewing`'s pass, `PassQuestion`, the first `HandingOver` and `gh pr ready` | ~700 | none |
 | 7c | Spikes through the machine | `Trying` and its conclusion | ~300 | none |
@@ -868,10 +871,10 @@ Each item's docs go in its own PR, as CLAUDE.md asks; item 9 sweeps what's left.
 ### Tasks in flight at each release
 
 - **R1:** nothing changes for a task in flight. A restack due after the upgrade runs the new way; one already sent finishes its old session.
-- **R2:** M1 writes one `stepped` record per task in flight, from its newest status: working → `implementing`, needs-input → `blocked`, pr-open → `with-user`, addressing-feedback → `answering`. Until R3 and R4, `stepped` records are shown, never acted on, so a task mid-step goes on as before. Run twice, the second run finds every task has one. A restack conflict already running finishes as today's `--bg` session.
-- **R3:** a pr-open task's next round runs through the driver, resuming its `--bg` session with `claude -p --resume` (L3). A task mid-round finishes the round the old way; at its hand-over it enters `WithUser`, and the driver has it from then on.
-- **R4:** a task dispatched before R4 runs its first run the old way to its hand-over, then joins the machine at `WithUser`. One dispatched after runs the machine's first run.
-- **R5:** M2 refuses while any task is still on the old path (a `worker_job` with no `called` record after it), naming each, so nothing is lost: the lead lets it reach its hand-over, or restarts it. Once none is, it drops the retired keys. Run twice, the second run finds none.
+- **R2:** M1 writes one `stepped` record per task in flight, from its newest status: working → `implementing`, needs-input → `blocked`, pr-open → `with-user`, addressing-feedback → `answering`. M1's records, and those today's commands write (item 4), carry `old_path`. A driver acts only on a task whose newest `stepped` record doesn't, so a task on the old path is shown, never driven. Run twice, the second run finds every task has one. A restack conflict already running finishes as today's `--bg` session.
+- **R3:** a pr-open task's next round runs through the driver, resuming its `--bg` session with `claude -p --resume` (L3). A task mid-round finishes the round the old way; its hand-over now writes `with-user` without `old_path`, and the driver has it from then on.
+- **R4:** a task dispatched before R4 runs its first run the old way to its hand-over, then joins the machine at `WithUser`. Dispatch now writes `implementing` without `old_path`, so one dispatched after runs the machine's first run.
+- **R5:** M2 refuses while any task is still on the old path (its newest `stepped` record has `old_path`), naming each, so nothing is lost: the lead lets it reach its hand-over, or restarts it. Once none is, it drops the retired keys. Run twice, the second run finds none.
 
 So the old path lives for two releases, R3 and R4, with an end date: R5's migration, which can't run while anything still needs it.
 
@@ -942,7 +945,7 @@ So the old path lives for two releases, R3 and R4, with an end date: R5's migrat
 | a session keeps its system prompt across resumes | checked: Assumptions, "background sessions" (for `--bg`; L3 checks `-p`) |
 | a background worker acts on a refusal rather than retrying blindly | checked by 078 (about 100 refusals in worker transcripts: none retried as it was, none ended the turn) |
 | a process a tick started outlives the tick | checked: Assumptions, "systemd and launchd" |
-| L1: `--output-format json` gives `structured_output`, `session_id`, `is_error`, `subtype`, `num_turns`, `usage`, `total_cost_usd` | to check live |
+| L1: `--output-format json` gives `structured_output`, `session_id`, `is_error`, `subtype`, `num_turns`, `usage`, `total_cost_usd`, and whether `usage` is the last request's or the run's total | to check live |
 | L2: `--json-schema` holds the final result to the schema, and what comes back when the agent can't meet it | to check live |
 | L3: `claude -p --resume <id>` continues that session in place (no fork), keeps its agent, settings and system prompt, and works on a session started with `--bg` | to check live |
 | L4: `--session-id <uuid>` starts a fresh session with that ID | to check live |
