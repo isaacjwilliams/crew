@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -47,5 +48,32 @@ func TestNowRefusesALineItCantShow(t *testing.T) {
 			}
 			r.unchanged(t, c.name)
 		})
+	}
+}
+
+// The command implementer.md has a worker say what it's doing with is the one
+// crew registers, as its crew help entry gives it: TASK is the worker's
+// <task>, and the line is any quoted text.
+func TestImplementerSaysWhatItsDoingAsCrewRegistersIt(t *testing.T) {
+	var usage string
+	for _, e := range helpEntries {
+		if strings.HasPrefix(e.usage, "crew now ") {
+			usage = e.usage
+		}
+	}
+	if usage == "" {
+		t.Fatal("crew help has no crew now entry")
+	}
+	quoted := regexp.MustCompile(`"<[^>]*>"`)
+	pattern := strings.ReplaceAll(regexp.QuoteMeta(quoted.ReplaceAllString(usage, "LINE")), "TASK", "<task>")
+	matches := regexp.MustCompile("^" + strings.ReplaceAll(pattern, "LINE", `"[^"]+"`) + "$")
+	said := regexp.MustCompile("`(crew now[^`]*)`").FindAllStringSubmatch(implementerMD(t), -1)
+	if len(said) == 0 {
+		t.Fatal("implementer.md never gives crew now")
+	}
+	for _, s := range said {
+		if !matches.MatchString(s[1]) {
+			t.Errorf("implementer.md gives %q, which isn't crew now as crew help gives it: %s", s[1], usage)
+		}
 	}
 }
