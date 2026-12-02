@@ -3057,3 +3057,29 @@ func TestLiveStatusLeavesTheTickOutWhenItCantReadTheTimer(t *testing.T) {
 		t.Errorf("when a later read of the timer fails, the bar says %q, want the latest report's time and no tick", got)
 	}
 }
+
+func TestLiveStatusLeavesTheTickOutWhileAReadOfTheTimerHangs(t *testing.T) {
+	hang := make(chan struct{})
+	defer close(hang)
+	var reads atomic.Int32
+	clock := tenOClock
+	m := newLiveStatus(tickFeed(statusReport{}, func() (tickTimer, error) {
+		if reads.Add(1) > 1 {
+			<-hang
+		}
+		return tickTimer{on: true, next: tenOClock.Add(time.Minute)}, nil
+	}))
+	m.now = func() time.Time { return clock }
+	settle(m, m.Init())
+	clock = clock.Add(readTickEvery)
+	_, cmd := m.Update(beat{})
+	inBackground(cmd, make(chan tea.Msg, 8))
+	if got := m.bar(); !strings.Contains(got, "tick in 0:45") {
+		t.Fatalf("as the view reads the timer again, the bar says %q, want what it read last", got)
+	}
+	clock = clock.Add(readTickEvery)
+	m.Update(beat{})
+	if got := m.bar(); strings.Contains(got, "tick") || !strings.HasPrefix(got, "updated 10:00:00") {
+		t.Errorf("once that read has hung until the next was due, the bar says %q, want the report's time and no tick", got)
+	}
+}

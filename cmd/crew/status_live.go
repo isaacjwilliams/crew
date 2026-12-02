@@ -129,6 +129,9 @@ func (j *job) starts(now time.Time) bool {
 	return true
 }
 
+// overdue: it's still running when it would have started again.
+func (j job) overdue(now time.Time) bool { return j.running && now.Sub(j.last) >= j.every }
+
 // liveStatus is the live view: the latest report's lines, which of them are on
 // show, and the line the cursor is on.
 type liveStatus struct {
@@ -840,12 +843,13 @@ func (m *liveStatus) bar() string {
 
 // tickWords is what the bar says of crew tick: how long until its timer runs
 // it, counted in whole seconds rounded up, or why there's no time to count
-// down to. Nothing before the view has read the timer, or when it couldn't.
-// Each case below wins over the ones after it.
+// down to. Nothing before the view has read the timer, when it couldn't, or
+// while a read hangs, since what the timer last said may no longer hold. Each
+// case below wins over the ones after it.
 func (m *liveStatus) tickWords() string {
 	t := m.tick
 	switch {
-	case t == nil:
+	case t == nil, m.readingTick.overdue(m.now()):
 		return ""
 	case !t.on:
 		return "tick disabled"
