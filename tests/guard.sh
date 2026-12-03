@@ -332,19 +332,19 @@ done
 check "lead and workers default to auto mode" \
   "grep -qx 'LEAD_PERMISSION_MODE=\"auto\"' $C/defaults.env && grep -qx 'WORKER_PERMISSION_MODE=\"auto\"' $C/defaults.env"
 # --- tripwires: the worker's GitHub allowances match its prompt
-for r in 'gh pr merge *' 'gh pr close *' 'gh pr review *' 'gh run cancel *' 'gh run delete *' 'git push --force *' 'git push -f *'; do
+for r in 'gh pr merge *' 'gh pr close *' 'gh pr review *' 'gh run cancel *' 'gh run delete *' 'git push --force *' 'git push -f *' 'git push --force-with-lease*'; do
   check "worker denies $r" "jq -e >/dev/null --arg r 'Bash($r)' '.permissions.deny | index(\$r)' $C/worker-settings.json"
 done
-for r in 'git push -u origin HEAD' 'git push --force-with-lease' 'git push --force-with-lease=*' 'gh pr create *' 'gh pr edit *' 'gh pr ready *' 'gh run view *' 'gh run rerun --failed *' 'gh run watch *'; do
+for r in 'git push -u origin HEAD' 'gh pr create *' 'gh pr edit *' 'gh pr ready *' 'gh run view *' 'gh run rerun --failed *' 'gh run watch *'; do
   check "worker allows $r" "jq -e >/dev/null --arg r 'Bash($r)' '.permissions.allow | index(\$r)' $C/worker-settings.json"
 done
 check "the implementer pushes after every commit, with the push commands its settings allow" \
   "grep -q 'Push after every commit, .git push -u origin HEAD. the first time and .git push. after that' $A/implementer.md && jq -e >/dev/null '.permissions.allow | index(\"Bash(git push -u origin HEAD)\") and index(\"Bash(git push)\")' $C/worker-settings.json"
 check "the implementer stops when this machine no longer runs the crew" "grep -q 'this machine no longer runs the crew (.crew runs on <machine>.), stop there' $A/implementer.md"
-check "the implementer force-pushes on its own, with an explicit lease its settings allow" \
-  "grep -q 'record where origin has it: .git rev-parse origin/<branch>.' $A/implementer.md && grep -qF 'git push --force-with-lease=<branch>:<recorded sha> origin <branch>' $A/implementer.md && grep -q 'Run the push as a command on its own, with no' $A/implementer.md"
-check "the restack note's push uses the lease form the implementer is told to use" \
-  "grep -qF 'git push --force-with-lease=%s:%s origin %s' <<<\"\$SRC\" && grep -q 'Push with the .git push --force-with-lease=…. command the note gives' $A/implementer.md"
+check "the implementer force-pushes on its own, with an explicit lease, through the crew command that pushes only its branch" \
+  "grep -q 'record where origin has it: .git rev-parse origin/<branch>.' $A/implementer.md && grep -qF 'crew force-push <task> <recorded sha>' $A/implementer.md && grep -q 'Run it as a command on its own, with no' $A/implementer.md && grep -qF 'addCommand(\"force-push\"' <<<\"\$SRC\""
+check "the restack note's push uses the crew command the implementer is told to use" \
+  "grep -qF '\"crew force-push \" + r.task + \" \" + r.lease' <<<\"\$SRC\" && grep -q 'Push with the .crew force-push …. command the note gives' $A/implementer.md"
 check "implementer prompt spells out the GitHub allowances" "grep -q '^## On GitHub, you may do exactly this' $REPO_DIR/agents/implementer.md"
 check "implementer answers every kind of review comment with crew reply, posts one automated-review summary a pass with crew review-summary, one CI comment a red build with crew ci-summary, and no other comments" \
   "grep -q 'reply to the review comments on it with .crew reply.: inline threads, conversation comments and review summaries' $A/implementer.md && grep -q '.crew review-summary <task> <file>., one summary comment for each pass of automated review' $A/implementer.md && grep -q 'Post one comment for each red build with .crew ci-summary <task> <sha> <file>.' $A/implementer.md && grep -q 'posting any comment that isn.t a .crew reply., the .crew review-summary. or a .crew ci-summary.;' $A/implementer.md"
@@ -452,7 +452,7 @@ check "a fresh worker's prompt for review rounds opens the way the implementer's
 check "a fresh worker's prompt for review rounds and the implementer's exception for it both have it read the brief's bounds" \
   "grep -qF 'Goal, Acceptance criteria, Out of scope and Decisions: you judge the rounds against them' <<<\"\$SRC\" && grep -qF 'and the Goal, Acceptance criteria, Out of scope and Decisions it judges them against' $A/implementer.md"
 check "implementer records the new base only after pushing the restack" \
-  "awk '/^## Workflow: restack/ {w=1} w && /git push --force-with-lease=/ && !p {p=NR} w && /crew set <task> base/ && !b {b=NR} END {exit !(p && b && p < b)}' $A/implementer.md"
+  "awk '/^## Workflow: restack/ {w=1} w && /crew force-push/ && !p {p=NR} w && /crew set <task> base/ && !b {b=NR} END {exit !(p && b && p < b)}' $A/implementer.md"
 check "a retarget note is one the implementer's restack workflow knows: gh pr edit alone, and nothing to rebase" \
   "grep -qF 'note := fmt.Sprintf(\"Retarget (%s): ' <<<\"\$SRC\" && grep -qF 'Run \`gh pr edit --base %s\`, then follow your restack workflow.' <<<\"\$SRC\" && grep -q 'A retarget note, one that starts \"Retarget\", has nothing to rebase or push: run the .gh pr edit --base. command it gives' $A/implementer.md"
 check "a restack note's retarget comes after the push, as the implementer runs it" \

@@ -12,11 +12,20 @@
       "Bash(git merge-base *)",
       "Bash(git rev-parse *)",
       "Bash(git grep *)",
-      "Bash(sort *)",
-      "Bash(uniq *)",
+      "Bash(sort)",
+      "Bash(sort -rn)",
+      "Bash(uniq -c)",
       "Bash(head *)",
       "Bash(wc *)",
       "WebFetch(domain:*)"
+    ],
+    "deny": [
+      "Bash(git diff *--output*)",
+      "Bash(git log *--output*)",
+      "Bash(git show *--output*)",
+      "Bash(git shortlog *--output*)",
+      "Bash(git blame *--output*)",
+      "Bash(git grep -*)"
     ]
   }
 }

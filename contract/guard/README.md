@@ -15,13 +15,14 @@ The guard keeps each crew agent's file edits in bounds. It's the PreToolUse hook
 - **G9** Only the lead edits a project's `memory.md`. Workers and the gardener are blocked, and told to suggest a fact with `crew remember`.
 - **G10** No role edits a project's `mcp.json` or `mcp.local.json`, the lead included. A file of that name deeper in the project, in a task folder say, is ledger like any other.
 - **G11** No role edits a `*.records.jsonl` file under `projects/`, or a project's `ledger-format`. The message names the crew commands that write them.
-- **G12** The names in G9 to G11 match whatever their case, since on a Mac `Memory.md` is the same file as `memory.md`.
+- **G12** The names in G9 to G11 and G19 match whatever their case, since on a Mac `Memory.md` is the same file as `memory.md`.
 - **G13** Every role may write in the scratch directories: `$TMPDIR` (or `/tmp` when it's unset), `/tmp`, `~/.claude/jobs`, `~/.claude/plans` and `$CLAUDE_JOB_DIR`.
 - **G14** Outside the crew home and the scratch directories, a worker edits only inside the git worktree its session started in: `$CLAUDE_PROJECT_DIR`, or the hook's `cwd` when that's unset. It stays there after the session `cd`s elsewhere.
 - **G15** A worker whose session started outside any git repo, or in a repo's main checkout rather than a linked worktree, edits nothing outside the crew home and the scratch directories.
 - **G16** Outside the crew home and the scratch directories, the lead and the gardener edit nothing.
 - **G17** When the guard can't run, because the launcher can't fetch crew's binary, the binary can't start or the launcher is missing, the hook still exits 2, so the edit is blocked.
 - **G18** Every agent that has file tools runs the guard on Edit, Write and NotebookEdit, with the role the guard knows it by. The lead and workers also run it from their settings, so the subagents they spawn are guarded too. No agent runs it on Bash.
+- **G19** No role edits a project's launch settings, `project.env`, `local.env` or `worker-settings.json`, the lead included, and the message says the user edits them. A file of that name deeper in the project, in a task folder say, is ledger like any other.
 
 The Go code these obligations speak for is below. The rest is wiring: the launcher `bin/crew` and `bin/crew-guard` keep G17, and `bin/crew-guard`, the agents' frontmatter and the lead's and workers' settings keep G18.
 

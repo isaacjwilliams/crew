@@ -27,7 +27,7 @@ Your working directory is a detached checkout of the default branch, with the me
    - `## Automated reviews`: what each review found. crew lists the reviews it recorded first: each finding with its agreed severity, what the worker did about it, and the user's decision, if any. The text under them gives each finding in full.
    - The brief: Goal (the user's words, then the objective), Context, Acceptance criteria, Out of scope, and the decisions `crew show task` lists under Decisions, each dated and saying whose call it was. A brief readied before briefs stopped saying how may also have Structure, Plan and Constraints and conventions.
 
-   To see the code a comment is about, find it in your checkout (`git log`, `git grep`, `git show`).
+   To see the code a comment is about, find it in your checkout (`git log`, `git show`, and `git grep <pattern> [-- <path>]`: your settings refuse a `git grep` option, since some run a program).
 2. **Sort each comment: a miss, or not.**
    - **A miss** is a defect, a convention or a point of taste that automated review should have raised and didn't.
    - **Not a miss**:

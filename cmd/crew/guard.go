@@ -101,9 +101,9 @@ func (g guard) check(input []byte) error {
 	// spelled with other case is blocked, never allowed. Lowercasing them would
 	// judge a case-sensitive volume wrongly.
 	if under(path, home) {
-		// Some agents may not edit memory.md, and none may edit mcp.json or
-		// ledger-format. They're in projects/, a state path, so this comes before
-		// the check below, which allows them all.
+		// Some agents may not edit memory.md, and none may edit the project's
+		// launch settings, mcp.json or ledger-format. They're in projects/, a state
+		// path, so this comes before the check below, which allows them all.
 		// Names are compared ignoring case: on a Mac, Memory.md is the same file.
 		if filepath.Dir(filepath.Dir(path)) == filepath.Join(home, "projects") {
 			switch strings.ToLower(filepath.Base(path)) {
@@ -117,6 +117,11 @@ func (g guard) check(input []byte) error {
 				// Every lead starts the servers in them without asking, so no agent
 				// edits them, the lead included: goal leads share its role.
 				return fmt.Errorf("%s gives the project's sessions and every lead their MCP servers, so only the user edits mcp.json. Ask them to make the change.", path)
+			case "project.env", "local.env", "worker-settings.json":
+				// They set how the project's sessions are launched: their permission
+				// mode and the commands they may run unseen. An agent that could edit
+				// them could widen its own reach, so none does, the lead included.
+				return fmt.Errorf("%s sets how the project's sessions are launched, so only the user edits it. Ask them to make the change.", path)
 			case "ledger-format":
 				return fmt.Errorf("%s says which records the project's ledger has, and only crew migrate changes it.", path)
 			}
