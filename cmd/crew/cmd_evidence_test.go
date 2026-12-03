@@ -55,7 +55,7 @@ func evidenceIn(t *testing.T) string {
 	temp := evidenceTemp
 	t.Cleanup(func() { evidenceTemp = temp })
 	evidenceTemp = t.TempDir()
-	dir := evidenceDir(testTask)
+	dir := evidenceDir(evidenceTemp, testTask)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestEvidenceRefusesFilesFromElsewhereAndTasksNotInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A task folder that is itself a symlink leads outside too.
-	folder := evidenceDir("002-other")
+	folder := evidenceDir(evidenceTemp, "002-other")
 	if err := os.Symlink(f.worktree(), folder); err != nil {
 		t.Fatal(err)
 	}

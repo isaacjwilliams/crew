@@ -5,11 +5,7 @@ package main
 // permission rule can tell a push of their own branch from one that names
 // another ref too, so crew names the ref for them.
 
-import (
-	"os"
-	"os/exec"
-	"strings"
-)
+import "strings"
 
 func init() {
 	addCommand("force-push", cmdForcePush)
@@ -36,18 +32,18 @@ func cmdForcePush(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	lease := ""
-	if len(args) == 2 {
-		if lease = args[1]; !fullSHA.MatchString(lease) {
-			return fail("%s isn't a full commit SHA: give the 40 characters 'git rev-parse origin/%s' printed", lease, t.Branch())
-		}
-	}
 	if t.Worktree() == "" {
 		return fail("%s has no worktree, so it isn't in flight and has no branch to push", t.ID())
 	}
 	branch := t.Branch()
 	if branch == "" {
 		return fail("%s has no branch", t.ID())
+	}
+	lease := ""
+	if len(args) == 2 {
+		if lease = args[1]; !fullSHA.MatchString(lease) {
+			return fail("%s isn't a full commit SHA: give the 40 characters 'git rev-parse origin/%s' printed", lease, branch)
+		}
 	}
 	p, err := c.loadProject(t.Project())
 	if err != nil {
@@ -67,9 +63,7 @@ func cmdForcePush(c *Crew, args []string) error {
 	if !gitOK(p.Repo(), "check-ref-format", ref) || strings.HasPrefix(branch, "-") {
 		return fail("%s isn't a branch name git accepts", branch)
 	}
-	cmd := exec.Command("git", "push", "--force-with-lease="+ref+":"+lease, "origin", ref+":"+ref)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = p.Repo(), os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
+	if err := gitRun(p.Repo(), "push", "--force-with-lease="+ref+":"+lease, "origin", ref+":"+ref); err != nil {
 		return fail("git push refused to move origin's %s; see above for why", branch)
 	}
 	return nil

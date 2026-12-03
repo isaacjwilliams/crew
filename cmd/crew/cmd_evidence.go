@@ -38,9 +38,9 @@ to that commit, for the PR. Each file must be in
 // a caller could point anywhere; the tests build crew with a sandbox of their own.
 var evidenceTemp = "/tmp"
 
-// evidenceDir is the folder a worker saves the task's evidence in, as written.
-func evidenceDir(task string) string {
-	return filepath.Join(evidenceTemp, "crew-evidence", task)
+// evidenceDir is the folder under temp a worker saves the task's evidence in.
+func evidenceDir(temp, task string) string {
+	return filepath.Join(temp, "crew-evidence", task)
 }
 
 // fromEvidenceDir reports whether file leads into the task's evidence folder,
@@ -53,7 +53,7 @@ func fromEvidenceDir(file, task string) bool {
 		return false
 	}
 	path, err := canonical(file)
-	return err == nil && under(path, filepath.Join(temp, "crew-evidence", task))
+	return err == nil && under(path, evidenceDir(temp, task))
 }
 
 // crew evidence TASK FILE...: only files in the task's evidence folder, and only
@@ -75,7 +75,7 @@ func cmdEvidence(c *Crew, args []string) error {
 			return fail("%s isn't a file", f)
 		}
 		if !fromEvidenceDir(f, t.ID()) {
-			return fail("%s leads outside %s/: crew evidence publishes only the files saved there", f, evidenceDir(t.ID()))
+			return fail("%s leads outside %s/: crew evidence publishes only the files saved there", f, evidenceDir(evidenceTemp, t.ID()))
 		}
 		name := filepath.Base(f)
 		if slices.Contains(names, name) {
