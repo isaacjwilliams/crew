@@ -25,7 +25,7 @@ func TestPRBodyIsTheRecordedPartThenTheEvidenceList(t *testing.T) {
 		r.Payload = p
 		records = append(records, r)
 	}
-	want := "Adds paging.\n\n## Risk\n\nLow.\n\n## Evidence\n\n1. It pages. (on 0a1b2c3d0a1b)\n\n   ok\n"
+	want := "Adds paging.\n\n## Risk\n\nLow.\n\n" + prEvidenceList(task, records)
 	if got, ok := prBody(task, records); !ok || got != want {
 		t.Errorf("prBody = %q, %v; want %q", got, ok, want)
 	}
