@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 )
 
@@ -60,6 +61,16 @@ func (p *Project) readPR(url string) (gitHubPR, error) {
 	}
 	return gitHubPR{URL: url, State: v.State, Draft: v.IsDraft, ReviewDecision: v.ReviewDecision, UpdatedAt: v.UpdatedAt,
 		Base: v.BaseRefName, CI: ci, Mergeable: mergeable, MergeState: v.MergeStateStatus}, nil
+}
+
+// editPRBody makes body the body of the PR at url. crew writes a PR's body
+// only at a hand-over, whole, and never reads one back (writePRBody).
+func (p *Project) editPRBody(url, body string) error {
+	cmd := p.gh("pr", "edit", url, "--body-file", "-")
+	cmd.Stdin = strings.NewReader(body)
+	cmd.Stderr = os.Stderr
+	_, err := p.tools.output(cmd)
+	return err
 }
 
 // record writes the PR into the front matter of t, the task whose PR it is,

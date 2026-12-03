@@ -159,18 +159,17 @@ record_evidence() {  # task
     fi
   done
 }
-# The PR body's Evidence, as the worker builds it from the evidence crew show prints: an
-# item for each criterion's record, whose heading names its commit, and none for prose typed
-# under ## Evidence.
+# The worker's part of its PR body, recorded with crew pr-body: all of it but the Evidence
+# list, which crew hand-over writes from the evidence records.
 pr_body() {  # task
-  local pr; pr=$(crew get "$1" pr)
-  [[ -n $pr ]] || return 0
-  { printf 'The objective.\n\n## Evidence\n\n'; crew show "$1" | section /dev/stdin "## Evidence" | sed -n -E 's/^### ([0-9]+\..* \(on [0-9a-f]+\))$/\1: `ok`/p'; } >"$HOME/gh-pr-body-${pr##*/}"
+  [[ -n $(crew get "$1" pr) ]] || return 0
+  printf 'The objective.\n\n## Risk\n\nLow risk: approve from the evidence.\n' >"$HOME/pr-body.md"
+  crew pr-body "$1" "$HOME/pr-body.md" >/dev/null
 }
 # The commit the evidence recorded for a task's first criterion names, as crew show prints it.
 evidence_commit() { crew show "$1" | sed -n -E 's/^### 1\..*\(on ([0-9a-f]+)\)$/\1/p'; }
-# What a worker does to put its task in pr-open: evidence for each acceptance criterion,
-# the first time, in the task and the PR body, then crew hand-over. A refusal fails the
+# What a worker does to put its task in pr-open: evidence for each acceptance criterion and
+# its PR body, the first time, then crew hand-over. A refusal fails the
 # suite, since the checks after it would run against a task that isn't pr-open.
 resumes() { grep -c -- "--resume" "$HOME/claude-calls.log"; }
 launches() { grep -c -- " --bg" "$HOME/claude-calls.log"; }
@@ -191,7 +190,7 @@ hand_over() {  # task: records evidence and, unless it has one, an automated rev
     work "$wt" "$(basename "$f" .md).txt"
   (($(recorded "$f" evidence))) || record_evidence "$1"
   (($(recorded "$f" automated_review))) || review "$1" 1
-  pr_body "$1"
+  (($(recorded "$f" pr_body))) || pr_body "$1"
   crew hand-over "$1" >/dev/null || { FAIL=$((FAIL + 1)); printf '  FAIL: hand_over %s refused at line %s\n' "$1" "${BASH_LINENO[0]}"; }
 }
 # The latest --settings sets CREW_PROJECT to project $1, CREW_HOME to the home, and
@@ -479,30 +478,19 @@ crew set 1 status needs-input
 # task high risk, at the hand-over and at every sync; high risk needs a security review.
 commit_in() { (cd "$1" && shift && for f in "$@"; do mkdir -p "$(dirname "$f")" && echo x >"$f"; done && git add -A && git commit -qm "change $*"); }
 commit_in "$WT" src/search.ts src/oauth.ts
-# The evidence names the commit it ran on, recorded and in the PR body, and that commit
-# holds the branch's own work as it is now.
+# The evidence names the commit it ran on, and that commit holds the branch's own work as
+# it is now.
+record_evidence 1; E1=$(evidence_commit 1); pr_body 1
+commit_in "$WT" src/filters.ts
+check "hand-over refuses evidence recorded before a later commit of the branch's own, naming each item" \
+  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1), 2 (on $E1), 3 (on $E1) ran on other work than the branch has now, here and on origin. Push the branch, run the evidence again"* && $(crew get 1 status) == needs-input ]]'
 record_evidence 1; E1=$(evidence_commit 1)
-printf '## Evidence\n\n1. z (on %s): `ok`\n3. z3 (on %s): `ok`\n' "$E1" "$E1" >"$HOME/gh-pr-body-12"
-check "hand-over refuses a PR body without evidence for every acceptance criterion, and names the missing ones" \
-  '[[ $(crew hand-over 1 2>&1) == *"the PR body'"'"'s Evidence has no item for acceptance criteria 2 of 3: add a '"'"'<n>. … (on <sha>)'"'"' item for each"* && $(crew get 1 status) == needs-input ]]'
-pr_body 1; sed -i "s/^2\.\(.*\) (on $E1)/2.\1/" "$HOME/gh-pr-body-12"
-check "hand-over refuses a PR body whose evidence doesn't name the commit it ran on" \
-  '[[ $(crew hand-over 1 2>&1) == *"the PR body'"'"'s Evidence for acceptance criteria 2 doesn'"'"'t name the commit it ran on"* && $(crew get 1 status) == needs-input ]]'
-pr_body 1; sed -i "s/(on $E1)/(on 0123abc)/" "$HOME/gh-pr-body-12"
-check "hand-over refuses evidence that names a commit it can't find" \
-  '[[ $(crew hand-over 1 2>&1) == *"couldn'"'"'t check the evidence: 0123abc isn'"'"'t a commit in "* && $(crew get 1 status) == needs-input ]]'
-pr_body 1; commit_in "$WT" src/filters.ts
-check "hand-over refuses evidence recorded before a later commit of the branch's own, recorded and in the PR body, naming each item" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence ran on other work than the branch has now, here and on origin, in the recorded evidence: 1 (on $E1), 2 (on $E1), 3 (on $E1); the PR body: 1 (on $E1), 2 (on $E1), 3 (on $E1). Push the branch, run the evidence again"* && $(crew get 1 status) == needs-input ]]'
-record_evidence 1; pr_body 1
 # Only the user's checks may be left to them: those recorded with crew user-check,
 # at brief time or later, when the user decides it. Criterion 1 is recorded; 3
-# isn't, until then, and nothing typed into the file makes it one. What the PR
-# body's items say about their checks decides nothing.
+# isn't, until then, and nothing typed into the file makes it one.
 cp "$F1" "$SB/f1-before-user-checks"; cp "${F1%.md}.records.jsonl" "$SB/f1-records-before-user-checks"
 crew user-check 1 1 "Only a real terminal shows it" >/dev/null
 for n in 1 3; do crew record-evidence 1 "$n" --on HEAD --not-run "It needs a real terminal. To try: run it." >/dev/null; done
-sed -i "/^[123]\. /a \\   Not done: it needs a real terminal. To try: run it." "$HOME/gh-pr-body-12"
 out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over refuses evidence recorded as not run, unless it's a recorded user check" \
   '((st == 1)) && [[ $out == *"evidence for acceptance criteria 3 is recorded as not run. Run each check the ways the project'"'"'s AGENTS.md, docs and memory give"* && $(crew get 1 status) == needs-input ]]'
@@ -510,9 +498,19 @@ sed -i '/^## Decisions$/a - 2026-11-24 — Criterion 3 is a user check: only a r
 check "a Decision typed into the file doesn't make a check the user's" '[[ $(crew hand-over 1 2>&1) == *"acceptance criteria 3 is recorded as not run"* ]]'
 crew user-check 1 3 "Only a real terminal shows it" >/dev/null
 out=$(crew hand-over 1 2>&1)
-check "hand-over accepts evidence recorded as not run once it's a recorded user check, whatever the PR body says of its checks" \
+check "hand-over accepts evidence recorded as not run once it's a recorded user check" \
   '[[ $out != *"not run"* && $out == *"automated review hasn'"'"'t run"* ]]'
-cp "$SB/f1-before-user-checks" "$F1"; cp "$SB/f1-records-before-user-checks" "${F1%.md}.records.jsonl"; pr_body 1
+# crew never reads the PR body back, so nothing a person or a worker writes in it
+# changes what hand-over decides: here, a list from before crew wrote the Evidence,
+# missing an item, naming a commit that isn't one, and saying a check didn't run.
+# The stub's pr view shows the body, so a hand-over that read it would see the edits.
+printf 'The objective.\n\n## Evidence\n\n1. z (on %s): `ok`\n2. z2 (on %s): `ok`\n3. z3 (on %s): `ok`\n' "$E1" "$E1" "$E1" >"$HOME/gh-pr-body-12"
+calls=$(wc -l <"$HOME/gh-calls.log"); out_before=$(crew hand-over 1 2>&1)
+sed -i -e '/^2\. /d' -e "s/(on $E1)/(on 0123abc)/" -e '/^3\. /a \   Not done: it needs a real terminal.' "$HOME/gh-pr-body-12"
+out_after=$(crew hand-over 1 2>&1)
+check "hand-over decides the same whatever the PR body's Evidence says, and never reads the body" \
+  '[[ $out_after == "$out_before" && $out_after == *"automated review hasn'"'"'t run"* ]] && ! tail -n +$((calls + 1)) "$HOME/gh-calls.log" | grep -q body'
+cp "$SB/f1-before-user-checks" "$F1"; cp "$SB/f1-records-before-user-checks" "${F1%.md}.records.jsonl"
 echo 'SENSITIVE_PATHS=":(nosuchmagic)db"' >>"$PE"
 out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over refuses when it can't check SENSITIVE_PATHS, rather than hand over unchecked" \
@@ -537,8 +535,11 @@ check "hand-over needs no automated review when the project's AUTO_REVIEWS is 0,
   '[[ $project_off == pr-open && $task_off == pr-open && $no_pr == pr-open ]]'
 crew set 1 risk low
 review 1 1   # what the worker's automated review leaves
+rm "$HOME/gh-pr-body-12"   # so the check below sees only what this hand-over writes
 check "hand-over sets pr-open from any status in flight, and logs it, once every acceptance criterion has evidence, and leaves the tier of a branch that touches no sensitive path" \
   'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(crew get 1 risk) == low && $(section "$F1" "## Log" | tail -1) == *" — handed over" ]]'
+check "hand-over writes the PR body through gh: the worker's part, then the Evidence list" \
+  '[[ $(head -1 "$HOME/gh-pr-body-12") == "The objective." && $(grep -c "^## Evidence$" "$HOME/gh-pr-body-12") == 1 ]]'
 check "hand-over refuses a task handed over already, and so does crew set" \
   '[[ $(crew hand-over 1 2>&1) == *"task is '"'"'pr-open'"'"': only a task in flight, and not in pr-open, can be handed over"* && $(crew set 1 status pr-open 2>&1) == *"use crew hand-over"* ]]'
 check "status shows a pr-open task's look" '[[ $(crew status | grep "^  001-saved-search-filters ") == *"  low: approve from the evidence"* ]]'
@@ -555,7 +556,7 @@ check "status shows a pr-open task raised after its hand-over as waiting on its 
   '[[ $row == *"not yet: "*"no security review yet"*"  high" && $(grep -o "security review" <<<"$row" | wc -l) == 1 && $(crew status | grep "^to review in ") == *"#12 high (no security review yet)"* ]]'
 # A review round's own commits: its return to pr-open is a hand-over, so they're checked too.
 crew set 1 status addressing-feedback; crew set 1 risk medium; crew set 1 auto_review no
-git -C "$WT" pull -q --ff-only; commit_in "$WT" db/migrate/001_add_filters.sql app/auth.rb; git -C "$WT" push -q origin HEAD; record_evidence 1; pr_body 1
+git -C "$WT" pull -q --ff-only; commit_in "$WT" db/migrate/001_add_filters.sql app/auth.rb; git -C "$WT" push -q origin HEAD; record_evidence 1
 out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over after a review round raises the risk of a branch whose own commits and origin's both touch sensitive paths, naming the first, then refuses it without a security review" \
   '((st == 1)) && [[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out == *"high risk: run /security-review, act on its findings, record them with crew record-security-review 001-saved-search-filters '"'"'<what it found, and what you did about each>'"'"', then hand over again"* && $(crew get 1 risk) == high && $(crew get 1 status) == addressing-feedback ]]'
@@ -635,12 +636,12 @@ check "evidence stays current through a merge of the base, though it ran before 
   'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(git -C "$WT" rev-list --merges "$E1..HEAD") != "" ]]'
 main_moves src/search.ts; merge_main; crew set 1 status addressing-feedback
 check "a merge of the base whose conflict the worker resolved makes the evidence stale" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence ran on other work than the branch has now, here and on origin, in the recorded evidence: 1 (on $E1)"* && $(crew get 1 status) == addressing-feedback ]]'
+  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1)"*" ran on other work than the branch has now, here and on origin"* && $(crew get 1 status) == addressing-feedback ]]'
 record_evidence 1; hand_over 1
 # Evidence that ran on a commit origin doesn't have yet isn't what the user would merge.
-crew set 1 status addressing-feedback; commit_in "$WT" src/unpushed.ts; record_evidence 1; pr_body 1; E1=$(evidence_commit 1)
+crew set 1 status addressing-feedback; commit_in "$WT" src/unpushed.ts; record_evidence 1; E1=$(evidence_commit 1)
 check "hand-over refuses evidence that ran on a commit the branch on origin lacks, and says a push is all that's missing" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence ran on work the branch on origin doesn'"'"'t have yet, in the recorded evidence: 1 (on $E1)"*". Push the branch, then hand over again" && $(crew get 1 status) == addressing-feedback ]]'
+  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1)"*" ran on work the branch on origin doesn'"'"'t have yet. Push the branch, then hand over again" && $(crew get 1 status) == addressing-feedback ]]'
 git -C "$WT" push -q origin HEAD; hand_over 1
 check "find by PR number" '[[ $(crew find "#12") == 001-saved-search-filters ]]'
 check "attach attaches to the task's worker from the current directory" \

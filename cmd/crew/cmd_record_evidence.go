@@ -250,3 +250,37 @@ func evidenceLines(t Task, records []Record) []string {
 	}
 	return out
 }
+
+// prEvidenceList is the Evidence section crew hand-over writes at the end of a
+// task's PR body: for each acceptance criterion, in order, an item with the
+// criterion and the commit its newest evidence record names, and what that
+// record shows indented under it. A check that didn't run says so first. The PR
+// is for the user's collaborators too, so the list names nothing of crew's.
+func prEvidenceList(t Task, records []Record) string {
+	evidence := recordedEvidence(records)
+	var b strings.Builder
+	b.WriteString(evidenceHeading + "\n")
+	for i, criterion := range t.AcceptanceCriteria() {
+		r, ok := evidence[i+1]
+		if !ok {
+			continue // hand-over refuses a criterion with none, so it writes no list then
+		}
+		e := r.Evidence()
+		marker := fmt.Sprintf("%d. ", i+1)
+		fmt.Fprintf(&b, "\n%s%s (on %s)\n\n", marker, criterion, cut(e.Commit, 12))
+		shows := e.Shows
+		if !e.Ran {
+			shows = "Not run here: for the reviewer to check.\n\n" + shows
+		}
+		// Indented to the item's text, so a fence or a heading in it stays in
+		// the item.
+		indent := strings.Repeat(" ", len(marker))
+		for _, l := range strings.Split(strings.TrimRight(shows, "\n"), "\n") {
+			if strings.TrimSpace(l) != "" {
+				l = indent + l
+			}
+			b.WriteString(l + "\n")
+		}
+	}
+	return b.String()
+}

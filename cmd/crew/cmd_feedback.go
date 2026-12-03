@@ -780,7 +780,7 @@ func cmdReviewSummary(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	text, err := commentFile(args[1])
+	text, err := textForGitHub(args[1])
 	if err != nil {
 		return err
 	}
@@ -816,8 +816,10 @@ func cmdReviewSummary(c *Crew, args []string) error {
 	return nil
 }
 
-// commentFile is the text of a comment a worker wrote to a file, to post.
-func commentFile(path string) (string, error) {
+// textForGitHub is the text a worker wrote to a file for crew to put on its PR:
+// a comment, or the PR body. It refuses a file it can't read, or one that
+// holds no text.
+func textForGitHub(path string) (string, error) {
 	text, err := os.ReadFile(path)
 	if err != nil {
 		return "", fail("can't read %s: %v", path, err)

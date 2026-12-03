@@ -13,7 +13,7 @@ import (
 func TestCheckEvidenceRefusesBeforeMigrate(t *testing.T) {
 	task := learnTask(t, "## Acceptance criteria\n- one\n\n## Evidence\n### 1. one (on 0a1b2c3)\nok\n\n## Log\n")
 	os.WriteFile(ledgerFormatPath(task.projectDir()), []byte(fmt.Sprintln(ledgerFormat-1)), 0o644)
-	err := checkEvidence(task, t.TempDir(), PREvidence("## Evidence\n\n1. one (on 0a1b2c3): ok\n"))
+	err := checkEvidence(task, t.TempDir())
 	if want := "can't read the evidence recorded for this task: p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
 		t.Errorf("checkEvidence = %v; want %q", err, want)
 	}
@@ -88,5 +88,124 @@ func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
 	}
 	if log := contents(t, task.Doc); strings.Contains(log, "handed over") {
 		t.Errorf("hand-over logged that it handed the task over:\n%s", log)
+	}
+}
+
+// prTask is evidenceCrew's task below high risk, so it needs no security
+// review, with its branch pushed and an open PR whose body its worker wrote
+// before crew wrote PR bodies: an Evidence list of the worker's own.
+func prTask(t *testing.T) (testCrew, Task, string) {
+	t.Helper()
+	f, task, sha := evidenceCrew(t)
+	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
+	for k, v := range map[string]string{"risk": "medium", "pr": testPR} {
+		if err := task.Set(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pr := prOpen()
+	pr.Body = "Adds paging.\n\n## Evidence\n\n1. It pages. (on 0a1b2c3): typed by the worker\n"
+	f.fakes.gh.PRs = []fakePR{pr}
+	return f, task, sha
+}
+
+// recordAllEvidence records evidence on sha for each of evidenceCrew's three
+// criteria: the third, a user check, as not run.
+func recordAllEvidence(t *testing.T, f testCrew, sha, shows string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"1", "--on", sha, "--ran", shows},
+		{"2", "--on", sha, "--ran", shows},
+		{"3", "--on", sha, "--not-run", "It needs a browser.\nTo try: open the list."},
+	} {
+		if err := cmdRecordEvidence(f.Crew, append([]string{testTask}, args...)); err != nil {
+			t.Fatalf("record-evidence %q: %v", args, err)
+		}
+	}
+}
+
+// Each hand-over writes the whole PR body, in place of what the PR had: the
+// worker's recorded part, then the Evidence list from the newest records.
+func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
+	f, task, sha := prTask(t)
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody := func() string {
+		t.Helper()
+		records, err := task.Records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := prBody(task, records)
+		return body
+	}
+	recordAllEvidence(t, f, sha, "go test ./...: ok")
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over: %v", err)
+	}
+	if got, want := f.fakes.gh.PRs[0].Body, wantBody(); got != want {
+		t.Errorf("PR body after hand-over =\n%s\nwant\n%s", got, want)
+	}
+
+	// New work, and evidence for it: the next hand-over writes the list again.
+	next := gitRepo{t, f.worktree()}.commit("more work", "b.go", "package a\n")
+	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
+	recordAllEvidence(t, f, next, "go test ./... -run Sort: ok")
+	if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over after new work: %v", err)
+	}
+	if got, want := f.fakes.gh.PRs[0].Body, wantBody(); got != want || strings.Contains(got, sha[:12]) {
+		t.Errorf("PR body after the second hand-over =\n%s\nwant the newest records' list alone:\n%s", got, want)
+	}
+}
+
+// A body GitHub didn't take refuses the hand-over, and the next one writes it.
+func TestHandOverRefusesWhenThePRBodyCantBeWritten(t *testing.T) {
+	f, task, sha := prTask(t)
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
+		t.Fatal(err)
+	}
+	recordAllEvidence(t, f, sha, "go test ./...: ok")
+	f.fakes.gh.NoEdits = true
+	err := cmdHandOver(f.Crew, []string{testTask})
+	if want := "couldn't write the PR body: gh pr edit " + testPR + " failed"; err == nil || err.Error() != want {
+		t.Errorf("hand-over when gh pr edit fails = %v, want %q", err, want)
+	}
+	if st := task.Status(); st == PROpen {
+		t.Error("hand-over set pr-open with the PR body unwritten")
+	}
+	f.fakes.gh.NoEdits = false
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil || task.Status() != PROpen {
+		t.Errorf("hand-over once GitHub takes the body = %v, status %s; want pr-open", err, task.Status())
+	}
+}
+
+func TestHandOverRefusesAPRWithNoBodyRecorded(t *testing.T) {
+	f, task, sha := prTask(t)
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	recordAllEvidence(t, f, sha, "go test ./...: ok")
+	before := f.fakes.gh.PRs[0].Body
+	err := cmdHandOver(f.Crew, []string{testTask})
+	want := "no PR body recorded: write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds, and record it with crew pr-body 001-task <file>, then hand over again"
+	if err == nil || err.Error() != want {
+		t.Errorf("hand-over with no PR body recorded = %v, want %q", err, want)
+	}
+	if st := task.Status(); st == PROpen {
+		t.Error("hand-over with no PR body recorded set pr-open")
+	}
+	if got := f.fakes.gh.PRs[0].Body; got != before {
+		t.Errorf("a refused hand-over wrote the PR body:\n%s", got)
 	}
 }

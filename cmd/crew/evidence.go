@@ -1,9 +1,9 @@
 package main
 
-// A task's acceptance criteria, and the evidence for them a PR body gives:
-// the commit each item names, which crew hand-over checks against the branch.
-// The evidence recorded through crew is read in cmd_record_evidence.go, and
-// the prose a task's ## Evidence held before records only by crew migrate
+// A task's acceptance criteria, and the evidence for them by criterion: the
+// commit each names, which crew hand-over checks against the branch. The
+// evidence recorded through crew is read in cmd_record_evidence.go, and the
+// prose a task's ## Evidence held before records only by crew migrate
 // (migrate_evidence.go).
 
 import (
@@ -30,8 +30,8 @@ func (t Task) AcceptanceCriteria() []string {
 }
 
 // Evidence is what one place shows for each acceptance criterion, by its
-// number: the evidence recorded through crew, a PR body's, or the prose under a
-// task's ## Evidence that crew migrate reads.
+// number: the evidence recorded through crew, or the prose under a task's
+// ## Evidence that crew migrate reads.
 type Evidence map[int]EvidenceItem
 
 // EvidenceItem is one criterion's evidence: the commit it names as the one it
@@ -85,17 +85,6 @@ func (e Evidence) Gaps(n int) []int {
 	return gaps
 }
 
-// Unnamed is the numbers of the criteria whose item names no commit, in order.
-func (e Evidence) Unnamed() []int {
-	var unnamed []int
-	for _, n := range slices.Sorted(maps.Keys(e)) {
-		if e[n].Commit == "" {
-			unnamed = append(unnamed, n)
-		}
-	}
-	return unnamed
-}
-
 // Naming is the items that name one of the commits marked true, as
 // "<n> (on <sha>)", in order, or "" when there are none. Records hold the full
 // SHA, so it's cut to 12 characters, as crew show prints it.
@@ -107,19 +96,6 @@ func (e Evidence) Naming(commits map[string]bool) string {
 		}
 	}
 	return strings.Join(items, ", ")
-}
-
-// PREvidence is the evidence in a PR's body: for criterion n, a top-level
-// "n. …" item under its ## Evidence that names the commit it ran on, as
-// templates/pr-body.md has them, and the lines under it, up to the next item.
-func PREvidence(body string) Evidence {
-	e := Evidence{}
-	evidence := section(splitLines(strings.ReplaceAll(body, "\r", "")), evidenceHeading)
-	for _, entry := range splitEntries(evidence, func(l string) bool { n, _ := itemNumber(l); return n > 0 }) {
-		n, rest := itemNumber(entry.heading)
-		e[n] = evidenceItem(rest, entry.body())
-	}
-	return e
 }
 
 // evidenceEntry is an entry of evidence: the line it starts on, such as
@@ -148,13 +124,14 @@ func splitEntries(text string, starts func(string) bool) []evidenceEntry {
 
 // markdownLines yields each line of text, and whether it's inside a fenced
 // block: after the line that opens one, up to and including the line that
-// closes it. A fence may be indented, as one in a list item is.
+// closes it. A fence may be indented, as one in a list item is, and a line may
+// end in CRLF.
 func markdownLines(text string) iter.Seq2[string, bool] {
 	return func(yield func(string, bool) bool) {
 		fence := "" // the fence the line is inside, or "" outside one
 		for _, l := range strings.Split(text, "\n") {
 			inFence := fence != ""
-			code := strings.TrimLeft(l, " \t")
+			code := strings.TrimLeft(strings.TrimSuffix(l, "\r"), " \t")
 			if !inFence {
 				fence = fenceOpening(code)
 			} else if strings.HasPrefix(code, fence) && strings.Trim(code, fence[:1]+" ") == "" {
@@ -182,7 +159,8 @@ func fenceOpening(l string) string {
 
 const (
 	// evidenceHeading heads the section that shows a task's change works: in
-	// crew show, which prints its records there, and in its PR body.
+	// crew show, which prints its records there, and at the end of its PR body,
+	// where crew hand-over writes them.
 	evidenceHeading = "## Evidence"
 	// securityReview heads the entry under ## Evidence where crew show prints a
 	// high-risk task's security review: what it found and what the worker did

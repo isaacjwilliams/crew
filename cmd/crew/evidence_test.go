@@ -1,7 +1,6 @@
 package main
 
 import (
-	"maps"
 	"slices"
 	"testing"
 )
@@ -22,24 +21,6 @@ func TestAcceptanceCriteria(t *testing.T) {
 	}
 }
 
-func TestPREvidence(t *testing.T) {
-	body := "Adds saved filters.\r\n\r\n## Risk\r\n\r\n1. not evidence (on 1111111)\r\n\r\n## Evidence\r\n\r\n" +
-		"1. one (on 0a1b2c3): `go test`\r\n   <details><summary>Output</summary>\r\n\r\n   ```\r\n   2. output (on 2222222)\r\n   ```\r\n\r\n   </details>\r\n\r\n" +
-		"```\r\n3. output too (on 3333333)\r\n```\r\n" +
-		"<!-- 3. in a comment (on 4444444) -->\r\n" +
-		"2. two, which names no commit: a look at the page\r\n\r\n## Notes for reviewers\r\n\r\n3. not evidence (on 5555555)\r\n"
-	want := map[int]string{1: "0a1b2c3", 2: ""}
-	if got := commits(PREvidence(body)); !maps.Equal(got, want) {
-		t.Errorf("PREvidence = %v, want %v: only top-level items under ## Evidence, outside fences and comments, count", got, want)
-	}
-	if got := PREvidence(body).Gaps(3); !slices.Equal(got, []int{3}) {
-		t.Errorf("Gaps = %v, want [3]", got)
-	}
-	if got := PREvidence("No evidence section.").Gaps(2); !slices.Equal(got, []int{1, 2}) {
-		t.Errorf("Gaps without ## Evidence = %v, want [1 2]", got)
-	}
-}
-
 // commits is the commit each item of e names, by its criterion's number.
 func commits(e Evidence) map[int]string {
 	c := map[int]string{}
@@ -47,4 +28,23 @@ func commits(e Evidence) map[int]string {
 		c[n] = item.Commit
 	}
 	return c
+}
+
+// A line is fenced after the line that opens a fence, up to and including the
+// line that closes it, whether lines end in LF or CRLF, and indented as in a
+// list item.
+func TestMarkdownLinesMarksFencedLines(t *testing.T) {
+	for _, text := range []string{
+		"a\n```\n## x\n```\nb",
+		"a\r\n~~~\r\n## x\r\n~~~\r\nb",
+		"a\n   ```\n   ## x\n   ```\nb",
+	} {
+		var fenced []bool
+		for _, inFence := range markdownLines(text) {
+			fenced = append(fenced, inFence)
+		}
+		if want := []bool{false, false, true, true, false}; !slices.Equal(fenced, want) {
+			t.Errorf("markdownLines(%q) fenced = %v, want %v", text, fenced, want)
+		}
+	}
 }
