@@ -205,17 +205,9 @@ func splitEntries(text string, starts func(string) bool) []evidenceEntry {
 }
 
 // evidenceEntries is each "### " entry under ## Evidence that has something
-// under it, with the blank lines between its paragraphs kept.
+// under it.
 func (t Task) evidenceEntries() []evidenceEntry {
-	evidence := strings.Join(uncommented(sectionLines(t.lines(), evidenceHeading)), "\n")
-	entries := splitEntries(evidence, func(l string) bool { return strings.HasPrefix(l, "### ") })
-	for i, e := range entries {
-		lines := trimBlankEnd(e.lines)
-		for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
-			lines = lines[1:]
-		}
-		entries[i].lines = lines
-	}
+	entries := splitEntries(t.Section(evidenceHeading), func(l string) bool { return strings.HasPrefix(l, "### ") })
 	return slices.DeleteFunc(entries, func(e evidenceEntry) bool { return len(e.lines) == 0 })
 }
 
