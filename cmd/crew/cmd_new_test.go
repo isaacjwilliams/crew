@@ -166,6 +166,30 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	}
 }
 
+// A body GitHub didn't take refuses the hand-over, and the next one writes it.
+func TestHandOverRefusesWhenThePRBodyCantBeWritten(t *testing.T) {
+	f, task, sha := prTask(t)
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
+		t.Fatal(err)
+	}
+	recordAllEvidence(t, f, sha, "go test ./...: ok")
+	f.fakes.gh.NoEdits = true
+	err := cmdHandOver(f.Crew, []string{testTask})
+	if want := "couldn't write the PR body: gh pr edit " + testPR + " failed"; err == nil || err.Error() != want {
+		t.Errorf("hand-over when gh pr edit fails = %v, want %q", err, want)
+	}
+	if st := task.Status(); st == PROpen {
+		t.Error("hand-over set pr-open with the PR body unwritten")
+	}
+	f.fakes.gh.NoEdits = false
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil || task.Status() != PROpen {
+		t.Errorf("hand-over once GitHub takes the body = %v, status %s; want pr-open", err, task.Status())
+	}
+}
+
 func TestHandOverRefusesAPRWithNoBodyRecorded(t *testing.T) {
 	f, task, sha := prTask(t)
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {

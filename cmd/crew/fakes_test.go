@@ -395,6 +395,7 @@ type fakeGH struct {
 	PRs      []fakePR
 	Comments []fakeComment // the conversation comments on every PR
 	Down     bool          // GitHub can't be reached
+	NoEdits  bool          // gh pr edit fails, as for an account that can't edit the PR
 }
 
 // fakeComment is a conversation comment as the REST API returns it.
@@ -437,6 +438,10 @@ func (g *fakeGH) run(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 		case viewing && pr.URL == view[0]:
 			return true, json.NewEncoder(stdout).Encode(pr.fields(strings.Split(view[1], ",")))
 		case editing && pr.URL == edit[0]:
+			if g.NoEdits {
+				fmt.Fprintln(stderr, "GraphQL: Resource not accessible by integration (updatePullRequest)")
+				return true, fakeExit(1)
+			}
 			body, err := io.ReadAll(stdin)
 			g.PRs[i].Body = string(body)
 			return true, err
