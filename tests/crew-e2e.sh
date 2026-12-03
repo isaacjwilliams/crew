@@ -535,6 +535,7 @@ check "hand-over needs no automated review when the project's AUTO_REVIEWS is 0,
   '[[ $project_off == pr-open && $task_off == pr-open && $no_pr == pr-open ]]'
 crew set 1 risk low
 review 1 1   # what the worker's automated review leaves
+rm "$HOME/gh-pr-body-12"   # so the check below sees only what this hand-over writes
 check "hand-over sets pr-open from any status in flight, and logs it, once every acceptance criterion has evidence, and leaves the tier of a branch that touches no sensitive path" \
   'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(crew get 1 risk) == low && $(section "$F1" "## Log" | tail -1) == *" — handed over" ]]'
 check "hand-over writes the PR body through gh: the worker's part, then the Evidence list" \
