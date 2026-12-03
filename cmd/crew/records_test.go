@@ -2301,16 +2301,26 @@ func TestMigrateEvidenceStopsOnObjectsItCantRead(t *testing.T) {
 	}
 }
 
-// A project whose clone is missing, or isn't a git repository, stays
-// unmigrated, since none of the commits its evidence names could be found, and
-// is migrated once the clone is back.
+// A project whose clone is missing, isn't a git repository, or is a directory
+// inside another one, stays unmigrated, since none of the commits its evidence
+// names could be found, and is migrated once the clone is back.
 func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
 	for _, c := range []struct {
 		name, stops string
-		replace     func(repo string) error
+		replace     func(t *testing.T, repo string)
 	}{
-		{"no clone", "no clone of p on this machine", func(string) error { return nil }},
-		{"a directory that isn't a repository", "not a git repository", func(repo string) error { return os.Mkdir(repo, 0o755) }},
+		{"no clone", "no clone of p on this machine", func(*testing.T, string) {}},
+		{"a directory that isn't a repository", "isn't a git clone that git can read", func(t *testing.T, repo string) {
+			if err := os.Mkdir(repo, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a directory inside another repository", "isn't a git clone: git takes it as part of", func(t *testing.T, repo string) {
+			runIn(t, filepath.Dir(repo), "git", "init", "-q")
+			if err := os.Mkdir(repo, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -2323,9 +2333,7 @@ func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
 			if err := os.Rename(f.repo, moved); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.replace(f.repo); err != nil {
-				t.Fatal(err)
-			}
+			c.replace(t, f.repo)
 
 			err := cmdMigrate(f.Crew, nil)
 			if err == nil || !strings.Contains(err.Error(), c.stops) {

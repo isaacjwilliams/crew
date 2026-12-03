@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -221,10 +222,14 @@ func cmdMigrate(c *Crew, args []string) error {
 		}
 		if have < 10 {
 			// The evidence is recorded on the commits the clone has, so with no
-			// clone the project stays unmigrated until it has one.
+			// clone, or one git can't read, the project stays unmigrated until
+			// it has one that git can.
 			project, err := c.loadProject(p)
 			if err != nil {
 				return err
+			}
+			if err := checkClone(project.Repo()); err != nil {
+				return fail("%s: %v", p, err)
 			}
 			var moved evidenceMoved
 			for _, t := range c.tasks(p) {
@@ -580,6 +585,28 @@ type evidenceMoved struct{ criteria, reviews, notInClone int }
 
 func (m evidenceMoved) add(o evidenceMoved) evidenceMoved {
 	return evidenceMoved{m.criteria + o.criteria, m.reviews + o.reviews, m.notInClone + o.notInClone}
+}
+
+// checkClone fails unless repo is the top of a git work tree that git can
+// read, so that migrateEvidence looks for commits in the clone itself. git
+// looks for a repository from repo upwards, so a clone that has lost its .git
+// inside another work tree would be read as that one.
+func checkClone(repo string) error {
+	top, err := git(repo, "rev-parse", "--show-toplevel")
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return fail("%s isn't a git clone that git can read: %s", repo, strings.TrimSpace(string(exit.Stderr)))
+	}
+	if err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return err
+	}
+	if top != real {
+		return fail("%s isn't a git clone: git takes it as part of %s", repo, top)
+	}
+	return nil
 }
 
 // migrateEvidence records the task's evidence and security review as crew
