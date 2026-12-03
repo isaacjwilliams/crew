@@ -68,7 +68,7 @@ Read the PR's base and text: `gh pr view <pr> --json baseRefOid,baseRefName,head
 - **Choose where the range starts**, the `<from sha>`. It's the last reviewed head when all of these hold:
   - there is a last reviewed head;
   - it's an ancestor of `HEAD` (`git merge-base --is-ancestor <last reviewed head> HEAD`);
-  - that review's fork point is the start of your fork point;
+  - that review's fork point is the first 12 characters of your fork point;
   - there are commits after it.
 
   Otherwise it's the fork point, and this review reads the whole PR: the first review, or one after a rebase, a
