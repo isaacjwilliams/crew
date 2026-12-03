@@ -16,11 +16,11 @@ This section gives the order of all of crew's planned work that is left: the rec
 
 The worker state machine goal comes from [its own plan](worker-state-machine.md), and this plan takes it in as a group. Its items and their own order are listed only in [its migration plan](worker-state-machine.md#migration-plan). Here **SM** and a number names one of them, and **the cutover** is the one release, [SM 9a, 9b, 10a and 10b](worker-state-machine.md#migration-plan), that moves workers onto the machine. A row that names several of them is done when the last one is.
 
-The work is in three phases, and two intakes that can happen at any time. Within a phase, rows are in the order they are done, unless the phase says a row runs beside the others. Items keep their numbers, so the numbers don't give the order; an item added later takes the next number. A state is `to do`, `done`, or, for a spike, `answered`. Items marked **(needs intake)** have an objective that is itself a design question, so the user takes each through a high-effort intake session before any work on it starts: 12 (the multi-machine crew) and 15 (roles and authority). Items 2, 11 and 12 and [SM 2](worker-state-machine.md#migration-plan) are spikes: they open no PR, so see [Keeping the list true](#keeping-the-list-true). The "Settles" column names the findings an item answers; items 1 to 4 and 21 settle none, because they build what the rest relies on, and item 20 settles the addition, not a finding.
+The work is in three phases, and two intakes that can happen at any time. Within a phase, rows are in the order they are done, unless the phase says a row runs beside the others. Items keep their numbers, so the numbers don't give the order; an item added later takes the next number. A state is `to do`, `done`, or, for a spike, `answered`; a done or answered item's row moves to [Done](#done). Items marked **(needs intake)** have an objective that is itself a design question, so the user takes each through a high-effort intake session before any work on it starts: 12 (the multi-machine crew) and 15 (roles and authority). Items 2, 11 and 12 and [SM 2](worker-state-machine.md#migration-plan) are spikes: they open no PR, so see [Keeping the list true](#keeping-the-list-true). The "Settles" column names the findings an item answers; items 1 to 4 and 21 settle none, because they build what the rest relies on, and item 20 settles the addition, not a finding.
 
 ### Phase A: now, beside the records migration
 
-This phase waits on nothing. The records migration finishes beside it, with its last three releases, v0.34.0 to v0.36.0. Items 8, 23, 6 and 10 are done one at a time, in that order. The state machine's spike changes no code and runs beside them.
+This phase waits on nothing. The records migration finishes beside it, with its last three releases, v0.34.0 to v0.36.0. Items 8, 23, 6 and 10 are done one at a time, in that order. [SM 2](worker-state-machine.md#migration-plan) runs beside them.
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
@@ -30,41 +30,41 @@ This phase waits on nothing. The records migration finishes beside it, with its 
 | 10 | Proposals get triage | 11 | nothing | to do |
 | [SM 2](worker-state-machine.md#migration-plan) | Spike: `claude -p` for worker calls | none | nothing | to do |
 
-### Phase B: once the records migration has finished (v0.36.0)
+### Phase B: once the records migration has finished
 
-This phase waits on the records migration's last release, v0.36.0. The state machine is built back to back, starting with item 5, then released in its cutover. Item 7 runs beside the building, and [SM 12](worker-state-machine.md#migration-plan) any time after [SM 3c](worker-state-machine.md#migration-plan).
+This phase waits on the records migration's last release, v0.36.0. Item 7 runs beside the state machine's building, and [SM 12](worker-state-machine.md#migration-plan) any time after [SM 3c](worker-state-machine.md#migration-plan).
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
-| 5 | A clean restack or retarget starts no model session. [The state machine takes it in](worker-state-machine.md#167-and-the-review-plan) as [SM 1](worker-state-machine.md#migration-plan): nothing of item 5 is left | 10 | the migration, 22 | to do |
+| 5 | A clean restack or retarget starts no model session. [The state machine does all of it](worker-state-machine.md#167-and-the-review-plan), as [SM 1](worker-state-machine.md#migration-plan) | 10 | the migration, 22 | to do |
 | 7 | Every call to an outside tool has a time limit, no lock is held across the network, and a tick that didn't run shows in `crew status` | 3 | the migration | to do |
 | [SM 3a to 8](worker-state-machine.md#migration-plan) | The machine, built but not yet in use | none | the migration, [SM 2](worker-state-machine.md#migration-plan); for [SM 5](worker-state-machine.md#migration-plan), also 7 | to do |
 | [SM 9a, 9b, 10a and 10b](worker-state-machine.md#migration-plan) | The cutover | none | [SM 3a to 8](worker-state-machine.md#migration-plan) | to do |
-| 20 | The implementer's profile holds what applies to every task, and loads each procedure when its phase begins. [The state machine takes it in](worker-state-machine.md#167-and-the-review-plan) at [SM 7a and 9a](worker-state-machine.md#migration-plan): nothing of item 20 is left | the addition (from Codex, not a finding) | [SM 7a and 9a](worker-state-machine.md#migration-plan) | to do |
+| 20 | The implementer's profile holds what applies to every task, and loads each procedure when its phase begins. [The state machine does all of it](worker-state-machine.md#167-and-the-review-plan), at [SM 7a and 9a](worker-state-machine.md#migration-plan) | the addition (from Codex, not a finding) | [SM 7a and 9a](worker-state-machine.md#migration-plan) | to do |
 | [SM 12](worker-state-machine.md#migration-plan) | The other calls | none | [SM 3c](worker-state-machine.md#migration-plan) | to do |
 
 ### Phase C: after the cutover
 
-This phase waits on the cutover. What's left of item 16 comes first, then item 17, then the rest.
+This phase waits on the cutover.
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
-| 16 | The tick calls its steps directly and hears from each what it did. [The state machine replaces it for workers](worker-state-machine.md#167-and-the-review-plan): that half is built in [SM 4 and 5](worker-state-machine.md#migration-plan) and settled at the cutover. Left: the tick's other steps (sync, feedback, cleanup, goal dispatch) | 7 | the cutover, 22 | to do |
+| 16 | The tick calls its steps directly and hears from each what it did. [The state machine replaces it for workers](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the tick's other steps (sync, feedback, cleanup, goal dispatch) | 7 | the cutover, 22 | to do |
 | 17 | The e2e suite is cut down to what needs crew as a process, each other case moving to the narrowest layer that covers it with no behaviour tested twice; what remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the cutover, 4, 22, 23, 16 (for the tick's cases) | to do |
 | 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | the cutover, 4 | to do |
 | 18 | Prompt rules that matter have a behavioural check, and `crew review-eval` is run | 9 | the cutover, 4 | to do |
 | [SM 11](worker-state-machine.md#migration-plan) | Costs per step | none | the cutover | to do |
-| 13 | A task's transition is one write that either lands whole or not at all, and a session is on record before it starts. [The state machine takes in](worker-state-machine.md#167-and-the-review-plan) a move's records and a session on record before it starts: that half is built in [SM 4 and 5](worker-state-machine.md#migration-plan) and settled at the cutover. Left: every other command's writes | 2 | the cutover | to do |
-| 14 | The legal status transitions are stated in one place and every command goes through it. [The state machine replaces it for the tasks it holds](worker-state-machine.md#167-and-the-review-plan): that half is built in [SM 4 and 5](worker-state-machine.md#migration-plan) and settled at the cutover. Left: the lead's statuses (draft, ready, abandoned) | 6 | the cutover | to do |
+| 13 | A task's transition is one write that either lands whole or not at all, and a session is on record before it starts. [The state machine takes in](worker-state-machine.md#167-and-the-review-plan) a move's records and a session on record before it starts, at the cutover. Left: every other command's writes | 2 | the cutover | to do |
+| 14 | The legal status transitions are stated in one place and every command goes through it. [The state machine replaces it for the tasks it holds](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the lead's statuses (draft, ready, abandoned) | 6 | the cutover | to do |
 
 ### At any time: two intakes
 
-These wait on nothing. Each is a high-effort session with the user, and the build work it calls for is then added to this list.
+These wait on nothing. The build work each calls for is added to this list.
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
 | 12 | A multi-machine crew, where some tasks or steps run on one machine and some on another. It replaces the host lease **(needs intake)** | 5 | nothing | to do |
-| 15 | crew knows which role is calling, and a role can't clear its own gates **(needs intake)** | 4 (authority half) | nothing, for its intake | to do |
+| 15 | crew knows which role is calling, and a role can't clear its own gates **(needs intake)** | 4 (authority half) | nothing | to do |
 
 ### Done
 
@@ -81,15 +81,15 @@ These wait on nothing. Each is a high-effort session with the user, and the buil
 
 ### Why this order
 
-- **8, 23, 6 and 10 run beside the records migration** because each is small or edits few of the files the migration edits: the guard and the allow rules, tests and the config directory's lookup, how a failed lookup is read, and proposals. Item 23 waits only on item 22, which is done.
+- **8, 23, 6 and 10 run beside the records migration** because each is small or edits few of the files the migration edits: the guard and the allow rules, tests and the config directory's lookup, how a failed lookup is read, and proposals.
 - **The state machine's spike ([SM 2](worker-state-machine.md#migration-plan)) runs early** because it changes no code, and it checks the Claude Code behaviour the design rests on before anything is built on it.
 - **Building the state machine waits for the records migration,** because its steps' checks read the records the migration writes.
 - **Item 5 is [SM 1](worker-state-machine.md#migration-plan), at the head of Phase B,** and no longer waits on item 13: crew can rebase, push and retarget with no agent call, so it needs none of the rest of the machine, and it saves money as soon as it ships. crew runs no checks after a clean rebase; CI on the PR runs them. The draft task `167-crew-does-clean-restacks` holds the brief.
 - **Item 7 comes before the driver ([SM 5](worker-state-machine.md#migration-plan)),** so the driver is built on its rules: every outside call has a time limit, and no lock is held across the network.
 - **[SM 3a to 8](worker-state-machine.md#migration-plan) go back to back** because until the cutover their code on `main` runs only in tests.
 - **Item 20 is taken in by [SM 7a and 9a](worker-state-machine.md#migration-plan):** each call's prompt carries its step's procedure, and the implementer's profile keeps what applies to every step.
-- **Items 13, 14 and 16 are each split.** The machine takes in or replaces their worker half, which is settled at the cutover. What's left of each waits until after it, so it is done once, on the code the cutover leaves.
-- **What's left of item 16 comes first in Phase C, then item 17.** The cutover deletes much of the old worker path the e2e checks cover, so cutting the suite down earlier would port tests for code about to go. Item 17 still waits on item 16, so it can move every tick case in one pass: those cases only become Go tests once the tick calls its steps in-process. It also needs the seam (items 22 and 23), so a Go test can run what leaves the suite.
+- **Items 13, 14 and 16 are each split.** The machine takes in or replaces their worker half, which is built in [SM 4 and 5](worker-state-machine.md#migration-plan) and settled at the cutover. What's left of each waits until after it, so it is done once, on the code the cutover leaves.
+- **What's left of item 16 comes first in Phase C, then item 17.** The cutover deletes much of the old worker path the e2e checks cover, so cutting the suite down earlier would port tests for code about to go. Item 17 still waits on item 16, so it can move every tick case in one pass: those cases only become Go tests once the tick calls its steps in-process.
 - **Items 19 and 18 come after the cutover:** 19 so that it trims `ARCHITECTURE.md` after [SM 9b](worker-state-machine.md#migration-plan) has rewritten it, and 18 so that its checks run on the new step prompts. Both rest on the Contract (item 4, done).
 - **[SM 11](worker-state-machine.md#migration-plan) comes after the cutover** because it groups costs from records that only the machine's calls write.
 - **The intakes for items 12 and 15 can happen at any time,** because an intake changes no code. The state machine covers much of item 15 for workers, so item 15 may shrink.
