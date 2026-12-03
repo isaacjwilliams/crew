@@ -817,7 +817,8 @@ func cmdReviewSummary(c *Crew, args []string) error {
 }
 
 // textForGitHub is the text a worker wrote to a file for crew to put on its PR:
-// a comment, or the PR body.
+// a comment, or the PR body. It refuses a file it can't read, or one that
+// holds no text.
 func textForGitHub(path string) (string, error) {
 	text, err := os.ReadFile(path)
 	if err != nil {

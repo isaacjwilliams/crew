@@ -539,8 +539,10 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 
 // writePRBody writes the task's whole PR body to its PR (prBody): the part its
 // worker recorded with crew pr-body, and the Evidence list from the evidence
-// records, so the list always matches them. It holds the lock while GitHub
-// answers, so the body is written from the records the checks read.
+// records, so the list always matches them. Each hand-over writes it again,
+// so the list follows the newest records. It's the last of the checks, under
+// the lock, so the body is written from the records the checks read, and so a
+// failed write refuses the hand-over and leaves it to try again.
 func writePRBody(p *Project, t Task) error {
 	records, err := t.Records()
 	if err != nil {
@@ -745,10 +747,10 @@ func checkEvidence(t Task, repo string) error {
 	}
 	items := recorded.Naming(stale)
 	if items != "" && !staleHere && slices.ContainsFunc(work, branchWork.here) {
-		return fail("evidence ran on work the branch on origin doesn't have yet, in the recorded evidence: %s. Push the branch, then hand over again", items)
+		return fail("evidence for acceptance criteria %s ran on work the branch on origin doesn't have yet. Push the branch, then hand over again", items)
 	}
 	if items != "" {
-		return fail("evidence ran on other work than the branch has now, here and on origin, in the recorded evidence: %s. Push the branch, run the evidence again, and record it with the commit it ran on", items)
+		return fail("evidence for acceptance criteria %s ran on other work than the branch has now, here and on origin. Push the branch, run the evidence again, and record it with the commit it ran on", items)
 	}
 	return nil
 }

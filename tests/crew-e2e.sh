@@ -483,7 +483,7 @@ commit_in "$WT" src/search.ts src/oauth.ts
 record_evidence 1; E1=$(evidence_commit 1); pr_body 1
 commit_in "$WT" src/filters.ts
 check "hand-over refuses evidence recorded before a later commit of the branch's own, naming each item" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence ran on other work than the branch has now, here and on origin, in the recorded evidence: 1 (on $E1), 2 (on $E1), 3 (on $E1). Push the branch, run the evidence again"* && $(crew get 1 status) == needs-input ]]'
+  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1), 2 (on $E1), 3 (on $E1) ran on other work than the branch has now, here and on origin. Push the branch, run the evidence again"* && $(crew get 1 status) == needs-input ]]'
 record_evidence 1; E1=$(evidence_commit 1)
 # Only the user's checks may be left to them: those recorded with crew user-check,
 # at brief time or later, when the user decides it. Criterion 1 is recorded; 3
@@ -634,12 +634,12 @@ check "evidence stays current through a merge of the base, though it ran before 
   'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(git -C "$WT" rev-list --merges "$E1..HEAD") != "" ]]'
 main_moves src/search.ts; merge_main; crew set 1 status addressing-feedback
 check "a merge of the base whose conflict the worker resolved makes the evidence stale" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence ran on other work than the branch has now, here and on origin, in the recorded evidence: 1 (on $E1)"* && $(crew get 1 status) == addressing-feedback ]]'
+  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1)"*" ran on other work than the branch has now, here and on origin"* && $(crew get 1 status) == addressing-feedback ]]'
 record_evidence 1; hand_over 1
 # Evidence that ran on a commit origin doesn't have yet isn't what the user would merge.
 crew set 1 status addressing-feedback; commit_in "$WT" src/unpushed.ts; record_evidence 1; E1=$(evidence_commit 1)
 check "hand-over refuses evidence that ran on a commit the branch on origin lacks, and says a push is all that's missing" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence ran on work the branch on origin doesn'"'"'t have yet, in the recorded evidence: 1 (on $E1)"*". Push the branch, then hand over again" && $(crew get 1 status) == addressing-feedback ]]'
+  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1)"*" ran on work the branch on origin doesn'"'"'t have yet. Push the branch, then hand over again" && $(crew get 1 status) == addressing-feedback ]]'
 git -C "$WT" push -q origin HEAD; hand_over 1
 check "find by PR number" '[[ $(crew find "#12") == 001-saved-search-filters ]]'
 check "attach attaches to the task's worker from the current directory" \

@@ -266,15 +266,15 @@ func prEvidenceList(t Task, records []Record) string {
 			continue // hand-over refuses a criterion with none, so it writes no list then
 		}
 		e := r.Evidence()
-		item := fmt.Sprintf("%d. ", i+1)
-		fmt.Fprintf(&b, "\n%s%s (on %s)\n\n", item, criterion, cut(e.Commit, 12))
+		marker := fmt.Sprintf("%d. ", i+1)
+		fmt.Fprintf(&b, "\n%s%s (on %s)\n\n", marker, criterion, cut(e.Commit, 12))
 		shows := e.Shows
 		if !e.Ran {
 			shows = "Not run here: for the reviewer to check.\n\n" + shows
 		}
 		// Indented to the item's text, so a fence or a heading in it stays in
 		// the item.
-		indent := strings.Repeat(" ", len(item))
+		indent := strings.Repeat(" ", len(marker))
 		for _, l := range strings.Split(strings.TrimRight(shows, "\n"), "\n") {
 			if strings.TrimSpace(l) != "" {
 				l = indent + l
