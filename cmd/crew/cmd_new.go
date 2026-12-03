@@ -656,7 +656,7 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 //   - an acceptance criterion with no evidence recorded, or no item in the PR
 //     body;
 //   - a PR body item that doesn't name the commit it ran on;
-//   - evidence recorded as not run, unless it's a user check (Task.UserChecks);
+//   - evidence recorded as not run, unless it's a user check (userChecks);
 //   - evidence that ran on other work than the branch has now. A restack, or a
 //     merge of the base that git made on its own, keeps evidence current
 //     (branchWork.unchangedSince).
@@ -672,18 +672,17 @@ func checkEvidence(t Task, repo string, pr Evidence) error {
 	if err != nil {
 		return fail("can't read the evidence recorded for this task: %v", err)
 	}
-	userChecks, err := t.UserChecks()
-	if err != nil {
-		return fail("can't tell which criteria are the user's to check: %v", err)
-	}
+	userChecks, _ := userChecks(t.AcceptanceCriteria(), records)
 	recorded := Evidence{}
 	var notRun []int
 	for c, r := range recordedEvidence(records) {
-		if e := r.Evidence(); c <= n {
-			recorded[c] = EvidenceItem{Commit: e.Commit}
-			if !e.Ran && !userChecks[c] {
-				notRun = append(notRun, c)
-			}
+		if c > n {
+			continue // a criterion the brief no longer has
+		}
+		e := r.Evidence()
+		recorded[c] = EvidenceItem{Commit: e.Commit}
+		if !e.Ran && userChecks[c] == nil {
+			notRun = append(notRun, c)
 		}
 	}
 	pr = pr.Within(n)

@@ -49,15 +49,14 @@ func (t Task) ReviewRuns() ([]ReviewRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	var securityReviews []Record
+	var reviewed time.Time
 	for _, r := range records {
-		if r.SecurityReview() != nil {
-			securityReviews = append(securityReviews, r)
+		if r.SecurityReview() != nil && (reviewed.IsZero() || r.At.Before(reviewed)) {
+			reviewed = r.At
 		}
 	}
-	if len(securityReviews) > 0 {
-		first := slices.MinFunc(securityReviews, func(a, b Record) int { return a.At.Compare(b.At) })
-		old = append(old, ReviewRun{Step: stepSecurityReview, At: first.At})
+	if !reviewed.IsZero() {
+		old = append(old, ReviewRun{Step: stepSecurityReview, At: reviewed})
 	}
 	// An old record counts unless a counted record of its step comes at or
 	// before it: from then on the step's runs are counted, so an old-form line

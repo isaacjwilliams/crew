@@ -137,10 +137,9 @@ func proseEntries(t Task) []evidenceEntry {
 // someone else: "Not done. To try: …", "Only the user can check this", "I
 // can't run a real session", "Live check for Isaac". Tuned on every entry of
 // the ledgers' merged tasks: none that ran its check uses them. They are broad
-// on purpose, a capitalized word counting as a name: an entry they match is
-// recorded as not run, which hand-over refuses unless it's a user check, so
-// the worker records what it ran, while a missed one would be recorded as run
-// and reach the user unchecked.
+// on purpose, a capitalized word counting as a name. An entry they match by
+// mistake is recorded as not run, and hand-over sends its worker back; one
+// they miss would be recorded as run, and reach the user unchecked.
 var notRunWords = regexp.MustCompile(`(?i)\b(` +
 	`to try|not done|not run|(was|is)n['’]t run|no \w+ was possible|` +
 	`(can['’]t|cannot|couldn['’]t|could not) (run|check|make (this|that|the) check)|` +
