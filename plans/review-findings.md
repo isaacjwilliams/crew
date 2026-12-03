@@ -24,7 +24,6 @@ This phase waits on nothing. The records migration finishes beside it, with its 
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
-| 8 | The guard and the allow rules close the gaps the security review names: `project.env`, `worker-settings.json`, force-push to any ref, `crew evidence` taking any file | 4 (configuration half) | nothing | to do |
 | 23 | The rest of the Go tests are off shell stubs: no Go test writes a `#!/bin/sh` stub or reads `tests/stubs`, `go test ./...` passes with only `git` on PATH, and the Claude config directory moves onto the seam so tests can run with `t.Parallel` | 8 (first half) | 22 | to do |
 | 6 | A failed lookup is never read as "nothing there" | 1 | nothing | to do |
 | 10 | Proposals get triage | 11 | nothing | to do |
@@ -74,6 +73,7 @@ These wait on nothing. The build work each calls for is added to this list.
 | 2 | The Contract convention, settled by drafting the guard's Contract (a spike) | none | nothing | answered ([below](#the-contract-convention-item-2s-answer)) |
 | 3 | CI runs the suites on every PR | none | nothing | done (#124) |
 | 4 | CI fails a PR that breaks the Contract, and lands the guard's Contract | none | 2, 3, 21 | done (#138) |
+| 8 | The guard and the allow rules close the gaps the security review names: `project.env`, `worker-settings.json`, force-push to any ref, `crew evidence` taking any file | 4 (configuration half) | nothing | done |
 | 9 | `crew serve` and the phone lead are removed | 5 (in part) | nothing | done (#131) |
 | 11 | A seam for claude, gh, wt and codex, so a command's behaviour can be tested in Go | 8 (first half) | nothing | answered ([below](#the-tool-seam-item-11s-answer)) |
 | 21 | `crew contract` checks that a repo keeps its Contract, for any project | none | nothing | done (#134) |
