@@ -153,7 +153,9 @@ func TestGuard(t *testing.T) {
 // Contract: guard/G12
 // Contract: guard/G19
 func TestGuardKeepsTheLaunchSettingsForTheUser(t *testing.T) {
-	sb := t.TempDir()
+	// The guard names the file by its resolved path, and a Mac's temp folder
+	// is behind a symlink.
+	sb, _ := filepath.EvalSymlinks(t.TempDir())
 	home := filepath.Join(sb, "crew")
 	main, wt := newWorktree(t, sb)
 	os.MkdirAll(home+"/projects/p/tasks", 0o755)
