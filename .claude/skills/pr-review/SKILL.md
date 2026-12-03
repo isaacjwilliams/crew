@@ -61,9 +61,9 @@ Read the PR's base and text: `gh pr view <pr> --json baseRefOid,baseRefName,head
   branch gains a commit after your fork, that commit shows up as a deletion the branch never made.
 - **Find the last reviewed head.** `crew show <task>` lists the reviews crew recorded, at the top of
   `## Automated reviews`, one line each: `- Review <N>, <time>: \`<from>..<head>\` (fork point \`<fork>\`), by …`.
-  Take the newest one in which the Claude reviewer reported: its line doesn't end `(claude didn't report)` (failing in
-  a round still counts as reporting). Its `<head>` is the last reviewed head, and its `<fork>` that review's fork
-  point.
+  Take the newest one that has all its findings recorded (no line under it says `not recorded yet`) and in which the
+  Claude reviewer reported: its line doesn't end `(claude didn't report)` (failing in a round still counts as
+  reporting). Its `<head>` is the last reviewed head, and its `<fork>` that review's fork point.
 - **Choose where the range starts**, the `<from sha>`. It's the last reviewed head when all of these hold:
   - there is a last reviewed head;
   - it's an ancestor of `HEAD` (`git merge-base --is-ancestor <last reviewed head> HEAD`);
@@ -377,7 +377,9 @@ A repeat may also have changed its verdict. Look up the earlier finding's agreed
 ## 8. Record the review
 
 Record the review through crew first, then write it in the task file under the heading and numbers crew prints. Its
-number `<N>` is one past the newest review `crew show <task>` lists, or 1 when there's none.
+number `<N>` is one past the newest review `crew show <task>` lists, or 1 when there's none. When a line under that
+review says some of its findings are `not recorded yet`, a run of this step stopped partway: `<N>` is that review's own
+number, and recording it again takes the old record's place.
 
 1. Record the review: `crew automated-review <task> <N> <from sha>..<HEAD sha> --fork <fork sha> --reviewers claude --findings <count>`,
    with `--reviewers claude,codex` when Codex ran, and `<count>` the number of findings you'll record. Add

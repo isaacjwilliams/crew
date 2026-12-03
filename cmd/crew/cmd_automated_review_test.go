@@ -261,18 +261,6 @@ func TestAutomatedReviewNumbers(t *testing.T) {
 	crewPrints(t, f.Crew, review("2", c[1], c[2], 0)...)
 }
 
-// A recorded review isn't clean until all of its findings are recorded.
-func TestCleanWaitsForEveryFinding(t *testing.T) {
-	r := AutomatedReview{FindingCount: 2, Findings: []Finding{{Severity: SeverityNitpick}}}
-	if r.Clean() {
-		t.Error("a review with one of its two findings recorded is clean")
-	}
-	r.Findings = append(r.Findings, Finding{Severity: SeverityNitpick})
-	if !r.Clean() {
-		t.Error("a review with both its nitpicks recorded isn't clean")
-	}
-}
-
 // A finding's labels go on a severity a reviewer holds it at, and flipped goes
 // alone, on must fix or should fix.
 func TestFindingRefusesLabelsItsSeverityCantCarry(t *testing.T) {
@@ -428,27 +416,38 @@ func TestSkillRecordsAReview(t *testing.T) {
 
 // A skill cut short in step 8 runs it again from the start: once it has, the
 // review is recorded once, with all its findings. Until then, a review missing
-// some of its findings isn't clean.
+// some of its findings doesn't count, so the first one is still awaited.
 func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
 	f, task, c := reviewCrew(t)
+	if err := task.Set("pr", "https://github.com/o/r/pull/1"); err != nil {
+		t.Fatal(err)
+	}
 	findings := []skillFinding{{"nitpick", "a", ""}, {"fix later", "b", ""}}
 	for i, stop := range []struct {
-		name  string
-		after int
+		name   string
+		after  int
+		counts bool // the review counts before it's recorded again
 	}{
-		{"after the review", 1},
-		{"after some findings", 2},
-		{"after every record", 3},
+		{"after the review", 1, false},
+		{"after some findings", 2, false},
+		{"after every record", 3, true},
 	} {
 		review := skillReview{i + 1, c[i], c[i+1], c[0], findings}
 		recordAsSkill(t, f.Crew, review, stop.after)
-		recorded := recordedOf(t, task)
-		if newest := recorded[len(recorded)-1]; len(newest.Findings) < len(findings) && newest.Clean() {
-			t.Errorf("stopped %s: review %d is clean with %d of its findings recorded", stop.name, newest.Number, len(newest.Findings))
+		awaited, err := task.AwaitsAutomatedReview("2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := i
+		if stop.counts {
+			want++
+		}
+		if got := len(recordedOf(t, task)); got != want || awaited != (want == 0) {
+			t.Errorf("stopped %s: %d reviews count, awaits review %v; want %d, %v", stop.name, got, awaited, want, want == 0)
 		}
 
 		recordAsSkill(t, f.Crew, review, -1)
-		recorded = recordedOf(t, task)
+		recorded := recordedOf(t, task)
 		newest := recorded[len(recorded)-1]
 		var titles []string
 		for _, fd := range newest.Findings {

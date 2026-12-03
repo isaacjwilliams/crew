@@ -221,11 +221,16 @@ func (r recordedReview) actedOn() bool {
 
 // recordedReviews are the automated reviews in records, in the order of their
 // numbers, each with its findings, what the worker did about them and whether
-// the user decided them.
+// the user decided them. A review counts once all its findings are recorded:
+// the skill records them after the review, and records the review again if it
+// stops before it has.
 func recordedReviews(records []Record) []AutomatedReview {
 	var reviews []AutomatedReview
 	for _, rr := range reviewRecords(records) {
 		review := *rr.AutomatedReview()
+		if len(rr.findings) < review.FindingCount {
+			continue
+		}
 		review.At = rr.At
 		for _, f := range rr.findings {
 			finding := *f.Finding()

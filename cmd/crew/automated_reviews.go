@@ -56,7 +56,7 @@ type AutomatedReview struct {
 	Reviewers []string `json:"reviewers"`
 	Failed    []string `json:"failed,omitempty"`
 	// FindingCount is how many findings the review has. Until all of them are
-	// recorded, it isn't clean.
+	// recorded, the review doesn't count (recordedReviews).
 	FindingCount int `json:"finding_count"`
 	// Replaces is the ID of the record of the same review, recorded again by
 	// a skill that stopped before it finished recording it.
@@ -163,13 +163,8 @@ const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from revi
 
 // Clean is the rule for a review that ends a pass, as implementer.md's
 // "Workflow: automated review" step 3 states it: the worker fixed nothing at
-// must fix or should fix for it, and the Claude reviewer reported. A recorded
-// review whose findings aren't all recorded yet isn't clean: what's missing
-// might be one.
+// must fix or should fix for it, and the Claude reviewer reported.
 func (r AutomatedReview) Clean() bool {
-	if len(r.Findings) < r.FindingCount {
-		return false
-	}
 	for _, f := range r.Findings {
 		if f.Outcome == OutcomeFixed && f.mustOrShouldFix() {
 			return false
