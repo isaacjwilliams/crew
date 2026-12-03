@@ -22,8 +22,9 @@ when there's no SHA (used by workers)`,
 // crew force-push TASK [SHA]: git push --force-with-lease=<branch>:<SHA> origin
 // <branch>, for the task's own branch and no other ref. Without SHA the lease is
 // empty, which git takes to mean origin must not have the branch yet. It refuses
-// a task that isn't in flight, and a branch that is the project's default branch
-// or another task's, since crew set can point a task at any branch.
+// a task that isn't in flight, a branch that is the project's default branch
+// or another task's, and a worktree that isn't one of the project's, since crew
+// set can point a task at any branch or folder.
 func cmdForcePush(c *Crew, args []string) error {
 	if len(args) < 1 || len(args) > 2 {
 		return usage("crew force-push TASK [SHA]")
@@ -66,7 +67,14 @@ func cmdForcePush(c *Crew, args []string) error {
 	if strings.HasPrefix(branch, "-") || !gitOK(p.Repo(), "check-ref-format", ref) {
 		return fail("%s isn't a branch name git accepts", branch)
 	}
-	if err := gitRun(p.Repo(), "push", "--force-with-lease="+ref+":"+lease, "origin", ref+":"+ref); err != nil {
+	// The push runs in the task's worktree, so the repo's pre-push hooks check
+	// the branch being pushed, not the main checkout. The worktree must be one
+	// of the project's, so the push still goes to the project's origin.
+	wt := t.Worktree()
+	if root, ok := repoRoot(wt); !ok || !sameFile(root, p.Repo()) {
+		return fail("%s isn't a worktree of %s's repo %s", wt, p.Name, p.Repo())
+	}
+	if err := gitRun(wt, "push", "--force-with-lease="+ref+":"+lease, "origin", ref+":"+ref); err != nil {
 		return fail("git push refused to move origin's %s; see above for why", branch)
 	}
 	return nil
