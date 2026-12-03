@@ -2285,6 +2285,22 @@ func TestMigrateEvidenceLeavesCommitsTheCloneDoesntHave(t *testing.T) {
 	}
 }
 
+// A clone whose objects git can't all read fails rather than leave a commit
+// it couldn't look for as one it doesn't have.
+func TestMigrateEvidenceStopsOnObjectsItCantRead(t *testing.T) {
+	g := gitRepo{t, t.TempDir()}
+	g.git("init", "-q")
+	g.commit("the work", "work.txt", "the work")
+	if err := os.WriteFile(filepath.Join(g.repo, ".git", "objects", "info", "alternates"), []byte(filepath.Join(t.TempDir(), "gone", "objects")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	task := evidenceTask(t, "### 1. It runs in CI. (on 0123abc)\nCI is green.\n")
+	_, err := migrateEvidence(task, g.repo)
+	if want := "can't look up 0123abc in " + g.repo; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("migrateEvidence = %v, want it to fail with %q", err, want)
+	}
+}
+
 // A project whose clone is missing, or isn't a git repository, stays
 // unmigrated, since none of the commits its evidence names could be found, and
 // is migrated once the clone is back.

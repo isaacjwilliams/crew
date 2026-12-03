@@ -631,11 +631,12 @@ func migrateEvidence(t Task, repo string) (evidenceMoved, error) {
 			continue
 		}
 		commit, err := git(repo, "rev-parse", "--verify", "--quiet", item.Commit+"^{commit}")
-		// With --verify --quiet, git exits 1 for a commit repo doesn't have,
-		// and with another status when it can't look in repo at all.
+		// With --verify --quiet, git exits 1, and says nothing, for a commit
+		// repo doesn't have. It says why when it couldn't look: it exits 1
+		// for an object store it can't read, too.
 		exit, exited := errors.AsType[*exec.ExitError](err)
 		switch {
-		case exited && exit.ExitCode() == 1:
+		case exited && exit.ExitCode() == 1 && len(exit.Stderr) == 0:
 			moved.notInClone++
 			continue
 		case exited:
