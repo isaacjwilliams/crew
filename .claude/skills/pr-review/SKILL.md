@@ -62,12 +62,13 @@ Read the PR's base and text: `gh pr view <pr> --json baseRefOid,baseRefName,head
 - **Find the last reviewed head.** `crew show <task>` lists the reviews crew recorded, at the top of
   `## Automated reviews`, one line each: `- Review <N>, <time>: \`<from>..<head>\` (fork point \`<fork>\`), by …`.
   Take the newest one that has all its findings recorded (no line under it says `not recorded yet`) and in which the
-  Claude reviewer reported: its line doesn't end `(claude didn't report)` (failing in a round still counts as
-  reporting). Its `<head>` is the last reviewed head, and its `<fork>` that review's fork point.
+  Claude reviewer reported: its line doesn't end in a `(… didn't report)` that names `claude` (failing in a round
+  still counts as reporting). Its `<head>` is the last reviewed head, and its `<fork>` that review's fork point.
+  crew show gives each commit's first 12 characters.
 - **Choose where the range starts**, the `<from sha>`. It's the last reviewed head when all of these hold:
   - there is a last reviewed head;
   - it's an ancestor of `HEAD` (`git merge-base --is-ancestor <last reviewed head> HEAD`);
-  - that review's fork point is your fork point;
+  - that review's fork point is the start of your fork point;
   - there are commits after it.
 
   Otherwise it's the fork point, and this review reads the whole PR: the first review, or one after a rebase, a

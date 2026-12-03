@@ -89,3 +89,33 @@ func TestShownTaskUnreadableReviews(t *testing.T) {
 		t.Errorf("shownTask with an unreadable records file =\n%s\nwant the whole task, saying under Automated reviews\n%s", got, want)
 	}
 }
+
+// skillTakesClaudeReported is how SKILL.md step 2 tells, from a review's line
+// in crew show, whether the Claude reviewer reported. skillReported is that
+// rule.
+const skillTakesClaudeReported = "its line doesn't end in a `(… didn't report)` that names `claude`"
+
+func skillReported(line string) bool {
+	failed, ok := strings.CutSuffix(line[strings.LastIndex(line, " (")+1:], " didn't report)")
+	return !ok || !strings.Contains(failed, "claude")
+}
+
+// The pr-review skill reads whether the Claude reviewer reported from the
+// review's line in crew show, whichever reviewers failed.
+func TestSkillReadsWhetherClaudeReported(t *testing.T) {
+	b, err := os.ReadFile("../../.claude/skills/pr-review/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), skillTakesClaudeReported) {
+		t.Errorf("SKILL.md step 2 doesn't say %q", skillTakesClaudeReported)
+	}
+	commit := strings.Repeat("a", 40)
+	for _, failed := range [][]string{nil, {"claude"}, {"codex"}, {"claude", "codex"}, {"codex", "claude"}} {
+		r := &AutomatedReview{Number: 1, From: commit, Fork: commit, Head: commit, Reviewers: []string{"claude", "codex"}, Failed: failed}
+		line := reviewLines(reviewRecords([]Record{{ID: "r1", By: "crew automated-review", Payload: r}}))[0]
+		if skillReported(line) != r.ClaudeReported() {
+			t.Errorf("failed %q: the skill reads %q as Claude reported %v, want %v", failed, line, skillReported(line), r.ClaudeReported())
+		}
+	}
+}
