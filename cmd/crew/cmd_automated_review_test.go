@@ -227,7 +227,8 @@ func TestAutomatedReviewRefusesARangeOutOfOrder(t *testing.T) {
 
 // A review is the next one, or the newest recorded anew while the worker has
 // recorded no outcome for it: the new record stands in for the old one,
-// findings and all. A review heading typed in the task file counts for
+// findings and all. The newest is recorded anew, not followed, while some of
+// its findings aren't recorded. A review heading typed in the task file counts for
 // nothing.
 func TestAutomatedReviewNumbers(t *testing.T) {
 	f, task, c := reviewCrew(t)
@@ -238,7 +239,9 @@ func TestAutomatedReviewNumbers(t *testing.T) {
 
 	crewPrints(t, f.Crew, review("1", c[0], c[1], 2)...)
 	crewPrints(t, f.Crew, "finding", testTask, "must fix", "a")
-	// The skill stopped before it finished, and starts its step 8 again.
+	// The skill stopped before it finished, and starts its step 8 again,
+	// under the same number.
+	refuses(t, f, task, "review 1 of "+testTask+" has 1 of its 2 findings not recorded yet: record it again as review 1, not review 2", review("2", c[1], c[2], 0)...)
 	crewPrints(t, f.Crew, review("1", c[0], c[1], 1)...)
 	if got := crewPrints(t, f.Crew, "finding", testTask, "nitpick", "b"); got != "1.1" {
 		t.Errorf("the review recorded anew numbers its finding %s, want 1.1", got)

@@ -91,6 +91,10 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 	// skill may record it again.
 	anew := newest != nil && !newest.actedOn()
 	switch {
+	case review.Number == n+1 && newest != nil && !newest.whole():
+		// Its findings could no longer be recorded, nor the review recorded again.
+		return fail("review %d of %s has %d of its %d findings not recorded yet: record it again as review %d, not review %d",
+			n, t.ID(), newest.AutomatedReview().FindingCount-len(newest.findings), newest.AutomatedReview().FindingCount, n, review.Number)
 	case review.Number == n+1:
 	case anew && review.Number == n:
 		// This record takes the old one's place.
@@ -214,6 +218,11 @@ func newestReview(records []Record) *recordedReview {
 	return &reviews[len(reviews)-1]
 }
 
+// whole: all the review's findings are recorded.
+func (r recordedReview) whole() bool {
+	return len(r.findings) >= r.AutomatedReview().FindingCount
+}
+
 // actedOn: the worker has recorded an outcome for one of the review's findings.
 func (r recordedReview) actedOn() bool {
 	return slices.ContainsFunc(r.findings, func(f recordedFinding) bool { return f.outcome != nil })
@@ -227,10 +236,10 @@ func (r recordedReview) actedOn() bool {
 func recordedReviews(records []Record) []AutomatedReview {
 	var reviews []AutomatedReview
 	for _, rr := range reviewRecords(records) {
-		review := *rr.AutomatedReview()
-		if len(rr.findings) < review.FindingCount {
+		if !rr.whole() {
 			continue
 		}
+		review := *rr.AutomatedReview()
 		review.At = rr.At
 		for _, f := range rr.findings {
 			finding := *f.Finding()
@@ -340,8 +349,9 @@ func findingRecord(t Task, records []Record, name string) (recordedFinding, erro
 		if r.AutomatedReview().Number != n {
 			continue
 		}
-		if missing := r.AutomatedReview().FindingCount - len(r.findings); missing > 0 {
-			return recordedFinding{}, fail("review %d of %s has %d of its %d findings not recorded yet: record the review again with crew automated-review %s %d, then its findings", n, t.ID(), missing, r.AutomatedReview().FindingCount, t.ID(), n)
+		if !r.whole() {
+			count := r.AutomatedReview().FindingCount
+			return recordedFinding{}, fail("review %d of %s has %d of its %d findings not recorded yet: record the review again with crew automated-review %s %d, then its findings", n, t.ID(), count-len(r.findings), count, t.ID(), n)
 		}
 		for _, f := range r.findings {
 			if f.Finding().Number == k {
