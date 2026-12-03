@@ -109,17 +109,14 @@ func prTask(t *testing.T) (testCrew, Task, string) {
 	return f, task, sha
 }
 
-// listShot is the line crew evidence prints for a screenshot it published.
-const listShot = "![list.png](https://github.com/o/evidence/blob/0a1b2c3/001-task/list.png?raw=true)"
-
 // recordAllEvidence records evidence on sha for each of evidenceCrew's three
-// criteria: the third, a user check, as not run, showing a published file.
+// criteria: the third, a user check, as not run.
 func recordAllEvidence(t *testing.T, f testCrew, sha, shows string) {
 	t.Helper()
 	for _, args := range [][]string{
 		{"1", "--on", sha, "--ran", shows},
 		{"2", "--on", sha, "--ran", shows},
-		{"3", "--on", sha, "--not-run", "It needs a browser.\nTo try: open the list.\n" + listShot},
+		{"3", "--on", sha, "--not-run", "It needs a browser.\nTo try: open the list."},
 	} {
 		if err := cmdRecordEvidence(f.Crew, append([]string{testTask}, args...)); err != nil {
 			t.Fatalf("record-evidence %q: %v", args, err)
@@ -127,30 +124,34 @@ func recordAllEvidence(t *testing.T, f testCrew, sha, shows string) {
 	}
 }
 
+// Each hand-over writes the whole PR body, in place of what the PR had: the
+// worker's recorded part, then the Evidence list from the newest records.
 func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	f, task, sha := prTask(t)
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n\n## Risk\n\nMedium.\n")}); err != nil {
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
 		t.Fatal(err)
+	}
+	wantBody := func() string {
+		t.Helper()
+		records, err := task.Records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := prBody(task, records)
+		return body
 	}
 	recordAllEvidence(t, f, sha, "go test ./...: ok")
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("hand-over: %v", err)
 	}
-	item := func(n int, criterion, commit, shows string) string {
-		return fmt.Sprintf("%d. %s (on %s)\n\n%s", n, criterion, commit[:12], shows)
-	}
-	want := "Adds paging.\n\n## Risk\n\nMedium.\n\n## Evidence\n\n" +
-		item(1, "It pages.", sha, "   go test ./...: ok\n\n") +
-		item(2, "It sorts.", sha, "   go test ./...: ok\n\n") +
-		item(3, "User check: it looks right.", sha, "   Not run here: for the reviewer to check.\n\n   It needs a browser.\n   To try: open the list.\n   "+listShot+"\n")
-	if got := f.fakes.gh.PRs[0].Body; got != want {
-		t.Errorf("PR body after hand-over =\n%s\nwant the worker's part, then the list from the records, in place of the worker's list:\n%s", got, want)
+	if got, want := f.fakes.gh.PRs[0].Body, wantBody(); got != want {
+		t.Errorf("PR body after hand-over =\n%s\nwant\n%s", got, want)
 	}
 
-	// New work, and evidence for it: the next hand-over rewrites the list.
+	// New work, and evidence for it: the next hand-over writes the list again.
 	next := gitRepo{t, f.worktree()}.commit("more work", "b.go", "package a\n")
 	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
 	recordAllEvidence(t, f, next, "go test ./... -run Sort: ok")
@@ -160,12 +161,8 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("hand-over after new work: %v", err)
 	}
-	got := f.fakes.gh.PRs[0].Body
-	if strings.Contains(got, sha[:12]) || strings.Contains(got, "go test ./...: ok") || strings.Count(got, "## Evidence") != 1 {
-		t.Errorf("PR body after the second hand-over keeps evidence the records replaced:\n%s", got)
-	}
-	if !strings.Contains(got, item(2, "It sorts.", next, "   go test ./... -run Sort: ok\n")) {
-		t.Errorf("PR body after the second hand-over =\n%s\nwant criterion 2's newest record, on %s", got, next[:12])
+	if got, want := f.fakes.gh.PRs[0].Body, wantBody(); got != want || strings.Contains(got, sha[:12]) {
+		t.Errorf("PR body after the second hand-over =\n%s\nwant the newest records' list alone:\n%s", got, want)
 	}
 }
 

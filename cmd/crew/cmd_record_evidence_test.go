@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -288,6 +289,35 @@ func TestShownTaskEvidence(t *testing.T) {
 	}
 	if got, _ := shownTask(task.Path); !strings.Contains(got, "## Evidence\n<!-- One entry for each criterion. -->\n### 1. It pages (on abc1234)") {
 		t.Errorf("shownTask before crew migrate = %q; want its Evidence as written", got)
+	}
+}
+
+// Each criterion with a record gets an item: its number and words, the commit,
+// then what the record shows, indented to the item's text so a fence or a
+// blank line in it stays in the item. One that didn't run says so first.
+func TestPREvidenceListHasAnItemForEachCriterionRecorded(t *testing.T) {
+	var criteria strings.Builder
+	for n := 1; n <= 10; n++ {
+		fmt.Fprintf(&criteria, "- Criterion %d.\n", n)
+	}
+	task := learnTask(t, "## Acceptance criteria\n"+criteria.String()+"\n## Log\n")
+	sha := strings.Repeat("0a1b2c3d", 5)
+	var records []Record
+	for _, e := range []CriterionEvidence{
+		{Criterion: 10, Commit: sha, Ran: true, Shows: "ok"},
+		{Criterion: 1, Commit: sha, Ran: true, Shows: "go test:\n\n```\nok\n```\n"},
+		{Criterion: 2, Commit: sha, Shows: "It needs a browser.\nTo try: open the list."},
+	} {
+		r := newRecord("test", records)
+		r.Payload = &e
+		records = append(records, r)
+	}
+	want := "## Evidence\n" +
+		"\n1. Criterion 1. (on 0a1b2c3d0a1b)\n\n   go test:\n\n   ```\n   ok\n   ```\n" +
+		"\n2. Criterion 2. (on 0a1b2c3d0a1b)\n\n   Not run here: for the reviewer to check.\n\n   It needs a browser.\n   To try: open the list.\n" +
+		"\n10. Criterion 10. (on 0a1b2c3d0a1b)\n\n    ok\n"
+	if got := prEvidenceList(task, records); got != want {
+		t.Errorf("prEvidenceList =\n%s\nwant\n%s", got, want)
 	}
 }
 
