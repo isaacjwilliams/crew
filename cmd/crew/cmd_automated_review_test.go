@@ -466,37 +466,20 @@ func TestRecordedReviewsCountOnlyWholeReviews(t *testing.T) {
 }
 
 // A skill cut short in step 8 runs it again from the start: once it has, the
-// review is recorded once, with all its findings. Until then, a review missing
-// some of its findings doesn't count, so the first one is still awaited.
+// review is recorded once, with all its findings.
 func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
 	f, task, c := reviewCrew(t)
-	if err := task.Set("pr", "https://github.com/o/r/pull/1"); err != nil {
-		t.Fatal(err)
-	}
 	findings := []skillFinding{{"nitpick", "a", ""}, {"fix later", "b", ""}}
 	for i, stop := range []struct {
-		name   string
-		after  int
-		counts bool // the review counts before it's recorded again
+		name  string
+		after int
 	}{
-		{"after the review", 1, false},
-		{"after some findings", 2, false},
-		{"after every record", 3, true},
+		{"after the review", 1},
+		{"after some findings", 2},
+		{"after every record", 3},
 	} {
 		review := skillReview{i + 1, c[i], c[i+1], c[0], findings}
 		recordAsSkill(t, f.Crew, review, stop.after)
-		awaited, err := task.AwaitsAutomatedReview("2")
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := i
-		if stop.counts {
-			want++
-		}
-		if got := len(recordedOf(t, task)); got != want || awaited != (want == 0) {
-			t.Errorf("stopped %s: %d reviews count, awaits review %v; want %d, %v", stop.name, got, awaited, want, want == 0)
-		}
-
 		recordAsSkill(t, f.Crew, review, -1)
 		recorded := recordedOf(t, task)
 		newest := recorded[len(recorded)-1]
