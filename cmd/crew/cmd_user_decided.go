@@ -9,22 +9,21 @@ func init() {
 		order:   206,
 		usage:   `crew user-decided TASK REVIEW.FINDING "<decision>"`,
 		text: `Record the user's decision on a finding left for
-them; prints its Outcome line (used by workers)`,
+them (used by workers)`,
 	})
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   207,
 		usage:   `crew user-decided --undo TASK REVIEW.FINDING`,
 		text: `Take back a decision recorded on the wrong
-finding; prints its Outcome line without it`,
+finding`,
 	})
 }
 
 // crew user-decided TASK REVIEW.FINDING "<decision>": records the user's
-// decision on a finding left for them, and prints the finding's Outcome line
-// with it. Recording it again in other words replaces it: the last decision
-// stands. With --undo and no decision, it takes back the one recorded on the
-// finding, and prints the line without it.
+// decision on a finding left for them, and prints the decision that stands.
+// Recording it again in other words replaces it: the last decision stands.
+// With --undo and no decision, it takes back the one recorded on the finding.
 func cmdUserDecided(c *Crew, args []string) error {
 	const use = `crew user-decided TASK REVIEW.FINDING "<the user's decision>" | crew user-decided --undo TASK REVIEW.FINDING`
 	var undo bool
@@ -57,7 +56,7 @@ func cmdUserDecided(c *Crew, args []string) error {
 		return err
 	}
 	// The decision that stands, empty when there's none (as an undo's is):
-	// the same again only prints the line.
+	// the same again only prints it.
 	stands := ""
 	if f.decided != nil {
 		stands = f.decided.UserDecided().Decision
@@ -72,11 +71,11 @@ func cmdUserDecided(c *Crew, args []string) error {
 			return fail("%v", err)
 		}
 		c.commit("user-decided " + t.ID())
-		f.decided = &r
-		if undo {
-			f.decided = nil
-		}
 	}
-	fmt.Println(f.line())
+	if decision == "" {
+		fmt.Printf("%s: no decision of the user's recorded\n", words[1])
+	} else {
+		fmt.Printf("%s: the user decided: %s\n", words[1], decision)
+	}
 	return nil
 }

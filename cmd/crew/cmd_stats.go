@@ -189,7 +189,10 @@ func statsOf(t Task, h history) (taskStats, error) {
 	s.questionWait = waited(events, asked, answered)
 	s.laterFixes, s.reverts = tally(h.causedBy(t))
 
-	reviews := t.AutomatedReviews()
+	reviews, err := t.AutomatedReviews()
+	if err != nil {
+		return s, err
+	}
 	s.reviews = len(reviews)
 	for i, r := range reviews {
 		if s.cleanAfter == 0 && r.Clean() {

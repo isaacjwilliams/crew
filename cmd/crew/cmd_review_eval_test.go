@@ -20,13 +20,10 @@ func taskIn(t *testing.T, dir, id, content string) Task {
 	return Task{Doc{p}}
 }
 
-// Review 1 read the whole PR and review 2 the commits after it. Round 1 comes
-// before any review, round 2 only reports red CI, round 3 follows review 1 and
-// round 4 review 2.
+// Round 1 comes before any review, round 2 only reports red CI, round 3
+// follows review 1, which read the whole PR, and round 4 review 2, which read
+// the commits after it.
 const evalTask = "---\nstatus: merged\npr: https://github.com/o/r/pull/12\n---\n" +
-	"## Automated reviews\n" +
-	"### Automated review 1 — 2026-11-10 10:00\n\n- Range: `f1..h1`, 4 commits on `b` since `main` (fork point from the PR's base)\n- Reviewers: Claude reviewer\n\nNo findings.\n\n" +
-	"### Automated review 2 — 2026-11-10 12:00\n\n- Range: `h1..h2`, 2 commits on `b` since review 1 (fork point `f1`)\n- Reviewers: Claude reviewer\n\nNo findings.\n\n" +
 	"## Review rounds\n" +
 	"### Round 1 — 2026-11-10 09:00 (PR #12)\n\n**Conversation comments**\n- [x] comment 4 — [link](u4)\n  > too early\n\n" +
 	"### Round 2 — 2026-11-10 10:30 (PR #12)\n\n- [x] CI failed on h1: test\n\n" +
@@ -35,21 +32,36 @@ const evalTask = "---\nstatus: merged\npr: https://github.com/o/r/pull/12\n---\n
 	"### Round 4 — 2026-11-10 13:00 (PR #12)\n\n**Conversation comments**\n- [x] comment 12 — [link](u12)\n  > name it for the domain\n\n" +
 	"## Log\n"
 
+// evalReviews are evalTask's two reviews.
+var evalReviews = []testReview{{"2026-11-10 10:00", nil, nil}, {"2026-11-10 12:00", nil, nil}}
+
 func TestEvalCases(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Dir(learnTask(t, "").Path)
 	fix := func(status Status) string {
 		return "---\nstatus: " + string(status) + "\nkind: fix\nfixes: 010-merged\ntitle: Fix the race\n---\n## Goal\n> it raced\n\n## Log\n"
 	}
+	// crew migrate recorded 014's reviews from Range lines it couldn't read.
+	noRange := taskIn(t, dir, "014-no-range", evalTask)
+	var rs testRecords
+	rs.add(t, "2026-11-10 10:00", &AutomatedReview{Number: 1, Reviewers: []string{reviewerClaude}})
+	rs.add(t, "2026-11-10 12:00", &AutomatedReview{Number: 2, Reviewers: []string{reviewerClaude}})
+	if err := noRange.AddRecords(rs...); err != nil {
+		t.Fatal(err)
+	}
 	tasks := []Task{
-		taskIn(t, dir, "010-merged", evalTask),
+		recordReviews(t, taskIn(t, dir, "010-merged", evalTask), evalReviews...),
 		taskIn(t, dir, "011-fix", fix(PROpen)),
 		taskIn(t, dir, "012-fix-abandoned", fix(Abandoned)),
-		taskIn(t, dir, "013-open", strings.Replace(evalTask, "status: merged", "status: pr-open", 1)),
-		taskIn(t, dir, "014-no-range", strings.ReplaceAll(evalTask, "- Range:", "- Scope:")),
+		recordReviews(t, taskIn(t, dir, "013-open", strings.Replace(evalTask, "status: merged", "status: pr-open", 1)), evalReviews...),
+		noRange,
 		taskIn(t, dir, "015-fixes-unknown", strings.Replace(fix(Merged), "fixes: 010-merged", "fixes: unknown", 1)),
 	}
+	cases, err := evalCases(tasks)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got []string
-	for _, c := range evalCases(tasks) {
+	for _, c := range cases {
 		got = append(got, c.id+" "+c.review.Fork+".."+c.review.Head+": "+c.miss)
 	}
 	want := []string{

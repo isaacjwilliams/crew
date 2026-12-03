@@ -63,14 +63,14 @@ func cmdOutcome(c *Crew, args []string) error {
 		c.commit("outcome " + t.ID())
 		f.outcome = &r
 	}
-	fmt.Println(f.line())
+	fmt.Println("- Outcome: " + f.outcome.Outcome().Text)
 	return nil
 }
 
 // parseOutcome reads an outcome as the worker words it (outcomeKind), refusing
 // one that doesn't start with a kind crew knows, a repeat that doesn't number
-// the review it's still open from, and the user's decision, which crew
-// user-decided records.
+// the review it's still open from, and the user's decision, written after the
+// outcome as older task files have it: crew user-decided records it.
 func parseOutcome(text string) (FindingOutcome, error) {
 	o := FindingOutcome{Text: text}
 	o.Kind, o.StillOpenFrom = outcomeKind(text)
@@ -88,3 +88,7 @@ func parseOutcome(text string) (FindingOutcome, error) {
 	}
 	return o, nil
 }
+
+// decidedByTheUser follows a finding's outcome on its Outcome line, before
+// the user's decision, in the text the worker wrote until crew recorded it.
+const decidedByTheUser = "; decided by the user"

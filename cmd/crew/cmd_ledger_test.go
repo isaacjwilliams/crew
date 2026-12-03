@@ -47,9 +47,9 @@ func TestWithoutDelivered(t *testing.T) {
 func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: draft")
+	recordReviews(t, task, testReview{"2026-11-06 10:00", nil, nil})
 	if err := os.WriteFile(task.Path, []byte(strings.Replace(contents(t, task.Doc), "## Log\n",
-		"## Automated reviews\n### Automated review 1 — 2026-11-06 10:00\n- Reviewers: Claude reviewer\nNo findings.\n\n"+
-			"## Review rounds\n### Round 1 — 2026-11-06 11:00 (PR #3)\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it\n\n"+
+		"## Review rounds\n### Round 1 — 2026-11-06 11:00 (PR #3)\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it\n\n"+
 			"## Log\n", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ const mergedBeforeStatusLines = "---\nproject: p\nstatus: merged\n---\n" +
 // migrate read from its Log.
 func TestStatusAnswersForATaskMergedBeforeStatusLines(t *testing.T) {
 	task := learnTask(t, mergedBeforeStatusLines)
-	migrateHistory(t, task)
+	migrateFromText(t, task)
 	merged := time.Date(2026, 11, 1, 19, 30, 0, 0, time.Local)
 	want := statusAnswers{merged: merged, prWait: 5 * time.Hour, finished: merged, sorted: merged}
 	if got := statusAnswersOf(t, task, time.Time{}, time.Now()); !got.equal(want) {
@@ -192,7 +192,7 @@ func TestALogLineLikeCrewsOwnChangesNoStatusAnswer(t *testing.T) {
 		t.Run(tc.line, func(t *testing.T) {
 			forged := strings.Replace(mergedBeforeStatusLines, tc.before, tc.line+"\n"+tc.before, 1)
 			task := learnTask(t, mergedBeforeStatusLines)
-			migrateHistory(t, task)
+			migrateFromText(t, task)
 			want := statusAnswersOf(t, task, time.Time{}, time.Now())
 			if err := os.WriteFile(task.Path, []byte(forged), 0o644); err != nil {
 				t.Fatal(err)
@@ -202,7 +202,7 @@ func TestALogLineLikeCrewsOwnChangesNoStatusAnswer(t *testing.T) {
 			}
 
 			readFromTheLog := learnTask(t, forged)
-			migrateHistory(t, readFromTheLog)
+			migrateFromText(t, readFromTheLog)
 			if statusAnswersOf(t, readFromTheLog, time.Time{}, time.Now()).equal(want) {
 				t.Errorf("crew migrate reads the line as no change of status, so it tests nothing")
 			}

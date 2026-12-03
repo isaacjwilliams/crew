@@ -24,7 +24,7 @@ func TestReviewComments(t *testing.T) {
 }
 
 func TestReviewRounds(t *testing.T) {
-	rounds := Task{docWith(t, commentedTask)}.ReviewRounds()
+	rounds := commentedTask(t).ReviewRounds()
 	var got []string
 	for _, r := range rounds {
 		line := fmt.Sprintf("%d %s:", r.Number, r.At.Format(logTime))
@@ -38,6 +38,7 @@ func TestReviewRounds(t *testing.T) {
 		"2 2026-11-10 13:00:",
 		`3 2026-11-10 14:00: [review 7 (changes_requested): "Two things.\n- [ ] not an item"] [` + "`a.go:3`" + ` — comment 9 — [link](u9): "why?"]`,
 		`4 2026-11-11 10:00: [comment 12 — [link](u12): "ok"]`,
+		`5 0001-01-01 00:00: [comment 13 — [link](u13): "when?"]`, // a heading with no time
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("ReviewRounds =\n%q\nwant\n%q", got, want)

@@ -787,10 +787,14 @@ func cmdReviewSummary(c *Crew, args []string) error {
 	if t.PR() == "" {
 		return fail("task has no PR")
 	}
-	review := t.NewestReview()
-	if review == 0 {
-		return fail("%s records no automated review to summarize (no '### Automated review N' under '## Automated reviews')", t.ID())
+	reviews, err := t.AutomatedReviews()
+	if err != nil {
+		return fail("can't read %s's automated reviews: %v", t.ID(), err)
 	}
+	if len(reviews) == 0 {
+		return fail("%s has no automated review recorded to summarize: crew automated-review records one", t.ID())
+	}
+	review := reviews[len(reviews)-1].Number
 	p, err := c.loadProject(t.Project())
 	if err != nil {
 		return err

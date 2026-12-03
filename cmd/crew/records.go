@@ -412,9 +412,11 @@ func (d Doc) AddRecords(rs ...Record) error {
 // from the task files. Format 7 keeps a done spike in crew status until a lead
 // dismisses it; crew migrate dismisses each spike that was done already.
 // Format 8 keeps crew nudge's nudges and crew followup's followups in records;
-// crew migrate records them from the task's Log. crew project add writes the
-// file for a new project.
-const ledgerFormat = 8
+// crew migrate records them from the task's Log. Format 9 keeps automated
+// reviews, their findings, outcomes and the user's decisions on them in records
+// alone; crew migrate records those the task files hold only as text. crew
+// project add writes the file for a new project.
+const ledgerFormat = 9
 
 func ledgerFormatPath(projectDir string) string { return filepath.Join(projectDir, "ledger-format") }
 

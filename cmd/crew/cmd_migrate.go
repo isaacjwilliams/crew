@@ -61,6 +61,10 @@ runs it`,
 //
 // Format 8 records each task's nudges and followups from its Log, a record
 // for each, at its line's time (migrateNudges). It leaves the Log as it is.
+//
+// Format 9 records the automated reviews, findings, outcomes and the user's
+// decisions on findings that a task's ## Automated reviews holds only as
+// text (migrateReviews). It leaves the text as it is.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -184,6 +188,30 @@ func cmdMigrate(c *Crew, args []string) error {
 				}
 			}
 			fmt.Printf("%s: recorded the nudges and followups of %d task(s) from their Logs\n", p, histories)
+		}
+		if have < 9 {
+			now := time.Now().Truncate(time.Second)
+			var reviews, findings, outcomes, decisions int
+			for _, t := range c.tasks(p) {
+				added, err := migrateReviews(t, now)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				for _, r := range added {
+					switch {
+					case r.AutomatedReview() != nil:
+						reviews++
+					case r.Finding() != nil:
+						findings++
+					case r.Outcome() != nil:
+						outcomes++
+					case r.UserDecided() != nil:
+						decisions++
+					}
+				}
+			}
+			fmt.Printf("%s: recorded %d automated review(s), %d finding(s), %d outcome(s) and %d decision(s) of the user's from the task files\n",
+				p, reviews, findings, outcomes, decisions)
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err

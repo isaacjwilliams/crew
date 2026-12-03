@@ -314,7 +314,7 @@ func migratedFinish(t *testing.T, id, created, merged string) Task {
 	t.Helper()
 	task := taskFile(t, id, "---\nstatus: merged\ncreated: "+costsDay(t, created).Format(time.RFC3339)+
 		"\n---\n## Log\n- "+merged+" — PR merged\n")
-	migrateHistory(t, task)
+	migrateFromText(t, task)
 	return task
 }
 

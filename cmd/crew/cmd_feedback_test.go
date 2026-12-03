@@ -16,14 +16,7 @@ func TestReviewSummaryPostsThenEditsItsComment(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.fakes.gh.Login = "me"
 	task := f.task(t, "pr: https://github.com/o/r/pull/7")
-	body, err := os.ReadFile(task.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	review := "## Automated reviews\n### Automated review 1 — 2026-11-06 10:00\nNo findings.\n\n## Log"
-	if err := os.WriteFile(task.Path, []byte(strings.Replace(string(body), "## Log", review, 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	recordReviews(t, task, testReview{"2026-11-06 10:00", nil, nil})
 	summary := filepath.Join(t.TempDir(), "summary.md")
 
 	post := func(text string) {
