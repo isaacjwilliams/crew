@@ -204,6 +204,15 @@ func TestNoSessionAllowsAForcePushToAnotherRefOrAWriteOrAProgram(t *testing.T) {
 			}
 		}
 	}
+	// crew force-push is the worker's alone: the leads push nothing.
+	for _, s := range []string{"lead", "goal lead"} {
+		line := "crew force-push 001-task " + someSHA
+		v := permissionFor(sessions[s], line)
+		t.Logf("%-9s | %-100s | %s", s, line, v)
+		if !strings.HasPrefix(v, "denied") {
+			t.Errorf("the %s's settings don't deny %q: %s", s, line, v)
+		}
+	}
 }
 
 // What agents are told to run still runs without the classifier or a prompt.

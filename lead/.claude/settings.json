@@ -27,6 +27,7 @@
       "Bash(gh pr close *)",
       "Bash(gh pr review *)",
       "Bash(git push *)",
+      "Bash(crew force-push *)",
       "Bash(git log *--output*)",
       "Bash(git diff *--output*)",
       "Bash(git show *--output*)",
