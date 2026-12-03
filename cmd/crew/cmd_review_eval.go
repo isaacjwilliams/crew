@@ -158,8 +158,10 @@ type evalCase struct {
 // case reruns its review's range, so a review recorded without one (crew
 // migrate's, from a Range line it couldn't read) gives none. A fix that was
 // abandoned may not have been a defect, so it gives none either. It reads the
-// reviews' times and ranges and the user's comments, never a finding. It fails when it can't read a merged task's
-// reviews, so no run takes that task for one with none.
+// reviews' times and ranges and the user's comments, never a finding.
+//
+// It fails when it can't read a merged task's reviews, so no run takes that
+// task for one with none.
 func evalCases(tasks []Task) ([]evalCase, error) {
 	fixes := map[string][]Task{}
 	for _, f := range tasks {

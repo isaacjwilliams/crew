@@ -126,7 +126,8 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		{pr.ReviewDecision == "REVIEW_REQUIRED", stripOnly("review required")},
 		// Needs the user.
 		{questions != (wording{}), questions},
-		// Without its reviews, crew can't count what they left for the user.
+		// Without its reviews, crew can't count what they left for the user. The
+		// live view keeps going, so it shows this rather than refusing.
 		{unread != nil, forUser(fmt.Sprint("automated reviews: ", unread), "reviews?")},
 		{s.workersUnseen != "", stripOnly(s.workersUnseen)},
 	} {

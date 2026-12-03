@@ -54,6 +54,8 @@ func migrateReviews(t Task, now time.Time) ([]Record, error) {
 		return r.ID
 	}
 	for _, review := range prose {
+		// A review with no record yet is the zero recordedReview: no ID and
+		// no findings, so each of its findings is recorded below.
 		r, ok := recorded[review.Number]
 		reviewID := r.ID
 		if !ok {
@@ -70,6 +72,8 @@ func migrateReviews(t Task, now time.Time) ([]Record, error) {
 				pf.Review = reviewID
 				findingID = add(review.At, &pf.Finding)
 			}
+			// An outcome in words crew knows, that the finding's latest
+			// outcome record doesn't already say.
 			if pf.outcome.Kind != OutcomeOpen && pf.outcome.Kind != OutcomeOther && (f.outcome == nil || f.outcome.Outcome().Text != pf.outcome.Text) {
 				pf.outcome.Finding = findingID
 				add(now, &pf.outcome)
@@ -213,9 +217,9 @@ func proseFindingHeading(heading string, n int) Finding {
 // in that order. Notes may follow the severity ("should fix (lowered from must
 // fix: …)"). A later line replaces what an earlier one read.
 //
-// A severity crew doesn't know reads as uncertain, the severity of a finding
-// the user has to settle, without labels. crew decided on one the same way:
-// it's neither must fix nor should fix, nor set aside.
+// A severity crew doesn't know reads as uncertain, with no labels: the
+// severity of a finding the user has to settle. Like an unknown severity, it
+// counts as neither must fix nor should fix, nor as set aside.
 func (f *proseFinding) readSeverity(line string) {
 	line, f.Flipped = strings.CutPrefix(line, "flipped: ")
 	line, f.Split = strings.CutPrefix(line, "split: held at ")

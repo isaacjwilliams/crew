@@ -521,12 +521,11 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 			if err != nil {
 				return fail("can't tell whether automated review still covers your branch: %v", err)
 			}
-			if len(reviews) == 0 {
-				return nil
-			}
-			newest := reviews[len(reviews)-1]
-			if why := staleReview(t, newest, p.Repo()); why != "" {
-				return fail("automated review %d no longer covers your branch: %s. Run a pass of automated review, then hand over again", newest.Number, why)
+			if n := len(reviews); n > 0 {
+				newest := reviews[n-1]
+				if why := staleReview(t, newest, p.Repo()); why != "" {
+					return fail("automated review %d no longer covers your branch: %s. Run a pass of automated review, then hand over again", newest.Number, why)
+				}
 			}
 		}
 		return nil
