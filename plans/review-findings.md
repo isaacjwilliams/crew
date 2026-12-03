@@ -173,7 +173,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** A task's transition is applied once, so it either lands whole or not at all, and a session is on record before it starts.
 
-**Settled by** item 13. It waits on the records migration, which is rewriting the same code. The migration alone doesn't settle it: the problem is that there is no "apply these changes to the task once" operation, whatever the storage.
+**Settled by** item 13. The records migration alone doesn't settle it: the problem is that there is no "apply these changes to the task once" operation, whatever the storage.
 
 ### 3. Nothing times out and nothing says the tick is dead
 
@@ -212,7 +212,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** crew knows which role is calling, and a role can't clear its own gates; the guard and allow lists admit only what the docs say each role may do.
 
-**Settled by** two items. Item 8 is the configuration half and needs no role: the two files, the force-push rules and `crew evidence`'s inputs. It goes first. Item 15 is the authority half: it needs crew to know the role, which touches `checkTaskSet` and the commands the migration is editing, so it waits for the migration. Item 15 changes a claim `LEDGER.md` and `ARCHITECTURE.md` make ("`crew` can't tell a lead from a worker"), and updates both.
+**Settled by** two items. Item 8 is the configuration half and needs no role: the two files, the force-push rules and `crew evidence`'s inputs. Item 15 is the authority half: it needs crew to know the role, which touches `checkTaskSet`. Item 15 changes a claim `LEDGER.md` and `ARCHITECTURE.md` make ("`crew` can't tell a lead from a worker"), and updates both.
 
 ### 5. The host lease is to be replaced, not repaired
 
@@ -247,7 +247,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** The legal status transitions are stated once, in one place, and every command changes a status through it.
 
-**Settled by** item 14. It waits for the migration, which edits the same call sites. It must also fit two conventions in `CLAUDE.md`: "A status is a value of `Status` or `GoalStatus` in `ledger.go`; a Go test checks they match `LEDGER.md`" and "Front matter stays flat `key: value`". Neither is expected to change; if the design needs one to, that goes to the user first.
+**Settled by** item 14. It must fit two conventions in `CLAUDE.md`: "A status is a value of `Status` or `GoalStatus` in `ledger.go`; a Go test checks they match `LEDGER.md`" and "Front matter stays flat `key: value`". Neither is expected to change; if the design needs one to, that goes to the user first.
 
 ### 7. The tick runs crew's own commands as child processes and infers what they did
 
@@ -268,7 +268,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Against a stated convention.** `CLAUDE.md` says: "**`crew tick`** only runs other `crew` commands, each as a process of its own (`step`), so a refusal skips one step and not the rest. Give it new duties as `crew` commands first." That convention is to change. What it is for, one step's refusal not stopping the rest, has to be kept some other way, such as each step returning an error the tick records and carries on from. `ARCHITECTURE.md`'s `crew tick` section and its "Operations" part change with it.
 
-**Settled by** item 16, which waits for the migration and for the seam (item 22). Two open proposals overlap: that the tick should hear from each step and not re-read the ledger, and that each ledger file should be read once per command.
+**Settled by** item 16. Two open proposals overlap: that the tick should hear from each step and not re-read the ledger, and that each ledger file should be read once per command.
 
 ### 8. There is no seam for claude, gh, wt or codex
 
@@ -325,7 +325,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Against a stated convention.** `CLAUDE.md` says: "`crew restack` only starts a fresh worker on Sonnet with the rebase or retarget to run; it never resumes the worker's conversation." That is to change: the command does the clean case itself and starts a session when the rebase conflicts or the checks fail afterwards, and `ARCHITECTURE.md`'s "Stacked tasks" flow and the "Stacked tasks" and "Workflow: restack" sections of `implementer.md`, which `tests/guard.sh` checks agree with the restack note, change with it.
 
-**Settled by** item 5, which waits on the seam (item 22) and item 13; see "Why this order". An open proposal, "crew does clean restacks itself, and only conflicts start a session", is the same work, except that item 5 also keeps a session for checks that fail after a clean rebase.
+**Settled by** item 5. An open proposal, "crew does clean restacks itself, and only conflicts start a session", is the same work. crew runs no checks after a clean rebase: CI on the PR runs them.
 
 ### 11. Proposals have no triage
 
