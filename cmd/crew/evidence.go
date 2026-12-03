@@ -97,8 +97,8 @@ func (e Evidence) Unnamed() []int {
 }
 
 // Naming is the items that name one of the commits marked true, as
-// "<n> (on <sha>)", the SHA cut to 12 characters, in order, or "" when there
-// are none.
+// "<n> (on <sha>)", in order, or "" when there are none. Records hold the full
+// SHA, so it's cut to 12 characters, as crew show prints it.
 func (e Evidence) Naming(commits map[string]bool) string {
 	var items []string
 	for _, n := range slices.Sorted(maps.Keys(e)) {

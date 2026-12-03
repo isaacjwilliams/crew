@@ -91,7 +91,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 	retarget := s.branches.offBaseReason(t, pr.Base)
 	defaultBranch := s.settings["DEFAULT_BRANCH"]
 	questions := questionsNote(t)
-	reviews, unread := t.AutomatedReviews()
+	reviews, reviewsUnread := t.AutomatedReviews()
 	awaitsSecurity, securityUnread := t.AwaitsSecurityReview()
 	// Every reason that holds is listed, even where one leads to another (a
 	// merged parent still the base both needs a restack and may conflict). The
@@ -107,7 +107,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		{atoiOr0(t.Get("review_rounds")) > atoiOr0(t.Get("last_round_sent")), standing(unsentRounds(t)+" not sent yet", underWaySign)},
 		{pr.Mergeable == mergeableUnknown, stripOnly("GitHub still checking for conflicts")},
 		{pr.CI == ciRunning, stripOnly("CI running")},
-		{unread == nil && atoiOr0(t.AutoReviews(s.settings["AUTO_REVIEWS"])) > 0 && len(reviews) == 0, standing("no automated review yet", underWaySign)},
+		{reviewsUnread == nil && atoiOr0(t.AutoReviews(s.settings["AUTO_REVIEWS"])) > 0 && len(reviews) == 0, standing("no automated review yet", underWaySign)},
 		// Clears once the branch is where it belongs: a restack or retarget crew
 		// sends the worker, or the parent's PR merging.
 		{restack != "", standing("needs restack: "+restack, mustMoveSign)},
@@ -130,7 +130,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		// Without its reviews, crew can't count what they left for the user, or
 		// tell whether a high-risk task's security review is recorded. The live
 		// view keeps going, so it shows this rather than refusing.
-		{unread != nil, forUser(fmt.Sprint("automated reviews: ", unread), "reviews?")},
+		{reviewsUnread != nil, forUser(fmt.Sprint("automated reviews: ", reviewsUnread), "reviews?")},
 		{securityUnread != nil, forUser(fmt.Sprint("security review: ", securityUnread), "security review?")},
 		{s.workersUnseen != "", stripOnly(s.workersUnseen)},
 	} {

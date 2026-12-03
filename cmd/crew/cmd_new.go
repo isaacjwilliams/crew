@@ -661,8 +661,9 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 //     merge of the base that git made on its own, keeps evidence current
 //     (branchWork.unchangedSince).
 //
-// Until crew migrate, a project's records don't hold the evidence, so it
-// refuses before anything else rather than take there to be none.
+// Until crew migrate, a project's records can't be read, so it refuses first,
+// with a message that names crew migrate, rather than take there to be no
+// evidence.
 func checkEvidence(t Task, repo string, pr Evidence) error {
 	n := len(t.AcceptanceCriteria())
 	if n == 0 {
@@ -672,7 +673,10 @@ func checkEvidence(t Task, repo string, pr Evidence) error {
 	if err != nil {
 		return fail("can't read the evidence recorded for this task: %v", err)
 	}
-	userChecks, _ := userChecks(t.AcceptanceCriteria(), records)
+	userChecked, _ := userChecks(t.AcceptanceCriteria(), records)
+	// Hand-over checks where the evidence ran, not what it shows, so only its
+	// commit goes into recorded: Gaps, Naming and the staleness check need no
+	// more.
 	recorded := Evidence{}
 	var notRun []int
 	for c, r := range recordedEvidence(records) {
@@ -681,7 +685,7 @@ func checkEvidence(t Task, repo string, pr Evidence) error {
 		}
 		e := r.Evidence()
 		recorded[c] = EvidenceItem{Commit: e.Commit}
-		if !e.Ran && userChecks[c] == nil {
+		if _, userCheck := userChecked[c]; !e.Ran && !userCheck {
 			notRun = append(notRun, c)
 		}
 	}

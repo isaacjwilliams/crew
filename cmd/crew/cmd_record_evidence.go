@@ -4,8 +4,10 @@ package main
 // a high-risk task's security review, through crew: crew record-evidence and
 // crew record-security-review write them as records, and crew show prints them
 // under ## Evidence. crew hand-over, the merge check and crew status decide
-// from them alone: the prose typed under ## Evidence is for people. (crew evidence
-// publishes the screenshots and other files the evidence links to.)
+// from them alone: the prose typed under ## Evidence is for people.
+//
+// crew evidence, apart from these, publishes the screenshots and other files
+// the evidence links to.
 
 import (
 	"errors"
