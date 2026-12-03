@@ -294,7 +294,8 @@ func TestShownTaskEvidence(t *testing.T) {
 
 // Each criterion with a record gets an item: its number and words, the commit,
 // then what the record shows, indented to the item's text so a fence or a
-// blank line in it stays in the item. One that didn't run says so first.
+// blank line in it stays in the item, and so does a published file's link.
+// One that didn't run says so first.
 func TestPREvidenceListHasAnItemForEachCriterionRecorded(t *testing.T) {
 	var criteria strings.Builder
 	for n := 1; n <= 10; n++ {
@@ -302,11 +303,12 @@ func TestPREvidenceListHasAnItemForEachCriterionRecorded(t *testing.T) {
 	}
 	task := learnTask(t, "## Acceptance criteria\n"+criteria.String()+"\n## Log\n")
 	sha := strings.Repeat("0a1b2c3d", 5)
+	shot := "![list.png](https://github.com/o/evidence/blob/0a1b2c3/001-task/list.png?raw=true)"
 	var records []Record
 	for _, e := range []CriterionEvidence{
 		{Criterion: 10, Commit: sha, Ran: true, Shows: "ok"},
 		{Criterion: 1, Commit: sha, Ran: true, Shows: "go test:\n\n```\nok\n```\n"},
-		{Criterion: 2, Commit: sha, Shows: "It needs a browser.\nTo try: open the list."},
+		{Criterion: 2, Commit: sha, Shows: "It needs a browser.\nTo try: open the list.\n" + shot},
 	} {
 		r := newRecord("test", records)
 		r.Payload = &e
@@ -314,7 +316,7 @@ func TestPREvidenceListHasAnItemForEachCriterionRecorded(t *testing.T) {
 	}
 	want := "## Evidence\n" +
 		"\n1. Criterion 1. (on 0a1b2c3d0a1b)\n\n   go test:\n\n   ```\n   ok\n   ```\n" +
-		"\n2. Criterion 2. (on 0a1b2c3d0a1b)\n\n   Not run here: for the reviewer to check.\n\n   It needs a browser.\n   To try: open the list.\n" +
+		"\n2. Criterion 2. (on 0a1b2c3d0a1b)\n\n   Not run here: for the reviewer to check.\n\n   It needs a browser.\n   To try: open the list.\n   " + shot + "\n" +
 		"\n10. Criterion 10. (on 0a1b2c3d0a1b)\n\n    ok\n"
 	if got := prEvidenceList(task, records); got != want {
 		t.Errorf("prEvidenceList =\n%s\nwant\n%s", got, want)
