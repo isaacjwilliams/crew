@@ -9,40 +9,6 @@ import (
 	"time"
 )
 
-// A Codex that starts and then goes quiet is stopped once the stall limit
-// passes, and crew codex exits 124. The rest of crew codex is tested in
-// tests/crew-e2e.sh, with tests/stubs/codex.
-func TestCodexStopsAStalledCodex(t *testing.T) {
-	dir := t.TempDir()
-	stub := "#!/bin/sh\necho '{\"type\":\"thread.started\",\"thread_id\":\"0199a3b2-1c2d-7e3f-8a9b-0c1d2e3f4a5b\"}'\nexec sleep 60\n"
-	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(stub), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("HOME", dir)
-	t.Setenv("CODEX_HOME", "")
-	t.Setenv("CREW_PROJECT", allProjects)
-	prompt := filepath.Join(dir, "prompt.md")
-	os.WriteFile(prompt, []byte("Review this.\n"), 0o644)
-	c := &Crew{Home: dir, Settings: Settings{"CODEX_MODEL": "gpt-test", "CODEX_MODEL_EFFORT": "high"}}
-
-	defer func(limit time.Duration) { codexStallLimit = limit }(codexStallLimit)
-	codexStallLimit = 500 * time.Millisecond
-	began := time.Now()
-	out := filepath.Join(dir, "out", "answer-0")
-	err := cmdCodex(c, []string{dir, prompt, out})
-	if took := time.Since(began); took > 10*time.Second {
-		t.Errorf("took %s to stop a Codex that went quiet; want about the stall limit", took)
-	}
-	var exit *exitError
-	if !errors.As(err, &exit) || exit.code != exitCodexStalled {
-		t.Errorf("crew codex returned %v; want exit %d for a stall", err, exitCodexStalled)
-	}
-	if !isFile(out + ".cost") {
-		t.Error("a stalled run left no .cost file")
-	}
-}
-
 func TestWithoutMCPServersKeepsTheRest(t *testing.T) {
 	config := `model_provider = "proxy"
 mcp_servers.inline = { command = "inline" }
@@ -205,7 +171,11 @@ func TestCodexExitStatus(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			f.fakes.codex = tc.codex
+			began := time.Now()
 			out, err := runFakeCodex(t, f)
+			if took := time.Since(began); took > 10*time.Second {
+				t.Errorf("crew codex took %s; want it back within about the stall limit", took)
+			}
 			var exit *exitError
 			if !errors.As(err, &exit) || exit.code != tc.want {
 				t.Errorf("crew codex returned %v; want exit %d", err, tc.want)
