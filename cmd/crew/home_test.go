@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestSlugFor(t *testing.T) {
 	for _, c := range []struct{ origin, want string }{
@@ -16,5 +21,48 @@ func TestSlugFor(t *testing.T) {
 		if got := slugFor(repo); got != c.want {
 			t.Errorf("slugFor with origin %s is %q, want %q", c.origin, got, c.want)
 		}
+	}
+}
+
+func TestOwnRepo(t *testing.T) {
+	for _, c := range []struct {
+		name, fails string
+		dir         func(t *testing.T) string
+	}{
+		{"the top of a repository", "", func(t *testing.T) string {
+			dir := t.TempDir()
+			runIn(t, dir, "git", "init", "-q")
+			return dir
+		}},
+		{"a symlink to the top of a repository", "", func(t *testing.T) string {
+			dir, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+			runIn(t, dir, "git", "init", "-q")
+			if err := os.Symlink(dir, link); err != nil {
+				t.Fatal(err)
+			}
+			return link
+		}},
+		{"a directory that isn't a repository", "isn't a git repo that git can read: fatal:", func(t *testing.T) string {
+			return t.TempDir()
+		}},
+		{"a directory inside another repository", "isn't its own git repo: git takes it as part of", func(t *testing.T) string {
+			parent := t.TempDir()
+			runIn(t, parent, "git", "init", "-q")
+			dir := filepath.Join(parent, "dir")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := ownRepo(c.dir(t))
+			if c.fails == "" && err != nil {
+				t.Errorf("ownRepo = %v, want nil", err)
+			}
+			if c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)) {
+				t.Errorf("ownRepo = %v, want it to fail with %q", err, c.fails)
+			}
+		})
 	}
 }

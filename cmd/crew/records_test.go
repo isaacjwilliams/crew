@@ -2301,21 +2301,17 @@ func TestMigrateEvidenceStopsOnObjectsItCantRead(t *testing.T) {
 	}
 }
 
-// A project whose clone is missing, isn't a git repository, or is a directory
-// inside another one, stays unmigrated, since none of the commits its evidence
-// names could be found, and is migrated once the clone is back.
+// A project whose clone is missing, or isn't a repository of its own, stays
+// unmigrated, even when no task names a commit to look for there, and is
+// migrated once the clone is back. ownRepo's own tests hold the ways a clone
+// can fail to be one.
 func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
 	for _, c := range []struct {
 		name, stops string
 		replace     func(t *testing.T, repo string)
 	}{
 		{"no clone", "no clone of p on this machine", func(*testing.T, string) {}},
-		{"a directory that isn't a repository", "isn't a git clone that git can read", func(t *testing.T, repo string) {
-			if err := os.Mkdir(repo, 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"a directory inside another repository", "isn't a git clone: git takes it as part of", func(t *testing.T, repo string) {
+		{"a directory inside another repository", "isn't its own git repo", func(t *testing.T, repo string) {
 			runIn(t, filepath.Dir(repo), "git", "init", "-q")
 			if err := os.Mkdir(repo, 0o755); err != nil {
 				t.Fatal(err)
@@ -2325,9 +2321,9 @@ func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			writeFile(t, f.Crew, "---\n---\n## Still to learn\n\n## Decisions\n\n## Log\n", "templates", "task.md")
-			head := gitRepo{t, f.repo}.commit("the work", "work.txt", "the work")
 			task := reportTask(t, f.Crew, "p", "001-a", false, "status: working")
-			task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works. (on "+head[:7]+")\nRan it: it works.\n\n")
+			task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works.\nRan it: it works.\n\n")
+			format := filepath.Join(task.projectDir(), "ledger-format")
 			writeFile(t, f.Crew, fmt.Sprintln(ledgerFormat-1), "projects", "p", "ledger-format")
 			moved := f.repo + ".moved"
 			if err := os.Rename(f.repo, moved); err != nil {
@@ -2339,8 +2335,8 @@ func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.stops) {
 				t.Fatalf("crew migrate = %v, want it to stop with %q", err, c.stops)
 			}
-			if format, _ := os.ReadFile(task.projectDir() + "/ledger-format"); string(format) != fmt.Sprintln(ledgerFormat-1) {
-				t.Errorf("ledger-format = %q, want it left at %d", format, ledgerFormat-1)
+			if got, _ := os.ReadFile(format); string(got) != fmt.Sprintln(ledgerFormat-1) {
+				t.Errorf("ledger-format = %q, want it left at %d", got, ledgerFormat-1)
 			}
 			if err := os.RemoveAll(f.repo); err != nil {
 				t.Fatal(err)
@@ -2351,8 +2347,8 @@ func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
 			if err := cmdMigrate(f.Crew, nil); err != nil {
 				t.Fatalf("crew migrate with the clone back: %v", err)
 			}
-			if records, err := task.Records(); err != nil || recordedEvidence(records)[1].Evidence() == nil {
-				t.Errorf("records %+v, %v; want criterion 1's evidence recorded", records, err)
+			if got, _ := os.ReadFile(format); string(got) != fmt.Sprintln(ledgerFormat) {
+				t.Errorf("ledger-format = %q, want %d", got, ledgerFormat)
 			}
 		})
 	}
