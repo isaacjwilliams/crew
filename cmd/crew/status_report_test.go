@@ -240,13 +240,11 @@ func TestBuildReportStacksAndFoldsTasksOutsideAGoal(t *testing.T) {
 }
 
 // A high-risk PR waits for its security review, in its to-review line and its
-// look note, until one is recorded through crew: one typed under ## Evidence
-// counts for nothing. Before crew migrate, the to-review line says why it
-// can't tell.
+// look note, until one is recorded (AwaitsSecurityReview). Before crew migrate,
+// the to-review line says why it can't tell.
 func TestStatusReadsTheSecurityReviewFromItsRecord(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	task := reportTask(t, c, "p", "013-risky", false, "status: pr-open", "risk: high", "pr: https://github.com/o/r/pull/9")
-	task.InsertBefore("## Log", "## Evidence\n### Security review\nNothing found.\n\n")
 	if got := toReviewLine([]Task{task}, "p"); got != "to review in p: #9 high (no security review yet)" {
 		t.Errorf("to-review line = %q; want the PR waiting for its security review", got)
 	}

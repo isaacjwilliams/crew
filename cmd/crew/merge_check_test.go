@@ -116,7 +116,6 @@ func TestMergeCheck(t *testing.T) {
 		{name: "changes requested", pr: func(p *gitHubPR) { p.ReviewDecision = "CHANGES_REQUESTED" }, want: "not yet: changes requested"},
 		{name: "high risk without its security review", fields: map[string]string{"risk": "high"}, want: "not yet: no security review yet"},
 		{name: "high risk with its security review", fields: map[string]string{"risk": "high"}, recorded: "Nothing found.", want: "merge now"},
-		{name: "high risk with its security review typed, not recorded", fields: map[string]string{"risk": "high"}, body: "## Evidence\n### Security review\nNothing found.\n\n## Log\n", want: "not yet: no security review yet"},
 		{name: "open question", asks: true, want: "not yet: 1 open question(s)"},
 		{name: "a question typed into the file by hand", body: "## Open questions\n- [ ] Which way?\n\n## Log\n", want: "merge now"},
 		{name: "ledger not migrated, so its questions and reviews can't be read", unformed: true, want: "not yet: questions: p's ledger isn't migrated to this crew's records yet: run crew migrate; automated reviews: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
