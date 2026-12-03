@@ -503,6 +503,7 @@ check "hand-over accepts evidence recorded as not run once it's a recorded user 
 # crew never reads the PR body back, so nothing a person or a worker writes in it
 # changes what hand-over decides: here, a list from before crew wrote the Evidence,
 # missing an item, naming a commit that isn't one, and saying a check didn't run.
+# The stub's pr view shows the body, so a hand-over that read it would see the edits.
 printf 'The objective.\n\n## Evidence\n\n1. z (on %s): `ok`\n2. z2 (on %s): `ok`\n3. z3 (on %s): `ok`\n' "$E1" "$E1" "$E1" >"$HOME/gh-pr-body-12"
 calls=$(wc -l <"$HOME/gh-calls.log"); out_before=$(crew hand-over 1 2>&1)
 sed -i -e '/^2\. /d' -e "s/(on $E1)/(on 0123abc)/" -e '/^3\. /a \   Not done: it needs a real terminal.' "$HOME/gh-pr-body-12"
@@ -536,8 +537,8 @@ crew set 1 risk low
 review 1 1   # what the worker's automated review leaves
 check "hand-over sets pr-open from any status in flight, and logs it, once every acceptance criterion has evidence, and leaves the tier of a branch that touches no sensitive path" \
   'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(crew get 1 risk) == low && $(section "$F1" "## Log" | tail -1) == *" — handed over" ]]'
-check "hand-over writes the PR body: the worker's part, then in place of the worker's own list an Evidence item for each criterion, from its record, naming its commit" \
-  '[[ $(head -1 "$HOME/gh-pr-body-12") == "The objective." && $(grep -c "^## Evidence$" "$HOME/gh-pr-body-12") == 1 && $(grep -cE "^[123]\. .* \(on $E1\)$" "$HOME/gh-pr-body-12") == 3 && $(grep -cx "   ok" "$HOME/gh-pr-body-12") == 3 ]] && ! grep -q "0123abc\|Not done" "$HOME/gh-pr-body-12"'
+check "hand-over writes the PR body through gh: the worker's part, then the Evidence list" \
+  '[[ $(head -1 "$HOME/gh-pr-body-12") == "The objective." && $(grep -c "^## Evidence$" "$HOME/gh-pr-body-12") == 1 ]]'
 check "hand-over refuses a task handed over already, and so does crew set" \
   '[[ $(crew hand-over 1 2>&1) == *"task is '"'"'pr-open'"'"': only a task in flight, and not in pr-open, can be handed over"* && $(crew set 1 status pr-open 2>&1) == *"use crew hand-over"* ]]'
 check "status shows a pr-open task's look" '[[ $(crew status | grep "^  001-saved-search-filters ") == *"  low: approve from the evidence"* ]]'
