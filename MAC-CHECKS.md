@@ -133,9 +133,9 @@ tail -f ~/crew/logs/crew-gardener.log
 
 launchd never rereads a plist, so `crew install` boots out a loaded job whose plist changed and bootstraps it again, from a shell in a session of its own.
 
-1. In `~/crew/launchd/crew-tick.plist`, add `:/tmp/crew-path-check` to the end of `PATH`, and commit it: `git -C ~/crew commit -am "Check a plist reload"`.
+1. In `~/crew/launchd/crew-tick.plist`, add `:/tmp/crew-path-check` to the end of `PATH`, and commit that file alone: `git -C ~/crew commit -m "Check a plist reload" launchd/crew-tick.plist`.
 2. Run `~/crew/bin/crew install`, then `launchctl print gui/$(id -u)/crew-tick | grep crew-path-check`.
-3. Undo it: `git -C ~/crew revert --no-edit HEAD && ~/crew/bin/crew install`.
+3. Undo it by naming that commit, since crew commits to the home too: `git -C ~/crew revert --no-edit "$(git -C ~/crew log -1 --format=%H -- launchd/crew-tick.plist)" && ~/crew/bin/crew install`.
 
 **Pass:** install doesn't warn `couldn't load`, step 2 shows the new directory, and after step 3 the job is still loaded without it.
 
@@ -143,10 +143,10 @@ launchd never rereads a plist, so `crew install` boots out a loaded job whose pl
 
 [On a Mac](SETUP.md#on-a-mac) says ticks missed while the Mac sleeps become one on waking, and a missed gardener run happens on waking. One sleep checks both; the gardener's run may cost a model session.
 
-1. In `~/crew/launchd/crew-gardener.plist`, set `Weekday` (1 is Monday), `Hour` and `Minute` to a few minutes from now, commit and `crew install` as above.
+1. In `~/crew/launchd/crew-gardener.plist`, set `Weekday` (1 is Monday), `Hour` and `Minute` to a few minutes from now. Then `git -C ~/crew commit -m "Check a missed run" launchd/crew-gardener.plist && ~/crew/bin/crew install`.
 2. Note `runs =` from `launchctl print gui/$(id -u)/crew-tick` and `.../crew-gardener`.
 3. Put the Mac to sleep for 15 minutes or more, past the gardener's time. Wake it, and look again at once and after 3 minutes.
-4. Revert the plist and `crew install`.
+4. Undo it: `git -C ~/crew revert --no-edit "$(git -C ~/crew log -1 --format=%H -- launchd/crew-gardener.plist)" && ~/crew/bin/crew install`.
 
 **Pass:** at once after waking, each job's `runs` has gone up by one. **Fail:** a job doesn't run again, even after 3 minutes.
 
