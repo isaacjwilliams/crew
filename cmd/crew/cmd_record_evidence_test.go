@@ -194,18 +194,18 @@ func TestEvidenceRecordsNeedNoMigrate(t *testing.T) {
 	}
 }
 
-// crew hand-over decides from the evidence and security review recorded
-// through crew, and from nothing typed under ## Evidence: each criterion's
-// newest record counts, and one recorded as not run is refused unless it's a
-// user check.
-func TestHandOverDecidesFromEvidenceRecords(t *testing.T) {
+// crew hand-over decides from each criterion's newest evidence record, and
+// from nothing typed under ## Evidence: an entry typed as not run refuses
+// nothing when its criterion is recorded as ran. tests/crew-e2e.sh checks
+// hand-over's other refusals.
+func TestHandOverDecidesFromTheNewestEvidenceRecord(t *testing.T) {
 	f, task, sha := evidenceCrew(t)
 	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
-	// What's typed is for people: an entry for each criterion, the first saying
-	// its check wasn't run, and a security review, none of them recorded.
-	short := sha[:7]
-	if err := task.AppendToSection(evidenceHeading, "### 1. It pages. (on "+short+")\nNot done. To try: page through it.\n\n"+
-		"### 2. It sorts. (on "+short+")\nok\n\n### 3. User check: it looks right. (on "+short+")\nok\n\n"+securityReview+"\nNothing found.\n"); err != nil {
+	// Below high risk, so it needs no security review.
+	if err := task.Set("risk", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.AppendToSection(evidenceHeading, "### 1. It pages. (on "+sha[:7]+")\nNot done. To try: page through it.\n"); err != nil {
 		t.Fatal(err)
 	}
 	record := func(n, flag, shows string) {
@@ -214,71 +214,19 @@ func TestHandOverDecidesFromEvidenceRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	handOver := func(refused, want string) {
-		t.Helper()
-		if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("hand-over with %s = %v; want it refused with %q", refused, err, want)
-		}
-	}
-
-	handOver("evidence typed but not recorded", "no evidence recorded for acceptance criteria 1, 2, 3 of 3: run each one's check, and record it with crew record-evidence "+testTask+" <n> --on <sha>")
-	record("1", "--ran", "go test: ok")
-	record("2", "--ran", "go test: ok")
-	record("3", "--not-run", "It needs a browser. To try: open it.")
-	handOver("a criterion recorded as not run", "evidence for acceptance criteria 3 is recorded as not run")
-	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only a browser shows it."}); err != nil {
-		t.Fatal(err)
+	for _, n := range []string{"1", "2", "3"} {
+		record(n, "--ran", "go test: ok")
 	}
 	record("2", "--not-run", "CI was down.")
-	handOver("a criterion recorded as ran, then as not run", "evidence for acceptance criteria 2 is recorded as not run")
-	record("2", "--ran", "go test: ok")
-	handOver("its security review typed but not recorded", "high risk: run /security-review, act on its findings, record them with crew record-security-review "+testTask)
-	if err := cmdRecordSecurityReview(f.Crew, []string{testTask, "Nothing found."}); err != nil {
-		t.Fatal(err)
+	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "evidence for acceptance criteria 2 is recorded as not run") {
+		t.Errorf("hand-over with criterion 2 recorded as ran, then as not run = %v; want it refused for 2", err)
 	}
+	record("2", "--ran", "go test: ok")
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-		t.Fatalf("hand-over with every criterion recorded as ran, but the user check, and its security review = %v; want it handed over", err)
+		t.Fatalf("hand-over with every criterion's newest record ran, and 1 typed as not run = %v; want it handed over", err)
 	}
 	if st := task.Status(); st != PROpen {
 		t.Errorf("hand-over left the task %s, want pr-open", st)
-	}
-}
-
-// Until the PR body's Evidence goes, hand-over still checks it has an item for
-// each criterion, naming a commit whose work is the branch's now. What its
-// items say about the checks decides nothing.
-func TestHandOverChecksThePRBodysEvidence(t *testing.T) {
-	f, task, stale := evidenceCrew(t)
-	head := gitRepo{t, f.worktree()}.commit("more work", "a.go", "package a // more\n")
-	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
-	// Below high risk, so it needs no automated review or security review.
-	for _, field := range []string{"risk: medium", "pr_mode: draft", "pr: " + testPR} {
-		k, v, _ := strings.Cut(field, ": ")
-		if err := task.Set(k, v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, n := range []string{"1", "2", "3"} {
-		if err := cmdRecordEvidence(f.Crew, []string{testTask, n, "--on", head, "--ran", "go test: ok"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	f.fakes.gh.PRs = []fakePR{prOpen()}
-	for _, c := range []struct{ name, items, want string }{
-		{"no item for a criterion", "1. It pages. (on " + head[:7] + "): ok\n3. User check: it looks right. (on " + head[:7] + "): ok\n",
-			"the PR body's Evidence has no item for acceptance criteria 2 of 3"},
-		{"an item on work the branch no longer has", "1. It pages. (on " + head[:7] + "): ok\n2. It sorts. (on " + stale[:7] + "): ok\n3. User check: it looks right. (on " + head[:7] + "): ok\n",
-			"evidence ran on other work than the branch has now, here and on origin, in the PR body: 2 (on " + stale[:7] + ")"},
-	} {
-		f.fakes.gh.PRs[0].Body = "## Evidence\n\n" + c.items
-		if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("hand-over with %s in the PR body = %v; want it refused with %q", c.name, err, c.want)
-		}
-	}
-	f.fakes.gh.PRs[0].Body = "## Evidence\n\n1. It pages. (on " + head[:7] + "): Not done. To try: page through it.\n" +
-		"2. It sorts. (on " + head[:7] + "): ok\n3. User check: it looks right. (on " + head[:7] + "): ok\n"
-	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-		t.Errorf("hand-over with a PR body item that says its check wasn't run, for a criterion recorded as ran = %v; want it handed over", err)
 	}
 }
 
