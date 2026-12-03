@@ -319,7 +319,7 @@ func TestBuildReportGoesByOneRoundOfReads(t *testing.T) {
 	reportTask(t, c, "p", "011-child", false, "status: working", "base: agent/parent", "branch: agent/child")
 	calls := logCalls(t, fakesOf(c))
 	workers, branches := c.listWorkers(), c.readBranches([]string{"p"})
-	calls.next(t)
+	calls.skip(t)
 	// GitHub didn't answer for 013-risky's PR, answered for 014-later's, and
 	// wasn't asked for 015-earlier's.
 	prs := prReads{"p": {

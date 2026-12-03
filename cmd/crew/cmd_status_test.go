@@ -639,7 +639,7 @@ func TestPlainStatusReadsOnlyTheProjectsInItsScope(t *testing.T) {
 	read := func(project string, args ...string) (github, branches []string) {
 		t.Helper()
 		t.Setenv("CREW_PROJECT", project)
-		calls.next(t)
+		calls.skip(t)
 		if err := cmdStatus(c, append([]string{"--plain"}, args...)); err != nil {
 			t.Fatal(err)
 		}

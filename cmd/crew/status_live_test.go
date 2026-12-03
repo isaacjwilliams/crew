@@ -2498,7 +2498,7 @@ func TestLiveStatusReadsGitHubAndPullsTheLedgerWhenDue(t *testing.T) {
 	m.now = func() time.Time { return clock }
 	var reads, pulls []time.Duration
 	var lastSync []bool // for each second, whether 013-risky's merge check went by the last sync
-	calls.next(t)
+	calls.skip(t)
 	settle(m, m.Init())
 	for {
 		since := clock.Sub(start)
@@ -2519,9 +2519,7 @@ func TestLiveStatusReadsGitHubAndPullsTheLedgerWhenDue(t *testing.T) {
 		clock = clock.Add(time.Second)
 		switch clock.Sub(start) {
 		case 3 * time.Second: // GitHub stops answering, from here on
-			fakes.mu.Lock()
-			fakes.gh.Down = true
-			fakes.mu.Unlock()
+			fakes.change(func() { fakes.gh.Down = true })
 		case 99 * time.Second:
 			settle(m, press(m, "r"))
 		}
@@ -2585,31 +2583,29 @@ func newLiveCrew(t *testing.T) liveCrew {
 // main, and able to merge.
 func openPRs(c *Crew) {
 	f := fakesOf(c)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.gh.Down = false
-	for _, p := range c.projects("") {
-		for _, t := range c.tasks(p) {
-			if t.PR() != "" {
-				f.gh.PRs = append(f.gh.PRs, fakePR{URL: t.PR(), State: "OPEN", Base: "main", Mergeable: "MERGEABLE"})
+	f.change(func() {
+		f.gh.Down = false
+		for _, p := range c.projects("") {
+			for _, t := range c.tasks(p) {
+				if t.PR() != "" {
+					f.gh.PRs = append(f.gh.PRs, fakePR{URL: t.PR(), State: "OPEN", Base: "main", Mergeable: "MERGEABLE"})
+				}
 			}
 		}
-	}
+	})
 }
 
 // listWorkers has claude agents list the workers w1 and w20 as working, and
 // w24 in the state given.
 func (l liveCrew) listWorkers(w24 string) {
-	l.fakes.mu.Lock()
-	defer l.fakes.mu.Unlock()
-	l.fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "working", Open: true}, {ID: "w20", State: "working", Open: true}, {ID: "w24", State: w24, Open: true}}
+	l.fakes.change(func() {
+		l.fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "working", Open: true}, {ID: "w20", State: "working", Open: true}, {ID: "w24", State: w24, Open: true}}
+	})
 }
 
 // listingFails has claude agents fail, or answer again.
 func (l liveCrew) listingFails(fails bool) {
-	l.fakes.mu.Lock()
-	defer l.fakes.mu.Unlock()
-	l.fakes.claude.ListingFails = fails
+	l.fakes.change(func() { l.fakes.claude.ListingFails = fails })
 }
 
 // moveOn puts a new commit on a branch's tip on origin, as its worker would by
@@ -2666,7 +2662,7 @@ func TestLiveStatusListsWorkersAndReadsBranchesWhenDue(t *testing.T) {
 	g.git("init", "-q")
 	g.git("add", "-A")
 	g.git("commit", "-qm", "home")
-	l.calls.next(t)
+	l.calls.skip(t)
 	l.readBranches([]string{"p"})
 	oneRead := l.countCalls(l.calls.next(t)).branchCalls
 
@@ -2674,7 +2670,7 @@ func TestLiveStatusListsWorkersAndReadsBranchesWhenDue(t *testing.T) {
 	var builds atomic.Int32
 	build := feed.build
 	feed.build = func(r statusReads) (statusReport, error) { builds.Add(1); return build(r) }
-	l.calls.next(t)
+	l.calls.skip(t)
 	var seconds []liveCalls
 	run := newLiveRun(feed)
 	for s := 0; ; s++ {
@@ -2768,7 +2764,7 @@ func TestLiveStatusShowsALedgerChangeWithoutReadingAgain(t *testing.T) {
 	for range 5 {
 		run.second()
 	}
-	l.calls.next(t)
+	l.calls.skip(t)
 	reportTask(t, l.Crew, "p", "020-lower", false, "status: needs-input", "base: main", "branch: agent/lower", "worker_job: w20")
 	reportTask(t, l.Crew, "p", "024-ready", true, "status: pr-open", "risk: low", "base: main", "branch: agent/ready",
 		"pr: https://github.com/o/r/pull/24", "pr_state: open", "pr_base: main", "worker_job: w24")

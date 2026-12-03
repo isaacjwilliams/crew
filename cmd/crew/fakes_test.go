@@ -97,9 +97,10 @@ func onlyGitOnPath(t *testing.T) {
 // those the fakes answered, and every git command, which git itself traces. A
 // test reads it in turns.
 type callLog struct {
-	fakes      *fakes
-	trace      string // where git writes its trace
-	tools, git int    // the calls of each already read
+	fakes *fakes
+	trace string // where git writes its trace
+	tools int    // the fakes' calls already read
+	read  int64  // the bytes of the trace already read
 }
 
 // logCalls starts the log of the calls the fakes answer and git makes, from now on.
@@ -122,11 +123,22 @@ func (l *callLog) next(t *testing.T) []string {
 	l.tools = len(l.fakes.ran)
 	l.fakes.mu.Unlock()
 
-	b, err := os.ReadFile(l.trace)
-	if err != nil && !os.IsNotExist(err) {
+	f, err := os.Open(l.trace)
+	if os.IsNotExist(err) { // no git has run yet
+		return calls
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
-	var git []string
+	defer f.Close()
+	if _, err := f.Seek(l.read, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.read += int64(len(b))
 	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
 		var e struct {
 			Event, SID string
@@ -135,12 +147,16 @@ func (l *callLog) next(t *testing.T) []string {
 		// A git that git runs (git pull's fetch, say) traces as its child,
 		// its SID under its parent's.
 		if json.Unmarshal([]byte(line), &e) == nil && e.Event == "start" && !strings.Contains(e.SID, "/") {
-			git = append(git, strings.Join(e.Argv, " "))
+			calls = append(calls, strings.Join(e.Argv, " "))
 		}
 	}
-	calls = append(calls, git[l.git:]...)
-	l.git = len(git)
 	return calls
+}
+
+// skip passes over the calls made so far, so the next read starts from here.
+func (l *callLog) skip(t *testing.T) {
+	t.Helper()
+	l.next(t)
 }
 
 // setting adds a setting, a KEY=value line, to project p's project.env.
@@ -242,6 +258,14 @@ func (f *fakes) run(cmd *exec.Cmd) error {
 		return fakeExit(127)
 	}
 	return err
+}
+
+// change runs fn with the fakes locked, for a test that changes their answers
+// while crew may be asking them.
+func (f *fakes) change(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn()
 }
 
 func (f *fakes) sleep(d time.Duration) {
@@ -630,7 +654,7 @@ type fakeCodex struct {
 	Events []string
 	Final  string
 	Exit   int    // `codex exec` exits with this status
-	Stalls bool   // `codex exec` goes quiet after its events, until crew stops it
+	Stalls bool   // `codex exec` goes quiet after its events, until crew stops it or a minute passes
 	Prompt string // what crew put on its stdin, once it has run
 }
 
@@ -654,7 +678,12 @@ type fakeCodexRun struct {
 
 func (r *fakeCodexRun) wait() error {
 	if r.stalls {
-		<-r.stopped
+		// A minute, so a crew that never stops it fails the test instead of
+		// hanging it.
+		select {
+		case <-r.stopped:
+		case <-time.After(time.Minute):
+		}
 		return nil
 	}
 	return r.exit
