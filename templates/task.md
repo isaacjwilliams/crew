@@ -98,16 +98,15 @@ updated: {{NOW}}
      criteria by its number: `crew record-evidence <task> <n> --on <sha> --ran "<what ran and
      what it showed>"`, or `--not-run "<why, then To try: and what to try>"` for a user check;
      for a high-risk task, `crew record-security-review <task> "<what it found, and what was
-     done about each>"`. crew show prints those records here. The worker writes the same below,
-     where crew hand-over reads it: one "### <n>. <the criterion, in a line> (on <sha>)" entry for
-     each criterion, numbered in order, naming the commit it ran on. Each holds the command that
-     shows the criterion holds and its output, in a fenced block trimmed to what shows the
-     result; or, where only a look would show it, what you saw and how (the page, the steps, the
-     tool); or, for a user check, why you can't run it, then "To try:" and what to try. Indent
-     any output line that starts with "## ", or it ends this section. A high-risk task also has a
-     "### Security review" entry. `crew hand-over` refuses until every criterion has an entry,
-     and a high-risk task this one. It refuses an entry that ran on other work than the branch
-     has now, and one that says its check wasn't run unless it's a user check. -->
+     done about each>"`. crew show prints those records here, one "### <n>. <the criterion, in a
+     line> (on <sha>)" entry for each criterion, naming the commit it ran on. Each holds the
+     command that shows the criterion holds and its output, trimmed to what shows the result;
+     or, where only a look would show it, what you saw and how (the page, the steps, the tool);
+     or, for a user check, why you can't run it, then "To try:" and what to try. `crew hand-over`
+     reads only the records: it refuses until every criterion has evidence, and a high-risk task
+     a security review, and it refuses evidence that ran on other work than the branch has now,
+     or that's recorded as not run unless it's a user check. Anything typed below is for people,
+     and decides nothing. -->
 
 ## Automated reviews
 <!-- Appended by the worker's pr-review skill, one "### Automated review N" per review; the worker

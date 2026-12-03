@@ -326,10 +326,11 @@ func init() {
 		usage:   `crew hand-over TASK`,
 		text: `Hand a build's PR over to you (status pr-open),
 once every acceptance criterion has evidence
-under ## Evidence and in the PR body, from a commit
-that holds the branch's own work as it is now and
-saying its check ran, unless it's a user check, and
-a high-risk task a security review; a branch that
+recorded (crew record-evidence) and in the PR body,
+from a commit that holds the branch's own work as
+it is now and recorded as run, unless it's a user
+check, and a high-risk task a security review
+recorded (crew record-security-review); a branch that
 touches SENSITIVE_PATHS makes it high risk. Mark a
 spike done once its conclusion is recorded (crew
 conclude) (used by workers)`,
@@ -501,8 +502,12 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 			fmt.Println(raised)
 			c.commit("raise risk " + t.ID())
 		}
-		if t.AwaitsSecurityReview() {
-			return fail("high risk: run /security-review, act on its findings, record them with crew record-security-review and under ## Evidence as '%s', then hand over again", securityReview)
+		awaitsSecurity, err := t.AwaitsSecurityReview()
+		if err != nil {
+			return fail("can't tell whether this task's security review is recorded: %v", err)
+		}
+		if awaitsSecurity {
+			return fail("high risk: run /security-review, act on its findings, record them with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID())
 		}
 		awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
 		if err != nil {
@@ -645,35 +650,49 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 	return ""
 }
 
-// checkEvidence refuses evidence that can't reach the user. In the task's
-// ## Evidence or the PR body (pr, nil without a PR), it refuses:
-//   - an acceptance criterion with no item;
-//   - an item that doesn't name the commit it ran on;
-//   - one that says its check wasn't run, unless it's a user check (Task.UserChecks);
-//   - one that ran on other work than the branch has now. A restack, or a merge
-//     of the base that git made on its own, keeps evidence current
+// checkEvidence refuses evidence that can't reach the user. It decides from the
+// evidence recorded through crew (recordedEvidence), and the PR body's (pr, nil
+// without a PR), and refuses:
+//   - an acceptance criterion with no evidence recorded, or no item in the PR
+//     body;
+//   - a PR body item that doesn't name the commit it ran on;
+//   - evidence recorded as not run, unless it's a user check (userChecks);
+//   - evidence that ran on other work than the branch has now. A restack, or a
+//     merge of the base that git made on its own, keeps evidence current
 //     (branchWork.unchangedSince).
 //
-// It reads the user checks first: until crew migrate, a project's records
-// don't hold them, so it refuses before anything else rather than take there
-// to be none.
+// Until crew migrate, a project's records can't be read, so it refuses first,
+// with a message that names crew migrate, rather than take there to be no
+// evidence.
 func checkEvidence(t Task, repo string, pr Evidence) error {
-	userChecks, err := t.UserChecks()
-	if err != nil {
-		return fail("can't tell which criteria are the user's to check: %v", err)
-	}
 	n := len(t.AcceptanceCriteria())
 	if n == 0 {
 		return fail("## Acceptance criteria has no '- ' items to show evidence for: ask for them to be written that way")
 	}
-	task := t.Evidence().Within(n)
-	pr = pr.Within(n)
-	if gaps := task.Gaps(n); len(gaps) > 0 {
-		return fail("evidence missing for acceptance criteria %s of %d: record each with crew record-evidence, and add a '### <n>. … (on <sha>)' entry for each under ## Evidence (just before ## Automated reviews), with the command and its output",
-			numberList(gaps), n)
+	records, err := t.Records()
+	if err != nil {
+		return fail("can't read the evidence recorded for this task: %v", err)
 	}
-	if unnamed := task.Unnamed(); len(unnamed) > 0 {
-		return fail("evidence for acceptance criteria %s doesn't name the commit it ran on: end each entry's heading with '(on <sha>)'", numberList(unnamed))
+	userChecked, _ := userChecks(t.AcceptanceCriteria(), records)
+	// Hand-over checks where the evidence ran, not what it shows, so only its
+	// commit goes into recorded: Gaps, Naming and the staleness check need no
+	// more.
+	recorded := Evidence{}
+	var notRun []int
+	for c, r := range recordedEvidence(records) {
+		if c > n {
+			continue // a criterion the brief no longer has
+		}
+		e := r.Evidence()
+		recorded[c] = EvidenceItem{Commit: e.Commit}
+		if _, userCheck := userChecked[c]; !e.Ran && !userCheck {
+			notRun = append(notRun, c)
+		}
+	}
+	pr = pr.Within(n)
+	if gaps := recorded.Gaps(n); len(gaps) > 0 {
+		return fail("no evidence recorded for acceptance criteria %s of %d: run each one's check, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'",
+			numberList(gaps), n, t.ID())
 	}
 	if pr != nil {
 		if gaps := pr.Gaps(n); len(gaps) > 0 {
@@ -684,8 +703,9 @@ func checkEvidence(t Task, repo string, pr Evidence) error {
 			return fail("the PR body's Evidence for acceptance criteria %s doesn't name the commit it ran on: put '(on <sha>)' after each item's criterion, with gh pr edit", numberList(unnamed))
 		}
 	}
-	if notRun := evidencePlaces(task.NotRun(userChecks), pr.NotRun(userChecks)); notRun != "" {
-		return fail("evidence says its check wasn't run, in %s. If a check ran, reword its evidence to say what ran and what it showed. If not, run it the ways the project's AGENTS.md, docs and memory give; if none works, ask with crew ask, saying what you tried, and set status needs-input. Only a user check may be left to the user: one the user agreed to, recorded with crew user-check", notRun)
+	if len(notRun) > 0 {
+		slices.Sort(notRun)
+		return fail("evidence for acceptance criteria %s is recorded as not run. Run each check the ways the project's AGENTS.md, docs and memory give, and record it with --ran; if none works, ask with crew ask, saying what you tried, and set status needs-input. Only a user check may be left to the user: one the user agreed to, recorded with crew user-check", numberList(notRun))
 	}
 	work, err := ownWork(t, repo)
 	if err != nil {
@@ -696,7 +716,7 @@ func checkEvidence(t Task, repo string, pr Evidence) error {
 	// work and only origin lacks it, a push is all that's missing.
 	stale := map[string]bool{}
 	staleHere := false
-	for _, e := range []Evidence{task, pr} {
+	for _, e := range []Evidence{recorded, pr} {
 		for _, item := range e {
 			sha := item.Commit
 			if _, checked := stale[sha]; checked {
@@ -719,7 +739,7 @@ func checkEvidence(t Task, repo string, pr Evidence) error {
 			}
 		}
 	}
-	places := evidencePlaces(task.Naming(stale), pr.Naming(stale))
+	places := evidencePlaces(recorded.Naming(stale), pr.Naming(stale))
 	if places != "" && !staleHere && slices.ContainsFunc(work, branchWork.here) {
 		return fail("evidence ran on work the branch on origin doesn't have yet, in %s. Push the branch, then hand over again", places)
 	}
@@ -729,12 +749,12 @@ func checkEvidence(t Task, repo string, pr Evidence) error {
 	return nil
 }
 
-// evidencePlaces says where the items a check found are, in the task's
-// ## Evidence and in the PR body, or "" when it found none.
-func evidencePlaces(taskItems, prItems string) string {
+// evidencePlaces says where the items a check found are, in the evidence
+// recorded through crew and in the PR body, or "" when it found none.
+func evidencePlaces(recordedItems, prItems string) string {
 	var places []string
-	if taskItems != "" {
-		places = append(places, "## Evidence: "+taskItems)
+	if recordedItems != "" {
+		places = append(places, "the recorded evidence: "+recordedItems)
 	}
 	if prItems != "" {
 		places = append(places, "the PR body: "+prItems)

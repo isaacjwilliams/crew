@@ -115,11 +115,11 @@ func TestMergeCheck(t *testing.T) {
 		{name: "draft", pr: func(p *gitHubPR) { p.Draft = true }, want: "not yet: draft"},
 		{name: "changes requested", pr: func(p *gitHubPR) { p.ReviewDecision = "CHANGES_REQUESTED" }, want: "not yet: changes requested"},
 		{name: "high risk without its security review", fields: map[string]string{"risk": "high"}, want: "not yet: no security review yet"},
-		{name: "high risk with its security review recorded through crew only", fields: map[string]string{"risk": "high"}, recorded: "Nothing found.", want: "not yet: no security review yet"},
-		{name: "high risk with its security review", fields: map[string]string{"risk": "high"}, body: "## Evidence\n### Security review\nNothing found.\n\n## Log\n", want: "merge now"},
+		{name: "high risk with its security review", fields: map[string]string{"risk": "high"}, recorded: "Nothing found.", want: "merge now"},
 		{name: "open question", asks: true, want: "not yet: 1 open question(s)"},
 		{name: "a question typed into the file by hand", body: "## Open questions\n- [ ] Which way?\n\n## Log\n", want: "merge now"},
 		{name: "ledger not migrated, so its questions and reviews can't be read", unformed: true, want: "not yet: questions: p's ledger isn't migrated to this crew's records yet: run crew migrate; automated reviews: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
+		{name: "ledger not migrated, so a high-risk task's security review can't be read", unformed: true, fields: map[string]string{"risk": "high"}, recorded: "Nothing found.", want: "not yet: questions: p's ledger isn't migrated to this crew's records yet: run crew migrate; automated reviews: p's ledger isn't migrated to this crew's records yet: run crew migrate; security review: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
 		// Until crew migrate, the merge check asks the user to look rather than count none.
 		{name: "ledger not migrated, with findings left for the user", unformed: true, reviews: review2(leftForUser...), want: "not yet: questions: p's ledger isn't migrated to this crew's records yet: run crew migrate; automated reviews: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
 		{name: "review required", pr: func(p *gitHubPR) { p.ReviewDecision, p.MergeState = "REVIEW_REQUIRED", "BLOCKED" }, want: "not yet: review required"},

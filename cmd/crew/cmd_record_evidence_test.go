@@ -194,47 +194,45 @@ func TestEvidenceRecordsNeedNoMigrate(t *testing.T) {
 	}
 }
 
-// Until hand-over decides from the records, it decides from the prose under
-// ## Evidence alone: evidence and a security review recorded through crew
-// count for nothing.
-func TestHandOverDecidesFromEvidenceProse(t *testing.T) {
+// crew hand-over decides from each criterion's newest evidence record, and
+// from nothing typed under ## Evidence: an entry typed as not run refuses
+// nothing when its criterion is recorded as ran. tests/crew-e2e.sh checks
+// hand-over's other refusals.
+func TestHandOverDecidesFromTheNewestEvidenceRecord(t *testing.T) {
 	f, task, sha := evidenceCrew(t)
 	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
-	for _, n := range []string{"1", "2"} {
-		if err := cmdRecordEvidence(f.Crew, []string{testTask, n, "--on", sha, "--ran", "ok"}); err != nil {
+	// Below high risk, so it needs no security review.
+	if err := task.Set("risk", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.AppendToSection(evidenceHeading, "### 1. It pages. (on "+sha[:7]+")\nNot done. To try: page through it.\n"); err != nil {
+		t.Fatal(err)
+	}
+	record := func(n, flag, shows string) {
+		t.Helper()
+		if err := cmdRecordEvidence(f.Crew, []string{testTask, n, "--on", sha, flag, shows}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := cmdRecordEvidence(f.Crew, []string{testTask, "3", "--on", sha, "--not-run", "Needs a browser. To try: open it."}); err != nil {
-		t.Fatal(err)
+	for _, n := range []string{"1", "2", "3"} {
+		record(n, "--ran", "go test: ok")
 	}
-	if err := cmdRecordSecurityReview(f.Crew, []string{testTask, "Nothing found."}); err != nil {
-		t.Fatal(err)
+	record("2", "--not-run", "CI was down.")
+	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "evidence for acceptance criteria 2 is recorded as not run") {
+		t.Errorf("hand-over with criterion 2 recorded as ran, then as not run = %v; want it refused for 2", err)
 	}
-	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Needs a browser."}); err != nil {
-		t.Fatal(err)
-	}
-	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "evidence missing for acceptance criteria 1, 2, 3 of 3") {
-		t.Fatalf("hand-over with evidence recorded through crew alone = %v; want it refused for missing evidence", err)
-	}
-	short := sha[:7]
-	if err := task.AppendToSection(evidenceHeading, "### 1. It pages. (on "+short+")\nok\n\n### 2. It sorts. (on "+short+")\nok\n\n### 3. User check: it looks right. (on "+short+")\nTo try: open it.\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "high risk: run /security-review") {
-		t.Fatalf("hand-over with its security review recorded through crew alone = %v; want it refused for the security review", err)
-	}
-	if err := task.AppendToSection(evidenceHeading, securityReview+"\nNothing found.\n"); err != nil {
-		t.Fatal(err)
-	}
+	record("2", "--ran", "go test: ok")
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-		t.Errorf("hand-over with prose evidence and security review = %v; want it handed over", err)
+		t.Fatalf("hand-over with every criterion's newest record ran, and 1 typed as not run = %v; want it handed over", err)
+	}
+	if st := task.Status(); st != PROpen {
+		t.Errorf("hand-over left the task %s, want pr-open", st)
 	}
 }
 
-// proseEvidence is a task whose evidence is typed under ## Evidence, which
-// crew hand-over decides from.
-const proseEvidence = "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n" +
+// typedEvidence is a task whose evidence is typed under ## Evidence, for
+// people to read: crew decides nothing from it.
+const typedEvidence = "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n" +
 	"### 1. It pages (on abc1234)\n```\n$ go test\n  ## not a heading\nok\n```\n\nIt ran.\n\n" +
 	"### Security review\nNothing found.\n\n## Log\n- x\n"
 
@@ -242,15 +240,15 @@ const proseEvidence = "# A\n\n## Evidence\n<!-- One entry for each criterion. --
 // above it the evidence and security review recorded through crew: each
 // criterion's newest record, and the newest review.
 func TestShownTaskEvidence(t *testing.T) {
-	task := learnTask(t, proseEvidence)
-	if got, _ := shownTask(task.Path); got != proseEvidence {
+	task := learnTask(t, typedEvidence)
+	if got, _ := shownTask(task.Path); got != typedEvidence {
 		t.Errorf("shownTask of a task with prose evidence =\n%s\nwant the file as it is", got)
 	}
 
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	sha := strings.Repeat("abc1234", 5) + "abcde"
 	criteria := "## Acceptance criteria\n- It pages.\n  Check: go test.\n- User check: it looks right.\n\n"
-	task = learnTask(t, "# A\n\n"+criteria+strings.TrimPrefix(proseEvidence, "# A\n\n"))
+	task = learnTask(t, "# A\n\n"+criteria+strings.TrimPrefix(typedEvidence, "# A\n\n"))
 	for _, r := range []Record{
 		{ID: "aaaaaaaa", At: at, By: "crew record-evidence", Payload: &CriterionEvidence{Criterion: 1, Commit: sha, Ran: true, Shows: "go test: FAIL"}},
 		{ID: "bbbbbbbb", At: at, By: "crew record-evidence", Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Shows: "It needs a browser.\nTo try: open the list."}},
@@ -267,7 +265,7 @@ func TestShownTaskEvidence(t *testing.T) {
 		"### 2. User check: it looks right. (on abc1234abc12)\nNot run; recorded 2026-11-25 10:00 by crew record-evidence:\nIt needs a browser.\nTo try: open the list.\n\n" +
 		"### 3. (a criterion the brief no longer has) (on abc1234abc12)\nRan; recorded 2026-11-25 10:00 by crew record-evidence:\nok\n\n" +
 		"### Security review\nRecorded 2026-11-25 10:00 by crew record-security-review:\nNothing found.\n\n" +
-		strings.TrimPrefix(proseEvidence, "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n")
+		strings.TrimPrefix(typedEvidence, "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n")
 	if got, _ := shownTask(task.Path); got != want {
 		t.Errorf("shownTask of a task with evidence records =\n%s\nwant\n%s", got, want)
 	}

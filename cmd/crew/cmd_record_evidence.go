@@ -3,9 +3,12 @@ package main
 // A worker records what shows each of its task's acceptance criteria holds, and
 // a high-risk task's security review, through crew: crew record-evidence and
 // crew record-security-review write them as records, and crew show prints them
-// under ## Evidence. Nothing decides from them yet: crew hand-over, the merge
-// check and crew status still read the prose under ## Evidence. (crew evidence
-// publishes the screenshots and other files the evidence links to.)
+// under ## Evidence. crew hand-over decides from them alone, and the merge
+// check and crew status from the security review's record: the prose typed
+// under ## Evidence is for people.
+//
+// crew evidence, apart from these, publishes the screenshots and other files
+// the evidence links to.
 
 import (
 	"errors"
@@ -25,8 +28,8 @@ func init() {
 		text: `Record what shows acceptance criterion N holds,
 on commit SHA of the task's branch: what ran and
 what it showed, or why the check couldn't run and
-what to try. The last one recorded for N stands;
-crew show prints it, and nothing decides from it yet`,
+what to try. The last one recorded for N stands:
+crew show prints it, and crew hand-over reads it`,
 	})
 }
 
@@ -138,8 +141,9 @@ func init() {
 		usage:   `crew record-security-review TASK "<findings>"`,
 		text: `Record a high-risk task's security review: what it
 found, and what was done about each finding. The
-last one recorded stands; crew show prints it, and
-nothing decides from it yet`,
+last one recorded stands: crew show prints it, and
+crew hand-over, the merge check and crew status
+read it`,
 	})
 }
 

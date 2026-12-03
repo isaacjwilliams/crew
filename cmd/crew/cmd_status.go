@@ -353,7 +353,10 @@ func toReviewLine(open []Task, project string) string {
 			ref = taskNumber(t)
 		}
 		items[i] = ref + " " + t.Risk().Label()
-		if t.AwaitsSecurityReview() {
+		switch awaits, err := t.AwaitsSecurityReview(); {
+		case err != nil:
+			items[i] += fmt.Sprintf(" (can't tell whether its security review is recorded: %v)", err)
+		case awaits:
 			items[i] += " (no security review yet)"
 		}
 	}
