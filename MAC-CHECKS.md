@@ -27,7 +27,7 @@ xattr "$f"
 codesign -dv "$f"
 ```
 
-**Pass:** `uname -sm` prints `Darwin arm64` or `Darwin x86_64`. No dialog appears. `crew version` prints what `~/crew/VERSION` says. `xattr` lists no `com.apple.quarantine`. On Apple silicon, `codesign` shows `Signature=adhoc`; on Intel, an unsigned binary is fine as long as it ran.
+**Pass:** `uname -sm` prints `Darwin arm64` or `Darwin x86_64`. No dialog appears. `crew version` prints what `~/crew/VERSION` says. `xattr` lists no `com.apple.quarantine`. On Apple silicon, `codesign` shows `Signature=adhoc`; on Intel, an unsigned binary is fine as long as it ran. SETUP.md also says the binary runs on macOS 12: if you have such a Mac, `crew version` works there.
 
 ### The jobs stay off after `crew install`
 
@@ -77,7 +77,7 @@ scutil --get LocalHostName
 
 Then join another network (a phone's hotspot, say) and run both again.
 
-**Pass:** `crew host` says `this machine:` with the name `scutil` prints, before and after, and still says the crew runs on that name.
+**Pass:** `crew host` says `this machine:` with the name `scutil` prints, which is the Local hostname in System Settings → General → Sharing, before and after, and still says the crew runs on that name.
 
 ### Requirements and `crew doctor`
 
