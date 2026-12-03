@@ -43,6 +43,7 @@ func TestTurnEndedReadsTheSessionTranscript(t *testing.T) {
 // transcript under CLAUDE_CONFIG_DIR.
 func listingCrew(t *testing.T, jobs []fakeJob, transcripts map[string]string) *Crew {
 	t.Helper()
+	onlyOnPath(t, "git")
 	config := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
@@ -76,7 +77,7 @@ func TestAWorkingJobWhoseTurnEnded(t *testing.T) {
 // Stopping jobs waits about 10 seconds in all for their processes to close,
 // then gives up on those still open.
 func TestStopJobsGivesUpAfterTenSeconds(t *testing.T) {
-	onlyGitOnPath(t)
+	onlyOnPath(t, "git")
 	fakes := newFakes(t)
 	fakes.claude.Jobs = []fakeJob{
 		{ID: "stops", State: "done", Status: "idle", SessionID: "stops-s", Open: true},

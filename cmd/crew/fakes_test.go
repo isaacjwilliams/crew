@@ -39,7 +39,7 @@ const (
 
 func newTestCrew(t *testing.T, tool string) testCrew {
 	t.Helper()
-	onlyGitOnPath(t)
+	onlyOnPath(t, "git")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
@@ -78,17 +78,24 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 	return f
 }
 
-// onlyGitOnPath leaves git the only command on PATH, so crew finds no claude,
-// gh or wt but the fakes.
-func onlyGitOnPath(t *testing.T) {
+// goTestPath is the PATH go test ran with.
+var goTestPath = os.Getenv("PATH")
+
+// onlyOnPath leaves cmds the only commands on PATH, so crew finds no claude,
+// gh or wt but the fakes. It finds them on the PATH go test ran with, so a
+// test may keep more commands than a helper it calls did.
+func onlyOnPath(t *testing.T, cmds ...string) {
 	t.Helper()
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("PATH", goTestPath)
 	bin := t.TempDir()
-	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
-		t.Fatal(err)
+	for _, cmd := range cmds {
+		path, err := exec.LookPath(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, cmd)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", bin)
 }

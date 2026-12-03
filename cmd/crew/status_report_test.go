@@ -126,6 +126,7 @@ func TestWaitingOnUserWording(t *testing.T) {
 // memory suggestion. claude lists the goal's worker, w1, as working.
 func statusLedger(t *testing.T) *Crew {
 	t.Helper()
+	onlyOnPath(t, "git")
 	t.Setenv("HOME", t.TempDir())
 	fakes := newFakes(t)
 	fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "working", Open: true}}

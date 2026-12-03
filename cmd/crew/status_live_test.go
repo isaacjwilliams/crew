@@ -3096,10 +3096,12 @@ func handingOver(m *liveStatus) *[]handedOver {
 }
 
 // pagerView is a live view of fullStatusLedger's report, with the cursor on
-// 010-parent's line, which handingOver records the pager of.
+// 010-parent's line, which handingOver records the pager of. The pager runs
+// through sh, and the tests' pager is cat.
 func pagerView(t *testing.T) (m *liveStatus, handed *[]handedOver, taskFile string) {
 	t.Helper()
 	c := fullStatusLedger(t)
+	onlyOnPath(t, "git", "sh", "cat")
 	m = liveOn(readReport(c, "p"))
 	goTo(t, m, "010-parent")
 	return m, handingOver(m), c.path("projects", "p", "tasks", "010-parent.md")
