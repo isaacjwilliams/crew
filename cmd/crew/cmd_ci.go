@@ -266,7 +266,7 @@ func cmdCISummary(c *Crew, args []string) error {
 		return err
 	}
 	head := shortSHA(args[1])
-	text, err := commentFile(args[2])
+	text, err := textForGitHub(args[2])
 	if err != nil {
 		return err
 	}
