@@ -133,7 +133,7 @@ The report's two build items are items 22 and 23. Item 22 is built in two stacke
 
 ### What `claude -p` does (SM 2's answer)
 
-SM 2 was a spike that ran the state machine's live checks on real Haiku calls (Linux, Claude Code 2.1.333, 2026-12-03). The design holds: only its sketch changes, which SM 3a to 3c build, so it calls for no new item. The two Mac checks, L11 and L16, are still open. [The state machine plan](worker-state-machine.md#claude-code-behaviour-it-relies-on) has each check's verdict.
+SM 2 was a spike that ran the state machine's live checks on real Haiku calls (Linux, Claude Code 2.1.333, 2026-12-03). The design holds: only its sketch changes, which SM 3a to 3c build, so it calls for no new item. Of the checks it was to run, only the two that need a Mac, L11 and L16, are still open. [The state machine plan](worker-state-machine.md#claude-code-behaviour-it-relies-on) has each check's verdict.
 
 ### Keeping the list true
 
