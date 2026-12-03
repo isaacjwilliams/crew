@@ -19,11 +19,47 @@ A design for Isaac to read before any of it is built. It becomes a goal that wai
 
 One release cuts over from today's prompt-driven workflow to the machine, with a planned upgrade (see [the migration plan](#migration-plan)).
 
+## What's decided, and what's a sketch
+
+Some of this doc binds whoever builds the goal's items, and the rest shows one way to build it. Where the code shows a sketch is wrong, the builder changes it and gives the reason in the item's PR. "The plan said so" is no reason to keep a detail.
+
+**Decided.** An item changes these only with Isaac's say:
+
+- **The core.** crew makes every move. Steps are types, so a move that isn't allowed doesn't compile. No hook drives or observes a step. crew does the steps that need no judgment itself.
+- **Isaac's decisions of 2026-12-02:**
+  - Calls run `claude -p`, behind one agent interface that another CLI or SDK could implement, and `crew doctor` checks its contract.
+  - crew may run a process of its own, `crew drive`, while a task has a move to make, relaxing ARCHITECTURE.md's principle 10.
+  - A call's processes end as a group, in a systemd scope on Linux.
+  - There's one stop, and a release. Notes go through `crew followup`, and `crew attach` is crew's own view.
+  - Schemas come from invopop/jsonschema.
+  - crew records what a step returns.
+  - One release cuts over, with a planned upgrade.
+- **The invariants:**
+  - A task has one call at a time.
+  - A move is one commit.
+  - A call is on record (`called`) before its process starts.
+  - When a call or crew stops partway, nothing is sent twice and nothing is lost.
+  - Every action on GitHub is safe to repeat.
+- **The records** `stepped`, `called` and `call_ended`, and what each answers ([Where a task is](#where-a-task-is)).
+- **The migration plan**, with its one migration, M1.
+
+**A sketch.** The builder of each item may change these:
+
+- the Go code's exact types, fields and JSON tags, and how the types encode the rules (`once` and `withPR`, `BaseChecked`, the generic helpers);
+- the driver's mechanics: the socket, paths, timeouts, the lock file's contents and the reply format;
+- the `claude -p` flag lines and environment variables, which rest on the live checks;
+- the Mac's ways of finding a call's processes;
+- `crew attach`'s UI and keys;
+- the test sketches and helpers;
+- the retry counts, and the rule for counting refused hand-overs;
+- the jsonschema reflector's options;
+- the step list itself: an item may merge or split steps when it writes their prompts, with the reason.
+
 ## The call
 
 ### How a call runs
 
-A call is one `claude -p` run, started by crew through [the agent connection](#the-agent-connection) and run to its end. This is what its Claude Code implementation runs; nothing outside that implementation sees these flags:
+A call is one `claude -p` run, started by crew through [the agent connection](#the-agent-connection) and run to its end. This is what its Claude Code implementation runs, in a sketch that rests on the live checks; nothing outside that implementation sees these flags:
 
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose \
@@ -38,7 +74,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 
 - **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (item 20 of the review plan, `plans/review-findings.md`). It names the task file and what the step must return. It's the first message written to the call's stdin, as a stream-json user message (`{"type":"user","message":{"role":"user","content":"…"}}`), not an argument.
 - **Input and output.** The call prints each event on stdout as it happens, one JSON line each: the worker's messages and tool calls, its subagents' (`--forward-subagent-text`, tagged with the `parent_tool_use_id` of the Agent call that started them), each message crew sent (`--replay-user-messages`), background tasks as they start and end (`task_started`, `task_notification`, `background_tasks_changed`), and a `result` line at the end of each turn. stdout goes straight to the run file, `runs/<task>/<call>.jsonl`, so the call writes it whether or not its driver is alive. The run file is in Claude Code's format, and only the implementation's `Read` decodes it, into crew's events. stdin is a pipe the driver holds, to send notes and the interrupt (see [Watching and steering a call](#watching-and-steering-a-call)).
-- **The schema** is generated from the step's result type (`Return[R]`, below) with [invopop/jsonschema](https://github.com/invopop/jsonschema) (Isaac, 2026-12-02), so the prompt, the schema and the Go code can't disagree. It writes every type out in place rather than by reference, so the agent needn't follow `$ref`s (L2 checks what Claude Code accepts):
+- **The schema** is generated from the step's result type (`Return[R]`, below) with [invopop/jsonschema](https://github.com/invopop/jsonschema) (Isaac, 2026-12-02), so the prompt, the schema and the Go code can't disagree. In this sketch it writes every type out in place rather than by reference, so the agent needn't follow `$ref`s (L2 checks what Claude Code accepts):
 
   ```go
   // Schema is the JSON Schema a step's call is held to: its Return[R], with
@@ -98,7 +134,7 @@ $ ps -eo pid,args | grep -E 'sleep 30[0-2]$' || echo "no sleep 300-302 left"
 no sleep 300-302 left
 ```
 
-**On a Mac, three looks.** A Mac has no cgroups, so `Command` starts the call in a process group of its own (`Setsid`) with `CREW_CALL=<name>` in its environment, and `Running` takes every process that any of three looks finds: it's in the process group; it holds the marker (`ps -E`, which shows a process's environment as it started; children inherit it, so it survives `setsid` and a double fork, L16); or it works in the worktree (`lsof`, as `stopProcessesIn` does today, L11). The marker is kept only for the Mac: it's the one look that finds a process that left both the group and the worktree. On Linux the cgroup finds those, so the `/proc` scan for the marker goes. `End` sends TERM, then KILL, to what the looks find.
+**On a Mac, three looks** (a sketch). A Mac has no cgroups, so `Command` starts the call in a process group of its own (`Setsid`) with `CREW_CALL=<name>` in its environment, and `Running` takes every process that any of three looks finds: it's in the process group; it holds the marker (`ps -E`, which shows a process's environment as it started; children inherit it, so it survives `setsid` and a double fork, L16); or it works in the worktree (`lsof`, as `stopProcessesIn` does today, L11). The marker is kept only for the Mac: it's the one look that finds a process that left both the group and the worktree. On Linux the cgroup finds those, so the `/proc` scan for the marker goes. `End` sends TERM, then KILL, to what the looks find.
 
 Neither finds work handed to a daemon: a `docker run` container, a `launchctl` job, a `systemd-run` unit the agent started itself. The reply to a stop lists what crew ended, and says it can't see work handed to a daemon.
 
@@ -133,7 +169,7 @@ The live checks named L1 to L17 are listed in [Claude Code behaviour it relies o
 
 Isaac asked (2026-12-02) to stop a worker the way Ctrl-C does in Claude Code, leaving its context intact, with its background work ended too, and for an attach that watches the call and sends commands to the driver. So `crew attach TASK` becomes crew's own view rather than a hand-off to Claude Code, and `crew followup`, `crew stop` and `crew release` send the same commands from any terminal.
 
-**Watching.** `crew attach TASK` opens a live view, built like `crew status`'s (bubbletea). It follows the call's run file as the call writes it, through `Agent.Read`: the worker's text, each tool call on a line (`Bash  go test ./...`), its result cut to a few lines, and each subagent's messages indented under the Agent call that started it. Background commands and subagents show as they start and end. Between the call's lines come crew's own, from `drive.log`: "base: on main", "size: 640 lines, under 1000", "posted 2 replies". The top line holds the step, since when, how long the call has run, its context and its cost so far. When no call runs, the view shows how the last one ended and what the task waits on. Reading needs no driver, any number of views can watch one call, and leaving the view (`q`) changes nothing. Its keys send the commands below: `s` stop (after a yes or no), `n` a note, `N` a note now, `r` release.
+**Watching.** The view and its keys below are a sketch. `crew attach TASK` opens a live view, built like `crew status`'s (bubbletea). It follows the call's run file as the call writes it, through `Agent.Read`: the worker's text, each tool call on a line (`Bash  go test ./...`), its result cut to a few lines, and each subagent's messages indented under the Agent call that started it. Background commands and subagents show as they start and end. Between the call's lines come crew's own, from `drive.log`: "base: on main", "size: 640 lines, under 1000", "posted 2 replies". The top line holds the step, since when, how long the call has run, its context and its cost so far. When no call runs, the view shows how the last one ended and what the task waits on. Reading needs no driver, any number of views can watch one call, and leaving the view (`q`) changes nothing. Its keys send the commands below: `s` stop (after a yes or no), `n` a note, `N` a note now, `r` release.
 
 **Stop** (`crew stop TASK`, or `s`). The call's turn is interrupted as Ctrl-C interrupts one, so the transcript ends cleanly, and then the call ends with everything it started (Isaac, 2026-12-02: one stop, not a stop and a kill). The driver:
 
@@ -152,7 +188,7 @@ If the turn doesn't end in time, crew ends the group anyway: SIGTERM ends a `-p`
 
 ### How commands reach the driver
 
-The driver listens on `runs/<task>/drive.sock`, a Unix socket (a Mac limits its path to 104 bytes; a home whose path makes it longer uses a short name under `$TMPDIR` instead). A command writes one JSON line and reads one back, saying what the driver did ("stopped call c7, reviewing"; "the note waits for the next call"). The driver reads the socket in the same loop as the call's output, so it acts at once, not at its next read of the ledger.
+A sketch of the mechanics. The driver listens on `runs/<task>/drive.sock`, a Unix socket (a Mac limits its path to 104 bytes; a home whose path makes it longer uses a short name under `$TMPDIR` instead). A command writes one JSON line and reads one back, saying what the driver did ("stopped call c7, reviewing"; "the note waits for the next call"). The driver reads the socket in the same loop as the call's output, so it acts at once, not at its next read of the ledger.
 
 | When the command comes | What happens |
 |---|---|
@@ -370,7 +406,7 @@ The checks run at once, about ten short calls. Their cost and time are estimates
 
 ## The Go types
 
-The types live in a package of their own, `cmd/crew/worker`, so the compiler holds every caller to them. It imports `agent` for a call's role and model, and nothing of Claude Code's. The code below is quoted from a scratch module, not committed, that `go vet` and `go build` pass; the one file it leaves out gives each step its `Name()`, and each step that makes a call its `Call()`: the role, the session and the model its row in [the moves](#the-moves) names. The Go is the design: [The steps](#the-steps) and [The moves](#the-moves) below say the same in words, workflow by workflow and move by move, and where they disagree the Go wins.
+The types live in a package of their own, `cmd/crew/worker`, so the compiler holds every caller to them. It imports `agent` for a call's role and model, and nothing of Claude Code's. The code below is quoted from a scratch module, not committed, that `go vet` and `go build` pass; the one file it leaves out gives each step its `Name()`, and each step that makes a call its `Call()`: the role, the session and the model its row in [the moves](#the-moves) names. The Go is a sketch: it shows one way to meet the decisions and invariants ([What's decided](#whats-decided-and-whats-a-sketch)), and where it disagrees with them, they win. [The steps](#the-steps) and [The moves](#the-moves) below say the same in words, workflow by workflow and move by move.
 
 A step named for an action (`Exhaling`, `Answering`) is crew or an agent at work; any other name (`WithUser`, `PassQuestion`, `Blocked`) is the task waiting on someone, or done.
 
@@ -757,7 +793,7 @@ exit 1
 
 ### How each move is tested
 
-Each move is tested in Go on the tools seam (item 22), with no real model session.
+Each move is tested in Go on the tools seam (item 22), with no real model session. The tests and helpers below are a sketch.
 
 - **The moves themselves** are pure: one table test in `worker/moves_test.go`, a row per move, asserts the step each returns, including what `Then` carries.
 - **The driver** is tested a move at a time, with `newTestCrew` on a real git repo and a temp ledger, and `agenttest.Fake` as its agent ([The agent connection](#the-agent-connection)). The fake records every `Spec` it's started with and holds a queue of returns keyed by the step's name, so a test says "the `exhaling` call returns this". The test asserts the call's `Spec` (fresh or resumed, which session, role, model and schema), the `called`, `call_ended` and `stepped` records written, and what crew did on GitHub through `fakeGH` (a reply posted, the PR opened, the PR marked ready). One test starts from a task M1 brought in at `WithUser`, with its PR open and no `opening-pr` record: `GatheringEvidence` goes through `NoPRToOpen` straight to `HandingOver`.
@@ -780,7 +816,7 @@ func TestExhalingMovesToCheckingSize(t *testing.T) {
 
 ## The steps
 
-Every step of every workflow in `agents/implementer.md`, as a state or as work within one. "Session" is the worker's session (resumed, or started afresh by `sessionFor`); "side" is a fresh session no later call resumes; "crew" is crew's own code, with no model. A call runs on the task's `model` unless its row names another (Opus for 86% of worker requests in the last 30 days; see [Measurements](#measurements)).
+Every step of every workflow in `agents/implementer.md`, as a state or as work within one. The list is a sketch: an item may merge or split steps when it writes their prompts, with the reason. "Session" is the worker's session (resumed, or started afresh by `sessionFor`); "side" is a fresh session no later call resumes; "crew" is crew's own code, with no model. A call runs on the task's `model` unless its row names another (Opus for 86% of worker requests in the last 30 days; see [Measurements](#measurements)).
 
 ### First run
 
@@ -1190,7 +1226,7 @@ One row per step that makes a call, and one for the rest. "Checks" is what crew 
 | `Trying` | nothing pushed; the worktree clean; a conclusion | the report and the conclusion: a spike's answer is its judgment |
 | no call: crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) and the waits (`WithUser`, `SizeQuestion`, `PassQuestion`, `Blocked`, `Stopped`, `SplitChosen`); `Delivered` and `Abandoned` end the task | no agent's result: crew reads what its own git and GitHub work did, and a wait reads the record that ends it | nothing |
 
-A return that fails a check isn't a move, and crew records nothing from it: not the evidence, nor the review or any of its findings. crew records `call_ended` with `refused` and the reasons, all of them at once, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." After three refused returns in a step (`called` records since its `stepped`), crew asks the lead instead, and the task is `Blocked` with the step as its `Then`. Each refused hand-over enters a new step and so restarts that count, so crew counts them apart: the `stepped` records out of `HandingOver` with a `Refused…` move since the last `HandedOver` or answered question. At the third, crew makes the refusal's move as usual, then asks the lead from the step it leads to, before that step's call: `Asked(GatheringEvidence{}, q)` for an evidence refusal. The answer resumes that step, with the refusal and the answer in its prompt, and starts the count again. 078 found background workers act well on a refusal: none of about 100 refused calls was retried as it was, and none ended the turn.
+A return that fails a check isn't a move, and crew records nothing from it: not the evidence, nor the review or any of its findings. crew records `call_ended` with `refused` and the reasons, all of them at once, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." After three refused returns in a step (`called` records since its `stepped`; the counts here are a sketch), crew asks the lead instead, and the task is `Blocked` with the step as its `Then`. Each refused hand-over enters a new step and so restarts that count, so crew counts them apart: the `stepped` records out of `HandingOver` with a `Refused…` move since the last `HandedOver` or answered question. At the third, crew makes the refusal's move as usual, then asks the lead from the step it leads to, before that step's call: `Asked(GatheringEvidence{}, q)` for an evidence refusal. The answer resumes that step, with the refusal and the answer in its prompt, and starts the count again. 078 found background workers act well on a refusal: none of about 100 refused calls was retried as it was, and none ended the turn.
 
 ## Stops partway
 
