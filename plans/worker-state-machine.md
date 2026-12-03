@@ -103,7 +103,9 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
   - Background work can start another turn after a result (headless.md), so a later result replaces an earlier one.
   - Some `result` lines are empty: 0 turns, no `terminal_reason`, `structured_output: null` and no `result` text. They come after a background notification that needs no turn, and first in a resume after the group was ended. `Read` skips them, so one never replaces a real return. A hook that blocks a prompt answers with 0 turns too, but with its message in `result`; that one isn't skipped, and is `ErrNoResult`.
   - A turn with `terminal_reason: completed` and a null `structured_output` is `ErrNoResult`, whatever `is_error` says: for a schema the agent can't meet, Claude Code gives `subtype: success` and `is_error: false`, with the agent's reason in the line's `result` text (L2).
-  - Usage comes from that same line: the token counts from `modelUsage`, summed over its models, and the dollars from `total_cost_usd`. Both include subagents, and both are the session's totals, not the call's: a resumed call starts from what its earlier calls spent ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking), 2.1.277). So a call's usage is the line's totals less what the session's earlier `call_ended`s recorded. A call cut short records none, so what Claude Code kept of its spend falls to the next call. `usage` is only the last turn's main thread (L1, L8); its `iterations[-1]` is the last request, whose input, cache write and cache read are `Usage.Context`.
+  - Usage comes from that same line: the token counts from `modelUsage`, summed over its models, and the dollars from `total_cost_usd`. Both include subagents, and both are the session's totals, not the call's: a resumed call starts from what its earlier calls spent ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking), 2.1.277). So `Return.Usage` holds the session's totals, and the driver records the call's share in `call_ended`: those totals less what the session's earlier `call_ended`s recorded. `usage` is only the last turn's main thread (L1, L8); its `iterations[-1]` is the last request, whose input, cache write and cache read are `Usage.Context`.
+    - A call that records no usage, as one cut short does, leaves what Claude Code kept of its spend to the next call.
+    - A crash ends with an `error_during_execution` result whose totals may be zeroed (the same page). `Read` takes the totals from the result before it; with none, the call records no usage.
 - **The group.** Every process the call starts runs in the call's group, `crew-call-<task>-<call>`, so crew can end them all ([below](#ending-a-call-and-everything-it-started)).
 
 ### Ending a call and everything it started
@@ -329,8 +331,9 @@ type Return struct {
 	Err     error // nil, ErrInterrupted, ErrNoResult, a UsageLimit or a Failed
 }
 
-// Usage is what a call used. Its own agent's prices turn its tokens into
-// Dollars, which crew costs adds up.
+// Usage is tokens, and what the agent says they cost. A Return's are the
+// session's totals so far; a call_ended's are that call's share, which crew
+// costs adds up. Context is no total.
 type Usage struct {
 	Input      int     `json:"input"`
 	CacheWrite int     `json:"cache_write"`
