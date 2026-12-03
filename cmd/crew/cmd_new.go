@@ -326,10 +326,11 @@ func init() {
 		usage:   `crew hand-over TASK`,
 		text: `Hand a build's PR over to you (status pr-open),
 once every acceptance criterion has evidence
-under ## Evidence and in the PR body, from a commit
-that holds the branch's own work as it is now and
-saying its check ran, unless it's a user check, and
-a high-risk task a security review; a branch that
+recorded (crew record-evidence) and in the PR body,
+from a commit that holds the branch's own work as
+it is now and recorded as run, unless it's a user
+check, and a high-risk task a security review
+recorded (crew record-security-review); a branch that
 touches SENSITIVE_PATHS makes it high risk. Mark a
 spike done once its conclusion is recorded (crew
 conclude) (used by workers)`,
