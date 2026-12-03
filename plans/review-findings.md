@@ -20,7 +20,7 @@ The work is in three phases, and two intakes that can happen at any time. Within
 
 ### Phase A: now, beside the records migration
 
-This phase waits on nothing. The records migration finishes beside it, with its last three releases, v0.34.0 to v0.36.0. Items 8, 23, 6 and 10 are done one at a time, in that order. [SM 2](worker-state-machine.md#migration-plan) runs beside them.
+This phase waits on nothing. The records migration finishes beside it, with its last three releases, v0.34.0 to v0.36.0. Items 8, 23, 6 and 10 are done one at a time, in that order.
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
@@ -28,7 +28,6 @@ This phase waits on nothing. The records migration finishes beside it, with its 
 | 23 | The rest of the Go tests are off shell stubs: no Go test writes a `#!/bin/sh` stub or reads `tests/stubs`, `go test ./...` passes with only `git` on PATH, and the Claude config directory moves onto the seam so tests can run with `t.Parallel` | 8 (first half) | 22 | to do |
 | 6 | A failed lookup is never read as "nothing there" | 1 | nothing | to do |
 | 10 | Proposals get triage | 11 | nothing | to do |
-| [SM 2](worker-state-machine.md#migration-plan) | Spike: `claude -p` for worker calls | none | nothing | to do |
 
 ### Phase B: once the records migration has finished
 
@@ -78,11 +77,12 @@ These wait on nothing. The build work each calls for is added to this list.
 | 11 | A seam for claude, gh, wt and codex, so a command's behaviour can be tested in Go | 8 (first half) | nothing | answered ([below](#the-tool-seam-item-11s-answer)) |
 | 21 | `crew contract` checks that a repo keeps its Contract, for any project | none | nothing | done (#134) |
 | 22 | The tools seam and the Go fakes: every `claude`, `gh`, `wt` and `codex` command goes through a `tools` value, so the followup and new sync tests need nothing on PATH but `git` (see [item 11's answer](#the-tool-seam-item-11s-answer)) | 8 (first half) | nothing | done (#146) |
+| [SM 2](worker-state-machine.md#migration-plan) | Spike: `claude -p` for worker calls | none | nothing | answered ([below](#what-claude--p-does-sm-2s-answer)) |
 
 ### Why this order
 
 - **8, 23, 6 and 10 run beside the records migration** because each is small or edits few of the files the migration edits: the guard and the allow rules, tests and the config directory's lookup, how a failed lookup is read, and proposals.
-- **The state machine's spike ([SM 2](worker-state-machine.md#migration-plan)) runs early** because it changes no code, and it checks the Claude Code behaviour the design rests on before anything is built on it.
+- **The state machine's spike ([SM 2](worker-state-machine.md#migration-plan)) ran early** because it changes no code, and it checked the Claude Code behaviour the design rests on before anything is built on it.
 - **The state machine goal, item 5 included, waits for the records migration:** its plan puts the goal after it, because the steps' checks read the records the migration writes.
 - **Item 5 is [SM 1](worker-state-machine.md#migration-plan), at the head of Phase B,** and no longer waits on item 13: crew can rebase, push and retarget with no agent call, so it needs none of the rest of the machine, and it saves money as soon as it ships. crew runs no checks after a clean rebase; CI on the PR runs them. The draft task `167-crew-does-clean-restacks` holds the brief.
 - **Item 7 now runs beside the machine's building, not beside the records migration, and comes before the driver ([SM 5](worker-state-machine.md#migration-plan)),** so the driver is built on its rules: every outside call has a time limit, and no lock is held across the network.
@@ -130,6 +130,10 @@ Today's tests fail with only `git` on PATH, because the followup harness needs b
 Two traps for items 22 and 23, and any seam. `readPRs` reads PRs concurrently (`merge_check.go`), so in-memory fakes need a lock. Settings come from `projects/<p>/project.env`, not a `crew.env`, so a harness helper that writes them has to write there.
 
 The report's two build items are items 22 and 23. Item 22 is built in two stacked tasks: `193-tool-seam` (the seam, with followup and sync tested on it) and `194-tool-seam-everywhere` (every other call site); the PR of 194 marks it done. It is about 800 lines: around 300 in production (the rest of the `gh` sites in `cmd_feedback.go`, `cmd_ci.go`, `cmd_catchup.go` and `cmd_new.go`, the `-p` claude sessions, `codex`, and the `need` calls) and around 500 in tests (the fakes, and the followup and sync harness). The user added that the waits in the launch polls (`time.Sleep` in `sessions.go`) are faked in it, so a test of a session that never reports doesn't wait 30 seconds. Item 23 is about 500 lines: 6 test files besides followup's write sh stubs today (`cmd_codex_test`, `cmd_status_test`, `ledger_test`, `sessions_test`, `status_live_test`, `status_report_test`).
+
+### What `claude -p` does (SM 2's answer)
+
+SM 2 was a spike that ran the state machine's live checks on real Haiku calls (Linux, Claude Code 2.1.333, 2026-12-03). The design holds: its sketch changes, which SM 3a to 3c build, and M1 no longer resumes the old `--bg` sessions, so it calls for no new item. Of the checks it was to run, only the two that need a Mac, L11 and L16, are still open. [The state machine plan](worker-state-machine.md#claude-code-behaviour-it-relies-on) has each check's verdict.
 
 ### Keeping the list true
 
