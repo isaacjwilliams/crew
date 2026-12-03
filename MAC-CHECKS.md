@@ -1,10 +1,10 @@
 # Checks for crew on a Mac
 
-Nobody has run crew on a Mac. This is what crew assumes about macOS and hasn't seen there, each with how to check it, for the first day you have a Mac in front of you. The sections go in an order that works as one sitting. A few need a second machine, a night asleep or a model session, and say so. If a check fails, that's a bug: tell your lead what you ran and what it printed. Delete the entries that pass.
+Nobody has run crew on a Mac. This is what crew assumes about macOS and hasn't seen there, each with how to check it, for the first day you have a Mac in front of you. The sections go in an order that works as one sitting. A few need a second machine, a night asleep or a model session, and say so. If a check fails, that's a bug: tell your lead what you ran and what it printed. Delete the entries that pass, and with the last one, this file and the links to it.
 
 ## Before you start
 
-You need a Mac on macOS 13 or later, [Homebrew](https://brew.sh), `brew install git gh`, Claude Code logged in (`claude`), `gh auth login`, and a clone of your private crew repo in `~/crew` (see [Another machine of yours](SETUP.md#another-machine-of-yours)). Commands below use `~/crew/bin/crew`; plain `crew` works once `~/.local/bin` is on your `PATH`.
+You need a Mac on macOS 13 or later, [Homebrew](https://brew.sh), `brew install git gh`, Claude Code logged in (`claude`), `gh auth login`, and your private crew repo cloned into `~/crew` (`git clone <your private repo> ~/crew`). Run nothing from the clone yet. Commands below use `~/crew/bin/crew`; plain `crew` works once `~/.local/bin` is on your `PATH`.
 
 Some commands ask launchd about crew's two jobs, `crew-tick` and `crew-gardener`. `gui/$(id -u)` is your login session's domain.
 
@@ -14,7 +14,7 @@ Some commands ask launchd about crew's two jobs, `crew-tick` and `crew-gardener`
 
 crew assumes a downloaded binary runs without a Gatekeeper prompt, since Go signs darwin/arm64 binaries ad hoc and `curl` sets no quarantine attribute. It also assumes the POSIX `sh` launcher works, called directly or through its link.
 
-Do this before anything else has run `~/crew/bin/crew`, so the download happens here. Go needn't be installed.
+This is the first run of `~/crew/bin/crew`, so the download happens here. Go needn't be installed.
 
 ```sh
 uname -sm
@@ -47,20 +47,20 @@ launchctl print gui/$(id -u)/crew-gardener
 
 ## Running the crew
 
-`crew host up` here moves the crew to this Mac. If another machine runs it, add `--take`; that machine stands down at its next tick (see [Failover](#failover-with-a-linux-machine), which you can check at the same time).
+Running `crew host up` here moves the crew to this Mac. To check [failover](#failover-with-a-linux-machine) in the same go, do its step 1 first.
 
 ### Turning the jobs on
 
 crew turns a job on with `launchctl enable`, which it assumes wins over the plist's `Disabled`, then `bootstrap`.
 
 ```sh
-~/crew/bin/crew host up
+~/crew/bin/crew host up    # add --take if another machine runs the crew
 launchctl print gui/$(id -u)/crew-tick
 launchctl print gui/$(id -u)/crew-gardener
 launchctl print-disabled gui/$(id -u) | grep crew
 ```
 
-Then run `~/crew/bin/crew host up` again, and after that `~/crew/bin/crew host down && ~/crew/bin/crew host up`. The second checks that bootstrapping a loaded job counts as done, the third that launchd can bootstrap a job just after a bootout (crew retries for a few seconds).
+Then run `~/crew/bin/crew host up` again, and after that `~/crew/bin/crew host down && ~/crew/bin/crew host up`. The second run checks that bootstrapping a loaded job counts as done. The third checks that launchd can bootstrap a job just after a bootout (crew retries for a few seconds).
 
 **Pass:** no run warns `couldn't turn on` or `couldn't turn off`. Both `print` commands succeed, and `print-disabled` shows neither job as disabled.
 
@@ -116,17 +116,6 @@ git -C ~/crew fetch -q && git -C ~/crew status -sb
 
 **Pass:** `git status` doesn't say `ahead`.
 
-### What a tick starts outlives it
-
-Both jobs end when their command does. crew assumes `AbandonProcessGroup` in `crew-tick`'s plist then leaves running the Claude Code daemon a tick started, and the workers it resumed. This one runs a worker.
-
-1. Have a task whose PR waits on you (`pr-open`), then restart the Mac and log in, so no Claude Code daemon is running. Don't start `claude` yourself.
-2. Leave a review comment on the PR, and wait for `~/crew/bin/crew status` to show the task as `addressing-feedback`.
-3. Wait until `launchctl print gui/$(id -u)/crew-tick | grep 'state ='` says `not running`.
-4. Run `claude agents`.
-
-**Pass:** the worker is still listed after the tick ended, and finishes the round: its commit or reply appears on the PR.
-
 ### The gardener job
 
 The gardener fetches each project's repo, over SSH if that's its remote, and starts `claude`. Starting it by hand costs a model session when there are new commits to read.
@@ -148,52 +137,52 @@ launchd never rereads a plist, so `crew install` boots out a loaded job whose pl
 
 **Pass:** install doesn't warn `couldn't load`, step 2 shows the new directory, and after step 3 the job is still loaded without it.
 
-### Sleep, logout and missed runs
+### Sleep and missed runs
 
-[On a Mac](SETUP.md#on-a-mac) says the jobs run only while you're logged in and not while the Mac sleeps, that ticks missed during sleep become one on waking, and that a missed gardener run happens on waking.
+[On a Mac](SETUP.md#on-a-mac) says ticks missed while the Mac sleeps become one on waking, and a missed gardener run happens on waking. One sleep checks both; the gardener's run may cost a model session.
 
-**Sleep.** Note `runs =` from `launchctl print gui/$(id -u)/crew-tick`, put the Mac to sleep for 15 minutes or more, wake it, and look again at once and after 3 minutes.
+1. In `~/crew/launchd/crew-gardener.plist`, set `Weekday` (1 is Monday), `Hour` and `Minute` to a few minutes from now, commit and `crew install` as above.
+2. Note `runs =` from `launchctl print gui/$(id -u)/crew-tick` and `.../crew-gardener`.
+3. Put the Mac to sleep for 15 minutes or more, past the gardener's time. Wake it, and look again at once and after 3 minutes.
+4. Revert the plist and `crew install`.
 
-**Pass:** ticks carry on: `runs` has gone up within 3 minutes of waking, and not by one for each 3 minutes asleep. Say too whether it went up at once. Apple's `man launchd.plist` says a `StartInterval` run missed during sleep is skipped, not run on waking; if that's what you see, crew's wording is wrong.
+**Pass:** at once after waking, each job's `runs` has gone up by one. Apple's `man launchd.plist` says a `StartInterval` run missed during sleep is skipped, so the tick may only run at its next 3-minute mark. Ticks still carry on then, but crew's wording is wrong: tell your lead.
 
-**The gardener's missed run.** In `~/crew/launchd/crew-gardener.plist`, set `Weekday` (1 is Monday), `Hour` and `Minute` to a few minutes from now, commit and `crew install` as above, sleep the Mac past that time, and wake it. Revert afterwards. This may cost a model session.
+### A logout, a restart, and what a tick starts
 
-**Pass:** `launchctl print gui/$(id -u)/crew-gardener | grep 'runs ='` has gone up by one soon after waking.
+This checks that the jobs run only while you're logged in and come back at login, and that a paused gardener stays paused. It also checks what outlives a tick: both jobs end when their command does, and crew assumes `AbandonProcessGroup` in `crew-tick`'s plist then leaves running the Claude Code daemon a tick started, and the workers it resumed. It runs a worker.
 
-**Logout.** Log out, leave a review comment on a `pr-open` task's PR from your phone, wait 10 minutes, and check the PR. Then log in.
+1. Have a task whose PR waits on you (`pr-open`).
+2. Pause the gardener, as [SETUP.md](SETUP.md) does: `launchctl bootout gui/$(id -u)/crew-gardener && launchctl disable gui/$(id -u)/crew-gardener`, then `launchctl print gui/$(id -u)/crew-gardener`.
+3. Log out, leave a review comment on the PR from your phone, and wait 10 minutes. Look for a 👀 reaction.
+4. Restart the Mac from the login window, so no Claude Code daemon is running, and log in. Don't start `claude` yourself.
+5. Wait for `~/crew/bin/crew status` to show the task as `addressing-feedback`, then until `launchctl print gui/$(id -u)/crew-tick | grep 'state ='` says `not running`. Run `claude agents`.
+6. Run `launchctl print gui/$(id -u)/crew-gardener`, then `~/crew/bin/crew host up`, then the `print` again.
 
-**Pass:** no 👀 reaction while you're logged out, and one within a few minutes of logging in: the jobs load again at login, and run only then.
-
-### Pausing the gardener
-
-```sh
-launchctl bootout gui/$(id -u)/crew-gardener && launchctl disable gui/$(id -u)/crew-gardener
-launchctl print gui/$(id -u)/crew-gardener
-```
-
-Log out and in, run the `print` again, then `~/crew/bin/crew host up`.
-
-**Pass:** `print` fails both before and after the login, and succeeds after `host up`.
+**Pass:** no 👀 while logged out, and one within a few minutes of logging in. The worker is still listed after the tick ended, and finishes the round: its commit or reply appears on the PR. The gardener's `print` fails after step 2 and after the restart, and succeeds after `host up`.
 
 ### Turning the jobs off
 
 ```sh
 ~/crew/bin/crew host down
+~/crew/bin/crew status    # q to quit
 ```
 
 Then log out and in.
 
-**Pass:** `launchctl print` fails for `crew-tick` and `crew-gardener`, before and after the login. Run `~/crew/bin/crew host up` to carry on.
+**Pass:** the live view's bottom bar says `tick disabled`, and `launchctl print` fails for `crew-tick` and `crew-gardener`, before and after the login. Run `~/crew/bin/crew host up` to carry on.
 
 ## Using it
 
 ### The live view
 
-crew tells a terminal from a pipe by asking for its settings (`TIOCGETA` on a Mac). launchd doesn't say when a job runs next.
+crew tells a terminal from a pipe by asking for its settings (`TIOCGETA` on a Mac).
 
-In a terminal, with the jobs on, run `~/crew/bin/crew status`; then `~/crew/bin/crew status | cat`; then hold Option and drag over the view, in iTerm2.
+1. In a terminal, with the jobs on, run `~/crew/bin/crew status`.
+2. With the mouse on, hold Option and drag over the view, in iTerm2.
+3. Quit, and run `~/crew/bin/crew status | cat`.
 
-**Pass:** in the terminal the live view opens, and its bottom bar says `tick on` (`tick disabled` after `crew host down`). Piped, it prints plain text and exits. Option-drag selects text. Note which key does it in Terminal.app, if you use that.
+**Pass:** in the terminal the live view opens, and its bottom bar says `tick on` (no countdown, since launchd doesn't say when a job runs next). Option-drag selects text. Piped, it prints plain text and exits. Note which key selects in Terminal.app, if you use that.
 
 ### The write guard on a Mac's disk
 
@@ -221,7 +210,8 @@ On a Mac, `crew cleanup` finds processes with `/bin/ps` and `/usr/sbin/lsof`. It
 head -20 /tmp/lsof-cwd.txt
 ```
 
-**Pass:** each `ps` line has four columns, with `??` or a terminal's name third. `lsof` prints a `p` line for each process and an `n` line with an absolute path under it, even if it exits 1. Put real lines from both in `samplePs` and `sampleLsof` in `cmd/crew/proc_test.go`, which were written from the man pages, and run `go test ./...`.
+**Pass:** each `ps` line has four columns, with `??` or a terminal's name third. `lsof` prints a `p` line for each process and an `n` line with an absolute path under it, even if it exits 1. 
+The test samples `samplePs` and `sampleLsof` in `cmd/crew/proc_test.go` were written from the man pages, so send your lead a few real lines of each to replace them.
 
 Then the whole of it, on a task whose worktree you can lose (`--force` removes it even unfinished):
 
@@ -252,9 +242,9 @@ git -C ~/crew status -sb
 
 The log ends `stood down: crew sessions stopped, home reset to origin, services disabled`, `.crew-lease-lost` doesn't exist, both `print` commands fail, and the home is level with origin with nothing modified.
 
-## Once the worker state machine's Mac code lands
+## Applying once the worker state machine's Mac code lands
 
-[The worker state machine](plans/worker-state-machine.md) sketches how crew will find a call's processes on a Mac. These check what that rests on. They can be run before the code exists; what they decide applies once it does.
+[The worker state machine](plans/worker-state-machine.md) sketches how crew will find a call's processes on a Mac. These check what that rests on. You can run them now; what they decide applies once that code lands.
 
 ### The length of a socket's path
 
