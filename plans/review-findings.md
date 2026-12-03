@@ -12,11 +12,61 @@ Read this file, then `CLAUDE.md` and `ARCHITECTURE.md`, before taking an item. K
 
 The twelve findings, described in full [below](#the-findings), and one addition, item 20: 1 a failed lookup reads as "nothing there"; 2 ledger writes aren't safe; 3 nothing times out; 4 crew has no notion of who is calling; 5 the host lease; 6 the status machine isn't written down; 7 the tick infers what its steps did; 8 no seam for claude, gh, wt and codex; 9 prompts have no behavioural test; 10 model sessions do deterministic work; 11 proposals have no triage; 12 `ARCHITECTURE.md` has drifted; the addition is that the implementer loads every procedure at start. Below, "the Contract" is the IMP-style list of numbered obligations for each component, each tied to the tests that prove it; "the seam" is the `tools` value that stands in for `claude`, `gh`, `wt` and `codex` in a Go test, which item 11 chose and item 22 builds (`git` stays real, on temp repos).
 
-Items are in the order they are done. The one exception is an item added later: it takes the next number and sits in the group it waits on. Item 20 is numbered last but is done after the migration, with 13 to 17. Item 5 keeps its number and sits there too, because it waits on items 22 and 13. A state is `to do`, `done`, or, for a spike, `answered`. Items marked **(needs intake)** have an objective that is itself a design question, so the user takes each through a high-effort intake session before any work on it starts: 12 (the multi-machine crew) and 15 (roles and authority). Items 2, 11 and 12 are spikes: they open no PR, so see [Keeping the list true](#keeping-the-list-true). The "Settles" column names the findings an item answers; items 1 to 4 and 21 settle none, because they build what the rest relies on, and item 20 settles the addition, not a finding.
+This section gives the order of all of crew's planned work that is left: the records migration (goal 002, which moves crew's text-read facts onto the record store in `records.go`, begun in #119), the review items, and the worker state machine goal. The records migration's own pieces are ordered in its goal, not here. The user approved the order on 2026-12-02.
 
-### Now, beside the records migration
+The worker state machine goal comes from [its own plan](worker-state-machine.md), and this plan takes it in as a group. Its items and their own order are listed only in [its migration plan](worker-state-machine.md#migration-plan). Here **SM** and a number names one of them, and **the cutover** is the one release, [SM 9a, 9b, 10a and 10b](worker-state-machine.md#migration-plan), that moves workers onto the machine.
 
-Most of these are small, and they touch little of what the records migration (moving crew's text-read facts onto the record store in `records.go`, begun in #119) is still editing. Items 22 and 23 are the exceptions: item 22 waits on nothing but is large, and edits `cmd_followup.go` and its test, which the migration's piece `142-nudge-followup-records` also edits; item 23 comes after item 22 (see "Why this order").
+The work is in three phases, and two intakes that can happen at any time. Within a phase, rows are in the order they are done, unless the phase says a row runs beside the others. Items keep their numbers, so the numbers don't give the order; an item added later takes the next number. A state is `to do`, `done`, or, for a spike, `answered`. Items marked **(needs intake)** have an objective that is itself a design question, so the user takes each through a high-effort intake session before any work on it starts: 12 (the multi-machine crew) and 15 (roles and authority). Items 2, 11 and 12 and [SM 2](worker-state-machine.md#migration-plan) are spikes: they open no PR, so see [Keeping the list true](#keeping-the-list-true). The "Settles" column names the findings an item answers; items 1 to 4 and 21 settle none, because they build what the rest relies on, item 20 settles the addition, not a finding, and the SM rows settle none by themselves.
+
+### Phase A: now, beside the records migration
+
+This phase waits on nothing. The records migration finishes beside it, with its last three releases, v0.34.0 to v0.36.0. Items 8, 23, 6 and 10 are done one at a time, in that order. [SM 2](worker-state-machine.md#migration-plan) runs beside them.
+
+| # | Item | Settles (finding) | Waits on (item) | State |
+|---|------|---------|----------|-------|
+| 8 | The guard and the allow rules close the gaps the security review names: `project.env`, `worker-settings.json`, force-push to any ref, `crew evidence` taking any file | 4 (configuration half) | nothing | to do |
+| 23 | The rest of the Go tests are off shell stubs: no Go test writes a `#!/bin/sh` stub or reads `tests/stubs`, `go test ./...` passes with only `git` on PATH, and the Claude config directory moves onto the seam so tests can run with `t.Parallel` | 8 (first half) | 22 | to do |
+| 6 | A failed lookup is never read as "nothing there" | 1 | nothing | to do |
+| 10 | Proposals get triage | 11 | nothing | to do |
+| [SM 2](worker-state-machine.md#migration-plan) | Spike: `claude -p` for worker calls | none | nothing | to do |
+
+### Phase B: once the records migration has finished
+
+This phase waits on the records migration's last release, v0.36.0. Item 7 runs beside the state machine's building, and [SM 12](worker-state-machine.md#migration-plan) any time after [SM 3c](worker-state-machine.md#migration-plan). Item 20 is no step of its own: it is done when the cutover is.
+
+| # | Item | Settles (finding) | Waits on (item) | State |
+|---|------|---------|----------|-------|
+| 5 | A clean restack or retarget starts no model session. [The state machine does all of it](worker-state-machine.md#167-and-the-review-plan), as [SM 1](worker-state-machine.md#migration-plan) | 10 | the migration, 22 | to do |
+| 7 | Every call to an outside tool has a time limit, no lock is held across the network, and a tick that didn't run shows in `crew status` | 3 | the migration | to do |
+| [SM 3a to 8](worker-state-machine.md#migration-plan) | The machine, built but not yet in use | none | the migration, [SM 2](worker-state-machine.md#migration-plan); for [SM 5](worker-state-machine.md#migration-plan), also 7 | to do |
+| [SM 9a, 9b, 10a and 10b](worker-state-machine.md#migration-plan) | The cutover | none | [SM 3a to 8](worker-state-machine.md#migration-plan) | to do |
+| 20 | The implementer's profile holds what applies to every task, and loads each procedure when its phase begins. [The state machine does all of it](worker-state-machine.md#167-and-the-review-plan), at [SM 7a and 9a](worker-state-machine.md#migration-plan) | the addition (from Codex, not a finding) | [SM 7a and 9a](worker-state-machine.md#migration-plan) | to do |
+| [SM 12](worker-state-machine.md#migration-plan) | The other calls | none | [SM 3c](worker-state-machine.md#migration-plan) | to do |
+
+### Phase C: after the cutover
+
+This phase waits on the cutover.
+
+| # | Item | Settles (finding) | Waits on (item) | State |
+|---|------|---------|----------|-------|
+| 16 | The tick calls its steps directly and hears from each what it did. [The state machine replaces it for workers](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the tick's other steps (sync, feedback, cleanup, goal dispatch) | 7 | the cutover, 22 | to do |
+| 17 | The e2e suite is cut down to what needs crew as a process, each other case moving to the narrowest layer that covers it with no behaviour tested twice; what remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the cutover, 4, 22, 23, 16 (for the tick's cases) | to do |
+| 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | the cutover, 4 | to do |
+| 18 | Prompt rules that matter have a behavioural check, and `crew review-eval` is run | 9 | the cutover, 4 | to do |
+| [SM 11](worker-state-machine.md#migration-plan) | Costs per step | none | the cutover | to do |
+| 13 | A task's transition is one write that either lands whole or not at all, and a session is on record before it starts. [The state machine takes in](worker-state-machine.md#167-and-the-review-plan) a move's records and a session on record before it starts, at the cutover. Left: every other command's writes | 2 | the cutover | to do |
+| 14 | The legal status transitions are stated in one place and every command goes through it. [The state machine replaces it for the tasks it holds](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the lead's statuses (draft, ready, abandoned) | 6 | the cutover | to do |
+
+### At any time: two intakes
+
+These wait on nothing. The build work each calls for is added to this list.
+
+| # | Item | Settles (finding) | Waits on (item) | State |
+|---|------|---------|----------|-------|
+| 12 | A multi-machine crew, where some tasks or steps run on one machine and some on another. It replaces the host lease **(needs intake)** | 5 | nothing | to do |
+| 15 | crew knows which role is calling, and a role can't clear its own gates **(needs intake)** | 4 (authority half) | nothing | to do |
+
+### Done
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
@@ -24,59 +74,25 @@ Most of these are small, and they touch little of what the records migration (mo
 | 2 | The Contract convention, settled by drafting the guard's Contract (a spike) | none | nothing | answered ([below](#the-contract-convention-item-2s-answer)) |
 | 3 | CI runs the suites on every PR | none | nothing | done (#124) |
 | 4 | CI fails a PR that breaks the Contract, and lands the guard's Contract | none | 2, 3, 21 | done (#138) |
-| 6 | A failed lookup is never read as "nothing there" | 1 | nothing | to do |
-| 7 | Every call to an outside tool has a time limit, no lock is held across the network, and a tick that didn't run shows in `crew status` | 3 | nothing | to do |
-| 8 | The guard and the allow rules close the gaps the security review names: `project.env`, `worker-settings.json`, force-push to any ref, `crew evidence` taking any file | 4 (configuration half) | nothing | to do |
 | 9 | `crew serve` and the phone lead are removed | 5 (in part) | nothing | done (#131) |
-| 10 | Proposals get triage | 11 | nothing | to do |
+| 11 | A seam for claude, gh, wt and codex, so a command's behaviour can be tested in Go | 8 (first half) | nothing | answered ([below](#the-tool-seam-item-11s-answer)) |
 | 21 | `crew contract` checks that a repo keeps its Contract, for any project | none | nothing | done (#134) |
 | 22 | The tools seam and the Go fakes: every `claude`, `gh`, `wt` and `codex` command goes through a `tools` value, so the followup and new sync tests need nothing on PATH but `git` (see [item 11's answer](#the-tool-seam-item-11s-answer)) | 8 (first half) | nothing | done (#146) |
-| 23 | The rest of the Go tests are off shell stubs: no Go test writes a `#!/bin/sh` stub or reads `tests/stubs`, `go test ./...` passes with only `git` on PATH, and the Claude config directory moves onto the seam so tests can run with `t.Parallel` | 8 (first half) | 22 | to do |
-
-### Design first, as spikes
-
-They change no code the migration touches, so they start now. Each ends in a report, and the build work it shapes is then added to this list.
-
-| # | Item | Settles (finding) | Waits on (item) | State |
-|---|------|---------|----------|-------|
-| 11 | A seam for claude, gh, wt and codex, so a command's behaviour can be tested in Go | 8 (first half) | nothing | answered ([below](#the-tool-seam-item-11s-answer)) |
-| 12 | A multi-machine crew, where some tasks or steps run on one machine and some on another. It replaces the host lease **(needs intake)** | 5 | nothing | to do |
-
-### After the records migration has merged
-
-Each of these rewrites code that every piece of the migration edits. Doing them first would mean rebasing each piece of the migration over them, or the reverse. Item 5 is the exception: it waits on items 22 and 13, not on the migration itself.
-
-| # | Item | Settles (finding) | Waits on (item) | State |
-|---|------|---------|----------|-------|
-| 13 | A task's transition is one write that either lands whole or not at all, and a session is on record before it starts | 2 | the migration | to do |
-| 14 | The legal status transitions are stated in one place and every command goes through it | 6 | the migration | to do |
-| 15 | crew knows which role is calling, and a role can't clear its own gates **(needs intake)** | 4 (authority half) | the migration | to do |
-| 16 | The tick calls its steps directly and hears from each what it did | 7 | the migration, 22 | to do |
-| 17 | The e2e suite is cut down to what needs crew as a process, each other case moving to the narrowest layer that covers it with no behaviour tested twice; what remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the migration, 4, 22, 23, 16 (for the tick's cases) | to do |
-| 5 | A clean restack or retarget starts no model session | 10 | 22, 13 | to do |
-| 20 | The implementer's profile holds what applies to every task, and loads each procedure when its phase begins | the addition (from Codex, not a finding) | the migration, 5 | to do |
-
-### After the Contract exists
-
-| # | Item | Settles (finding) | Waits on (item) | State |
-|---|------|---------|----------|-------|
-| 18 | Prompt rules that matter have a behavioural check, and `crew review-eval` is run | 9 | 4 | to do |
-| 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | 4 | to do |
-
-These wait on item 4, not item 2: item 2 only settles the convention, and the first Contract on `main` comes with item 4. Item 19 waits on the Contract because the Contract is what takes over the part of `ARCHITECTURE.md` that says what each component must do; what's left is the part code can't say. It also gives a change a short required read and a way to find what it touches: see finding 12.
 
 ### Why this order
 
-- **Items 1 to 4, 6 to 10 and 21 run beside the migration** because each is small and edits few of the files the migration edits: a document, CI, and changes to one command or one file's rules. The size of a change matters less than whether it overlaps: item 7 is not small, but it works on call sites, locks and a unit file, not on how a task is written.
-- **Items 11 and 12 are spikes, started now,** because they only produce a design. No code the migration touches changes until the user has seen the answer. Item 11's is in, and its build work is items 22 and 23; item 12's is still open.
-- **Items 22 and 23 also run beside the migration, though item 22 isn't small.** The seam waits on nothing, and the user decided on 2026-11-29 to build it now, ahead of `142-nudge-followup-records`, which also edits `crew followup` and its test: that piece rebases onto the seam, not the seam onto it. Item 23 waits only on item 22; it changes tests and the config directory's lookup, not how a task is written.
-- **Items 13 to 17 wait for the migration** because each rewrites a layer the migration is still moving. Item 13 changes how every command writes a task, item 14 every `SetStatus` and status comparison, item 15 the checks in `checkTaskSet` and the guard, item 16 the tick, and item 17 the tests that exercise all of them. Doing them first would mean rewriting the migration's pieces, or the pieces rewriting them.
-- **Item 5 waits on the seam (22) and on whole-or-nothing transitions (13).** A restack session costs about 0.3% of spend (see finding 10), so the saving doesn't justify building item 5 first. The seam and whole-or-nothing writes would rewrite much of it, and with both in place a restack's failure cases are simpler. The open proposal's own revisit threshold was 3% of spend. The draft task `167-crew-does-clean-restacks` holds the brief and is parked until then.
-- **Items 16 and 17 also wait on the seam (22).** The tick can only call its steps directly if a step can run without starting real `claude`, `gh` and `wt`; the e2e suite can only be cut down to what needs crew as a process if a Go test can run the rest, which needs a way to stand in for them, and item 17 also waits on item 23, which takes the other Go tests off shell stubs, and on item 16 for the tick's cases, which only become Go tests once the tick calls its steps in-process.
-- **Items 17, 18 and 19 wait on item 4, which puts the first Contract on `main`.** Item 4 enforces it in CI, 17 ties each test to an obligation in it, 18 checks the prompt rules it names, and 19 trims `ARCHITECTURE.md` once the Contract holds what it said. Item 4 itself waits on the convention (2), CI (3) and the command (21).
-- **Item 20 waits on the migration and on item 5.** Item 5 rewrites the implementer's "Stacked tasks" and "Workflow: restack" sections. The migration is still rewriting its instructions for questions, evidence and review records (tasks `161-ask-through-crew`, `144-evidence-records` and `163-record-reviews-through-crew`). Splitting the profile first would mean moving text that both are about to change. The user agreed to this order on 2026-11-27.
-- **Item 4 waits on CI (3):** there is nothing to enforce in until CI runs on a PR. Item 3 is done (#124).
-- **Item 9 has no reason to wait for item 12:** the phone lead is going whatever the multi-machine design turns out to be.
+- **8, 23, 6 and 10 run beside the records migration** because each is small or edits few of the files the migration edits: the guard and the allow rules, tests and the config directory's lookup, how a failed lookup is read, and proposals.
+- **The state machine's spike ([SM 2](worker-state-machine.md#migration-plan)) runs early** because it changes no code, and it checks the Claude Code behaviour the design rests on before anything is built on it.
+- **The state machine goal, item 5 included, waits for the records migration:** its plan puts the goal after it, because the steps' checks read the records the migration writes.
+- **Item 5 is [SM 1](worker-state-machine.md#migration-plan), at the head of Phase B,** and no longer waits on item 13: crew can rebase, push and retarget with no agent call, so it needs none of the rest of the machine, and it saves money as soon as it ships. crew runs no checks after a clean rebase; CI on the PR runs them. The draft task `167-crew-does-clean-restacks` holds the brief.
+- **Item 7 now runs beside the machine's building, not beside the records migration, and comes before the driver ([SM 5](worker-state-machine.md#migration-plan)),** so the driver is built on its rules: every outside call has a time limit, and no lock is held across the network.
+- **[SM 3a to 8](worker-state-machine.md#migration-plan) go back to back** because until the cutover their code on `main` runs only in tests.
+- **Item 20 is taken in by [SM 7a and 9a](worker-state-machine.md#migration-plan):** each call's prompt carries its step's procedure, and the implementer's profile keeps what applies to every step.
+- **Items 13, 14 and 16 are each split.** The machine takes in or replaces their worker half, which is built in [SM 4 and 5](worker-state-machine.md#migration-plan) and settled at the cutover. What's left of each waits until after it, so it is done once, on the code the cutover leaves.
+- **What's left of item 16 comes first in Phase C, then item 17.** The cutover deletes much of the old worker path the e2e checks cover, so cutting the suite down earlier would port tests for code about to go. Item 17 still waits on item 16, so it can move every tick case in one pass: those cases only become Go tests once the tick calls its steps in-process.
+- **Items 19 and 18 come after the cutover:** 19 so that it trims `ARCHITECTURE.md` after [SM 9b](worker-state-machine.md#migration-plan) has rewritten it, and 18 so that its checks run on the new step prompts. Both rest on the Contract (item 4, done).
+- **[SM 11](worker-state-machine.md#migration-plan) comes after the cutover** because it groups costs from records that only the machine's calls write.
+- **The intakes for items 12 and 15 can happen at any time,** because an intake changes no code. The state machine covers much of item 15 for workers, so item 15 may shrink.
 
 ### The Contract convention (item 2's answer)
 
@@ -117,7 +133,7 @@ The report's two build items are items 22 and 23. Item 22 is built in two stacke
 
 ### Keeping the list true
 
-An item's state changes in the same PR that does the item's work, so this file on `main` never runs ahead of the code. A spike has no PR of its own, so its state is changed by the lead, in a small PR of its own, once the spike's report is in; that PR also adds the build items the report calls for. `CLAUDE.md` says the same under "When behaviour changes".
+An item's state changes in the same PR that does the item's work, so this file on `main` never runs ahead of the code. A done or answered item's row moves to [Done](#done). A row that names several SM items is done when the last one is. A spike has no PR of its own, so its state is changed by the lead, in a small PR of its own, once the spike's report is in; that PR also adds the build items the report calls for. `CLAUDE.md` says the same under "When behaviour changes".
 
 ## The findings
 
@@ -157,7 +173,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** A task's transition is applied once, so it either lands whole or not at all, and a session is on record before it starts.
 
-**Settled by** item 13. It waits on the records migration, which is rewriting the same code. The migration alone doesn't settle it: the problem is that there is no "apply these changes to the task once" operation, whatever the storage.
+**Settled by** item 13. The records migration alone doesn't settle it: the problem is that there is no "apply these changes to the task once" operation, whatever the storage.
 
 ### 3. Nothing times out and nothing says the tick is dead
 
@@ -196,7 +212,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** crew knows which role is calling, and a role can't clear its own gates; the guard and allow lists admit only what the docs say each role may do.
 
-**Settled by** two items. Item 8 is the configuration half and needs no role: the two files, the force-push rules and `crew evidence`'s inputs. It goes first. Item 15 is the authority half: it needs crew to know the role, which touches `checkTaskSet` and the commands the migration is editing, so it waits for the migration. Item 15 changes a claim `LEDGER.md` and `ARCHITECTURE.md` make ("`crew` can't tell a lead from a worker"), and updates both.
+**Settled by** two items. Item 8 is the configuration half and needs no role: the two files, the force-push rules and `crew evidence`'s inputs. Item 15 is the authority half: it needs crew to know the role, which touches `checkTaskSet`. Item 15 changes a claim `LEDGER.md` and `ARCHITECTURE.md` make ("`crew` can't tell a lead from a worker"), and updates both.
 
 ### 5. The host lease is to be replaced, not repaired
 
@@ -231,7 +247,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** The legal status transitions are stated once, in one place, and every command changes a status through it.
 
-**Settled by** item 14. It waits for the migration, which edits the same call sites. It must also fit two conventions in `CLAUDE.md`: "A status is a value of `Status` or `GoalStatus` in `ledger.go`; a Go test checks they match `LEDGER.md`" and "Front matter stays flat `key: value`". Neither is expected to change; if the design needs one to, that goes to the user first.
+**Settled by** item 14. It must fit two conventions in `CLAUDE.md`: "A status is a value of `Status` or `GoalStatus` in `ledger.go`; a Go test checks they match `LEDGER.md`" and "Front matter stays flat `key: value`". Neither is expected to change; if the design needs one to, that goes to the user first.
 
 ### 7. The tick runs crew's own commands as child processes and infers what they did
 
@@ -252,7 +268,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Against a stated convention.** `CLAUDE.md` says: "**`crew tick`** only runs other `crew` commands, each as a process of its own (`step`), so a refusal skips one step and not the rest. Give it new duties as `crew` commands first." That convention is to change. What it is for, one step's refusal not stopping the rest, has to be kept some other way, such as each step returning an error the tick records and carries on from. `ARCHITECTURE.md`'s `crew tick` section and its "Operations" part change with it.
 
-**Settled by** item 16, which waits for the migration and for the seam (item 22). Two open proposals overlap: that the tick should hear from each step and not re-read the ledger, and that each ledger file should be read once per command.
+**Settled by** item 16. Two open proposals overlap: that the tick should hear from each step and not re-read the ledger, and that each ledger file should be read once per command.
 
 ### 8. There is no seam for claude, gh, wt or codex
 
@@ -309,7 +325,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Against a stated convention.** `CLAUDE.md` says: "`crew restack` only starts a fresh worker on Sonnet with the rebase or retarget to run; it never resumes the worker's conversation." That is to change: the command does the clean case itself and starts a session when the rebase conflicts or the checks fail afterwards, and `ARCHITECTURE.md`'s "Stacked tasks" flow and the "Stacked tasks" and "Workflow: restack" sections of `implementer.md`, which `tests/guard.sh` checks agree with the restack note, change with it.
 
-**Settled by** item 5, which waits on the seam (item 22) and item 13; see "Why this order". An open proposal, "crew does clean restacks itself, and only conflicts start a session", is the same work, except that item 5 also keeps a session for checks that fail after a clean rebase.
+**Settled by** item 5. An open proposal, "crew does clean restacks itself, and only conflicts start a session", is the same work. crew runs no checks after a clean rebase: CI on the PR runs them.
 
 ### 11. Proposals have no triage
 
