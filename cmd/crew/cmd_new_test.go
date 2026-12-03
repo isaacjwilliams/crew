@@ -109,14 +109,17 @@ func prTask(t *testing.T) (testCrew, Task, string) {
 	return f, task, sha
 }
 
+// listShot is the line crew evidence prints for a screenshot it published.
+const listShot = "![list.png](https://github.com/o/evidence/blob/0a1b2c3/001-task/list.png?raw=true)"
+
 // recordAllEvidence records evidence on sha for each of evidenceCrew's three
-// criteria: the third, a user check, as not run.
+// criteria: the third, a user check, as not run, showing a published file.
 func recordAllEvidence(t *testing.T, f testCrew, sha, shows string) {
 	t.Helper()
 	for _, args := range [][]string{
 		{"1", "--on", sha, "--ran", shows},
 		{"2", "--on", sha, "--ran", shows},
-		{"3", "--on", sha, "--not-run", "It needs a browser.\nTo try: open the list."},
+		{"3", "--on", sha, "--not-run", "It needs a browser.\nTo try: open the list.\n" + listShot},
 	} {
 		if err := cmdRecordEvidence(f.Crew, append([]string{testTask}, args...)); err != nil {
 			t.Fatalf("record-evidence %q: %v", args, err)
@@ -142,7 +145,7 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	want := "Adds paging.\n\n## Risk\n\nMedium.\n\n## Evidence\n\n" +
 		item(1, "It pages.", sha, "   go test ./...: ok\n\n") +
 		item(2, "It sorts.", sha, "   go test ./...: ok\n\n") +
-		item(3, "User check: it looks right.", sha, "   Not run here: for the reviewer to check.\n\n   It needs a browser.\n   To try: open the list.\n")
+		item(3, "User check: it looks right.", sha, "   Not run here: for the reviewer to check.\n\n   It needs a browser.\n   To try: open the list.\n   "+listShot+"\n")
 	if got := f.fakes.gh.PRs[0].Body; got != want {
 		t.Errorf("PR body after hand-over =\n%s\nwant the worker's part, then the list from the records, in place of the worker's list:\n%s", got, want)
 	}
