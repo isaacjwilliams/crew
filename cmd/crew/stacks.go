@@ -326,6 +326,7 @@ type rebase struct {
 	baseSHA string // base_sha: the last of the parent's commits in the branch
 	newBase string // the branch the task belongs on now (effectiveBase)
 	parent  string // the parent's ID
+	task    string // the task's ID
 	branch  string // the task's branch
 	lease   string // where origin has the branch now; empty when it has none
 }
@@ -333,7 +334,7 @@ type rebase struct {
 // rebaseFor is t's rebase onto its parent, or why there's none to run. It's the
 // zero rebase when t's branch already holds its parent's latest commit.
 func (idx Branches) rebaseFor(t, parent Task, repo string) (rebase, error) {
-	r := rebase{reason: idx.restackReason(t, repo), newBase: idx.effectiveBase(t), parent: parent.ID(), branch: t.Branch()}
+	r := rebase{reason: idx.restackReason(t, repo), newBase: idx.effectiveBase(t), parent: parent.ID(), task: t.ID(), branch: t.Branch()}
 	if r.reason == "" {
 		return rebase{}, nil
 	}
@@ -347,8 +348,8 @@ func (idx Branches) rebaseFor(t, parent Task, repo string) (rebase, error) {
 		return rebase{}, fail("%s no longer contains %s's commits (base_sha %s), so it looks restacked already. If it is, record it with 'crew set %s base %s'", r.branch, r.parent, cut(r.baseSHA, 12), t.ID(), r.newBase)
 	}
 	// The push's lease is where origin has the branch now, so the push fails if
-	// anyone else moved it. A branch that was never pushed gets an empty lease,
-	// which tells git it must not exist on origin yet.
+	// anyone else moved it. A branch that was never pushed gets none, which tells
+	// crew force-push it must not exist on origin yet.
 	r.lease, _ = git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+r.branch+"^{commit}")
 	return r, nil
 }
@@ -357,8 +358,14 @@ func (idx Branches) rebaseFor(t, parent Task, repo string) (rebase, error) {
 // push the result. then is a clause that follows "then", such as
 // `follow your restack workflow`.
 func (r rebase) steps(then string) string {
-	return fmt.Sprintf("rebase your branch with `git fetch origin && git rebase --onto %s %s`, then %s. %s is origin/%s now; %s is the last of %s's commits in your branch. Push the result with `git push --force-with-lease=%s:%s origin %s`, exactly as written and as a command on its own.",
-		r.onto, r.baseSHA, then, r.onto, r.newBase, r.baseSHA, r.parent, r.branch, r.lease, r.branch)
+	return fmt.Sprintf("rebase your branch with `git fetch origin && git rebase --onto %s %s`, then %s. %s is origin/%s now; %s is the last of %s's commits in your branch. Push the result with `%s`, exactly as written and as a command on its own.",
+		r.onto, r.baseSHA, then, r.onto, r.newBase, r.baseSHA, r.parent, r.push())
+}
+
+// push is the command that pushes the rebased branch over origin's, with the
+// lease rebaseFor recorded.
+func (r rebase) push() string {
+	return strings.TrimSpace("crew force-push " + r.task + " " + r.lease)
 }
 
 // afterPush tells the worker of t what to run once it has pushed the rebase,

@@ -1109,8 +1109,8 @@ work() {  # worktree file — what a worker does: commit and push its branch
 }
 last_prompt() { grep -- "--resume" "$HOME/claude-calls.log" | tail -1; }
 restack_push() {  # worktree — runs the push the last restack note gives, as written
-  local cmd; read -ra cmd <<<"$(last_launch | grep -o 'git push --force-with-lease=[^`]*' | tail -1)"
-  (cd "$1" && "${cmd[@]}" -q 2>/dev/null)
+  local cmd; read -ra cmd <<<"$(last_launch | grep -o 'crew force-push [^`]*' | tail -1)"
+  (cd "$1" && "${cmd[@]}" >/dev/null 2>&1)
 }
 echo OPEN >"$HOME/gh-pr-state"
 F9=$(crew new "Season model" --branch season-model); fill "$F9"; crew ready 9 >/dev/null
@@ -1151,7 +1151,7 @@ crew set 10 effort medium
 setstate "done" null; L10=$(git rev-parse origin/agent/season-admin); s10=$(crew get 10 worker_session); crew restack 10 >/dev/null
 check "restack starts a fresh worker on Sonnet for the rebase, never resuming the worker's conversation" 'restacked 10 && [[ $(crew get 10 worker_session) != "$s10" ]]'
 check "a restack on a task with an effort starts as it would without, and records none" '[[ $(last_launch) != *--effort* && -z $(crew get 10 worker_effort) ]]'
-check "restack gives the worker a push with the branch's origin commit as the lease" '[[ $(last_launch) == *"\`git push --force-with-lease=agent/season-admin:$L10 origin agent/season-admin\`"* ]]'
+check "restack gives the worker a push with the branch's origin commit as the lease" '[[ $(last_launch) == *"\`crew force-push 010-season-admin $L10\`"* ]]'
 check "restack sends the worker the rebase, cut at the parent's old tip" '[[ $(last_launch) == *"git rebase --onto $T9b $T9\`"* && $(last_launch) != *"gh pr edit --base"* && $(crew get 10 status) == working ]]'
 check "a restack session is told to read only what its steps need, not the whole task file" \
   '[[ $(last_launch) == *"Don'"'"'t read the whole task file or review the branch first; read only what a step of your restack workflow needs."* && $(last_launch) != *"Read the whole task file"* ]]'
@@ -1881,7 +1881,7 @@ check "tick nudges a first run that went idle after its parent moved, in its own
   '[[ $out == *"$(tid "$FA"): its worker'"'"'s turn ended mid-task; nudged it"* && $(last_prompt) == *"$NUDGE"* && $(fresh_launches) == "$n" && $(restacks_of "$FA") == 0 ]] && runs_on "$FA" opus'
 out=$(crew hand-over "$FA" 2>&1); st=$?
 check "a first hand-over off the parent's latest commit is refused with the rebase onto it, the cut and the lease" \
-  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FA" base_sha)\`, then follow \"Stacked tasks\" in your instructions."*"\`git push --force-with-lease=agent/idle-child:$(git rev-parse origin/agent/idle-child) origin agent/idle-child\`"* && $out != *"base main"* && $(crew get "$FA" status) == working ]]'
+  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FA" base_sha)\`, then follow \"Stacked tasks\" in your instructions."*"\`crew force-push $(tid "$FA") $(git rev-parse origin/agent/idle-child)\`"* && $out != *"base main"* && $(crew get "$FA" status) == working ]]'
 bs=$(crew get "$FA" base_sha); run_given "$WTA" "$out"; out=$(crew hand-over "$FA" 2>&1); st=$?
 check "after the rebase, hand-over refuses the automated review that read the parent's old commits" \
   '((st == 1)) && [[ $out == *"automated review 1 $STALE: it read from $(cut -c1-12 <<<"$bs"), and your branch now leaves origin/agent/first-parent at $(tip first-parent | cut -c1-12). Run a pass of automated review, then hand over again"* && $(crew get "$FA" status) == working ]]'
@@ -1935,7 +1935,7 @@ WTL=$(crew get "$FL" worktree); work "$WTL" "$(tid "$FL").txt"; out=$(crew check
 check "check-base lets a first run whose branch holds its parent's latest commit carry on" '((st == 0)) && [[ $out == "nothing to move: carry on" ]]'
 work "$WTP" p5.txt; out=$(crew check-base "$FL" 2>&1); st=$?
 check "check-base gives a first run whose parent moved the rebase hand-over would give, and changes no status" \
-  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FL" base_sha)\`"*"\`git push --force-with-lease=agent/checking-child:$(git rev-parse origin/agent/checking-child) origin agent/checking-child\`"* && $(crew get "$FL" status) == working ]]'
+  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FL" base_sha)\`"*"\`crew force-push $(tid "$FL") $(git rev-parse origin/agent/checking-child)\`"* && $(crew get "$FL" status) == working ]]'
 run_given "$WTL" "$out"; crew check-base "$FL" >/dev/null && record_evidence "$FL"; crew set "$FL" pr https://github.com/isaac/webapp/pull/72; pr_body "$FL"
 work "$WTP" p6.txt; out=$(crew check-base "$FL" 2>&1); run_given "$WTL" "$out"; crew check-base "$FL" >/dev/null && review "$FL" 1
 check "with a check before its evidence and its review, it hands over after one review, on the parent's tip, with only its own commits" \
