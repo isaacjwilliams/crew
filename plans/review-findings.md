@@ -12,11 +12,11 @@ Read this file, then `CLAUDE.md` and `ARCHITECTURE.md`, before taking an item. K
 
 The twelve findings, described in full [below](#the-findings), and one addition, item 20: 1 a failed lookup reads as "nothing there"; 2 ledger writes aren't safe; 3 nothing times out; 4 crew has no notion of who is calling; 5 the host lease; 6 the status machine isn't written down; 7 the tick infers what its steps did; 8 no seam for claude, gh, wt and codex; 9 prompts have no behavioural test; 10 model sessions do deterministic work; 11 proposals have no triage; 12 `ARCHITECTURE.md` has drifted; the addition is that the implementer loads every procedure at start. Below, "the Contract" is the IMP-style list of numbered obligations for each component, each tied to the tests that prove it; "the seam" is the `tools` value that stands in for `claude`, `gh`, `wt` and `codex` in a Go test, which item 11 chose and item 22 builds (`git` stays real, on temp repos).
 
-This section gives the order of all of crew's planned work that is left: the records migration (goal 002, which moves crew's text-read facts onto the record store in `records.go`, begun in #119), the review items, and the worker state machine goal. The user approved the order on 2026-12-02.
+This section gives the order of all of crew's planned work that is left: the records migration (goal 002, which moves crew's text-read facts onto the record store in `records.go`, begun in #119), the review items, and the worker state machine goal. The records migration's own pieces are ordered in its goal, not here. The user approved the order on 2026-12-02.
 
-The worker state machine goal comes from [its own plan](worker-state-machine.md), and this plan takes it in as a group. Its items and their own order are listed only in [its migration plan](worker-state-machine.md#migration-plan). Here **SM** and a number names one of them, and **the cutover** is the one release, [SM 9a, 9b, 10a and 10b](worker-state-machine.md#migration-plan), that moves workers onto the machine. A row that names several of them is done when the last one is.
+The worker state machine goal comes from [its own plan](worker-state-machine.md), and this plan takes it in as a group. Its items and their own order are listed only in [its migration plan](worker-state-machine.md#migration-plan). Here **SM** and a number names one of them, and **the cutover** is the one release, [SM 9a, 9b, 10a and 10b](worker-state-machine.md#migration-plan), that moves workers onto the machine.
 
-The work is in three phases, and two intakes that can happen at any time. Within a phase, rows are in the order they are done, unless the phase says a row runs beside the others. Items keep their numbers, so the numbers don't give the order; an item added later takes the next number. A state is `to do`, `done`, or, for a spike, `answered`; a done or answered item's row moves to [Done](#done). Items marked **(needs intake)** have an objective that is itself a design question, so the user takes each through a high-effort intake session before any work on it starts: 12 (the multi-machine crew) and 15 (roles and authority). Items 2, 11 and 12 and [SM 2](worker-state-machine.md#migration-plan) are spikes: they open no PR, so see [Keeping the list true](#keeping-the-list-true). The "Settles" column names the findings an item answers; items 1 to 4 and 21 settle none, because they build what the rest relies on, and item 20 settles the addition, not a finding.
+The work is in three phases, and two intakes that can happen at any time. Within a phase, rows are in the order they are done, unless the phase says a row runs beside the others. Items keep their numbers, so the numbers don't give the order; an item added later takes the next number. A state is `to do`, `done`, or, for a spike, `answered`. Items marked **(needs intake)** have an objective that is itself a design question, so the user takes each through a high-effort intake session before any work on it starts: 12 (the multi-machine crew) and 15 (roles and authority). Items 2, 11 and 12 and [SM 2](worker-state-machine.md#migration-plan) are spikes: they open no PR, so see [Keeping the list true](#keeping-the-list-true). The "Settles" column names the findings an item answers; items 1 to 4 and 21 settle none, because they build what the rest relies on, item 20 settles the addition, not a finding, and the SM rows settle none by themselves.
 
 ### Phase A: now, beside the records migration
 
@@ -32,7 +32,7 @@ This phase waits on nothing. The records migration finishes beside it, with its 
 
 ### Phase B: once the records migration has finished
 
-This phase waits on the records migration's last release, v0.36.0. Item 7 runs beside the state machine's building, and [SM 12](worker-state-machine.md#migration-plan) any time after [SM 3c](worker-state-machine.md#migration-plan).
+This phase waits on the records migration's last release, v0.36.0. Item 7 runs beside the state machine's building, and [SM 12](worker-state-machine.md#migration-plan) any time after [SM 3c](worker-state-machine.md#migration-plan). Item 20 is no step of its own: it is done when the cutover is.
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
@@ -83,9 +83,9 @@ These wait on nothing. The build work each calls for is added to this list.
 
 - **8, 23, 6 and 10 run beside the records migration** because each is small or edits few of the files the migration edits: the guard and the allow rules, tests and the config directory's lookup, how a failed lookup is read, and proposals.
 - **The state machine's spike ([SM 2](worker-state-machine.md#migration-plan)) runs early** because it changes no code, and it checks the Claude Code behaviour the design rests on before anything is built on it.
-- **Building the state machine waits for the records migration,** because its steps' checks read the records the migration writes.
+- **The state machine goal, item 5 included, waits for the records migration:** its plan puts the goal after it, because the steps' checks read the records the migration writes.
 - **Item 5 is [SM 1](worker-state-machine.md#migration-plan), at the head of Phase B,** and no longer waits on item 13: crew can rebase, push and retarget with no agent call, so it needs none of the rest of the machine, and it saves money as soon as it ships. crew runs no checks after a clean rebase; CI on the PR runs them. The draft task `167-crew-does-clean-restacks` holds the brief.
-- **Item 7 comes before the driver ([SM 5](worker-state-machine.md#migration-plan)),** so the driver is built on its rules: every outside call has a time limit, and no lock is held across the network.
+- **Item 7 now runs beside the machine's building, not beside the records migration, and comes before the driver ([SM 5](worker-state-machine.md#migration-plan)),** so the driver is built on its rules: every outside call has a time limit, and no lock is held across the network.
 - **[SM 3a to 8](worker-state-machine.md#migration-plan) go back to back** because until the cutover their code on `main` runs only in tests.
 - **Item 20 is taken in by [SM 7a and 9a](worker-state-machine.md#migration-plan):** each call's prompt carries its step's procedure, and the implementer's profile keeps what applies to every step.
 - **Items 13, 14 and 16 are each split.** The machine takes in or replaces their worker half, which is built in [SM 4 and 5](worker-state-machine.md#migration-plan) and settled at the cutover. What's left of each waits until after it, so it is done once, on the code the cutover leaves.
@@ -133,7 +133,7 @@ The report's two build items are items 22 and 23. Item 22 is built in two stacke
 
 ### Keeping the list true
 
-An item's state changes in the same PR that does the item's work, so this file on `main` never runs ahead of the code. A spike has no PR of its own, so its state is changed by the lead, in a small PR of its own, once the spike's report is in; that PR also adds the build items the report calls for. `CLAUDE.md` says the same under "When behaviour changes".
+An item's state changes in the same PR that does the item's work, so this file on `main` never runs ahead of the code. A done or answered item's row moves to [Done](#done). A row that names several SM items is done when the last one is. A spike has no PR of its own, so its state is changed by the lead, in a small PR of its own, once the spike's report is in; that PR also adds the build items the report calls for. `CLAUDE.md` says the same under "When behaviour changes".
 
 ## The findings
 
