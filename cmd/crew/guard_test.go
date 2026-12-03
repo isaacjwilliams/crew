@@ -150,6 +150,33 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+// Contract: guard/G12
+// Contract: guard/G19
+func TestGuardKeepsTheLaunchSettingsForTheUser(t *testing.T) {
+	sb := t.TempDir()
+	home := filepath.Join(sb, "crew")
+	main, wt := newWorktree(t, sb)
+	os.MkdirAll(home+"/projects/p/tasks", 0o755)
+	for _, role := range []string{"lead", "worker", "gardener"} {
+		for _, f := range []string{"project.env", "local.env", "worker-settings.json", "Project.ENV", "LOCAL.env", "Worker-Settings.json"} {
+			path := home + "/projects/p/" + f
+			// The file tools name it as file_path (Edit, Write) or notebook_path
+			// (NotebookEdit).
+			for _, key := range []string{"file_path", "notebook_path"} {
+				input, _ := json.Marshal(map[string]any{"cwd": wt, "tool_input": map[string]string{key: path}})
+				err := (guard{role: role, home: home, projectDir: wt}).check(input)
+				if want := path + " sets how the project's sessions are launched, so only the user edits it. Ask them to make the change."; err == nil || err.Error() != want {
+					t.Errorf("%s editing %s as %s: %v; want it blocked, saying %q", role, f, key, err, want)
+				}
+			}
+		}
+		// A file of the same name in a task folder is ledger like any other.
+		if err := (guard{role: role, home: home, projectDir: wt}).check(hookInput(main, home+"/projects/p/tasks/project.env")); err != nil {
+			t.Errorf("%s editing a task folder's project.env was blocked: %v", role, err)
+		}
+	}
+}
+
 // Contract: guard/G5
 func TestGuardChecksNotebookPathAsFilePath(t *testing.T) {
 	sb := t.TempDir()
