@@ -1,6 +1,6 @@
 # Checks for crew on a Mac
 
-Nobody has run crew on a Mac. This is what crew assumes about macOS and hasn't seen there, each with how to check it, for the first day you have a Mac in front of you. The sections go in an order that works as one sitting. A few need a second machine, putting the Mac to sleep or a model session, and say so. If a check fails, that's a bug: tell your lead what you ran and what it printed. Tell it what passed too, so it can delete those entries in crew's own repo: an edit in your home can stop a later `crew upgrade`.
+Nobody has run crew on a Mac. This is what crew assumes about macOS and hasn't seen there, each with how to check it, for the first day you have a Mac in front of you. It's for whoever maintains crew, so "your lead" below is one that works on crew's repo. The sections go in an order that works as one sitting. A few need a second machine, putting the Mac to sleep or a model session, and say so. If a check fails, that's a bug: tell your lead what you ran and what it printed. Tell it what passed too, so it can delete those entries in crew's own repo: an edit in your home can stop a later `crew upgrade`.
 
 ## Before you start
 
