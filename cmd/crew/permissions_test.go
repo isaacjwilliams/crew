@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -76,7 +77,8 @@ func ruleMatches(rule, command string) bool {
 }
 
 // subcommands splits a command line where Claude Code does before it matches
-// rules: at &&, ||, ;, |, |&, & and newlines outside quotes.
+// rules: at &&, ||, ;, |, |&, & and newlines outside quotes. The & of a
+// redirect (&>, >&) splits nothing.
 func subcommands(line string) []string {
 	var out []string
 	var cur strings.Builder
@@ -90,6 +92,7 @@ func subcommands(line string) []string {
 			}
 		case ch == '\'' || ch == '"':
 			quote = ch
+		case ch == '&' && (i > 0 && line[i-1] == '>' || i+1 < len(line) && line[i+1] == '>'):
 		case strings.ContainsRune("&|;\n", rune(ch)):
 			out = append(out, strings.TrimSpace(cur.String()))
 			cur.Reset()
@@ -103,10 +106,40 @@ func subcommands(line string) []string {
 	return append(out, strings.TrimSpace(cur.String()))
 }
 
+// redirectTarget is the file a command's output redirect (>, >>, 2>, &>, >|)
+// writes outside quotes, or "" when it has none. A redirect to another file
+// descriptor (2>&1) or to /dev/null writes no file.
+func redirectTarget(command string) string {
+	quote := byte(0)
+	for i := 0; i < len(command); i++ {
+		ch := command[i]
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '\'' || ch == '"':
+			quote = ch
+		case ch == '>':
+			rest := strings.TrimLeft(command[i+1:], ">|")
+			if strings.HasPrefix(rest, "&") {
+				continue
+			}
+			target, _, _ := strings.Cut(strings.TrimSpace(rest), " ")
+			if target != os.DevNull {
+				return target
+			}
+		}
+	}
+	return ""
+}
+
 // permissionFor is what a session's rules decide for a command line: "denied by"
-// the deny rule any subcommand matches; else "allowed by" the allow rules,
-// when every subcommand matches one; else "no rule", which goes to the
-// classifier in auto mode and is denied where nobody answers prompts.
+// the deny rule any subcommand matches; else, for a subcommand that redirects
+// its output to a file, the check Claude Code runs on that file as an edit,
+// which no Bash rule answers; else "allowed by" the allow rules, when every
+// subcommand matches one; else "no rule", which goes to the classifier in auto
+// mode and is denied where nobody answers prompts.
 func permissionFor(perms *object, line string) string {
 	rules := func(k string) []string {
 		v, _ := perms.get(k)
@@ -122,6 +155,11 @@ func permissionFor(perms *object, line string) string {
 			if ruleMatches(r, sub) {
 				return "denied by " + r
 			}
+		}
+	}
+	for _, sub := range subcommands(line) {
+		if target := redirectTarget(sub); target != "" {
+			return "checked as an edit of " + target
 		}
 	}
 	var allowedBy []string
@@ -160,10 +198,25 @@ func TestRuleMatchesAsClaudeCodeDocumentsIt(t *testing.T) {
 			t.Errorf("%s matching %q = %v; want %v", c.rule, c.command, got, c.want)
 		}
 	}
-	got := subcommands("git log a | sort && echo 'x;y' ; head -3 |& wc\nls & pwd || true")
-	want := []string{"git log a", "sort", "echo 'x;y'", "head -3", "wc", "ls", "pwd", "true"}
+	got := subcommands("git log a | sort && echo 'x;y' ; head -3 |& wc\nls & pwd || true 2>&1 &>/tmp/x")
+	want := []string{"git log a", "sort", "echo 'x;y'", "head -3", "wc", "ls", "pwd", "true 2>&1 &>/tmp/x"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("subcommands = %q; want %q", got, want)
+	}
+	for command, want := range map[string]string{
+		"git log > ~/.bashrc":      "~/.bashrc",
+		"git log >>/tmp/x":         "/tmp/x",
+		"git log 2> /tmp/x":        "/tmp/x",
+		"git log &>/tmp/x":         "/tmp/x",
+		"git log >| /tmp/x":        "/tmp/x",
+		"git log 2>&1":             "",
+		"git log 2>/dev/null":      "",
+		"git log --format='a>b'":   "",
+		"git grep -e '>' -- x.txt": "",
+	} {
+		if got := redirectTarget(command); got != want {
+			t.Errorf("redirectTarget(%q) = %q; want %q", command, got, want)
+		}
 	}
 }
 
@@ -195,6 +248,11 @@ func TestNoSessionAllowsAForcePushToAnotherRefOrAWriteOrAProgram(t *testing.T) {
 		"git grep -Osh x",
 		"git grep --open-files-in-pager=sh x",
 		"git fetch --upload-pack='sh -c x' origin",
+		// An allowed command that redirects its output: Claude Code checks the
+		// file as an edit, which no Bash rule approves.
+		"git log --oneline > ~/.bashrc",
+		"head -3 f >/tmp/x",
+		"git diff 2>>/tmp/x",
 	} {
 		for _, s := range []string{"lead", "goal lead", "worker", "gardener", "observe"} {
 			v := permissionFor(sessions[s], line)
