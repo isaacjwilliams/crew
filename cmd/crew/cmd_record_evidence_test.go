@@ -282,9 +282,9 @@ func TestHandOverChecksThePRBodysEvidence(t *testing.T) {
 	}
 }
 
-// proseEvidence is a task whose evidence is typed under ## Evidence, for
+// typedEvidence is a task whose evidence is typed under ## Evidence, for
 // people to read: crew decides nothing from it.
-const proseEvidence = "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n" +
+const typedEvidence = "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n" +
 	"### 1. It pages (on abc1234)\n```\n$ go test\n  ## not a heading\nok\n```\n\nIt ran.\n\n" +
 	"### Security review\nNothing found.\n\n## Log\n- x\n"
 
@@ -292,15 +292,15 @@ const proseEvidence = "# A\n\n## Evidence\n<!-- One entry for each criterion. --
 // above it the evidence and security review recorded through crew: each
 // criterion's newest record, and the newest review.
 func TestShownTaskEvidence(t *testing.T) {
-	task := learnTask(t, proseEvidence)
-	if got, _ := shownTask(task.Path); got != proseEvidence {
+	task := learnTask(t, typedEvidence)
+	if got, _ := shownTask(task.Path); got != typedEvidence {
 		t.Errorf("shownTask of a task with prose evidence =\n%s\nwant the file as it is", got)
 	}
 
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	sha := strings.Repeat("abc1234", 5) + "abcde"
 	criteria := "## Acceptance criteria\n- It pages.\n  Check: go test.\n- User check: it looks right.\n\n"
-	task = learnTask(t, "# A\n\n"+criteria+strings.TrimPrefix(proseEvidence, "# A\n\n"))
+	task = learnTask(t, "# A\n\n"+criteria+strings.TrimPrefix(typedEvidence, "# A\n\n"))
 	for _, r := range []Record{
 		{ID: "aaaaaaaa", At: at, By: "crew record-evidence", Payload: &CriterionEvidence{Criterion: 1, Commit: sha, Ran: true, Shows: "go test: FAIL"}},
 		{ID: "bbbbbbbb", At: at, By: "crew record-evidence", Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Shows: "It needs a browser.\nTo try: open the list."}},
@@ -317,7 +317,7 @@ func TestShownTaskEvidence(t *testing.T) {
 		"### 2. User check: it looks right. (on abc1234abc12)\nNot run; recorded 2026-11-25 10:00 by crew record-evidence:\nIt needs a browser.\nTo try: open the list.\n\n" +
 		"### 3. (a criterion the brief no longer has) (on abc1234abc12)\nRan; recorded 2026-11-25 10:00 by crew record-evidence:\nok\n\n" +
 		"### Security review\nRecorded 2026-11-25 10:00 by crew record-security-review:\nNothing found.\n\n" +
-		strings.TrimPrefix(proseEvidence, "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n")
+		strings.TrimPrefix(typedEvidence, "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n")
 	if got, _ := shownTask(task.Path); got != want {
 		t.Errorf("shownTask of a task with evidence records =\n%s\nwant\n%s", got, want)
 	}

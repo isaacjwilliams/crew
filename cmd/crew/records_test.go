@@ -2124,14 +2124,14 @@ func evidenceTask(t *testing.T, evidence string) Task {
 }
 
 // evidenceDifferences says where the task's evidence and security review
-// records differ from what main's crew reads from its ## Evidence (Task.Evidence,
-// notRunSign, SecurityReviewed), for the acceptance criteria it has: each
+// records differ from what main's crew reads from its ## Evidence (proseEvidence,
+// notRunSign, proseSecurityReview), for the acceptance criteria it has: each
 // criterion's commit (the record's in full, as repo has the short one), whether
 // it ran, and its text, and the security review's. An entry that names no
 // commit has no record, as hand-over refused it as if it had none.
 func evidenceDifferences(task Task, repo string, records []Record) []string {
 	var diffs []string
-	main := task.Evidence().Within(len(task.AcceptanceCriteria()))
+	main := proseEvidence(task).Within(len(task.AcceptanceCriteria()))
 	recorded := recordedEvidence(records)
 	for _, n := range slices.Sorted(maps.Keys(recorded)) {
 		if main[n].Commit == "" {
@@ -2154,10 +2154,10 @@ func evidenceDifferences(task Task, repo string, records []Record) []string {
 		}
 	}
 	review, recordedReview := securityReviewRecord(records)
-	entry, reviewed := task.securityReviewEntry()
+	entry, reviewed := proseSecurityReview(task)
 	switch {
-	case recordedReview != task.SecurityReviewed():
-		diffs = append(diffs, fmt.Sprintf("a security review is recorded: %v; main reads one: %v", recordedReview, task.SecurityReviewed()))
+	case recordedReview != reviewed:
+		diffs = append(diffs, fmt.Sprintf("a security review is recorded: %v; main reads one: %v", recordedReview, reviewed))
 	case reviewed && review.SecurityReview().Findings != strings.TrimSpace(entry.body()):
 		diffs = append(diffs, fmt.Sprintf("the security review records %q; main reads %q", review.SecurityReview().Findings, entry.body()))
 	}

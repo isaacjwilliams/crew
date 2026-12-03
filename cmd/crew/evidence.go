@@ -1,8 +1,10 @@
 package main
 
-// A task's acceptance criteria and the evidence for them, as its ## Evidence
-// and its PR body give it, with the security review a high-risk task records
-// there.
+// A task's acceptance criteria, and the evidence for them a PR body gives:
+// the commit each item names, which crew hand-over checks against the branch.
+// The evidence recorded through crew is read in cmd_record_evidence.go, and
+// the prose a task's ## Evidence held before records only by crew migrate
+// (migrate_evidence.go).
 
 import (
 	"fmt"
@@ -27,8 +29,9 @@ func (t Task) AcceptanceCriteria() []string {
 	return criteria
 }
 
-// Evidence is what one place the user reads, the task's ## Evidence or its PR
-// body's, shows for each acceptance criterion, by its number.
+// Evidence is what one place shows for each acceptance criterion, by its
+// number: the evidence recorded through crew, a PR body's, or the prose under a
+// task's ## Evidence that crew migrate reads.
 type Evidence map[int]EvidenceItem
 
 // EvidenceItem is one criterion's evidence: the commit it names as the one it
@@ -106,68 +109,6 @@ func (e Evidence) Naming(commits map[string]bool) string {
 	return strings.Join(items, ", ")
 }
 
-// NotRun is the items, other than the user's checks, whose words say their
-// check wasn't run, each as "<n> ('<the words>')", in order, or "" when there
-// are none.
-func (e Evidence) NotRun(userChecks map[int]bool) string {
-	var items []string
-	for _, n := range slices.Sorted(maps.Keys(e)) {
-		if sign := notRunSign(e[n].Text); sign != "" && !userChecks[n] {
-			items = append(items, fmt.Sprintf("%d ('%s')", n, sign))
-		}
-	}
-	return strings.Join(items, ", ")
-}
-
-// notRunWords are the words with which evidence leaves its check undone, or
-// to someone else: "Not done. To try: …", "Only the user can check this", "I
-// can't run a real session", "Live check for Isaac". Tuned on every entry of
-// the ledgers' merged tasks: none that ran its check uses them. They are broad
-// on purpose, a capitalized word counting as a name: a false match refuses the
-// hand-over and names the words, so the worker can reword what it ran, while a
-// missed one would reach the user unchecked.
-var notRunWords = regexp.MustCompile(`(?i)\b(` +
-	`to try|not done|not run|(was|is)n['’]t run|no \w+ was possible|` +
-	`(can['’]t|cannot|couldn['’]t|could not) (run|check|make (this|that|the) check)|` +
-	`(couldn['’]t|could not) be (run|read|checked)|` +
-	`(user|lead) check|check for ` + someone + `|` +
-	`only ` + someone + ` can (run|check|make|try)|` +
-	`for ` + someone + ` (only|to (try|check|run))` +
-	`)\b`)
-
-// someone is who a check can be left to: the user, the lead, "you" in a PR
-// body, or someone named, which is any capitalized word.
-const someone = `(the user|the lead|you|(?-i:[A-Z])\w*)`
-
-// inlineCode is a code span, such as `go test ./...`.
-var inlineCode = regexp.MustCompile("`[^`]*`")
-
-// notRunSign is the first of the notRunWords in text's prose, or "". What's
-// in fenced blocks and code spans is output and commands, not what the worker
-// says about the check. The prose is read as single-spaced words, so a phrase
-// wrapped onto an indented line still matches.
-func notRunSign(text string) string {
-	var prose []string
-	for l, fenced := range markdownLines(text) {
-		if !fenced {
-			prose = append(prose, strings.Fields(inlineCode.ReplaceAllString(l, ""))...)
-		}
-	}
-	return notRunWords.FindString(strings.Join(prose, " "))
-}
-
-// Evidence is the task's evidence: for criterion n, a "### n. …" entry under
-// ## Evidence (evidenceEntries), whose heading names the commit it ran on.
-func (t Task) Evidence() Evidence {
-	e := Evidence{}
-	for _, entry := range t.evidenceEntries() {
-		if n, rest := itemNumber(strings.TrimPrefix(entry.heading, "### ")); n > 0 {
-			e[n] = evidenceItem(rest, entry.body())
-		}
-	}
-	return e
-}
-
 // PREvidence is the evidence in a PR's body: for criterion n, a top-level
 // "n. …" item under its ## Evidence that names the commit it ran on, as
 // templates/pr-body.md has them, and the lines under it, up to the next item.
@@ -205,13 +146,6 @@ func splitEntries(text string, starts func(string) bool) []evidenceEntry {
 	return entries
 }
 
-// evidenceEntries is each "### " entry under ## Evidence that has something
-// under it.
-func (t Task) evidenceEntries() []evidenceEntry {
-	entries := splitEntries(t.Section(evidenceHeading), func(l string) bool { return strings.HasPrefix(l, "### ") })
-	return slices.DeleteFunc(entries, func(e evidenceEntry) bool { return len(e.lines) == 0 })
-}
-
 // markdownLines yields each line of text, and whether it's inside a fenced
 // block: after the line that opens one, up to and including the line that
 // closes it. A fence may be indented, as one in a list item is.
@@ -247,29 +181,11 @@ func fenceOpening(l string) string {
 }
 
 const (
-	// evidenceHeading heads the section where a task's worker shows that the
-	// change works.
+	// evidenceHeading heads the section that shows a task's change works: in
+	// crew show, which prints its records there, and in its PR body.
 	evidenceHeading = "## Evidence"
-	// securityReview heads the entry under ## Evidence that records a high-risk
-	// task's security review: what it found and what the worker did about it.
+	// securityReview heads the entry under ## Evidence where crew show prints a
+	// high-risk task's security review: what it found and what the worker did
+	// about it.
 	securityReview = "### Security review"
 )
-
-// SecurityReviewed: ## Evidence has a securityReview entry with something under
-// it, which a high-risk task needs before its hand-over. The entry isn't
-// numbered, so it's no criterion's evidence.
-func (t Task) SecurityReviewed() bool {
-	_, ok := t.securityReviewEntry()
-	return ok
-}
-
-// securityReviewEntry is the last securityReview entry under ## Evidence with
-// something under it, if there is one.
-func (t Task) securityReviewEntry() (entry evidenceEntry, ok bool) {
-	for _, e := range t.evidenceEntries() {
-		if e.heading == securityReview {
-			entry, ok = e, true
-		}
-	}
-	return entry, ok
-}
