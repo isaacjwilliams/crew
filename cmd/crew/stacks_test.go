@@ -96,6 +96,34 @@ func TestRetargetIsNotARestack(t *testing.T) {
 	}
 }
 
+// A restack's push names where origin has the branch as its lease, so the push
+// fails if anyone moved it since; a branch origin doesn't have gets no lease.
+func TestRebasePushLeasesOriginsBranch(t *testing.T) {
+	repo := stackRepo(t, "agent/parent", "agent/child")
+	first := gitOut(t, repo, "rev-parse", "HEAD")
+	dir := t.TempDir()
+	parent := stackTask(t, dir, "001-parent", "status: pr-open", "base: main", "branch: agent/parent")
+	child := stackTask(t, dir, "002-child", "status: working", "base: agent/parent", "branch: agent/child", "base_sha: "+first)
+	runIn(t, repo, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "more")
+	runIn(t, repo, "git", "update-ref", "refs/remotes/origin/agent/parent", "HEAD")
+	idx := (&Crew{Home: dir}).branches("p")
+
+	r, err := idx.rebaseFor(child, parent, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.push(), "crew force-push 002-child "+first; got != want {
+		t.Errorf("push = %q; want %q", got, want)
+	}
+	runIn(t, repo, "git", "update-ref", "-d", "refs/remotes/origin/agent/child")
+	if r, err = idx.rebaseFor(child, parent, repo); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.push(), "crew force-push 002-child"; got != want {
+		t.Errorf("push for a branch origin doesn't have = %q; want %q", got, want)
+	}
+}
+
 // Once a parent merges, a PR belongs on what the parent merged into. GitHub moves
 // it there itself when it deletes the parent's branch, and a clone that fetched
 // without pruning still has that branch: no retarget back to it.
