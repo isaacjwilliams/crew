@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -591,7 +592,8 @@ func (m evidenceMoved) add(o evidenceMoved) evidenceMoved {
 // as run unless notRunSign reads it as not run. An entry that names no commit
 // stays prose only: hand-over refused it, as it refuses a criterion with no
 // evidence. So does one whose commit repo doesn't have: hand-over couldn't
-// check it either.
+// check it either. A repo git can't read fails, so the project stays
+// unmigrated until it's mended.
 //
 // The last ### Security review entry with something under it is the task's
 // security review. It's dated at the task's first hand-over, or now for a task
@@ -628,10 +630,18 @@ func migrateEvidence(t Task, repo string) (evidenceMoved, error) {
 		if _, ok := recorded[n]; ok || item.Commit == "" {
 			continue
 		}
-		commit, _ := git(repo, "rev-parse", "--verify", "--quiet", item.Commit+"^{commit}")
-		if commit == "" {
+		commit, err := git(repo, "rev-parse", "--verify", "--quiet", item.Commit+"^{commit}")
+		// With --verify --quiet, git exits 1 for a commit repo doesn't have,
+		// and with another status when it can't look in repo at all.
+		exit, exited := errors.AsType[*exec.ExitError](err)
+		switch {
+		case exited && exit.ExitCode() == 1:
 			moved.notInClone++
 			continue
+		case exited:
+			return moved, fail("can't look up %s in %s: %s", item.Commit, repo, strings.TrimSpace(string(exit.Stderr)))
+		case err != nil:
+			return moved, err
 		}
 		add(&CriterionEvidence{Criterion: n, Commit: commit, Ran: notRunSign(item.Text) == "", Shows: strings.TrimSpace(item.Text)}, time.Time{})
 		moved.criteria++
