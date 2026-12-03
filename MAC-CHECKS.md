@@ -287,6 +287,8 @@ The design finds what a `claude -p` call started in three ways:
 
 You need `bash`, `perl`, `python3`, `lsof`, `ps`, `pgrep`, and `claude` logged in. It starts one real Haiku session: about a minute, and under a cent. Save this as `l11-l16.sh` and run `bash l11-l16.sh`.
 
+The script finds processes by their command lines, across the whole machine. Before you start, check that `pgrep -fl 'claude -p --input-format stream-json|mcp.py|tail -f /dev/null'` prints nothing: whatever it lists would end up in the results.
+
 It starts `claude` with the marker set, in a process group of its own, and holds its input open through a named pipe. A small MCP server shows whether MCP servers get the marker too. The prompt then has the agent leave `tail` processes behind in three ways, each under an `sh` named `l16-…` (the `; true` keeps that `sh` alive). `PS_ENV` is the `ps` option that shows environments, `-E` on a Mac, so leave it alone.
 
 ```bash
@@ -345,4 +347,4 @@ What answers each:
 - **L11 passes** if the line under "L11" is the temp directory (`/private/tmp/l11-l16.XXXX`), not `/`, though step 2 of the prompt ran `cd /`. It fails if it prints `/`.
 - **L16's marker passes** if every line says `marker=yes`: `claude`, `mcp.py`, and the `sh` and `tail` of `l16-fg`, `l16-bg` and `l16-setsid`. A `marker=no` means a stop can't find that process by the marker, leaving only the working-directory look.
 - **L16's group passes** only if the `l16-fg` and `l16-bg` lines show `claude`'s pgid. Expect it to fail: on Linux, Claude Code gave every Bash command a session and group of its own, so only `claude` and `mcp.py` shared the group. The marker then covers it. Without the marker, the working-directory look finds what stayed in the worktree, but not the `setsid` process in `/`.
-- If the script waits more than a minute without printing, `run.jsonl` in its temp directory (`ls -d /tmp/l11-l16.*`) shows what the agent did instead. Stop it with Ctrl-C, then `pkill -f l16-` and `pkill -f 'claude -p --input-format stream-json'`.
+- If the script waits more than a minute without printing, `run.jsonl` in its temp directory (`ls -d /tmp/l11-l16.*`) shows what the agent did instead. Stop it with Ctrl-C, then `pkill -f l16-` and `pkill -f 'mcp-config /tmp/l11-l16'`, which ends the script's `claude` and no other. Then kill any `tail` that `pgrep -fl 'tail -f /dev/null'` still lists.
