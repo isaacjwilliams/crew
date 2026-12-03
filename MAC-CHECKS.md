@@ -1,6 +1,6 @@
 # Checks for crew on a Mac
 
-Nobody has run crew on a Mac. This is what crew assumes about macOS and hasn't seen there, each with how to check it, for the first day you have a Mac in front of you. The sections go in an order that works as one sitting. A few need a second machine, putting the Mac to sleep or a model session, and say so. If a check fails, that's a bug: tell your lead what you ran and what it printed. Delete the entries that pass.
+Nobody has run crew on a Mac. This is what crew assumes about macOS and hasn't seen there, each with how to check it, for the first day you have a Mac in front of you. The sections go in an order that works as one sitting. A few need a second machine, putting the Mac to sleep or a model session, and say so. If a check fails, that's a bug: tell your lead what you ran and what it printed. Tell it what passed too, so it can delete those entries in crew's own repo: an edit in your home can stop a later `crew upgrade`.
 
 ## Before you start
 
@@ -255,16 +255,16 @@ The log ends `stood down: crew sessions stopped, home reset to origin, services 
 
 ## Applying once the worker state machine's Mac code lands
 
-[The worker state machine](plans/worker-state-machine.md) sketches how crew will find a call's processes on a Mac. These check what that rests on. You can run them now; what they decide applies once that code lands. They're L11, L16 and the socket path limit in that plan: have your lead write what you find there before you delete an entry.
+[The worker state machine](plans/worker-state-machine.md) sketches how crew will find a call's processes on a Mac. These check what that rests on. You can run them now; what they decide applies once that code lands. They're L11, L16 and the socket path limit in that plan: have your lead write what you find there when it deletes the entry.
 
 ### The length of a socket's path
 
-The design assumes a Mac limits a Unix socket's path to 104 bytes, so a longer one needs a short name under `$TMPDIR`.
+The design assumes a Mac limits a Unix socket's path to 104 bytes, so a longer one needs a short name under `$TMPDIR`. Go, which crew is written in, keeps one of those bytes for a closing zero, so its limit is 103.
 
 ```sh
 python3 - <<'EOF'
 import os, socket
-for n in (103, 105):
+for n in (103, 104):
     path = "/tmp/" + "s" * (n - 5)
     try:
         socket.socket(socket.AF_UNIX).bind(path)
@@ -275,7 +275,7 @@ for n in (103, 105):
 EOF
 ```
 
-**Pass:** 103 binds, and 105 is refused as too long.
+**Pass:** 103 binds, and 104 is refused as too long.
 
 ### Finding a call's processes (L11 and L16)
 
