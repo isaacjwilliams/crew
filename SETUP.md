@@ -106,7 +106,7 @@ Options:
 
 ### On a Mac
 
-The crew runs the same way on a Mac, with these differences:
+The crew runs the same way on a Mac, with these differences. [MAC-CHECKS.md](MAC-CHECKS.md) says what to check the first time you run it on one.
 
 - **The services are launchd jobs** (LaunchAgents), not systemd units: `crew-tick` and `crew-gardener`, in `~/Library/LaunchAgents/`. `launchctl print gui/$(id -u)/crew-tick` shows one. They write their output to `~/crew/logs/crew-tick.log` and `crew-gardener.log`.
 - **They run only while you're logged in, and not while the Mac sleeps.** macOS has no `enable-linger`. Ticks missed during sleep become one when it wakes, and a gardener run missed then happens on waking.
@@ -470,7 +470,7 @@ A screenshot never goes on the task branch, where it would sit in your repo's hi
 EVIDENCE_REPO="git@github.com:your-org/pr_evidence.git"
 ```
 
-A worker publishes its screenshots, and any other file a reviewer should open, with `crew evidence <task> <file>...`. crew commits them under a folder named for the task on the repo's default branch, pushes, and prints a Markdown line for each, which the worker puts in the PR's Evidence:
+A worker publishes its screenshots, and any other file a reviewer should open, with `crew evidence <task> <file>...`, after saving them in `/tmp/crew-evidence/<project>/<task>/`. crew publishes nothing from anywhere else, a symlink that leads elsewhere included, and only for a task in flight. It commits them under a folder named for the task on the repo's default branch, pushes, and prints a Markdown line for each, which the worker puts in the PR's Evidence:
 
 ```
 ![search-filters.png](https://github.com/your-org/pr_evidence/blob/<commit>/012-saved-search-filters/search-filters.png?raw=true)
@@ -740,7 +740,7 @@ journalctl --user -u crew-gardener    # run history; full logs in ~/crew/logs/
 tail ~/crew/logs/crew-gardener.log    # on a Mac
 ```
 
-If your `origin` uses SSH with a passphrase-protected key, the Linux timer won't have your ssh-agent. (A Mac's jobs run in your login session, so they should reach it; that's still to be checked live.) The gardener then warns and reviews your last-fetched `origin/<default>`. Either live with that, or use an HTTPS remote with `gh auth setup-git`.
+If your `origin` uses SSH with a passphrase-protected key, the Linux timer won't have your ssh-agent. (A Mac's jobs run in your login session, so they should reach it. [MAC-CHECKS.md](MAC-CHECKS.md) says how to check.) The gardener then warns and reviews your last-fetched `origin/<default>`. Either live with that, or use an HTTPS remote with `gh auth setup-git`.
 
 Proposals aren't only the gardener's. They hold any idea worth keeping that isn't ready to be a task, so it doesn't sit in `crew status` as a draft. Tell the lead "keep this for later: …" and it writes one down; workers do the same with the follow-ups they find. When you ask for one of those follow-ups in the worker's PR, it closes the proposal once the work is done. `crew proposals` shows who wrote each one and, when it's set, what would make it worth acting on; `crew show proposal <id>` prints one. The lead mentions an open proposal when you start a task it touches.
 
@@ -776,9 +776,11 @@ The crew enforces **where agents edit files** mechanically. For shell commands i
 | Workers only change files in their own worktree (plus the ledger, temp dirs and tool caches) | `crew-guard` blocks Edit/Write anywhere else, for the worker and any subagent it spawns (the hook is in both `implementer.md` and `worker-settings.json`). Shell commands aren't confined: the implementer's instructions set the same limit, and auto mode's classifier stops risky commands |
 | The gardener, the misses agent and `crew observe` don't change your code | They run only the read-only commands in `gardener-settings.json` and `readonly-settings.json` (they may also read task files and memory suggestions with `crew show task` and `crew show memory-suggestions`, and suggest project memory with `crew remember`); anything else is denied without a prompt. `crew-guard` keeps the gardener's edits to the ledger |
 | Only you change a project's MCP servers | `crew-guard` blocks every agent's Edit/Write of a project's `mcp.json` and `mcp.local.json`, the lead's included: every lead starts those servers without asking |
+| Only you change how a project's sessions are launched | `crew-guard` blocks every agent's Edit/Write of a project's `project.env`, `local.env` and `worker-settings.json`, the lead's included: they set the sessions' permission mode and the commands they may run unseen |
 | Only the lead writes a project's memory, when you approve | `crew-guard` blocks workers' and the gardener's Edit/Write of `memory.md`; they suggest with `crew remember`. A goal lead shares the lead's guard role, so for it this is an instruction |
 | The lead only edits the ledger | `crew-guard` on Edit/Write, for the lead and its subagents. Its shell commands run in auto mode (`LEAD_PERMISSION_MODE`) |
-| On GitHub, workers only push their own branch (`--force-with-lease` allowed, with the commit it expects named), open PRs, edit them, post an automated-review summary on each for every pass of automated review, mark it ready after its first hand-over, and publish evidence files for their own task to the project's evidence repo with `crew evidence` | The implementer's instructions, in a bold "On GitHub, you may do exactly this" section. `deny` rules in `config/worker-settings.json` catch `gh pr merge/close/review` and `git push --force`/`-f` |
+| On GitHub, workers only push their own branch (and force-push it after a rebase with `crew force-push`, which pushes only the task's branch, only while origin has it at the commit named), open PRs, edit them, post an automated-review summary on each for every pass of automated review, mark it ready after its first hand-over, and publish evidence files for their own task to the project's evidence repo with `crew evidence` | The implementer's instructions, in a bold "On GitHub, you may do exactly this" section. `deny` rules in `config/worker-settings.json` catch `gh pr merge/close/review` and `git push --force`/`-f`/`--force-with-lease` |
+| Workers publish only what they saved as evidence | `crew evidence` takes files only from `/tmp/crew-evidence/<project>/<task>/`, symlinks resolved, and only for a task in flight. A worker that copies a file there can still publish it |
 | Codex only reads when it reviews | `crew codex` runs Codex every time with the read-only sandbox and approvals off, and none of the MCP servers your Codex config declares, fixed in code. A `deny` rule in `config/worker-settings.json` catches workers running `codex` directly |
 | Nobody but you merges, approves, or closes PRs | Agent instructions and those `deny` rules. Branch protection, if you can turn it on, makes it impossible |
 | Goal leads only edit the ledger, and never dispatch | `crew-guard` on Edit/Write, as for the lead. Their dispatches go through `crew tick`, which runs `crew dispatch` |

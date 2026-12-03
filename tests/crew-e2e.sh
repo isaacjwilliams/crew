@@ -915,30 +915,34 @@ check "review-summary refuses an empty file" '! crew review-summary 1 "$HOME/sum
 
 # crew evidence: a task's screenshots go to its project's evidence repo, one folder per task.
 # The repo is named the way it is on GitHub, and git takes that URL to a bare repo here.
+# Workers save the files in their task's evidence folder, which the tests' build of crew keeps under EVIDENCE_TEMP.
 T1=$(basename "$F1" .md); T2=$(basename "$F2" .md); EV=$SB/evidence.git
-printf 'PNG' >"$SB/shot.png"; echo "what I ran" >"$SB/notes.txt"
-out=$(crew evidence 1 "$SB/shot.png" 2>&1); st=$?
+E1=$EVIDENCE_TEMP/crew-evidence/$P/$T1; E2=$EVIDENCE_TEMP/crew-evidence/$P/$T2; mkdir -p "$E1" "$E2"
+printf 'PNG' >"$E1/shot.png"; echo "what I ran" >"$E1/notes.txt"
+out=$(crew evidence 1 "$E1/shot.png" 2>&1); st=$?
 check "without EVIDENCE_REPO, crew evidence refuses, naming the setting, and makes no clone" \
   '((st == 1)) && [[ $out == *"set EVIDENCE_REPO in its project.env"* && ! -e $HOME/agent-work/$P/_evidence ]]'
 git init -q --bare "$EV" && git clone -q "$EV" "$SB/evidence-seed" 2>/dev/null
 (cd "$SB/evidence-seed" && echo "# Evidence" >README.md && git add -A && git commit -qm init && git push -q origin main)
 git config --global url."$EV".insteadOf git@github.com:owner/name.git
 echo 'EVIDENCE_REPO="git@github.com:owner/name.git"' >>"$PE"
-out=$(crew evidence 1 "$SB/shot.png" "$SB/missing.png" 2>&1); st=$?
-check "crew evidence refuses a file that isn't there, and publishes nothing" '((st == 1)) && [[ $out == *"$SB/missing.png isn'"'"'t a file"* && $(git --git-dir="$EV" rev-list --count main) == 1 ]]'
-out=$(crew evidence 1 "$SB/shot.png" "$SB/notes.txt"); st=$?; sha=$(git --git-dir="$EV" rev-parse main)
+out=$(crew evidence 1 "$E1/shot.png" "$E1/missing.png" 2>&1); st=$?
+check "crew evidence refuses a file that isn't there, and publishes nothing" '((st == 1)) && [[ $out == *"$E1/missing.png isn'"'"'t a file"* && $(git --git-dir="$EV" rev-list --count main) == 1 ]]'
+out=$(crew evidence 1 "$E1/shot.png" "$E1/notes.txt"); st=$?; sha=$(git --git-dir="$EV" rev-parse main)
 check "crew evidence commits the files under the task's folder on the evidence repo's default branch, in one commit, and pushes it" \
   '((st == 0)) && [[ $(git --git-dir="$EV" rev-list --count main) == 2 && $(git --git-dir="$EV" log -1 --format=%s main) == "$T1: shot.png, notes.txt" &&
     $(git --git-dir="$EV" show --format= --name-only main | sort | paste -sd " ") == "$T1/notes.txt $T1/shot.png" ]]'
 want="![shot.png](https://github.com/owner/name/blob/$sha/$T1/shot.png?raw=true)"$'\n'"[notes.txt](https://github.com/owner/name/blob/$sha/$T1/notes.txt)"
 check "and prints a Markdown line for each, pinned to that commit: an image shown inline, another file linked" '[[ $out == "$want" ]]'
 touch "$HOME/agent-work/$P/_evidence/.git/kept"   # marks this clone, to tell it from a fresh one
-out=$(crew evidence 1 "$SB/shot.png")
+out=$(crew evidence 1 "$E1/shot.png")
 check "a second publish to the same EVIDENCE_REPO fetches into the clone it has, rather than cloning again" '[[ -e $HOME/agent-work/$P/_evidence/.git/kept ]]'
 check "publishing the same file again makes no commit, and links to the commit that has it" \
   '[[ $(git --git-dir="$EV" rev-list --count main) == 2 && $out == "![shot.png](https://github.com/owner/name/blob/$sha/$T1/shot.png?raw=true)" ]]'
-printf 'A' >"$SB/a.png"; printf 'B' >"$SB/b.png"
-crew evidence 1 "$SB/a.png" >"$SB/ev1.out" 2>&1 & one=$!; crew evidence 2 "$SB/b.png" >"$SB/ev2.out" 2>&1 & two=$!; wait "$one" "$two"
+printf 'A' >"$E1/a.png"; printf 'B' >"$E1/b.png"; printf 'B' >"$E2/b.png"
+crew set 2 worktree "$SB/wt2"   # crew evidence publishes only for a task in flight; task 2 isn't dispatched yet
+crew evidence 1 "$E1/a.png" >"$SB/ev1.out" 2>&1 & one=$!; crew evidence 2 "$E2/b.png" >"$SB/ev2.out" 2>&1 & two=$!; wait "$one" "$two"
+crew set 2 worktree ""
 sha_of() { sed -E 's#.*/blob/([0-9a-f]+)/.*#\1#' "$1"; }   # the commit a printed link names
 sha1=$(sha_of "$SB/ev1.out"); sha2=$(sha_of "$SB/ev2.out")
 check "two tasks' crew evidence started at once both land on the default branch, and each prints its own commit" \
@@ -951,34 +955,34 @@ git init -q --bare -b master "$EV2" && git clone -q "$EV2" "$SB/evidence2-seed" 
 (cd "$SB/evidence2-seed" && echo '*.log' >.gitignore && git add -A && git commit -qm init && git push -q origin master)
 git config --global url."$EV2".insteadOf git@github.com:owner/other.git
 sed -i 's#^EVIDENCE_REPO=.*#EVIDENCE_REPO="git@github.com:owner/other.git"#' "$PE"
-out=$(crew evidence 1 "$SB/shot.png"); sha=$(git --git-dir="$EV2" rev-parse master)
+out=$(crew evidence 1 "$E1/shot.png"); sha=$(git --git-dir="$EV2" rev-parse master)
 check "a new EVIDENCE_REPO gets a fresh clone: the files land on its own default branch, and nothing of the old repo reaches it" \
   '[[ $(git --git-dir="$EV2" for-each-ref --format="%(refname)") == refs/heads/master && $(git --git-dir="$EV2" ls-tree -r --name-only master | paste -sd " ") == ".gitignore $T1/shot.png" &&
     $out == "![shot.png](https://github.com/owner/other/blob/$sha/$T1/shot.png?raw=true)" ]]'
 git --git-dir="$EV2" branch trunk master && git --git-dir="$EV2" symbolic-ref HEAD refs/heads/trunk
-crew evidence 1 "$SB/a.png" >/dev/null
+crew evidence 1 "$E1/a.png" >/dev/null
 check "when the evidence repo's default branch changes, the next publish goes to the new one" \
   '[[ $(git --git-dir="$EV2" log -1 --format=%s trunk) == "$T1: a.png" && $(git --git-dir="$EV2" rev-parse master) == "$sha" ]]'
-echo "build output" >"$SB/build.log"
-out=$(crew evidence 1 "$SB/notes.txt" "$SB/build.log"); sha=$(git --git-dir="$EV2" rev-parse trunk)
+echo "build output" >"$E1/build.log"
+out=$(crew evidence 1 "$E1/notes.txt" "$E1/build.log"); sha=$(git --git-dir="$EV2" rev-parse trunk)
 check "a file the evidence repo ignores is published all the same, so every printed link names a committed file" \
   '[[ $(git --git-dir="$EV2" show --format= --name-only trunk | sort | paste -sd " ") == "$T1/build.log $T1/notes.txt" && $out == *"[build.log](https://github.com/owner/other/blob/$sha/$T1/build.log)" ]]'
 git --git-dir="$EV2" symbolic-ref HEAD refs/heads/gone   # a default branch the clone can't find
-out=$(crew evidence 1 "$SB/b.png" 2>&1); st=$?
+out=$(crew evidence 1 "$E1/b.png" 2>&1); st=$?
 git --git-dir="$EV2" symbolic-ref HEAD refs/heads/trunk
 check "when crew can't find the evidence repo's default branch, it publishes nothing, rather than to the branch it knew" \
   '((st == 1)) && [[ $out == *"couldn'"'"'t find the default branch of the evidence repo"* && $(git --git-dir="$EV2" rev-parse trunk) == "$sha" && $(git --git-dir="$EV2" for-each-ref refs/heads | wc -l) == 2 ]]'
 # The same on a fresh clone, of a repo with a main crew could guess at.
 git --git-dir="$EV2" branch main trunk && git --git-dir="$EV2" symbolic-ref HEAD refs/heads/gone
 rm -rf "$HOME/agent-work/$P/_evidence"
-out=$(crew evidence 1 "$SB/b.png" 2>&1); st=$?
+out=$(crew evidence 1 "$E1/b.png" 2>&1); st=$?
 git --git-dir="$EV2" symbolic-ref HEAD refs/heads/trunk
 check "a fresh clone of an evidence repo whose default branch crew can't find publishes nothing either, not even to main" \
   '((st == 1)) && [[ $out == *"couldn'"'"'t find the default branch of the evidence repo"* && $(git --git-dir="$EV2" rev-parse main) == "$sha" ]]'
 git --git-dir="$EV2" branch -q -D main
 git init -q --bare "$SB/evidence3.git" && git config --global url."$SB/evidence3.git".insteadOf git@github.com:owner/empty.git
 sed -i 's#^EVIDENCE_REPO=.*#EVIDENCE_REPO="git@github.com:owner/empty.git"#' "$PE"
-crew evidence 1 "$SB/shot.png" >/dev/null 2>&1; out=$(crew evidence 1 "$SB/shot.png" 2>&1); st=$?
+crew evidence 1 "$E1/shot.png" >/dev/null 2>&1; out=$(crew evidence 1 "$E1/shot.png" 2>&1); st=$?
 check "an evidence repo with no commits yet is refused, asking for a first commit, once crew has a clone of it too" \
   '((st == 1)) && [[ $out == *"has no commit on main yet; push a first commit to it" ]]'
 echo 'REPLY_TO_THREADS="no"' >>"$(ls -d "$L"/projects/*)/project.env"
@@ -1109,8 +1113,8 @@ work() {  # worktree file — what a worker does: commit and push its branch
 }
 last_prompt() { grep -- "--resume" "$HOME/claude-calls.log" | tail -1; }
 restack_push() {  # worktree — runs the push the last restack note gives, as written
-  local cmd; read -ra cmd <<<"$(last_launch | grep -o 'git push --force-with-lease=[^`]*' | tail -1)"
-  (cd "$1" && "${cmd[@]}" -q 2>/dev/null)
+  local cmd; read -ra cmd <<<"$(last_launch | grep -o 'crew force-push [^`]*' | tail -1)"
+  (cd "$1" && "${cmd[@]}" >/dev/null 2>&1)
 }
 echo OPEN >"$HOME/gh-pr-state"
 F9=$(crew new "Season model" --branch season-model); fill "$F9"; crew ready 9 >/dev/null
@@ -1151,7 +1155,7 @@ crew set 10 effort medium
 setstate "done" null; L10=$(git rev-parse origin/agent/season-admin); s10=$(crew get 10 worker_session); crew restack 10 >/dev/null
 check "restack starts a fresh worker on Sonnet for the rebase, never resuming the worker's conversation" 'restacked 10 && [[ $(crew get 10 worker_session) != "$s10" ]]'
 check "a restack on a task with an effort starts as it would without, and records none" '[[ $(last_launch) != *--effort* && -z $(crew get 10 worker_effort) ]]'
-check "restack gives the worker a push with the branch's origin commit as the lease" '[[ $(last_launch) == *"\`git push --force-with-lease=agent/season-admin:$L10 origin agent/season-admin\`"* ]]'
+check "restack gives the worker a push with the branch's origin commit as the lease" '[[ $(last_launch) == *"\`crew force-push 010-season-admin $L10\`"* ]]'
 check "restack sends the worker the rebase, cut at the parent's old tip" '[[ $(last_launch) == *"git rebase --onto $T9b $T9\`"* && $(last_launch) != *"gh pr edit --base"* && $(crew get 10 status) == working ]]'
 check "a restack session is told to read only what its steps need, not the whole task file" \
   '[[ $(last_launch) == *"Don'"'"'t read the whole task file or review the branch first; read only what a step of your restack workflow needs."* && $(last_launch) != *"Read the whole task file"* ]]'
@@ -1881,7 +1885,7 @@ check "tick nudges a first run that went idle after its parent moved, in its own
   '[[ $out == *"$(tid "$FA"): its worker'"'"'s turn ended mid-task; nudged it"* && $(last_prompt) == *"$NUDGE"* && $(fresh_launches) == "$n" && $(restacks_of "$FA") == 0 ]] && runs_on "$FA" opus'
 out=$(crew hand-over "$FA" 2>&1); st=$?
 check "a first hand-over off the parent's latest commit is refused with the rebase onto it, the cut and the lease" \
-  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FA" base_sha)\`, then follow \"Stacked tasks\" in your instructions."*"\`git push --force-with-lease=agent/idle-child:$(git rev-parse origin/agent/idle-child) origin agent/idle-child\`"* && $out != *"base main"* && $(crew get "$FA" status) == working ]]'
+  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FA" base_sha)\`, then follow \"Stacked tasks\" in your instructions."*"\`crew force-push $(tid "$FA") $(git rev-parse origin/agent/idle-child)\`"* && $out != *"base main"* && $(crew get "$FA" status) == working ]]'
 bs=$(crew get "$FA" base_sha); run_given "$WTA" "$out"; out=$(crew hand-over "$FA" 2>&1); st=$?
 check "after the rebase, hand-over refuses the automated review that read the parent's old commits" \
   '((st == 1)) && [[ $out == *"automated review 1 $STALE: it read from $(cut -c1-12 <<<"$bs"), and your branch now leaves origin/agent/first-parent at $(tip first-parent | cut -c1-12). Run a pass of automated review, then hand over again"* && $(crew get "$FA" status) == working ]]'
@@ -1935,7 +1939,7 @@ WTL=$(crew get "$FL" worktree); work "$WTL" "$(tid "$FL").txt"; out=$(crew check
 check "check-base lets a first run whose branch holds its parent's latest commit carry on" '((st == 0)) && [[ $out == "nothing to move: carry on" ]]'
 work "$WTP" p5.txt; out=$(crew check-base "$FL" 2>&1); st=$?
 check "check-base gives a first run whose parent moved the rebase hand-over would give, and changes no status" \
-  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FL" base_sha)\`"*"\`git push --force-with-lease=agent/checking-child:$(git rev-parse origin/agent/checking-child) origin agent/checking-child\`"* && $(crew get "$FL" status) == working ]]'
+  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FL" base_sha)\`"*"\`crew force-push $(tid "$FL") $(git rev-parse origin/agent/checking-child)\`"* && $(crew get "$FL" status) == working ]]'
 run_given "$WTL" "$out"; crew check-base "$FL" >/dev/null && record_evidence "$FL"; crew set "$FL" pr https://github.com/isaac/webapp/pull/72; pr_body "$FL"
 work "$WTP" p6.txt; out=$(crew check-base "$FL" 2>&1); run_given "$WTL" "$out"; crew check-base "$FL" >/dev/null && review "$FL" 1
 check "with a check before its evidence and its review, it hands over after one review, on the parent's tip, with only its own commits" \

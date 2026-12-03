@@ -59,7 +59,7 @@ Some of this doc binds whoever builds the goal's items, and the rest shows one w
 
 ### How a call runs
 
-A call is one `claude -p` run, started by crew through [the agent connection](#the-agent-connection) and run to its end. This is what its Claude Code implementation runs, in a sketch that rests on the live checks; nothing outside that implementation sees these flags:
+A call is one `claude -p` run, started by crew through [the agent connection](#the-agent-connection) and run to its end. This is what its Claude Code implementation runs, in a sketch that rests on the live checks; nothing outside that implementation sees these flags. Item 2's spike (Claude Code 2.1.333, 2026-12-03) ran them with a scratch `--agent` and `--settings`, and all it tried held. It didn't try `--autocompact`, `--add-dir`, `--effort`, crew's real profile and settings, or `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`:
 
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose \
@@ -72,16 +72,23 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
   [--model <m>] [--effort <e>]
 ```
 
-- **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (item 20 of the review plan, `plans/review-findings.md`). It names the task file and what the step must return. It's the first message written to the call's stdin, as a stream-json user message (`{"type":"user","message":{"role":"user","content":"…"}}`), not an argument.
-- **Input and output.** The call prints each event on stdout as it happens, one JSON line each: the worker's messages and tool calls, its subagents' (`--forward-subagent-text`, tagged with the `parent_tool_use_id` of the Agent call that started them), each message crew sent (`--replay-user-messages`), background tasks as they start and end (`task_started`, `task_notification`, `background_tasks_changed`), and a `result` line at the end of each turn. stdout goes straight to the run file, `runs/<task>/<call>.jsonl`, so the call writes it whether or not its driver is alive. The run file is in Claude Code's format, and only the implementation's `Read` decodes it, into crew's events. stdin is a pipe the driver holds, to send notes and the interrupt (see [Watching and steering a call](#watching-and-steering-a-call)).
-- **The schema** is generated from the step's result type (`Return[R]`, below) with [invopop/jsonschema](https://github.com/invopop/jsonschema) (Isaac, 2026-12-02), so the prompt, the schema and the Go code can't disagree. In this sketch it writes every type out in place rather than by reference, so the agent needn't follow `$ref`s (L2 checks what Claude Code accepts):
+- **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (item 20 of the review plan, `plans/review-findings.md`). It names the task file and what the step must return. It's the first message written to the call's stdin, as a stream-json user message (`{"type":"user","message":{"role":"user","content":"…"}}`), not an argument. No `initialize` control request is needed before it (L12).
+- **Input and output.** The call prints each event on stdout as it happens, one JSON line each: the worker's messages and tool calls, its subagents' (`--forward-subagent-text`, tagged with the `parent_tool_use_id` of the Agent call that started them), each message crew sent, echoed (`--replay-user-messages`), `command_lifecycle` events for each message sent with a `uuid`, tasks as they start and end (`task_started`, `task_notification`, `background_tasks_changed`), and a `result` line at the end of each turn. stdout goes straight to the run file, `runs/<task>/<call>.jsonl`, so the call writes it whether or not its driver is alive. The run file is in Claude Code's format, and only the implementation's `Read` decodes it, into crew's events. stdin is a pipe the driver holds, to send notes and the interrupt (see [Watching and steering a call](#watching-and-steering-a-call)). For `Read` (L12, L15):
+  - A subagent's closing words aren't a text block: they're the `message` input of its `SubagentHandback` tool call, which `Read` turns into the subagent's `Said`. Thinking blocks come through empty.
+  - `Call.Send` sets each message's `uuid`, so it knows the ID in advance, and Claude Code then gives `command_lifecycle` `queued`, `started` and `completed` events for it. `Taken` comes at `started`. The echo is no sign of its own: it's printed about when the message is taken in, and its `timestamp` is when the message was written.
+  - `Read` holds a `TurnEnded` back while a message has `started` and not yet reached `completed`, so the driver never closes stdin on one still being answered.
+  - Foreground commands give a `task_started` too. Only `background_tasks_changed` lists the background work.
+  - `rate_limit_event`, `system/thinking_tokens`, `keep_alive`, `tool_progress`, `system/task_progress` and `system/task_updated` lines can be skipped.
+- **The schema** is generated from the step's result type (`Return[R]`, below) with [invopop/jsonschema](https://github.com/invopop/jsonschema) (Isaac, 2026-12-02), so the prompt, the schema and the Go code can't disagree. In this sketch it writes every type out in place rather than by reference, so the agent needn't follow `$ref`s. It also drops the reflected `$schema`: Claude Code refuses a draft 2020-12 or 2019-09 one, and accepts a schema with none, or draft-07 (L2):
 
   ```go
   // Schema is the JSON Schema a step's call is held to: its Return[R], with
   // every type written out in place, so the agent needn't follow references.
   func Schema[R any]() []byte {
   	r := jsonschema.Reflector{DoNotReference: true, ExpandedStruct: true}
-  	b, err := json.Marshal(r.Reflect(new(Return[R])))
+  	s := r.Reflect(new(Return[R]))
+  	s.Version = "" // Claude Code refuses a draft 2020-12 $schema
+  	b, err := json.Marshal(s)
   	if err != nil {
   		panic(err) // the result types are crew's own, and all marshal
   	}
@@ -89,10 +96,16 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
   }
   ```
 
-  `Schema[Exhaled]()` gives, in the scratch module below: `{"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"result":{"properties":{"raised":{"type":"integer"},"taken":{"type":"integer"},"kept":{"type":"string"}},"additionalProperties":false,"type":"object","required":["raised","taken","kept"]},"question":{"type":"string"}},"additionalProperties":false,"type":"object"}`. That exactly one of `result` and `question` is set stays crew's check, at decode.
-- **The session.** crew chooses a fresh session's ID before it starts (`--session-id`), so the `called` record names the session before there is one (review-plan item 13's "a session is on record before it starts"). Whether a worker call resumes the task's worker session or starts it afresh is one function, `sessionFor`, over the `called` and `call_ended` records: afresh when there's none yet, it can't be resumed, the last call ran on another host, the model, effort or fingerprint (`Agent.Fingerprint`) changed, or it's cold (`Agent.Cold`, which for Claude Code is today's `coldResume` rule). A side session (the observer, a restack's conflict) is always fresh, and no later call resumes it.
-- **The end of a call.** The driver closes the call's stdin (`Call.CloseInput`) at a `result` when every message it sent has been echoed back and no background task is running (the newest `background_tasks_changed`, L15). A closed stdin tells a `-p` run that no more input comes: it exits once the background work it started is done ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)). The implementation sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` to the step's deadline, so the run's 10-minute idle cap doesn't drop a background subagent's result.
-- **The return** is the run file's last `result` line: `structured_output` (the result, held to the schema), `session_id`, `is_error`, `subtype`, `num_turns`, `usage` and `total_cost_usd` (L1, L12), which `Read` turns into an `agent.Return`. Background work can start another turn after a result (headless.md), so a later result replaces an earlier one. crew reads it from the run file, not a pipe, so it survives crew stopping first.
+  `Schema[Exhaled]()` gives, in the scratch module below: `{"properties":{"result":{"properties":{"raised":{"type":"integer"},"taken":{"type":"integer"},"kept":{"type":"string"}},"additionalProperties":false,"type":"object","required":["raised","taken","kept"]},"question":{"type":"string"}},"additionalProperties":false,"type":"object"}`. That exactly one of `result` and `question` is set stays crew's check, at decode.
+- **The session.** crew chooses a fresh session's ID before it starts (`--session-id`; an ID already in use is refused before any model call, L4), so the `called` record names the session before there is one (review-plan item 13's "a session is on record before it starts"). Whether a worker call resumes the task's worker session or starts it afresh is one function, `sessionFor`, over the `called` and `call_ended` records: afresh when there's none yet, it can't be resumed, the last call ran on another host, the model, effort or fingerprint (`Agent.Fingerprint`) changed, or it's cold (`Agent.Cold`, which for Claude Code is today's `coldResume` rule). A side session (the observer, a restack's conflict) is always fresh, and no later call resumes it.
+- **The end of a call.** The driver closes the call's stdin (`Call.CloseInput`) once it has a return (a `TurnEnded`), every message it sent has been taken in (`Taken`), and no background task is running (the newest `background_tasks_changed`, L15). It checks again at each later event, since no further result may come. A closed stdin tells a `-p` run that no more input comes: it exits once the background work it started is done ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)). The implementation sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` to the step's deadline, so the run's 10-minute idle cap doesn't drop a background subagent's result.
+- **The return** is the run file's last `result` line that isn't empty. Claude Code ends each turn with one, holding `structured_output` (the result, held to the schema), `session_id`, `is_error`, `subtype`, `num_turns`, `result_index`, `terminal_reason`, `usage`, `modelUsage` and `total_cost_usd` (L1, L12), which `Read` turns into an `agent.Return`. crew reads it from the run file, not a pipe, so it survives crew stopping first.
+  - Background work can start another turn after a result (headless.md), so a later result replaces an earlier one.
+  - Some `result` lines are empty: 0 turns, no `terminal_reason`, `structured_output: null` and no `result` text. They come after a background notification that needs no turn, and first in a resume after the group was ended. `Read` skips them, so one never replaces a real return. A hook that blocks a prompt answers with 0 turns too, but with its message in `result`; that one isn't skipped, and is a `Failed` with the message as its `Why`.
+  - A turn with `terminal_reason: completed` and a null `structured_output` is `ErrNoResult`, whatever `is_error` says: for a schema the agent can't meet, Claude Code gives `subtype: success` and `is_error: false`, with the agent's reason in the line's `result` text (L2).
+  - Usage comes from that same line: the token counts from `modelUsage`, summed over its models, and the dollars from `total_cost_usd`. Both include subagents, and both are the session's totals, not the call's: a resumed call starts from what Claude Code saved of the earlier calls' spend, and it saves that only when a process exits normally ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking), 2.1.277). So `Return.Usage` holds the session's totals, and the driver records the call's share in `call_ended`: those totals less what the session's earlier calls that exited normally recorded. `usage` is only the last turn's main thread (L1, L8); its `iterations[-1]` is the last request, whose input, cache write and cache read are `Usage.Context`.
+    - A call cut short records no usage, so any of its spend that Claude Code saved falls to the next call. What a resume restores after `Group.End` isn't checked.
+    - A result whose totals are all zero, as a crash's may be (the same page), says nothing. The driver keeps the totals of the `TurnEnded` before it, and with none the call records no usage.
 - **The group.** Every process the call starts runs in the call's group, `crew-call-<task>-<call>`, so crew can end them all ([below](#ending-a-call-and-everything-it-started)).
 
 ### Ending a call and everything it started
@@ -134,7 +147,14 @@ $ ps -eo pid,args | grep -E 'sleep 30[0-2]$' || echo "no sleep 300-302 left"
 no sleep 300-302 left
 ```
 
-**On a Mac, three looks** (a sketch). A Mac has no cgroups, so `Command` starts the call in a process group of its own (`Setsid`) with `CREW_CALL=<name>` in its environment, and `Running` takes every process that any of three looks finds: it's in the process group; it holds the marker (`ps -E`, which shows a process's environment as it started; children inherit it, so it survives `setsid` and a double fork, L16); or it works in the worktree (`lsof`, as `stopProcessesIn` does today, L11). The marker is kept only for the Mac: it's the one look that finds a process that left both the group and the worktree. On Linux the cgroup finds those, so the `/proc` scan for the marker goes. `End` sends TERM, then KILL, to what the looks find.
+Item 2's spike ran the same with a real `claude -p` (Claude Code 2.1.333, 2026-12-03), and the group held: the MCP server, the foreground and background Bash commands and a `setsid` command that had moved to `/` were all in the scope, SIGTERM alone ended them within 0.4 s, and the session then resumed in a new scope. Two things for the driver:
+
+- `systemd-run --user` needs `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, so the driver mustn't scrub them from the call's environment.
+- Run from inside `crew-tick.service`'s cgroup, `systemd-run --scope` still put the call in a unit of its own, so a driver that tick starts can do the same.
+
+**On a Mac, three looks** (a sketch). A Mac has no cgroups, so `Command` starts the call in a process group of its own (`Setsid`) with `CREW_CALL=<name>` in its environment, and `Running` takes every process that any of three looks finds: it holds the marker (`ps -E`, which shows a process's environment as it started; children inherit it, so it survives `setsid` and a double fork, L16); it's in the process group; or it works in the worktree (`lsof`, as `stopProcessesIn` does today, L11). `End` sends TERM, then KILL, to what the looks find.
+
+The marker is likely the look that matters. Claude Code starts every Bash command in a session and process group of its own (seen on Linux, 2.1.333), so a Mac's process group will very likely hold `claude` and its MCP servers but no Bash command. On Linux every process carried the marker; whether `ps -E` shows it on a Mac is still to check (L16). If it doesn't, a stop finds the Bash commands by their working directory (L11), which misses any that left the worktree, and says what it couldn't find. The marker is kept only for the Mac: on Linux the cgroup finds every process, so the `/proc` scan for the marker goes.
 
 Neither finds work handed to a daemon: a `docker run` container, a `launchctl` job, a `systemd-run` unit the agent started itself. The reply to a stop lists what crew ended, and says it can't see work handed to a daemon.
 
@@ -174,7 +194,7 @@ Isaac asked (2026-12-02) to stop a worker the way Ctrl-C does in Claude Code, le
 **Stop** (`crew stop TASK`, or `s`). The call's turn is interrupted as Ctrl-C interrupts one, so the transcript ends cleanly, and then the call ends with everything it started (Isaac, 2026-12-02: one stop, not a stop and a kill). The driver:
 
 1. commits the move `Stop` to `Stopped`, whose `Then` is the step the call is in;
-2. interrupts the turn (`Call.Interrupt`: Claude Code's interrupt request on stdin, L14), and waits up to 10 seconds for the turn to end with `ErrInterrupted`. The session's context stays as it was ([streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode));
+2. interrupts the turn (`Call.Interrupt`: Claude Code's interrupt request on stdin, `{"type":"control_request","request_id":"<id>","request":{"subtype":"interrupt"}}`, L14), and waits up to 10 seconds for the turn to end with `ErrInterrupted`. Claude Code answers with a `control_response` holding that `request_id`, ends the running command, and ends the turn with an `error_during_execution` result whose `terminal_reason` is `aborted_tools`; the process stays up until stdin closes. The session's context stays as it was ([streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode));
 3. ends the call's group (`Group.End`, TERM then KILL after 10 seconds): the `claude` process, its subagents and MCP servers, and every command it left running;
 4. records `call_ended` `stopped`, with what was left for the reply, and exits.
 
@@ -182,7 +202,7 @@ If the turn doesn't end in time, crew ends the group anyway: SIGTERM ends a `-p`
 
 **Release** (`crew release TASK [NOTE]`, or `r`). `Stopped.Released` moves back to the step, and the step's call runs again in a new call, resuming the session, with "the user stopped your last call" and the note at the top of its prompt.
 
-**Notes** (`crew followup TASK --note TEXT`, or `n`). A note never goes around crew, and `crew followup` no longer refuses because the worker is busy (Isaac, 2026-12-02). It hands the note to the driver. If a call runs and its input is open, the driver sends the note into the call (`Call.Send`): Claude Code takes it in once the tool calls running have finished, or starts a new turn for it if the turn had ended (streaming input). The note counts as delivered when the call takes it in (a `Taken` event, which Claude Code's `--replay-user-messages` gives, L13), and the `followed_up` record names the call it reached. Otherwise the note waits, at the top of the step's next call's prompt, and `followed_up` says so. A task in `WithUser` takes a note as a round from the lead (`WithUser.Comments`), as `crew review` is.
+**Notes** (`crew followup TASK --note TEXT`, or `n`). A note never goes around crew, and `crew followup` no longer refuses because the worker is busy (Isaac, 2026-12-02). It hands the note to the driver. If a call runs and its input is open, the driver sends the note into the call (`Call.Send`): Claude Code takes it in once the tool calls running have finished, or starts a new turn for it if the turn had ended (streaming input). The note counts as delivered when the call takes it in (a `Taken` event, L13), and the `followed_up` record names the call it reached. Otherwise the note waits, at the top of the step's next call's prompt, and `followed_up` says so. A task in `WithUser` takes a note as a round from the lead (`WithUser.Comments`), as `crew review` is.
 
 `crew followup --now TASK --note TEXT` (or `N`) is a stop and then a release with the note: two moves, `Stop` and `Stopped.Released`, so the step's call runs again, resuming the session, with the note on top.
 
@@ -238,8 +258,8 @@ type Agent interface {
 // A Call is a running call. The driver that started it holds it; a driver
 // that takes over from one that died has only the call's Group and Output.
 type Call interface {
-	// Send writes a message into the call. A Taken event with id comes back
-	// once the agent has taken it in.
+	// Send writes a message into the call, under an id it chooses. A Taken event
+	// with id comes back once the agent has taken it in.
 	Send(text string) (id string, err error)
 	// Interrupt ends the call's turn as Ctrl-C ends one; the session stays as
 	// it was. The turn's TurnEnded holds ErrInterrupted.
@@ -311,8 +331,9 @@ type Return struct {
 	Err     error // nil, ErrInterrupted, ErrNoResult, a UsageLimit or a Failed
 }
 
-// Usage is what a call used. Its own agent's prices turn its tokens into
-// Dollars, which crew costs adds up.
+// Usage is tokens, and what the agent says they cost. A Return's are the
+// session's totals so far; a call_ended's are that call's share, which crew
+// costs adds up. Context is the last request's size in both, never a total.
 type Usage struct {
 	Input      int     `json:"input"`
 	CacheWrite int     `json:"cache_write"`
@@ -351,17 +372,17 @@ The records hold only crew's words: `called` holds the role, model and effort cr
 
 | Claude Code's | Where it lives now | What keeps it out of the machine and the records |
 |---|---|---|
-| `claude -p`'s flags, stream-json in and out, the interrupt request, `--replay-user-messages`, `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | `claude.Start` and its `Call` | `Spec` in, events out |
+| `claude -p`'s flags, stream-json in and out, the interrupt request, `--replay-user-messages`, `command_lifecycle` and the message's `uuid`, `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | `claude.Start` and its `Call` | `Spec` in, events out |
 | the run file's format (stream-json lines) | `claude.Read`, its only reader | `crew attach` and the driver read events; the `called` record names the file and never reads it |
 | `coldResume`'s cache rule (idle past an hour, with 100k tokens of context) | `claude.Cold` | `sessionFor` passes the idle time from `call_ended`'s time and the context from its `Usage.Context`, so it no longer reads a transcript |
 | the session fingerprint (`fingerprint`, of the launch flags and the agent file) | `claude.Fingerprint` | the `called` record keeps it as a string crew only compares |
-| the result line's fields, `is_error` and `subtype`, and what a usage limit looks like (L10) | `claude.Read`, into `Return` and the four error kinds | `call_ended`'s outcome is crew's word for the error's kind |
-| the prices: `apiRates` and the cache-write multipliers | package `claude`, which fills `Usage.Dollars`; `crew costs` reads the table from there for the sessions it still prices from transcripts | costs per step add `Dollars` from `call_ended` |
+| the result line's fields, `is_error` and `subtype`, which result lines are empty, and what a usage limit looks like (L10) | `claude.Read`, into `Return` and the four error kinds | `call_ended`'s outcome is crew's word for the error's kind |
+| the prices: `apiRates` and the cache-write multipliers | package `claude`, which fills `Usage.Dollars` from `total_cost_usd`, Claude Code's own figure at list price; `crew costs` reads the table from there for the sessions it still prices from transcripts | costs per step add `Dollars` from `call_ended` |
 | the settings, the MCP config, the permission mode and the lean settings (`lean.go`) | `claude.Config`, built once in `c.agent()` | `Spec` has no field for them |
 | agent profiles: `--agent implementer`, `--agent casual-observer`, and the files under `agents/` | `claude.Start` maps `agent.Role` to the profile's name | steps name a role; the profiles stay Claude Code files, which `crew install` installs. Claude-only for now |
 | model and effort names (`opus`, `sonnet`, `high`), and which model is light | `claude.Start` maps `agent.Light` to `sonnet`; the task's `model` and `effort` and the ledger's lists of them pass through as strings | steps say "the task's" or `Light`, never a model's name. The lists stay Claude's for now |
 | skills the step prompts invoke (`/pr-review`, `/simplify`, `/security-review`) | the step prompts' text, and `.claude/skills/` | a step names its prompt, never a skill; its result type is the same whoever runs it. Claude-only for now: another agent would need prompts of its own |
-| the hooks that stay: the guard (`crew-guard`), the commit hook, the memory hook, and the pause hook if L13 fails | the worker's settings file, in `claude.Config` | none of them decides a move. A second implementation must keep what each promises (the guard's above all), or it doesn't meet the contract. Claude-only for now |
+| the hooks that stay: the guard (`crew-guard`), the commit hook and the memory hook | the worker's settings file, in `claude.Config` | none of them decides a move. A second implementation must keep what each promises (the guard's above all), or it doesn't meet the contract. Claude-only for now |
 | what the guard reads from a hook's input (`CLAUDE_PROJECT_DIR`, the tool's input as JSON) | `crew guard`, unchanged | outside the machine. Claude-only |
 | the lead and goal leads: `--bg`, `claude agents`, `claude attach`, `crew lead` | unchanged | they aren't worker calls. Claude-only |
 | `crew costs` for the sessions the machine doesn't run, from Claude Code's transcripts | unchanged | outside the machine. Claude-only |
@@ -393,16 +414,18 @@ var Contract []Check
 | a call's events come as it runs: its text, tool calls, a subagent's text, background work starting and ending | L12, L15 |
 | a message sent into a running call is taken in | L13 |
 | an interrupt ends the turn with `ErrInterrupted`, and a call resuming the session carries on from it | L14 |
-| a call whose input closes mid-turn finishes its turn or stops, and says which | L17 |
+| a call whose input closes mid-turn finishes its turn or stops, and says which (Claude Code finishes it) | L17 |
 | a call exits only once its background work is done | L5 |
-| ending the group leaves nothing running: a background command, a `setsid sleep`, an MCP server, a process that left the worktree | L11, L16 |
+| ending the group leaves nothing running: a background command, a `setsid` command, an MCP server, a process that left the worktree | L11, L16 |
 | (`claude`'s own) a PostToolUse hook fires | L7 |
 | (`claude`'s own) a skill loads and runs | L8 |
 | (`claude`'s own) `--agent` loads the role's profile | the launch options already in Assumptions |
 
-L10 can't be brought on at will: the first usage-limit result anyone sees is kept as a fixture for `claude.Read`'s test. L3's question about sessions started with `--bg` and L8's about whether `usage` counts subagents are the spike's alone (item 2): the first matters only to the upgrade, and the second only to how costs are read. L6 and L9 are settled already.
+L10 can't be brought on at will: the first usage-limit result anyone sees is kept as a fixture for `claude.Read`'s test. L3's question about sessions started with `--bg` and L8's about whether `usage` counts subagents were the spike's alone (item 2): crew resumes no `--bg` session, and the second matters only to how costs are read. Both are answered, as L6 and L9 are, so doctor doesn't check them.
 
-The checks run at once, about ten short calls. Their cost and time are estimates until item 2 measures one: each call sends Claude Code's system prompt and tools, about 20k tokens, which at Haiku's API price is a fraction of a cent, and they take about a minute together. `crew doctor` runs them every time it runs, which is at `crew host up` and whenever you run it; it prints one line for each check, as it does for its other checks. They make no move and write no record, so they can ship before the cutover.
+Two things for whoever writes the checks. A check that needs a command to run a while can't use a foreground `sleep`, which Claude Code refuses (2.1.333). The spike used `timeout N tail -f /dev/null`, but a Mac has no `timeout`, so a check brings a waiting command of its own. And `init` lists `capabilities`, among them `interrupt_receipt_v1`, `interrupt_cancel_queued_v1` and `msg_lifecycle_v1`, so a check can test for what it needs rather than for a version.
+
+The checks run at once, about ten short calls. From item 2's measurement, a run costs a few cents at most. Its slowest checks wait on a running command or background work, so expect 20 to 30 seconds ([Measurements](#measurements)). `crew doctor` runs them every time it runs, which is at `crew host up` and whenever you run it; it prints one line for each check, as it does for its other checks. They make no move and write no record, so they can ship before the cutover.
 
 ## The Go types
 
@@ -991,7 +1014,7 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | a retarget | the same, with the retarget in the note | `WithUser.BaseChanged` → `Retargeting`, crew's alone |
 | a split answer | the answer, then followup | `SizeQuestion` and `PassQuestion`'s moves |
 | a pause | `pause` → `markPaused` (busy sessions `interrupted`), `waitForTurnsToEnd`, then `stopSessions` → `stopJobs`; with `--force`, no wait, and `endBackgroundWork` | drivers start no call while the mark is there. `crew pause` tells each driver over its socket, so it doesn't wait for its next read of the ledger. The driver sends its running call a message to wrap up (L13), gives it `WRAP_UP_SECONDS` (none with `--force`), then interrupts it and ends it as a stop does, background work included. A call whose driver died is ended by the next driver, which a pause doesn't stop from doing that (see [Stops partway](#stops-partway)). Its `call_ended` says `cut_short`. |
-| the pause hook | `pauseHook`, a PostToolUse hook in worker settings | goes if L13 passes: the driver's wrap-up message replaces it. If not, it stays, only to tell a running call to wrap up, and marks nothing: see [Other hooks](#other-hooks) |
+| the pause hook | `pauseHook`, a PostToolUse hook in worker settings | goes: the driver's wrap-up message replaces it (L13): see [Other hooks](#other-hooks) |
 | the `interrupted` key | `pauseHook` sets it through `markInterrupted`; `markPaused` and `stopSessions` set it too | goes: `call_ended` with `cut_short` replaces it |
 | stand-down and host down | `standDown`, `hostDown` → `stopCrewJobs` | stop every driver on this host (over its socket, or SIGTERM to the pid in each held lock's file that says `drive`), and each driver ends its call first; then end each call whose driver had died, as the next driver would. A call that won't stop fails the stand-down before the services go off, so the next tick tries again, as `standDown` does today. Each call's `call_ended` says `cut_short`. The host that takes over sees calls named for another host, and runs them again fresh |
 | a session refused because it's busy | `closeSession` | the driver lock: one call per task at a time |
@@ -1074,11 +1097,11 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | Fact | Read today | In the design |
 |---|---|---|
 | a worker is busy (`busy()`: working and mid-turn, or waiting) | `claude agents --json` | a `called` record with no `call_ended`, whose run file has no `TurnEnded` yet and whose driver lock is held |
-| its turn ended (`turn_duration`) | the transcript | a `TurnEnded` read from the run file (Claude Code's `result` line) |
+| its turn ended (`turn_duration`) | the transcript | a `TurnEnded` read from the run file (Claude Code's `result` line, unless it's empty) |
 | it waits on background work (`readBackground`) | the transcript's task notifications | the newest `Background` event read from the run file (Claude Code's `background_tasks_changed`, L15). The driver closes the call's stdin only once nothing runs, and `-p` waits for its background work before it exits (L5) |
 | a task the user stopped | (nothing today) | `Stopped`, with a `call_ended` `stopped`; `crew status` shows "stopped by you" |
 | quiet for `stallAfter` | the transcript | goes with the nudge. A call past its step's deadline is ended and run again once |
-| resume or fresh (`coldResume`: idle past `cacheLife` with 100k+ of context) | `claude agents` and the transcript | `Agent.Cold`, given the time since the last `call_ended` and its `Usage.Context`: the last request's, which Claude Code's implementation reads from the transcript as `coldResume` does, since `-p`'s `usage` may be the run's total (L1) |
+| resume or fresh (`coldResume`: idle past `cacheLife` with 100k+ of context) | `claude agents` and the transcript | `Agent.Cold`, given the time since the last `call_ended` and its `Usage.Context`: the last request's, which Claude Code's implementation reads from the last result's `usage.iterations[-1]` (L1) |
 | workers running, for `MAX_WORKERS` | `runningWorkers(c.agents())` | tasks with a call running, from the records. Still a soft limit (project memory) |
 
 ## Where a task is
@@ -1121,6 +1144,7 @@ type CallEnded struct {
 	Why     string          `json:"why,omitempty"`
 	Turns   int             `json:"turns"`
 	Usage   agent.Usage     `json:"usage"`            // its tokens, its last request's context, its cost in dollars
+	Exited  bool            `json:"exited,omitempty"` // its process exited normally, so a resume restores its spend
 	Result  json.RawMessage `json:"result,omitempty"` // the return, once crew's checks pass
 }
 ```
@@ -1128,8 +1152,8 @@ type CallEnded struct {
 What each gives:
 
 - **The step a task is in:** its newest `stepped` record. **Since when:** that record's `at`. `crew status` shows both, with the call running if there is one ("reviewing, review 2, call running 6 min") — 220's objective.
-- **Every session and call each step made:** the `called` records whose `step` is that step's `stepped` ID. A session is on record before it starts (item 13). Subagents a call runs (the reviewer inside `/pr-review`, `/simplify`'s agents) have their transcripts under the session's `subagents` folder; if L8 finds `-p`'s own `usage` leaves them out, crew reads them after the call ends and adds their usage to the `call_ended`'s, by the `toolUseId` the `.meta.json` names.
-- **Costs per step:** the `call_ended` records of the step's calls, their `Usage.Dollars` priced at the rates `crew costs` uses — 076's objective, and what 075 compares against value.
+- **Every session and call each step made:** the `called` records whose `step` is that step's `stepped` ID. A session is on record before it starts (item 13). Subagents a call runs (the reviewer inside `/pr-review`, `/simplify`'s agents) have their transcripts under the session's `subagents` folder; the `call_ended`'s usage includes theirs, since Claude Code's `modelUsage` and `total_cost_usd` count them, though its `usage` field doesn't (L8).
+- **Costs per step:** the `Usage.Dollars` of the step's `call_ended` records, added up. They come from Claude Code's `total_cost_usd` ([How a call runs](#how-a-call-runs)) — 076's objective, and what 075 compares against value.
 - **What a step yielded:** the records its work wrote (findings, outcomes, evidence), and the return kept in its `call_ended`. The exhale's and the observer's raised and taken come from `Exhaled` and `Addressed` there, after crew's checks have held them to the commits: 083's objective.
 
 ### A worked example
@@ -1243,7 +1267,7 @@ The driver commits twice for each call: `called`, before the process starts; the
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 | the task `Stopped`, its newest `called` with no `call_ended`, the lock free | the driver died after it committed the stop, before the call was ended | a new driver, as for one that died: it ends the call's group and records `call_ended` `stopped`. It makes no move, so the task stays `Stopped` |
 
-A driver that dies mid-call closes the call's stdin with it. If the call goes on to finish its turn (L17), its return reaches the run file and the first row applies; if it exits without one, the third does. A note the driver sent counts as delivered only if the run file holds its `Taken`; otherwise the next driver puts it in the next call's prompt, so a note is never lost and never sent twice.
+A driver that dies mid-call closes the call's stdin with it. The call finishes its turn, waits for its background work and then exits (L17), so its return usually reaches the run file and the first row applies; if it exits without one, the third does. A note the driver sent counts as delivered only if the run file holds its `Taken`; otherwise the next driver puts it in the next call's prompt, so a note is never lost and never sent twice.
 
 So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none.
 
@@ -1266,7 +1290,7 @@ Per kind of move:
 
 | Moves | Pause | Crash of the call | Crash of crew | Usage limit |
 |---|---|---|---|---|
-| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `SecurityReviewing`, `GatheringEvidence`, `OpeningPR`, `Reviewing`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the driver asks the call to wrap up (or the pause hook does, if L13 fails); after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
+| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `SecurityReviewing`, `GatheringEvidence`, `OpeningPR`, `Reviewing`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the driver asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
 | a side call (`Observing`, `ResolvingRestack`) | the same, but a cut-short side call simply runs again fresh: the observer is cheap (58k weighted median), and a restack's conflict starts again from origin | the same | the same | the same |
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
@@ -1300,7 +1324,7 @@ One release cuts over (Isaac, 2026-12-02: "Move fast, break things!"). The drive
 | 8 | Watching and steering | `crew attach`'s live view (its model and keys), the socket's client, and stop, release and notes in the driver | ~600 | none |
 | 9a | The cutover | register `crew drive`, `crew stop` and `crew release`; `crew attach` and `crew followup` switch to the driver; dispatch and tick start drivers; pause and stand-down go through the socket; `crew status` shows steps; `implementer.md` shrinks to what applies to every step, and `lead.md` loses its busy-worker and `SendMessage` advice; the pr-review skill returns its review instead of recording it; `crew nudge` goes. After it, nothing starts or resumes a worker with `--bg` | ~1000: it may split at the prompts | M1 ([below](#the-upgrade)) |
 | 9b | The rules | ARCHITECTURE.md's principles, Sessions, Main flows and Assumptions, CLAUDE.md, LEDGER.md and SETUP.md say what the machine does | docs only | none |
-| 10a | Delete the old path | `stalled`, `markInterrupted`, `readBackground`, followup's resume path, the restack note and its `tests/guard.sh` check, the readers of the keys [Keys and other facts](#keys-and-other-facts) marks retired, and the pause hook if L13 passed | ~700, mostly deletion | none |
+| 10a | Delete the old path | `stalled`, `markInterrupted`, `readBackground`, followup's resume path, the restack note and its `tests/guard.sh` check, the readers of the keys [Keys and other facts](#keys-and-other-facts) marks retired, and the pause hook | ~700, mostly deletion | none |
 | 10b | Delete the recording commands | `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`, with their tests and completions: after the cutover crew records what they did from the steps' returns | ~1,900, all deletion. It's past `MAX_PR_LINES`, which counts deletions; whole files deleted read quickly, so I'd take it whole when the split question comes | none |
 | 11 | Costs per step | `crew costs` and `crew stats` group `call_ended` usage by step (076, 075) | ~400 | none |
 | 12 | The other calls | `crew observe`, the gardener and the review eval start their calls through `agent.Agent`, so nothing else in crew runs `claude -p` | ~400, any time after 3c | none |
@@ -1339,11 +1363,11 @@ R2 is the one upgrade that changes how a task in flight runs. Isaac plans it, an
 | draft, ready, merged, done, abandoned | none | as before: the machine starts at dispatch |
 | pr-open | `with-user`, whose round is `last_round_sent` | the next round goes through the driver |
 | addressing-feedback | `with-user`, whose round is the one before `last_round_sent` | the round was cut short by the pause, so the driver sends it again: `Answering`, `FixingCI` or `MergingBase`. Replies posted before the upgrade carry today's one tag, not the comment's, so a comment answered before it may get a second reply |
-| working, no PR yet | `implementing` (`trying` for a spike) | its call resumes the worker's session (L3), and returns once the implementation is pushed, so work already done isn't redone. The pre-PR steps after it run again even if the worker had done them: an exhale, and an observer (58k weighted, its median) |
+| working, no PR yet | `implementing` (`trying` for a spike) | its call starts fresh (below) and returns once the implementation is pushed, so work already done isn't redone. The pre-PR steps after it run again even if the worker had done them: an exhale, and an observer (58k weighted, its median) |
 | working, PR open, before the first hand-over | `handing-over` | crew's hand-over checks send it to the step it's missing (`GatheringEvidence` or `Reviewing`), or hand it over |
 | needs-input | `blocked`, on its open question. Its `Then` is the step a working row gives it before its first hand-over, or its round's step after | the answer resumes that step |
 
-If L3 passes, M1 also writes a `called` and a `call_ended` `cut_short` for each task's old `--bg` session, from `worker_session` and its transcript (its time and last request's context, as `coldResume` reads them), so `sessionFor` resumes it. The old session keeps its old system prompt, the whole of today's `implementer.md`, so the first call's prompt says that crew now runs the steps, and that the step ends with its return, not with `crew hand-over`. If L3 fails, M1 writes none, and each task's next call starts fresh with the picking-up prompt: about 405k weighted a task (077's median).
+M1 writes no `called` or `call_ended` for a task's old `--bg` session, so the task's next call starts a fresh one, with the picking-up prompt, from its task file and its branch. For a session that wasn't cold, that costs about 405k weighted (077's median). Resuming it instead would charge the call the spend Claude Code restores with it (L3's reported a `total_cost_usd` of $0.0146, $0.0043 of it saved under `--bg`), and would keep its old system prompt, the whole of today's `implementer.md`.
 
 A restack session cut short by the pause needs nothing: `restackReason` is worked out from git, so the driver restacks again. Goal leads keep `--bg` and carry on as they are.
 
@@ -1414,7 +1438,7 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 | `crew-guard` (PreToolUse on Edit/Write) | stays | it keeps edits in the worktree; it's safety, not a step |
 | `crew commit --hook` (PostToolUse) | stays | it commits ledger edits an agent makes (evidence, outcomes, proposals) so they reach the private remote; it observes no step |
 | `crew memory --hook` (SessionStart) | stays | it loads project memory into a session: context, not a step. It fires in `-p` (Assumptions, hooks) |
-| the pause hook (PostToolUse) | goes if L13 passes | the driver sends the running call a message to wrap up, which saves the work a hard stop would lose. If L13 fails, the hook stays to do that, and no longer marks `interrupted`: `call_ended` says the call was cut short |
+| the pause hook (PostToolUse) | goes | the driver sends the running call a message to wrap up (L13), which saves the work a hard stop would lose, and `call_ended` says the call was cut short |
 | `crew lead --hook` | out of scope | the lead's |
 
 ### Claude Code behaviour it relies on
@@ -1426,28 +1450,28 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 | SessionStart hooks fire in `claude -p` | checked: Assumptions, "hooks" |
 | a `-p` reply is written to the transcript with `entrypoint` `sdk-cli`; subagents' transcripts sit under `subagents/` with their `toolUseId` | checked: Assumptions, "transcripts" |
 | a resume within an hour reads the cache, so a same-session call costs about 18k weighted | checked by 077 (146 resumes within an hour, 145 read the cache), and measured again below |
-| a session keeps its system prompt across resumes | checked: Assumptions, "background sessions" (for `--bg`; L3 checks `-p`) |
+| a session keeps its system prompt across resumes | checked: Assumptions, "background sessions" (for `--bg`; L3 for `-p`) |
 | a background worker acts on a refusal rather than retrying blindly | checked by 078 (about 100 refusals in worker transcripts: none retried as it was, none ended the turn) |
 | a process a tick started outlives the tick | checked: Assumptions, "systemd and launchd" |
-| L1: a `result` line gives `structured_output`, `session_id`, `is_error`, `subtype`, `num_turns`, `usage`, `total_cost_usd`, and whether `usage` is the last request's or the run's total | to check live |
-| L2: `--json-schema` holds the final result to the schema, and what comes back when the agent can't meet it | to check live |
-| L3: `claude -p --resume <id>` continues that session in place (no fork), keeps its agent, settings and system prompt, and works on a session started with `--bg` | to check live |
-| L4: `--session-id <uuid>` starts a fresh session with that ID | to check live |
-| L5: a `-p` call exits only once its subagents and background commands are done (51% of worker turns today end with background work running) | checked by the docs ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)): once the turn ends and stdin closes, `-p` waits for background commands the main conversation started until each exits or hits its time limit, for background subagents and workflows until each finishes or a 10-minute idle cap passes (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`; crew sets it to the step's deadline), and for Monitor watches; background work that starts another turn ends with that turn's result. Two gaps the docs name: a subagent's command that went to the background at its timeout can let `-p` exit first, and `-p` doesn't wait for MCP servers' background work. The spike sees it on one call |
+| L1: a `result` line gives `structured_output`, `session_id`, `is_error`, `subtype`, `num_turns`, `usage` and `total_cost_usd`; is `usage` the last request's or the run's total? | holds (2.1.333, 2026-12-03). It also gives `modelUsage`, `result_index` and `terminal_reason`. `usage` is the last turn's main thread; `modelUsage` and `total_cost_usd` run over the whole session, resumes included |
+| L2: `--json-schema` holds the final result to the schema; what comes back when the agent can't meet it? | holds in part (2.1.333, 2026-12-03). A `$schema` of draft 2020-12 or 2019-09 is refused before the call starts; none, or draft-07, works. A schema the agent can't meet gives `subtype: success`, `is_error: false` and `structured_output: null` |
+| L3: `claude -p --resume <id>` continues that session in place (no fork), keeps its agent and system prompt, and works on a session started with `--bg` | holds (2.1.333, 2026-12-03), `--bg` included, once its job is stopped: while it runs, the resume is refused, not forked. The agent is kept even without `--agent`. `--settings` isn't kept, so every call passes them |
+| L4: `--session-id <uuid>` starts a fresh session with that ID | holds (2.1.333, 2026-12-03). An ID already in use is refused: `Session ID … is already in use` |
+| L5: a `-p` call exits only once its subagents and background commands are done (51% of worker turns today end with background work running) | holds (2.1.333, 2026-12-03): a real call stayed up 41 s past its closed stdin and took a turn as each task finished. The docs ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)) say: once the turn ends and stdin closes, `-p` waits for background commands the main conversation started until each exits or hits its time limit, for background subagents and workflows until each finishes or a 10-minute idle cap passes (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`; crew sets it to the step's deadline), and for Monitor watches; background work that starts another turn ends with that turn's result. Two gaps the docs name: a subagent's command that went to the background at its timeout can let `-p` exit first, and `-p` doesn't wait for MCP servers' background work |
 | L6: whether `claude agents` lists `-p` sessions | not needed: `crew attach` takes agent view's place for workers, and agent view refuses `--bg` with `-p` |
-| L7: PostToolUse hooks fire in `-p` (the pause hook, `crew commit --hook`) | to check live |
-| L8: skills (`/pr-review`, `/simplify`, `/security-review`) run in `-p`, and whether `-p`'s `usage` and `total_cost_usd` include subagents | to check live |
+| L7: PostToolUse hooks fire in `-p` (`crew commit --hook`) | to check live |
+| L8: skills (`/pr-review`, `/simplify`, `/security-review`) run in `-p`; do `-p`'s `usage` and `total_cost_usd` include subagents? | skills: to check live. Usage (2.1.333, 2026-12-03): `usage` doesn't include subagents; `total_cost_usd` and `modelUsage` do |
 | L9: SIGTERM to a `-p` run leaves its transcript resumable | checked by the docs ([headless.md, "Stop a run with SIGTERM"](https://code.claude.com/docs/en/headless#stop-a-run-with-sigterm)): it exits 143 with no result, ends the process tree of any Bash command running, runs SessionEnd hooks, and leaves the session resumable with the cut turn as it was. To end the turn first, send SIGINT or the interrupt request, which a stop does |
 | L10: what a `-p` run returns at a usage limit | to check live |
-| L11, on a Mac: a `claude -p` process keeps the worktree as its own working directory whatever its Bash tool `cd`s to, so the Mac's group finds it by its working directory | to check live. On Linux the cgroup holds it wherever it works |
-| L12: `claude -p` with `--input-format stream-json`, `--output-format stream-json --verbose` and `--json-schema`, its prompt the first message on stdin, writes each event as a line and ends each turn with a `result` line holding `structured_output`; and whether an `initialize` control request must come before the prompt | to check live. If it fails: each call is today's one-shot `-p --output-format json` with the prompt as an argument; `claude.Read` reads the session's transcript instead of the run file; a note waits for the next call; a stop interrupts with SIGINT |
-| L13: a user message written to a running call's stdin is taken in once the tool calls running have finished, or starts a new turn if the turn had ended, and is echoed with `--replay-user-messages` | to check live. If it fails: a note waits for the step's next call, `--now` is unchanged (a stop and a release), and the pause hook stays |
-| L14: the interrupt control request ends the turn with an `error_during_execution` result, and a later `claude -p --resume` of the session carries on from the interrupted turn | to check live. If it fails: a stop interrupts with SIGINT, or goes straight to ending the group, which leaves the session resumable too (L9) |
-| L15: forwarded subagent text, `task_started`, `task_notification` and `background_tasks_changed` come in the CLI's stream-json output, not only the SDK's | to check live. If it fails: `claude.Read` reads subagents from the session's `subagents/` transcripts, and the driver closes stdin at the first `result`, leaving background work to `-p`'s wait at exit (L5) |
-| L16, on a Mac: processes a call starts (Bash commands, background ones, MCP servers) inherit `CREW_CALL` in their environment, and stay in the call's process group unless they make their own | to check live. If it fails: a stop finds what's left by its working directory (L11), and says what it couldn't find. On Linux the cgroup holds them: checked on this machine for a background command and one that calls `setsid` and leaves the worktree ([Ending a call](#ending-a-call-and-everything-it-started)) |
-| L17: what a `-p` run does when its stdin closes mid-turn: finishes the turn, then exits after its background work, or stops | to check live. Both are handled ([Stops partway](#stops-partway)); it says which row a dead driver usually leads to |
+| L11, on a Mac: a `claude -p` process keeps the worktree as its own working directory whatever its Bash tool `cd`s to, so the Mac's group finds it by its working directory | still unchecked: it needs a Mac. Linux predicts it holds: the process kept its directory after a Bash `cd /` (2.1.333, 2026-12-03). On Linux the cgroup holds it wherever it works |
+| L12: `claude -p` with `--input-format stream-json`, `--output-format stream-json --verbose` and `--json-schema`, its prompt the first message on stdin, writes each event as a line and ends each turn with a `result` line holding `structured_output`, with no `initialize` control request before the prompt | holds (2.1.333, 2026-12-03). Some `result` lines are empty (0 turns, `structured_output: null`) |
+| L13: a user message written to a running call's stdin is taken in once the tool calls running have finished, or starts a new turn if the turn had ended, and is echoed with `--replay-user-messages` | holds (2.1.333, 2026-12-03). A message sent with a `uuid` is taken in at its `command_lifecycle` `started`; its echo is printed about then |
+| L14: the interrupt control request ends the turn with an `error_during_execution` result, and a later `claude -p --resume` of the session carries on from the interrupted turn | holds (2.1.333, 2026-12-03): the turn ended within 0.1 s and the running command with it, and a resume carried on knowing the turn was cut |
+| L15: forwarded subagent text, `task_started`, `task_notification` and `background_tasks_changed` come in the CLI's stream-json output, not only the SDK's | holds (2.1.333, 2026-12-03). A subagent's closing words come in its `SubagentHandback` call; `task_started` fires for foreground commands too |
+| L16, on a Mac: processes a call starts (Bash commands, background ones, MCP servers) inherit `CREW_CALL` in their environment, and stay in the call's process group unless they make their own | still unchecked: it needs a Mac. Linux predicts (2.1.333, 2026-12-03) that the marker holds and that Bash commands leave the process group ([Ending a call](#ending-a-call-and-everything-it-started)) |
+| L17: what a `-p` run does when its stdin closes mid-turn | holds (2.1.333, 2026-12-03): it finishes the turn, waits for its background work, then exits. A dead driver usually leads to the first row of [Stops partway](#stops-partway) |
 
-L1 to L5, L12 and L14, and L11 on a Mac, decide whether the design works as written; the goal's item 2 is a spike that runs L1 to L5 and L11 to L17, one real call each. L13 and L15 to L17 change how notes, `crew attach` and a stop work, each with a fallback above. L7, L8 and L10 change details (the hooks, costs, retries). L18 is gone with the take-over. After the spike, `crew doctor` keeps checking them on every run, as [the contract's checks](#the-contract-and-crew-doctor), so a Claude Code upgrade that breaks one is found there.
+The goal's item 2, a spike, ran the checks answered above on real Haiku calls on Linux (Claude Code 2.1.333, 2026-12-03). The one decided part changed since is M1, which doesn't resume the old `--bg` sessions ([The upgrade](#the-upgrade)). L7, L8's skills, L10, L11 and L16 are still to check. `crew doctor` will run [the contract's checks](#the-contract-and-crew-doctor) on every run, so a Claude Code upgrade that breaks one is found there.
 
 ## Measurements
 
@@ -1467,7 +1491,7 @@ Read from this machine's worker transcripts (goal leads left out) and its ledger
 | the model running steps | main-thread worker requests: 62,713 on Opus, 9,981 on Sonnet (86% Opus) | crew's own steps leave the model entirely; the observer stays on Sonnet; restack conflicts stay on Sonnet |
 | the casual observer | 293 runs, all Sonnet, median 58k weighted, first-request context median 13k | the same agent and model, as a fresh `-p` session. Its start may cost more than a subagent's (a session's own system prompt and tools); to measure in item 7a |
 | worker turns ending with background work still running | 1,877 of 3,672 (51%) | none should: a call returns when its work is done (L5). The 8-minute stall rule and its nudges go |
-| `crew doctor`'s live checks | (none today) | about ten short calls on Haiku, run at once, each sending about 20k tokens of system prompt and tools: a fraction of a cent each at Haiku's API price, and about a minute together. Estimates, to measure in item 2 |
+| `crew doctor`'s live checks | (none today) | about ten short calls on Haiku, run at once, each sending about 20k tokens of system prompt and tools. Measured with a trivial call held to a schema on 2026-12-03 (list prices): one took 3.1 s and $0.0014 with the prompt cached; ten at once took 5 s and $0.0041; with nothing cached, $0.003 to $0.004 a call. The checks that wait on a running command take as long as it runs, so a run is expected to take 20 to 30 s |
 | total worker spend in the window | 1,599M weighted: dispatched sessions 1,435M (90%), picking up 158M (10%), restacks 5.2M (0.3%) | |
 
 So the design costs about 90k to 130k weighted a task in call boundaries, and saves about 58k at most in deterministic work, 26k a task in fresh sessions after restacks (9M over 343 tasks) and 11k a task in clean restacks (3.76M). Against today the net is close to even, within a few percent of a task's cost either way. Against goal 002 as it stands, where workers record evidence and reviews with commands, it also saves the 0.2M to 0.8M a task those commands would cost: 5% to 23% of the median task. What it buys is that crew knows where every task is, and checks each step's result before it moves on.
