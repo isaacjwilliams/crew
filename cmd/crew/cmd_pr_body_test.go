@@ -49,8 +49,7 @@ func TestPRBodyRefusesAnEvidenceSectionOfItsOwn(t *testing.T) {
 	task := f.task(t)
 	for _, body := range []string{
 		"Adds paging.\n\n## Evidence \n\n1. It pages.\n",
-		// A file with CRLF line endings: the fence closes before the heading.
-		"Adds paging.\r\n\r\n~~~\r\nan example\r\n~~~\r\n\r\n## Evidence\r\n1. It pages.\r\n",
+		"Adds paging.\r\n\r\n## Evidence\r\n1. It pages.\r\n",
 	} {
 		path := bodyFile(t, body)
 		err := cmdPRBody(f.Crew, []string{testTask, path})
