@@ -37,9 +37,6 @@ func TestProseEvidenceNamesItsCommit(t *testing.T) {
 	if got := commits(proseEvidence(task)); !maps.Equal(got, want) {
 		t.Errorf("proseEvidence = %v, want %v", got, want)
 	}
-	if got := proseEvidence(task).Unnamed(); !slices.Equal(got, []int{2}) {
-		t.Errorf("Unnamed = %v, want [2]: only the heading names the commit", got)
-	}
 	for heading, want := range map[string]string{
 		"### 1. one (on 0a1b2c)":  "", // too short to be a commit
 		"### 1. one (on 0A1B2C3)": "", // git writes SHAs in lower case

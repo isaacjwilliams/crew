@@ -29,3 +29,13 @@ func prBodyRecord(records []Record) (Record, bool) {
 	return newest(records, func(r Record) bool { return r.PRBody() != nil })
 }
 
+// prBody is the task's whole PR body, as crew hand-over writes it: the
+// worker's part, recorded with crew pr-body, then the Evidence list from the
+// evidence records. It's false when no body is recorded.
+func prBody(t Task, records []Record) (string, bool) {
+	r, ok := prBodyRecord(records)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimRight(r.PRBody().Text, "\n") + "\n\n" + prEvidenceList(t, records), true
+}

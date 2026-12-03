@@ -290,3 +290,22 @@ func TestShownTaskEvidence(t *testing.T) {
 		t.Errorf("shownTask before crew migrate = %q; want its Evidence as written", got)
 	}
 }
+
+// The PR is for the user's collaborators too, so the words crew adds around
+// the evidence, run or not, name nothing of crew's.
+func TestPREvidenceListNamesNothingOfCrews(t *testing.T) {
+	task := learnTask(t, "## Acceptance criteria\n- It pages.\n- It looks right.\n\n## Log\n")
+	sha := strings.Repeat("0a1b2c3d", 5)
+	var records []Record
+	for n, ran := range map[int]bool{1: true, 2: false} {
+		r := newRecord("test", records)
+		r.Payload = &CriterionEvidence{Criterion: n, Commit: sha, Ran: ran, Shows: "It showed it."}
+		records = append(records, r)
+	}
+	list := prEvidenceList(task, records)
+	for _, word := range []string{"crew", "task", "ledger", "agent", "worker", "record"} {
+		if strings.Contains(strings.ToLower(list), word) {
+			t.Errorf("the PR's Evidence list says %q:\n%s", word, list)
+		}
+	}
+}

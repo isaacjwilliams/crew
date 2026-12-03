@@ -33,7 +33,7 @@
 # first, when it exists, with gh's arguments: something that happens while crew waits for GitHub.
 # A PR is a draft while $HOME/gh-pr-draft exists. `pr view --json state,…` fails, as when GitHub
 # can't be reached, while $HOME/gh-pr-view-fails exists.
-# PR #<n>'s body is $HOME/gh-pr-body-<n>; without it, the body is empty.
+# `pr edit <url> --body-file -` writes PR #<n>'s body to $HOME/gh-pr-body-<n>.
 echo "gh $*" >>"$HOME/gh-calls.log"
 for a in "$@"; do [[ $a == body=* ]] && printf '%s' "${a#body=}" >"$HOME/gh-last-body"; done
 isaac='"user":{"login":"isaac","type":"User"},"author_association":"OWNER"'
@@ -90,9 +90,7 @@ case "$*" in
       jq -cn --rawfile b "$f" --argjson id "${f##*/}" '{id:$id, user:{login:"isaac",type:"User"}, author_association:"OWNER", body:$b, html_url:("u" + ($id | tostring)), created_at:"2026-09-25T21:30:00Z", issue_url:"https://api.github.com/repos/isaac/webapp/issues/12"}'
     done ;;
   "pr list"*) [[ -e $HOME/gh-no-pr ]] || echo "https://github.com/isaac/webapp/pull/12" ;;
-  "pr view "*" --json body --jq .body")
-    [[ -x $HOME/gh-pr-view-hook ]] && "$HOME/gh-pr-view-hook" "$@"
-    cat "$HOME/gh-pr-body-${3##*/}" 2>/dev/null; echo ;;
+  "pr edit "*" --body-file -") cat >"$HOME/gh-pr-body-${3##*/}" ;;
   "pr view"*)
     [[ -x $HOME/gh-pr-view-hook ]] && "$HOME/gh-pr-view-hook" "$@"
     [[ -e $HOME/gh-pr-view-fails ]] && exit 1

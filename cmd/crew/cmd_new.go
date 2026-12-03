@@ -326,14 +326,16 @@ func init() {
 		usage:   `crew hand-over TASK`,
 		text: `Hand a build's PR over to you (status pr-open),
 once every acceptance criterion has evidence
-recorded (crew record-evidence) and in the PR body,
-from a commit that holds the branch's own work as
-it is now and recorded as run, unless it's a user
-check, and a high-risk task a security review
-recorded (crew record-security-review); a branch that
-touches SENSITIVE_PATHS makes it high risk. Mark a
-spike done once its conclusion is recorded (crew
-conclude) (used by workers)`,
+recorded (crew record-evidence) from a commit that
+holds the branch's own work as it is now, recorded
+as run unless it's a user check, and a high-risk
+task a security review recorded (crew
+record-security-review); a branch that touches
+SENSITIVE_PATHS makes it high risk. It then writes
+the PR body recorded (crew pr-body), with the
+Evidence list from the evidence. Mark a spike done
+once its conclusion is recorded (crew conclude)
+(used by workers)`,
 	})
 }
 
@@ -438,27 +440,20 @@ func cmdCheckBase(c *Crew, args []string) error {
 	return nil
 }
 
-// handOverPR checks a build is ready for the user: the evidence they read, in
-// the task and the PR body, shows every acceptance criterion holding on the
-// code they would merge (checkEvidence), a high-risk task has a security
-// review (which a branch that touches a sensitive path needs), and automated
-// review has run, while it's on for the task. At the first hand-over, the
-// branch and the PR are also where the task belongs (refuseOffBase), and the
-// automated review read the branch's own commits as they are now
-// (staleReview). It reads the branch and the PR first, before crew hand-over
-// takes the lock, so a slow network doesn't hold up other crew commands.
+// handOverPR checks a build is ready for the user: the evidence recorded shows
+// every acceptance criterion holding on the code they would merge
+// (checkEvidence), a high-risk task has a security review (which a branch that
+// touches a sensitive path needs), and automated review has run, while it's on
+// for the task. At the first hand-over, the branch and the PR are also where
+// the task belongs (refuseOffBase), and the automated review read the branch's
+// own commits as they are now (staleReview). It reads the branch and the PR
+// first, before crew hand-over takes the lock, so a slow network doesn't hold
+// up other crew commands. Once nothing refuses, it writes the PR body, with the
+// Evidence list the user reads (writePRBody).
 func handOverPR(c *Crew, t Task) (func() error, error) {
 	p, err := c.loadProject(t.Project())
 	if err != nil {
 		return nil, err
-	}
-	var pr Evidence // nil without a PR: with pr_mode none, the worker opens none
-	if t.PR() != "" {
-		body, err := p.ghOutput("pr", "view", t.PR(), "--json", "body", "--jq", ".body")
-		if err != nil {
-			return nil, fail("couldn't read the PR body: gh pr view %s failed", t.PR())
-		}
-		pr = PREvidence(string(body))
 	}
 	handedOver, err := t.HandedOver()
 	if err != nil {
@@ -489,7 +484,7 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 		if t.PR() == "" && t.Get("pr_mode") != "none" {
 			return fail("task has no PR: record it with crew set %s pr <url>", t.ID())
 		}
-		if err := checkEvidence(t, p.Repo(), pr); err != nil {
+		if err := checkEvidence(t, p.Repo()); err != nil {
 			return err
 		}
 		// A raise stands even when the hand-over is refused below: the branch
@@ -533,8 +528,32 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 				}
 			}
 		}
+		// Last, once nothing refuses: the list then has an item for every
+		// criterion, and evidence from the branch as it is now.
+		if t.PR() != "" {
+			return writePRBody(p, t)
+		}
 		return nil
 	}, nil
+}
+
+// writePRBody writes the task's whole PR body to its PR (prBody): the part its
+// worker recorded with crew pr-body, and the Evidence list from the evidence
+// records, so the list always matches them. It holds the lock while GitHub
+// answers, so the body is written from the records the checks read.
+func writePRBody(p *Project, t Task) error {
+	records, err := t.Records()
+	if err != nil {
+		return fail("can't read the PR body recorded for this task: %v", err)
+	}
+	body, ok := prBody(t, records)
+	if !ok {
+		return fail("no PR body recorded: write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds, and record it with crew pr-body %s <file>, then hand over again", t.ID())
+	}
+	if err := p.editPRBody(t.PR(), body); err != nil {
+		return fail("couldn't write the PR body: gh pr edit %s failed", t.PR())
+	}
+	return nil
 }
 
 // readTaskPRs reads the PRs refuseOffBase places a task by, before crew takes
@@ -651,11 +670,8 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 }
 
 // checkEvidence refuses evidence that can't reach the user. It decides from the
-// evidence recorded through crew (recordedEvidence), and the PR body's (pr, nil
-// without a PR), and refuses:
-//   - an acceptance criterion with no evidence recorded, or no item in the PR
-//     body;
-//   - a PR body item that doesn't name the commit it ran on;
+// evidence recorded through crew (recordedEvidence) alone, and refuses:
+//   - an acceptance criterion with no evidence recorded;
 //   - evidence recorded as not run, unless it's a user check (userChecks);
 //   - evidence that ran on other work than the branch has now. A restack, or a
 //     merge of the base that git made on its own, keeps evidence current
@@ -664,7 +680,7 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 // Until crew migrate, a project's records can't be read, so it refuses first,
 // with a message that names crew migrate, rather than take there to be no
 // evidence.
-func checkEvidence(t Task, repo string, pr Evidence) error {
+func checkEvidence(t Task, repo string) error {
 	n := len(t.AcceptanceCriteria())
 	if n == 0 {
 		return fail("## Acceptance criteria has no '- ' items to show evidence for: ask for them to be written that way")
@@ -689,19 +705,9 @@ func checkEvidence(t Task, repo string, pr Evidence) error {
 			notRun = append(notRun, c)
 		}
 	}
-	pr = pr.Within(n)
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
 		return fail("no evidence recorded for acceptance criteria %s of %d: run each one's check, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'",
 			numberList(gaps), n, t.ID())
-	}
-	if pr != nil {
-		if gaps := pr.Gaps(n); len(gaps) > 0 {
-			return fail("the PR body's Evidence has no item for acceptance criteria %s of %d: add a '<n>. … (on <sha>)' item for each, as templates/pr-body.md has them, with gh pr edit",
-				numberList(gaps), n)
-		}
-		if unnamed := pr.Unnamed(); len(unnamed) > 0 {
-			return fail("the PR body's Evidence for acceptance criteria %s doesn't name the commit it ran on: put '(on <sha>)' after each item's criterion, with gh pr edit", numberList(unnamed))
-		}
 	}
 	if len(notRun) > 0 {
 		slices.Sort(notRun)
@@ -716,50 +722,35 @@ func checkEvidence(t Task, repo string, pr Evidence) error {
 	// work and only origin lacks it, a push is all that's missing.
 	stale := map[string]bool{}
 	staleHere := false
-	for _, e := range []Evidence{recorded, pr} {
-		for _, item := range e {
-			sha := item.Commit
-			if _, checked := stale[sha]; checked {
-				continue
-			}
-			then, err := workIn(t, repo, sha)
+	for _, item := range recorded {
+		sha := item.Commit
+		if _, checked := stale[sha]; checked {
+			continue
+		}
+		then, err := workIn(t, repo, sha)
+		if err != nil {
+			return fail("couldn't check the evidence: %v", err)
+		}
+		stale[sha] = false
+		for _, w := range work {
+			unchanged, err := w.unchangedSince(repo, then)
 			if err != nil {
 				return fail("couldn't check the evidence: %v", err)
 			}
-			stale[sha] = false
-			for _, w := range work {
-				unchanged, err := w.unchangedSince(repo, then)
-				if err != nil {
-					return fail("couldn't check the evidence: %v", err)
-				}
-				if !unchanged {
-					stale[sha] = true
-					staleHere = staleHere || w.here()
-				}
+			if !unchanged {
+				stale[sha] = true
+				staleHere = staleHere || w.here()
 			}
 		}
 	}
-	places := evidencePlaces(recorded.Naming(stale), pr.Naming(stale))
-	if places != "" && !staleHere && slices.ContainsFunc(work, branchWork.here) {
-		return fail("evidence ran on work the branch on origin doesn't have yet, in %s. Push the branch, then hand over again", places)
+	items := recorded.Naming(stale)
+	if items != "" && !staleHere && slices.ContainsFunc(work, branchWork.here) {
+		return fail("evidence ran on work the branch on origin doesn't have yet, in the recorded evidence: %s. Push the branch, then hand over again", items)
 	}
-	if places != "" {
-		return fail("evidence ran on other work than the branch has now, here and on origin, in %s. Push the branch, run the evidence again, and record it with the commit it ran on", places)
+	if items != "" {
+		return fail("evidence ran on other work than the branch has now, here and on origin, in the recorded evidence: %s. Push the branch, run the evidence again, and record it with the commit it ran on", items)
 	}
 	return nil
-}
-
-// evidencePlaces says where the items a check found are, in the evidence
-// recorded through crew and in the PR body, or "" when it found none.
-func evidencePlaces(recordedItems, prItems string) string {
-	var places []string
-	if recordedItems != "" {
-		places = append(places, "the recorded evidence: "+recordedItems)
-	}
-	if prItems != "" {
-		places = append(places, "the PR body: "+prItems)
-	}
-	return strings.Join(places, "; ")
 }
 
 // numberList is the numbers ns, comma-separated.

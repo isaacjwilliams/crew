@@ -178,7 +178,7 @@ func (f *fakes) run(cmd *exec.Cmd) error {
 	case "claude":
 		known, err = f.claude.run(cmd.Args[1:], cmd.Dir, stdout)
 	case "gh":
-		known, err = f.gh.run(cmd.Args[1:], stdout, stderr)
+		known, err = f.gh.run(cmd.Args[1:], cmd.Stdin, stdout, stderr)
 	case "codex":
 		known, err = f.codex.run(cmd.Args[1:])
 	case "wt":
@@ -412,32 +412,38 @@ type fakePR struct {
 	ReviewDecision string // APPROVED, CHANGES_REQUESTED, …
 	Base           string
 	Mergeable      string // MERGEABLE, CONFLICTING or UNKNOWN
+	Body           string // as the last `gh pr edit --body-file -` wrote it
 }
 
-func (g *fakeGH) run(args []string, stdout, stderr io.Writer) (bool, error) {
+func (g *fakeGH) run(args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
 	if known, err := g.runAPI(args, stdout); known {
 		return true, err
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
-	if !list && !viewing {
+	edit, editing := match(args, "pr", "edit", "*", "--body-file", "-")
+	if !list && !viewing && !editing {
 		return false, nil
 	}
 	if g.Down {
 		fmt.Fprintln(stderr, "error connecting to api.github.com")
 		return true, fakeExit(1)
 	}
-	for _, pr := range g.PRs {
+	for i, pr := range g.PRs {
 		switch {
 		case list && pr.Branch == branch[0]:
 			fmt.Fprintln(stdout, pr.URL)
 			return true, nil
 		case viewing && pr.URL == view[0]:
 			return true, json.NewEncoder(stdout).Encode(pr.fields(strings.Split(view[1], ",")))
+		case editing && pr.URL == edit[0]:
+			body, err := io.ReadAll(stdin)
+			g.PRs[i].Body = string(body)
+			return true, err
 		}
 	}
-	if viewing {
-		fmt.Fprintf(stderr, "no pull requests found for %s\n", view[0])
+	if viewing || editing {
+		fmt.Fprintf(stderr, "no pull requests found for %s\n", args[2])
 		return true, fakeExit(1)
 	}
 	return true, nil

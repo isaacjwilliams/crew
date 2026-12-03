@@ -50,8 +50,9 @@ type kindRules struct {
 	linkUnknown bool
 	// handOver is what crew hand-over checks (handOverPR, handOverReport, in
 	// cmd_new.go): it reads what the checks need from outside the ledger, before
-	// crew takes the lock, and returns the checks to make with the lock held.
-	// handedOver is the status it moves the task to.
+	// crew takes the lock, and returns the checks to make with the lock held,
+	// which for a PR end in writing its body. handedOver is the status it moves
+	// the task to.
 	handOver   func(*Crew, Task) (func() error, error)
 	handedOver Status
 }
