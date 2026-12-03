@@ -141,8 +141,9 @@ answer_all() {
 # What a worker does before its hand-over, as implementer.md's first-run step 6 says: it
 # records the evidence for each acceptance criterion through crew, on its branch as it is
 # now, here or on origin, and hand-over decides from those records. Recording it again
-# names the new commit. crew can't record evidence for a branch with no commits of its own,
-# as a split's last piece can be, so that evidence is recorded by hand.
+# names the new commit. crew refuses evidence for a branch with no commits of its own: it
+# has no work to hand over. FR's holds none at its first hand-over below, so its
+# evidence is written here as crew would record it, as its review is.
 record_evidence() {  # task
   local f b sha n i out repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
   [[ $(crew get "$1" project) == "${P2:-}" ]] && repo=$SB/shop   # the second project's clone, once there is one
