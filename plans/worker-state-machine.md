@@ -420,7 +420,7 @@ var Contract []Check
 
 L10 can't be brought on at will: the first usage-limit result anyone sees is kept as a fixture for `claude.Read`'s test. L3's question about sessions started with `--bg` and L8's about whether `usage` counts subagents were the spike's alone (item 2): the first matters only to the upgrade, and the second only to how costs are read. Both are answered, as L6 and L9 are, so doctor doesn't check them.
 
-Two things for whoever writes the checks. A check that needs a command to run a while uses `timeout N tail -f /dev/null`: Claude Code refuses a foreground `sleep` (2.1.333). And `init` lists `capabilities`, among them `interrupt_receipt_v1`, `interrupt_cancel_queued_v1` and `msg_lifecycle_v1`, so a check can test for what it needs rather than for a version.
+Two things for whoever writes the checks. A check that needs a command to run a while can't use a foreground `sleep`, which Claude Code refuses (2.1.333). The spike used `timeout N tail -f /dev/null`, but a Mac has no `timeout`, so a check brings a waiting command of its own. And `init` lists `capabilities`, among them `interrupt_receipt_v1`, `interrupt_cancel_queued_v1` and `msg_lifecycle_v1`, so a check can test for what it needs rather than for a version.
 
 The checks run at once, about ten short calls. From item 2's measurement, a run costs a few cents at most. Its slowest checks wait on a running command or background work, so expect 20 to 30 seconds ([Measurements](#measurements)). `crew doctor` runs them every time it runs, which is at `crew host up` and whenever you run it; it prints one line for each check, as it does for its other checks. They make no move and write no record, so they can ship before the cutover.
 
