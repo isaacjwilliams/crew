@@ -41,7 +41,8 @@ func cmdForcePush(c *Crew, args []string) error {
 	}
 	lease := ""
 	if len(args) == 2 {
-		if lease = args[1]; !fullSHA.MatchString(lease) {
+		lease = args[1]
+		if !fullSHA.MatchString(lease) {
 			return fail("%s isn't a full commit SHA: give the 40 characters 'git rev-parse origin/%s' printed", lease, branch)
 		}
 	}
@@ -57,10 +58,12 @@ func cmdForcePush(c *Crew, args []string) error {
 			return fail("%s is %s's branch too; crew force-push only pushes a branch no other task has", branch, other.ID())
 		}
 	}
-	// A branch name git wouldn't accept could be read as an option or as
-	// several refs, so it's checked, and the refs are spelled out in full.
+	// The push spells out the full ref, so git can't read the branch as an
+	// option or a short name for another ref. A leading dash, which git branch
+	// refuses, or a name check-ref-format refuses (a pattern, a refspec) is
+	// no branch a task could have, so it's refused here.
 	ref := "refs/heads/" + branch
-	if !gitOK(p.Repo(), "check-ref-format", ref) || strings.HasPrefix(branch, "-") {
+	if strings.HasPrefix(branch, "-") || !gitOK(p.Repo(), "check-ref-format", ref) {
 		return fail("%s isn't a branch name git accepts", branch)
 	}
 	if err := gitRun(p.Repo(), "push", "--force-with-lease="+ref+":"+lease, "origin", ref+":"+ref); err != nil {

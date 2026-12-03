@@ -8,6 +8,13 @@ import (
 	"testing"
 )
 
+// These tests keep the shipped allow and deny rules to what ARCHITECTURE.md's
+// "Bash: no sandbox" says of them: no session approves a force push, or a
+// command that writes a file or runs a program, without the classifier or a
+// prompt. They match rules the way Claude Code's docs say it does
+// (https://code.claude.com/docs/en/permissions), an assumption ARCHITECTURE.md
+// lists under "Assumptions about outside tools".
+
 // The permission rules each kind of session crew starts is launched with, as
 // crew builds them from the shipped files.
 func launchPermissions(t *testing.T) map[string]*object {

@@ -35,7 +35,8 @@ to that commit, for the PR. Each file must be in
 
 // evidenceTemp holds the folder workers save evidence in, crew-evidence/<task>/,
 // as implementer.md tells them. It's /tmp on every machine, never $TMPDIR, which
-// a caller could point anywhere; the tests build crew with a sandbox of their own.
+// a caller could point anywhere. It's a var so that tests/lib.sh can build crew
+// with a sandbox of its own (-X main.evidenceTemp=...), and Go tests set it.
 var evidenceTemp = "/tmp"
 
 // evidenceDir is the folder under temp a worker saves the task's evidence in.

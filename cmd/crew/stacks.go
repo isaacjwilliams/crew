@@ -365,7 +365,10 @@ func (r rebase) steps(then string) string {
 // push is the command that pushes the rebased branch over origin's, with the
 // lease rebaseFor recorded.
 func (r rebase) push() string {
-	return strings.TrimSpace("crew force-push " + r.task + " " + r.lease)
+	if r.lease == "" { // origin has no branch yet
+		return "crew force-push " + r.task
+	}
+	return "crew force-push " + r.task + " " + r.lease
 }
 
 // afterPush tells the worker of t what to run once it has pushed the rebase,
