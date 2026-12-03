@@ -24,6 +24,14 @@ func TestAutomatedReviewRecordRefusals(t *testing.T) {
 	})
 }
 
+// crew migrate records a review whose Range line it couldn't read with none
+// of the commits it read.
+func TestAutomatedReviewRecordWithNoRange(t *testing.T) {
+	if err := (&AutomatedReview{Number: 1, Reviewers: []string{"claude"}}).check(); err != nil {
+		t.Errorf("a review with no range: %v", err)
+	}
+}
+
 // A review written before crew recorded reviews, and its findings' reasoning.
 const textReview = "### Automated review 1 — 2026-11-20 09:00\n" +
 	"- Range: `1111111..2222222`, 2 commits on `b` since `main` (fork point `1111111`)\n" +

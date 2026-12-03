@@ -414,6 +414,27 @@ func TestSkillRecordsAReview(t *testing.T) {
 	}
 }
 
+// Reviews and their findings read back in the order of their numbers, in
+// whatever order they were recorded: crew migrate records a review from the
+// text after the ones recorded since.
+func TestReviewRecordsInNumberOrder(t *testing.T) {
+	review := func(id string, n int) Record {
+		return Record{ID: id, By: "crew automated-review", Payload: &AutomatedReview{Number: n, Reviewers: []string{"claude"}, FindingCount: 2}}
+	}
+	finding := func(id, review string, n int) Record {
+		return Record{ID: id, By: "crew finding", Payload: &Finding{Review: review, Number: n, Title: id, Severity: SeverityNitpick}}
+	}
+	var got []string
+	for _, r := range reviewRecords([]Record{review("r2", 2), finding("f22", "r2", 2), finding("f21", "r2", 1), review("r1", 1), finding("f12", "r1", 2), finding("f11", "r1", 1)}) {
+		for _, f := range r.findings {
+			got = append(got, fmt.Sprintf("%d.%d", r.AutomatedReview().Number, f.Finding().Number))
+		}
+	}
+	if want := []string{"1.1", "1.2", "2.1", "2.2"}; !slices.Equal(got, want) {
+		t.Errorf("findings read back as %q, want %q", got, want)
+	}
+}
+
 // A skill cut short in step 8 runs it again from the start: once it has, the
 // review is recorded once, with all its findings. Until then, a review missing
 // some of its findings doesn't count, so the first one is still awaited.
