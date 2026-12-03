@@ -133,14 +133,7 @@ The report's two build items are items 22 and 23. Item 22 is built in two stacke
 
 ### What `claude -p` does (SM 2's answer)
 
-SM 2 was a spike: it ran the state machine's live checks L1 to L5, L12 to L15 and L17, L8's `usage` question and the Linux process group on real Haiku calls (Linux, Claude Code 2.1.333, 2026-12-03). Its answer is yes, with changes to the sketch only:
-
-- Every check it ran holds, L2 in part: Claude Code refuses the schema's draft 2020-12 `$schema`. No fallback was needed.
-- The schema drops `$schema`, usage comes from `modelUsage` and `total_cost_usd`, a note counts as taken at `command_lifecycle` `started`, and empty `result` lines are skipped.
-- L11 and L16 need a Mac and are still unchecked; Linux predicts a Mac's process group will miss Bash commands.
-- Nothing it found changes a decided part, and it calls for no new build item: the changes belong to SM 3a to 3c.
-
-[The state machine plan](worker-state-machine.md#claude-code-behaviour-it-relies-on) has each check's verdict.
+SM 2 was a spike that ran the state machine's live checks on real Haiku calls (Linux, Claude Code 2.1.333, 2026-12-03). The design holds: only its sketch changes, which SM 3a to 3c build, so it calls for no new item. The two Mac checks, L11 and L16, are still open. [The state machine plan](worker-state-machine.md#claude-code-behaviour-it-relies-on) has each check's verdict.
 
 ### Keeping the list true
 
