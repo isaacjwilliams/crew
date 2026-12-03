@@ -13,8 +13,9 @@ A design for Isaac to read before any of it is built. It becomes a goal that wai
 - **A step with no judgment is crew's own code:** checking and moving the base, the size check, opening the PR and keeping its evidence current, the review summary, reactions, replies, rerunning CI, the hand-over, marking the PR ready.
 - **crew makes every move.** No hook drives or observes a step, and no step waits on the worker running a crew command to say it's done.
 - **Three new record kinds** say where a task is: `stepped` (it entered a step), `called` (a call is about to start) and `call_ended` (it ended, and how). The status a person sees is worked out from the step.
+- **You can watch and steer a running call.** `crew attach` shows the call live and sends its driver commands: stop it as Ctrl-C does, kill it with everything it started, release it, send it a note, or take the session over yourself. `crew followup` hands a note to the driver too, never around it.
 
-Today's prompt-driven workflow stays until each part is replaced, in the order of [the migration plan](#migration-plan).
+One release cuts over from today's prompt-driven workflow to the machine, with a planned upgrade (see [the migration plan](#migration-plan)).
 
 ## The call
 
@@ -23,18 +24,23 @@ Today's prompt-driven workflow stays until each part is replaced, in the order o
 A call is one `claude -p` run, started by crew and run to its end:
 
 ```
-claude -p --output-format json --json-schema '<the result type's schema>' \
+claude -p --input-format stream-json --output-format stream-json --verbose \
+  --replay-user-messages --forward-subagent-text \
+  --json-schema '<the result type's schema>' \
   --session-id <uuid crew chose>           # a fresh session, or
   --resume <the worker's session>          # the worker's own session
   --agent implementer --permission-mode auto --autocompact <window> \
   --settings '<worker settings>' --add-dir <home> --mcp-config <file> \
-  [--model <m>] [--effort <e>] '<the step's prompt>'
+  [--model <m>] [--effort <e>]
 ```
 
-- **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (item 20 of the review plan, `plans/review-findings.md`). It names the task file and what the step must return.
+- **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (item 20 of the review plan, `plans/review-findings.md`). It names the task file and what the step must return. It's the first message crew writes to the call's stdin, as a stream-json user message (`{"type":"user","message":{"role":"user","content":"…"}}`), not an argument.
+- **Input and output.** The call prints each event on stdout as it happens, one JSON line each: the worker's messages and tool calls, its subagents' (`--forward-subagent-text`, tagged with the `parent_tool_use_id` of the Agent call that started them), each message crew sent (`--replay-user-messages`), background tasks as they start and end (`task_started`, `task_notification`, `background_tasks_changed`), and a `result` line at the end of each turn. stdout goes straight to the run file, `runs/<task>/<call>.jsonl`, so the call writes it whether or not its driver is alive. stdin is a pipe the driver holds, to send notes and the interrupt (see [Watching and steering a call](#watching-and-steering-a-call)).
 - **The schema** is generated from the step's result type (`Return[R]`, below) with the standard library's `reflect`, so the prompt, the schema and the Go code can't disagree.
 - **The session.** crew chooses a fresh session's ID before it starts (`--session-id`), so the `called` record names the session before there is one (review-plan item 13's "a session is on record before it starts"). Whether a worker call resumes the task's worker session or starts it afresh is one function, `sessionFor`, over the `called` and `call_ended` records: afresh when there's none yet, it can't be resumed, the last call ran on another host, the model, effort or fingerprint changed, or it's cold (`coldResume`'s rule). A side session (the observer, a restack's conflict) is always fresh, and no later call resumes it.
-- **The return.** `--output-format json` prints one JSON object when the run ends: `structured_output` (the result, held to the schema), `session_id`, `is_error`, `subtype`, `num_turns`, `usage` and `total_cost_usd`. crew reads it from a run file, not a pipe, so it survives crew stopping first.
+- **The end of a call.** The driver closes the call's stdin at a `result` when every message it sent has been echoed back and no background task is running (the newest `background_tasks_changed`, L15). A closed stdin tells a `-p` run that no more input comes: it exits once the background work it started is done ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)). crew sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` to the step's deadline, so the run's 10-minute idle cap doesn't drop a background subagent's result.
+- **The return** is the run file's last `result` line: `structured_output` (the result, held to the schema), `session_id`, `is_error`, `subtype`, `num_turns`, `usage` and `total_cost_usd` (L1, L12). Background work can start another turn after a result (headless.md), so a later result replaces an earlier one. crew reads it from the run file, not a pipe, so it survives crew stopping first.
+- **The marker.** crew sets `CREW_CALL=<task>/<call>` in the call's environment. The processes the call starts inherit it (L16), so a kill can find them.
 
 ### Who runs it
 
@@ -42,20 +48,56 @@ claude -p --output-format json --json-schema '<the result type's schema>' \
 
 1. takes the task's driver lock (`flock` on a file per task outside the ledger, as `takeLock` does, so only one driver runs a task), and writes `drive <pid>` into the lock file. Like every crew lock it's close-on-exec (`lock.go`), so no process the driver starts holds it: a held lock means its holder is alive, and the file names it, `drive <pid>` for a driver or `attach <pid>` for `crew attach`;
 2. reads the task's step from its records, and asks the step what it needs: a check of crew's own, or a call;
-3. for a call: writes the `called` record and commits, starts `claude -p` in a session of its own (`Setsid`, as `crew push --soon` starts itself), so the call is its own process group and has no terminal, with stdout to `runs/<task>/<call>.json` in a new `runs/` folder in the home, gitignored like `logs/`, in the task's worktree, and waits for it, reading the ledger every 30 seconds for a pause, an abandon or a merge;
-4. reads the return, makes crew's checks, does the step's own work (post the replies, open the PR), then makes the move: `call_ended`, the records the step's work wrote and the next `stepped` record, in one commit (item 13's "a transition is one write");
-5. carries on with the next step until the task waits on someone outside crew (the user, the lead, a parent task, CI), then exits.
+3. listens on the task's control socket, `runs/<task>/drive.sock`, for the commands `crew attach`, `crew followup`, `crew stop`, `crew kill` and `crew release` send (see [How commands reach the driver](#how-commands-reach-the-driver)), and writes a line to `runs/<task>/drive.log` for each thing it does. `runs/` is a new folder in the home, gitignored like `logs/`;
+4. for a call: writes the `called` record and commits, starts `claude -p` in a session of its own (`Setsid`, as `crew push --soon` starts itself), so the call is its own process group and has no terminal, in the task's worktree, with stdout to the run file and stdin from the driver. It writes the prompt, then waits in one loop over the call's output, the socket and the ledger (every 30 seconds, for a pause, an abandon or a merge), so a command is acted on as it comes and never in the middle of a move;
+5. reads the return, makes crew's checks, does the step's own work (post the replies, open the PR), then makes the move: `call_ended`, the records the step's work wrote and the next `stepped` record, in one commit (item 13's "a transition is one write");
+6. carries on with the next step until the task waits on someone outside crew (the user, the lead, a parent task, CI), then exits. A driver holding a stopped call stays up until it's released, killed or taken over.
 
-A driver runs only while its task has a move to make, so an idle crew runs no process for its workers: there's no worker daemon either. Goal leads keep `--bg`, and Claude Code's daemon with it (see [Rules the design changes](#rules-the-design-changes)). systemd's `KillMode=process` and launchd's `AbandonProcessGroup` already let a process a tick started outlive the tick (Assumptions, "systemd and launchd"). If the driver dies, the next tick sees a `called` record with no `call_ended` and a free lock, and starts a driver that ends the call if it still runs, then picks up from the run file (see [Stops partway](#stops-partway)).
+A driver runs only while its task has a move to make or holds a stopped call, so an idle crew runs no process for its workers: there's no worker daemon either. Goal leads keep `--bg`, and Claude Code's daemon with it (see [Rules the design changes](#rules-the-design-changes)). systemd's `KillMode=process` and launchd's `AbandonProcessGroup` already let a process a tick started outlive the tick (Assumptions, "systemd and launchd"). If the driver dies, the next tick sees a `called` record with no `call_ended` and a free lock, and starts a driver that ends the call if it still runs, then picks up from the run file (see [Stops partway](#stops-partway)).
 
 ### Why `claude -p`, not `--bg`
 
-`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for `crew observe`, the gardener and the review eval. The other way, keeping `--bg`, is the first of the [Open choices](#open-choices).
+`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for `crew observe`, the gardener and the review eval. Isaac chose `-p` for those benefits (2026-12-02).
 
 ### What `-p` costs the user
 
-- **Agent view.** A `-p` session may not show in `claude agents` (to check live, L6: the live checks are listed in [Claude Code behaviour it relies on](#claude-code-behaviour-it-relies-on)). `crew status` shows each task's step and the call running instead, from the records.
-- **Attaching.** You can't attach to a `-p` run mid-call. `crew attach TASK` becomes: if no call runs, hold the task (the driver lock, with `attach <pid>` in its file) and open the worker's session with `claude --resume <session>`; when you leave, the driver carries on. If a call runs, it says which step and since when, and offers to wait for it to end. This changes CLAUDE.md's `syscall.Exec` line: attach would run `claude` as a child so it can release the lock.
+- **Agent view and `claude attach`.** A `-p` run isn't a background job: agent view doesn't list it (L6) and `claude attach` can't reach it. `crew attach` takes their place, below, and `crew status` shows each task's step and the call running, from the records.
+- **Typing into the call.** A call has no terminal to type in. You send it a note through crew, or take its session over.
+- **SendMessage.** A lead can't reach a `-p` call with SendMessage, and no longer needs to: a note goes through `crew followup`, so crew sees every note (Isaac, 2026-12-02).
+
+The live checks named L1 to L18 are listed in [Claude Code behaviour it relies on](#claude-code-behaviour-it-relies-on).
+
+### Watching and steering a call
+
+Isaac asked (2026-12-02) to stop a worker the way Ctrl-C does in Claude Code, leaving its context intact; to kill it, background processes and all; and for an attach that watches the call and sends commands to the driver. So `crew attach TASK` becomes crew's own view rather than a hand-off to Claude Code, and `crew followup`, `crew stop`, `crew kill` and `crew release` send the same commands from any terminal.
+
+**Watching.** `crew attach TASK` opens a live view, built like `crew status`'s (bubbletea). It follows the call's run file as the call writes it: the worker's text, each tool call on a line (`Bash  go test ./...`), its result cut to a few lines, and each subagent's messages indented under the Agent call that started it. Background commands and subagents show as they start and end. Between the call's lines come crew's own, from `drive.log`: "base: on main", "size: 640 lines, under 1000", "posted 2 replies". The top line holds the step, since when, how long the call has run, its context and its cost so far. When no call runs, the view shows how the last one ended and what the task waits on. Reading needs no driver, any number of views can watch one call, and leaving the view (`q`) changes nothing. Its keys send the commands below: `s` stop, `k` kill (after a yes or no), `n` a note, `N` a note now, `r` release, `t` take over.
+
+**Stop** (`crew stop TASK`, or `s`). The call ends its turn as Ctrl-C ends one. The driver commits the move `Stop` to `Stopped` first, whose `Then` is the step the call is in, then writes Claude Code's interrupt request to the call's stdin (`{"type":"control_request","request_id":"…","request":{"subtype":"interrupt"}}`, L14). The turn ends with an `error_during_execution` result, and the session's context stays as it was ([streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode)). Background commands keep running, as after Ctrl-C. The driver records `call_ended` `stopped` and holds the process with its stdin open, as a session stopped with Ctrl-C stays open in its terminal. Nothing restarts a `Stopped` task on its own: tick starts no driver for it, and only a release, a kill or a take-over changes it. A stop that comes while crew runs a step of its own holds the task at its next call: crew makes the step's move (it takes seconds), then enters `Stopped` instead of starting the call. If the task reaches a wait first (`WithUser`, a question), there's nothing to stop, and the reply says so.
+
+**Release** (`crew release TASK [NOTE]`, or `r`). `Stopped.Released` moves back to the step. If the stopped call is still held, the driver writes a `called` record for the same session and sends the next message into the same process: the note, or "carry on" when there's none. Otherwise the step's call runs again, resuming the session, with "the user stopped your last call" and the note at the top of its prompt.
+
+**Kill** (`crew kill TASK`, or `k`). The call and everything it started end. The driver commits the move `Kill` to `Stopped` first, then sends SIGTERM to the `claude` process: Claude Code ends the process tree of any Bash command still running, runs its SessionEnd hooks and exits, and the session stays resumable ([headless.md, "Stop a run with SIGTERM"](https://code.claude.com/docs/en/headless#stop-a-run-with-sigterm)). After 10 seconds it sends SIGKILL. Then it ends what's left, TERM then KILL after 10 seconds: every process in the call's process group (the call runs with `Setsid`, so the group is its own), every process whose environment holds the call's `CREW_CALL` marker (read from `/proc/<pid>/environ` on Linux and `ps -E` on a Mac, L16), and every process still running in the worktree (`stopProcessesIn`, L11). Subagents run inside the `claude` process and end with it; MCP servers are its children. Work handed to a daemon (a `docker run` container, `systemd-run`) isn't found: the reply lists what crew ended and says what it can't see. `call_ended` says `killed`. A kill of a task that's already `Stopped` ends its held call and anything left with the marker, and makes no move.
+
+**Notes** (`crew followup TASK --note TEXT`, or `n`). A note never goes around crew, and `crew followup` no longer refuses because the worker is busy (Isaac, 2026-12-02). It hands the note to the driver. If a call runs and its stdin is open, the driver sends the note into the call as a user message: Claude Code takes it in once the tool calls running have finished, or starts a new turn for it if the turn had ended (streaming input). The note counts as delivered when the call echoes it back (`--replay-user-messages`, L13), and the `followed_up` record names the call it reached. Otherwise the note waits, at the top of the step's next call's prompt, and `followed_up` says so. A task in `WithUser` takes a note as a round from the lead (`WithUser.Comments`), as `crew review` is.
+
+`crew followup --now TASK --note TEXT` (or `N`) stops the call as `crew stop` does, but makes no move: it sends the note, then the step's prompt, as the stopped call's next message, so the step starts again with the note on top. If the stopped call can't take a message (L14's fallback), the step's call runs again, resuming the session, with the note at the top of its prompt.
+
+**Taking over** (`t`, or `crew attach --take TASK`). You work in the worker's session yourself, in Claude Code. A running call is stopped first. The driver then ends the held process: it closes stdin, and the call exits once its background work is done; if background commands keep it up, the view says which and offers to kill them, since two processes mustn't share a session. Then `crew attach` holds the task (the driver lock, with `attach <pid>` in its file), writes a `called` record marked `interactive`, and runs `claude --resume <session>` with the call's launch options but `-p` and the stream flags, as a child that has the terminal (L18). When you leave Claude Code, it records `call_ended` `left`, with the usage and the last request's context from the transcript, so costs count your turns and `sessionFor` knows the session's state, then frees the lock. The task stays `Stopped` until you release it, and the release's prompt says you worked in the session. A task that waits on someone (`WithUser`, `Blocked`) can be taken over too: attach holds the lock, so no round starts meanwhile, and the step doesn't change.
+
+### How commands reach the driver
+
+The driver listens on `runs/<task>/drive.sock`, a Unix socket (a Mac limits its path to 104 bytes; a home whose path makes it longer uses a short name under `$TMPDIR` instead). A command writes one JSON line and reads one back, saying what the driver did ("stopped call c7, reviewing"; "the note waits for the next call"). The driver reads the socket in the same loop as the call's output, so it acts at once, not at its next read of the ledger.
+
+| When the command comes | What happens |
+|---|---|
+| a driver runs the task | the driver acts and replies |
+| no driver, and no call is open: the task waits, or is `Stopped` with no held call | the command acts itself, holding the driver lock. A release makes the move and starts `crew drive TASK` detached, so the call doesn't wait for the tick. A note waits for the next call, or is a `WithUser` task's round, and starts a driver the same way. A stop says nothing runs. A kill ends what's left with the marker |
+| the lock is free but a `called` record is open: the driver died | a stop or kill does what the next driver would (see [Stops partway](#stops-partway)), then makes its move to `Stopped`, so nothing runs the step again. With no stdin to interrupt through, a stop ends the call's process: `call_ended` says `cut_short`. A note waits for the next call |
+| the lock is held but the socket doesn't answer within 5 seconds: a driver that's stuck, or one just starting | the command says so and does nothing behind a live driver's back |
+| the call ends while the command is on its way | the driver's loop takes them in order. A stop after the call's return holds the task at the step's next call, as above. A note after stdin closed waits for the next call. A kill ends what's left |
+
+`crew pause` and a stand-down use the same socket, so a driver hears of them at once.
 
 ## The Go types
 
@@ -84,9 +126,9 @@ const (
 	SideSession
 )
 
-// A Call is one agent call a step makes: `claude -p --output-format json
-// --json-schema <its result's schema>`, run to its end by crew. The driver
-// adds the step's prompt and its deadline (a spike's is its time box).
+// A Call is one agent call a step makes: `claude -p` with stream-json in and
+// out and `--json-schema <its result's schema>`, run to its end by crew. The
+// driver adds the step's prompt and its deadline (a spike's is its time box).
 type Call struct {
 	Agent   string // "implementer", "casual-observer"
 	Session Session
@@ -238,6 +280,13 @@ type (
 	}
 	// SplitChosen waits on the lead to open the pieces and abandon this task.
 	SplitChosen struct{ once }
+	// Stopped holds a task the user stopped, until they release it. Nothing
+	// restarts it on its own.
+	Stopped struct {
+		once
+		Then   Caller
+		Killed bool // its call's processes were ended too
+	}
 	// Trying is a spike's one call.
 	Trying    struct{ once }
 	Delivered struct{} // merged, or a spike concluded
@@ -322,6 +371,7 @@ func (Retargeting) Retargeted() HandingOver        { return HandingOver{} }
 func (r Resolving) Resolved(Resolved) BaseChecked      { return r.Then }
 func (ResolvingRestack) Resolved(Resolved) HandingOver { return HandingOver{} }
 func (b Blocked) Answered(string) Caller               { return b.Then }
+func (s Stopped) Released(note string) Caller          { return s.Then }
 func (Trying) Concluded(Concluded) Delivered           { return Delivered{} }
 
 // Asked stops a step on a question: one its call asked, or crew's own to the
@@ -332,6 +382,12 @@ func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: qu
 // Conflicted sends a step whose base check found a conflict to Resolving, which
 // comes back to it. Only a step that checks its base can be passed in.
 func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
+
+// Stop holds a step at its call, the one running or the next it would start,
+// as Ctrl-C does. Kill does the same and ends every process the call started.
+// Only a step that makes a call can be passed in.
+func Stop[S Caller](s S) Stopped { return Stopped{Then: s} }
+func Kill[S Caller](s S) Stopped { return Stopped{Then: s, Killed: true} }
 ```
 
 **A step that's turned off is still entered.** `Exhaling.Skipped`, `Observing.Skipped` and `SecurityReviewing.Skipped` move on at once when `PRE_PR_REVIEW` or the risk says so. The `stepped` record still shows the step was passed, which is what 081 and 083 want to count.
@@ -340,7 +396,7 @@ func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
 
 ### What the compiler rejects
 
-The compiler rejects a move a step has no method for (`Merged` comes only with `withPR`), a move to another step than the method declares, a question from or an answer to a step that makes no call (`Asked` and `Blocked.Then` take only a `Caller`), and a conflict found by, or resolved back into, a step that doesn't check its base (`Conflicted` and `Resolving.Then` take only a `BaseChecked`). `Resolving` and `Blocked` are the exception to the first: they have no `Merged`, and a merge while a task is in one is handled at run time ([below](#whats-refused-only-at-run-time-and-why)). This scratch file tries seven, and `go build` refuses each:
+The compiler rejects a move a step has no method for (`Merged` comes only with `withPR`), a move to another step than the method declares, a question from or an answer to a step that makes no call (`Asked` and `Blocked.Then` take only a `Caller`), a stop of such a step (`Stop`, `Kill` and `Stopped.Then` take only a `Caller`), and a conflict found by, or resolved back into, a step that doesn't check its base (`Conflicted` and `Resolving.Then` take only a `BaseChecked`). `Resolving`, `Blocked` and `Stopped` are the exception to the first: they have no `Merged`, and a merge while a task is in one is handled at run time ([below](#whats-refused-only-at-run-time-and-why)). This scratch file tries eight, and `go build` refuses each:
 
 ```go
 func moves() {
@@ -351,6 +407,7 @@ func moves() {
 	var next worker.Exhaling = worker.Asked(worker.Implementing{}, "q1") // a question that doesn't stop the task
 	_ = worker.Conflicted(worker.OpeningPR{})                            // a conflict found by a step that doesn't check its base
 	_ = worker.Resolving{Then: worker.OpeningPR{}}                       // a conflict resolved back into such a step
+	_ = worker.Stop(worker.CheckingSize{})                               // a stop of a step that makes no call
 	_ = next
 }
 ```
@@ -365,6 +422,7 @@ bad/bad.go:10:18: in call to worker.Asked, S (type worker.CheckingSize) does not
 bad/bad.go:11:29: cannot use worker.Asked(worker.Implementing{}, "q1") (value of struct type worker.Blocked) as worker.Exhaling value in variable declaration
 bad/bad.go:12:23: in call to worker.Conflicted, S (type worker.OpeningPR) does not satisfy worker.BaseChecked (missing method baseChecked)
 bad/bad.go:13:29: cannot use worker.OpeningPR{} (value of struct type worker.OpeningPR) as worker.BaseChecked value in struct literal: worker.OpeningPR does not implement worker.BaseChecked (missing method baseChecked)
+bad/bad.go:14:17: in call to worker.Stop, S (type worker.CheckingSize) does not satisfy worker.Caller (missing method Call)
 exit 1
 ```
 
@@ -372,7 +430,8 @@ exit 1
 
 - **Reading a step back from its record.** A `stepped` record stores the step's name and its fields; `load` turns the name into a type with a `switch` and unmarshals the fields into it. A name it doesn't know (a newer crew wrote it, say) is refused, as records are today. Types don't survive a file.
 - **Which of a step's moves to make.** The choice rests on values: the size against `MAX_PR_LINES`, the number of reviews against `AUTO_REVIEWS`, whether `crew hand-over`'s checks pass, whether the base merges cleanly. The driver's `switch` on the result picks the method; the method fixes the target.
-- **Outside moves into steps that share both halves of the run.** `Resolving` and `Blocked` come before and after the PR, so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it stops the call if one runs and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
+- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked` and `Stopped` come before and after the PR, so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, or a stopped call it holds, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
+- **Which call a stop holds.** A stop can come while crew runs a step of its own; it then holds the next step that makes a call. Which step that is depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`. A stop that reaches a wait first lapses.
 - **A call's return.** Its JSON is held to the schema by Claude Code, then decoded into the result type by crew. A return that doesn't decode, or holds both a result and a question, is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
 - **The rules around dispatch:** paused, `MAX_WORKERS`, a goal's slots, dependencies and go-aheads stay where they are, in `dispatchChecks`. They decide whether `Implementing` starts at all, from values.
 - **Status changes by hand.** `crew set TASK status` stays for the lead's own statuses (draft, ready, abandoned). For a task the machine holds, it's refused with the move to use instead.
@@ -382,8 +441,9 @@ exit 1
 Each move is tested in Go on the tools seam (item 22), with no real model session.
 
 - **The moves themselves** are pure: one table test in `worker/moves_test.go`, a row per move, asserts the step each returns, including what `Then` carries.
-- **The driver** is tested a move at a time, with `newTestCrew` on a real git repo and a temp ledger. `fakeClaude` already records every `-p` run in `Prints`; it grows a queue of returns keyed by the step's name, so a test says "the `exhaling` call returns this". The test asserts the call's arguments (fresh or resumed, which session, which model and schema), the `called`, `call_ended` and `stepped` records written, and what crew did on GitHub through `fakeGH` (a reply posted, the PR opened, the PR marked ready). One test starts from a task M1 brought in at `WithUser`, with its PR open and no `opening-pr` record: an evidence rerun goes straight to `HandingOver`. Another adopts a task whose `--bg` session is still busy after its hand-over: the driver makes no call and writes nothing until the session is idle, then stops its job.
+- **The driver** is tested a move at a time, with `newTestCrew` on a real git repo and a temp ledger. `fakeClaude` already records every `-p` run in `Prints`; it grows a queue of returns keyed by the step's name, so a test says "the `exhaling` call returns this". The test asserts the call's arguments (fresh or resumed, which session, which model and schema), the `called`, `call_ended` and `stepped` records written, and what crew did on GitHub through `fakeGH` (a reply posted, the PR opened, the PR marked ready). One test starts from a task M1 brought in at `WithUser`, with its PR open and no `opening-pr` record: an evidence rerun goes straight to `HandingOver`.
 - **crew's own steps** (`CheckingSize`, `MergingBase`, `Restacking`, `HandingOver`) run on real git: a branch over the limit, a base that merges cleanly, one that conflicts, a third refused hand-over that asks the lead from the step the refusal leads to and starts no call.
+- **Steering a call** is tested on the driver, with `fakeClaude` grown to hold a call open: it reads its stdin, echoes each message, answers the interrupt with an `error_during_execution` result, and starts a child process (`sleep`) with the call's marker in its environment. A test sends each command to the socket and asserts what it changed: a note is echoed and recorded once; a stop commits `Stopped` before the interrupt goes and leaves the call held; a release sends the next message into the held call; a kill leaves no marked process; `--now` makes no move; a command with no driver acts itself and starts one. `crew attach`'s view is tested on its model, a run file in and its lines out, as `crew status`'s live view is; the take-over is tested on `fakeClaude`'s interactive run, asserting the lock is held while it runs and the `called` and `call_ended` it writes.
 - **Stops partway** have a test each: a run file with no return (the call died); no return and a free lock, with the call still running in the worktree (its driver died), including while the project is paused, and with a call that won't stop, which starts no second call; and a return but no `call_ended`, before and after the step's work on GitHub (crew died). Each asserts the move is made once, and no second call starts while the first is alive.
 
 A driver test would read like this; `taskAt`, `Returns`, `drive` and the two asserts are helpers the machine's first item adds:
@@ -476,6 +536,17 @@ Every step of every workflow in `agents/implementer.md`, as a state or as work w
 | 2. Set needs-input | `Blocked` | crew: the status follows from the step | nothing more |
 | 3. The answer comes back | `Blocked.Answered` | crew resumes the step the question stopped, with the answer in its prompt | an `answered` record on the question |
 
+### When you stop it
+
+No section of implementer.md has this: today you stop a worker in agent view. Here it's a move of the user's (see [Watching and steering a call](#watching-and-steering-a-call)).
+
+| You | State | How it runs | What crew checks |
+|---|---|---|---|
+| `crew stop`, or `s` in `crew attach` | the move `Stop(step)`, from any `Caller` step | the driver commits the move, then interrupts the call and holds it | nothing: it's the user's |
+| `crew kill`, or `k` | the move `Kill(step)` | the driver commits the move, then ends the call and every process it started | which processes are left, for the reply |
+| (nothing) | `Stopped` | nothing restarts it: no driver starts for it, and its status is needs-input ("stopped by you") | nothing more |
+| `crew release`, or `r` | `Stopped.Released` | crew runs the step again: a new message into the held call, or a new call resuming the session, with the note on top | nothing |
+
 ## The moves
 
 One row per move, with the call the step it enters makes, if any. "Decides" is what picks this move over the step's others.
@@ -531,9 +602,12 @@ One row per move, with the call the step it enters makes, if any. "Decides" is w
 | `Retargeting.Retargeted` | → `HandingOver` | none | | `gh pr edit --base` succeeded |
 | `Resolving.Resolved` | → its `Then` | that step's call | that step's return | the head is pushed and on the base |
 | `Blocked.Answered` | → its `Then` | that step's call, in the session `sessionFor` picks (a side step's is fresh), with the question and the answer in its prompt | that step's return | outside: an `answered` record |
+| `Stop` | any `Caller` step → `Stopped` | none: crew interrupts the running call and holds it | | outside: `crew stop`, or a key in `crew attach` |
+| `Kill` | any `Caller` step → `Stopped` | none: crew ends the call and every process it started | | outside: `crew kill`, or a key in `crew attach` |
+| `Stopped.Released` | → its `Then` | that step's call: the next message in the held call, or a new call resuming the session, with the note on top | that step's return | outside: `crew release`, or a key in `crew attach` |
 | `Trying.Concluded` | → `Delivered` | none | | the return has a conclusion; nothing pushed |
 
-Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments) or git (a parent that moved). A pause makes no move at all: it stops calls, and the step stays as it was.
+Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments), git (a parent that moved) or the driver's socket (a stop, a kill, a release). A pause makes no move at all: it stops calls, and the step stays as it was. Nor does a note, even `crew followup --now`: the step starts again with the note on top, and stays the step it was.
 
 No move is started by the worker or by a hook. The worker's crew commands that remain (`crew ask` is gone, replaced by the return; `crew propose`, `crew evidence`, `crew outcome`, `crew react`, `crew decide`) write records a step's checks read, but none of them moves the task.
 
@@ -544,7 +618,9 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | Today | Where | Becomes |
 |---|---|---|
 | dispatch, a spike's included: a fresh session with the first-run prompt | `cmdDispatch` → `launchSession` (cmd_dispatch.go) | the move dispatch: `Implementing`'s call, fresh, with an ID crew chose. A spike's: `Trying`'s, where today the worker branches at first-run step 3 |
-| followup with a note from the lead | `followup` → `relaunch` | not a move. The note goes into the prompt of the step's next call, and the `followed_up` record crew writes today gains the note's text. When the task is in `WithUser` the note is a round from the lead: `WithUser.Comments`, as `crew review` is. When it's `Blocked`, an answer comes through `crew answer`, not a note |
+| followup with a note from the lead | `followup` → `relaunch`; refused while the worker is busy, which tells the lead to SendMessage it instead | not a move, and never refused for a busy worker. `crew followup` hands the note to the driver over its socket. While a call runs, the driver sends the note into it and records that it did, once the call echoes it back (L13); with `--now`, it stops the call and runs the step again with the note on top. Otherwise the note waits for the step's next call, at the top of its prompt. The `followed_up` record crew writes today gains the note's text and the call it reached, or says it waits. When the task is in `WithUser` the note is a round from the lead: `WithUser.Comments`, as `crew review` is. When it's `Blocked`, an answer comes through `crew answer`, not a note |
+| attaching to a worker | `crew attach` → `claude attach <job>` (`syscall.Exec`); agent view | crew's own live view of the call, from its run file and `drive.log`, with keys that send the driver commands: stop, kill, release, a note, take over. Taking over runs `claude --resume` as a child, holding the driver lock (see [Watching and steering a call](#watching-and-steering-a-call)) |
+| stopping a worker by hand | Ctrl-C or stop in agent view, or `claude stop`; crew doesn't know | `crew stop` and `crew kill`: the moves `Stop` and `Kill`, which nothing undoes but `crew release` |
 | a review round: comments | `forWorker` → `crew followup` | `WithUser.Comments` → `Answering` |
 | a review round: red CI | `crew ci-fix`, then followup | `WithUser.CIRed` → `FixingCI` |
 | a review round: a conflict | `crew catch-up`, then followup | `WithUser.Conflict` → `MergingBase`; a session only on a real conflict |
@@ -560,10 +636,10 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | a restack | `crew restack` → `startRestack` → `relaunch`, fresh, Sonnet | `WithUser.ParentMoved` → `Restacking`, crew's; a session only for `Restacking.Conflicted`, a side one |
 | a retarget | the same, with the retarget in the note | `WithUser.BaseChanged` → `Retargeting`, crew's alone |
 | a split answer | the answer, then followup | `SizeQuestion` and `PassQuestion`'s moves |
-| a pause | `pause` → `markPaused` (busy sessions `interrupted`), `waitForTurnsToEnd`, then `stopSessions` → `stopJobs`; with `--force`, no wait, and `endBackgroundWork` | drivers start no call while the mark is there; a running call gets `WRAP_UP_SECONDS` (none with `--force`), then its driver, which reads the pause mark while it waits, ends it (SIGTERM to the call's process group). A call whose driver died is ended by the next driver, which a pause doesn't stop from doing that (see [Stops partway](#stops-partway)). Its `call_ended` says `cut_short` |
-| the pause hook | `pauseHook`, a PostToolUse hook in worker settings | stays, only to tell a running call to wrap up. It no longer marks anything: see [Other hooks](#other-hooks) |
+| a pause | `pause` → `markPaused` (busy sessions `interrupted`), `waitForTurnsToEnd`, then `stopSessions` → `stopJobs`; with `--force`, no wait, and `endBackgroundWork` | drivers start no call while the mark is there. `crew pause` tells each driver over its socket, so it doesn't wait for its next read of the ledger. The driver sends its running call a message to wrap up (L13), gives it `WRAP_UP_SECONDS` (none with `--force`), then interrupts it and ends it as a kill does, background work included. A call whose driver died is ended by the next driver, which a pause doesn't stop from doing that (see [Stops partway](#stops-partway)). Its `call_ended` says `cut_short`. A held stopped call is ended the same way, and its task stays `Stopped` |
+| the pause hook | `pauseHook`, a PostToolUse hook in worker settings | goes if L13 passes: the driver's wrap-up message replaces it. If not, it stays, only to tell a running call to wrap up, and marks nothing: see [Other hooks](#other-hooks) |
 | the `interrupted` key | `pauseHook` sets it through `markInterrupted`; `markPaused` and `stopSessions` set it too | goes: `call_ended` with `cut_short` replaces it |
-| stand-down and host down | `standDown`, `hostDown` → `stopCrewJobs` | stop every driver on this host (SIGTERM to the pid in each held lock's file that says `drive`), and each driver ends its call first; then end each call whose driver had died, as the next driver would. A call that won't stop fails the stand-down before the services go off, so the next tick tries again, as `standDown` does today. A lock `crew attach` holds is the user's, at their terminal: stand-down leaves it, as `stopProcessesIn` leaves a process with a terminal, and says so. Each call's `call_ended` says `cut_short`. The host that takes over sees calls named for another host, and runs them again fresh |
+| stand-down and host down | `standDown`, `hostDown` → `stopCrewJobs` | stop every driver on this host (over its socket, or SIGTERM to the pid in each held lock's file that says `drive`), and each driver ends its call first, a held stopped call included; then end each call whose driver had died, as the next driver would. A call that won't stop fails the stand-down before the services go off, so the next tick tries again, as `standDown` does today. A lock `crew attach` holds is the user's, at their terminal: stand-down leaves it, as `stopProcessesIn` leaves a process with a terminal, and says so. Each call's `call_ended` says `cut_short`. The host that takes over sees calls named for another host, and runs them again fresh |
 | a session refused because it's busy | `closeSession` | the driver lock: one call per task at a time |
 | the old job removed when a fresh one starts | `launchSession` → `removeSession` | goes: `-p` leaves no job to remove |
 | cleanup of a merged or done task | `crew cleanup` → `removeSession`, then the worktree | the worktree and the task's run files go; there's no job to stop |
@@ -579,7 +655,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 |---|---|---|
 | draft, ready | `status` records, the lead's | the same: they come before the machine |
 | working | `status` record, from dispatch, followup, restack | worked out from the step: any first-run step, `Trying`, `Resolving` before hand-over |
-| needs-input | `status` record, from the worker or tick's "waiting on you" | worked out: `Blocked`, `SizeQuestion`, `PassQuestion`, `SplitChosen` |
+| needs-input | `status` record, from the worker or tick's "waiting on you" | worked out: `Blocked`, `SizeQuestion`, `PassQuestion`, `SplitChosen`, and `Stopped` ("stopped by you") |
 | pr-open | `status` record, from `crew hand-over` | worked out: `WithUser` |
 | addressing-feedback | `status` record, from followup | worked out: any step after the first hand-over but `WithUser` and the questions |
 | merged | `status` record, from `crew sync` | worked out: `Delivered`, from a merge |
@@ -644,8 +720,10 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | Fact | Read today | In the design |
 |---|---|---|
 | a worker is busy (`busy()`: working and mid-turn, or waiting) | `claude agents --json` | a `called` record with no `call_ended`, whose run file has no return yet and whose driver lock is held |
-| its turn ended (`turn_duration`) | the transcript | the return in the run file |
-| it waits on background work (`readBackground`) | the transcript's task notifications | not read: a call returns only when its work is done (L5) |
+| its turn ended (`turn_duration`) | the transcript | a `result` line in the run file |
+| it waits on background work (`readBackground`) | the transcript's task notifications | the run file's newest `background_tasks_changed` (L15). The driver closes the call's stdin only once nothing runs, and `-p` waits for its background work before it exits (L5) |
+| a call stopped and held | (nothing today) | `Stopped`, with a `call_ended` `stopped` and the driver lock held; `crew status` shows "stopped by you" |
+| the user has the session | agent view | a `called` record marked `interactive` with no `call_ended`, and the lock's file saying `attach`; `crew status` shows "taken over" |
 | quiet for `stallAfter` | the transcript | goes with the nudge. A call past its step's deadline is ended and run again once |
 | resume or fresh (`coldResume`: idle past `cacheLife` with 100k+ of context) | `claude agents` and the transcript | the last `call_ended`'s time and its `Context`: the last request's, read from the transcript as `coldResume` does, since `-p`'s `usage` may be the run's total (L1) |
 | workers running, for `MAX_WORKERS` | `runningWorkers(c.agents())` | tasks with a call running, from the records. Still a soft limit (project memory) |
@@ -662,11 +740,6 @@ type Stepped struct {
 	Move  string `json:"move"`            // the method that made it: "Implemented"
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Why   string `json:"why,omitempty"`   // a refusal's reason, for the step it sends back to
-	// OldPath: written by today's commands for a task still on the old path. No
-	// driver makes a call for a task whose newest record has it: a with-user one
-	// is adopted first (Migration plan, R3).
-	// The machine's own records leave it out.
-	OldPath bool `json:"old_path,omitempty"`
 	// The step's own fields (a review's number, a restack's target, the step a
 	// Resolving or Blocked goes back to), as the step marshals them. load reads
 	// them back through the step's type, a nested step through load again.
@@ -686,12 +759,15 @@ type Called struct {
 	Effort      string `json:"effort,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Host        string `json:"host"`
+	// Interactive: the user took the session over in crew attach. No return
+	// is read from it.
+	Interactive bool `json:"interactive,omitempty"`
 }
 
 // CallEnded: how a call ended, and what it cost.
 type CallEnded struct {
 	Call    string          `json:"call"`
-	Outcome string          `json:"outcome"` // returned, refused, cut_short, failed, timed_out
+	Outcome string          `json:"outcome"` // returned, refused, cut_short, failed, timed_out, stopped, killed, left
 	Why     string          `json:"why,omitempty"`
 	Turns   int             `json:"turns"`
 	Context int             `json:"context"` // input tokens of its last request, from the transcript
@@ -792,7 +868,7 @@ One row per step that makes a call, and one for the rest. "Checks" is what crew 
 | `Answering` | a reply for every comment in the round, or none when `REPLY_TO_THREADS` is off; if the head moved, the evidence names it | that each reply is right; `crew react` 🚀 sent as work started |
 | `Resolving`, `ResolvingRestack` | the head is on the base and pushed; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence rerun and CI check it |
 | `Trying` | nothing pushed; the worktree clean; a conclusion | the report and the conclusion: a spike's answer is its judgment |
-| no call: crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) and the waits (`WithUser`, `SizeQuestion`, `PassQuestion`, `Blocked`, `SplitChosen`); `Delivered` and `Abandoned` end the task | no agent's result: crew reads what its own git and GitHub work did, and a wait reads the record that ends it | nothing |
+| no call: crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) and the waits (`WithUser`, `SizeQuestion`, `PassQuestion`, `Blocked`, `Stopped`, `SplitChosen`); `Delivered` and `Abandoned` end the task | no agent's result: crew reads what its own git and GitHub work did, and a wait reads the record that ends it | nothing |
 
 A return that fails a check isn't a move. crew records `call_ended` with `refused` and the reason, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." After three refused returns in a step (`called` records since its `stepped`), crew asks the lead instead, and the task is `Blocked` with the step as its `Then`. Each refused hand-over enters a new step and so restarts that count, so crew counts them apart: the `stepped` records out of `HandingOver` with a `Refused…` move since the last `HandedOver` or answered question. At the third, crew makes the refusal's move as usual, then asks the lead from the step it leads to, before that step's call: `Asked(RecordingEvidence{}, q)` for an evidence refusal. The answer resumes that step, with the refusal and the answer in its prompt, and starts the count again. 078 found background workers act well on a refusal: none of about 100 refused calls was retried as it was, and none ended the turn.
 
@@ -809,6 +885,10 @@ The driver commits twice for each call: `called`, before the process starts; the
 | no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends what still runs in the task's worktree with `stopProcessesIn`, as `pause --force` and `crew cleanup` do: it finds the call by its working directory (L11), so it needs no pid, and the call has no terminal for it to skip. `stopProcessesIn` grows a result: what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `cut_short`; the step's call runs again, resuming the same session with "your last call was cut short; carry on from the branch and the task file" |
 | `is_error` with a usage limit | the call hit a limit | `call_ended` `failed`, with the time the limit lifts if the return says it; no call starts for the project until then |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
+| the task `Stopped`, its call `stopped`, the lock free | the driver that held the stopped call died | nothing: the call's stdin closed with its driver, so it exits once its background work is done. The task stays `Stopped`. A release waits until nothing runs in the worktree, and says so; `crew kill` ends what's left |
+| an `interactive` `called` with no `call_ended`, the lock free | `crew attach` died while the user had the session | the same as a driver that died: what still runs is ended, and `call_ended` says `left`. The task stays `Stopped` |
+
+A driver that dies mid-call closes the call's stdin with it. If the call goes on to finish its turn (L17), its `result` reaches the run file and the first row applies; if it exits without one, the third does. A note the driver sent counts as delivered only if the run file holds its echo; otherwise the next driver puts it in the next call's prompt, so a note is never lost and never sent twice.
 
 So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused; it ends the call and starts none.
 
@@ -831,68 +911,97 @@ Per kind of move:
 
 | Moves | Pause | Crash of the call | Crash of crew | Usage limit |
 |---|---|---|---|---|
-| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `SecurityReviewing`, `RecordingEvidence`, `OpeningPR`, `Reviewing`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the pause hook asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
+| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `SecurityReviewing`, `RecordingEvidence`, `OpeningPR`, `Reviewing`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the driver asks the call to wrap up (or the pause hook does, if L13 fails); after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
 | a side call (`Observing`, `ResolvingRestack`) | the same, but a cut-short side call simply runs again fresh: the observer is cheap (58k weighted median), and a restack's conflict starts again from origin | the same | the same | the same |
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
 
-A merge or abandon while a call runs: the driver, which reads the ledger while it waits, ends the call (`cut_short`) and makes the move; if the driver had died, the next one does. An abandoned task's call isn't resumed.
+A merge or abandon while a call runs: the driver, which reads the ledger while it waits, ends the call (`cut_short`) and makes the move; if the driver had died, the next one does. An abandoned task's call isn't resumed. A merge or abandon of a `Stopped` task ends its held call the same way.
+
+A stop, a kill or a release is a move like the others: one commit, made by whoever holds the driver lock. The driver commits `Stopped` before it interrupts or kills, so a crash between the two leaves a task nothing restarts, and a release or a kill finishes the job.
 
 ## Migration plan
 
-The goal's items in dispatch order. It waits on goal 002, whose records (rounds, reviews, evidence, questions) the steps' checks read. Sizes are rough, against `MAX_PR_LINES` (1000). Every merge leaves main releasable: each item is used by crew the moment it merges, or writes records crew already reads in every case.
+The goal's items in dispatch order. It waits on goal 002, whose records (rounds, reviews, evidence, questions) the steps' checks read. Sizes are rough, against `MAX_PR_LINES` (1000).
+
+One release cuts over (Isaac, 2026-12-02: "Move fast, break things!"). The driver takes over dispatch and every round, and the old path goes in the same release: there's no period where both run, no marker for a task on the old path, and no code to adopt one. The upgrade is planned instead ([below](#the-upgrade)). Clean restacks ship first, on their own, because they save money now.
+
+**Main stays releasable.** Items 3 to 8 merge to main before the cutover, but nothing a user or a tick runs reaches them: they register no command, hook or setting, and write no record outside their tests. A release cut from main meanwhile behaves as the one before it, so crew still decides from what it read before, as project memory asks. Items 9a, 9b and 10 are the cutover's fact group, the code that writes the new records, its migration and the code that reads them, and go in the next release together. The cost is code that runs only in tests on main for as long as items 3 to 8 take, so they go back to back.
 
 | # | Item | Objective | Size | Migrations |
 |---|---|---|---|---|
-| 1 | Clean restacks by crew | a clean restack or retarget runs no model session: crew rebases, pushes with the lease, retargets and sets `base`. A conflict still starts today's fresh Sonnet restack session (167, review-plan item 5) | ~600 | none: `restack_sent` and `retarget_sent` keep their meaning |
-| 2 | Spike: `claude -p` for worker calls | run L1 to L5 and L11 below, one real call each, and say whether the call runner works as designed | no PR | none |
-| 3 | The call runner | crew runs an agent call with `claude -p`, a schema made from a Go type, a run file, and `called` and `call_ended` records. A restack's conflict is its first call, a fresh Sonnet call that isn't the worker's session, so the fresh pick-up after a restack goes | ~700 | none: new records, written and read by the same code |
-| 4 | Steps on record | the `worker` package's step types, their names and `load`; today's commands write a `stepped` record where they already know the step (dispatch, ask, hand-over, followup, restack), and `crew status` shows the step and since when (220) | ~900 | M1: give each task in flight a `stepped` record from its status history |
-| 5 | Costs per step | `crew costs` and `crew stats` group `call_ended` usage by step (076, 075) | ~400 | none |
-| 6a | Rounds through the machine: conflicts and CI | `crew drive`, and its adoption of a task on the old path; `WithUser`'s `Conflict` and `CIRed` moves, `MergingBase`, `FixingCI`, `HandingOver` with its refresh of the PR body's Evidence, the retry limit, stops partway | ~900 | none |
-| 6b | Rounds through the machine: comments and review requests | `Answering`, `Reviewing` for a requested pass, `RecordingEvidence.NoPRToOpen`; crew posts replies (tagged per comment, so a second run posts none) and summaries | ~800 | none |
-| 7a | The first run through the machine, to the PR | `Implementing` to `OpeningPR` as calls and crew's steps; `crew dispatch` starts a driver; the implementer's profile splits into per-step prompts (review-plan item 20) | ~1000: it may split at the observer | none |
+| 1 | Clean restacks by crew | a clean restack or retarget runs no model session: crew rebases, pushes with the lease, retargets and sets `base`. A conflict still starts today's fresh Sonnet restack session (167, review-plan item 5). Since crew leaves the worker's fingerprint as it was, the next round resumes the worker's session rather than starting fresh (`afterRestack`), so most fresh pick-ups after a restack go too | ~600 | none: `restack_sent` and `retarget_sent` keep their meaning |
+| 2 | Spike: `claude -p` for worker calls | run L1 to L5 and L11 to L18 below, one real call each, and say whether the call runner and `crew attach` work as designed | no PR | none |
+| 3 | The call runner | run an agent call with `claude -p`: the stream-json flags, the prompt on stdin, a schema made from a Go type, the run file, the `CREW_CALL` marker, closing stdin at the end, and the `stepped`, `called` and `call_ended` record kinds | ~700 | none |
+| 4 | The machine's types | the `worker` package's step types, their names, `load`, and the moves' table test | ~500 | none |
+| 5 | The driver | `crew drive`'s loop, unregistered: the driver lock, the socket, the ledger read, stops partway, crew's checks of a result, the retry limit, and crew's own steps (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver` with its refresh of the PR body's Evidence) | ~1000 | none |
+| 6a | Rounds: conflicts and CI | `WithUser`'s `Conflict` and `CIRed` moves, `FixingCI`, `Resolving` | ~600 | none |
+| 6b | Rounds: comments and review requests | `Answering`, `Reviewing` for a requested pass, `RecordingEvidence.NoPRToOpen`; crew posts replies (tagged per comment, so a second run posts none) and summaries | ~800 | none |
+| 7a | The first run, to the PR | `Implementing` to `OpeningPR` as calls and crew's steps, and the step prompts as new files: `implementer.md` stays as it is until the cutover (review-plan item 20) | ~1000: it may split at the observer | none |
 | 7b | The first run: automated review and hand-over | `Reviewing`'s pass, `PassQuestion`, the first `HandingOver` and `gh pr ready` | ~700 | none |
-| 7c | Spikes through the machine | `Trying` and its conclusion | ~300 | none |
-| 8 | Retire the old path | `crew nudge`, `stalled`, followup's resume path, `markInterrupted`, and the keys [Keys and other facts](#keys-and-other-facts) marks retired go | ~700, mostly deletion | M2: drop the retired keys from every task |
-| 9 | The rules | ARCHITECTURE.md's principles, Sessions, Main flows and Assumptions, CLAUDE.md and LEDGER.md say what the machine does, where earlier items left them | docs only | none |
+| 7c | Spikes | `Trying` and its conclusion | ~300 | none |
+| 8 | Watching and steering | `crew attach`'s live view (its model and keys), the socket's client, and stop, kill, release, notes and take-over in the driver | ~900 | none |
+| 9a | The cutover | register `crew drive`, `crew stop`, `crew kill` and `crew release`; `crew attach` and `crew followup` switch to the driver; dispatch and tick start drivers; pause and stand-down go through the socket; `crew status` shows steps; `implementer.md` shrinks to what applies to every step, and `lead.md` loses its busy-worker and `SendMessage` advice; `crew nudge` goes. After it, nothing starts or resumes a worker with `--bg` | ~1000: it may split at the prompts | M1 ([below](#the-upgrade)) |
+| 9b | The rules | ARCHITECTURE.md's principles, Sessions, Main flows and Assumptions, CLAUDE.md, LEDGER.md and SETUP.md say what the machine does | docs only | none |
+| 10 | Delete the old path | `stalled`, `markInterrupted`, `readBackground`, followup's resume path, the restack note and its `tests/guard.sh` check, the readers of the keys [Keys and other facts](#keys-and-other-facts) marks retired, and the pause hook if L13 passed | ~700, mostly deletion | none |
+| 11 | Costs per step | `crew costs` and `crew stats` group `call_ended` usage by step (076, 075) | ~400 | none |
 
-Each item adds the moves it makes, with their rows in the moves' table test, so no type waits unused for a later PR.
+Each item adds the moves it makes, with their rows in the moves' table test, so no type waits unused for a later PR. Each item's docs for what it adds go in its own PR, as CLAUDE.md asks; 9b sweeps what the cutover changes.
 
 ### Releases
 
 | Release | Items | Migrations |
 |---|---|---|
 | R1 | 1 | none |
-| R2 | 3, 4 | M1 |
-| R3 | 5, 6a, 6b | none |
-| R4 | 7a, 7b, 7c | none |
-| R5 | 8, 9 | M2 |
+| any release meanwhile | whichever of 3 to 8 have merged, unused | none |
+| R2, the cutover | 9a, 9b, 10, and any of 3 to 8 not yet released | M1 |
+| any release after | 11 | none |
 
-Each item's docs go in its own PR, as CLAUDE.md asks; item 9 sweeps what's left. A cost saving goes out as soon as it's ready (project memory): R1 is clean restacks alone, and R2 carries the end of the fresh pick-ups after a restack.
+No release comes between 9a and 10, and R2 has one migration. Before R2 is tagged, its version bump's worker runs R2's `crew migrate` twice on a copy of `~/crew`: the second run finds nothing to do (project memory).
 
-### Tasks in flight at each release
+### The upgrade
 
-- **R1:** nothing changes for a task in flight. A restack due after the upgrade runs the new way; one already sent finishes its old session.
-- **R2:** M1 writes one `stepped` record per task in flight, from its newest status: working → `implementing`, needs-input → `blocked`, pr-open → `with-user`, addressing-feedback → `answering`. M1's records, and those today's commands write (item 4), carry `old_path`. No driver makes a call for a task whose newest `stepped` record has it: a task on the old path is shown, never driven, until it's adopted (R3). Run twice, the second run finds every task has one. A restack conflict already running finishes as today's `--bg` session.
-- **R3:** rounds start through the driver, no longer through followup. The driver adopts each task whose newest record is `with-user` with `old_path`. Its worker has handed over, but its `--bg` turn may still be going on (`gh pr ready`, then its report), so the tick starts a driver for it, which waits while the session is busy (today's `busy()`, from `claude agents --json`), then stops its job and writes `with-user` again without `old_path`. The task's next round then resumes that session with `claude -p --resume` (L3). A task mid-round finishes the round the old way; its hand-over writes `with-user` with `old_path`, like every record of a task on the old path, and is adopted the same way.
-- **R4:** a task dispatched before R4 runs its first run the old way to its hand-over, then is adopted at `WithUser`. Dispatch now writes `implementing` without `old_path`, so one dispatched after runs the machine's first run.
-- **R5:** M2 refuses while any task is still on the old path (its newest `stepped` record has `old_path`), naming each, so nothing is lost: the lead lets it reach its hand-over, where the driver adopts it, or restarts it. Once none is, it drops the retired keys. Run twice, the second run finds none.
+R2 is the one upgrade that changes how a task in flight runs. Isaac plans it, and fixes anything that breaks badly with plain Claude Code.
 
-So the old path lives for two releases, R3 and R4, with an end date: R5's migration, which can't run while anything still needs it.
+**Before.**
+
+1. Pick a quiet time. A task mid-way through its first run is the costly case (below), so stop dispatching a day or so before, and let first runs reach their hand-over. Tasks waiting on you, or on a round, carry over as they are.
+2. `crew pause --all`. It waits up to `WRAP_UP_SECONDS` for each worker to end its turn, then stops every job. Your own pause outlives `crew upgrade`, which lifts only the one it makes, so the crew stays paused until you've looked.
+3. `crew upgrade`. It merges R2, installs it and runs `crew migrate`, which is M1.
+
+**What M1 does to each task.** It writes one `stepped` record per task in flight, from its status and its records, then drops the keys [Keys and other facts](#keys-and-other-facts) marks retired. A second run finds every task in flight has a `stepped` record and does nothing.
+
+| Status before | `stepped` record M1 writes | What happens next |
+|---|---|---|
+| draft, ready, merged, done, abandoned | none | as before: the machine starts at dispatch |
+| pr-open | `with-user`, whose round is `last_round_sent` | the next round goes through the driver |
+| addressing-feedback | `with-user`, whose round is the one before `last_round_sent` | the round was cut short by the pause, so the driver sends it again: `Answering`, `FixingCI` or `MergingBase`. Replies posted before the upgrade carry today's one tag, not the comment's, so a comment answered before it may get a second reply |
+| working, no PR yet | `implementing` (`trying` for a spike) | its call resumes the worker's session (L3), and returns once the implementation is pushed, so work already done isn't redone. The pre-PR steps after it run again even if the worker had done them: an exhale, and an observer (58k weighted, its median) |
+| working, PR open, before the first hand-over | `handing-over` | crew's hand-over checks send it to the step it's missing (`RecordingEvidence` or `Reviewing`), or hand it over |
+| needs-input | `blocked`, on its open question. Its `Then` is the step a working row gives it before its first hand-over, or its round's step after | the answer resumes that step |
+
+If L3 passes, M1 also writes a `called` and a `call_ended` `cut_short` for each task's old `--bg` session, from `worker_session` and its transcript (its time and last request's context, as `coldResume` reads them), so `sessionFor` resumes it. The old session keeps its old system prompt, the whole of today's `implementer.md`, so the first call's prompt says that crew now runs the steps, and that the step ends with its return, not with `crew hand-over`. If L3 fails, M1 writes none, and each task's next call starts fresh with the picking-up prompt: about 405k weighted a task (077's median).
+
+A restack session cut short by the pause needs nothing: `restackReason` is worked out from git, so the driver restacks again. Goal leads keep `--bg` and carry on as they are.
+
+**After.**
+
+1. `crew status`: each task shows its step. Check they're what you expect.
+2. `crew resume --all`.
+3. Watch the first drives with `crew attach`: a round, and the first dispatch.
 
 ### Parked drafts
 
 | Draft | Its objective | In the design |
 |---|---|---|
 | 082 task session records | record every session and subagent as it starts | taken in by item 3: `called` is written before a session starts. Subagents aren't seen as they start without hooks; crew reads them from the transcript when the call ends and adds them to `call_ended` |
-| 079 worker step records | the step of each session, from hooks and commands | dropped: it rests on hooks. `stepped` records replace it (item 4) |
+| 079 worker step records | the step of each session, from hooks and commands | dropped: it rests on hooks. `stepped` records replace it (item 3) |
 | 080 brief review records | brief reviews recorded per task | left: brief reviews are the lead's, outside the worker machine. When the lead's brief review runs as a call, it can use the runner's records |
-| 081 worker step order | hold the review steps to their order, with a size check crew runs | taken in: the order is the moves' types, and `CheckingSize` is crew's (items 4 and 7a) |
+| 081 worker step order | hold the review steps to their order, with a size check crew runs | taken in: the order is the moves' types, and `CheckingSize` is crew's (items 4 and 5) |
 | 083 review count records | raised and taken counts in records, not wording | taken in: `Exhaled` and `Addressed` carry them, checked against commits; reviews' counts come from goal 002's finding and outcome records |
-| 076 step cost records | per-step cost per finished task | taken in by item 5, from `call_ended` grouped by `stepped` |
-| 075 step cost table | `crew stats` per-step cost against value, before and after a date | taken in by item 5, for the steps that run as calls: rounds from R3, the first run from R4. Before that there are no `call_ended` records; the "before" side is dropped, or estimated from transcripts as 077 and 078 did |
-| 220 status shows worker step | `crew status` shows the step | taken in by item 4, from `stepped` |
+| 076 step cost records | per-step cost per finished task | taken in by item 11, from `call_ended` grouped by `stepped` |
+| 075 step cost table | `crew stats` per-step cost against value, before and after a date | taken in by item 11, for the steps that run as calls, from the cutover (R2). Before it there are no `call_ended` records; the "before" side is dropped, or estimated from transcripts as 077 and 078 did |
+| 220 status shows worker step | `crew status` shows the step | taken in by item 9a, from `stepped` |
 | 227 round step records | steps of rounds, restacks and fresh sessions, by kind | taken in: the round steps are their own types (`MergingBase`, `FixingCI`, `Answering`, `Restacking`), and `called` says fresh or resumed |
 
 ### 167 and the review plan
@@ -906,7 +1015,7 @@ So the old path lives for two releases, R3 and R4, with an end date: R5's migrat
 | review-plan 14: the legal status transitions in one place | replaced for tasks the machine holds: the moves are those transitions, and the compiler holds them. Item 14 still covers the lead's statuses (draft, ready, abandoned) |
 | review-plan 15: roles and authority | left: it needs its own intake. The machine already keeps a worker from clearing its own gates, since crew checks results and makes the moves |
 | review-plan 16: the tick calls its steps and hears what they did | replaced for workers: the driver calls each step in-process and reads its result. Tick still starts drivers as processes, as CLAUDE.md asks; item 16 still covers the tick's other steps |
-| review-plan 20: the implementer loads each procedure when its phase begins | taken in by item 7a: each call's prompt carries its step's procedure |
+| review-plan 20: the implementer loads each procedure when its phase begins | taken in by items 7a and 9a: each call's prompt carries its step's procedure, and `implementer.md` keeps what applies to every step |
 
 ## Rules and assumptions
 
@@ -914,20 +1023,22 @@ So the old path lives for two releases, R3 and R4, with an end date: R5's migrat
 
 | Rule | Where | Change |
 |---|---|---|
-| Principle 10, small and quiet: "One process stays up while the crew is idle, and it's Claude Code's" | ARCHITECTURE.md | idle, no process of the workers' runs (goal leads keep `--bg`, and Claude Code's daemon with it); while a task has a move to make, its `crew drive` process runs. Plain crew commands still coordinate; agents still don't supervise agents. Isaac accepted relaxing it (2026-12-02) |
+| Principle 10, small and quiet: "One process stays up while the crew is idle, and it's Claude Code's" | ARCHITECTURE.md | idle, no process of the workers' runs (goal leads keep `--bg`, and Claude Code's daemon with it); while a task has a move to make, or holds a call you stopped, its `crew drive` process runs. Plain crew commands still coordinate; agents still don't supervise agents. Isaac accepted relaxing it (2026-12-02) |
 | Principle 3, work has identity, sessions are disposable | ARCHITECTURE.md | kept, and stronger: every step can start fresh from the records and the branch. Its "A task file records how to reach its worker (`worker_session`, `worker_job`, `worker_name`)" changes: the `called` records do |
 | Principle 1: "the PRs workers open", what "a worker edits" | ARCHITECTURE.md | crew opens the PR and writes its body; the worker still edits only the task's branch |
-| Principle 2: "Task files hold … the worker's identifiers" | ARCHITECTURE.md | records hold them; the keys are retired (M2) |
+| Principle 2: "Task files hold … the worker's identifiers" | ARCHITECTURE.md | records hold them; the keys are retired (M1) |
 | Principle 5: "`MAX_WORKERS` limits concurrent sessions" | ARCHITECTURE.md | it limits tasks with a call running |
 | Principle 6: what workers may do on GitHub | ARCHITECTURE.md | the shorter list in the CLAUDE.md row below |
 | Sessions, `crew tick`, Pausing, Worker first run, Review feedback, Stacked tasks | ARCHITECTURE.md, How it's built and Main flows | rewritten for the driver and the steps |
 | "`crew tick` only runs other `crew` commands" | CLAUDE.md | kept: tick starts `crew drive` |
-| "`syscall.Exec` (`crew attach`, `crew lead`)" | CLAUDE.md | `crew attach` runs `claude` as a child, to hold and release the task |
+| "`syscall.Exec` (`crew attach`, `crew lead`)" | CLAUDE.md | `crew lead` keeps `syscall.Exec`. `crew attach` becomes crew's own live view, tested in Go on its model like `crew status`'s, and runs `claude --resume` as a child only to take a session over, so it can hold the driver lock and record the call's end |
 | Stacks: "`crew restack` only starts a fresh worker on Sonnet…", "The worker pushes, retargets its PR and sets `base` last", "The restack note and … `implementer.md` must say the same" | CLAUDE.md | crew rebases, pushes, retargets and sets `base`; a conflict is a fresh Sonnet call; the restack note goes, and its `tests/guard.sh` check with it |
 | "What workers may do on GitHub is spelled out in `implementer.md`" | CLAUDE.md, `config/worker-settings.json` | the list shrinks: crew opens the PR, edits its body, marks it ready, posts summaries and replies, and reruns CI. The worker keeps push, force-push with lease (for its own rebase in `Resolving`), `gh pr view`/`diff`/`checks`, `gh run view`, `crew react` and `crew evidence` |
 | `Status` values | LEDGER.md | the same values; for a task in the machine they're worked out from `stepped` records, and LEDGER.md says which step gives which |
 | front-matter keys | LEDGER.md, `templates/task.md` | retired: those [Keys and other facts](#keys-and-other-facts) marks so. None added |
-| The pause | ARCHITECTURE.md, Pausing | the pause stops calls, not sessions; `interrupted` goes |
+| The pause | ARCHITECTURE.md, Pausing | the pause stops calls, not sessions, through each driver's socket; `interrupted` goes |
+| "`crew followup` says the worker is busy", and the lead's `SendMessage` advice | SETUP.md, `lead.md` | goes: a note never goes around crew, and followup takes one whatever the call is doing |
+| Assumptions about outside tools: agent view, `claude agents --json` and `claude attach` for workers | ARCHITECTURE.md | dropped for workers (goal leads keep them). Added: `-p`'s stream-json input and output, the interrupt control request, and the behaviour L12 to L18 check |
 | MAX_WORKERS is a soft limit | project memory | kept: counted from running calls, at dispatch only |
 
 ### Other hooks
@@ -937,7 +1048,7 @@ So the old path lives for two releases, R3 and R4, with an end date: R5's migrat
 | `crew-guard` (PreToolUse on Edit/Write) | stays | it keeps edits in the worktree; it's safety, not a step |
 | `crew commit --hook` (PostToolUse) | stays | it commits ledger edits an agent makes (evidence, outcomes, proposals) so they reach the private remote; it observes no step |
 | `crew memory --hook` (SessionStart) | stays | it loads project memory into a session: context, not a step. It fires in `-p` (Assumptions, hooks) |
-| the pause hook (PostToolUse) | stays, smaller | it tells a running call to wrap up, which saves the work a hard stop would lose. It no longer marks `interrupted`: `call_ended` says the call was cut short |
+| the pause hook (PostToolUse) | goes if L13 passes | the driver sends the running call a message to wrap up, which saves the work a hard stop would lose. If L13 fails, the hook stays to do that, and no longer marks `interrupted`: `call_ended` says the call was cut short |
 | `crew lead --hook` | out of scope | the lead's |
 
 ### Claude Code behaviour it relies on
@@ -952,19 +1063,26 @@ So the old path lives for two releases, R3 and R4, with an end date: R5's migrat
 | a session keeps its system prompt across resumes | checked: Assumptions, "background sessions" (for `--bg`; L3 checks `-p`) |
 | a background worker acts on a refusal rather than retrying blindly | checked by 078 (about 100 refusals in worker transcripts: none retried as it was, none ended the turn) |
 | a process a tick started outlives the tick | checked: Assumptions, "systemd and launchd" |
-| L1: `--output-format json` gives `structured_output`, `session_id`, `is_error`, `subtype`, `num_turns`, `usage`, `total_cost_usd`, and whether `usage` is the last request's or the run's total | to check live |
+| L1: a `result` line gives `structured_output`, `session_id`, `is_error`, `subtype`, `num_turns`, `usage`, `total_cost_usd`, and whether `usage` is the last request's or the run's total | to check live |
 | L2: `--json-schema` holds the final result to the schema, and what comes back when the agent can't meet it | to check live |
 | L3: `claude -p --resume <id>` continues that session in place (no fork), keeps its agent, settings and system prompt, and works on a session started with `--bg` | to check live |
 | L4: `--session-id <uuid>` starts a fresh session with that ID | to check live |
-| L5: a `-p` call returns only once its subagents and background commands are done, or what it returns if they're still running (51% of worker turns today end with background work running) | to check live; 131 answered it only for `--bg` |
-| L6: whether `claude agents` lists `-p` sessions | to check live |
+| L5: a `-p` call exits only once its subagents and background commands are done (51% of worker turns today end with background work running) | checked by the docs ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)): once the turn ends and stdin closes, `-p` waits for background commands the main conversation started until each exits or hits its time limit, for background subagents and workflows until each finishes or a 10-minute idle cap passes (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`; crew sets it to the step's deadline), and for Monitor watches; background work that starts another turn ends with that turn's result. Two gaps the docs name: a subagent's command that went to the background at its timeout can let `-p` exit first, and `-p` doesn't wait for MCP servers' background work. The spike sees it on one call |
+| L6: whether `claude agents` lists `-p` sessions | not needed: `crew attach` takes agent view's place for workers, and agent view refuses `--bg` with `-p` |
 | L7: PostToolUse hooks fire in `-p` (the pause hook, `crew commit --hook`) | to check live |
 | L8: skills (`/pr-review`, `/simplify`, `/security-review`) run in `-p`, and whether `-p`'s `usage` and `total_cost_usd` include subagents | to check live |
-| L9: SIGTERM to a `-p` run leaves its transcript resumable | to check live |
+| L9: SIGTERM to a `-p` run leaves its transcript resumable | checked by the docs ([headless.md, "Stop a run with SIGTERM"](https://code.claude.com/docs/en/headless#stop-a-run-with-sigterm)): it exits 143 with no result, ends the process tree of any Bash command running, runs SessionEnd hooks, and leaves the session resumable with the cut turn as it was. To end the turn first, send SIGINT or the interrupt request, which a stop does |
 | L10: what a `-p` run returns at a usage limit | to check live |
 | L11: a `claude -p` process keeps the worktree as its own working directory whatever its Bash tool `cd`s to, so `stopProcessesIn` finds it | to check live |
+| L12: `claude -p` with `--input-format stream-json`, `--output-format stream-json --verbose` and `--json-schema`, its prompt the first message on stdin, writes each event as a line and ends each turn with a `result` line holding `structured_output`; and whether an `initialize` control request must come before the prompt | to check live. If it fails: each call is today's one-shot `-p --output-format json` with the prompt as an argument; `crew attach` follows the session's transcript instead of the run file; a note waits for the next call; a stop is SIGINT |
+| L13: a user message written to a running call's stdin is taken in once the tool calls running have finished, or starts a new turn if the turn had ended, and is echoed with `--replay-user-messages` | to check live. If it fails: a note waits for the step's next call, `--now` stops the call and runs the step again, and the pause hook stays |
+| L14: the interrupt control request ends the turn with an `error_during_execution` result and keeps the process, its session and its background commands; the next message on stdin starts a turn in the same session | to check live. If it fails: a stop sends SIGINT; if that ends the process, no call is held, and a release resumes the session in a new call |
+| L15: forwarded subagent text, `task_started`, `task_notification` and `background_tasks_changed` come in the CLI's stream-json output, not only the SDK's | to check live. If it fails: `crew attach` reads subagents from the session's `subagents/` transcripts, and the driver closes stdin at the first `result`, leaving background work to `-p`'s wait at exit (L5) |
+| L16: processes a call starts (Bash commands, background ones, MCP servers) inherit `CREW_CALL` in their environment, and stay in the call's process group unless they make their own | to check live. If it fails: a kill finds what's left by its working directory (L11), and says what it couldn't find |
+| L17: what a `-p` run does when its stdin closes mid-turn: finishes the turn, then exits after its background work, or stops | to check live. Both are handled ([Stops partway](#stops-partway)); it says which row a dead driver usually leads to |
+| L18: `claude --resume <id>` opens a session `-p` started, interactively, with its agent and settings; and a later `claude -p --resume <id>` carries on after the turns typed there | to check live. If it fails: a take-over opens a fork (`--fork-session`), and the next call after it starts fresh with the picking-up prompt |
 
-L1 to L5 and L11 decide whether the design works as written; the goal's item 2 is a spike that runs them, one real call each. L6 to L10 change details (attach, the pause, retries).
+L1 to L5, L11, L12 and L14 decide whether the design works as written; the goal's item 2 is a spike that runs L1 to L5 and L11 to L18, one real call each. L13 and L15 to L18 change how notes, `crew attach` and a kill work, each with a fallback above. L7, L8 and L10 change details (the hooks, costs, retries).
 
 ## Measurements
 
@@ -988,6 +1106,6 @@ So the design costs about 100k weighted a task in call boundaries, and saves abo
 
 ## Open choices
 
-1. **`claude -p` or `--bg` for calls.** I recommend `-p`: the return is the call's own, with its cost. `--bg` keeps agent view and attach as they are, but the return rests on the agent running `crew step done`, and the turn's end on `claude agents`. L1 to L5 settle whether `-p` can carry it.
-2. **Attach.** Between calls only, holding the task, as above; or a read-only `crew watch TASK` that follows the running call's transcript. I recommend both: attach between calls, watch during one.
-3. **Rounds of mixed kinds.** The design takes one kind of round at a time, each ending in a hand-over, so a task with a conflict and comments goes to `WithUser` and straight out again. 078's brief counted 1 round in 127 that mixed kinds, so I'd keep it simple.
+Isaac settled four on 2026-12-02: calls run with `claude -p`, not `--bg`; `crew attach` is crew's own view of a running call, with commands to the driver; the migration is one cutover with a planned upgrade; and a note from the lead goes through the driver, into the running call when it can. One is left:
+
+1. **Rounds of mixed kinds.** The design takes one kind of round at a time, each ending in a hand-over, so a task with a conflict and comments goes to `WithUser` and straight out again. 078's brief counted 1 round in 127 that mixed kinds, so I'd keep it simple.
