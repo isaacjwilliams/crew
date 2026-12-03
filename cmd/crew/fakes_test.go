@@ -108,14 +108,16 @@ func logCalls(t *testing.T, fakes *fakes) *callLog {
 	t.Helper()
 	l := &callLog{fakes: fakes, trace: filepath.Join(t.TempDir(), "git.trace")}
 	t.Setenv("GIT_TRACE2_EVENT", l.trace)
-	// Run from a git (a hook, say), the test's own git commands would trace
-	// as that git's children, which next skips.
+	// Git takes this variable as the SID of the git that started it. Run from
+	// a git (a hook, say), the test's own gits would read as that git's
+	// children, which next skips; empty, they read as top-level gits again.
 	t.Setenv("GIT_TRACE2_PARENT_SID", "")
 	return l
 }
 
-// next is the calls made since the last read: the fakes', then git's, each
-// its words joined by spaces.
+// next is the calls made since the last read, each its words joined by
+// spaces: first the fakes', then git's. The two lists aren't interleaved, so a
+// test can't tell from them whether a git command ran before a gh one.
 func (l *callLog) next(t *testing.T) []string {
 	t.Helper()
 	l.fakes.mu.Lock()
@@ -144,8 +146,8 @@ func (l *callLog) next(t *testing.T) []string {
 			Event, SID string
 			Argv       []string
 		}
-		// A git that git runs (git pull's fetch, say) traces as its child,
-		// its SID under its parent's.
+		// A git that git runs (git pull's fetch, say) traces as its child: its
+		// SID is its parent's, a "/", and its own. Only crew's own count.
 		if json.Unmarshal([]byte(line), &e) == nil && e.Event == "start" && !strings.Contains(e.SID, "/") {
 			calls = append(calls, strings.Join(e.Argv, " "))
 		}
@@ -336,8 +338,8 @@ type fakeJob struct {
 	ID, State, Status, SessionID, Name string
 	Open                               bool // its process runs: claude agents gives its pid
 	Stuck                              bool // `claude stop` leaves its process running
-	// Fields are listed in its entry beside those above, or in their place,
-	// as a later Claude Code might list them.
+	// Fields are added to its entry after those above, so one with the same
+	// name replaces theirs, as a later Claude Code might list them.
 	Fields map[string]any
 }
 

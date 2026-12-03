@@ -2579,8 +2579,8 @@ func newLiveCrew(t *testing.T) liveCrew {
 	return l
 }
 
-// openPRs has GitHub answer for the PR of every task in c's ledger: open, on
-// main, and able to merge.
+// openPRs has GitHub up, and answering for the PR of every task in c's ledger
+// as it is now: open, on main, and able to merge.
 func openPRs(c *Crew) {
 	f := fakesOf(c)
 	f.change(func() {
@@ -2596,7 +2596,7 @@ func openPRs(c *Crew) {
 }
 
 // listWorkers has claude agents list the workers w1 and w20 as working, and
-// w24 in the state given.
+// w24, 024-ready's worker, in the state given.
 func (l liveCrew) listWorkers(w24 string) {
 	l.fakes.change(func() {
 		l.fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "working", Open: true}, {ID: "w20", State: "working", Open: true}, {ID: "w24", State: w24, Open: true}}
