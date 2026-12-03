@@ -68,8 +68,9 @@ func cmdOutcome(c *Crew, args []string) error {
 }
 
 // parseOutcome reads an outcome as the worker words it (outcomeKind), refusing
-// one that doesn't start with a kind crew knows, and a repeat that doesn't
-// number the review it's still open from.
+// one that doesn't start with a kind crew knows, a repeat that doesn't number
+// the review it's still open from, and the user's decision, written after the
+// outcome as older task files have it: crew user-decided records it.
 func parseOutcome(text string) (FindingOutcome, error) {
 	o := FindingOutcome{Text: text}
 	o.Kind, o.StillOpenFrom = outcomeKind(text)
@@ -82,6 +83,12 @@ func parseOutcome(text string) (FindingOutcome, error) {
 		return o, fail("'%s' doesn't start with an outcome crew knows: start it with %s", text, orList(kinds))
 	case strings.HasPrefix(text, stillOpenFromReview) && o.StillOpenFrom < 1:
 		return o, fail("'%s' needs the number of the review it's still open from", text)
+	case strings.Contains(text, decidedByTheUser):
+		return o, fail("record the user's decision with crew user-decided once the outcome is recorded, not in the outcome")
 	}
 	return o, nil
 }
+
+// decidedByTheUser follows a finding's outcome on its Outcome line, before
+// the user's decision, in the text the worker wrote until crew recorded it.
+const decidedByTheUser = "; decided by the user"

@@ -17,6 +17,7 @@ func TestOutcomeRefusals(t *testing.T) {
 		{"no kind", "1.1", "acted on at nitpick: fixed in abc1234", "doesn't start with an outcome crew knows"},
 		{"a repeat with no review", "2.1", "left for the user: still open from review", "needs the number of the review it's still open from"},
 		{"a repeat of a later review", "1.1", "left for the user: still open from review 2", "can only be still open from a review before 1"},
+		{"the user's decision", "1.1", "left for the user; decided by the user: no change", "record the user's decision with crew user-decided once the outcome is recorded, not in the outcome"},
 		{"a finding not recorded", "1.3", "recorded", "review 1 of " + testTask + " has no finding 3 recorded: it has 2"},
 		{"a review not recorded", "3.1", "recorded", "has no automated review 3 recorded"},
 		{"no finding named", "1", "recorded", "give the finding as REVIEW.FINDING"},
