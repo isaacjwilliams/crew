@@ -138,17 +138,23 @@ answer_all() {
     crew answer "$1" "$id" "${2:-Answered.}" >/dev/null
   done
 }
-# What a worker does before its hand-over: it records the evidence for each acceptance
-# criterion, on its branch as it is now, here or on origin. Recording it again names
-# the new commit.
+# What a worker does before its hand-over, as implementer.md's first-run step 6 says: it
+# records the evidence for each acceptance criterion through crew, on its branch as it is
+# now, here or on origin, and writes the same under ## Evidence, which hand-over reads.
+# Recording it again names the new commit. crew can't record evidence for a branch with no
+# commits of its own, as some fixtures have, so those have only the entries.
 record_evidence() {  # task
-  local f b sha n i repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
+  local f b sha n i out repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
   [[ $(crew get "$1" project) == "${P2:-}" ]] && repo=$SB/shop   # the second project's clone, once there is one
   sha=$(git -C "$repo" rev-parse --short --verify -q "refs/heads/$b" || git -C "$repo" rev-parse --short --verify -q "refs/remotes/origin/$b")
+  n=$(section "$f" "## Acceptance criteria" | grep -c '^- ')
+  for ((i = 1; i <= n; i++)); do
+    out=$(crew record-evidence "$1" "$i" --on "$sha" --ran "ok" 2>&1) || [[ $out == *"holds none of the task's own work"* ]] ||
+      { FAIL=$((FAIL + 1)); printf '  FAIL: record_evidence %s %s refused at line %s\n' "$1" "$i" "${BASH_LINENO[0]}"; }
+  done
   if section "$f" "## Evidence" | grep -q '^### [0-9]'; then
     sed -i -E -e "/^## Evidence\$/,/^## /s/^(### [0-9]+\..*) \(on [0-9a-f]+\)\$/\1/" -e "/^## Evidence\$/,/^## /s/^(### [0-9]+\..*)\$/\1 (on $sha)/" "$f"
   else
-    n=$(section "$f" "## Acceptance criteria" | grep -c '^- ')
     for ((i = n; i >= 1; i--)); do  # each lands just under the heading, so the last goes first
       sed -i "/^## Evidence\$/a ### $i. (on $sha)\\nok" "$f"
     done
@@ -553,7 +559,7 @@ crew set 1 status addressing-feedback; crew set 1 risk medium; crew set 1 auto_r
 git -C "$WT" pull -q --ff-only; commit_in "$WT" db/migrate/001_add_filters.sql app/auth.rb; git -C "$WT" push -q origin HEAD; record_evidence 1; pr_body 1
 out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over after a review round raises the risk of a branch whose own commits and origin's both touch sensitive paths, naming the first, then refuses it without a security review" \
-  '((st == 1)) && [[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out == *"high risk: run /security-review, act on its findings, record them under ## Evidence as '"'"'### Security review'"'"', then hand over again"* && $(crew get 1 risk) == high && $(crew get 1 status) == addressing-feedback ]]'
+  '((st == 1)) && [[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out == *"high risk: run /security-review, act on its findings, record them with crew record-security-review and under ## Evidence as '"'"'### Security review'"'"', then hand over again"* && $(crew get 1 risk) == high && $(crew get 1 status) == addressing-feedback ]]'
 check "a raise at the hand-over turns the task's automated review back on, and logs why" \
   '[[ $(crew config AUTO_REVIEWS --task 1) == 3 && $(section "$F1" "## Log" | grep -c " — risk → high: touches app/auth.rb (+2 more); automated review back on$") == 1 ]]'
 # A task that makes no PR has no pr to tell its hand-over raise from a raise before its passes.
@@ -563,7 +569,7 @@ out=$(crew hand-over 1 2>&1)
 hand_overs_back "$F1"; crew set 1 pre_pr_review yes; crew set 1 pr_mode "$mode"; crew set 1 pr "$pr"
 check "a raise at the hand-over of a task that makes no PR says nothing of the pre-PR passes: they're behind it" \
   '[[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out != *"pre-PR passes"* ]]'
-sed -i '/^### 3. z (on /i ### Security review\nNo findings.' "$F1"
+crew record-security-review 1 "No findings." >/dev/null; sed -i '/^### 3. z (on /i ### Security review\nNo findings.' "$F1"
 git -C "$SB/webapp" remote set-url origin "$SB/nowhere.git"; out=$(crew hand-over 1 2>&1); st=$?
 git -C "$SB/webapp" remote set-url origin "$SB/remote.git"
 check "hand-over refuses when it can't fetch, since origin may have commits it hasn't seen" \
@@ -2553,7 +2559,7 @@ check "before crew migrate, hand-over leaves a spike in flight, and the goal lea
   '((r1 == 1 && r2 == 3)) && [[ $o1 == "crew: can'"'"'t read $KWI'"'"'s conclusion: $(basename "$PD")'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$KW" status) == working && $o2 == *"goal $G8: can'"'"'t read $KXI'"'"'s conclusion: "*"run crew migrate; its report is sent once crew can read it"* && $o2 == *"nothing new for goal $G8"* && -z $(crew get "$KX" report_sent) && $(resumes) == "$n" ]]'
 out=$(crew migrate)
 check "migrate records the conclusions from the Answer: lines the spikes' reports start with, but not over one recorded before, and dismisses the done spike no lead dismissed" \
-  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records$NL$(basename "$PD"): recorded the status history of 0 task(s) from their Logs$NL$(basename "$PD"): moved 0 decision(s) and 0 user check(s) into records$NL$(basename "$PD"): dismissed 1 spike(s) done already$NL$(basename "$PD"): recorded the nudges and followups of "*" task(s) from their Logs$NL$(basename "$PD"): recorded 0 automated review(s), 0 finding(s), 0 outcome(s) and 0 decision(s) of the user'"'"'s from the task files" && $(cat "$PD/ledger-format") == 9 && $(recorded "$KS" concluded) == 2 && $(recorded "$KS" dismissed) == 1 && $(recorded "$KX" dismissed) == 1 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
+  '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records$NL$(basename "$PD"): recorded the status history of 0 task(s) from their Logs$NL$(basename "$PD"): moved 0 decision(s) and 0 user check(s) into records$NL$(basename "$PD"): dismissed 1 spike(s) done already$NL$(basename "$PD"): recorded the nudges and followups of "*" task(s) from their Logs$NL$(basename "$PD"): recorded 0 automated review(s), 0 finding(s), 0 outcome(s) and 0 decision(s) of the user'"'"'s from the task files$NL$(basename "$PD"): recorded the evidence of "*" criterion(s) and "*" security review(s) from ## Evidence" && $(cat "$PD/ledger-format") == 10 && $(recorded "$KS" concluded) == 2 && $(recorded "$KS" dismissed) == 1 && $(recorded "$KX" dismissed) == 1 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
 crew hand-over "$KW" >/dev/null; setstate "done" null; crew goal followup "$GF8" >/dev/null
 check "once migrated, hand-over marks the spike done, and the goal lead is sent both reports with their conclusions" \
   '[[ $(crew get "$KW" status) == done && $(last_launch) == *"- $KWI reported: no, the index is too big; it informs $KDI"*"- $KXI reported: yes, a cache halves it; it informs $KDI"* && $(crew get "$KW" report_sent) == yes && $(crew get "$KX" report_sent) == yes && $(resumes) == $((n + 1)) ]]'
@@ -2744,12 +2750,14 @@ check "in a project not yet migrated, show gives the suggestions file as it is, 
 rm "$HOME/ledger-format"
 sed -i '/^## Still to learn$/a - [x] Settled? Yes: by hand.\n- [ ] Open?' "$UT"   # with the two typed into $LT, 4 items
 sed -i '/^## Open questions$/a - [ ] Typed before the upgrade?' "$UT"   # typed by hand: the project's one item with no record
+# Evidence written before the upgrade, which crew record-evidence didn't exist to record: the project's one entry in prose only.
+sed -i "/^## Evidence\$/a ### 1. z (on $(git -C "$SB/webapp" rev-parse --short HEAD))\\nRan it: it works." "$UT"
 sh=$(shown "$UT")
 check "before the migration, show gives the section as it is under why crew can't read the items, not marked as typed" \
   '[[ $sh == *"crew can'"'"'t read the items still to learn: $LP'"'"'s ledger isn'"'"'t migrated"* && $sh != *"Typed into the file"* ]] && has "^- \[x\] Settled\? Yes: by hand\.$" && has "^- \[ \] Open\?$"'
 out=$(crew migrate); sh=$(shown "$UT")
-check "migrate moves a project's checkboxes into records, settled with their answers, and marks the project migrated" \
-  '[[ $out == "$LP: moved 4 item(s) still to learn into records$NL$LP: moved 3 memory suggestion(s) into records$NL$LP: recorded 0 spike conclusion(s) from their reports$NL$LP: moved 1 question(s) into records$NL$LP: recorded the status history of 0 task(s) from their Logs$NL$LP: moved 0 decision(s) and 0 user check(s) into records$NL$LP: dismissed 3 spike(s) done already$NL$LP: recorded the nudges and followups of 0 task(s) from their Logs$NL$LP: recorded 0 automated review(s), 0 finding(s), 0 outcome(s) and 0 decision(s) of the user'"'"'s from the task files" && $(cat "$PD/ledger-format") == 9 && $(git -C "$L" log -1 --format=%s) == "migrate the ledger to format 9" && -z $(git -C "$L" status --porcelain -- projects) && $(crew ready "$UT" 2>&1) == *"1 item(s) still to learn are open"* ]] &&
+check "migrate moves a project's checkboxes into records, settled with their answers, records the evidence written only in prose, and marks the project migrated" \
+  '[[ $out == "$LP: moved 4 item(s) still to learn into records$NL$LP: moved 3 memory suggestion(s) into records$NL$LP: recorded 0 spike conclusion(s) from their reports$NL$LP: moved 1 question(s) into records$NL$LP: recorded the status history of 0 task(s) from their Logs$NL$LP: moved 0 decision(s) and 0 user check(s) into records$NL$LP: dismissed 3 spike(s) done already$NL$LP: recorded the nudges and followups of 0 task(s) from their Logs$NL$LP: recorded 0 automated review(s), 0 finding(s), 0 outcome(s) and 0 decision(s) of the user'"'"'s from the task files$NL$LP: recorded the evidence of 1 criterion(s) and 0 security review(s) from ## Evidence" && $(recorded "$UT" evidence) == 1 && $(cat "$PD/ledger-format") == 10 && $(git -C "$L" log -1 --format=%s) == "migrate the ledger to format 10" && -z $(git -C "$L" status --porcelain -- projects) && $(crew ready "$UT" 2>&1) == *"1 item(s) still to learn are open"* ]] &&
    has "^- \[x\] Settled\? \([0-9a-f]{8}, added .* by crew migrate\)$" && has "^  - settled .* by crew migrate: Yes: by hand\.$" && has "^- \[ \] Open\? " && ! section "$UT" "## Still to learn" | grep -q "^- \["'
 sh=$(crew show memory-suggestions)
 check "migrate moves the memory suggestions into records, each kept or declined as its line said, and leaves the file only its head" \

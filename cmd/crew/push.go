@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -20,8 +19,7 @@ import (
 // the background. It never fails the command. It commits only when the home is
 // its own repo: in a home inside another repo, it would commit to that one.
 func (c *Crew) commit(msg string) {
-	top, _ := git(c.Home, "rev-parse", "--show-toplevel")
-	if real, err := filepath.EvalSymlinks(c.Home); err != nil || top != real {
+	if ownRepo(c.Home) != nil {
 		c.warn("%s is not its own git repo; not committing", c.Home)
 		return
 	}

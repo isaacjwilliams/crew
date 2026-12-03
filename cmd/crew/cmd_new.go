@@ -502,7 +502,7 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 			c.commit("raise risk " + t.ID())
 		}
 		if t.AwaitsSecurityReview() {
-			return fail("high risk: run /security-review, act on its findings, record them under ## Evidence as '%s', then hand over again", securityReview)
+			return fail("high risk: run /security-review, act on its findings, record them with crew record-security-review and under ## Evidence as '%s', then hand over again", securityReview)
 		}
 		awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
 		if err != nil {
@@ -669,7 +669,7 @@ func checkEvidence(t Task, repo string, pr Evidence) error {
 	task := t.Evidence().Within(n)
 	pr = pr.Within(n)
 	if gaps := task.Gaps(n); len(gaps) > 0 {
-		return fail("evidence missing for acceptance criteria %s of %d: add a '### <n>. … (on <sha>)' entry for each under ## Evidence (just before ## Automated reviews), with the command and its output",
+		return fail("evidence missing for acceptance criteria %s of %d: record each with crew record-evidence, and add a '### <n>. … (on <sha>)' entry for each under ## Evidence (just before ## Automated reviews), with the command and its output",
 			numberList(gaps), n)
 	}
 	if unnamed := task.Unnamed(); len(unnamed) > 0 {

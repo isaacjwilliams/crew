@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -306,6 +307,27 @@ func exists(p string) bool {
 func git(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
 	return strings.TrimRight(string(out), "\n"), err
+}
+
+// ownRepo fails unless dir is the top of a git work tree that git can read.
+// git looks for a repository from dir upwards, so a directory inside another
+// work tree would be read as that one.
+func ownRepo(dir string) error {
+	top, err := git(dir, "rev-parse", "--show-toplevel")
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return fail("%s isn't a git repo that git can read: %s", dir, strings.TrimSpace(string(exit.Stderr)))
+	}
+	if err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	if top != real {
+		return fail("%s isn't its own git repo: git takes it as part of %s", dir, top)
+	}
+	return nil
 }
 
 // gitOK runs git in dir, quietly, and reports whether it succeeded.

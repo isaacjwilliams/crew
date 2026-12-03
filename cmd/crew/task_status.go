@@ -121,12 +121,18 @@ func (t Task) firstChangeTo(s Status) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
+	return firstChangeIn(history, s), nil
+}
+
+// firstChangeIn is when a status history first changed to s, or the zero time
+// when it never has.
+func firstChangeIn(history []Record, s Status) time.Time {
 	for _, r := range history {
 		if r.StatusChanged().To == s {
-			return r.At, nil
+			return r.At
 		}
 	}
-	return time.Time{}, nil
+	return time.Time{}
 }
 
 // setStatus writes the file's status and logs the change: a task's, or a

@@ -2033,40 +2033,44 @@ status: merged
 	}
 }
 
+// cutShort are the ways a crew migrate stops partway through a project: at a
+// task whose records, or whose file, it can't read. mend undoes damage.
+var cutShort = []struct {
+	name         string
+	damage, mend func(t *testing.T, task Task)
+}{
+	{"records it can't read",
+		func(t *testing.T, task Task) {
+			if err := os.WriteFile(task.RecordsPath(), []byte("- [ ] typed by hand\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		func(t *testing.T, task Task) {
+			if err := os.Remove(task.RecordsPath()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	{"a task file it can't read",
+		func(t *testing.T, task Task) {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads a file whatever its mode")
+			}
+			if err := os.Chmod(task.Path, 0); err != nil {
+				t.Fatal(err)
+			}
+		},
+		func(t *testing.T, task Task) {
+			if err := os.Chmod(task.Path, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+}
+
 // A crew migrate stopped partway through a project, by a task whose records,
 // or whose file, it can't read, and run again once it's mended, leaves each
 // task one history. The project stays at its format until then.
 func TestMigrateCarriesOnAfterARunCutShort(t *testing.T) {
-	for _, c := range []struct {
-		name         string
-		damage, mend func(t *testing.T, task Task)
-	}{
-		{"records it can't read",
-			func(t *testing.T, task Task) {
-				if err := os.WriteFile(task.RecordsPath(), []byte("- [ ] typed by hand\n"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			},
-			func(t *testing.T, task Task) {
-				if err := os.Remove(task.RecordsPath()); err != nil {
-					t.Fatal(err)
-				}
-			}},
-		{"a task file it can't read",
-			func(t *testing.T, task Task) {
-				if os.Geteuid() == 0 {
-					t.Skip("root reads a file whatever its mode")
-				}
-				if err := os.Chmod(task.Path, 0); err != nil {
-					t.Fatal(err)
-				}
-			},
-			func(t *testing.T, task Task) {
-				if err := os.Chmod(task.Path, 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}},
-	} {
+	for _, c := range cutShort {
 		t.Run(c.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			template, err := os.ReadFile("../../templates/task.md")
@@ -2100,6 +2104,287 @@ func TestMigrateCarriesOnAfterARunCutShort(t *testing.T) {
 				history, err := task.StatusHistory()
 				if err != nil || len(history) != 1 || history[0].StatusChanged().To != Working {
 					t.Errorf("%s: status history %+v, %v; want working, once", task.ID(), history, err)
+				}
+			}
+		})
+	}
+}
+
+// evidenceTask is a task whose ## Evidence holds the evidence given, in a
+// project whose ledger is a format behind this crew's, as crew migrate finds it.
+func evidenceTask(t *testing.T, evidence string) Task {
+	t.Helper()
+	task := learnTask(t, "---\nrisk: high\nstatus: pr-open\n---\n# E\n\n"+
+		"## Acceptance criteria\n- It builds.\n- It runs in CI.\n- A live session works.\n- The tests pass.\n- It's documented.\n- The page shows it.\n\n"+
+		"## Evidence\n<!-- Written by the worker before the hand-over. -->\n"+evidence+"\n## Log\n- x\n")
+	if err := os.WriteFile(ledgerFormatPath(task.projectDir()), []byte(fmt.Sprintln(ledgerFormat-1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+// evidenceDifferences says where the task's evidence and security review
+// records differ from what main's crew reads from its ## Evidence (Task.Evidence,
+// notRunSign, SecurityReviewed), for the acceptance criteria it has: each
+// criterion's commit (the record's in full, as repo has the short one), whether
+// it ran, and its text, and the security review's. An entry that names no
+// commit has no record, as hand-over refused it as if it had none.
+func evidenceDifferences(task Task, repo string, records []Record) []string {
+	var diffs []string
+	main := task.Evidence().Within(len(task.AcceptanceCriteria()))
+	recorded := recordedEvidence(records)
+	for _, n := range slices.Sorted(maps.Keys(recorded)) {
+		if main[n].Commit == "" {
+			diffs = append(diffs, fmt.Sprintf("criterion %d has a record, and main reads no commit for it", n))
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(main)) {
+		item, r := main[n], recorded[n]
+		e := r.Evidence()
+		switch {
+		case item.Commit == "":
+		case e == nil:
+			diffs = append(diffs, fmt.Sprintf("criterion %d has no record; main reads it on %s", n, item.Commit))
+		case !strings.HasPrefix(e.Commit, item.Commit) || e.Commit != gitOr(repo, item.Commit):
+			diffs = append(diffs, fmt.Sprintf("criterion %d is recorded on %s; main reads %s", n, e.Commit, item.Commit))
+		case e.Ran != (notRunSign(item.Text) == ""):
+			diffs = append(diffs, fmt.Sprintf("criterion %d is recorded as ran %v; main reads %q", n, e.Ran, notRunSign(item.Text)))
+		case e.Shows != strings.TrimSpace(item.Text):
+			diffs = append(diffs, fmt.Sprintf("criterion %d shows %q; main reads %q", n, e.Shows, item.Text))
+		}
+	}
+	review, recordedReview := securityReviewRecord(records)
+	entry, reviewed := task.securityReviewEntry()
+	switch {
+	case recordedReview != task.SecurityReviewed():
+		diffs = append(diffs, fmt.Sprintf("a security review is recorded: %v; main reads one: %v", recordedReview, task.SecurityReviewed()))
+	case reviewed && review.SecurityReview().Findings != strings.TrimSpace(entry.body()):
+		diffs = append(diffs, fmt.Sprintf("the security review records %q; main reads %q", review.SecurityReview().Findings, entry.body()))
+	}
+	return diffs
+}
+
+// gitOr is the full SHA of the commit sha names in repo, or "".
+func gitOr(repo, sha string) string {
+	full, _ := git(repo, "rev-parse", "--verify", "--quiet", sha+"^{commit}")
+	return full
+}
+
+// crew migrate records each criterion's evidence and the security review as
+// main's crew reads them from ## Evidence: the last entry for a criterion
+// stands, a stale one keeps the commit it names, the not-run words make a
+// check not run, and an entry that names no commit, or one past the criteria,
+// stays prose only. The security review is dated the task's first hand-over.
+// It leaves the task file as it was, and a second run records nothing more.
+func TestMigrateEvidence(t *testing.T) {
+	g := gitRepo{t, t.TempDir()}
+	g.git("init", "-q")
+	stale := g.commit("the first try", "work.txt", "first")
+	head := g.commit("the work", "work.txt", "the work")
+	task := evidenceTask(t, "### 1. It builds. (on "+stale[:7]+")\nAn earlier run, replaced below.\n\n"+
+		"### 1. It builds. (on "+head[:7]+")\n```\n$ go build ./...\nnot run here: just output\n```\n\n"+
+		"### 2. It runs in CI. (on "+head[:7]+")\nNot run: CI was down.\n\n"+
+		"### 3. A live session works. (on "+head[:7]+")\nA real session can't run in the tests.\nTo try: start one and hand over.\n\n"+
+		"### 4. The tests pass. (on "+stale[:9]+")\n`go test ./...` passed.\n\n"+
+		"### 5. It's documented.\nSETUP.md says so.\n\n"+
+		"### 6. The page shows it. (on "+head[:7]+") — the status page\n![the page](https://example.com/page.png)\n\n"+
+		"### 7. Past the criteria. (on "+head[:7]+")\nNo criterion's.\n\n"+
+		"### Security review\nNothing found.\n")
+	handedOver := time.Date(2026, 11, 20, 9, 0, 0, 0, time.Local)
+	if err := task.AddRecords(Record{ID: "aaaaaaaa", At: handedOver, By: "crew hand-over", Payload: &StatusChanged{To: PROpen}}); err != nil {
+		t.Fatal(err)
+	}
+	before := contents(t, task.Doc)
+
+	moved, err := migrateEvidence(task, g.repo)
+	if want := (evidenceMoved{criteria: 5, reviews: 1}); err != nil || moved != want {
+		t.Fatalf("migrateEvidence = %+v, %v; want %+v", moved, err, want)
+	}
+	if moved, err := migrateEvidence(task, g.repo); err != nil || moved != (evidenceMoved{}) {
+		t.Errorf("migrateEvidence run again = %+v, %v; want nothing recorded", moved, err)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("migrateEvidence changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+	writeLedgerFormat(task.projectDir())
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diffs := evidenceDifferences(task, g.repo, records); len(diffs) > 0 {
+		t.Errorf("the records differ from what main reads:\n%s", strings.Join(diffs, "\n"))
+	}
+	type got struct {
+		commit string
+		ran    bool
+		shows  string
+	}
+	want := map[int]got{
+		1: {head, true, "```\n$ go build ./...\nnot run here: just output\n```"},
+		2: {head, false, "Not run: CI was down."},
+		3: {head, false, "A real session can't run in the tests.\nTo try: start one and hand over."},
+		4: {stale, true, "`go test ./...` passed."},
+		6: {head, true, "— the status page\n![the page](https://example.com/page.png)"},
+	}
+	evidence := map[int]got{}
+	for n, r := range recordedEvidence(records) {
+		e := r.Evidence()
+		evidence[n] = got{e.Commit, e.Ran, e.Shows}
+	}
+	if !reflect.DeepEqual(evidence, want) {
+		t.Errorf("evidence recorded %+v; want %+v", evidence, want)
+	}
+	if r, ok := securityReviewRecord(records); !ok || r.SecurityReview().Findings != "Nothing found." || !r.At.Equal(handedOver) || r.By != "crew migrate" {
+		t.Errorf("security review recorded %+v, %v; want 'Nothing found.' by crew migrate at the first hand-over, %v", r, ok, handedOver)
+	}
+}
+
+// A criterion or a security review that has a record already, made through
+// crew before the migration, keeps it, and the other criteria's prose is
+// recorded. A task not handed over yet has its security review recorded now.
+func TestMigrateEvidenceKeepsWhatWasRecorded(t *testing.T) {
+	g := gitRepo{t, t.TempDir()}
+	g.git("init", "-q")
+	head := g.commit("the work", "work.txt", "the work")
+	task := evidenceTask(t, "### 1. It builds. (on "+head[:7]+")\nIt builds.\n\n### 2. It runs in CI. (on "+head[:7]+")\nCI is green.\n\n### Security review\nNothing found.\n")
+	byHand := Record{ID: "aaaaaaaa", At: time.Date(2026, 11, 29, 9, 0, 0, 0, time.Local), By: "crew record-evidence",
+		Payload: &CriterionEvidence{Criterion: 1, Commit: head, Ran: true, Shows: "Recorded through crew."}}
+	if err := task.AddRecords(byHand); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().Truncate(time.Second)
+
+	if moved, err := migrateEvidence(task, g.repo); err != nil || moved != (evidenceMoved{criteria: 1, reviews: 1}) {
+		t.Fatalf("migrateEvidence = %+v, %v; want criterion 2 and the security review recorded", moved, err)
+	}
+	writeLedgerFormat(task.projectDir())
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence := recordedEvidence(records)
+	if evidence[1].ID != byHand.ID || evidence[2].Evidence() == nil || evidence[2].Evidence().Shows != "CI is green." {
+		t.Errorf("evidence recorded %+v; want criterion 1's record kept and criterion 2's from its prose", evidence)
+	}
+	if r, ok := securityReviewRecord(records); !ok || r.At.Before(start) {
+		t.Errorf("security review recorded %+v, %v; want it recorded now, the task not handed over", r, ok)
+	}
+}
+
+// Evidence whose commit isn't in the project's clone stays prose only:
+// hand-over couldn't check it either. The migration counts it, and records the
+// rest.
+func TestMigrateEvidenceLeavesCommitsTheCloneDoesntHave(t *testing.T) {
+	g := gitRepo{t, t.TempDir()}
+	g.git("init", "-q")
+	head := g.commit("the work", "work.txt", "the work")
+	task := evidenceTask(t, "### 1. It builds. (on "+head[:7]+")\nIt builds.\n\n### 2. It runs in CI. (on 0123abc)\nCI is green.\n\n### Security review\nNothing found.\n")
+	want := evidenceMoved{criteria: 1, reviews: 1, notInClone: 1}
+	if moved, err := migrateEvidence(task, g.repo); err != nil || moved != want {
+		t.Errorf("migrateEvidence = %+v, %v; want %+v", moved, err, want)
+	}
+}
+
+// A clone whose objects git can't all read fails rather than leave a commit
+// it couldn't look for as one it doesn't have.
+func TestMigrateEvidenceStopsOnObjectsItCantRead(t *testing.T) {
+	g := gitRepo{t, t.TempDir()}
+	g.git("init", "-q")
+	g.commit("the work", "work.txt", "the work")
+	if err := os.WriteFile(filepath.Join(g.repo, ".git", "objects", "info", "alternates"), []byte(filepath.Join(t.TempDir(), "gone", "objects")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	task := evidenceTask(t, "### 1. It runs in CI. (on 0123abc)\nCI is green.\n")
+	_, err := migrateEvidence(task, g.repo)
+	if want := "can't look up 0123abc in " + g.repo; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("migrateEvidence = %v, want it to fail with %q", err, want)
+	}
+}
+
+// A project whose clone is missing, or isn't a repository of its own, stays
+// unmigrated, even when no task names a commit to look for there, and is
+// migrated once the clone is back. ownRepo's own tests hold the ways a clone
+// can fail to be one.
+func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
+	for _, c := range []struct {
+		name, stops string
+		replace     func(t *testing.T, repo string)
+	}{
+		{"no clone", "no clone of p on this machine", func(*testing.T, string) {}},
+		{"a directory inside another repository", "isn't its own git repo", func(t *testing.T, repo string) {
+			runIn(t, filepath.Dir(repo), "git", "init", "-q")
+			if err := os.Mkdir(repo, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			writeFile(t, f.Crew, "---\n---\n## Still to learn\n\n## Decisions\n\n## Log\n", "templates", "task.md")
+			task := reportTask(t, f.Crew, "p", "001-a", false, "status: working")
+			task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works.\nRan it: it works.\n\n")
+			format := filepath.Join(task.projectDir(), "ledger-format")
+			writeFile(t, f.Crew, fmt.Sprintln(ledgerFormat-1), "projects", "p", "ledger-format")
+			moved := f.repo + ".moved"
+			if err := os.Rename(f.repo, moved); err != nil {
+				t.Fatal(err)
+			}
+			c.replace(t, f.repo)
+
+			err := cmdMigrate(f.Crew, nil)
+			if err == nil || !strings.Contains(err.Error(), c.stops) {
+				t.Fatalf("crew migrate = %v, want it to stop with %q", err, c.stops)
+			}
+			if got, _ := os.ReadFile(format); string(got) != fmt.Sprintln(ledgerFormat-1) {
+				t.Errorf("ledger-format = %q, want it left at %d", got, ledgerFormat-1)
+			}
+			if err := os.RemoveAll(f.repo); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(moved, f.repo); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmdMigrate(f.Crew, nil); err != nil {
+				t.Fatalf("crew migrate with the clone back: %v", err)
+			}
+			if got, _ := os.ReadFile(format); string(got) != fmt.Sprintln(ledgerFormat) {
+				t.Errorf("ledger-format = %q, want %d", got, ledgerFormat)
+			}
+		})
+	}
+}
+
+// A crew migrate stopped partway through a project's evidence, and run again
+// once it's mended, records each task's evidence once, as main reads it.
+func TestMigrateEvidenceCarriesOnAfterARunCutShort(t *testing.T) {
+	for _, c := range cutShort {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			writeFile(t, f.Crew, "---\n---\n## Still to learn\n\n## Decisions\n\n## Log\n", "templates", "task.md")
+			head := gitRepo{t, f.repo}.commit("the work", "work.txt", "the work")
+			var tasks []Task
+			for _, id := range []string{"001-a", "002-b", "003-c"} {
+				task := reportTask(t, f.Crew, "p", id, false, "status: working")
+				task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works. (on "+head[:7]+")\nRan it: it works.\n\n### Security review\nNothing found.\n\n")
+				tasks = append(tasks, task)
+			}
+			writeFile(t, f.Crew, fmt.Sprintln(ledgerFormat-1), "projects", "p", "ledger-format")
+			c.damage(t, tasks[1])
+
+			if err := cmdMigrate(f.Crew, nil); err == nil || !strings.Contains(err.Error(), "002-b") {
+				t.Fatalf("crew migrate = %v, want it to stop at 002-b", err)
+			}
+			c.mend(t, tasks[1])
+			if err := cmdMigrate(f.Crew, nil); err != nil {
+				t.Fatalf("crew migrate run again: %v", err)
+			}
+			for _, task := range tasks {
+				records, err := task.Records()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if diffs := evidenceDifferences(task, f.repo, records); len(records) != 2 || len(diffs) > 0 {
+					t.Errorf("%s: %d record(s), differing from what main reads in %q; want the evidence and the security review, once each", task.ID(), len(records), diffs)
 				}
 			}
 		})

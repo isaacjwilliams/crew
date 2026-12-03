@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -65,6 +67,10 @@ runs it`,
 // Format 9 records the automated reviews, findings, outcomes and the user's
 // decisions on findings that a task's ## Automated reviews holds only as
 // text (migrateReviews). It leaves the text as it is.
+//
+// Format 10 records each task's evidence and security review from the prose
+// under its ## Evidence, as crew hand-over reads them there (migrateEvidence).
+// It leaves the prose as it is.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -212,6 +218,32 @@ func cmdMigrate(c *Crew, args []string) error {
 			}
 			fmt.Printf("%s: recorded %d automated review(s), %d finding(s), %d outcome(s) and %d decision(s) of the user's from the task files\n",
 				p, reviews, findings, outcomes, decisions)
+		}
+		if have < 10 {
+			// The evidence is recorded on the commits the clone has, so with no
+			// clone, or one git can't read, the project stays unmigrated until
+			// it has one that git can.
+			project, err := c.loadProject(p)
+			if err != nil {
+				return err
+			}
+			// Checked before any task is read, so that migrateEvidence looks
+			// for commits in the clone itself, even when no task names one.
+			if err := ownRepo(project.Repo()); err != nil {
+				return fail("%s: %v", p, err)
+			}
+			var moved evidenceMoved
+			for _, t := range c.tasks(p) {
+				m, err := migrateEvidence(t, project.Repo())
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				moved = moved.add(m)
+			}
+			fmt.Printf("%s: recorded the evidence of %d criterion(s) and %d security review(s) from ## Evidence\n", p, moved.criteria, moved.reviews)
+			if moved.notInClone > 0 {
+				fmt.Printf("%s: left %d evidence entries as prose only: the commits they name aren't in %s\n", p, moved.notInClone, project.Repo())
+			}
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
@@ -545,6 +577,93 @@ func migrateNudges(t Task) (bool, error) {
 		return false, nil
 	}
 	return true, t.AddRecords(added...)
+}
+
+// evidenceMoved counts what migrateEvidence recorded: criteria's evidence and
+// security reviews, and the evidence entries it left as prose only because the
+// commit they name isn't in the project's clone.
+type evidenceMoved struct{ criteria, reviews, notInClone int }
+
+func (m evidenceMoved) add(o evidenceMoved) evidenceMoved {
+	return evidenceMoved{m.criteria + o.criteria, m.reviews + o.reviews, m.notInClone + o.notInClone}
+}
+
+// migrateEvidence records the task's evidence and security review as crew
+// hand-over reads them from the prose under ## Evidence, and never changes the
+// task file.
+//
+// Each acceptance criterion's evidence is the last entry for it that has
+// something under it (Task.Evidence). It's recorded on the commit its heading
+// names, in full as repo has it, with what follows that as what it shows, and
+// as run unless notRunSign reads it as not run. An entry that names no commit
+// stays prose only: hand-over refused it, as it refuses a criterion with no
+// evidence. So does one whose commit repo doesn't have: hand-over couldn't
+// check it either. A repo git can't read fails, so the project stays
+// unmigrated until it's mended.
+//
+// The last ### Security review entry with something under it is the task's
+// security review. It's dated at the task's first hand-over, or now for a task
+// not handed over yet. A review written after a later raise to high risk gets a
+// date from before it was written.
+//
+// A criterion or a security review that has a record already keeps it, so a
+// second run, after one cut short, records nothing twice, and a record a
+// worker made through crew stands over the prose.
+func migrateEvidence(t Task, repo string) (evidenceMoved, error) {
+	var moved evidenceMoved
+	// Task.Evidence reads a file it can't read as empty, so a task whose file
+	// can't be read fails here rather than migrating as if it had no evidence.
+	if _, err := t.read(); err != nil {
+		return moved, err
+	}
+	records, err := t.readRecords()
+	if err != nil {
+		return moved, err
+	}
+	recorded := recordedEvidence(records)
+	var added []Record
+	add := func(p Payload, at time.Time) {
+		r := newRecord("crew migrate", records)
+		if !at.IsZero() {
+			r.At = at
+		}
+		r.Payload = p
+		records, added = append(records, r), append(added, r)
+	}
+	evidence := t.Evidence().Within(len(t.AcceptanceCriteria()))
+	for _, n := range slices.Sorted(maps.Keys(evidence)) {
+		item := evidence[n]
+		if _, ok := recorded[n]; ok || item.Commit == "" {
+			continue
+		}
+		commit, err := git(repo, "rev-parse", "--verify", "--quiet", item.Commit+"^{commit}")
+		// With --verify --quiet, git exits 1, and says nothing, for a commit
+		// repo doesn't have. It says why when it couldn't look: it exits 1
+		// for an object store it can't read, too.
+		exit, exited := errors.AsType[*exec.ExitError](err)
+		switch {
+		case exited && exit.ExitCode() == 1 && len(exit.Stderr) == 0:
+			moved.notInClone++
+			continue
+		case exited:
+			return moved, fail("can't look up %s in %s: %s", item.Commit, repo, strings.TrimSpace(string(exit.Stderr)))
+		case err != nil:
+			return moved, err
+		}
+		add(&CriterionEvidence{Criterion: n, Commit: commit, Ran: notRunSign(item.Text) == "", Shows: strings.TrimSpace(item.Text)}, time.Time{})
+		moved.criteria++
+	}
+	_, reviewed := securityReviewRecord(records)
+	if review, ok := t.securityReviewEntry(); ok && !reviewed {
+		// Zero for a task not handed over yet, which add dates now.
+		handedOver := firstChangeIn(statusHistory(records), PROpen)
+		add(&SecurityReview{Findings: strings.TrimSpace(review.body())}, handedOver)
+		moved.reviews++
+	}
+	if len(added) == 0 {
+		return moved, nil
+	}
+	return moved, t.AddRecords(added...)
 }
 
 // afterStatuses is the time at, moved if need be so that it sorts after the
