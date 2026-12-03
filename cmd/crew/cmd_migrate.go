@@ -63,7 +63,11 @@ runs it`,
 // Format 8 records each task's nudges and followups from its Log, a record
 // for each, at its line's time (migrateNudges). It leaves the Log as it is.
 //
-// Format 9 records each task's evidence and security review from the prose
+// Format 9 records the automated reviews, findings, outcomes and the user's
+// decisions on findings that a task's ## Automated reviews holds only as
+// text (migrateReviews). It leaves the text as it is.
+//
+// Format 10 records each task's evidence and security review from the prose
 // under its ## Evidence, as crew hand-over reads them there (migrateEvidence).
 // It leaves the prose as it is.
 func cmdMigrate(c *Crew, args []string) error {
@@ -191,6 +195,30 @@ func cmdMigrate(c *Crew, args []string) error {
 			fmt.Printf("%s: recorded the nudges and followups of %d task(s) from their Logs\n", p, histories)
 		}
 		if have < 9 {
+			now := time.Now().Truncate(time.Second)
+			var reviews, findings, outcomes, decisions int
+			for _, t := range c.tasks(p) {
+				added, err := migrateReviews(t, now)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				for _, r := range added {
+					switch {
+					case r.AutomatedReview() != nil:
+						reviews++
+					case r.Finding() != nil:
+						findings++
+					case r.Outcome() != nil:
+						outcomes++
+					case r.UserDecided() != nil:
+						decisions++
+					}
+				}
+			}
+			fmt.Printf("%s: recorded %d automated review(s), %d finding(s), %d outcome(s) and %d decision(s) of the user's from the task files\n",
+				p, reviews, findings, outcomes, decisions)
+		}
+		if have < 10 {
 			// The evidence is recorded on the commits the clone has, so with no
 			// clone the project stays unmigrated until it has one.
 			project, err := c.loadProject(p)

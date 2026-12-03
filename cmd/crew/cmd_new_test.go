@@ -64,7 +64,8 @@ func TestCheckBaseRecordsTheMergeOfAParent(t *testing.T) {
 // Before crew migrate, hand-over can't read the records it decides from, such
 // as whether this is the task's first hand-over, or record that the task moves
 // to pr-open, so it refuses: the task stays the worker's, with no word it was
-// handed over.
+// handed over. A task whose reviews are still only text isn't taken to have
+// none.
 func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "pr_mode: none")
@@ -72,8 +73,9 @@ func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
 	g.commit("the work", "work.txt", "the work")
 	g.git("push", "-q", "origin", "HEAD")
 	work := g.git("rev-parse", "--short", "HEAD")
-	task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works. (on "+work+")\nRan it: it works.\n\n")
-	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+	task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works. (on "+work+")\nRan it: it works.\n\n"+
+		"## Automated reviews\n### Automated review 1 — 2026-11-20 10:00\n- Reviewers: Claude reviewer\nNo findings.\n\n")
+	if err := os.WriteFile(ledgerFormatPath(task.projectDir()), []byte(fmt.Sprintln(ledgerFormat-1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

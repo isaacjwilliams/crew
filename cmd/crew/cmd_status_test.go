@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"errors"
 	"os"
 	"os/exec"
@@ -237,10 +236,17 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 		}
 		writeFile(t, c, "---\n"+strings.Join(front, "\n")+"\n---\n# "+name+"\n\n"+body+"## Log\n", "projects", "p", "tasks", name+".md")
 	}
-	reviewed := "## Automated reviews\n### Automated review 1 — 2026-11-20 10:00\n- Reviewers: Claude reviewer\nNo findings.\n\n"
-	leftForUser := "## Automated reviews\n### Automated review 1 — 2026-11-20 10:00\n- Reviewers: Claude reviewer\n" +
-		"#### 1. [should fix] f1\n- Agreed severity: should fix\n- Outcome: left for the user\n" +
-		"#### 2. [should fix] f2\n- Agreed severity: should fix\n- Outcome: left for the user\n\n"
+	// reviewed records an automated review of the task, with no findings
+	// unless it's given some.
+	clean := testReview{"2026-11-20 10:00", nil, nil}
+	leftForUser := testReview{"2026-11-20 10:00", nil, []testFinding{
+		{Finding{Severity: SeverityShouldFix, Title: "f1"}, "left for the user", ""},
+		{Finding{Severity: SeverityShouldFix, Title: "f2"}, "left for the user", ""},
+	}}
+	reviewed := func(name string, review testReview) {
+		t.Helper()
+		recordReviews(t, Task{Doc{c.path("projects", "p", "tasks", name+".md")}}, review)
+	}
 	// asks opens a question on the task, for the user.
 	asks := func(name string) {
 		t.Helper()
@@ -251,9 +257,9 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	prs := map[string]prRead{}
 	// prURL is the URL of the PR numbered as the task is.
 	prURL := func(name string) string { return "https://github.com/o/r/pull/" + name[:3] }
-	// prOpen writes a pr-open task, reviewed unless body says otherwise, whose
-	// PR GitHub answers as clean and passing, changed by pr.
-	prOpen := func(name, body string, pr func(*gitHubPR), fields ...string) {
+	// prOpenWith writes a pr-open task with review recorded, if any, whose PR
+	// GitHub answers as clean and passing, changed by pr.
+	prOpenWith := func(name, body string, review *testReview, pr func(*gitHubPR), fields ...string) {
 		t.Helper()
 		url := prURL(name)
 		read := gitHubPR{State: "OPEN", Base: "main", CI: ciPassing, MergeState: "CLEAN"}
@@ -261,7 +267,15 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 			pr(&read)
 		}
 		prs[url] = prRead{pr: read}
-		task(name, cmp.Or(body, reviewed), slices.Concat([]string{"status: pr-open", "risk: low", "branch: agent/" + name[:3], "pr: " + url, "pr_state: open"}, fields)...)
+		task(name, body, slices.Concat([]string{"status: pr-open", "risk: low", "branch: agent/" + name[:3], "pr: " + url, "pr_state: open"}, fields)...)
+		if review != nil {
+			reviewed(name, *review)
+		}
+	}
+	// prOpen writes such a task with a review that found nothing.
+	prOpen := func(name, body string, pr func(*gitHubPR), fields ...string) {
+		t.Helper()
+		prOpenWith(name, body, &clean, pr, fields...)
 	}
 	// unread writes a pr-open task whose PR GitHub didn't answer for.
 	unread := func(name string, fields ...string) {
@@ -272,18 +286,19 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 
 	// The tasks others wait on, stack on or name.
 	task("090-merged-parent", "", "status: merged", "branch: agent/merged-parent")
-	task("091-open-parent", reviewed, "status: pr-open", "risk: low", "branch: agent/open-parent", "pr: https://github.com/o/r/pull/91", "pr_state: open")
+	task("091-open-parent", "", "status: pr-open", "risk: low", "branch: agent/open-parent", "pr: https://github.com/o/r/pull/91", "pr_state: open")
+	reviewed("091-open-parent", clean)
 	prs["https://github.com/o/r/pull/91"] = prRead{pr: gitHubPR{State: "OPEN", Base: "main", CI: ciPassing, MergeState: "CLEAN"}}
 	task("092-abandoned", "", "status: abandoned")
 
 	// A pr-open task for each thing its merge check says.
 	prOpen("101-merge-now", "", nil)
-	prOpen("102-findings-left", leftForUser, nil, "risk: medium")
+	prOpenWith("102-findings-left", "", &leftForUser, nil, "risk: medium")
 	prOpen("103-worker-busy", "", nil, "worker_job: busy")
 	prOpen("104-round-not-sent", "", nil, "review_rounds: 2", "last_round_sent: 1")
 	prOpen("105-checking-conflicts", "", func(p *gitHubPR) { p.Mergeable = mergeableUnknown })
 	prOpen("106-ci-running", "", func(p *gitHubPR) { p.CI = ciRunning })
-	prOpen("107-not-reviewed", "\n", nil)
+	prOpenWith("107-not-reviewed", "", nil, nil)
 	prOpen("108-restack", "", func(p *gitHubPR) { p.Base = "agent/merged-parent" }, "base: agent/merged-parent")
 	prOpen("109-retarget", "", func(p *gitHubPR) { p.Base = "agent/old" })
 	prOpen("110-stacked", "", func(p *gitHubPR) { p.Base = "agent/open-parent" }, "base: agent/open-parent")
@@ -303,11 +318,13 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	prOpen("123-closed", "", func(p *gitHubPR) { p.State = "CLOSED" })
 	unread("124-last-sync", "pr_state: open, changes requested", "ci_state: failing")
 	unread("125-never-synced", "pr_state:")
-	task("126-not-asked", reviewed, "status: pr-open", "risk: low", "pr: https://github.com/o/r/pull/126", "pr_state: open")
-	task("127-no-pr", reviewed, "status: pr-open", "risk: low")
+	task("126-not-asked", "", "status: pr-open", "risk: low", "pr: https://github.com/o/r/pull/126", "pr_state: open")
+	reviewed("126-not-asked", clean)
+	task("127-no-pr", "", "status: pr-open", "risk: low")
+	reviewed("127-no-pr", clean)
 	prOpen("128-branches-unread", "", func(p *gitHubPR) { p.Base = "agent/open-parent" }, "base: agent/open-parent")
 	prOpen("129-no-risk-tier", "", nil, "risk:")
-	prOpen("130-secured", secured+reviewed, nil, "risk: high")
+	prOpen("130-secured", secured, nil, "risk: high")
 
 	// Tasks of other statuses, with a PR crew sync recorded, a branch to
 	// move, or a question.
@@ -659,5 +676,19 @@ func TestPlainStatusReadsOnlyTheProjectsInItsScope(t *testing.T) {
 		if !slices.Equal(github, tc.want) || !slices.Equal(branches, tc.want) {
 			t.Errorf("crew status --plain %v, with CREW_PROJECT %q, read GitHub for %v and the branches of %v, want %v for both", tc.args, tc.project, github, branches, tc.want)
 		}
+	}
+}
+
+// Each task's line, and each line stacked under it, carries its own task, the
+// one the live view's s shows.
+func TestRowLinesCarryEachLinesOwnTask(t *testing.T) {
+	parent := Task{Doc: Doc{Path: "/ledger/projects/p/tasks/010-parent.md"}}
+	child := Task{Doc: Doc{Path: "/ledger/projects/p/tasks/011-child.md"}}
+	l := rowLines(taskRow{Task: parent, Kids: []taskRow{{Task: child}}}, "")
+	if l.task == nil || l.task.Path != parent.Path {
+		t.Errorf("the parent's line carries %v, want %s", l.task, parent.Path)
+	}
+	if len(l.kids) != 1 || l.kids[0].task == nil || l.kids[0].task.Path != child.Path {
+		t.Errorf("the line under it carries %v, want %s", l.kids, child.Path)
 	}
 }

@@ -22,8 +22,7 @@ func TestUserDecidedRefusals(t *testing.T) {
 // The user's decision recorded again in other words replaces the one before
 // it, and the same words again record nothing. A decision goes on any outcome,
 // one that leaves only part of the finding for the user too, and an undo takes
-// it back. Each time, crew prints the line the text reader reads as the
-// records do.
+// it back. Each time, crew prints the decision that stands.
 func TestUserDecidedRecordedAgain(t *testing.T) {
 	f, task, c := reviewCrew(t)
 	crewPrints(t, f.Crew, "automated-review", testTask, "1", c[0]+".."+c[1], "--fork", c[0], "--reviewers", "claude", "--findings", "1")
@@ -31,12 +30,12 @@ func TestUserDecidedRecordedAgain(t *testing.T) {
 	const partly = "fixed in abc1234 (2 instances); left for the user: also at the fork point, a.go:3"
 	crewPrints(t, f.Crew, "outcome", testTask, "1.1", partly)
 	for _, step := range []struct{ command, decision, line string }{
-		{"user-decided", "no change", "- Outcome: " + partly + "; decided by the user: no change"},
-		{"user-decided", "no change", "- Outcome: " + partly + "; decided by the user: no change"},
-		{"user-decided", "take it, fixed in def5678", "- Outcome: " + partly + "; decided by the user: take it, fixed in def5678"},
-		{"user-decided --undo", "", "- Outcome: " + partly},
-		{"user-decided --undo", "", "- Outcome: " + partly},
-		{"user-decided", "no change", "- Outcome: " + partly + "; decided by the user: no change"},
+		{"user-decided", "no change", "1.1: the user decided: no change"},
+		{"user-decided", "no change", "1.1: the user decided: no change"},
+		{"user-decided", "take it, fixed in def5678", "1.1: the user decided: take it, fixed in def5678"},
+		{"user-decided --undo", "", "1.1: no decision of the user's recorded"},
+		{"user-decided --undo", "", "1.1: no decision of the user's recorded"},
+		{"user-decided", "no change", "1.1: the user decided: no change"},
 	} {
 		args := append(strings.Fields(step.command), testTask, "1.1")
 		if step.decision != "" {
@@ -45,7 +44,9 @@ func TestUserDecidedRecordedAgain(t *testing.T) {
 		if got := crewPrints(t, f.Crew, args...); got != step.line {
 			t.Errorf("crew %s %q printed %q, want %q", step.command, step.decision, got, step.line)
 		}
-		recordsReadAsTheLine(t, task, step.line)
+		if got := recordedOf(t, task)[0].Findings[0].Decided; got != (step.decision != "") {
+			t.Errorf("after crew %s %q, the finding is decided: %v", step.command, step.decision, got)
+		}
 	}
 	if records, _ := task.Records(); len(records) != 3+4 {
 		t.Errorf("%d records, want the review, its finding, its outcome, 3 decisions and an undo", len(records))

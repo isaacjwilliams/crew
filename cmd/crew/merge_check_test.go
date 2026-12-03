@@ -18,8 +18,8 @@ var (
 		"status": "pr-open", "risk": "low", "base": "main", "branch": "agent/task",
 		"pr": "https://github.com/o/r/pull/7", "pr_state": "open",
 	}
-	clearBody = "## Open questions\n\n## Evidence\n\n## Automated reviews\n" + reviewed + "## Log\n"
-	reviewed  = "### Automated review 1 — 2026-11-20 10:00\n- Reviewers: Claude reviewer\nNo findings.\n\n"
+	clearBody = "## Open questions\n\n## Evidence\n\n## Log\n"
+	reviewed  = testReview{"2026-11-20 10:00", nil, nil}
 	clearPR   = gitHubPR{State: "OPEN", Base: "main", CI: ciPassing, MergeState: "CLEAN"}
 )
 
@@ -46,17 +46,20 @@ func mergeTask(t *testing.T, dir, name string, fields map[string]string, body st
 
 func TestMergeCheck(t *testing.T) {
 	repo := stackRepo(t, "agent/task", "agent/parent")
-	// Review 2 of a task whose findings have the outcomes given, after reviewed.
-	review2 := func(outcomes ...string) string {
-		s := "## Automated reviews\n" + reviewed + "### Automated review 2 — 2026-11-20 11:00\n- Reviewers: Claude reviewer\n"
-		for i, o := range outcomes {
-			s += fmt.Sprintf("#### %d. [should fix] f%d\n- Agreed severity: should fix\n- Outcome: %s\n", i+1, i+1, o)
+	// Review 2 of a task, after reviewed, with a should-fix finding for each
+	// outcome given.
+	review2 := func(findings ...testFinding) []testReview {
+		r := testReview{"2026-11-20 11:00", nil, nil}
+		for i, f := range findings {
+			f.Finding = Finding{Severity: SeverityShouldFix, Title: fmt.Sprint("f", i+1)}
+			r.findings = append(r.findings, f)
 		}
-		return s + "\n"
+		return []testReview{reviewed, r}
 	}
 	// Every outcome LEDGER.md lists that leaves a finding for the user, and each
 	// of them as the user decided it.
-	leftForUser := []string{
+	var leftForUser, decided []testFinding
+	for _, o := range []string{
 		"left for the user",
 		"left for the user: its fix would cross acceptance criterion 2",
 		"left for the user: pre-existing, a day's work; proposal 013-h.md",
@@ -64,47 +67,41 @@ func TestMergeCheck(t *testing.T) {
 		"left for the user: still open from review 1",
 		"left for the user: every deploy fails until the migration runs",
 		"left for the user: a day's work, all in the parser",
-	}
-	var decided []string
-	for _, o := range leftForUser {
-		decided = append(decided, o+"; decided by the user: no change")
+	} {
+		leftForUser = append(leftForUser, testFinding{outcome: o})
+		decided = append(decided, testFinding{outcome: o, decision: "no change"})
 	}
 	// A fix that found old instances is fixed, and not left for the user.
-	fixed := []string{"fixed in abc1234", "fixed in abc1234; left for the user: also at the fork point, a.go:3"}
-	// #111's three findings, once the worker recorded the user's decisions on
-	// them as implementer.md says.
-	decided111 := []string{
-		"left for the user: its fix would cross acceptance criterion 6, which names `retros/`, `runs/` and `verify/`; decided by the user: take the second fix, fixed in 58050d9",
-		"left for the user; decided by the user: no change, the check can fail",
-		"left for the user; decided by the user: no change, the type word stays `memory`",
-	}
+	fixed := []testFinding{{outcome: "fixed in abc1234"}, {outcome: "fixed in abc1234; left for the user: also at the fork point, a.go:3"}}
 	decisions := "## Decisions\n- 2026-11-20 — Keep the old flag. (user)\n- 2026-11-20 — Automated review 2, finding 1: no change. (user)\n\n"
 	for _, tc := range []struct {
-		name     string
-		fields   map[string]string // over clearTask's; an empty value removes the key
-		body     string            // in place of clearBody
-		pr       func(*gitHubPR)   // changes clearPR
-		unread   bool              // GitHub didn't answer
-		unasked  bool              // GitHub wasn't asked for the PR
-		worker   Agent
-		unseen   string            // why the workers can't be seen
-		unbranch bool              // the branches haven't been read yet
-		asks     bool              // the task has an open question
-		unformed bool              // the project's ledger isn't migrated
-		settings map[string]string // over AUTO_REVIEWS=2, DEFAULT_BRANCH=main
-		parent   string            // the status of 020-parent, on branch agent/parent
-		reparent string            // 020-parent's status by the time the report is built, after the branches were read
-		recorded string            // a security review recorded through crew
-		want     string
+		name       string
+		fields     map[string]string // over clearTask's; an empty value removes the key
+		body       string            // in place of clearBody
+		reviews    []testReview      // recorded in place of reviewed
+		unreviewed bool              // no review recorded
+		pr         func(*gitHubPR)   // changes clearPR
+		unread     bool              // GitHub didn't answer
+		unasked    bool              // GitHub wasn't asked for the PR
+		worker     Agent
+		unseen     string            // why the workers can't be seen
+		unbranch   bool              // the branches haven't been read yet
+		asks       bool              // the task has an open question
+		unformed   bool              // the project's ledger isn't migrated
+		settings   map[string]string // over AUTO_REVIEWS=2, DEFAULT_BRANCH=main
+		parent     string            // the status of 020-parent, on branch agent/parent
+		reparent   string            // 020-parent's status by the time the report is built, after the branches were read
+		recorded   string            // a security review recorded through crew
+		want       string
 	}{
 		{name: "nothing in the way", want: "merge now"},
 		{name: "worker busy", worker: Agent{State: "working"}, want: "not yet: worker busy"},
 		{name: "review round not sent", fields: map[string]string{"review_rounds": "2", "last_round_sent": "1"}, want: "not yet: round 2 not sent yet"},
 		{name: "GitHub still checking for conflicts", pr: func(p *gitHubPR) { p.Mergeable = mergeableUnknown }, want: "not yet: GitHub still checking for conflicts"},
 		{name: "CI running", pr: func(p *gitHubPR) { p.CI = ciRunning }, want: "not yet: CI running"},
-		{name: "automated review due", body: "## Log\n", want: "not yet: no automated review yet"},
-		{name: "automated review off for the task", fields: map[string]string{"auto_review": "no"}, body: "## Log\n", want: "merge now"},
-		{name: "automated review off for the project", settings: map[string]string{"AUTO_REVIEWS": "0"}, body: "## Log\n", want: "merge now"},
+		{name: "automated review due", unreviewed: true, want: "not yet: no automated review yet"},
+		{name: "automated review off for the task", fields: map[string]string{"auto_review": "no"}, unreviewed: true, want: "merge now"},
+		{name: "automated review off for the project", settings: map[string]string{"AUTO_REVIEWS": "0"}, unreviewed: true, want: "merge now"},
 		{name: "parent merged, still the base", fields: map[string]string{"base": "agent/parent"}, parent: "merged", want: "not yet: needs restack: 020-parent merged"},
 		{name: "parent merged since the branches were read", fields: map[string]string{"base": "agent/parent"}, parent: "pr-open", reparent: "merged", want: "not yet: branches not read yet"},
 		{name: "PR targets another branch", pr: func(p *gitHubPR) { p.Base = "agent/old" }, want: "not yet: PR targets agent/old, not main"},
@@ -119,10 +116,12 @@ func TestMergeCheck(t *testing.T) {
 		{name: "changes requested", pr: func(p *gitHubPR) { p.ReviewDecision = "CHANGES_REQUESTED" }, want: "not yet: changes requested"},
 		{name: "high risk without its security review", fields: map[string]string{"risk": "high"}, want: "not yet: no security review yet"},
 		{name: "high risk with its security review recorded through crew only", fields: map[string]string{"risk": "high"}, recorded: "Nothing found.", want: "not yet: no security review yet"},
-		{name: "high risk with its security review", fields: map[string]string{"risk": "high"}, body: "## Evidence\n### Security review\nNothing found.\n\n## Automated reviews\n" + reviewed + "## Log\n", want: "merge now"},
+		{name: "high risk with its security review", fields: map[string]string{"risk": "high"}, body: "## Evidence\n### Security review\nNothing found.\n\n## Log\n", want: "merge now"},
 		{name: "open question", asks: true, want: "not yet: 1 open question(s)"},
-		{name: "a question typed into the file by hand", body: "## Open questions\n- [ ] Which way?\n\n## Automated reviews\n" + reviewed + "## Log\n", want: "merge now"},
-		{name: "ledger not migrated, so its questions can't be read", unformed: true, want: "not yet: questions: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
+		{name: "a question typed into the file by hand", body: "## Open questions\n- [ ] Which way?\n\n## Log\n", want: "merge now"},
+		{name: "ledger not migrated, so its questions and reviews can't be read", unformed: true, want: "not yet: questions: p's ledger isn't migrated to this crew's records yet: run crew migrate; automated reviews: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
+		// Until crew migrate, the merge check asks the user to look rather than count none.
+		{name: "ledger not migrated, with findings left for the user", unformed: true, reviews: review2(leftForUser...), want: "not yet: questions: p's ledger isn't migrated to this crew's records yet: run crew migrate; automated reviews: p's ledger isn't migrated to this crew's records yet: run crew migrate"},
 		{name: "review required", pr: func(p *gitHubPR) { p.ReviewDecision, p.MergeState = "REVIEW_REQUIRED", "BLOCKED" }, want: "not yet: review required"},
 		{name: "blocked on GitHub for a reason crew can't name", pr: func(p *gitHubPR) { p.MergeState = "BLOCKED" }, want: "not yet: blocked by a branch rule on GitHub"},
 		{name: "blocked on GitHub, with a reason crew names", pr: func(p *gitHubPR) { p.CI, p.MergeState = ciRunning, "BLOCKED" }, want: "not yet: CI running"},
@@ -133,13 +132,11 @@ func TestMergeCheck(t *testing.T) {
 		{name: "branches not read yet", unbranch: true, fields: map[string]string{"base": "agent/parent"}, parent: "pr-open", pr: func(p *gitHubPR) { p.Base = "agent/parent" }, want: "not yet: branches not read yet; stacked on 020"},
 		{name: "branches not read yet, with nothing for git to say", unbranch: true, want: "merge now"},
 		{name: "several, soonest to clear first", worker: Agent{State: "working"}, pr: func(p *gitHubPR) { p.Draft, p.CI = true, ciFailing }, want: "not yet: worker busy; CI failing; draft"},
-		{name: "findings left for the user", body: review2(slices.Concat(leftForUser, fixed)...) + "## Log\n", want: "merge now, 7 finding(s) left for you"},
-		{name: "findings left for the user, some decided", body: review2(slices.Concat(leftForUser, decided, fixed)...) + "## Log\n", want: "merge now, 7 finding(s) left for you"},
-		{name: "every finding left for the user decided", body: review2(slices.Concat(decided, fixed)...) + "## Log\n", want: "merge now"},
-		{name: "#111's findings, all decided", body: review2(decided111...) + "## Log\n", want: "merge now"},
-		{name: "a finding decided under Decisions, whose outcome doesn't say so yet", body: decisions + review2(leftForUser[:2]...) + "## Log\n", want: "merge now, 2 finding(s) left for you"},
-		{name: "the user's decisions about other things and another finding", body: decisions + review2(decided[0], leftForUser[1]) + "## Log\n", want: "merge now, 1 finding(s) left for you"},
-		{name: "findings left for the user, and in the way", body: review2(leftForUser...) + "## Log\n", pr: func(p *gitHubPR) { p.Draft = true }, want: "not yet: draft"},
+		{name: "findings left for the user", reviews: review2(slices.Concat(leftForUser, fixed)...), want: "merge now, 7 finding(s) left for you"},
+		{name: "findings left for the user, some decided", reviews: review2(slices.Concat(leftForUser, decided, fixed)...), want: "merge now, 7 finding(s) left for you"},
+		{name: "every finding left for the user decided", reviews: review2(slices.Concat(decided, fixed)...), want: "merge now"},
+		{name: "a finding decided under Decisions, with no decision recorded on it", body: decisions + "## Log\n", reviews: review2(leftForUser[:2]...), want: "merge now, 2 finding(s) left for you"},
+		{name: "findings left for the user, and in the way", reviews: review2(leftForUser...), pr: func(p *gitHubPR) { p.Draft = true }, want: "not yet: draft"},
 		{name: "merged on GitHub", pr: func(p *gitHubPR) { p.State, p.Draft = "MERGED", true }, want: "merged on GitHub"},
 		{name: "closed on GitHub", pr: func(p *gitHubPR) { p.State = "CLOSED" }, want: "closed on GitHub"},
 		{name: "GitHub unread, clear when last synced", unread: true, want: "merge now (couldn't read GitHub; as of the last sync)"},
@@ -164,6 +161,12 @@ func TestMergeCheck(t *testing.T) {
 			}
 			body := cmp.Or(tc.body, clearBody)
 			task := mergeTask(t, dir, "021-task", fields, body)
+			switch {
+			case tc.reviews != nil:
+				recordReviews(t, task, tc.reviews...)
+			case !tc.unreviewed:
+				recordReviews(t, task, reviewed)
+			}
 			if tc.recorded != "" {
 				r := newRecord("crew record-security-review", nil)
 				r.Payload = &SecurityReview{Findings: tc.recorded}

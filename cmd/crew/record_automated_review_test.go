@@ -10,10 +10,10 @@ import (
 func TestAutomatedReviewRecordRefusals(t *testing.T) {
 	const commits = `"from":"1111111","fork":"0000000","head":"2222222"`
 	checkPayloadRefusals(t, map[string]string{
-		`"automated_review":{"number":0,` + commits + `,"reviewers":["claude"],"finding_count":0}`:                                   "an automated_review record needs its number and the commits it read",
-		`"automated_review":{"number":1,"from":"","fork":"0000000","head":"2222222","reviewers":["claude"],"finding_count":0}`:       "an automated_review record needs its number and the commits it read",
-		`"automated_review":{"number":1,"from":"1111111","fork":"","head":"2222222","reviewers":["claude"],"finding_count":0}`:       "an automated_review record needs its number and the commits it read",
-		`"automated_review":{"number":1,"from":"1111111","fork":"0000000","head":"","reviewers":["claude"],"finding_count":0}`:       "an automated_review record needs its number and the commits it read",
+		`"automated_review":{"number":0,` + commits + `,"reviewers":["claude"],"finding_count":0}`:                                   "an automated_review record needs its number",
+		`"automated_review":{"number":1,"from":"","fork":"0000000","head":"2222222","reviewers":["claude"],"finding_count":0}`:       "an automated_review record needs the commits it read: from, fork point and head",
+		`"automated_review":{"number":1,"from":"1111111","fork":"","head":"2222222","reviewers":["claude"],"finding_count":0}`:       "an automated_review record needs the commits it read: from, fork point and head",
+		`"automated_review":{"number":1,"from":"1111111","fork":"0000000","head":"","reviewers":["claude"],"finding_count":0}`:       "an automated_review record needs the commits it read: from, fork point and head",
 		`"automated_review":{"number":1,` + commits + `,"reviewers":[],"finding_count":0}`:                                           "an automated_review record needs the reviewers that ran it",
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude"],"finding_count":-1}`:                                  "an automated_review record can't have fewer than no findings",
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude","gpt"],"finding_count":0}`:                             "'gpt' isn't a reviewer crew knows: give claude or codex",
@@ -22,6 +22,14 @@ func TestAutomatedReviewRecordRefusals(t *testing.T) {
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude","codex"],"failed":["gpt"],"finding_count":0}`:          "'gpt' isn't a reviewer crew knows: give claude or codex",
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude","codex"],"failed":["claude"],"finding_count":0,"x":1}`: `not a record crew can read: json: unknown field "x"`,
 	})
+}
+
+// crew migrate records a review whose Range line it couldn't read with none
+// of the commits it read.
+func TestAutomatedReviewRecordWithNoRange(t *testing.T) {
+	if err := (&AutomatedReview{Number: 1, Reviewers: []string{"claude"}}).check(); err != nil {
+		t.Errorf("a review with no range: %v", err)
+	}
 }
 
 // A review written before crew recorded reviews, and its findings' reasoning.
@@ -67,7 +75,7 @@ func TestShownTaskReviews(t *testing.T) {
 		"- Review 2, 2026-11-25 10:00: `bbbbbbbbbbbb..cccccccccccc` (fork point `aaaaaaaaaaaa`), by claude and codex (codex didn't report)\n" +
 		"  - 2.1 [must fix] a nil map: fixed in abc1234\n" +
 		"  - 2.2 [split: held at pre-existing: should fix] an old race: left for the user: pre-existing, a day's work\n" +
-		"    - decided by the user: leave it for now\n" +
+		"    - the user decided: leave it for now\n" +
 		"  - 2.3 [nitpick] a name: no outcome yet\n" +
 		"  - 1 of its 4 findings not recorded yet\n" +
 		"- Review 3, 2026-11-25 11:00: `cccccccccccc..cccccccccccc` (fork point `aaaaaaaaaaaa`), by claude\n" +
@@ -87,5 +95,35 @@ func TestShownTaskUnreadableReviews(t *testing.T) {
 	want := "## Automated reviews\ncrew can't read the automated reviews recorded through crew: 001-a.records.jsonl:1: not a record crew can read"
 	if err != nil || !strings.Contains(got, want) || !strings.Contains(got, textReview) || !strings.HasSuffix(got, "## Log\n- x\n") {
 		t.Errorf("shownTask with an unreadable records file =\n%s\nwant the whole task, saying under Automated reviews\n%s", got, want)
+	}
+}
+
+// skillTakesClaudeReported is how SKILL.md step 2 tells, from a review's line
+// in crew show, whether the Claude reviewer reported. skillReported is that
+// rule.
+const skillTakesClaudeReported = "its line doesn't end in a `(… didn't report)` that names `claude`"
+
+func skillReported(line string) bool {
+	failed, ok := strings.CutSuffix(line[strings.LastIndex(line, " (")+1:], " didn't report)")
+	return !ok || !strings.Contains(failed, "claude")
+}
+
+// The pr-review skill reads whether the Claude reviewer reported from the
+// review's line in crew show, whichever reviewers failed.
+func TestSkillReadsWhetherClaudeReported(t *testing.T) {
+	b, err := os.ReadFile("../../.claude/skills/pr-review/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), skillTakesClaudeReported) {
+		t.Errorf("SKILL.md step 2 doesn't say %q", skillTakesClaudeReported)
+	}
+	commit := strings.Repeat("a", 40)
+	for _, failed := range [][]string{nil, {"claude"}, {"codex"}, {"claude", "codex"}, {"codex", "claude"}} {
+		r := &AutomatedReview{Number: 1, From: commit, Fork: commit, Head: commit, Reviewers: []string{"claude", "codex"}, Failed: failed}
+		line := reviewLines(reviewRecords([]Record{{ID: "r1", By: "crew automated-review", Payload: r}}))[0]
+		if skillReported(line) != r.ClaudeReported() {
+			t.Errorf("failed %q: the skill reads %q as Claude reported %v, want %v", failed, line, skillReported(line), r.ClaudeReported())
+		}
 	}
 }

@@ -163,15 +163,7 @@ func TestStaleReview(t *testing.T) {
 		{"a base that isn't on origin", "gone", moved, reviewed, false},
 	} {
 		task := stackTask(t, dir, "001-t", "branch: agent/t", "base: "+c.base)
-		review := "## Automated reviews\n### Automated review 1\n\n- Range: `" + c.fork + ".." + c.head + "`, 1 commits on `agent/t` since `" + c.base + "` (fork point `" + c.fork + "`)\n\n"
-		text, err := os.ReadFile(task.Path)
-		if err == nil {
-			err = os.WriteFile(task.Path, []byte(strings.Replace(string(text), "## Log\n", review+"## Log\n", 1)), 0o644)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := staleReview(task, g.repo); (got != "") != c.stale {
+		if got := staleReview(task, AutomatedReview{Number: 1, From: c.fork, Fork: c.fork, Head: c.head}, g.repo); (got != "") != c.stale {
 			t.Errorf("%s: staleReview = %q, want stale %v", c.name, got, c.stale)
 		}
 	}

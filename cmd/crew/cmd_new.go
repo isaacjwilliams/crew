@@ -504,7 +504,11 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 		if t.AwaitsSecurityReview() {
 			return fail("high risk: run /security-review, act on its findings, record them with crew record-security-review and under ## Evidence as '%s', then hand over again", securityReview)
 		}
-		if t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"]) {
+		awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
+		if err != nil {
+			return fail("can't tell whether automated review has run for this task: %v", err)
+		}
+		if awaits {
 			return fail("automated review hasn't run for this task: run a pass of automated review, then hand over again")
 		}
 		// Any rebase before the first hand-over, onto a parent that moved or onto
@@ -513,8 +517,15 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 		// aren't automated review's to read, and a restack changes no work of the
 		// task's own.
 		if first && atoiOr0(t.AutoReviews(p.Settings["AUTO_REVIEWS"])) > 0 {
-			if why := staleReview(t, p.Repo()); why != "" {
-				return fail("automated review %d no longer covers your branch: %s. Run a pass of automated review, then hand over again", t.NewestReview(), why)
+			reviews, err := t.AutomatedReviews()
+			if err != nil {
+				return fail("can't tell whether automated review still covers your branch: %v", err)
+			}
+			if n := len(reviews); n > 0 {
+				newest := reviews[n-1]
+				if why := staleReview(t, newest, p.Repo()); why != "" {
+					return fail("automated review %d no longer covers your branch: %s. Run a pass of automated review, then hand over again", newest.Number, why)
+				}
 			}
 		}
 		return nil
@@ -608,19 +619,16 @@ func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHu
 	return fail("your branch has to move before its first hand-over (%s): %s%s", r.reason, r.steps(`follow "Stacked tasks" in your instructions`), afterPush)
 }
 
-// staleReview says why the task's newest automated review didn't read its
+// staleReview says why r, the task's newest automated review, didn't read its
 // branch's own commits as they are now, or nothing: it read from another fork
 // point than the branch has on its base now, or up to a commit the branch no
 // longer holds. A rebase after the review does both. Commits after the review
 // don't make it stale: fixes for its fix-later and nitpick findings come after
-// it. A review whose range crew can't read, or a branch with no fork point on
-// origin's base, isn't judged.
-func staleReview(t Task, repo string) string {
-	reviews := t.AutomatedReviews()
-	if len(reviews) == 0 {
-		return ""
-	}
-	r, branch := reviews[len(reviews)-1], "refs/heads/"+t.Branch()
+// it. A review recorded without a range (crew migrate's, from a Range line it
+// couldn't read), or a branch with no fork point on origin's base, isn't
+// judged.
+func staleReview(t Task, r AutomatedReview, repo string) string {
+	branch := "refs/heads/" + t.Branch()
 	if r.Fork == "" {
 		return ""
 	}

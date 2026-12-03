@@ -36,7 +36,7 @@ type ReviewRun struct {
 // Evidence's security review is a run at the first hand-over, the first change
 // to pr-open in the status history: a high-risk task can't be handed over
 // before its security review is recorded. It fails when it can't read that
-// history.
+// history, or the automated reviews.
 func (t Task) ReviewRuns() ([]ReviewRun, error) {
 	var runs, old []ReviewRun
 	for _, e := range t.LogEntries() {
@@ -66,7 +66,11 @@ func (t Task) ReviewRuns() ([]ReviewRun, error) {
 			runs = append(runs, o)
 		}
 	}
-	for _, r := range t.AutomatedReviews() {
+	reviews, err := t.AutomatedReviews()
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range reviews {
 		run := ReviewRun{Step: stepAutomatedReview, At: r.At, Raised: len(r.Findings), Known: true}
 		for _, f := range r.Findings {
 			if f.Outcome == OutcomeFixed {

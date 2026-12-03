@@ -1,0 +1,21 @@
+# What systemd 262 said of crew-tick.timer around one of its runs, captured on
+# Linux once a second: each line is when it was asked, in seconds since 1970,
+# then what `systemctl --user list-timers crew-tick.timer --output=json` printed.
+# (crew adds --state=active, which lists it the same while it's on.)
+# The timer started crew-tick.service at 1796244479.655480 (the journal), and
+# the service finished at 1796244486.023437.
+1796244474.622504867 [{"next":1796244478892578,"left":1796244478892578,"last":1796244298891697,"passed":115031328972,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244475.627907870 [{"next":1796244478892578,"left":1796244478892578,"last":1796244298891697,"passed":115031328972,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244476.633139622 [{"next":1796244478892578,"left":1796244478892578,"last":1796244298891697,"passed":115031328972,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244477.637697615 [{"next":1796244478892579,"left":1796244478892579,"last":1796244298891697,"passed":115031328972,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244478.644794872 [{"next":1796244478892578,"left":1796244478892578,"last":1796244298891697,"passed":115031328972,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244479.650872507 [{"next":null,"left":null,"last":1796244479654358,"passed":115212091633,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244480.657806103 [{"next":null,"left":null,"last":1796244479654358,"passed":115212091633,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244481.663971000 [{"next":null,"left":null,"last":1796244479654358,"passed":115212091633,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244482.669504677 [{"next":null,"left":null,"last":1796244479654358,"passed":115212091633,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244483.675790133 [{"next":null,"left":null,"last":1796244479654358,"passed":115212091633,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244484.681055434 [{"next":null,"left":null,"last":1796244479654358,"passed":115212091633,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244485.686303584 [{"next":null,"left":null,"last":1796244479654358,"passed":115212091633,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244486.692813446 [{"next":1796244659655468,"left":1796244659655468,"last":1796244479654358,"passed":115212091633,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244487.697814004 [{"next":1796244659655469,"left":1796244659655469,"last":1796244479654358,"passed":115212091633,"unit":"crew-tick.timer","activates":"crew-tick.service"}]
+1796244488.702823970 [{"next":1796244659655468,"left":1796244659655468,"last":1796244479654358,"passed":115212091633,"unit":"crew-tick.timer","activates":"crew-tick.service"}]

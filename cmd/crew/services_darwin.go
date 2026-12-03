@@ -52,6 +52,10 @@ func disableServices() {
 // means it's loaded (launchctl print).
 func serviceEnabled(job string) bool { return launchctl("print", target(job)) == nil }
 
+// readTickTimer is what launchd says of crew tick's job: whether it's loaded.
+// It doesn't say when the job runs next.
+func readTickTimer() (tickTimer, error) { return tickTimer{on: serviceEnabled("crew-tick")}, nil }
+
 // servicePath is the PATH a loaded job runs crew with, read from its installed
 // plist, and how to add a directory to it.
 func (c *Crew) servicePath(job string) (service, path, fix string) {

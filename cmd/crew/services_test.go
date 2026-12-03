@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // readUnit reads a systemd unit's Key=value lines, and its Environment= ones as
@@ -145,5 +146,74 @@ func TestReadPlist(t *testing.T) {
 		if _, err := readPlist([]byte(bad)); err == nil {
 			t.Errorf("readPlist(%s) succeeded", bad)
 		}
+	}
+}
+
+// timerReport is what systemd said of crew-tick.timer when it was asked, at.
+type timerReport struct {
+	at         time.Time
+	listTimers []byte
+}
+
+// tickTimerReports are what this machine's systemd said of crew-tick.timer
+// around one of its runs, once a second (testdata/crew-tick-timer.txt).
+func tickTimerReports(t *testing.T) []timerReport {
+	t.Helper()
+	b, err := os.ReadFile("testdata/crew-tick-timer.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reports []timerReport
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if strings.HasPrefix(l, "#") {
+			continue
+		}
+		at, out, _ := strings.Cut(l, " ")
+		seconds, nanos, _ := strings.Cut(at, ".")
+		s, err := strconv.ParseInt(seconds, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := strconv.ParseInt(nanos, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reports = append(reports, timerReport{time.Unix(s, n), []byte(out)})
+	}
+	return reports
+}
+
+// The live view counts down to the time systemd gives for the tick's next run,
+// and by default systemd may start it up to a minute after that.
+func TestTickTimerRunsOnTime(t *testing.T) {
+	if got := readUnit(t, "../../systemd/crew-tick.timer")["AccuracySec"]; got != "1s" {
+		t.Errorf("crew-tick.timer's AccuracySec is %q, want 1s", got)
+	}
+}
+
+func TestTickTimerOfReadsWhatSystemdSaid(t *testing.T) {
+	reports := tickTimerReports(t)
+	waiting, running, after := reports[0], reports[5], reports[12]
+	cases := []struct {
+		name       string
+		listTimers []byte
+		want       tickTimer
+	}{
+		{"before its run", waiting.listTimers, tickTimer{on: true, next: time.UnixMicro(1796244478892578)}},
+		{"while its service runs", running.listTimers, tickTimer{on: true, ticking: true}},
+		{"once its service has run", after.listTimers, tickTimer{on: true, next: time.UnixMicro(1796244659655468)}},
+		// With --state=active, systemctl lists a timer only while it's on.
+		{"off", []byte("[]\n"), tickTimer{}},
+		{"only another timer on", []byte(`[{"next":1796244478892578,"unit":"crew-gardener.timer"}]`), tickTimer{}},
+	}
+	for _, tc := range cases {
+		got, err := tickTimerOf(tc.listTimers, "crew-tick.timer")
+		if err != nil || !got.next.Equal(tc.want.next) || got.on != tc.want.on || got.ticking != tc.want.ticking {
+			t.Errorf("%s: tickTimerOf gives %+v, %v; want %+v", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := tickTimerOf([]byte("NEXT LEFT LAST PASSED UNIT ACTIVATES\n"), "crew-tick.timer"); err == nil ||
+		!strings.HasPrefix(err.Error(), "systemctl list-timers: ") {
+		t.Errorf("on a table where JSON should be, tickTimerOf's error is %v, want one naming systemctl list-timers", err)
 	}
 }

@@ -98,7 +98,10 @@ func cmdReviewEval(c *Crew, args []string) error {
 		return err
 	}
 
-	cases := evalCases(c.tasks(p.Name))
+	cases, err := evalCases(c.tasks(p.Name))
+	if err != nil {
+		return fail("%v", err)
+	}
 	var selection []string // the flags that narrowed the run, for its report
 	if task != "" {
 		f, matches := resolveIn(task, c.files("tasks", p.Name))
@@ -152,11 +155,14 @@ type evalCase struct {
 // evalCases is the review eval's test set, derived from the ledger. For each
 // merged task, in the order given: every comment the user made after an
 // automated review, then every fix task naming it, against its last review. A
-// case reruns its review's range, so a review whose Range line crew can't read
-// gives none. A fix that was abandoned may not have been a defect, so it gives
-// none either. It reads the reviews' headings and Range lines and the user's
-// comments, never a finding.
-func evalCases(tasks []Task) []evalCase {
+// case reruns its review's range, so a review recorded without one (crew
+// migrate's, from a Range line it couldn't read) gives none. A fix that was
+// abandoned may not have been a defect, so it gives none either. It reads the
+// reviews' times and ranges and the user's comments, never a finding.
+//
+// It fails when it can't read a merged task's reviews, so no run takes that
+// task for one with none.
+func evalCases(tasks []Task) ([]evalCase, error) {
 	fixes := map[string][]Task{}
 	for _, f := range tasks {
 		if f.Kind() == KindFix && f.Status() != Abandoned {
@@ -168,20 +174,24 @@ func evalCases(tasks []Task) []evalCase {
 		if t.Status() != Merged {
 			continue
 		}
-		for _, cm := range t.CommentsAfterReview() {
+		reviews, err := t.AutomatedReviews()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", t.ID(), err)
+		}
+		for _, cm := range t.CommentsAfterReview(reviews) {
 			if cm.Review.Head != "" {
 				id := fmt.Sprintf("%s/round-%d/%s", t.ID(), cm.Round, caseCommentID(cm.Comment.Item))
 				cases = append(cases, evalCase{id, t, cm.Review, commentMiss(cm.Comment)})
 			}
 		}
-		if last, ok := lastReviewedRange(t); ok {
+		if last, ok := lastReviewedRange(reviews); ok {
 			for _, f := range fixes[t.ID()] {
 				miss := f.Get("title") + "\n\n" + f.Section("## Goal")
 				cases = append(cases, evalCase{t.ID() + "/fix-" + f.ID(), t, last, miss})
 			}
 		}
 	}
-	return cases
+	return cases, nil
 }
 
 // caseCommentID names a comment by its kind and GitHub ID, from its item in a
@@ -210,10 +220,8 @@ func commentMiss(cm RoundComment) string {
 	return cm.Text
 }
 
-// lastReviewedRange is the task's newest automated review with a range crew
-// can read.
-func lastReviewedRange(t Task) (AutomatedReview, bool) {
-	reviews := t.AutomatedReviews()
+// lastReviewedRange is the newest of reviews with a range.
+func lastReviewedRange(reviews []AutomatedReview) (AutomatedReview, bool) {
 	for i := len(reviews) - 1; i >= 0; i-- {
 		if reviews[i].Head != "" {
 			return reviews[i], true

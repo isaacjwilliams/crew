@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -12,8 +14,9 @@ import (
 // know, and neither touches the task file. The worker records each finding's
 // outcome, and the user's decision on one left for them, the same way, with
 // crew outcome and crew user-decided, which find the finding through
-// reviewRecords below. Nothing decides from the records yet: crew still reads
-// the text (Task.AutomatedReviews).
+// reviewRecords below. crew decides from these records alone
+// (Task.AutomatedReviews): the text keeps the reviewers' reasoning for people
+// and agents to read.
 
 func init() {
 	addCommand("automated-review", cmdAutomatedReview)
@@ -27,8 +30,8 @@ commits it read on the task's branch, the reviewers
 that ran it and those that failed, and how many
 findings it has; prints the heading its text goes
 under. N is the next review's number, or the last
-recorded one's, to record it again (used by
-pr-review)`,
+one's while none of its findings has an outcome,
+to record it again (used by pr-review)`,
 	})
 }
 
@@ -37,10 +40,10 @@ pr-review)`,
 // of the task's branch and has K findings, and prints the heading its text goes
 // under.
 //
-// N is one past the newest review, or the newest recorded review's own number
-// while the text doesn't have it: a skill that stopped before writing the text
-// runs its step 8 again from the start, so that review is recorded anew, and
-// the record it replaces no longer counts, nor do its findings.
+// N is one past the newest review, or the newest review's own number while
+// none of its findings has an outcome recorded: a skill that stopped partway
+// through its step 8 runs it again from the start, so that review is recorded
+// anew, and the record it replaces no longer counts, nor do its findings.
 func cmdAutomatedReview(c *Crew, args []string) error {
 	const use = "crew automated-review TASK N FROM..HEAD --fork SHA --reviewers claude[,codex] [--failed NAME[,NAME]] --findings K"
 	var fork, ran, failed, count string
@@ -57,7 +60,7 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 	}
 	review := AutomatedReview{Reviewers: reviewerNames(ran), Failed: reviewerNames(failed)}
 	if review.Number, err = strconv.Atoi(words[1]); err != nil || review.Number < 1 {
-		return fail("give the review's number, one past the last in the task file, not '%s'", words[1])
+		return fail("give the review's number, one past the newest crew show lists, not '%s'", words[1])
 	}
 	if review.FindingCount, err = strconv.Atoi(count); err != nil || review.FindingCount < 0 {
 		return fail("give how many findings the review records, not '%s'", count)
@@ -80,26 +83,26 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	// Reviews recorded before crew kept records are numbered in the text alone.
-	newest := t.NewestReview()
-	// A recorded review the text doesn't have yet is one the skill stopped
-	// before writing: it may record that review again.
-	unwritten := newestReview(records)
-	if unwritten != nil && unwritten.AutomatedReview().Number <= newest {
-		unwritten = nil
+	newest, n := newestReview(records), 0
+	if newest != nil {
+		n = newest.AutomatedReview().Number
 	}
-	if unwritten != nil {
-		newest = unwritten.AutomatedReview().Number
-	}
+	// The worker hasn't acted on any of the newest review's findings, so the
+	// skill may record it again.
+	anew := newest != nil && !newest.actedOn()
 	switch {
-	case review.Number == newest+1:
-	case unwritten != nil && review.Number == newest:
+	case review.Number == n+1 && newest != nil && !newest.whole():
+		// Its findings could no longer be recorded, nor the review recorded again.
+		return fail("review %d of %s has %d of its %d findings not recorded yet: record it again as review %d, not review %d",
+			n, t.ID(), newest.AutomatedReview().FindingCount-len(newest.findings), newest.AutomatedReview().FindingCount, n, review.Number)
+	case review.Number == n+1:
+	case anew && review.Number == n:
 		// This record takes the old one's place.
-		review.Replaces = unwritten.ID
-	case unwritten != nil:
-		return fail("%s's next automated review is %d, or %d again to record it anew, not %d", t.ID(), newest+1, newest, review.Number)
+		review.Replaces = newest.ID
+	case anew:
+		return fail("%s's next automated review is %d, or %d again to record it anew, not %d", t.ID(), n+1, n, review.Number)
 	default:
-		return fail("%s's next automated review is %d, not %d", t.ID(), newest+1, review.Number)
+		return fail("%s's next automated review is %d, not %d", t.ID(), n+1, review.Number)
 	}
 	r := newRecord("crew automated-review", records)
 	r.Payload = &review
@@ -190,12 +193,7 @@ func cmdFinding(c *Crew, args []string) error {
 	if review == nil {
 		return fail("%s has no automated review recorded: crew automated-review records one first", t.ID())
 	}
-	recorded := 0
-	for _, r := range records {
-		if r.Finding() != nil && r.Finding().Review == review.ID {
-			recorded++
-		}
-	}
+	recorded := len(review.findings)
 	if recorded == review.AutomatedReview().FindingCount {
 		return fail("review %d has all %d of its findings recorded", review.AutomatedReview().Number, recorded)
 	}
@@ -210,24 +208,37 @@ func cmdFinding(c *Crew, args []string) error {
 	return nil
 }
 
-// newestReview is the last automated review record in records, or nil.
-func newestReview(records []Record) *Record {
-	for i := len(records) - 1; i >= 0; i-- {
-		if records[i].AutomatedReview() != nil {
-			return &records[i]
-		}
+// newestReview is the review in records with the highest number, with its
+// findings, or nil when there's none.
+func newestReview(records []Record) *recordedReview {
+	reviews := reviewRecords(records)
+	if len(reviews) == 0 {
+		return nil
 	}
-	return nil
+	return &reviews[len(reviews)-1]
 }
 
-// recordedReviews are the automated reviews in records, in the order they were
-// recorded, each with its findings and what the worker did about them: the
-// same reviews Task.AutomatedReviews reads from the text. Only the tests read
-// them for now, to show the records agree with the text; crew decides from
-// them once it stops reading the text.
+// whole: all the review's findings are recorded.
+func (r recordedReview) whole() bool {
+	return len(r.findings) >= r.AutomatedReview().FindingCount
+}
+
+// actedOn: the worker has recorded an outcome for one of the review's findings.
+func (r recordedReview) actedOn() bool {
+	return slices.ContainsFunc(r.findings, func(f recordedFinding) bool { return f.outcome != nil })
+}
+
+// recordedReviews are the automated reviews in records, in the order of their
+// numbers, each with its findings, what the worker did about them and whether
+// the user decided them. A review counts once all its findings are recorded:
+// the skill records them after the review, and records the review again if it
+// stops before it has.
 func recordedReviews(records []Record) []AutomatedReview {
 	var reviews []AutomatedReview
 	for _, rr := range reviewRecords(records) {
+		if !rr.whole() {
+			continue
+		}
 		review := *rr.AutomatedReview()
 		review.At = rr.At
 		for _, f := range rr.findings {
@@ -258,7 +269,9 @@ type recordedFinding struct {
 }
 
 // reviewRecords pairs each review record in records with its findings', and
-// each finding's with its outcome and the user's decision. A review recorded
+// each finding's with its outcome and the user's decision, in the order of
+// their numbers: crew migrate records a review from the text after the ones
+// recorded since, which may have later numbers. A review recorded
 // anew stands in for the one it replaces. A finding's outcome and decision are
 // the last ones recorded for it, by when each was made, as lastConclusion reads
 // a spike's conclusion; when the last decision is undone, it has none. A merge
@@ -310,11 +323,21 @@ func reviewRecords(records []Record) []recordedReview {
 		i := at[f.Finding().Review]
 		reviews[i].findings = append(reviews[i].findings, *f)
 	}
+	slices.SortStableFunc(reviews, func(a, b recordedReview) int {
+		return cmp.Compare(a.AutomatedReview().Number, b.AutomatedReview().Number)
+	})
+	for _, r := range reviews {
+		slices.SortStableFunc(r.findings, func(a, b recordedFinding) int {
+			return cmp.Compare(a.Finding().Number, b.Finding().Number)
+		})
+	}
 	return reviews
 }
 
 // findingRecord is the finding name, "<review>.<finding>", among the reviews
-// the task's records hold, with what it has recorded since.
+// the task's records hold, with what it has recorded since. It refuses a
+// finding of a review that doesn't have all its findings recorded yet: an
+// outcome would stop crew automated-review recording that review again.
 func findingRecord(t Task, records []Record, name string) (recordedFinding, error) {
 	review, finding, _ := strings.Cut(name, ".")
 	n, _ := strconv.Atoi(review) // 0 when it isn't a number
@@ -326,6 +349,10 @@ func findingRecord(t Task, records []Record, name string) (recordedFinding, erro
 		if r.AutomatedReview().Number != n {
 			continue
 		}
+		if !r.whole() {
+			count := r.AutomatedReview().FindingCount
+			return recordedFinding{}, fail("review %d of %s has %d of its %d findings not recorded yet: record the review again with crew automated-review %s %d, then its findings", n, t.ID(), count-len(r.findings), count, t.ID(), n)
+		}
 		for _, f := range r.findings {
 			if f.Finding().Number == k {
 				return f, nil
@@ -333,15 +360,5 @@ func findingRecord(t Task, records []Record, name string) (recordedFinding, erro
 		}
 		return recordedFinding{}, fail("review %d of %s has no finding %d recorded: it has %d", n, t.ID(), k, len(r.findings))
 	}
-	return recordedFinding{}, fail("%s has no automated review %d recorded: a review written before crew recorded reviews takes its outcomes in the task file alone", t.ID(), n)
-}
-
-// line is the finding's Outcome line as its records give it: the outcome, then
-// the user's decision.
-func (f recordedFinding) line() string {
-	line := "- Outcome: " + f.outcome.Outcome().Text
-	if f.decided != nil {
-		line += decidedByTheUser + ": " + f.decided.UserDecided().Decision
-	}
-	return line
+	return recordedFinding{}, fail("%s has no automated review %d recorded", t.ID(), n)
 }
