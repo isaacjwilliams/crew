@@ -29,15 +29,15 @@ folder in the project's EVIDENCE_REPO, in one
 commit, and print a Markdown link to each, pinned
 to that commit, for the PR. Each file must be in
 /tmp/crew-evidence/PROJECT/TASK/, and the task in
-flight
-(used by workers)`,
+flight (used by workers)`,
 	})
 }
 
 // evidenceTemp holds the folder workers save evidence in,
-// crew-evidence/<project>/<task>/, as implementer.md tells them. It's /tmp on every machine, never $TMPDIR, which
-// a caller could point anywhere. It's a var so that tests/lib.sh can build crew
-// with a sandbox of its own (-X main.evidenceTemp=...), and Go tests set it.
+// crew-evidence/<project>/<task>/, as implementer.md tells them. It's /tmp on
+// every machine, never $TMPDIR, which a caller could point anywhere. It's a var
+// so that tests/lib.sh can build crew with a sandbox of its own
+// (-X main.evidenceTemp=...), and Go tests set it.
 var evidenceTemp = "/tmp"
 
 // evidenceDir is the folder under temp a worker saves the task's evidence in.
@@ -48,8 +48,8 @@ func evidenceDir(temp string, t Task) string {
 
 // fromEvidenceDir reports whether file leads into the task's evidence folder,
 // with every symlink resolved. Only the temp folder itself is resolved as the
-// root (/tmp is a symlink on a Mac), so a crew-evidence or task folder that is
-// itself a symlink leads elsewhere and is refused.
+// root (/tmp is a symlink on a Mac), so a crew-evidence, project or task folder
+// that is itself a symlink leads elsewhere and is refused.
 func fromEvidenceDir(file string, t Task) bool {
 	temp, err := canonical(evidenceTemp)
 	if err != nil {
