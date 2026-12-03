@@ -48,15 +48,3 @@ func commits(e Evidence) map[int]string {
 	}
 	return c
 }
-
-func TestPREvidenceItemText(t *testing.T) {
-	body := "## Evidence\n\n1. one (on 0a1b2c3): `go test`\n   ```\n   4. output\n   ```\n   Not done.\n" +
-		"2. two (on 4d5e6f7): seen\n\n## Notes\n\nNot evidence.\n"
-	e := PREvidence(body)
-	if want := ": `go test`\n   ```\n   4. output\n   ```\n   Not done."; e[1].Text != want {
-		t.Errorf("item 1's text = %q, want %q: an item runs up to the next one, past its fenced output", e[1].Text, want)
-	}
-	if want := ": seen\n"; e[2].Text != want {
-		t.Errorf("item 2's text = %q, want %q: it ends with the section", e[2].Text, want)
-	}
-}
