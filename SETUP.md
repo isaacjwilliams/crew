@@ -738,7 +738,7 @@ journalctl --user -u crew-gardener    # run history; full logs in ~/crew/logs/
 tail ~/crew/logs/crew-gardener.log    # on a Mac
 ```
 
-If your `origin` uses SSH with a passphrase-protected key, the Linux timer won't have your ssh-agent. (A Mac's jobs run in your login session, so they should reach it: see [Checks for crew on a Mac](MAC-CHECKS.md).) The gardener then warns and reviews your last-fetched `origin/<default>`. Either live with that, or use an HTTPS remote with `gh auth setup-git`.
+If your `origin` uses SSH with a passphrase-protected key, the Linux timer won't have your ssh-agent. (A Mac's jobs run in your login session, so they should reach it. [MAC-CHECKS.md](MAC-CHECKS.md) says how to check.) The gardener then warns and reviews your last-fetched `origin/<default>`. Either live with that, or use an HTTPS remote with `gh auth setup-git`.
 
 Proposals aren't only the gardener's. They hold any idea worth keeping that isn't ready to be a task, so it doesn't sit in `crew status` as a draft. Tell the lead "keep this for later: …" and it writes one down; workers do the same with the follow-ups they find. When you ask for one of those follow-ups in the worker's PR, it closes the proposal once the work is done. `crew proposals` shows who wrote each one and, when it's set, what would make it worth acting on; `crew show proposal <id>` prints one. The lead mentions an open proposal when you start a task it touches.
 

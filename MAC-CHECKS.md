@@ -1,10 +1,12 @@
 # Checks for crew on a Mac
 
-Nobody has run crew on a Mac. This is what crew assumes about macOS and hasn't seen there, each with how to check it, for the first day you have a Mac in front of you. The sections go in an order that works as one sitting. A few need a second machine, a night asleep or a model session, and say so. If a check fails, that's a bug: tell your lead what you ran and what it printed. Delete the entries that pass, and with the last one, this file and the links to it.
+Nobody has run crew on a Mac. This is what crew assumes about macOS and hasn't seen there, each with how to check it, for the first day you have a Mac in front of you. The sections go in an order that works as one sitting. A few need a second machine, putting the Mac to sleep or a model session, and say so. If a check fails, that's a bug: tell your lead what you ran and what it printed. Delete the entries that pass.
 
 ## Before you start
 
 You need a Mac on macOS 13 or later, [Homebrew](https://brew.sh), `brew install git gh`, Claude Code logged in (`claude`), `gh auth login`, and your private crew repo cloned into `~/crew` (`git clone <your private repo> ~/crew`). Run nothing from the clone yet. Commands below use `~/crew/bin/crew`; plain `crew` works once `~/.local/bin` is on your `PATH`.
+
+Later checks also need a project of your crew's with its repo cloned on this Mac, and tasks on it: one whose PR waits on you (`pr-open`), one `working`, and one whose worktree you can lose. Some need its remote to be SSH to show everything.
 
 Some commands ask launchd about crew's two jobs, `crew-tick` and `crew-gardener`. `gui/$(id -u)` is your login session's domain.
 
@@ -47,7 +49,7 @@ launchctl print gui/$(id -u)/crew-gardener
 
 ## Running the crew
 
-Running `crew host up` here moves the crew to this Mac. To check [failover](#failover-with-a-linux-machine) in the same go, do its step 1 first.
+Running `crew host up` here moves the crew to this Mac. To check [failover](#failover-with-a-linux-machine) in the same go, do its step 1 first. The `host up` below is then its step 2.
 
 ### Turning the jobs on
 
@@ -146,7 +148,9 @@ launchd never rereads a plist, so `crew install` boots out a loaded job whose pl
 3. Put the Mac to sleep for 15 minutes or more, past the gardener's time. Wake it, and look again at once and after 3 minutes.
 4. Revert the plist and `crew install`.
 
-**Pass:** at once after waking, each job's `runs` has gone up by one. Apple's `man launchd.plist` says a `StartInterval` run missed during sleep is skipped, so the tick may only run at its next 3-minute mark. Ticks still carry on then, but crew's wording is wrong: tell your lead.
+**Pass:** at once after waking, each job's `runs` has gone up by one. **Fail:** a job doesn't run again, even after 3 minutes.
+
+The tick may do something in between: run only at its next 3-minute mark. Apple's `man launchd.plist` says a `StartInterval` run missed during sleep is skipped. Ticks work then, but what [On a Mac](SETUP.md#on-a-mac) and the comment in `launchd/crew-tick.plist` say is wrong: tell your lead.
 
 ### A logout, a restart, and what a tick starts
 
@@ -159,7 +163,11 @@ This checks that the jobs run only while you're logged in and come back at login
 5. Wait for `~/crew/bin/crew status` to show the task as `addressing-feedback`, then until `launchctl print gui/$(id -u)/crew-tick | grep 'state ='` says `not running`. Run `claude agents`.
 6. Run `launchctl print gui/$(id -u)/crew-gardener`, then `~/crew/bin/crew host up`, then the `print` again.
 
-**Pass:** no 👀 while logged out, and one within a few minutes of logging in. The worker is still listed after the tick ended, and finishes the round: its commit or reply appears on the PR. The gardener's `print` fails after step 2 and after the restart, and succeeds after `host up`.
+**Pass:**
+
+- The jobs run only while you're logged in, and come back at login: no 👀 in step 3, and one within a few minutes of step 4.
+- What a tick starts outlives it: in step 5 the worker is still listed, and it finishes the round, with its commit or reply on the PR.
+- A paused gardener stays paused: its `print` fails in step 2 and at the start of step 6, and succeeds after `host up`.
 
 ### Turning the jobs off
 
@@ -186,19 +194,19 @@ crew tells a terminal from a pipe by asking for its settings (`TIOCGETA` on a Ma
 
 ### The write guard on a Mac's disk
 
-crew assumes the usual APFS volume ignores case, so the guard blocks a path to the home spelled in other case, and matches `Memory.md` as `memory.md`. Its scratch directories (`/tmp`, and `$TMPDIR` under `/private/var/folders/`) are links on a Mac, which it follows. The paths needn't exist:
+crew assumes the usual APFS volume ignores case, so the guard blocks a path to the home spelled in other case, and matches `Memory.md` as `memory.md`. Its scratch directories (`/tmp`, and `$TMPDIR` under `/private/var/folders/`) are links on a Mac, which it follows. Exit 0 allows an edit and 2 blocks it. The paths needn't exist:
 
 ```sh
 ls ~/CREW
 ask() { printf '{"tool_input":{"file_path":"%s"}}' "$2" | ~/crew/bin/crew-guard "$1"; echo "exit $?"; }
-ask lead "$HOME/crew/projects/x/note.md"
-ask lead "$HOME/Crew/projects/x/note.md"
-ask worker "$HOME/crew/projects/x/Memory.md"
-ask lead "${TMPDIR}x"
-ask lead /tmp/x
+ask lead "$HOME/crew/projects/x/note.md"      # 0: the lead writes the ledger
+ask lead "$HOME/Crew/projects/x/note.md"      # 2: the home, in other case
+ask worker "$HOME/crew/projects/x/Memory.md"  # 2: memory.md is the lead's
+ask lead "${TMPDIR}x"                         # 0: scratch
+ask lead /tmp/x                               # 0: scratch
 ```
 
-**Pass:** `ls` lists the home. The exit codes are, in order, 0, 2, 2, 0, 0.
+**Pass:** `ls` lists the home, and each `ask` prints the exit code beside it.
 
 ### Ending what's left in a worktree
 
@@ -210,8 +218,9 @@ On a Mac, `crew cleanup` finds processes with `/bin/ps` and `/usr/sbin/lsof`. It
 head -20 /tmp/lsof-cwd.txt
 ```
 
-**Pass:** each `ps` line has four columns, with `??` or a terminal's name third. `lsof` prints a `p` line for each process and an `n` line with an absolute path under it, even if it exits 1. 
-The test samples `samplePs` and `sampleLsof` in `cmd/crew/proc_test.go` were written from the man pages, so send your lead a few real lines of each to replace them.
+**Pass:** each `ps` line has four columns, with `??` or a terminal's name third. `lsof` prints a `p` line for each process and an `n` line with an absolute path under it, even if it exits 1.
+
+The test samples `samplePs` and `sampleLsof` in `cmd/crew/proc_test.go` were written from the man pages. Send your lead a few real lines of each to replace them.
 
 Then the whole of it, on a task whose worktree you can lose (`--force` removes it even unfinished):
 
@@ -244,7 +253,7 @@ The log ends `stood down: crew sessions stopped, home reset to origin, services 
 
 ## Applying once the worker state machine's Mac code lands
 
-[The worker state machine](plans/worker-state-machine.md) sketches how crew will find a call's processes on a Mac. These check what that rests on. You can run them now; what they decide applies once that code lands.
+[The worker state machine](plans/worker-state-machine.md) sketches how crew will find a call's processes on a Mac. These check what that rests on. You can run them now; what they decide applies once that code lands. They're L11, L16 and the socket path limit in that plan: have your lead write what you find there before you delete an entry.
 
 ### The length of a socket's path
 
@@ -274,7 +283,9 @@ The design finds what a `claude -p` call started in three ways:
 - by a `CREW_CALL` variable that every process it starts inherits, and that `ps -E` shows (L16, the marker);
 - by its process group, which those processes stay in unless they make their own (L16, the group).
 
-You need `bash`, `perl`, `python3`, `lsof`, `ps`, `pgrep`, and `claude` logged in. It starts one real Haiku session: about a minute, and under a cent. Save this as `l11-l16.sh` and run `bash l11-l16.sh`:
+You need `bash`, `perl`, `python3`, `lsof`, `ps`, `pgrep`, and `claude` logged in. It starts one real Haiku session: about a minute, and under a cent. Save this as `l11-l16.sh` and run `bash l11-l16.sh`.
+
+It starts `claude` with the marker set, in a process group of its own, and holds its input open through a named pipe. A small MCP server shows whether MCP servers get the marker too. The prompt then has the agent leave `tail` processes behind in three ways, each under an `sh` named `l16-…` (the `; true` keeps that `sh` alive). `PS_ENV` is the `ps` option that shows environments, `-E` on a Mac, so leave it alone.
 
 ```bash
 #!/bin/bash
