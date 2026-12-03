@@ -124,13 +124,14 @@ func splitEntries(text string, starts func(string) bool) []evidenceEntry {
 
 // markdownLines yields each line of text, and whether it's inside a fenced
 // block: after the line that opens one, up to and including the line that
-// closes it. A fence may be indented, as one in a list item is.
+// closes it. A fence may be indented, as one in a list item is, and a line may
+// end in CRLF.
 func markdownLines(text string) iter.Seq2[string, bool] {
 	return func(yield func(string, bool) bool) {
 		fence := "" // the fence the line is inside, or "" outside one
 		for _, l := range strings.Split(text, "\n") {
 			inFence := fence != ""
-			code := strings.TrimLeft(l, " \t")
+			code := strings.TrimLeft(strings.TrimSuffix(l, "\r"), " \t")
 			if !inFence {
 				fence = fenceOpening(code)
 			} else if strings.HasPrefix(code, fence) && strings.Trim(code, fence[:1]+" ") == "" {
