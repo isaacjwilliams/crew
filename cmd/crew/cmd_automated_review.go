@@ -326,7 +326,9 @@ func reviewRecords(records []Record) []recordedReview {
 }
 
 // findingRecord is the finding name, "<review>.<finding>", among the reviews
-// the task's records hold, with what it has recorded since.
+// the task's records hold, with what it has recorded since. It refuses a
+// finding of a review that doesn't have all its findings recorded yet: an
+// outcome would stop crew automated-review recording that review again.
 func findingRecord(t Task, records []Record, name string) (recordedFinding, error) {
 	review, finding, _ := strings.Cut(name, ".")
 	n, _ := strconv.Atoi(review) // 0 when it isn't a number
@@ -337,6 +339,9 @@ func findingRecord(t Task, records []Record, name string) (recordedFinding, erro
 	for _, r := range reviewRecords(records) {
 		if r.AutomatedReview().Number != n {
 			continue
+		}
+		if missing := r.AutomatedReview().FindingCount - len(r.findings); missing > 0 {
+			return recordedFinding{}, fail("review %d of %s has %d of its %d findings not recorded yet: record the review again with crew automated-review %s %d, then its findings", n, t.ID(), missing, r.AutomatedReview().FindingCount, t.ID(), n)
 		}
 		for _, f := range r.findings {
 			if f.Finding().Number == k {

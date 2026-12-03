@@ -485,11 +485,14 @@ func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
 // finding's outcome, or the user's decision on it, with.
 var workerCommand = regexp.MustCompile("`(crew (outcome|user-decided(?: --undo)?) [^`]*)`")
 
-// What implementer.md's resume rests on: crew show lists a finding with no
-// outcome yet, and the decision recorded on it, and the worker compares that
-// with the user's. resumeStep is that rule.
+// What implementer.md's resume rests on: crew show lists a review whose
+// findings aren't all recorded, which the skill records again before any
+// outcome (crew outcome refuses one until then), a finding with no outcome yet,
+// and the decision recorded on it, and the worker compares that with the
+// user's. resumeStep is the rule for a finding.
 var (
-	resumesAnOutcome = "a finding `crew show <task>` lists with `no outcome yet` needs step 2"
+	resumesAReview   = "a review `crew show <task>` lists with findings `not recorded yet` needs step 8 of the `pr-review` skill again, before any outcome"
+	resumesAnOutcome = "a finding listed with `no outcome yet` needs step 2"
 	resumesADecision = "a finding whose `the user decided` line in `crew show <task>` isn't the user's latest decision on it (for a repeat `still open from review <N>`, on the finding it's still open from) needs"
 )
 
@@ -616,7 +619,7 @@ func TestWorkerRecordsOutcomesAndDecisions(t *testing.T) {
 func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
 	f, task, c := reviewCrew(t)
 	md := implementerMD(t)
-	for _, rule := range []string{resumesAnOutcome, resumesADecision} {
+	for _, rule := range []string{resumesAReview, resumesAnOutcome, resumesADecision} {
 		if !strings.Contains(md, rule) {
 			t.Errorf("implementer.md's resume rule doesn't say %q", rule)
 		}
