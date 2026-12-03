@@ -468,7 +468,7 @@ A screenshot never goes on the task branch, where it would sit in your repo's hi
 EVIDENCE_REPO="git@github.com:your-org/pr_evidence.git"
 ```
 
-A worker publishes its screenshots, and any other file a reviewer should open, with `crew evidence <task> <file>...`, after saving them in `/tmp/crew-evidence/<task>/`. crew publishes nothing from anywhere else, a symlink that leads elsewhere included, and only for a task in flight. It commits them under a folder named for the task on the repo's default branch, pushes, and prints a Markdown line for each, which the worker puts in the PR's Evidence:
+A worker publishes its screenshots, and any other file a reviewer should open, with `crew evidence <task> <file>...`, after saving them in `/tmp/crew-evidence/<project>/<task>/`. crew publishes nothing from anywhere else, a symlink that leads elsewhere included, and only for a task in flight. It commits them under a folder named for the task on the repo's default branch, pushes, and prints a Markdown line for each, which the worker puts in the PR's Evidence:
 
 ```
 ![search-filters.png](https://github.com/your-org/pr_evidence/blob/<commit>/012-saved-search-filters/search-filters.png?raw=true)
@@ -778,7 +778,7 @@ The crew enforces **where agents edit files** mechanically. For shell commands i
 | Only the lead writes a project's memory, when you approve | `crew-guard` blocks workers' and the gardener's Edit/Write of `memory.md`; they suggest with `crew remember`. A goal lead shares the lead's guard role, so for it this is an instruction |
 | The lead only edits the ledger | `crew-guard` on Edit/Write, for the lead and its subagents. Its shell commands run in auto mode (`LEAD_PERMISSION_MODE`) |
 | On GitHub, workers only push their own branch (and force-push it after a rebase with `crew force-push`, which pushes only the task's branch, only while origin has it at the commit named), open PRs, edit them, post an automated-review summary on each for every pass of automated review, mark it ready after its first hand-over, and publish evidence files for their own task to the project's evidence repo with `crew evidence` | The implementer's instructions, in a bold "On GitHub, you may do exactly this" section. `deny` rules in `config/worker-settings.json` catch `gh pr merge/close/review` and `git push --force`/`-f`/`--force-with-lease` |
-| Workers publish only what they saved as evidence | `crew evidence` takes files only from `/tmp/crew-evidence/<task>/`, symlinks resolved, and only for a task in flight. A worker that copies a file there can still publish it |
+| Workers publish only what they saved as evidence | `crew evidence` takes files only from `/tmp/crew-evidence/<project>/<task>/`, symlinks resolved, and only for a task in flight. A worker that copies a file there can still publish it |
 | Codex only reads when it reviews | `crew codex` runs Codex every time with the read-only sandbox and approvals off, and none of the MCP servers your Codex config declares, fixed in code. A `deny` rule in `config/worker-settings.json` catches workers running `codex` directly |
 | Nobody but you merges, approves, or closes PRs | Agent instructions and those `deny` rules. Branch protection, if you can turn it on, makes it impossible |
 | Goal leads only edit the ledger, and never dispatch | `crew-guard` on Edit/Write, as for the lead. Their dispatches go through `crew tick`, which runs `crew dispatch` |

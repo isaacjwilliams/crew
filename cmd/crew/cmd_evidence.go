@@ -28,33 +28,35 @@ func init() {
 folder in the project's EVIDENCE_REPO, in one
 commit, and print a Markdown link to each, pinned
 to that commit, for the PR. Each file must be in
-/tmp/crew-evidence/TASK/, and the task in flight
+/tmp/crew-evidence/PROJECT/TASK/, and the task in
+flight
 (used by workers)`,
 	})
 }
 
-// evidenceTemp holds the folder workers save evidence in, crew-evidence/<task>/,
-// as implementer.md tells them. It's /tmp on every machine, never $TMPDIR, which
+// evidenceTemp holds the folder workers save evidence in,
+// crew-evidence/<project>/<task>/, as implementer.md tells them. It's /tmp on every machine, never $TMPDIR, which
 // a caller could point anywhere. It's a var so that tests/lib.sh can build crew
 // with a sandbox of its own (-X main.evidenceTemp=...), and Go tests set it.
 var evidenceTemp = "/tmp"
 
 // evidenceDir is the folder under temp a worker saves the task's evidence in.
-func evidenceDir(temp, task string) string {
-	return filepath.Join(temp, "crew-evidence", task)
+// It names the project too: two projects can each have a task 001-fix-login.
+func evidenceDir(temp string, t Task) string {
+	return filepath.Join(temp, "crew-evidence", t.Project(), t.ID())
 }
 
 // fromEvidenceDir reports whether file leads into the task's evidence folder,
 // with every symlink resolved. Only the temp folder itself is resolved as the
 // root (/tmp is a symlink on a Mac), so a crew-evidence or task folder that is
 // itself a symlink leads elsewhere and is refused.
-func fromEvidenceDir(file, task string) bool {
+func fromEvidenceDir(file string, t Task) bool {
 	temp, err := canonical(evidenceTemp)
 	if err != nil {
 		return false
 	}
 	path, err := canonical(file)
-	return err == nil && under(path, evidenceDir(temp, task))
+	return err == nil && under(path, evidenceDir(temp, t))
 }
 
 // crew evidence TASK FILE...: only files in the task's evidence folder, and only
@@ -75,8 +77,8 @@ func cmdEvidence(c *Crew, args []string) error {
 		if !isFile(f) {
 			return fail("%s isn't a file", f)
 		}
-		if !fromEvidenceDir(f, t.ID()) {
-			return fail("%s leads outside %s/: crew evidence publishes only the files saved there", f, evidenceDir(evidenceTemp, t.ID()))
+		if !fromEvidenceDir(f, t) {
+			return fail("%s leads outside %s/: crew evidence publishes only the files saved there", f, evidenceDir(evidenceTemp, t))
 		}
 		name := filepath.Base(f)
 		if slices.Contains(names, name) {

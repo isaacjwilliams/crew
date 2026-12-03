@@ -917,7 +917,7 @@ check "review-summary refuses an empty file" '! crew review-summary 1 "$HOME/sum
 # The repo is named the way it is on GitHub, and git takes that URL to a bare repo here.
 # Workers save the files in their task's evidence folder, which the tests' build of crew keeps under EVIDENCE_TEMP.
 T1=$(basename "$F1" .md); T2=$(basename "$F2" .md); EV=$SB/evidence.git
-E1=$EVIDENCE_TEMP/crew-evidence/$T1; E2=$EVIDENCE_TEMP/crew-evidence/$T2; mkdir -p "$E1" "$E2"
+E1=$EVIDENCE_TEMP/crew-evidence/$P/$T1; E2=$EVIDENCE_TEMP/crew-evidence/$P/$T2; mkdir -p "$E1" "$E2"
 printf 'PNG' >"$E1/shot.png"; echo "what I ran" >"$E1/notes.txt"
 out=$(crew evidence 1 "$E1/shot.png" 2>&1); st=$?
 check "without EVIDENCE_REPO, crew evidence refuses, naming the setting, and makes no clone" \
