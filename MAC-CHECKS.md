@@ -107,13 +107,15 @@ git -C ~/crew status -sb
 
 ### Ledger pushes in the background
 
-A command that changes the ledger pushes it from a process of its own (`setsid`). For a project you can pause for a moment:
+A command that changes the ledger pushes it from a process of its own (`setsid`). Each tick pushes too, so take the tick out while you check. Wait until `launchctl print gui/$(id -u)/crew-tick | grep 'state ='` says `not running`, then, with a project you can pause for a moment:
 
 ```sh
+launchctl bootout gui/$(id -u)/crew-tick
 ~/crew/bin/crew pause --project <project>
 ~/crew/bin/crew resume --project <project>
 sleep 10
 git -C ~/crew fetch -q && git -C ~/crew status -sb
+~/crew/bin/crew host up    # puts the tick back
 ```
 
 **Pass:** `git status` doesn't say `ahead`.
