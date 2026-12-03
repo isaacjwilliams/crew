@@ -333,7 +333,7 @@ type Return struct {
 
 // Usage is tokens, and what the agent says they cost. A Return's are the
 // session's totals so far; a call_ended's are that call's share, which crew
-// costs adds up. Context is no total.
+// costs adds up. Context is the last request's size in both, never a total.
 type Usage struct {
 	Input      int     `json:"input"`
 	CacheWrite int     `json:"cache_write"`
