@@ -92,6 +92,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 	defaultBranch := s.settings["DEFAULT_BRANCH"]
 	questions := questionsNote(t)
 	reviews, unread := t.AutomatedReviews()
+	awaitsSecurity, securityUnread := t.AwaitsSecurityReview()
 	// Every reason that holds is listed, even where one leads to another (a
 	// merged parent still the base both needs a restack and may conflict). The
 	// live view leaves to the strip what the PR's marks show.
@@ -117,7 +118,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		{pr.Mergeable == conflicting, stripOnly("conflicts with " + base)},
 		{pr.CI == ciFailing, stripOnly("CI failing")},
 		{pr.Draft, stripOnly("draft")},
-		{t.AwaitsSecurityReview(), standing("no security review yet", noSecurityReviewSign)},
+		{awaitsSecurity, standing("no security review yet", noSecurityReviewSign)},
 		// Needs someone on GitHub: an update of the branch, a rerun of the
 		// checks, or a reviewer's approval.
 		{pr.MergeState == "BEHIND", stripOnly("behind " + base)},
@@ -126,9 +127,11 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		{pr.ReviewDecision == "REVIEW_REQUIRED", stripOnly("review required")},
 		// Needs the user.
 		{questions != (wording{}), questions},
-		// Without its reviews, crew can't count what they left for the user. The
-		// live view keeps going, so it shows this rather than refusing.
+		// Without its reviews, crew can't count what they left for the user, or
+		// tell whether a high-risk task's security review is recorded. The live
+		// view keeps going, so it shows this rather than refusing.
 		{unread != nil, forUser(fmt.Sprint("automated reviews: ", unread), "reviews?")},
+		{securityUnread != nil, forUser(fmt.Sprint("security review: ", securityUnread), "security review?")},
 		{s.workersUnseen != "", stripOnly(s.workersUnseen)},
 	} {
 		if c.holds {

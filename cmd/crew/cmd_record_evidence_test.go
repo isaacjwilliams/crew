@@ -194,46 +194,96 @@ func TestEvidenceRecordsNeedNoMigrate(t *testing.T) {
 	}
 }
 
-// Until hand-over decides from the records, it decides from the prose under
-// ## Evidence alone: evidence and a security review recorded through crew
-// count for nothing.
-func TestHandOverDecidesFromEvidenceProse(t *testing.T) {
+// crew hand-over decides from the evidence and security review recorded
+// through crew, and from nothing typed under ## Evidence: each criterion's
+// newest record counts, and one recorded as not run is refused unless it's a
+// user check.
+func TestHandOverDecidesFromEvidenceRecords(t *testing.T) {
 	f, task, sha := evidenceCrew(t)
 	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
-	for _, n := range []string{"1", "2"} {
-		if err := cmdRecordEvidence(f.Crew, []string{testTask, n, "--on", sha, "--ran", "ok"}); err != nil {
+	// What's typed is for people: an entry for each criterion, the first saying
+	// its check wasn't run, and a security review, none of them recorded.
+	short := sha[:7]
+	if err := task.AppendToSection(evidenceHeading, "### 1. It pages. (on "+short+")\nNot done. To try: page through it.\n\n"+
+		"### 2. It sorts. (on "+short+")\nok\n\n### 3. User check: it looks right. (on "+short+")\nok\n\n"+securityReview+"\nNothing found.\n"); err != nil {
+		t.Fatal(err)
+	}
+	record := func(n, flag, shows string) {
+		t.Helper()
+		if err := cmdRecordEvidence(f.Crew, []string{testTask, n, "--on", sha, flag, shows}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := cmdRecordEvidence(f.Crew, []string{testTask, "3", "--on", sha, "--not-run", "Needs a browser. To try: open it."}); err != nil {
+	handOver := func(refused, want string) {
+		t.Helper()
+		if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("hand-over with %s = %v; want it refused with %q", refused, err, want)
+		}
+	}
+
+	handOver("evidence typed but not recorded", "no evidence recorded for acceptance criteria 1, 2, 3 of 3: run each one's check, and record it with crew record-evidence "+testTask+" <n> --on <sha>")
+	record("1", "--ran", "go test: ok")
+	record("2", "--ran", "go test: ok")
+	record("3", "--not-run", "It needs a browser. To try: open it.")
+	handOver("a criterion recorded as not run", "evidence for acceptance criteria 3 is recorded as not run")
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only a browser shows it."}); err != nil {
 		t.Fatal(err)
 	}
+	record("2", "--not-run", "CI was down.")
+	handOver("a criterion recorded as ran, then as not run", "evidence for acceptance criteria 2 is recorded as not run")
+	record("2", "--ran", "go test: ok")
+	handOver("its security review typed but not recorded", "high risk: run /security-review, act on its findings, record them with crew record-security-review "+testTask)
 	if err := cmdRecordSecurityReview(f.Crew, []string{testTask, "Nothing found."}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Needs a browser."}); err != nil {
-		t.Fatal(err)
-	}
-	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "evidence missing for acceptance criteria 1, 2, 3 of 3") {
-		t.Fatalf("hand-over with evidence recorded through crew alone = %v; want it refused for missing evidence", err)
-	}
-	short := sha[:7]
-	if err := task.AppendToSection(evidenceHeading, "### 1. It pages. (on "+short+")\nok\n\n### 2. It sorts. (on "+short+")\nok\n\n### 3. User check: it looks right. (on "+short+")\nTo try: open it.\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "high risk: run /security-review") {
-		t.Fatalf("hand-over with its security review recorded through crew alone = %v; want it refused for the security review", err)
-	}
-	if err := task.AppendToSection(evidenceHeading, securityReview+"\nNothing found.\n"); err != nil {
-		t.Fatal(err)
-	}
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-		t.Errorf("hand-over with prose evidence and security review = %v; want it handed over", err)
+		t.Fatalf("hand-over with every criterion recorded as ran, but the user check, and its security review = %v; want it handed over", err)
+	}
+	if st := task.Status(); st != PROpen {
+		t.Errorf("hand-over left the task %s, want pr-open", st)
 	}
 }
 
-// proseEvidence is a task whose evidence is typed under ## Evidence, which
-// crew hand-over decides from.
+// Until the PR body's Evidence goes, hand-over still checks it has an item for
+// each criterion, naming a commit whose work is the branch's now. What its
+// items say about the checks decides nothing.
+func TestHandOverChecksThePRBodysEvidence(t *testing.T) {
+	f, task, stale := evidenceCrew(t)
+	head := gitRepo{t, f.worktree()}.commit("more work", "a.go", "package a // more\n")
+	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
+	// Below high risk, so it needs no automated review or security review.
+	for _, field := range []string{"risk: medium", "pr_mode: draft", "pr: " + testPR} {
+		k, v, _ := strings.Cut(field, ": ")
+		if err := task.Set(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{"1", "2", "3"} {
+		if err := cmdRecordEvidence(f.Crew, []string{testTask, n, "--on", head, "--ran", "go test: ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	for _, c := range []struct{ name, items, want string }{
+		{"no item for a criterion", "1. It pages. (on " + head[:7] + "): ok\n3. User check: it looks right. (on " + head[:7] + "): ok\n",
+			"the PR body's Evidence has no item for acceptance criteria 2 of 3"},
+		{"an item on work the branch no longer has", "1. It pages. (on " + head[:7] + "): ok\n2. It sorts. (on " + stale[:7] + "): ok\n3. User check: it looks right. (on " + head[:7] + "): ok\n",
+			"evidence ran on other work than the branch has now, here and on origin, in the PR body: 2 (on " + stale[:7] + ")"},
+	} {
+		f.fakes.gh.PRs[0].Body = "## Evidence\n\n" + c.items
+		if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("hand-over with %s in the PR body = %v; want it refused with %q", c.name, err, c.want)
+		}
+	}
+	f.fakes.gh.PRs[0].Body = "## Evidence\n\n1. It pages. (on " + head[:7] + "): Not done. To try: page through it.\n" +
+		"2. It sorts. (on " + head[:7] + "): ok\n3. User check: it looks right. (on " + head[:7] + "): ok\n"
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Errorf("hand-over with a PR body item that says its check wasn't run, for a criterion recorded as ran = %v; want it handed over", err)
+	}
+}
+
+// proseEvidence is a task whose evidence is typed under ## Evidence, for
+// people to read: crew decides nothing from it.
 const proseEvidence = "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n" +
 	"### 1. It pages (on abc1234)\n```\n$ go test\n  ## not a heading\nok\n```\n\nIt ran.\n\n" +
 	"### Security review\nNothing found.\n\n## Log\n- x\n"

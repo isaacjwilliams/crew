@@ -94,12 +94,13 @@ func (e Evidence) Unnamed() []int {
 }
 
 // Naming is the items that name one of the commits marked true, as
-// "<n> (on <sha>)", in order, or "" when there are none.
+// "<n> (on <sha>)", the SHA cut to 12 characters, in order, or "" when there
+// are none.
 func (e Evidence) Naming(commits map[string]bool) string {
 	var items []string
 	for _, n := range slices.Sorted(maps.Keys(e)) {
 		if commits[e[n].Commit] {
-			items = append(items, fmt.Sprintf("%d (on %s)", n, e[n].Commit))
+			items = append(items, fmt.Sprintf("%d (on %s)", n, cut(e[n].Commit, 12)))
 		}
 	}
 	return strings.Join(items, ", ")
@@ -272,7 +273,3 @@ func (t Task) securityReviewEntry() (entry evidenceEntry, ok bool) {
 	}
 	return entry, ok
 }
-
-// AwaitsSecurityReview: the task is high risk and its security review isn't
-// recorded yet.
-func (t Task) AwaitsSecurityReview() bool { return t.Risk() == RiskHigh && !t.SecurityReviewed() }

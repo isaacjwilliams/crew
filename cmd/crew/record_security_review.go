@@ -22,3 +22,18 @@ func (s *SecurityReview) check() error {
 	}
 	return nil
 }
+
+// AwaitsSecurityReview: the task is high risk and no security review is
+// recorded for it. It fails for a high-risk task whose records it can't read,
+// before crew migrate say, rather than take there to be none.
+func (t Task) AwaitsSecurityReview() (bool, error) {
+	if t.Risk() != RiskHigh {
+		return false, nil
+	}
+	records, err := t.Records()
+	if err != nil {
+		return false, err
+	}
+	_, reviewed := securityReviewRecord(records)
+	return !reviewed, nil
+}

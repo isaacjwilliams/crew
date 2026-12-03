@@ -239,22 +239,41 @@ func TestBuildReportStacksAndFoldsTasksOutsideAGoal(t *testing.T) {
 	}
 }
 
-// Until status decides from the records, a security review recorded through
-// crew alone leaves a high-risk PR waiting for one in its to-review line and its
-// look note.
-func TestStatusWaitsForASecurityReviewInProse(t *testing.T) {
+// A high-risk PR waits for its security review, in its to-review line and its
+// look note, until one is recorded through crew: one typed under ## Evidence
+// counts for nothing. Before crew migrate, the to-review line says why it
+// can't tell.
+func TestStatusReadsTheSecurityReviewFromItsRecord(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	task := reportTask(t, c, "p", "013-risky", false, "status: pr-open", "risk: high", "pr: https://github.com/o/r/pull/9")
+	task.InsertBefore("## Log", "## Evidence\n### Security review\nNothing found.\n\n")
+	if got := toReviewLine([]Task{task}, "p"); got != "to review in p: #9 high (no security review yet)" {
+		t.Errorf("to-review line = %q; want the PR waiting for its security review", got)
+	}
+	if got := lookNote(task).text; got != "high" {
+		t.Errorf("look note = %q; want only its tier, while it waits for its security review", got)
+	}
+
 	r := newRecord("crew record-security-review", nil)
 	r.Payload = &SecurityReview{Findings: "Nothing found."}
 	if err := task.AddRecords(r); err != nil {
 		t.Fatal(err)
 	}
-	if got := toReviewLine([]Task{task}, "p"); got != "to review in p: #9 high (no security review yet)" {
-		t.Errorf("to-review line = %q; want the PR still waiting for its security review", got)
+	if got := toReviewLine([]Task{task}, "p"); got != "to review in p: #9 high" {
+		t.Errorf("to-review line = %q; want the PR with its security review recorded", got)
+	}
+	if got, want := lookNote(task).text, "high: "+RiskHigh.Look(); got != want {
+		t.Errorf("look note = %q; want %q", got, want)
+	}
+
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := toReviewLine([]Task{task}, "p"), "to review in p: #9 high (can't tell whether its security review is recorded: p's ledger isn't migrated to this crew's records yet: run crew migrate)"; got != want {
+		t.Errorf("to-review line before crew migrate = %q; want %q", got, want)
 	}
 	if got := lookNote(task).text; got != "high" {
-		t.Errorf("look note = %q; want only its tier, while it waits for its security review", got)
+		t.Errorf("look note before crew migrate = %q; want only its tier: its merge check says why", got)
 	}
 }
 

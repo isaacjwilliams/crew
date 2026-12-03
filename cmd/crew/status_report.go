@@ -696,10 +696,11 @@ func (s *statusView) row(t Task) taskRow {
 
 // lookNote says what look a PR waiting on the user needs: its tier and the
 // tier's look, or in the live view its tier. A high-risk task still waiting for
-// its security review has only its tier: its merge check says what's missing.
+// its security review, or whose records crew can't read, has only its tier:
+// its merge check says what's missing, or why it can't tell.
 func lookNote(t Task) wording {
 	tier := t.Risk().Label()
-	if t.AwaitsSecurityReview() {
+	if awaits, err := t.AwaitsSecurityReview(); awaits || err != nil {
 		return forUser(tier, tier)
 	}
 	return forUser(tier+": "+t.Risk().Look(), tier)

@@ -412,6 +412,7 @@ type fakePR struct {
 	ReviewDecision string // APPROVED, CHANGES_REQUESTED, …
 	Base           string
 	Mergeable      string // MERGEABLE, CONFLICTING or UNKNOWN
+	Body           string
 }
 
 func (g *fakeGH) run(args []string, stdout, stderr io.Writer) (bool, error) {
@@ -420,6 +421,10 @@ func (g *fakeGH) run(args []string, stdout, stderr io.Writer) (bool, error) {
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
+	body, readingBody := match(args, "pr", "view", "*", "--json", "body", "--jq", ".body")
+	if readingBody {
+		view, viewing = body, true
+	}
 	if !list && !viewing {
 		return false, nil
 	}
@@ -431,6 +436,9 @@ func (g *fakeGH) run(args []string, stdout, stderr io.Writer) (bool, error) {
 		switch {
 		case list && pr.Branch == branch[0]:
 			fmt.Fprintln(stdout, pr.URL)
+			return true, nil
+		case readingBody && pr.URL == view[0]:
+			fmt.Fprintln(stdout, pr.Body)
 			return true, nil
 		case viewing && pr.URL == view[0]:
 			return true, json.NewEncoder(stdout).Encode(pr.fields(strings.Split(view[1], ",")))

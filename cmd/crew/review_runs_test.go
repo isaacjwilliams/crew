@@ -30,7 +30,7 @@ func runsText(t *testing.T, task Task) []string {
 }
 
 func TestReviewRuns(t *testing.T) {
-	recorded := recordReviews(t, learnTask(t, "## Evidence\n### Security review\nNo findings.\n\n## Log\n"+
+	recorded := recordReviews(t, learnTask(t, "## Log\n"+
 		// An old record from before the step's first counted one is a run.
 		"- 2026-11-09 07:00 — Plan review: 3 of 4 taken.\n"+
 		// Records in the form the agent files give, a rerun's label included.
@@ -41,8 +41,13 @@ func TestReviewRuns(t *testing.T) {
 		"- 2026-11-10 09:20 — Pre-PR review: 3 raised, 2 taken. Findings declined: (3) …\n"+
 		"- 2026-11-10 09:30 — Security review: 0 raised, 0 taken\n"+
 		// Later entries that name a step in an old form don't add a run to it,
-		// and nor does the Evidence's security review.
+		// and nor does the recorded security review.
 		"- 2026-11-10 09:40 — PR #70 opened. Pre-PR review (casual-observer, test-review): declined (3) …\n"), reviewedReviews...)
+	review := newRecord("crew record-security-review", nil)
+	review.At, review.Payload = time.Date(2026, 11, 10, 9, 35, 0, 0, time.Local), &SecurityReview{Findings: "No findings."}
+	if err := recorded.AddRecords(review); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{
 		"2026-11-09 07:00 Brief review ?",
 		"2026-11-09 08:00 Brief review 5/3",
@@ -131,21 +136,20 @@ func TestAgentFilesWriteReviewRecords(t *testing.T) {
 	}
 }
 
-// The Evidence's security review is a run at the task's first hand-over, the
-// first time it went to pr-open: a high-risk task can't go there before its
-// security review is recorded. A later hand-over doesn't move it.
-func TestReviewRunsTimesTheEvidencesSecurityReviewByTheFirstHandOver(t *testing.T) {
-	// The first hand-over, as crew left it on 2026-11-10 09:00: its record, and
-	// its Log line.
-	task := learnTask(t, "---\nid: 1\nstatus: pr-open\n---\n## Evidence\n### Security review\nNo findings.\n\n## Log\n"+
-		"- 2026-11-10 09:00 — status → pr-open\n")
-	first := newRecord("crew hand-over", nil)
-	first.At, first.Payload = time.Date(2026, 11, 10, 9, 0, 0, 0, time.Local), &StatusChanged{To: PROpen}
-	if err := task.AddRecords(first); err != nil {
-		t.Fatal(err)
+// A security review recorded through crew is a run at its earliest record, as
+// crew migrate dates one it moved from ## Evidence at the task's first
+// hand-over. Recording it again doesn't add a run, and one typed under
+// ## Evidence is none.
+func TestReviewRunsTimesTheSecurityReviewByItsFirstRecord(t *testing.T) {
+	typed := learnTask(t, "## Evidence\n### Security review\nNo findings.\n\n## Log\n")
+	if got := runsText(t, typed); len(got) != 0 {
+		t.Errorf("ReviewRuns with a security review typed, not recorded = %q, want none", got)
 	}
-	for _, s := range []Status{AddressingFeedback, PROpen} {
-		if err := task.SetStatus(s, "crew followup"); err != nil {
+	task := learnTask(t, "## Log\n")
+	for _, at := range []time.Time{time.Date(2026, 11, 12, 9, 0, 0, 0, time.Local), time.Date(2026, 11, 10, 9, 0, 0, 0, time.Local)} {
+		r := newRecord("crew record-security-review", nil)
+		r.At, r.Payload = at, &SecurityReview{Findings: "No findings."}
+		if err := task.AddRecords(r); err != nil {
 			t.Fatal(err)
 		}
 	}

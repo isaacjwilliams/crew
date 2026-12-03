@@ -32,11 +32,10 @@ type ReviewRun struct {
 
 // ReviewRuns is every run of a review step the task records, oldest first: the
 // Log's records (reviewRecord), each automated review, whose findings are
-// raised and whose fixed ones are taken, and the runs old records name. The
-// Evidence's security review is a run at the first hand-over, the first change
-// to pr-open in the status history: a high-risk task can't be handed over
-// before its security review is recorded. It fails when it can't read that
-// history, or the automated reviews.
+// raised and whose fixed ones are taken, and the runs old records name. A
+// security review recorded through crew (crew record-security-review) is a run
+// at its earliest record: crew migrate dates one it moves from ## Evidence at
+// the task's first hand-over. It fails when it can't read the records.
 func (t Task) ReviewRuns() ([]ReviewRun, error) {
 	var runs, old []ReviewRun
 	for _, e := range t.LogEntries() {
@@ -46,16 +45,23 @@ func (t Task) ReviewRuns() ([]ReviewRun, error) {
 			old = append(old, oldRunsIn(e)...)
 		}
 	}
-	if t.SecurityReviewed() {
-		handedOver, err := t.firstChangeTo(PROpen)
-		if err != nil {
-			return nil, err
+	records, err := t.Records()
+	if err != nil {
+		return nil, err
+	}
+	var securityReviews []Record
+	for _, r := range records {
+		if r.SecurityReview() != nil {
+			securityReviews = append(securityReviews, r)
 		}
-		old = append(old, ReviewRun{Step: stepSecurityReview, At: handedOver})
+	}
+	if len(securityReviews) > 0 {
+		first := slices.MinFunc(securityReviews, func(a, b Record) int { return a.At.Compare(b.At) })
+		old = append(old, ReviewRun{Step: stepSecurityReview, At: first.At})
 	}
 	// An old record counts unless a counted record of its step comes at or
 	// before it: from then on the step's runs are counted, so an old-form line
-	// only names one of them again. The observer and the Evidence's security
+	// only names one of them again. The observer and the recorded security
 	// review say only that the step ran in the task, so any counted record of
 	// it covers them.
 	for _, o := range old {
@@ -105,7 +111,8 @@ func recordedRun(e logEntry) (ReviewRun, bool) {
 // holds. A report over past tasks should count those runs, as runs of unknown
 // value rather than runs that took nothing. They can go once no report reads
 // tasks logged before 2026-11-18, when the counted records began. A past
-// security review is read from the task's Evidence (SecurityReviewed).
+// security review is read from its record, which crew migrate made from the
+// task's Evidence.
 var oldRecords = []struct {
 	step string
 	re   *regexp.Regexp

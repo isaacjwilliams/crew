@@ -253,7 +253,6 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 		task := Task{Doc{c.path("projects", "p", "tasks", name+".md")}}
 		opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
 	}
-	secured := "## Evidence\n### Security review\nNothing found.\n\n"
 	prs := map[string]prRead{}
 	// prURL is the URL of the PR numbered as the task is.
 	prURL := func(name string) string { return "https://github.com/o/r/pull/" + name[:3] }
@@ -324,7 +323,12 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	reviewed("127-no-pr", clean)
 	prOpen("128-branches-unread", "", func(p *gitHubPR) { p.Base = "agent/open-parent" }, "base: agent/open-parent")
 	prOpen("129-no-risk-tier", "", nil, "risk:")
-	prOpen("130-secured", secured, nil, "risk: high")
+	prOpen("130-secured", "", nil, "risk: high")
+	secured := newRecord("crew record-security-review", nil)
+	secured.Payload = &SecurityReview{Findings: "Nothing found."}
+	if err := (Task{Doc{c.path("projects", "p", "tasks", "130-secured.md")}}).AddRecords(secured); err != nil {
+		t.Fatal(err)
+	}
 
 	// Tasks of other statuses, with a PR crew sync recorded, a branch to
 	// move, or a question.
