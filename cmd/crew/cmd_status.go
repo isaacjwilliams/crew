@@ -126,7 +126,8 @@ type statusLine struct {
 	kids   []statusLine
 	folded bool // the text shows only this line, which counts its kids
 	kind   lineKind
-	asks   ask // what the line itself asks of the user, which the live view marks
+	asks   ask   // what the line itself asks of the user, which the live view marks
+	task   *Task // the task the line is about; nil on every other line
 }
 
 // lineKind is what a status line is. The live view gives each kind a look of
@@ -497,7 +498,7 @@ func noNumber(taskRow) string { return "" }
 // rowLines is a task's line, with the tasks stacked on it under it. before is
 // what goes before its ID: its group's number column, or └ for a stacked task.
 func rowLines(r taskRow, before string) statusLine {
-	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), kind: lineTask, asks: r.asks()}
+	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), kind: lineTask, asks: r.asks(), task: &r.Task}
 	for _, k := range r.Kids {
 		l.kids = append(l.kids, rowLines(k, "└ "))
 	}

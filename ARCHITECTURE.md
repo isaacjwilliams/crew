@@ -396,6 +396,10 @@ As of `wt` 0.78:
 - Go's linker signs a darwin/arm64 binary ad hoc, and `curl` sets no quarantine attribute, so the binary crew downloads runs with no Gatekeeper prompt. `scutil` gives a Mac's name.
 - On Linux, `/proc` gives each process's working directory and terminal; on a Mac, `lsof` and `ps` do. crew finds the processes a session left in a worktree that way.
 
+### The user's pager
+
+- The live view runs `sh -c "$PAGER"` (or `less`), as git does, so `PAGER` may hold arguments (`less -R`). The pager reads what it shows on stdin, and has the terminal on stdout and stderr, where some pagers (`more`, `vim -`) read the user's keys. If one reads its keys from stdin, it can't take them while it shows the text. When it fails, the view says so from its exit status, and from `sh`'s 127 that the command wasn't found: what it wrote stays behind the view until you quit `crew status`.
+
 ### The model
 
 - A fresh session on Sonnet can do a restack from its note and its instructions alone, reading the task file only where a step needs it.
