@@ -2182,14 +2182,14 @@ func TestMigrateEvidence(t *testing.T) {
 	stale := g.commit("the first try", "work.txt", "first")
 	head := g.commit("the work", "work.txt", "the work")
 	task := evidenceTask(t, "### 1. It builds. (on "+stale[:7]+")\nAn earlier run, replaced below.\n\n"+
-		"### 1. It builds. (on "+head[:7]+")\n```\n$ go build ./...\nnot run here: just output\n```\n\n"+
+		"### 1. It builds. (on "+head[:7]+")\n```\n$ go build ./...\n\nnot run here: just output\n```\n\n"+
 		"### 2. It runs in CI. (on "+head[:7]+")\nNot run: CI was down.\n\n"+
-		"### 3. A live session works. (on "+head[:7]+")\nA real session can't run in the tests.\nTo try: start one and hand over.\n\n"+
+		"### 3. A live session works. (on "+head[:7]+")\nA real session can't run in the tests.\n\nTo try: start one and hand over.\n\n"+
 		"### 4. The tests pass. (on "+stale[:9]+")\n`go test ./...` passed.\n\n"+
 		"### 5. It's documented.\nSETUP.md says so.\n\n"+
 		"### 6. The page shows it. (on "+head[:7]+") — the status page\n![the page](https://example.com/page.png)\n\n"+
 		"### 7. Past the criteria. (on "+head[:7]+")\nNo criterion's.\n\n"+
-		"### Security review\nNothing found.\n")
+		"### Security review\nNothing found.\n\nNothing to do.\n")
 	handedOver := time.Date(2026, 11, 20, 9, 0, 0, 0, time.Local)
 	if err := task.AddRecords(Record{ID: "aaaaaaaa", At: handedOver, By: "crew hand-over", Payload: &StatusChanged{To: PROpen}}); err != nil {
 		t.Fatal(err)
@@ -2220,9 +2220,9 @@ func TestMigrateEvidence(t *testing.T) {
 		shows  string
 	}
 	want := map[int]got{
-		1: {head, true, "```\n$ go build ./...\nnot run here: just output\n```"},
+		1: {head, true, "```\n$ go build ./...\n\nnot run here: just output\n```"},
 		2: {head, false, "Not run: CI was down."},
-		3: {head, false, "A real session can't run in the tests.\nTo try: start one and hand over."},
+		3: {head, false, "A real session can't run in the tests.\n\nTo try: start one and hand over."},
 		4: {stale, true, "`go test ./...` passed."},
 		6: {head, true, "— the status page\n![the page](https://example.com/page.png)"},
 	}
@@ -2234,8 +2234,8 @@ func TestMigrateEvidence(t *testing.T) {
 	if !reflect.DeepEqual(evidence, want) {
 		t.Errorf("evidence recorded %+v; want %+v", evidence, want)
 	}
-	if r, ok := securityReviewRecord(records); !ok || r.SecurityReview().Findings != "Nothing found." || !r.At.Equal(handedOver) || r.By != "crew migrate" {
-		t.Errorf("security review recorded %+v, %v; want 'Nothing found.' by crew migrate at the first hand-over, %v", r, ok, handedOver)
+	if r, ok := securityReviewRecord(records); !ok || r.SecurityReview().Findings != "Nothing found.\n\nNothing to do." || !r.At.Equal(handedOver) || r.By != "crew migrate" {
+		t.Errorf("security review recorded %+v, %v; want 'Nothing found.', a blank line and 'Nothing to do.' by crew migrate at the first hand-over, %v", r, ok, handedOver)
 	}
 }
 
