@@ -18,8 +18,10 @@ type statusReport struct {
 	WorkersErr error
 	// WorkersUnlisted: the workers haven't been listed yet, so none is counted.
 	WorkersUnlisted bool
-	NoneDispatch    bool // every project has reached its MAX_WORKERS
-	Projects        []projectReport
+	// WorkersListErr: claude agents couldn't list the workers, so none is counted.
+	WorkersListErr error
+	NoneDispatch   bool // every project has reached its MAX_WORKERS
+	Projects       []projectReport
 }
 
 // allPaused: every project the report holds is paused. Only a project held in
@@ -207,7 +209,8 @@ type taskRow struct {
 	Task   Task
 	Number int // its place in a numbered group, 0 for none
 	// Worker is its worker as claude agents lists it, zero when it isn't
-	// listed, or one in the state "not listed yet" before the first listing.
+	// listed, or one in the state "not listed yet" before the first listing
+	// and "unknown" when the listing failed.
 	Worker Agent
 	// PR is its PR as GitHub answered, or as crew sync last recorded it.
 	PR gitHubPR
@@ -270,7 +273,7 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 	}
 	s.running = c.runningWorkers(s.agents)
 	r.Workers, r.WorkersErr = workerSlots(c.Settings, s.running)
-	r.WorkersUnlisted = reads.workers == nil
+	r.WorkersUnlisted, r.WorkersListErr = reads.workers == nil, listErr
 	r.NoneDispatch = s.noProjectDispatches()
 	for _, p := range inScope {
 		pr := s.project(p)
@@ -534,11 +537,15 @@ func (s *statusView) goal(g Goal, tasks []Task) goalReport {
 }
 
 // agent is a job as claude agents lists it, or the zero Agent when it isn't.
-// Before the workers are first listed, a job's agent says so, rather than show
-// it as gone.
+// Before the workers are first listed, or when listing them failed, a job's
+// agent says so, rather than show it as gone.
 func (s *statusView) agent(job string) Agent {
-	if job != "" && s.reads.workers == nil {
+	switch {
+	case job == "":
+	case s.reads.workers == nil:
 		return Agent{ID: job, State: "not listed yet"}
+	case s.reads.workers.err != nil:
+		return Agent{ID: job, State: "unknown"}
 	}
 	if a := s.agents.find(job); a != nil {
 		return *a

@@ -217,14 +217,18 @@ func reportLines(r statusReport) []statusLine {
 }
 
 // workersLine counts the workers running across the crew, and says when no
-// project can dispatch. It's a warning then, or when crew can't read the limit.
+// project can dispatch. It's a warning then, or when crew can't list the
+// workers or read the limit.
 func workersLine(r statusReport) statusLine {
 	count := slotsText(r.Workers, r.WorkersErr)
-	if r.WorkersUnlisted {
+	switch {
+	case r.WorkersUnlisted:
 		count = "not listed yet"
+	case r.WorkersListErr != nil:
+		count = "unknown, since crew " + r.WorkersListErr.Error()
 	}
 	l := leafLine("workers", "workers running: "+count, lineQuiet)
-	if r.WorkersErr != nil {
+	if r.WorkersErr != nil || r.WorkersListErr != nil {
 		l.kind = lineWarning
 	}
 	if r.NoneDispatch {
