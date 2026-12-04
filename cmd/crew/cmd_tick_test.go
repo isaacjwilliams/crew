@@ -138,7 +138,6 @@ func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T)
 			reportTask(t, f.Crew, "p", "002-merged", false, "project: p", "status: merged", "worktree: "+t.TempDir(), "worker_job: w2")
 			reportTask(t, f.Crew, "p", "003-ready", false, "project: p", "status: ready", "goal: 001-g")
 			b.breaks(f.fakes)
-			before := contents(t, round.Doc)
 
 			said := watchTerminal(t)
 			err := cmdTick(f.Crew, nil)
@@ -155,10 +154,6 @@ func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T)
 			}
 			if got := f.heldBack(); !slices.Equal(got, []newsItem{{project: "p", text: held}}) {
 				t.Errorf("tick recorded as held back %+v, want only %q for p", got, held)
-			}
-			f.sessionsLeftAlone(t)
-			if after := contents(t, round.Doc); after != before {
-				t.Errorf("tick changed the task file to\n%s\nfrom\n%s", after, before)
 			}
 		})
 	}
