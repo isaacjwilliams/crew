@@ -65,7 +65,7 @@ func (p Proposal) Nits() ([]Proposal, error) {
 	var nits []Proposal
 	for _, id := range strings.Fields(p.Get("nits")) {
 		nit := Proposal{Doc{filepath.Join(filepath.Dir(p.Path), id+".md")}}
-		if !isFile(nit.Path) {
+		if strings.ContainsRune(id, '/') || !isFile(nit.Path) {
 			return nil, fail("proposal %s names the nit %s, which isn't a proposal beside it: correct its nits line, then promote it again", p.ID(), id)
 		}
 		nits = append(nits, nit)

@@ -130,7 +130,7 @@ func (c *Crew) reviewCommits(p *Project, wt string) error {
 		return nil
 	}
 	// A cleanup proposal is a PR's worth of work, and the gardener can't read
-	// the setting itself.
+	// the setting itself. 0 sets no limit.
 	maxLines := p.Settings["MAX_PR_LINES"]
 	if maxLines == "0" {
 		maxLines = "no limit"

@@ -183,6 +183,8 @@ func cmdPromote(c *Crew, args []string) error {
 	if !pr.promotable() {
 		return fail("proposal is '%s' (task: %s); only open or deferred proposals can be promoted", pr.Get("status"), pr.Get("task"))
 	}
+	// Read the nits before anything is written, so a cleanup naming one that
+	// isn't there is refused with nothing changed.
 	nits, err := pr.Nits()
 	if err != nil {
 		return err
@@ -206,7 +208,7 @@ func cmdPromote(c *Crew, args []string) error {
 		fmt.Fprintf(os.Stderr, "Took up its nits: %s.\n", strings.Join(took, ", "))
 	}
 	if len(left) > 0 {
-		fmt.Fprintf(os.Stderr, "Left its nits already accepted or rejected as they were: %s.\n", strings.Join(left, ", "))
+		fmt.Fprintf(os.Stderr, "Left as they were: %s.\n", strings.Join(left, ", "))
 	}
 	fmt.Println(t.Path)
 	return nil

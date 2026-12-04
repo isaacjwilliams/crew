@@ -66,7 +66,7 @@ func TestPromoteTakesUpACleanupsOpenAndDeferredNits(t *testing.T) {
 
 	task := "001-2026-12-01-cleanup"
 	if want := "Took up its nits: 2026-11-30-a, 2026-11-30-b.\n" +
-		"Left its nits already accepted or rejected as they were: 2026-11-30-c (accepted), 2026-11-30-d (rejected).\n" +
+		"Left as they were: 2026-11-30-c (accepted), 2026-11-30-d (rejected).\n" +
 		f.path("projects", "p", "tasks", task+".md"); out != want {
 		t.Errorf("crew promote printed:\n%s\nwant:\n%s", out, want)
 	}
@@ -99,23 +99,27 @@ func TestPromoteOfAnOrdinaryProposalLeavesTheOthersAlone(t *testing.T) {
 	unchanged(t, others)
 }
 
-// A cleanup that names a nit with no proposal is refused before anything
-// changes, so no nit is taken up without it.
+// A cleanup that names a nit with no proposal beside it, such as a file in
+// another directory, is refused before anything changes, so no nit is taken
+// up without it.
 func TestPromoteRefusesACleanupNamingAMissingNit(t *testing.T) {
-	f := promoteCrew(t)
-	nit := proposal(t, f, "2026-11-30-a", "status: open")
-	cleanup := proposal(t, f, "2026-12-01-cleanup", "status: open", "nits: 2026-11-30-a 2026-11-30-gone")
-	before := snapshot(t, nit, cleanup)
+	for _, missing := range []string{"2026-11-30-gone", "../tasks/009-other"} {
+		f := promoteCrew(t)
+		writeFile(t, f.Crew, "---\nstatus: draft\n---\n## Log\n", "projects", "p", "tasks", "009-other.md")
+		nit := proposal(t, f, "2026-11-30-a", "status: open")
+		cleanup := proposal(t, f, "2026-12-01-cleanup", "status: open", "nits: 2026-11-30-a "+missing)
+		before := snapshot(t, nit, cleanup, Proposal{Doc{f.path("projects", "p", "tasks", "009-other.md")}})
 
-	_, err := runCrew(t, f.Crew, "promote", cleanup.ID())
+		_, err := runCrew(t, f.Crew, "promote", cleanup.ID())
 
-	if want := "proposal 2026-12-01-cleanup names the nit 2026-11-30-gone, which isn't a proposal beside it: correct its nits line, then promote it again"; err == nil || err.Error() != want {
-		t.Errorf("crew promote = %v, want %q", err, want)
+		if want := "proposal 2026-12-01-cleanup names the nit " + missing + ", which isn't a proposal beside it: correct its nits line, then promote it again"; err == nil || err.Error() != want {
+			t.Errorf("crew promote = %v, want %q", err, want)
+		}
+		if tasks, _ := filepath.Glob(f.path("projects", "p", "tasks", "*.md")); len(tasks) != 1 {
+			t.Errorf("crew promote left tasks %v, want only 009-other", tasks)
+		}
+		unchanged(t, before)
 	}
-	if tasks, _ := filepath.Glob(f.path("projects", "p", "tasks", "*.md")); len(tasks) != 0 {
-		t.Errorf("crew promote wrote %v, want no task", tasks)
-	}
-	unchanged(t, before)
 }
 
 // A cleanup the gardener writes, from the proposal template with the nits line
