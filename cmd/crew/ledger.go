@@ -101,9 +101,10 @@ func (d Doc) Touch() error { return d.Set("updated", now()) }
 const logTime = "2006-01-02 15:04"
 
 // Log appends a dated line to the end of the file, which is the Log section's.
-func (d Doc) Log(msg string) error {
-	return d.appendRaw("- " + time.Now().Format(logTime) + " — " + msg + "\n")
-}
+func (d Doc) Log(msg string) error { return d.appendRaw(logLine(msg) + "\n") }
+
+// logLine is msg as a line of the Log, dated now.
+func logLine(msg string) string { return "- " + time.Now().Format(logTime) + " — " + msg }
 
 // A line of a file's Log: when it was written, and its message.
 type logEntry struct {
