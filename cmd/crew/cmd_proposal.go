@@ -200,15 +200,7 @@ func cmdPromote(c *Crew, args []string) error {
 	}
 	t.ReplaceSection("## Context", pr.TaskContext())
 	pr.accept(t.ID(), "promoted to task "+t.ID())
-	var took, left []string
-	for _, nit := range nits {
-		if !nit.promotable() {
-			left = append(left, nit.ID()+" ("+nit.Get("status")+")")
-			continue
-		}
-		nit.accept(t.ID(), "taken up in task "+t.ID()+", with the cleanup "+pr.ID())
-		took = append(took, nit.ID())
-	}
+	took, left := pr.takeUp(nits, t.ID())
 	c.commit("promote " + pr.ID() + " → " + t.ID())
 	if len(took) > 0 {
 		fmt.Fprintf(os.Stderr, "Took up its nits: %s.\n", strings.Join(took, ", "))

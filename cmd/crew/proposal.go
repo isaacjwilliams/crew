@@ -88,3 +88,18 @@ func (p Proposal) accept(task, how string) {
 	p.Touch()
 	p.Log(how)
 }
+
+// takeUp accepts each of the cleanup's nits still open or deferred for task,
+// with a Log line naming the cleanup. It returns the IDs it took up, and those
+// it left as they were, each with its status.
+func (p Proposal) takeUp(nits []Proposal, task string) (took, left []string) {
+	for _, nit := range nits {
+		if !nit.promotable() {
+			left = append(left, nit.ID()+" ("+nit.Get("status")+")")
+			continue
+		}
+		nit.accept(task, "taken up in task "+task+", with the cleanup "+p.ID())
+		took = append(took, nit.ID())
+	}
+	return took, left
+}
