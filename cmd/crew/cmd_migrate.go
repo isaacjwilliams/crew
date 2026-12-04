@@ -251,8 +251,7 @@ func cmdMigrate(c *Crew, args []string) error {
 			}
 		}
 		if have < 11 {
-			rounds := 0
-			var cantRecord []string
+			rounds, cantRecord := 0, false
 			for _, t := range c.tasks(p) {
 				n, why, err := migrateRounds(t)
 				if err != nil {
@@ -260,13 +259,13 @@ func cmdMigrate(c *Crew, args []string) error {
 				}
 				rounds += n
 				for _, w := range why {
-					cantRecord = append(cantRecord, t.Path+": "+w)
+					fmt.Printf("%s: can't record a review round of %s: %s\n", p, t.Path, w)
+					cantRecord = true
 				}
 			}
 			fmt.Printf("%s: recorded %d review round(s) from the task files\n", p, rounds)
-			if len(cantRecord) > 0 {
+			if cantRecord {
 				// The project keeps its format until they're fixed.
-				fmt.Printf("%s: can't record these review rounds, so it isn't migrated yet:\n  %s\n", p, strings.Join(cantRecord, "\n  "))
 				heldBack = append(heldBack, p)
 				continue
 			}
@@ -277,7 +276,7 @@ func cmdMigrate(c *Crew, args []string) error {
 		migrated++
 	}
 	if len(heldBack) > 0 {
-		return fail("%s isn't migrated yet: fix the review rounds named above, then run crew migrate again, or crew upgrade if an upgrade stopped here", strings.Join(heldBack, ", "))
+		return fail("can't migrate %s yet: fix the review rounds named above, then run crew migrate again, or crew upgrade if an upgrade stopped here", strings.Join(heldBack, ", "))
 	}
 	if migrated == 0 {
 		fmt.Println("Every project's ledger is already migrated.")

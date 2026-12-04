@@ -265,10 +265,10 @@ func TestMigrateRoundsWaitsForARoundItCantRead(t *testing.T) {
 	writeFile(t, f.Crew, contents(t, Doc{f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
 
 	said, err := runCrew(t, f.Crew, "migrate")
-	if want := "p isn't migrated yet: fix the review rounds named above, then run crew migrate again, or crew upgrade if an upgrade stopped here"; err == nil || err.Error() != want {
+	if want := "can't migrate p yet: fix the review rounds named above, then run crew migrate again, or crew upgrade if an upgrade stopped here"; err == nil || err.Error() != want {
 		t.Fatalf("crew migrate = %v\nwant %s", err, want)
 	}
-	if named := "p: can't record these review rounds, so it isn't migrated yet:\n  " + broken.Path +
+	if named := "p: can't record a review round of " + broken.Path +
 		`: can't read the heading "### Round 2 — yesterday": write it as '### Round N — YYYY-MM-DD HH:MM (PR #N)'` + "\n"; !strings.Contains(said, named) {
 		t.Errorf("crew migrate said\n%s\nwant it to name the round:\n%s", said, named)
 	}
@@ -326,6 +326,30 @@ func TestMigrateRoundsStopsAtATaskFileItCantRead(t *testing.T) {
 	}
 	for _, task := range []Task{readable, hidden} {
 		recordedOnce(t, task, 1, nil)
+	}
+}
+
+// A round crew migrate can't record is named even when a later task file it
+// can't read stops the run, so the user can fix both before running it again.
+func TestMigrateRoundsNamesARoundBeforeATaskFileStopsTheRun(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file whatever its mode")
+	}
+	f := newTestCrew(t, "git")
+	ci := "- [ ] CI failed on aaa1111: test\n"
+	broken := migrateTask(t, f.Crew, "p", "001-a", "### Round 1 — yesterday\n"+ci, 1)
+	hidden := migrateTask(t, f.Crew, "p", "002-b", "### Round 1 — 2026-10-02 09:15 (PR #8)\n"+ci, 1)
+	if err := os.Chmod(hidden.Path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(hidden.Path, 0o644) })
+
+	said, err := runCrew(t, f.Crew, "migrate")
+	if err == nil || !strings.HasPrefix(err.Error(), "002-b: ") {
+		t.Fatalf("crew migrate = %v, want it to stop at 002-b", err)
+	}
+	if named := "p: can't record a review round of " + broken.Path + `: can't read the heading "### Round 1 — yesterday"`; !strings.Contains(said, named) {
+		t.Errorf("crew migrate said\n%s\nwant it to name the round:\n%s", said, named)
 	}
 }
 
