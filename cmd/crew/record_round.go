@@ -86,3 +86,7 @@ func (r *Round) check() error {
 // another automated review, rather than only crew's report of red CI or a
 // conflict. MAX_REVIEW_ROUNDS limits these.
 func (r *Round) Feedback() bool { return len(r.Comments)+len(r.ReviewRequests) > 0 }
+
+// crewReview: the round holds the request for another automated review that
+// the crew review command makes.
+func (r *Round) crewReview() bool { return slices.Contains(r.ReviewRequests, "crew review") }

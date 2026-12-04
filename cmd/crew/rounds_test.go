@@ -148,7 +148,7 @@ var roundWriters = []roundWriter{
 		}
 	}},
 	{"review", func(*testing.T, *roundsHistory, int) func(*Round) bool {
-		return func(r *Round) bool { return slices.Contains(r.ReviewRequests, "crew review") }
+		return (*Round).crewReview
 	}},
 	{"ci-fix", func(t *testing.T, h *roundsHistory, i int) func(*Round) bool {
 		head := strings.Repeat(strconv.Itoa(i), 7)
@@ -173,14 +173,16 @@ func (h *roundsHistory) synced(t *testing.T, key, value string) {
 	}
 }
 
-// stopAt runs the command, which stops at its write-th write to the ledger:
-// that write and every one after it don't land. 0 lets every write land. It
-// gives back the command's error and the writes it made.
-func (h *roundsHistory) stopAt(t *testing.T, write int, args ...string) (error, int) {
+// stopWhen runs the command, which stops at the first write to the ledger
+// that stops names, by its count and the path it writes: that write and every
+// one after it don't land. It gives back the command's error and the writes it
+// made.
+func (h *roundsHistory) stopWhen(t *testing.T, stops func(write int, path string) bool, args ...string) (error, int) {
 	t.Helper()
-	writes := 0
+	writes, stopped := 0, false
 	rename = func(old, new string) error {
-		if writes++; write > 0 && writes >= write {
+		writes++
+		if stopped = stopped || stops(writes, new); stopped {
 			return errors.New("the run stopped")
 		}
 		return os.Rename(old, new)
@@ -188,6 +190,13 @@ func (h *roundsHistory) stopAt(t *testing.T, write int, args ...string) (error, 
 	defer func() { rename = os.Rename }()
 	_, err := h.run(t, args...)
 	return err, writes
+}
+
+// stopAt runs the command, which stops at its write-th write to the ledger.
+// 0 lets every write land.
+func (h *roundsHistory) stopAt(t *testing.T, write int, args ...string) (error, int) {
+	t.Helper()
+	return h.stopWhen(t, func(n int, _ string) bool { return write > 0 && n >= write }, args...)
 }
 
 // tick runs crew tick, and the steps it runs that write rounds.

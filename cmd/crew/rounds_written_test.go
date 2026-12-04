@@ -352,15 +352,11 @@ func (h *roundsHistory) rounds() int {
 func (h *roundsHistory) stopAfterRecord(t *testing.T, args ...string) {
 	t.Helper()
 	recorded := false
-	rename = func(old, new string) error {
-		if recorded {
-			return errors.New("the run stopped")
-		}
-		recorded = strings.HasSuffix(new, ".records.jsonl")
-		return os.Rename(old, new)
-	}
-	defer func() { rename = os.Rename }()
-	h.run(t, args...)
+	h.stopWhen(t, func(_ int, path string) bool {
+		stop := recorded
+		recorded = strings.HasSuffix(path, ".records.jsonl")
+		return stop
+	}, args...)
 }
 
 // nothingToDo runs a command on the task that must find nothing to do, saying

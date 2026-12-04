@@ -117,15 +117,17 @@ func (cm ghComment) line() int {
 
 // roundComment is the comment as a review round holds it.
 func (cm ghComment) roundComment(kind commentKind) PRComment {
-	rc := PRComment{Kind: kind, ID: cm.ID.String(), URL: cm.HTMLURL, Text: strings.Trim(strings.ReplaceAll(cm.Body, "\r", ""), "\n")}
+	rc := PRComment{Kind: kind, ID: cm.ID.String(), Text: strings.Trim(strings.ReplaceAll(cm.Body, "\r", ""), "\n")}
 	switch kind {
 	case reviewSummary:
-		rc.State, rc.URL = strings.ToLower(cm.State), ""
+		rc.State = strings.ToLower(cm.State)
 	case inlineComment:
-		rc.Path, rc.Line = cm.Path, cm.line()
+		rc.Path, rc.Line, rc.URL = cm.Path, cm.line(), cm.HTMLURL
 		if cm.InReplyTo != nil {
 			rc.Thread = cm.InReplyTo.String()
 		}
+	case convoComment:
+		rc.URL = cm.HTMLURL
 	}
 	return rc
 }
@@ -465,7 +467,7 @@ func cmdReview(c *Crew, args []string) error {
 	}
 	// A crew review that stopped after recording its round asked for this
 	// review already, so running it again sends that round, not a second one.
-	i := slices.IndexFunc(finished, func(r Record) bool { return slices.Contains(r.Round().ReviewRequests, "crew review") })
+	i := slices.IndexFunc(finished, func(r Record) bool { return r.Round().crewReview() })
 	if i < 0 {
 		added, err := t.addRound("crew review", Round{PR: t.PRNumber(), ReviewRequests: []string{"crew review"}})
 		if err != nil {

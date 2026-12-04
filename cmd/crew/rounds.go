@@ -77,15 +77,14 @@ func place(path string, line int) string {
 	return "`" + path + ":" + at + "`"
 }
 
-// logMessage is what the task's Log says of the round, which the command by
-// recorded.
-func (r *Round) logMessage(by string) string {
+// logMessage is what the task's Log says of the round.
+func (r *Round) logMessage() string {
 	switch {
 	case !r.RedCI.IsZero():
 		return fmt.Sprintf("review round %d recorded: CI failed on %s", r.Number, r.RedCI.Head)
 	case r.Conflict != (BaseConflict{}):
 		return fmt.Sprintf("review round %d recorded: conflicts with %s at %s", r.Number, r.Conflict.Base, r.Conflict.At)
-	case by == "crew review":
+	case r.crewReview():
 		return fmt.Sprintf("review round %d recorded: a request for another automated review", r.Number)
 	}
 	count := map[commentKind]int{}
@@ -128,7 +127,7 @@ func (t Task) writeRound(r Record) error {
 	ls, err := t.read()
 	if err == nil {
 		ls = setKey(insertBefore(ls, "## Log", round.text(r.At)), "review_rounds", strconv.Itoa(round.Number))
-		err = t.writeLines(append(ls, logLine(round.logMessage(r.By))))
+		err = t.writeLines(append(ls, logLine(round.logMessage())))
 	}
 	if err != nil {
 		return fmt.Errorf("review round %d is recorded on %s, but can't be written to its file: %w. The next crew feedback, review, ci-fix or catch-up on it writes it", round.Number, t.ID(), err)
