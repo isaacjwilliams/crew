@@ -213,3 +213,83 @@ func notesUnder(out, prefix string) map[string]string {
 	}
 	return notes
 }
+
+// The gardener closes a proposal and names a repeat with the lines its prompt
+// shows, in proposals written from the template. crew proposals and crew status
+// read the closed one as obsolete and the repeat as a pair for the lead, and
+// crew set reopens the closed one: so the prompt, the template and crew's
+// readers agree.
+func TestProposalsReadWhatTheGardenerWrites(t *testing.T) {
+	prompt, err := os.ReadFile("../../agents/gardener.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := func(key string) string {
+		m := regexp.MustCompile(`(?m)^ *(` + key + `: .+)$`).FindSubmatch(prompt)
+		if m == nil {
+			t.Fatalf("agents/gardener.md shows no %s line", key)
+		}
+		return string(m[1])
+	}
+	closeLine, repeatLine := shown("status"), shown("duplicate_of")
+	template, err := os.ReadFile("../../templates/proposal.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := promoteCrew(t)
+	// write writes proposal id from the template, with its line from changed
+	// to to, as the gardener edits it.
+	write := func(id, from, to string) Proposal {
+		text := strings.NewReplacer("{{ID}}", id, "{{TITLE}}", id, "{{PROJECT}}", "p", "{{SOURCE}}", "user", "{{NOW}}", "2026-11-20T09:00:00-05:00").Replace(string(template))
+		if !strings.Contains(text, "\n"+from+"\n") {
+			t.Fatalf("templates/proposal.md has no line %q for the gardener to change", from)
+		}
+		writeFile(t, f.Crew, strings.Replace(text, "\n"+from+"\n", "\n"+to+"\n", 1), "projects", "p", "proposals", id+".md")
+		return Proposal{Doc{f.path("projects", "p", "proposals", id+".md")}}
+	}
+	// The repeat names a proposal as step 6 of the prompt names one,
+	// <YYYY-MM-DD>-<short-slug>.
+	older := regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]*[a-z0-9]`).FindString(repeatLine)
+	if older == "" {
+		t.Fatalf("the prompt's line %q names no proposal", repeatLine)
+	}
+	write(older, "status: open", "status: open")
+	repeat := write("2026-12-01-the-same-again", "duplicate_of:", repeatLine)
+	closed := write("2026-11-20-done-already", "status: open", closeLine)
+	listed := func(args ...string) map[string]string {
+		out := crewPrints(t, f.Crew, append([]string{"proposals", "--project", "p"}, args...)...)
+		t.Logf("crew proposals %s:\n%s", strings.Join(args, " "), out)
+		statuses := map[string]string{}
+		for _, l := range strings.Split(out, "\n") {
+			if fields := strings.Fields(l); len(fields) > 1 && !strings.HasPrefix(l, " ") {
+				statuses[fields[0]] = fields[1]
+			}
+		}
+		if dup := notesUnder(out, "duplicate of: ")[repeat.ID()]; dup != older+" (open)" {
+			t.Errorf("crew proposals %s shows %s as a duplicate of %q, want %q", strings.Join(args, " "), repeat.ID(), dup, older+" (open)")
+		}
+		return statuses
+	}
+	counted := func() int {
+		return buildReport(f.Crew, []string{"p"}, othersWaiting, false, statusReads{}).Projects[0].OpenProposals
+	}
+
+	if st, ok := listed()[closed.ID()]; ok {
+		t.Errorf("crew proposals lists %s, closed by the gardener, as %s; want it left out", closed.ID(), st)
+	}
+	if st := listed("--any-status")[closed.ID()]; st != "obsolete" {
+		t.Errorf("crew proposals --any-status lists %s as %q, want obsolete", closed.ID(), st)
+	}
+	if n := counted(); n != 2 {
+		t.Errorf("crew status counts %d open proposals, want the pair's 2 and not the closed one", n)
+	}
+
+	crewPrints(t, f.Crew, "set", closed.Path, "status", "open")
+
+	if st := listed()[closed.ID()]; st != "open" {
+		t.Errorf("crew proposals lists %s, reopened, as %q, want open", closed.ID(), st)
+	}
+	if n := counted(); n != 3 {
+		t.Errorf("crew status counts %d open proposals, want 3 with the reopened one", n)
+	}
+}
