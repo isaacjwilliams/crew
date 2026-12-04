@@ -264,12 +264,13 @@ func TestMigrateRoundsWaitsForARoundItCantRead(t *testing.T) {
 	other := migrateTask(t, f.Crew, "q", "001-c", "### Round 1 — 2026-10-02 09:15 (PR #9)\n"+ci, 1)
 	writeFile(t, f.Crew, contents(t, Doc{f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
 
-	err := cmdMigrate(f.Crew, nil)
-	want := "can't record these review rounds, so their projects aren't migrated yet:\n  " + broken.Path +
-		`: can't read the heading "### Round 2 — yesterday": write it as '### Round N — YYYY-MM-DD HH:MM (PR #N)'` +
-		"\nFix them in those files, then run crew migrate again."
-	if err == nil || err.Error() != want {
+	said, err := runCrew(t, f.Crew, "migrate")
+	if want := "p isn't migrated yet: fix the review rounds named above, then run crew migrate again, or crew upgrade if an upgrade stopped here"; err == nil || err.Error() != want {
 		t.Fatalf("crew migrate = %v\nwant %s", err, want)
+	}
+	if named := "p: can't record these review rounds, so it isn't migrated yet:\n  " + broken.Path +
+		`: can't read the heading "### Round 2 — yesterday": write it as '### Round N — YYYY-MM-DD HH:MM (PR #N)'` + "\n"; !strings.Contains(said, named) {
+		t.Errorf("crew migrate said\n%s\nwant it to name the round:\n%s", said, named)
 	}
 	for _, c := range []struct {
 		task   Task
