@@ -105,7 +105,8 @@ func init() {
 		order:   50,
 		usage:   `crew proposals [--any-status] [--all|--project P]`,
 		text: `List open proposals (--any-status: every one),
-with who wrote each and when to revisit it`,
+with who wrote each, when to revisit it and the
+proposal it repeats`,
 	})
 }
 
@@ -138,6 +139,15 @@ func cmdProposals(c *Crew, args []string) error {
 		fmt.Printf("%-44s %-9s %-3s %-11s %s\n", d.ID(), st, d.Get("size"), cut(d.Get("source"), 11), d.Get("title"))
 		if r := d.Get("revisit_when"); r != "" {
 			fmt.Printf("%45srevisit when: %s\n", "", r)
+		}
+		// The pair is the lead's to settle, so it shows while this one is listed,
+		// with how the other stands.
+		if dup, ok := (Proposal{d}).DuplicateOf(); ok {
+			st := dup.Get("status")
+			if !isFile(dup.Path) {
+				st = "no such proposal"
+			}
+			fmt.Printf("%45sduplicate of: %s (%s)\n", "", dup.ID(), st)
 		}
 		n++
 	}
