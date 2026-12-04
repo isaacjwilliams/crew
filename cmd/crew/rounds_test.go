@@ -362,6 +362,54 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 	}
 }
 
+// A task that finishes while a stopped run's round is recorded but not written
+// gets the round written as it finishes, since no command writes a finished
+// task's rounds: whether crew sync marks its PR merged or the task is
+// abandoned. Its worker isn't sent the round.
+func TestAStoppedRoundIsWrittenAsTheTaskFinishes(t *testing.T) {
+	for _, finish := range []struct {
+		name string
+		run  func(t *testing.T, h *roundsHistory)
+	}{
+		{"its PR merges", func(t *testing.T, h *roundsHistory) {
+			h.pr.State = "MERGED"
+			h.mustRun(t, "sync", "--quiet", "--all")
+		}},
+		{"it's abandoned", func(t *testing.T, h *roundsHistory) {
+			h.mustRun(t, "set", testTask, "status", string(Abandoned))
+		}},
+	} {
+		for _, w := range roundWriters {
+			t.Run(fmt.Sprintf("crew %s stops after its record, then %s", w.command, finish.name), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					h := newRoundsHistory(t)
+					h.resumable(t, h.task)
+					w.news(t, h, 1)
+					h.stopAfterRecord(t, w.command, testTask)
+					if h.task.Get("review_rounds") != "" {
+						t.Fatalf("crew %s wrote its round, though it stopped after recording it", w.command)
+					}
+					launches := len(h.fakes.claude.Launches)
+
+					finish.run(t, h)
+					h.tick(t)
+
+					if !h.task.Status().Finished() {
+						t.Fatalf("the task is %s, not finished", h.task.Status())
+					}
+					recordsMatchTheText(t, h.task, olderRounds{})
+					if got := len(roundRecords(t, h.task)); got != 1 {
+						t.Errorf("the task has %d rounds recorded, want 1", got)
+					}
+					if got := len(h.fakes.claude.Launches) - launches; got != 0 {
+						t.Errorf("the worker of a finished task was started or resumed %d times", got)
+					}
+				})
+			})
+		}
+	}
+}
+
 // writtenBeforeRecords writes two rounds as crew wrote them before it recorded
 // rounds, a comment and red CI on aaaa111, and the worker has had both.
 func (h *roundsHistory) writtenBeforeRecords(t *testing.T) {
