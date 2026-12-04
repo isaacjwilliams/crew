@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -115,4 +116,47 @@ func TestPromoteRefusesACleanupNamingAMissingNit(t *testing.T) {
 		t.Errorf("crew promote wrote %v, want no task", tasks)
 	}
 	unchanged(t, before)
+}
+
+// A cleanup the gardener writes, from the proposal template with the nits line
+// its prompt shows, is one whose nits crew promote takes up: so the prompt, the
+// template and Proposal.Nits agree on the key and how it lists the nits.
+func TestPromoteTakesUpTheNitsOfACleanupTheGardenerWrites(t *testing.T) {
+	prompt, err := os.ReadFile("../../agents/gardener.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := regexp.MustCompile(`(?m)^ *(nits: .+)$`).FindSubmatch(prompt)
+	if shown == nil {
+		t.Fatal("agents/gardener.md shows no nits line for a cleanup")
+	}
+	nitsLine := string(shown[1])
+
+	f := promoteCrew(t)
+	_, ids, _ := strings.Cut(nitsLine, ": ")
+	var nits []Proposal
+	for _, id := range strings.Fields(ids) {
+		nits = append(nits, proposal(t, f, id, "status: open"))
+	}
+	template, err := os.ReadFile("../../templates/proposal.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup := strings.NewReplacer("{{ID}}", "2026-12-07-clean-up", "{{TITLE}}", "Clean up names in sync", "{{PROJECT}}", "p",
+		"{{SOURCE}}", "gardener", "{{NOW}}", "2026-12-07T06:00:00-05:00", "\nnits:\n", "\n"+nitsLine+"\n").Replace(string(template))
+	if !strings.Contains(cleanup, "\n"+nitsLine+"\n") {
+		t.Fatalf("templates/proposal.md has no empty nits line for the gardener to fill in:\n%s", template)
+	}
+	writeFile(t, f.Crew, cleanup, "projects", "p", "proposals", "2026-12-07-clean-up.md")
+
+	crewPrints(t, f.Crew, "promote", "2026-12-07-clean-up")
+
+	if len(nits) < 2 {
+		t.Errorf("the prompt's nits line %q names %d nits, want a group of two or more", nitsLine, len(nits))
+	}
+	for _, nit := range nits {
+		if st, task := nit.Get("status"), nit.Get("task"); st != "accepted" || task != "001-clean-up-names-in-sync" {
+			t.Errorf("%s is %s for task %q, want it taken up with the cleanup", nit.ID(), st, task)
+		}
+	}
 }

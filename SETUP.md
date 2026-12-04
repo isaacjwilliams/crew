@@ -729,7 +729,7 @@ crew proposals                          # or ask the lead to summarize them
 crew promote 2026-09-29-extract-retry   # turns a proposal into a draft task; the lead then runs intake
 ```
 
-Proposals live in `~/crew/projects/<project>/proposals/`. The gardener writes at most three per run and skips anything already proposed, accepted, or rejected.
+Proposals live in `~/crew/projects/<project>/proposals/`. The gardener writes at most three per run and skips anything already proposed, accepted, or rejected. It also groups the open nits (small polish with no change of behaviour, often a worker's follow-up) that share an area and a kind into a cleanup proposal, a PR's worth of work under `MAX_PR_LINES`, which names each nit in its `nits` line. A nit is grouped only once, and one with no sibling stays as it is. Promoting the cleanup takes up its nits too: each still open or deferred is accepted for the same task, and `crew promote` lists the ones it took up.
 
 The same command then runs the misses agent. It reads the tasks merged since its last run where you commented on the PR after automated review had been through it (first run: from the last commit before those 14 days, as for the gardener), sorts each comment as a miss or not, and proposes a fix at the source for the misses: the repo's AGENTS.md, a lint rule, your `~/.claude/CLAUDE.md` or crew's review rubric, at most three per run. A proposal for your `CLAUDE.md` or the rubric starts `Target: <file>`: it's a change for you to make by hand, not a task, and once you've made it the lead marks the proposal accepted. When no merged task has such a comment, it starts no session.
 

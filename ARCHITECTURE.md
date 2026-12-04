@@ -114,7 +114,7 @@ Bash is governed instead by the permission mode, which is auto by default for th
 
 Some files depend on each other where no compiler sees it: wording one writes and another matches, a field one writes and another reads, the shape of what an outside tool prints. When you change one side, find and change every other side. Each is kept in one of these ways:
 
-- a test that fails when the sides disagree: `tests/guard.sh` checks the agent prompts against crew and the settings, and the Go tests check the ledger's statuses, kinds and tiers against `LEDGER.md`;
+- a test that fails when the sides disagree: `tests/guard.sh` checks the agent prompts against crew and the settings, and the Go tests check the ledger's statuses, kinds and tiers against `LEDGER.md`, and the gardener's cleanup proposals against `crew promote`;
 - for an outside tool, a fake in `cmd/crew/fakes_test.go` or a stub in `tests/stubs/` that prints what the tool prints, and the assumption about it in [Assumptions](#assumptions-about-outside-tools);
 - a comment at a side that names the other sides.
 
@@ -238,7 +238,7 @@ Items come from wherever the goal says. From an external tracker, the goal lead 
 
 ### Gardener
 
-Once a week a timer runs two agents over each project, one after the other, each from where it last stopped, so one failing doesn't hold back the other. The **gardener** reads the commits that reached the default branch since its last run, whoever made them, and turns what it finds into at most three refactor proposals. The **misses agent** reads the user's comments on merged PRs that automated review had already been through, each named in its prompt so it doesn't sort one twice, sorts each as a miss or not, and proposes a fix at the source: the repo's instructions, a lint rule, the user's taste file or crew's review rubric. Both read a checkout of the default branch made with plain git, since they only read and don't need the project's worktree setup. Neither starts a session when there's nothing new, and each moves its mark forward only when its run succeeds.
+Once a week a timer runs two agents over each project, one after the other, each from where it last stopped, so one failing doesn't hold back the other. The **gardener** reads the commits that reached the default branch since its last run, whoever made them, and turns what it finds into at most three refactor proposals. It also groups the open nits, proposals for small polish, that share an area and a kind into cleanup proposals, a task's worth each, so a week's nits come back as one task rather than one by one. A cleanup names its nits, so a nit is grouped once whatever becomes of the cleanup. The **misses agent** reads the user's comments on merged PRs that automated review had already been through, each named in its prompt so it doesn't sort one twice, sorts each as a miss or not, and proposes a fix at the source: the repo's instructions, a lint rule, the user's taste file or crew's review rubric. Both read a checkout of the default branch made with plain git, since they only read and don't need the project's worktree setup. Neither starts a session when there's nothing new, and each moves its mark forward only when its run succeeds.
 
 ### Review eval
 
