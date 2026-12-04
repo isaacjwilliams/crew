@@ -128,9 +128,9 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 			news.heldBack(name, "crew tick sent workers and goal leads nothing, cleaned up no worktree, marked no task waiting on you, closed no goal and dispatched nothing, since crew %v", listErr)
 			continue
 		}
-		// A paused project still gets the steps that only record (cleanup,
-		// needs-input, goal done); those that would start a session are held
-		// back, saying so, until crew resume.
+		// A paused project still gets the steps that start no session (cleanup,
+		// needs-input, goal done); those that would start one are held back,
+		// saying so, until crew resume.
 		paused := p.Paused()
 		for _, t := range tasks {
 			c.tickTask(p, idx, t, as, paused, news)
