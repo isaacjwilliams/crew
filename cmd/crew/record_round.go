@@ -119,7 +119,7 @@ func withRounds(t Task, ls []string) []string {
 	if len(shown) > 0 {
 		// The text below holds the same rounds again, so the records' view
 		// says where it comes from.
-		shown = slices.Insert(shown, 0, "Recorded by crew:")
+		shown = append([]string{"Recorded by crew:"}, shown...)
 	}
 	return withRecordedAbove(ls, roundsHeading, shown)
 }
