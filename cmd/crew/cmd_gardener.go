@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -104,8 +105,8 @@ func (c *Crew) garden(name string) error {
 // runGardener runs the gardener in wt, a checkout of the default branch, over
 // the project's proposals and the branch's commits since the one in
 // gardener.last. The first run's commits start from GARDENER_LOOKBACK. With no
-// new commits it still runs, for the proposals: a task or a plan can make one
-// obsolete without a commit.
+// new commits it still runs while a proposal is open: a task or a plan can make
+// one obsolete without a commit.
 func (c *Crew) runGardener(p *Project, wt string) error {
 	head, _ := git(wt, "rev-parse", "HEAD")
 	lastFile := filepath.Join(p.Dir, "gardener.last")
@@ -125,6 +126,9 @@ func (c *Crew) runGardener(p *Project, wt string) error {
 	if count, _ := git(wt, "rev-list", "--count", rng); count != "0" {
 		commits = fmt.Sprintf("%s (%s commits on origin/%s)", rng, count, p.DefaultBranch())
 		doing = fmt.Sprintf("reviewing %s commits (%s)", count, rng)
+	} else if !slices.ContainsFunc(c.files("proposals", p.Name), func(f string) bool { return (Doc{f}).Get("status") == "open" }) {
+		fmt.Printf("%s: no new commits and no open proposals\n", p.Name)
+		return nil
 	} else {
 		rng = "no new commits"
 	}

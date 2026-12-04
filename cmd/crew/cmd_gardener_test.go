@@ -155,32 +155,42 @@ func TestRunGardenerTellsItTheMostLinesAPRMayChange(t *testing.T) {
 	}
 }
 
-// With no commits since its last run, the gardener still runs, for the
-// proposals, and its prompt says there's no range to review.
+// With no commits since its last run, the gardener still runs while a
+// proposal is open, for the proposals, and its prompt says there's no range to
+// review. With none open, there's nothing for it to do, and no session starts.
 func TestRunGardenerWithNoNewCommits(t *testing.T) {
-	f := newTestCrew(t, "git")
-	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
-	if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	p, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := gitRepo{t, f.repo}.git("rev-parse", "HEAD")
-	writeFile(t, f.Crew, head+"\n", "projects", "p", "gardener.last")
+	for _, status := range []string{"open", "rejected"} {
+		f := newTestCrew(t, "git")
+		writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+		if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p, err := f.loadProject("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		head := gitRepo{t, f.repo}.git("rev-parse", "HEAD")
+		writeFile(t, f.Crew, head+"\n", "projects", "p", "gardener.last")
+		proposal(t, f, "2026-11-20-tidy", "status: "+status)
 
-	printed := watchTerminal(t)
-	err = f.runGardener(p, f.repo)
-	out := printed()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "p: no new commits; reading the proposals — log: "; !strings.HasPrefix(out, want) {
-		t.Errorf("crew gardener printed %q, want it to start %q", out, want)
-	}
-	run := f.fakes.claude.Prints
-	if len(run) != 1 || flagValue(run[0], "--agent") != "gardener" || !strings.Contains(run[0][len(run[0])-1], "\nCommit range to review: none: no new commits since the last run\n") {
-		t.Errorf("claude ran %q; want one gardener session, told there's no range to review", run)
+		printed := watchTerminal(t)
+		err = f.runGardener(p, f.repo)
+		out := printed()
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := f.fakes.claude.Prints
+		if status == "rejected" {
+			if want := "p: no new commits and no open proposals\n"; out != want || len(run) != 0 {
+				t.Errorf("with no proposal open, crew gardener printed %q and claude ran %q; want %q and no session", out, run, want)
+			}
+			continue
+		}
+		if want := "p: no new commits; reading the proposals — log: "; !strings.HasPrefix(out, want) {
+			t.Errorf("crew gardener printed %q, want it to start %q", out, want)
+		}
+		if len(run) != 1 || flagValue(run[0], "--agent") != "gardener" || !strings.Contains(run[0][len(run[0])-1], "\nCommit range to review: none: no new commits since the last run\n") {
+			t.Errorf("claude ran %q; want one gardener session, told there's no range to review", run)
+		}
 	}
 }
