@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestRoundRecordRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
@@ -13,4 +19,79 @@ func TestRoundRecordRefusals(t *testing.T) {
 		`"round":{"number":1,"pr":"7","comments":[{"kind":"comment","id":"","text":"T"}]}`:         "a round's comment needs its id",
 		`"round":{"number":1,"pr":"7","comments":[{"kind":"inline comment","id":"9","text":"T"}]}`: "a round's inline comment needs its path",
 	})
+}
+
+// crew show lists the rounds crew recorded at the top of Review rounds, each
+// once, saying whether it holds the user's feedback or only crew's report, and
+// keeps the rounds' text below as it's written, ticks and all.
+func TestShownTaskRounds(t *testing.T) {
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	rounds := []Round{
+		{Number: 1, PR: "12", Comments: []PRComment{
+			{Kind: reviewSummary, ID: "7", State: "changes_requested", Text: "Two things.\n\n- [ ] not an item"},
+			{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, Thread: "8", URL: "u9", Text: "why?"},
+			{Kind: convoComment, ID: "10", URL: "u10", Text: "ok"},
+		}},
+		{Number: 2, PR: "12", RedCI: RedCI{Head: "abc1234", Checks: []string{"lint", "test"}}},
+		{Number: 3, PR: "12", Conflict: BaseConflict{Base: "main", At: "def5678"}},
+		{Number: 4, PR: "12", ReviewRequests: []string{"comment 12", "crew review"}},
+	}
+	var text string
+	var records []Record
+	for i, round := range rounds {
+		r := Record{ID: fmt.Sprintf("r%d", round.Number), At: at.Add(time.Duration(i) * time.Hour), By: "crew feedback", Payload: &round}
+		records = append(records, r)
+		text += round.text(r.At)
+	}
+	// The worker ticked the first round's review.
+	text = strings.Replace(text, "- [ ] review 7", "- [x] review 7", 1)
+	task := learnTask(t, "# A\n\n## Review rounds\n<!-- Rounds. -->\n\n"+text+"## Log\n- x\n")
+	if err := task.AddRecords(records...); err != nil {
+		t.Fatal(err)
+	}
+	want := "# A\n\n## Review rounds\n<!-- Rounds. -->\nRecorded by crew:\n" +
+		"- Round 1, 2026-11-25 10:00: the user's feedback\n" +
+		"  - review 7 (changes requested)\n    > Two things.\n    >\n    > - [ ] not an item\n" +
+		"  - inline comment 9 on `a.go:3`\n    > why?\n" +
+		"  - conversation comment 10\n    > ok\n" +
+		"- Round 2, 2026-11-25 11:00: only crew's report\n  - red CI on abc1234: lint, test\n" +
+		"- Round 3, 2026-11-25 12:00: only crew's report\n  - a conflict with main at def5678\n" +
+		"- Round 4, 2026-11-25 13:00: the user's feedback\n" +
+		"  - a request for another automated review (comment 12)\n" +
+		"  - a request for another automated review (crew review)\n\n" +
+		text + "## Log\n- x\n"
+	if got, err := shownTask(task.Path); err != nil || got != want {
+		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// When crew can't read a task's records, before crew migrate too, crew show
+// still prints the whole task, and says so under Review rounds, above the
+// rounds' text. With no rounds recorded, the section is as it's written.
+func TestShownTaskUnreadableRounds(t *testing.T) {
+	const rounds = "## Review rounds\n<!-- Rounds. -->\n"
+	const text = "\n### Round 1 — 2026-11-25 10:00 (PR #12)\n\n- [ ] Automated review requested (crew review)\n\n"
+	task := learnTask(t, "# A\n\n"+rounds+text+"## Log\n- x\n")
+	if got, _ := shownTask(task.Path); got != "# A\n\n"+rounds+text+"## Log\n- x\n" {
+		t.Errorf("shownTask of a task with no round records =\n%s\nwant the file as it is", got)
+	}
+	shows := func(why string) {
+		t.Helper()
+		want := rounds + "crew can't read the review rounds it recorded: " + why
+		got, err := shownTask(task.Path)
+		if err != nil || !strings.Contains(got, want) || !strings.Contains(got, text+"## ") || !strings.HasSuffix(got, "## Log\n- x\n") {
+			t.Errorf("shownTask =\n%s\nwant the whole task, saying under Review rounds, above its text\n%s", got, want)
+		}
+	}
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	shows("p's ledger isn't migrated to this crew's records yet: run crew migrate\n")
+	if err := writeLedgerFormat(task.projectDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	shows("001-a.records.jsonl:1: not a record crew can read")
 }
