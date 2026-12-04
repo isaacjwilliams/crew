@@ -260,6 +260,7 @@ func TestProposalCheckSetKeepsAnAcceptedProposalOnItsTask(t *testing.T) {
 		{"accepted", "", "status", "open", false},
 		{"open", "047-a", "task", "048-b", false},
 		{"open", "", "status", "accepted", false},
+		{"obsolete", "", "status", "open", false},
 	} {
 		pr := Proposal{docWith(t, "---\nstatus: "+c.status+"\ntask: "+c.task+"\n---\n## Log\n")}
 		err := pr.CheckSet(c.key, c.value)
