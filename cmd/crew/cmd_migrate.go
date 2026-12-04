@@ -72,7 +72,7 @@ runs it`,
 //
 // Format 11 records each review round a task file holds only as text, as
 // crew's text readers read it (migrateRounds). It leaves the text as it is. A
-// project with a round it can't read keeps its format, and the others carry
+// project with a round it can't record keeps its format, and the others carry
 // on: the run names each such round, and fails once every project has had its
 // turn.
 func cmdMigrate(c *Crew, args []string) error {
@@ -94,7 +94,7 @@ func cmdMigrate(c *Crew, args []string) error {
 	}
 	learnComment, decisionsComment := sectionLines(template, learnHeading), sectionLines(template, decisionsHeading)
 	migrated := 0
-	var unreadRounds []string // in every project, so all the user has to fix is named at once
+	var cantRecord []string // rounds in every project, so all the user has to fix is named at once
 	for _, p := range c.projects("") {
 		pdir := c.path("projects", p)
 		have, err := projectLedgerFormat(pdir)
@@ -252,20 +252,21 @@ func cmdMigrate(c *Crew, args []string) error {
 		}
 		if have < 11 {
 			rounds := 0
-			var unread []string // in this project
+			var cantRecordHere []string
 			for _, t := range c.tasks(p) {
-				n, unreadInTask, err := migrateRounds(t)
+				n, why, err := migrateRounds(t)
 				if err != nil {
 					return fail("%s: %v", t.ID(), err)
 				}
 				rounds += n
-				for _, u := range unreadInTask {
-					unread = append(unread, t.Path+": "+u)
+				for _, w := range why {
+					cantRecordHere = append(cantRecordHere, t.Path+": "+w)
 				}
 			}
 			fmt.Printf("%s: recorded %d review round(s) from the task files\n", p, rounds)
-			if len(unread) > 0 {
-				unreadRounds = append(unreadRounds, unread...)
+			if len(cantRecordHere) > 0 {
+				// The project keeps its format until they're fixed.
+				cantRecord = append(cantRecord, cantRecordHere...)
 				continue
 			}
 		}
@@ -274,8 +275,8 @@ func cmdMigrate(c *Crew, args []string) error {
 		}
 		migrated++
 	}
-	if len(unreadRounds) > 0 {
-		return fail("can't read these review rounds, so their projects aren't migrated yet:\n  %s\nFix them in those files, then run crew migrate again.", strings.Join(unreadRounds, "\n  "))
+	if len(cantRecord) > 0 {
+		return fail("can't record these review rounds, so their projects aren't migrated yet:\n  %s\nFix them in those files, then run crew migrate again.", strings.Join(cantRecord, "\n  "))
 	}
 	if migrated == 0 {
 		fmt.Println("Every project's ledger is already migrated.")

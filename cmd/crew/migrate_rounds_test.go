@@ -93,9 +93,9 @@ func TestMigrateRoundsOfEveryKind(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	recorded, unread, err := migrateRounds(task)
-	if recorded != 6 || unread != nil || err != nil {
-		t.Fatalf("migrateRounds = %d, %q, %v; want 6 rounds recorded", recorded, unread, err)
+	recorded, cantRecord, err := migrateRounds(task)
+	if recorded != 6 || cantRecord != nil || err != nil {
+		t.Fatalf("migrateRounds = %d, %q, %v; want 6 rounds recorded", recorded, cantRecord, err)
 	}
 	want := []string{
 		`round 7 at 2026-11-20 10:00 by crew feedback, PR #7: feedback true, red CI on "" [], conflict with "" at "", review requests []`,
@@ -126,15 +126,15 @@ func TestMigrateRoundsOfEveryKind(t *testing.T) {
 	if after, _ := os.ReadFile(task.Path); string(after) != string(before) {
 		t.Errorf("the migration changed the task file:\n%s", after)
 	}
-	if again, unread, err := migrateRounds(task); again != 0 || unread != nil || err != nil {
-		t.Errorf("a second run = %d, %q, %v; want nothing recorded", again, unread, err)
+	if again, cantRecord, err := migrateRounds(task); again != 0 || cantRecord != nil || err != nil {
+		t.Errorf("a second run = %d, %q, %v; want nothing recorded", again, cantRecord, err)
 	}
 }
 
 // Each way a round can be one crew can't record: the user is told the round
 // and what's wrong with it, and the task gets no round records, so it can be
 // fixed and migrated whole.
-func TestMigrateRoundsNamesWhatItCantRead(t *testing.T) {
+func TestMigrateRoundsNamesWhatItCantRecord(t *testing.T) {
 	const ci = "- [ ] CI failed on aaa1111: test\n"
 	for rounds, want := range map[string][]string{
 		"### Round 1 — yesterday\n" + ci: {
@@ -157,9 +157,9 @@ func TestMigrateRoundsNamesWhatItCantRead(t *testing.T) {
 			"round 3 is past review_rounds (2)"},
 	} {
 		task := learnTask(t, "---\nreview_rounds: 2\n---\n# A\n\n## Review rounds\n"+rounds+"\n## Log\n- x\n")
-		recorded, unread, err := migrateRounds(task)
-		if recorded != 0 || !slices.Equal(unread, want) || err != nil {
-			t.Errorf("migrateRounds on\n%s= %d, %q, %v; want nothing recorded, and %q", rounds, recorded, unread, err, want)
+		recorded, cantRecord, err := migrateRounds(task)
+		if recorded != 0 || !slices.Equal(cantRecord, want) || err != nil {
+			t.Errorf("migrateRounds on\n%s= %d, %q, %v; want nothing recorded, and %q", rounds, recorded, cantRecord, err, want)
 		}
 		if _, err := os.Stat(task.RecordsPath()); err == nil {
 			t.Errorf("migrateRounds on\n%srecorded something", rounds)
@@ -265,7 +265,7 @@ func TestMigrateRoundsWaitsForARoundItCantRead(t *testing.T) {
 	writeFile(t, f.Crew, contents(t, Doc{f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
 
 	err := cmdMigrate(f.Crew, nil)
-	want := "can't read these review rounds, so their projects aren't migrated yet:\n  " + broken.Path +
+	want := "can't record these review rounds, so their projects aren't migrated yet:\n  " + broken.Path +
 		`: can't read the heading "### Round 2 — yesterday": write it as '### Round N — YYYY-MM-DD HH:MM (PR #N)'` +
 		"\nFix them in those files, then run crew migrate again."
 	if err == nil || err.Error() != want {

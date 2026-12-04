@@ -21,13 +21,14 @@ import (
 // have records already, and so do those a run cut short recorded, so a second
 // run records nothing twice.
 //
-// A task with a round it can't read gets no records at all, so the user can
+// A task with a round it can't record gets no records at all, so the user can
 // fix the file, renumbering rounds if need be, and run crew migrate again:
-// unread says what it couldn't read, a line for each round.
-func migrateRounds(t Task) (recorded int, unread []string, err error) {
-	rounds, unread := oldRounds(t)
-	if len(rounds) == 0 || len(unread) > 0 {
-		return 0, unread, nil
+// cantRecord says why, a line for each such round.
+func migrateRounds(t Task) (recorded int, cantRecord []string, err error) {
+	rounds, cantRecord := oldRounds(t)
+	cantRecord = append(cantRecord, unrecordable(rounds, atoiOr0(t.Get("review_rounds")))...)
+	if len(rounds) == 0 || len(cantRecord) > 0 {
+		return 0, cantRecord, nil
 	}
 	records, err := t.readRecords()
 	if err != nil {
@@ -60,7 +61,8 @@ var (
 	oldReviewItem   = regexp.MustCompile(`^review ([0-9]+) \((.+)\)$`)
 	oldConvoItem    = regexp.MustCompile(`^comment ([0-9]+) — \[link\]\((.*)\)$`)
 	oldInlineItem   = regexp.MustCompile("^`(.+):([0-9]+|\\?)` — comment ([0-9]+)(?: \\(in thread ([0-9]+)\\))? — \\[link\\]\\((.*)\\)$")
-	// The author crew feedback --all named after each comment, until 2026-10.
+	// The author crew feedback --all-authors named after each comment, until
+	// that flag went on 2026-10-15.
 	oldAuthor = regexp.MustCompile(` — @[^ ]+$`)
 )
 
@@ -70,11 +72,12 @@ var (
 // below them, and requests for another automated review. Any other line was
 // typed in by hand, crew never wrote it, and the round's record leaves it out.
 //
-// unread names each round it can't read as one: a heading it can't read, a
-// line its readers take for a comment it can't read, a round its record can't
-// hold (red CI twice, say), a number another round has too, and a number past
-// review_rounds, which the next command that writes rounds would write again
-// (finishRounds).
+// It doesn't call those readers: they read a heading they can't parse as a
+// round with no time, and a comment they can't parse as one with no ID, where
+// a record needs both. They go once crew decides from records; this stays.
+//
+// unread names each heading it can't read, and each line the readers take for
+// a comment that it can't read.
 func oldRounds(t Task) (rounds []oldRound, unread []string) {
 	var r *oldRound   // the round the line is in; nil under a heading crew can't read
 	var cm *PRComment // the comment whose quote the line may continue
@@ -137,18 +140,25 @@ func oldRounds(t Task) (rounds []oldRound, unread []string) {
 			r.ReviewRequests = append(r.ReviewRequests, source)
 		}
 	}
-	written := atoiOr0(t.Get("review_rounds"))
+	return rounds, unread
+}
+
+// unrecordable says why each round that a record can't stand for can't: one
+// whose record would be invalid (red CI with no checks, say), a number another
+// round has too, and a number past review_rounds (written), which the next
+// command that writes rounds would write again (finishRounds).
+func unrecordable(rounds []oldRound, written int) (why []string) {
 	for i, r := range rounds {
 		switch err := r.check(); {
 		case err != nil:
-			unread = append(unread, fmt.Sprintf("round %d: %v", r.Number, err))
+			why = append(why, fmt.Sprintf("round %d: %v", r.Number, err))
 		case r.Number > written:
-			unread = append(unread, fmt.Sprintf("round %d is past review_rounds (%d)", r.Number, written))
+			why = append(why, fmt.Sprintf("round %d is past review_rounds (%d)", r.Number, written))
 		case slices.ContainsFunc(rounds[:i], func(o oldRound) bool { return o.Number == r.Number }):
-			unread = append(unread, fmt.Sprintf("round %d comes twice", r.Number))
+			why = append(why, fmt.Sprintf("round %d comes twice", r.Number))
 		}
 	}
-	return rounds, unread
+	return why
 }
 
 // oldComment reads the user's comment from its item in a round: "review 7
