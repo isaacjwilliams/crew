@@ -532,7 +532,7 @@ func TestFollowupWhenTheWorktreeCantBeMade(t *testing.T) {
 // given for its session, if any, as the fake claude finds them.
 func seededAgents(t *testing.T, jobs []fakeJob, transcripts map[string]string) Agents {
 	t.Helper()
-	onlyGitOnPath(t)
+	onlyOnPath(t, "git")
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	dir := filepath.Join(config, "projects", "-home-me-work")

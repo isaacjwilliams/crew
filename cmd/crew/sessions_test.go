@@ -39,13 +39,12 @@ func TestTurnEndedReadsTheSessionTranscript(t *testing.T) {
 	}
 }
 
-// claudeListing puts a claude on PATH whose `claude agents` lists jobs (JSON
-// entries), and writes each session's transcript under CLAUDE_CONFIG_DIR.
-func claudeListing(t *testing.T, jobs string, transcripts map[string]string) {
+// listingCrew is a crew whose claude agents lists jobs, with each session's
+// transcript under CLAUDE_CONFIG_DIR.
+func listingCrew(t *testing.T, jobs []fakeJob, transcripts map[string]string) *Crew {
 	t.Helper()
-	bin, config := t.TempDir(), t.TempDir()
-	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho '["+jobs+"]'\n"), 0o755)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	onlyOnPath(t, "git")
+	config := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	dir := filepath.Join(config, "projects", "-home-me-work")
@@ -53,6 +52,9 @@ func claudeListing(t *testing.T, jobs string, transcripts map[string]string) {
 	for session, content := range transcripts {
 		os.WriteFile(filepath.Join(dir, session+".jsonl"), []byte(content), 0o644)
 	}
+	fakes := newFakes(t)
+	fakes.claude.Jobs = jobs
+	return &Crew{Home: t.TempDir(), tools: tools{fake: fakes}}
 }
 
 // claude agents can list a job as working after its turn has ended: a shell it
@@ -60,9 +62,10 @@ func claudeListing(t *testing.T, jobs string, transcripts map[string]string) {
 // exited.
 func TestAWorkingJobWhoseTurnEnded(t *testing.T) {
 	ended := `{"type":"system","subtype":"turn_duration"}` + "\n"
-	claudeListing(t, `{"id":"live","state":"working","pid":4242,"status":"busy","sessionId":"live-s"},
-{"id":"gone","state":"working","pid":null,"sessionId":"gone-s"}`, map[string]string{"live-s": ended, "gone-s": ended})
-	as := (&Crew{Home: t.TempDir()}).agents()
+	as := listingCrew(t, []fakeJob{
+		{ID: "live", State: "working", Open: true, Status: "busy", SessionID: "live-s"},
+		{ID: "gone", State: "working", SessionID: "gone-s"},
+	}, map[string]string{"live-s": ended, "gone-s": ended}).agents()
 	if as.jobBusy("live") || as.jobState("live") != "idle, background task running" {
 		t.Errorf("with its process running: busy %v, state %q", as.jobBusy("live"), as.jobState("live"))
 	}
@@ -74,7 +77,7 @@ func TestAWorkingJobWhoseTurnEnded(t *testing.T) {
 // Stopping jobs waits about 10 seconds in all for their processes to close,
 // then gives up on those still open.
 func TestStopJobsGivesUpAfterTenSeconds(t *testing.T) {
-	onlyGitOnPath(t)
+	onlyOnPath(t, "git")
 	fakes := newFakes(t)
 	fakes.claude.Jobs = []fakeJob{
 		{ID: "stops", State: "done", Status: "idle", SessionID: "stops-s", Open: true},
@@ -439,16 +442,16 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 // with no transcript.
 func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 	waiting := background("b1", "bin/rails server") + turnEnd
-	claudeListing(t, `{"id":"waits","state":"working","pid":4242,"status":"busy","sessionId":"waits-s"},
-{"id":"two","state":"working","pid":4242,"status":"busy","sessionId":"two-s"},
-{"id":"gone","state":"working","pid":null,"sessionId":"gone-s"},
-{"id":"done","state":"done","pid":4242,"status":"idle","sessionId":"done-s"},
-{"id":"asks","state":"blocked","pid":4242,"status":"busy","sessionId":"asks-s"},
-{"id":"mid","state":"working","pid":4242,"status":"busy","sessionId":"mid-s"},
-{"id":"shell","state":"working","pid":4242,"status":"busy","sessionId":"shell-s"},
-{"id":"none","state":"working","pid":4242,"status":"busy","sessionId":"none-s"},
-{"id":"agent","state":"working","pid":4242,"status":"busy","sessionId":"agent-s"},
-{"id":"unnamed","state":"working","pid":4242,"status":"busy","sessionId":"unnamed-s"}`, map[string]string{
+	busy := func(id string) fakeJob {
+		return fakeJob{ID: id, State: "working", Open: true, Status: "busy", SessionID: id + "-s"}
+	}
+	c := listingCrew(t, []fakeJob{
+		busy("waits"), busy("two"),
+		{ID: "gone", State: "working", SessionID: "gone-s"},
+		{ID: "done", State: "done", Open: true, Status: "idle", SessionID: "done-s"},
+		{ID: "asks", State: "blocked", Open: true, Status: "busy", SessionID: "asks-s"},
+		busy("mid"), busy("shell"), busy("none"), busy("agent"), busy("unnamed"),
+	}, map[string]string{
 		"waits-s": waiting, "two-s": background("b1", "bin/rails server") + background("b2", "npm run dev") + turnEnd,
 		"gone-s": waiting, "done-s": waiting, "asks-s": waiting,
 		"mid-s":     waiting + `{"type":"user","message":{"role":"user","content":"New input"}}` + "\n",
@@ -456,7 +459,6 @@ func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 		"agent-s":   reviewLaunched + background("b2", "npm run dev") + turnEnd,
 		"unnamed-s": strings.ReplaceAll(reviewLaunched, `"description":"Pre-PR readability review",`, "") + turnEnd,
 	})
-	c := &Crew{Home: t.TempDir()}
 	for _, job := range []string{"waits", "mid"} {
 		writeFile(t, c, "", "projects", "p", "project.env")
 		reportTask(t, c, "p", "001-"+job, false, "status: working", "worker_job: "+job)
@@ -492,14 +494,10 @@ func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 
 // A field whose type changes in a later Claude Code loses only that field.
 func TestAgentsReadEachFieldOnItsOwn(t *testing.T) {
-	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
-echo '[{"id":"a1","state":"working","pid":4242,"status":"busy","sessionId":"a1-s","name":"crew-x"},
-{"id":"b2","state":"blocked","pid":"4243","waitingFor":{"tool":"Bash"},"sessionId":"b2-s"}]'
-`), 0o755)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("HOME", t.TempDir())
-	as := (&Crew{Home: t.TempDir()}).agents()
+	as := listingCrew(t, []fakeJob{
+		{ID: "a1", State: "working", Open: true, Status: "busy", SessionID: "a1-s", Name: "crew-x"},
+		{ID: "b2", State: "blocked", SessionID: "b2-s", Fields: map[string]any{"pid": "4243", "waitingFor": map[string]any{"tool": "Bash"}}},
+	}, nil).agents()
 	if len(as) != 2 || !as.jobBusy("a1") || as.jobBusy("b2") || !as.find("b2").open() || as.jobState("b2") != "blocked" {
 		t.Errorf("agents = %+v", as)
 	}

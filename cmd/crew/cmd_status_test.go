@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,9 +18,7 @@ import (
 func fullStatusLedger(t *testing.T) *Crew {
 	t.Helper()
 	c := statusLedger(t)
-	writeFile(t, c, `#!/bin/sh
-echo '[{"id":"w1","state":"working","pid":1},{"id":"g1","state":"idle","pid":2}]'
-`, "bin", "claude")
+	fakesOf(c).claude.Jobs = append(fakesOf(c).claude.Jobs, fakeJob{ID: "g1", State: "idle", Open: true})
 	writeFile(t, c, "---\nid: 001-launch\nstatus: running\nlead_job: g1\n---\n# launch\n\n## Log\n", "projects", "p", "goals", "001-launch.md")
 	reportTask(t, c, "p", "010-parent", false, "status: working", "branch: agent/parent", "model: sonnet", "effort: high")
 	writeFile(t, c, "---\nstatus: open\n---\n# An idea\n", "projects", "p", "proposals", "an-idea.md")
@@ -620,14 +617,8 @@ func TestPrintReportKeepsTheWorkerColumnShortForALongBackgroundCommand(t *testin
 // and git only about their branches: with --project, with the default project,
 // and with --all, which takes in every project.
 func TestPlainStatusReadsOnlyTheProjectsInItsScope(t *testing.T) {
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
 	c := statusLedger(t)
-	calls := t.TempDir() + "/calls.log"
-	writeFile(t, c, "#!/bin/sh\necho \"gh $*\" >>"+calls+"\nexit 1\n", "bin", "gh")
-	writeFile(t, c, "#!/bin/sh\necho \"git $*\" >>"+calls+"\nexec "+realGit+" \"$@\"\n", "bin", "git")
+	calls := logCalls(t, fakesOf(c))
 	writeFile(t, c, "", "config", "defaults.env")
 	prsOf := map[string]string{"p": "https://github.com/o/r/", "q": "https://github.com/o/q/"} // as statusLedger names them
 	repos := map[string]string{}
@@ -639,6 +630,7 @@ func TestPlainStatusReadsOnlyTheProjectsInItsScope(t *testing.T) {
 	}
 	stdout := os.Stdout
 	t.Cleanup(func() { os.Stdout = stdout })
+	var err error
 	os.Stdout, err = os.Create(t.TempDir() + "/stdout")
 	if err != nil {
 		t.Fatal(err)
@@ -647,12 +639,11 @@ func TestPlainStatusReadsOnlyTheProjectsInItsScope(t *testing.T) {
 	read := func(project string, args ...string) (github, branches []string) {
 		t.Helper()
 		t.Setenv("CREW_PROJECT", project)
-		os.Remove(calls)
+		calls.skip(t)
 		if err := cmdStatus(c, append([]string{"--plain"}, args...)); err != nil {
 			t.Fatal(err)
 		}
-		b, _ := os.ReadFile(calls)
-		for _, call := range strings.Split(string(b), "\n") {
+		for _, call := range calls.next(t) {
 			for _, p := range []string{"p", "q"} {
 				if strings.HasPrefix(call, "gh pr view "+prsOf[p]) && !slices.Contains(github, p) {
 					github = append(github, p)

@@ -72,7 +72,7 @@ func writeFile(t *testing.T, c *Crew, content string, path ...string) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -123,17 +123,16 @@ func TestWaitingOnUserWording(t *testing.T) {
 // flight, seven ready to go and one parked; outside the goal, a stack, a draft
 // that folds and three open PRs, which GitHub can't be read for. q has a task
 // with an open question, an open PR, a finished task with an open question and a
-// memory suggestion.
+// memory suggestion. claude lists the goal's worker, w1, as working.
 func statusLedger(t *testing.T) *Crew {
 	t.Helper()
+	onlyOnPath(t, "git")
 	t.Setenv("HOME", t.TempDir())
-	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "3", "GOAL_MAX_IN_FLIGHT": "2"}}
+	fakes := newFakes(t)
+	fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "working", Open: true}}
+	fakes.gh.Down = true
+	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "3", "GOAL_MAX_IN_FLIGHT": "2"}, tools: tools{fake: fakes}}
 	writeFile(t, c, "here\n", "host")
-	writeFile(t, c, `#!/bin/sh
-echo '[{"id":"w1","state":"working","pid":1}]'
-`, "bin", "claude")
-	writeFile(t, c, "#!/bin/sh\nexit 1\n", "bin", "gh") // GitHub can't be read
-	t.Setenv("PATH", c.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, p := range []string{"p", "q"} {
 		writeFile(t, c, "", "projects", p, "project.env")
 	}
@@ -157,6 +156,9 @@ echo '[{"id":"w1","state":"working","pid":1}]'
 	suggestFact(t, c, "q", "A")
 	return c
 }
+
+// fakesOf is the fakes that stand in for the tools of a crew statusLedger made.
+func fakesOf(c *Crew) *fakes { return c.tools.fake.(*fakes) }
 
 // readReport is the report crew status builds for the projects in scope, after
 // asking GitHub for their PRs, listing the workers and reading the branches.
@@ -316,11 +318,9 @@ func TestBuildReportGoesByOneRoundOfReads(t *testing.T) {
 	repo := stackRepo(t, "agent/parent", "agent/child")
 	writeFile(t, c, "REPO="+repo+"\n", "projects", "p", "project.env") // so gh and git could be run for p's tasks
 	reportTask(t, c, "p", "011-child", false, "status: working", "base: agent/parent", "branch: agent/child")
+	calls := logCalls(t, fakesOf(c))
 	workers, branches := c.listWorkers(), c.readBranches([]string{"p"})
-	calls := c.path("calls")
-	for _, cmd := range []string{"gh", "claude", "git"} {
-		writeFile(t, c, "#!/bin/sh\necho "+cmd+" \"$@\" >>"+calls+"\nexit 1\n", "bin", cmd)
-	}
+	calls.skip(t)
 	// GitHub didn't answer for 013-risky's PR, answered for 014-later's, and
 	// wasn't asked for 015-earlier's.
 	prs := prReads{"p": {
@@ -344,8 +344,8 @@ func TestBuildReportGoesByOneRoundOfReads(t *testing.T) {
 			t.Errorf("build %d: 015-earlier's merge check = %q, want it not read yet", build, got)
 		}
 	}
-	if calls, err := os.ReadFile(calls); err == nil {
-		t.Errorf("building the report ran:\n%s", calls)
+	if ran := calls.next(t); len(ran) > 0 {
+		t.Errorf("building the report ran:\n%s", strings.Join(ran, "\n"))
 	}
 }
 
@@ -353,13 +353,14 @@ func TestReadPRsKeepsEachProjectsPRsApart(t *testing.T) {
 	c := statusLedger(t)
 	// p's and q's tasks both name PR 12, each in its own repository: open in
 	// p's, merged in q's.
+	gh := &fakesOf(c).gh
+	gh.Down = false
 	for project, state := range map[string]string{"p": "OPEN", "q": "MERGED"} {
 		repo := t.TempDir()
 		writeFile(t, c, "REPO="+repo+"\n", "projects", project, "project.env")
-		writeFile(t, c, `{"state":"`+state+`","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}`, filepath.Base(repo)+".json")
+		gh.PRs = append(gh.PRs, fakePR{URL: "12", Repo: repo, State: state, Base: "main", Mergeable: "MERGEABLE"})
 		reportTask(t, c, project, "020-twelve", false, "status: pr-open", "base: main", "pr: 12")
 	}
-	writeFile(t, c, "#!/bin/sh\ncat "+c.Home+"/$(basename \"$PWD\").json\n", "bin", "gh")
 	r := readReport(c, "p", "q")
 	for i, wantClosed := range []string{"", "merged"} {
 		for _, row := range r.Projects[i].Rows {

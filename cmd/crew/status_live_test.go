@@ -2480,24 +2480,12 @@ func TestLiveStatusClickOnTheMarkerFoldsAndOnlyThere(t *testing.T) {
 // minutes on a machine that doesn't run the crew, with a refresh asked for
 // along the way, and GitHub failing from 3 seconds on.
 func TestLiveStatusReadsGitHubAndPullsTheLedgerWhenDue(t *testing.T) {
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
 	c := statusLedger(t)
 	writeFile(t, c, "laptop\n", "host") // another machine runs the crew
 	writeFile(t, c, "REPO="+t.TempDir()+"\n", "projects", "p", "project.env")
-	outside := t.TempDir() // the stubs' notes, kept out of the home
-	log, ghFails := outside+"/calls.log", outside+"/gh-fails"
-	writeFile(t, c, `#!/bin/sh
-echo "gh $*" >>`+log+`
-[ -e `+ghFails+` ] && exit 1
-echo '{"state":"OPEN","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}'
-`, "bin", "gh")
-	writeFile(t, c, `#!/bin/sh
-case " $* " in *" pull "*) echo "git $*" >>`+log+`;; esac
-exec `+realGit+` "$@"
-`, "bin", "git")
+	openPRs(c)
+	fakes := fakesOf(c)
+	calls := logCalls(t, fakes)
 	g := gitRepo{t, c.Home}
 	g.git("init", "-q")
 	g.git("add", "-A")
@@ -2510,13 +2498,11 @@ exec `+realGit+` "$@"
 	m.now = func() time.Time { return clock }
 	var reads, pulls []time.Duration
 	var lastSync []bool // for each second, whether 013-risky's merge check went by the last sync
-	calls := 0
+	calls.skip(t)
 	settle(m, m.Init())
 	for {
 		since := clock.Sub(start)
-		b, _ := os.ReadFile(log)
-		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-		for _, l := range lines[calls:] {
+		for _, l := range calls.next(t) {
 			switch {
 			case strings.HasPrefix(l, "gh pr view https://github.com/o/r/pull/9 "):
 				reads = append(reads, since)
@@ -2524,7 +2510,6 @@ exec `+realGit+` "$@"
 				pulls = append(pulls, since)
 			}
 		}
-		calls = len(lines)
 		i := lineOf(m, "013-risky")
 		lastSync = append(lastSync, i >= 0 && strings.Contains(says(m.shown[i].statusLine), "as of the last sync"))
 
@@ -2534,9 +2519,7 @@ exec `+realGit+` "$@"
 		clock = clock.Add(time.Second)
 		switch clock.Sub(start) {
 		case 3 * time.Second: // GitHub stops answering, from here on
-			if err := os.WriteFile(ghFails, nil, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			fakes.change(func() { fakes.gh.Down = true })
 		case 99 * time.Second:
 			settle(m, press(m, "r"))
 		}
@@ -2568,40 +2551,22 @@ func homeState(t *testing.T, c *Crew) string {
 
 // liveCrew is statusLedger with p's clone a real repo: a stack in flight whose
 // parent tips are pushed, an open PR stacked on it, a PR that targets a branch
-// other than its task's base, and a PR that can merge now. Stubs for claude, gh
-// and git log every call to calls. claude lists the workers in workers, and
-// fails while claudeFails exists.
+// other than its task's base, and a PR that can merge now. GitHub has every PR
+// open, and calls logs what the fakes and git are asked.
 type liveCrew struct {
 	*Crew
-	repo                        string
-	calls, workers, claudeFails string
+	repo  string
+	fakes *fakes
+	calls *callLog
 }
 
 func newLiveCrew(t *testing.T) liveCrew {
 	t.Helper()
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
 	c := statusLedger(t)
-	outside := t.TempDir() // the stubs' files, kept out of the home
-	l := liveCrew{Crew: c, repo: stackRepo(t, "agent/lower", "agent/upper", "agent/top", "agent/moved", "agent/old", "agent/ready"),
-		calls: outside + "/calls.log", workers: outside + "/workers.json", claudeFails: outside + "/claude-fails"}
+	l := liveCrew{Crew: c, repo: stackRepo(t, "agent/lower", "agent/upper", "agent/top", "agent/moved", "agent/old", "agent/ready"), fakes: fakesOf(c)}
+	l.calls = logCalls(t, l.fakes)
 	writeFile(t, c, "REPO="+l.repo+"\n", "projects", "p", "project.env")
-	l.listWorkers(t, `{"id":"w1","state":"working","pid":1},{"id":"w20","state":"working","pid":2},{"id":"w24","state":"idle","pid":3}`)
-	writeFile(t, c, `#!/bin/sh
-echo "claude $*" >>`+l.calls+`
-[ -e `+l.claudeFails+` ] && exit 1
-cat `+l.workers+`
-`, "bin", "claude")
-	writeFile(t, c, `#!/bin/sh
-echo "gh $*" >>`+l.calls+`
-echo '{"state":"OPEN","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}'
-`, "bin", "gh")
-	writeFile(t, c, `#!/bin/sh
-echo "git $*" >>`+l.calls+`
-exec `+realGit+` "$@"
-`, "bin", "git")
+	l.listWorkers("idle")
 	reportTask(t, c, "p", "020-lower", false, "status: working", "base: main", "branch: agent/lower", "worker_job: w20")
 	reportTask(t, c, "p", "021-upper", false, "status: working", "base: agent/lower", "branch: agent/upper")
 	reportTask(t, c, "p", "022-top", false, "status: pr-open", "base: agent/upper", "branch: agent/top",
@@ -2610,15 +2575,37 @@ exec `+realGit+` "$@"
 		"pr: https://github.com/o/r/pull/23", "pr_state: open", "pr_base: agent/old")
 	reportTask(t, c, "p", "024-ready", false, "status: pr-open", "risk: low", "base: main", "branch: agent/ready",
 		"pr: https://github.com/o/r/pull/24", "pr_state: open", "pr_base: main", "worker_job: w24")
+	openPRs(c)
 	return l
 }
 
-// listWorkers has claude agents list the workers given, as JSON objects.
-func (l liveCrew) listWorkers(t *testing.T, workers string) {
-	t.Helper()
-	if err := os.WriteFile(l.workers, []byte("["+workers+"]\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+// openPRs has GitHub up, and answering for the PR of every task in c's ledger
+// as it is now: open, on main, and able to merge.
+func openPRs(c *Crew) {
+	f := fakesOf(c)
+	f.change(func() {
+		f.gh.Down = false
+		for _, p := range c.projects("") {
+			for _, t := range c.tasks(p) {
+				if t.PR() != "" {
+					f.gh.PRs = append(f.gh.PRs, fakePR{URL: t.PR(), State: "OPEN", Base: "main", Mergeable: "MERGEABLE"})
+				}
+			}
+		}
+	})
+}
+
+// listWorkers has claude agents list the workers w1 and w20 as working, and
+// w24, 024-ready's worker, in the state given.
+func (l liveCrew) listWorkers(w24 string) {
+	l.fakes.change(func() {
+		l.fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "working", Open: true}, {ID: "w20", State: "working", Open: true}, {ID: "w24", State: w24, Open: true}}
+	})
+}
+
+// listingFails has claude agents fail, or answer again.
+func (l liveCrew) listingFails(fails bool) {
+	l.fakes.change(func() { l.fakes.claude.ListingFails = fails })
 }
 
 // moveOn puts a new commit on a branch's tip on origin, as its worker would by
@@ -2629,16 +2616,6 @@ func (l liveCrew) moveOn(t *testing.T, branch string) string {
 	was := g.git("rev-parse", "refs/remotes/origin/"+branch)
 	g.git("update-ref", "refs/remotes/origin/"+branch, g.git("commit-tree", was+"^{tree}", "-p", was, "-m", "moved on"))
 	return was
-}
-
-// callsSince is the calls the stubs logged after the first n.
-func (l liveCrew) callsSince(n int) []string {
-	b, _ := os.ReadFile(l.calls)
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	if len(lines) == 1 && lines[0] == "" {
-		lines = nil
-	}
-	return lines[min(n, len(lines)):]
 }
 
 // The calls a second of the live view made, counted by what they read.
@@ -2685,21 +2662,19 @@ func TestLiveStatusListsWorkersAndReadsBranchesWhenDue(t *testing.T) {
 	g.git("init", "-q")
 	g.git("add", "-A")
 	g.git("commit", "-qm", "home")
-	logged := len(l.callsSince(0))
+	l.calls.skip(t)
 	l.readBranches([]string{"p"})
-	oneRead := l.countCalls(l.callsSince(logged)).branchCalls
+	oneRead := l.countCalls(l.calls.next(t)).branchCalls
 
 	feed := feedOf(l.Crew, "p", othersInFull, false)
 	var builds atomic.Int32
 	build := feed.build
 	feed.build = func(r statusReads) (statusReport, error) { builds.Add(1); return build(r) }
-	logged = len(l.callsSince(0))
+	l.calls.skip(t)
 	var seconds []liveCalls
 	run := newLiveRun(feed)
 	for s := 0; ; s++ {
-		calls := l.callsSince(logged)
-		logged += len(calls)
-		n := l.countCalls(calls)
+		n := l.countCalls(l.calls.next(t))
 		n.builds = int(builds.Swap(0))
 		seconds = append(seconds, n)
 		if s == 60 {
@@ -2789,7 +2764,7 @@ func TestLiveStatusShowsALedgerChangeWithoutReadingAgain(t *testing.T) {
 	for range 5 {
 		run.second()
 	}
-	logged := len(l.callsSince(0))
+	l.calls.skip(t)
 	reportTask(t, l.Crew, "p", "020-lower", false, "status: needs-input", "base: main", "branch: agent/lower", "worker_job: w20")
 	reportTask(t, l.Crew, "p", "024-ready", true, "status: pr-open", "risk: low", "base: main", "branch: agent/ready",
 		"pr: https://github.com/o/r/pull/24", "pr_state: open", "pr_base: main", "worker_job: w24")
@@ -2800,7 +2775,7 @@ func TestLiveStatusShowsALedgerChangeWithoutReadingAgain(t *testing.T) {
 		}
 		run.second()
 	}
-	if calls := l.callsSince(logged); len(calls) > 0 {
+	if calls := l.calls.next(t); len(calls) > 0 {
 		t.Errorf("to show the change, the view ran:\n%s", strings.Join(calls, "\n"))
 	}
 }
@@ -2815,7 +2790,7 @@ func TestLiveStatusShowsWorkersAndRestacksWithin15Seconds(t *testing.T) {
 	}
 	// 024-ready's worker starts on a round, and 020-lower's branch moves on
 	// under 021-upper.
-	l.listWorkers(t, `{"id":"w1","state":"working","pid":1},{"id":"w20","state":"working","pid":2},{"id":"w24","state":"working","pid":3}`)
+	l.listWorkers("working")
 	lowerWas := l.moveOn(t, "agent/lower")
 	for range 15 {
 		run.second()
@@ -2828,7 +2803,7 @@ func TestLiveStatusShowsWorkersAndRestacksWithin15Seconds(t *testing.T) {
 	}
 
 	// Both go back; r shows it at once.
-	l.listWorkers(t, `{"id":"w1","state":"working","pid":1},{"id":"w20","state":"working","pid":2},{"id":"w24","state":"idle","pid":3}`)
+	l.listWorkers("idle")
 	gitRepo{t, l.repo}.git("update-ref", "refs/remotes/origin/agent/lower", lowerWas)
 	settle(run.m, press(run.m, "r"))
 	if got := run.fields("024-ready"); got[workerField] != "idle" || !strings.HasPrefix(got[notesField], "merge now") {
@@ -2901,13 +2876,9 @@ func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
 		run.second()
 		switch run.open() {
 		case 20 * time.Second: // claude agents fails from here, until 40s
-			if err := os.WriteFile(l.claudeFails, nil, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			l.listingFails(true)
 		case 40 * time.Second:
-			if err := os.Remove(l.claudeFails); err != nil {
-				t.Fatal(err)
-			}
+			l.listingFails(false)
 		}
 		// The listings at 30s fails; the one at 45s succeeds.
 		failed := run.open() >= 30*time.Second && run.open() < 45*time.Second
@@ -3125,10 +3096,12 @@ func handingOver(m *liveStatus) *[]handedOver {
 }
 
 // pagerView is a live view of fullStatusLedger's report, with the cursor on
-// 010-parent's line, which handingOver records the pager of.
+// 010-parent's line, which handingOver records the pager of. The pager runs
+// through sh, and the tests' pager is cat.
 func pagerView(t *testing.T) (m *liveStatus, handed *[]handedOver, taskFile string) {
 	t.Helper()
 	c := fullStatusLedger(t)
+	onlyOnPath(t, "git", "sh", "cat")
 	m = liveOn(readReport(c, "p"))
 	goTo(t, m, "010-parent")
 	return m, handingOver(m), c.path("projects", "p", "tasks", "010-parent.md")

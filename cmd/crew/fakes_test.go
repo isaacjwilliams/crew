@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,7 +39,7 @@ const (
 
 func newTestCrew(t *testing.T, tool string) testCrew {
 	t.Helper()
-	onlyGitOnPath(t)
+	onlyOnPath(t, "git")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
@@ -77,19 +78,94 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 	return f
 }
 
-// onlyGitOnPath leaves git the only command on PATH, so crew finds no claude,
-// gh or wt but the fakes.
-func onlyGitOnPath(t *testing.T) {
+// goTestPath is the PATH go test ran with.
+var goTestPath = os.Getenv("PATH")
+
+// onlyOnPath leaves cmds the only commands on PATH, so crew finds no claude,
+// gh or wt but the fakes. It finds them on the PATH go test ran with, so a
+// test may keep more commands than a helper it calls did.
+func onlyOnPath(t *testing.T, cmds ...string) {
 	t.Helper()
-	git, err := exec.LookPath("git")
+	t.Setenv("PATH", goTestPath)
+	bin := t.TempDir()
+	for _, cmd := range cmds {
+		path, err := exec.LookPath(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, cmd)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+}
+
+// callLog is the command lines run in a test, by crew or by the test itself:
+// those the fakes answered, and every git command, which git itself traces. A
+// test reads it in turns.
+type callLog struct {
+	fakes *fakes
+	trace string // where git writes its trace
+	tools int    // the fakes' calls already read
+	read  int64  // the bytes of the trace already read
+}
+
+// logCalls starts the log of the calls the fakes answer and git makes, from now on.
+func logCalls(t *testing.T, fakes *fakes) *callLog {
+	t.Helper()
+	l := &callLog{fakes: fakes, trace: filepath.Join(t.TempDir(), "git.trace")}
+	t.Setenv("GIT_TRACE2_EVENT", l.trace)
+	// Git takes this variable as the SID of the git that started it. Run from
+	// a git (a hook, say), the test's own gits would read as that git's
+	// children, which next skips; empty, they read as top-level gits again.
+	t.Setenv("GIT_TRACE2_PARENT_SID", "")
+	return l
+}
+
+// next is the calls made since the last read, each its words joined by
+// spaces: first the fakes', then git's. The two lists aren't interleaved, so a
+// test can't tell from them whether a git command ran before a gh one.
+func (l *callLog) next(t *testing.T) []string {
+	t.Helper()
+	l.fakes.mu.Lock()
+	calls := slices.Clone(l.fakes.ran[l.tools:])
+	l.tools = len(l.fakes.ran)
+	l.fakes.mu.Unlock()
+
+	f, err := os.Open(l.trace)
+	if os.IsNotExist(err) { // no git has run yet
+		return calls
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := t.TempDir()
-	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+	defer f.Close()
+	if _, err := f.Seek(l.read, io.SeekStart); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin)
+	b, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.read += int64(len(b))
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var e struct {
+			Event, SID string
+			Argv       []string
+		}
+		// A git that git runs (git pull's fetch, say) traces as its child: its
+		// SID is its parent's, a "/", and its own. Only crew's own count.
+		if json.Unmarshal([]byte(line), &e) == nil && e.Event == "start" && !strings.Contains(e.SID, "/") {
+			calls = append(calls, strings.Join(e.Argv, " "))
+		}
+	}
+	return calls
+}
+
+// skip passes over the calls made so far, so the next read starts from here.
+func (l *callLog) skip(t *testing.T) {
+	t.Helper()
+	l.next(t)
 }
 
 // setting adds a setting, a KEY=value line, to project p's project.env.
@@ -152,6 +228,7 @@ type fakes struct {
 	wt     fakeWT
 	codex  fakeCodex
 	slept  time.Duration // the time crew waited on the tools
+	ran    []string      // every command line crew ran, its words joined by spaces
 	misses []string      // command lines no fake knows
 }
 
@@ -171,6 +248,7 @@ func newFakes(t *testing.T) *fakes {
 func (f *fakes) run(cmd *exec.Cmd) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.ran = append(f.ran, strings.Join(cmd.Args, " "))
 	stdout, stderr := writerOr(cmd.Stdout), writerOr(cmd.Stderr)
 	var known bool
 	var err error
@@ -178,7 +256,7 @@ func (f *fakes) run(cmd *exec.Cmd) error {
 	case "claude":
 		known, err = f.claude.run(cmd.Args[1:], cmd.Dir, stdout)
 	case "gh":
-		known, err = f.gh.run(cmd.Args[1:], cmd.Stdin, stdout, stderr)
+		known, err = f.gh.run(cmd.Args[1:], cmd.Dir, cmd.Stdin, stdout, stderr)
 	case "codex":
 		known, err = f.codex.run(cmd.Args[1:])
 	case "wt":
@@ -189,6 +267,14 @@ func (f *fakes) run(cmd *exec.Cmd) error {
 		return fakeExit(127)
 	}
 	return err
+}
+
+// change runs fn with the fakes locked, for a test that changes their answers
+// while crew may be asking them.
+func (f *fakes) change(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn()
 }
 
 func (f *fakes) sleep(d time.Duration) {
@@ -233,6 +319,8 @@ func match(args []string, pattern ...string) ([]string, bool) {
 // lists them, and what launching one does.
 type fakeClaude struct {
 	Jobs []fakeJob
+	// ListingFails makes `claude agents` exit non-zero.
+	ListingFails bool
 	// FailResume makes `--resume … --bg` fail as it does for a session claude
 	// can't find.
 	FailResume bool
@@ -257,6 +345,9 @@ type fakeJob struct {
 	ID, State, Status, SessionID, Name string
 	Open                               bool // its process runs: claude agents gives its pid
 	Stuck                              bool // `claude stop` leaves its process running
+	// Fields are added to its entry after those above, so one with the same
+	// name replaces theirs, as a later Claude Code might list them.
+	Fields map[string]any
 }
 
 func (c *fakeClaude) job(id string) *fakeJob {
@@ -270,6 +361,9 @@ func (c *fakeClaude) job(id string) *fakeJob {
 
 func (c *fakeClaude) run(args []string, dir string, stdout io.Writer) (bool, error) {
 	if _, ok := match(args, "agents", "--json", "--all"); ok {
+		if c.ListingFails {
+			return true, fakeExit(1)
+		}
 		return true, json.NewEncoder(stdout).Encode(c.listing())
 	}
 	if job, ok := match(args, "stop", "*"); ok {
@@ -311,6 +405,7 @@ func (c *fakeClaude) listing() []map[string]any {
 		if j.Status != "" {
 			e["status"] = j.Status
 		}
+		maps.Copy(e, j.Fields)
 		l = append(l, e)
 	}
 	return l
@@ -407,7 +502,10 @@ type fakeComment struct {
 
 // fakePR is a PR with what `gh pr view --json` reports of it.
 type fakePR struct {
-	URL, Branch    string
+	URL, Branch string
+	// Repo, when it's set, is the clone gh has to run in to find the PR: a
+	// PR named by its number alone is named within its repository.
+	Repo           string
 	State          string // OPEN, MERGED or CLOSED
 	Draft          bool
 	ReviewDecision string // APPROVED, CHANGES_REQUESTED, …
@@ -416,7 +514,7 @@ type fakePR struct {
 	Body           string // as the last `gh pr edit --body-file -` wrote it
 }
 
-func (g *fakeGH) run(args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
+func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
 	if known, err := g.runAPI(args, stdout); known {
 		return true, err
 	}
@@ -435,7 +533,7 @@ func (g *fakeGH) run(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 		case list && pr.Branch == branch[0]:
 			fmt.Fprintln(stdout, pr.URL)
 			return true, nil
-		case viewing && pr.URL == view[0]:
+		case viewing && pr.URL == view[0] && (pr.Repo == "" || pr.Repo == dir):
 			return true, json.NewEncoder(stdout).Encode(pr.fields(strings.Split(view[1], ",")))
 		case editing && pr.URL == edit[0]:
 			if g.NoEdits {
@@ -565,7 +663,7 @@ type fakeCodex struct {
 	Events []string
 	Final  string
 	Exit   int    // `codex exec` exits with this status
-	Stalls bool   // `codex exec` goes quiet after its events, until crew stops it
+	Stalls bool   // `codex exec` goes quiet after its events, until crew stops it or a minute passes
 	Prompt string // what crew put on its stdin, once it has run
 }
 
@@ -589,7 +687,12 @@ type fakeCodexRun struct {
 
 func (r *fakeCodexRun) wait() error {
 	if r.stalls {
-		<-r.stopped
+		// A minute, so a crew that never stops it fails the test instead of
+		// hanging it.
+		select {
+		case <-r.stopped:
+		case <-time.After(time.Minute):
+		}
 		return nil
 	}
 	return r.exit
@@ -620,6 +723,7 @@ func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
 func (f *fakes) start(cmd *exec.Cmd) (running, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.ran = append(f.ran, strings.Join(cmd.Args, " "))
 	if cmd.Args[0] == "codex" && len(cmd.Args) > 1 && cmd.Args[1] == "exec" {
 		return f.codex.start(cmd)
 	}
