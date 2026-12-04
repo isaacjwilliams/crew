@@ -89,7 +89,7 @@ func (c *Crew) garden(name string) error {
 	}
 	// Each run keeps its own cursor, so one failing doesn't hold back the other.
 	failed := false
-	for _, run := range []func(*Project, string) error{c.reviewCommits, c.sortMisses} {
+	for _, run := range []func(*Project, string) error{c.runGardener, c.sortMisses} {
 		if err := run(p, wt); err != nil {
 			report(err)
 			failed = true
@@ -101,18 +101,16 @@ func (c *Crew) garden(name string) error {
 	return nil
 }
 
-// reviewCommits runs the gardener over the default branch's commits since the
-// one in gardener.last, in wt, a checkout of the branch. The first run starts
-// from GARDENER_LOOKBACK.
-func (c *Crew) reviewCommits(p *Project, wt string) error {
+// runGardener runs the gardener in wt, a checkout of the default branch, over
+// the project's proposals and the branch's commits since the one in
+// gardener.last. The first run's commits start from GARDENER_LOOKBACK. With no
+// new commits it still runs, for the proposals: a task or a plan can make one
+// obsolete without a commit.
+func (c *Crew) runGardener(p *Project, wt string) error {
 	head, _ := git(wt, "rev-parse", "HEAD")
 	lastFile := filepath.Join(p.Dir, "gardener.last")
 	b, _ := os.ReadFile(lastFile)
 	last := strings.TrimRight(string(b), "\n")
-	if last == head {
-		fmt.Printf("%s: no new commits since the last run\n", p.Name)
-		return nil
-	}
 	var base string
 	if last != "" && gitOK(wt, "merge-base", "--is-ancestor", last, head) {
 		base = last
@@ -123,11 +121,12 @@ func (c *Crew) reviewCommits(p *Project, wt string) error {
 	if base != "" {
 		rng = base + ".." + head
 	}
-	count, _ := git(wt, "rev-list", "--count", rng)
-	if count == "0" {
-		os.WriteFile(lastFile, []byte(head+"\n"), 0o644)
-		fmt.Printf("%s: no commits in range\n", p.Name)
-		return nil
+	commits, doing := "none: no new commits since the last run", "no new commits; reading the proposals"
+	if count, _ := git(wt, "rev-list", "--count", rng); count != "0" {
+		commits = fmt.Sprintf("%s (%s commits on origin/%s)", rng, count, p.DefaultBranch())
+		doing = fmt.Sprintf("reviewing %s commits (%s)", count, rng)
+	} else {
+		rng = "no new commits"
 	}
 	// A cleanup proposal is a PR's worth of work, and the gardener can't read
 	// the setting itself. 0 sets no limit.
@@ -135,9 +134,9 @@ func (c *Crew) reviewCommits(p *Project, wt string) error {
 	if maxLines == "0" {
 		maxLines = "no limit"
 	}
-	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nTasks directory: %s\nProposal template: %s\nCommit range to review: %s (%s commits on origin/%s)\nMost lines a PR may change: %s\nToday's date: %s\nFollow your process and write proposals only into the proposals directory.",
-		p.Name, filepath.Join(p.Dir, "proposals"), filepath.Join(p.Dir, "tasks"), c.path("templates/proposal.md"), rng, count, p.DefaultBranch(), maxLines, time.Now().Format("2006-01-02"))
-	if err := c.runAgent(p, wt, "gardener", fmt.Sprintf("reviewing %s commits (%s)", count, rng), prompt); err != nil {
+	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nTasks directory: %s\nProposal template: %s\nCommit range to review: %s\nMost lines a PR may change: %s\nToday's date: %s\nFollow your process and write proposals only into the proposals directory.",
+		p.Name, filepath.Join(p.Dir, "proposals"), filepath.Join(p.Dir, "tasks"), c.path("templates/proposal.md"), commits, maxLines, time.Now().Format("2006-01-02"))
+	if err := c.runAgent(p, wt, "gardener", doing, prompt); err != nil {
 		return err
 	}
 	return c.advance(lastFile, head, "gardener "+p.Name+" ("+rng+")")

@@ -20,6 +20,8 @@ The project's memory is loaded for you at session start: durable facts about the
 
 Your working directory is a detached checkout of the default branch. The prompt tells you the project slug, the proposals directory, the commit range to review, the most lines a PR may change, and today's date.
 
+The commit range is `none` when nothing has merged since your last run. Then there's nothing to propose from: skip steps 1, 2, 4 and 5, and do the rest.
+
 ## Process
 
 1. **Survey the range.**

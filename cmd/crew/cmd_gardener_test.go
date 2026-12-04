@@ -131,7 +131,7 @@ func TestRunAgentKeepsTheSessionsOutputInItsLog(t *testing.T) {
 
 // The gardener's prompt gives it the most lines a PR may change, which it
 // can't read itself, so it keeps each cleanup proposal to one PR's worth.
-func TestReviewCommitsTellsTheGardenerTheMostLinesAPRMayChange(t *testing.T) {
+func TestRunGardenerTellsItTheMostLinesAPRMayChange(t *testing.T) {
 	for setting, want := range map[string]string{"": "1000", "MAX_PR_LINES=400": "400", "MAX_PR_LINES=0": "no limit"} {
 		f := newTestCrew(t, "git")
 		writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
@@ -145,7 +145,7 @@ func TestReviewCommitsTellsTheGardenerTheMostLinesAPRMayChange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.reviewCommits(p, f.repo); err != nil {
+		if err := f.runGardener(p, f.repo); err != nil {
 			t.Fatal(err)
 		}
 		run := f.fakes.claude.Prints
@@ -155,8 +155,9 @@ func TestReviewCommitsTellsTheGardenerTheMostLinesAPRMayChange(t *testing.T) {
 	}
 }
 
-// With no commits since its last run, the gardener has no range to review.
-func TestReviewCommitsWithNoNewCommits(t *testing.T) {
+// With no commits since its last run, the gardener still runs, for the
+// proposals, and its prompt says there's no range to review.
+func TestRunGardenerWithNoNewCommits(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
 	if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
@@ -170,15 +171,16 @@ func TestReviewCommitsWithNoNewCommits(t *testing.T) {
 	writeFile(t, f.Crew, head+"\n", "projects", "p", "gardener.last")
 
 	printed := watchTerminal(t)
-	err = f.reviewCommits(p, f.repo)
+	err = f.runGardener(p, f.repo)
 	out := printed()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "p: no new commits since the last run\n"; out != want {
-		t.Errorf("crew gardener printed %q, want %q", out, want)
+	if want := "p: no new commits; reading the proposals — log: "; !strings.HasPrefix(out, want) {
+		t.Errorf("crew gardener printed %q, want it to start %q", out, want)
 	}
-	if run := f.fakes.claude.Prints; len(run) != 0 {
-		t.Errorf("claude ran %q; want no gardener session", run)
+	run := f.fakes.claude.Prints
+	if len(run) != 1 || flagValue(run[0], "--agent") != "gardener" || !strings.Contains(run[0][len(run[0])-1], "\nCommit range to review: none: no new commits since the last run\n") {
+		t.Errorf("claude ran %q; want one gardener session, told there's no range to review", run)
 	}
 }
