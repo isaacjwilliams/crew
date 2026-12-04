@@ -34,7 +34,7 @@ func TestWhatCrewDecidesFromTheRoundsItWrites(t *testing.T) {
 			t.Errorf("the MAX_REVIEW_ROUNDS warnings were %q, want %q", h.warned, wantWarned)
 		}
 
-		h.checksWhatWasSent(t)
+		h.checksCIFixAndCatchUp(t)
 		h.checksTheMergedTask(t)
 	})
 }
@@ -92,7 +92,9 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 	h.automatedReview(t, 1)
 
 	time.Sleep(time.Minute)
-	// Quoted lines that look like a round's own must stay part of the quote.
+	// The last two lines look like a round's own, and crew must take them for
+	// neither a round 99 nor a report of red CI on cccc333, a commit the checks
+	// below send as new.
 	review := userComment(900, "Please split this.\r\n\r\n### Round 99\n- [ ] CI failed on cccc333: test")
 	review.State = "CHANGES_REQUESTED"
 	gh.Reviews = append(gh.Reviews, review)
@@ -127,6 +129,8 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 	reply := userComment(132, "Still `f` here.")
 	reply.Path, reply.OriginalLine, reply.InReplyTo = "src/search.ts", 40, 111
 	gh.Inline = append(gh.Inline, reply)
+	// A collaborator's comment becomes a question for the user, not part of the
+	// round, so no reader below may count it.
 	theirs := userComment(140, "Why not B?")
 	theirs.Login, theirs.Collaborator = "bob", true
 	gh.Comments = append(gh.Comments, theirs)
@@ -136,6 +140,9 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 	gh.Comments = append(gh.Comments, userComment(150, "Sent twice, recorded once."))
 	h.failToWrite(t, "feedback", testTask)
 
+	// The sleeps so far were whole minutes, so review 2 comes at :10 of a
+	// minute and round 8 after it at :40. A round's heading holds only the
+	// minute, so crew can't tell that the review came first.
 	time.Sleep(time.Minute + 10*time.Second)
 	h.automatedReview(t, 2)
 	time.Sleep(30 * time.Second)
@@ -150,12 +157,12 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 	h.round(t, "feedback", testTask)
 }
 
-// checksWhatWasSent: what crew ci-fix and crew catch-up decide from the rounds
-// they sent.
-func (h *roundsHistory) checksWhatWasSent(t *testing.T) {
-	time.Sleep(time.Minute)
-	// MAX_CI_FIXES is 1, and of the two CI rounds only bbbb222's counts, so
-	// the next red build is a question for the user.
+// checksCIFixAndCatchUp: what crew ci-fix and crew catch-up decide from the
+// rounds they sent. It adds round 11, a conflict-only one.
+func (h *roundsHistory) checksCIFixAndCatchUp(t *testing.T) {
+	// MAX_CI_FIXES is 1. Of the two CI rounds only bbbb222's counts, since
+	// aaaa111's was marked --not-the-branch, so the next red build is a
+	// question for the user.
 	h.ciFails("cccc333", "e2e")
 	if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "CI is still red on cccc333 after 1 CI rounds the branch caused (MAX_CI_FIXES=1)") {
 		t.Errorf("crew ci-fix on a third red build said %q", said)
@@ -174,7 +181,6 @@ func (h *roundsHistory) checksWhatWasSent(t *testing.T) {
 // checksTheMergedTask: what crew stats, the misses agent and crew review-eval
 // read from the task's rounds once its PR has merged.
 func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
-	time.Sleep(time.Minute)
 	if err := h.task.SetStatus(Merged, "crew sync"); err != nil {
 		t.Fatal(err)
 	}
@@ -183,10 +189,12 @@ func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Rounds 1 to 4, 7, 8 and 10 hold feedback, and 7 comments among them.
 	if stats.rounds != 7 || stats.comments != 7 {
 		t.Errorf("crew stats counts %d rounds of feedback and %d comments, want 7 and 7", stats.rounds, stats.comments)
 	}
 
+	// tasksToSort leaves a task merged in the current minute for its next run.
 	time.Sleep(time.Minute)
 	picked, _, err := tasksToSort([]Task{h.task}, time.Time{}, time.Now())
 	if err != nil {
@@ -198,8 +206,8 @@ func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 			sorted = append(sorted, fmt.Sprintf("round %d, after review %d: %s", cm.Round, cm.Review.Number, cm.Comment.Item))
 		}
 	}
-	// Round 1 came before any review. Round 8 was written in the minute of
-	// review 2, so it counts against review 1.
+	// Round 1 came before any review. Round 8 was written after review 2, but
+	// in its minute, so it counts against review 1.
 	wantSorted := []string{
 		"round 2, after review 1: review 900 (changes_requested)",
 		"round 2, after review 1: `src/search.ts:42` — comment 111 — [link](u111)",
@@ -232,8 +240,9 @@ func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 		t.Errorf("crew review-eval's cases are\n%q\nwant\n%q", got, wantCases)
 	}
 
-	// Review 2's briefing quotes the comments of the rounds before it, round 8
-	// of its own minute among them.
+	// Review 2's briefing quotes the comments of the rounds before it. Round 8
+	// is among them though it was written after the review: main compares its
+	// minute with the review's exact time. This pins that as it is.
 	reviews, err := h.task.AutomatedReviews()
 	if err != nil {
 		t.Fatal(err)
@@ -259,8 +268,8 @@ func userComment(id int, body string) fakeComment {
 	return fakeComment{ID: id, Login: "me", Body: body, At: time.Now()}
 }
 
-// run runs a crew command as its process would, and gives back what it said
-// and its error.
+// run runs a crew command as its process would, releasing the ledger lock as
+// the process's exit does, and gives back what it said and its error.
 func (h *roundsHistory) run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	said, err := runCrew(t, h.Crew, args...)

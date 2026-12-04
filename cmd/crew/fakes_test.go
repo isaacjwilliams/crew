@@ -415,7 +415,8 @@ type fakeComment struct {
 	Line, OriginalLine, InReplyTo int
 }
 
-// json is the comment as the REST API gives it.
+// json is the comment as the REST API gives it, with u<id> for its link. One
+// with a State is a review, which has a submitted_at too.
 func (c fakeComment) json() map[string]any {
 	association := "NONE"
 	if c.Collaborator {
@@ -567,7 +568,7 @@ func (g *fakeGH) runAPI(args []string, stdout io.Writer) (bool, error) {
 			list = g.Reviews
 		case strings.Contains(endpoint, "/pulls/") && strings.HasSuffix(endpoint, "/comments"):
 			list = g.Inline
-		case strings.HasSuffix(endpoint, "/comments"):
+		case strings.HasSuffix(endpoint, "/comments"): // the conversation's
 			list = g.Comments
 		default:
 			return false, nil
