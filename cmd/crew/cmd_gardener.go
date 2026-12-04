@@ -122,15 +122,19 @@ func (c *Crew) runGardener(p *Project, wt string) error {
 	if base != "" {
 		rng = base + ".." + head
 	}
-	commits, doing := "none: no new commits since the last run", "no new commits; reading the proposals"
-	if count, _ := git(wt, "rev-list", "--count", rng); count != "0" {
-		commits = fmt.Sprintf("%s (%s commits on origin/%s)", rng, count, p.DefaultBranch())
-		doing = fmt.Sprintf("reviewing %s commits (%s)", count, rng)
-	} else if !slices.ContainsFunc(c.files("proposals", p.Name), func(f string) bool { return (Doc{f}).Get("status") == "open" }) {
+	// The count is 0 when nothing has merged since gardener.last, and when
+	// nothing merged in the first run's lookback.
+	count, _ := git(wt, "rev-list", "--count", rng)
+	isOpen := func(f string) bool { return (Doc{f}).Get("status") == "open" }
+	if count == "0" && !slices.ContainsFunc(c.files("proposals", p.Name), isOpen) {
 		fmt.Printf("%s: no new commits and no open proposals\n", p.Name)
 		return nil
-	} else {
-		rng = "no new commits"
+	}
+	promptRange, activity, commitNote := "none: no new commits since the last run", "no new commits; reading the proposals", "no new commits"
+	if count != "0" {
+		promptRange = fmt.Sprintf("%s (%s commits on origin/%s)", rng, count, p.DefaultBranch())
+		activity = fmt.Sprintf("reviewing %s commits (%s)", count, rng)
+		commitNote = rng
 	}
 	// A cleanup proposal is a PR's worth of work, and the gardener can't read
 	// the setting itself. 0 sets no limit.
@@ -139,11 +143,11 @@ func (c *Crew) runGardener(p *Project, wt string) error {
 		maxLines = "no limit"
 	}
 	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nTasks directory: %s\nProposal template: %s\nCommit range to review: %s\nMost lines a PR may change: %s\nToday's date: %s\nFollow your process and write proposals only into the proposals directory.",
-		p.Name, filepath.Join(p.Dir, "proposals"), filepath.Join(p.Dir, "tasks"), c.path("templates/proposal.md"), commits, maxLines, time.Now().Format("2006-01-02"))
-	if err := c.runAgent(p, wt, "gardener", doing, prompt); err != nil {
+		p.Name, filepath.Join(p.Dir, "proposals"), filepath.Join(p.Dir, "tasks"), c.path("templates/proposal.md"), promptRange, maxLines, time.Now().Format("2006-01-02"))
+	if err := c.runAgent(p, wt, "gardener", activity, prompt); err != nil {
 		return err
 	}
-	return c.advance(lastFile, head, "gardener "+p.Name+" ("+rng+")")
+	return c.advance(lastFile, head, "gardener "+p.Name+" ("+commitNote+")")
 }
 
 // sortMisses runs the misses agent over the project's tasks merged after

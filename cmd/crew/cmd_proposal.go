@@ -143,9 +143,9 @@ func cmdProposals(c *Crew, args []string) error {
 		// The pair is the lead's to settle, so it shows while this one is listed,
 		// with how the other stands.
 		if dup, ok := (Proposal{d}).DuplicateOf(); ok {
-			st := dup.Get("status")
-			if !isFile(dup.Path) {
-				st = "no such proposal"
+			st := "no such proposal"
+			if isFile(dup.Path) {
+				st = dup.Get("status")
 			}
 			fmt.Printf("%45sduplicate of: %s (%s)\n", "", dup.ID(), st)
 		}

@@ -80,12 +80,15 @@ func (p Proposal) Nits() ([]Proposal, error) {
 }
 
 // DuplicateOf is the proposal the gardener judged this one repeats, which its
-// duplicate_of key names: a proposal beside it. ok is false when the key is
-// empty. The gardener writes the key as agents/gardener.md says, and
+// duplicate_of key names: a proposal beside it, which may since have been
+// removed. ok is false when the key is empty. The gardener writes the key as agents/gardener.md says, and
 // TestProposalsReadWhatTheGardenerWrites checks the two agree.
 func (p Proposal) DuplicateOf() (dup Proposal, ok bool) {
 	id := p.Get("duplicate_of")
-	return Proposal{Doc{filepath.Join(filepath.Dir(p.Path), id+".md")}}, id != ""
+	if id == "" {
+		return Proposal{}, false
+	}
+	return Proposal{Doc{filepath.Join(filepath.Dir(p.Path), id+".md")}}, true
 }
 
 // promotable is whether the proposal's work is still to be taken up: it's open
