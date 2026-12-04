@@ -4,43 +4,75 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 )
 
-func TestReviewComments(t *testing.T) {
-	// Round 2 has one conversation comment, with a CI line quoted in it.
-	if n := (Task{docWith(t, reportsTask)}).ReviewComments(); n != 1 {
-		t.Errorf("ReviewComments = %d, want 1", n)
+// localTime is s, a local time to the minute ("2026-11-10 10:00") or to the
+// second ("2026-11-10 10:00:30").
+func localTime(t *testing.T, s string) time.Time {
+	t.Helper()
+	layout := logTime
+	if len(s) == len(time.DateTime) {
+		layout = time.DateTime
 	}
-	// A review summary, an inline comment and a conversation comment, each
-	// with a quote; the CI line and the request for a review aren't comments.
-	round := "## Review rounds\n### Round 1 — 2026-11-11 10:00 (PR #12)\n\n- [x] CI failed on aaa1111: test\n\n" +
-		"**Review summaries**\n- [x] review 7 (changes_requested)\n  > - [ ] comment 8 — [link](u8)\n\n" +
-		"**Inline comments**\n- [ ] `a.go:3` — comment 9 (in thread 4) — [link](u9)\n  > why?\n\n" +
-		"**Conversation comments**\n- [x] comment 10 — [link](u10)\n  > ok\n\n" +
-		"- [ ] Automated review requested (comment 11)\n\n## Log\n"
-	if n := (Task{docWith(t, round)}).ReviewComments(); n != 3 {
-		t.Errorf("ReviewComments = %d, want 3", n)
+	at, err := time.ParseInLocation(layout, s, time.Local)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return at
+}
+
+// A testRound is a round crew feedback records at a local time (localTime).
+type testRound struct {
+	at string
+	Round
+}
+
+// recordRounds records the rounds on the task, and writes their text, as crew
+// feedback does, and returns it.
+func recordRounds(t *testing.T, task Task, rounds ...testRound) Task {
+	t.Helper()
+	for _, r := range rounds {
+		if r.PR == "" {
+			r.PR = "12"
+		}
+		recordedRound(t, task, "crew feedback", r.at, r.Round)
+	}
+	return task
+}
+
+// convo is a conversation comment, with its ID and text.
+func convo(id, text string) PRComment {
+	return PRComment{Kind: convoComment, ID: id, URL: "u" + id, Text: text}
 }
 
 func TestReviewRounds(t *testing.T) {
-	rounds := commentedTask(t).ReviewRounds()
 	var got []string
+	rounds, err := commentedTask(t).ReviewRounds()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, r := range rounds {
-		line := fmt.Sprintf("%d %s:", r.Number, r.At.Format(logTime))
+		line := fmt.Sprintf("%d %s, feedback %v:", r.Number, r.At.Format(logTime), r.Feedback())
 		for _, cm := range r.Comments {
-			line += fmt.Sprintf(" [%s: %q]", cm.Item, cm.Text)
+			line += fmt.Sprintf(" [%s: %q]", cm.name(), cm.Text)
 		}
 		got = append(got, line)
 	}
 	want := []string{
-		`1 2026-11-10 10:00: [comment 5 — [link](u5): "too early"]`,
-		"2 2026-11-10 13:00:",
-		`3 2026-11-10 14:00: [review 7 (changes_requested): "Two things.\n- [ ] not an item"] [` + "`a.go:3`" + ` — comment 9 — [link](u9): "why?"]`,
-		`4 2026-11-11 10:00: [comment 12 — [link](u12): "ok"]`,
-		`5 0001-01-01 00:00: [comment 13 — [link](u13): "when?"]`, // a heading with no time
+		`1 2026-11-10 10:00, feedback true: [comment 5: "too early"]`,
+		"2 2026-11-10 13:00, feedback false:",
+		`3 2026-11-10 14:00, feedback true: [review 7: "Two things.\n- [ ] not an item"] [comment 9: "why?"]`,
+		`4 2026-11-11 10:00, feedback true: [comment 12: "ok"]`,
+		`5 2026-11-11 11:00, feedback true:`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("ReviewRounds =\n%q\nwant\n%q", got, want)
+	}
+	if n, err := commentedTask(t).FeedbackRounds(); n != 4 || err != nil {
+		t.Errorf("FeedbackRounds = %d, %v; want 4", n, err)
+	}
+	if rounds, err := learnTask(t, sampleTask).ReviewRounds(); rounds != nil || err != nil {
+		t.Errorf("a task without review rounds: %v, %v", rounds, err)
 	}
 }

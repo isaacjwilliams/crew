@@ -385,10 +385,7 @@ func TestSkillRecordsAReview(t *testing.T) {
 	}}, -1)
 	recordAsSkill(t, f.Crew, skillReview{2, c[2], c[3], c[0], nil}, -1)
 	// A round after the reviews, and a rewrite of the branch's last commit.
-	doc := strings.Replace(contents(t, task.Doc), "## Log\n", "## Review rounds\n### Round 1 — 2099-01-01 10:00 (PR #1)\n\n- [ ] comment 5 — [link](u5)\n  > Why?\n\n## Log\n", 1)
-	if err := os.WriteFile(task.Path, []byte(doc), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	recordRounds(t, task, testRound{"2099-01-01 10:00", Round{Number: 1, PR: "1", Comments: []PRComment{convo("5", "Why?")}}})
 	gitRepo{t, f.worktree()}.git("reset", "-q", "--hard", c[2])
 
 	reviews := recordedOf(t, task)
@@ -403,7 +400,10 @@ func TestSkillRecordsAReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	comments := task.CommentsAfterReview(reviews)
+	comments, err := task.CommentsAfterReview(reviews)
+	if err != nil {
+		t.Fatal(err)
+	}
 	newest := reviews[len(reviews)-1]
 	var after []string
 	for _, cm := range comments {

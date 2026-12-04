@@ -508,11 +508,18 @@ func isReviewRequest(cm ghComment) bool {
 
 // warnManyRounds warns once a task has had more than MAX_REVIEW_ROUNDS rounds of
 // the user's feedback. Rounds that only report red CI or a conflict don't count.
+// When it can't count them, before crew migrate say, it says so instead.
 func (c *Crew) warnManyRounds(p *Project, t Task) {
-	if max, err := intSetting(p.Settings, "MAX_REVIEW_ROUNDS"); err == nil {
-		if n := t.FeedbackRounds(); n > max {
-			c.warn("%s has had %d rounds of review (MAX_REVIEW_ROUNDS=%d); consider whether the plan needs a rethink", t.ID(), n, max)
-		}
+	max, err := intSetting(p.Settings, "MAX_REVIEW_ROUNDS")
+	if err != nil {
+		return
+	}
+	n, err := t.FeedbackRounds()
+	switch {
+	case err != nil:
+		c.warn("can't count %s's rounds of review against MAX_REVIEW_ROUNDS: %v", t.ID(), err)
+	case n > max:
+		c.warn("%s has had %d rounds of review (MAX_REVIEW_ROUNDS=%d); consider whether the plan needs a rethink", t.ID(), n, max)
 	}
 }
 

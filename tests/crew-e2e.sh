@@ -81,6 +81,12 @@ review() {
   fork=$(git -C "${repo:-.}" merge-base "origin/$base" "refs/heads/$b"); head=$(git -C "${repo:-.}" rev-parse "refs/heads/$b")
   crew automated-review "$1" "$2" "$fork..$head" --fork "$fork" --reviewers claude --findings 0 >/dev/null
 }
+# round_at TASK-FILE "YYYY-MM-DD HH:MM" N ROUND: records review round N of PR #9, as crew feedback would have at that
+# time, holding what the JSON object ROUND gives (comments, red_ci, …). The fixture writes the round's text itself.
+round_at() {
+  jq -nc --arg id "$(printf '%s' "$*" | sha1sum | cut -c1-8)" --arg at "$(date -d "$2" -Iseconds)" --argjson n "$3" --argjson r "$4" \
+    '{id: $id, at: $at, by: "crew feedback", round: ({number: $n, pr: "9"} + $r)}' >>"${1%.md}.records.jsonl"
+}
 clear_review() { local f=${1%.md}.records.jsonl; jq -c 'select(has("automated_review") | not)' "$f" >"$f.new" && mv "$f.new" "$f"; }   # task-file: takes out its reviews
 # review_at TASK-FILE "YYYY-MM-DD HH:MM" N K [FORK..HEAD]: records automated review N, by the Claude reviewer, as crew
 # automated-review would have at that time, for a task with no branch to read: with K findings, which crew finding
@@ -3466,6 +3472,7 @@ for t in 001-stats-one 002-stats-two 003-stats-old 004-stats-cause 005-stats-fix
   sed -e 's/^status: .*/status: merged/' -e 's/^kind: .*/kind: build/' "$L/templates/task.md" >"$SP/tasks/$t.md"
 done
 sed -i -e '/^## Review rounds$/a ### Round 1 — 2026-11-06 13:00 (PR #3)\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it' "$SP/tasks/001-stats-one.md"
+round_at "$SP/tasks/001-stats-one.md" "2026-11-06 13:00" 1 '{"comments": [{"kind": "comment", "id": "5", "url": "u5", "text": "rename it"}]}'
 sed -i 's/^risk:$/risk: low/' "$SP/tasks/001-stats-one.md" "$SP/tasks/004-stats-cause.md" "$SP/tasks/005-stats-fix.md"
 sed -i -e 's/^risk:$/risk: medium/' -e 's|^pr:$|pr: https://github.com/o/stats/pull/35|' "$SP/tasks/002-stats-two.md"
 sed -i -e 's/^kind: .*/kind: fix/' -e 's/^fixes:$/fixes: 004-stats-cause/' -e 's/^missed_by:$/missed_by: tests/' "$SP/tasks/005-stats-fix.md"
@@ -3553,14 +3560,17 @@ check "costs refuses a date it can't read, and a last day before the first" \
 # one but merged before the cursor.
 MT=$PD/tasks
 for t in 090-misses-one 091-misses-ci 092-misses-old; do sed 's/^status: .*/status: merged/' "$L/templates/task.md" >"$MT/$t.md"; done
-review_then_round() {  # file day: a review at 11:00 that day, then a round at 13:00 with the lines that follow
-  local f=$1 day=$2; shift 2
+review_then_round() {  # file day round lines: a review at 11:00 that day, then the round at 13:00, recorded and written as the lines that follow
+  local f=$1 day=$2 round=$3; shift 3
   review_at "$f" "$day 11:00" 1 0
+  round_at "$f" "$day 13:00" 1 "$round"
   sed -i -e "/^## Review rounds\$/a ### Round 1 — $day 13:00 (PR #9)\\n$*" "$f"
 }
-review_then_round "$MT/090-misses-one.md" 2026-11-06 '**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > name it for the domain'
-review_then_round "$MT/091-misses-ci.md" 2026-11-07 '- [x] CI failed on aaa1111: test'
-review_then_round "$MT/092-misses-old.md" 2026-11-04 '**Conversation comments**\n- [x] comment 6 — [link](u6)\n  > too late'
+review_then_round "$MT/090-misses-one.md" 2026-11-06 '{"comments": [{"kind": "comment", "id": "5", "url": "u5", "text": "name it for the domain"}]}' \
+  '**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > name it for the domain'
+review_then_round "$MT/091-misses-ci.md" 2026-11-07 '{"red_ci": {"head": "aaa1111", "checks": ["test"]}}' '- [x] CI failed on aaa1111: test'
+review_then_round "$MT/092-misses-old.md" 2026-11-04 '{"comments": [{"kind": "comment", "id": "6", "url": "u6", "text": "too late"}]}' \
+  '**Conversation comments**\n- [x] comment 6 — [link](u6)\n  > too late'
 status_at "$MT/090-misses-one.md" "2026-11-06 16:00" merged
 status_at "$MT/091-misses-ci.md" "2026-11-07 16:00" merged
 status_at "$MT/092-misses-old.md" "2026-11-04 16:00" merged
@@ -3572,8 +3582,8 @@ out=$(crew gardener --project "$PJ" 2>&1); st=$?
 call=$(tail -n +$((n + 1)) "$HOME/claude-calls.log")
 check "with no new commits, crew gardener still runs the gardener, for the proposals, and the misses agent, with the gardener's settings" \
   '((st == 0)) && [[ $out == *"$PJ: no new commits; reading the proposals"*"$PJ: sorting your comments on 1 merged task(s)"* && $call == *"--agent gardener "*"--agent misses "* && $(given_settings) == "$(jq -c . "$L/config/gardener-settings.json")" ]]'
-check "it passes the task merged after misses.last with a comment after a review, with that comment, and no other task" \
-  '[[ $call == *"- $MT/090-misses-one.md"$'"'"'\n'"'"'"  - round 1, after automated review 1: comment 5 — [link](u5)"* && $call != *091-misses-ci* && $call != *092-misses-old* ]]'
+check "it passes the task merged after misses.last with a comment after a review, named as its round's line names it, and no other task" \
+  '[[ $call == *"- $MT/090-misses-one.md"$'"'"'\n'"'"'"  - round 1, after automated review 1: comment 5"$'"'"'\n'"'"'"Follow your process"* && $call != *091-misses-ci* && $call != *092-misses-old* ]]'
 check "it records the newest merge time it read in misses.last, and commits" \
   '[[ $(date -d "$(cat "$PD/misses.last")" +%s) == $(date -d "2026-11-06 16:00" +%s) && $(git -C "$L" log -1 --format=%s) == "misses $PJ (1 tasks)" && -z $(git -C "$L" status --porcelain -- projects) ]]'
 n=$(wc -l <"$HOME/claude-calls.log")
@@ -3582,7 +3592,8 @@ check "a second run with nothing new starts no misses agent" \
   '[[ $out == *"$PJ: no newly merged tasks with your comments after automated review"* && $(since "$n") != *"--agent misses "* ]]'
 # The gardener fails on a new commit; the misses agent still runs and records its own progress.
 sed 's/^status: .*/status: merged/' "$L/templates/task.md" >"$MT/093-misses-two.md"
-review_then_round "$MT/093-misses-two.md" 2026-11-08 '**Conversation comments**\n- [x] comment 7 — [link](u7)\n  > split this'
+review_then_round "$MT/093-misses-two.md" 2026-11-08 '{"comments": [{"kind": "comment", "id": "7", "url": "u7", "text": "split this"}]}' \
+  '**Conversation comments**\n- [x] comment 7 — [link](u7)\n  > split this'
 status_at "$MT/093-misses-two.md" "2026-11-08 16:00" merged
 crew commit "misses fixture" >/dev/null
 (cd "$SB/webapp" && git commit -q --allow-empty -m "more" && git push -q)
@@ -3608,7 +3619,9 @@ sed -e 's/^status: .*/status: merged/' -e "s/^project: .*/project: $PJ/" -e 's/^
   -e '/^## Goal$/a > Make it fast' \
   -e '/^## Review rounds$/a ### Round 1 — 2026-11-10 09:00 (PR #77)\n\n**Conversation comments**\n- [x] comment 3 — [link](u3)\n  > an earlier wish\n\n### Round 2 — 2026-11-10 13:00 (PR #77)\n\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > b.go has no test\n\n**Inline comments**\n- [x] `a.go:1` — comment 6 — [link](u6)\n  > why is a.go here?' \
   "$L/templates/task.md" >"$ET"
+round_at "$ET" "2026-11-10 09:00" 1 '{"comments": [{"kind": "comment", "id": "3", "url": "u3", "text": "an earlier wish"}]}'
 review_at "$ET" "2026-11-10 10:00" 1 0 "$EF..$EH"
+round_at "$ET" "2026-11-10 13:00" 2 '{"comments": [{"kind": "comment", "id": "5", "url": "u5", "text": "b.go has no test"}, {"kind": "inline comment", "id": "6", "path": "a.go", "line": 1, "url": "u6", "text": "why is a.go here?"}]}'
 sed -e 's/^status: .*/status: merged/' -e "s/^project: .*/project: $PJ/" -e 's/^kind: .*/kind: fix/' -e 's/^fixes:.*/fixes: 095-eval-one/' -e 's/^title: .*/title: Fix the b race/' "$L/templates/task.md" >"$EX"
 crew commit "review eval fixtures" >/dev/null
 EW=$(crew config WORK_ROOT --project "$PJ")/$PJ/_eval

@@ -178,9 +178,13 @@ func evalCases(tasks []Task) ([]evalCase, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", t.ID(), err)
 		}
-		for _, cm := range t.CommentsAfterReview(reviews) {
+		comments, err := t.CommentsAfterReview(reviews)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", t.ID(), err)
+		}
+		for _, cm := range comments {
 			if cm.Review.Head != "" {
-				id := fmt.Sprintf("%s/round-%d/%s", t.ID(), cm.Round, caseCommentID(cm.Comment.Item))
+				id := fmt.Sprintf("%s/round-%d/%s", t.ID(), cm.Round, strings.Replace(cm.Comment.name(), " ", "-", 1))
 				cases = append(cases, evalCase{id, t, cm.Review, commentMiss(cm.Comment)})
 			}
 		}
@@ -194,28 +198,12 @@ func evalCases(tasks []Task) ([]evalCase, error) {
 	return cases, nil
 }
 
-// caseCommentID names a comment by its kind and GitHub ID, from its item in a
-// review round: "review 7 (changes_requested)" is review-7, and "comment 10 —
-// …" and "`a.go:3` — comment 9 — …" are comment-10 and comment-9.
-func caseCommentID(item string) string {
-	if rest, ok := strings.CutPrefix(item, "review "); ok {
-		n, _, _ := strings.Cut(rest, " ")
-		return "review-" + n
-	}
-	rest, ok := strings.CutPrefix(item, "comment ")
-	if !ok {
-		_, rest, _ = strings.Cut(item, " — comment ")
-	}
-	n, _, _ := strings.Cut(rest, " ")
-	return "comment-" + n
-}
-
 // commentMiss is a comment as the judge reads it: its text, after the place
 // it's about for an inline comment ("On `a.go:3`: why?"), since a short inline
 // comment means little without it.
-func commentMiss(cm RoundComment) string {
-	if where, _, ok := strings.Cut(cm.Item, " — comment "); ok && !strings.HasPrefix(cm.Item, "comment ") {
-		return "On " + where + ": " + cm.Text
+func commentMiss(cm PRComment) string {
+	if cm.Kind == inlineComment {
+		return "On " + place(cm.Path, cm.Line) + ": " + cm.Text
 	}
 	return cm.Text
 }
@@ -277,19 +265,23 @@ func userWordsBefore(t Task, r AutomatedReview) ([]string, error) {
 	if len(decisions) > 0 {
 		stated = append(stated, "### The user's decisions\n\n"+strings.Join(decisions, "\n"))
 	}
-	var rounds []string
-	for _, round := range t.ReviewRounds() {
-		if round.At.IsZero() || !round.At.Before(r.At) || len(round.Comments) == 0 {
+	rounds, err := t.ReviewRounds()
+	if err != nil {
+		return nil, fmt.Errorf("can't read the review rounds of %s: %w", t.ID(), err)
+	}
+	var said []string
+	for _, round := range rounds {
+		if !round.At.Before(r.At) || len(round.Comments) == 0 {
 			continue
 		}
 		var quotes []string
 		for _, cm := range round.Comments {
 			quotes = append(quotes, "> "+strings.ReplaceAll(cm.Text, "\n", "\n> "))
 		}
-		rounds = append(rounds, fmt.Sprintf("#### Round %d\n\n%s", round.Number, strings.Join(quotes, "\n\n")))
+		said = append(said, fmt.Sprintf("#### Round %d\n\n%s", round.Number, strings.Join(quotes, "\n\n")))
 	}
-	if len(rounds) > 0 {
-		stated = append(stated, "### The user's review comments\n\n"+strings.Join(rounds, "\n\n"))
+	if len(said) > 0 {
+		stated = append(stated, "### The user's review comments\n\n"+strings.Join(said, "\n\n"))
 	}
 	return stated, nil
 }

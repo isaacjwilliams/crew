@@ -145,14 +145,17 @@ func TestStatsOfReview(t *testing.T) {
 	// reviewedReviews (reviews_and_rounds_test.go): four reviews, clean from the
 	// third, and a fifth that repeats two findings still left for the user, one
 	// of them disputed, with one review round of two comments.
-	round := "## Review rounds\n### Round 1 — 2026-11-10 16:00 (PR #12)\n\n" +
-		"**Review summaries**\n- [x] review 7 (commented)\n  > see inline\n\n" +
-		"**Inline comments**\n- [x] `a.go:3` — comment 9 — [link](u9)\n  > why?\n\n## Log\n"
+	roundTask := func() Task {
+		return recordRounds(t, learnTask(t, "## Log\n"), testRound{"2026-11-10 16:00", Round{Number: 1, Comments: []PRComment{
+			{Kind: reviewSummary, ID: "7", State: "commented", Text: "see inline"},
+			{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, URL: "u9", Text: "why?"},
+		}}})
+	}
 	reviews := append(slices.Clone(reviewedReviews), testReview{"2026-11-12 09:00", nil, []testFinding{
 		{Finding{Severity: SeverityMustFix, Title: "h"}, "left for the user: still open from review 3", ""},
 		{Finding{Severity: SeverityDisputed, Title: "g"}, "left for the user: still open from review 3", ""},
 	}})
-	s, _ := statsOf(recordReviews(t, learnTask(t, round), reviews...), history{})
+	s, _ := statsOf(recordReviews(t, roundTask(), reviews...), history{})
 	got := []int{s.rounds, s.comments, s.reviews, s.cleanAfter, s.fixed, s.setAside, s.leftForUser}
 	if want := []int{1, 2, 5, 3, 2, 2, 3}; !slices.Equal(got, want) {
 		t.Errorf("rounds, comments, reviews, clean after, fixed, set aside, left for the user = %v, want %v", got, want)
@@ -175,7 +178,7 @@ func TestStatsOfReview(t *testing.T) {
 	if n != 5 {
 		t.Fatalf("decided %d findings, want 5", n)
 	}
-	s, _ = statsOf(recordReviews(t, learnTask(t, round), decided...), history{})
+	s, _ = statsOf(recordReviews(t, roundTask(), decided...), history{})
 	got = []int{s.rounds, s.comments, s.reviews, s.cleanAfter, s.fixed, s.setAside, s.leftForUser}
 	if want := []int{1, 2, 5, 3, 2, 2, 3}; !slices.Equal(got, want) {
 		t.Errorf("with the findings decided: rounds, comments, reviews, clean after, fixed, set aside, left for the user = %v, want %v", got, want)
@@ -253,6 +256,9 @@ func migrateFromText(t *testing.T, task Task) {
 	}
 	if _, err := migrateReviews(task, time.Now()); err != nil {
 		t.Fatal(err)
+	}
+	if _, cantRecord, err := migrateRounds(task); cantRecord != nil || err != nil {
+		t.Fatalf("migrateRounds = %q, %v; want the task's rounds recorded", cantRecord, err)
 	}
 }
 

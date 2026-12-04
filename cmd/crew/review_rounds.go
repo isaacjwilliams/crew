@@ -1,69 +1,46 @@
 package main
 
-// A task's review rounds, as its ## Review rounds records them, and the user's
-// comments in them.
+// A task's review rounds, as their records hold them, and the user's comments
+// in them. crew never reads them back from their text under ## Review rounds:
+// that's what the worker reads, and ticks as it goes.
 
-import (
-	"strings"
-	"time"
-)
+import "time"
 
-// A review round: its number, when crew recorded it, and the user's comments
-// in it.
+// A ReviewRound is a round crew recorded, and when it recorded it.
 type ReviewRound struct {
-	Number   int
-	At       time.Time
-	Comments []RoundComment
+	Round
+	At time.Time
 }
 
-// A comment of the user's in a review round: its checklist item, "review 7
-// (changes_requested)", "comment 10 — [link](u10)" or "`a.go:3` — comment 9 —
-// [link](u9)", which names it, and its text, which the round quotes on the
-// lines below the item.
-type RoundComment struct{ Item, Text string }
-
-// ReviewRounds is the task's review rounds, oldest first, as Round.text
-// writes them. Red CI and requests for another automated review aren't
-// comments, so a round of only those has none.
-func (t Task) ReviewRounds() []ReviewRound {
+// ReviewRounds is the task's review rounds, oldest first. It fails when crew
+// can't read the task's records, before crew migrate say, so no reader takes
+// the task for one with no rounds.
+func (t Task) ReviewRounds() ([]ReviewRound, error) {
+	records, err := t.Records()
+	if err != nil {
+		return nil, err
+	}
 	var rounds []ReviewRound
-	var cm *RoundComment // the comment whose quote the line may continue
-	for _, l := range strings.Split(t.Section("## Review rounds"), "\n") {
-		quote, isQuote := strings.CutPrefix(l, "  >")
-		if rest, ok := strings.CutPrefix(l, "### Round "); ok {
-			n, at := numberedHeading(rest)
-			rounds = append(rounds, ReviewRound{Number: n, At: at})
-			cm = nil
-		} else if item, ok := checklistItem(l); ok && isComment(item) && len(rounds) > 0 {
-			r := &rounds[len(rounds)-1]
-			r.Comments = append(r.Comments, RoundComment{Item: item})
-			cm = &r.Comments[len(r.Comments)-1]
-		} else if isQuote && cm != nil {
-			if cm.Text != "" {
-				cm.Text += "\n"
-			}
-			cm.Text += strings.TrimPrefix(quote, " ")
-		} else {
-			cm = nil
+	for _, r := range records {
+		if round := r.Round(); round != nil {
+			rounds = append(rounds, ReviewRound{*round, r.At.Truncate(time.Minute)})
 		}
 	}
-	return rounds
+	return rounds, nil
 }
 
-// isComment: the checklist item in a review round is one of the user's
-// comments: "review 7 (changes_requested)", "comment 10 — …" or
-// "`a.go:3` — comment 9 — …".
-func isComment(item string) bool {
-	return strings.HasPrefix(item, "review ") || strings.HasPrefix(item, "comment ") || strings.Contains(item, " — comment ")
-}
-
-// ReviewComments counts the user's comments in the task's review rounds.
-func (t Task) ReviewComments() int {
+// FeedbackRounds counts the review rounds that hold the user's feedback
+// (Round.Feedback), which MAX_REVIEW_ROUNDS limits: every round but those that
+// only report red CI or a conflict.
+func (t Task) FeedbackRounds() (int, error) {
+	rounds, err := t.ReviewRounds()
 	n := 0
-	for _, r := range t.ReviewRounds() {
-		n += len(r.Comments)
+	for _, r := range rounds {
+		if r.Feedback() {
+			n++
+		}
 	}
-	return n
+	return n, err
 }
 
 // A comment the user made after automated review had been through the PR:
@@ -71,6 +48,6 @@ func (t Task) ReviewComments() int {
 // that round.
 type CommentAfterReview struct {
 	Round   int
-	Comment RoundComment
+	Comment PRComment
 	Review  AutomatedReview
 }

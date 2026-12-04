@@ -82,19 +82,21 @@ func TestAutomatedReviews(t *testing.T) {
 }
 
 // Round 1 comes before any automated review; review 1 follows it. Round 2
-// only reports red CI, round 3 has a review summary and an inline comment,
-// and round 4 a conversation comment, after review 2. Round 5 has no time, so
-// it can't be placed after a review.
+// only reports red CI, round 3 has a review summary and an inline comment, and
+// round 4 a conversation comment, after review 2. Round 5 only asks for
+// another review.
 func commentedTask(t *testing.T) Task {
 	t.Helper()
-	task := learnTask(t, "## Review rounds\n"+
-		"### Round 1 — 2026-11-10 10:00 (PR #12)\n\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > too early\n\n"+
-		"### Round 2 — 2026-11-10 13:00 (PR #12)\n\n- [x] CI failed on aaa1111: test\n\n"+
-		"### Round 3 — 2026-11-10 14:00 (PR #12)\n\n**Review summaries**\n- [x] review 7 (changes_requested)\n  > Two things.\n  > - [ ] not an item\n\n"+
-		"**Inline comments**\n- [x] `a.go:3` — comment 9 — [link](u9)\n  > why?\n\n- [x] Automated review requested (comment 11)\n\n"+
-		"### Round 4 — 2026-11-11 10:00 (PR #12)\n\n**Conversation comments**\n- [ ] comment 12 — [link](u12)\n  > ok\n\n"+
-		"### Round 5\n\n**Conversation comments**\n- [ ] comment 13 — [link](u13)\n  > when?\n\n"+
-		"## Log\n")
+	task := recordRounds(t, learnTask(t, "## Review rounds\n\n## Log\n"),
+		testRound{"2026-11-10 10:00", Round{Number: 1, Comments: []PRComment{convo("5", "too early")}}},
+		testRound{"2026-11-10 13:00", Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}},
+		testRound{"2026-11-10 14:00", Round{Number: 3, Comments: []PRComment{
+			{Kind: reviewSummary, ID: "7", State: "changes_requested", Text: "Two things.\n- [ ] not an item"},
+			{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, URL: "u9", Text: "why?"},
+		}}},
+		testRound{"2026-11-11 10:00", Round{Number: 4, Comments: []PRComment{convo("12", "ok")}}},
+		testRound{"2026-11-11 11:00", Round{Number: 5, ReviewRequests: []string{"crew review"}}},
+	)
 	return recordReviews(t, task,
 		testReview{"2026-11-10 12:00", nil, []testFinding{{Finding{Severity: SeverityShouldFix, Title: "a"}, "fixed in abc1234", ""}}},
 		testReview{"2026-11-11 09:00", nil, nil})
@@ -106,13 +108,16 @@ func TestCommentsAfterReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []string
-	for _, c := range task.CommentsAfterReview(reviews) {
-		got = append(got, fmt.Sprintf("round %d, %s, after review %d", c.Round, c.Comment.Item, c.Review.Number))
+	comments, err := task.CommentsAfterReview(reviews)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Round 1 came before any review, round 2 holds no comment, and round 5
-	// can't be placed.
-	want := []string{"round 3, review 7 (changes_requested), after review 1", "round 3, `a.go:3` — comment 9 — [link](u9), after review 1", "round 4, comment 12 — [link](u12), after review 2"}
+	var got []string
+	for _, c := range comments {
+		got = append(got, fmt.Sprintf("round %d, %s, after review %d", c.Round, c.Comment.name(), c.Review.Number))
+	}
+	// Round 1 came before any review, and rounds 2 and 5 hold no comment.
+	want := []string{"round 3, review 7, after review 1", "round 3, comment 9, after review 1", "round 4, comment 12, after review 2"}
 	if !slices.Equal(got, want) {
 		t.Errorf("CommentsAfterReview = %q\nwant %q", got, want)
 	}

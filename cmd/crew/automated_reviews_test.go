@@ -150,8 +150,7 @@ const typedReviews = "## Automated reviews\n" +
 
 // A comment in a round after the typed review 6, which crew places after the
 // newest recorded review.
-const roundAfterTypedReview = "## Review rounds\n### Round 1 — 2026-11-12 11:00 (PR #12)\n\n" +
-	"**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it\n\n"
+var roundAfterTypedReview = testRound{"2026-11-12 11:00", Round{Number: 1, Comments: []PRComment{convo("5", "rename it")}}}
 
 // Typed text under ## Automated reviews changes nothing crew decides from the
 // reviews: which there are and what each found, whether hand-over waits for
@@ -175,8 +174,12 @@ func TestTypedReviewTextDecidesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		var after []string
-		for _, c := range task.CommentsAfterReview(reviews) {
-			after = append(after, fmt.Sprintf("round %d, %s, after review %d", c.Round, c.Comment.Item, c.Review.Number))
+		comments, err := task.CommentsAfterReview(reviews)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range comments {
+			after = append(after, fmt.Sprintf("round %d, %s, after review %d", c.Round, c.Comment.name(), c.Review.Number))
 		}
 		stats, err := statsOf(task, history{})
 		if err != nil {
@@ -192,8 +195,8 @@ func TestTypedReviewTextDecidesNothing(t *testing.T) {
 		{"reviews recorded", decidedReviews()},
 		{"no review recorded", nil},
 	} {
-		recorded := recordReviews(t, learnTask(t, "---\npr: u\n---\n"+roundAfterTypedReview+"## Log\n"), c.reviews...)
-		typed := recordReviews(t, learnTask(t, "---\npr: u\n---\n"+roundAfterTypedReview+typedReviews+"## Log\n"), c.reviews...)
+		recorded := recordReviews(t, recordRounds(t, learnTask(t, "---\npr: u\n---\n## Log\n"), roundAfterTypedReview), c.reviews...)
+		typed := recordReviews(t, recordRounds(t, learnTask(t, "---\npr: u\n---\n"+typedReviews+"## Log\n"), roundAfterTypedReview), c.reviews...)
 		if want, got := decide(recorded), decide(typed); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: with the typed text, crew decides\n%+v\nwant, as without it,\n%+v", c.name, got, want)
 		}

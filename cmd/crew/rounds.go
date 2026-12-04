@@ -67,6 +67,15 @@ func (cm PRComment) item() string {
 	return fmt.Sprintf("comment %s — [link](%s)", cm.ID, cm.URL)
 }
 
+// name is how the comment's item in its round names it: "review 7" for a
+// review summary, and "comment 9" for an inline or a conversation comment.
+func (cm PRComment) name() string {
+	if cm.Kind == reviewSummary {
+		return "review " + cm.ID
+	}
+	return "comment " + cm.ID
+}
+
 // place is an inline comment's place in the diff: `path:line`, with ? for a
 // line GitHub didn't give.
 func place(path string, line int) string {

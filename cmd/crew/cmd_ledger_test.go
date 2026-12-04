@@ -48,11 +48,7 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: draft")
 	recordReviews(t, task, testReview{"2026-11-06 10:00", nil, nil})
-	if err := os.WriteFile(task.Path, []byte(strings.Replace(contents(t, task.Doc), "## Log\n",
-		"## Review rounds\n### Round 1 — 2026-11-06 11:00 (PR #3)\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it\n\n"+
-			"## Log\n", 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	recordRounds(t, task, testRound{"2026-11-06 11:00", Round{Number: 1, Comments: []PRComment{convo("5", "rename it")}}})
 	set := func(s Status) {
 		t.Helper()
 		if err := cmdSet(f.Crew, []string{task.Path, "status", string(s)}); err != nil {
@@ -158,7 +154,7 @@ func statusAnswersOf(t *testing.T, task Task, since, now time.Time) statusAnswer
 // and crew sync logged only their own lines. Its PR waited 3h before the
 // review round and 2h after it, and it has a comment of the user's after an
 // automated review.
-const mergedBeforeStatusLines = "---\nproject: p\nstatus: merged\n---\n" +
+const mergedBeforeStatusLines = "---\nproject: p\nstatus: merged\nreview_rounds: 1\n---\n" +
 	"## Automated reviews\n### Automated review 1 — 2026-11-01 12:00\n- Reviewers: Claude reviewer\nNo findings.\n\n" +
 	"## Review rounds\n### Round 1 — 2026-11-01 15:55 (PR #3)\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it\n\n" +
 	"## Log\n- 2026-11-01 09:00 — created\n- 2026-11-01 09:10 — dispatched: worker a\n" +

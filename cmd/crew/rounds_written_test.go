@@ -230,18 +230,22 @@ func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 	var sorted []string
 	for _, p := range picked {
 		for _, cm := range p.comments {
-			sorted = append(sorted, fmt.Sprintf("round %d, after review %d: %s", cm.Round, cm.Review.Number, cm.Comment.Item))
+			sorted = append(sorted, fmt.Sprintf("round %d, after review %d: %s", cm.Round, cm.Review.Number, cm.Comment.name()))
+			// The misses agent finds the comment by its name, on its line in the round.
+			if !itemNames(t, h.task, cm.Round, cm.Comment.name()) {
+				t.Errorf("round %d has no line naming %s", cm.Round, cm.Comment.name())
+			}
 		}
 	}
 	// Round 1 came before any review. Round 8 was written after review 2, but
 	// in its minute, so it counts against review 1.
 	wantSorted := []string{
-		"round 2, after review 1: review 900 (changes_requested)",
-		"round 2, after review 1: `src/search.ts:42` — comment 111 — [link](u111)",
-		"round 2, after review 1: comment 115 — [link](u115)",
-		"round 7, after review 1: `src/search.ts:40` — comment 132 (in thread 111) — [link](u132)",
-		"round 8, after review 1: comment 150 — [link](u150)",
-		"round 10, after review 2: comment 160 — [link](u160)",
+		"round 2, after review 1: review 900",
+		"round 2, after review 1: comment 111",
+		"round 2, after review 1: comment 115",
+		"round 7, after review 1: comment 132",
+		"round 8, after review 1: comment 150",
+		"round 10, after review 2: comment 160",
 	}
 	if !slices.Equal(sorted, wantSorted) {
 		t.Errorf("the misses agent gets\n%q\nwant\n%q", sorted, wantSorted)
@@ -295,6 +299,22 @@ func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 			t.Errorf("review %d's briefing quotes\n%q\nwant\n%q", reviews[i].Number, quoted, want)
 		}
 	}
+}
+
+// itemNames: round n's text in the task file has a checklist item that
+// names the comment as name does, "comment 9 — …" or "`a.go:3` — comment 9 —
+// …", say.
+func itemNames(t *testing.T, task Task, n int, name string) bool {
+	t.Helper()
+	_, round, _ := strings.Cut(task.Section("## Review rounds"), fmt.Sprintf("### Round %d — ", n))
+	round, _, _ = strings.Cut(round, "\n### ")
+	for _, l := range strings.Split(round, "\n") {
+		item, ok := checklistItem(l)
+		if ok && (strings.HasPrefix(item, name+" ") || strings.Contains(item, " — "+name+" ")) {
+			return true
+		}
+	}
+	return false
 }
 
 // userComment is a comment of the user's, made now.

@@ -171,6 +171,16 @@ func readReviewHeading(rest string) (int, time.Time, error) {
 	return n, at, nil
 }
 
+// numberedHeading reads what follows "### Automated review " in a heading: the
+// number, and the time after the dash, as in "3 — 2026-11-11 10:00". The time
+// is zero when the heading has none.
+func numberedHeading(rest string) (int, time.Time) {
+	num, stamp, _ := strings.Cut(rest, " — ")
+	stamp, _, _ = strings.Cut(stamp, " (")
+	at, _ := time.ParseInLocation(logTime, stamp, time.Local)
+	return atoiOr0(num), at
+}
+
 // proseReviewers reads the rest of a review's Reviewers line, "Claude
 // reviewer and Codex", where a reviewer that didn't report says "(failed: …)"
 // after its name. One that failed only in a round reported first. A line that
