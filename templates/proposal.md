@@ -8,6 +8,7 @@ revisit_when:
 size:
 task:
 nits:
+duplicate_of:
 created: {{NOW}}
 updated: {{NOW}}
 ---

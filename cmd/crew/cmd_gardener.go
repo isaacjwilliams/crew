@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -89,7 +90,7 @@ func (c *Crew) garden(name string) error {
 	}
 	// Each run keeps its own cursor, so one failing doesn't hold back the other.
 	failed := false
-	for _, run := range []func(*Project, string) error{c.reviewCommits, c.sortMisses} {
+	for _, run := range []func(*Project, string) error{c.runGardener, c.sortMisses} {
 		if err := run(p, wt); err != nil {
 			report(err)
 			failed = true
@@ -101,18 +102,16 @@ func (c *Crew) garden(name string) error {
 	return nil
 }
 
-// reviewCommits runs the gardener over the default branch's commits since the
-// one in gardener.last, in wt, a checkout of the branch. The first run starts
-// from GARDENER_LOOKBACK.
-func (c *Crew) reviewCommits(p *Project, wt string) error {
+// runGardener runs the gardener in wt, a checkout of the default branch, over
+// the project's proposals and the branch's commits since the one in
+// gardener.last. The first run's commits start from GARDENER_LOOKBACK. With no
+// new commits it still runs while a proposal is open: a task or a plan can make
+// one obsolete without a commit.
+func (c *Crew) runGardener(p *Project, wt string) error {
 	head, _ := git(wt, "rev-parse", "HEAD")
 	lastFile := filepath.Join(p.Dir, "gardener.last")
 	b, _ := os.ReadFile(lastFile)
 	last := strings.TrimRight(string(b), "\n")
-	if last == head {
-		fmt.Printf("%s: no new commits since the last run\n", p.Name)
-		return nil
-	}
 	var base string
 	if last != "" && gitOK(wt, "merge-base", "--is-ancestor", last, head) {
 		base = last
@@ -123,11 +122,22 @@ func (c *Crew) reviewCommits(p *Project, wt string) error {
 	if base != "" {
 		rng = base + ".." + head
 	}
+	// The count is 0 when nothing has merged since gardener.last, and when
+	// nothing merged in the first run's lookback.
 	count, _ := git(wt, "rev-list", "--count", rng)
-	if count == "0" {
+	isOpen := func(f string) bool { return (Doc{f}).Get("status") == "open" }
+	if count == "0" && !slices.ContainsFunc(c.files("proposals", p.Name), isOpen) {
+		// A first run records where it stopped, so the next reads from here
+		// rather than from the lookback.
 		os.WriteFile(lastFile, []byte(head+"\n"), 0o644)
-		fmt.Printf("%s: no commits in range\n", p.Name)
+		fmt.Printf("%s: no new commits and no open proposals\n", p.Name)
 		return nil
+	}
+	promptRange, activity, commitNote := "none: no new commits since the last run", "no new commits; reading the proposals", "no new commits"
+	if count != "0" {
+		promptRange = fmt.Sprintf("%s (%s commits on origin/%s)", rng, count, p.DefaultBranch())
+		activity = fmt.Sprintf("reviewing %s commits (%s)", count, rng)
+		commitNote = rng
 	}
 	// A cleanup proposal is a PR's worth of work, and the gardener can't read
 	// the setting itself. 0 sets no limit.
@@ -135,12 +145,12 @@ func (c *Crew) reviewCommits(p *Project, wt string) error {
 	if maxLines == "0" {
 		maxLines = "no limit"
 	}
-	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nTasks directory: %s\nProposal template: %s\nCommit range to review: %s (%s commits on origin/%s)\nMost lines a PR may change: %s\nToday's date: %s\nFollow your process and write proposals only into the proposals directory.",
-		p.Name, filepath.Join(p.Dir, "proposals"), filepath.Join(p.Dir, "tasks"), c.path("templates/proposal.md"), rng, count, p.DefaultBranch(), maxLines, time.Now().Format("2006-01-02"))
-	if err := c.runAgent(p, wt, "gardener", fmt.Sprintf("reviewing %s commits (%s)", count, rng), prompt); err != nil {
+	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nTasks directory: %s\nProposal template: %s\nCommit range to review: %s\nMost lines a PR may change: %s\nToday's date: %s\nFollow your process and write proposals only into the proposals directory.",
+		p.Name, filepath.Join(p.Dir, "proposals"), filepath.Join(p.Dir, "tasks"), c.path("templates/proposal.md"), promptRange, maxLines, time.Now().Format("2006-01-02"))
+	if err := c.runAgent(p, wt, "gardener", activity, prompt); err != nil {
 		return err
 	}
-	return c.advance(lastFile, head, "gardener "+p.Name+" ("+rng+")")
+	return c.advance(lastFile, head, "gardener "+p.Name+" ("+commitNote+")")
 }
 
 // sortMisses runs the misses agent over the project's tasks merged after

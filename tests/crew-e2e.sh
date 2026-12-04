@@ -3570,16 +3570,16 @@ crew commit "misses fixtures" >/dev/null
 n=$(wc -l <"$HOME/claude-calls.log")
 out=$(crew gardener --project "$PJ" 2>&1); st=$?
 call=$(tail -n +$((n + 1)) "$HOME/claude-calls.log")
-check "with no new commits, crew gardener still runs the misses agent, with the gardener's settings" \
-  '((st == 0)) && [[ $out == *"$PJ: no new commits since the last run"*"$PJ: sorting your comments on 1 merged task(s)"* && $call == *"--agent misses "* && $call != *"--agent gardener "* && $(given_settings) == "$(jq -c . "$L/config/gardener-settings.json")" ]]'
+check "with no new commits, crew gardener still runs the gardener, for the proposals, and the misses agent, with the gardener's settings" \
+  '((st == 0)) && [[ $out == *"$PJ: no new commits; reading the proposals"*"$PJ: sorting your comments on 1 merged task(s)"* && $call == *"--agent gardener "*"--agent misses "* && $(given_settings) == "$(jq -c . "$L/config/gardener-settings.json")" ]]'
 check "it passes the task merged after misses.last with a comment after a review, with that comment, and no other task" \
   '[[ $call == *"- $MT/090-misses-one.md"$'"'"'\n'"'"'"  - round 1, after automated review 1: comment 5 — [link](u5)"* && $call != *091-misses-ci* && $call != *092-misses-old* ]]'
 check "it records the newest merge time it read in misses.last, and commits" \
   '[[ $(date -d "$(cat "$PD/misses.last")" +%s) == $(date -d "2026-11-06 16:00" +%s) && $(git -C "$L" log -1 --format=%s) == "misses $PJ (1 tasks)" && -z $(git -C "$L" status --porcelain -- projects) ]]'
 n=$(wc -l <"$HOME/claude-calls.log")
 out=$(crew gardener --project "$PJ" 2>&1)
-check "a second run with nothing new starts no session" \
-  '[[ $out == *"$PJ: no newly merged tasks with your comments after automated review"* && $(wc -l <"$HOME/claude-calls.log") == "$n" ]]'
+check "a second run with nothing new starts no misses agent" \
+  '[[ $out == *"$PJ: no newly merged tasks with your comments after automated review"* && $(since "$n") != *"--agent misses "* ]]'
 # The gardener fails on a new commit; the misses agent still runs and records its own progress.
 sed 's/^status: .*/status: merged/' "$L/templates/task.md" >"$MT/093-misses-two.md"
 review_then_round "$MT/093-misses-two.md" 2026-11-08 '**Conversation comments**\n- [x] comment 7 — [link](u7)\n  > split this'

@@ -724,12 +724,12 @@ It runs on Sonnet at medium effort on purpose: a smaller model with a narrow con
 Run it by hand a few times before scheduling it, so you can tune how picky it is:
 
 ```sh
-crew gardener --project isaac-webapp   # reviews commits merged since the last run (first run: 14 days)
+crew gardener --project isaac-webapp   # reviews commits merged since the last run (first run: 14 days), and the open proposals
 crew proposals                          # or ask the lead to summarize them
 crew promote 2026-09-29-extract-retry   # turns a proposal into a draft task; the lead then runs intake
 ```
 
-Proposals live in `~/crew/projects/<project>/proposals/`. The gardener writes at most three per run and skips anything already proposed, accepted, or rejected. It also groups the open nits (small polish with no change of behaviour, often a worker's follow-up) that share an area and a kind into a cleanup proposal, a PR's worth of work under `MAX_PR_LINES`, which names each nit in its `nits` line. A nit is grouped only once, and one with no sibling stays as it is. Promoting the cleanup takes up its nits too: each still open or deferred is accepted for the same task, and `crew promote` lists the ones it took up. One already accepted or rejected is left as it was, and the task's Context says to leave its change out.
+Proposals live in `~/crew/projects/<project>/proposals/`. The gardener writes at most three per run and skips anything already proposed, accepted, rejected or obsolete. Each run, even one with no new commits, it also reads every open proposal, yours included, against the code and the ledger, and closes each one that's done or superseded as `obsolete`, with the evidence in its Log line: `crew proposals --any-status` lists them, and `crew set <file> status open` reopens one. Two proposals that ask for the same thing both stay open: it names the older in the newer's `duplicate_of`, and `crew proposals` shows the pair for you and the lead to keep one. It starts no session when there are no new commits and no open proposals. It also groups the open nits (small polish with no change of behaviour, often a worker's follow-up) that share an area and a kind into a cleanup proposal, a PR's worth of work under `MAX_PR_LINES`, which names each nit in its `nits` line. A nit is grouped only once, and one with no sibling stays as it is. Promoting the cleanup takes up its nits too: each still open or deferred is accepted for the same task, and `crew promote` lists the ones it took up. One already accepted, rejected or obsolete is left as it was, and the task's Context says to leave its change out.
 
 The same command then runs the misses agent. It reads the tasks merged since its last run where you commented on the PR after automated review had been through it (first run: from the last commit before those 14 days, as for the gardener), sorts each comment as a miss or not, and proposes a fix at the source for the misses: the repo's AGENTS.md, a lint rule, your `~/.claude/CLAUDE.md` or crew's review rubric, at most three per run. A proposal for your `CLAUDE.md` or the rubric starts `Target: <file>`: it's a change for you to make by hand, not a task, and once you've made it the lead marks the proposal accepted. When no merged task has such a comment, it starts no session.
 
@@ -820,7 +820,7 @@ Set these in `config/crew.env`; the defaults below come from `config/defaults.en
 | `WORKTREE_COPY` | empty | Gitignored files copied into each new worktree |
 | `WORKTREE_TOOL` | `git` | How task worktrees are created and removed: `git` or `worktrunk` (runs the repo's `wt` hooks). Usually set per project |
 | `GARDENER_LOOKBACK` | `14 days ago` | First-run range for a project |
-| `GARDENER_MAX_TURNS` | 150 | Turn limit for a gardener run |
+| `GARDENER_MAX_TURNS` | 400 | Turn limit for a gardener run, and for the misses agent's: the gardener reads every open proposal each week |
 | `WRAP_UP_SECONDS` | 180 | How long `crew pause` and `crew upgrade` give workers and goal leads mid-turn to note where they are and end their turn, before they stop them. Crew-wide: `config/crew.env` only |
 
 Per-project overrides go in `projects/<project>/project.env`. `crew config` shows the effective values, and `crew config --task <task>` those a task's worker gets. Per-project additions to the worker settings go in `projects/<project>/worker-settings.json`.

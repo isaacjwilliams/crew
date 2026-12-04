@@ -131,7 +131,7 @@ func TestRunAgentKeepsTheSessionsOutputInItsLog(t *testing.T) {
 
 // The gardener's prompt gives it the most lines a PR may change, which it
 // can't read itself, so it keeps each cleanup proposal to one PR's worth.
-func TestReviewCommitsTellsTheGardenerTheMostLinesAPRMayChange(t *testing.T) {
+func TestRunGardenerTellsItTheMostLinesAPRMayChange(t *testing.T) {
 	for setting, want := range map[string]string{"": "1000", "MAX_PR_LINES=400": "400", "MAX_PR_LINES=0": "no limit"} {
 		f := newTestCrew(t, "git")
 		writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
@@ -145,12 +145,73 @@ func TestReviewCommitsTellsTheGardenerTheMostLinesAPRMayChange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.reviewCommits(p, f.repo); err != nil {
+		if err := f.runGardener(p, f.repo); err != nil {
 			t.Fatal(err)
 		}
 		run := f.fakes.claude.Prints
 		if len(run) != 1 || !strings.Contains(run[0][len(run[0])-1], "\nMost lines a PR may change: "+want+"\n") {
 			t.Errorf("with %q, the gardener ran %q; want its prompt to give the most lines a PR may change as %s", setting, run, want)
+		}
+	}
+}
+
+// A first run that finds no commits in GARDENER_LOOKBACK and no open proposal
+// starts no session, but records where it stopped, so a later run reads from
+// there, however long the gap.
+func TestRunGardenerRecordsWhereAQuietFirstRunStopped(t *testing.T) {
+	f := newTestCrew(t, "git")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A lookback that every commit is older than.
+	p.Settings["GARDENER_LOOKBACK"] = "tomorrow"
+	head := gitRepo{t, f.repo}.git("rev-parse", "HEAD")
+
+	if err := f.runGardener(p, f.repo); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(f.path("projects", "p", "gardener.last")); string(b) != head+"\n" {
+		t.Errorf("gardener.last holds %q after a quiet first run, want %s", b, head)
+	}
+}
+
+// With no commits since its last run, the gardener still runs while a
+// proposal is open, for the proposals, and its prompt says there's no range to
+// review. With none open, there's nothing for it to do, and no session starts.
+func TestRunGardenerWithNoNewCommits(t *testing.T) {
+	for _, status := range []string{"open", "rejected"} {
+		f := newTestCrew(t, "git")
+		writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+		if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p, err := f.loadProject("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		head := gitRepo{t, f.repo}.git("rev-parse", "HEAD")
+		writeFile(t, f.Crew, head+"\n", "projects", "p", "gardener.last")
+		proposal(t, f, "2026-11-20-tidy", "status: "+status)
+
+		printed := watchTerminal(t)
+		err = f.runGardener(p, f.repo)
+		out := printed()
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := f.fakes.claude.Prints
+		if status == "rejected" {
+			if want := "p: no new commits and no open proposals\n"; out != want || len(run) != 0 {
+				t.Errorf("with no proposal open, crew gardener printed %q and claude ran %q; want %q and no session", out, run, want)
+			}
+			continue
+		}
+		if want := "p: no new commits; reading the proposals — log: "; !strings.HasPrefix(out, want) {
+			t.Errorf("crew gardener printed %q, want it to start %q", out, want)
+		}
+		if len(run) != 1 || flagValue(run[0], "--agent") != "gardener" || !strings.Contains(run[0][len(run[0])-1], "\nCommit range to review: none: no new commits since the last run\n") {
+			t.Errorf("claude ran %q; want one gardener session, told there's no range to review", run)
 		}
 	}
 }

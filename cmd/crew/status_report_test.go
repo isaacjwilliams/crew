@@ -215,6 +215,18 @@ func TestBuildReportCountsOnlyTasksThatCanStillMerge(t *testing.T) {
 	}
 }
 
+// A project's count of open proposals leaves out the ones put off or settled,
+// those the gardener closed as obsolete among them.
+func TestBuildReportCountsOnlyOpenProposals(t *testing.T) {
+	c := statusLedger(t)
+	for _, st := range []string{"open", "deferred", "accepted", "rejected", "obsolete"} {
+		writeFile(t, c, "---\nstatus: "+st+"\n---\n", "projects", "p", "proposals", "2026-12-01-"+st+".md")
+	}
+	if n := buildReport(c, []string{"p"}, othersWaiting, false, statusReads{}).Projects[0].OpenProposals; n != 1 {
+		t.Errorf("crew status counts %d open proposals, want 1", n)
+	}
+}
+
 func TestBuildReportStacksAndFoldsTasksOutsideAGoal(t *testing.T) {
 	p := readReport(statusLedger(t), "p").Projects[0]
 	if got, want := rowIDs(p.Rows), []string{"010-parent", "012-idea", "013-risky", "014-later", "015-earlier"}; !slices.Equal(got, want) {

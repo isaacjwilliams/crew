@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -144,7 +145,7 @@ func TestPromoteTakesUpTheNitsOfACleanupTheGardenerWrites(t *testing.T) {
 	}
 	nitsLine := string(shown[1])
 
-	// The nits are proposals named as the prompt's step 5 names a proposal,
+	// The nits are proposals named as the prompt's Write step names a proposal,
 	// <YYYY-MM-DD>-<short-slug>, found in the line by that shape alone: so a
 	// line that lists them another way, say with commas, names files promote
 	// can't find.
@@ -174,4 +175,41 @@ func TestPromoteTakesUpTheNitsOfACleanupTheGardenerWrites(t *testing.T) {
 			t.Errorf("%s is %s for task %q, want it taken up with the cleanup", nit.ID(), st, task)
 		}
 	}
+}
+
+// crew proposals shows a proposal's duplicate under it, with how the
+// duplicate stands, so a lead sees the pair to settle, or that the other half
+// was settled already.
+func TestProposalsShowsTheProposalEachRepeats(t *testing.T) {
+	f := promoteCrew(t)
+	proposal(t, f, "2026-11-25-count-busy", "status: open")
+	proposal(t, f, "2026-11-26-busy-sessions", "status: open", "duplicate_of: 2026-11-25-count-busy")
+	proposal(t, f, "2026-11-27-retry", "status: open", "duplicate_of: 2026-11-20-retry-twice")
+	proposal(t, f, "2026-11-28-names", "status: open", "duplicate_of: 2026-11-29-tidy-names")
+	proposal(t, f, "2026-11-29-tidy-names", "status: rejected")
+
+	out := crewPrints(t, f.Crew, "proposals", "--project", "p")
+
+	if got, want := notesUnder(out, "duplicate of: "), map[string]string{
+		"2026-11-26-busy-sessions": "2026-11-25-count-busy (open)",
+		"2026-11-27-retry":         "2026-11-20-retry-twice (no such proposal)",
+		"2026-11-28-names":         "2026-11-29-tidy-names (rejected)",
+	}; !maps.Equal(got, want) {
+		t.Errorf("crew proposals printed:\n%s\nwant these duplicates under each proposal: %v", out, want)
+	}
+}
+
+// notesUnder reads crew proposals' output: for each proposal with a note line
+// starting prefix under it, the rest of that line.
+func notesUnder(out, prefix string) map[string]string {
+	notes := map[string]string{}
+	var id string
+	for _, l := range strings.Split(out, "\n") {
+		if note, ok := strings.CutPrefix(strings.TrimSpace(l), prefix); ok {
+			notes[id] = note
+		} else if fields := strings.Fields(l); len(fields) > 0 {
+			id = fields[0]
+		}
+	}
+	return notes
 }
