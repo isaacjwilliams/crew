@@ -25,3 +25,6 @@
 {"id":"a0000019","at":"2026-11-25T10:23:00Z","by":"crew nudge","nudged":{"head":"abc1234","resumed":true}}
 {"id":"a000001a","at":"2026-11-25T10:24:00Z","by":"crew nudge","nudged":{"head":"abc1234"}}
 {"id":"a000001b","at":"2026-11-25T10:25:00Z","by":"crew nudge","nudged":{}}
+{"id":"a000001c","at":"2026-11-25T10:26:00Z","by":"crew feedback","round":{"number":1,"pr":"7","comments":[{"kind":"review","id":"900","state":"changes_requested","text":"Please split this."},{"kind":"inline comment","id":"111","path":"src/search.ts","line":42,"thread":"110","url":"https://github.com/o/r/pull/7#discussion_r111","text":"Rename `f`.\nIt says nothing."},{"kind":"inline comment","id":"112","path":"src/a.ts","url":"https://github.com/o/r/pull/7#discussion_r112","text":""},{"kind":"comment","id":"115","url":"https://github.com/o/r/pull/7#issuecomment-115","text":"Keep the cutover dates."}],"review_requests":["comment 116","crew review"]}}
+{"id":"a000001d","at":"2026-11-25T10:27:00Z","by":"crew ci-fix","round":{"number":2,"pr":"7","red_ci":{"head":"abc1234","checks":["test","lint"]}}}
+{"id":"a000001e","at":"2026-11-25T10:28:00Z","by":"crew catch-up","round":{"number":3,"pr":"7","conflict":{"base":"main","at":"def5678"}}}
