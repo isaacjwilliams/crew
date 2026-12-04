@@ -72,7 +72,7 @@ func recordsMatchTheText(t *testing.T, task Task, older olderRounds) {
 		if !round.RedCI.IsZero() {
 			ci = append(ci, round.RedCI.Head)
 		}
-		if c := round.Conflict; c != (BaseConflict{}) && !task.ConflictReported(c.At) {
+		if c := round.Conflict; !c.IsZero() && !task.ConflictReported(c.At) {
 			t.Errorf("round %d's record holds a conflict at %s, which its text doesn't report", round.Number, c.At)
 		}
 	}

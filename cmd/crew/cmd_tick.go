@@ -233,8 +233,8 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	// crew sync's ci_state is only a filter: crew ci-fix reads the checks again,
 	// and decides. It exits 0 when it recorded a round or a question.
 	if st == PROpen && t.Get("ci_state") == string(ciFailing) {
-		// Its round is the one that reports red CI: a round it wrote for a stopped
-		// run may not be.
+		// crew ci-fix may also write a round that a stopped run recorded, so a new
+		// round doesn't show it reported red CI. A new CI failure in the file does.
 		reported := len(t.CIFailures())
 		if c.step(nil, "ci-fix", t.Path) == 0 {
 			if failures := t.CIFailures(); len(failures) != reported {

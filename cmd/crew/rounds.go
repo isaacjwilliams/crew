@@ -23,23 +23,22 @@ func (r *Round) text(at time.Time) string {
 	if !r.RedCI.IsZero() {
 		fmt.Fprintf(&b, "- [ ] %s%s: %s\n\n", ciFailedOn, r.RedCI.Head, strings.Join(r.RedCI.Checks, ", "))
 	}
-	if r.Conflict != (BaseConflict{}) {
+	if !r.Conflict.IsZero() {
 		fmt.Fprintf(&b, "- [ ] %s%s at %s\n\n", conflictsWith, r.Conflict.Base, r.Conflict.At)
 	}
 	for _, group := range []struct {
 		kind  commentKind
 		title string
 	}{{reviewSummary, "Review summaries"}, {inlineComment, "Inline comments"}, {convoComment, "Conversation comments"}} {
-		title := "**" + group.title + "**\n"
-		for _, cm := range r.Comments {
-			if cm.Kind == group.kind {
-				fmt.Fprintf(&b, "%s- [ ] %s\n%s\n", title, cm.item(), quoted(cm.Text))
-				title = ""
-			}
+		comments := slices.DeleteFunc(slices.Clone(r.Comments), func(cm PRComment) bool { return cm.Kind != group.kind })
+		if len(comments) == 0 {
+			continue
 		}
-		if title == "" {
-			b.WriteString("\n")
+		fmt.Fprintf(&b, "**%s**\n", group.title)
+		for _, cm := range comments {
+			fmt.Fprintf(&b, "- [ ] %s\n%s\n", cm.item(), quoted(cm.Text))
 		}
+		b.WriteString("\n")
 	}
 	for _, source := range r.ReviewRequests {
 		fmt.Fprintf(&b, "- [ ] Automated review requested (%s)\n", source)
@@ -82,7 +81,7 @@ func (r *Round) logMessage() string {
 	switch {
 	case !r.RedCI.IsZero():
 		return fmt.Sprintf("review round %d recorded: CI failed on %s", r.Number, r.RedCI.Head)
-	case r.Conflict != (BaseConflict{}):
+	case !r.Conflict.IsZero():
 		return fmt.Sprintf("review round %d recorded: conflicts with %s at %s", r.Number, r.Conflict.Base, r.Conflict.At)
 	case r.crewReview():
 		return fmt.Sprintf("review round %d recorded: a request for another automated review", r.Number)

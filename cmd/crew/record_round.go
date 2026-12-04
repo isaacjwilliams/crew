@@ -36,6 +36,9 @@ type BaseConflict struct {
 	At   string `json:"at"` // the base's commit, short SHA
 }
 
+// IsZero: the round reports no conflict.
+func (c BaseConflict) IsZero() bool { return c == BaseConflict{} }
+
 // A PRComment is one of the user's comments on the PR, as a round holds it.
 type PRComment struct {
 	Kind  commentKind `json:"kind"`
@@ -62,11 +65,11 @@ func (r *Round) check() error {
 	switch {
 	case r.Number < 1:
 		return errors.New("a round needs its number")
-	case !r.Feedback() && r.RedCI.IsZero() && r.Conflict == (BaseConflict{}):
+	case !r.Feedback() && r.RedCI.IsZero() && r.Conflict.IsZero():
 		return errors.New("a round holds comments, review requests, red CI or a conflict")
 	case !r.RedCI.IsZero() && (r.RedCI.Head == "" || len(r.RedCI.Checks) == 0):
 		return errors.New("a round's red CI needs its head and its checks")
-	case r.Conflict != (BaseConflict{}) && (r.Conflict.Base == "" || r.Conflict.At == ""):
+	case !r.Conflict.IsZero() && (r.Conflict.Base == "" || r.Conflict.At == ""):
 		return errors.New("a round's conflict needs its base and its commit")
 	}
 	for _, cm := range r.Comments {

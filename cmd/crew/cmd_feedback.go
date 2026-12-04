@@ -373,6 +373,7 @@ func cmdFeedback(c *Crew, args []string) error {
 	}
 	// Rounds a stopped run recorded come first, and a comment one of them
 	// holds isn't sent again: feedback_since may not have moved past it.
+	// written: the rounds this run writes into the task file.
 	records, written, err := c.finishRounds(p, t)
 	if err != nil {
 		return fail("%v", err)
@@ -416,7 +417,8 @@ func cmdFeedback(c *Crew, args []string) error {
 		c.warnManyRounds(p, t)
 	}
 	if len(written) == 0 && no == 0 {
-		// Every comment it read is in a round already.
+		// Every comment it read is in a round a stopped run recorded. It still
+		// moved feedback_since past them, so crew tick stops asking.
 		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
 		return exitQuietly(3)
 	}
@@ -467,18 +469,17 @@ func cmdReview(c *Crew, args []string) error {
 	}
 	// A crew review that stopped after recording its round asked for this
 	// review already, so running it again sends that round, not a second one.
-	i := slices.IndexFunc(finished, func(r Record) bool { return r.Round().crewReview() })
-	if i < 0 {
-		added, err := t.addRound("crew review", Round{PR: t.PRNumber(), ReviewRequests: []string{"crew review"}})
-		if err != nil {
+	var request Record
+	if i := slices.IndexFunc(finished, func(r Record) bool { return r.Round().crewReview() }); i >= 0 {
+		request = finished[i]
+	} else {
+		if request, err = t.addRound("crew review", Round{PR: t.PRNumber(), ReviewRequests: []string{"crew review"}}); err != nil {
 			return fail("%v", err)
 		}
-		finished = append(finished, added)
-		i = len(finished) - 1
 		t.Touch()
 		c.commit("review " + p.Name + "/" + t.ID())
 	}
-	n := finished[i].Round().Number
+	n := request.Round().Number
 	c.unlock()
 	if p.Paused() {
 		fmt.Printf("round %d asks for another automated review; %s is paused, so crew tick sends it once 'crew resume --project %s' lets the work go on\n", n, p.Name, p.Name)
