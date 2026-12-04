@@ -79,6 +79,23 @@ func TestEvalCases(t *testing.T) {
 	}
 }
 
+// Before crew migrate, review-eval can't read a merged task's reviews or
+// rounds, so it refuses rather than judge fewer cases unsaid.
+func TestReviewEvalRefusesBeforeCrewMigrate(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: merged")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdReviewEval(f.Crew, []string{"--project", "p"})
+	if want := testTask + ": p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("crew review-eval before crew migrate = %v, want %q", err, want)
+	}
+	if len(f.fakes.claude.Prints) != 0 {
+		t.Errorf("claude ran %q; want no review", f.fakes.claude.Prints)
+	}
+}
+
 // The briefing gives the user's recorded decisions from before the review's
 // day, and nothing typed under Decisions, whoever it names.
 func TestEvalBriefing(t *testing.T) {

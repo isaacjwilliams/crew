@@ -127,8 +127,8 @@ func TestStatsOfWaits(t *testing.T) {
 	}
 }
 
-// Before crew migrate, stats can't read a merged task's status history, so it
-// refuses rather than report fewer tasks or waits unsaid.
+// Before crew migrate, stats can't read a merged task's status history or its
+// rounds, so it refuses rather than report fewer tasks, waits or rounds unsaid.
 func TestStatsRefusesBeforeCrewMigrate(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: merged")

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -126,5 +127,66 @@ func TestRoundsPlacedAgainstAReview(t *testing.T) {
 				t.Errorf("review 2's briefing quotes the round: %v, want %v", quoted, !c.after)
 			}
 		})
+	}
+}
+
+// What crew reads from a task's rounds, and the briefings review-eval builds
+// from them, come from the round records, so editing the rounds' text by hand
+// changes none of it.
+func TestRoundTextEditedByHandChangesNothing(t *testing.T) {
+	task := commentedTask(t)
+	type read struct {
+		Rounds    []ReviewRound
+		Feedback  int
+		After     []CommentAfterReview
+		Briefings []string
+	}
+	readAll := func() read {
+		t.Helper()
+		var r read
+		var err error
+		if r.Rounds, err = task.ReviewRounds(); err != nil {
+			t.Fatal(err)
+		}
+		if r.Feedback, err = task.FeedbackRounds(); err != nil {
+			t.Fatal(err)
+		}
+		reviews, err := task.AutomatedReviews()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.After, err = task.CommentsAfterReview(reviews); err != nil {
+			t.Fatal(err)
+		}
+		for _, rv := range reviews {
+			b, err := evalBriefing(task, rv, "/work/_eval", 1, "----- h1\nA commit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Briefings = append(r.Briefings, b)
+		}
+		return r
+	}
+	before := readAll()
+	if !strings.Contains(before.Briefings[1], "> too early") {
+		t.Fatalf("review 2's briefing quotes no round: %q", before.Briefings[1])
+	}
+
+	// Every round's heading renumbered and moved to another day, an item taken
+	// out, a quoted line changed, and a comment, red CI and a request typed in.
+	edited := "### Round 7 — 2026-12-01 09:00 (PR #12)\n\n" +
+		"**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > said by hand\n" +
+		"- [ ] comment 99 — [link](u99)\n  > typed in\n\n" +
+		"### Round 8 — 2026-12-01 09:01 (PR #12)\n\n- [ ] CI failed on bbb2222: lint\n\n" +
+		"### Round 9 — 2026-12-01 09:02 (PR #12)\n\n**Inline comments**\n- [x] `b.go:1` — comment 9 — [link](u9)\n  > why not?\n\n" +
+		"### Round 10 — 2026-12-01 09:03 (PR #12)\n\n- [ ] Automated review requested (crew review)\n"
+	if err := task.ReplaceSection("## Review rounds", edited); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(task.Section("## Review rounds"), "said by hand") {
+		t.Fatal("the rounds' text wasn't edited")
+	}
+	if after := readAll(); !reflect.DeepEqual(after, before) {
+		t.Errorf("after the rounds' text was edited, crew reads\n%+v\nwant\n%+v", after, before)
 	}
 }

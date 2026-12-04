@@ -61,10 +61,10 @@ func TestTasksToSort(t *testing.T) {
 }
 
 // Before crew migrate, the misses run can't read a merged task's status
-// history or its automated reviews, which are still only text, so it fails
-// without starting the misses agent, and leaves its cursor where it was: the
-// next run, after the migration, reads the task and the comment after its
-// review.
+// history, its automated reviews or its rounds, which are still only text, so
+// it fails without starting the misses agent, and leaves its cursor where it
+// was: the next run, after the migration, reads the task and the comment after
+// its review.
 func TestSortMissesBeforeCrewMigrateLeavesItsCursor(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
