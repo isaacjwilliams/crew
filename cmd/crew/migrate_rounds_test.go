@@ -296,6 +296,39 @@ func TestMigrateRoundsWaitsForARoundItCantRead(t *testing.T) {
 	}
 }
 
+// migratedFromText takes the task's round records out, as if crew had written
+// its rounds before it recorded them, and has crew migrate record them again.
+// It fails the test unless the records crew migrate makes hold what the ones
+// crew made as it wrote the rounds did, at the same minute.
+func (h *roundsHistory) migratedFromText(t *testing.T) {
+	t.Helper()
+	records, err := h.task.readRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return r.Round() == nil })
+	if err := os.Remove(h.task.RecordsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.task.AddRecords(slices.DeleteFunc(records, func(r Record) bool { return r.Round() != nil })...); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, h.Crew, "10\n", "projects", "p", "ledger-format")
+	copyTemplate(t, h.Crew)
+	h.mustRun(t, "migrate")
+
+	migrated := roundRecords(t, h.task)
+	if len(migrated) != len(written) {
+		t.Fatalf("crew migrate recorded %d rounds, and crew %d", len(migrated), len(written))
+	}
+	for i, r := range migrated {
+		w := written[i]
+		if !reflect.DeepEqual(r.Round(), w.Round()) || r.At.Format(logTime) != w.At.Format(logTime) || r.By != "crew migrate" {
+			t.Errorf("crew migrate recorded\n%+v at %s by %s\nand crew\n%+v at %s", *r.Round(), r.At.Format(logTime), r.By, *w.Round(), w.At.Format(logTime))
+		}
+	}
+}
+
 // copyTemplate gives the crew this checkout's task template.
 func copyTemplate(t *testing.T, c *Crew) {
 	t.Helper()
