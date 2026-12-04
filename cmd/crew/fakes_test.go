@@ -394,15 +394,48 @@ type fakeGH struct {
 	Login    string // whose account gh is signed in to
 	PRs      []fakePR
 	Comments []fakeComment // the conversation comments on every PR
+	Reviews  []fakeComment // the reviews on every PR
+	Inline   []fakeComment // the inline review comments on every PR
 	Down     bool          // GitHub can't be reached
 	NoEdits  bool          // gh pr edit fails, as for an account that can't edit the PR
 }
 
-// fakeComment is a conversation comment as the REST API returns it.
+// fakeComment is a conversation comment, a review or an inline comment as the
+// REST API returns it.
 type fakeComment struct {
-	ID    int
-	Login string
-	Body  string
+	ID           int
+	Login        string
+	Body         string
+	At           time.Time // when it was made, or submitted
+	Collaborator bool      // made by someone with write access to the repo
+	State        string    // a review's: CHANGES_REQUESTED, COMMENTED, …
+	// An inline comment's place: its line, or the line it was on once the diff
+	// moved on (OriginalLine), and the comment it replies to.
+	Path                          string
+	Line, OriginalLine, InReplyTo int
+}
+
+// json is the comment as the REST API gives it.
+func (c fakeComment) json() map[string]any {
+	association := "NONE"
+	if c.Collaborator {
+		association = "COLLABORATOR"
+	}
+	at := c.At.UTC().Format(time.RFC3339)
+	v := map[string]any{"id": c.ID, "body": c.Body, "user": map[string]any{"login": c.Login, "type": "User"},
+		"author_association": association, "html_url": fmt.Sprintf("u%d", c.ID), "created_at": at}
+	if c.State != "" {
+		v["state"], v["submitted_at"] = c.State, at
+	}
+	if c.Path != "" {
+		v["path"] = c.Path
+	}
+	for k, n := range map[string]int{"line": c.Line, "original_line": c.OriginalLine, "in_reply_to_id": c.InReplyTo} {
+		if n != 0 {
+			v[k] = n
+		}
+	}
+	return v
 }
 
 // fakePR is a PR with what `gh pr view --json` reports of it.
@@ -412,8 +445,10 @@ type fakePR struct {
 	Draft          bool
 	ReviewDecision string // APPROVED, CHANGES_REQUESTED, …
 	Base           string
-	Mergeable      string // MERGEABLE, CONFLICTING or UNKNOWN
-	Body           string // as the last `gh pr edit --body-file -` wrote it
+	Mergeable      string   // MERGEABLE, CONFLICTING or UNKNOWN
+	Body           string   // as the last `gh pr edit --body-file -` wrote it
+	Head           string   // the head commit's SHA
+	Failed         []string // the checks that finished red on the head
 }
 
 func (g *fakeGH) run(args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
@@ -458,13 +493,23 @@ func (g *fakeGH) run(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 func (pr fakePR) fields(names []string) map[string]any {
 	all := map[string]any{
 		"state": pr.State, "isDraft": pr.Draft, "reviewDecision": pr.ReviewDecision, "updatedAt": "2026-09-25T21:31:00Z",
-		"baseRefName": pr.Base, "statusCheckRollup": []any{}, "mergeable": pr.Mergeable, "mergeStateStatus": "CLEAN",
+		"baseRefName": pr.Base, "statusCheckRollup": pr.checks(), "mergeable": pr.Mergeable, "mergeStateStatus": "CLEAN",
+		"headRefOid": pr.Head,
 	}
 	v := map[string]any{}
 	for _, n := range names {
 		v[n] = all[n]
 	}
 	return v
+}
+
+// checks is the head's statusCheckRollup: its failed checks, as finished check runs.
+func (pr fakePR) checks() []any {
+	checks := []any{}
+	for _, name := range pr.Failed {
+		checks = append(checks, map[string]any{"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "FAILURE"})
+	}
+	return checks
 }
 
 // fakeWT is Worktrunk's `wt switch` and `wt remove` as crew runs them: they make
@@ -507,17 +552,29 @@ func (w *fakeWT) run(args []string, stdout, stderr io.Writer) (bool, error) {
 	return true, json.NewEncoder(stdout).Encode(map[string]any{"action": "created", "branch": branch, "path": path})
 }
 
-// runAPI answers `gh api`: who is signed in, listing a PR's conversation
-// comments, and posting or editing one.
+// runAPI answers `gh api`: who is signed in, listing a PR's reviews, inline
+// comments or conversation comments, and posting or editing a conversation
+// comment.
 func (g *fakeGH) runAPI(args []string, stdout io.Writer) (bool, error) {
 	if _, ok := match(args, "api", "user", "--jq", ".login"); ok {
 		fmt.Fprintln(stdout, g.Login)
 		return true, nil
 	}
-	if _, ok := match(args, "api", "*", "--paginate", "--jq", ".[]"); ok && strings.HasSuffix(args[1], "/comments") {
+	if took, ok := match(args, "api", "*", "--paginate", "--jq", ".[]"); ok {
+		var list []fakeComment
+		switch endpoint := took[0]; {
+		case strings.HasSuffix(endpoint, "/reviews"):
+			list = g.Reviews
+		case strings.Contains(endpoint, "/pulls/") && strings.HasSuffix(endpoint, "/comments"):
+			list = g.Inline
+		case strings.HasSuffix(endpoint, "/comments"):
+			list = g.Comments
+		default:
+			return false, nil
+		}
 		enc := json.NewEncoder(stdout)
-		for _, c := range g.Comments {
-			if err := enc.Encode(map[string]any{"id": c.ID, "body": c.Body, "user": map[string]any{"login": c.Login, "type": "User"}}); err != nil {
+		for _, c := range list {
+			if err := enc.Encode(c.json()); err != nil {
 				return true, err
 			}
 		}
