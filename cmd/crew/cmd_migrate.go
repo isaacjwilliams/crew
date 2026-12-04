@@ -251,19 +251,21 @@ func cmdMigrate(c *Crew, args []string) error {
 			}
 		}
 		if have < 11 {
-			rounds, unreadBefore := 0, len(unreadRounds)
+			rounds := 0
+			var unread []string // in this project
 			for _, t := range c.tasks(p) {
-				n, unread, err := migrateRounds(t)
+				n, unreadInTask, err := migrateRounds(t)
 				if err != nil {
 					return fail("%s: %v", t.ID(), err)
 				}
 				rounds += n
-				for _, u := range unread {
-					unreadRounds = append(unreadRounds, t.Path+": "+u)
+				for _, u := range unreadInTask {
+					unread = append(unread, t.Path+": "+u)
 				}
 			}
 			fmt.Printf("%s: recorded %d review round(s) from the task files\n", p, rounds)
-			if len(unreadRounds) > unreadBefore {
+			if len(unread) > 0 {
+				unreadRounds = append(unreadRounds, unread...)
 				continue
 			}
 		}
