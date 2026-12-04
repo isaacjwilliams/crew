@@ -21,10 +21,11 @@ func TestHostDownRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 			if want := "not handing over, since crew can't stop its sessions here: " + b.says; err == nil || err.Error() != want {
 				t.Errorf("host down said %v, want %q", err, want)
 			}
-			// PATH holds no systemctl or launchctl, so turning the services
-			// off would warn that it couldn't.
+			// On Linux, PATH holds no systemctl, so turning the services off
+			// would warn that it couldn't. (A Mac runs /bin/launchctl, so
+			// there this shows only that nothing else was said.)
 			if out != "" {
-				t.Errorf("host down said %q before it refused, want nothing: it left the services on", out)
+				t.Errorf("host down said %q before it refused, want nothing", out)
 			}
 			f.sessionsLeftAlone(t)
 			if host, err := os.ReadFile(f.path("host")); err != nil || string(host) != "here\n" {
