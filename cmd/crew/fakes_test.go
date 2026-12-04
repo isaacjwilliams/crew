@@ -319,8 +319,10 @@ func match(args []string, pattern ...string) ([]string, bool) {
 // lists them, and what launching one does.
 type fakeClaude struct {
 	Jobs []fakeJob
-	// ListingFails makes `claude agents` exit non-zero.
-	ListingFails bool
+	// ListingFails makes `claude agents` exit non-zero, and ListingUnreadable
+	// makes it print what crew can't read. LaunchBreaksListing has a launch set
+	// ListingFails, for what comes after it.
+	ListingFails, ListingUnreadable, LaunchBreaksListing bool
 	// FailResume makes `--resume … --bg` fail as it does for a session claude
 	// can't find.
 	FailResume bool
@@ -361,8 +363,12 @@ func (c *fakeClaude) job(id string) *fakeJob {
 
 func (c *fakeClaude) run(args []string, dir string, stdout io.Writer) (bool, error) {
 	if _, ok := match(args, "agents", "--json", "--all"); ok {
-		if c.ListingFails {
+		switch {
+		case c.ListingFails:
 			return true, fakeExit(1)
+		case c.ListingUnreadable:
+			fmt.Fprintln(stdout, "Sessions: none")
+			return true, nil
 		}
 		return true, json.NewEncoder(stdout).Encode(c.listing())
 	}
@@ -417,6 +423,7 @@ func (c *fakeClaude) listing() []map[string]any {
 // directory, as the real one does.
 func (c *fakeClaude) launch(args []string, dir string, stdout io.Writer) error {
 	c.Launches = append(c.Launches, args)
+	c.ListingFails = c.ListingFails || c.LaunchBreaksListing
 	if c.LaunchSays != "" {
 		fmt.Fprintln(stdout, c.LaunchSays)
 		if c.LaunchExit != 0 {
@@ -729,4 +736,36 @@ func (f *fakes) start(cmd *exec.Cmd) (running, error) {
 	}
 	f.misses = append(f.misses, fmt.Sprintf("%q", cmd.Args))
 	return nil, fakeExit(127)
+}
+
+// brokenListing is a way `claude agents` can leave crew without a listing,
+// and what crew says of it (listAgents).
+type brokenListing struct {
+	name, says        string
+	fails, unreadable bool
+}
+
+// brokenListings: claude agents fails, or prints what crew can't read.
+var brokenListings = []brokenListing{
+	{name: "failing", says: "couldn't list the sessions with claude agents: exit status 1", fails: true},
+	{name: "unreadable", says: "couldn't read what claude agents listed", unreadable: true},
+}
+
+// breaks has claude agents fail in this way from now on.
+func (b brokenListing) breaks(f *fakes) {
+	f.change(func() { f.claude.ListingFails, f.claude.ListingUnreadable = b.fails, b.unreadable })
+}
+
+// sessionsLeftAlone fails the test if crew started, resumed, stopped or
+// removed a session.
+func (f testCrew) sessionsLeftAlone(t *testing.T) {
+	t.Helper()
+	f.fakes.mu.Lock()
+	defer f.fakes.mu.Unlock()
+	for _, cmd := range f.fakes.ran {
+		args := strings.Fields(cmd)
+		if args[0] == "claude" && (slices.Contains(args, "--bg") || args[1] == "stop" || args[1] == "rm") {
+			t.Errorf("crew ran %s", cmd)
+		}
+	}
 }

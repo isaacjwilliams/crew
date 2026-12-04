@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -12,6 +14,9 @@ import (
 // temp dir, which fails the test. The settings reach every git process the tests
 // start, including crew's own ledger commits.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		runAsStep(os.Args[1:])
+	}
 	for i, setting := range [][2]string{
 		{"maintenance.auto", "false"},
 		{"gc.auto", "0"},
@@ -22,6 +27,47 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("GIT_CONFIG_COUNT", "3")
 	os.Exit(m.Run())
+}
+
+// runAsStep is what this binary does when crew runs it as a step of crew tick
+// (Crew.step), which under go test runs this binary in place of crew. It
+// records the step's arguments, a line each, in the file CREW_TEST_STEPS
+// names, and exits, rather than run every test again.
+func runAsStep(args []string) {
+	steps := os.Getenv("CREW_TEST_STEPS")
+	if steps == "" {
+		fmt.Fprintf(os.Stderr, "a test ran crew %s as a step without recordSteps\n", strings.Join(args, " "))
+		os.Exit(1)
+	}
+	f, err := os.OpenFile(steps, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err == nil {
+		_, err = fmt.Fprintln(f, strings.Join(args, " "))
+		f.Close()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// recordSteps has the steps crew runs from now on recorded rather than run
+// (runAsStep). The function it returns gives back the steps run so far, each
+// its arguments joined by spaces.
+func recordSteps(t *testing.T) func() []string {
+	t.Helper()
+	steps := filepath.Join(t.TempDir(), "steps")
+	t.Setenv("CREW_TEST_STEPS", steps)
+	return func() []string {
+		b, err := os.ReadFile(steps)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSpace(string(b)), "\n")
+	}
 }
 
 func TestParseText(t *testing.T) {
