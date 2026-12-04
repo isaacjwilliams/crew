@@ -108,9 +108,16 @@ tasks:
 		}
 		// The worker goes first, so it doesn't carry on in a deleted directory, and
 		// the worktree tool's remove hooks run without it or the processes it left.
-		if !c.removeSession(job) {
-			stay(t, fmt.Sprintf("worker %s is still running (stop it in claude agents)", job))
-			continue
+		if job != "" {
+			as, err := c.listAgents()
+			if err != nil {
+				stay(t, fmt.Sprintf("crew can't tell whether worker %s is still running: %v", job, err))
+				continue
+			}
+			if !c.removeSession(as, job) {
+				stay(t, fmt.Sprintf("worker %s is still running (stop it in claude agents)", job))
+				continue
+			}
 		}
 		for _, dir := range dirs {
 			// Gone already when two spellings of one path were both found.

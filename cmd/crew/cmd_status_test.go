@@ -156,6 +156,30 @@ memory suggestions in q: 1  (crew show memory-suggestions --project q)`
 	}
 }
 
+// When claude agents can't list the workers, the count above the projects
+// says it's unknown, and warns. p, whose MAX_WORKERS its worker w1 would fill,
+// isn't called full, and w1's state is unknown rather than blank.
+func TestReportLinesSayTheWorkersAreUnknownWhileClaudeCantListThem(t *testing.T) {
+	for _, b := range brokenListings {
+		t.Run(b.name, func(t *testing.T) {
+			c := statusLedger(t)
+			writeFile(t, c, "MAX_WORKERS=1\n", "projects", "p", "project.env")
+			b.breaks(fakesOf(c))
+			lines := reportLines(readReport(c, "p"))
+			if want := "workers running: unknown, since crew " + b.says; lines[0].head != want || lines[0].kind != lineWarning {
+				t.Errorf("the first line = %q (kind %v), want the warning %q", lines[0].head, lines[0].kind, want)
+			}
+			text := plainText(readReport(c, "p"))
+			if !strings.Contains(text, "\np\n") || strings.Contains(text, "workers full") {
+				t.Errorf("p's line isn't just its name:\n%s", text)
+			}
+			if !regexp.MustCompile(`001-in-flight +working +unknown`).MatchString(text) {
+				t.Errorf("001-in-flight's worker isn't unknown:\n%s", text)
+			}
+		})
+	}
+}
+
 func TestReportLines(t *testing.T) {
 	c := fullStatusLedger(t)
 	parents, keys := treeOf(reportLines(readReport(c, "p")))

@@ -98,24 +98,7 @@ func cmdTick(c *Crew, args []string) error {
 	// its own problems, which stop nothing else. It stays for every project on a
 	// scoped tick: it only rebuilds the home's own mcp files.
 	c.step(nil, "mcp", "sync")
-	as := c.agents()
-	for _, name := range c.projects(scope) {
-		p, err := c.loadProject(name)
-		if err != nil {
-			continue // sync has said why, and that it skipped it
-		}
-		// A paused project still gets the steps that only record (cleanup,
-		// feedback, ci-fix, catch-up, needs-input, goal done); those that would start a
-		// session are held back, saying so, until crew resume.
-		paused, idx := p.Paused(), c.branches(name)
-		for _, t := range c.tasks(name) {
-			c.tickTask(p, idx, t, as, paused, news)
-		}
-		for _, g := range c.goals(name) {
-			c.tickGoal(p, g, as, paused, news)
-		}
-	}
-	c.dispatchReady(scope, news)
+	c.tickProjects(scope, news)
 	news.save()
 	c.pruneNews()
 	// A catch-all for background pushes that failed, or that a crash cut short.
@@ -123,6 +106,44 @@ func cmdTick(c *Crew, args []string) error {
 		warn("couldn't push the ledger to origin; the next tick tries again")
 	}
 	return nil
+}
+
+// tickProjects is the tick's pass over the projects in scope ("" for every
+// one): each task's and goal's share, then the ready tasks' dispatch. When
+// claude agents can't list the sessions, only the steps that record go on
+// (tickRecords): the rest goes by the sessions, so it's held back, saying so.
+func (c *Crew) tickProjects(scope string, news *tickNews) {
+	as, listErr := c.listAgents()
+	for _, name := range c.projects(scope) {
+		p, err := c.loadProject(name)
+		if err != nil {
+			continue // sync has said why, and that it skipped it
+		}
+		idx, tasks := c.branches(name), c.tasks(name)
+		// What only records goes first, and goes on whatever the listing says.
+		for _, t := range tasks {
+			c.tickRecords(p, idx, t, news)
+		}
+		if listErr != nil {
+			news.heldBack(name, "crew tick sent workers and goal leads nothing, cleaned up no worktree, marked no task waiting on you, closed no goal and dispatched nothing, since crew %v", listErr)
+			continue
+		}
+		// A paused project still gets the steps that start no session (cleanup,
+		// needs-input, goal done); those that would start one are held back,
+		// saying so, until crew resume.
+		paused := p.Paused()
+		for _, t := range tasks {
+			c.tickTask(p, idx, t, as, paused, news)
+		}
+		for _, g := range c.goals(name) {
+			c.tickGoal(p, g, as, paused, news)
+		}
+	}
+	// Dispatch counts the workers running, so it waits too: each project's
+	// line above says so.
+	if listErr == nil {
+		c.dispatchReady(scope, news)
+	}
 }
 
 // step runs a crew command in a process of its own and returns its exit code. Its
@@ -177,23 +198,16 @@ func splitRefusal(stderr string) (rest, why string) {
 	return rest, strings.TrimPrefix(stderr[cut:], "crew: ")
 }
 
-// tickTask is one task's share of a tick, for a task already under way: its
-// cleanup once it has delivered (Status.Delivered), or what its worker is sent
-// while it's in flight, which is nothing while its project is paused.
-// Dispatching ready tasks is dispatchReady's.
-func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool, news *tickNews) {
+// tickRecords is the share of a tick that only records, for a task in flight,
+// paused or not: what settles its nudge questions, its PR's new comments, red
+// CI and conflicts. None of it reads the sessions. It goes before tickTask's,
+// so the nudge and waiting-on-you rules there see a task whose worker moved on
+// as the worker's, not as waiting on a settled question.
+func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	id, st := t.ID(), t.Status()
-	if st.Delivered() {
-		if t.Worktree() != "" {
-			c.tickCleanup(p, t, news)
-		}
-		return
-	}
 	if !st.InFlight() {
 		return
 	}
-	// First, so the nudge and waiting-on-you rules below see a task whose worker
-	// moved on as the worker's, not as waiting on a settled question.
 	// Questions crew can't read count as none here: crew settle couldn't read
 	// them either, and the needs-input check below holds the task back.
 	if open, _ := t.OpenQuestions(); len(ofKind(open, QuestionNudge)) > 0 {
@@ -233,6 +247,24 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 		if c.step(nil, "catch-up", t.Path) == 0 {
 			news.did(p.Name, "%s: catch-up round %s recorded: conflicts with %s", id, t.Get("review_rounds"), t.Base())
 		}
+	}
+}
+
+// tickTask is the rest of one task's share of a tick, for a task already under
+// way, with as what claude agents lists: its cleanup once it has delivered
+// (Status.Delivered), or what its worker is sent while it's in flight, which is
+// nothing while its project is paused. Dispatching ready tasks is
+// dispatchReady's.
+func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool, news *tickNews) {
+	id, st := t.ID(), t.Status()
+	if st.Delivered() {
+		if t.Worktree() != "" {
+			c.tickCleanup(p, t, news)
+		}
+		return
+	}
+	if !st.InFlight() {
+		return
 	}
 	job := t.WorkerJob()
 	if movedHere(t, as) {
@@ -569,7 +601,13 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 	}
 	news.did("", "crew now runs on %s; standing down here", holder)
 	news.save() // this machine holds nothing back now
-	c.stopCrewJobs()
+	// It stands down all the same: another machine runs the crew now.
+	if as, err := c.listAgents(); err != nil {
+		warn("crew stopped none of its sessions here, so stop them in claude agents: %v", err)
+	} else {
+		c.stopCrewJobs(as)
+		fmt.Println("crew sessions stopped")
+	}
 	if err := c.takeLock(); err != nil {
 		return err
 	}
@@ -587,7 +625,7 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 		return err
 	}
 	os.Remove(c.leaseLost())
-	fmt.Println("stood down: crew sessions stopped, home reset to origin, services disabled")
+	fmt.Println("stood down: home reset to origin, services disabled")
 	disableServices()
 	return nil
 }

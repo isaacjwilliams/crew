@@ -438,7 +438,12 @@ func cmdReview(c *Crew, args []string) error {
 		fmt.Printf("round %d asks for another automated review; %s is paused, so crew tick sends it once 'crew resume --project %s' lets the work go on\n", n, p.Name, p.Name)
 		return nil
 	}
-	if as, job := c.agents(), t.WorkerJob(); as.jobBusy(job) {
+	as, err := c.listAgents()
+	if err != nil {
+		warn("round %d asks for another automated review; crew can't tell whether worker %s is free, so crew tick sends it once it can: %v", n, t.WorkerJob(), err)
+		return nil
+	}
+	if job := t.WorkerJob(); as.jobBusy(job) {
 		c.warnManyRounds(p, t) // otherwise followup warns
 		fmt.Printf("round %d asks for another automated review; crew tick sends it once worker %s is free (%s)\n", n, job, as.jobState(job))
 		return nil

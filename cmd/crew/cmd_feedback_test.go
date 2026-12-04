@@ -140,3 +140,31 @@ func TestAskOnceReadsNoRecordsForNoQuestions(t *testing.T) {
 		t.Errorf("askOnce(nil) = %v, want no error: there's nothing to look up", err)
 	}
 }
+
+// When claude agents can't list the sessions, crew review records the round
+// but can't tell whether the worker is free, so it leaves the round for crew
+// tick, saying why.
+func TestReviewLeavesItsRoundForTheTickWhileClaudeCantListTheSessions(t *testing.T) {
+	for _, b := range brokenListings {
+		t.Run(b.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.workers("done", false)
+			task := f.task(t, "status: pr-open", "pr: https://github.com/o/r/pull/7")
+			b.breaks(f.fakes)
+
+			said := watchTerminal(t)
+			err := cmdReview(f.Crew, []string{testTask})
+			out := said()
+			if err != nil {
+				t.Fatalf("review: %v", err)
+			}
+			if want := "crew: round 1 asks for another automated review; crew can't tell whether worker w1 is free, so crew tick sends it once it can: " + b.says + "\n"; out != want {
+				t.Errorf("review said %q, want %q", out, want)
+			}
+			f.sessionsLeftAlone(t)
+			if st, rounds, sent := task.Status(), task.Get("review_rounds"), task.Get("last_round_sent"); st != PROpen || rounds != "1" || sent != "" {
+				t.Errorf("status %s, review_rounds %q, last_round_sent %q; want pr-open, 1 and none", st, rounds, sent)
+			}
+		})
+	}
+}

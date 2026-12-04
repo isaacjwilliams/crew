@@ -96,3 +96,30 @@ func TestDispatchByTickHoldsBackAGoAheadItCantRead(t *testing.T) {
 		t.Errorf("dispatch started %d worker(s), want none", launches)
 	}
 }
+
+// When claude agents can't list the sessions, dispatch can't count the workers
+// running against MAX_WORKERS, so it leaves the task ready, saying why, before
+// it makes a worktree or starts a worker.
+func TestDispatchHoldsATaskBackWhileClaudeCantListTheSessions(t *testing.T) {
+	for _, b := range brokenListings {
+		t.Run(b.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: ready", "base: main", "branch: "+testBranch)
+			b.breaks(f.fakes)
+			before := contents(t, task.Doc)
+
+			err := cmdDispatch(f.Crew, []string{testTask})
+			var held *exitError
+			if want := "can't count the workers running, so leaving 001-task ready: " + b.says; !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
+				t.Errorf("dispatch = %v, want it held back: %q", err, want)
+			}
+			f.sessionsLeftAlone(t)
+			if _, err := os.Stat(f.worktree()); err == nil {
+				t.Error("dispatch made the task's worktree")
+			}
+			if after := contents(t, task.Doc); after != before {
+				t.Errorf("dispatch changed the task file to\n%s\nfrom\n%s", after, before)
+			}
+		})
+	}
+}

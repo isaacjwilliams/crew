@@ -94,6 +94,8 @@ A resumed session keeps the instructions and settings it started with. A session
 
 crew never resumes a session whose process is still open and busy, and never starts a fresh one beside it: a resume would start a copy, and a fresh session would work beside the old one in the same directory.
 
+A failed listing of the sessions is never read as nothing running. When `claude agents` fails, or lists what crew can't read, no command starts, resumes, stops or removes a session, removes a worktree or counts the workers by it: each says the listing failed and changes nothing. `crew status` says the count of workers is unknown.
+
 ### The write guard
 
 `crew guard` checks the path of every Edit, Write and NotebookEdit call by the lead, goal leads, workers and the gardener. Its Contract says what it allows. It only ever errs toward blocking: when it can't work out where a path leads, it blocks.
@@ -215,6 +217,8 @@ It starts with two gates, run in its own process because they decide whether the
 **Outside a goal, tick dispatches only on a go-ahead**, the user's word to start a task once another reaches a given status. The lead records it and never has to watch for the moment. It's met once the other task has reached that status, even if it went past it between two ticks. It lasts only while the task is ready, so a task sent back to draft and made ready again needs a new word, and dispatch checks it again once the worktree is set up, so a go-ahead withdrawn meanwhile starts nothing.
 
 **A paused project gets nothing new** (see [Pausing](#pausing)): the steps that would start a session are held back, and the ones that only record still run.
+
+**A failed listing of the sessions holds back what goes by them** (see [Sessions](#sessions)): the tick still syncs, rebuilds the MCP servers' files and records comments, red CI and conflicts as rounds, and says for each project that it sent, cleaned up, marked and dispatched nothing, and why. A machine standing down still stands down, and warns that it stopped none of its sessions.
 
 ### What the lead hears
 

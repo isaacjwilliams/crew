@@ -60,16 +60,10 @@ func environWithout(names ...string) []string {
 	return env
 }
 
-// agents is what `claude agents --json --all` lists, or nothing when it fails
-// (listAgents).
-func (c *Crew) agents() Agents {
-	as, _ := c.listAgents()
-	return as
-}
-
-// listAgents is what `claude agents --json --all` lists, for the callers that
-// mustn't take a failure for nothing running. Each field is read on its own, as
-// a string or not at all, so a field whose type changes in a later Claude Code
+// listAgents is what `claude agents --json --all` lists. When it fails, or
+// lists what crew can't read, the error is the caller's to handle: an empty
+// listing would read as nothing running. Each field is read on its own, as a
+// string or not at all, so a field whose type changes in a later Claude Code
 // loses only that field, not every entry.
 func (c *Crew) listAgents() (Agents, error) {
 	out, err := c.tools.output(c.claude("agents", "--json", "--all"))
@@ -100,6 +94,18 @@ func (c *Crew) listAgents() (Agents, error) {
 		as = append(as, a)
 	}
 	return as, nil
+}
+
+// workerList is what claude agents listed, or why it couldn't, for a caller
+// that reads one listing more than once.
+type workerList struct {
+	agents Agents
+	err    error
+}
+
+func (c *Crew) listWorkers() *workerList {
+	as, err := c.listAgents()
+	return &workerList{as, err}
 }
 
 // claudeConfigDir is where Claude Code keeps your settings, skills and
@@ -679,14 +685,14 @@ func (c *Crew) stopJobs(jobs []string) []string {
 	return open
 }
 
-// closeSession stops a session's process, if it's open and idle, before
+// closeSession stops a session's process, if as lists it open and idle, before
 // launchSession starts another for its file. Resuming a session whose process is
 // open starts a copy of it ("already running in the background"), and a fresh
 // session would work beside it. A background session keeps its process open for
 // about an hour after its turn ends. It returns the job whose process stays open,
 // and then nothing should be launched in its place.
-func (c *Crew) closeSession(session string) (open string) {
-	for _, a := range c.agents() {
+func (c *Crew) closeSession(as Agents, session string) (open string) {
+	for _, a := range as {
 		if a.SessionID != session || !a.open() {
 			continue
 		}
@@ -700,11 +706,11 @@ func (c *Crew) closeSession(session string) (open string) {
 	return ""
 }
 
-// removeSession takes a session out of agent view, stopping it first: `claude rm`
-// isn't documented to end a process that's still open. It fails only if the
-// process won't close.
-func (c *Crew) removeSession(job string) bool {
-	a := c.agents().find(job)
+// removeSession takes a session out of agent view, stopping it first if as
+// lists it open: `claude rm` isn't documented to end a process that's still
+// open. It fails only if the process won't close.
+func (c *Crew) removeSession(as Agents, job string) bool {
+	a := as.find(job)
 	if a == nil {
 		return true
 	}
@@ -862,7 +868,11 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	// This refusal isn't notStarted, so relaunch doesn't start a fresh one either:
 	// what the ledger keeps for the session (a round, goal notes) waits for a later tick.
 	if session != "" {
-		if job := c.closeSession(session); job != "" {
+		as, err := c.listAgents()
+		if err != nil {
+			return launch{}, fail("crew sent session %s nothing, since it can't tell whether its process is still open: %v", session, err)
+		}
+		if job := c.closeSession(as, session); job != "" {
 			clash := "a fresh session started now would work beside it"
 			if resume {
 				clash = "resuming its session now would start a copy of it"
@@ -929,8 +939,13 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	// A fresh session replaces the one the file records, so take that one out of
 	// agent view, unless someone is using it. Then an upgrade that starts every
 	// worker fresh leaves no stopped copy of each behind.
-	if replaced := d.Get(start.prefix + "_job"); !resume && replaced != "" && !c.agents().jobBusy(replaced) {
-		c.removeSession(replaced)
+	if replaced := d.Get(start.prefix + "_job"); !resume && replaced != "" {
+		// The new job runs already, so a failed listing only leaves the old one.
+		if as, err := c.listAgents(); err != nil {
+			c.warn("job %s, which job %s replaces, stays in agent view, since crew can't tell whether someone is using it: %v", replaced, job, err)
+		} else if !as.jobBusy(replaced) {
+			c.removeSession(as, replaced)
+		}
 	}
 	l := launch{job: job, session: started, mode: "fresh", by: start}
 	if resume {
@@ -952,10 +967,14 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 // command take it for idle too. `before` is the size of `recorded`'s transcript at
 // the launch, so only a prompt past it counts there; any other session's transcript
 // is read from the start. A resume of a session that can't be found ends in failed:
-// then ok is false.
+// then ok is false. A listing that fails says nothing of the job, so the wait
+// goes on; when the last one fails, crew warns that it couldn't see the job.
 func (c *Crew) waitForLaunch(job, recorded string, before int64) (session string, ok bool) {
+	var as Agents
+	var listErr error
 	for range 60 {
-		if a := c.agents().find(job); a != nil {
+		as, listErr = c.listAgents()
+		if a := as.find(job); a != nil {
 			if a.State == "failed" {
 				return "", false
 			}
@@ -974,6 +993,9 @@ func (c *Crew) waitForLaunch(job, recorded string, before int64) (session string
 	}
 	// After 30 seconds: nothing if it never reported its session, and otherwise its
 	// session, though it hasn't written its prompt yet: it's slow, not failed.
+	if listErr != nil {
+		c.warn("crew couldn't see job %s while it waited for it to start: %v", job, listErr)
+	}
 	return session, true
 }
 

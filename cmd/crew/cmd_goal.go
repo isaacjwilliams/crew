@@ -418,8 +418,11 @@ func (c *Crew) goalFollowup(g Goal) error {
 		fmt.Printf("nothing new for goal %s\n", g.ID())
 		return exitQuietly(3)
 	}
-	as, job := c.agents(), g.LeadJob()
-	if as.jobBusy(job) {
+	as, err := c.listAgents()
+	if err != nil {
+		return fail("not sending goal %s's lead anything, since crew can't tell whether it's busy: %v", g.ID(), err)
+	}
+	if job := g.LeadJob(); as.jobBusy(job) {
 		return fail("goal lead %s is busy (%s); crew tick passes this on once it's free", job, as.jobState(job))
 	}
 	start, err := c.launchGoalLead(p)
@@ -509,8 +512,14 @@ func (c *Crew) goalAbandon(g Goal) error {
 // checkout, and the checkout. The goal's tasks stay as they are.
 func (c *Crew) retireGoal(p *Project, g Goal, st GoalStatus) error {
 	job, co := g.LeadJob(), g.Get("checkout")
-	if !c.removeSession(job) {
-		return fail("goal lead %s is still running; stop it in claude agents, then try again", job)
+	if job != "" {
+		as, err := c.listAgents()
+		if err != nil {
+			return fail("left goal %s as it is, since crew can't tell whether goal lead %s is still running: %v", g.ID(), job, err)
+		}
+		if !c.removeSession(as, job) {
+			return fail("goal lead %s is still running; stop it in claude agents, then try again", job)
+		}
 	}
 	if co != "" && isDir(co) {
 		stopProcessesIn(co)

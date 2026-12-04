@@ -25,7 +25,7 @@ This phase waits on nothing. The records migration finishes beside it, with its 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
 | 23 | The rest of the Go tests are off shell stubs: no Go test writes a `#!/bin/sh` stub or reads `tests/stubs`, `go test ./...` passes with only `git` on PATH, and the Claude config directory moves onto the seam so tests can run with `t.Parallel`. Its first half is done: no Go test writes a stub, and `go test` passes with no `claude`, `gh`, `wt`, `codex`, `bash` or `jq` on PATH. Running in parallel is left | 8 (first half) | 22 | to do |
-| 6 | A failed lookup is never read as "nothing there" | 1 | nothing | to do |
+| 6 | A failed lookup is never read as "nothing there". Its listing half is done: no command reads a failed `claude agents` as nothing running, `crew tick` holds back the steps that go by it and says so, and `crew status` shows the worker count as unknown. The launch half is left | 1 | nothing | to do |
 | 10 | Proposals get triage | 11 | nothing | to do |
 
 ### Phase B: once the records migration has finished
