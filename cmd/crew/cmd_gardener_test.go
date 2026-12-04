@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -125,5 +126,31 @@ func TestRunAgentKeepsTheSessionsOutputInItsLog(t *testing.T) {
 	f.fakes.claude.PrintExit = 3
 	if err := f.runAgent(p, f.repo, "gardener", "tidying", "Tend the repo."); err == nil {
 		t.Error("a session that exited 3 didn't fail the run")
+	}
+}
+
+// The gardener's prompt gives it the most lines a PR may change, which it
+// can't read itself, so it keeps each cleanup proposal to one PR's worth.
+func TestReviewCommitsTellsTheGardenerTheMostLinesAPRMayChange(t *testing.T) {
+	for setting, want := range map[string]string{"": "1000", "MAX_PR_LINES=400": "400", "MAX_PR_LINES=0": "no limit"} {
+		f := newTestCrew(t, "git")
+		writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+		if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if setting != "" {
+			f.setting(t, setting)
+		}
+		p, err := f.loadProject("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.reviewCommits(p, f.repo); err != nil {
+			t.Fatal(err)
+		}
+		run := f.fakes.claude.Prints
+		if len(run) != 1 || !strings.Contains(run[0][len(run[0])-1], "\nMost lines a PR may change: "+want+"\n") {
+			t.Errorf("with %q, the gardener ran %q; want its prompt to give the most lines a PR may change as %s", setting, run, want)
+		}
 	}
 }

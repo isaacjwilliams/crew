@@ -4,6 +4,7 @@ package main
 // worth keeping that isn't a task yet, from the gardener or anyone else.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -156,11 +157,13 @@ func init() {
 		section: helpReview,
 		order:   60,
 		usage:   `crew promote PROPOSAL [--branch NAME]`,
-		text:    `Turn a proposal into a draft task`,
+		text: `Turn a proposal into a draft task; a cleanup
+proposal takes up its nits with it`,
 	})
 }
 
-// crew promote PROPOSAL [--branch NAME]: a proposal becomes a draft task.
+// crew promote PROPOSAL [--branch NAME]: a proposal becomes a draft task. A
+// cleanup proposal's open and deferred nits are accepted for the task with it.
 func cmdPromote(c *Crew, args []string) error {
 	const use = "crew promote PROPOSAL [--branch NAME]"
 	if len(args) == 0 {
@@ -178,8 +181,14 @@ func cmdPromote(c *Crew, args []string) error {
 		}
 		branch = []string{"--branch", args[1]}
 	}
-	if st := pr.Get("status"); st != "open" && st != "deferred" {
-		return fail("proposal is '%s' (task: %s); only open or deferred proposals can be promoted", st, pr.Get("task"))
+	if !pr.promotable() {
+		return fail("proposal is '%s' (task: %s); only open or deferred proposals can be promoted", pr.Get("status"), pr.Get("task"))
+	}
+	// Read the nits before anything is written, so a cleanup naming one that
+	// isn't there is refused with nothing changed.
+	nits, err := pr.Nits()
+	if err != nil {
+		return err
 	}
 	proj := pr.Get("project")
 	if proj == "" || !isDir(c.path("projects", proj)) {
@@ -192,12 +201,26 @@ func cmdPromote(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	t.ReplaceSection("## Context", pr.TaskContext())
-	pr.Set("status", "accepted")
-	pr.Set("task", t.ID())
-	pr.Touch()
-	pr.Log("promoted to task " + t.ID())
+	err = pr.accept(t.ID(), "promoted to task "+t.ID())
+	if err != nil {
+		err = fmt.Errorf("%s: %w", pr.ID(), err)
+	}
+	took, left, nerr := pr.takeUp(nits, t.ID())
+	context := pr.TaskContext()
+	if len(left) > 0 {
+		context += "\nNot taken up, as they were settled already: " + strings.Join(left, ", ") + ". Leave their changes out.\n"
+	}
+	err = errors.Join(err, nerr, t.ReplaceSection("## Context", context))
 	c.commit("promote " + pr.ID() + " → " + t.ID())
+	if err != nil {
+		return fail("promoted %s to task %s, but these writes failed (the rest are committed):\n%v", pr.ID(), t.ID(), err)
+	}
+	if len(took) > 0 {
+		fmt.Fprintf(os.Stderr, "Took up its nits: %s.\n", strings.Join(took, ", "))
+	}
+	if len(left) > 0 {
+		fmt.Fprintf(os.Stderr, "Left as they were: %s.\n", strings.Join(left, ", "))
+	}
 	fmt.Println(t.Path)
 	return nil
 }

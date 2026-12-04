@@ -129,8 +129,14 @@ func (c *Crew) reviewCommits(p *Project, wt string) error {
 		fmt.Printf("%s: no commits in range\n", p.Name)
 		return nil
 	}
-	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nTasks directory: %s\nProposal template: %s\nCommit range to review: %s (%s commits on origin/%s)\nToday's date: %s\nFollow your process and write proposals only into the proposals directory.",
-		p.Name, filepath.Join(p.Dir, "proposals"), filepath.Join(p.Dir, "tasks"), c.path("templates/proposal.md"), rng, count, p.DefaultBranch(), time.Now().Format("2006-01-02"))
+	// A cleanup proposal is a PR's worth of work, and the gardener can't read
+	// the setting itself. 0 sets no limit.
+	maxLines := p.Settings["MAX_PR_LINES"]
+	if maxLines == "0" {
+		maxLines = "no limit"
+	}
+	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nTasks directory: %s\nProposal template: %s\nCommit range to review: %s (%s commits on origin/%s)\nMost lines a PR may change: %s\nToday's date: %s\nFollow your process and write proposals only into the proposals directory.",
+		p.Name, filepath.Join(p.Dir, "proposals"), filepath.Join(p.Dir, "tasks"), c.path("templates/proposal.md"), rng, count, p.DefaultBranch(), maxLines, time.Now().Format("2006-01-02"))
 	if err := c.runAgent(p, wt, "gardener", fmt.Sprintf("reviewing %s commits (%s)", count, rng), prompt); err != nil {
 		return err
 	}

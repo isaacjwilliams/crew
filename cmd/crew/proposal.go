@@ -1,11 +1,13 @@
 package main
 
-// A proposal's file: who wrote it, the context of the task it becomes, and the
-// changes crew set refuses on it.
+// A proposal's file: who wrote it, the context of the task it becomes, the nits
+// a cleanup proposal takes in, and the changes crew set refuses on it.
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -55,4 +57,67 @@ func (p Proposal) TaskContext() string {
 		}
 	}
 	return b.String()
+}
+
+// Nits are the proposals a cleanup proposal takes in: its nits key holds their
+// IDs, space separated, and each is a proposal beside it. An ordinary proposal
+// has none. The gardener writes the key as agents/gardener.md says, and
+// TestPromoteTakesUpTheNitsOfACleanupTheGardenerWrites checks the two agree.
+func (p Proposal) Nits() ([]Proposal, error) {
+	var nits []Proposal
+	for _, id := range strings.Fields(p.Get("nits")) {
+		nit := Proposal{Doc{filepath.Join(filepath.Dir(p.Path), id+".md")}}
+		if strings.ContainsRune(id, '/') || !isFile(nit.Path) {
+			return nil, fail("proposal %s names the nit %s, which isn't a proposal beside it: correct its nits line, then promote it again", p.ID(), id)
+		}
+		if slices.Contains(nits, nit) {
+			return nil, fail("proposal %s names the nit %s twice: correct its nits line, then promote it again", p.ID(), id)
+		}
+		nits = append(nits, nit)
+	}
+	return nits, nil
+}
+
+// promotable is whether the proposal's work is still to be taken up: it's open
+// or deferred.
+func (p Proposal) promotable() bool {
+	st := p.Get("status")
+	return st == "open" || st == "deferred"
+}
+
+// accept marks the proposal accepted for the task that takes up its work, with
+// a Log line saying how. Its status and task are written together, so it's
+// never accepted without the task.
+func (p Proposal) accept(task, how string) error {
+	ls, err := p.read()
+	if err != nil {
+		return err
+	}
+	if err := p.writeLines(setKey(setKey(setKey(ls, "status", "accepted"), "task", task), "updated", now())); err != nil {
+		return err
+	}
+	return p.Log(how)
+}
+
+// takeUp accepts each of the cleanup's nits still open or deferred for task,
+// with a Log line naming the cleanup. It returns the IDs it took up, and those
+// it left as they were, each with its status. A nit it can't write doesn't
+// stop the others: the error names each one that failed.
+func (p Proposal) takeUp(nits []Proposal, task string) (took, left []string, err error) {
+	for _, nit := range nits {
+		if !nit.promotable() {
+			settled := nit.Get("status")
+			if t := nit.Get("task"); t != "" {
+				settled += " for " + t
+			}
+			left = append(left, nit.ID()+" ("+settled+")")
+			continue
+		}
+		if werr := nit.accept(task, "taken up in task "+task+", with the cleanup "+p.ID()); werr != nil {
+			err = errors.Join(err, fmt.Errorf("%s: %w", nit.ID(), werr))
+			continue
+		}
+		took = append(took, nit.ID())
+	}
+	return took, left, err
 }

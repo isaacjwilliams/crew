@@ -729,7 +729,7 @@ crew proposals                          # or ask the lead to summarize them
 crew promote 2026-09-29-extract-retry   # turns a proposal into a draft task; the lead then runs intake
 ```
 
-Proposals live in `~/crew/projects/<project>/proposals/`. The gardener writes at most three per run and skips anything already proposed, accepted, or rejected.
+Proposals live in `~/crew/projects/<project>/proposals/`. The gardener writes at most three per run and skips anything already proposed, accepted, or rejected. It also groups the open nits (small polish with no change of behaviour, often a worker's follow-up) that share an area and a kind into a cleanup proposal, a PR's worth of work under `MAX_PR_LINES`, which names each nit in its `nits` line. A nit is grouped only once, and one with no sibling stays as it is. Promoting the cleanup takes up its nits too: each still open or deferred is accepted for the same task, and `crew promote` lists the ones it took up. One already accepted or rejected is left as it was, and the task's Context says to leave its change out.
 
 The same command then runs the misses agent. It reads the tasks merged since its last run where you commented on the PR after automated review had been through it (first run: from the last commit before those 14 days, as for the gardener), sorts each comment as a miss or not, and proposes a fix at the source for the misses: the repo's AGENTS.md, a lint rule, your `~/.claude/CLAUDE.md` or crew's review rubric, at most three per run. A proposal for your `CLAUDE.md` or the rubric starts `Target: <file>`: it's a change for you to make by hand, not a task, and once you've made it the lead marks the proposal accepted. When no merged task has such a comment, it starts no session.
 
@@ -809,7 +809,7 @@ Set these in `config/crew.env`; the defaults below come from `config/defaults.en
 | `MAX_REVIEW_ROUNDS` | 4 | Warn after this many rounds of your review (the plan may need a rethink); rounds that only report red CI or a conflict don't count |
 | `MAX_CI_FIXES` | 2 | How many times a worker is sent red CI on its PR that its branch caused; past it, the task waits on you. `0` turns CI handling off |
 | `AUTO_REVIEWS` | 3 | Most automated reviews a worker runs on its PR before it's yours; `0` turns automated review off. Often set per project, and the lead can turn it off for a task (`auto_review: no`) |
-| `MAX_PR_LINES` | 1000 | Lines added plus removed past which the lead splits a task at intake, and a worker asks whether to split its branch, before it opens a PR or when its automated review doesn't settle; `0` sets no limit for any of them |
+| `MAX_PR_LINES` | 1000 | Lines added plus removed past which the lead splits a task at intake, and a worker asks whether to split its branch, before it opens a PR or when its automated review doesn't settle. The gardener keeps each cleanup proposal under it. `0` sets no limit for any of them |
 | `CODEX_REVIEW` | `no` | `yes` adds Codex to automated review, beside the reviewer agent (see [Codex in automated review](#codex-in-automated-review)) |
 | `CODEX_MODEL` | `gpt-6-astra` | The model Codex reviews with |
 | `CODEX_MODEL_EFFORT` | `xhigh` | Codex's reasoning effort (`model_reasoning_effort`) |
