@@ -127,6 +127,9 @@ func (c *Crew) runGardener(p *Project, wt string) error {
 	count, _ := git(wt, "rev-list", "--count", rng)
 	isOpen := func(f string) bool { return (Doc{f}).Get("status") == "open" }
 	if count == "0" && !slices.ContainsFunc(c.files("proposals", p.Name), isOpen) {
+		// A first run records where it stopped, so the next reads from here
+		// rather than from the lookback.
+		os.WriteFile(lastFile, []byte(head+"\n"), 0o644)
 		fmt.Printf("%s: no new commits and no open proposals\n", p.Name)
 		return nil
 	}

@@ -155,6 +155,27 @@ func TestRunGardenerTellsItTheMostLinesAPRMayChange(t *testing.T) {
 	}
 }
 
+// A first run that finds no commits in GARDENER_LOOKBACK and no open proposal
+// starts no session, but records where it stopped, so a later run reads from
+// there, however long the gap.
+func TestRunGardenerRecordsWhereAQuietFirstRunStopped(t *testing.T) {
+	f := newTestCrew(t, "git")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A lookback that every commit is older than.
+	p.Settings["GARDENER_LOOKBACK"] = "tomorrow"
+	head := gitRepo{t, f.repo}.git("rev-parse", "HEAD")
+
+	if err := f.runGardener(p, f.repo); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(f.path("projects", "p", "gardener.last")); string(b) != head+"\n" {
+		t.Errorf("gardener.last holds %q after a quiet first run, want %s", b, head)
+	}
+}
+
 // With no commits since its last run, the gardener still runs while a
 // proposal is open, for the proposals, and its prompt says there's no range to
 // review. With none open, there's nothing for it to do, and no session starts.
