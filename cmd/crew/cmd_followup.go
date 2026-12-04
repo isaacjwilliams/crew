@@ -194,12 +194,16 @@ type followupSent struct {
 }
 
 // followupRefusal is why followup would send t's worker nothing now, with a
-// note from the lead or without (noted), or nil when it would send: the task
-// has no worker, it's finished, crew can't tell or can't record the status it
-// would move to, its project is paused, its worker is busy or crew can't tell
-// (workers is what claude agents listed), or this machine doesn't run the
-// crew, in that order. followup asks it before it sends and again under the
-// ledger lock, and noteRefusal for a caller that asks first.
+// note from the lead or without (noted), or nil when it would send. It checks,
+// in this order, that:
+//   - the task has a worker, and isn't finished;
+//   - crew can tell and record the status it would move to;
+//   - its project isn't paused;
+//   - claude agents listed the workers, and t's isn't busy;
+//   - this machine runs the crew.
+//
+// followup asks it before it sends and again under the ledger lock, and
+// noteRefusal for a caller that asks first.
 func (c *Crew) followupRefusal(p *Project, t Task, workers *workerList, noted bool) error {
 	if !t.Dispatched() {
 		return fail("%s has no worker yet; dispatch it first", t.ID())

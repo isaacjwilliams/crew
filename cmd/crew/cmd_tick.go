@@ -120,6 +120,7 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 			continue // sync has said why, and that it skipped it
 		}
 		idx, tasks := c.branches(name), c.tasks(name)
+		// What only records goes first, and goes on whatever the listing says.
 		for _, t := range tasks {
 			c.tickRecords(p, idx, t, news)
 		}
@@ -138,6 +139,8 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 			c.tickGoal(p, g, as, paused, news)
 		}
 	}
+	// Dispatch counts the workers running, so it waits too: each project's
+	// line above says so.
 	if listErr == nil {
 		c.dispatchReady(scope, news)
 	}
@@ -599,12 +602,11 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 	news.did("", "crew now runs on %s; standing down here", holder)
 	news.save() // this machine holds nothing back now
 	// It stands down all the same: another machine runs the crew now.
-	stopped := "crew sessions stopped, "
 	if as, err := c.listAgents(); err != nil {
 		warn("crew stopped none of its sessions here, so stop them in claude agents: %v", err)
-		stopped = ""
 	} else {
 		c.stopCrewJobs(as)
+		fmt.Println("crew sessions stopped")
 	}
 	if err := c.takeLock(); err != nil {
 		return err
@@ -623,7 +625,7 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 		return err
 	}
 	os.Remove(c.leaseLost())
-	fmt.Println("stood down: " + stopped + "home reset to origin, services disabled")
+	fmt.Println("stood down: home reset to origin, services disabled")
 	disableServices()
 	return nil
 }

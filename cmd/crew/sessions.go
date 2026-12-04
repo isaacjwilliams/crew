@@ -940,10 +940,10 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	// agent view, unless someone is using it. Then an upgrade that starts every
 	// worker fresh leaves no stopped copy of each behind.
 	if replaced := d.Get(start.prefix + "_job"); !resume && replaced != "" {
-		switch as, err := c.listAgents(); {
-		case err != nil:
+		// The new job runs already, so a failed listing only leaves the old one.
+		if as, err := c.listAgents(); err != nil {
 			c.warn("job %s, which job %s replaces, stays in agent view, since crew can't tell whether someone is using it: %v", replaced, job, err)
-		case !as.jobBusy(replaced):
+		} else if !as.jobBusy(replaced) {
 			c.removeSession(as, replaced)
 		}
 	}
