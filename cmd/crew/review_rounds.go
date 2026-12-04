@@ -50,13 +50,21 @@ func (t Task) ReviewRounds() ([]ReviewRound, error) {
 // only report red CI or a conflict.
 func (t Task) FeedbackRounds() (int, error) {
 	rounds, err := t.ReviewRounds()
+	if err != nil {
+		return 0, err
+	}
+	return feedbackRounds(rounds), nil
+}
+
+// feedbackRounds counts the rounds that hold the user's feedback.
+func feedbackRounds(rounds []ReviewRound) int {
 	n := 0
 	for _, r := range rounds {
 		if r.Feedback() {
 			n++
 		}
 	}
-	return n, err
+	return n
 }
 
 // A comment the user made after automated review had been through the PR:

@@ -170,12 +170,10 @@ func statsOf(t Task, h history) (taskStats, error) {
 	s := taskStats{
 		task:   t,
 		merged: mergedAt(changes),
+		rounds: feedbackRounds(rounds),
 		prWait: waited(events, changedTo(PROpen), anyChange),
 	}
 	for _, r := range rounds {
-		if r.Feedback() {
-			s.rounds++
-		}
 		s.comments += len(r.Comments)
 	}
 	asked := changedTo(NeedsInput)

@@ -184,6 +184,8 @@ func evalCases(tasks []Task) ([]evalCase, error) {
 		}
 		for _, cm := range comments {
 			if cm.Review.Head != "" {
+				// The comment as its round's line names it, with a dash:
+				// comment-9 or review-7.
 				id := fmt.Sprintf("%s/round-%d/%s", t.ID(), cm.Round, strings.Replace(cm.Comment.name(), " ", "-", 1))
 				cases = append(cases, evalCase{id, t, cm.Review, commentMiss(cm.Comment)})
 			}
