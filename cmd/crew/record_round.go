@@ -102,8 +102,8 @@ func (r *Round) crewReview() bool { return slices.Contains(r.ReviewRequests, "cr
 const roundsHeading = "## Review rounds"
 
 // withRounds is the task file's lines with the review rounds crew recorded at
-// the top of Review rounds, above the rounds' text, which the worker reads and
-// ticks, so it stays as it's written (withRecordedAbove). When crew can't read
+// the top of Review rounds (withRecordedAbove). The rounds' text stays below as
+// it's written: the worker reads it and ticks its items. When crew can't read
 // the records, before crew migrate too, the section says why.
 func withRounds(t Task, ls []string) []string {
 	records, unread := t.Records()
@@ -113,7 +113,7 @@ func withRounds(t Task, ls []string) []string {
 	var shown []string
 	for _, r := range records {
 		if round := r.Round(); round != nil {
-			shown = append(shown, round.lines(r.At)...)
+			shown = append(shown, round.shownLines(r.At)...)
 		}
 	}
 	if len(shown) > 0 {
@@ -124,10 +124,11 @@ func withRounds(t Task, ls []string) []string {
 	return withRecordedAbove(ls, roundsHeading, shown)
 }
 
-// lines are the round as crew show lists it, recorded at time at: its number
-// and time, whether it holds the user's feedback or only crew's report, and
-// under it what it holds, each comment with its text quoted.
-func (r *Round) lines(at time.Time) []string {
+// shownLines are the round as crew show lists it, recorded at time at: its
+// number and time, whether it holds the user's feedback or only crew's report,
+// and under it what it holds, each comment with its text quoted. It's a summary
+// for reading, so unlike the round's text (text), it has no checkboxes or links.
+func (r *Round) shownLines(at time.Time) []string {
 	holds := "only crew's report"
 	if r.Feedback() {
 		holds = "the user's feedback"
@@ -141,6 +142,8 @@ func (r *Round) lines(at time.Time) []string {
 	}
 	for _, cm := range r.Comments {
 		out = append(out, "  - "+cm.shownName())
+		// Quoted one level deeper than the round's text does (quoted), and
+		// with no trailing space on a blank line.
 		if quote := blockquote(cm.Text); quote != "" {
 			for _, l := range strings.Split(quote, "\n") {
 				out = append(out, strings.TrimRight("    "+l, " "))
