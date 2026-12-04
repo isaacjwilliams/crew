@@ -970,9 +970,9 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 // then ok is false. A listing that fails says nothing of the job, so the wait
 // goes on; when the last one fails, crew warns that it couldn't see the job.
 func (c *Crew) waitForLaunch(job, recorded string, before int64) (session string, ok bool) {
+	var as Agents
 	var listErr error
 	for range 60 {
-		var as Agents
 		as, listErr = c.listAgents()
 		if a := as.find(job); a != nil {
 			if a.State == "failed" {

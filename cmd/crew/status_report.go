@@ -540,11 +540,13 @@ func (s *statusView) goal(g Goal, tasks []Task) goalReport {
 // Before the workers are first listed, or when listing them failed, a job's
 // agent says so, rather than show it as gone.
 func (s *statusView) agent(job string) Agent {
-	switch {
-	case job == "":
-	case s.reads.workers == nil:
+	if job == "" {
+		return Agent{}
+	}
+	if s.reads.workers == nil {
 		return Agent{ID: job, State: "not listed yet"}
-	case s.reads.workers.err != nil:
+	}
+	if s.reads.workers.err != nil {
 		return Agent{ID: job, State: "unknown"}
 	}
 	if a := s.agents.find(job); a != nil {
