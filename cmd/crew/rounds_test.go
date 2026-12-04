@@ -232,9 +232,9 @@ func (h *roundsHistory) sendRounds(t *testing.T) []int {
 
 var sentRounds = regexp.MustCompile(`New review feedback is in rounds? ([0-9]+)(?: to ([0-9]+))? under`)
 
-// sentOnce fails the test unless the worker, which already had rounds 1 to
-// had, was sent the rest up to review_rounds, each once, and the task's rounds
-// each have one record, and each of the user's comments is in one round.
+// sentOnce fails the test unless the worker, which already had the first `had`
+// rounds, was sent the rest up to review_rounds, each once, and the task's
+// rounds each have one record, and each of the user's comments is in one round.
 func (h *roundsHistory) sentOnce(t *testing.T, sent []int, had int) {
 	t.Helper()
 	var want []int
