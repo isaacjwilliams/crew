@@ -24,36 +24,25 @@ func roundRecords(t *testing.T, task Task) []Record {
 	return slices.DeleteFunc(records, func(r Record) bool { return r.Round() == nil })
 }
 
-// olderRounds is what the text readers read from rounds crew wrote before it
-// recorded them, which have no record.
-type olderRounds struct {
-	n, feedback int
-	ci          []string
-}
-
-func olderRoundsOf(task Task) olderRounds {
-	return olderRounds{len(task.ReviewRounds()), task.FeedbackRounds(), task.CIFailures()}
-}
-
 // recordsMatchTheText fails the test unless the task's round records say what
-// the text readers read from its rounds: one record for each round after the
-// older ones, under its own number, and the same time, comments, feedback, red
-// CI and conflict.
-func recordsMatchTheText(t *testing.T, task Task, older olderRounds) {
+// the text readers read from its rounds: one record for each round, under its
+// own number, and the same time, comments, feedback, red CI and conflict.
+func recordsMatchTheText(t *testing.T, task Task) {
 	t.Helper()
 	records, text := roundRecords(t, task), task.ReviewRounds()
 	var recorded, want []int
 	for _, r := range records {
 		recorded = append(recorded, r.Round().Number)
 	}
-	for n := older.n + 1; n <= len(text); n++ {
+	for n := 1; n <= len(text); n++ {
 		want = append(want, n)
 	}
 	if !slices.Equal(recorded, want) || atoiOr0(task.Get("review_rounds")) != len(text) {
-		t.Fatalf("rounds %v are recorded, %d are in the file and review_rounds is %s; want rounds %v recorded, one for each round after the %d older ones",
-			recorded, len(text), task.Get("review_rounds"), want, older.n)
+		t.Fatalf("rounds %v are recorded, %d are in the file and review_rounds is %s; want rounds %v recorded, one for each round",
+			recorded, len(text), task.Get("review_rounds"), want)
 	}
-	feedback, ci := older.feedback, older.ci
+	var feedback int
+	var ci []string
 	for _, r := range records {
 		round, written := r.Round(), text[r.Round().Number-1]
 		if got, want := r.At.Local().Format(logTime), written.At.Format(logTime); written.Number != round.Number || got != want {
@@ -243,19 +232,19 @@ func (h *roundsHistory) sendRounds(t *testing.T) []int {
 
 var sentRounds = regexp.MustCompile(`New review feedback is in rounds? ([0-9]+)(?: to ([0-9]+))? under`)
 
-// sentOnce fails the test unless the worker was sent rounds 1 to review_rounds,
-// each once, and the task's rounds after the older ones each have one record,
-// and each of the user's comments is in one round.
-func (h *roundsHistory) sentOnce(t *testing.T, sent []int, older olderRounds) {
+// sentOnce fails the test unless the worker, which had the first had rounds
+// already, was sent the rest up to review_rounds, each once, and the task's
+// rounds each have one record, and each of the user's comments is in one round.
+func (h *roundsHistory) sentOnce(t *testing.T, sent []int, had int) {
 	t.Helper()
 	var want []int
-	for n := older.n + 1; n <= atoiOr0(h.task.Get("review_rounds")); n++ {
+	for n := had + 1; n <= atoiOr0(h.task.Get("review_rounds")); n++ {
 		want = append(want, n)
 	}
 	if !slices.Equal(sent, want) {
 		t.Errorf("the worker was sent rounds %v, want %v", sent, want)
 	}
-	recordsMatchTheText(t, h.task, older)
+	recordsMatchTheText(t, h.task)
 	rounds := map[string][]int{}
 	for _, r := range roundRecords(t, h.task) {
 		for _, cm := range r.Round().Comments {
@@ -341,7 +330,7 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 						time.Sleep(time.Minute)
 						h.tick(t)
 						sent = append(sent, h.sendRounds(t)...)
-						h.sentOnce(t, sent, olderRounds{})
+						h.sentOnce(t, sent, 0)
 						if then.name != "crew tick" && then.name != again {
 							return
 						}
@@ -418,14 +407,16 @@ func TestAStoppedRoundIsWrittenAsItsPRMerges(t *testing.T) {
 		if h.task.Status() != Merged {
 			t.Fatalf("the task is %s, not merged", h.task.Status())
 		}
-		recordsMatchTheText(t, h.task, olderRounds{})
+		recordsMatchTheText(t, h.task)
 	})
 }
 
 // writtenBeforeRecords writes two rounds as crew wrote them before it recorded
-// rounds, a comment and red CI on aaaa111, and the worker has had both.
+// rounds, a comment and red CI on aaaa111, and the worker has had both. The
+// home has upgraded since, and crew migrate hasn't run.
 func (h *roundsHistory) writtenBeforeRecords(t *testing.T) {
 	t.Helper()
+	h.unmigrated(t, h.task)
 	text := "### Round 1 — 2026-11-20 10:00 (PR #12)\n\n" +
 		"**Conversation comments**\n- [ ] comment 100 — [link](u100)\n  > Before the upgrade.\n\n" +
 		"### Round 2 — 2026-11-20 11:00 (PR #12)\n\n- [ ] CI failed on aaaa111: test\n"
@@ -436,7 +427,7 @@ func (h *roundsHistory) writtenBeforeRecords(t *testing.T) {
 	h.synced(t, "last_round_sent", "2")
 }
 
-// The rounds of their own, in the order written, that the commands recorded.
+// The task's rounds, in the order recorded, and the command that recorded each.
 func roundsBy(t *testing.T, task Task) []string {
 	t.Helper()
 	var by []string
@@ -446,17 +437,20 @@ func roundsBy(t *testing.T, task Task) []string {
 	return by
 }
 
-// A task's rounds from before crew recorded them keep their text and get no
-// record, and each round after them is recorded. crew decides from all of
-// them as it did: the older red CI is reported already and counts toward
-// MAX_CI_FIXES, and the older round of feedback counts toward
-// MAX_REVIEW_ROUNDS.
-func TestNewRoundsAreRecordedAfterOlderOnes(t *testing.T) {
+// A task's rounds from before crew recorded them keep their text once crew
+// migrate has recorded them, and each round after them is recorded under the
+// next number. crew decides from all of them as it did: the older red CI is
+// reported already and counts toward MAX_CI_FIXES, and the older round of
+// feedback counts toward MAX_REVIEW_ROUNDS.
+func TestNewRoundsAreRecordedAfterMigratedOnes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
 		h.resumable(t, h.task)
 		h.writtenBeforeRecords(t)
-		older, text := olderRoundsOf(h.task), h.task.Section("## Review rounds")
+		if err := cmdMigrate(h.Crew, nil); err != nil {
+			t.Fatal(err)
+		}
+		text := h.task.Section("## Review rounds")
 
 		h.ciFails("aaaa111", "test")
 		h.nothingToDo(t, "ci-fix", "nothing to do: the red CI on aaaa111 is reported already")
@@ -475,7 +469,7 @@ func TestNewRoundsAreRecordedAfterOlderOnes(t *testing.T) {
 		if got := h.task.Section("## Review rounds"); !strings.HasPrefix(got, text) {
 			t.Errorf("the older rounds changed: the rounds are\n%s", got)
 		}
-		want := []string{"3 by crew feedback", "4 by crew review", "5 by crew ci-fix", "6 by crew catch-up", "7 by crew feedback"}
+		want := []string{"1 by crew migrate", "2 by crew migrate", "3 by crew feedback", "4 by crew review", "5 by crew ci-fix", "6 by crew catch-up", "7 by crew feedback"}
 		if got := roundsBy(t, h.task); !slices.Equal(got, want) {
 			t.Errorf("the rounds recorded are %q, want %q", got, want)
 		}
@@ -483,23 +477,23 @@ func TestNewRoundsAreRecordedAfterOlderOnes(t *testing.T) {
 		if want := []string{"round 7: 4"}; !slices.Equal(h.warned, want) {
 			t.Errorf("the MAX_REVIEW_ROUNDS warnings were %q, want %q", h.warned, want)
 		}
-		h.sentOnce(t, h.sendRounds(t), older)
+		h.sentOnce(t, h.sendRounds(t), 2)
 	})
 }
 
 // In a home upgraded to this crew whose ledger isn't migrated yet, the four
 // commands refuse, naming crew migrate, and write nothing, whether run by hand
-// or by crew tick. Once crew migrate has run, crew tick writes the rounds they
-// held back, the user asks for the review again, and the worker is sent each
-// once. crew-e2e.sh checks that tick's other steps go on meanwhile.
+// or by crew tick. Once crew migrate has recorded the older rounds, crew tick
+// writes the rounds the commands held back, after them, the user asks for the
+// review again, and the worker is sent each new round once. crew-e2e.sh checks
+// that tick's other steps go on meanwhile.
 func TestRoundsHeldBackUntilMigrateAreSentOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
 		h.resumable(t, h.task)
 		h.writtenBeforeRecords(t)
 		h.setting(t, "MAX_CI_FIXES=2")
-		h.unmigrated(t, h.task)
-		older, text := olderRoundsOf(h.task), h.task.Section("## Review rounds")
+		text := h.task.Section("## Review rounds")
 
 		for i, w := range roundWriters {
 			time.Sleep(time.Minute)
@@ -525,10 +519,10 @@ func TestRoundsHeldBackUntilMigrateAreSentOnce(t *testing.T) {
 		h.tick(t)
 		sent = append(sent, h.sendRounds(t)...)
 
-		want := []string{"3 by crew feedback", "4 by crew ci-fix", "5 by crew catch-up", "6 by crew review"}
+		want := []string{"1 by crew migrate", "2 by crew migrate", "3 by crew feedback", "4 by crew ci-fix", "5 by crew catch-up", "6 by crew review"}
 		if got := roundsBy(t, h.task); !slices.Equal(got, want) {
 			t.Errorf("the rounds recorded are %q, want %q", got, want)
 		}
-		h.sentOnce(t, sent, older)
+		h.sentOnce(t, sent, 2)
 	})
 }
