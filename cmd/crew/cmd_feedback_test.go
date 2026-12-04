@@ -41,41 +41,6 @@ func TestReviewSummaryPostsThenEditsItsComment(t *testing.T) {
 	}
 }
 
-// A review round and its count land together: when a write to the task file
-// fails, or the run stops before one, the file holds both the round and
-// review_rounds' new value, or neither, and add says which.
-func TestReviewRoundLandsWithItsCount(t *testing.T) {
-	t.Cleanup(func() { rename = os.Rename })
-	for _, c := range []struct {
-		name  string
-		lands func(write int) bool
-	}{
-		{"the first write fails", func(write int) bool { return write != 1 }},
-		{"the second write fails", func(write int) bool { return write != 2 }},
-		{"the run stops after the first write", func(write int) bool { return write < 2 }},
-	} {
-		task := Task{docWith(t, sampleTask)}
-		writes := 0
-		rename = func(old, new string) error {
-			if writes++; !c.lands(writes) {
-				return errors.New("the write didn't land")
-			}
-			return os.Rename(old, new)
-		}
-		_, _, err := reviewRound{reviewRequests: []string{"crew review"}}.add(task, "7")
-		rename = os.Rename
-
-		written := strings.Contains(contents(t, task.Doc), "### Round 1 ")
-		counted := task.Get("review_rounds") == "1"
-		if written != counted {
-			t.Errorf("when %s, the round is written: %v, and counted: %v; want both or neither", c.name, written, counted)
-		}
-		if written == (err != nil) {
-			t.Errorf("when %s, the round is written: %v, and add returned %v", c.name, written, err)
-		}
-	}
-}
-
 // crew feedback asks a collaborator's question once, even when it reads the
 // comment again: a run that can't write its round stops after asking, and the
 // next run reads the same comments.

@@ -55,9 +55,16 @@ const statusLogged = "status → "
 // the status the task already has changes nothing.
 //
 // A go-ahead lasts only while the task is ready, so any other status ends it.
+// No command writes a finished task's review rounds, so before it finishes,
+// any round a stopped run recorded is written.
 func (t Task) SetStatus(s Status, by string) error {
 	if t.Status() == s {
 		return nil
+	}
+	if s.Finished() {
+		if _, _, err := t.finishRounds(); err != nil {
+			return err
+		}
 	}
 	records, err := t.Records()
 	if err != nil {

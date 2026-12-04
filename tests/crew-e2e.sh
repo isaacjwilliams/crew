@@ -92,6 +92,8 @@ review_at() {
     '{id: $id, at: $at, by: "crew automated-review", automated_review: {number: $n, from: $fork, fork: $fork, head: $head, reviewers: ["claude"], finding_count: $k}}' \
     >>"${1%.md}.records.jsonl"
 }
+comment() { jq -cn --arg id "$1" --arg who "$2" --arg as "$3" --arg b "$4" '{id: ($id | tonumber), user: {login: $who, type: "User"}, author_association: $as, body: $b, html_url: ("u" + $id), created_at: "2026-09-25T21:40:00Z", issue_url: "https://api.github.com/repos/isaac/webapp/issues/12"}'; }   # id login association body: a conversation comment on PR #12, for $HOME/gh-more-comments
+more_feedback() { comment "$1" isaac OWNER "Note $1." >>"$HOME/gh-more-comments"; }   # id: a new comment of the user's, for the next crew feedback: one a round holds isn't sent again
 section() { awk -v h="$2" '$0==h {on=1; next} on && /^## / {exit} on' "$1"; }
 # The questions a task's records open, one a line: kind, who asked, who it waits on (the user,
 # once it's handed on), red CI's head, and whether a record settles it.
@@ -676,7 +678,7 @@ sed -i "s/^status: .*/status: pr-open/" "$F1"; setstate "done" null  # crew set 
 check "note-only followup moves a pr-open task back to working" 'crew followup 1 --note "over to you" >/dev/null && [[ $(crew get 1 status) == working ]]'
 setstate "done" null
 check "note-only followup keeps a working task working and logs no status line" 'n=$(grep -c "status → " "$F1"); crew followup 1 --note "carry on" >/dev/null && [[ $(crew get 1 status) == working && $(grep -c "status → " "$F1") == "$n" ]]'
-setstate "done" null; touch "$HOME/fail-resume"; crew feedback 1 --since 1970-01-01T00:00:00Z >/dev/null
+setstate "done" null; touch "$HOME/fail-resume"; more_feedback 170; crew feedback 1 --since 1970-01-01T00:00:00Z >/dev/null; rm "$HOME/gh-more-comments"
 echo "half done" >"$(crew get 1 worktree)/wip.txt"
 check "failed resume falls back to a fresh worker" 'crew followup 1 2>&1 | grep -q "(fresh)"'
 check "a fresh worker sent a review round starts from the rounds and the brief's bounds, not the whole task file" \
@@ -906,8 +908,8 @@ check "once a later review is recorded, the next pass's summary is posted new an
 printf 'Automated review\n\nTwo more ran, edited.\n' >"$HOME/summary.md"
 out=$(crew review-summary 1 "$HOME/summary.md" 2>&1)
 check "within the later pass, a second summary edits that pass's comment" '[[ $out == "updated the automated-review summary on PR #12" && $(cat "$HOME/gh-summaries/121") == *"edited."* && $(cat "$HOME/gh-summaries/120") == *"One fixed."* && ! -e $HOME/gh-summaries/122 ]]'
-out=$(crew feedback 1 --since 1970-01-01T00:00:00Z)
-check "crew feedback doesn't read the summaries back" '[[ $out == *"comment 115"* && $out != *"comment 120"* && $out != *"comment 121"* ]] && ! grep -q "One fixed\|Two more" "$F1"'
+more_feedback 171; out=$(crew feedback 1 --since 1970-01-01T00:00:00Z); rm "$HOME/gh-more-comments"
+check "crew feedback doesn't read the summaries back" '[[ $out == *"comment 171"* && $out != *"comment 120"* && $out != *"comment 121"* ]] && ! grep -q "One fixed\|Two more" "$F1"'
 rm -rf "$HOME/gh-last-body" "$HOME/gh-summaries"
 check "review-summary refuses a task without a PR" '[[ -z $(crew get 2 pr) ]] && ! crew review-summary 2 "$HOME/summary.md" 2>/dev/null && [[ ! -e $HOME/gh-last-body ]]'
 : >"$HOME/summary.md"
@@ -988,7 +990,7 @@ check "an evidence repo with no commits yet is refused, asking for a first commi
 echo 'REPLY_TO_THREADS="no"' >>"$(ls -d "$L"/projects/*)/project.env"
 check "per-project REPLY_TO_THREADS is honoured" '! crew reply 1 111 x 2>/dev/null'
 check "react doesn't depend on REPLY_TO_THREADS" 'crew react 1 eyes 111 >/dev/null'
-setstate "done" null; crew feedback 1 --since 1970-01-01T00:00:00Z >/dev/null
+setstate "done" null; more_feedback 172; crew feedback 1 --since 1970-01-01T00:00:00Z >/dev/null; rm "$HOME/gh-more-comments"
 check "with REPLY_TO_THREADS off, a review-round followup tells the worker not to reply" 'crew followup 1 >/dev/null && grep -- "--resume" "$HOME/claude-calls.log" | tail -1 | grep -q "Don.t reply to the comments on the PR"'
 fill "$F2"; sed -i 's/^depends_on:$/depends_on: 001/' "$F2"; crew ready 2 >/dev/null
 check "dispatch waits for an unmerged dependency" '! crew dispatch 2 2>/dev/null'
@@ -1322,25 +1324,24 @@ check "tick doesn't read the comments of a PR that hasn't changed since they wer
 echo 2099-01-01T00:00:00Z >"$HOME/gh-pr-updated"; crew tick >/dev/null
 check "tick reads them again once GitHub says the PR changed" '[[ $(crew get 13 pr_updated) == 2099-01-01T00:00:00Z && $(grep -c "pulls/12/reviews" "$HOME/gh-calls.log") -gt "$calls" ]]'
 rm -f "$HOME/gh-pr-updated"
-crew set 13 feedback_since 1970-01-01T00:00:00Z; setstate blocked 4242 waiting; n=$(resumes)
+more_feedback 174; crew set 13 feedback_since 1970-01-01T00:00:00Z; setstate blocked 4242 waiting; n=$(resumes)
 out=$(crew tick)
 check "tick holds a round for a worker with an open prompt, and says so" '[[ $out == *"013-tick-routing: round 2 waiting for its worker (blocked)"* && $(crew get 13 last_round_sent) == 1 && $(resumes) == "$n" ]]'
 setstate blocked 4242 busy
 out=$(crew tick)
 check "tick sends a round to a worker that ended its turn on a question" '[[ $out == *"013-tick-routing: round 2 sent to its worker"* && $(crew get 13 last_round_sent) == 2 && $(resumes) == $((n + 1)) && $(crew get 13 status) == addressing-feedback ]]'
 setstate "done" null; hand_over 13
-s13=$(crew get 13 worker_session); crew set 13 feedback_since 1970-01-01T00:00:00Z; setstate working 4242 busy; transcript "$s13" ended; n=$(resumes)
+s13=$(crew get 13 worker_session); more_feedback 175; crew set 13 feedback_since 1970-01-01T00:00:00Z; setstate working 4242 busy; transcript "$s13" ended; n=$(resumes)
 check "status shows a worker whose turn ended as idle, though a shell it left running keeps it working" '[[ $(crew status | grep "^  013-tick-routing ") == *"  idle, background task running  "* ]]'
 out=$(crew tick)
 check "tick sends a round to a worker whose turn ended, though a shell it left running keeps it working" '[[ $out == *"013-tick-routing: round 3 sent to its worker"* && $(crew get 13 last_round_sent) == 3 && $(resumes) == $((n + 1)) ]]'
 rm -f "$HOME/.claude/projects/stub/$s13.jsonl"; setstate working 4242; hand_over 13
-crew set 13 feedback_since 1970-01-01T00:00:00Z; crew tick >/dev/null; crew set 13 feedback_since 1970-01-01T00:00:00Z; waiting=$(crew tick 2>/dev/null)
+more_feedback 176; crew set 13 feedback_since 1970-01-01T00:00:00Z; crew tick >/dev/null; more_feedback 177; crew set 13 feedback_since 1970-01-01T00:00:00Z; waiting=$(crew tick 2>/dev/null)
 setstate "done" null
 out=$(crew tick)
 check "rounds that piled up behind a busy worker are all named while they wait, and in its prompt" '[[ $waiting == *"013-tick-routing: rounds 4 to 5 waiting for its worker (working)"* && $out == *"013-tick-routing: rounds 4 to 5 sent to its worker"* && $(crew get 13 last_round_sent) == 5 && $(last_prompt) == *"New review feedback is in rounds 4 to 5 under"* ]]'
 # Another automated review, asked for on the PR (a `crew review` comment) or with crew review.
 round() { awk -v h="### Round $2 " 'index($0, h) == 1 {on=1; next} on && /^##/ {exit} on && NF' "$1"; }
-comment() { jq -cn --arg id "$1" --arg who "$2" --arg as "$3" --arg b "$4" '{id: ($id | tonumber), user: {login: $who, type: "User"}, author_association: $as, body: $b, html_url: ("u" + $id), created_at: "2026-09-25T21:40:00Z", issue_url: "https://api.github.com/repos/isaac/webapp/issues/12"}'; }
 { comment 130 isaac OWNER $'  Crew Review\r\n'; comment 131 bob COLLABORATOR "crew review"; comment 132 isaac OWNER "Once that's in, crew review it again."; comment 133 isaac OWNER "crew review"; } >"$HOME/gh-more-comments"
 hand_over 13; crew set 13 feedback_since 2026-09-25T21:35:00Z; setstate working 4242; n=$(resumes)
 crew feedback 13 >/dev/null 2>&1; r6=$(round "$F13" 6)
@@ -1432,8 +1433,8 @@ out=$(crew ci-summary 13 bbbb222 "$HOME/ci.md" 2>&1)
 check "with a newer CI round recorded, a comment for an older one still goes to its own commit" '[[ $out == "updated the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == *"written last."* && ! -e $HOME/gh-summaries/122 ]]'
 rm -f "$HOME/gh-last-body"
 check "ci-summary refuses a commit the task reports no red CI on" '[[ $(crew ci-summary 13 eeee555 "$HOME/ci.md" 2>&1) == *"reports no red CI on eeee555"* && ! -e $HOME/gh-last-body ]]'
-out=$(crew feedback 13 --since 1970-01-01T00:00:00Z)
-check "crew feedback doesn't read the CI summaries back" '[[ $out == *"comment 115"* && $out != *"comment 120"* && $out != *"comment 121"* ]]'
+more_feedback 173; out=$(crew feedback 13 --since 1970-01-01T00:00:00Z); rm "$HOME/gh-more-comments"
+check "crew feedback doesn't read the CI summaries back" '[[ $out == *"comment 173"* && $out != *"comment 120"* && $out != *"comment 121"* ]]'
 rm -rf "$HOME/gh-summaries" "$HOME/gh-pr-head" "$HOME/gh-pr-checks"; crew set 13 last_round_sent "$(crew get 13 review_rounds)"
 setstate "done" null
 # A PR that conflicts with its base: crew tick sends the worker a round once it has handed the
@@ -1490,7 +1491,7 @@ crew followup 13 --note "first" >/dev/null 2>&1
 out=$(crew followup 13 --note "second" 2>&1)
 check "a followup note sent while the worker's resume is under way is refused as busy, without a copy" \
   '[[ $out == *"worker $j13 is busy (working). Wait for it"* && $(resumes) == $((n + 1)) && $(crew get 13 worker_job) == "$j13" && $(crew get 13 worker_session) == "$s13" ]]'
-hand_over 13; crew set 13 feedback_since 1970-01-01T00:00:00Z
+hand_over 13; more_feedback 178; crew set 13 feedback_since 1970-01-01T00:00:00Z
 out=$(crew tick 2>&1)
 check "a review round recorded while it's under way waits for crew tick" \
   '[[ $out == *"013-tick-routing: round $((r + 1)) waiting for its worker (working)"* && $(crew get 13 last_round_sent) == "$r" && $(resumes) == $((n + 1)) ]]'
@@ -1499,7 +1500,7 @@ out=$(crew tick 2>&1)
 check "crew tick sends that round once the worker's turn has ended, to the same session" \
   '[[ $out == *"013-tick-routing: round $((r + 1)) sent to its worker"* && $(crew get 13 last_round_sent) == $((r + 1)) && $(resumes) == $((n + 2)) && $(crew get 13 worker_job) == "$j13" && $(crew get 13 worker_session) == "$s13" ]]'
 # An idle worker whose process won't close gets nothing, and no copy, until it does.
-hand_over 13; crew set 13 feedback_since 1970-01-01T00:00:00Z; transcript "$s13" ended; setstate "done" 4242; touch "$HOME/stop-noop"
+hand_over 13; more_feedback 179; crew set 13 feedback_since 1970-01-01T00:00:00Z; transcript "$s13" ended; setstate "done" 4242; touch "$HOME/stop-noop"
 out=$(crew tick 2>&1)
 check "crew tick leaves a round unsent for an idle worker whose process won't close, starting no copy, and names the job" \
   '[[ $out == *"013-tick-routing: review round $((r + 2)) recorded"* && $out == *"job $j13 is still running, so crew sent it nothing"* && $(crew get 13 last_round_sent) == $((r + 1)) && $(resumes) == $((n + 2)) && $(crew get 13 worker_session) == "$s13" ]]'
@@ -1507,7 +1508,7 @@ rm -f "$HOME/stop-noop"
 out=$(crew tick 2>&1)
 check "a later crew tick sends the round once the process closes" \
   '[[ $out == *"013-tick-routing: round $((r + 2)) sent to its worker"* && $(crew get 13 last_round_sent) == $((r + 2)) && $(resumes) == $((n + 3)) && $(crew get 13 worker_session) == "$s13" ]]'
-rm -f "$HOME/.claude/projects/stub/$s13.jsonl"
+rm -f "$HOME/.claude/projects/stub/$s13.jsonl" "$HOME/gh-more-comments"
 
 # Nudges: crew tick resumes, once, a worker whose turn ended while its task still says
 # it's being worked on, and asks the lead when that doesn't move the task. Task 13's
@@ -1617,10 +1618,10 @@ for quiet in "9 minutes" "3 hours"; do
 done
 check "status counts the background command a worker waits on, and names it in the row's notes" \
   '[[ $(crew status | grep "^  013-tick-routing ") == *"  idle, 1 bg task  "*"in the background: Run the clone checks"* ]]'
-r=$(crew get 13 review_rounds); crew set 13 feedback_since 1970-01-01T00:00:00Z; out=$(crew tick 2>/dev/null)
+r=$(crew get 13 review_rounds); more_feedback 180; crew set 13 feedback_since 1970-01-01T00:00:00Z; out=$(crew tick 2>/dev/null)
 check "a worker waiting on its own background command takes a review round" \
   '[[ $out == *"013-tick-routing: round $((r + 1)) sent to its worker"* && $(crew get 13 last_round_sent) == $((r + 1)) && $(resumes) == $((n + 1)) ]]'
-background "$s13" "Run the clone checks"; setstate working 4242 busy; crew followup 13 --note "Let the checks run on." >/dev/null 2>&1
+rm "$HOME/gh-more-comments"; background "$s13" "Run the clone checks"; setstate working 4242 busy; crew followup 13 --note "Let the checks run on." >/dev/null 2>&1
 check "and a followup" '[[ $(resumes) == $((n + 2)) && $(last_prompt) == *"Let the checks run on."* ]]'
 answer13; crew set 13 status working; n=$(resumes)
 for state in stopped gone; do
@@ -2731,9 +2732,8 @@ mv "$PD/ledger-format" "$HOME/ledger-format"
 comment 150 bob COLLABORATOR "Is this the right place?" >"$HOME/gh-more-comments"; echo 2099-01-01T00:00:00Z >"$HOME/gh-pr-updated"
 crew set "$QP" feedback_since 2026-09-25T21:35:00Z; ci cccc3333ffff test:FAILURE; stall "$QN" "done" null
 out=$(crew tick 2>&1); rounds=$(crew get "$QP" review_rounds)
-check "in a project not yet migrated, feedback refuses to open a question and ci-fix to tell whether it reported the red CI, naming crew migrate, and tick goes on with its other steps" \
-  '[[ $out == *"can'"'"'t open a question on $QPI: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate"* &&
-     $out == *"can'"'"'t tell whether $QPI reports the red CI on cccc333 already: $LP'"'"'s ledger isn'"'"'t migrated"*"run crew migrate"* && $(crew get "$QP" ci_state) == failing ]]'
+check "in a project not yet migrated, feedback and ci-fix refuse to read the review rounds, naming crew migrate, and tick goes on with its other steps" \
+  '[[ $(grep -c "can'"'"'t read the review rounds of $QPI: $LP'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" <<<"$out") == 2 && $(crew get "$QP" ci_state) == failing ]]'
 check "and tick nudges no worker whose questions it can't read, and holds back marking it needs-input, saying why" \
   '[[ $out != *"$QNI: its worker"* && $out == *"$QNI: can'"'"'t tell whether it waits on you: $LP'"'"'s ledger isn'"'"'t migrated"*"run crew migrate"* ]]'
 check "and they lose nothing: no question line or record, the comments not marked read, the red head not reported, the worker's status as it was" \
@@ -3794,7 +3794,7 @@ setstate "done" null; chmod a-w "$WD"
 o1=$(crew feedback "$WF" 2>&1); c1=$?; o2=$(crew review "$WF" 2>&1); c2=$?
 o3=$(crew ci-fix "$WF" 2>&1); c3=$?; o4=$(crew catch-up "$WF" 2>&1); c4=$?
 chmod u+w "$WD"
-cant_write() { local o; for o; do [[ $o == "crew: can't write review round $((r + 1)) to $TWF: open $WF.new-"*": permission denied" ]] || return 1; done; }
+cant_write() { local o; for o; do [[ $o == "crew: can't record review round $((r + 1)) on $TWF: open ${WF%.md}.records.jsonl.new-"*": permission denied" ]] || return 1; done; }
 check "a task file crew can't write fails feedback, review, ci-fix and catch-up, saying why, and they report no round and send nothing" \
   '((c1 == 1 && c2 == 1 && c3 == 1 && c4 == 1)) && cant_write "$o1" "$o2" "$o3" "$o4" &&
    [[ $(crew get "$WF" review_rounds) == "$r" && $(resumes) == "$n" ]] && ! grep -q "^### Round\|round $((r + 1)) recorded" "$WF"'

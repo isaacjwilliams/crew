@@ -21,22 +21,35 @@ import (
 // places each automated review between rounds, or in the same minute as one.
 // A sleep also keeps comments apart: crew feedback reads only those made after
 // its last run.
+//
+// crew decides the same when a run stops once it has recorded its round, and
+// the next command writes the round: rounds 2 (crew feedback) and 9 (crew
+// ci-fix) stop so.
 func TestWhatCrewDecidesFromTheRoundsItWrites(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := newRoundsHistory(t)
-		h.writeRounds(t)
+	for _, run := range []struct {
+		name  string
+		stops []int
+	}{{"every write lands", nil}, {"rounds 2 and 9 stop after their record", []int{2, 9}}} {
+		t.Run(run.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newRoundsHistory(t)
+				h.stopsAfterRecord = run.stops
+				h.writeRounds(t)
 
-		// MAX_REVIEW_ROUNDS is 3: the warnings count the rounds holding the
-		// user's feedback, a request for a review among them, and none that
-		// only reports red CI or a conflict (rounds 5, 6 and 9).
-		wantWarned := []string{"round 4: 4", "round 7: 5", "round 8: 6", "round 10: 7"}
-		if !slices.Equal(h.warned, wantWarned) {
-			t.Errorf("the MAX_REVIEW_ROUNDS warnings were %q, want %q", h.warned, wantWarned)
-		}
+				// MAX_REVIEW_ROUNDS is 3: the warnings count the rounds holding the
+				// user's feedback, a request for a review among them, and none that
+				// only reports red CI or a conflict (rounds 5, 6 and 9).
+				wantWarned := []string{"round 4: 4", "round 7: 5", "round 8: 6", "round 10: 7"}
+				if !slices.Equal(h.warned, wantWarned) {
+					t.Errorf("the MAX_REVIEW_ROUNDS warnings were %q, want %q", h.warned, wantWarned)
+				}
 
-		h.checksCIFixAndCatchUp(t)
-		h.checksTheMergedTask(t)
-	})
+				h.checksCIFixAndCatchUp(t)
+				recordsMatchTheText(t, h.task, olderRounds{})
+				h.checksTheMergedTask(t)
+			})
+		})
+	}
 }
 
 // A roundsHistory is a task whose open PR its worker handed over, as the four
@@ -46,6 +59,9 @@ type roundsHistory struct {
 	pr     *fakePR
 	task   Task
 	warned []string // each MAX_REVIEW_ROUNDS warning: "round <n>: <rounds it counted>"
+	// The rounds whose run stops once it has recorded them, so the next
+	// round's command writes them.
+	stopsAfterRecord []int
 }
 
 func newRoundsHistory(t *testing.T) *roundsHistory {
@@ -298,10 +314,18 @@ func (h *roundsHistory) mustRun(t *testing.T, args ...string) string {
 var warnedRounds = regexp.MustCompile(`has had (\d+) rounds of review`)
 
 // round runs a command that writes the task's next round, and notes any
-// MAX_REVIEW_ROUNDS warning it gave.
+// MAX_REVIEW_ROUNDS warning it gave. A round in stopsAfterRecord is recorded
+// but not written: the next round's command writes it.
 func (h *roundsHistory) round(t *testing.T, args ...string) {
 	t.Helper()
-	n := atoiOr0(h.task.Get("review_rounds")) + 1
+	n := h.rounds() + 1
+	if slices.Contains(h.stopsAfterRecord, n) {
+		h.stopAfterRecord(t, args...)
+		if got := h.rounds(); got != n {
+			t.Fatalf("round %d wasn't recorded, and the last round recorded is %d", n, got)
+		}
+		return
+	}
 	said := h.mustRun(t, args...)
 	if got := atoiOr0(h.task.Get("review_rounds")); got != n {
 		t.Fatalf("round %d wasn't written, and review_rounds is %d:\n%s", n, got, said)
@@ -309,6 +333,30 @@ func (h *roundsHistory) round(t *testing.T, args ...string) {
 	if m := warnedRounds.FindStringSubmatch(said); m != nil {
 		h.warned = append(h.warned, fmt.Sprintf("round %d: %s", n, m[1]))
 	}
+}
+
+// rounds is the number of the task's last round, written or only recorded.
+func (h *roundsHistory) rounds() int {
+	n := atoiOr0(h.task.Get("review_rounds"))
+	records, _ := h.task.Records()
+	for _, r := range records {
+		if r.Round() != nil {
+			n = max(n, r.Round().Number)
+		}
+	}
+	return n
+}
+
+// stopAfterRecord runs a command that stops once it has written its round's
+// record: none of its writes to the ledger after that one land.
+func (h *roundsHistory) stopAfterRecord(t *testing.T, args ...string) {
+	t.Helper()
+	recorded := false
+	h.stopWhen(t, func(_ int, path string) bool {
+		stop := recorded
+		recorded = strings.HasSuffix(path, ".records.jsonl")
+		return stop
+	}, args...)
 }
 
 // nothingToDo runs a command on the task that must find nothing to do, saying
