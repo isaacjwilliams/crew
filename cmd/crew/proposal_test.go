@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -78,6 +79,72 @@ func TestProposalNitsRefusesOneNamedTwice(t *testing.T) {
 	_, err := writeProposal(t, dir, "2026-12-01-cleanup", "nits: 2026-11-30-a 2026-11-30-b 2026-11-30-a").Nits()
 	if want := "proposal 2026-12-01-cleanup names the nit 2026-11-30-a twice: correct its nits line, then promote it again"; err == nil || err.Error() != want {
 		t.Errorf("Nits = %v, want %q", err, want)
+	}
+}
+
+// A proposal's duplicate is the proposal beside it that its duplicate_of line
+// names, there or not; one with an empty line, or none, has no duplicate.
+func TestProposalDuplicateOf(t *testing.T) {
+	dir := t.TempDir()
+	repeat := writeProposal(t, dir, "2026-12-01-b", "duplicate_of: 2026-11-30-a")
+	if dup, ok := repeat.DuplicateOf(); !ok || dup.Path != filepath.Join(dir, "2026-11-30-a.md") {
+		t.Errorf("DuplicateOf = %q, %v; want 2026-11-30-a beside it", dup.Path, ok)
+	}
+
+	for _, line := range []string{"duplicate_of:", "title: no duplicate_of line"} {
+		if dup, ok := writeProposal(t, dir, "2026-12-01-c", line).DuplicateOf(); ok {
+			t.Errorf("with %q, DuplicateOf = %q; want none", line, dup.Path)
+		}
+	}
+}
+
+// The gardener closes a proposal and names a repeat with the lines its prompt
+// shows, in proposals written from the template. Proposal reads the closed one
+// as obsolete, the status the docs give it, and the repeat's duplicate as the
+// proposal the line names: so the prompt, the template and crew agree.
+func TestProposalReadsWhatTheGardenerWrites(t *testing.T) {
+	prompt, err := os.ReadFile("../../agents/gardener.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := func(key string) string {
+		m := regexp.MustCompile(`(?m)^ *(` + key + `: .+)$`).FindSubmatch(prompt)
+		if m == nil {
+			t.Fatalf("agents/gardener.md shows no %s line", key)
+		}
+		return string(m[1])
+	}
+	closeLine, repeatLine := shown("status"), shown("duplicate_of")
+	template, err := os.ReadFile("../../templates/proposal.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	// write writes proposal id from the template, with its line from changed
+	// to to, as the gardener edits it.
+	write := func(id, from, to string) Proposal {
+		text := strings.NewReplacer("{{ID}}", id, "{{TITLE}}", id, "{{PROJECT}}", "p", "{{SOURCE}}", "user", "{{NOW}}", "2026-11-20T09:00:00-05:00").Replace(string(template))
+		if !strings.Contains(text, "\n"+from+"\n") {
+			t.Fatalf("templates/proposal.md has no line %q for the gardener to change", from)
+		}
+		p := Proposal{Doc{filepath.Join(dir, id+".md")}}
+		if err := os.WriteFile(p.Path, []byte(strings.Replace(text, "\n"+from+"\n", "\n"+to+"\n", 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// The repeat names a proposal as the prompt's Write step names one,
+	// <YYYY-MM-DD>-<short-slug>.
+	older := regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]*[a-z0-9]`).FindString(repeatLine)
+	if older == "" {
+		t.Fatalf("the prompt's line %q names no proposal", repeatLine)
+	}
+
+	if st := write("2026-11-20-done-already", "status: open", closeLine).Get("status"); st != "obsolete" {
+		t.Errorf("the prompt's line %q closes a proposal as %q, want obsolete", closeLine, st)
+	}
+	if dup, ok := write("2026-12-01-the-same-again", "duplicate_of:", repeatLine).DuplicateOf(); !ok || dup.ID() != older {
+		t.Errorf("the prompt's line %q names the duplicate %q, %v; want %s", repeatLine, dup.ID(), ok, older)
 	}
 }
 

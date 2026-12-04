@@ -81,8 +81,9 @@ func (p Proposal) Nits() ([]Proposal, error) {
 
 // DuplicateOf is the proposal the gardener judged this one repeats, which its
 // duplicate_of key names: a proposal beside it, which may since have been
-// removed. ok is false when the key is empty. The gardener writes the key as agents/gardener.md says, and
-// TestProposalsReadWhatTheGardenerWrites checks the two agree.
+// removed. ok is false when the key is empty. The gardener writes the key as
+// agents/gardener.md says, and TestProposalReadsWhatTheGardenerWrites checks
+// the two agree.
 func (p Proposal) DuplicateOf() (dup Proposal, ok bool) {
 	id := p.Get("duplicate_of")
 	if id == "" {
