@@ -154,3 +154,31 @@ func TestReviewCommitsTellsTheGardenerTheMostLinesAPRMayChange(t *testing.T) {
 		}
 	}
 }
+
+// With no commits since its last run, the gardener has no range to review.
+func TestReviewCommitsWithNoNewCommits(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+	if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := gitRepo{t, f.repo}.git("rev-parse", "HEAD")
+	writeFile(t, f.Crew, head+"\n", "projects", "p", "gardener.last")
+
+	printed := watchTerminal(t)
+	err = f.reviewCommits(p, f.repo)
+	out := printed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "p: no new commits since the last run\n"; out != want {
+		t.Errorf("crew gardener printed %q, want %q", out, want)
+	}
+	if run := f.fakes.claude.Prints; len(run) != 0 {
+		t.Errorf("claude ran %q; want no gardener session", run)
+	}
+}
