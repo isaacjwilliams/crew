@@ -156,11 +156,13 @@ func init() {
 		section: helpReview,
 		order:   60,
 		usage:   `crew promote PROPOSAL [--branch NAME]`,
-		text:    `Turn a proposal into a draft task`,
+		text: `Turn a proposal into a draft task; a cleanup
+proposal takes up its nits with it`,
 	})
 }
 
-// crew promote PROPOSAL [--branch NAME]: a proposal becomes a draft task.
+// crew promote PROPOSAL [--branch NAME]: a proposal becomes a draft task. A
+// cleanup proposal's open and deferred nits are accepted for the task with it.
 func cmdPromote(c *Crew, args []string) error {
 	const use = "crew promote PROPOSAL [--branch NAME]"
 	if len(args) == 0 {
@@ -178,8 +180,12 @@ func cmdPromote(c *Crew, args []string) error {
 		}
 		branch = []string{"--branch", args[1]}
 	}
-	if st := pr.Get("status"); st != "open" && st != "deferred" {
-		return fail("proposal is '%s' (task: %s); only open or deferred proposals can be promoted", st, pr.Get("task"))
+	if !pr.promotable() {
+		return fail("proposal is '%s' (task: %s); only open or deferred proposals can be promoted", pr.Get("status"), pr.Get("task"))
+	}
+	nits, err := pr.Nits()
+	if err != nil {
+		return err
 	}
 	proj := pr.Get("project")
 	if proj == "" || !isDir(c.path("projects", proj)) {
@@ -193,11 +199,23 @@ func cmdPromote(c *Crew, args []string) error {
 		return err
 	}
 	t.ReplaceSection("## Context", pr.TaskContext())
-	pr.Set("status", "accepted")
-	pr.Set("task", t.ID())
-	pr.Touch()
-	pr.Log("promoted to task " + t.ID())
+	pr.accept(t.ID(), "promoted to task "+t.ID())
+	var took, left []string
+	for _, nit := range nits {
+		if !nit.promotable() {
+			left = append(left, nit.ID()+" ("+nit.Get("status")+")")
+			continue
+		}
+		nit.accept(t.ID(), "taken up in task "+t.ID()+", with the cleanup "+pr.ID())
+		took = append(took, nit.ID())
+	}
 	c.commit("promote " + pr.ID() + " → " + t.ID())
+	if len(took) > 0 {
+		fmt.Fprintf(os.Stderr, "Took up its nits: %s.\n", strings.Join(took, ", "))
+	}
+	if len(left) > 0 {
+		fmt.Fprintf(os.Stderr, "Left its nits already accepted or rejected as they were: %s.\n", strings.Join(left, ", "))
+	}
 	fmt.Println(t.Path)
 	return nil
 }

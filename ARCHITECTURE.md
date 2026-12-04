@@ -248,7 +248,7 @@ The test set is derived from the ledger each time, never stored: each comment th
 
 ### Proposals
 
-A **proposal** is an idea worth keeping that isn't a task yet: a gardener refactor, a misses agent's fix at the source, or anything the user, a lead or a worker wants written down. Every source writes the same shape, naming who wrote it and, optionally, the condition that would make it worth acting on. `crew status` only counts them, so they don't look like work in progress. The lead reads the open ones at intake and raises any that touch the task. Promoting one makes a draft task whose context says where the idea came from; a proposal accepted for a task stays linked to it, so it can't quietly lose the task it became. crew can't tell a lead from a worker, so that check catches mistakes rather than locks the file.
+A **proposal** is an idea worth keeping that isn't a task yet: a gardener refactor, a misses agent's fix at the source, or anything the user, a lead or a worker wants written down. Every source writes the same shape, naming who wrote it and, optionally, the condition that would make it worth acting on. `crew status` only counts them, so they don't look like work in progress. The lead reads the open ones at intake and raises any that touch the task. Promoting one makes a draft task whose context says where the idea came from, and promoting a cleanup takes up its nits with it, so they leave the open list naming the task; a proposal accepted for a task stays linked to it, so it can't quietly lose the task it became. crew can't tell a lead from a worker, so that check catches mistakes rather than locks the file.
 
 ### Project memory
 

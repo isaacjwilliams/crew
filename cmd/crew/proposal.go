@@ -1,7 +1,7 @@
 package main
 
-// A proposal's file: who wrote it, the context of the task it becomes, and the
-// changes crew set refuses on it.
+// A proposal's file: who wrote it, the context of the task it becomes, the nits
+// a cleanup proposal takes in, and the changes crew set refuses on it.
 
 import (
 	"fmt"
@@ -55,4 +55,36 @@ func (p Proposal) TaskContext() string {
 		}
 	}
 	return b.String()
+}
+
+// Nits are the proposals a cleanup proposal takes in: its nits key holds their
+// IDs, space separated, and each is a proposal beside it. An ordinary proposal
+// has none. The gardener writes the key as agents/gardener.md says, and
+// TestPromoteTakesUpTheNitsOfACleanupTheGardenerWrites checks the two agree.
+func (p Proposal) Nits() ([]Proposal, error) {
+	var nits []Proposal
+	for _, id := range strings.Fields(p.Get("nits")) {
+		nit := Proposal{Doc{filepath.Join(filepath.Dir(p.Path), id+".md")}}
+		if !isFile(nit.Path) {
+			return nil, fail("proposal %s names the nit %s, which isn't a proposal beside it: correct its nits line, then promote it again", p.ID(), id)
+		}
+		nits = append(nits, nit)
+	}
+	return nits, nil
+}
+
+// promotable is whether the proposal's work is still to be taken up: it's open
+// or deferred.
+func (p Proposal) promotable() bool {
+	st := p.Get("status")
+	return st == "open" || st == "deferred"
+}
+
+// accept marks the proposal accepted for the task that takes up its work, with
+// a Log line saying how.
+func (p Proposal) accept(task, how string) {
+	p.Set("status", "accepted")
+	p.Set("task", task)
+	p.Touch()
+	p.Log(how)
 }
