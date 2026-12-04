@@ -1,8 +1,9 @@
 package main
 
 // A task's review rounds, as their records hold them, and the user's comments
-// in them. crew never reads them back from their text under ## Review rounds:
-// that's what the worker reads, and ticks as it goes.
+// in them. crew counts the rounds and reads the comments from the records,
+// never from their text under ## Review rounds: that's what the worker reads,
+// and ticks as it goes.
 
 import (
 	"cmp"

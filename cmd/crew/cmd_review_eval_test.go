@@ -80,7 +80,9 @@ func TestEvalCases(t *testing.T) {
 }
 
 // Before crew migrate, review-eval can't read a merged task's reviews or
-// rounds, so it refuses rather than judge fewer cases unsaid.
+// rounds, so it refuses rather than judge fewer cases unsaid. It refused so
+// before rounds were read from records too, on the reviews: this test keeps
+// it so, as SETUP says.
 func TestReviewEvalRefusesBeforeCrewMigrate(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: merged")

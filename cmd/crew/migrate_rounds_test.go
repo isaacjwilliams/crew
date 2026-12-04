@@ -76,9 +76,9 @@ func roundFacts(t *testing.T, task Task) []string {
 	return facts
 }
 
-// crew migrate records each round crew wrote before it recorded them, once, as
-// crew's text readers read it, and leaves the rounds crew recorded as it wrote
-// them, and the task file, as they are.
+// crew migrate records each round crew wrote before it recorded them, once,
+// read in the format crew wrote it, and leaves the rounds crew recorded as it
+// wrote them, and the task file, as they are.
 func TestMigrateRoundsOfEveryKind(t *testing.T) {
 	task := learnTask(t, "---\nreview_rounds: 6\n---\n# A\n\n## Review rounds\n"+roundsBeforeRecords+"## Log\n- x\n")
 	recordedRound(t, task, "crew feedback", "2026-11-20 10:00", Round{Number: 7, PR: "7", Comments: []PRComment{

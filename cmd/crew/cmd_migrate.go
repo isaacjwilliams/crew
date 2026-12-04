@@ -70,8 +70,8 @@ runs it`,
 // under its ## Evidence, as crew hand-over read them there (migrateEvidence).
 // It leaves the prose as it is.
 //
-// Format 11 records each review round a task file holds only as text, as
-// crew's text readers read it (migrateRounds). It leaves the text as it is. A
+// Format 11 records each review round a task file holds only as text, read in
+// the format crew wrote it (migrateRounds). It leaves the text as it is. A
 // project with a round it can't record keeps its format, and the others carry
 // on: the run names each such round as it comes to it, and fails once every
 // project has had its turn.

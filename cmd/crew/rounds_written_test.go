@@ -15,7 +15,7 @@ import (
 
 // What crew decides from review rounds, read from rounds that crew feedback,
 // crew review, crew ci-fix and crew catch-up wrote, so the writers and the
-// readers agree. The readers' own rules are tested on sample text beside them.
+// readers agree. The readers' own rules are tested on records beside them.
 //
 // It runs on synctest's clock, which moves only when the test sleeps: that
 // places each automated review between rounds, or in the same minute as one.
