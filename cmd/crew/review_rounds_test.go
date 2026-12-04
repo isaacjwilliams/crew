@@ -79,6 +79,27 @@ func TestReviewRounds(t *testing.T) {
 	}
 }
 
+// crew migrate records a task's older rounds after any crew recorded before it
+// ran, so the records' order isn't the rounds'. ReviewRounds gives them in
+// round order, as the briefings quote them and review-eval takes its cases.
+func TestReviewRoundsInRoundOrderAfterCrewMigrate(t *testing.T) {
+	task := learnTask(t, "## Review rounds\n\n## Log\n")
+	recordedRound(t, task, "crew feedback", "2026-11-12 10:00", Round{Number: 3, PR: "12", Comments: []PRComment{convo("9", "third")}})
+	recordedRound(t, task, "crew migrate", "2026-11-10 10:00", Round{Number: 1, PR: "12", Comments: []PRComment{convo("5", "first")}})
+	recordedRound(t, task, "crew migrate", "2026-11-11 10:00", Round{Number: 2, PR: "12", Comments: []PRComment{convo("7", "second")}})
+	rounds, err := task.ReviewRounds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int
+	for _, r := range rounds {
+		got = append(got, r.Number)
+	}
+	if !slices.Equal(got, []int{1, 2, 3}) {
+		t.Errorf("ReviewRounds gives rounds %v, want 1, 2, 3", got)
+	}
+}
+
 // The misses run and review-eval's briefings place a round against a review by
 // one rule: a round recorded before the review, to the second, came before it;
 // one in the same second or later came after it. A round crew migrate recorded

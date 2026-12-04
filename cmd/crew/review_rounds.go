@@ -4,7 +4,11 @@ package main
 // in them. crew never reads them back from their text under ## Review rounds:
 // that's what the worker reads, and ticks as it goes.
 
-import "time"
+import (
+	"cmp"
+	"slices"
+	"time"
+)
 
 // A ReviewRound is a round crew recorded, and when it recorded it.
 type ReviewRound struct {
@@ -28,9 +32,10 @@ func (r ReviewRound) after(rv AutomatedReview) bool {
 	return !r.At.Before(reviewed)
 }
 
-// ReviewRounds is the task's review rounds, oldest first. It fails when crew
-// can't read the task's records (the home isn't migrated yet, say), so no
-// reader takes the task for one with no rounds.
+// ReviewRounds is the task's review rounds, in round order: crew migrate
+// records a task's older rounds after any crew recorded before it ran. It
+// fails when crew can't read the task's records (the home isn't migrated yet,
+// say), so no reader takes the task for one with no rounds.
 func (t Task) ReviewRounds() ([]ReviewRound, error) {
 	records, err := t.Records()
 	if err != nil {
@@ -42,6 +47,7 @@ func (t Task) ReviewRounds() ([]ReviewRound, error) {
 			rounds = append(rounds, ReviewRound{*round, r.At, r.By == "crew migrate"})
 		}
 	}
+	slices.SortStableFunc(rounds, func(a, b ReviewRound) int { return cmp.Compare(a.Number, b.Number) })
 	return rounds, nil
 }
 
