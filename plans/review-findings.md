@@ -26,7 +26,6 @@ This phase waits on nothing. The records migration finishes beside it, with its 
 |---|------|---------|----------|-------|
 | 23 | The rest of the Go tests are off shell stubs: no Go test writes a `#!/bin/sh` stub or reads `tests/stubs`, `go test ./...` passes with only `git` on PATH, and the Claude config directory moves onto the seam so tests can run with `t.Parallel`. Its first half is done: no Go test writes a stub, and `go test` passes with no `claude`, `gh`, `wt`, `codex`, `bash` or `jq` on PATH. Running in parallel is left | 8 (first half) | 22 | to do |
 | 6 | A failed lookup is never read as "nothing there". Its listing half is done: no command reads a failed `claude agents` as nothing running, `crew tick` holds back the steps that go by it and says so, and `crew status` shows the worker count as unknown. The launch half is left | 1 | nothing | to do |
-| 10 | Proposals get triage. Its grouping of nits is done: the gardener groups the open nits of one area and kind into cleanup proposals, and promoting a cleanup takes up its nits. Closing obsolete proposals is left | 11 | nothing | to do |
 
 ### Phase B: once the records migration has finished
 
@@ -74,6 +73,7 @@ These wait on nothing. The build work each calls for is added to this list.
 | 4 | CI fails a PR that breaks the Contract, and lands the guard's Contract | none | 2, 3, 21 | done (#138) |
 | 8 | The guard and the allow rules close the gaps the security review names: `project.env`, `worker-settings.json`, force-push to any ref, `crew evidence` taking any file | 4 (configuration half) | nothing | done (#194) |
 | 9 | `crew serve` and the phone lead are removed | 5 (in part) | nothing | done (#131) |
+| 10 | Proposals get triage: each week the gardener closes the open proposals that are done or superseded, names the pairs that repeat each other for the lead, and groups the open nits of one area and kind into cleanup proposals, and promoting a cleanup takes up its nits | 11 | nothing | done (#202, #204) |
 | 11 | A seam for claude, gh, wt and codex, so a command's behaviour can be tested in Go | 8 (first half) | nothing | answered ([below](#the-tool-seam-item-11s-answer)) |
 | 21 | `crew contract` checks that a repo keeps its Contract, for any project | none | nothing | done (#134) |
 | 22 | The tools seam and the Go fakes: every `claude`, `gh`, `wt` and `codex` command goes through a `tools` value, so the followup and new sync tests need nothing on PATH but `git` (see [item 11's answer](#the-tool-seam-item-11s-answer)) | 8 (first half) | nothing | done (#146) |
@@ -346,7 +346,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** Every proposal is sorted soon after it is filed, so that the open list stays short enough to read.
 
-**Settled by** item 10. How is open: it may be a cap, an expiry, a grouping, or a different place for the lowest-value ones.
+**Settled by** item 10, by a grouping and a sweep. The gardener groups the nits into cleanups, and each week closes the proposals that are done or superseded, with the evidence in their Logs. It names the pairs that repeat each other for the lead to settle.
 
 ### 12. `ARCHITECTURE.md` narrates the code function by function and has drifted
 
