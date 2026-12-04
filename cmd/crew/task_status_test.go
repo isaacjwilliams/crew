@@ -93,6 +93,51 @@ func TestSetStatusChangesNothingItCantRecord(t *testing.T) {
 	}
 }
 
+// No command writes a finished task's review rounds, so a round a stopped run
+// recorded but didn't write is written as the task finishes.
+func TestSetStatusWritesAStoppedRoundAsTheTaskFinishes(t *testing.T) {
+	task := learnTask(t, strings.Replace(sampleTask, "status: draft\n", "status: pr-open\n", 1))
+	recordRound(t, task, 1)
+	if err := task.SetStatus(Abandoned, "crew set"); err != nil {
+		t.Fatal(err)
+	}
+	if got := task.Get("review_rounds"); got != "1" {
+		t.Errorf("review_rounds = %q once the task is abandoned, want 1", got)
+	}
+	if !strings.Contains(contents(t, task.Doc), "### Round 1 ") {
+		t.Errorf("the stopped round isn't written:\n%s", contents(t, task.Doc))
+	}
+}
+
+// A task whose stopped rounds can't be written stays in flight, so crew tick
+// still runs crew feedback for it, which says why.
+func TestSetStatusKeepsATaskWhoseRoundsCantBeWritten(t *testing.T) {
+	task := learnTask(t, strings.Replace(sampleTask, "status: draft\n", "status: pr-open\n", 1))
+	recordRound(t, task, 2)
+	err := task.SetStatus(Merged, "crew sync")
+	if want := "001-a has review round 2 recorded, but no round 1"; err == nil || err.Error() != want {
+		t.Errorf("SetStatus(merged) = %v, want %q", err, want)
+	}
+	if task.Status() != PROpen {
+		t.Errorf("Status = %s, want it still pr-open", task.Status())
+	}
+}
+
+// recordRound records review round number on task, as a run that stopped
+// before writing it leaves it.
+func recordRound(t *testing.T, task Task, number int) {
+	t.Helper()
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRecord("crew review", records)
+	r.Payload = &Round{Number: number, PR: "7", ReviewRequests: []string{"crew review"}}
+	if err := task.AddRecords(r); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Two clones' records, merged, may put a later change first.
 func TestStatusHistoryGoesByWhenEachChangeWasMade(t *testing.T) {
 	task := learnTask(t, sampleTask)
