@@ -24,17 +24,26 @@ import (
 //
 // crew decides the same when a run stops once it has recorded its round, and
 // the next command writes the round: rounds 2 (crew feedback) and 9 (crew
-// ci-fix) stop so.
+// ci-fix) stop so. It decides the same, too, from rounds crew wrote before it
+// recorded them, once crew migrate has recorded them.
 func TestWhatCrewDecidesFromTheRoundsItWrites(t *testing.T) {
 	for _, run := range []struct {
-		name  string
-		stops []int
-	}{{"every write lands", nil}, {"rounds 2 and 9 stop after their record", []int{2, 9}}} {
+		name     string
+		stops    []int
+		migrated bool
+	}{
+		{"every write lands", nil, false},
+		{"rounds 2 and 9 stop after their record", []int{2, 9}, false},
+		{"written before crew recorded rounds, and migrated", nil, true},
+	} {
 		t.Run(run.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newRoundsHistory(t)
 				h.stopsAfterRecord = run.stops
 				h.writeRounds(t)
+				if run.migrated {
+					h.migratedFromText(t)
+				}
 
 				// MAX_REVIEW_ROUNDS is 3: the warnings count the rounds holding the
 				// user's feedback, a request for a review among them, and none that
@@ -45,7 +54,7 @@ func TestWhatCrewDecidesFromTheRoundsItWrites(t *testing.T) {
 				}
 
 				h.checksCIFixAndCatchUp(t)
-				recordsMatchTheText(t, h.task, olderRounds{})
+				recordsMatchTheText(t, h.task)
 				h.checksTheMergedTask(t)
 			})
 		})

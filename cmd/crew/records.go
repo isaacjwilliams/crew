@@ -416,9 +416,10 @@ func (d Doc) AddRecords(rs ...Record) error {
 // reviews, their findings, outcomes and the user's decisions on them in records
 // alone; crew migrate records those the task files hold only as text. Format 10
 // keeps evidence and security reviews in records; crew migrate records them from
-// the prose under each task's ## Evidence. crew project add writes the file for
-// a new project.
-const ledgerFormat = 10
+// the prose under each task's ## Evidence. Format 11 keeps review rounds in
+// records; crew migrate records those the task files hold only as text. crew
+// project add writes the file for a new project.
+const ledgerFormat = 11
 
 func ledgerFormatPath(projectDir string) string { return filepath.Join(projectDir, "ledger-format") }
 

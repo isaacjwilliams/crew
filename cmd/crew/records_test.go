@@ -2324,7 +2324,7 @@ func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
 			task := reportTask(t, f.Crew, "p", "001-a", false, "status: working")
 			task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works.\nRan it: it works.\n\n")
 			format := filepath.Join(task.projectDir(), "ledger-format")
-			writeFile(t, f.Crew, fmt.Sprintln(ledgerFormat-1), "projects", "p", "ledger-format")
+			writeFile(t, f.Crew, "9\n", "projects", "p", "ledger-format")
 			moved := f.repo + ".moved"
 			if err := os.Rename(f.repo, moved); err != nil {
 				t.Fatal(err)
@@ -2335,8 +2335,8 @@ func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.stops) {
 				t.Fatalf("crew migrate = %v, want it to stop with %q", err, c.stops)
 			}
-			if got, _ := os.ReadFile(format); string(got) != fmt.Sprintln(ledgerFormat-1) {
-				t.Errorf("ledger-format = %q, want it left at %d", got, ledgerFormat-1)
+			if got, _ := os.ReadFile(format); string(got) != "9\n" {
+				t.Errorf("ledger-format = %q, want it left at 9", got)
 			}
 			if err := os.RemoveAll(f.repo); err != nil {
 				t.Fatal(err)
@@ -2368,7 +2368,7 @@ func TestMigrateEvidenceCarriesOnAfterARunCutShort(t *testing.T) {
 				task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works. (on "+head[:7]+")\nRan it: it works.\n\n### Security review\nNothing found.\n\n")
 				tasks = append(tasks, task)
 			}
-			writeFile(t, f.Crew, fmt.Sprintln(ledgerFormat-1), "projects", "p", "ledger-format")
+			writeFile(t, f.Crew, "9\n", "projects", "p", "ledger-format")
 			c.damage(t, tasks[1])
 
 			if err := cmdMigrate(f.Crew, nil); err == nil || !strings.Contains(err.Error(), "002-b") {
