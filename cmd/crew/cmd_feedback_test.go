@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,20 +42,24 @@ func TestReviewSummaryPostsThenEditsItsComment(t *testing.T) {
 	}
 }
 
-// A review round and its count land together: when a write to the task file
-// fails, or the run stops before one, the file holds both the round and
-// review_rounds' new value, or neither, and add says which.
-func TestReviewRoundLandsWithItsCount(t *testing.T) {
+// A review round's record comes first, then its text, its count and its Log
+// line in one write. When a write fails, or the run stops between them, the
+// next finishRounds writes what's missing, so the task ends up with the round
+// once, or not at all: one record, one text, one Log line, and review_rounds 1.
+func TestReviewRoundLandsWithItsRecord(t *testing.T) {
 	t.Cleanup(func() { rename = os.Rename })
+	const once, none = `1 records, 1 texts, 1 Log lines, review_rounds "1"`, `0 records, 0 texts, 0 Log lines, review_rounds ""`
 	for _, c := range []struct {
 		name  string
 		lands func(write int) bool
+		want  string
 	}{
-		{"the first write fails", func(write int) bool { return write != 1 }},
-		{"the second write fails", func(write int) bool { return write != 2 }},
-		{"the run stops after the first write", func(write int) bool { return write < 2 }},
+		{"the record's write fails", func(write int) bool { return write != 1 }, none},
+		{"the text's write fails", func(write int) bool { return write != 2 }, once},
+		{"the run stops after the record", func(write int) bool { return write < 2 }, once},
+		{"nothing fails", func(int) bool { return true }, once},
 	} {
-		task := Task{docWith(t, sampleTask)}
+		task := learnTask(t, "---\nid: 001-a\n---\n\n## Review rounds\n\n## Log\n")
 		writes := 0
 		rename = func(old, new string) error {
 			if writes++; !c.lands(writes) {
@@ -62,16 +67,21 @@ func TestReviewRoundLandsWithItsCount(t *testing.T) {
 			}
 			return os.Rename(old, new)
 		}
-		_, _, err := reviewRound{reviewRequests: []string{"crew review"}}.add(task, "7")
+		_, err := task.addRound("crew review", Round{PR: "7", ReviewRequests: []string{"crew review"}})
 		rename = os.Rename
-
-		written := strings.Contains(contents(t, task.Doc), "### Round 1 ")
-		counted := task.Get("review_rounds") == "1"
-		if written != counted {
-			t.Errorf("when %s, the round is written: %v, and counted: %v; want both or neither", c.name, written, counted)
+		if (err == nil) != (c.name == "nothing fails") {
+			t.Errorf("when %s, addRound returned %v", c.name, err)
 		}
-		if written == (err != nil) {
-			t.Errorf("when %s, the round is written: %v, and add returned %v", c.name, written, err)
+		if _, _, err := task.finishRounds(); err != nil {
+			t.Fatalf("when %s, finishRounds: %v", c.name, err)
+		}
+
+		records, _ := task.Records()
+		text := contents(t, task.Doc)
+		got := fmt.Sprintf("%d records, %d texts, %d Log lines, review_rounds %q",
+			len(records), strings.Count(text, "### Round 1 "), strings.Count(text, "review round 1 recorded"), task.Get("review_rounds"))
+		if got != c.want {
+			t.Errorf("when %s, the task has %s; want %s", c.name, got, c.want)
 		}
 	}
 }

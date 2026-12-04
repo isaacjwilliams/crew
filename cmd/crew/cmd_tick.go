@@ -215,7 +215,9 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 			news.did(p.Name, "%s: its worker moved on; nudge question settled", id)
 		}
 	}
-	if t.PR() != "" && prMayHaveNewComments(t) {
+	// crew feedback also writes any round a stopped run recorded, even with no
+	// new comments to read.
+	if t.PR() != "" && (prMayHaveNewComments(t) || t.hasUnwrittenRounds()) {
 		// crew feedback reports what it recorded only in the task file, so compare
 		// before and after.
 		rounds, asked := t.Get("review_rounds"), openCount(t)
@@ -231,11 +233,12 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	// crew sync's ci_state is only a filter: crew ci-fix reads the checks again,
 	// and decides. It exits 0 when it recorded a round or a question.
 	if st == PROpen && t.Get("ci_state") == string(ciFailing) {
-		rounds := t.Get("review_rounds")
+		// Its round is the one that reports red CI: a round it wrote for a stopped
+		// run may not be.
+		reported := len(t.CIFailures())
 		if c.step(nil, "ci-fix", t.Path) == 0 {
-			if now := t.Get("review_rounds"); now != rounds {
-				failures := t.CIFailures()
-				news.did(p.Name, "%s: CI round %s recorded: red on %s", id, now, failures[len(failures)-1])
+			if failures := t.CIFailures(); len(failures) != reported {
+				news.did(p.Name, "%s: CI round %s recorded: red on %s", id, t.Get("review_rounds"), failures[len(failures)-1])
 			} else {
 				news.did(p.Name, "%s: CI still red after %d CI rounds the branch caused, for you", id, t.CIFixes())
 			}

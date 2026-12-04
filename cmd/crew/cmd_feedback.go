@@ -101,14 +101,33 @@ func (cm ghComment) whose(me string) string {
 }
 
 // where is an inline comment's place in the diff: `path:line`.
-func (cm ghComment) where() string {
-	line := "?"
-	if cm.Line != nil {
-		line = cm.Line.String()
-	} else if cm.OriginalLine != nil {
-		line = cm.OriginalLine.String()
+func (cm ghComment) where() string { return place(cm.Path, cm.line()) }
+
+// line is the line an inline comment is on, or was on before the diff moved
+// on: 0 when GitHub gives neither.
+func (cm ghComment) line() int {
+	for _, l := range []*json.Number{cm.Line, cm.OriginalLine} {
+		if l != nil {
+			n, _ := l.Int64()
+			return int(n)
+		}
 	}
-	return "`" + cm.Path + ":" + line + "`"
+	return 0
+}
+
+// roundComment is the comment as a review round holds it.
+func (cm ghComment) roundComment(kind commentKind) PRComment {
+	rc := PRComment{Kind: kind, ID: cm.ID.String(), URL: cm.HTMLURL, Text: strings.Trim(strings.ReplaceAll(cm.Body, "\r", ""), "\n")}
+	switch kind {
+	case reviewSummary:
+		rc.State, rc.URL = strings.ToLower(cm.State), ""
+	case inlineComment:
+		rc.Path, rc.Line = cm.Path, cm.line()
+		if cm.InReplyTo != nil {
+			rc.Thread = cm.InReplyTo.String()
+		}
+	}
+	return rc
 }
 
 // quoted is a comment's body as a Markdown quote, indented under a list item.
@@ -319,20 +338,22 @@ func cmdFeedback(c *Crew, args []string) error {
 	}
 	convo := relevant(allConvo, me, func(cm ghComment) bool { return cm.CreatedAt > since })
 
-	r := reviewRound{reviews: byWho(reviews, "me"), inline: byWho(inline, "me")}
+	round := Round{PR: num}
+	for _, rv := range byWho(reviews, "me") {
+		round.Comments = append(round.Comments, rv.roundComment(reviewSummary))
+	}
+	for _, cm := range byWho(inline, "me") {
+		round.Comments = append(round.Comments, cm.roundComment(inlineComment))
+	}
 	for _, cm := range byWho(convo, "me") {
 		if isReviewRequest(cm) {
-			r.reviewRequests = append(r.reviewRequests, "comment "+cm.ID.String())
+			round.ReviewRequests = append(round.ReviewRequests, "comment "+cm.ID.String())
 		} else {
-			r.convo = append(r.convo, cm)
+			round.Comments = append(round.Comments, cm.roundComment(convoComment))
 		}
 	}
 	theirReviews, theirInline, theirConvo := byWho(reviews, "collaborator"), byWho(inline, "collaborator"), byWho(convo, "collaborator")
 	no := len(theirReviews) + len(theirInline) + len(theirConvo)
-	if r.empty() && no == 0 {
-		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
-		return exitQuietly(3)
-	}
 
 	var questions []Question
 	for _, rv := range theirReviews {
@@ -348,8 +369,19 @@ func cmdFeedback(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	// Asked first: when crew can't record them (before crew migrate, say),
-	// nothing is written, and the next run reads the comments again.
+	// Rounds a stopped run recorded come first, and a comment one of them
+	// holds isn't sent again: feedback_since may not have moved past it.
+	records, written, err := c.finishRounds(p, t)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if !round.Feedback() && no == 0 && len(written) == 0 {
+		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
+		return exitQuietly(3)
+	}
+	round = round.without(heldComments(records))
+	// Asked before the round: when crew can't record them, nothing is written,
+	// and the next run reads the comments again.
 	rs, err := t.askOnce("crew feedback", questions)
 	if err != nil {
 		return fail("%v", err)
@@ -361,17 +393,11 @@ func cmdFeedback(c *Crew, args []string) error {
 	if len(rs) > 0 {
 		t.Log(fmt.Sprintf("%d collaborator comment(s) recorded under Open questions for the user", len(rs)))
 	}
-	var n int
-	var round string
-	if !r.empty() {
-		if n, round, err = r.add(t, num); err != nil {
-			return err
+	var added Record
+	if round.Feedback() {
+		if added, err = t.addRound("crew feedback", round); err != nil {
+			return fail("%v", err)
 		}
-		msg := fmt.Sprintf("review round %d recorded (%d reviews, %d inline, %d conversation)", n, len(r.reviews), len(r.inline), len(r.convo))
-		if len(r.reviewRequests) > 0 {
-			msg += ", with a request for another automated review"
-		}
-		t.Log(msg)
 	}
 	t.Set("pr", pr)
 	t.Set("feedback_since", stamp)
@@ -380,11 +406,18 @@ func cmdFeedback(c *Crew, args []string) error {
 	if len(asked) > 0 {
 		fmt.Print("For the user (under Open questions):\n" + strings.Join(asked, "\n") + "\n")
 	}
-	if round == "" {
-		return nil
+	if added.Round() != nil {
+		fmt.Print(added.Round().text(added.At))
+		written = append(written, added)
 	}
-	fmt.Print(round)
-	c.warnManyRounds(p, t)
+	if feedbackIn(written) {
+		c.warnManyRounds(p, t)
+	}
+	if len(written) == 0 && no == 0 {
+		// Every comment it read is in a round already.
+		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
+		return exitQuietly(3)
+	}
 	return nil
 }
 
@@ -426,13 +459,24 @@ func cmdReview(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	n, _, err := reviewRound{reviewRequests: []string{"crew review"}}.add(t, t.PRNumber())
+	_, finished, err := c.finishRounds(p, t)
 	if err != nil {
-		return err
+		return fail("%v", err)
 	}
-	t.Log(fmt.Sprintf("review round %d recorded: a request for another automated review", n))
-	t.Touch()
-	c.commit("review " + p.Name + "/" + t.ID())
+	// A crew review that stopped after recording its round asked for this
+	// review already, so running it again sends that round, not a second one.
+	i := slices.IndexFunc(finished, func(r Record) bool { return slices.Contains(r.Round().ReviewRequests, "crew review") })
+	if i < 0 {
+		added, err := t.addRound("crew review", Round{PR: t.PRNumber(), ReviewRequests: []string{"crew review"}})
+		if err != nil {
+			return fail("%v", err)
+		}
+		finished = append(finished, added)
+		i = len(finished) - 1
+		t.Touch()
+		c.commit("review " + p.Name + "/" + t.ID())
+	}
+	n := finished[i].Round().Number
 	c.unlock()
 	if p.Paused() {
 		fmt.Printf("round %d asks for another automated review; %s is paused, so crew tick sends it once 'crew resume --project %s' lets the work go on\n", n, p.Name, p.Name)
@@ -457,79 +501,6 @@ func cmdReview(c *Crew, args []string) error {
 // review pass, rather than commenting on the change.
 func isReviewRequest(cm ghComment) bool {
 	return strings.EqualFold(strings.TrimSpace(cm.Body), "crew review")
-}
-
-// A review round: the user's new comments on the PR, for the worker that wrote
-// it, and their requests for another automated review pass, if they made any.
-// The worker runs one pass for them all, and reacts to each request comment. A
-// round from crew ci-fix holds only the red CI it reports, and one from crew
-// catch-up only the conflict with the base.
-type reviewRound struct {
-	reviews, inline, convo []ghComment
-	reviewRequests         []string // where each came from: "comment <id>" or "crew review"
-	redCI                  *redCI
-	conflict               *baseConflict
-}
-
-func (r reviewRound) empty() bool {
-	return len(r.reviews)+len(r.inline)+len(r.convo)+len(r.reviewRequests) == 0 && r.redCI == nil && r.conflict == nil
-}
-
-// add writes the round into the task as its next, before ## Log, and counts it
-// in review_rounds, in one write. It returns the round's number and text, or
-// why it couldn't write them. Run it with the ledger lock held.
-func (r reviewRound) add(t Task, prNumber string) (int, string, error) {
-	ls, err := t.read()
-	if err != nil {
-		return 0, "", fmt.Errorf("can't read %s to write a review round: %w", t.ID(), err)
-	}
-	count, _ := lookupKey(ls, "review_rounds")
-	n := atoiOr0(count) + 1
-	var b strings.Builder
-	fmt.Fprintf(&b, "### Round %d — %s (PR #%s)\n\n", n, time.Now().Format(logTime), prNumber)
-	if r.redCI != nil {
-		fmt.Fprintf(&b, "- [ ] %s%s: %s\n\n", ciFailedOn, r.redCI.head, strings.Join(r.redCI.checks, ", "))
-	}
-	if r.conflict != nil {
-		fmt.Fprintf(&b, "- [ ] %s%s at %s\n\n", conflictsWith, r.conflict.base, r.conflict.at)
-	}
-	if len(r.reviews) > 0 {
-		b.WriteString("**Review summaries**\n")
-		for _, rv := range r.reviews {
-			fmt.Fprintf(&b, "- [ ] review %s (%s)\n%s\n", rv.ID, strings.ToLower(rv.State), quoted(rv.Body))
-		}
-		b.WriteString("\n")
-	}
-	if len(r.inline) > 0 {
-		b.WriteString("**Inline comments**\n")
-		for _, cm := range r.inline {
-			thread := ""
-			if cm.InReplyTo != nil {
-				thread = " (in thread " + cm.InReplyTo.String() + ")"
-			}
-			fmt.Fprintf(&b, "- [ ] %s — comment %s%s — [link](%s)\n%s\n", cm.where(), cm.ID, thread, cm.HTMLURL, quoted(cm.Body))
-		}
-		b.WriteString("\n")
-	}
-	if len(r.convo) > 0 {
-		b.WriteString("**Conversation comments**\n")
-		for _, cm := range r.convo {
-			fmt.Fprintf(&b, "- [ ] comment %s — [link](%s)\n%s\n", cm.ID, cm.HTMLURL, quoted(cm.Body))
-		}
-		b.WriteString("\n")
-	}
-	for _, source := range r.reviewRequests {
-		fmt.Fprintf(&b, "- [ ] Automated review requested (%s)\n", source)
-	}
-	if len(r.reviewRequests) > 0 {
-		b.WriteString("\n")
-	}
-	// The round and its count are one write, so a write that fails, or a run
-	// that stops, never leaves one without the other.
-	if err := t.writeLines(setKey(insertBefore(ls, "## Log", b.String()), "review_rounds", fmt.Sprint(n))); err != nil {
-		return 0, "", fmt.Errorf("can't write review round %d to %s: %w", n, t.ID(), err)
-	}
-	return n, b.String(), nil
 }
 
 // warnManyRounds warns once a task has had more than MAX_REVIEW_ROUNDS rounds of

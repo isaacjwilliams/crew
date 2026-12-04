@@ -1,0 +1,231 @@
+package main
+
+// Writing review rounds: what crew feedback, crew review, crew ci-fix and crew
+// catch-up send a task's worker once its PR is handed over. Each round is
+// recorded first (a Round record), then written into the task file from the
+// record: its text, the review_rounds count and its Log line, in one write. A
+// run that stops between the two writes leaves a recorded round whose number
+// is past review_rounds, and the next of those commands writes it before it
+// decides anything (finishRounds).
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// text is the round as the task file shows it, written at time at.
+func (r *Round) text(at time.Time) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "### Round %d — %s (PR #%s)\n\n", r.Number, at.Local().Format(logTime), r.PR)
+	if !r.RedCI.IsZero() {
+		fmt.Fprintf(&b, "- [ ] %s%s: %s\n\n", ciFailedOn, r.RedCI.Head, strings.Join(r.RedCI.Checks, ", "))
+	}
+	if r.Conflict != (BaseConflict{}) {
+		fmt.Fprintf(&b, "- [ ] %s%s at %s\n\n", conflictsWith, r.Conflict.Base, r.Conflict.At)
+	}
+	for _, group := range []struct {
+		kind  commentKind
+		title string
+	}{{reviewSummary, "Review summaries"}, {inlineComment, "Inline comments"}, {convoComment, "Conversation comments"}} {
+		title := "**" + group.title + "**\n"
+		for _, cm := range r.Comments {
+			if cm.Kind == group.kind {
+				fmt.Fprintf(&b, "%s- [ ] %s\n%s\n", title, cm.item(), quoted(cm.Text))
+				title = ""
+			}
+		}
+		if title == "" {
+			b.WriteString("\n")
+		}
+	}
+	for _, source := range r.ReviewRequests {
+		fmt.Fprintf(&b, "- [ ] Automated review requested (%s)\n", source)
+	}
+	if len(r.ReviewRequests) > 0 {
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// item is the comment's checklist item in its round: "review 7
+// (changes_requested)", "`a.go:3` — comment 9 (in thread 8) — [link](u9)" or
+// "comment 10 — [link](u10)".
+func (cm PRComment) item() string {
+	switch cm.Kind {
+	case reviewSummary:
+		return fmt.Sprintf("review %s (%s)", cm.ID, cm.State)
+	case inlineComment:
+		thread := ""
+		if cm.Thread != "" {
+			thread = " (in thread " + cm.Thread + ")"
+		}
+		return fmt.Sprintf("%s — comment %s%s — [link](%s)", place(cm.Path, cm.Line), cm.ID, thread, cm.URL)
+	}
+	return fmt.Sprintf("comment %s — [link](%s)", cm.ID, cm.URL)
+}
+
+// place is an inline comment's place in the diff: `path:line`, with ? for a
+// line GitHub didn't give.
+func place(path string, line int) string {
+	at := "?"
+	if line > 0 {
+		at = strconv.Itoa(line)
+	}
+	return "`" + path + ":" + at + "`"
+}
+
+// logMessage is what the task's Log says of the round, which the command by
+// recorded.
+func (r *Round) logMessage(by string) string {
+	switch {
+	case !r.RedCI.IsZero():
+		return fmt.Sprintf("review round %d recorded: CI failed on %s", r.Number, r.RedCI.Head)
+	case r.Conflict != (BaseConflict{}):
+		return fmt.Sprintf("review round %d recorded: conflicts with %s at %s", r.Number, r.Conflict.Base, r.Conflict.At)
+	case by == "crew review":
+		return fmt.Sprintf("review round %d recorded: a request for another automated review", r.Number)
+	}
+	count := map[commentKind]int{}
+	for _, cm := range r.Comments {
+		count[cm.Kind]++
+	}
+	msg := fmt.Sprintf("review round %d recorded (%d reviews, %d inline, %d conversation)", r.Number, count[reviewSummary], count[inlineComment], count[convoComment])
+	if len(r.ReviewRequests) > 0 {
+		msg += ", with a request for another automated review"
+	}
+	return msg
+}
+
+// addRound records round as the task's next, by the command by, then writes
+// it into the task file. Run it with the ledger lock held, after
+// finishRounds, and commit. Before crew migrate it refuses, having written
+// nothing.
+func (t Task) addRound(by string, round Round) (Record, error) {
+	records, err := t.Records()
+	if err != nil {
+		return Record{}, fmt.Errorf("can't record a review round on %s: %w", t.ID(), err)
+	}
+	round.Number = atoiOr0(t.Get("review_rounds")) + 1
+	if slices.ContainsFunc(records, func(r Record) bool { return r.Round() != nil && r.Round().Number >= round.Number }) {
+		return Record{}, fmt.Errorf("can't record review round %d on %s: a round from an earlier run isn't written yet", round.Number, t.ID())
+	}
+	r := newRecord(by, records)
+	r.Payload = &round
+	if err := t.AddRecords(r); err != nil {
+		return Record{}, fmt.Errorf("can't record review round %d on %s: %w", round.Number, t.ID(), err)
+	}
+	return r, t.writeRound(r)
+}
+
+// writeRound writes a recorded round into the task file, before ## Log, counts
+// it in review_rounds and logs it, in one write, so a write that fails, or a
+// run that stops, never leaves one without the others.
+func (t Task) writeRound(r Record) error {
+	round := r.Round()
+	ls, err := t.read()
+	if err == nil {
+		ls = setKey(insertBefore(ls, "## Log", round.text(r.At)), "review_rounds", strconv.Itoa(round.Number))
+		err = t.writeLines(append(ls, logLine(round.logMessage(r.By))))
+	}
+	if err != nil {
+		return fmt.Errorf("review round %d is recorded on %s, but can't be written to its file: %w. The next crew feedback, review, ci-fix or catch-up on it writes it", round.Number, t.ID(), err)
+	}
+	return nil
+}
+
+// unwrittenRounds are the rounds a stopped run recorded but didn't write into
+// the task file, in order: those past review_rounds.
+func (t Task) unwrittenRounds(records []Record) []Record {
+	written := atoiOr0(t.Get("review_rounds"))
+	var unwritten []Record
+	for _, r := range records {
+		if r.Round() != nil && r.Round().Number > written {
+			unwritten = append(unwritten, r)
+		}
+	}
+	slices.SortFunc(unwritten, func(a, b Record) int { return a.Round().Number - b.Round().Number })
+	return unwritten
+}
+
+// finishRounds writes the rounds a stopped run recorded but didn't write, and
+// gives back the task's records and the rounds it wrote. Every command that
+// writes rounds calls it under the lock before it decides anything, so it
+// decides with every round in the file, and its own round comes after them.
+// Before crew migrate it refuses, having written nothing.
+func (t Task) finishRounds() (records, written []Record, err error) {
+	if records, err = t.Records(); err != nil {
+		return nil, nil, fmt.Errorf("can't read the review rounds of %s: %w", t.ID(), err)
+	}
+	first := atoiOr0(t.Get("review_rounds")) + 1
+	for i, r := range t.unwrittenRounds(records) {
+		if r.Round().Number != first+i {
+			return nil, written, fmt.Errorf("%s has review round %d recorded, but no round %d", t.ID(), r.Round().Number, first+i)
+		}
+		if err := t.writeRound(r); err != nil {
+			return nil, written, err
+		}
+		written = append(written, r)
+	}
+	return records, written, nil
+}
+
+// finishRounds is Task.finishRounds, saying what it wrote and committing it.
+// The command warns past MAX_REVIEW_ROUNDS once it's done, when these rounds or
+// its own hold the user's feedback (feedbackIn).
+func (c *Crew) finishRounds(p *Project, t Task) (records, written []Record, err error) {
+	records, written, err = t.finishRounds()
+	for _, r := range written {
+		fmt.Printf("round %d, which a run that stopped recorded, is written now\n", r.Round().Number)
+	}
+	if len(written) > 0 {
+		t.Touch()
+		c.commit("review rounds " + p.Name + "/" + t.ID())
+	}
+	return records, written, err
+}
+
+// feedbackIn: one of the rounds holds the user's feedback, the kind of round
+// MAX_REVIEW_ROUNDS limits.
+func feedbackIn(rounds []Record) bool {
+	return slices.ContainsFunc(rounds, func(r Record) bool { return r.Round().Feedback() })
+}
+
+// hasUnwrittenRounds: a stopped run recorded a round it didn't write into the
+// task file. It's a filter for crew tick: a task whose records crew can't read
+// has none here, and the command crew tick would run says why.
+func (t Task) hasUnwrittenRounds() bool {
+	records, err := t.Records()
+	return err == nil && len(t.unwrittenRounds(records)) > 0
+}
+
+// key names the comment among all the PR's: "review 7", "inline comment 9" or
+// "comment 10". Each kind has IDs of its own.
+func (cm PRComment) key() string { return string(cm.Kind) + " " + cm.ID }
+
+// without is the round without the comments and requests in held.
+func (r Round) without(held map[string]bool) Round {
+	r.Comments = slices.DeleteFunc(slices.Clone(r.Comments), func(cm PRComment) bool { return held[cm.key()] })
+	r.ReviewRequests = slices.DeleteFunc(slices.Clone(r.ReviewRequests), func(source string) bool { return held[source] })
+	return r
+}
+
+// heldComments are the user's comments and review requests the task's rounds
+// hold already, by their keys. A request names the conversation comment it
+// came from the same way, "comment 10", or is "crew review".
+func heldComments(records []Record) map[string]bool {
+	held := map[string]bool{}
+	for _, r := range records {
+		if round := r.Round(); round != nil {
+			for _, cm := range round.Comments {
+				held[cm.key()] = true
+			}
+			for _, source := range round.ReviewRequests {
+				held[source] = true
+			}
+		}
+	}
+	return held
+}
