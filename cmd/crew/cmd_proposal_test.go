@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,9 +25,11 @@ func promoteCrew(t *testing.T) testCrew {
 // returns it.
 func proposal(t *testing.T, f testCrew, id string, fields ...string) Proposal {
 	t.Helper()
-	front := append([]string{"id: " + id, "title: \"" + id + "\"", "project: p"}, fields...)
-	writeFile(t, f.Crew, "---\n"+strings.Join(front, "\n")+"\n---\n# "+id+"\n\n## Why it matters\nIt reads better.\n\n## Log\n", "projects", "p", "proposals", id+".md")
-	return Proposal{Doc{f.path("projects", "p", "proposals", id+".md")}}
+	dir := f.path("projects", "p", "proposals")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return writeProposal(t, dir, id, fields...)
 }
 
 // snapshot is what each proposal's file holds now.
@@ -49,40 +52,29 @@ func unchanged(t *testing.T, before map[string]string) {
 	}
 }
 
-// Promoting a cleanup proposal accepts each of its nits still open or deferred
-// for the same task, and leaves those already settled as they were.
-func TestPromoteTakesUpACleanupsOpenAndDeferredNits(t *testing.T) {
+// Promoting a cleanup takes up its nits for the new task, says which it took
+// up and which it left, and tells the task to leave out the ones it left.
+func TestPromoteTakesUpACleanupsNits(t *testing.T) {
 	f := promoteCrew(t)
 	open := proposal(t, f, "2026-11-30-a", "status: open")
-	deferred := proposal(t, f, "2026-11-30-b", "status: deferred")
-	accepted := proposal(t, f, "2026-11-30-c", "status: accepted", "task: 009-other")
-	rejected := proposal(t, f, "2026-11-30-d", "status: rejected")
-	sibling := proposal(t, f, "2026-11-30-e", "status: open")
-	cleanup := proposal(t, f, "2026-12-01-cleanup", "status: open", "source: gardener",
-		"nits: 2026-11-30-a 2026-11-30-b 2026-11-30-c 2026-11-30-d")
-	settled := snapshot(t, accepted, rejected, sibling)
+	proposal(t, f, "2026-11-30-d", "status: rejected")
+	cleanup := proposal(t, f, "2026-12-01-cleanup", "status: open", "nits: 2026-11-30-a 2026-11-30-d")
 
 	out := crewPrints(t, f.Crew, "promote", cleanup.ID())
 
-	task := "001-2026-12-01-cleanup"
-	if want := "Took up its nits: 2026-11-30-a, 2026-11-30-b.\n" +
-		"Left as they were: 2026-11-30-c (accepted), 2026-11-30-d (rejected).\n" +
-		f.path("projects", "p", "tasks", task+".md"); out != want {
+	task := Task{Doc{f.path("projects", "p", "tasks", "001-2026-12-01-cleanup.md")}}
+	if want := "Took up its nits: 2026-11-30-a.\n" +
+		"Left as they were: 2026-11-30-d (rejected).\n" + task.Path; out != want {
 		t.Errorf("crew promote printed:\n%s\nwant:\n%s", out, want)
 	}
-	for _, nit := range []Proposal{open, deferred} {
-		if st, tk := nit.Get("status"), nit.Get("task"); st != "accepted" || tk != task {
-			t.Errorf("%s is %s for task %q, want accepted for %s", nit.ID(), st, tk, task)
-		}
-		log := nit.LogEntries()
-		if want := "taken up in task " + task + ", with the cleanup 2026-12-01-cleanup"; len(log) == 0 || log[len(log)-1].msg != want {
-			t.Errorf("%s's Log is %v, want it to end %q", nit.ID(), log, want)
+	for _, p := range []Proposal{cleanup, open} {
+		if st, tk := p.Get("status"), p.Get("task"); st != "accepted" || tk != task.ID() {
+			t.Errorf("%s is %s for task %q, want accepted for %s", p.ID(), st, tk, task.ID())
 		}
 	}
-	if st, tk := cleanup.Get("status"), cleanup.Get("task"); st != "accepted" || tk != task {
-		t.Errorf("the cleanup is %s for task %q, want accepted for %s", st, tk, task)
+	if want := "\nNot taken up, as they were settled already: 2026-11-30-d (rejected). Leave their changes out."; !strings.HasSuffix(task.Section("## Context"), want) {
+		t.Errorf("the task's Context is:\n%s\nwant it to end %q", task.Section("## Context"), want)
 	}
-	unchanged(t, settled)
 }
 
 // An ordinary proposal names no nits, so promoting it changes no other proposal.
@@ -99,26 +91,42 @@ func TestPromoteOfAnOrdinaryProposalLeavesTheOthersAlone(t *testing.T) {
 	unchanged(t, others)
 }
 
-// A cleanup that names a nit with no proposal beside it, such as a file in
-// another directory, is refused before anything changes, so no nit is taken
-// up without it.
+// A cleanup naming a nit that isn't there is refused before anything is
+// written, so no nit is taken up without it.
 func TestPromoteRefusesACleanupNamingAMissingNit(t *testing.T) {
-	for _, missing := range []string{"2026-11-30-gone", "../tasks/009-other"} {
-		f := promoteCrew(t)
-		writeFile(t, f.Crew, "---\nstatus: draft\n---\n## Log\n", "projects", "p", "tasks", "009-other.md")
-		nit := proposal(t, f, "2026-11-30-a", "status: open")
-		cleanup := proposal(t, f, "2026-12-01-cleanup", "status: open", "nits: 2026-11-30-a "+missing)
-		before := snapshot(t, nit, cleanup, Proposal{Doc{f.path("projects", "p", "tasks", "009-other.md")}})
+	f := promoteCrew(t)
+	nit := proposal(t, f, "2026-11-30-a", "status: open")
+	cleanup := proposal(t, f, "2026-12-01-cleanup", "status: open", "nits: 2026-11-30-a 2026-11-30-gone")
+	before := snapshot(t, nit, cleanup)
 
-		_, err := runCrew(t, f.Crew, "promote", cleanup.ID())
+	if _, err := runCrew(t, f.Crew, "promote", cleanup.ID()); err == nil {
+		t.Error("crew promote took up a cleanup naming a missing nit, want it refused")
+	}
+	if tasks, _ := filepath.Glob(f.path("projects", "p", "tasks", "*.md")); len(tasks) != 0 {
+		t.Errorf("crew promote wrote %v, want no task", tasks)
+	}
+	unchanged(t, before)
+}
 
-		if want := "proposal 2026-12-01-cleanup names the nit " + missing + ", which isn't a proposal beside it: correct its nits line, then promote it again"; err == nil || err.Error() != want {
-			t.Errorf("crew promote = %v, want %q", err, want)
+// When a write fails partway, crew promote says which, rather than reporting
+// the cleanup's nits taken up.
+func TestPromoteSaysWhichWritesFailed(t *testing.T) {
+	t.Cleanup(func() { rename = os.Rename })
+	f := promoteCrew(t)
+	proposal(t, f, "2026-11-30-a", "status: open")
+	b := proposal(t, f, "2026-11-30-b", "status: open")
+	cleanup := proposal(t, f, "2026-12-01-cleanup", "status: open", "nits: 2026-11-30-a 2026-11-30-b")
+	rename = func(old, new string) error {
+		if new == b.Path {
+			return errors.New("the write didn't land")
 		}
-		if tasks, _ := filepath.Glob(f.path("projects", "p", "tasks", "*.md")); len(tasks) != 1 {
-			t.Errorf("crew promote left tasks %v, want only 009-other", tasks)
-		}
-		unchanged(t, before)
+		return os.Rename(old, new)
+	}
+
+	_, err := runCrew(t, f.Crew, "promote", cleanup.ID())
+
+	if want := "promoted 2026-12-01-cleanup to task 001-2026-12-01-cleanup, but these writes failed (the rest are committed):\n2026-11-30-b: the write didn't land"; err == nil || err.Error() != want {
+		t.Errorf("crew promote = %v, want %q", err, want)
 	}
 }
 
@@ -136,10 +144,13 @@ func TestPromoteTakesUpTheNitsOfACleanupTheGardenerWrites(t *testing.T) {
 	}
 	nitsLine := string(shown[1])
 
+	// The nits are proposals named as the prompt's step 5 names a proposal,
+	// <YYYY-MM-DD>-<short-slug>, found in the line by that shape alone: so a
+	// line that lists them another way, say with commas, names files promote
+	// can't find.
 	f := promoteCrew(t)
-	_, ids, _ := strings.Cut(nitsLine, ": ")
 	var nits []Proposal
-	for _, id := range strings.Fields(ids) {
+	for _, id := range regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]*[a-z0-9]`).FindAllString(nitsLine, -1) {
 		nits = append(nits, proposal(t, f, id, "status: open"))
 	}
 	template, err := os.ReadFile("../../templates/proposal.md")

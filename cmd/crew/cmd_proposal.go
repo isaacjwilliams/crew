@@ -4,6 +4,7 @@ package main
 // worth keeping that isn't a task yet, from the gardener or anyone else.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -200,10 +201,20 @@ func cmdPromote(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	t.ReplaceSection("## Context", pr.TaskContext())
-	pr.accept(t.ID(), "promoted to task "+t.ID())
-	took, left := pr.takeUp(nits, t.ID())
+	err = pr.accept(t.ID(), "promoted to task "+t.ID())
+	if err != nil {
+		err = fmt.Errorf("%s: %w", pr.ID(), err)
+	}
+	took, left, nerr := pr.takeUp(nits, t.ID())
+	context := pr.TaskContext()
+	if len(left) > 0 {
+		context += "\nNot taken up, as they were settled already: " + strings.Join(left, ", ") + ". Leave their changes out.\n"
+	}
+	err = errors.Join(err, nerr, t.ReplaceSection("## Context", context))
 	c.commit("promote " + pr.ID() + " → " + t.ID())
+	if err != nil {
+		return fail("promoted %s to task %s, but these writes failed (the rest are committed):\n%v", pr.ID(), t.ID(), err)
+	}
 	if len(took) > 0 {
 		fmt.Fprintf(os.Stderr, "Took up its nits: %s.\n", strings.Join(took, ", "))
 	}

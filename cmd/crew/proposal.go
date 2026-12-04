@@ -4,6 +4,7 @@ package main
 // a cleanup proposal takes in, and the changes crew set refuses on it.
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -81,25 +82,38 @@ func (p Proposal) promotable() bool {
 }
 
 // accept marks the proposal accepted for the task that takes up its work, with
-// a Log line saying how.
-func (p Proposal) accept(task, how string) {
-	p.Set("status", "accepted")
-	p.Set("task", task)
-	p.Touch()
-	p.Log(how)
+// a Log line saying how. Its status and task are written together, so it's
+// never accepted without the task.
+func (p Proposal) accept(task, how string) error {
+	ls, err := p.read()
+	if err != nil {
+		return err
+	}
+	if err := p.writeLines(setKey(setKey(setKey(ls, "status", "accepted"), "task", task), "updated", now())); err != nil {
+		return err
+	}
+	return p.Log(how)
 }
 
 // takeUp accepts each of the cleanup's nits still open or deferred for task,
 // with a Log line naming the cleanup. It returns the IDs it took up, and those
-// it left as they were, each with its status.
-func (p Proposal) takeUp(nits []Proposal, task string) (took, left []string) {
+// it left as they were, each with its status. A nit it can't write doesn't
+// stop the others: the error names each one that failed.
+func (p Proposal) takeUp(nits []Proposal, task string) (took, left []string, err error) {
 	for _, nit := range nits {
 		if !nit.promotable() {
-			left = append(left, nit.ID()+" ("+nit.Get("status")+")")
+			settled := nit.Get("status")
+			if t := nit.Get("task"); t != "" {
+				settled += " for " + t
+			}
+			left = append(left, nit.ID()+" ("+settled+")")
 			continue
 		}
-		nit.accept(task, "taken up in task "+task+", with the cleanup "+p.ID())
+		if werr := nit.accept(task, "taken up in task "+task+", with the cleanup "+p.ID()); werr != nil {
+			err = errors.Join(err, fmt.Errorf("%s: %w", nit.ID(), werr))
+			continue
+		}
 		took = append(took, nit.ID())
 	}
-	return took, left
+	return took, left, err
 }
