@@ -15,9 +15,16 @@ func TestHostDownRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 			f.fakes.claude.Jobs = []fakeJob{{ID: "w1", Name: "crew-p-001-task", State: "working", Status: "busy", Open: true, SessionID: "w1-session"}}
 			b.breaks(f.fakes)
 
+			said := watchTerminal(t)
 			err := f.hostDown(true)
+			out := said()
 			if want := "not handing over, since crew can't stop its sessions here: " + b.says; err == nil || err.Error() != want {
 				t.Errorf("host down said %v, want %q", err, want)
+			}
+			// PATH holds no systemctl or launchctl, so turning the services
+			// off would warn that it couldn't.
+			if out != "" {
+				t.Errorf("host down said %q before it refused, want nothing: it left the services on", out)
 			}
 			f.sessionsLeftAlone(t)
 			if host, err := os.ReadFile(f.path("host")); err != nil || string(host) != "here\n" {
