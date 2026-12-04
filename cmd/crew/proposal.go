@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -68,6 +69,9 @@ func (p Proposal) Nits() ([]Proposal, error) {
 		nit := Proposal{Doc{filepath.Join(filepath.Dir(p.Path), id+".md")}}
 		if strings.ContainsRune(id, '/') || !isFile(nit.Path) {
 			return nil, fail("proposal %s names the nit %s, which isn't a proposal beside it: correct its nits line, then promote it again", p.ID(), id)
+		}
+		if slices.Contains(nits, nit) {
+			return nil, fail("proposal %s names the nit %s twice: correct its nits line, then promote it again", p.ID(), id)
 		}
 		nits = append(nits, nit)
 	}

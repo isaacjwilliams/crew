@@ -69,6 +69,18 @@ func TestProposalNitsRefusesOneThatIsntAProposalBesideIt(t *testing.T) {
 	}
 }
 
+// A cleanup naming a nit twice is refused: promote would take it up, then
+// find it settled and tell the task to leave its change out.
+func TestProposalNitsRefusesOneNamedTwice(t *testing.T) {
+	dir := t.TempDir()
+	writeProposal(t, dir, "2026-11-30-a")
+	writeProposal(t, dir, "2026-11-30-b")
+	_, err := writeProposal(t, dir, "2026-12-01-cleanup", "nits: 2026-11-30-a 2026-11-30-b 2026-11-30-a").Nits()
+	if want := "proposal 2026-12-01-cleanup names the nit 2026-11-30-a twice: correct its nits line, then promote it again"; err == nil || err.Error() != want {
+		t.Errorf("Nits = %v, want %q", err, want)
+	}
+}
+
 // takeUp accepts each nit still open or deferred for the task, with a Log line
 // naming the cleanup, and leaves an accepted or rejected one as it was.
 func TestProposalTakeUpAcceptsTheNitsStillToDo(t *testing.T) {
