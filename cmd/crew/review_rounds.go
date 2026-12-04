@@ -15,9 +15,9 @@ type ReviewRound struct {
 	toTheMinute bool
 }
 
-// after: the round came after automated review rv. The misses run and
-// review-eval's briefings both place a round by this one rule. A round counts
-// as after a review recorded in the same second. A round crew migrate
+// after: the round was recorded in the same second as automated review rv, or
+// later. The misses run and review-eval's briefings both place a round by this
+// one rule. A round crew migrate
 // recorded knows only its minute, so it counts as after a review in that
 // minute.
 func (r ReviewRound) after(rv AutomatedReview) bool {
@@ -29,8 +29,8 @@ func (r ReviewRound) after(rv AutomatedReview) bool {
 }
 
 // ReviewRounds is the task's review rounds, oldest first. It fails when crew
-// can't read the task's records, before crew migrate say, so no reader takes
-// the task for one with no rounds.
+// can't read the task's records (the home isn't migrated yet, say), so no
+// reader takes the task for one with no rounds.
 func (t Task) ReviewRounds() ([]ReviewRound, error) {
 	records, err := t.Records()
 	if err != nil {

@@ -2,8 +2,7 @@ package main
 
 // Format 11 of the ledger: each review round is a round record. crew records
 // the rounds it writes now (rounds.go); crew migrate records the ones it wrote
-// as text alone before, as crew's text readers read them until crew decided
-// from the records.
+// as text alone before, reading the text in the format crew wrote it.
 
 import (
 	"fmt"
@@ -70,16 +69,15 @@ var (
 	oldAuthor = regexp.MustCompile(` — @[^ ]+$`)
 )
 
-// oldRounds reads a task's ## Review rounds, line by line, as crew's text
-// readers did: a heading, then red CI, a conflict, the user's comments with
+// oldRounds reads a task's ## Review rounds, line by line, in the format crew
+// wrote them as text: a heading, then red CI, a conflict, the user's comments with
 // their text quoted below them, and requests for another automated review. Any
 // other line was typed in by hand, crew never wrote it, and the round's record
 // leaves it out.
 //
-// unread names each heading it can't read, and each line those readers took
-// for a comment (isComment) that it can't read: they read a heading they
-// couldn't parse as a round with no time, and such a comment as one with no
-// ID, where a record needs both.
+// unread names each heading it can't read as a number and a time, and each
+// line that looks like a comment (isComment) but whose ID it can't read: a
+// record needs both.
 func oldRounds(section string) (rounds []oldRound, unread []string) {
 	var r *oldRound   // the round the line is in; nil under a heading crew can't read
 	var cm *PRComment // the comment whose quote the line may continue
