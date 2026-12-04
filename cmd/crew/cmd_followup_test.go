@@ -407,6 +407,41 @@ func TestFollowupRefusals(t *testing.T) {
 	}
 }
 
+// When claude agents can't list the sessions, crew can't tell whether the
+// worker is busy, so followup sends neither a note nor a round, and says why.
+func TestFollowupRefusesWhileClaudeCantListTheSessions(t *testing.T) {
+	for _, b := range brokenListings {
+		for _, tc := range []struct {
+			name   string
+			fields []string
+			with   followupWith
+		}{
+			{"a note", nil, followupWith{note: "carry on"}},
+			{"a round", []string{"status: pr-open", "pr: https://github.com/o/r/pull/7", "review_rounds: 1"}, followupWith{}},
+		} {
+			t.Run(b.name+", "+tc.name, func(t *testing.T) {
+				f := newTestCrew(t, "git")
+				f.workers("done", false)
+				task := f.task(t, tc.fields...)
+				b.breaks(f.fakes)
+				before := contents(t, task.Doc)
+
+				_, _, err := f.followupInProcess(t, task, tc.with)
+				if want := "not sending 001-task's worker anything, since crew can't tell whether it's busy: " + b.says; err == nil || err.Error() != want {
+					t.Errorf("followup said %v, want %q", err, want)
+				}
+				f.sessionsLeftAlone(t)
+				if after := contents(t, task.Doc); after != before {
+					t.Errorf("followup changed the task file to\n%s\nfrom\n%s", after, before)
+				}
+				if ask := f.noteRefusal(task); ask == nil || err == nil || ask.Error() != err.Error() {
+					t.Errorf("asked first, followup said %v, want %v", ask, err)
+				}
+			})
+		}
+	}
+}
+
 // Before crew migrate, a followup that leaves the status as it is has nothing
 // to record, so it goes: a note to a task in its worker's turn, here.
 func TestFollowupThatChangesNoStatusGoesBeforeMigrate(t *testing.T) {
@@ -546,7 +581,7 @@ func seededAgents(t *testing.T, jobs []fakeJob, transcripts map[string]string) A
 	}
 	fakes := newFakes(t)
 	fakes.claude.Jobs = jobs
-	return (&Crew{Home: t.TempDir(), tools: tools{fake: fakes}}).agents()
+	return listed(t, &Crew{Home: t.TempDir(), tools: tools{fake: fakes}})
 }
 
 // A worker isn't stalled while a background subagent it started runs, from its
@@ -687,6 +722,35 @@ func TestRestackRefusesBeforeMigrate(t *testing.T) {
 	}
 }
 
+// When claude agents can't list the sessions, restack can't tell whether the
+// worker is busy in the worktree, so it starts no session and records nothing.
+func TestRestackRefusesWhileClaudeCantListTheSessions(t *testing.T) {
+	for _, b := range brokenListings {
+		t.Run(b.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			child := stackedOnAMovedParent(t, f, PROpen)
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.ensureWorktree(p, child); err != nil {
+				t.Fatal(err)
+			}
+			b.breaks(f.fakes)
+			before := contents(t, child.Doc)
+
+			err = cmdRestack(f.Crew, []string{"002-child"})
+			if want := "not sending 002-child's worker the restack, since crew can't tell whether it's busy: " + b.says; err == nil || err.Error() != want {
+				t.Errorf("restack said %v, want %q", err, want)
+			}
+			f.sessionsLeftAlone(t)
+			if after := contents(t, child.Doc); after != before {
+				t.Errorf("restack changed the task file to\n%s\nfrom\n%s", after, before)
+			}
+		})
+	}
+}
+
 // Before crew migrate, settle can't read the task's questions, so it refuses
 // and leaves the task needs-input rather than guess the status it had before.
 func TestSettleRefusesBeforeMigrate(t *testing.T) {
@@ -723,6 +787,29 @@ func TestNudgeRefusesBeforeMigrate(t *testing.T) {
 	want := "can't tell whether 001-task waits on a question: p's ledger isn't migrated to this crew's records yet: run crew migrate"
 	if err == nil || err.Error() != want {
 		t.Errorf("nudge said %v, want %q", err, want)
+	}
+}
+
+// When claude agents can't list the sessions, crew nudge can't tell whether
+// the worker stalled: it neither resumes it nor asks the lead.
+func TestNudgeRefusesWhileClaudeCantListTheSessions(t *testing.T) {
+	for _, b := range brokenListings {
+		t.Run(b.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			f.stalls(t, task)
+			b.breaks(f.fakes)
+			before := contents(t, task.Doc)
+
+			err := cmdNudge(f.Crew, []string{task.ID()})
+			if want := "can't tell whether 001-task's worker stalled: " + b.says; err == nil || err.Error() != want {
+				t.Errorf("nudge said %v, want %q", err, want)
+			}
+			f.sessionsLeftAlone(t)
+			if after := contents(t, task.Doc); after != before {
+				t.Errorf("nudge changed the task file to\n%s\nfrom\n%s", after, before)
+			}
+		})
 	}
 }
 

@@ -109,9 +109,11 @@ func cmdTick(c *Crew, args []string) error {
 }
 
 // tickProjects is the tick's pass over the projects in scope ("" for every
-// one): each task's and goal's share, then the ready tasks' dispatch.
+// one): each task's and goal's share, then the ready tasks' dispatch. When
+// claude agents can't list the sessions, only the steps that record go on
+// (tickRecords): the rest goes by the sessions, so it's held back, saying so.
 func (c *Crew) tickProjects(scope string, news *tickNews) {
-	as := c.agents()
+	as, listErr := c.listAgents()
 	for _, name := range c.projects(scope) {
 		p, err := c.loadProject(name)
 		if err != nil {
@@ -120,6 +122,10 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 		idx, tasks := c.branches(name), c.tasks(name)
 		for _, t := range tasks {
 			c.tickRecords(p, idx, t, news)
+		}
+		if listErr != nil {
+			news.heldBack(name, "crew tick sent workers and goal leads nothing, cleaned up no worktree, marked no task waiting on you, closed no goal and dispatched nothing, since crew %v", listErr)
+			continue
 		}
 		// A paused project still gets the steps that only record (cleanup,
 		// needs-input, goal done); those that would start a session are held
@@ -132,7 +138,9 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 			c.tickGoal(p, g, as, paused, news)
 		}
 	}
-	c.dispatchReady(scope, news)
+	if listErr == nil {
+		c.dispatchReady(scope, news)
+	}
 }
 
 // step runs a crew command in a process of its own and returns its exit code. Its
@@ -590,7 +598,14 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 	}
 	news.did("", "crew now runs on %s; standing down here", holder)
 	news.save() // this machine holds nothing back now
-	c.stopCrewJobs()
+	// It stands down all the same: another machine runs the crew now.
+	stopped := "crew sessions stopped, "
+	if as, err := c.listAgents(); err != nil {
+		warn("crew stopped none of its sessions here, so stop them in claude agents: %v", err)
+		stopped = ""
+	} else {
+		c.stopCrewJobs(as)
+	}
 	if err := c.takeLock(); err != nil {
 		return err
 	}
@@ -608,7 +623,7 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 		return err
 	}
 	os.Remove(c.leaseLost())
-	fmt.Println("stood down: crew sessions stopped, home reset to origin, services disabled")
+	fmt.Println("stood down: " + stopped + "home reset to origin, services disabled")
 	disableServices()
 	return nil
 }

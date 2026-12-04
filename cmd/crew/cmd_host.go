@@ -209,9 +209,10 @@ func (c *Crew) cloneMissingProjects() {
 	}
 }
 
-// stopCrewJobs stops every background session crew started on this machine.
-func (c *Crew) stopCrewJobs() {
-	for _, a := range c.agents() {
+// stopCrewJobs stops every background session crew started on this machine,
+// as listed in as.
+func (c *Crew) stopCrewJobs(as Agents) {
+	for _, a := range as {
 		if strings.HasPrefix(a.Name, "crew-") && a.open() && !c.stopJob(a.ID) {
 			warn("background session %s didn't stop", a.ID)
 		}
@@ -243,8 +244,13 @@ func (c *Crew) hostDown(force bool) error {
 		}
 		return fail("these worktrees have work origin doesn't; have their workers push, or use --force")
 	}
+	// Sessions left running here would carry on beside the next host's.
+	as, err := c.listAgents()
+	if err != nil {
+		return fail("not handing over, since crew can't stop its sessions here: %v", err)
+	}
 	disableServices()
-	c.stopCrewJobs()
+	c.stopCrewJobs(as)
 	// The push may have to take the ledger lock to rebase.
 	c.unlock()
 	if !c.pushNow(os.Stderr) {

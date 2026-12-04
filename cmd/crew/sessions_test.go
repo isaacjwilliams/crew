@@ -57,15 +57,25 @@ func listingCrew(t *testing.T, jobs []fakeJob, transcripts map[string]string) *C
 	return &Crew{Home: t.TempDir(), tools: tools{fake: fakes}}
 }
 
+// listed is what claude agents lists to c, failing the test if it can't list.
+func listed(t *testing.T, c *Crew) Agents {
+	t.Helper()
+	as, err := c.listAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return as
+}
+
 // claude agents can list a job as working after its turn has ended: a shell it
 // started keeps it working, and the state can stay working once its process has
 // exited.
 func TestAWorkingJobWhoseTurnEnded(t *testing.T) {
 	ended := `{"type":"system","subtype":"turn_duration"}` + "\n"
-	as := listingCrew(t, []fakeJob{
+	as := listed(t, listingCrew(t, []fakeJob{
 		{ID: "live", State: "working", Open: true, Status: "busy", SessionID: "live-s"},
 		{ID: "gone", State: "working", SessionID: "gone-s"},
-	}, map[string]string{"live-s": ended, "gone-s": ended}).agents()
+	}, map[string]string{"live-s": ended, "gone-s": ended}))
 	if as.jobBusy("live") || as.jobState("live") != "idle, background task running" {
 		t.Errorf("with its process running: busy %v, state %q", as.jobBusy("live"), as.jobState("live"))
 	}
@@ -463,7 +473,7 @@ func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 		writeFile(t, c, "", "projects", "p", "project.env")
 		reportTask(t, c, "p", "001-"+job, false, "status: working", "worker_job: "+job)
 	}
-	as := c.agents()
+	as := listed(t, c)
 	if n := c.runningWorkers(as); n != 1 {
 		t.Errorf("runningWorkers = %d; want 1, the worker mid-turn and not the one waiting", n)
 	}
@@ -494,10 +504,10 @@ func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 
 // A field whose type changes in a later Claude Code loses only that field.
 func TestAgentsReadEachFieldOnItsOwn(t *testing.T) {
-	as := listingCrew(t, []fakeJob{
+	as := listed(t, listingCrew(t, []fakeJob{
 		{ID: "a1", State: "working", Open: true, Status: "busy", SessionID: "a1-s", Name: "crew-x"},
 		{ID: "b2", State: "blocked", SessionID: "b2-s", Fields: map[string]any{"pid": "4243", "waitingFor": map[string]any{"tool": "Bash"}}},
-	}, nil).agents()
+	}, nil))
 	if len(as) != 2 || !as.jobBusy("a1") || as.jobBusy("b2") || !as.find("b2").open() || as.jobState("b2") != "blocked" {
 		t.Errorf("agents = %+v", as)
 	}
@@ -549,5 +559,76 @@ func TestFingerprintCountsAMissingFileAsMissing(t *testing.T) {
 	empty := c.fingerprint([]string{"--agent", "x"}, f)
 	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(missing) || missing == empty {
 		t.Errorf("fingerprint with the file missing = %q, empty = %q", missing, empty)
+	}
+}
+
+// When claude agents can't list the sessions, crew can't tell whether the
+// session it would resume, or start afresh beside, still has its process open,
+// so it starts nothing. Nor does it take that for a resume that failed, and
+// start a fresh session instead.
+func TestRelaunchStartsNothingWhileClaudeCantListTheSessions(t *testing.T) {
+	for _, b := range brokenListings {
+		for name, fresh := range map[string]bool{"a resume": false, "a fresh session": true} {
+			t.Run(b.name+", "+name, func(t *testing.T) {
+				f := newTestCrew(t, "git")
+				f.workers("done", false)
+				task := f.task(t)
+				f.resumable(t, task)
+				p, err := f.loadProject("p")
+				if err != nil {
+					t.Fatal(err)
+				}
+				start, err := f.launchWorker(p, task.Model(), task.Effort())
+				if err != nil {
+					t.Fatal(err)
+				}
+				b.breaks(f.fakes)
+
+				_, err = f.relaunch(start, task.Doc, f.worktree(), "carry on", "start over", fresh)
+				if want := "crew sent session w1-session nothing, since it can't tell whether its process is still open: " + b.says; err == nil || err.Error() != want {
+					t.Errorf("relaunch said %v, want %q", err, want)
+				}
+				f.sessionsLeftAlone(t)
+			})
+		}
+	}
+}
+
+// When claude agents fails once a fresh session has started, crew can't see the
+// session, nor tell whether someone is using the job it replaces: it leaves
+// that job in agent view, warning of both.
+func TestAFreshSessionLeavesTheJobItReplacesWhileClaudeCantListTheSessions(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.workers("done", false)
+	task := f.task(t)
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := f.launchWorker(p, task.Model(), task.Effort())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fakes.claude.LaunchBreaksListing = true
+
+	l, warnings, err := runInProcess(f.Crew, func(op *Crew) (launch, error) {
+		return op.relaunch(start, task.Doc, f.worktree(), "carry on", "start over", true)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := brokenListings[0].says
+	want := []string{
+		"crew couldn't see job " + l.job + " while it waited for it to start: " + failing,
+		"job " + l.job + " hasn't reported its session after 30s, so crew can't confirm it started or record its session; check 'claude agents', then record its session as worker_session in " + task.Path,
+		"job w1, which job " + l.job + " replaces, stays in agent view, since crew can't tell whether someone is using it: " + failing,
+	}
+	if !slices.Equal(warnings, want) {
+		t.Errorf("relaunch warned %q, want %q", warnings, want)
+	}
+	for _, cmd := range f.fakes.ran {
+		if cmd == "claude stop w1" || cmd == "claude rm w1" {
+			t.Errorf("crew ran %s", cmd)
+		}
 	}
 }

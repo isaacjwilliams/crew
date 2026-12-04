@@ -171,9 +171,10 @@ const (
 // says how to meet its objective (with --force too), or one stacked on an
 // abandoned task, and holds back (notYet) one for a paused project, one crew
 // tick no longer dispatches, one whose dependencies haven't merged, or one that
-// would go over MAX_WORKERS or its goal's max_in_flight. The caps are counted
-// only once the dependencies have merged, since counting the workers running
-// asks claude. Call it with the lock held.
+// would go over MAX_WORKERS or its goal's max_in_flight, or whose workers
+// claude agents can't count. The caps are counted only once the dependencies
+// have merged, since counting the workers running asks claude. Call it with
+// the lock held.
 func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 	if err := refuseIfPaused(p); err != nil {
 		return err
@@ -212,7 +213,11 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 	if len(deps) > 0 {
 		return notYet("%s depends on %s, which is '%s' (must be merged or done)", t.ID(), namedFrom(t, deps[0], deps[0].ID()), deps[0].Status())
 	}
-	workers, err := workerSlots(p.Settings, c.runningWorkers(c.agents()))
+	as, err := c.listAgents()
+	if err != nil {
+		return notYet("can't count the workers running, so leaving %s ready: %v", t.ID(), err)
+	}
+	workers, err := workerSlots(p.Settings, c.runningWorkers(as))
 	if err != nil {
 		return err
 	}

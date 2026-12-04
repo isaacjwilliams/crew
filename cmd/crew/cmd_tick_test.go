@@ -119,3 +119,77 @@ func TestTickRefusesArgumentsItDoesntTake(t *testing.T) {
 		}
 	}
 }
+
+// When claude agents can't list the sessions, crew tick still runs the steps
+// that only record, and holds back, saying why, everything that goes by the
+// sessions: a round for a worker, a cleanup, a goal lead's input and a
+// dispatch.
+func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T) {
+	for _, b := range brokenListings {
+		t.Run(b.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.fakes.gh.Login = "me"
+			steps := recordSteps(t)
+			g, _ := f.goalTask(t)
+			if err := g.Set("unsent_notes", "1"); err != nil {
+				t.Fatal(err)
+			}
+			round := f.task(t, "goal: 001-g", "status: pr-open", "pr: https://github.com/o/r/pull/7", "review_rounds: 1")
+			reportTask(t, f.Crew, "p", "002-merged", false, "project: p", "status: merged", "worktree: "+t.TempDir(), "worker_job: w2")
+			reportTask(t, f.Crew, "p", "003-ready", false, "project: p", "status: ready", "goal: 001-g")
+			b.breaks(f.fakes)
+			before := contents(t, round.Doc)
+
+			said := watchTerminal(t)
+			err := cmdTick(f.Crew, nil)
+			out := said()
+			if err != nil {
+				t.Fatalf("tick: %v\n%s", err, out)
+			}
+			if got, want := steps(), []string{"sync --quiet --all", "mcp sync", "feedback " + round.Path}; !slices.Equal(got, want) {
+				t.Errorf("tick ran the steps %q, want %q", got, want)
+			}
+			held := "crew tick sent workers and goal leads nothing, cleaned up no worktree, marked no task waiting on you, closed no goal and dispatched nothing, since crew " + b.says
+			if !strings.Contains(out, held+"\n") {
+				t.Errorf("tick said\n%s\nwant it to say %q", out, held)
+			}
+			if got := f.heldBack(); !slices.Equal(got, []newsItem{{project: "p", text: held}}) {
+				t.Errorf("tick recorded as held back %+v, want only %q for p", got, held)
+			}
+			f.sessionsLeftAlone(t)
+			if after := contents(t, round.Doc); after != before {
+				t.Errorf("tick changed the task file to\n%s\nfrom\n%s", after, before)
+			}
+		})
+	}
+}
+
+// When claude agents can't list the sessions, a machine whose lease another
+// took stands down all the same, but stops no session, and says so.
+func TestStandDownStopsNoSessionWhileClaudeCantListThem(t *testing.T) {
+	for _, b := range brokenListings {
+		t.Run(b.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			origin := t.TempDir()
+			runIn(t, origin, "git", "init", "-q", "--bare")
+			runIn(t, f.Home, "git", "remote", "add", "origin", origin)
+			runIn(t, f.Home, "git", "push", "-q", "-u", "origin", "HEAD")
+			f.fakes.claude.Jobs = []fakeJob{{ID: "w1", Name: "crew-p-001-task", State: "working", Status: "busy", Open: true, SessionID: "w1-session"}}
+			b.breaks(f.fakes)
+
+			said := watchTerminal(t)
+			err := f.standDown("laptop", &tickNews{c: f.Crew})
+			out := said()
+			if err != nil {
+				t.Fatalf("stand-down: %v\n%s", err, out)
+			}
+			if want := "crew: crew stopped none of its sessions here, so stop them in claude agents: " + b.says + "\n"; !strings.Contains(out, want) {
+				t.Errorf("stand-down said\n%s\nwant it to say %q", out, want)
+			}
+			if want := "\nstood down: home reset to origin, services disabled\n"; !strings.Contains(out, want) {
+				t.Errorf("stand-down said\n%s\nwant it to say %q", out, want)
+			}
+			f.sessionsLeftAlone(t)
+		})
+	}
+}

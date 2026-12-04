@@ -300,17 +300,6 @@ type statusReads struct {
 	branches branchReads // what git said of the tasks' branches (readBranches)
 }
 
-// workerList is what claude agents listed, or why it couldn't.
-type workerList struct {
-	agents Agents
-	err    error
-}
-
-func (c *Crew) listWorkers() *workerList {
-	as, err := c.listAgents()
-	return &workerList{as, err}
-}
-
 // branchRead is what git said of a task's branches: why it needs a restack, and
 // why its PR needs a retarget, when it does. Git's answer holds only for the
 // place in its stack the task had when git was asked.

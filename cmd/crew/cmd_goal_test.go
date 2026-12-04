@@ -197,3 +197,61 @@ func TestGoalFollowupSendsADoneSpikeOnceDismissedOrNot(t *testing.T) {
 		}
 	}
 }
+
+// When claude agents can't list the sessions, crew can't tell whether the goal
+// lead is busy, so goal followup sends it nothing and records nothing.
+func TestGoalFollowupRefusesWhileClaudeCantListTheSessions(t *testing.T) {
+	for _, b := range brokenListings {
+		t.Run(b.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g, _ := f.goalTask(t)
+			if err := g.Set("unsent_notes", "1"); err != nil {
+				t.Fatal(err)
+			}
+			b.breaks(f.fakes)
+			before := contents(t, g.Doc)
+
+			err := f.goalFollowup(g)
+			if want := "not sending goal 001-g's lead anything, since crew can't tell whether it's busy: " + b.says; err == nil || err.Error() != want {
+				t.Errorf("goal followup said %v, want %q", err, want)
+			}
+			f.sessionsLeftAlone(t)
+			if after := contents(t, g.Doc); after != before {
+				t.Errorf("goal followup changed the goal file to\n%s\nfrom\n%s", after, before)
+			}
+		})
+	}
+}
+
+// When claude agents can't list the sessions, crew can't tell whether the goal
+// lead is still running, so goal done and goal abandon leave the goal, its
+// lead and its checkout as they are.
+func TestGoalLeftAsItIsWhileClaudeCantListTheSessions(t *testing.T) {
+	for _, b := range brokenListings {
+		for name, retire := range map[string]func(*Crew, Goal) error{"done": (*Crew).goalDone, "abandon": (*Crew).goalAbandon} {
+			t.Run(b.name+", "+name, func(t *testing.T) {
+				f := newTestCrew(t, "git")
+				g, _ := f.goalTask(t)
+				f.task(t, "goal: 001-g", "status: merged")
+				checkout := t.TempDir()
+				if err := g.Set("checkout", checkout); err != nil {
+					t.Fatal(err)
+				}
+				b.breaks(f.fakes)
+				before := contents(t, g.Doc)
+
+				err := retire(f.Crew, g)
+				if want := "left goal 001-g as it is, since crew can't tell whether goal lead g1 is still running: " + b.says; err == nil || err.Error() != want {
+					t.Errorf("goal %s said %v, want %q", name, err, want)
+				}
+				f.sessionsLeftAlone(t)
+				if !isDir(checkout) {
+					t.Errorf("goal %s removed the goal lead's checkout", name)
+				}
+				if after := contents(t, g.Doc); after != before {
+					t.Errorf("goal %s changed the goal file to\n%s\nfrom\n%s", name, after, before)
+				}
+			})
+		}
+	}
+}
