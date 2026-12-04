@@ -362,6 +362,44 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 	}
 }
 
+// A round leaves out the comments and review requests an earlier round holds.
+// A comment is the same one only when its kind matches as well as its ID, since
+// each kind has IDs of its own. A request is held by the conversation comment
+// that made it, or by "crew review".
+func TestARoundLeavesOutWhatEarlierRoundsHold(t *testing.T) {
+	earlier := []Record{{Payload: &Round{Number: 1, PR: "7",
+		Comments: []PRComment{
+			{Kind: reviewSummary, ID: "7", Text: "T"},
+			{Kind: inlineComment, ID: "8", Path: "a.go", Text: "T"},
+			{Kind: convoComment, ID: "9", Text: "T"},
+		},
+		ReviewRequests: []string{"comment 10", "crew review"},
+	}}}
+	round := Round{Number: 2, PR: "7",
+		Comments: []PRComment{
+			{Kind: reviewSummary, ID: "7", Text: "T"},
+			{Kind: inlineComment, ID: "7", Path: "a.go", Text: "T"},
+			{Kind: convoComment, ID: "8", Text: "T"},
+			{Kind: inlineComment, ID: "8", Path: "a.go", Text: "T"},
+			{Kind: convoComment, ID: "9", Text: "T"},
+		},
+		ReviewRequests: []string{"comment 10", "comment 11", "crew review"},
+	}
+
+	got := round.without(heldComments(earlier))
+
+	var kept []string
+	for _, cm := range got.Comments {
+		kept = append(kept, cm.key())
+	}
+	if want := []string{"inline comment 7", "comment 8"}; !slices.Equal(kept, want) {
+		t.Errorf("the round keeps comments %q, want %q", kept, want)
+	}
+	if want := []string{"comment 11"}; !slices.Equal(got.ReviewRequests, want) {
+		t.Errorf("the round keeps review requests %q, want %q", got.ReviewRequests, want)
+	}
+}
+
 // A task that finishes while a stopped run's round is recorded but not written
 // gets the round written as it finishes, since no command writes a finished
 // task's rounds: whether crew sync marks its PR merged or the task is
