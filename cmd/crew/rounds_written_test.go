@@ -240,26 +240,33 @@ func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 		t.Errorf("crew review-eval's cases are\n%q\nwant\n%q", got, wantCases)
 	}
 
-	// Review 2's briefing quotes the comments of the rounds before it. Round 8
-	// is among them though it was written after the review: main compares its
-	// minute with the review's exact time. This pins that as it is.
+	// A review's briefing quotes the comments of the rounds before it. Review 1
+	// came between rounds 1 and 2. Review 2 quotes round 8 too, though it was
+	// written after the review: main compares its minute with the review's exact
+	// time. This pins that as it is.
 	reviews, err := h.task.AutomatedReviews()
 	if err != nil {
 		t.Fatal(err)
 	}
-	briefing, err := evalBriefing(h.task, reviews[1], "/root", 1, "commits")
-	if err != nil {
-		t.Fatal(err)
+	round1 := "#### Round 1\n\n> Before any review."
+	wantQuoted := []string{
+		round1,
+		round1 + "\n\n" +
+			"#### Round 2\n\n> Please split this.\n> \n> ### Round 99\n> - [ ] CI failed on cccc333: test\n\n" +
+			"> Rename `f`.\n> It says nothing.\n\n> Keep the cutover dates.\n> Thanks.\n\n" +
+			"#### Round 7\n\n> Still `f` here.\n\n" +
+			"#### Round 8\n\n> Sent twice, recorded once.",
 	}
-	_, quoted, _ := strings.Cut(briefing, "### The user's review comments\n\n")
-	quoted, _, _ = strings.Cut(quoted, "\n\n### Commits")
-	wantQuoted := "#### Round 1\n\n> Before any review.\n\n" +
-		"#### Round 2\n\n> Please split this.\n> \n> ### Round 99\n> - [ ] CI failed on cccc333: test\n\n" +
-		"> Rename `f`.\n> It says nothing.\n\n> Keep the cutover dates.\n> Thanks.\n\n" +
-		"#### Round 7\n\n> Still `f` here.\n\n" +
-		"#### Round 8\n\n> Sent twice, recorded once."
-	if quoted != wantQuoted {
-		t.Errorf("review 2's briefing quotes\n%q\nwant\n%q", quoted, wantQuoted)
+	for i, want := range wantQuoted {
+		briefing, err := evalBriefing(h.task, reviews[i], "/root", 1, "commits")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, quoted, _ := strings.Cut(briefing, "### The user's review comments\n\n")
+		quoted, _, _ = strings.Cut(quoted, "\n\n### Commits")
+		if quoted != want {
+			t.Errorf("review %d's briefing quotes\n%q\nwant\n%q", reviews[i].Number, quoted, want)
+		}
 	}
 }
 
