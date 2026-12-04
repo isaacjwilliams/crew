@@ -251,7 +251,7 @@ launchctl print gui/$(id -u)/crew-gardener
 git -C ~/crew status -sb
 ```
 
-The log ends `stood down: crew sessions stopped, home reset to origin, services disabled`, `.crew-lease-lost` doesn't exist, both `print` commands fail, and the home is level with origin with nothing modified.
+The log says `crew sessions stopped` and ends `stood down: home reset to origin, services disabled`, `.crew-lease-lost` doesn't exist, both `print` commands fail, and the home is level with origin with nothing modified.
 
 ## Applying once the worker state machine's Mac code lands
 
