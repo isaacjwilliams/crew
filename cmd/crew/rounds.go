@@ -5,8 +5,9 @@ package main
 // recorded first (a Round record), then written into the task file from the
 // record: its text, the review_rounds count and its Log line, in one write. A
 // run that stops between the two writes leaves a recorded round whose number
-// is past review_rounds, and the next of those commands writes it before it
-// decides anything (finishRounds).
+// is past review_rounds. Each of those commands writes such rounds before it
+// records one of its own (finishRounds), crew tick runs crew feedback for a
+// task that has one, and a task that finishes has them written first.
 
 import (
 	"fmt"
@@ -129,7 +130,7 @@ func (t Task) writeRound(r Record) error {
 		err = t.writeLines(append(ls, logLine(round.logMessage())))
 	}
 	if err != nil {
-		return fmt.Errorf("review round %d is recorded on %s, but can't be written to its file: %w. The next crew feedback, review, ci-fix or catch-up on it writes it", round.Number, t.ID(), err)
+		return fmt.Errorf("review round %d is recorded on %s, but can't be written to its file: %w. crew feedback %s writes it, and crew tick runs that on its own", round.Number, t.ID(), err, t.ID())
 	}
 	return nil
 }
@@ -150,8 +151,9 @@ func (t Task) unwrittenRounds(records []Record) []Record {
 
 // finishRounds writes the rounds a stopped run recorded but didn't write, and
 // gives back the task's records and the rounds it wrote. Every command that
-// writes rounds calls it under the lock before it decides anything, so it
-// decides with every round in the file, and its own round comes after them.
+// writes rounds calls it under the lock before it records a round of its own,
+// so its round comes after them, and what it then reads from the file holds
+// every round.
 // Before crew migrate it refuses, having written nothing.
 func (t Task) finishRounds() (records, written []Record, err error) {
 	if records, err = t.Records(); err != nil {
