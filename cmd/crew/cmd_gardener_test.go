@@ -20,20 +20,21 @@ func TestTasksToSort(t *testing.T) {
 	}
 	// A task with status st, an automated review at 10:00 and a round at 11:00
 	// holding round, merged at merged.
-	task := func(st Status, round string, merged time.Time) Task {
-		task := learnTask(t, "---\nstatus: "+string(st)+"\n---\n"+
-			"## Review rounds\n### Round 1 — 2026-11-06 11:00 (PR #3)\n"+round+"\n\n## Log\n")
+	task := func(st Status, round Round, merged time.Time) Task {
+		task := learnTask(t, "---\nstatus: "+string(st)+"\n---\n## Review rounds\n\n## Log\n")
+		round.Number = 1
+		recordRounds(t, task, testRound{"2026-11-06 11:00", round})
 		recordReviews(t, task, testReview{"2026-11-06 10:00", nil, nil})
 		recordStatus(t, task, Merged, merged)
 		return task
 	}
-	comment := "**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > rename it"
+	comment := Round{Comments: []PRComment{convo("5", "rename it")}}
 	tasks := []Task{
-		task(Merged, comment, at("2026-11-06 12:00").Add(37*time.Second)),        // recorded to the second
-		task(Merged, comment, at("2026-11-06 16:00")),                            // merged in now's minute
-		task(Merged, comment, at("2026-11-04 12:00")),                            // merged before since
-		task(PROpen, comment, at("2026-11-06 12:00")),                            // not merged any more
-		task(Merged, "- [x] CI failed on aaa1111: test", at("2026-11-06 13:00")), // no comment after the review
+		task(Merged, comment, at("2026-11-06 12:00").Add(37*time.Second)),                                    // recorded to the second
+		task(Merged, comment, at("2026-11-06 16:00")),                                                        // merged in now's minute
+		task(Merged, comment, at("2026-11-04 12:00")),                                                        // merged before since
+		task(PROpen, comment, at("2026-11-06 12:00")),                                                        // not merged any more
+		task(Merged, Round{RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}, at("2026-11-06 13:00")), // no comment after the review
 	}
 	picked, newest, err := tasksToSort(tasks, at("2026-11-05 00:00"), at("2026-11-06 16:00").Add(30*time.Second))
 	if err != nil {
@@ -42,7 +43,7 @@ func TestTasksToSort(t *testing.T) {
 	var got []string
 	for _, p := range picked {
 		got = append(got, p.task.Path)
-		if len(p.comments) != 1 || p.comments[0].Comment.Item != "comment 5 — [link](u5)" || p.comments[0].Review.Number != 1 {
+		if len(p.comments) != 1 || p.comments[0].Comment.name() != "comment 5" || p.comments[0].Review.Number != 1 {
 			t.Errorf("%s: comments %+v", p.task.Path, p.comments)
 		}
 	}
@@ -60,10 +61,10 @@ func TestTasksToSort(t *testing.T) {
 }
 
 // Before crew migrate, the misses run can't read a merged task's status
-// history or its automated reviews, which are still only text, so it fails
-// without starting the misses agent, and leaves its cursor where it was: the
-// next run, after the migration, reads the task and the comment after its
-// review.
+// history, its automated reviews or its rounds, which are still only text, so
+// it fails without starting the misses agent, and leaves its cursor where it
+// was: the next run, after the migration, reads the task and the comment after
+// its review.
 func TestSortMissesBeforeCrewMigrateLeavesItsCursor(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")

@@ -1,34 +1,22 @@
 package main
 
-// Reading a task's review rounds by their numbered headings, and pairing each
-// round with the automated reviews before it.
-
-import (
-	"strings"
-	"time"
-)
-
-// numberedHeading reads what follows "### Round " in a heading, or "###
-// Automated review " in one crew migrate reads: the number, and the time after
-// the dash, as in "3 — 2026-11-11 10:00 (PR #12)". The time is zero when the
-// heading has none.
-func numberedHeading(rest string) (int, time.Time) {
-	num, stamp, _ := strings.Cut(rest, " — ")
-	stamp, _, _ = strings.Cut(stamp, " (")
-	at, _ := time.ParseInLocation(logTime, stamp, time.Local)
-	return atoiOr0(num), at
-}
+// Pairing each of a task's review rounds with the automated reviews before it.
 
 // CommentsAfterReview is the user's comments in the rounds recorded after one
 // of reviews, the task's automated reviews, oldest first: each is a point that
-// review could have raised first. A round without a time in its heading can't
-// be placed, so its comments aren't among them.
-func (t Task) CommentsAfterReview(reviews []AutomatedReview) []CommentAfterReview {
+// review could have raised first. A round recorded before every review follows
+// none, so its comments aren't among them. It fails when crew can't read the
+// task's rounds (ReviewRounds).
+func (t Task) CommentsAfterReview(reviews []AutomatedReview) ([]CommentAfterReview, error) {
+	rounds, err := t.ReviewRounds()
+	if err != nil {
+		return nil, err
+	}
 	var after []CommentAfterReview
-	for _, round := range t.ReviewRounds() {
+	for _, round := range rounds {
 		var followed *AutomatedReview // the last before the round: reviews are oldest first
 		for i, rv := range reviews {
-			if rv.At.Before(round.At) {
+			if round.after(rv) {
 				followed = &reviews[i]
 			}
 		}
@@ -39,5 +27,5 @@ func (t Task) CommentsAfterReview(reviews []AutomatedReview) []CommentAfterRevie
 			after = append(after, CommentAfterReview{Round: round.Number, Comment: cm, Review: *followed})
 		}
 	}
-	return after
+	return after, nil
 }

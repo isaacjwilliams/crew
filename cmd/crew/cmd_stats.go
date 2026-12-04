@@ -162,13 +162,19 @@ func statsOf(t Task, h history) (taskStats, error) {
 	if err != nil {
 		return taskStats{}, err
 	}
+	rounds, err := t.ReviewRounds()
+	if err != nil {
+		return taskStats{}, err
+	}
 	events := statusEvents(changes)
 	s := taskStats{
-		task:     t,
-		merged:   mergedAt(changes),
-		rounds:   t.FeedbackRounds(),
-		comments: t.ReviewComments(),
-		prWait:   waited(events, changedTo(PROpen), anyChange),
+		task:   t,
+		merged: mergedAt(changes),
+		rounds: feedbackRounds(rounds),
+		prWait: waited(events, changedTo(PROpen), anyChange),
+	}
+	for _, r := range rounds {
+		s.comments += len(r.Comments)
 	}
 	asked := changedTo(NeedsInput)
 	if t.Goal() != "" {

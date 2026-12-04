@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -25,38 +26,26 @@ func roundRecords(t *testing.T, task Task) []Record {
 }
 
 // recordsMatchTheText fails the test unless the task's round records say what
-// the text readers read from its rounds: one record for each round, under its
-// own number, and the same time, comments, feedback, red CI and conflict.
+// its rounds' text does, as crew migrate reads it (oldRounds): one record for
+// each round, under its own number, at the same minute and holding the same
+// round. The red CI and conflicts crew still reads from the text must agree
+// with the records too.
 func recordsMatchTheText(t *testing.T, task Task) {
 	t.Helper()
-	records, text := roundRecords(t, task), task.ReviewRounds()
-	var recorded, want []int
-	for _, r := range records {
-		recorded = append(recorded, r.Round().Number)
+	records := roundRecords(t, task)
+	text, unread := oldRounds(task.Section("## Review rounds"))
+	if len(unread) > 0 {
+		t.Fatalf("crew migrate couldn't read the rounds' text: %q", unread)
 	}
-	for n := 1; n <= len(text); n++ {
-		want = append(want, n)
+	if len(records) != len(text) || atoiOr0(task.Get("review_rounds")) != len(text) {
+		t.Fatalf("%d rounds are recorded, %d are in the file and review_rounds is %s; want one record for each round",
+			len(records), len(text), task.Get("review_rounds"))
 	}
-	if !slices.Equal(recorded, want) || atoiOr0(task.Get("review_rounds")) != len(text) {
-		t.Fatalf("rounds %v are recorded, %d are in the file and review_rounds is %s; want rounds %v recorded, one for each round",
-			recorded, len(text), task.Get("review_rounds"), want)
-	}
-	var feedback int
 	var ci []string
-	for _, r := range records {
-		round, written := r.Round(), text[r.Round().Number-1]
-		if got, want := r.At.Local().Format(logTime), written.At.Format(logTime); written.Number != round.Number || got != want {
-			t.Errorf("round %d's record is at %s, and its text is round %d at %s", round.Number, got, written.Number, want)
-		}
-		var comments []RoundComment
-		for _, cm := range round.Comments {
-			comments = append(comments, RoundComment{cm.item(), cm.Text})
-		}
-		if !slices.Equal(comments, written.Comments) {
-			t.Errorf("round %d's record holds the comments\n%q\nand its text\n%q", round.Number, comments, written.Comments)
-		}
-		if round.Feedback() {
-			feedback++
+	for i, r := range records {
+		round, written := r.Round(), text[i]
+		if got, want := r.At.Local().Format(logTime), written.at.Format(logTime); round.Number != i+1 || got != want || !reflect.DeepEqual(*round, written.Round) {
+			t.Errorf("round %d's record holds\n%+v at %s\nand its text\n%+v at %s", i+1, *round, got, written.Round, want)
 		}
 		if !round.RedCI.IsZero() {
 			ci = append(ci, round.RedCI.Head)
@@ -64,9 +53,6 @@ func recordsMatchTheText(t *testing.T, task Task) {
 		if c := round.Conflict; !c.IsZero() && !task.ConflictReported(c.At) {
 			t.Errorf("round %d's record holds a conflict at %s, which its text doesn't report", round.Number, c.At)
 		}
-	}
-	if got := task.FeedbackRounds(); got != feedback {
-		t.Errorf("the records hold %d rounds of feedback, and the text %d", feedback, got)
 	}
 	if got := task.CIFailures(); !slices.Equal(got, ci) {
 		t.Errorf("the records report red CI on %v, and the text on %v", ci, got)

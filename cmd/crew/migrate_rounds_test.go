@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Rounds of every kind crew wrote before it recorded them, as text alone:
@@ -33,7 +32,8 @@ const roundsBeforeRecords = "### Round 1 — 2026-10-02 09:15 (PR #7)\n\n" +
 	"**Inline comments**\n- [x] `web/home.js:80` — comment 507 — [link](u507) — @Copilot\n  > Jumps on load.\n\n"
 
 // recordedRound records a round as crew feedback, crew ci-fix, crew catch-up
-// or crew review does, by, at the time given, and writes its text.
+// or crew review does, by, at the time given (to the minute or the second),
+// and writes its text.
 func recordedRound(t *testing.T, task Task, by, at string, round Round) {
 	t.Helper()
 	records, err := task.readRecords()
@@ -41,10 +41,7 @@ func recordedRound(t *testing.T, task Task, by, at string, round Round) {
 		t.Fatal(err)
 	}
 	r := newRecord(by, records)
-	if r.At, err = time.ParseInLocation(logTime, at, time.Local); err != nil {
-		t.Fatal(err)
-	}
-	r.Payload = &round
+	r.At, r.Payload = localTime(t, at), &round
 	if err := task.AddRecords(r); err != nil {
 		t.Fatal(err)
 	}
@@ -73,15 +70,15 @@ func roundFacts(t *testing.T, task Task) []string {
 		facts = append(facts, fmt.Sprintf("round %d at %s by %s, PR #%s: feedback %v, red CI on %q %q, conflict with %q at %q, review requests %q",
 			round.Number, r.At.Local().Format(logTime), r.By, round.PR, round.Feedback(), round.RedCI.Head, round.RedCI.Checks, round.Conflict.Base, round.Conflict.At, round.ReviewRequests))
 		for _, cm := range round.Comments {
-			facts = append(facts, fmt.Sprintf("  %s/round-%d/%s: %s %q", task.ID(), round.Number, caseCommentID(cm.item()), cm.item(), cm.Text))
+			facts = append(facts, fmt.Sprintf("  %s/round-%d/%s: %s %q", task.ID(), round.Number, strings.Replace(cm.name(), " ", "-", 1), cm.item(), cm.Text))
 		}
 	}
 	return facts
 }
 
-// crew migrate records each round crew wrote before it recorded them, once, as
-// crew's text readers read it, and leaves the rounds crew recorded as it wrote
-// them, and the task file, as they are.
+// crew migrate records each round crew wrote before it recorded them, once,
+// read in the format crew wrote it, and leaves the rounds crew recorded as it
+// wrote them, and the task file, as they are.
 func TestMigrateRoundsOfEveryKind(t *testing.T) {
 	task := learnTask(t, "---\nreview_rounds: 6\n---\n# A\n\n## Review rounds\n"+roundsBeforeRecords+"## Log\n- x\n")
 	recordedRound(t, task, "crew feedback", "2026-11-20 10:00", Round{Number: 7, PR: "7", Comments: []PRComment{
@@ -119,9 +116,8 @@ func TestMigrateRoundsOfEveryKind(t *testing.T) {
 		t.Errorf("the round records hold\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	// Rounds 1, 4, 5, 6 and 7 hold the user's feedback.
-	feedback := holding(t, task, (*Round).Feedback)
-	if feedback != 5 || task.FeedbackRounds() != feedback {
-		t.Errorf("%d rounds' records hold feedback, and the text %d; want 5", feedback, task.FeedbackRounds())
+	if feedback := holding(t, task, (*Round).Feedback); feedback != 5 {
+		t.Errorf("%d rounds' records hold feedback; want 5", feedback)
 	}
 	if after, _ := os.ReadFile(task.Path); string(after) != string(before) {
 		t.Errorf("the migration changed the task file:\n%s", after)

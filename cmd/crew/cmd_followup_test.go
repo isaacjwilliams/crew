@@ -443,7 +443,9 @@ func TestFollowupRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 }
 
 // Before crew migrate, a followup that leaves the status as it is has nothing
-// to record, so it goes: a note to a task in its worker's turn, here.
+// to record, so it goes: a note to a task in its worker's turn, here. It
+// can't count the task's rounds against MAX_REVIEW_ROUNDS, and says so rather
+// than take the task for one with none.
 func TestFollowupThatChangesNoStatusGoesBeforeMigrate(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.workers("done", false)
@@ -454,8 +456,13 @@ func TestFollowupThatChangesNoStatusGoesBeforeMigrate(t *testing.T) {
 	if err := f.noteRefusal(task); err != nil {
 		t.Errorf("asked first, followup said %v, want it to send", err)
 	}
-	if _, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"}); err != nil {
+	_, warnings, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
+	if err != nil {
 		t.Fatalf("followup refused: %v", err)
+	}
+	want := "can't count " + testTask + "'s rounds of review against MAX_REVIEW_ROUNDS: p's ledger isn't migrated to this crew's records yet: run crew migrate"
+	if !slices.Contains(warnings, want) {
+		t.Errorf("followup warned %q, want %q among them", warnings, want)
 	}
 	if launches := len(f.fakes.claude.Launches); launches != 1 || task.Status() != Working {
 		t.Errorf("followup started %d worker(s) and left the task %s, want one, and working", launches, task.Status())

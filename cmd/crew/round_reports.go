@@ -1,23 +1,15 @@
 package main
 
 // What crew reads back from its own reports in a task's review rounds: the red
-// CI it sent and the worker's word on its cause, the conflicts it sent, and the
-// rounds that hold the user's feedback instead.
+// CI it sent and the worker's word on its cause, and the conflicts it sent.
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 // ciNotTheBranch ends a round's CI line once the worker has found that its
 // branch didn't cause the red CI (crew ci-summary --not-the-branch). Such a
 // round doesn't count toward MAX_CI_FIXES. lead.md quotes it, for the lead
 // reading a task file.
 const ciNotTheBranch = " (the branch didn't cause it)"
-
-// crewReports are the kinds of line crew writes into a review round of its own,
-// to report what it found on the PR rather than pass on the user's feedback.
-var crewReports = []string{ciFailedOn, conflictsWith}
 
 // ciLineHead is the head commit an item reports red CI on, when it's a line of
 // that kind, checked or not.
@@ -96,24 +88,4 @@ func (t Task) ConflictReported(sha string) bool {
 		}
 	}
 	return false
-}
-
-// FeedbackRounds counts the review rounds that hold the user's feedback: every
-// round but those that only hold crew's own reports (crewReports), of red CI
-// or a conflict with the base. MAX_REVIEW_ROUNDS limits these.
-func (t Task) FeedbackRounds() int {
-	n := 0
-	hasFeedback := true // nothing before the first round counts
-	for _, l := range strings.Split(t.Section("## Review rounds"), "\n") {
-		item, _ := checklistItem(l)
-		report := slices.ContainsFunc(crewReports, func(kind string) bool { return strings.HasPrefix(item, kind) })
-		switch {
-		case strings.HasPrefix(l, "### Round "):
-			hasFeedback = false
-		case !report && !hasFeedback:
-			n++
-			hasFeedback = true
-		}
-	}
-	return n
 }

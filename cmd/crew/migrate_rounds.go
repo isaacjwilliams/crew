@@ -2,8 +2,7 @@ package main
 
 // Format 11 of the ledger: each review round is a round record. crew records
 // the rounds it writes now (rounds.go); crew migrate records the ones it wrote
-// as text alone before, as crew's text readers read them (review_rounds.go,
-// round_reports.go).
+// as text alone before, reading the text in the format crew wrote it.
 
 import (
 	"fmt"
@@ -70,18 +69,15 @@ var (
 	oldAuthor = regexp.MustCompile(` — @[^ ]+$`)
 )
 
-// oldRounds reads a task's ## Review rounds, line by line, as crew's text
-// readers do (ReviewRounds, FeedbackRounds, CIFailures, ConflictReported): a
-// heading, then red CI, a conflict, the user's comments with their text quoted
-// below them, and requests for another automated review. Any other line was
-// typed in by hand, crew never wrote it, and the round's record leaves it out.
+// oldRounds reads a task's ## Review rounds, line by line, in the format crew
+// wrote them as text: a heading, then red CI, a conflict, the user's comments with
+// their text quoted below them, and requests for another automated review. Any
+// other line was typed in by hand, crew never wrote it, and the round's record
+// leaves it out.
 //
-// It doesn't call those readers: they read a heading they can't parse as a
-// round with no time, and a comment they can't parse as one with no ID, where
-// a record needs both. They go once crew decides from records; this stays.
-//
-// unread names each heading it can't read, and each line the readers take for
-// a comment that it can't read.
+// unread names each heading it can't read as a number and a time, and each
+// line that looks like a comment (isComment) but whose ID it can't read: a
+// record needs both.
 func oldRounds(section string) (rounds []oldRound, unread []string) {
 	var r *oldRound   // the round the line is in; nil under a heading crew can't read
 	var cm *PRComment // the comment whose quote the line may continue
@@ -145,6 +141,13 @@ func oldRounds(section string) (rounds []oldRound, unread []string) {
 		}
 	}
 	return rounds, unread
+}
+
+// isComment: the checklist item in a review round is one of the user's
+// comments: "review 7 (changes_requested)", "comment 10 — …" or
+// "`a.go:3` — comment 9 — …".
+func isComment(item string) bool {
+	return strings.HasPrefix(item, "review ") || strings.HasPrefix(item, "comment ") || strings.Contains(item, " — comment ")
 }
 
 // unrecordable says why each round that a record can't stand for can't: one

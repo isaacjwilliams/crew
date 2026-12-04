@@ -73,14 +73,3 @@ func TestConflictReported(t *testing.T) {
 		}
 	}
 }
-
-func TestFeedbackRounds(t *testing.T) {
-	// Round 1 only reports red CI; round 2 has a comment besides; round 3 asks
-	// for a review; rounds 4 and 5 only report a conflict.
-	if n := (Task{docWith(t, reportsTask)}).FeedbackRounds(); n != 2 {
-		t.Errorf("FeedbackRounds = %d, want 2", n)
-	}
-	if n := (Task{docWith(t, sampleTask)}).FeedbackRounds(); n != 0 {
-		t.Errorf("a task without review rounds: FeedbackRounds = %d", n)
-	}
-}

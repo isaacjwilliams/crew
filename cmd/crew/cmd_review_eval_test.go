@@ -23,14 +23,18 @@ func taskIn(t *testing.T, dir, id, content string) Task {
 // Round 1 comes before any review, round 2 only reports red CI, round 3
 // follows review 1, which read the whole PR, and round 4 review 2, which read
 // the commits after it.
-const evalTask = "---\nstatus: merged\npr: https://github.com/o/r/pull/12\n---\n" +
-	"## Review rounds\n" +
-	"### Round 1 — 2026-11-10 09:00 (PR #12)\n\n**Conversation comments**\n- [x] comment 4 — [link](u4)\n  > too early\n\n" +
-	"### Round 2 — 2026-11-10 10:30 (PR #12)\n\n- [x] CI failed on h1: test\n\n" +
-	"### Round 3 — 2026-11-10 11:00 (PR #12)\n\n**Review summaries**\n- [x] review 7 (changes_requested)\n  > Two things.\n\n" +
-	"**Inline comments**\n- [x] `a.go:3` — comment 9 (in thread 2) — [link](u9)\n  > why a second reader?\n\n" +
-	"### Round 4 — 2026-11-10 13:00 (PR #12)\n\n**Conversation comments**\n- [x] comment 12 — [link](u12)\n  > name it for the domain\n\n" +
-	"## Log\n"
+const evalTask = "---\nstatus: merged\npr: https://github.com/o/r/pull/12\n---\n## Review rounds\n\n## Log\n"
+
+// evalRounds are evalTask's rounds.
+var evalRounds = []testRound{
+	{"2026-11-10 09:00", Round{Number: 1, Comments: []PRComment{convo("4", "too early")}}},
+	{"2026-11-10 10:30", Round{Number: 2, RedCI: RedCI{Head: "h1", Checks: []string{"test"}}}},
+	{"2026-11-10 11:00", Round{Number: 3, Comments: []PRComment{
+		{Kind: reviewSummary, ID: "7", State: "changes_requested", Text: "Two things."},
+		{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, Thread: "2", URL: "u9", Text: "why a second reader?"},
+	}}},
+	{"2026-11-10 13:00", Round{Number: 4, Comments: []PRComment{convo("12", "name it for the domain")}}},
+}
 
 // evalReviews are evalTask's two reviews.
 var evalReviews = []testReview{{"2026-11-10 10:00", nil, nil}, {"2026-11-10 12:00", nil, nil}}
@@ -41,7 +45,7 @@ func TestEvalCases(t *testing.T) {
 		return "---\nstatus: " + string(status) + "\nkind: fix\nfixes: 010-merged\ntitle: Fix the race\n---\n## Goal\n> it raced\n\n## Log\n"
 	}
 	// crew migrate recorded 014's reviews from Range lines it couldn't read.
-	noRange := taskIn(t, dir, "014-no-range", evalTask)
+	noRange := recordRounds(t, taskIn(t, dir, "014-no-range", evalTask), evalRounds...)
 	var rs testRecords
 	rs.add(t, "2026-11-10 10:00", &AutomatedReview{Number: 1, Reviewers: []string{reviewerClaude}})
 	rs.add(t, "2026-11-10 12:00", &AutomatedReview{Number: 2, Reviewers: []string{reviewerClaude}})
@@ -49,10 +53,10 @@ func TestEvalCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks := []Task{
-		recordReviews(t, taskIn(t, dir, "010-merged", evalTask), evalReviews...),
+		recordReviews(t, recordRounds(t, taskIn(t, dir, "010-merged", evalTask), evalRounds...), evalReviews...),
 		taskIn(t, dir, "011-fix", fix(PROpen)),
 		taskIn(t, dir, "012-fix-abandoned", fix(Abandoned)),
-		recordReviews(t, taskIn(t, dir, "013-open", strings.Replace(evalTask, "status: merged", "status: pr-open", 1)), evalReviews...),
+		recordReviews(t, recordRounds(t, taskIn(t, dir, "013-open", strings.Replace(evalTask, "status: merged", "status: pr-open", 1)), evalRounds...), evalReviews...),
 		noRange,
 		taskIn(t, dir, "015-fixes-unknown", strings.Replace(fix(Merged), "fixes: 010-merged", "fixes: unknown", 1)),
 	}
@@ -75,6 +79,26 @@ func TestEvalCases(t *testing.T) {
 	}
 }
 
+// Before crew migrate, review-eval can't read a merged task's reviews or
+// rounds, so it refuses rather than judge fewer cases unsaid. It reads the
+// reviews first, so the refusal comes from them; the rounds would fail the
+// same way. The test owns SETUP's line that review-eval refuses before crew
+// migrate.
+func TestReviewEvalRefusesBeforeCrewMigrate(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: merged")
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdReviewEval(f.Crew, []string{"--project", "p"})
+	if want := testTask + ": p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
+		t.Errorf("crew review-eval before crew migrate = %v, want %q", err, want)
+	}
+	if len(f.fakes.claude.Prints) != 0 {
+		t.Errorf("claude ran %q; want no review", f.fakes.claude.Prints)
+	}
+}
+
 // The briefing gives the user's recorded decisions from before the review's
 // day, and nothing typed under Decisions, whoever it names.
 func TestEvalBriefing(t *testing.T) {
@@ -84,10 +108,10 @@ func TestEvalBriefing(t *testing.T) {
 		"## Decisions\n"+
 		"- 2026-11-08 — Typed by hand (user)\n"+
 		"- 2026-11-08 — Criterion 1 is a user check (user)\n\n"+
-		"## Review rounds\n"+
-		"### Round 1 — 2026-11-10 11:00 (PR #3)\n\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > an earlier point\n  > on two lines\n\n"+
-		"### Round 2 — 2026-11-10 13:00 (PR #3)\n\n**Conversation comments**\n- [x] comment 6 — [link](u6)\n  > the miss itself\n\n"+
-		"## Log\n")
+		"## Review rounds\n\n## Log\n")
+	recordRounds(t, task,
+		testRound{"2026-11-10 11:00", Round{Number: 1, Comments: []PRComment{convo("5", "an earlier point\non two lines")}}},
+		testRound{"2026-11-10 13:00", Round{Number: 2, Comments: []PRComment{convo("6", "the miss itself")}}})
 	day := func(d int) time.Time { return time.Date(2026, 11, d, 18, 0, 0, 0, time.Local) }
 	if err := task.AddRecords(
 		Record{ID: "aaaaaaaa", At: day(9), By: "crew decide", Payload: &Decided{"Cache per user", "user"}},

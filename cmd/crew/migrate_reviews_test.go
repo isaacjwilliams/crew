@@ -33,11 +33,7 @@ type testRecords []Record
 func (rs *testRecords) add(t *testing.T, at string, p Payload) string {
 	t.Helper()
 	r := newRecord("crew test", *rs)
-	when, err := time.ParseInLocation(logTime, at, time.Local)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.At, r.Payload = when, p
+	r.At, r.Payload = localTime(t, at), p
 	*rs = append(*rs, r)
 	return r.ID
 }

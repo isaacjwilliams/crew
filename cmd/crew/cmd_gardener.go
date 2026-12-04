@@ -176,7 +176,7 @@ func (c *Crew) sortMisses(p *Project, wt string) error {
 	for _, t := range tasks {
 		fmt.Fprintf(&list, "- %s\n", t.task.Path)
 		for _, cm := range t.comments {
-			fmt.Fprintf(&list, "  - round %d, after automated review %d: %s\n", cm.Round, cm.Review.Number, cm.Comment.Item)
+			fmt.Fprintf(&list, "  - round %d, after automated review %d: %s\n", cm.Round, cm.Review.Number, cm.Comment.name())
 		}
 	}
 	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nProposal template: %s\nCrew's review rubric: %s\nToday's date: %s\nTasks to read, and the comments to sort in each:\n%sFollow your process and write proposals only into the proposals directory.",
@@ -226,7 +226,11 @@ func tasksToSort(tasks []Task, since, now time.Time) ([]taskToSort, time.Time, e
 		if err != nil {
 			return nil, time.Time{}, fmt.Errorf("%s: %w", t.ID(), err)
 		}
-		if comments := t.CommentsAfterReview(reviews); len(comments) > 0 {
+		comments, err := t.CommentsAfterReview(reviews)
+		if err != nil {
+			return nil, time.Time{}, fmt.Errorf("%s: %w", t.ID(), err)
+		}
+		if len(comments) > 0 {
 			picked = append(picked, taskToSort{t, comments})
 			if merged.After(newest) {
 				newest = merged
