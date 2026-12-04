@@ -25,7 +25,11 @@ import (
 // fix the file, renumbering rounds if need be, and run crew migrate again:
 // cantRecord says why, a line for each such round.
 func migrateRounds(t Task) (recorded int, cantRecord []string, err error) {
-	rounds, cantRecord := oldRounds(t)
+	lines, err := t.read()
+	if err != nil {
+		return 0, nil, err
+	}
+	rounds, cantRecord := oldRounds(section(lines, "## Review rounds"))
 	cantRecord = append(cantRecord, unrecordable(rounds, atoiOr0(t.Get("review_rounds")))...)
 	if len(rounds) == 0 || len(cantRecord) > 0 {
 		return 0, cantRecord, nil
@@ -66,7 +70,7 @@ var (
 	oldAuthor = regexp.MustCompile(` — @[^ ]+$`)
 )
 
-// oldRounds reads the task's review rounds, line by line, as crew's text
+// oldRounds reads a task's ## Review rounds, line by line, as crew's text
 // readers do (ReviewRounds, FeedbackRounds, CIFailures, ConflictReported): a
 // heading, then red CI, a conflict, the user's comments with their text quoted
 // below them, and requests for another automated review. Any other line was
@@ -78,10 +82,10 @@ var (
 //
 // unread names each heading it can't read, and each line the readers take for
 // a comment that it can't read.
-func oldRounds(t Task) (rounds []oldRound, unread []string) {
+func oldRounds(section string) (rounds []oldRound, unread []string) {
 	var r *oldRound   // the round the line is in; nil under a heading crew can't read
 	var cm *PRComment // the comment whose quote the line may continue
-	for _, l := range strings.Split(t.Section("## Review rounds"), "\n") {
+	for _, l := range strings.Split(section, "\n") {
 		if strings.HasPrefix(l, "### Round ") {
 			r, cm = nil, nil
 			m := oldRoundHeading.FindStringSubmatch(l)

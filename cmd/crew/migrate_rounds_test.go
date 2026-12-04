@@ -296,6 +296,38 @@ func TestMigrateRoundsWaitsForARoundItCantRead(t *testing.T) {
 	}
 }
 
+// A task file crew migrate can't read stops the run, so the project stays at
+// its format rather than pass with that task's rounds unrecorded. Once the file
+// can be read, crew migrate records every round once.
+func TestMigrateRoundsStopsAtATaskFileItCantRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file whatever its mode")
+	}
+	f := newTestCrew(t, "git")
+	ci := "- [ ] CI failed on aaa1111: test\n"
+	readable := migrateTask(t, f.Crew, "p", "001-a", "### Round 1 — 2026-10-02 09:15 (PR #7)\n"+ci, 1)
+	hidden := migrateTask(t, f.Crew, "p", "002-b", "### Round 1 — 2026-10-02 09:15 (PR #8)\n"+ci, 1)
+	if err := os.Chmod(hidden.Path, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cmdMigrate(f.Crew, nil); err == nil || !strings.HasPrefix(err.Error(), "002-b: ") {
+		t.Fatalf("crew migrate = %v, want it to stop at 002-b", err)
+	}
+	if format, _ := os.ReadFile(ledgerFormatPath(hidden.projectDir())); string(format) != "10\n" {
+		t.Errorf("ledger-format = %q, want it left at 10", format)
+	}
+	if err := os.Chmod(hidden.Path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdMigrate(f.Crew, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []Task{readable, hidden} {
+		recordedOnce(t, task, 1, nil)
+	}
+}
+
 // migratedFromText takes the task's round records out, as if crew had written
 // its rounds before it recorded them, and has crew migrate record them again.
 // It fails the test unless the records crew migrate makes hold what the ones
