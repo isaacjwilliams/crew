@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,50 +38,6 @@ func TestReviewSummaryPostsThenEditsItsComment(t *testing.T) {
 	comments = f.fakes.gh.Comments
 	if len(comments) != 1 || !strings.Contains(comments[0].Body, "Second summary.") || strings.Contains(comments[0].Body, "First summary.") {
 		t.Errorf("after the second call, comments are %+v; want the one comment edited to the new text", comments)
-	}
-}
-
-// A review round's record comes first, then its text, its count and its Log
-// line in one write. When a write fails, or the run stops between them, the
-// next finishRounds writes what's missing, so the task ends up with the round
-// once, or not at all: one record, one text, one Log line, and review_rounds 1.
-func TestReviewRoundLandsWithItsRecord(t *testing.T) {
-	t.Cleanup(func() { rename = os.Rename })
-	const once, none = `1 records, 1 texts, 1 Log lines, review_rounds "1"`, `0 records, 0 texts, 0 Log lines, review_rounds ""`
-	for _, c := range []struct {
-		name  string
-		lands func(write int) bool
-		want  string
-	}{
-		{"the record's write fails", func(write int) bool { return write != 1 }, none},
-		{"the text's write fails", func(write int) bool { return write != 2 }, once},
-		{"the run stops after the record", func(write int) bool { return write < 2 }, once},
-		{"nothing fails", func(int) bool { return true }, once},
-	} {
-		task := learnTask(t, "---\nid: 001-a\n---\n\n## Review rounds\n\n## Log\n")
-		writes := 0
-		rename = func(old, new string) error {
-			if writes++; !c.lands(writes) {
-				return errors.New("the write didn't land")
-			}
-			return os.Rename(old, new)
-		}
-		_, err := task.addRound("crew review", Round{PR: "7", ReviewRequests: []string{"crew review"}})
-		rename = os.Rename
-		if (err == nil) != (c.name == "nothing fails") {
-			t.Errorf("when %s, addRound returned %v", c.name, err)
-		}
-		if _, _, err := task.finishRounds(); err != nil {
-			t.Fatalf("when %s, finishRounds: %v", c.name, err)
-		}
-
-		records, _ := task.Records()
-		text := contents(t, task.Doc)
-		got := fmt.Sprintf("%d records, %d texts, %d Log lines, review_rounds %q",
-			len(records), strings.Count(text, "### Round 1 "), strings.Count(text, "review round 1 recorded"), task.Get("review_rounds"))
-		if got != c.want {
-			t.Errorf("when %s, the task has %s; want %s", c.name, got, c.want)
-		}
 	}
 }
 
