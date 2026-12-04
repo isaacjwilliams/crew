@@ -15,7 +15,7 @@ func (t Task) CommentsAfterReview(reviews []AutomatedReview) ([]CommentAfterRevi
 	for _, round := range rounds {
 		var followed *AutomatedReview // the last before the round: reviews are oldest first
 		for i, rv := range reviews {
-			if rv.At.Before(round.At) {
+			if round.after(rv) {
 				followed = &reviews[i]
 			}
 		}

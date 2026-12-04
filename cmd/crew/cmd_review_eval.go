@@ -271,7 +271,7 @@ func userWordsBefore(t Task, r AutomatedReview) ([]string, error) {
 	}
 	var said []string
 	for _, round := range rounds {
-		if !round.At.Before(r.At) || len(round.Comments) == 0 {
+		if round.after(r) || len(round.Comments) == 0 {
 			continue
 		}
 		var quotes []string

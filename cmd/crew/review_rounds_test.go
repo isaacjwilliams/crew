@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -74,5 +75,56 @@ func TestReviewRounds(t *testing.T) {
 	}
 	if rounds, err := learnTask(t, sampleTask).ReviewRounds(); rounds != nil || err != nil {
 		t.Errorf("a task without review rounds: %v, %v", rounds, err)
+	}
+}
+
+// The misses run and review-eval's briefings place a round against a review by
+// one rule: a round recorded before the review, to the second, came before it;
+// one in the same second or later came after it. A round crew migrate recorded
+// from its heading knows only its minute, so it came after any review in that
+// minute.
+func TestRoundsPlacedAgainstAReview(t *testing.T) {
+	for _, c := range []struct {
+		name, by, at string
+		after        bool
+	}{
+		{"seconds before the review, in its minute", "crew feedback", "2026-11-10 12:00:25", false},
+		{"seconds after the review, in its minute", "crew feedback", "2026-11-10 12:00:40", true},
+		{"in the review's second", "crew feedback", "2026-11-10 12:00:30", true},
+		{"on the review's minute, seconds before it", "crew feedback", "2026-11-10 12:00:00", false},
+		{"migrated, in the review's minute", "crew migrate", "2026-11-10 12:00", true},
+		{"migrated, in the minute before the review's", "crew migrate", "2026-11-10 11:59", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			task := learnTask(t, "## Review rounds\n\n## Log\n")
+			recordedRound(t, task, c.by, c.at, Round{Number: 1, PR: "12", Comments: []PRComment{convo("5", "the point")}})
+			recordReviews(t, task,
+				testReview{"2026-11-10 10:00:00", nil, nil},
+				testReview{"2026-11-10 12:00:30", nil, nil})
+			reviews, err := task.AutomatedReviews()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			comments, err := task.CommentsAfterReview(reviews)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if c.after {
+				want = 2
+			}
+			if len(comments) != 1 || comments[0].Review.Number != want {
+				t.Errorf("the misses run pairs the round's comment with %+v, want review %d", comments, want)
+			}
+
+			briefing, err := evalBriefing(task, reviews[1], "/work/_eval", 1, "----- h2\nA commit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if quoted := strings.Contains(briefing, "> the point"); quoted == c.after {
+				t.Errorf("review 2's briefing quotes the round: %v, want %v", quoted, !c.after)
+			}
+		})
 	}
 }

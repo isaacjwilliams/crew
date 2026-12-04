@@ -10,6 +10,22 @@ import "time"
 type ReviewRound struct {
 	Round
 	At time.Time
+	// toTheMinute: At is only the minute in the round's heading, as crew
+	// migrate recorded it from the text.
+	toTheMinute bool
+}
+
+// after: the round came after automated review rv. The misses run and
+// review-eval's briefings both place a round by this one rule. A round counts
+// as after a review recorded in the same second. A round crew migrate
+// recorded knows only its minute, so it counts as after a review in that
+// minute.
+func (r ReviewRound) after(rv AutomatedReview) bool {
+	reviewed := rv.At
+	if r.toTheMinute {
+		reviewed = reviewed.Truncate(time.Minute)
+	}
+	return !r.At.Before(reviewed)
 }
 
 // ReviewRounds is the task's review rounds, oldest first. It fails when crew
@@ -23,7 +39,7 @@ func (t Task) ReviewRounds() ([]ReviewRound, error) {
 	var rounds []ReviewRound
 	for _, r := range records {
 		if round := r.Round(); round != nil {
-			rounds = append(rounds, ReviewRound{*round, r.At.Truncate(time.Minute)})
+			rounds = append(rounds, ReviewRound{*round, r.At, r.By == "crew migrate"})
 		}
 	}
 	return rounds, nil

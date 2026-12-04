@@ -3557,7 +3557,10 @@ check "costs refuses a date it can't read, and a last day before the first" \
 # The misses agent, run by crew gardener: it reads the project's tasks merged after
 # misses.last that have a comment of the user's in a round after an automated
 # review. 090 has one; 091's only round after its review reports red CI; 092 has
-# one but merged before the cursor.
+# one but merged before the cursor. 001, merged earlier on, has comments after its
+# third review too, recorded seconds after it: its reviews are taken out, so these
+# fixtures and review-eval's below are the only tasks with comments to sort.
+clear_review "$F1"
 MT=$PD/tasks
 for t in 090-misses-one 091-misses-ci 092-misses-old; do sed 's/^status: .*/status: merged/' "$L/templates/task.md" >"$MT/$t.md"; done
 review_then_round() {  # file day round lines: a review at 11:00 that day, then the round at 13:00, recorded and written as the lines that follow

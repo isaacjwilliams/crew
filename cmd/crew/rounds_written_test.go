@@ -166,8 +166,7 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 	h.failToWrite(t, "feedback", testTask)
 
 	// The sleeps so far were whole minutes, so review 2 comes at :10 of a
-	// minute and round 8 after it at :40. A round's heading holds only the
-	// minute, so crew can't tell that the review came first.
+	// minute and round 8 after it at :40, in the same minute.
 	time.Sleep(time.Minute + 10*time.Second)
 	h.automatedReview(t, 2)
 	time.Sleep(30 * time.Second)
@@ -237,14 +236,15 @@ func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 			}
 		}
 	}
-	// Round 1 came before any review. Round 8 was written after review 2, but
-	// in its minute, so it counts against review 1.
+	// Round 1 came before any review. Round 8 came 30 seconds after review 2,
+	// in its minute; a migrated round 8 knows only that minute, and counts as
+	// after the review too.
 	wantSorted := []string{
 		"round 2, after review 1: review 900",
 		"round 2, after review 1: comment 111",
 		"round 2, after review 1: comment 115",
 		"round 7, after review 1: comment 132",
-		"round 8, after review 1: comment 150",
+		"round 8, after review 2: comment 150",
 		"round 10, after review 2: comment 160",
 	}
 	if !slices.Equal(sorted, wantSorted) {
@@ -264,17 +264,16 @@ func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 		"001-task/round-2/comment-111, review 1: On `src/search.ts:42`: Rename `f`.\nIt says nothing.",
 		"001-task/round-2/comment-115, review 1: Keep the cutover dates.\nThanks.",
 		"001-task/round-7/comment-132, review 1: On `src/search.ts:40`: Still `f` here.",
-		"001-task/round-8/comment-150, review 1: Sent twice, recorded once.",
+		"001-task/round-8/comment-150, review 2: Sent twice, recorded once.",
 		"001-task/round-10/comment-160, review 2: Name it for the domain.",
 	}
 	if !slices.Equal(got, wantCases) {
 		t.Errorf("crew review-eval's cases are\n%q\nwant\n%q", got, wantCases)
 	}
 
-	// A review's briefing quotes the comments of the rounds before it. Review 1
-	// came between rounds 1 and 2. Review 2 quotes round 8 too, though it was
-	// written after the review: main compares its minute with the review's exact
-	// time. This pins that as it is.
+	// A review's briefing quotes the comments of the rounds before it, by the
+	// same rule: review 1 came between rounds 1 and 2, and review 2 between
+	// rounds 7 and 8.
 	reviews, err := h.task.AutomatedReviews()
 	if err != nil {
 		t.Fatal(err)
@@ -285,8 +284,7 @@ func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 		round1 + "\n\n" +
 			"#### Round 2\n\n> Please split this.\n> \n> ### Round 99\n> - [ ] CI failed on cccc333: test\n\n" +
 			"> Rename `f`.\n> It says nothing.\n\n> Keep the cutover dates.\n> Thanks.\n\n" +
-			"#### Round 7\n\n> Still `f` here.\n\n" +
-			"#### Round 8\n\n> Sent twice, recorded once.",
+			"#### Round 7\n\n> Still `f` here.",
 	}
 	for i, want := range wantQuoted {
 		briefing, err := evalBriefing(h.task, reviews[i], "/root", 1, "commits")
