@@ -561,6 +561,8 @@ When the worker picks up a round, it reacts 👀 to each of your comments in it,
 
 The worker makes the changes as new commits (no force-push), pushes, replies to each of your comments with what it did (set `REPLY_TO_THREADS=no` to turn this off), and marks the task `pr-open` again. An inline comment gets a reply in its thread; a conversation comment or review summary gets a PR comment that quotes it.
 
+`crew show <task>` lists the rounds crew recorded at the top of `## Review rounds`: each with its number and time, and whether it holds your feedback or only crew's report of red CI or a conflict, and under it what it reports, each of your comments, quoted, and each request for another pass. Below that, the rounds' text stays as it was written, for the worker to tick.
+
 Collaborators' comments (people with write access; not bots) aren't sent to the worker. `crew feedback` lists them under the task's Open questions, `crew tick` marks the task `needs-input`, and the lead asks you what to do about each one: have the worker act on it, reply yourself (or have the lead post your reply), or leave it. Comments from anyone else are ignored. crew keeps a record of every question: the ones it opens itself, a collaborator's comment, red CI or a stalled worker, and the ones agents ask with `crew ask`. The first line of a question's item ends with `(question <id>)`, naming its record. `crew show <task>` gives, under each, who asked it, when, and who it waits on or what settled it. Agents settle questions with `crew answer`, and a goal lead leaves one for you with `crew hand-on`. crew goes by these records alone: ticking or typing an item under Open questions by hand settles or opens nothing.
 
 ### Red CI

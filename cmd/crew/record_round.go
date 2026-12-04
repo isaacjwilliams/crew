@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"time"
 )
 
 // A Round, a round record, is a review round crew wrote for the task's worker,
@@ -57,7 +59,10 @@ type PRComment struct {
 
 var commentKinds = []commentKind{reviewSummary, inlineComment, convoComment}
 
-func init() { registerPayload("round", &Round{}) }
+func init() {
+	registerPayload("round", &Round{})
+	registerView(roundsHeading, withRounds)
+}
 
 func (r Record) Round() *Round { p, _ := r.Payload.(*Round); return p }
 
@@ -93,3 +98,72 @@ func (r *Round) Feedback() bool { return len(r.Comments)+len(r.ReviewRequests) >
 // crewReview: the round holds the request for another automated review that
 // the crew review command makes.
 func (r *Round) crewReview() bool { return slices.Contains(r.ReviewRequests, "crew review") }
+
+const roundsHeading = "## Review rounds"
+
+// withRounds is the task file's lines with the review rounds crew recorded at
+// the top of Review rounds (withRecordedAbove). The rounds' text stays below as
+// it's written: the worker reads it and ticks its items. When crew can't read
+// the records, before crew migrate too, the section says why.
+func withRounds(t Task, ls []string) []string {
+	records, unread := t.Records()
+	if unread != nil {
+		return withRecordedAbove(ls, roundsHeading, []string{"crew can't read the review rounds it recorded: " + unread.Error()})
+	}
+	var shown []string
+	for _, r := range records {
+		if round := r.Round(); round != nil {
+			shown = append(shown, round.shownLines(r.At)...)
+		}
+	}
+	if len(shown) > 0 {
+		// The text below holds the same rounds again, so the records' view
+		// says where it comes from.
+		shown = append([]string{"Recorded by crew:"}, shown...)
+	}
+	return withRecordedAbove(ls, roundsHeading, shown)
+}
+
+// shownLines are the round as crew show lists it, recorded at time at: its
+// number and time, whether it holds the user's feedback or only crew's report,
+// and under it what it holds, each comment with its text quoted. It's a summary
+// for reading, so unlike the round's text (text), it has no checkboxes or links.
+func (r *Round) shownLines(at time.Time) []string {
+	holds := "only crew's report"
+	if r.Feedback() {
+		holds = "the user's feedback"
+	}
+	out := []string{fmt.Sprintf("- Round %d, %s: %s", r.Number, at.Local().Format(logTime), holds)}
+	if !r.RedCI.IsZero() {
+		out = append(out, fmt.Sprintf("  - red CI on %s: %s", r.RedCI.Head, strings.Join(r.RedCI.Checks, ", ")))
+	}
+	if !r.Conflict.IsZero() {
+		out = append(out, fmt.Sprintf("  - a conflict with %s at %s", r.Conflict.Base, r.Conflict.At))
+	}
+	for _, cm := range r.Comments {
+		out = append(out, "  - "+cm.shownName())
+		// Quoted one level deeper than the round's text does (quoted), and
+		// with no trailing space on a blank line.
+		if quote := blockquote(cm.Text); quote != "" {
+			for _, l := range strings.Split(quote, "\n") {
+				out = append(out, strings.TrimRight("    "+l, " "))
+			}
+		}
+	}
+	for _, source := range r.ReviewRequests {
+		out = append(out, "  - a request for another automated review ("+source+")")
+	}
+	return out
+}
+
+// shownName is the comment as crew show names it: "review 7 (changes
+// requested)", "inline comment 9 on `a.go:3`" or "conversation comment 10".
+func (cm PRComment) shownName() string {
+	switch cm.Kind {
+	case reviewSummary:
+		return fmt.Sprintf("review %s (%s)", cm.ID, strings.ReplaceAll(cm.State, "_", " "))
+	case inlineComment:
+		return fmt.Sprintf("inline comment %s on %s", cm.ID, place(cm.Path, cm.Line))
+	}
+	return "conversation comment " + cm.ID
+}
