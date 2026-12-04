@@ -582,7 +582,7 @@ func (g *fakeGH) runAPI(args []string, stdout io.Writer) (bool, error) {
 	}
 	if took, ok := match(args, "api", "--silent", "*", "-f", "*"); ok && strings.HasSuffix(took[0], "/comments") {
 		body, _ := strings.CutPrefix(took[1], "body=")
-		g.Comments = append(g.Comments, fakeComment{ID: 100 + len(g.Comments), Login: g.Login, Body: body})
+		g.Comments = append(g.Comments, fakeComment{ID: 100 + len(g.Comments), Login: g.Login, Body: body, At: time.Now()})
 		return true, nil
 	}
 	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-f", "*"); ok {

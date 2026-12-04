@@ -86,7 +86,7 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 
 	time.Sleep(time.Minute)
 	gh.Comments = append(gh.Comments, userComment(100, "Before any review."))
-	h.round(t, cmdFeedback, testTask)
+	h.round(t, "feedback", testTask)
 
 	time.Sleep(time.Minute)
 	h.automatedReview(t, 1)
@@ -100,28 +100,28 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 	inline.Path, inline.Line = "src/search.ts", 42
 	gh.Inline = append(gh.Inline, inline)
 	gh.Comments = append(gh.Comments, userComment(115, "Keep the cutover dates.\r\nThanks."))
-	h.round(t, cmdFeedback, testTask)
+	h.round(t, "feedback", testTask)
 
 	time.Sleep(time.Minute)
 	gh.Comments = append(gh.Comments, userComment(116, "crew review"))
-	h.round(t, cmdFeedback, testTask)
+	h.round(t, "feedback", testTask)
 
 	time.Sleep(time.Minute)
-	h.round(t, cmdReview, testTask)
+	h.round(t, "review", testTask)
 
 	time.Sleep(time.Minute)
 	h.ciFails("aaaa111", "test", "lint")
-	h.round(t, cmdCIFix, testTask)
+	h.round(t, "ci-fix", testTask)
 	summary := filepath.Join(t.TempDir(), "ci.md")
 	if err := os.WriteFile(summary, []byte("A flaky test.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.mustRun(t, cmdCISummary, "--not-the-branch", testTask, "aaaa111", summary)
+	h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "aaaa111", summary)
 
 	time.Sleep(time.Minute)
 	h.pr.Mergeable = "CONFLICTING"
 	h.pushFromElsewhere(t, "main", "README.md", "moved on\n")
-	h.round(t, cmdCatchUp, testTask)
+	h.round(t, "catch-up", testTask)
 
 	time.Sleep(time.Minute)
 	reply := userComment(132, "Still `f` here.")
@@ -130,24 +130,24 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 	theirs := userComment(140, "Why not B?")
 	theirs.Login, theirs.Collaborator = "bob", true
 	gh.Comments = append(gh.Comments, theirs)
-	h.round(t, cmdFeedback, testTask)
+	h.round(t, "feedback", testTask)
 
 	time.Sleep(time.Minute)
 	gh.Comments = append(gh.Comments, userComment(150, "Sent twice, recorded once."))
-	h.failToWriteTheTask(t, cmdFeedback, testTask)
+	h.failToWrite(t, "feedback", testTask)
 
 	time.Sleep(time.Minute + 10*time.Second)
 	h.automatedReview(t, 2)
 	time.Sleep(30 * time.Second)
-	h.round(t, cmdFeedback, testTask)
+	h.round(t, "feedback", testTask)
 
 	time.Sleep(time.Minute)
 	h.ciFails("bbbb222", "e2e")
-	h.round(t, cmdCIFix, testTask)
+	h.round(t, "ci-fix", testTask)
 
 	time.Sleep(time.Minute)
 	gh.Comments = append(gh.Comments, userComment(160, "Name it for the domain."))
-	h.round(t, cmdFeedback, testTask)
+	h.round(t, "feedback", testTask)
 }
 
 // checksWhatWasSent: what crew ci-fix and crew catch-up decide from the rounds
@@ -157,16 +157,16 @@ func (h *roundsHistory) checksWhatWasSent(t *testing.T) {
 	// MAX_CI_FIXES is 1, and of the two CI rounds only bbbb222's counts, so
 	// the next red build is a question for the user.
 	h.ciFails("cccc333", "e2e")
-	if said := h.mustRun(t, cmdCIFix, testTask); !strings.Contains(said, "CI is still red on cccc333 after 1 CI rounds the branch caused (MAX_CI_FIXES=1)") {
+	if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "CI is still red on cccc333 after 1 CI rounds the branch caused (MAX_CI_FIXES=1)") {
 		t.Errorf("crew ci-fix on a third red build said %q", said)
 	}
 	h.ciFails("bbbb222", "e2e")
-	h.nothingToDo(t, cmdCIFix, "nothing to do: the red CI on bbbb222 is reported already")
+	h.nothingToDo(t, "ci-fix", "nothing to do: the red CI on bbbb222 is reported already")
 
 	at := h.originMain(t)
-	h.nothingToDo(t, cmdCatchUp, "nothing to do: the conflict with main at "+at+" is reported already")
+	h.nothingToDo(t, "catch-up", "nothing to do: the conflict with main at "+at+" is reported already")
 	h.pushFromElsewhere(t, "main", "README.md", "moved on again\n")
-	if said := h.mustRun(t, cmdCatchUp, testTask); !strings.Contains(said, "round 11 recorded: conflicts with main at "+h.originMain(t)) {
+	if said := h.mustRun(t, "catch-up", testTask); !strings.Contains(said, "round 11 recorded: conflicts with main at "+h.originMain(t)) {
 		t.Errorf("crew catch-up, once main moved again, said %q", said)
 	}
 }
@@ -175,10 +175,9 @@ func (h *roundsHistory) checksWhatWasSent(t *testing.T) {
 // read from the task's rounds once its PR has merged.
 func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 	time.Sleep(time.Minute)
-	if err := h.task.Set("status", string(Merged)); err != nil {
+	if err := h.task.SetStatus(Merged, "crew sync"); err != nil {
 		t.Fatal(err)
 	}
-	recordStatus(t, h.task, Merged, time.Now())
 
 	stats, err := statsOf(h.task, history{})
 	if err != nil {
@@ -262,18 +261,16 @@ func userComment(id int, body string) fakeComment {
 
 // run runs a crew command as its process would, and gives back what it said
 // and its error.
-func (h *roundsHistory) run(t *testing.T, cmd func(*Crew, []string) error, args ...string) (string, error) {
+func (h *roundsHistory) run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	said := watchTerminal(t)
-	err := cmd(h.Crew, args)
-	out := said()
+	said, err := runCrew(t, h.Crew, args...)
 	h.unlock()
-	return out, err
+	return said, err
 }
 
-func (h *roundsHistory) mustRun(t *testing.T, cmd func(*Crew, []string) error, args ...string) string {
+func (h *roundsHistory) mustRun(t *testing.T, args ...string) string {
 	t.Helper()
-	said, err := h.run(t, cmd, args...)
+	said, err := h.run(t, args...)
 	if err != nil {
 		t.Fatalf("%q: %v\n%s", args, err, said)
 	}
@@ -284,10 +281,10 @@ var warnedRounds = regexp.MustCompile(`has had (\d+) rounds of review`)
 
 // round runs a command that writes the task's next round, and notes any
 // MAX_REVIEW_ROUNDS warning it gave.
-func (h *roundsHistory) round(t *testing.T, cmd func(*Crew, []string) error, args ...string) {
+func (h *roundsHistory) round(t *testing.T, args ...string) {
 	t.Helper()
 	n := atoiOr0(h.task.Get("review_rounds")) + 1
-	said := h.mustRun(t, cmd, args...)
+	said := h.mustRun(t, args...)
 	if got := atoiOr0(h.task.Get("review_rounds")); got != n {
 		t.Fatalf("round %d wasn't written, and review_rounds is %d:\n%s", n, got, said)
 	}
@@ -298,31 +295,22 @@ func (h *roundsHistory) round(t *testing.T, cmd func(*Crew, []string) error, arg
 
 // nothingToDo runs a command on the task that must find nothing to do, saying
 // want.
-func (h *roundsHistory) nothingToDo(t *testing.T, cmd func(*Crew, []string) error, want string) {
+func (h *roundsHistory) nothingToDo(t *testing.T, command, want string) {
 	t.Helper()
-	said, err := h.run(t, cmd, testTask)
+	said, err := h.run(t, command, testTask)
 	if err == nil || !strings.Contains(said, want) {
 		t.Errorf("said %q, %v; want %q", said, err, want)
 	}
 }
 
-// failToWriteTheTask runs a command whose write to the task file doesn't land,
-// so its round isn't written.
-func (h *roundsHistory) failToWriteTheTask(t *testing.T, cmd func(*Crew, []string) error, args ...string) {
+// failToWrite runs a command none of whose writes to the ledger land, so its
+// round isn't written.
+func (h *roundsHistory) failToWrite(t *testing.T, args ...string) {
 	t.Helper()
-	rename = func(old, new string) error {
-		if new == h.task.Path {
-			return errors.New("the write didn't land")
-		}
-		return os.Rename(old, new)
-	}
+	rename = func(_, _ string) error { return errors.New("the write didn't land") }
 	defer func() { rename = os.Rename }()
-	before := contents(t, h.task.Doc)
-	if said, err := h.run(t, cmd, args...); err == nil {
+	if said, err := h.run(t, args...); err == nil {
 		t.Fatalf("the write didn't land, yet the command succeeded:\n%s", said)
-	}
-	if contents(t, h.task.Doc) != before {
-		t.Fatal("the task file changed, though its write didn't land")
 	}
 }
 
@@ -341,9 +329,5 @@ func (h *roundsHistory) ciFails(head string, failed ...string) {
 // originMain is main's tip on origin, as a round names it.
 func (h *roundsHistory) originMain(t *testing.T) string {
 	t.Helper()
-	sha, err := git(h.repo, "ls-remote", "origin", "refs/heads/main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return shortSHA(sha)
+	return shortSHA(gitOut(t, h.origin, "rev-parse", "main"))
 }
