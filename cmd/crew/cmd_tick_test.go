@@ -186,7 +186,7 @@ func TestStandDownStopsNoSessionWhileClaudeCantListThem(t *testing.T) {
 			if want := "crew: crew stopped none of its sessions here, so stop them in claude agents: " + b.says + "\n"; !strings.Contains(out, want) {
 				t.Errorf("stand-down said\n%s\nwant it to say %q", out, want)
 			}
-			if want := "\nstood down: home reset to origin, services disabled\n"; !strings.Contains(out, want) {
+			if want := "\nstood down: home reset to origin, services disabled\n"; !strings.Contains(out, want) || strings.Contains(out, "crew sessions stopped") {
 				t.Errorf("stand-down said\n%s\nwant it to say %q", out, want)
 			}
 			f.sessionsLeftAlone(t)
