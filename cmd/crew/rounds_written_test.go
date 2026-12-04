@@ -158,7 +158,9 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 }
 
 // checksCIFixAndCatchUp: what crew ci-fix and crew catch-up decide from the
-// rounds they sent. It adds round 11, a conflict-only one.
+// rounds they sent. It adds round 11, a conflict-only one. crew-e2e.sh checks
+// the plain cases too. They're repeated here so that this pin alone states what
+// moving rounds into records must keep.
 func (h *roundsHistory) checksCIFixAndCatchUp(t *testing.T) {
 	// MAX_CI_FIXES is 1. Of the two CI rounds only bbbb222's counts, since
 	// aaaa111's was marked --not-the-branch, so the next red build is a
