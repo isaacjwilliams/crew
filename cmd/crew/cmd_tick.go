@@ -233,14 +233,16 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	// crew sync's ci_state is only a filter: crew ci-fix reads the checks again,
 	// and decides. It exits 0 when it recorded a round or a question.
 	if st == PROpen && t.Get("ci_state") == string(ciFailing) {
-		// crew ci-fix may also write a round that a stopped run recorded, so a new
-		// round doesn't show it reported red CI. A new CI failure in the file does.
-		reported := len(t.CIFailures())
+		// A question it opened is checked first: a crew ci-fix that asks may also
+		// write a stopped run's red-CI round, so a new CI failure in the file
+		// doesn't show it recorded a round of its own.
+		asked, reported := openCount(t), len(t.CIFailures())
 		if c.step(nil, "ci-fix", t.Path) == 0 {
-			if failures := t.CIFailures(); len(failures) != reported {
-				news.did(p.Name, "%s: CI round %s recorded: red on %s", id, t.Get("review_rounds"), failures[len(failures)-1])
-			} else {
+			switch failures := t.CIFailures(); {
+			case openCount(t) != asked:
 				news.did(p.Name, "%s: CI still red after %d CI rounds the branch caused, for you", id, t.CIFixes())
+			case len(failures) != reported:
+				news.did(p.Name, "%s: CI round %s recorded: red on %s", id, t.Get("review_rounds"), failures[len(failures)-1])
 			}
 		}
 	}
