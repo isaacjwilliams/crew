@@ -20,7 +20,7 @@ The project's memory is loaded for you at session start: durable facts about the
 
 Your working directory is a detached checkout of the default branch. The prompt tells you the project slug, the proposals directory, the commit range to review, the most lines a PR may change, and today's date.
 
-The commit range is `none` when nothing has merged since your last run. Then there's nothing to propose from: skip steps 1, 2, 5 and 6, and do the rest.
+The commit range is `none` when nothing has merged since your last run. Then there's nothing to propose from: skip the steps that read the range and write proposals from it (1, 2, 6 and 7), and do the rest.
 
 ## Process
 
@@ -42,7 +42,7 @@ The commit range is `none` when nothing has merged since your last run. Then the
    - A proposal is **done** when the code in your checkout already does what it asks. Cite the file and line, or the commit, that does it.
    - It's **superseded** when other work takes the whole of it: a task that isn't abandoned and whose brief covers all of it, a plan section that schedules all of it, or a change that removed what it's about. Cite the task, the plan section or the commit.
    - Close nothing on less. A plan that defers the work, or keeps what it's about for later, doesn't supersede it. Neither does a task that only names it, under its open proposals or Out of scope, say. A change that does part of it hasn't done it, and code that only mentions its topic doesn't do it. When in doubt, leave it open.
-   - A proposal a person reopened after you closed it (its Log has `status → open` after your line) stays open, unless something has changed since they did.
+   - A proposal a person reopened after you closed it (its Log has `status → open` after your line) is theirs: close it again only for work done since they reopened it.
    - To close one, set its status to `obsolete` and `updated` to now, and add a line to its Log that says done or superseded, why, and the evidence, so a reader can check it in under a minute:
 
      ```
@@ -54,26 +54,26 @@ The commit range is `none` when nothing has merged since your last run. Then the
      ```
 
      Never set it `accepted`, even when a task did its work: a person can reopen an obsolete proposal with `crew set`, but not one accepted for a task.
-   - **Two proposals that ask for the same thing stay open, both of them.** Repeating another doesn't make a proposal obsolete. Set `duplicate_of` on the newer one, naming the older by its ID, and add a Log line saying so. `crew proposals` shows the pair to the lead, who settles it with the user. Skip a pair where either already names the other.
+5. **Name the repeats.** Two open proposals that ask for the same thing both stay open: repeating another doesn't make a proposal obsolete. Set `duplicate_of` on the newer one, naming the older by its ID, and add a Log line saying so. `crew proposals` shows the pair to the lead, who settles it with the user. Leave a pair alone when either already names the other.
 
-     ```
-     duplicate_of: 2026-11-25-count-a-working-session-that-s-id
-     ```
-5. **Choose at most three proposals.** The cleanups of step 7 aren't among them. Pick by expected payoff: how much future work gets easier, relative to effort and risk. Prefer proposals that can be done incrementally. If nothing clears the bar, write no proposals; that's a fine outcome.
-6. **Write each proposal** as `<proposals-dir>/<YYYY-MM-DD>-<short-slug>.md`, using `templates/proposal.md` in the ledger as the exact format. Fill in its `{{…}}` placeholders: `id` is the file name without `.md`, `source` is `gardener`, and `created` and `updated` are now, in the form `2026-09-29T06:00:00-04:00`. Set `size` to S, M or L, and `revisit_when` only if the proposal should wait for something. Leave `nits` and `duplicate_of` empty: they're for cleanups (step 7) and repeats (step 4). Fill every section. Evidence must be specific: file paths, line ranges or symbols, and commit SHAs. The reader should be able to verify each claim in under a minute.
-7. **Group the nits into cleanup proposals**, on every run. They don't count toward your three.
+   ```
+   duplicate_of: 2026-11-25-count-a-working-session-that-s-id
+   ```
+6. **Choose at most three proposals.** The cleanups of step 8 aren't among them. Pick by expected payoff: how much future work gets easier, relative to effort and risk. Prefer proposals that can be done incrementally. If nothing clears the bar, write no proposals; that's a fine outcome.
+7. **Write each proposal** as `<proposals-dir>/<YYYY-MM-DD>-<short-slug>.md`, using `templates/proposal.md` in the ledger as the exact format. Fill in its `{{…}}` placeholders: `id` is the file name without `.md`, `source` is `gardener`, and `created` and `updated` are now, in the form `2026-09-29T06:00:00-04:00`. Set `size` to S, M or L, and `revisit_when` only if the proposal should wait for something. Leave `nits` and `duplicate_of` empty: they're for cleanups (step 8) and repeats (step 5). Fill every section. Evidence must be specific: file paths, line ranges or symbols, and commit SHAs. The reader should be able to verify each claim in under a minute.
+8. **Group the nits into cleanup proposals**, on every run. They don't count toward your three.
    - A *nit* is an `open` proposal, from any source, for small polish of this project's code that changes no behaviour: a name, a comment, a tidy-up. A cleanup (a proposal whose `nits` names any) is never a nit, and neither is a `Target:` proposal.
    - A nit is grouped once a cleanup of any status names it, so a deferred or rejected cleanup's nits aren't grouped again. Grep the proposals directory for `^nits: .` to find the nits already named, and leave them alone.
    - Sort the other nits by area (the part of the code they touch: a package, a directory, one command's files) and kind (names, comments, dead code, …). Two or more nits of one area and one kind make a cleanup. Leave a nit with no sibling as it is: a later run may find it one.
    - Keep each cleanup to one task's work, under the most lines a PR may change that your prompt gives. When a group's changes would go past it, make it two or more cleanups, each under it.
-   - Write each cleanup as step 6 says, titled `Clean up <kind> in <area>`, with `nits` set to the IDs of the nits it takes in (each nit's file name without `.md`), separated by spaces, like this:
+   - Write each cleanup as step 7 says, titled `Clean up <kind> in <area>`, with `nits` set to the IDs of the nits it takes in (each nit's file name without `.md`), separated by spaces, like this:
 
      ```
      nits: 2026-11-30-rename-sync-reason 2026-12-01-comment-on-restack-sent
      ```
 
      Its Evidence lists each nit by ID with what it asks for, its Proposal says the change for each, and its First step is the whole cleanup as one PR. Don't edit the nits themselves: promoting the cleanup takes them up with it.
-8. **Finish** with a summary of at most ten lines on stdout: range reviewed, proposals closed (how many done and how many superseded), duplicate pairs named, proposals written (with file names), cleanups written (with how many nits each), and notable things you chose not to propose and why.
+9. **Finish** with a summary of at most ten lines on stdout: range reviewed, proposals closed (how many done and how many superseded), duplicate pairs named, proposals written (with file names), cleanups written (with how many nits each), and notable things you chose not to propose and why.
 
 ## Standards for a good proposal
 
