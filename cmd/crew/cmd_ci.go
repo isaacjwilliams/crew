@@ -304,8 +304,9 @@ func cmdCISummary(c *Crew, args []string) error {
 	}
 	// What the worker found goes in its record, then on the round's line, which
 	// crew ci-fix counts from. Each is written only when it doesn't say so
-	// already, so if a write fails after the post, or the run stops, running the
-	// command again edits the same comment and writes what's missing.
+	// already, and the ledger is committed even when neither is, so if a write
+	// fails after the post, or the run stops, running the command again edits
+	// the same comment and writes and commits what's missing.
 	if err := c.lock(); err != nil {
 		return err
 	}
@@ -319,7 +320,7 @@ func cmdCISummary(c *Crew, args []string) error {
 	}
 	if recorded || marked {
 		t.Touch()
-		c.commit("ci-summary " + p.Name + "/" + t.ID())
 	}
+	c.commit("ci-summary " + p.Name + "/" + t.ID())
 	return nil
 }

@@ -240,3 +240,21 @@ func TestCISummaryBeforeMigrateRefusesUntilItHasRun(t *testing.T) {
 		h.round(t, "ci-fix", testTask)
 	})
 }
+
+// A crew ci-summary run again after an earlier run wrote its record and
+// stopped before committing it commits it, though it has nothing to write.
+func TestCISummaryRunAgainCommitsWhatAnEarlierRunWrote(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newRoundsHistory(t)
+		h.ciFails("aaaa111", "test")
+		h.round(t, "ci-fix", testTask)
+		if _, err := h.task.recordCICause("aaaa111", true); err != nil {
+			t.Fatal(err)
+		}
+
+		h.mustRun(t, "ci-summary", testTask, "aaaa111", ciSummaryFile(t))
+		if left, _ := git(h.Home, "status", "--porcelain", "--", h.task.RecordsPath()); left != "" {
+			t.Errorf("after crew ci-summary ran again, the ledger has uncommitted changes:\n%s", left)
+		}
+	})
+}
