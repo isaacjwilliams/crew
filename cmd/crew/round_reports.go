@@ -42,5 +42,8 @@ func ciReported(records []Record, head string) bool {
 // conflictReported: a review round sent the worker the PR's conflict with its
 // base at the base's commit at.
 func conflictReported(records []Record, at string) bool {
-	return slices.ContainsFunc(records, func(r Record) bool { return r.Round() != nil && r.Round().Conflict.At == at })
+	return slices.ContainsFunc(records, func(r Record) bool {
+		round := r.Round()
+		return round != nil && round.Conflict.At == at
+	})
 }
