@@ -234,8 +234,9 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	// and decides. It exits 0 when it recorded a round or a question.
 	if st == PROpen && t.Get("ci_state") == string(ciFailing) {
 		// The news says what crew ci-fix recorded: a question for the user, or a
-		// round that sends the red CI to the worker. Before crew migrate it can't
-		// read the records, and it records neither.
+		// round that sends the red CI to the worker. It exits 0 only once it has
+		// read the records and added to them, so the reads here fail only when
+		// it does nothing (before crew migrate, say), and there's no news.
 		before, _ := t.Records()
 		asked, sent := openCount(t), len(redCIRounds(before))
 		if c.step(nil, "ci-fix", t.Path) == 0 {

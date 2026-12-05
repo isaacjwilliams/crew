@@ -24,6 +24,7 @@ func redCIRounds(records []Record) []*Round {
 func ciFixes(records []Record) int {
 	causes, n := ciCauses(records), 0
 	for _, round := range redCIRounds(records) {
+		// A head the worker said nothing on yet counts.
 		if caused, said := causes[round.RedCI.Head]; caused || !said {
 			n++
 		}
