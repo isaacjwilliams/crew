@@ -128,10 +128,10 @@ func withRounds(t Task, ls []string) []string {
 // shownLines are the round as crew show lists it, recorded at time at: its
 // number and time, whether it holds the user's feedback or only crew's report,
 // and under it what it holds, each comment with its text quoted. Its red CI
-// says whether it counts toward MAX_CI_FIXES, and lists ciWords, the worker's
-// words on it, oldest first. It's a summary for reading, so unlike the round's
-// text (text), it has no checkboxes or links.
-func (r *Round) shownLines(at time.Time, ciWords []bool) []string {
+// says whether it counts toward MAX_CI_FIXES, and lists words, the worker's
+// words on it (ciWords), oldest first. It's a summary for reading, so unlike
+// the round's text (text), it has no checkboxes or links.
+func (r *Round) shownLines(at time.Time, words []bool) []string {
 	holds := "only crew's report"
 	if r.Feedback() {
 		holds = "the user's feedback"
@@ -139,11 +139,11 @@ func (r *Round) shownLines(at time.Time, ciWords []bool) []string {
 	out := []string{fmt.Sprintf("- Round %d, %s: %s", r.Number, at.Local().Format(logTime), holds)}
 	if !r.RedCI.IsZero() {
 		counts := "counts toward MAX_CI_FIXES"
-		if !countsTowardCIFixes(ciWords) {
+		if !countsTowardCIFixes(words) {
 			counts = "doesn't count toward MAX_CI_FIXES"
 		}
 		out = append(out, fmt.Sprintf("  - red CI on %s: %s (%s)", r.RedCI.Head, strings.Join(r.RedCI.Checks, ", "), counts))
-		for i, caused := range ciWords {
+		for i, caused := range words {
 			said, cause := "the worker said", "its branch caused it"
 			if i > 0 {
 				said = "then said"
