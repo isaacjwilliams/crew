@@ -68,8 +68,8 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - **Records, not wording:** crew decides from [typed records](LEDGER.md#records) that its own commands wrote. It never decides from the words in a ledger file, whoever wrote them: an agent, a person or crew itself.
   - **A new fact crew needs** is a record that a crew command writes (see "A new record kind" below). Don't read it from a line in a file, don't add a front-matter key to task files, and don't write a copy of a recorded fact into one.
   - **Text crew may still handle:** it may count the parts of a brief without reading what they say (`## Goal` holds something, each criterion is a `- ` item), write lines for people that it never reads back, and pass text on, a brief into a prompt say, without deciding anything from it.
-  - **The exception still open:** crew decides from front-matter keys, which agents can edit, `status` above all. The proposal "Task files hold only context: retire front matter and crew's copies of recorded facts" is to end that.
-  - **Other readers still on wording.** Don't copy them:
+  - **The exceptions still open.** Don't copy them:
+    - crew decides from front-matter keys, which agents can edit, `status` above all. The proposal "Task files hold only context: retire front matter and crew's copies of recorded facts" is to end that.
     - `Task.ReviewRuns` (`review_runs.go`) reads review steps' counts from Log lines. Only its test calls it.
     - `lastFullEval` (`cmd_review_eval.go`) reads earlier `crew review-eval` reports back, to compare a new run with the last full one.
     - `splitQuote` (`cmd_review_eval.go`) tells the user's request in a `## Goal` from the objective by its `> ` lines.
