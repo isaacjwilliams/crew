@@ -9,7 +9,6 @@ package main
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -266,6 +265,11 @@ func cmdCISummary(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Before crew migrate, the worker's word has no record to go in: refuse
+	// before posting, so the worker runs it again once crew migrate has run.
+	if err := checkLedgerFormat(t.projectDir()); err != nil {
+		return fail("%v", err)
+	}
 	head := shortSHA(args[1])
 	text, err := textForGitHub(args[2])
 	if err != nil {
@@ -301,23 +305,17 @@ func cmdCISummary(c *Crew, args []string) error {
 	// What the worker found goes in its record, then on the round's line, which
 	// crew ci-fix counts from. Each is written only when it doesn't say so
 	// already, so if a write fails after the post, or the run stops, running the
-	// command again edits the same comment and writes what's missing. Before
-	// crew migrate, only the line can take it; that case goes once crew ci-fix
-	// counts from the records and the line is no longer marked.
+	// command again edits the same comment and writes what's missing.
 	if err := c.lock(); err != nil {
 		return err
 	}
 	recorded, err := t.recordCICause(head, branchCaused)
-	unmigrated := errors.Is(err, errNotMigrated)
-	if err != nil && !unmigrated {
+	if err != nil {
 		return fail("can't record what %s's worker found: %v", t.ID(), err)
 	}
 	marked, err := t.MarkCILine(head, branchCaused)
 	if err != nil {
 		return err
-	}
-	if unmigrated {
-		c.warn("%s's ledger isn't migrated yet, so only the round's line says what the worker found; crew migrate records it from there", p.Name)
 	}
 	if recorded || marked {
 		t.Touch()

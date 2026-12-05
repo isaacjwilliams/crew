@@ -210,32 +210,32 @@ func TestCISummaryRunAgainKeepsTheRecordsAndTheLineInStep(t *testing.T) {
 }
 
 // In a home upgraded to this crew whose ledger isn't migrated yet, crew
-// ci-summary marks the round's line alone, so crew ci-fix counts as it did.
-// crew migrate then records the word from the line, once, and the same word
-// given again records nothing. crew ci-fix counts it: with MAX_CI_FIXES at 1,
-// it sends the next red build as a round.
-func TestCISummaryBeforeMigrateIsRecordedByIt(t *testing.T) {
+// ci-summary refuses before it posts or writes anything, and the same command
+// once crew migrate has run records the worker's word and marks the line, so
+// crew ci-fix counts it.
+func TestCISummaryBeforeMigrateRefusesUntilItHasRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
 		h.resumable(t, h.task)
 		h.writtenBeforeRecords(t) // round 2 reports red CI on aaaa111
-		summary := ciSummaryFile(t)
+		args := []string{"ci-summary", "--not-the-branch", testTask, "aaaa111", ciSummaryFile(t)}
+		comments, text := len(h.fakes.gh.Comments), contents(t, h.task.Doc)
 
-		said := h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "aaaa111", summary)
-		if !strings.Contains(said, "p's ledger isn't migrated yet, so only the round's line says what the worker found; crew migrate records it from there") {
-			t.Errorf("before crew migrate, crew ci-summary said %q", said)
+		if _, err := h.run(t, args...); err == nil || err.Error() != "p's ledger isn't migrated to this crew's records yet: run crew migrate" {
+			t.Errorf("before crew migrate, crew ci-summary = %v", err)
 		}
-		if lineWords(h.task)["aaaa111"] || h.task.CIFixes() != 0 {
-			t.Errorf("before crew migrate, the line isn't marked, and crew ci-fix counts %d rounds", h.task.CIFixes())
+		if len(h.fakes.gh.Comments) != comments || contents(t, h.task.Doc) != text {
+			t.Error("before crew migrate, crew ci-summary posted a comment or changed the task file")
 		}
 
 		h.mustRun(t, "migrate")
-		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "aaaa111", summary)
-		records, _ := h.task.Records()
-		if causes := slices.DeleteFunc(records, func(r Record) bool { return r.CICause() == nil }); len(causes) != 1 || causes[0].By != "crew migrate" {
-			t.Errorf("after crew migrate, the words recorded are %v, want one by crew migrate", causes)
+		h.mustRun(t, args...)
+		if got := wordsOnRedCI(t, h.task); !maps.Equal(got, map[string]bool{"aaaa111": false}) {
+			t.Errorf("after crew migrate, the words are %v", got)
 		}
 		recordsAgreeWithTheLines(t, h.task)
+		// With MAX_CI_FIXES at 1, the next red CI is a round only if the word
+		// counts: aaaa111 isn't the branch's.
 		h.ciFails("bbbb222", "test")
 		h.round(t, "ci-fix", testTask)
 	})
