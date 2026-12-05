@@ -65,10 +65,19 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - **`crew`** has one `cmd…` function per subcommand. A new subcommand goes in a file of its own, `cmd/crew/cmd_<name>.go`, with its tests in `cmd_<name>_test.go`, so two branches that each add one change no line in common. It also needs:
   - an `init` just above its function that adds it with `addCommand` and its `crew help` entry with `addHelp`. The entry's `section` and `order` place it: a section lists its entries by `order`, then by usage. Existing entries are 10 apart, so give it an `order` between those of the two entries it goes between;
   - its fish completions, in a file of its own, `fish/completions/crew/<name>.fish`, even when it completes nothing: fish offers those files' names as crew's commands.
+- **Records, not wording:** crew decides from typed records that its own commands wrote. It never decides from the words in a ledger file, whoever wrote them: an agent, a person or crew itself.
+  - **A new fact crew needs** is a record that a crew command writes (see "A new record kind" below). Don't read it from a line in a file, don't add a front-matter key to task files, and don't write a copy of a recorded fact into one.
+  - **Text crew may still handle:** it may count the parts of a brief without reading what they say (`## Goal` holds something, each criterion is a `- ` item), write lines for people that it never reads back, and pass text on, a brief into a prompt say, without deciding anything from it.
+  - **The exception still open:** crew decides from front-matter keys, which agents can edit, `status` above all. The proposal "Task files hold only context: retire front matter and crew's copies of recorded facts" is to end that.
+  - **Other readers still on wording.** Don't copy them:
+    - `Task.ReviewRuns` (`review_runs.go`) reads review steps' counts from Log lines. Only its test calls it.
+    - `lastFullEval` (`cmd_review_eval.go`) reads earlier `crew review-eval` reports, to pick the one a new run is compared with.
+    - `askOnce` (`cmd_feedback.go`) reads the items under Open questions, to see whether a recorded question still needs its item written.
+    - `userChecks` (`record_user_check.go`) finds the criterion a user check covers by the words of the criterion's first line.
+    - `crew migrate` reads old prose on purpose, to turn it into records.
 - **Ledger files:**
   - Front matter stays flat `key: value` (there's no YAML parser).
   - `## Log` stays the last section of task files.
-  - A new front-matter key goes in `templates/task.md` and `LEDGER.md`.
   - A status is a value of `Status` in `task_status.go` or `GoalStatus` in `goal.go`; a Go test checks they match `LEDGER.md`.
   - **A new record kind** gets files of its own and changes no shared list, so two branches that each add one merge cleanly (see the comments at the top of `records.go`). It needs:
     - `cmd/crew/record_<kind>.go`, holding:
