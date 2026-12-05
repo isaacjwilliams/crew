@@ -110,7 +110,7 @@ func withRounds(t Task, ls []string) []string {
 	if unread != nil {
 		return withRecordedAbove(ls, roundsHeading, []string{"crew can't read the review rounds it recorded: " + unread.Error()})
 	}
-	words := ciWords(records)
+	words := ciWordsByHead(records)
 	var shown []string
 	for _, r := range records {
 		if round := r.Round(); round != nil {
@@ -128,10 +128,10 @@ func withRounds(t Task, ls []string) []string {
 // shownLines are the round as crew show lists it, recorded at time at: its
 // number and time, whether it holds the user's feedback or only crew's report,
 // and under it what it holds, each comment with its text quoted. Its red CI
-// says whether it counts toward MAX_CI_FIXES, and lists words, the worker's
-// words on it (ciWords), oldest first. It's a summary for reading, so unlike
-// the round's text (text), it has no checkboxes or links.
-func (r *Round) shownLines(at time.Time, words []bool) []string {
+// says whether it counts toward MAX_CI_FIXES, and lists the worker's words on
+// it. It's a summary for reading, so unlike the round's text (text), it has no
+// checkboxes or links.
+func (r *Round) shownLines(at time.Time, words CIWords) []string {
 	holds := "only crew's report"
 	if r.Feedback() {
 		holds = "the user's feedback"
@@ -139,20 +139,11 @@ func (r *Round) shownLines(at time.Time, words []bool) []string {
 	out := []string{fmt.Sprintf("- Round %d, %s: %s", r.Number, at.Local().Format(logTime), holds)}
 	if !r.RedCI.IsZero() {
 		counts := "counts toward MAX_CI_FIXES"
-		if !countsTowardCIFixes(words) {
+		if !words.countsTowardCIFixes() {
 			counts = "doesn't count toward MAX_CI_FIXES"
 		}
 		out = append(out, fmt.Sprintf("  - red CI on %s: %s (%s)", r.RedCI.Head, strings.Join(r.RedCI.Checks, ", "), counts))
-		for i, caused := range words {
-			said, cause := "the worker said", "its branch caused it"
-			if i > 0 {
-				said = "then said"
-			}
-			if !caused {
-				cause = "its branch didn't cause it"
-			}
-			out = append(out, "    - "+said+" "+cause)
-		}
+		out = append(out, words.shownLines()...)
 	}
 	if !r.Conflict.IsZero() {
 		out = append(out, fmt.Sprintf("  - a conflict with %s at %s", r.Conflict.Base, r.Conflict.At))

@@ -21,20 +21,13 @@ func redCIRounds(records []Record) []*Round {
 
 // ciFixes counts the rounds of red CI that count toward MAX_CI_FIXES.
 func ciFixes(records []Record) int {
-	words, n := ciWords(records), 0
+	words, n := ciWordsByHead(records), 0
 	for _, round := range redCIRounds(records) {
-		if countsTowardCIFixes(words[round.RedCI.Head]) {
+		if words[round.RedCI.Head].countsTowardCIFixes() {
 			n++
 		}
 	}
 	return n
-}
-
-// countsTowardCIFixes: a round of red CI on which the worker gave words, oldest
-// first, counts toward MAX_CI_FIXES unless its latest word is that its branch
-// didn't cause it. A round the worker said nothing on yet counts.
-func countsTowardCIFixes(words []bool) bool {
-	return len(words) == 0 || words[len(words)-1]
 }
 
 // ciReported: red CI on head was sent to the worker in a review round, or put
