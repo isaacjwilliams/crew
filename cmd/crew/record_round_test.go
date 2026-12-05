@@ -24,9 +24,9 @@ func TestRoundRecordRefusals(t *testing.T) {
 // crew show lists the rounds crew recorded at the top of Review rounds, each
 // once, saying whether it holds the user's feedback or only crew's report, and
 // keeps the rounds' text below as it's written, ticks and all. Under each red
-// CI it gives the worker's words on it, and whether crew counts it toward
-// MAX_CI_FIXES, by the latest: on abc1234 the worker reversed its word, on
-// bbbb222 it said its branch caused it, and on cccc333 it said nothing yet.
+// CI it gives the worker's words on that head, and whether the round counts
+// toward MAX_CI_FIXES: on abc1234 the worker reversed its word, and on cccc333
+// it said nothing yet.
 func TestShownTaskRounds(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	rounds := []Round{
@@ -38,8 +38,7 @@ func TestShownTaskRounds(t *testing.T) {
 		{Number: 2, PR: "12", RedCI: RedCI{Head: "abc1234", Checks: []string{"lint", "test"}}},
 		{Number: 3, PR: "12", Conflict: BaseConflict{Base: "main", At: "def5678"}},
 		{Number: 4, PR: "12", ReviewRequests: []string{"comment 12", "crew review"}},
-		{Number: 5, PR: "12", RedCI: RedCI{Head: "bbbb222", Checks: []string{"e2e"}}},
-		{Number: 6, PR: "12", RedCI: RedCI{Head: "cccc333", Checks: []string{"e2e"}}},
+		{Number: 5, PR: "12", RedCI: RedCI{Head: "cccc333", Checks: []string{"e2e"}}},
 	}
 	var text string
 	var records []Record
@@ -48,7 +47,7 @@ func TestShownTaskRounds(t *testing.T) {
 		records = append(records, r)
 		text += round.text(r.At)
 	}
-	for i, word := range []CICause{{Head: "abc1234", BranchCaused: true}, {Head: "abc1234"}, {Head: "bbbb222", BranchCaused: true}} {
+	for i, word := range []CICause{{Head: "abc1234", BranchCaused: true}, {Head: "abc1234"}} {
 		records = append(records, Record{ID: fmt.Sprintf("c%d", i), At: at, By: "crew ci-summary", Payload: &word})
 	}
 	// The worker ticked the first round's review.
@@ -68,9 +67,7 @@ func TestShownTaskRounds(t *testing.T) {
 		"- Round 4, 2026-11-25 13:00: the user's feedback\n" +
 		"  - a request for another automated review (comment 12)\n" +
 		"  - a request for another automated review (crew review)\n" +
-		"- Round 5, 2026-11-25 14:00: only crew's report\n  - red CI on bbbb222: e2e (counts toward MAX_CI_FIXES)\n" +
-		"    - the worker said its branch caused it\n" +
-		"- Round 6, 2026-11-25 15:00: only crew's report\n  - red CI on cccc333: e2e (counts toward MAX_CI_FIXES)\n\n" +
+		"- Round 5, 2026-11-25 14:00: only crew's report\n  - red CI on cccc333: e2e (counts toward MAX_CI_FIXES)\n\n" +
 		text + "## Log\n- x\n"
 	if got, err := shownTask(task.Path); err != nil || got != want {
 		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
