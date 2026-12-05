@@ -19,13 +19,11 @@ func redCIRounds(records []Record) []*Round {
 	return rounds
 }
 
-// ciFixes counts the rounds of red CI that count toward MAX_CI_FIXES: every
-// one but those whose head the worker said last its branch didn't cause.
+// ciFixes counts the rounds of red CI that count toward MAX_CI_FIXES.
 func ciFixes(records []Record) int {
-	causes, n := ciCauses(records), 0
+	words, n := ciWordsByHead(records), 0
 	for _, round := range redCIRounds(records) {
-		// A head the worker said nothing on yet counts.
-		if caused, said := causes[round.RedCI.Head]; caused || !said {
+		if words[round.RedCI.Head].countsTowardCIFixes() {
 			n++
 		}
 	}

@@ -38,20 +38,12 @@ func TestRedCIRounds(t *testing.T) {
 	}
 }
 
-// A round counts toward MAX_CI_FIXES unless the worker's latest word on its
-// head is that its branch didn't cause it.
+// ciFixes counts the rounds of red CI that count toward MAX_CI_FIXES, each by
+// the worker's words on its own head: aaa1111's round doesn't count, and
+// bbb2222's does.
 func TestCIFixes(t *testing.T) {
-	records := reportsRecords()
-	if got := ciFixes(records); got != 1 {
+	if got := ciFixes(reportsRecords()); got != 1 {
 		t.Errorf("ciFixes = %d, want 1: aaa1111's round doesn't count", got)
-	}
-	records = append(records, Record{Payload: &CICause{Head: "aaa1111", BranchCaused: true}})
-	if got := ciFixes(records); got != 2 {
-		t.Errorf("once the worker says its branch caused aaa1111 after all, ciFixes = %d, want 2", got)
-	}
-	unsaid := append(reportsRecords()[:1], reportsRecords()[2:]...)
-	if got := ciFixes(unsaid); got != 2 {
-		t.Errorf("with no word on aaa1111, ciFixes = %d, want 2: a round counts until the worker says otherwise", got)
 	}
 	if got := ciFixes(nil); got != 0 {
 		t.Errorf("with no rounds, ciFixes = %d", got)

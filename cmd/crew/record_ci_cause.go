@@ -23,16 +23,53 @@ func (c *CICause) check() error {
 	return nil
 }
 
-// ciCauses are the worker's latest word on each head it gave one for: true
-// when it said its branch caused the red CI.
-func ciCauses(records []Record) map[string]bool {
-	causes := map[string]bool{}
+// CIWords are the worker's words on the red CI on one head, oldest first:
+// true where it said its branch caused it. The latest one stands.
+type CIWords []bool
+
+// ciWordsByHead are the worker's words on each head it gave any for.
+func ciWordsByHead(records []Record) map[string]CIWords {
+	words := map[string]CIWords{}
 	for _, r := range records {
 		if c := r.CICause(); c != nil {
-			causes[c.Head] = c.BranchCaused
+			words[c.Head] = append(words[c.Head], c.BranchCaused)
 		}
 	}
-	return causes
+	return words
+}
+
+// latest is the worker's latest word, and whether it said any.
+func (w CIWords) latest() (caused, said bool) {
+	if len(w) == 0 {
+		return false, false
+	}
+	return w[len(w)-1], true
+}
+
+// countsTowardCIFixes says whether a round of red CI on which the worker gave
+// these words counts toward MAX_CI_FIXES. It counts until the worker's latest
+// word is that its branch didn't cause it.
+func (w CIWords) countsTowardCIFixes() bool {
+	caused, said := w.latest()
+	return caused || !said
+}
+
+// shownLines are the words as crew show lists them under the red CI, one to a
+// line, oldest first.
+func (w CIWords) shownLines() []string {
+	var out []string
+	for i, caused := range w {
+		said := "the worker said"
+		if i > 0 {
+			said = "then said"
+		}
+		cause := "its branch didn't cause it"
+		if caused {
+			cause = "its branch caused it"
+		}
+		out = append(out, "    - "+said+" "+cause)
+	}
+	return out
 }
 
 // recordCICause records the worker's word on the red CI on head, unless its
@@ -43,7 +80,7 @@ func (t Task) recordCICause(head string, branchCaused bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if caused, given := ciCauses(records)[head]; given && caused == branchCaused {
+	if caused, said := ciWordsByHead(records)[head].latest(); said && caused == branchCaused {
 		return false, nil
 	}
 	r := newRecord("crew ci-summary", records)
