@@ -187,8 +187,8 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 // moving rounds into records must keep.
 func (h *roundsHistory) checksCIFixAndCatchUp(t *testing.T) {
 	// MAX_CI_FIXES is 1. Of the two CI rounds only bbbb222's counts, since
-	// aaaa111's was marked --not-the-branch, so the next red build is a
-	// question for the user.
+	// the worker said its branch didn't cause aaaa111 (--not-the-branch), so
+	// the next red build is a question for the user.
 	h.ciFails("cccc333", "e2e")
 	if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "CI is still red on cccc333 after 1 CI rounds the branch caused (MAX_CI_FIXES=1)") {
 		t.Errorf("crew ci-fix on a third red build said %q", said)
