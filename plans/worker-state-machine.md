@@ -1073,7 +1073,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | `pr_state` | `tickTask`, `crew sync` | front matter, `crew sync`'s read of GitHub | `Merged` |
 | `pr_base` | `retargetReason` | front matter, `crew sync`'s read | `BaseChanged` |
 | `ci_state` | `tickTask` (`crew ci-fix`) | front matter, `crew sync`'s read | `CIRed` |
-| CI rounds the branch caused | `tickTask` (`CIFailures`, `CIFixes`) and `crew ci-fix`'s limit | the round records goal 002 adds, marked not-the-branch by `crew ci-summary`'s code, which crew runs from the return's `BranchCaused` | `CIRed`, or `crew ci-fix`'s question to the user past the limit, as today |
+| CI rounds the branch caused | `tickTask` (`redCIRounds`, `ciFixes`) and `crew ci-fix`'s limit | the round records goal 002 adds, marked not-the-branch by `crew ci-summary`'s code, which crew runs from the return's `BranchCaused` | `CIRed`, or `crew ci-fix`'s question to the user past the limit, as today |
 | `mergeable` | `tickTask` (`crew catch-up`) | front matter, `crew sync`'s read | `Conflict` |
 | `merge_state` | `crew ci-fix`, `crew catch-up` | front matter, `crew sync`'s read | `Conflict`, and whether CI is red or only pending |
 | `pr_updated` | `prMayHaveNewComments` | front matter, `crew sync`'s read | whether `crew feedback` reads the PR |

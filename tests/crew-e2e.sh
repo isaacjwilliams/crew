@@ -1438,7 +1438,7 @@ printf 'CI was red\n\nOlder round, written last.\n' >"$HOME/ci.md"
 out=$(crew ci-summary 13 bbbb222 "$HOME/ci.md" 2>&1)
 check "with a newer CI round recorded, a comment for an older one still goes to its own commit" '[[ $out == "updated the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == *"written last."* && ! -e $HOME/gh-summaries/122 ]]'
 rm -f "$HOME/gh-last-body"
-check "ci-summary refuses a commit the task reports no red CI on" '[[ $(crew ci-summary 13 eeee555 "$HOME/ci.md" 2>&1) == *"reports no red CI on eeee555"* && ! -e $HOME/gh-last-body ]]'
+check "ci-summary refuses a commit crew reported no red CI on" '[[ $(crew ci-summary 13 eeee555 "$HOME/ci.md" 2>&1) == *"crew reported no red CI on eeee555 for 013-tick-routing"* && ! -e $HOME/gh-last-body ]]'
 more_feedback 173; out=$(crew feedback 13 --since 1970-01-01T00:00:00Z); rm "$HOME/gh-more-comments"
 check "crew feedback doesn't read the CI summaries back" '[[ $out == *"comment 173"* && $out != *"comment 120"* && $out != *"comment 121"* ]]'
 rm -rf "$HOME/gh-summaries" "$HOME/gh-pr-head" "$HOME/gh-pr-checks"; crew set 13 last_round_sent "$(crew get 13 review_rounds)"
@@ -2098,8 +2098,9 @@ rm -f "$STUB/$(crew get "$GT1" worker_session).jsonl"
 # the task has PR #12, with bob's comment on it, and its head red after a CI round the branch caused.
 crew set "$GT1" pr https://github.com/isaac/webapp/pull/12; cp "$HOME/gh-pr-state" "$HOME/gh-pr-state.saved"; echo OPEN >"$HOME/gh-pr-state"
 comment 141 bob COLLABORATOR "Why this header?" >"$HOME/gh-more-comments"; crew set "$GT1" feedback_since 2026-09-25T21:35:00Z; crew feedback "$GT1" >/dev/null
-sed -i '/^## Review rounds$/a - [x] CI failed on aaaa111: test' "$GT1"; echo MAX_CI_FIXES=1 >>"$PE"
-sed -i 's/^status: .*/status: pr-open/' "$GT1"; ci bbbb2222ffff test:FAILURE; crew ci-fix "$GT1" >/dev/null
+echo MAX_CI_FIXES=1 >>"$PE"; sed -i 's/^status: .*/status: pr-open/' "$GT1"
+ci aaaa1111ffff test:FAILURE; crew ci-fix "$GT1" >/dev/null; crew set "$GT1" last_round_sent "$(crew get "$GT1" review_rounds)"   # the worker had it
+ci bbbb2222ffff test:FAILURE; crew ci-fix "$GT1" >/dev/null
 st=$(crew status 2>/dev/null); asked=$(section "$GT1" "## Open questions" | grep -c '^- \[ \]')
 check "while the goal task is pr-open, status's merge check counts the questions crew opened on it" \
   '((asked >= 2)) && [[ $(grep -- "$T1" <<<"$st") == *"not yet: "*"$asked open question(s)"* ]]'
@@ -2727,7 +2728,8 @@ crew commit "old memory suggestions" >/dev/null
 # after two CI rounds the branch caused; QN's worker was nudged once, and stalls again below.
 prstate=$(cat "$HOME/gh-pr-state" 2>/dev/null); echo OPEN >"$HOME/gh-pr-state"
 QP=$(pr_task "Questions from the PR"); QPI=$(basename "$QP" .md); hand_over "$QP"
-sed -i '/^## Review rounds$/a - [x] CI failed on aaaa111: test\n- [x] CI failed on bbbb222: test' "$QP"
+for head in aaaa1111ffff bbbb2222ffff; do ci "$head" test:FAILURE; crew ci-fix "$QP" >/dev/null; done
+crew set "$QP" last_round_sent "$(crew get "$QP" review_rounds)"   # the worker had both rounds
 QN=$(crew new "Questions from a stall"); QNI=$(basename "$QN" .md); fill "$QN"; crew ready "$QN" >/dev/null; setstate "done" null; crew dispatch "$QN" >/dev/null 2>&1
 crew set "$QN" feedback_since 2099-01-01T00:00:00Z   # the stub finds PR #12 for it too
 stall "$QN" "done" null; crew tick >/dev/null 2>&1
@@ -3782,7 +3784,7 @@ o1=$(ci_round 1111aaaffff0); answer_ci "$CO" 1111aaa --not-the-branch
 o2=$(ci_round 2222bbbffff0); answer_ci "$CO" 2222bbb --not-the-branch
 o3=$(ci_round 3333cccffff0); answer_ci "$CO" 3333ccc --not-the-branch
 check "three red heads the worker hands back as not its branch's each get a round and no question, and leave the task pr-open" '[[ $o1 == *"$TCO: CI round 1 recorded: red on 1111aaa"* && $o2 == *"$TCO: CI round 2 recorded: red on 2222bbb"* && $o3 == *"$TCO: CI round 3 recorded: red on 3333ccc"* && $o3 != *"for you"* && $(crew get "$CO" status) == pr-open ]] && ! grep -q "CI is still red" "$CO"'
-check "ci-summary --not-the-branch marks the head's round line, which the worker then ticks" '[[ $(round "$CO" 3) == "- [x] CI failed on 3333ccc: test (the branch didn'"'"'t cause it)" && $(cat "$HOME/gh-summaries/"*) == *"<!-- crew ci-summary: 3333ccc -->"* ]]'
+check "ci-summary --not-the-branch posts the comment for the head and leaves the round's line as crew wrote it, for the worker to tick" '[[ $(round "$CO" 3) == "- [x] CI failed on 3333ccc: test" && $(cat "$HOME/gh-summaries/"*) == *"<!-- crew ci-summary: 3333ccc -->"* ]]'
 o4=$(setstate "done" null; crew tick 2>/dev/null); o5=$(crew tick 2>/dev/null)
 check "a handed-back red head still gets exactly one round across repeated ticks" '[[ $o4 != *"$TCO"* && $o5 != *"$TCO"* && $(crew get "$CO" review_rounds) == 3 && $(grep -c "^- \[.\] CI failed on 3333ccc" "$CO") == 1 && $(crew get "$CO" status) == pr-open ]]'
 crew set "$CO" status abandoned

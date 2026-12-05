@@ -2,74 +2,77 @@ package main
 
 import (
 	"slices"
-	"strings"
 	"testing"
 )
 
-// Two CI rounds, one of them ticked and marked as not the branch's doing, a
-// round of comments with a CI line, a question about a head that stayed red,
-// and two rounds that report a conflict with main, one of them ticked. A line
-// quoted in a comment, or in the brief, reports nothing.
-const reportsTask = "## Context\n- [ ] CI failed on 0000000: brief\n- [ ] Conflicts with main at 0000000\n\n" +
-	"## Open questions\n- [ ] CI is still red on ccc3333 after 2 CI rounds (MAX_CI_FIXES=2): test. Look at it yourself.\n\n" +
-	"## Review rounds\n" +
-	"### Round 1 — 2026-11-11 10:00 (PR #12)\n\n- [x] CI failed on aaa1111: test, lint (the branch didn't cause it)\n\n" +
-	"### Round 2 — 2026-11-11 11:00 (PR #12)\n\n- [ ] CI failed on bbb2222: test\n\n**Conversation comments**\n- [ ] comment 5 — [link](u5)\n  > - [ ] CI failed on 9999999: quoted\n  > - [ ] Conflicts with main at 9999999\n\n" +
-	"### Round 3 — 2026-11-11 12:00 (PR #12)\n\n- [ ] Automated review requested (crew review)\n\n" +
-	"### Round 4 — 2026-11-11 13:00 (PR #12)\n\n- [x] Conflicts with main at eee5555\n\n" +
-	"### Round 5 — 2026-11-11 14:00 (PR #12)\n\n- [ ] Conflicts with main at fff6666\n\n" +
-	"## Log\n"
-
-func TestCIFailures(t *testing.T) {
-	task := Task{docWith(t, reportsTask)}
-	if got := task.CIFailures(); !slices.Equal(got, []string{"aaa1111", "bbb2222"}) {
-		t.Errorf("CIFailures = %q", got)
+// Rounds that sent red CI on aaa1111 and bbb2222, the worker's words on both,
+// a round asking for a review, two rounds that sent a conflict with main, and a
+// question past MAX_CI_FIXES about ddd4444.
+func reportsRecords() []Record {
+	round := func(n int, r Round) Record {
+		r.Number, r.PR = n, "12"
+		return Record{Payload: &r}
 	}
-	if got := (Task{docWith(t, sampleTask)}).CIFailures(); got != nil {
-		t.Errorf("a task without review rounds: CIFailures = %q", got)
+	cause := func(head string, branchCaused bool) Record {
+		return Record{Payload: &CICause{Head: head, BranchCaused: branchCaused}}
+	}
+	return []Record{
+		round(1, Round{RedCI: RedCI{Head: "aaa1111", Checks: []string{"test", "lint"}}}),
+		cause("aaa1111", false),
+		round(2, Round{RedCI: RedCI{Head: "bbb2222", Checks: []string{"test"}}}),
+		round(3, Round{ReviewRequests: []string{"crew review"}}),
+		round(4, Round{Conflict: BaseConflict{Base: "main", At: "eee5555"}}),
+		round(5, Round{Conflict: BaseConflict{Base: "main", At: "fff6666"}}),
+		cause("bbb2222", true),
+		{Payload: &Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: "ddd4444", Text: "CI is still red on ddd4444."}},
 	}
 }
 
+func TestRedCIRounds(t *testing.T) {
+	var heads []string
+	for _, round := range redCIRounds(reportsRecords()) {
+		heads = append(heads, round.RedCI.Head)
+	}
+	if want := []string{"aaa1111", "bbb2222"}; !slices.Equal(heads, want) {
+		t.Errorf("redCIRounds sent red CI on %q, want %q", heads, want)
+	}
+}
+
+// A round counts toward MAX_CI_FIXES unless the worker's latest word on its
+// head is that its branch didn't cause it.
 func TestCIFixes(t *testing.T) {
-	if got := (Task{docWith(t, reportsTask)}).CIFixes(); got != 1 {
-		t.Errorf("CIFixes = %d, want 1: a round the branch didn't cause doesn't count", got)
+	records := reportsRecords()
+	if got := ciFixes(records); got != 1 {
+		t.Errorf("ciFixes = %d, want 1: aaa1111's round doesn't count", got)
 	}
-	if got := (Task{docWith(t, sampleTask)}).CIFixes(); got != 0 {
-		t.Errorf("a task without review rounds: CIFixes = %d", got)
+	records = append(records, Record{Payload: &CICause{Head: "aaa1111", BranchCaused: true}})
+	if got := ciFixes(records); got != 2 {
+		t.Errorf("once the worker says its branch caused aaa1111 after all, ciFixes = %d, want 2", got)
+	}
+	unsaid := append(reportsRecords()[:1], reportsRecords()[2:]...)
+	if got := ciFixes(unsaid); got != 2 {
+		t.Errorf("with no word on aaa1111, ciFixes = %d, want 2: a round counts until the worker says otherwise", got)
+	}
+	if got := ciFixes(nil); got != 0 {
+		t.Errorf("with no rounds, ciFixes = %d", got)
 	}
 }
 
-func TestMarkCILine(t *testing.T) {
-	task := Task{docWith(t, reportsTask)}
-	record := func(head string, branchCaused, wantChanged bool, wantFixes int) {
-		t.Helper()
-		changed, err := task.MarkCILine(head, branchCaused)
-		if err != nil || changed != wantChanged || task.CIFixes() != wantFixes {
-			t.Errorf("MarkCILine(%s, %v) = %v, %v with CIFixes %d; want %v with CIFixes %d", head, branchCaused, changed, err, task.CIFixes(), wantChanged, wantFixes)
+// Red CI on a head is reported when a round sent it, or a question put it to
+// the user. A word from the worker on a head reports nothing.
+func TestCIReported(t *testing.T) {
+	records := append(reportsRecords(), Record{Payload: &CICause{Head: "ccc3333", BranchCaused: false}})
+	for head, want := range map[string]bool{"aaa1111": true, "bbb2222": true, "ddd4444": true, "ccc3333": false, "eee5555": false} {
+		if got := ciReported(records, head); got != want {
+			t.Errorf("ciReported(%s) = %v, want %v", head, got, want)
 		}
-	}
-	record("bbb2222", false, true, 0)
-	if !strings.Contains(contents(t, task.Doc), "\n- [ ] CI failed on bbb2222: test (the branch didn't cause it)\n") {
-		t.Errorf("the round's line isn't marked:\n%s", contents(t, task.Doc))
-	}
-	record("bbb2222", false, false, 0) // marked already
-	record("aaa1111", true, true, 1)   // the worker's later account wins
-	if !strings.Contains(contents(t, task.Doc), "\n- [x] CI failed on aaa1111: test, lint\n") {
-		t.Errorf("the mark isn't taken off:\n%s", contents(t, task.Doc))
-	}
-	record("ccc3333", false, false, 1) // only a line under Open questions mentions it
-	record("0000000", false, false, 1) // only the brief mentions it
-	record("9999999", false, false, 1) // only a quote in a comment mentions it
-	if got := task.CIFailures(); !slices.Equal(got, []string{"aaa1111", "bbb2222"}) {
-		t.Errorf("CIFailures after marking = %q", got)
 	}
 }
 
 func TestConflictReported(t *testing.T) {
-	task := Task{docWith(t, reportsTask)}
-	for sha, want := range map[string]bool{"eee5555": true, "fff6666": true, "0000000": false, "9999999": false, "aaa1111": false, "ggg7777": false} {
-		if got := task.ConflictReported(sha); got != want {
-			t.Errorf("ConflictReported(%s) = %v, want %v", sha, got, want)
+	for at, want := range map[string]bool{"eee5555": true, "fff6666": true, "aaa1111": false, "ggg7777": false} {
+		if got := conflictReported(reportsRecords(), at); got != want {
+			t.Errorf("conflictReported(%s) = %v, want %v", at, got, want)
 		}
 	}
 }

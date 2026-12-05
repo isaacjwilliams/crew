@@ -6,6 +6,10 @@ package main
 
 import "strings"
 
+// An older crew ci-summary --not-the-branch ended the round's CI line with
+// ciNotTheBranch: the worker's word that its branch didn't cause the red CI.
+const ciNotTheBranch = " (the branch didn't cause it)"
+
 // migrateCICauses records, in one write, the word each of the task's rounds'
 // CI lines gives on its head, where the records don't give it already, and
 // says how many it recorded. A line marked ciNotTheBranch gives the word that

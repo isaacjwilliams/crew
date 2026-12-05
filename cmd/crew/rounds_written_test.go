@@ -55,7 +55,6 @@ func TestWhatCrewDecidesFromTheRoundsItWrites(t *testing.T) {
 
 				h.checksCIFixAndCatchUp(t)
 				recordsMatchTheText(t, h.task)
-				recordsAgreeWithTheLines(t, h.task)
 				h.checksTheMergedTask(t)
 			})
 		})
@@ -203,6 +202,73 @@ func (h *roundsHistory) checksCIFixAndCatchUp(t *testing.T) {
 	if said := h.mustRun(t, "catch-up", testTask); !strings.Contains(said, "round 11 recorded: conflicts with main at "+h.originMain(t)) {
 		t.Errorf("crew catch-up, once main moved again, said %q", said)
 	}
+}
+
+// Lines typed into the rounds by hand, taken out or changed there decide
+// nothing: crew ci-fix, crew ci-summary and crew catch-up read what crew sent,
+// and the worker's word on red CI, from the records. MAX_CI_FIXES is 1.
+func TestRoundLinesEditedByHandDecideNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newRoundsHistory(t)
+		summary := ciSummaryFile(t)
+		typed := func(text string) {
+			t.Helper()
+			if err := h.task.AppendToSection("## Review rounds", text); err != nil {
+				t.Fatal(err)
+			}
+		}
+		edited := func(old, new string) {
+			t.Helper()
+			text := h.task.Section("## Review rounds")
+			if !strings.Contains(text, old) {
+				t.Fatalf("the rounds have no %q to edit:\n%s", old, text)
+			}
+			if err := h.task.ReplaceSection("## Review rounds", strings.ReplaceAll(text, old, new)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// A CI line and a Conflicts line typed by hand send nothing, so crew
+		// sends the red CI and the conflict they name.
+		h.pushFromElsewhere(t, "main", "README.md", "moved on\n")
+		at := h.originMain(t)
+		conflict := "- [ ] Conflicts with main at " + at + "\n"
+		typed("- [ ] CI failed on aaaa111: test\n" + conflict)
+		h.ciFails("aaaa111", "test")
+		h.round(t, "ci-fix", testTask)
+		h.pr.Mergeable = "CONFLICTING"
+		h.round(t, "catch-up", testTask)
+
+		// With every line naming them taken out, they're still sent.
+		edited("- [ ] CI failed on aaaa111: test\n", "")
+		edited(conflict, "")
+		h.nothingToDo(t, "ci-fix", "the red CI on aaaa111 is reported already")
+		h.nothingToDo(t, "catch-up", "the conflict with main at "+at+" is reported already")
+		h.mustRun(t, "ci-summary", testTask, "aaaa111", summary)
+
+		// The worker said its branch caused aaaa111, so its round counts, whatever
+		// a line typed back, ticked and marked otherwise, says.
+		line := "- [x] CI failed on aaaa111: test" + ciNotTheBranch
+		typed(line + "\n")
+		h.ciFails("bbbb222", "lint")
+		if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "CI is still red on bbbb222 after 1 CI rounds the branch caused") {
+			t.Fatalf("with aaaa111's line marked by hand, crew ci-fix said %q", said)
+		}
+
+		// The worker says its branch didn't cause aaaa111 after all, so its round
+		// doesn't count, with text written after the line's mark ...
+		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "aaaa111", summary)
+		edited(line, line+" -- it did")
+		h.ciFails("cccc333", "e2e")
+		h.round(t, "ci-fix", testTask)
+
+		// ... or the mark taken off. Only cccc333's round counts.
+		edited(line+" -- it did", "- [x] CI failed on aaaa111: test")
+		h.ciFails("dddd444", "e2e")
+		if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "CI is still red on dddd444 after 1 CI rounds the branch caused") {
+			t.Errorf("with aaaa111's mark taken off by hand, crew ci-fix said %q", said)
+		}
+	})
 }
 
 // checksTheMergedTask: what crew stats, the misses agent and crew review-eval

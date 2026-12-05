@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -128,5 +129,31 @@ func TestMigrateCICausesAfterARunCutShort(t *testing.T) {
 				recordsAgreeWithTheLines(t, tasks[i])
 			}
 		})
+	}
+}
+
+// lineWords is the word each of the task's rounds' CI lines gives on its
+// head, as crew ci-summary marked them before it recorded the words: true
+// unless the line says the branch didn't cause it.
+func lineWords(task Task) map[string]bool {
+	words := map[string]bool{}
+	for _, l := range strings.Split(task.Section("## Review rounds"), "\n") {
+		if head, ok := ciLineHead(l, ciFailedOn); ok {
+			words[head] = !strings.HasSuffix(l, ciNotTheBranch)
+		}
+	}
+	return words
+}
+
+// recordsAgreeWithTheLines fails the test unless the records' latest word on
+// each head a CI line reports is the one the line gives, so crew ci-fix counts
+// the same rounds from the records as it did from the lines.
+func recordsAgreeWithTheLines(t *testing.T, task Task) {
+	t.Helper()
+	recorded := wordsOnRedCI(t, task)
+	for head, caused := range lineWords(task) {
+		if word, given := recorded[head]; given && word != caused || !given && !caused {
+			t.Errorf("the line on %s says the branch caused it: %v; the records' word is %v (given: %v)", head, caused, word, given)
+		}
 	}
 }

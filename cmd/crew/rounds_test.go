@@ -28,8 +28,7 @@ func roundRecords(t *testing.T, task Task) []Record {
 // recordsMatchTheText fails the test unless the task's round records say what
 // its rounds' text does, as crew migrate reads it (oldRounds): one record for
 // each round, under its own number, at the same minute and holding the same
-// round. The red CI and conflicts crew still reads from the text must agree
-// with the records too.
+// round.
 func recordsMatchTheText(t *testing.T, task Task) {
 	t.Helper()
 	records := roundRecords(t, task)
@@ -41,21 +40,11 @@ func recordsMatchTheText(t *testing.T, task Task) {
 		t.Fatalf("%d rounds are recorded, %d are in the file and review_rounds is %s; want one record for each round",
 			len(records), len(text), task.Get("review_rounds"))
 	}
-	var ci []string
 	for i, r := range records {
 		round, written := r.Round(), text[i]
 		if got, want := r.At.Local().Format(logTime), written.at.Format(logTime); round.Number != i+1 || got != want || !reflect.DeepEqual(*round, written.Round) {
 			t.Errorf("round %d's record holds\n%+v at %s\nand its text\n%+v at %s", i+1, *round, got, written.Round, want)
 		}
-		if !round.RedCI.IsZero() {
-			ci = append(ci, round.RedCI.Head)
-		}
-		if c := round.Conflict; !c.IsZero() && !task.ConflictReported(c.At) {
-			t.Errorf("round %d's record holds a conflict at %s, which its text doesn't report", round.Number, c.At)
-		}
-	}
-	if got := task.CIFailures(); !slices.Equal(got, ci) {
-		t.Errorf("the records report red CI on %v, and the text on %v", ci, got)
 	}
 }
 
