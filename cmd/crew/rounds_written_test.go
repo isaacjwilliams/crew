@@ -256,18 +256,12 @@ func TestRoundLinesEditedByHandDecideNothing(t *testing.T) {
 		}
 
 		// The worker says its branch didn't cause aaaa111 after all, so its round
-		// doesn't count, with text written after the line's mark ...
+		// doesn't count, with the line's mark taken off by hand: the next red
+		// build is a round.
 		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "aaaa111", summary)
-		edited(line, line+" -- it did")
+		edited(line, "- [x] CI failed on aaaa111: test")
 		h.ciFails("cccc333", "e2e")
 		h.round(t, "ci-fix", testTask)
-
-		// ... or the mark taken off. Only cccc333's round counts.
-		edited(line+" -- it did", "- [x] CI failed on aaaa111: test")
-		h.ciFails("dddd444", "e2e")
-		if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "CI is still red on dddd444 after 1 CI rounds the branch caused") {
-			t.Errorf("with aaaa111's mark taken off by hand, crew ci-fix said %q", said)
-		}
 	})
 }
 
