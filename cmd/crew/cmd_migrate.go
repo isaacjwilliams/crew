@@ -75,6 +75,10 @@ runs it`,
 // project with a round it can't record keeps its format, and the others carry
 // on: the run names each such round as it comes to it, and fails once every
 // project has had its turn.
+//
+// Format 12 records the worker's word on red CI that a round's CI line gives,
+// marked as crew ci-summary --not-the-branch marked it (migrateCICauses). It
+// leaves the lines as they are.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -269,6 +273,17 @@ func cmdMigrate(c *Crew, args []string) error {
 				heldBack = append(heldBack, p)
 				continue
 			}
+		}
+		if have < 12 {
+			words := 0
+			for _, t := range c.tasks(p) {
+				n, err := migrateCICauses(t)
+				if err != nil {
+					return fail("%s: %v", t.ID(), err)
+				}
+				words += n
+			}
+			fmt.Printf("%s: recorded %d word(s) on red CI from the review rounds' CI lines\n", p, words)
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
