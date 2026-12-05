@@ -1479,6 +1479,7 @@ check "a conflict on a PR closed without merging is left alone" '[[ $out != *onf
 echo OPEN >"$HOME/gh-pr-state"; setstate "done" null; n=$(resumes)
 out=$(crew tick 2>/dev/null)
 check "a new commit on the base that still conflicts gets a round of its own" '[[ $out == *"013-tick-routing: catch-up round $((r + 2)) recorded: conflicts with main"* && $(round "$F13" $((r + 2))) == "- [ ] Conflicts with main at $B2" && $(resumes) == $((n + 1)) ]]'
+check "crew show gives each conflict crew sent with its base commit" '[[ $(section <(crew show 13) "## Review rounds" | grep "^  - a conflict") == "  - a conflict with main at $B1"$'"'"'\n'"'"'"  - a conflict with main at $B2" ]]'
 rm "$HOME/gh-pr-mergeable" "$HOME/gh-pr-base-12"; crew sync >/dev/null 2>&1
 check "sync clears mergeable once the PR merges cleanly again" '[[ -z $(crew get 13 mergeable) ]]'
 setstate "done" null; hand_over 13
@@ -3780,11 +3781,21 @@ answer_ci() {  # task short-sha [--not-the-branch]
   sed -i "s/^- \[ \] CI failed on $2:/- [x] CI failed on $2:/" "$f"; hand_over "$1"
 }
 CO=$(pr_task "Red CI outside the branch"); TCO=$(basename "$CO" .md); hand_over "$CO"
-o1=$(ci_round 1111aaaffff0); answer_ci "$CO" 1111aaa --not-the-branch
+o1=$(ci_round 1111aaaffff0)
+# The worker first says its branch caused the red CI on 1111aaa, then that it didn't.
+printf 'CI was red\n' >"$HOME/ci.md"; crew ci-summary "$CO" 1111aaa "$HOME/ci.md" >/dev/null; answer_ci "$CO" 1111aaa --not-the-branch
 o2=$(ci_round 2222bbbffff0); answer_ci "$CO" 2222bbb --not-the-branch
 o3=$(ci_round 3333cccffff0); answer_ci "$CO" 3333ccc --not-the-branch
 check "three red heads the worker hands back as not its branch's each get a round and no question, and leave the task pr-open" '[[ $o1 == *"$TCO: CI round 1 recorded: red on 1111aaa"* && $o2 == *"$TCO: CI round 2 recorded: red on 2222bbb"* && $o3 == *"$TCO: CI round 3 recorded: red on 3333ccc"* && $o3 != *"for you"* && $(crew get "$CO" status) == pr-open ]] && ! grep -q "CI is still red" "$CO"'
 check "ci-summary --not-the-branch posts the comment for the head and leaves the round's line as crew wrote it, for the worker to tick" '[[ $(round "$CO" 3) == "- [x] CI failed on 3333ccc: test" && $(cat "$HOME/gh-summaries/"*) == *"<!-- crew ci-summary: 3333ccc -->"* ]]'
+check "crew show gives each red CI with its checks and the worker's words on it, and counts it toward MAX_CI_FIXES by the latest" \
+  '[[ $(section <(crew show "$CO") "## Review rounds" | grep "^  ") == "  - red CI on 1111aaa: test (doesn'"'"'t count toward MAX_CI_FIXES)
+    - the worker said its branch caused it
+    - then said its branch didn'"'"'t cause it
+  - red CI on 2222bbb: test (doesn'"'"'t count toward MAX_CI_FIXES)
+    - the worker said its branch didn'"'"'t cause it
+  - red CI on 3333ccc: test (doesn'"'"'t count toward MAX_CI_FIXES)
+    - the worker said its branch didn'"'"'t cause it" ]]'
 o4=$(setstate "done" null; crew tick 2>/dev/null); o5=$(crew tick 2>/dev/null)
 check "a handed-back red head still gets exactly one round across repeated ticks" '[[ $o4 != *"$TCO"* && $o5 != *"$TCO"* && $(crew get "$CO" review_rounds) == 3 && $(grep -c "^- \[.\] CI failed on 3333ccc" "$CO") == 1 && $(crew get "$CO" status) == pr-open ]]'
 crew set "$CO" status abandoned

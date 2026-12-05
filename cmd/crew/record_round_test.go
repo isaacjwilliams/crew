@@ -23,8 +23,10 @@ func TestRoundRecordRefusals(t *testing.T) {
 
 // crew show lists the rounds crew recorded at the top of Review rounds, each
 // once, saying whether it holds the user's feedback or only crew's report, and
-// the worker's latest word on each red CI it gave one for. It keeps the rounds'
-// text below as it's written, ticks and all.
+// keeps the rounds' text below as it's written, ticks and all. Under each red
+// CI it gives the worker's words on it, and whether crew counts it toward
+// MAX_CI_FIXES, by the latest: on abc1234 the worker reversed its word, on
+// bbbb222 it said its branch caused it, and on cccc333 it said nothing yet.
 func TestShownTaskRounds(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	rounds := []Round{
@@ -46,14 +48,12 @@ func TestShownTaskRounds(t *testing.T) {
 		records = append(records, r)
 		text += round.text(r.At)
 	}
-	// The worker ticked the first round's review.
-	text = strings.Replace(text, "- [ ] review 7", "- [x] review 7", 1)
-	task := learnTask(t, "# A\n\n## Review rounds\n<!-- Rounds. -->\n\n"+text+"## Log\n- x\n")
-	// The worker changed its word on abc1234, said its branch caused bbbb222,
-	// and said nothing on cccc333 yet.
 	for i, word := range []CICause{{Head: "abc1234", BranchCaused: true}, {Head: "abc1234"}, {Head: "bbbb222", BranchCaused: true}} {
 		records = append(records, Record{ID: fmt.Sprintf("c%d", i), At: at, By: "crew ci-summary", Payload: &word})
 	}
+	// The worker ticked the first round's review.
+	text = strings.Replace(text, "- [ ] review 7", "- [x] review 7", 1)
+	task := learnTask(t, "# A\n\n## Review rounds\n<!-- Rounds. -->\n\n"+text+"## Log\n- x\n")
 	if err := task.AddRecords(records...); err != nil {
 		t.Fatal(err)
 	}
@@ -62,13 +62,15 @@ func TestShownTaskRounds(t *testing.T) {
 		"  - review 7 (changes requested)\n    > Two things.\n    >\n    > - [ ] not an item\n" +
 		"  - inline comment 9 on `a.go:3`\n    > why?\n" +
 		"  - conversation comment 10\n    > ok\n" +
-		"- Round 2, 2026-11-25 11:00: only crew's report\n  - red CI on abc1234: lint, test (the worker said its branch didn't cause it)\n" +
+		"- Round 2, 2026-11-25 11:00: only crew's report\n  - red CI on abc1234: lint, test (doesn't count toward MAX_CI_FIXES)\n" +
+		"    - the worker said its branch caused it\n    - then said its branch didn't cause it\n" +
 		"- Round 3, 2026-11-25 12:00: only crew's report\n  - a conflict with main at def5678\n" +
 		"- Round 4, 2026-11-25 13:00: the user's feedback\n" +
 		"  - a request for another automated review (comment 12)\n" +
 		"  - a request for another automated review (crew review)\n" +
-		"- Round 5, 2026-11-25 14:00: only crew's report\n  - red CI on bbbb222: e2e (the worker said its branch caused it)\n" +
-		"- Round 6, 2026-11-25 15:00: only crew's report\n  - red CI on cccc333: e2e\n\n" +
+		"- Round 5, 2026-11-25 14:00: only crew's report\n  - red CI on bbbb222: e2e (counts toward MAX_CI_FIXES)\n" +
+		"    - the worker said its branch caused it\n" +
+		"- Round 6, 2026-11-25 15:00: only crew's report\n  - red CI on cccc333: e2e (counts toward MAX_CI_FIXES)\n\n" +
 		text + "## Log\n- x\n"
 	if got, err := shownTask(task.Path); err != nil || got != want {
 		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
@@ -104,4 +106,33 @@ func TestShownTaskUnreadableRounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	shows("001-a.records.jsonl:1: not a record crew can read")
+}
+
+// A task whose rounds crew migrate recorded from their text shows each red CI
+// with its head and checks, and each conflict with its base commit. Only a CI
+// line marked ciNotTheBranch gave the worker's word, so only that red CI lists
+// one: an unmarked line meant either that the branch caused it or that the
+// worker hadn't said yet, and crew show claims neither.
+func TestShownTaskMigratedReports(t *testing.T) {
+	const text = "### Round 1 — 2026-10-02 11:40 (PR #7)\n\n- [x] CI failed on aaa1111: test, lint" + ciNotTheBranch + "\n\n" +
+		"### Round 2 — 2026-10-03 08:05 (PR #7)\n\n- [x] CI failed on bbb2222: test\n\n" +
+		"### Round 3 — 2026-10-03 09:00 (PR #7)\n\n- [ ] Conflicts with main at ccc3333\n\n"
+	task := learnTask(t, "---\nreview_rounds: 3\n---\n# A\n\n## Review rounds\n\n"+text+"## Log\n- x\n")
+	if _, cantRecord, err := migrateRounds(task); err != nil || cantRecord != nil {
+		t.Fatalf("migrateRounds: %v %q", err, cantRecord)
+	}
+	if _, err := migrateCICauses(task); err != nil {
+		t.Fatal(err)
+	}
+	want := "## Review rounds\nRecorded by crew:\n" +
+		"- Round 1, 2026-10-02 11:40: only crew's report\n" +
+		"  - red CI on aaa1111: test, lint (doesn't count toward MAX_CI_FIXES)\n" +
+		"    - the worker said its branch didn't cause it\n" +
+		"- Round 2, 2026-10-03 08:05: only crew's report\n" +
+		"  - red CI on bbb2222: test (counts toward MAX_CI_FIXES)\n" +
+		"- Round 3, 2026-10-03 09:00: only crew's report\n" +
+		"  - a conflict with main at ccc3333\n\n" + text + "## Log\n"
+	if got, err := shownTask(task.Path); err != nil || !strings.Contains(got, want) {
+		t.Errorf("shownTask =\n%s\nwant it to hold\n%s", got, want)
+	}
 }
