@@ -272,7 +272,7 @@ func TestMigrateRoundsWaitsForARoundItCantRead(t *testing.T) {
 		task   Task
 		rounds int
 		format string
-	}{{readable, 1, "10\n"}, {broken, 0, "10\n"}, {other, 1, "11\n"}} {
+	}{{readable, 1, "10\n"}, {broken, 0, "10\n"}, {other, 1, fmt.Sprintf("%d\n", ledgerFormat)}} {
 		if records, _ := c.task.readRecords(); len(records) != c.rounds {
 			t.Errorf("%s: %d rounds recorded, want %d", c.task.ID(), len(records), c.rounds)
 		}
@@ -349,10 +349,11 @@ func TestMigrateRoundsNamesARoundBeforeATaskFileStopsTheRun(t *testing.T) {
 	}
 }
 
-// migratedFromText takes the task's round records out, as if crew had written
-// its rounds before it recorded them, and has crew migrate record them again.
-// It fails the test unless the records crew migrate makes hold what the ones
-// crew made as it wrote the rounds did, at the same minute.
+// migratedFromText takes the task's round records and the worker's words on
+// red CI out, as if crew had written its rounds and marked their CI lines
+// before it recorded them, and has crew migrate record them again. It fails the
+// test unless the round records crew migrate makes hold what the ones crew made
+// as it wrote the rounds did, at the same minute.
 func (h *roundsHistory) migratedFromText(t *testing.T) {
 	t.Helper()
 	records, err := h.task.readRecords()
@@ -363,7 +364,7 @@ func (h *roundsHistory) migratedFromText(t *testing.T) {
 	if err := os.Remove(h.task.RecordsPath()); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.task.AddRecords(slices.DeleteFunc(records, func(r Record) bool { return r.Round() != nil })...); err != nil {
+	if err := h.task.AddRecords(slices.DeleteFunc(records, func(r Record) bool { return r.Round() != nil || r.CICause() != nil })...); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, h.Crew, "10\n", "projects", "p", "ledger-format")

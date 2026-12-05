@@ -6,9 +6,9 @@ package main
 import "strings"
 
 // ciNotTheBranch ends a round's CI line once the worker has found that its
-// branch didn't cause the red CI (crew ci-summary --not-the-branch). Such a
-// round doesn't count toward MAX_CI_FIXES. lead.md quotes it, for the lead
-// reading a task file.
+// branch didn't cause the red CI (crew ci-summary --not-the-branch, which
+// records the same word as a CICause first). Such a round doesn't count toward
+// MAX_CI_FIXES. lead.md quotes it, for the lead reading a task file.
 const ciNotTheBranch = " (the branch didn't cause it)"
 
 // ciLineHead is the head commit an item reports red CI on, when it's a line of
@@ -45,12 +45,12 @@ func (t Task) CIFixes() int {
 	return n
 }
 
-// RecordCICause marks the review round's CI line for head as not caused by the
+// MarkCILine marks the review round's CI line for head as not caused by the
 // branch, or takes the mark off when the branch caused it, so the worker's
 // latest account of that red CI is the one MAX_CI_FIXES counts. It reports
 // whether it changed the file: a head only an open question reports (past
 // MAX_CI_FIXES) has no round line to mark.
-func (t Task) RecordCICause(head string, branchCaused bool) (bool, error) {
+func (t Task) MarkCILine(head string, branchCaused bool) (bool, error) {
 	ls, err := t.read()
 	if err != nil {
 		return false, err

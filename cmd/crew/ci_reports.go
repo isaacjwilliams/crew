@@ -9,17 +9,17 @@ import (
 )
 
 // The line that reports red CI on a PR's head commit (its short SHA) in a
-// review round, which sends it to the worker. It's the only record of what was
-// sent: crew ci-fix writes it, crew ci-summary marks it (ciNotTheBranch), the
-// Task methods below read it back, and the worker ticks it, so the code and
-// the prompts must agree on its wording. Past MAX_CI_FIXES, red CI is a
-// question for the user instead, whose record names the head.
+// review round, which sends it to the worker. crew ci-fix writes it beside the
+// round's record, crew ci-summary marks it (ciNotTheBranch) as it records the
+// worker's word, the Task methods below read it back, and the worker ticks it,
+// so the code and the prompts must agree on its wording. Past MAX_CI_FIXES,
+// red CI is a question for the user instead, whose record names the head.
 const ciFailedOn = "CI failed on " // - [ ] CI failed on <sha>: <check>, <check>
 
 // The line that reports a PR's conflict with its base branch, at a commit of
-// the base (its short SHA), in a review round that sends it to the worker. Like
-// the CI lines, it's the only record: crew catch-up writes it, ConflictReported
-// reads it back, and the worker ticks it once it has merged the base in.
+// the base (its short SHA), in a review round that sends it to the worker. crew
+// catch-up writes it beside the round's record, ConflictReported reads it back,
+// and the worker ticks it once it has merged the base in.
 const conflictsWith = "Conflicts with " // - [ ] Conflicts with <base> at <sha>
 
 // ciHead is the head commit an item's text reports red CI on, when it's of

@@ -241,9 +241,9 @@ MAX_CI_FIXES (used by workers)`,
 // as the worker's account of the red CI the task file reports on commit SHA: why
 // it was red, and what was done. Each commit gets a comment of its own: when
 // this GitHub account's comment for SHA is there already, it is edited to FILE.
-// --not-the-branch says the branch didn't cause it, which the round's CI line
-// then records, so that round doesn't count toward MAX_CI_FIXES; without it,
-// the round counts.
+// --not-the-branch says the branch didn't cause it, so that round doesn't count
+// toward MAX_CI_FIXES; without it, the round counts. crew records the worker's
+// word (CICause) and marks the round's CI line with it (MarkCILine).
 func cmdCISummary(c *Crew, args []string) error {
 	if err := c.tools.need("gh"); err != nil {
 		return err
@@ -264,6 +264,11 @@ func cmdCISummary(c *Crew, args []string) error {
 	t, err := c.resolveTask(args[0])
 	if err != nil {
 		return err
+	}
+	// Before crew migrate, the worker's word has no record to go in: refuse
+	// before posting, so the worker runs it again once crew migrate has run.
+	if err := checkLedgerFormat(t.projectDir()); err != nil {
+		return fail("%v", err)
 	}
 	head := shortSHA(args[1])
 	text, err := textForGitHub(args[2])
@@ -297,16 +302,25 @@ func cmdCISummary(c *Crew, args []string) error {
 	} else {
 		fmt.Printf("posted the CI summary for %s on PR #%s\n", head, num)
 	}
-	// The round's line records what the worker found, for crew ci-fix's count.
-	// If this fails after the post, running the command again edits the same
-	// comment and records it then.
+	// What the worker found goes in its record, then on the round's line, which
+	// crew ci-fix counts from. Each is written only when it doesn't say so
+	// already, and the ledger is committed even when neither is, so if a write
+	// fails after the post, or the run stops, running the command again edits
+	// the same comment and writes and commits what's missing.
 	if err := c.lock(); err != nil {
 		return err
 	}
-	if changed, err := t.RecordCICause(head, branchCaused); err != nil || !changed {
+	recorded, err := t.recordCICause(head, branchCaused)
+	if err != nil {
+		return fail("can't record what %s's worker found: %v", t.ID(), err)
+	}
+	marked, err := t.MarkCILine(head, branchCaused)
+	if err != nil {
 		return err
 	}
-	t.Touch()
+	if recorded || marked {
+		t.Touch()
+	}
 	c.commit("ci-summary " + p.Name + "/" + t.ID())
 	return nil
 }

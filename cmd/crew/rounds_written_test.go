@@ -55,6 +55,7 @@ func TestWhatCrewDecidesFromTheRoundsItWrites(t *testing.T) {
 
 				h.checksCIFixAndCatchUp(t)
 				recordsMatchTheText(t, h.task)
+				recordsAgreeWithTheLines(t, h.task)
 				h.checksTheMergedTask(t)
 			})
 		})
