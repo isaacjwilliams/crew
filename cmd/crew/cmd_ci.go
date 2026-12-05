@@ -9,6 +9,7 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -241,9 +242,9 @@ MAX_CI_FIXES (used by workers)`,
 // as the worker's account of the red CI the task file reports on commit SHA: why
 // it was red, and what was done. Each commit gets a comment of its own: when
 // this GitHub account's comment for SHA is there already, it is edited to FILE.
-// --not-the-branch says the branch didn't cause it, which the round's CI line
-// then records, so that round doesn't count toward MAX_CI_FIXES; without it,
-// the round counts.
+// --not-the-branch says the branch didn't cause it, so that round doesn't count
+// toward MAX_CI_FIXES; without it, the round counts. crew records the worker's
+// word (CICause) and marks the round's CI line with it (MarkCILine).
 func cmdCISummary(c *Crew, args []string) error {
 	if err := c.tools.need("gh"); err != nil {
 		return err
@@ -297,16 +298,30 @@ func cmdCISummary(c *Crew, args []string) error {
 	} else {
 		fmt.Printf("posted the CI summary for %s on PR #%s\n", head, num)
 	}
-	// The round's line records what the worker found, for crew ci-fix's count.
-	// If this fails after the post, running the command again edits the same
-	// comment and records it then.
+	// What the worker found goes in its record, then on the round's line, which
+	// crew ci-fix counts from. Each is written only when it doesn't say so
+	// already, so if a write fails after the post, or the run stops, running the
+	// command again edits the same comment and writes what's missing. Before
+	// crew migrate, only the line can take it; that case goes once crew ci-fix
+	// counts from the records and the line is no longer marked.
 	if err := c.lock(); err != nil {
 		return err
 	}
-	if changed, err := t.RecordCICause(head, branchCaused); err != nil || !changed {
+	recorded, err := t.recordCICause(head, branchCaused)
+	unmigrated := errors.Is(err, errNotMigrated)
+	if err != nil && !unmigrated {
+		return fail("can't record what %s's worker found: %v", t.ID(), err)
+	}
+	marked, err := t.MarkCILine(head, branchCaused)
+	if err != nil {
 		return err
 	}
-	t.Touch()
-	c.commit("ci-summary " + p.Name + "/" + t.ID())
+	if unmigrated {
+		c.warn("%s's ledger isn't migrated yet, so only the round's line says what the worker found; crew migrate records it from there", p.Name)
+	}
+	if recorded || marked {
+		t.Touch()
+		c.commit("ci-summary " + p.Name + "/" + t.ID())
+	}
 	return nil
 }

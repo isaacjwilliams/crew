@@ -39,13 +39,13 @@ func TestCIFixes(t *testing.T) {
 	}
 }
 
-func TestRecordCICause(t *testing.T) {
+func TestMarkCILine(t *testing.T) {
 	task := Task{docWith(t, reportsTask)}
 	record := func(head string, branchCaused, wantChanged bool, wantFixes int) {
 		t.Helper()
-		changed, err := task.RecordCICause(head, branchCaused)
+		changed, err := task.MarkCILine(head, branchCaused)
 		if err != nil || changed != wantChanged || task.CIFixes() != wantFixes {
-			t.Errorf("RecordCICause(%s, %v) = %v, %v with CIFixes %d; want %v with CIFixes %d", head, branchCaused, changed, err, task.CIFixes(), wantChanged, wantFixes)
+			t.Errorf("MarkCILine(%s, %v) = %v, %v with CIFixes %d; want %v with CIFixes %d", head, branchCaused, changed, err, task.CIFixes(), wantChanged, wantFixes)
 		}
 	}
 	record("bbb2222", false, true, 0)
