@@ -95,7 +95,7 @@ func cmdCatchUp(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	_, finished, err := c.finishRounds(p, t)
+	records, finished, err := c.finishRounds(p, t)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -109,7 +109,7 @@ func cmdCatchUp(c *Crew, args []string) error {
 		return nothingToDo("%s is %s, and its conflicts are its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
 	}
 	conflict := BaseConflict{Base: base, At: shortSHA(sha)}
-	if t.ConflictReported(conflict.At) {
+	if conflictReported(records, conflict.At) {
 		return nothingToDo("the conflict with %s at %s is reported already", conflict.Base, conflict.At)
 	}
 	added, err := t.addRound("crew catch-up", Round{PR: num, Conflict: conflict})

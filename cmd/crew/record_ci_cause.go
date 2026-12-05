@@ -6,8 +6,7 @@ import "errors"
 // a head, in a review round or in the question past MAX_CI_FIXES: whether its
 // branch caused it. crew ci-summary writes it, with --not-the-branch when the
 // branch didn't, and crew migrate wrote one for each round line that ended
-// ciNotTheBranch. The latest one for a head counts. crew ci-fix still counts
-// from the round lines' mark (CIFixes), which crew ci-summary writes after it.
+// ciNotTheBranch. The latest one for a head counts (ciFixes).
 type CICause struct {
 	Head         string `json:"head"` // short SHA, as the round and the question name it
 	BranchCaused bool   `json:"branch_caused"`

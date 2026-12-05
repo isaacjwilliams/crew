@@ -118,7 +118,7 @@ by crew tick)`,
 // crew ci-fix TASK: when CI went red on the head of a task's open PR after its
 // worker handed the PR over, sends the worker the failure as a review round,
 // once for each head commit. After MAX_CI_FIXES rounds the branch caused
-// (Task.CIFixes), it asks the user instead. Exits 3 when there's nothing to do.
+// (ciFixes), it asks the user instead. Exits 3 when there's nothing to do.
 func cmdCIFix(c *Crew, args []string) error {
 	if err := c.tools.need("gh"); err != nil {
 		return err
@@ -171,7 +171,7 @@ func cmdCIFix(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	_, finished, err := c.finishRounds(p, t)
+	records, finished, err := c.finishRounds(p, t)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -184,14 +184,11 @@ func cmdCIFix(c *Crew, args []string) error {
 	case st != PROpen:
 		return nothingToDo("%s is %s, and its CI is its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
 	}
-	switch reported, err := t.CIReported(head); {
-	case err != nil:
-		return fail("can't tell whether %s reports the red CI on %s already: %v", t.ID(), head, err)
-	case reported:
+	if ciReported(records, head) {
 		return nothingToDo("the red CI on %s is reported already", head)
 	}
 	checks := strings.Join(failed, ", ")
-	if fixes := t.CIFixes(); fixes < maxFixes {
+	if fixes := ciFixes(records); fixes < maxFixes {
 		added, err := t.addRound("crew ci-fix", Round{PR: t.PRNumber(), RedCI: RedCI{Head: head, Checks: failed}})
 		if err != nil {
 			return fail("%v", err)
@@ -230,20 +227,20 @@ func init() {
 		order:   260,
 		usage:   `crew ci-summary [--not-the-branch] TASK SHA FILE`,
 		text: `Post FILE on the task's PR as why CI was red on
-commit SHA, which the task reports, or edit the
-one there; --not-the-branch: the branch didn't
-cause it, so its round doesn't count toward
+commit SHA, which crew reported, or edit the one
+there; --not-the-branch: the branch didn't cause
+it, so its round doesn't count toward
 MAX_CI_FIXES (used by workers)`,
 	})
 }
 
 // crew ci-summary [--not-the-branch] TASK SHA FILE: posts FILE on the task's PR
-// as the worker's account of the red CI the task file reports on commit SHA: why
-// it was red, and what was done. Each commit gets a comment of its own: when
-// this GitHub account's comment for SHA is there already, it is edited to FILE.
+// as the worker's account of the red CI crew reported on commit SHA: why it was
+// red, and what was done. Each commit gets a comment of its own: when this
+// GitHub account's comment for SHA is there already, it is edited to FILE.
 // --not-the-branch says the branch didn't cause it, so that round doesn't count
 // toward MAX_CI_FIXES; without it, the round counts. crew records the worker's
-// word (CICause) and marks the round's CI line with it (MarkCILine).
+// word (CICause), and its latest word on a head is the one that counts.
 func cmdCISummary(c *Crew, args []string) error {
 	if err := c.tools.need("gh"); err != nil {
 		return err
@@ -278,11 +275,11 @@ func cmdCISummary(c *Crew, args []string) error {
 	if t.PR() == "" {
 		return fail("task has no PR")
 	}
-	switch reported, err := t.CIReported(head); {
+	switch records, err := t.Records(); {
 	case err != nil:
-		return fail("can't tell whether %s reports red CI on %s: %v", t.ID(), head, err)
-	case !reported:
-		return fail("%s reports no red CI on %s (no '%s' line or red CI question names it)", t.ID(), head, strings.TrimSpace(ciFailedOn))
+		return fail("can't tell whether crew reported red CI on %s for %s: %v", head, t.ID(), err)
+	case !ciReported(records, head):
+		return fail("crew reported no red CI on %s for %s, in a review round or a question", head, t.ID())
 	}
 	p, err := c.loadProject(t.Project())
 	if err != nil {
@@ -302,11 +299,10 @@ func cmdCISummary(c *Crew, args []string) error {
 	} else {
 		fmt.Printf("posted the CI summary for %s on PR #%s\n", head, num)
 	}
-	// What the worker found goes in its record, then on the round's line, which
-	// crew ci-fix counts from. Each is written only when it doesn't say so
-	// already, and the ledger is committed even when neither is, so if a write
-	// fails after the post, or the run stops, running the command again edits
-	// the same comment and writes and commits what's missing.
+	// What the worker found is recorded only when its latest word doesn't say
+	// so already, and the ledger is committed even when it does, so if the
+	// write fails after the post, or the run stops, running the command again
+	// edits the same comment and records and commits what's missing.
 	if err := c.lock(); err != nil {
 		return err
 	}
@@ -314,11 +310,7 @@ func cmdCISummary(c *Crew, args []string) error {
 	if err != nil {
 		return fail("can't record what %s's worker found: %v", t.ID(), err)
 	}
-	marked, err := t.MarkCILine(head, branchCaused)
-	if err != nil {
-		return err
-	}
-	if recorded || marked {
+	if recorded {
 		t.Touch()
 	}
 	c.commit("ci-summary " + p.Name + "/" + t.ID())

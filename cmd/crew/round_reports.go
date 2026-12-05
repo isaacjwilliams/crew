@@ -1,91 +1,50 @@
 package main
 
 // What crew reads back from its own reports in a task's review rounds: the red
-// CI it sent and the worker's word on its cause, and the conflicts it sent.
+// CI it sent, with the worker's word on its cause, and the conflicts it sent.
+// It reads them from the records alone (Round, CICause, Question): the rounds'
+// text is the worker's to read and tick, and decides nothing.
 
-import "strings"
+import "slices"
 
-// ciNotTheBranch ends a round's CI line once the worker has found that its
-// branch didn't cause the red CI (crew ci-summary --not-the-branch, which
-// records the same word as a CICause first). Such a round doesn't count toward
-// MAX_CI_FIXES. lead.md quotes it, for the lead reading a task file.
-const ciNotTheBranch = " (the branch didn't cause it)"
-
-// ciLineHead is the head commit an item reports red CI on, when it's a line of
-// that kind, checked or not.
-func ciLineHead(l, kind string) (string, bool) {
-	item, ok := checklistItem(l)
-	if !ok {
-		return "", false
-	}
-	return ciHead(item, kind)
-}
-
-// CIFailures is the head commits the task's review rounds reported red CI on,
-// oldest first: one for each time its worker was sent a red build to fix.
-func (t Task) CIFailures() []string {
-	var heads []string
-	for _, l := range strings.Split(t.Section("## Review rounds"), "\n") {
-		if head, ok := ciLineHead(l, ciFailedOn); ok {
-			heads = append(heads, head)
+// redCIRounds are the rounds that sent the worker red CI, in the order
+// recorded: one for each time it was sent a red build to fix.
+func redCIRounds(records []Record) []*Round {
+	var rounds []*Round
+	for _, r := range records {
+		if round := r.Round(); round != nil && !round.RedCI.IsZero() {
+			rounds = append(rounds, round)
 		}
 	}
-	return heads
+	return rounds
 }
 
-// CIFixes counts the CI rounds that count toward MAX_CI_FIXES: every one but
-// those the worker found its branch didn't cause (ciNotTheBranch).
-func (t Task) CIFixes() int {
-	n := 0
-	for _, l := range strings.Split(t.Section("## Review rounds"), "\n") {
-		if _, ok := ciLineHead(l, ciFailedOn); ok && !strings.HasSuffix(l, ciNotTheBranch) {
+// ciFixes counts the rounds of red CI that count toward MAX_CI_FIXES: every
+// one but those whose head the worker said last its branch didn't cause.
+func ciFixes(records []Record) int {
+	causes, n := ciCauses(records), 0
+	for _, round := range redCIRounds(records) {
+		// A head the worker said nothing on yet counts.
+		if caused, said := causes[round.RedCI.Head]; caused || !said {
 			n++
 		}
 	}
 	return n
 }
 
-// MarkCILine marks the review round's CI line for head as not caused by the
-// branch, or takes the mark off when the branch caused it, so the worker's
-// latest account of that red CI is the one MAX_CI_FIXES counts. It reports
-// whether it changed the file: a head only an open question reports (past
-// MAX_CI_FIXES) has no round line to mark.
-func (t Task) MarkCILine(head string, branchCaused bool) (bool, error) {
-	ls, err := t.read()
-	if err != nil {
-		return false, err
-	}
-	changed, inRounds := false, false
-	for i, l := range ls {
-		if strings.HasPrefix(l, "## ") {
-			inRounds = l == "## Review rounds"
-		}
-		if h, ok := ciLineHead(l, ciFailedOn); !inRounds || !ok || h != head {
-			continue
-		}
-		// The line may carry the mark already, from an earlier account.
-		marked := strings.TrimSuffix(l, ciNotTheBranch)
-		if !branchCaused {
-			marked += ciNotTheBranch
-		}
-		changed = changed || marked != l
-		ls[i] = marked
-	}
-	if !changed {
-		return false, nil
-	}
-	return true, t.writeLines(ls)
+// ciReported: red CI on head was sent to the worker in a review round, or put
+// to the user as a question past MAX_CI_FIXES, whether it's open or settled.
+func ciReported(records []Record, head string) bool {
+	inRound := slices.ContainsFunc(redCIRounds(records), func(round *Round) bool { return round.RedCI.Head == head })
+	asked := slices.ContainsFunc(ofKind(items(records, kindQuestion), QuestionRedCI), func(q Item) bool { return q.Question().Head == head })
+	return inRound || asked
 }
 
-// ConflictReported: a review round sent the worker the PR's conflict with
-// its base at the base commit sha.
-func (t Task) ConflictReported(sha string) bool {
-	for _, l := range strings.Split(t.Section("## Review rounds"), "\n") {
-		item, _ := checklistItem(l)
-		rest, ok := strings.CutPrefix(item, conflictsWith)
-		if _, at, _ := strings.Cut(rest, " at "); ok && at == sha {
-			return true
-		}
-	}
-	return false
+// conflictReported: a review round sent the worker the PR's conflict with its
+// base at the base's commit at.
+func conflictReported(records []Record, at string) bool {
+	return slices.ContainsFunc(records, func(r Record) bool {
+		round := r.Round()
+		return round != nil && round.Conflict.At == at
+	})
 }

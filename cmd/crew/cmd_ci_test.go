@@ -66,147 +66,70 @@ func wordsOnRedCI(t *testing.T, task Task) map[string]bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reported := map[string]bool{}
-	for _, r := range records {
-		if round := r.Round(); round != nil && round.RedCI.Head != "" {
-			reported[round.RedCI.Head] = true
-		}
-		if q := r.Question(); q != nil && q.Kind == QuestionRedCI {
-			reported[q.Head] = true
-		}
-	}
 	words := ciCauses(records)
 	for head := range words {
-		if !reported[head] {
+		if !ciReported(records, head) {
 			t.Errorf("the records hold a word on %s, and report no red CI on it", head)
 		}
 	}
 	return words
 }
 
-// ciFixesFromRecords counts the task's rounds of red CI that count toward
-// MAX_CI_FIXES, as its records give them: those whose head the worker hasn't
-// said its branch didn't cause.
-func ciFixesFromRecords(t *testing.T, task Task) int {
-	t.Helper()
-	records, err := task.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	causes, n := ciCauses(records), 0
-	for _, r := range records {
-		if round := r.Round(); round != nil && round.RedCI.Head != "" {
-			if caused, given := causes[round.RedCI.Head]; caused || !given {
-				n++
-			}
-		}
-	}
-	return n
-}
-
-// lineWords is the word each of the task's rounds' CI lines gives on its
-// head: true unless the line says the branch didn't cause it.
-func lineWords(task Task) map[string]bool {
-	words := map[string]bool{}
-	for _, l := range strings.Split(task.Section("## Review rounds"), "\n") {
-		if head, ok := ciLineHead(l, ciFailedOn); ok {
-			words[head] = !strings.HasSuffix(l, ciNotTheBranch)
-		}
-	}
-	return words
-}
-
-// recordsAgreeWithTheLines fails the test unless the records' latest word on
-// each head a CI line reports is the one the line ends with, each head marked
-// not caused by the branch has its word recorded, and crew ci-fix's count
-// comes out the same from the records as from the lines.
-func recordsAgreeWithTheLines(t *testing.T, task Task) {
-	t.Helper()
-	recorded := wordsOnRedCI(t, task)
-	for head, caused := range lineWords(task) {
-		if word, given := recorded[head]; given && word != caused || !given && !caused {
-			t.Errorf("the line on %s says the branch caused it: %v; the records' word is %v (given: %v)", head, caused, word, given)
-		}
-	}
-	if fromRecords := ciFixesFromRecords(t, task); fromRecords != task.CIFixes() {
-		t.Errorf("crew ci-fix counts %d rounds from the records and %d from the lines", fromRecords, task.CIFixes())
-	}
-}
-
-// crew ci-summary records each word the worker gives on red CI, with or
-// without --not-the-branch, on red CI a round reported and on a head only the
-// question past MAX_CI_FIXES reports; the latest word on a head counts.
-func TestCISummaryRecordsTheWorkersWord(t *testing.T) {
+// crew ci-summary records each word the worker gives on red CI, on heads
+// rounds sent and on one only the question past MAX_CI_FIXES names. crew
+// ci-fix counts from the latest word on each head: a round whose red CI the
+// branch didn't cause doesn't count, until the worker says it did after all.
+func TestCIFixCountsFromTheWorkersLatestWord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t) // MAX_CI_FIXES=1
 		summary := ciSummaryFile(t)
 		h.ciFails("aaaa111", "test")
 		h.round(t, "ci-fix", testTask)
-
 		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "aaaa111", summary)
-		if got := wordsOnRedCI(t, h.task); !maps.Equal(got, map[string]bool{"aaaa111": false}) {
-			t.Errorf("after --not-the-branch, the words are %v", got)
-		}
-		time.Sleep(time.Minute)
-		h.mustRun(t, "ci-summary", testTask, "aaaa111", summary)
-		if got := wordsOnRedCI(t, h.task); !maps.Equal(got, map[string]bool{"aaaa111": true}) {
-			t.Errorf("after the worker said its branch caused it, the words are %v", got)
-		}
 
 		time.Sleep(time.Minute)
 		h.ciFails("bbbb222", "lint")
-		if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "recorded under Open questions") {
-			t.Fatalf("past MAX_CI_FIXES, crew ci-fix said %q", said)
-		}
+		h.round(t, "ci-fix", testTask) // aaaa111's round doesn't count
 		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "bbbb222", summary)
-		if got, want := wordsOnRedCI(t, h.task), map[string]bool{"aaaa111": true, "bbbb222": false}; !maps.Equal(got, want) {
-			t.Errorf("after a word on the question's head, the words are %v, want %v", got, want)
+
+		time.Sleep(time.Minute)
+		h.mustRun(t, "ci-summary", testTask, "aaaa111", summary)
+		h.ciFails("cccc333", "e2e")
+		if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "CI is still red on cccc333 after 1 CI rounds the branch caused (MAX_CI_FIXES=1)") {
+			t.Fatalf("once the worker said its branch caused aaaa111, crew ci-fix said %q", said)
 		}
-		recordsAgreeWithTheLines(t, h.task)
+
+		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "cccc333", summary)
+		if got, want := wordsOnRedCI(t, h.task), map[string]bool{"aaaa111": true, "bbbb222": false, "cccc333": false}; !maps.Equal(got, want) {
+			t.Errorf("the words are %v, want %v", got, want)
+		}
 	})
 }
 
-// A crew ci-summary whose writes to the ledger fail or stop at any one of
-// them, run again, leaves the records' word on the head the same as its
-// line's, and crew ci-fix's count the same from either.
-func TestCISummaryRunAgainKeepsTheRecordsAndTheLineInStep(t *testing.T) {
+// A crew ci-summary whose record doesn't land after it posted, run again,
+// edits the comment it posted and records the worker's word.
+func TestCISummaryRunAgainRecordsTheWord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		history := func(t *testing.T) *roundsHistory {
-			h := newRoundsHistory(t)
-			h.ciFails("aaaa111", "test")
-			h.round(t, "ci-fix", testTask)
-			h.mustRun(t, "ci-summary", testTask, "aaaa111", ciSummaryFile(t))
-			return h
-		}
+		h := newRoundsHistory(t)
+		h.ciFails("aaaa111", "test")
+		h.round(t, "ci-fix", testTask)
+		comments := len(h.fakes.gh.Comments)
 		args := []string{"ci-summary", "--not-the-branch", testTask, "aaaa111", ciSummaryFile(t)}
-		_, writes := history(t).stopAt(t, 0, args...)
-		if writes < 2 {
-			t.Fatalf("crew ci-summary wrote to the ledger %d times, want its record and its line", writes)
+		h.failToWrite(t, args...)
+		h.mustRun(t, args...)
+		if n := len(h.fakes.gh.Comments) - comments; n != 1 {
+			t.Errorf("crew ci-summary, run twice, posted %d comments, want 1", n)
 		}
-		for write := 1; write <= writes; write++ {
-			for _, c := range []struct {
-				name  string
-				stops func(int, string) bool
-			}{
-				{"fails", func(n int, _ string) bool { return n == write }},
-				{"stops", func(n int, _ string) bool { return n >= write }},
-			} {
-				h := history(t)
-				h.stopWhen(t, c.stops, args...)
-				h.mustRun(t, args...)
-				if got := lineWords(h.task)["aaaa111"]; got {
-					t.Errorf("when write %d %s and it ran again, the line isn't marked", write, c.name)
-				}
-				recordsAgreeWithTheLines(t, h.task)
-			}
+		if got := wordsOnRedCI(t, h.task); !maps.Equal(got, map[string]bool{"aaaa111": false}) {
+			t.Errorf("the words are %v, want aaaa111's", got)
 		}
 	})
 }
 
 // In a home upgraded to this crew whose ledger isn't migrated yet, crew
 // ci-summary refuses before it posts or writes anything, and the same command
-// once crew migrate has run records the worker's word and marks the line, so
-// crew ci-fix counts it.
+// once crew migrate has run records the worker's word, which crew ci-fix
+// counts from.
 func TestCISummaryBeforeMigrateRefusesUntilItHasRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
@@ -227,7 +150,6 @@ func TestCISummaryBeforeMigrateRefusesUntilItHasRun(t *testing.T) {
 		if got := wordsOnRedCI(t, h.task); !maps.Equal(got, map[string]bool{"aaaa111": false}) {
 			t.Errorf("after crew migrate, the words are %v", got)
 		}
-		recordsAgreeWithTheLines(t, h.task)
 		// With MAX_CI_FIXES at 1, the next red CI is a round only if the word
 		// counts: aaaa111 isn't the branch's.
 		h.ciFails("bbbb222", "test")

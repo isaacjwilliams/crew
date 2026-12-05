@@ -351,9 +351,11 @@ func TestMigrateRoundsNamesARoundBeforeATaskFileStopsTheRun(t *testing.T) {
 
 // migratedFromText takes the task's round records and the worker's words on
 // red CI out, as if crew had written its rounds and marked their CI lines
-// before it recorded them, and has crew migrate record them again. It fails the
-// test unless the round records crew migrate makes hold what the ones crew made
-// as it wrote the rounds did, at the same minute.
+// before it recorded them, and has crew migrate record them again. It marks
+// the CI lines as crew did then: one whose head the worker said last its branch
+// didn't cause ends with ciNotTheBranch. It fails the test unless the round
+// records crew migrate makes hold what the ones crew made as it wrote the
+// rounds did, at the same minute.
 func (h *roundsHistory) migratedFromText(t *testing.T) {
 	t.Helper()
 	records, err := h.task.readRecords()
@@ -361,6 +363,17 @@ func (h *roundsHistory) migratedFromText(t *testing.T) {
 		t.Fatal(err)
 	}
 	written := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return r.Round() == nil })
+	lines := strings.Split(h.task.Section("## Review rounds"), "\n")
+	causes := ciCauses(records)
+	for i, l := range lines {
+		head, ok := ciLineHead(l, ciFailedOn)
+		if caused, said := causes[head]; ok && said && !caused {
+			lines[i] = l + ciNotTheBranch
+		}
+	}
+	if err := h.task.ReplaceSection("## Review rounds", strings.Join(lines, "\n")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(h.task.RecordsPath()); err != nil {
 		t.Fatal(err)
 	}

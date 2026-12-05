@@ -1140,10 +1140,11 @@ func answers(t *testing.T, task Task) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reported, err := task.CIReported("ccc3333")
+	records, err := task.Records()
 	if err != nil {
 		t.Fatal(err)
 	}
+	reported := ciReported(records, "ccc3333")
 	stats, err := statsOf(task, history{})
 	if err != nil {
 		t.Fatal(err)

@@ -110,10 +110,11 @@ func withRounds(t Task, ls []string) []string {
 	if unread != nil {
 		return withRecordedAbove(ls, roundsHeading, []string{"crew can't read the review rounds it recorded: " + unread.Error()})
 	}
+	causes := ciCauses(records)
 	var shown []string
 	for _, r := range records {
 		if round := r.Round(); round != nil {
-			shown = append(shown, round.shownLines(r.At)...)
+			shown = append(shown, round.shownLines(r.At, causes)...)
 		}
 	}
 	if len(shown) > 0 {
@@ -126,16 +127,26 @@ func withRounds(t Task, ls []string) []string {
 
 // shownLines are the round as crew show lists it, recorded at time at: its
 // number and time, whether it holds the user's feedback or only crew's report,
-// and under it what it holds, each comment with its text quoted. It's a summary
-// for reading, so unlike the round's text (text), it has no checkboxes or links.
-func (r *Round) shownLines(at time.Time) []string {
+// and under it what it holds, each comment with its text quoted. Its red CI
+// says what the worker's latest word on that head is, from causes (ciCauses),
+// since that decides whether the round counts toward MAX_CI_FIXES. It's a
+// summary for reading, so unlike the round's text (text), it has no checkboxes
+// or links.
+func (r *Round) shownLines(at time.Time, causes map[string]bool) []string {
 	holds := "only crew's report"
 	if r.Feedback() {
 		holds = "the user's feedback"
 	}
 	out := []string{fmt.Sprintf("- Round %d, %s: %s", r.Number, at.Local().Format(logTime), holds)}
 	if !r.RedCI.IsZero() {
-		out = append(out, fmt.Sprintf("  - red CI on %s: %s", r.RedCI.Head, strings.Join(r.RedCI.Checks, ", ")))
+		line := fmt.Sprintf("  - red CI on %s: %s", r.RedCI.Head, strings.Join(r.RedCI.Checks, ", "))
+		switch caused, said := causes[r.RedCI.Head]; {
+		case said && caused:
+			line += " (the worker said its branch caused it)"
+		case said:
+			line += " (the worker said its branch didn't cause it)"
+		}
+		out = append(out, line)
 	}
 	if !r.Conflict.IsZero() {
 		out = append(out, fmt.Sprintf("  - a conflict with %s at %s", r.Conflict.Base, r.Conflict.At))
