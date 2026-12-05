@@ -23,14 +23,23 @@ func (c *CICause) check() error {
 	return nil
 }
 
-// ciCauses are the worker's latest word on each head it gave one for: true
-// when it said its branch caused the red CI.
-func ciCauses(records []Record) map[string]bool {
-	causes := map[string]bool{}
+// ciWords are the worker's words on each head it gave any for, oldest first:
+// true when it said its branch caused the red CI.
+func ciWords(records []Record) map[string][]bool {
+	words := map[string][]bool{}
 	for _, r := range records {
 		if c := r.CICause(); c != nil {
-			causes[c.Head] = c.BranchCaused
+			words[c.Head] = append(words[c.Head], c.BranchCaused)
 		}
+	}
+	return words
+}
+
+// ciCauses are the worker's latest word on each head it gave one for.
+func ciCauses(records []Record) map[string]bool {
+	causes := map[string]bool{}
+	for head, words := range ciWords(records) {
+		causes[head] = words[len(words)-1]
 	}
 	return causes
 }
