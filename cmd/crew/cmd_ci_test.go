@@ -66,11 +66,12 @@ func wordsOnRedCI(t *testing.T, task Task) map[string]bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	words := ciCauses(records)
-	for head := range words {
+	words := map[string]bool{}
+	for head, w := range ciWordsByHead(records) {
 		if !ciReported(records, head) {
 			t.Errorf("the records hold a word on %s, and report no red CI on it", head)
 		}
+		words[head], _ = w.latest()
 	}
 	return words
 }

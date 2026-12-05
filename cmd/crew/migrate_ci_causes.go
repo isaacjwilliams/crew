@@ -28,7 +28,7 @@ func migrateCICauses(t Task) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	causes := ciCauses(records)
+	words := ciWordsByHead(records)
 	var added []Record
 	for _, l := range strings.Split(section(lines, "## Review rounds"), "\n") {
 		head, ok := ciLineHead(l, ciFailedOn)
@@ -36,17 +36,15 @@ func migrateCICauses(t Task) (int, error) {
 			continue
 		}
 		caused := !strings.HasSuffix(l, ciNotTheBranch)
-		word, given := causes[head]
-		if !given {
-			word = true // no word counts as the branch causing it
-		}
-		if word == caused {
+		// Record the line's word unless crew counts the head that way already:
+		// with no word, as one the branch caused.
+		if words[head].countsTowardCIFixes() == caused {
 			continue
 		}
 		r := newRecord("crew migrate", records)
 		r.Payload = &CICause{Head: head, BranchCaused: caused}
 		records, added = append(records, r), append(added, r)
-		causes[head] = caused
+		words[head] = append(words[head], caused)
 	}
 	if len(added) == 0 {
 		return 0, nil

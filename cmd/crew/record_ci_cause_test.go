@@ -14,9 +14,9 @@ func TestCICauseRecordRefusals(t *testing.T) {
 	})
 }
 
-// The worker's latest word on a head is the one that counts, whatever it said
-// about other heads in between.
-func TestCICausesAreTheLatestWordOnEachHead(t *testing.T) {
+// The worker's words on each head are in the order it gave them, whatever it
+// said about other heads in between.
+func TestCIWordsByHeadKeepsEachHeadsWordsInOrder(t *testing.T) {
 	cause := func(head string, branchCaused bool) Record {
 		return Record{Payload: &CICause{Head: head, BranchCaused: branchCaused}}
 	}
@@ -26,9 +26,9 @@ func TestCICausesAreTheLatestWordOnEachHead(t *testing.T) {
 		cause("bbb2222", false),
 		cause("aaa1111", true),
 	}
-	want := map[string]bool{"aaa1111": true, "bbb2222": false}
-	if got := ciCauses(records); !maps.Equal(got, want) {
-		t.Errorf("ciCauses = %v, want %v", got, want)
+	want := map[string]CIWords{"aaa1111": {false, true}, "bbb2222": {false}}
+	if got := ciWordsByHead(records); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("ciWordsByHead = %v, want %v", got, want)
 	}
 }
 
@@ -50,7 +50,7 @@ func TestRecordCICauseRecordsOnlyAChangedWord(t *testing.T) {
 		t.Errorf("recordCICause recorded %v, want %v", recorded, want)
 	}
 	records, _ := task.Records()
-	if got := ciCauses(records); !maps.Equal(got, map[string]bool{"aaa1111": false}) {
-		t.Errorf("the latest word is %v, want that the branch didn't cause it", got)
+	if got, want := ciWordsByHead(records)["aaa1111"], (CIWords{false, true, false}); !slices.Equal(got, want) {
+		t.Errorf("the words on aaa1111 are %v, want %v", got, want)
 	}
 }

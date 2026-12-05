@@ -38,20 +38,20 @@ func ciWordsByHead(records []Record) map[string]CIWords {
 	return words
 }
 
-// ciCauses are the worker's latest word on each head it gave one for.
-func ciCauses(records []Record) map[string]bool {
-	causes := map[string]bool{}
-	for head, words := range ciWordsByHead(records) {
-		causes[head] = words[len(words)-1]
+// latest is the worker's latest word, and whether it said any.
+func (w CIWords) latest() (caused, said bool) {
+	if len(w) == 0 {
+		return false, false
 	}
-	return causes
+	return w[len(w)-1], true
 }
 
 // countsTowardCIFixes says whether a round of red CI on which the worker gave
 // these words counts toward MAX_CI_FIXES. It counts until the worker's latest
 // word is that its branch didn't cause it.
 func (w CIWords) countsTowardCIFixes() bool {
-	return len(w) == 0 || w[len(w)-1]
+	caused, said := w.latest()
+	return caused || !said
 }
 
 // shownLines are the words as crew show lists them under the red CI, one to a
@@ -80,7 +80,7 @@ func (t Task) recordCICause(head string, branchCaused bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if caused, given := ciCauses(records)[head]; given && caused == branchCaused {
+	if caused, said := ciWordsByHead(records)[head].latest(); said && caused == branchCaused {
 		return false, nil
 	}
 	r := newRecord("crew ci-summary", records)

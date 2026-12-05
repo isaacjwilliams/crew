@@ -364,10 +364,10 @@ func (h *roundsHistory) migratedFromText(t *testing.T) {
 	}
 	written := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return r.Round() == nil })
 	lines := strings.Split(h.task.Section("## Review rounds"), "\n")
-	causes := ciCauses(records)
+	words := ciWordsByHead(records)
 	for i, l := range lines {
 		head, ok := ciLineHead(l, ciFailedOn)
-		if caused, said := causes[head]; ok && said && !caused {
+		if caused, said := words[head].latest(); ok && said && !caused {
 			lines[i] = l + ciNotTheBranch
 		}
 	}
