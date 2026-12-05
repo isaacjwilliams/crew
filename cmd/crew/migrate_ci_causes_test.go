@@ -8,6 +8,46 @@ import (
 	"testing"
 )
 
+// migrateCICauses records the word a round's CI line gives on its head where
+// the records' latest word differs, counting no word as the branch's cause.
+func TestMigrateCICausesRecordsTheLinesWordWhereTheRecordsDiffer(t *testing.T) {
+	f := newTestCrew(t, "git")
+	for i, c := range []struct {
+		name          string
+		end           string // the CI line's ending
+		before, after []bool // the words on its head recorded, in order
+	}{
+		{"a marked line, no word", ciNotTheBranch, nil, []bool{false}},
+		{"an unmarked line, no word", "", nil, nil},
+		{"a marked line, the same word", ciNotTheBranch, []bool{false}, []bool{false}},
+		{"a marked line, a later word that the branch caused it", ciNotTheBranch, []bool{false, true}, []bool{false, true, false}},
+		{"an unmarked line, the word that the branch didn't cause it", "", []bool{false}, []bool{false, true}},
+		{"an unmarked line, the word that the branch caused it", "", []bool{true}, []bool{true}},
+	} {
+		task := migrateTask(t, f.Crew, "p", fmt.Sprintf("%03d-c", i+1), "### Round 1 — 2026-10-01 09:15 (PR #7)\n\n- [x] CI failed on aaa1111: test"+c.end+"\n", 1)
+		for _, caused := range c.before {
+			add(t, task, Record{Payload: &CICause{Head: "aaa1111", BranchCaused: caused}})
+		}
+		n, err := migrateCICauses(task)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		records, err := task.readRecords()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var words []bool
+		for _, r := range records {
+			if cause := r.CICause(); cause != nil {
+				words = append(words, cause.BranchCaused)
+			}
+		}
+		if !slices.Equal(words, c.after) || n != len(c.after)-len(c.before) {
+			t.Errorf("%s: the words recorded are %v, %d of them new; want %v", c.name, words, n, c.after)
+		}
+	}
+}
+
 // A task file migrateCICauses can't read is an error, never a task with no
 // words to record.
 func TestMigrateCICausesFailsOnATaskFileItCantRead(t *testing.T) {

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"maps"
+	"slices"
 	"testing"
 )
 
@@ -27,5 +29,28 @@ func TestCICausesAreTheLatestWordOnEachHead(t *testing.T) {
 	want := map[string]bool{"aaa1111": true, "bbb2222": false}
 	if got := ciCauses(records); !maps.Equal(got, want) {
 		t.Errorf("ciCauses = %v, want %v", got, want)
+	}
+}
+
+// recordCICause records the worker's word on a head only when its latest word
+// there says otherwise.
+func TestRecordCICauseRecordsOnlyAChangedWord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := migrateTask(t, f.Crew, "p", "001-a", "", 0)
+	writeFile(t, f.Crew, fmt.Sprintf("%d\n", ledgerFormat), "projects", "p", "ledger-format")
+	var recorded []bool
+	for _, caused := range []bool{false, false, true, true, false} {
+		added, err := task.recordCICause("aaa1111", caused)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorded = append(recorded, added)
+	}
+	if want := []bool{true, false, true, false, true}; !slices.Equal(recorded, want) {
+		t.Errorf("recordCICause recorded %v, want %v", recorded, want)
+	}
+	records, _ := task.Records()
+	if got := ciCauses(records); !maps.Equal(got, map[string]bool{"aaa1111": false}) {
+		t.Errorf("the latest word is %v, want that the branch didn't cause it", got)
 	}
 }

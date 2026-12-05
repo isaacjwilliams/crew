@@ -135,8 +135,7 @@ func recordsAgreeWithTheLines(t *testing.T, task Task) {
 
 // crew ci-summary records each word the worker gives on red CI, with or
 // without --not-the-branch, on red CI a round reported and on a head only the
-// question past MAX_CI_FIXES reports; the latest word on a head counts, and a
-// word it holds already isn't recorded again.
+// question past MAX_CI_FIXES reports; the latest word on a head counts.
 func TestCISummaryRecordsTheWorkersWord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t) // MAX_CI_FIXES=1
@@ -150,7 +149,6 @@ func TestCISummaryRecordsTheWorkersWord(t *testing.T) {
 		}
 		time.Sleep(time.Minute)
 		h.mustRun(t, "ci-summary", testTask, "aaaa111", summary)
-		h.mustRun(t, "ci-summary", testTask, "aaaa111", summary)
 		if got := wordsOnRedCI(t, h.task); !maps.Equal(got, map[string]bool{"aaaa111": true}) {
 			t.Errorf("after the worker said its branch caused it, the words are %v", got)
 		}
@@ -163,10 +161,6 @@ func TestCISummaryRecordsTheWorkersWord(t *testing.T) {
 		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "bbbb222", summary)
 		if got, want := wordsOnRedCI(t, h.task), map[string]bool{"aaaa111": true, "bbbb222": false}; !maps.Equal(got, want) {
 			t.Errorf("after a word on the question's head, the words are %v, want %v", got, want)
-		}
-		records, _ := h.task.Records()
-		if n := len(slices.DeleteFunc(records, func(r Record) bool { return r.CICause() == nil })); n != 3 {
-			t.Errorf("crew ci-summary recorded %d words, want 3: the same word again isn't recorded", n)
 		}
 		recordsAgreeWithTheLines(t, h.task)
 	})
