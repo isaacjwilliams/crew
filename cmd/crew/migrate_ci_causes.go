@@ -16,13 +16,17 @@ import "strings"
 // A run cut short either recorded the task's words or didn't, and the words it
 // recorded match the lines, so a second run records nothing twice.
 func migrateCICauses(t Task) (int, error) {
+	lines, err := t.read()
+	if err != nil {
+		return 0, err
+	}
 	records, err := t.readRecords()
 	if err != nil {
 		return 0, err
 	}
 	causes := ciCauses(records)
 	var added []Record
-	for _, l := range strings.Split(t.Section("## Review rounds"), "\n") {
+	for _, l := range strings.Split(section(lines, "## Review rounds"), "\n") {
 		head, ok := ciLineHead(l, ciFailedOn)
 		if !ok {
 			continue

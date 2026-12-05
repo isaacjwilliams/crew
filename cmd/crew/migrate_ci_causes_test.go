@@ -2,10 +2,28 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"reflect"
 	"slices"
 	"testing"
 )
+
+// A task file migrateCICauses can't read is an error, never a task with no
+// words to record.
+func TestMigrateCICausesFailsOnATaskFileItCantRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file whatever its mode")
+	}
+	f := newTestCrew(t, "git")
+	task := migrateTask(t, f.Crew, "p", "001-a", "### Round 1 — 2026-10-01 09:15 (PR #7)\n\n- [x] CI failed on aaa1111: test"+ciNotTheBranch+"\n", 1)
+	if err := os.Chmod(task.Path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(task.Path, 0o644) })
+	if n, err := migrateCICauses(task); err == nil {
+		t.Errorf("migrateCICauses = %d, nil; want it to fail", n)
+	}
+}
 
 // A crew migrate stopped at any of its writes to records the worker's words
 // on red CI, then run again, records each word once, matching its line. The
