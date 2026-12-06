@@ -27,6 +27,6 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 }
 
 // members is which of procs the three looks find (inGroup).
-func (g Group) members(procs map[int]process, self int) ([]int, error) {
-	return inGroup(procs, self, g.Name, g.realDir()), nil
+func (g Group) members(procs map[int]process, self int, known []int) ([]int, error) {
+	return inGroup(procs, self, g.Name, g.realDir(), known), nil
 }

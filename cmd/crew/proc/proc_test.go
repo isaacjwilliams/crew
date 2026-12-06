@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -117,13 +118,32 @@ func TestInGroup(t *testing.T) {
 	// process group, is the call's too. Not 601 (a terminal), 700 (a zombie),
 	// 800 (a directory that only starts the same), 1100 (another call's marker),
 	// or crew and the processes that started it.
-	if got, want := inGroup(procs, 900, "crew-call-007-c1", dir), []int{401, 402, 500, 901, 1000, 1001}; !reflect.DeepEqual(got, want) {
+	if got, want := inGroup(procs, 900, "crew-call-007-c1", dir, nil), []int{401, 402, 500, 901, 1000, 1001}; !reflect.DeepEqual(got, want) {
 		t.Errorf("with the worktree: %v, want %v", got, want)
 	}
 	// Once the worktree has gone, the marker and the process group still find
 	// the rest.
-	if got, want := inGroup(procs, 900, "crew-call-007-c1", ""), []int{401, 402, 901, 1000, 1001}; !reflect.DeepEqual(got, want) {
+	if got, want := inGroup(procs, 900, "crew-call-007-c1", "", nil), []int{401, 402, 901, 1000, 1001}; !reflect.DeepEqual(got, want) {
 		t.Errorf("without the worktree: %v, want %v", got, want)
+	}
+}
+
+// The marked 401 has exited, and 1001, which shared its process group, has
+// started 1002 there since. Neither has the marker or works in the worktree,
+// so only knowing 1001 was the group's finds them; 800 is no one's.
+func TestInGroupKeepsTheProcessGroupOfWhatItFoundBefore(t *testing.T) {
+	procs := map[int]process{
+		1:    {},
+		800:  {ppid: 1, pgid: 800, cwd: "/"},
+		1001: {ppid: 1, pgid: 401, cwd: "/"},
+		1002: {ppid: 1001, pgid: 401, cwd: "/"},
+	}
+	dir := "/Users/me/agent-work/acme-app/007"
+	if got, want := inGroup(procs, 900, "crew-call-007-c1", dir, []int{1001}), []int{1001, 1002}; !slices.Equal(got, want) {
+		t.Errorf("knowing 1001: %v, want %v", got, want)
+	}
+	if got := inGroup(procs, 900, "crew-call-007-c1", dir, nil); len(got) > 0 {
+		t.Errorf("knowing nothing: %v, want none", got)
 	}
 }
 

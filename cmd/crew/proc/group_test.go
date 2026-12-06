@@ -247,11 +247,8 @@ func (f *fakeMachine) machine() machine {
 
 func TestEndNamesWhatOutlivesIt(t *testing.T) {
 	var sent []syscall.Signal
-	stubborn := machine{
-		signal: func(_ []int, sig syscall.Signal) { sent = append(sent, sig) },
-		alive:  func(pids []int) []int { return pids },
-	}
-	running := func() ([]int, error) { return []int{42}, nil }
+	stubborn := machine{signal: func(_ []int, sig syscall.Signal) { sent = append(sent, sig) }}
+	running := func([]int) ([]int, error) { return []int{42}, nil }
 	left, err := stubborn.end(running, 0)
 	if !slices.Equal(left, []int{42}) || err != nil {
 		t.Errorf("end = %v, %v; want [42]", left, err)
@@ -266,7 +263,7 @@ func TestEndNamesWhatOutlivesIt(t *testing.T) {
 func TestEndKillsWhatStartedAfterTheTerm(t *testing.T) {
 	f := &fakeMachine{live: map[int]bool{1: true, 3: true}}
 	listings := 0
-	running := func() ([]int, error) {
+	running := func([]int) ([]int, error) {
 		if listings++; listings == 1 {
 			return []int{1}, nil
 		}
@@ -281,14 +278,14 @@ func TestEndKillsWhatStartedAfterTheTerm(t *testing.T) {
 	}
 }
 
-// The group's look finds 2 only through 1, as a Mac finds a process through
-// the marked process it shares a process group with. Once the TERM has ended 1,
-// the look no longer finds 2, which ignored it; 2 still gets the KILL.
-func TestEndKillsAProcessItCanNoLongerFind(t *testing.T) {
+// The look finds 2 through 1 while 1 runs, and after that only when it's told
+// it found 2 before, as a Mac's look keeps 2's process group once the marked 1
+// has exited. 2 ignores the TERM, so it gets the KILL.
+func TestEndTellsTheLookWhatItFoundBefore(t *testing.T) {
 	f := &fakeMachine{live: map[int]bool{1: true, 2: true}, ignoresTERM: map[int]bool{2: true}}
-	running := func() ([]int, error) {
-		if f.live[1] {
-			return []int{1, 2}, nil
+	running := func(known []int) ([]int, error) {
+		if f.live[1] || slices.Contains(known, 2) {
+			return f.machine().alive([]int{1, 2}), nil
 		}
 		return nil, nil
 	}
@@ -304,7 +301,7 @@ func TestEndKillsAProcessItCanNoLongerFind(t *testing.T) {
 func TestEndFailsWhenItCantList(t *testing.T) {
 	unlisted := errors.New("can't list")
 	listings := 0
-	running := func() ([]int, error) {
+	running := func([]int) ([]int, error) {
 		if listings++; listings > 1 {
 			return nil, unlisted
 		}
