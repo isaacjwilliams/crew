@@ -560,10 +560,10 @@ func (c *Crew) launchRestack(p *Project) (launcher, error) {
 }
 
 // startRestack starts a fresh session on restackModel to run note, a rebase
-// and any retarget that goes with it, and makes it the task's worker. Resuming the worker's own
-// conversation would cost far more than the restack does, since it's long: a
-// median of 491k weighted tokens, measured on workers' restacks in November
-// 2026.
+// and any retarget that goes with it, and makes it the task's worker.
+// Resuming the worker's own conversation would cost far more than the restack
+// does, since it's long: a median of 491k weighted tokens, measured on
+// workers' restacks in November 2026.
 //
 // It records what it sent as restack_sent (the commit to rebase onto) and
 // retarget_sent (the PR's new base), leaving out an empty one.

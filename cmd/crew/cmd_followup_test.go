@@ -1224,11 +1224,11 @@ func (f testCrew) branchState(t *testing.T) string {
 // as recorded.
 func TestRestackRetargetsAPRItself(t *testing.T) {
 	for _, c := range []struct {
-		name, base string
-		setUp      func(t *testing.T, f testCrew, task Task)
+		name, prBase, base string
+		setUp              func(t *testing.T, f testCrew, task Task)
 	}{
-		{name: "onto the default branch", base: "main"},
-		{name: "onto another task's branch", base: "agent/parent", setUp: func(t *testing.T, f testCrew, task Task) {
+		{name: "onto the default branch", prBase: "agent/old", base: "main"},
+		{name: "onto another task's branch", prBase: "main", base: "agent/parent", setUp: func(t *testing.T, f testCrew, task Task) {
 			// The parent's branch is where the task's own work starts.
 			gitRepo{t, f.repo}.git("push", "-q", "origin", "origin/main:refs/heads/agent/parent")
 			reportTask(t, f.Crew, "p", "002-parent", false, "project: p", "status: pr-open", "base: main", "branch: agent/parent")
@@ -1236,7 +1236,7 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{name: "with uncommitted changes in the worktree", base: "main", setUp: func(t *testing.T, f testCrew, task Task) {
+		{name: "with uncommitted changes in the worktree", prBase: "agent/old", base: "main", setUp: func(t *testing.T, f testCrew, task Task) {
 			for name, text := range map[string]string{"half-done.go": "package a // half done\n", "staged.go": "package a\n"} {
 				if err := os.WriteFile(filepath.Join(f.worktree(), name), []byte(text), 0o644); err != nil {
 					t.Fatal(err)
@@ -1246,11 +1246,7 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			prBase := "agent/old"
-			if c.base == "agent/parent" {
-				prBase = "main"
-			}
-			f, task, body := handedOverForRetarget(t, prBase)
+			f, task, body := handedOverForRetarget(t, c.prBase)
 			if c.setUp != nil {
 				c.setUp(t, f, task)
 			}
