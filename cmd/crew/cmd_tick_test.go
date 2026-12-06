@@ -189,11 +189,10 @@ func TestStandDownStopsNoSessionWhileClaudeCantListThem(t *testing.T) {
 	}
 }
 
-// tick has crew restack retarget a pr-open task's PR whatever its worker is
-// doing, since a retarget changes nothing the worker works in. It holds one
-// back, saying why, while the task isn't pr-open or the project is paused, and
-// leaves alone one crew has already made.
-func TestTickRetargetsAPRWhateverItsWorkerIsDoing(t *testing.T) {
+// tick has crew restack retarget a pr-open task's PR. It holds one back,
+// saying why, while the task isn't pr-open or the project is paused, and
+// leaves alone one crew has already made or asked a worker for.
+func TestTickRetargetsAPROnceItsTaskIsPROpenAndUnpaused(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		status Status
@@ -209,7 +208,6 @@ func TestTickRetargetsAPRWhateverItsWorkerIsDoing(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, task, _ := handedOverForRetarget(t, "agent/old")
-			f.workers("working", true)
 			if c.status != PROpen {
 				if err := task.SetStatus(c.status, "test"); err != nil {
 					t.Fatal(err)
