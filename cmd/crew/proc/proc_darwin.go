@@ -1,4 +1,4 @@
-package main
+package proc
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 // The tools are named by their full paths: a launchd job's PATH may lack /usr/sbin.
 
 // processes lists this machine's processes with ps, and their working
-// directories with lsof, for stopProcessesIn.
+// directories with lsof, for WorkingIn.
 func processes() (map[int]process, error) {
 	procs, err := ps()
 	if err != nil {

@@ -1,4 +1,4 @@
-package main
+package proc
 
 import (
 	"fmt"
@@ -6,7 +6,7 @@ import (
 	"strconv"
 )
 
-// processes lists this machine's processes from /proc, for stopProcessesIn.
+// processes lists this machine's processes from /proc, for WorkingIn.
 func processes() (map[int]process, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {

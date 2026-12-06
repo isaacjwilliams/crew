@@ -1,7 +1,7 @@
-package main
+// Package proc finds and ends the processes crew's sessions leave running.
+package proc
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// process is what stopProcessesIn needs to know about one. processes() lists
+// process is what this package needs to know about one. processes() lists
 // them: proc_linux.go from /proc, proc_darwin.go from ps and lsof, both with the
 // parsers below.
 type process struct {
@@ -21,50 +21,65 @@ type process struct {
 	zombie   bool   // it has exited, and waits for its parent to reap it
 }
 
-// stopProcessesIn ends the background processes still running in the
-// directories, such as a dev server a worker started in a background shell:
-// stopping the worker leaves those running. It sends TERM, then KILL to any
-// still running after 10 seconds: one wait for all the directories.
-func stopProcessesIn(dirs ...string) {
+// WorkingIn lists, for each of dirs, the background processes working in it or
+// below it, such as a dev server a worker started in a background shell:
+// stopping the worker leaves those running. It lists the machine's processes
+// once, for all the directories, and leaves out a directory that doesn't exist.
+func WorkingIn(dirs ...string) (map[string][]int, error) {
 	procs, err := processes()
 	if err != nil {
-		warn("couldn't list the processes still running in %s, so they're left running: %v", strings.Join(dirs, ", "), err)
-		return
+		return nil, err
 	}
-	var pids []int
+	in := map[string][]int{}
 	for _, dir := range dirs {
 		real, err := filepath.EvalSymlinks(dir)
 		if err != nil {
 			continue
 		}
-		if in := processesToStop(procs, os.Getpid(), real); len(in) > 0 {
-			fmt.Printf("stopping %d process(es) still running in %s\n", len(in), dir)
-			pids = append(pids, in...)
+		if pids := processesToStop(procs, os.Getpid(), real); len(pids) > 0 {
+			in[dir] = pids
 		}
 	}
+	return in, nil
+}
+
+// Stop sends pids TERM, then KILL to any still running after grace. It returns
+// those still running after that, which is almost always none.
+func Stop(pids []int, grace time.Duration) []int {
 	if len(pids) == 0 {
-		return
+		return nil
 	}
+	signal(pids, syscall.SIGTERM)
+	left := waitFor(pids, grace)
+	if len(left) == 0 {
+		return nil
+	}
+	signal(left, syscall.SIGKILL)
+	return waitFor(left, time.Second)
+}
+
+// waitFor waits up to d for pids to exit, and returns those still running.
+func waitFor(pids []int, d time.Duration) []int {
+	left := stillRunning(pids)
+	for deadline := time.Now().Add(d); len(left) > 0 && time.Now().Before(deadline); {
+		time.Sleep(250 * time.Millisecond)
+		left = stillRunning(left)
+	}
+	return left
+}
+
+// signal sends sig to each of pids. One that has exited since it was listed is
+// no error: it's what stopping it was for.
+func signal(pids []int, sig syscall.Signal) {
 	for _, pid := range pids {
-		syscall.Kill(pid, syscall.SIGTERM)
-	}
-	var left []int
-	for range 20 {
-		if left = stillRunning(pids); len(left) == 0 {
-			return
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	warn("killing %d process(es) that ignored TERM", len(left))
-	for _, pid := range left {
-		syscall.Kill(pid, syscall.SIGKILL)
+		syscall.Kill(pid, sig)
 	}
 }
 
-// processesToStop is which of procs stopProcessesIn ends: those working in dir
-// or below it. A process with a terminal is the user's, such as their shell in a
-// worktree, so it's left alone, and so are crew (self) and the processes that
-// started it.
+// processesToStop is which of procs WorkingIn lists: those working in dir or
+// below it. A process with a terminal is the user's, such as their shell in a
+// worktree, so it's left alone, and so are this process (self) and the
+// processes that started it.
 func processesToStop(procs map[int]process, self int, dir string) []int {
 	mine := map[int]bool{}
 	for pid := self; pid > 0 && !mine[pid]; pid = procs[pid].ppid {
@@ -78,6 +93,11 @@ func processesToStop(procs map[int]process, self int, dir string) []int {
 	}
 	sort.Ints(pids)
 	return pids
+}
+
+// under reports whether path is root or inside it.
+func under(path, root string) bool {
+	return path == root || strings.HasPrefix(path, strings.TrimSuffix(root, "/")+"/")
 }
 
 // parseProcStat reads a Linux /proc/<pid>/stat. The 2nd field, the command
