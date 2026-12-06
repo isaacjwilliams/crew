@@ -99,8 +99,8 @@ func TestShownTaskEvidence(t *testing.T) {
 			evidence("aaaaaaaa", at, CriterionEvidence{Criterion: 1, Ran: true, Shows: "go test: FAIL"}),
 			evidence("bbbbbbbb", at, CriterionEvidence{Criterion: 2, Shows: "It needs a browser.\nTo try: open the list."}),
 			evidence("cccccccc", at.Add(time.Hour), CriterionEvidence{Criterion: 1, Ran: true, Shows: "go test: ok\n![the list](https://example.com/list.png)"}),
-			review("dddddddd", at.Add(time.Hour), "Nothing found."),
-			review("eeeeeeee", at, "A token in a log line."), // older, though written later
+			review("dddddddd", at, "A token in a log line."),
+			review("eeeeeeee", at.Add(time.Hour), "Nothing found."),
 		)
 		shows(t, task, "# A\n\n"+criteria+evidenceComment+
 			"### 1. It pages. (on abc1234abc12)\nRan; recorded 2026-11-25 11:00 by crew record-evidence:\ngo test: ok\n![the list](https://example.com/list.png)\n\n"+

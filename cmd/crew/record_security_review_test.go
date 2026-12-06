@@ -60,8 +60,8 @@ func TestSecurityReviewRecordIsTheNewest(t *testing.T) {
 	}
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	for _, r := range []Record{
-		{At: at, Payload: &SecurityReview{Findings: "A token in a log line."}},
 		{At: at.Add(time.Hour), Payload: &SecurityReview{Findings: "A token in a log line; removed it."}},
+		{At: at, Payload: &SecurityReview{Findings: "A token in a log line."}}, // older, though written later
 		{At: at.Add(2 * time.Hour), Payload: &ToLearn{Text: "Does it page?"}},
 	} {
 		add(t, task, r)
