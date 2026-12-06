@@ -19,12 +19,7 @@ when there's no SHA (used by workers)`,
 	})
 }
 
-// crew force-push TASK [SHA]: git push --force-with-lease=<branch>:<SHA> origin
-// <branch>, for the task's own branch and no other ref. Without SHA the lease is
-// empty, which git takes to mean origin must not have the branch yet. It refuses
-// a task that isn't in flight, a branch that is the project's default branch
-// or another task's, and a worktree that isn't one of the project's, since crew
-// set can point a task at any branch or folder.
+// crew force-push TASK [SHA]: forcePush, with SHA as the lease.
 func cmdForcePush(c *Crew, args []string) error {
 	if len(args) < 1 || len(args) > 2 {
 		return usage("crew force-push TASK [SHA]")
@@ -51,12 +46,22 @@ func cmdForcePush(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
+	return c.forcePush(p, t, lease)
+}
+
+// forcePush runs git push --force-with-lease=<branch>:<lease> origin <branch>,
+// for the task's own branch and no other ref. An empty lease tells git origin
+// must not have the branch yet. It refuses a branch that is the project's
+// default branch or another task's, and a worktree that isn't one of the
+// project's, since crew set can point a task at any branch or folder.
+func (c *Crew) forcePush(p *Project, t Task, lease string) error {
+	branch := t.Branch()
 	if branch == p.DefaultBranch() {
-		return fail("%s is %s's default branch; crew force-push only pushes a task's own branch", branch, p.Name)
+		return fail("%s is %s's default branch; crew only force-pushes a task's own branch", branch, p.Name)
 	}
 	for _, other := range c.tasks(t.Project()) {
 		if other.ID() != t.ID() && other.Branch() == branch {
-			return fail("%s is %s's branch too; crew force-push only pushes a branch no other task has", branch, other.ID())
+			return fail("%s is %s's branch too; crew only force-pushes a branch no other task has", branch, other.ID())
 		}
 	}
 	// The push spells out the full ref, so git can't read the branch as an

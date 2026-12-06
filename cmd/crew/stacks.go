@@ -406,10 +406,8 @@ func (idx Branches) parentNeedsRestack(t Task, repo string) bool {
 // task's own branch contains: where `git rebase --onto` has to cut. Once the
 // parent is squash-merged or rebased, the merge base of the two branches falls
 // back to a commit before the parent's work, so the recorded one is kept for as
-// long as the task's branch still contains it. The one it moves from goes to the
-// front of earlier_base_shas, so evidence from before the move can still be
-// checked (workIn). It reports whether it changed base_sha. Call it with the
-// lock held.
+// long as the task's branch still contains it. It reports whether it moved
+// base_sha (moveBaseSHA). Call it with the lock held.
 func noteBaseSHA(t, parent Task, repo string) bool {
 	old, branch := t.Get("base_sha"), "refs/heads/"+t.Branch()
 	mb, err := git(repo, "merge-base", "refs/remotes/origin/"+parent.Branch(), branch)
@@ -419,11 +417,18 @@ func noteBaseSHA(t, parent Task, repo string) bool {
 	if old != "" && gitOK(repo, "merge-base", "--is-ancestor", old, branch) && !gitOK(repo, "merge-base", "--is-ancestor", old, mb) {
 		return false
 	}
-	t.Set("base_sha", mb)
-	if old != "" {
+	moveBaseSHA(t, mb)
+	return true
+}
+
+// moveBaseSHA records to as the task's base_sha, and the one it moves from at
+// the front of earlier_base_shas, so evidence from before the move can still
+// be checked (workIn). Call it with the lock held.
+func moveBaseSHA(t Task, to string) {
+	if old := t.Get("base_sha"); old != "" {
 		t.Set("earlier_base_shas", strings.TrimSpace(old+" "+t.Get("earlier_base_shas")))
 	}
-	return true
+	t.Set("base_sha", to)
 }
 
 // goalTasks are the tasks that belong to the goal.
