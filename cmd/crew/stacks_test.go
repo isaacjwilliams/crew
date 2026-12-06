@@ -366,3 +366,19 @@ func TestEvidenceFromBeforeAParentWasRebased(t *testing.T) {
 		t.Errorf("a restack onto a reworked parent: unchangedSince = %v, %v; want true", got, err)
 	}
 }
+
+// moveBaseSHA records the commit it's given, with the cut it moves from at the
+// front of the earlier ones.
+func TestMoveBaseSHARecordsTheCommitAndKeepsTheOldCut(t *testing.T) {
+	dir := t.TempDir()
+	task := stackTask(t, dir, "002-child", "base: agent/parent", "base_sha: aaa", "earlier_base_shas: bbb")
+
+	moveBaseSHA(task, "ccc")
+
+	if got := task.Get("base_sha"); got != "ccc" {
+		t.Errorf("base_sha = %q, want the commit moved to, ccc", got)
+	}
+	if got := task.Get("earlier_base_shas"); got != "aaa bbb" {
+		t.Errorf("earlier_base_shas = %q, want the old cut in front, %q", got, "aaa bbb")
+	}
+}
