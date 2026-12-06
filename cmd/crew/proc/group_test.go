@@ -220,15 +220,83 @@ until [ -s "$2" ]; do sleep 0.1; done
 	}
 }
 
+// fakeMachine stands in for the machine in end's tests. live is what still
+// runs. A TERM ends what it's sent to unless it's in ignoresTERM; a KILL ends
+// what it's sent to. sent is each signal sent, with its pids.
+type fakeMachine struct {
+	live, ignoresTERM map[int]bool
+	sent              []string
+}
+
+func (f *fakeMachine) machine() machine {
+	return machine{
+		signal: func(pids []int, sig syscall.Signal) {
+			f.sent = append(f.sent, fmt.Sprint(sig, pids))
+			for _, pid := range pids {
+				if sig == syscall.SIGKILL || !f.ignoresTERM[pid] {
+					delete(f.live, pid)
+				}
+			}
+		},
+		alive: func(pids []int) []int {
+			return slices.DeleteFunc(slices.Clone(pids), func(pid int) bool { return !f.live[pid] })
+		},
+	}
+}
+
 func TestEndNamesWhatOutlivesIt(t *testing.T) {
 	var sent []syscall.Signal
+	stubborn := machine{
+		signal: func(_ []int, sig syscall.Signal) { sent = append(sent, sig) },
+		alive:  func(pids []int) []int { return pids },
+	}
 	running := func() ([]int, error) { return []int{42}, nil }
-	left, err := end(running, func(_ []int, sig syscall.Signal) { sent = append(sent, sig) }, 0)
+	left, err := stubborn.end(running, 0)
 	if !slices.Equal(left, []int{42}) || err != nil {
 		t.Errorf("end = %v, %v; want [42]", left, err)
 	}
 	if want := []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL}; !slices.Equal(sent, want) {
 		t.Errorf("end sent %v, want %v", sent, want)
+	}
+}
+
+// 1 exits on TERM. 3 started after the group was first listed, so it never got
+// the TERM; it gets the KILL.
+func TestEndKillsWhatStartedAfterTheTerm(t *testing.T) {
+	f := &fakeMachine{live: map[int]bool{1: true, 3: true}}
+	listings := 0
+	running := func() ([]int, error) {
+		if listings++; listings == 1 {
+			return []int{1}, nil
+		}
+		return f.machine().alive([]int{1, 3}), nil
+	}
+	left, err := f.machine().end(running, 0)
+	if len(left) > 0 || err != nil {
+		t.Errorf("end = %v, %v; want nothing left", left, err)
+	}
+	if want := []string{"terminated [1]", "killed [3]"}; !slices.Equal(f.sent, want) {
+		t.Errorf("end sent %q, want %q", f.sent, want)
+	}
+}
+
+// The group's look finds 2 only through 1, as a Mac finds a process through
+// the marked process it shares a process group with. Once the TERM has ended 1,
+// the look no longer finds 2, which ignored it; 2 still gets the KILL.
+func TestEndKillsAProcessItCanNoLongerFind(t *testing.T) {
+	f := &fakeMachine{live: map[int]bool{1: true, 2: true}, ignoresTERM: map[int]bool{2: true}}
+	running := func() ([]int, error) {
+		if f.live[1] {
+			return []int{1, 2}, nil
+		}
+		return nil, nil
+	}
+	left, err := f.machine().end(running, 0)
+	if len(left) > 0 || err != nil {
+		t.Errorf("end = %v, %v; want nothing left", left, err)
+	}
+	if want := []string{"terminated [1 2]", "killed [2]"}; !slices.Equal(f.sent, want) {
+		t.Errorf("end sent %q, want %q", f.sent, want)
 	}
 }
 
@@ -241,9 +309,28 @@ func TestEndFailsWhenItCantList(t *testing.T) {
 		}
 		return []int{42}, nil
 	}
-	left, err := end(running, func([]int, syscall.Signal) {}, 0)
+	f := &fakeMachine{live: map[int]bool{42: true}, ignoresTERM: map[int]bool{42: true}}
+	left, err := f.machine().end(running, 0)
 	if left != nil || !errors.Is(err, unlisted) {
 		t.Errorf("end = %v, %v; want nothing and the listing's error", left, err)
+	}
+}
+
+// 1 exits on TERM, and another process takes its pid before the wait is over.
+// The wait has seen 1 exit, so it doesn't look at it again.
+func TestSignalAndWaitNeverLooksAgainAtAPidThatExited(t *testing.T) {
+	f := &fakeMachine{live: map[int]bool{1: true, 2: true}, ignoresTERM: map[int]bool{2: true}}
+	m := f.machine()
+	looks := 0
+	alive := m.alive
+	m.alive = func(pids []int) []int {
+		if looks++; looks == 2 {
+			f.live[1] = true // the pid is taken again
+		}
+		return alive(pids)
+	}
+	if left := m.signalAndWait([]int{1, 2}, syscall.SIGTERM, 300*time.Millisecond); !slices.Equal(left, []int{2}) {
+		t.Errorf("signalAndWait = %v, want [2]", left)
 	}
 }
 

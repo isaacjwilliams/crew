@@ -58,22 +58,13 @@ func WorkingIn(dirs ...string) (map[string][]int, error) {
 // Term sends pids TERM and waits up to grace for them to exit. It returns those
 // that ignored it.
 func Term(pids []int, grace time.Duration) []int {
-	return signalAndWait(pids, syscall.SIGTERM, grace)
+	return thisMachine.signalAndWait(pids, syscall.SIGTERM, grace)
 }
 
 // Kill sends pids KILL and returns those still running a second later, which
 // is almost always none.
 func Kill(pids []int) []int {
-	return signalAndWait(pids, syscall.SIGKILL, time.Second)
-}
-
-// signalAndWait sends pids sig, waits up to d for them to exit, and returns
-// those still running.
-func signalAndWait(pids []int, sig syscall.Signal, d time.Duration) []int {
-	signalEach(pids, sig)
-	// stillRunning can't fail, so neither can the wait.
-	left, _ := waitFor(func() ([]int, error) { return stillRunning(pids), nil }, d)
-	return left
+	return thisMachine.signalAndWait(pids, syscall.SIGKILL, time.Second)
 }
 
 // processesToStop is which of procs WorkingIn lists: the background processes

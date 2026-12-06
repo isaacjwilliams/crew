@@ -3,6 +3,7 @@ package proc
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,7 +43,7 @@ func (g Group) Running() ([]int, error) {
 // End sends TERM to the group's processes, then KILL to those still running
 // after grace, and returns those still running after that: almost always none.
 func (g Group) End(grace time.Duration) ([]int, error) {
-	return end(g.Running, signalEach, grace)
+	return thisMachine.end(g.Running, grace)
 }
 
 // realDir is Dir with its links resolved, as ps and lsof give a directory on a
@@ -106,34 +107,71 @@ func parseCgroupProcs(procs string) []int {
 	return pids
 }
 
-// end sends TERM to the processes running lists, then KILL to those it still
-// lists after grace, and returns those it lists a second after that. It lists
-// them afresh each time, so a process started after the TERM gets the KILL.
-// When running fails, end returns its error.
-func end(running func() ([]int, error), signal func([]int, syscall.Signal), grace time.Duration) ([]int, error) {
+// machine is what ending processes needs of the system: to send them a
+// signal, and to say which of them still run. Tests stand in for it.
+type machine struct {
+	signal func(pids []int, sig syscall.Signal)
+	alive  func(pids []int) []int
+}
+
+// thisMachine signals and looks at the real processes.
+var thisMachine = machine{signal: signalEach, alive: stillRunning}
+
+// end sends TERM to the processes running lists, then KILL to those still
+// running after grace, and returns those still running a second after that.
+// A process stays on the list until it exits, even once running no longer
+// finds it: on a Mac, say, once the marked process it shared a process group
+// with has exited. running is asked afresh each time too, so a process started
+// after the TERM gets the KILL. When running fails, end returns its error.
+func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int, error) {
 	left, err := running()
 	if err != nil || len(left) == 0 {
 		return left, err
 	}
-	signal(left, syscall.SIGTERM)
-	if left, err = waitFor(running, grace); err != nil || len(left) == 0 {
+	stillTheGroups := func(last []int) ([]int, error) {
+		now, err := running()
+		if err != nil {
+			return nil, err
+		}
+		return union(now, m.alive(last)), nil
+	}
+	m.signal(left, syscall.SIGTERM)
+	if left, err = waitFor(stillTheGroups, left, grace); err != nil || len(left) == 0 {
 		return left, err
 	}
-	signal(left, syscall.SIGKILL)
-	return waitFor(running, time.Second)
+	m.signal(left, syscall.SIGKILL)
+	return waitFor(stillTheGroups, left, time.Second)
 }
 
-// waitFor waits up to d for running to list nothing, and returns what it lists
-// last.
-func waitFor(running func() ([]int, error), d time.Duration) ([]int, error) {
+// signalAndWait sends pids sig, waits up to d for them to exit, and returns
+// those still running. A pid it has seen exit it never looks at again, since
+// another process may have taken it.
+func (m machine) signalAndWait(pids []int, sig syscall.Signal, d time.Duration) []int {
+	m.signal(pids, sig)
+	// alive can't fail, so neither can the wait.
+	left, _ := waitFor(func(last []int) ([]int, error) { return m.alive(last), nil }, pids, d)
+	return left
+}
+
+// waitFor waits up to d for list to name nothing, and returns what it names
+// last. Each time, list is given what it named the time before: from, at first.
+func waitFor(list func(last []int) ([]int, error), from []int, d time.Duration) ([]int, error) {
 	deadline := time.Now().Add(d)
+	left := from
 	for {
-		left, err := running()
-		if err != nil || len(left) == 0 || !time.Now().Before(deadline) {
+		var err error
+		if left, err = list(left); err != nil || len(left) == 0 || !time.Now().Before(deadline) {
 			return left, err
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+// union is the pids in a or b, in order, each once.
+func union(a, b []int) []int {
+	all := slices.Concat(a, b)
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // signalEach sends sig to each of pids. One that has exited since it was listed
