@@ -1,8 +1,11 @@
 package proc
 
 import (
+	"bufio"
+	"os/exec"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // The ps and lsof output here is written from their macOS man pages, not taken
@@ -91,5 +94,55 @@ func TestParseProcStat(t *testing.T) {
 	}
 	if _, ok := parseProcStat("4245 (cut"); ok {
 		t.Error("a stat without the fields after the name parsed")
+	}
+}
+
+// startIgnoringTERM starts a process that ignores TERM, once it has said it
+// does, and returns its id. It's ended when the test ends.
+func startIgnoringTERM(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", `trap "" TERM; echo ready; exec sleep 60`)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go cmd.Wait() // reaps it, so it doesn't stay a zombie
+	t.Cleanup(func() { cmd.Process.Kill() })
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("the process didn't say it was ready: %q, %v", line, err)
+	}
+	return cmd.Process.Pid
+}
+
+func TestTermLeavesAProcessThatIgnoresItAndKillEndsIt(t *testing.T) {
+	pid := startIgnoringTERM(t)
+	grace := 500 * time.Millisecond
+
+	start := time.Now()
+	ignored := Term([]int{pid}, grace)
+	if !reflect.DeepEqual(ignored, []int{pid}) {
+		t.Fatalf("Term returned %v, want [%d]", ignored, pid)
+	}
+	if took := time.Since(start); took < grace {
+		t.Errorf("Term gave up after %v, before its grace of %v", took, grace)
+	}
+	if left := Kill(ignored); len(left) > 0 {
+		t.Errorf("Kill left %v running", left)
+	}
+}
+
+func TestTermReturnsNothingWhenTheProcessExits(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go cmd.Wait()
+	t.Cleanup(func() { cmd.Process.Kill() })
+
+	if ignored := Term([]int{cmd.Process.Pid}, 5*time.Second); len(ignored) > 0 {
+		t.Errorf("Term returned %v for a process that exits on TERM", ignored)
 	}
 }

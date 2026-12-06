@@ -2,22 +2,28 @@ package main
 
 import (
 	"bufio"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
-// startIn starts sh -c script with dir as its working directory, once the
-// script has said it's ready. The process is ended and reaped when the test
-// ends, if the test hasn't ended it. It returns the process's id and a channel
-// that closes when the process has exited.
-func startIn(t *testing.T, dir, script string) (int, <-chan struct{}) {
-	t.Helper()
-	cmd := exec.Command("sh", "-c", script)
-	cmd.Dir = dir
+// A process that ignores TERM is ended with KILL, and the user is told so. Which
+// processes are selected, and the timing of TERM and KILL, are tested in package
+// proc and in the e2e suite.
+func TestStopProcessesInSaysWhatItStopsAndKills(t *testing.T) {
+	termGrace = 300 * time.Millisecond
+	t.Cleanup(func() { termGrace = 10 * time.Second })
+	worktree, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", `trap "" TERM; echo ready; exec sleep 60`)
+	cmd.Dir = worktree
+	// Its own session, so it has no terminal: a process with one is left alone.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -32,75 +38,21 @@ func startIn(t *testing.T, dir, script string) (int, <-chan struct{}) {
 	}()
 	t.Cleanup(func() { cmd.Process.Kill() })
 	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "ready\n" {
-		t.Fatalf("the process in %s didn't say it was ready: %q, %v", dir, line, err)
+		t.Fatalf("the process didn't say it was ready: %q, %v", line, err)
 	}
-	return cmd.Process.Pid, exited
-}
 
-func hasExited(exited <-chan struct{}) bool {
+	read := watchTerminal(t)
+	stopProcessesIn(worktree)
+	output := read()
+
 	select {
 	case <-exited:
-		return true
 	case <-time.After(time.Second):
-		return false
-	}
-}
-
-func TestStopProcessesInEndsWhatWorksInTheDirectoryAndNothingElse(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	worktree, elsewhere := filepath.Join(root, "worktree"), filepath.Join(root, "elsewhere")
-	for _, dir := range []string{worktree, elsewhere} {
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_, inExited := startIn(t, worktree, "echo ready; exec sleep 60")
-	_, elsewhereExited := startIn(t, elsewhere, "echo ready; exec sleep 60")
-
-	read := watchTerminal(t)
-	stopProcessesIn(worktree)
-	output := read()
-
-	if !hasExited(inExited) {
-		t.Error("the process working in the directory is still running")
-	}
-	if hasExited(elsewhereExited) {
-		t.Error("the process working elsewhere was ended")
-	}
-	if want := "stopping 1 process(es) still running in " + worktree + "\n"; output != want {
-		t.Errorf("output = %q, want %q", output, want)
-	}
-}
-
-// Its grace is the real 10 seconds, so this test takes that long.
-func TestStopProcessesInKillsAProcessThatIgnoresTERM(t *testing.T) {
-	worktree, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, exited := startIn(t, worktree, `trap "" TERM; echo ready; exec sleep 60`)
-
-	read := watchTerminal(t)
-	start := time.Now()
-	stopProcessesIn(worktree)
-	took := time.Since(start)
-	output := read()
-
-	if !hasExited(exited) {
-		t.Errorf("process %d, which ignores TERM, is still running", pid)
-	}
-	if took < 10*time.Second {
-		t.Errorf("KILL came after %v, before the 10 seconds' grace", took)
+		t.Error("the process that ignores TERM is still running")
 	}
 	for _, want := range []string{"stopping 1 process(es) still running in " + worktree, "killing 1 process(es) that ignored TERM"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("output %q lacks %q", output, want)
 		}
-	}
-	if strings.Contains(output, "even after KILL") {
-		t.Errorf("output %q says a process outlived KILL", output)
 	}
 }

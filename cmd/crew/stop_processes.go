@@ -8,6 +8,10 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
+// termGrace is how long a process has to exit after TERM before it gets KILL.
+// It is a variable so a test can shorten it.
+var termGrace = 10 * time.Second
+
 // stopProcessesIn ends the background processes still running in the
 // directories, such as a dev server a worker started in a background shell,
 // and says what it's doing. It sends TERM, then KILL to any still running after
@@ -28,7 +32,7 @@ func stopProcessesIn(dirs ...string) {
 	if len(pids) == 0 {
 		return
 	}
-	ignored := proc.Term(pids, 10*time.Second)
+	ignored := proc.Term(pids, termGrace)
 	if len(ignored) == 0 {
 		return
 	}
