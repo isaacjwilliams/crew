@@ -585,9 +585,10 @@ func TestACleanRestackMovesTheBranchOnlyOnceOriginHasIt(t *testing.T) {
 }
 
 // A post-checkout hook that fails makes git switch fail once the switch is
-// made. crew reads where HEAD is instead, so a hook that fails whenever a
-// branch is checked out changes nothing about how each restack ends.
-func TestARestackGoesOnWhenAPostCheckoutHookFailsOnTheBranch(t *testing.T) {
+// made. crew reads where HEAD is instead, so a hook that fails on every
+// checkout, detached or on the branch, changes nothing about how each restack
+// ends.
+func TestARestackGoesOnWhenAPostCheckoutHookFails(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		setUp func(t *testing.T, f testCrew)
@@ -621,7 +622,7 @@ func TestARestackGoesOnWhenAPostCheckoutHookFailsOnTheBranch(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			f.workers("done", false)
 			c.setUp(t, f)
-			f.gitHook(t, "post-checkout", "git symbolic-ref -q HEAD >/dev/null && exit 1; exit 0")
+			f.gitHook(t, "post-checkout", "exit 1")
 
 			err := f.restack()
 			c.check(t, f, task, err)
