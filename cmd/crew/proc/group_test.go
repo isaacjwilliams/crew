@@ -314,21 +314,25 @@ func TestEndFailsWhenItCantList(t *testing.T) {
 	}
 }
 
-// 1 exits on TERM, and another process takes its pid before the wait is over.
-// The wait has seen 1 exit, so it doesn't look at it again.
+// 1 exits on TERM, and at the second look another process has taken its pid.
+// The wait has seen 1 exit, so it doesn't look at it again, and it's over once
+// 2 exits, at the third look, long before its minute is up.
 func TestSignalAndWaitNeverLooksAgainAtAPidThatExited(t *testing.T) {
 	f := &fakeMachine{live: map[int]bool{1: true, 2: true}, ignoresTERM: map[int]bool{2: true}}
 	m := f.machine()
 	looks := 0
 	alive := m.alive
 	m.alive = func(pids []int) []int {
-		if looks++; looks == 2 {
+		switch looks++; looks {
+		case 2:
 			f.live[1] = true // the pid is taken again
+		case 3:
+			delete(f.live, 2)
 		}
 		return alive(pids)
 	}
-	if left := m.signalAndWait([]int{1, 2}, syscall.SIGTERM, 300*time.Millisecond); !slices.Equal(left, []int{2}) {
-		t.Errorf("signalAndWait = %v, want [2]", left)
+	if left := m.signalAndWait([]int{1, 2}, syscall.SIGTERM, time.Minute); len(left) > 0 {
+		t.Errorf("signalAndWait = %v, want nothing left", left)
 	}
 }
 
