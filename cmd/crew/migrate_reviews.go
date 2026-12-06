@@ -254,6 +254,10 @@ func (f *proseFinding) readOutcome(line string) {
 	f.outcome.Kind, f.outcome.StillOpenFrom = outcomeKind(f.outcome.Text)
 }
 
+// decidedByTheUser follows a finding's outcome on its Outcome line, before
+// the user's decision, in the text the worker wrote until crew recorded it.
+const decidedByTheUser = "; decided by the user"
+
 // reviewedRange reads the rest of a review's Range line: the range it read,
 // from..head, and the fork point of the PR it reviewed. A review that read only
 // the commits since an earlier one starts its range there and names its fork

@@ -88,7 +88,3 @@ func parseOutcome(text string) (FindingOutcome, error) {
 	}
 	return o, nil
 }
-
-// decidedByTheUser follows a finding's outcome on its Outcome line, before
-// the user's decision, in the text the worker wrote until crew recorded it.
-const decidedByTheUser = "; decided by the user"

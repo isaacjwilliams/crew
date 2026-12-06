@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // reviewCrew is a crew with its task, whose branch holds four commits since it
@@ -24,24 +23,6 @@ func reviewCrew(t *testing.T) (testCrew, Task, []string) {
 	return f, task, commits
 }
 
-// runCrew runs a crew command and returns what it printed.
-func runCrew(t *testing.T, c *Crew, args ...string) (string, error) {
-	t.Helper()
-	printed := watchTerminal(t)
-	err := commands[args[0]](c, args[1:])
-	return printed(), err
-}
-
-// crewPrints runs a crew command that must succeed, and returns what it printed.
-func crewPrints(t *testing.T, c *Crew, args ...string) string {
-	t.Helper()
-	out, err := runCrew(t, c, args...)
-	if err != nil {
-		t.Fatalf("crew %s: %v", strings.Join(args, " "), err)
-	}
-	return strings.TrimSpace(out)
-}
-
 // recordedOf reads the task's reviews from its records.
 func recordedOf(t *testing.T, task Task) []AutomatedReview {
 	t.Helper()
@@ -50,35 +31,6 @@ func recordedOf(t *testing.T, task Task) []AutomatedReview {
 		t.Fatal(err)
 	}
 	return recordedReviews(records)
-}
-
-// reviewFacts is each review, then each of its findings, as a line of the facts
-// crew decides from.
-func reviewFacts(reviews []AutomatedReview) []string {
-	var lines []string
-	for _, r := range reviews {
-		lines = append(lines, fmt.Sprintf("review %d at %s, %s..%s (fork point %s), Claude reported %v, clean %v, awaiting the user %d",
-			r.Number, r.At.Local().Format(logTime), r.From, r.Head, r.Fork, r.ClaudeReported(), r.Clean(), r.AwaitingUser()))
-		for _, f := range r.Findings {
-			lines = append(lines, fmt.Sprintf("  %d.%d %s split %v flipped %v pre-existing %v must or should fix %v: %q, still open from %d, decided %v, set aside %v",
-				r.Number, f.Number, f.Severity, f.Split, f.Flipped, f.PreExisting, f.mustOrShouldFix(), f.Outcome, f.StillOpenFrom, f.Decided, f.SetAside()))
-		}
-	}
-	return lines
-}
-
-// decidedReviews are reviewedReviews once the user decided two of the findings
-// review 3 left for them, and a fifth review, of the whole PR, repeated two of
-// them: the repeat of the one the user decided is decided too.
-func decidedReviews() []testReview {
-	reviews := slices.Clone(reviewedReviews)
-	decided := slices.Clone(reviews[2].findings)
-	decided[0].decision, decided[1].decision = "no change", "take it, fixed in fed4321"
-	reviews[2].findings = decided
-	return append(reviews, testReview{"2026-11-12 09:00", nil, []testFinding{
-		{Finding{Severity: SeverityDisputed, Title: "g"}, "left for the user: still open from review 3", "no change"},
-		{Finding{Severity: SeverityMustFix, Title: "i"}, "left for the user: still open from review 3", ""},
-	}})
 }
 
 // withoutRanges is the facts with each review's time and range left out.
@@ -150,24 +102,6 @@ func TestReviewsRecordedThroughCrewReadBack(t *testing.T) {
 	// for its repeat.
 	if got := []int{recorded[2].AwaitingUser(), recorded[4].AwaitingUser()}; !slices.Equal(got, []int{1, 1}) {
 		t.Errorf("reviews 3 and 5 await the user on %v findings, want 1 each", got)
-	}
-}
-
-// refuses runs a crew command that must refuse, saying want, and leave the
-// ledger as it was.
-func refuses(t *testing.T, f testCrew, task Task, want string, args ...string) {
-	t.Helper()
-	records, _ := os.ReadFile(task.RecordsPath())
-	head := gitOut(t, f.Home, "rev-parse", "HEAD")
-	_, err := runCrew(t, f.Crew, args...)
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("crew %s: %v; want it to refuse, saying %q", strings.Join(args, " "), err, want)
-	}
-	if after, _ := os.ReadFile(task.RecordsPath()); string(after) != string(records) {
-		t.Errorf("crew %s changed the records:\n%s", strings.Join(args, " "), after)
-	}
-	if after := gitOut(t, f.Home, "rev-parse", "HEAD"); after != head {
-		t.Errorf("crew %s committed to the ledger", strings.Join(args, " "))
 	}
 }
 
@@ -262,34 +196,6 @@ func TestAutomatedReviewNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	crewPrints(t, f.Crew, review("2", c[1], c[2], 0)...)
-}
-
-// A finding's labels go on a severity a reviewer holds it at, and flipped goes
-// alone, on must fix or should fix.
-func TestFindingRefusesLabelsItsSeverityCantCarry(t *testing.T) {
-	for _, c := range []struct {
-		f    Finding
-		want string
-	}{
-		{Finding{Severity: SeverityWithdrawn, Split: true}, "a withdrawn finding isn't held"},
-		{Finding{Severity: SeverityDisputed, PreExisting: true}, "a disputed finding isn't held"},
-		{Finding{Severity: SeverityMustFix, Flipped: true, PreExisting: true}, "goes on its Verdict line"},
-		{Finding{Severity: SeverityNitpick, Flipped: true}, "not one at nitpick"},
-	} {
-		c.f.Review, c.f.Number, c.f.Title = "aaaaaaaa", 1, "a"
-		if err := c.f.check(); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%+v: %v, want %q", c.f, err, c.want)
-		}
-	}
-	for _, f := range []Finding{
-		{Severity: SeverityShouldFix, Split: true, PreExisting: true},
-		{Severity: SeverityShouldFix, Flipped: true},
-	} {
-		f.Review, f.Number, f.Title = "aaaaaaaa", 1, "a"
-		if err := f.check(); err != nil {
-			t.Errorf("%+v: %v", f, err)
-		}
-	}
 }
 
 // skillCommand is a crew command SKILL.md step 8 records a review with.
@@ -417,54 +323,6 @@ func TestSkillRecordsAReview(t *testing.T) {
 	}
 }
 
-// reviewRecordFor is the record of review n, with two findings, as crew
-// automated-review writes it; findingRecordFor that of its finding n.
-func reviewRecordFor(id string, n int) Record {
-	return Record{ID: id, By: "crew automated-review", Payload: &AutomatedReview{Number: n, Reviewers: []string{"claude"}, FindingCount: 2}}
-}
-
-func findingRecordFor(id, review string, n int) Record {
-	return Record{ID: id, By: "crew finding", Payload: &Finding{Review: review, Number: n, Title: id, Severity: SeverityNitpick}}
-}
-
-// Reviews and their findings read back in the order of their numbers, in
-// whatever order they were recorded: crew migrate records a review from the
-// text after the ones recorded since.
-func TestReviewRecordsInNumberOrder(t *testing.T) {
-	var got []string
-	for _, r := range reviewRecords([]Record{reviewRecordFor("r2", 2), findingRecordFor("f22", "r2", 2), findingRecordFor("f21", "r2", 1), reviewRecordFor("r1", 1), findingRecordFor("f12", "r1", 2), findingRecordFor("f11", "r1", 1)}) {
-		for _, f := range r.findings {
-			got = append(got, fmt.Sprintf("%d.%d", r.AutomatedReview().Number, f.Finding().Number))
-		}
-	}
-	if want := []string{"1.1", "1.2", "2.1", "2.2"}; !slices.Equal(got, want) {
-		t.Errorf("findings read back as %q, want %q", got, want)
-	}
-}
-
-// A review counts once all its findings are recorded: with none or only some
-// of them, recordedReviews leaves it out and keeps the whole review before it.
-func TestRecordedReviewsCountOnlyWholeReviews(t *testing.T) {
-	whole := []Record{reviewRecordFor("r1", 1), findingRecordFor("f11", "r1", 1), findingRecordFor("f12", "r1", 2), reviewRecordFor("r2", 2)}
-	for _, c := range []struct {
-		name    string
-		records []Record
-		want    []int
-	}{
-		{"no findings recorded", whole, []int{1}},
-		{"some findings recorded", append(slices.Clone(whole), findingRecordFor("f21", "r2", 1)), []int{1}},
-		{"every finding recorded", append(slices.Clone(whole), findingRecordFor("f21", "r2", 1), findingRecordFor("f22", "r2", 2)), []int{1, 2}},
-	} {
-		var got []int
-		for _, r := range recordedReviews(c.records) {
-			got = append(got, r.Number)
-		}
-		if !slices.Equal(got, c.want) {
-			t.Errorf("%s: reviews %v count, want %v", c.name, got, c.want)
-		}
-	}
-}
-
 // A skill cut short in step 8 runs it again from the start: once it has, the
 // review is recorded once, with all its findings.
 func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
@@ -508,34 +366,6 @@ var (
 	resumesAnOutcome = "a finding listed with `no outcome yet` needs step 2"
 	resumesADecision = "a finding whose `the user decided` line in `crew show <task>` isn't the user's latest decision on it (for a repeat `still open from review <N>`, on the finding it's still open from) needs"
 )
-
-// implementerMD is agents/implementer.md, as a worker reads it.
-func implementerMD(t *testing.T) string {
-	t.Helper()
-	b, err := os.ReadFile("../../agents/implementer.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
-// A merge may put a finding's outcome or decision after one made later: the
-// one made last stands, whatever its line.
-func TestTheOutcomeAndDecisionMadeLastStand(t *testing.T) {
-	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
-	later := at.Add(time.Minute)
-	got := reviewRecords([]Record{
-		{ID: "aaaaaaaa", At: at, Payload: &AutomatedReview{Number: 1}},
-		{ID: "ffffffff", At: at, Payload: &Finding{Review: "aaaaaaaa", Number: 1, Severity: "disputed"}},
-		{ID: "11111111", At: later, Payload: &FindingOutcome{Finding: "ffffffff", Kind: OutcomeLeftForUser, Text: "left for the user"}},
-		{ID: "22222222", At: at, Payload: &FindingOutcome{Finding: "ffffffff", Kind: OutcomeFixed, Text: "fixed in abc1234"}},
-		{ID: "33333333", At: later, Payload: &UserDecided{Finding: "ffffffff", Decision: "take it"}},
-		{ID: "44444444", At: at, Payload: &UserDecided{Finding: "ffffffff", Decision: "no change"}},
-	})[0].findings[0]
-	if got.outcome.ID != "11111111" || got.decided.ID != "33333333" {
-		t.Errorf("the outcome %s and decision %s stand, want 11111111 and 33333333, the ones made last", got.outcome.ID, got.decided.ID)
-	}
-}
 
 // A worker's step, as implementer.md has it: an outcome or a decision for a
 // finding, given as REVIEW.FINDING.

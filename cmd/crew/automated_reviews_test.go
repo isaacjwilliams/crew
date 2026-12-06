@@ -3,7 +3,10 @@ package main
 import (
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 // testReview is an automated review as crew's commands record it: when it ran,
@@ -40,11 +43,8 @@ func (rs *testRecords) reviews(t *testing.T, first int, reviews ...testReview) {
 			f.Review, f.Number = review, k+1
 			id := rs.add(t, r.at, &f)
 			if tf.outcome != "" {
-				o, err := parseOutcome(tf.outcome)
-				if err != nil {
-					t.Fatal(err)
-				}
-				o.Finding = id
+				o := FindingOutcome{Finding: id, Text: tf.outcome}
+				o.Kind, o.StillOpenFrom = outcomeKind(tf.outcome)
 				rs.add(t, r.at, &o)
 			}
 			if tf.decision != "" {
@@ -67,6 +67,154 @@ func recordReviews(t *testing.T, task Task, reviews ...testReview) Task {
 		t.Fatal(err)
 	}
 	return task
+}
+
+// Records as crew automated-review, finding, outcome and user-decided write
+// them read back the same in crew show and in AutomatedReviews: a review
+// recorded again stands in for the one it replaces, findings and all; a review
+// whose findings aren't all recorded is listed but doesn't count; the outcome
+// and decision made last stand, wherever their lines are; and an undone
+// decision leaves none.
+func TestReviewRecordsReadBack(t *testing.T) {
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	later := at.Add(time.Minute)
+	const commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	review := func(id string, n, findings int, replaces string) Record {
+		return Record{ID: id, At: at, By: "crew automated-review", Payload: &AutomatedReview{Number: n, From: commit, Fork: commit, Head: commit,
+			Reviewers: []string{reviewerClaude}, FindingCount: findings, Replaces: replaces}}
+	}
+	finding := func(id, review string, n int, severity Severity) Record {
+		return Record{ID: id, At: at, By: "crew finding", Payload: &Finding{Review: review, Number: n, Title: id, Severity: severity}}
+	}
+	outcome := func(id, finding string, made time.Time, text string) Record {
+		o := FindingOutcome{Finding: finding, Text: text}
+		o.Kind, o.StillOpenFrom = outcomeKind(text)
+		return Record{ID: id, At: made, By: "crew outcome", Payload: &o}
+	}
+	// An empty decision is an undo.
+	decided := func(id, finding string, made time.Time, decision string) Record {
+		return Record{ID: id, At: made, By: "crew user-decided", Payload: &UserDecided{Finding: finding, Decision: decision, Undone: decision == ""}}
+	}
+	const reviewLine = "- Review %d, 2026-11-25 10:00: `aaaaaaaaaaaa..aaaaaaaaaaaa` (fork point `aaaaaaaaaaaa`), by claude"
+	const reviewFact = "review %d at 2026-11-25 10:00, " + commit + ".." + commit + " (fork point " + commit + "), Claude reported true, clean %v, awaiting the user %d"
+	for _, c := range []struct {
+		name    string
+		records []Record
+		shown   []string
+		facts   []string
+	}{
+		{"a review recorded again", []Record{
+			review("r1", 1, 2, ""), finding("f1", "r1", 1, SeverityMustFix),
+			review("r2", 1, 1, "r1"), finding("f2", "r2", 1, SeverityNitpick),
+		}, []string{
+			fmt.Sprintf(reviewLine, 1), "  - 1.1 [nitpick] f2: no outcome yet",
+		}, []string{
+			fmt.Sprintf(reviewFact, 1, true, 0),
+			`  1.1 nitpick split false flipped false pre-existing false must or should fix false: "", still open from 0, decided false, set aside false`,
+		}},
+		{"a review with a finding not recorded yet", []Record{
+			review("r1", 1, 1, ""), finding("f1", "r1", 1, SeverityNitpick),
+			review("r2", 2, 2, ""), finding("f2", "r2", 1, SeverityMustFix),
+		}, []string{
+			fmt.Sprintf(reviewLine, 1), "  - 1.1 [nitpick] f1: no outcome yet",
+			fmt.Sprintf(reviewLine, 2), "  - 2.1 [must fix] f2: no outcome yet", "  - 1 of its 2 findings not recorded yet",
+		}, []string{
+			fmt.Sprintf(reviewFact, 1, true, 0),
+			`  1.1 nitpick split false flipped false pre-existing false must or should fix false: "", still open from 0, decided false, set aside false`,
+		}},
+		{"an outcome and a decision made last, recorded first", []Record{
+			review("r1", 1, 1, ""), finding("f1", "r1", 1, SeverityDisputed),
+			outcome("o1", "f1", later, "left for the user"), outcome("o2", "f1", at, "fixed in abc1234"),
+			decided("d1", "f1", later, "take it"), decided("d2", "f1", at, "no change"),
+		}, []string{
+			fmt.Sprintf(reviewLine, 1), "  - 1.1 [disputed] f1: left for the user", "    - the user decided: take it",
+		}, []string{
+			fmt.Sprintf(reviewFact, 1, true, 0),
+			`  1.1 disputed split false flipped false pre-existing false must or should fix false: "left for the user", still open from 0, decided true, set aside true`,
+		}},
+		{"a decision undone", []Record{
+			review("r1", 1, 1, ""), finding("f1", "r1", 1, SeverityDisputed),
+			outcome("o1", "f1", at, "left for the user"),
+			decided("d1", "f1", at, "take it"), decided("d2", "f1", later, ""),
+		}, []string{
+			fmt.Sprintf(reviewLine, 1), "  - 1.1 [disputed] f1: left for the user",
+		}, []string{
+			fmt.Sprintf(reviewFact, 1, true, 1),
+			`  1.1 disputed split false flipped false pre-existing false must or should fix false: "left for the user", still open from 0, decided false, set aside true`,
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			task := learnTask(t, "# A\n\n## Automated reviews\n\n## Log\n")
+			if err := task.AddRecords(c.records...); err != nil {
+				t.Fatal(err)
+			}
+			want := "# A\n\n## Automated reviews\nRecorded through crew:\n" + strings.Join(c.shown, "\n") + "\n\n## Log\n"
+			if got, err := shownTask(task.Path); err != nil || got != want {
+				t.Errorf("crew show lists\n%s\nwant\n%s", got, want)
+			}
+			reviews, err := task.AutomatedReviews()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := reviewFacts(reviews); !slices.Equal(got, c.facts) {
+				t.Errorf("AutomatedReviews reads\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.facts, "\n"))
+			}
+		})
+	}
+}
+
+// reviewFacts is each review, then each of its findings, as a line of the facts
+// crew decides from.
+func reviewFacts(reviews []AutomatedReview) []string {
+	var lines []string
+	for _, r := range reviews {
+		lines = append(lines, fmt.Sprintf("review %d at %s, %s..%s (fork point %s), Claude reported %v, clean %v, awaiting the user %d",
+			r.Number, r.At.Local().Format(logTime), r.From, r.Head, r.Fork, r.ClaudeReported(), r.Clean(), r.AwaitingUser()))
+		for _, f := range r.Findings {
+			lines = append(lines, fmt.Sprintf("  %d.%d %s split %v flipped %v pre-existing %v must or should fix %v: %q, still open from %d, decided %v, set aside %v",
+				r.Number, f.Number, f.Severity, f.Split, f.Flipped, f.PreExisting, f.mustOrShouldFix(), f.Outcome, f.StillOpenFrom, f.Decided, f.SetAside()))
+		}
+	}
+	return lines
+}
+
+// decidedReviews are reviewedReviews once the user decided two of the findings
+// review 3 left for them, and a fifth review, of the whole PR, repeated two of
+// them: the repeat of the one the user decided is decided too.
+func decidedReviews() []testReview {
+	reviews := slices.Clone(reviewedReviews)
+	decided := slices.Clone(reviews[2].findings)
+	decided[0].decision, decided[1].decision = "no change", "take it, fixed in fed4321"
+	reviews[2].findings = decided
+	return append(reviews, testReview{"2026-11-12 09:00", nil, []testFinding{
+		{Finding{Severity: SeverityDisputed, Title: "g"}, "left for the user: still open from review 3", "no change"},
+		{Finding{Severity: SeverityMustFix, Title: "i"}, "left for the user: still open from review 3", ""},
+	}})
+}
+
+// reviewRecordFor is the record of review n, with two findings, as crew
+// automated-review writes it; findingRecordFor that of its finding n.
+func reviewRecordFor(id string, n int) Record {
+	return Record{ID: id, By: "crew automated-review", Payload: &AutomatedReview{Number: n, Reviewers: []string{"claude"}, FindingCount: 2}}
+}
+
+func findingRecordFor(id, review string, n int) Record {
+	return Record{ID: id, By: "crew finding", Payload: &Finding{Review: review, Number: n, Title: id, Severity: SeverityNitpick}}
+}
+
+// Reviews and their findings read back in the order of their numbers, in
+// whatever order they were recorded: crew migrate records a review from the
+// text after the ones recorded since.
+func TestReviewRecordsInNumberOrder(t *testing.T) {
+	var got []string
+	for _, r := range reviewRecords([]Record{reviewRecordFor("r2", 2), findingRecordFor("f22", "r2", 2), findingRecordFor("f21", "r2", 1), reviewRecordFor("r1", 1), findingRecordFor("f12", "r1", 2), findingRecordFor("f11", "r1", 1)}) {
+		for _, f := range r.findings {
+			got = append(got, fmt.Sprintf("%d.%d", r.AutomatedReview().Number, f.Finding().Number))
+		}
+	}
+	if want := []string{"1.1", "1.2", "2.1", "2.2"}; !slices.Equal(got, want) {
+		t.Errorf("findings read back as %q, want %q", got, want)
+	}
 }
 
 // A fix at must fix or should fix, whatever its labels, leaves the review

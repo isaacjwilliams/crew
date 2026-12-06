@@ -97,3 +97,49 @@ func TestParseArgsSetsSwitches(t *testing.T) {
 		t.Errorf("got %q, fork %q, split %v, flipped %v, err %v; want the words apart, the flag set and only --split on", words, fork, split, flipped, err)
 	}
 }
+
+// runCrew runs a crew command and returns what it printed.
+func runCrew(t *testing.T, c *Crew, args ...string) (string, error) {
+	t.Helper()
+	printed := watchTerminal(t)
+	err := commands[args[0]](c, args[1:])
+	return printed(), err
+}
+
+// crewPrints runs a crew command that must succeed, and returns what it printed.
+func crewPrints(t *testing.T, c *Crew, args ...string) string {
+	t.Helper()
+	out, err := runCrew(t, c, args...)
+	if err != nil {
+		t.Fatalf("crew %s: %v", strings.Join(args, " "), err)
+	}
+	return strings.TrimSpace(out)
+}
+
+// refuses runs a crew command that must refuse, saying want, and leave the
+// ledger as it was.
+func refuses(t *testing.T, f testCrew, task Task, want string, args ...string) {
+	t.Helper()
+	records, _ := os.ReadFile(task.RecordsPath())
+	head := gitOut(t, f.Home, "rev-parse", "HEAD")
+	_, err := runCrew(t, f.Crew, args...)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("crew %s: %v; want it to refuse, saying %q", strings.Join(args, " "), err, want)
+	}
+	if after, _ := os.ReadFile(task.RecordsPath()); string(after) != string(records) {
+		t.Errorf("crew %s changed the records:\n%s", strings.Join(args, " "), after)
+	}
+	if after := gitOut(t, f.Home, "rev-parse", "HEAD"); after != head {
+		t.Errorf("crew %s committed to the ledger", strings.Join(args, " "))
+	}
+}
+
+// implementerMD is agents/implementer.md, as a worker reads it.
+func implementerMD(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../../agents/implementer.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

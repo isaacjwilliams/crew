@@ -74,12 +74,12 @@ runs_on() {
   [[ $launch == *" --model $2 "* || ($launch == "claude --resume $(crew get "$1" worker_session) --bg "* && $(crew get "$1" worker_model) == "$2") ]]
 }
 fill() { sed -i -e '/^## Goal$/a x' -e '/^## Acceptance criteria$/a - z' -e '/^## Size$/a About 10 lines.' -e 's/^risk:$/risk: low/' "$1"; }
-# review TASK N: records automated review N of the task's branch through crew, as the pr-review skill does: by the
-# Claude reviewer, with no findings, reading the whole PR, from the fork point on the base on origin to the branch's tip.
+# review TASK N: records automated review N of the task's branch now, as the pr-review skill does: by the Claude
+# reviewer, with no findings, reading the whole PR, from the fork point on the base on origin to the branch's tip.
 review() {
   local repo b base fork head; repo=$(crew get "$1" worktree); b=$(crew get "$1" branch); base=$(crew get "$1" base)
   fork=$(git -C "${repo:-.}" merge-base "origin/$base" "refs/heads/$b"); head=$(git -C "${repo:-.}" rev-parse "refs/heads/$b")
-  crew automated-review "$1" "$2" "$fork..$head" --fork "$fork" --reviewers claude --findings 0 >/dev/null
+  review_at "$(crew path "$1")" "$(date '+%Y-%m-%d %H:%M:%S')" "$2" 0 "$fork..$head"
 }
 # round_at TASK-FILE "YYYY-MM-DD HH:MM" N ROUND: records review round N of PR #9, as crew feedback would have at that
 # time, holding what the JSON object ROUND gives (comments, red_ci, …). The fixture writes the round's text itself.
@@ -89,14 +89,32 @@ round_at() {
 }
 clear_review() { local f=${1%.md}.records.jsonl; jq -c 'select(has("automated_review") | not)' "$f" >"$f.new" && mv "$f.new" "$f"; }   # task-file: takes out its reviews
 # review_at TASK-FILE "YYYY-MM-DD HH:MM" N K [FORK..HEAD]: records automated review N, by the Claude reviewer, as crew
-# automated-review would have at that time, for a task with no branch to read: with K findings, which crew finding
-# records after it, and the range given, or none, as crew migrate records a review whose Range line it couldn't read.
+# automated-review would have at that time: with K findings, which finding_at records after it, and the range given,
+# or none, as crew migrate records a review whose Range line it couldn't read.
 review_at() {
   local range=${5-}; local fork=${range%..*} head=${range#*..}
   jq -nc --arg id "$(printf '%s' "$*" | sha1sum | cut -c1-8)" --arg at "$(date -d "$2" -Iseconds)" --argjson n "$3" --argjson k "$4" \
     --arg fork "$fork" --arg head "$head" \
     '{id: $id, at: $at, by: "crew automated-review", automated_review: {number: $n, from: $fork, fork: $fork, head: $head, reviewers: ["claude"], finding_count: $k}}' \
     >>"${1%.md}.records.jsonl"
+}
+# finding_at TASK-FILE "YYYY-MM-DD HH:MM" N SEVERITY TITLE [OUTCOME [DECISION]]: records the next finding of review N,
+# as crew finding would have at that time, then the worker's outcome on it and the user's decision, when given, as crew
+# outcome and crew user-decided would have. The outcome's kind is the form its text starts with, from a copy of
+# outcomes in cmd/crew/automated_reviews.go; text in no form crew knows is refused, and a repeat's still-open-from
+# review isn't recorded.
+finding_at() {
+  local f=${1%.md}.records.jsonl ids out; ids=$(printf '%s' "$*" | sha1sum)
+  out=$(jq -sc --arg fid "${ids:0:8}" --arg oid "${ids:8:8}" --arg did "${ids:16:8}" --arg at "$(date -d "$2" -Iseconds)" \
+    --argjson n "$3" --arg severity "$4" --arg title "$5" --arg outcome "${6-}" --arg decision "${7-}" '
+    (map(select(.automated_review.number == $n)) | last | .id) as $review
+    | {id: $fid, at: $at, by: "crew finding", finding: {review: $review, number: (map(select(.finding.review == $review)) | length + 1),
+        title: $title, severity: $severity}},
+      if $outcome == "" then empty else {id: $oid, at: $at, by: "crew outcome", outcome: {finding: $fid, text: $outcome,
+        kind: (["fixed", "proposal", "recorded", "withdrawn", "not a defect", "left for the user"]
+          | map(select(. as $k | $outcome | startswith($k))) | first // error("\"\($outcome)\" starts with no outcome crew knows"))}} end,
+      if $decision == "" then empty else {id: $did, at: $at, by: "crew user-decided", user_decided: {finding: $fid, decision: $decision}} end' "$f") &&
+    printf '%s\n' "$out" >>"$f"
 }
 comment() { jq -cn --arg id "$1" --arg who "$2" --arg as "$3" --arg b "$4" '{id: ($id | tonumber), user: {login: $who, type: "User"}, author_association: $as, body: $b, html_url: ("u" + $id), created_at: "2026-09-25T21:40:00Z", issue_url: "https://api.github.com/repos/isaac/webapp/issues/12"}'; }   # id login association body: a conversation comment on PR #12, for $HOME/gh-more-comments
 more_feedback() { comment "$1" isaac OWNER "Note $1." >>"$HOME/gh-more-comments"; }   # id: a new comment of the user's, for the next crew feedback: one a round holds isn't sent again
@@ -1710,7 +1728,7 @@ out=$(crew sync)
 check "sync records the branch each PR targets on GitHub" '[[ $(crew get 15 pr_base) == agent/tick-parent ]]'
 check "a PR isn't reported for a retarget while its task's base isn't on origin" '[[ $out != *"PR targets"* ]]'
 setstate "done" null; crew dispatch "$FR" >/dev/null; (cd "$(crew get "$FR" worktree)" && git push -q -u origin HEAD 2>/dev/null)
-# FR's PR holds no commits of its own, so its review is recorded by hand: crew automated-review needs some.
+# FR's PR holds no commits of its own, so its review's range starts and ends at the parent's tip.
 crew set "$FR" pr https://github.com/isaac/webapp/pull/33; review_at "$FR" "$(date '+%Y-%m-%d %H:%M')" 1 0 "$(tip tick-parent)..$(tip tick-replacement)"; hand_over "$FR"
 echo agent/tick-old >"$HOME/gh-pr-base-31"
 out=$(crew sync)
@@ -2794,17 +2812,15 @@ crew set "$UT" status abandoned
 # Automated reviews: pr-review records each review and its findings through
 # crew, and the worker each outcome and the user's decision. crew show lists
 # them above the reviews' text.
-RV=$(crew new "Reviewed through crew"); fill "$RV"; crew set "$RV" branch agent/reviewed
+RV=$(crew new "Reviewed through crew"); fill "$RV"
 fork=$(git -C "$SB/webapp" rev-parse main); tree=$(git -C "$SB/webapp" rev-parse "main^{tree}")
-c1=$(git -C "$SB/webapp" commit-tree -p "$fork" -m "First" "$tree"); git -C "$SB/webapp" branch -q agent/reviewed "$c1"
-crew automated-review "$RV" 1 "$fork..$c1" --fork "$fork" --reviewers claude --findings 1 >/dev/null
-K1=$(crew finding "$RV" "should fix" "An old race")
-crew outcome "$RV" "$K1" "left for the user" >/dev/null; crew user-decided "$RV" "$K1" "leave it for now" >/dev/null
+c1=$(git -C "$SB/webapp" commit-tree -p "$fork" -m "First" "$tree")
+review_at "$RV" "2026-11-10 10:00" 1 1 "$fork..$c1"; finding_at "$RV" "2026-11-10 10:00" 1 "should fix" "An old race" "left for the user" "leave it for now"
 sh=$(crew show "$RV" | awk '$0=="## Automated reviews" {on=1; next} on && /^## / {exit} on')
-check "show lists what crew automated-review, finding, outcome and user-decided recorded" \
+check "show lists the automated reviews, their findings, the worker's outcomes and the user's decisions recorded" \
   'has "^- Review 1, .*: \`${fork:0:12}\.\.${c1:0:12}\`" && has "^  - 1\.1 \[should fix\] An old race: left for the user$" &&
    has "^    - the user decided: leave it for now$"'
-crew set "$RV" status abandoned; git -C "$SB/webapp" branch -q -D agent/reviewed
+crew set "$RV" status abandoned
 
 # Two crew processes at once on one machine both get the ledger lock in turn, so
 # neither loses a record.
@@ -3479,7 +3495,7 @@ sed -i -e 's/^risk:$/risk: medium/' -e 's|^pr:$|pr: https://github.com/o/stats/p
 sed -i -e 's/^kind: .*/kind: fix/' -e 's/^fixes:$/fixes: 004-stats-cause/' -e 's/^missed_by:$/missed_by: tests/' "$SP/tasks/005-stats-fix.md"
 cp "$PD/ledger-format" "$SP/ledger-format"
 review_at "$SP/tasks/001-stats-one.md" "2026-11-06 11:00" 1 1
-crew finding "$SP/tasks/001-stats-one.md" "should fix" a >/dev/null && crew outcome "$SP/tasks/001-stats-one.md" 1.1 "fixed in abc1234" >/dev/null
+finding_at "$SP/tasks/001-stats-one.md" "2026-11-06 11:00" 1 "should fix" a "fixed in abc1234"
 review_at "$SP/tasks/001-stats-one.md" "2026-11-06 11:30" 2 0
 for c in "2026-11-06 09:00 working" "2026-11-06 12:00 pr-open" "2026-11-06 13:00 addressing-feedback" "2026-11-06 14:00 pr-open" "2026-11-06 16:00 merged"; do
   status_at "$SP/tasks/001-stats-one.md" "${c% *}" "${c##* }"
