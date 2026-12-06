@@ -358,14 +358,11 @@ func init() {
 		usage:   `crew restack TASK [--again]`,
 		text: `Rebase a stacked task after its parent moved or
 merged (bottom of the stack first), push it, and point
-its PR at its base if it targets another branch, with
-no session; when the rebase conflicts, the worktree
-holds uncommitted changes or the branch here and on
-origin disagree, start a fresh worker on Sonnet to do
-it instead; only for a pr-open task whose worker is
-idle (a retarget alone goes ahead while it's busy);
---again sends a rebase, or makes a retarget, crew has
-already sent or made`,
+its PR at its base, with no session; a fresh worker on
+Sonnet does a rebase that needs judgment (a conflict,
+uncommitted changes, branches that disagree); only for
+a pr-open task; --again sends a rebase, or makes a
+retarget, crew has already sent or made`,
 	})
 }
 

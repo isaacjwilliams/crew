@@ -96,6 +96,26 @@ var parentMoves = []struct {
 	}},
 }
 
+// restack runs crew restack on the task, and gives back the ledger lock it
+// may have kept.
+func (f testCrew) restack() error {
+	err := cmdRestack(f.Crew, []string{testTask})
+	f.unlock()
+	return err
+}
+
+// sendARound records a new review round for task and sends it with crew
+// followup.
+func (f testCrew) sendARound(t *testing.T, task Task) {
+	t.Helper()
+	if err := task.Set("review_rounds", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
+		t.Fatalf("followup: %v", err)
+	}
+}
+
 // A clean restack after hand-over is crew's own: it starts no session, and
 // leaves the task as a finished restack would, on the commit and base it
 // belongs on now, with its PR, its worker and its evidence as they were.
@@ -107,10 +127,9 @@ func TestRestackOfAHandedOverTaskIsCrewsOwn(t *testing.T) {
 			oldBaseSHA := task.Get("base_sha")
 			onto, base := m.move(t, f)
 
-			if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+			if err := f.restack(); err != nil {
 				t.Fatalf("restack: %v", err)
 			}
-			f.unlock()
 			if n := len(f.fakes.claude.Launches); n != 0 {
 				t.Errorf("the restack started %d session(s), want none", n)
 			}
@@ -166,16 +185,10 @@ func TestARoundAfterACleanRestackResumesTheWorker(t *testing.T) {
 	f.resumable(t, task)
 	f.workers("done", false)
 	parentMoves[0].move(t, f)
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
-	f.unlock()
-	if err := task.Set("review_rounds", "1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
-		t.Fatalf("followup: %v", err)
-	}
+	f.sendARound(t, task)
 	if got := f.lastLaunch(t); !slices.Equal(got[:3], []string{"--resume", "w1-session", "--bg"}) {
 		t.Errorf("claude ran with %q, want a resume of w1-session", got)
 	}
@@ -196,10 +209,9 @@ func TestACleanRestackThatConflictsStartsASession(t *testing.T) {
 	conflictingParent(t, f)
 	before := f.branchState(t)
 
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
-	f.unlock()
 	if n := len(f.fakes.claude.Launches); n != 1 {
 		t.Fatalf("restack started %d session(s), want one", n)
 	}
@@ -237,10 +249,9 @@ func TestARoundAfterARestackSessionStartsAFreshWorker(t *testing.T) {
 	f.resumable(t, task)
 	f.workers("done", false)
 	conflictingParent(t, f)
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
-	f.unlock()
 	if restack := f.lastLaunch(t); !hasFlag(restack, "--model", restackModel) {
 		t.Fatalf("the restack session ran with %q, want --model %s", restack, restackModel)
 	}
@@ -250,12 +261,7 @@ func TestARoundAfterARestackSessionStartsAFreshWorker(t *testing.T) {
 	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
 		t.Fatal(err)
 	}
-	if err := task.Set("review_rounds", "1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
-		t.Fatalf("followup: %v", err)
-	}
+	f.sendARound(t, task)
 	if got := f.lastLaunch(t); slices.Contains(got, "--resume") || !hasFlag(got, "--model", "opus") {
 		t.Errorf("claude ran with %q, want a fresh worker with --model opus", got)
 	}
@@ -275,7 +281,7 @@ func TestRestackWaitsForABusyWorker(t *testing.T) {
 	parentMoves[0].move(t, f)
 	before, state := contents(t, task.Doc), f.branchState(t)
 
-	err := cmdRestack(f.Crew, []string{testTask})
+	err := f.restack()
 	if err == nil || !strings.HasPrefix(err.Error(), "worker w1 is busy (") || !strings.HasSuffix(err.Error(), "). crew tick restacks 001-task once it's free") {
 		t.Errorf("restack while the worker is busy = %v, want it to wait", err)
 	}
@@ -287,10 +293,9 @@ func TestRestackWaitsForABusyWorker(t *testing.T) {
 	}
 
 	f.workers("done", false)
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := f.restack(); err != nil {
 		t.Fatalf("restack once the worker is idle: %v", err)
 	}
-	f.unlock()
 	if why := f.branches("p").restackReason(task, f.repo); why != "" || len(f.fakes.claude.Launches) != 0 {
 		t.Errorf("once the worker is idle, crew still says %q, and started %d session(s); want it restacked, with none", why, len(f.fakes.claude.Launches))
 	}
@@ -305,10 +310,9 @@ func TestRestackWithUncommittedChangesStartsASession(t *testing.T) {
 	gitRepo{t, f.worktree()}.write("page.go", "package a // pages, half rewritten\n", "half-done.go", "package a\n")
 	before := f.branchState(t)
 
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
-	f.unlock()
 	want := uncommittedChanges + " Once they're committed, restack as below. Restack (" + parentTask + " moved): rebase your branch with"
 	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
 		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
@@ -340,10 +344,9 @@ func TestRestackOfABranchThatDisagreesWithOriginsStartsASession(t *testing.T) {
 			c.move(t, f)
 			before := f.branchState(t)
 
-			if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+			if err := f.restack(); err != nil {
 				t.Fatalf("restack: %v", err)
 			}
-			f.unlock()
 			here := gitRepo{t, f.repo}.git("rev-parse", "--short=12", testBranch)
 			there := gitRepo{t, f.origin}.git("rev-parse", "--short=12", testBranch)
 			want := "Your branch " + testBranch + " and origin's disagree: it's at " + here + " here and at " + there + " on origin"
@@ -393,10 +396,9 @@ func TestRestackWhenOriginMovesWhileCrewPushes(t *testing.T) {
 	ours := gitRepo{t, f.repo}.git("rev-parse", testBranch)
 	before := contents(t, task.Doc)
 
-	if err := cmdRestack(f.Crew, []string{testTask}); err == nil {
+	if err := f.restack(); err == nil {
 		t.Fatal("restack pushed over a branch origin moved")
 	}
-	f.unlock()
 	if there := (gitRepo{t, f.origin}).git("rev-parse", testBranch); there != theirs {
 		t.Errorf("origin has the branch at %s, want their commit %s", there, theirs)
 	}
@@ -410,10 +412,9 @@ func TestRestackWhenOriginMovesWhileCrewPushes(t *testing.T) {
 		t.Errorf("after the cut-short restack crew says %q, want the restack still due", why)
 	}
 
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := f.restack(); err != nil {
 		t.Fatalf("the next restack: %v", err)
 	}
-	f.unlock()
 	if prompt := f.lastPrompt(t); !strings.Contains(prompt, "Your branch "+testBranch+" and origin's disagree") {
 		t.Errorf("the next restack's session prompt is\n%s\nwant it to say the branches disagree", prompt)
 	}
@@ -429,8 +430,7 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 	f.prePush(t, "echo 'pre-push: the build is broken' >&2; exit 1")
 	before, state := contents(t, task.Doc), f.branchState(t)
 
-	err := cmdRestack(f.Crew, []string{testTask})
-	f.unlock()
+	err := f.restack()
 	want := "couldn't push 001-task's restack: git push refused to move origin's " + testBranch + "; see above for why. crew put the branch back where it was, so the restack is still due"
 	if err == nil || err.Error() != want {
 		t.Errorf("restack whose push fails = %v, want %q", err, want)
@@ -446,10 +446,9 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 	}
 
 	f.prePush(t, "exit 0")
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := f.restack(); err != nil {
 		t.Fatalf("the next restack: %v", err)
 	}
-	f.unlock()
 	if why := f.branches("p").restackReason(task, f.repo); why != "" || len(f.fakes.claude.Launches) != 0 {
 		t.Errorf("after the next restack crew says %q, and started %d session(s); want it restacked, with none", why, len(f.fakes.claude.Launches))
 	}
@@ -463,10 +462,9 @@ func TestARestackWhoseRetargetGitHubRefusesLeavesTheRetargetDue(t *testing.T) {
 	parentMoves[1].move(t, f) // squash-merged into main
 	f.fakes.gh.NoEdits = true
 
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
-	f.unlock()
 	if here, there := (gitRepo{t, f.repo}).git("rev-parse", testBranch), (gitRepo{t, f.origin}).git("rev-parse", testBranch); here != there || task.Base() != "main" {
 		t.Errorf("the branch is at %s here and %s on origin, with base %s; want the restack pushed and main recorded", here, there, task.Base())
 	}
@@ -476,10 +474,9 @@ func TestARestackWhoseRetargetGitHubRefusesLeavesTheRetargetDue(t *testing.T) {
 	}
 
 	f.fakes.gh.NoEdits = false
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := f.restack(); err != nil {
 		t.Fatalf("restack once GitHub takes it: %v", err)
 	}
-	f.unlock()
 	if pr := f.fakes.gh.PRs[0]; pr.Base != "main" || pr.Body != body || len(f.fakes.claude.Launches) != 0 {
 		t.Errorf("the PR targets %s with the body\n%s\nand %d session(s) started; want main, the body as written, and none", pr.Base, pr.Body, len(f.fakes.claude.Launches))
 	}
@@ -492,18 +489,12 @@ func TestARoundWhileARestackIsCutShortSaysTheBranchesDisagree(t *testing.T) {
 	f.workers("done", false)
 	parentMoves[0].move(t, f)
 	theirs := originMovesOnPush(t, f)
-	if err := cmdRestack(f.Crew, []string{testTask}); err == nil {
+	if err := f.restack(); err == nil {
 		t.Fatal("restack pushed over a branch origin moved")
 	}
-	f.unlock()
 	ours := gitRepo{t, f.repo}.git("rev-parse", testBranch)
 
-	if err := task.Set("review_rounds", "1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
-		t.Fatalf("followup: %v", err)
-	}
+	f.sendARound(t, task)
 	want := "Your branch " + testBranch + " and origin's disagree: it's at " + cut(ours, 12) + " here and at " + cut(theirs, 12) + " on origin"
 	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
 		t.Errorf("the round's prompt is\n%s\nwant it to say\n%s", prompt, want)
@@ -519,10 +510,9 @@ func TestRedCIOnACleanRestackReachesTheWorker(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
 	parentMoves[0].move(t, f)
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
-	f.unlock()
 	head := gitRepo{t, f.origin}.git("rev-parse", testBranch)
 	f.fakes.gh.PRs[0].Head, f.fakes.gh.PRs[0].Failed = head, []string{"test"}
 
