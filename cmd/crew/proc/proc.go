@@ -71,6 +71,7 @@ func Kill(pids []int) []int {
 // those still running.
 func signalAndWait(pids []int, sig syscall.Signal, d time.Duration) []int {
 	signalEach(pids, sig)
+	// stillRunning can't fail, so neither can the wait.
 	left, _ := waitFor(func() ([]int, error) { return stillRunning(pids), nil }, d)
 	return left
 }
@@ -137,7 +138,8 @@ func parseProcStat(stat string) (process, bool) {
 // macOS: one process a line, its terminal ?? when it has none, its state
 // starting with Z when it's a zombie, then its command with its environment
 // after it, as the process started. The group's marker is a word of that
-// environment.
+// environment. ps doesn't mark where the command ends, so a command whose own
+// arguments hold the marker counts as carrying it too, as when env sets it.
 func parsePs(out string) map[int]process {
 	procs := map[int]process{}
 	for _, line := range strings.Split(out, "\n") {

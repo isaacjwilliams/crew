@@ -68,17 +68,20 @@ const marker = "CREW_CALL"
 // inside a call, and neither are their process groups.
 func inGroup(procs map[int]process, self int, name, dir string) []int {
 	mine := lineage(procs, self)
-	pgids := map[int]bool{}
+	// crew may run inside the call it ends, in the call's process group, so
+	// the process groups of crew and its starters are never the group's.
+	myPgids := map[int]bool{}
+	for pid := range mine {
+		myPgids[procs[pid].pgid] = true
+	}
+	markedPgids := map[int]bool{}
 	for pid, p := range procs {
-		if !mine[pid] && p.call == name && p.pgid > 0 {
-			pgids[p.pgid] = true
+		if !mine[pid] && p.call == name && p.pgid > 0 && !myPgids[p.pgid] {
+			markedPgids[p.pgid] = true
 		}
 	}
-	for pid := range mine {
-		delete(pgids, procs[pid].pgid)
-	}
 	return pick(procs, mine, func(p process) bool {
-		return p.call == name || pgids[p.pgid] || dir != "" && p.worksIn(dir)
+		return p.call == name || markedPgids[p.pgid] || dir != "" && p.worksIn(dir)
 	})
 }
 
@@ -116,17 +119,15 @@ func parseCgroupProcs(procs string) []int {
 // When running fails, end returns its error.
 func end(running func() ([]int, error), signal func([]int, syscall.Signal), grace time.Duration) ([]int, error) {
 	left, err := running()
-	for _, step := range []struct {
-		sig  syscall.Signal
-		wait time.Duration
-	}{{syscall.SIGTERM, grace}, {syscall.SIGKILL, time.Second}} {
-		if err != nil || len(left) == 0 {
-			return left, err
-		}
-		signal(left, step.sig)
-		left, err = waitFor(running, step.wait)
+	if err != nil || len(left) == 0 {
+		return left, err
 	}
-	return left, err
+	signal(left, syscall.SIGTERM)
+	if left, err = waitFor(running, grace); err != nil || len(left) == 0 {
+		return left, err
+	}
+	signal(left, syscall.SIGKILL)
+	return waitFor(running, time.Second)
 }
 
 // waitFor waits up to d for running to list nothing, and returns what it lists

@@ -45,11 +45,15 @@ func (g Group) scopeProcs() ([]int, error) {
 	}
 	procs, err := os.ReadFile("/sys/fs/cgroup" + cgroup + "/cgroup.procs")
 	if errors.Is(err, fs.ErrNotExist) {
-		// The scope may have gone since systemd named its cgroup. If it's still
-		// there, its cgroup isn't where cgroup v2 keeps it, and its processes
-		// can't be listed.
-		if again, errAgain := g.controlGroup(); errAgain != nil || again != "" {
-			return nil, errors.Join(err, errAgain)
+		// The scope may have gone since systemd named its cgroup, and then it has
+		// no processes. If systemd still names one, the cgroup isn't where cgroup
+		// v2 keeps it, and its processes can't be listed.
+		again, errAgain := g.controlGroup()
+		if errAgain != nil {
+			return nil, errAgain
+		}
+		if again != "" {
+			return nil, err
 		}
 		return nil, nil
 	}
@@ -72,6 +76,7 @@ func (g Group) controlGroup() (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// unit is systemd's name for the group's scope.
 func (g Group) unit() string {
 	return g.Name + ".scope"
 }
