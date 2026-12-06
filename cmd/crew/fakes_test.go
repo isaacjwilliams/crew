@@ -227,7 +227,7 @@ type fakes struct {
 	gh     fakeGH
 	wt     fakeWT
 	codex  fakeCodex
-	slept  time.Duration // the time crew waited on the tools
+	slept  time.Duration // the time crew waited on the tools and for the ledger lock
 	ran    []string      // every command line crew ran, its words joined by spaces
 	misses []string      // command lines no fake knows
 	// onSleep, when a test sets it, runs each time crew waits, once the wait is

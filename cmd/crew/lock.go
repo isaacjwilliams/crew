@@ -25,26 +25,27 @@ var errLocked = errors.New("locked")
 
 // flock opens path and takes an exclusive lock on it, trying for up to wait (or
 // once, when wait is 0) with sleep between tries. It returns errLocked when
-// another process holds it.
+// another process holds it. It adds up the time it slept rather than reading
+// the clock, so a test's sleep that only counts the wait counts all of it.
 func flock(path string, wait time.Duration, sleep func(time.Duration)) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(wait)
-	for {
+	const step = 100 * time.Millisecond
+	for waited := time.Duration(0); ; waited += step {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			return f, nil
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(deadline) {
+		if !errors.Is(err, syscall.EWOULDBLOCK) || waited >= wait {
 			f.Close()
 			if errors.Is(err, syscall.EWOULDBLOCK) {
 				return nil, errLocked
 			}
 			return nil, err
 		}
-		sleep(100 * time.Millisecond)
+		sleep(step)
 	}
 }
 
