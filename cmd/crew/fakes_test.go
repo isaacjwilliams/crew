@@ -563,10 +563,9 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
-	edit, editing := match(args, "pr", "edit", "*", "--body-file", "-")
-	if retarget, ok := match(args, "pr", "edit", "*", "--base", "*"); ok {
-		edit, editing = retarget, true
-	}
+	_, editingBody := match(args, "pr", "edit", "*", "--body-file", "-")
+	retarget, retargeting := match(args, "pr", "edit", "*", "--base", "*")
+	editing := editingBody || retargeting // args[2] is the PR either way
 	if !list && !viewing && !editing {
 		return false, nil
 	}
@@ -581,13 +580,13 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 			return true, nil
 		case viewing && pr.URL == view[0] && (pr.Repo == "" || pr.Repo == dir):
 			return true, json.NewEncoder(stdout).Encode(pr.fields(strings.Split(view[1], ",")))
-		case editing && pr.URL == edit[0]:
+		case editing && pr.URL == args[2]:
 			if g.NoEdits {
 				fmt.Fprintln(stderr, "GraphQL: Resource not accessible by integration (updatePullRequest)")
 				return true, fakeExit(1)
 			}
-			if len(edit) == 2 { // --base
-				g.PRs[i].Base = edit[1]
+			if retargeting {
+				g.PRs[i].Base = retarget[1]
 				return true, nil
 			}
 			body, err := io.ReadAll(stdin)

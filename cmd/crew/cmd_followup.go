@@ -464,6 +464,8 @@ func cmdRestack(c *Crew, args []string) error {
 // another branch is a new retarget.
 func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	base := t.Base()
+	// The PR targets another branch again (retargetReason), after crew had
+	// already pointed it at this base: someone or GitHub moved it back.
 	if !again && t.Get("retarget_sent") == base {
 		return fail("crew already retargeted %s's PR to %s, and it has moved since; retarget it again with --again", t.ID(), base)
 	}
@@ -566,7 +568,9 @@ func (c *Crew) launchRestack(p *Project) (launcher, error) {
 // workers' restacks in November 2026.
 //
 // It records what it sent as restack_sent (the commit to rebase onto) and
-// retarget_sent (the PR's new base), leaving out an empty one.
+// retarget_sent (the PR's new base), leaving out an empty one. A retarget
+// with nothing to rebase crew makes itself, and records it in retarget_sent
+// too (retarget).
 //
 // The session gets the restack and nothing else. Review rounds and word of a
 // pause wait for the next followup, which starts a fresh worker on the task's
