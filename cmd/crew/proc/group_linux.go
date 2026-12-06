@@ -14,9 +14,10 @@ import (
 
 // Command runs name in the group's scope, working in Dir. systemd-run makes
 // the scope and then becomes name, so the command's pid and pipes are name's
-// own, and it passes args on as they are, with no $ expanded. systemd-run
-// needs XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS from the environment, to
-// reach the user's systemd. The scope goes once its last process exits.
+// own, and it passes args on as they are, with no $ expanded: that takes
+// systemd 254 or later, which knows --expand-environment. systemd-run needs
+// XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS from the environment, to reach
+// the user's systemd. The scope goes once its last process exits.
 func (g Group) Command(name string, args ...string) *exec.Cmd {
 	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--", name}
 	cmd := exec.Command("systemd-run", append(flags, args...)...)
