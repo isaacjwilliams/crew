@@ -51,10 +51,14 @@ func TestRecordedEvidenceIsEachCriterionsNewest(t *testing.T) {
 }
 
 // typedEvidence is a task whose evidence is typed under ## Evidence, for
-// people to read: crew decides nothing from it.
-const typedEvidence = "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n" +
-	"### 1. It pages (on abc1234)\n```\n$ go test\n  ## not a heading\nok\n```\n\nIt ran.\n\n" +
-	"### Security review\nNothing found.\n\n## Log\n- x\n"
+// people to read: crew decides nothing from it. Its section opens with
+// evidenceComment, then typedEntries, which the Log follows.
+const (
+	evidenceComment = "## Evidence\n<!-- One entry for each criterion. -->\n"
+	typedEntries    = "### 1. It pages (on abc1234)\n```\n$ go test\n  ## not a heading\nok\n```\n\nIt ran.\n\n" +
+		"### Security review\nNothing found.\n\n## Log\n- x\n"
+	typedEvidence = "# A\n\n" + evidenceComment + typedEntries
+)
 
 // crew show gives the evidence typed under ## Evidence as it's written, and
 // above it the evidence and security review recorded through crew: each
@@ -63,12 +67,11 @@ func TestShownTaskEvidence(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	sha := strings.Repeat("abc1234", 5) + "abcde"
 	criteria := "## Acceptance criteria\n- It pages.\n  Check: go test.\n- User check: it looks right.\n\n"
-	typedEntries := strings.TrimPrefix(typedEvidence, "# A\n\n## Evidence\n<!-- One entry for each criterion. -->\n")
 	// recorded is a task with two criteria and typedEvidence, holding the
 	// records given, as crew record-evidence and crew record-security-review
 	// wrote them.
 	recorded := func(t *testing.T, records ...Record) Task {
-		task := learnTask(t, "# A\n\n"+criteria+strings.TrimPrefix(typedEvidence, "# A\n\n"))
+		task := learnTask(t, "# A\n\n"+criteria+evidenceComment+typedEntries)
 		if err := task.AddRecords(records...); err != nil {
 			t.Fatal(err)
 		}
@@ -99,7 +102,7 @@ func TestShownTaskEvidence(t *testing.T) {
 			review("dddddddd", at.Add(time.Hour), "Nothing found."),
 			review("eeeeeeee", at, "A token in a log line."), // older, though written later
 		)
-		shows(t, task, "# A\n\n"+criteria+"## Evidence\n<!-- One entry for each criterion. -->\n"+
+		shows(t, task, "# A\n\n"+criteria+evidenceComment+
 			"### 1. It pages. (on abc1234abc12)\nRan; recorded 2026-11-25 11:00 by crew record-evidence:\ngo test: ok\n![the list](https://example.com/list.png)\n\n"+
 			"### 2. User check: it looks right. (on abc1234abc12)\nNot run; recorded 2026-11-25 10:00 by crew record-evidence:\nIt needs a browser.\nTo try: open the list.\n\n"+
 			"### Security review\nRecorded 2026-11-25 11:00 by crew record-security-review:\nNothing found.\n\n"+
@@ -107,7 +110,7 @@ func TestShownTaskEvidence(t *testing.T) {
 	})
 	t.Run("a criterion the brief no longer has", func(t *testing.T) {
 		task := recorded(t, evidence("aaaaaaaa", at, CriterionEvidence{Criterion: 3, Ran: true, Shows: "ok"}))
-		shows(t, task, "# A\n\n"+criteria+"## Evidence\n<!-- One entry for each criterion. -->\n"+
+		shows(t, task, "# A\n\n"+criteria+evidenceComment+
 			"### 3. (a criterion the brief no longer has) (on abc1234abc12)\nRan; recorded 2026-11-25 10:00 by crew record-evidence:\nok\n\n"+
 			typedEntries)
 	})

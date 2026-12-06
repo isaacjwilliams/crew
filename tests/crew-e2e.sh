@@ -174,21 +174,24 @@ record_evidence() {  # task
   n=$(section "$f" "## Acceptance criteria" | grep -c '^- ')
   for ((i = 1; i <= n; i++)); do evidence_for "$1" "$i" "$sha" true ok; done
 }
-# evidence_for TASK N SHA RAN SHOWS: records criterion N's evidence on commit SHA, as crew record-evidence would have
-# now: whether its check ran (true or false), and what it shows.
-evidence_for() {
+# record_as TASK BY KIND PAYLOAD: appends a KIND record holding PAYLOAD (JSON) to the
+# task's records, as the command BY writes it.
+record_as() {
   local f; f=$(crew path "$1")
-  jq -nc --arg id "$(printf '%s' "$* $(date +%s%N)" | sha1sum | cut -c1-8)" --arg at "$(date -Iseconds)" --argjson n "$2" --arg sha "$3" \
-    --argjson ran "$4" --arg shows "$5" \
-    '{id: $id, at: $at, by: "crew record-evidence", evidence: {criterion: $n, commit: $sha, ran: $ran, shows: $shows}}' \
+  jq -nc --arg id "$(printf '%s' "$* $(date +%s%N)" | sha1sum | cut -c1-8)" --arg at "$(date -Iseconds)" \
+    --arg by "$2" --arg kind "$3" --argjson payload "$4" '{id: $id, at: $at, by: $by, ($kind): $payload}' \
     >>"${f%.md}.records.jsonl"
 }
-# security_review TASK FINDINGS: records the task's security review, as crew record-security-review would have now.
+# evidence_for TASK N SHA RAN SHOWS: records criterion N's evidence on commit SHA, as
+# crew record-evidence does: whether its check ran (true or false), and what it shows.
+evidence_for() {
+  record_as "$1" "crew record-evidence" evidence "$(jq -nc --argjson n "$2" --arg sha "$3" --argjson ran "$4" --arg shows "$5" \
+    '{criterion: $n, commit: $sha, ran: $ran, shows: $shows}')"
+}
+# security_review TASK FINDINGS: records the task's security review, as crew
+# record-security-review does.
 security_review() {
-  local f; f=$(crew path "$1")
-  jq -nc --arg id "$(printf '%s' "$* $(date +%s%N)" | sha1sum | cut -c1-8)" --arg at "$(date -Iseconds)" --arg findings "$2" \
-    '{id: $id, at: $at, by: "crew record-security-review", security_review: {findings: $findings}}' \
-    >>"${f%.md}.records.jsonl"
+  record_as "$1" "crew record-security-review" security_review "$(jq -nc --arg findings "$2" '{findings: $findings}')"
 }
 # The worker's part of its PR body, recorded with crew pr-body: all of it but the Evidence
 # list, which crew hand-over writes from the evidence records.

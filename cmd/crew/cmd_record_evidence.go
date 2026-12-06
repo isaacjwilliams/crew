@@ -2,10 +2,8 @@ package main
 
 // A worker records what shows each of its task's acceptance criteria holds, and
 // a high-risk task's security review, through crew: crew record-evidence and
-// crew record-security-review write them as records, and crew show prints them
-// under ## Evidence. crew hand-over decides from them alone, and the merge
-// check and crew status from the security review's record: the prose typed
-// under ## Evidence is for people.
+// crew record-security-review write them as records. record_evidence.go and
+// record_security_review.go say how crew reads them back.
 //
 // crew evidence, apart from these, publishes the screenshots and other files
 // the evidence links to.
