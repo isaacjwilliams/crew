@@ -130,28 +130,13 @@ func prTask(t *testing.T) (testCrew, Task, string) {
 	return f, task, sha
 }
 
-// recordEvidence adds the evidence e to the task's records, as crew
-// record-evidence writes it.
-func recordEvidence(t *testing.T, task Task, e CriterionEvidence) {
-	t.Helper()
-	records, err := task.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := newRecord("crew record-evidence", records)
-	r.Payload = &e
-	if err := task.AddRecords(r); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // recordAllEvidence records evidence on sha for each of evidenceCrew's three
 // criteria: the third, a user check, as not run.
 func recordAllEvidence(t *testing.T, task Task, sha, shows string) {
 	t.Helper()
-	recordEvidence(t, task, CriterionEvidence{Criterion: 1, Commit: sha, Ran: true, Shows: shows})
-	recordEvidence(t, task, CriterionEvidence{Criterion: 2, Commit: sha, Ran: true, Shows: shows})
-	recordEvidence(t, task, CriterionEvidence{Criterion: 3, Commit: sha, Shows: "It needs a browser.\nTo try: open the list."})
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 1, Commit: sha, Ran: true, Shows: shows}})
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Ran: true, Shows: shows}})
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 3, Commit: sha, Shows: "It needs a browser.\nTo try: open the list."}})
 }
 
 // crew hand-over decides from each criterion's newest evidence record, and
@@ -169,13 +154,13 @@ func TestHandOverDecidesFromTheNewestEvidenceRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	for n := 1; n <= 3; n++ {
-		recordEvidence(t, task, CriterionEvidence{Criterion: n, Commit: sha, Ran: true, Shows: "go test: ok"})
+		add(t, task, Record{Payload: &CriterionEvidence{Criterion: n, Commit: sha, Ran: true, Shows: "go test: ok"}})
 	}
-	recordEvidence(t, task, CriterionEvidence{Criterion: 2, Commit: sha, Shows: "CI was down."})
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Shows: "CI was down."}})
 	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "evidence for acceptance criteria 2 is recorded as not run") {
 		t.Errorf("hand-over with criterion 2 recorded as ran, then as not run = %v; want it refused for 2", err)
 	}
-	recordEvidence(t, task, CriterionEvidence{Criterion: 2, Commit: sha, Ran: true, Shows: "go test: ok"})
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Ran: true, Shows: "go test: ok"}})
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("hand-over with every criterion's newest record ran, and 1 typed as not run = %v; want it handed over", err)
 	}
