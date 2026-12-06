@@ -1,4 +1,5 @@
-// Package proc finds and ends the processes crew's sessions leave running.
+// Package proc finds and ends processes: those left working in a directory,
+// and every process a command run in a Group starts.
 package proc
 
 import (
@@ -7,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -16,9 +16,18 @@ import (
 // parsers below.
 type process struct {
 	ppid     int
+	pgid     int    // its process group
 	cwd      string // its working directory, or "" when it can't be read
+	call     string // its group's marker, on a Mac, or ""
 	terminal bool   // it has a controlling terminal
 	zombie   bool   // it has exited, and waits for its parent to reap it
+}
+
+// worksIn reports whether p is a background process working in dir or below
+// it. A process with a terminal is the user's, such as their shell in a
+// worktree.
+func (p process) worksIn(dir string) bool {
+	return !p.terminal && p.cwd != "" && under(p.cwd, dir)
 }
 
 // WorkingIn lists, for each of dirs, the background processes working in it or
@@ -46,48 +55,32 @@ func WorkingIn(dirs ...string) (map[string][]int, error) {
 // Stop sends pids TERM, then KILL to any still running after grace. It returns
 // those still running after that, which is almost always none.
 func Stop(pids []int, grace time.Duration) []int {
-	if len(pids) == 0 {
-		return nil
-	}
-	signal(pids, syscall.SIGTERM)
-	left := waitFor(pids, grace)
-	if len(left) == 0 {
-		return nil
-	}
-	signal(left, syscall.SIGKILL)
-	return waitFor(left, time.Second)
-}
-
-// waitFor waits up to d for pids to exit, and returns those still running.
-func waitFor(pids []int, d time.Duration) []int {
-	left := stillRunning(pids)
-	for deadline := time.Now().Add(d); len(left) > 0 && time.Now().Before(deadline); {
-		time.Sleep(250 * time.Millisecond)
-		left = stillRunning(left)
-	}
+	left, _ := end(func() ([]int, error) { return stillRunning(pids), nil }, signalEach, grace)
 	return left
 }
 
-// signal sends sig to each of pids. One that has exited since it was listed is
-// no error: it's what stopping it was for.
-func signal(pids []int, sig syscall.Signal) {
-	for _, pid := range pids {
-		syscall.Kill(pid, sig)
-	}
+// processesToStop is which of procs WorkingIn lists: the background processes
+// working in dir or below it, other than this process (self) and the processes
+// that started it.
+func processesToStop(procs map[int]process, self int, dir string) []int {
+	return pick(procs, lineage(procs, self), func(p process) bool { return p.worksIn(dir) })
 }
 
-// processesToStop is which of procs WorkingIn lists: those working in dir or
-// below it. A process with a terminal is the user's, such as their shell in a
-// worktree, so it's left alone, and so are this process (self) and the
-// processes that started it.
-func processesToStop(procs map[int]process, self int, dir string) []int {
+// lineage is self and the processes that started it.
+func lineage(procs map[int]process, self int) map[int]bool {
 	mine := map[int]bool{}
 	for pid := self; pid > 0 && !mine[pid]; pid = procs[pid].ppid {
 		mine[pid] = true
 	}
+	return mine
+}
+
+// pick is which of procs, in order, are neither mine nor zombies, and are
+// wanted.
+func pick(procs map[int]process, mine map[int]bool, wanted func(process) bool) []int {
 	var pids []int
 	for pid, p := range procs {
-		if !mine[pid] && !p.terminal && !p.zombie && p.cwd != "" && under(p.cwd, dir) {
+		if !mine[pid] && !p.zombie && wanted(p) {
 			pids = append(pids, pid)
 		}
 	}
@@ -117,25 +110,38 @@ func parseProcStat(stat string) (process, bool) {
 	if err != nil {
 		return process{}, false
 	}
-	return process{ppid: ppid, terminal: f[4] != "0", zombie: f[0] == "Z"}, true
+	pgid, err := strconv.Atoi(f[2])
+	if err != nil {
+		return process{}, false
+	}
+	return process{ppid: ppid, pgid: pgid, terminal: f[4] != "0", zombie: f[0] == "Z"}, true
 }
 
-// parsePs reads `ps -A -o pid=,ppid=,tty=,stat=` on macOS: one process a line,
-// its terminal ?? when it has none, and its state starting with Z when it's a
-// zombie.
+// parsePs reads `ps -A -E -ww -o pid=,ppid=,pgid=,tty=,stat=,command=` on
+// macOS: one process a line, its terminal ?? when it has none, its state
+// starting with Z when it's a zombie, then its command with its environment
+// after it, as the process started. The group's marker is a word of that
+// environment.
 func parsePs(out string) map[int]process {
 	procs := map[int]process{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 4 {
+		if len(f) < 5 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
-		if err1 != nil || err2 != nil {
+		pgid, err3 := strconv.Atoi(f[2])
+		if err1 != nil || err2 != nil || err3 != nil {
 			continue
 		}
-		procs[pid] = process{ppid: ppid, terminal: f[2] != "??", zombie: strings.HasPrefix(f[3], "Z")}
+		p := process{ppid: ppid, pgid: pgid, terminal: f[3] != "??", zombie: strings.HasPrefix(f[4], "Z")}
+		for _, word := range f[5:] {
+			if call, ok := strings.CutPrefix(word, marker+"="); ok {
+				p.call = call
+			}
+		}
+		procs[pid] = p
 	}
 	return procs
 }
