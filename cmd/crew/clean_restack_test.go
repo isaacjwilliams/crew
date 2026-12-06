@@ -356,6 +356,82 @@ func TestRestackWithUncommittedChangesStartsASession(t *testing.T) {
 	}
 }
 
+// A worktree off the task's branch is a session's to settle: crew rebases and
+// pushes nothing, and leaves the worktree where it was.
+func TestRestackOfAWorktreeOffItsBranchStartsASession(t *testing.T) {
+	for _, c := range []struct{ name, switchTo string }{
+		{"on another branch", "-c other"},
+		{"on a detached HEAD", "--detach"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, _, _ := handedOverOnAParent(t)
+			f.workers("done", false)
+			parentMoves[0].move(t, f)
+			wt := gitRepo{t, f.worktree()}
+			wt.git(append([]string{"switch", "--quiet"}, strings.Fields(c.switchTo)...)...)
+			before := f.branchState(t) + "\n" + wt.git("rev-parse", "HEAD")
+
+			if err := f.restack(); err != nil {
+				t.Fatalf("restack: %v", err)
+			}
+			want := "Your worktree doesn't have your branch " + testBranch + " checked out, so crew didn't restack it itself."
+			if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
+				t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
+			}
+			if after := f.branchState(t) + "\n" + wt.git("rev-parse", "HEAD"); after != before {
+				t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+			}
+		})
+	}
+}
+
+// A rebase that stops with no conflict (a pre-rebase hook refused it, say)
+// starts a session told git's own last word, and leaves the branch as it was.
+func TestACleanRestackThatGitStopsStartsASession(t *testing.T) {
+	f, _, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	f.gitHook(t, "pre-rebase", "echo 'pre-rebase: not on a Friday' >&2; exit 1")
+	before := f.branchState(t)
+
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	want := "crew tried this restack itself, and git stopped it: error: The pre-rebase hook refused to rebase. Your branch is where it was."
+	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
+		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
+	}
+	if head := (gitRepo{t, f.worktree()}).git("symbolic-ref", "--short", "HEAD"); head != testBranch {
+		t.Errorf("the worktree is on %s, want %s", head, testBranch)
+	}
+	if after := f.branchState(t); after != before {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+	}
+}
+
+// crew's rebase moves no branch but the task's, whatever the user's git config
+// says: rebase.updateRefs would otherwise move another branch that points into
+// the task's commits, and the task's own branch before origin has the rebase.
+func TestACleanRestackMovesNoOtherBranch(t *testing.T) {
+	f, _, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	repo := gitRepo{t, f.repo}
+	repo.git("config", "rebase.updateRefs", "true")
+	repo.git("branch", "experiment", testBranch)
+	experiment := repo.git("rev-parse", "experiment")
+
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if now := repo.git("rev-parse", "experiment"); now != experiment {
+		t.Errorf("the restack moved the branch experiment to %s from %s", now, experiment)
+	}
+	if here, there := repo.git("rev-parse", testBranch), (gitRepo{t, f.origin}).git("rev-parse", testBranch); here != there {
+		t.Errorf("the branch is at %s here and %s on origin, want the restack pushed", here, there)
+	}
+}
+
 // A branch that holds a commit origin's doesn't, or the other way round, is a
 // session's to settle: crew publishes nothing, loses no commit, and tells the
 // session the two disagree.
@@ -397,12 +473,12 @@ func TestRestackOfABranchThatDisagreesWithOriginsStartsASession(t *testing.T) {
 	}
 }
 
-// prePush makes git run script before each push from the task's repo, as a
-// project's pre-push hook would.
-func (f testCrew) prePush(t *testing.T, script string) {
+// gitHook gives the task's repo the hook name (pre-push, say) running
+// script, as a project's own hook would.
+func (f testCrew) gitHook(t *testing.T, name, script string) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
-	if err := os.WriteFile(filepath.Join(f.repo, ".git", "hooks", "pre-push"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(f.repo, ".git", "hooks", name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -415,7 +491,7 @@ func originMovesOnPush(t *testing.T, f testCrew) string {
 	gitRepo{t, f.origin}.git("branch", "theirs", testBranch)
 	f.pushFromElsewhere(t, "theirs", "theirs.go", "package a // someone else's\n")
 	theirs := gitRepo{t, f.origin}.git("rev-parse", "theirs")
-	f.prePush(t, `rm -- "$0"; exec git --git-dir="`+f.origin+`" update-ref refs/heads/`+testBranch+" "+theirs)
+	f.gitHook(t, "pre-push", `rm -- "$0"; exec git --git-dir="`+f.origin+`" update-ref refs/heads/`+testBranch+" "+theirs)
 	return theirs
 }
 
@@ -461,7 +537,7 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
 	parentMoves[0].move(t, f)
-	f.prePush(t, "echo 'pre-push: the build is broken' >&2; exit 1")
+	f.gitHook(t, "pre-push", "echo 'pre-push: the build is broken' >&2; exit 1")
 	before, state := contents(t, task.Doc), f.branchState(t)
 
 	err := f.restack()
@@ -479,7 +555,7 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 		t.Errorf("after the cut-short restack crew says %q, want the restack still due", why)
 	}
 
-	f.prePush(t, "exit 0")
+	f.gitHook(t, "pre-push", "exit 0")
 	if err := f.restack(); err != nil {
 		t.Fatalf("the next restack: %v", err)
 	}
@@ -497,7 +573,7 @@ func TestACleanRestackMovesTheBranchOnlyOnceOriginHasIt(t *testing.T) {
 	parentMoves[0].move(t, f)
 	old := gitRepo{t, f.repo}.git("rev-parse", testBranch)
 	seen := filepath.Join(t.TempDir(), "seen")
-	f.prePush(t, "git rev-parse refs/heads/"+testBranch+" >"+seen)
+	f.gitHook(t, "pre-push", "git rev-parse refs/heads/"+testBranch+" >"+seen)
 
 	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
