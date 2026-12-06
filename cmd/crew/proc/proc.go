@@ -1,5 +1,6 @@
-// Package proc finds and ends the processes crew's sessions leave running. It
-// says nothing itself: it returns what it found, and its caller reports it.
+// Package proc finds and ends processes: those left working in a directory,
+// and every process a command run in a Group starts. It says nothing itself:
+// it returns what it found, and its caller reports it.
 package proc
 
 import (
