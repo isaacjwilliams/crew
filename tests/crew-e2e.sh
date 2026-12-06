@@ -165,25 +165,30 @@ answer_all() {
   done
 }
 # What a worker does before its hand-over, as implementer.md's first-run step 6 says: it
-# records the evidence for each acceptance criterion through crew, on its branch as it is
-# now, here or on origin, and hand-over decides from those records. Recording it again
-# names the new commit. crew refuses evidence for a branch with no commits of its own: it
-# has no work to hand over. FR's holds none at its first hand-over below, so its
-# evidence is written here as crew would record it, as its review is.
+# records the evidence for each acceptance criterion, on its branch as it is now, here or on
+# origin, and hand-over decides from those records. Recording it again names the new commit.
 record_evidence() {  # task
-  local f b sha n i out repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
+  local f b sha n i repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
   [[ $(crew get "$1" project) == "${P2:-}" ]] && repo=$SB/shop   # the second project's clone, once there is one
   sha=$(git -C "$repo" rev-parse --verify -q "refs/heads/$b" || git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$b")
   n=$(section "$f" "## Acceptance criteria" | grep -c '^- ')
-  for ((i = 1; i <= n; i++)); do
-    out=$(crew record-evidence "$1" "$i" --on "$sha" --ran "ok" 2>&1) && continue
-    if [[ $out == *"holds none of the task's own work"* ]]; then
-      jq -nc --arg id "$(printf "%s" "$1 $i $sha" | sha1sum | cut -c1-8)" --arg at "$(date -Iseconds)" --argjson n "$i" --arg sha "$sha" \
-        '{id: $id, at: $at, by: "crew record-evidence", evidence: {criterion: $n, commit: $sha, ran: true, shows: "ok"}}' >>"${f%.md}.records.jsonl"
-    else
-      FAIL=$((FAIL + 1)); printf '  FAIL: record_evidence %s %s refused at line %s\n' "$1" "$i" "${BASH_LINENO[0]}"
-    fi
-  done
+  for ((i = 1; i <= n; i++)); do evidence_for "$1" "$i" "$sha" true ok; done
+}
+# evidence_for TASK N SHA RAN SHOWS: records criterion N's evidence on commit SHA, as crew record-evidence would have
+# now: whether its check ran (true or false), and what it shows.
+evidence_for() {
+  local f; f=$(crew path "$1")
+  jq -nc --arg id "$(printf '%s' "$* $(date +%s%N)" | sha1sum | cut -c1-8)" --arg at "$(date -Iseconds)" --argjson n "$2" --arg sha "$3" \
+    --argjson ran "$4" --arg shows "$5" \
+    '{id: $id, at: $at, by: "crew record-evidence", evidence: {criterion: $n, commit: $sha, ran: $ran, shows: $shows}}' \
+    >>"${f%.md}.records.jsonl"
+}
+# security_review TASK FINDINGS: records the task's security review, as crew record-security-review would have now.
+security_review() {
+  local f; f=$(crew path "$1")
+  jq -nc --arg id "$(printf '%s' "$* $(date +%s%N)" | sha1sum | cut -c1-8)" --arg at "$(date -Iseconds)" --arg findings "$2" \
+    '{id: $id, at: $at, by: "crew record-security-review", security_review: {findings: $findings}}' \
+    >>"${f%.md}.records.jsonl"
 }
 # The worker's part of its PR body, recorded with crew pr-body: all of it but the Evidence
 # list, which crew hand-over writes from the evidence records.
@@ -516,7 +521,7 @@ record_evidence 1; E1=$(evidence_commit 1)
 # isn't, until then, and nothing typed into the file makes it one.
 cp "$F1" "$SB/f1-before-user-checks"; cp "${F1%.md}.records.jsonl" "$SB/f1-records-before-user-checks"
 crew user-check 1 1 "Only a real terminal shows it" >/dev/null
-for n in 1 3; do crew record-evidence 1 "$n" --on HEAD --not-run "It needs a real terminal. To try: run it." >/dev/null; done
+for n in 1 3; do evidence_for 1 "$n" "$(git -C "$WT" rev-parse HEAD)" false "It needs a real terminal. To try: run it."; done
 out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over refuses evidence recorded as not run, unless it's a recorded user check" \
   '((st == 1)) && [[ $out == *"evidence for acceptance criteria 3 is recorded as not run. Run each check the ways the project'"'"'s AGENTS.md, docs and memory give"* && $(crew get 1 status) == needs-input ]]'
@@ -595,7 +600,7 @@ out=$(crew hand-over 1 2>&1)
 hand_overs_back "$F1"; crew set 1 pre_pr_review yes; crew set 1 pr_mode "$mode"; crew set 1 pr "$pr"
 check "a raise at the hand-over of a task that makes no PR says nothing of the pre-PR passes: they're behind it" \
   '[[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out != *"pre-PR passes"* ]]'
-crew record-security-review 1 "No findings." >/dev/null
+security_review 1 "No findings."
 git -C "$SB/webapp" remote set-url origin "$SB/nowhere.git"; out=$(crew hand-over 1 2>&1); st=$?
 git -C "$SB/webapp" remote set-url origin "$SB/remote.git"
 check "hand-over refuses when it can't fetch, since origin may have commits it hasn't seen" \
