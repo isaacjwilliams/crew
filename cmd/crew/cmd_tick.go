@@ -65,7 +65,7 @@ func cmdTick(c *Crew, args []string) error {
 			return err
 		}
 	}
-	lock, err := flock(c.path(".crew-tick.lock"), 0)
+	lock, err := flock(c.path(".crew-tick.lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {
 		fmt.Println("another crew tick is running")
 		return nil
@@ -291,6 +291,8 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 			return
 		}
 	}
+	// A retarget crew makes itself needs no worker, free or not.
+	c.tickRetarget(p, idx, t, paused, news)
 	// The rest needs the worker free (see busy); a busy one is left for a later
 	// tick. It does at most one thing, in this order: send what the worker hasn't
 	// had (forWorker), or mark the task as waiting on the user. A nudge that
@@ -354,12 +356,61 @@ func openCount(t Task) int {
 // then.
 type workerSend struct{ command, what, sent, asked string }
 
+// tickRetarget points a task's PR at its base when crew sync saw it target
+// another branch and the branch needs no rebase (onBase), with crew restack,
+// which does it with no session. A retarget that comes with a rebase goes in
+// the rebase's note instead (forWorker). One that GitHub refused records
+// nothing, so each tick tries it again and says why it couldn't. Once crew
+// has made one, or asked a rebase's worker for it (retarget_sent is the
+// base), tick leaves the PR alone: crew restack would refuse it without
+// --again.
+func (c *Crew) tickRetarget(p *Project, idx Branches, t Task, paused bool, news *tickNews) {
+	repo := p.Repo()
+	reason := idx.retargetReason(t, repo)
+	if reason == "" || !idx.onBase(t, repo) || t.Get("retarget_sent") == t.Base() {
+		return
+	}
+	what := "retarget (" + reason + ")"
+	if held := restackWaits(t, what); held != "" {
+		news.heldBack(p.Name, "%s: %s", t.ID(), held)
+		return
+	}
+	if paused {
+		news.heldBack(p.Name, "%s: %s waits: %s is paused", t.ID(), what, p.Name)
+		return
+	}
+	var errs strings.Builder
+	if c.step(&errs, "restack", t.Path) != 0 {
+		rest, why := splitRefusal(errs.String())
+		fmt.Fprint(os.Stderr, rest)
+		news.heldBack(p.Name, "%s: %s; the next tick tries again", t.ID(), why)
+		return
+	}
+	news.did(p.Name, "%s: PR retargeted to %s (%s)", t.ID(), t.Base(), reason)
+}
+
+// restackWaits is empty when a restack or a retarget, what, that's due for t
+// can go now, and otherwise says why it can't: crew sends one only once t is
+// pr-open, and one before t's first hand-over is its own worker's to run.
+func restackWaits(t Task, what string) string {
+	if st := t.Status(); st != PROpen {
+		switch handedOver, err := t.HandedOver(); {
+		case err != nil:
+			return fmt.Sprintf("%s held back: crew can't tell whether the task has been handed over: %v", what, err)
+		case !handedOver:
+			return fmt.Sprintf("%s isn't crew's to send: %s", what, movesBeforeHandOver)
+		}
+		return fmt.Sprintf("%s waits until the task is %s; it's %s", what, PROpen, st)
+	}
+	return ""
+}
+
 // forWorker is the first of these that a task's worker, a (nil when claude
 // agents doesn't list it), hasn't had: unsent review rounds, word that a pause
-// cut its last turn short, a nudge when its turn ended mid-task, or a restack (a
-// rebase, a retarget or both). Nothing goes out twice: last_round_sent,
-// interrupted, restack_sent and retarget_sent record what was sent, and the
-// nudge's Log line records a nudge. A restack that's due but can't go yet is
+// cut its last turn short, a nudge when its turn ended mid-task, or a rebase,
+// with its PR's retarget if it needs one. Nothing goes out twice:
+// last_round_sent, interrupted and restack_sent record what was sent, and the
+// nudge's Log line records a nudge. A rebase that's due but can't go yet is
 // held back instead, and held says why.
 func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *workerSend, held string) {
 	if atoiOr0(t.Get("review_rounds")) > atoiOr0(t.Get("last_round_sent")) {
@@ -373,22 +424,10 @@ func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *work
 		return &workerSend{command: "nudge", what: "a nudge", sent: "its worker's turn ended mid-task; nudged it",
 			asked: "its worker stalled and can't be nudged, for the lead"}, ""
 	}
-	repo, st := p.Repo(), t.Status()
-	restack := func(reason string) (*workerSend, string) {
-		if st != PROpen {
-			switch handedOver, err := t.HandedOver(); {
-			case err != nil:
-				return nil, fmt.Sprintf("restack (%s) held back: crew can't tell whether the task has been handed over: %v", reason, err)
-			case !handedOver:
-				return nil, fmt.Sprintf("restack (%s) isn't crew's to send: %s", reason, movesBeforeHandOver)
-			}
-			return nil, fmt.Sprintf("restack (%s) waits until the task is %s; it's %s", reason, PROpen, st)
-		}
-		return &workerSend{command: "restack", what: "restack (" + reason + ")", sent: "restack sent to its worker (" + reason + ")"}, ""
-	}
-	// As in crew restack: a retarget goes with a rebase when there is one, and on
-	// its own only when the branch needs no rebase (onBase). So a rebase that has
-	// to wait (for its parent's, say) holds its retarget back with it.
+	repo := p.Repo()
+	// As in crew restack: a retarget goes with a rebase when there is one, so a
+	// rebase that has to wait (for its parent's, say) holds its retarget back
+	// with it. One with nothing to rebase is crew's own (tickRetarget).
 	if reason := idx.restackReason(t, repo); reason != "" {
 		parent, _ := idx.parentOf(t)
 		target := idx.restackTarget(t, repo)
@@ -402,10 +441,11 @@ func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *work
 		case target == "":
 			return nil, fmt.Sprintf("restack (%s) waits: origin has no branch %s", reason, idx.effectiveBase(t))
 		}
-		return restack(reason)
-	}
-	if reason := idx.retargetReason(t, repo); reason != "" && idx.onBase(t, repo) && t.Get("retarget_sent") != t.Base() {
-		return restack(reason)
+		what := "restack (" + reason + ")"
+		if held := restackWaits(t, what); held != "" {
+			return nil, held
+		}
+		return &workerSend{command: "restack", what: what, sent: "restack sent to its worker (" + reason + ")"}, ""
 	}
 	return nil, ""
 }

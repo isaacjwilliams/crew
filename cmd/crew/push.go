@@ -67,7 +67,7 @@ func (c *Crew) adoptOriginCommits(w io.Writer) bool {
 		fmt.Fprintf(w, "origin says crew runs on %s now; not pushing. The next crew tick stands this machine down.\n", holder)
 		return false
 	}
-	lock, err := flock(c.path(".crew.lock"), 30*time.Second)
+	lock, err := flock(c.path(".crew.lock"), 30*time.Second, time.Sleep)
 	if err == nil {
 		defer lock.Close()
 		if gitTo(w, c.Home, "pull", "-q", "--rebase", "--autostash") {
@@ -115,7 +115,7 @@ func pushRejected(out string) bool {
 // pushNow pushes in the foreground, after any background push that's running.
 // Call it without the ledger lock.
 func (c *Crew) pushNow(w io.Writer) bool {
-	lock, err := flock(c.path(".crew-push.lock"), 60*time.Second)
+	lock, err := flock(c.path(".crew-push.lock"), 60*time.Second, time.Sleep)
 	if err != nil {
 		return false
 	}
@@ -171,7 +171,7 @@ func cmdPush(c *Crew, args []string) error {
 	switch {
 	case len(args) == 1 && args[0] == "--soon":
 		for {
-			lock, err := flock(c.path(".crew-push.lock"), 0)
+			lock, err := flock(c.path(".crew-push.lock"), 0, time.Sleep)
 			if err != nil {
 				return nil
 			}

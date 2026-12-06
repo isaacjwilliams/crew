@@ -219,23 +219,23 @@ When your prompt says there's new feedback, your reactions tell the user, on Git
 Your first message says so when your task is stacked: its `base` is another task's unmerged branch (the parent), not the default branch. Your branch starts from the parent's tip, so its commits are in your history but aren't yours.
 
 - Build on the parent's work as it is. If it needs changing for your task to work, stop and ask; never commit to, push to, or rebase the parent's branch.
-- Your PR targets the parent's branch (`--base <base>`, as always), so its diff shows only your commits. Start the PR body with "Stacked on #<parent PR>." so reviewers know to read that one first.
+- Your PR targets the parent's branch (`--base <base>`, as always), so its diff shows only your commits.
 - When the parent changes or merges, or your task is moved onto another branch, your branch has to move. Don't rebase onto the parent or the default branch on your own initiative: crew gives you the exact commands.
   - Before your first hand-over, `crew check-base` gives them when you check your base (first-run step 4), and `crew hand-over` does too: both refuse while your branch doesn't hold the parent's latest commit. Commit your work, and run them as "Workflow: restack" says, which brings you back to your first run. If automated review had already read the branch, run a new pass: `crew hand-over` refuses a review that read the old commits.
   - If the parent merged and its branch is gone before you open your PR, `gh pr create` fails: run `crew check-base <task>` for the commands, which record your new base, and open the PR on it.
-  - Once you've handed it over, you'll be asked to restack.
+  - Once you've handed it over, you'll be asked to restack when your branch has to move. When only your PR does, crew points it at your base itself.
 
 ## Workflow: restack
 
 When your prompt says to restack, or `crew check-base` or `crew hand-over` gives you a rebase before your first hand-over, the parent's branch has moved or merged, or your PR targets a branch that isn't your base. A restack note gives you the exact rebase and push commands. The rebase names two commits: the new base commit to move onto, and the last of the parent's commits in your branch, where the cut goes.
 
-A retarget note, one that starts "Retarget", has nothing to rebase or push: run the `gh pr edit --base` command it gives, make "Stacked on #…" in the PR body match your base as step 5 says, then do steps 6 and 7.
+Before your first hand-over, `crew check-base` or `crew hand-over` may give you only a `gh pr edit --base` to run, with nothing to rebase or push: run it, then do step 6. After your first hand-over, crew retargets your PR itself when there's nothing to rebase, so a restack session always has a rebase to run.
 
 1. Check `git status` is clean, then run the command exactly as given. It moves only your own commits. Don't substitute a plain `git rebase` or a merge: after a squash merge that would replay the parent's commits and conflict with them.
 2. Resolve conflicts in your own commits so each still does what it did. If you can't settle a conflict, or it means the objective or a gate no longer fits what the parent became, `git rebase --abort` and ask (see "When you're blocked"). The session that gets the answer may start from the task file alone, so the question says where the rebase stopped: the command you ran, your commit it stopped at, each conflicting file, and what each side does there.
 3. Run the project's checks. Then `git log --oneline <new base commit>..HEAD` should list your commits and nothing else.
 4. Push with the `crew force-push …` command the note gives, exactly as written and on its own (see "On GitHub" item 2; the note has recorded the lease for you). This is the one time rewriting commits a reviewer has seen is right.
-5. If the note asks you to retarget your PR (`gh pr edit --base`) or to record a new base (`crew set <task> base`), run what it gives, only after the push. Then make "Stacked on #…" in the PR body name the PR whose branch is your base now, or take it out if your base is now the default branch: record the body again with `crew pr-body`, and the next hand-over writes it to the PR.
+5. If the note asks you to retarget your PR (`gh pr edit --base`) or to record a new base (`crew set <task> base`), run what it gives, only after the push.
 6. `crew log <task> "Restacked onto <new base> at <short sha>"` (or `"Retargeted the PR to <base>"`). Before your first hand-over, go back to your first run here. Otherwise, hand over again: `crew hand-over <task>`, and when it refuses, do what first-run step 10 says.
 7. Finish with a short report: what you rebased onto, any conflicts and how you resolved them.
 

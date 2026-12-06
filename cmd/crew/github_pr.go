@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 )
@@ -71,6 +72,21 @@ func (p *Project) editPRBody(url, body string) error {
 	cmd.Stderr = os.Stderr
 	_, err := p.tools.output(cmd)
 	return err
+}
+
+// retargetPR makes base the branch the PR at url targets. When gh fails, the
+// error is what gh said.
+func (p *Project) retargetPR(url, base string) error {
+	cmd := p.gh("pr", "edit", url, "--base", base)
+	var said strings.Builder
+	cmd.Stderr = &said
+	if _, err := p.tools.output(cmd); err != nil {
+		if lines := splitLines(said.String()); len(lines) > 0 {
+			return errors.New(lines[len(lines)-1])
+		}
+		return err
+	}
+	return nil
 }
 
 // record writes the PR into the front matter of t, the task whose PR it is,

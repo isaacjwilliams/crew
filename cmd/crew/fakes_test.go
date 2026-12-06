@@ -227,9 +227,12 @@ type fakes struct {
 	gh     fakeGH
 	wt     fakeWT
 	codex  fakeCodex
-	slept  time.Duration // the time crew waited on the tools
+	slept  time.Duration // the time crew waited on the tools and for the ledger lock
 	ran    []string      // every command line crew ran, its words joined by spaces
 	misses []string      // command lines no fake knows
+	// onSleep, when a test sets it, runs each time crew waits, once the wait is
+	// counted: a test can act there while crew waits.
+	onSleep func(d time.Duration)
 }
 
 // newFakes are fakes that fail t, once it ends, if crew ran a command line
@@ -279,8 +282,12 @@ func (f *fakes) change(fn func()) {
 
 func (f *fakes) sleep(d time.Duration) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.slept += d
+	onSleep := f.onSleep
+	f.mu.Unlock()
+	if onSleep != nil {
+		onSleep(d)
+	}
 }
 
 func writerOr(w io.Writer) io.Writer {
@@ -499,7 +506,7 @@ type fakeGH struct {
 	Reviews  []fakeComment // the reviews on every PR
 	Inline   []fakeComment // the inline review comments on every PR
 	Down     bool          // GitHub can't be reached
-	NoEdits  bool          // gh pr edit fails, as for an account that can't edit the PR
+	NoEdits  bool          // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -549,8 +556,8 @@ type fakePR struct {
 	Repo           string
 	State          string // OPEN, MERGED or CLOSED
 	Draft          bool
-	ReviewDecision string // APPROVED, CHANGES_REQUESTED, …
-	Base           string
+	ReviewDecision string   // APPROVED, CHANGES_REQUESTED, …
+	Base           string   // as the last `gh pr edit --base` set it
 	Mergeable      string   // MERGEABLE, CONFLICTING or UNKNOWN
 	Body           string   // as the last `gh pr edit --body-file -` wrote it
 	Head           string   // the head commit's SHA
@@ -563,7 +570,9 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
-	edit, editing := match(args, "pr", "edit", "*", "--body-file", "-")
+	_, editingBody := match(args, "pr", "edit", "*", "--body-file", "-")
+	retarget, retargeting := match(args, "pr", "edit", "*", "--base", "*")
+	editing := editingBody || retargeting // args[2] is the PR either way
 	if !list && !viewing && !editing {
 		return false, nil
 	}
@@ -578,10 +587,14 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 			return true, nil
 		case viewing && pr.URL == view[0] && (pr.Repo == "" || pr.Repo == dir):
 			return true, json.NewEncoder(stdout).Encode(pr.fields(strings.Split(view[1], ",")))
-		case editing && pr.URL == edit[0]:
+		case editing && pr.URL == args[2]:
 			if g.NoEdits {
 				fmt.Fprintln(stderr, "GraphQL: Resource not accessible by integration (updatePullRequest)")
 				return true, fakeExit(1)
+			}
+			if retargeting {
+				g.PRs[i].Base = retarget[1]
+				return true, nil
 			}
 			body, err := io.ReadAll(stdin)
 			g.PRs[i].Body = string(body)
