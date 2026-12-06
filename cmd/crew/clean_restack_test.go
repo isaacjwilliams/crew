@@ -301,6 +301,87 @@ func TestRestackWaitsForAWorkerResumedWhileItWaitedForTheLock(t *testing.T) {
 	}
 }
 
+// A task moved to another base while a restack waits for the lock isn't
+// restacked onto its old parent: crew leaves its base, branch and PR as they
+// are, for the next tick to restack it on the new base.
+func TestRestackOfATaskMovedWhileItWaitedForTheLockWaits(t *testing.T) {
+	f, task, body := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := f.branchState(t)
+	other, err := flock(f.path(".crew.lock"), 0, time.Sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fakes.onSleep = func(time.Duration) {
+		if err := task.Set("base", "main"); err != nil {
+			t.Fatal(err)
+		}
+		other.Close()
+	}
+
+	err = f.sendRebase(p, f.branches("p"), task, f.parent(), "", false)
+	f.unlock()
+	if want := testTask + "'s base is main now, not " + parentTask + "'s branch; not restacking it onto "; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("restack of a task moved while it waited = %v, want it to say %q", err, want)
+	}
+	if base := task.Base(); base != "main" {
+		t.Errorf("the task's base is %s, want main, where it was moved", base)
+	}
+	if after := f.branchState(t); after != state {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, state)
+	}
+	if pr := f.fakes.gh.PRs[0]; pr.Base != parentBranch || pr.Body != body {
+		t.Errorf("the PR targets %s with the body\n%s\nwant %s and the body the hand-over wrote", pr.Base, pr.Body, parentBranch)
+	}
+}
+
+// An idle worker whose process is still open could take a prompt while crew
+// rewrites its worktree: crew closes it first, and restacks with no session. One
+// that won't close keeps the restack waiting, with nothing changed.
+func TestRestackClosesAnIdleWorkersOpenProcess(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", true)
+	parentMoves[0].move(t, f)
+
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if w := f.fakes.claude.job("w1"); w.Open {
+		t.Error("the worker's process is still open after the restack")
+	}
+	if why := f.branches("p").restackReason(task, f.repo); why != "" || len(f.fakes.claude.Launches) != 0 {
+		t.Errorf("crew still says %q, and started %d session(s); want it restacked, with none", why, len(f.fakes.claude.Launches))
+	}
+	if session := task.Get("worker_session"); session != "w1-session" {
+		t.Errorf("the worker on record is %q, want w1-session, for the next round to resume", session)
+	}
+}
+
+func TestRestackWaitsForAnOpenWorkerThatWontClose(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", true)
+	f.fakes.claude.Jobs[0].Stuck = true
+	parentMoves[0].move(t, f)
+	before, state := contents(t, task.Doc), f.branchState(t)
+
+	err := f.restack()
+	if want := "worker w1's process is still open and didn't close. crew tick restacks " + testTask + " once it's closed"; err == nil || err.Error() != want {
+		t.Errorf("restack while the worker won't close = %v, want %q", err, want)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("the restack changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+	if after := f.branchState(t); after != state {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, state)
+	}
+}
+
 // Uncommitted changes in the worktree are a session's to carry on from: crew
 // leaves them as they are, and the restack session's prompt says so.
 func TestRestackWithUncommittedChangesStartsASession(t *testing.T) {
