@@ -408,27 +408,34 @@ func (idx Branches) parentNeedsRestack(t Task, repo string) bool {
 // back to a commit before the parent's work, so the recorded one is kept for as
 // long as the task's branch still contains it. It reports whether it moved
 // base_sha (moveBaseSHA). Call it with the lock held.
-func noteBaseSHA(t, parent Task, repo string) bool {
+func noteBaseSHA(t, parent Task, repo string) (bool, error) {
 	old, branch := t.Get("base_sha"), "refs/heads/"+t.Branch()
 	mb, err := git(repo, "merge-base", "refs/remotes/origin/"+parent.Branch(), branch)
 	if err != nil || mb == old {
-		return false
+		return false, nil
 	}
 	if old != "" && gitOK(repo, "merge-base", "--is-ancestor", old, branch) && !gitOK(repo, "merge-base", "--is-ancestor", old, mb) {
-		return false
+		return false, nil
 	}
-	moveBaseSHA(t, mb)
-	return true
+	if err := moveBaseSHA(t, mb); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // moveBaseSHA records to as the task's base_sha, and the one it moves from at
 // the front of earlier_base_shas, so evidence from before the move can still
-// be checked (workIn). Call it with the lock held.
-func moveBaseSHA(t Task, to string) {
-	if old := t.Get("base_sha"); old != "" {
-		t.Set("earlier_base_shas", strings.TrimSpace(old+" "+t.Get("earlier_base_shas")))
+// be checked (workIn). Both keys are written in one step, so a failed write
+// leaves both as they were. Call it with the lock held.
+func moveBaseSHA(t Task, to string) error {
+	ls, err := t.read()
+	if err != nil {
+		return err
 	}
-	t.Set("base_sha", to)
+	if old := t.Get("base_sha"); old != "" {
+		ls = setKey(ls, "earlier_base_shas", strings.TrimSpace(old+" "+t.Get("earlier_base_shas")))
+	}
+	return t.writeLines(setKey(ls, "base_sha", to))
 }
 
 // goalTasks are the tasks that belong to the goal.
