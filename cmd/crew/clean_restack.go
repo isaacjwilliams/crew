@@ -38,10 +38,14 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if line := disagreement(t, p.Repo()); line != "" {
 		return line + " Then restack as below.", nil
 	}
+	tip, err := git(wt, "rev-parse", "HEAD")
+	if err != nil {
+		return "", fail("can't restack %s: git rev-parse HEAD failed in %s", t.ID(), wt)
+	}
 	// The rebase runs on a detached HEAD, and the branch moves only once origin
 	// has the result. A restack cut short at any point, the process killed
 	// included, leaves the branch where it was, so the restack is still due.
-	if !gitOK(wt, "switch", "--quiet", "--detach") {
+	if !switchTo(wt, "", tip, "--detach") {
 		return "", fail("can't restack %s: git switch --detach failed in %s", t.ID(), wt)
 	}
 	// No other branch moves with this one, and no commit is squashed, whatever
@@ -51,7 +55,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		// Read the conflicts before the abort clears them.
 		conflicts, _ := git(wt, "diff", "--name-only", "--diff-filter=U")
 		gitOK(wt, "rebase", "--abort")
-		if !gitOK(wt, "switch", "--quiet", r.branch) {
+		if !switchTo(wt, branch, tip, r.branch) {
 			return "", fail("crew's rebase of %s stopped, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)
 		}
 		stopped := "git stopped it: " + strings.TrimSuffix(lastLine(out.String()), ".")
@@ -62,19 +66,19 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	}
 	rebased, err := git(wt, "rev-parse", "HEAD")
 	if err != nil {
-		gitOK(wt, "switch", "--quiet", r.branch)
+		switchTo(wt, branch, tip, r.branch)
 		return "", fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase", t.ID(), wt)
 	}
 	if err := c.forcePush(p, t, rebased, r.lease); err != nil {
 		// Fetch, so that when origin moved, the next round's prompt and the
 		// next try see the branches disagree.
 		gitOK(wt, "fetch", "--quiet", "origin")
-		if !gitOK(wt, "switch", "--quiet", r.branch) {
+		if !switchTo(wt, branch, tip, r.branch) {
 			return "", fail("couldn't push %s's restack (%v), nor check %s out again: run git switch %s in %s", t.ID(), err, r.branch, r.branch, wt)
 		}
 		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), err)
 	}
-	if !gitOK(wt, "switch", "--quiet", "-C", r.branch) {
+	if !switchTo(wt, branch, rebased, "-C", r.branch) {
 		return "", fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s in %s", t.ID(), r.branch, cut(rebased, 12), r.branch, wt)
 	}
 
@@ -115,6 +119,17 @@ func disagreement(t Task, repo string) string {
 	here, there = cut(here, 12), cut(there, 12)
 	return fmt.Sprintf("Your branch %s and origin's disagree: it's at %s here and at %s on origin, as last fetched. Bring them together, so the branch holds every commit of both (git log %s..%s lists the ones only origin has), before you push, and push nothing whose lease would drop a commit only origin has.",
 		b, here, there, here, there)
+}
+
+// switchTo runs git switch with args in wt, and says whether HEAD is then on
+// head (a branch's full ref, or "" for a detached HEAD) at commit. It reads
+// where HEAD is, not git's exit status: a post-checkout hook that fails makes
+// switch fail once the switch is made. The hook's words go to crew's output.
+func switchTo(wt, head, commit string, args ...string) bool {
+	gitRun(wt, append([]string{"switch", "--quiet"}, args...)...)
+	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
+	at, _ := git(wt, "rev-parse", "HEAD")
+	return on == head && at == commit
 }
 
 // lastLine is the last line of out that holds anything.

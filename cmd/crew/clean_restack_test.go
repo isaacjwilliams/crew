@@ -590,6 +590,54 @@ func TestACleanRestackMovesTheBranchOnlyOnceOriginHasIt(t *testing.T) {
 	}
 }
 
+// A post-checkout hook that fails makes git switch fail once the switch is
+// made. crew reads where HEAD is instead, so a hook that fails whenever a
+// branch is checked out changes nothing about how each restack ends.
+func TestARestackGoesOnWhenAPostCheckoutHookFailsOnTheBranch(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setUp func(t *testing.T, f testCrew)
+		check func(t *testing.T, f testCrew, task Task, err error)
+	}{
+		{"a clean restack", func(t *testing.T, f testCrew) {
+			parentMoves[1].move(t, f)
+		}, func(t *testing.T, f testCrew, task Task, err error) {
+			idx := f.branches("p")
+			if why := idx.restackReason(task, f.repo) + idx.retargetReason(task, f.repo); err != nil || why != "" {
+				t.Errorf("restack = %v, and crew still says %q; want it restacked and recorded", err, why)
+			}
+		}},
+		{"a restack that conflicts", func(t *testing.T, f testCrew) {
+			conflictingParent(t, f)
+		}, func(t *testing.T, f testCrew, task Task, err error) {
+			if err != nil || !strings.Contains(f.lastPrompt(t), "it stopped on conflicts in page.go. Your branch is where it was.") {
+				t.Errorf("restack = %v; want a session told where the rebase stopped", err)
+			}
+		}},
+		{"a restack whose push fails", func(t *testing.T, f testCrew) {
+			parentMoves[0].move(t, f)
+			f.gitHook(t, "pre-push", "exit 1")
+		}, func(t *testing.T, f testCrew, task Task, err error) {
+			if err == nil || !strings.HasSuffix(err.Error(), "The branch is where it was, so the restack is still due") {
+				t.Errorf("restack = %v, want the branch where it was and the restack still due", err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.workers("done", false)
+			c.setUp(t, f)
+			f.gitHook(t, "post-checkout", "git symbolic-ref -q HEAD >/dev/null && exit 1; exit 0")
+
+			err := f.restack()
+			c.check(t, f, task, err)
+			if head := (gitRepo{t, f.worktree()}).git("symbolic-ref", "--short", "HEAD"); head != testBranch {
+				t.Errorf("after the restack the worktree is on %s, want %s", head, testBranch)
+			}
+		})
+	}
+}
+
 // A retarget GitHub refuses after crew pushed the restack leaves the retarget
 // due, and crew makes it once GitHub takes it.
 func TestARestackWhoseRetargetGitHubRefusesLeavesTheRetargetDue(t *testing.T) {
