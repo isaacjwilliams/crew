@@ -23,7 +23,7 @@ import (
 // When the push fails, it puts the branch back where it was and records
 // nothing, so the restack is still due. When GitHub refuses the retarget after
 // the push, the retarget alone is still due, for crew tick to try again.
-func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (session string, err error) {
+func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (faces string, err error) {
 	wt, branch := t.Worktree(), "refs/heads/"+r.branch
 	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != branch {
 		return fmt.Sprintf("Your worktree doesn't have your branch %s checked out, so crew didn't restack it itself. Read git status, and settle what's there without losing any work, before the restack below.", r.branch), nil
@@ -67,9 +67,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (se
 		return "", fail("couldn't push %s's restack: %v. crew put the branch back where it was, so the restack is still due", t.ID(), err)
 	}
 
-	if r.newBase != t.Base() {
-		t.Set("base", r.newBase)
-	}
+	t.Set("base", r.newBase)
 	moveBaseSHA(t, r.onto)
 	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", r.reason, r.newBase, cut(r.onto, 12))
 	if retargetTo != "" && t.PR() != "" {
