@@ -100,8 +100,12 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		return "", fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s in %s", t.ID(), r.branch, cut(rebased, 12), r.branch, wt)
 	}
 
-	t.Set("base", r.newBase)
-	moveBaseSHA(t, r.onto)
+	if err := t.Set("base", r.newBase); err != nil {
+		return "", fail("pushed %s's restack onto %s, but couldn't record its base: %v", t.ID(), cut(r.onto, 12), err)
+	}
+	if err := moveBaseSHA(t, r.onto); err != nil {
+		return "", fail("pushed %s's restack onto %s, but couldn't record its base_sha: %v", t.ID(), cut(r.onto, 12), err)
+	}
 	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", r.reason, r.newBase, cut(r.onto, 12))
 	if retargetTo != "" && t.PR() != "" {
 		if err := p.retargetPR(t.PR(), retargetTo); err != nil {

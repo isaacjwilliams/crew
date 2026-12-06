@@ -687,6 +687,28 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 	}
 }
 
+// A ledger write that fails once crew has pushed is reported, not passed over.
+func TestACleanRestackThatCantRecordItsBaseSaysSo(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes wherever it likes")
+	}
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	tasks := filepath.Dir(task.Path)
+	t.Cleanup(func() { os.Chmod(tasks, 0o755) })
+	f.gitHook(t, "pre-push", "/bin/chmod a-w "+tasks)
+
+	err := f.restack()
+	onto := gitRepo{t, f.origin}.git("rev-parse", parentBranch)
+	if want := "pushed " + testTask + "'s restack onto " + cut(onto, 12) + ", but couldn't record its base"; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("restack that can't write the task file = %v, want it to say %q", err, want)
+	}
+	if there := (gitRepo{t, f.origin}).git("rev-parse", testBranch); !gitOK(f.origin, "merge-base", "--is-ancestor", onto, there) {
+		t.Errorf("origin's branch is at %s, want the rebase onto %s pushed", there, cut(onto, 12))
+	}
+}
+
 // The branch here moves only once origin has the rebase: a restack stopped
 // while it pushes (crew killed, say) leaves the branch where it was, so the
 // restack is still due. The pre-push hook sees where the branch is mid-push.
