@@ -514,57 +514,70 @@ func TestACleanRestackMovesNoOtherBranch(t *testing.T) {
 // session the two disagree, and whether origin's holds changes the branch here
 // doesn't.
 func TestRestackOfABranchThatDisagreesWithOriginsStartsASession(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		move func(t *testing.T, f testCrew)
-		says func(t *testing.T, f testCrew, task Task, here, there string) string
-	}{
-		{"a commit only origin has", func(t *testing.T, f testCrew) {
-			f.pushFromElsewhere(t, testBranch, "suggested.go", "package a // a suggestion applied on GitHub\n")
-		}, func(t *testing.T, f testCrew, task Task, here, there string) string {
-			return " Origin's holds changes yours doesn't (`git cherry -v " + here + " " + there + " " + cut(task.Get("base_sha"), 12) + "` marks them with +). Bring them in before you push, and push nothing whose lease would drop them."
-		}},
-		{"a commit only here", func(t *testing.T, f testCrew) {
-			gitRepo{t, f.worktree()}.commit("unpushed", "unpushed.go", "package a // not pushed yet\n")
-		}, holdsEveryChange},
-		{"a rebase not yet pushed", func(t *testing.T, f testCrew) {
-			wt := gitRepo{t, f.worktree()}
-			wt.git("fetch", "-q", "origin")
-			wt.git("rebase", "-q", "origin/"+parentBranch)
-			parentMoves[0].move(t, f)
-		}, holdsEveryChange},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f, task, body := handedOverOnAParent(t)
-			f.workers("done", false)
-			parentMoves[0].move(t, f)
-			c.move(t, f)
-			before := f.branchState(t)
+	f, task, body := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	f.pushFromElsewhere(t, testBranch, "suggested.go", "package a // a suggestion applied on GitHub\n")
+	before := f.branchState(t)
 
-			if err := f.restack(); err != nil {
-				t.Fatalf("restack: %v", err)
-			}
-			here := gitRepo{t, f.repo}.git("rev-parse", "--short=12", testBranch)
-			there := gitRepo{t, f.origin}.git("rev-parse", "--short=12", testBranch)
-			want := "Your branch " + testBranch + " and origin's disagree: it's at " + here + " here and at " + there + " on origin, as last fetched." + c.says(t, f, task, here, there)
-			if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
-				t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
-			}
-			if after := f.branchState(t); after != before {
-				t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
-			}
-			if pr := f.fakes.gh.PRs[0]; pr.Base != parentBranch || pr.Body != body {
-				t.Errorf("the PR targets %s with the body\n%s\nwant %s and the body the hand-over wrote", pr.Base, pr.Body, parentBranch)
-			}
-		})
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if want := disagreement(task, f.repo); want == "" || !strings.Contains(f.lastPrompt(t), want) {
+		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", f.lastPrompt(t), want)
+	}
+	if after := f.branchState(t); after != before {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+	}
+	if pr := f.fakes.gh.PRs[0]; pr.Base != parentBranch || pr.Body != body {
+		t.Errorf("the PR targets %s with the body\n%s\nwant %s and the body the hand-over wrote", pr.Base, pr.Body, parentBranch)
 	}
 }
 
-// holdsEveryChange is what the line saying the branches disagree adds when the
-// branch here holds every change origin's does.
-func holdsEveryChange(t *testing.T, f testCrew, _ Task, _, _ string) string {
-	there := gitRepo{t, f.origin}.git("rev-parse", testBranch)
-	return " Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push " + testTask + " " + there + "`."
+func TestDisagreement(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	start := g.commit("start", "shared", "1\n2\n3\n4\n5\n6\n7\n")
+	g.git("checkout", "-q", "-b", "agent/t")
+	own := g.commit("own work", "shared", "1\n2\n3\n4\nfive\n6\n7\n")
+	more := g.commit("more own work", "more", "more\n")
+	g.git("checkout", "-q", "main")
+	nearby := g.commit("main changes a line near the branch's", "shared", "1\n2\nthree\n4\n5\n6\n7\n")
+	g.git("update-ref", "refs/remotes/origin/main", "HEAD")
+	g.git("checkout", "-q", "-b", "rebased", own)
+	g.git("rebase", "-q", nearby)
+	rebased := g.git("rev-parse", "HEAD")
+	g.merge("merged", own, nearby)
+	merged := g.amend("merge", "a change of the merge's own\n")
+	g.git("checkout", "-q", "main")
+	task := stackTask(t, t.TempDir(), "001-t", "base: main", "branch: agent/t", "base_sha: "+start)
+
+	opening := func(here, there string) string {
+		return "Your branch agent/t and origin's disagree: it's at " + cut(here, 12) + " here and at " + cut(there, 12) + " on origin, as last fetched."
+	}
+	holdsAll := func(here, there string) string {
+		return opening(here, there) + " Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push 001-t " + there + "`."
+	}
+	lacks := func(since string) func(here, there string) string {
+		return func(here, there string) string {
+			return opening(here, there) + " Origin's holds changes yours doesn't: compare its commits (`git log --oneline " + cut(since, 12) + ".." + cut(there, 12) + "`) with yours, bring those changes in before you push, and push nothing whose lease would drop them."
+		}
+	}
+	for _, c := range []struct {
+		name, here, there string
+		want              func(here, there string) string
+	}{
+		{"the same commit", own, own, func(_, _ string) string { return "" }},
+		{"a commit only origin has", own, more, lacks(start)},
+		{"a commit only here", more, own, holdsAll},
+		{"a rebase not yet pushed, onto a change next to the branch's", rebased, own, holdsAll},
+		{"a merge only origin has, with a change of its own", own, merged, lacks(nearby)},
+	} {
+		g.git("update-ref", "refs/heads/agent/t", c.here)
+		g.git("update-ref", "refs/remotes/origin/agent/t", c.there)
+		if got, want := disagreement(task, g.repo), c.want(c.here, c.there); got != want {
+			t.Errorf("%s: disagreement says\n%s\nwant\n%s", c.name, got, want)
+		}
+	}
 }
 
 // gitHook gives the task's repo the hook name (pre-push, say) running

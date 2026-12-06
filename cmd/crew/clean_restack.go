@@ -137,18 +137,17 @@ func disagreement(t Task, repo string) string {
 		return ""
 	}
 	line := fmt.Sprintf("Your branch %s and origin's disagree: it's at %s here and at %s on origin, as last fetched.", b, cut(here, 12), cut(there, 12))
-	// git cherry marks with + each commit of origin's own work whose change
-	// the branch here doesn't hold, by patch rather than by commit, so a rebase
-	// holds the changes it replayed. Where origin's work starts is the task's
-	// cut in it; with none to be found, every commit origin's alone has counts.
-	cherry := []string{"cherry", "-v", cut(here, 12), cut(there, 12)}
+	// The branch here holds origin's work when replaying that work onto it
+	// leaves its tree as it is. Trees, not patches: a rebase that changed
+	// nearby lines still holds the work, and a merge's own change counts.
+	commits := cut(here, 12) + ".." + cut(there, 12)
 	if w, err := workIn(t, repo, there); err == nil {
-		cherry = append(cherry, cut(w.since, 12))
+		if held, err := (branchWork{here, here}).unchangedSince(repo, w); err == nil && held {
+			return line + fmt.Sprintf(" Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push %s %s`.", t.ID(), there)
+		}
+		commits = cut(w.since, 12) + ".." + cut(there, 12)
 	}
-	if out, err := git(repo, cherry...); err == nil && !strings.Contains("\n"+out, "\n+") {
-		return line + fmt.Sprintf(" Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push %s %s`.", t.ID(), there)
-	}
-	return line + fmt.Sprintf(" Origin's holds changes yours doesn't (`git %s` marks them with +). Bring them in before you push, and push nothing whose lease would drop them.", strings.Join(cherry, " "))
+	return line + fmt.Sprintf(" Origin's holds changes yours doesn't: compare its commits (`git log --oneline %s`) with yours, bring those changes in before you push, and push nothing whose lease would drop them.", commits)
 }
 
 // switchTo runs git switch with args in wt, and says whether HEAD is then on
