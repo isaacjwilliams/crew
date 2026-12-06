@@ -43,11 +43,8 @@ func (rs *testRecords) reviews(t *testing.T, first int, reviews ...testReview) {
 			f.Review, f.Number = review, k+1
 			id := rs.add(t, r.at, &f)
 			if tf.outcome != "" {
-				o, err := parseOutcome(tf.outcome)
-				if err != nil {
-					t.Fatal(err)
-				}
-				o.Finding = id
+				o := FindingOutcome{Finding: id, Text: tf.outcome}
+				o.Kind, o.StillOpenFrom = outcomeKind(tf.outcome)
 				rs.add(t, r.at, &o)
 			}
 			if tf.decision != "" {
@@ -163,6 +160,60 @@ func TestReviewRecordsReadBack(t *testing.T) {
 				t.Errorf("AutomatedReviews reads\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.facts, "\n"))
 			}
 		})
+	}
+}
+
+// reviewFacts is each review, then each of its findings, as a line of the facts
+// crew decides from.
+func reviewFacts(reviews []AutomatedReview) []string {
+	var lines []string
+	for _, r := range reviews {
+		lines = append(lines, fmt.Sprintf("review %d at %s, %s..%s (fork point %s), Claude reported %v, clean %v, awaiting the user %d",
+			r.Number, r.At.Local().Format(logTime), r.From, r.Head, r.Fork, r.ClaudeReported(), r.Clean(), r.AwaitingUser()))
+		for _, f := range r.Findings {
+			lines = append(lines, fmt.Sprintf("  %d.%d %s split %v flipped %v pre-existing %v must or should fix %v: %q, still open from %d, decided %v, set aside %v",
+				r.Number, f.Number, f.Severity, f.Split, f.Flipped, f.PreExisting, f.mustOrShouldFix(), f.Outcome, f.StillOpenFrom, f.Decided, f.SetAside()))
+		}
+	}
+	return lines
+}
+
+// decidedReviews are reviewedReviews once the user decided two of the findings
+// review 3 left for them, and a fifth review, of the whole PR, repeated two of
+// them: the repeat of the one the user decided is decided too.
+func decidedReviews() []testReview {
+	reviews := slices.Clone(reviewedReviews)
+	decided := slices.Clone(reviews[2].findings)
+	decided[0].decision, decided[1].decision = "no change", "take it, fixed in fed4321"
+	reviews[2].findings = decided
+	return append(reviews, testReview{"2026-11-12 09:00", nil, []testFinding{
+		{Finding{Severity: SeverityDisputed, Title: "g"}, "left for the user: still open from review 3", "no change"},
+		{Finding{Severity: SeverityMustFix, Title: "i"}, "left for the user: still open from review 3", ""},
+	}})
+}
+
+// reviewRecordFor is the record of review n, with two findings, as crew
+// automated-review writes it; findingRecordFor that of its finding n.
+func reviewRecordFor(id string, n int) Record {
+	return Record{ID: id, By: "crew automated-review", Payload: &AutomatedReview{Number: n, Reviewers: []string{"claude"}, FindingCount: 2}}
+}
+
+func findingRecordFor(id, review string, n int) Record {
+	return Record{ID: id, By: "crew finding", Payload: &Finding{Review: review, Number: n, Title: id, Severity: SeverityNitpick}}
+}
+
+// Reviews and their findings read back in the order of their numbers, in
+// whatever order they were recorded: crew migrate records a review from the
+// text after the ones recorded since.
+func TestReviewRecordsInNumberOrder(t *testing.T) {
+	var got []string
+	for _, r := range reviewRecords([]Record{reviewRecordFor("r2", 2), findingRecordFor("f22", "r2", 2), findingRecordFor("f21", "r2", 1), reviewRecordFor("r1", 1), findingRecordFor("f12", "r1", 2), findingRecordFor("f11", "r1", 1)}) {
+		for _, f := range r.findings {
+			got = append(got, fmt.Sprintf("%d.%d", r.AutomatedReview().Number, f.Finding().Number))
+		}
+	}
+	if want := []string{"1.1", "1.2", "2.1", "2.2"}; !slices.Equal(got, want) {
+		t.Errorf("findings read back as %q, want %q", got, want)
 	}
 }
 
