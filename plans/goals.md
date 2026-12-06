@@ -8,7 +8,7 @@ A plan for Isaac to read before any of it is built. It covers goals as a whole: 
 
 ## In short
 
-- **Nothing here is built before goals 003 and 004 are through**, except one cost saving that can go now: a goal lead should start fresh when resuming it would rewrite a cold cache, as a worker already does. Cold resumes cost $221, 40% of what goal-lead sessions have cost on this machine ([G1](#g1-a-goal-lead-resumes-however-cold-it-is)).
+- **Nothing here is built before crew's goals 003 and 004, both running, are through**, except one cost saving that can go now: a goal lead should start fresh when resuming it would rewrite a cold cache, as a worker already does. Cold resumes cost $221, 40% of what goal-lead sessions have cost on this machine ([G1](#g1-a-goal-lead-resumes-however-cold-it-is)).
 - **What's wrong** is mostly that goals were built beside the worker's path and never caught up with it: a goal lead isn't in the state machine plan ([G8](#g8-goal-leads-are-left-out-of-the-state-machine)), its questions show as the user's ([G3](#g3-a-question-for-the-goal-lead-shows-as-the-users)), it can't fix what its own splits break outside its goal ([G4](#g4-a-goal-lead-cant-repair-what-its-split-breaks-outside-its-goal)), and its session only ever grows ([G2](#g2-a-goal-leads-session-only-grows)).
 - **Briefs a goal lead wrote alone** take almost every brief-review finding (99%, against 86% to 90% for briefs Isaac approved) and are split after dispatch more often, but so are briefs Isaac had a hand in, inside the same goals. The data can't yet say whether they cost Isaac more at review ([Figures](#how-goal-lead-briefs-fared)).
 - **Recommended shape after the cutover:** a simpler form of Isaac's idea. Each wait in the state machine names the task's *approver*: the user outside a goal, the goal lead inside one. The goal lead's inbox is the set of records waiting on it, worked out, not stored. The goal lead runs as calls through the workers' driver, each started fresh or resumed as a worker's would be ([Two shapes](#two-shapes-for-goals-after-the-cutover)).
@@ -289,6 +289,8 @@ Each spike reads data or runs its own throwaway sessions. None may run `crew tic
 
 ### Two shapes for goals after the cutover
 
+The words in code type below are the state machine plan's, not yet on `main`: `Blocked` is a worker waiting on an answer to its question, `PassQuestion` the wait after an automated review that didn't settle, `SplitChosen` the wait for a lead to open a split's pieces, the *driver* the crew process that runs a task's calls, and `called` the record it writes before each call.
+
 Both shapes let the state machine know a goal task from any other, and both let a goal lead run the way workers will. They differ in how input reaches the goal lead.
 
 **Shape A, Isaac's idea: routed states, an inbox and a lifecycle.**
@@ -298,7 +300,7 @@ Both shapes let the state machine know a goal task from any other, and both let 
 
 **Shape B, simpler: each wait names the task's approver.**
 
-- *What changes.* Every wait in the state machine already has someone it waits on: a question record has `for`, `PassQuestion` waits on whoever chooses "review it anyway" or "take it as it is", and `SplitChosen` on the lead who opens the pieces (`plans/worker-state-machine.md:661`). Make that one fact of the task, its *approver*: the user outside a goal, the goal lead inside one, worked out from `goal`. The machine's moves stay the same for every task; only the approver they name differs. The goal lead's inbox isn't stored: it's every record waiting on it that hasn't been sent (as `goalHasInput` reads today, onto records), plus Isaac's notes as `decided` records on the goal. A goal lead runs as a call through the same driver as workers', when there's input and no call open, fresh or resumed by `coldResume`. Its lifecycle is the goal's status (draft, running, done, abandoned) and whether a call is open, which the driver's `called` record already says.
+- *What changes.* Every wait in the state machine already has someone it waits on: a question record has `for`, `PassQuestion` waits on whoever chooses "review it anyway" or "take it as it is", and `SplitChosen` on the lead who opens the pieces (`plans/worker-state-machine.md:661`). Make that one fact of the task, its *approver*: the user outside a goal, the goal lead inside one. It's a function of the task's `goal`, with no field or record of its own. The machine's moves stay the same for every task; only the approver they name differs. The goal lead's inbox isn't stored: it's every record waiting on it that hasn't been sent (as `goalHasInput` reads today, onto records), plus Isaac's notes as `decided` records on the goal. A goal lead runs as a call through the same driver as workers', when there's input and no call open, fresh or resumed by the same rule as a worker (G1's saving). Its lifecycle is the goal's status (draft, running, done, abandoned) and whether a call is open, which the driver's `called` record already says.
 - *What it costs.* An approver read in the places that wait on the user (the machine's waits, `crew status`'s `waitingOf`, the tick's needs-input), a goal's notes and reports as records, and the goal lead's call on the driver. No new machine: the goal lead's call is one step, with the goal file as its memory. About one PR for the approver and records, and one for the goal lead's call, once S2 says it works.
 
 **Weighed.** A's inbox gives one place every kind of input goes, which B gets from records that already exist and know their addressee: a question's `for`, the routed record, a crew nudge's question (`asker: crew`). A's goal machine names states B gets from the goal's status and the driver's open call. What A adds that B lacks is messages that aren't about a task, from someone other than Isaac; nothing sends one today. B keeps one rule for every task, "a wait names its approver", with no twin moves for goal tasks.
@@ -360,7 +362,7 @@ Covers G4 and G6, and the proposal of 2026-11-13.
 
 **Recommendation: (c), with (b) for an abandon that names no pieces.** It doesn't depend on the cutover's shape, but it touches the tick, so it waits with the rest.
 
-### D7. Dispatch and notes, slots and order
+### D7. Smaller changes
 
 - **Hold a goal's dispatches while input waits for its goal lead** (G5). `tickDispatches` returns false for a goal task while `goalHasInput` holds for its goal. *Cost:* every ready task in the goal waits a turn of its goal lead, minutes by G3's figures, not just the one a note is about: crew can't tell from a note which task it concerns. A task outside a goal doesn't race this way, since the interactive lead settles a note with Isaac before it marks the task ready. Recommended; doesn't depend on the cutover.
 - **Bound "review it anyway"** (G7) in the machine, for every approver: after a pass that didn't settle was reviewed anyway once, the next `PassQuestion` on that PR offers only "take it as it is" or a split. Outside a goal this binds Isaac too, so it's his call; the narrower rule is a line in `agents/goal-lead.md:66` telling the goal lead to park the second one. Nothing measured makes it urgent: it never happened twice.
@@ -372,7 +374,7 @@ Covers G4 and G6, and the proposal of 2026-11-13.
 
 ## When it happens
 
-Isaac's timing (2026-12-06): plan and measure now; change nothing until goals 003 and 004 are through, because they're the top priority and the release plan is tied to them.
+Isaac's timing (2026-12-06): plan and measure now; change nothing until crew's goals 003 and 004 are through, because they're the top priority and the release plan is tied to them.
 
 | Change | When | Waits on a spike | Depends on how the cutover lands |
 |---|---|---|---|
