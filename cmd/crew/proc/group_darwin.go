@@ -3,7 +3,6 @@ package proc
 import (
 	"os"
 	"os/exec"
-	"path/filepath"
 	"syscall"
 )
 
@@ -27,11 +26,5 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 
 // members is which of procs the three looks find (inGroup).
 func (g Group) members(procs map[int]process, self int) ([]int, error) {
-	// ps and lsof give a directory with its links resolved: /private/var, not
-	// /var. A directory that has gone has nothing working in it.
-	dir, err := filepath.EvalSymlinks(g.Dir)
-	if err != nil {
-		dir = ""
-	}
-	return inGroup(procs, self, g.Name, dir), nil
+	return inGroup(procs, self, g.Name, g.realDir()), nil
 }

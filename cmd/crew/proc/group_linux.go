@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 )
 
@@ -57,34 +56,22 @@ func (g Group) scopeProcs() ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	var pids []int
-	for _, line := range strings.Fields(string(procs)) {
-		if pid, err := strconv.Atoi(line); err == nil {
-			pids = append(pids, pid)
-		}
-	}
-	return pids, nil
+	return parseCgroupProcs(string(procs)), nil
 }
 
 // controlGroup is the path of the scope's cgroup under /sys/fs/cgroup, or ""
 // when the scope has gone.
 func (g Group) controlGroup() (string, error) {
-	return systemctl("show", "--property", "ControlGroup", "--value", g.unit())
+	var stderr bytes.Buffer
+	cmd := exec.Command("systemctl", "--user", "show", "--property", "ControlGroup", "--value", g.unit())
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("%s: %w: %s", strings.Join(cmd.Args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func (g Group) unit() string {
 	return g.Name + ".scope"
-}
-
-// systemctl runs systemctl --user with args, and returns what it printed, or
-// what it said on stderr when it failed.
-func systemctl(args ...string) (string, error) {
-	var stderr bytes.Buffer
-	cmd := exec.Command("systemctl", append([]string{"--user"}, args...)...)
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("systemctl --user %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
-	}
-	return strings.TrimSpace(string(out)), nil
 }

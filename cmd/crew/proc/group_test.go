@@ -258,6 +258,34 @@ func TestInScope(t *testing.T) {
 	}
 }
 
+func TestParseCgroupProcs(t *testing.T) {
+	if got, want := parseCgroupProcs("4242\n4243\n"), []int{4242, 4243}; !slices.Equal(got, want) {
+		t.Errorf("parseCgroupProcs = %v, want %v", got, want)
+	}
+	if got := parseCgroupProcs(""); got != nil {
+		t.Errorf("an empty cgroup.procs gave %v", got)
+	}
+}
+
+// A Mac's ps and lsof give a directory with its links resolved, so the group
+// looks for that one.
+func TestRealDir(t *testing.T) {
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Group{Dir: link}).realDir(); got != real {
+		t.Errorf("realDir of a link = %q, want %q", got, real)
+	}
+	if got := (Group{Dir: filepath.Join(real, "gone")}).realDir(); got != "" {
+		t.Errorf("realDir of a directory that has gone = %q, want none", got)
+	}
+}
+
 func groupName(what string) string {
 	return fmt.Sprintf("crew-proc-test-%d-%s", os.Getpid(), what)
 }

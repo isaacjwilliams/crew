@@ -2,7 +2,10 @@ package proc
 
 import (
 	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -40,6 +43,17 @@ func (g Group) Running() ([]int, error) {
 // after grace, and returns those still running after that: almost always none.
 func (g Group) End(grace time.Duration) ([]int, error) {
 	return end(g.Running, signalEach, grace)
+}
+
+// realDir is Dir with its links resolved, as ps and lsof give a directory on a
+// Mac: /private/var, not /var. It's "" once Dir has gone, since nothing works in
+// a directory that has gone.
+func (g Group) realDir() string {
+	dir, err := filepath.EvalSymlinks(g.Dir)
+	if err != nil {
+		return ""
+	}
+	return dir
 }
 
 // marker is the environment variable that names a process's group on a Mac,
@@ -83,6 +97,17 @@ func inScope(procs map[int]process, self int, pids []int) []int {
 	}
 	sort.Ints(members)
 	return members
+}
+
+// parseCgroupProcs reads a cgroup's cgroup.procs: a pid a line.
+func parseCgroupProcs(procs string) []int {
+	var pids []int
+	for _, line := range strings.Fields(procs) {
+		if pid, err := strconv.Atoi(line); err == nil {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
 }
 
 // end sends TERM to the processes running lists, then KILL to those it still
