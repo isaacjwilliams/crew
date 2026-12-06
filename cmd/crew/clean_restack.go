@@ -100,11 +100,15 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		return "", fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s in %s", t.ID(), r.branch, cut(rebased, 12), r.branch, wt)
 	}
 
-	if err := t.Set("base", r.newBase); err != nil {
-		return "", fail("pushed %s's restack onto %s, but couldn't record its base: %v", t.ID(), cut(r.onto, 12), err)
+	// The base and base_sha go in one write. A task with one of them moved and
+	// not the other has no restack due and isn't on its base, so nothing would
+	// finish the restack.
+	ls, err := t.read()
+	if err == nil {
+		err = t.writeLines(movedBaseSHA(t, setKey(ls, "base", r.newBase), r.onto))
 	}
-	if err := moveBaseSHA(t, r.onto); err != nil {
-		return "", fail("pushed %s's restack onto %s, but couldn't record its base_sha: %v", t.ID(), cut(r.onto, 12), err)
+	if err != nil {
+		return "", fail("pushed %s's restack onto %s, but couldn't record its base (%v). Once the task file can be written, record it with crew set %s base %s and crew set %s base_sha %s", t.ID(), cut(r.onto, 12), err, t.ID(), r.newBase, t.ID(), r.onto)
 	}
 	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", r.reason, r.newBase, cut(r.onto, 12))
 	if retargetTo != "" && t.PR() != "" {

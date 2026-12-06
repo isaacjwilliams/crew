@@ -432,10 +432,16 @@ func moveBaseSHA(t Task, to string) error {
 	if err != nil {
 		return err
 	}
+	return t.writeLines(movedBaseSHA(t, ls, to))
+}
+
+// movedBaseSHA is moveBaseSHA on the lines of t's file, for a caller that
+// writes other keys in the same step.
+func movedBaseSHA(t Task, ls []string, to string) []string {
 	if old := t.Get("base_sha"); old != "" {
 		ls = setKey(ls, "earlier_base_shas", strings.TrimSpace(old+" "+t.Get("earlier_base_shas")))
 	}
-	return t.writeLines(setKey(ls, "base_sha", to))
+	return setKey(ls, "base_sha", to)
 }
 
 // goalTasks are the tasks that belong to the goal.
