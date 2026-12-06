@@ -318,7 +318,8 @@ const (
 	OutcomeOther       Outcome = "other"             // a form crew doesn't know (not a prefix)
 )
 
-// outcomes are the outcomes a worker gives.
+// outcomes are the outcomes a worker gives. tests/crew-e2e.sh's finding_at
+// copies this list.
 var outcomes = []Outcome{OutcomeFixed, OutcomeProposal, OutcomeRecorded, OutcomeWithdrawn, OutcomeNotADefect, OutcomeLeftForUser}
 
 // StillOpen: the finding repeats one an earlier review left for the user,

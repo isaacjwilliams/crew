@@ -100,8 +100,9 @@ review_at() {
 }
 # finding_at TASK-FILE "YYYY-MM-DD HH:MM" N SEVERITY TITLE [OUTCOME [DECISION]]: records the next finding of review N,
 # as crew finding would have at that time, then the worker's outcome on it and the user's decision, when given, as crew
-# outcome and crew user-decided would have. The outcome's kind is the form its text starts with: its list copies
-# outcomeKind's in cmd/crew/automated_reviews.go.
+# outcome and crew user-decided would have. The outcome's kind is the form its text starts with, from a copy of
+# outcomes in cmd/crew/automated_reviews.go; text in no form crew knows is refused, and a repeat's still-open-from
+# review isn't recorded.
 finding_at() {
   local f=${1%.md}.records.jsonl ids out; ids=$(printf '%s' "$*" | sha1sum)
   out=$(jq -sc --arg fid "${ids:0:8}" --arg oid "${ids:8:8}" --arg did "${ids:16:8}" --arg at "$(date -d "$2" -Iseconds)" \
@@ -111,7 +112,7 @@ finding_at() {
         title: $title, severity: $severity}},
       if $outcome == "" then empty else {id: $oid, at: $at, by: "crew outcome", outcome: {finding: $fid, text: $outcome,
         kind: (["fixed", "proposal", "recorded", "withdrawn", "not a defect", "left for the user"]
-          | map(select(. as $k | $outcome | startswith($k))) | first // "other")}} end,
+          | map(select(. as $k | $outcome | startswith($k))) | first // error("\"\($outcome)\" starts with no outcome crew knows"))}} end,
       if $decision == "" then empty else {id: $did, at: $at, by: "crew user-decided", user_decided: {finding: $fid, decision: $decision}} end' "$f") &&
     printf '%s\n' "$out" >>"$f"
 }
@@ -2812,15 +2813,15 @@ crew set "$UT" status abandoned
 # Automated reviews: pr-review records each review and its findings through
 # crew, and the worker each outcome and the user's decision. crew show lists
 # them above the reviews' text.
-RV=$(crew new "Reviewed through crew"); fill "$RV"; crew set "$RV" branch agent/reviewed
+RV=$(crew new "Reviewed through crew"); fill "$RV"
 fork=$(git -C "$SB/webapp" rev-parse main); tree=$(git -C "$SB/webapp" rev-parse "main^{tree}")
-c1=$(git -C "$SB/webapp" commit-tree -p "$fork" -m "First" "$tree"); git -C "$SB/webapp" branch -q agent/reviewed "$c1"
+c1=$(git -C "$SB/webapp" commit-tree -p "$fork" -m "First" "$tree")
 review_at "$RV" "2026-11-10 10:00" 1 1 "$fork..$c1"; finding_at "$RV" "2026-11-10 10:00" 1 "should fix" "An old race" "left for the user" "leave it for now"
 sh=$(crew show "$RV" | awk '$0=="## Automated reviews" {on=1; next} on && /^## / {exit} on')
 check "show lists the automated reviews, their findings, the worker's outcomes and the user's decisions recorded" \
   'has "^- Review 1, .*: \`${fork:0:12}\.\.${c1:0:12}\`" && has "^  - 1\.1 \[should fix\] An old race: left for the user$" &&
    has "^    - the user decided: leave it for now$"'
-crew set "$RV" status abandoned; git -C "$SB/webapp" branch -q -D agent/reviewed
+crew set "$RV" status abandoned
 
 # Two crew processes at once on one machine both get the ledger lock in turn, so
 # neither loses a record.
