@@ -16,8 +16,8 @@ import (
 
 // Command runs name in the group: in a session and process group of its own,
 // working in Dir, with the group's name in its environment as CREW_CALL, which
-// every process it starts inherits. A caller that sets the command's Env keeps
-// that entry.
+// every process it starts inherits. A caller that adds to the environment
+// appends to cmd.Env, so the marker stays.
 func (g Group) Command(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = g.Dir
