@@ -2,7 +2,8 @@ package main
 
 // The crew's services on Linux: systemd user units, installed in
 // ~/.config/systemd/user/ from the home's systemd/. These functions are the only
-// place crew runs systemctl. services_darwin.go has the same ones for launchd.
+// place crew runs systemctl for its services; package proc runs it for a
+// group's scope. services_darwin.go has the same ones for launchd.
 // Callers use the names in crewServices only to pass back to these functions.
 
 import (
