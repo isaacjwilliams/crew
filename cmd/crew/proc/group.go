@@ -65,22 +65,15 @@ const marker = "CREW_CALL"
 // marker, those in a process group with one of them, and the background
 // processes working in dir (when it isn't "") or below it. This process (self)
 // and the processes that started it are never in the group, even when crew runs
-// inside a call, and neither are their process groups.
+// inside a call: then their process groups are the call's too, but they aren't.
 func inGroup(procs map[int]process, self int, name, dir string) []int {
-	mine := lineage(procs, self)
-	// crew may run inside the call it ends, in the call's process group, so
-	// the process groups of crew and its starters are never the group's.
-	myPgids := map[int]bool{}
-	for pid := range mine {
-		myPgids[procs[pid].pgid] = true
-	}
 	markedPgids := map[int]bool{}
-	for pid, p := range procs {
-		if !mine[pid] && p.call == name && p.pgid > 0 && !myPgids[p.pgid] {
+	for _, p := range procs {
+		if p.call == name && p.pgid > 0 {
 			markedPgids[p.pgid] = true
 		}
 	}
-	return pick(procs, mine, func(p process) bool {
+	return pick(procs, lineage(procs, self), func(p process) bool {
 		return p.call == name || markedPgids[p.pgid] || dir != "" && p.worksIn(dir)
 	})
 }

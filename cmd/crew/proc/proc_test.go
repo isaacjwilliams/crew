@@ -113,15 +113,16 @@ func TestInGroup(t *testing.T) {
 	addLsofCwds(procs, sampleLsof)
 	dir := "/Users/me/agent-work/acme-app/007"
 	// 401, 402 and 1000 hold the marker; 1001 is in 401's process group; 500
-	// works in the worktree. Not 601 (a terminal), 700 (a zombie), 800 (a
-	// directory that only starts the same), 1100 (another call's marker), or
-	// crew (900), the processes that started it, and its process group (901).
-	if got, want := inGroup(procs, 900, "crew-call-007-c1", dir), []int{401, 402, 500, 1000, 1001}; !reflect.DeepEqual(got, want) {
+	// works in the worktree. crew (900) runs inside the call, so 901, in its
+	// process group, is the call's too. Not 601 (a terminal), 700 (a zombie),
+	// 800 (a directory that only starts the same), 1100 (another call's marker),
+	// or crew and the processes that started it.
+	if got, want := inGroup(procs, 900, "crew-call-007-c1", dir), []int{401, 402, 500, 901, 1000, 1001}; !reflect.DeepEqual(got, want) {
 		t.Errorf("with the worktree: %v, want %v", got, want)
 	}
 	// Once the worktree has gone, the marker and the process group still find
 	// the rest.
-	if got, want := inGroup(procs, 900, "crew-call-007-c1", ""), []int{401, 402, 1000, 1001}; !reflect.DeepEqual(got, want) {
+	if got, want := inGroup(procs, 900, "crew-call-007-c1", ""), []int{401, 402, 901, 1000, 1001}; !reflect.DeepEqual(got, want) {
 		t.Errorf("without the worktree: %v, want %v", got, want)
 	}
 }

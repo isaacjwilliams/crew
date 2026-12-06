@@ -154,7 +154,8 @@ func TestGroupEndedByAnotherProcess(t *testing.T) {
 // The group's command ends its own group from inside it, as crew would if a
 // call ran it. It works in the worktree and, on a Mac, carries the marker. The
 // end leaves it, the sh that started it and everything outside the group
-// running, and ends the rest.
+// running, and ends the rest: a sleep, and a process that cleared its
+// environment and left the worktree, which a Mac finds by its process group.
 func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	requireGroups(t)
 	g := Group{Name: groupName("own"), Dir: t.TempDir()}
@@ -190,8 +191,11 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ender := g.Command("sh", "-c", `sleep 300 & echo $! > "$1"; "$2" `+helperArg+` end "$3" "$4"`,
-		"sh", pidfile("sibling"), helperPath, g.Name, g.Dir)
+	ender := g.Command("sh", "-c", `sleep 300 & echo $! > "$1"
+env -i sh -c 'cd /; echo $$ > "$1"; exec sleep 300' sh "$2" &
+until [ -s "$2" ]; do sleep 0.1; done
+"$3" `+helperArg+` end "$4" "$5"`,
+		"sh", pidfile("sibling"), pidfile("cleared"), helperPath, g.Name, g.Dir)
 	// A file rather than a pipe, which a process the end missed would hold open.
 	out, err := os.Create(filepath.Join(pidDir, "out"))
 	if err != nil {
@@ -202,10 +206,12 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 		said, _ := os.ReadFile(out.Name())
 		t.Fatalf("the ender or the sh that started it didn't exit on its own: %v: %s", err, said)
 	}
-	sibling := readPid(t, pidfile("sibling"))
-	killAtCleanup(t, sibling)
-	if !gone(sibling) {
-		t.Errorf("the group's own process %d is still running: %s", sibling, psLine(sibling))
+	for _, name := range []string{"sibling", "cleared"} {
+		pid := readPid(t, pidfile(name))
+		killAtCleanup(t, pid)
+		if !gone(pid) {
+			t.Errorf("the group's own process %s (%d) is still running: %s", name, pid, psLine(pid))
+		}
 	}
 	for name, pid := range outside {
 		if psLine(pid) == "" {
