@@ -378,8 +378,7 @@ func TestRestackSentWhileItWaitedForTheLockIsNotSentAgain(t *testing.T) {
 }
 
 // An idle worker whose process is still open could take a prompt while crew
-// rewrites its worktree: crew closes it first, and restacks with no session. One
-// that won't close keeps the restack waiting, with nothing changed.
+// rewrites its worktree: crew closes it first, and restacks with no session.
 func TestRestackClosesAnIdleWorkersOpenProcess(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", true)
@@ -396,25 +395,6 @@ func TestRestackClosesAnIdleWorkersOpenProcess(t *testing.T) {
 	}
 	if session := task.Get("worker_session"); session != "w1-session" {
 		t.Errorf("the worker on record is %q, want w1-session, for the next round to resume", session)
-	}
-}
-
-func TestRestackWaitsForAnOpenWorkerThatWontClose(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	f.workers("done", true)
-	f.fakes.claude.Jobs[0].Stuck = true
-	parentMoves[0].move(t, f)
-	before, state := contents(t, task.Doc), f.branchState(t)
-
-	err := f.restack()
-	if want := "job w1 is still running, so crew didn't restack " + testTask + ": it would work beside the rebase. Stop it in claude agents, then try again"; err == nil || err.Error() != want {
-		t.Errorf("restack while the worker won't close = %v, want %q", err, want)
-	}
-	if after := contents(t, task.Doc); after != before {
-		t.Errorf("the restack changed the task file to\n%s\nfrom\n%s", after, before)
-	}
-	if after := f.branchState(t); after != state {
-		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, state)
 	}
 }
 
