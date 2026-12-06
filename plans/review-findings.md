@@ -261,7 +261,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 - `step` (`cmd_tick.go`) runs `os.Executable()` with the step's arguments, throws away its output and returns the exit code. It is called at 13 sites in `cmd_tick.go`.
 - Results come back three ways: exit codes 0, 3 and 4 (as `notYet` and `exitNotYet`); a before-and-after comparison of `review_rounds` and the open questions; and the last line of stderr with `crew: ` trimmed off (`splitRefusal`).
-- `forWorker`'s restack branch (`cmd_tick.go`) restates the rules of `cmdRestack`, `sendRetarget` and `sendRebase` (`cmd_followup.go`). Its own comment says "As in crew restack".
+- `forWorker`'s restack branch (`cmd_tick.go`) restates the rules of `cmdRestack`, `sendRetarget` and `sendRebase` (`cmd_followup.go`). Its own comment says "As in crew restack". Since then, `sendRetarget` is gone: crew makes a retarget with nothing to rebase itself, and tick asks for it in a step of its own (`tickRetarget`).
 - "Rounds unsent" (`review_rounds` above `last_round_sent`) is computed in the tick and in `cmd_followup.go`.
 - `operation.go` is the abstraction meant to replace this: a command an in-process caller can run, reporting through `c.warn` and `c.printf`. It covers `followup` and no other command.
 - `cmd_tick_test.go` is 20 lines and has one test. A step's decisions can be tested only through `tests/crew-e2e.sh`.
@@ -316,7 +316,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Where.**
 
-- A retarget is one `gh pr edit --base`. `sendRetarget` (`cmd_followup.go`) has a fresh worker do it.
+- A retarget is one `gh pr edit --base`. `sendRetarget` (`cmd_followup.go`) had a fresh worker do it. Since then, crew makes it itself, with no session (`retarget`, `cmd_followup.go`).
 - A restack is `git rebase --onto <sha> <sha>`, a leased push, and when needed `gh pr edit --base` and `crew set base`. `rebaseFor` computes all of it, and `sendRebase` and `startRestack` then start a worker on `restackModel`, which is `"sonnet"` (`cmd_followup.go`), with the commands in a note. The session loads `implementer.md`.
 - crew already calls `gh` itself for replies, reactions and summaries.
 - A stack k deep restacks one level at a time, each level waiting for the one below to push and for the next 3-minute tick.

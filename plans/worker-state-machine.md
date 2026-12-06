@@ -903,7 +903,7 @@ Every step of every workflow in `agents/implementer.md`, as a state or as work w
 | Restack 2: resolve conflicts | `ResolvingRestack` | side session, Sonnet (as today's restack session) | the return's head is pushed and on the new base |
 | Restack 3: run the project's checks | work within `ResolvingRestack` only | the conflict's call | the agent's word. A clean rebase by crew runs no checks: CI on the PR runs them, which is a change from today |
 | Restack 4: force-push with the lease | work within `Restacking` | crew, with the lease it recorded | origin has the rebased head |
-| Restack 5: retarget, record the base, "Stacked on #" | `Retargeting`, or work within `Restacking` | crew: `gh pr edit --base`, the body's first line, `base` | the PR's base is the task's base |
+| Restack 5: retarget, record the base | `Retargeting`, or work within `Restacking` | crew: `gh pr edit --base`, `base` | the PR's base is the task's base |
 | Restack 6: log, hand over | `HandingOver` | crew | as above |
 
 ### When you're blocked
