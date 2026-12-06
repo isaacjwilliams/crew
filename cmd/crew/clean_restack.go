@@ -14,11 +14,11 @@ import (
 // cleanRestack runs r in t's worktree, pushes the result with r's lease, and
 // moves the task and its PR to retargetTo when that's needed too (afterPush).
 // The worker stays the one on record, so its next round resumes its own
-// session. It runs only when nothing needs judgment. When something does, it
-// changes nothing, and says what the session that runs r faces instead:
-// uncommitted changes, a worktree off its branch, a branch that disagrees with
-// origin's, or a rebase that stopped. Call it with the lock held, once the
-// worker is known to be idle.
+// session. It runs only when nothing needs judgment, and then returns "".
+// When something does, it changes nothing, and returns what the session that
+// runs r faces instead: uncommitted changes, a worktree off its branch, a
+// branch that disagrees with origin's, or a rebase that stopped. Call it with
+// the lock held, once the worker is known to be idle.
 //
 // When the push fails, it puts the branch back where it was and records
 // nothing, so the restack is still due. When GitHub refuses the retarget after
@@ -45,6 +45,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	// the user's git config says.
 	var out bytes.Buffer
 	if !gitTo(&out, wt, "rebase", "--no-update-refs", "--no-autosquash", "--onto", r.onto, r.baseSHA) {
+		// Read the conflicts before the abort clears them.
 		conflicts, _ := git(wt, "diff", "--name-only", "--diff-filter=U")
 		gitOK(wt, "rebase", "--abort")
 		head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
@@ -58,8 +59,9 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		return fmt.Sprintf("crew tried this restack itself, and %s. crew put your branch back where it was.", stopped), nil
 	}
 	if err := c.forcePush(p, t, "", r.lease); err != nil {
-		// When origin moved, the next round and the next try see it
-		// (disagreement).
+		// Fetch, so that when origin moved, the next round's prompt and the
+		// next try see the branches disagree. Then put the branch back, so the
+		// restack is still due.
 		gitOK(wt, "fetch", "--quiet", "origin")
 		if !gitOK(wt, "reset", "--quiet", "--keep", old) {
 			return "", fail("couldn't push %s's restack (%v), nor put %s back at %s: run git reset --keep %s in %s", t.ID(), err, r.branch, cut(old, 12), old, wt)
