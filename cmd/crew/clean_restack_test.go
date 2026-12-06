@@ -456,6 +456,36 @@ func TestACleanRestackThatGitStopsStartsASession(t *testing.T) {
 	}
 }
 
+// A rebase drops merge commits, and with them a change made in a merge alone:
+// crew pushes no rebase that lost one, and starts a session that's told so,
+// with the branch where it was.
+func TestACleanRestackThatWouldDropAMergesChangeStartsASession(t *testing.T) {
+	f, _, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	wt := gitRepo{t, f.worktree()}
+	wt.git("switch", "-q", "-c", "side")
+	wt.commit("side", "side.go", "package a // on the side\n")
+	wt.git("switch", "-q", testBranch)
+	wt.git("merge", "-q", "--no-ff", "--no-commit", "side")
+	wt.write("merged.go", "package a // made in the merge\n")
+	wt.git("add", "merged.go")
+	wt.git("commit", "-qm", "merge side")
+	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+	parentMoves[0].move(t, f)
+	before := f.branchState(t)
+
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	want := "crew tried this restack itself, and the rebase changed your branch's work: a change made only in a merge commit, say, which a rebase drops. Your branch is where it was."
+	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
+		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
+	}
+	if after := f.branchState(t); after != before {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+	}
+}
+
 // crew's rebase moves no branch but the task's, whatever the user's git config
 // says: rebase.updateRefs would otherwise move another branch that points into
 // the task's commits, and the task's own branch before origin has the rebase.

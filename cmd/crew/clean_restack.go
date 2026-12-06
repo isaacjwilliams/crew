@@ -17,8 +17,9 @@ import (
 // session. It runs only when nothing needs judgment, and then returns "".
 // When something does, it changes nothing, and returns what the session that
 // runs r faces instead: uncommitted changes, a worktree off its branch, a
-// branch that disagrees with origin's, or a rebase that stopped. Call it with
-// the lock held, once the worker is known to be idle.
+// branch that disagrees with origin's, or a rebase that stopped or would
+// drop a merge commit's change. Call it with the lock held, once the worker is
+// known to be idle.
 //
 // The branch moves only once origin has the rebase, so when the push fails,
 // or crew is stopped before it's through, the restack is still due. When
@@ -72,6 +73,19 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if err != nil {
 		back()
 		return "", fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase", t.ID(), wt)
+	}
+	// A rebase drops merge commits, and with them any change made in a merge
+	// alone. crew pushes only a rebase that kept the branch's work as it was,
+	// by the check the hand-over makes of the evidence.
+	switch kept, err := (branchWork{r.onto, rebased}).unchangedSince(wt, branchWork{r.baseSHA, tip}); {
+	case err != nil || !kept:
+		if !back() {
+			return "", fail("crew's rebase of %s changed its work, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)
+		}
+		if err != nil {
+			return "", fail("can't restack %s: %v", t.ID(), err)
+		}
+		return "crew tried this restack itself, and the rebase changed your branch's work: a change made only in a merge commit, say, which a rebase drops. Your branch is where it was. Restack so that it keeps every change it makes.", nil
 	}
 	if err := c.forcePush(p, t, rebased, r.lease); err != nil {
 		// Fetch, so that when origin moved, the next round's prompt and the
