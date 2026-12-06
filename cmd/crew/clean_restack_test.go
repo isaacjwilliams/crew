@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The parent of handedOverOnAParent's task, and its branch.
@@ -298,6 +299,39 @@ func TestRestackWaitsForABusyWorker(t *testing.T) {
 	}
 	if why := f.branches("p").restackReason(task, f.repo); why != "" || len(f.fakes.claude.Launches) != 0 {
 		t.Errorf("once the worker is idle, crew still says %q, and started %d session(s); want it restacked, with none", why, len(f.fakes.claude.Launches))
+	}
+}
+
+// A worker that another crew command resumes while a restack waits for the
+// lock is busy by the time the restack has it, and the restack waits for it.
+func TestRestackWaitsForAWorkerResumedWhileItWaitedForTheLock(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	parentMoves[0].move(t, f)
+	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, state := contents(t, task.Doc), f.branchState(t)
+	other, err := flock(f.path(".crew.lock"), 0, time.Sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fakes.onSleep = func(time.Duration) {
+		f.fakes.change(func() { f.workers("working", true) })
+		other.Close()
+	}
+
+	err = f.sendRebase(p, f.branches("p"), task, f.parent(), "", false)
+	f.unlock()
+	if err == nil || !strings.HasPrefix(err.Error(), "worker w1 is busy (") {
+		t.Errorf("restack once the worker was resumed = %v, want it to wait", err)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("the restack changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+	if after := f.branchState(t); after != state {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, state)
 	}
 }
 
