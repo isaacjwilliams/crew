@@ -100,7 +100,8 @@ review_at() {
 }
 # finding_at TASK-FILE "YYYY-MM-DD HH:MM" N SEVERITY TITLE [OUTCOME [DECISION]]: records the next finding of review N,
 # as crew finding would have at that time, then the worker's outcome on it and the user's decision, when given, as crew
-# outcome and crew user-decided would have. The outcome's kind is the form its text starts with, as crew reads it.
+# outcome and crew user-decided would have. The outcome's kind is the form its text starts with: its list copies
+# outcomeKind's in cmd/crew/automated_reviews.go.
 finding_at() {
   local f=${1%.md}.records.jsonl ids out; ids=$(printf '%s' "$*" | sha1sum)
   out=$(jq -sc --arg fid "${ids:0:8}" --arg oid "${ids:8:8}" --arg did "${ids:16:8}" --arg at "$(date -d "$2" -Iseconds)" \
