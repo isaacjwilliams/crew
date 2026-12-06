@@ -400,21 +400,31 @@ func TestACleanRestackMovesNoOtherBranch(t *testing.T) {
 
 // A branch that holds a commit origin's doesn't, or the other way round, is a
 // session's to settle: crew publishes nothing, loses no commit, and tells the
-// session the two disagree.
+// session the two disagree, and whether origin's holds changes the branch here
+// doesn't.
 func TestRestackOfABranchThatDisagreesWithOriginsStartsASession(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		move func(t *testing.T, f testCrew)
+		says func(t *testing.T, f testCrew, task Task, here, there string) string
 	}{
 		{"a commit only origin has", func(t *testing.T, f testCrew) {
 			f.pushFromElsewhere(t, testBranch, "suggested.go", "package a // a suggestion applied on GitHub\n")
+		}, func(t *testing.T, f testCrew, task Task, here, there string) string {
+			return " Origin's holds changes yours doesn't (`git cherry -v " + here + " " + there + " " + cut(task.Get("base_sha"), 12) + "` marks them with +). Bring them in before you push, and push nothing whose lease would drop them."
 		}},
 		{"a commit only here", func(t *testing.T, f testCrew) {
 			gitRepo{t, f.worktree()}.commit("unpushed", "unpushed.go", "package a // not pushed yet\n")
-		}},
+		}, holdsEveryChange},
+		{"a rebase not yet pushed", func(t *testing.T, f testCrew) {
+			wt := gitRepo{t, f.worktree()}
+			wt.git("fetch", "-q", "origin")
+			wt.git("rebase", "-q", "origin/"+parentBranch)
+			parentMoves[0].move(t, f)
+		}, holdsEveryChange},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f, _, body := handedOverOnAParent(t)
+			f, task, body := handedOverOnAParent(t)
 			f.workers("done", false)
 			parentMoves[0].move(t, f)
 			c.move(t, f)
@@ -425,8 +435,8 @@ func TestRestackOfABranchThatDisagreesWithOriginsStartsASession(t *testing.T) {
 			}
 			here := gitRepo{t, f.repo}.git("rev-parse", "--short=12", testBranch)
 			there := gitRepo{t, f.origin}.git("rev-parse", "--short=12", testBranch)
-			want := "Your branch " + testBranch + " and origin's disagree: it's at " + here + " here and at " + there + " on origin"
-			if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) || !strings.Contains(prompt, "push nothing whose lease would drop a commit only origin has") {
+			want := "Your branch " + testBranch + " and origin's disagree: it's at " + here + " here and at " + there + " on origin, as last fetched." + c.says(t, f, task, here, there)
+			if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
 				t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
 			}
 			if after := f.branchState(t); after != before {
@@ -437,6 +447,13 @@ func TestRestackOfABranchThatDisagreesWithOriginsStartsASession(t *testing.T) {
 			}
 		})
 	}
+}
+
+// holdsEveryChange is what the line saying the branches disagree adds when the
+// branch here holds every change origin's does.
+func holdsEveryChange(t *testing.T, f testCrew, _ Task, _, _ string) string {
+	there := gitRepo{t, f.origin}.git("rev-parse", testBranch)
+	return " Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push " + testTask + " " + there + "`."
 }
 
 // gitHook gives the task's repo the hook name (pre-push, say) running

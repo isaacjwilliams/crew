@@ -112,7 +112,9 @@ const uncommittedChanges = "An earlier session left changes uncommitted in your 
 
 // disagreement tells t's worker that its branch here and origin's, as last
 // fetched, are different commits, or nothing when they're the same, or
-// either is missing.
+// either is missing. It says how to bring them together: bring in the changes
+// only origin's holds, or, when the branch here holds them all (a rebase not
+// yet pushed, say), push it over origin's.
 func disagreement(t Task, repo string) string {
 	b := t.Branch()
 	here, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+b+"^{commit}")
@@ -120,9 +122,19 @@ func disagreement(t Task, repo string) string {
 	if here == "" || there == "" || here == there {
 		return ""
 	}
-	here, there = cut(here, 12), cut(there, 12)
-	return fmt.Sprintf("Your branch %s and origin's disagree: it's at %s here and at %s on origin, as last fetched. Bring them together, so the branch holds every commit of both (git log %s..%s lists the ones only origin has), before you push, and push nothing whose lease would drop a commit only origin has.",
-		b, here, there, here, there)
+	line := fmt.Sprintf("Your branch %s and origin's disagree: it's at %s here and at %s on origin, as last fetched.", b, cut(here, 12), cut(there, 12))
+	// git cherry marks with + each commit of origin's own work whose change
+	// the branch here doesn't hold, by patch rather than by commit, so a rebase
+	// holds the changes it replayed. Where origin's work starts is the task's
+	// cut in it; with none to be found, every commit origin's alone has counts.
+	cherry := []string{"cherry", "-v", cut(here, 12), cut(there, 12)}
+	if w, err := workIn(t, repo, there); err == nil {
+		cherry = append(cherry, cut(w.since, 12))
+	}
+	if out, err := git(repo, cherry...); err == nil && !strings.Contains("\n"+out, "\n+") {
+		return line + fmt.Sprintf(" Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push %s %s`.", t.ID(), there)
+	}
+	return line + fmt.Sprintf(" Origin's holds changes yours doesn't (`git %s` marks them with +). Bring them in before you push, and push nothing whose lease would drop them.", strings.Join(cherry, " "))
 }
 
 // switchTo runs git switch with args in wt, and says whether HEAD is then on

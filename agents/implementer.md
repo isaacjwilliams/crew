@@ -232,7 +232,7 @@ When your prompt says to restack, or `crew check-base` or `crew hand-over` gives
 Before your first hand-over, `crew check-base` or `crew hand-over` may give you only a `gh pr edit --base` to run, with nothing to rebase or push: run it, then do step 6. After your first hand-over, crew retargets your PR itself when there's nothing to rebase, so a restack session always has a rebase to run. crew runs a clean rebase itself too, so your note starts with what stopped it. Settle that before step 1, losing no work:
 - uncommitted changes: carry on from them, as the note says, and commit them;
 - a worktree off your branch: get your branch back, keeping what's there;
-- your branch and origin's disagree: bring them together, so your branch holds every commit of both;
+- your branch and origin's disagree: bring in the changes only origin's holds, as the note says, or, when yours holds them all (a rebase you haven't pushed, say), go on to step 1;
 - crew's own rebase stopped on conflicts: your branch is where it was, so run the rebase yourself and settle them in step 2.
 
 1. Check `git status` is clean, then run the command exactly as given. It moves only your own commits. Don't substitute a plain `git rebase` or a merge: after a squash merge that would replay the parent's commits and conflict with them.
