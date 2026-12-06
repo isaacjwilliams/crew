@@ -223,7 +223,7 @@ Your first message says so when your task is stacked: its `base` is another task
 - When the parent changes or merges, or your task is moved onto another branch, your branch has to move. Don't rebase onto the parent or the default branch on your own initiative: crew gives you the exact commands.
   - Before your first hand-over, `crew check-base` gives them when you check your base (first-run step 4), and `crew hand-over` does too: both refuse while your branch doesn't hold the parent's latest commit. Commit your work, and run them as "Workflow: restack" says, which brings you back to your first run. If automated review had already read the branch, run a new pass: `crew hand-over` refuses a review that read the old commits.
   - If the parent merged and its branch is gone before you open your PR, `gh pr create` fails: run `crew check-base <task>` for the commands, which record your new base, and open the PR on it.
-  - Once you've handed it over, crew moves your branch itself when it can, with no session. You're asked to restack only when it needs judgment: the rebase conflicts or would drop a merge commit's change, your worktree holds uncommitted changes, or your branch and origin's disagree. When only your PR has to move, crew points it at your base itself.
+  - Once you've handed it over, crew moves your branch itself when it can, with no session. You're asked to restack only when it needs judgment: the rebase conflicts or would drop a merge commit's change, your worktree holds uncommitted changes or is off its branch, or your branch and origin's disagree. When only your PR has to move, crew points it at your base itself.
 
 ## Workflow: restack
 

@@ -360,9 +360,11 @@ func init() {
 merged (bottom of the stack first), push it, and point
 its PR at its base, with no session; a fresh worker on
 Sonnet does a rebase that needs judgment (a conflict,
-uncommitted changes, branches that disagree); only for
-a pr-open task; --again sends a rebase, or makes a
-retarget, crew has already sent or made`,
+a merge commit's change the rebase would drop,
+uncommitted changes, a worktree off its branch, branches
+that disagree); only for a pr-open task; --again sends a
+rebase, or makes a retarget, crew has already sent or
+made`,
 	})
 }
 
