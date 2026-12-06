@@ -91,9 +91,10 @@ func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
 	}
 }
 
-// evidenceCrew is a test crew whose task, high risk, has three acceptance
-// criteria and a commit of its own on its branch, which it returns, in a
-// project at the format crew migrate leaves.
+// evidenceCrew is a test crew with one high-risk task that has three
+// acceptance criteria. It returns the task and a commit on the task's branch
+// that holds the task's own work. The project is at the ledger format crew
+// migrate leaves.
 func evidenceCrew(t *testing.T) (testCrew, Task, string) {
 	t.Helper()
 	f := newTestCrew(t, "git")
@@ -129,8 +130,8 @@ func prTask(t *testing.T) (testCrew, Task, string) {
 	return f, task, sha
 }
 
-// recordEvidence records the evidence for the task's criterion n, on the
-// commit sha, as crew record-evidence writes it.
+// recordEvidence adds the evidence e to the task's records, as crew
+// record-evidence writes it.
 func recordEvidence(t *testing.T, task Task, e CriterionEvidence) {
 	t.Helper()
 	records, err := task.Records()

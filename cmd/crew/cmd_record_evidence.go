@@ -2,8 +2,8 @@ package main
 
 // A worker records what shows each of its task's acceptance criteria holds, and
 // a high-risk task's security review, through crew: crew record-evidence and
-// crew record-security-review write them as records. record_evidence.go and
-// record_security_review.go say how crew reads them back.
+// crew record-security-review write them as records. record_evidence.go,
+// record_security_review.go and record_pr_body.go read them back.
 //
 // crew evidence, apart from these, publishes the screenshots and other files
 // the evidence links to.
