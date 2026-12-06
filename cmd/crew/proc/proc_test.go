@@ -2,8 +2,11 @@ package proc
 
 import (
 	"bufio"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -144,5 +147,36 @@ func TestTermReturnsNothingWhenTheProcessExits(t *testing.T) {
 
 	if ignored := Term([]int{cmd.Process.Pid}, 5*time.Second); len(ignored) > 0 {
 		t.Errorf("Term returned %v for a process that exits on TERM", ignored)
+	}
+}
+
+// WorkingIn keys what it finds by the directory as given, even when that is a
+// symlink, since its caller looks each of its directories up. A directory that
+// doesn't exist is left out.
+func TestWorkingInKeysByTheDirectoryAsGiven(t *testing.T) {
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sleep", "60")
+	cmd.Dir = real
+	// Its own session, so it has no terminal: a process with one is left alone.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go cmd.Wait()
+	t.Cleanup(func() { cmd.Process.Kill() })
+
+	in, err := WorkingIn(link, filepath.Join(real, "missing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string][]int{link: {cmd.Process.Pid}}; !reflect.DeepEqual(in, want) {
+		t.Errorf("WorkingIn = %v, want %v", in, want)
 	}
 }
