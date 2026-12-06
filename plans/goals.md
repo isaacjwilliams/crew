@@ -10,7 +10,7 @@ A plan for Isaac to read before any of it is built. It covers goals as a whole: 
 
 - **Nothing here is built before crew's goals 003 and 004, both running, are through**, except one cost saving that can go now: a goal lead should start fresh when resuming it would rewrite a cold cache, as a worker already does. Cold resumes cost $221, 40% of what goal-lead sessions have cost on this machine ([G1](#g1-a-goal-lead-resumes-however-cold-it-is)).
 - **What's wrong** is mostly that goals were built beside the worker's path and never caught up with it: a goal lead isn't in the state machine plan ([G8](#g8-goal-leads-are-left-out-of-the-state-machine)), its questions show as the user's ([G3](#g3-a-question-for-the-goal-lead-shows-as-the-users)), it can't fix what its own splits break outside its goal ([G4](#g4-a-goal-lead-cant-repair-what-its-split-breaks-outside-its-goal)), and its session only ever grows ([G2](#g2-a-goal-leads-session-only-grows)).
-- **Briefs a goal lead wrote alone** take almost every brief-review finding (99%, against 86% to 90% for briefs Isaac approved) and are split after dispatch more often, but so are briefs Isaac had a hand in, inside the same goals. The data can't yet say whether they cost Isaac more at review ([Figures](#how-goal-lead-briefs-fared)).
+- **Briefs a goal lead wrote alone** take almost every brief-review finding (98% to 99%, against 86% to 90% for briefs Isaac approved) and are split after dispatch more often, but so are briefs Isaac had a hand in, inside the same goals. The data can't yet say whether they cost Isaac more at review ([Figures](#how-goal-lead-briefs-fared)).
 - **Recommended shape after the cutover:** a simpler form of Isaac's idea. Each wait in the state machine names the task's *approver*: the user outside a goal, the goal lead inside one, who may hand a question on to the user. The goal lead's inbox is the set of records waiting on it, worked out, not stored. The goal lead runs as calls through the workers' driver, each started fresh or resumed as a worker's would be ([Two shapes](#two-shapes-for-goals-after-the-cutover)).
 
 ## What this rests on
@@ -82,7 +82,7 @@ A fresh first turn read the goal file and its tasks from nothing, in a median of
 - `tickTask` sets any in-flight task with open questions to `needs-input` and reports it as "waiting on you" (`cmd/crew/cmd_tick.go:335-341`), a goal task whose question waits on its goal lead included.
 - `crew status` counts any open question as waiting on the user (`waitingOf`, `cmd/crew/status_report.go:93-97`), and the row's note says so (`questionsNote`, `cmd/crew/status_wording.go:110-118`).
 
-**Evidence.** Since crew began writing question records (2026-12-01), workers asked their goal lead 14 questions in crew and 15 in the Rails project. Each was answered or handed on in a median of 2 to 3 minutes, at most 6. The ledger also holds older questions that `crew migrate` turned into records: 44 and 158 asked of a goal lead.
+**Evidence.** Since crew began writing question records (2026-12-01), workers asked their goal lead 14 questions in crew and 15 in the Rails project, splits included. Each was answered or handed on in a median of 2 to 3 minutes, at most 6. The ledger also holds older questions that `crew migrate` turned into records: 36 and 148 more asked of a goal lead.
 
 **Cost.** Small today: the goal lead answers within minutes, so the user rarely sees the wrong line. But it's the same flaw Isaac's idea is about: a goal task's state is read as the user's. [D1](#d1-whom-a-goal-tasks-waits-name) fixes it at the root.
 
@@ -289,7 +289,7 @@ Each spike reads data or runs its own throwaway sessions. None may run `crew tic
 
 ### Two shapes for goals after the cutover
 
-The words in code type below are the state machine plan's, not yet on `main`: `Blocked` is a worker waiting on an answer to its question, `PassQuestion` the wait after an automated review that didn't settle, `SplitChosen` the wait for a lead to open a split's pieces, the *driver* the crew process that runs a task's calls, and `called` the record it writes before each call.
+These terms below are the state machine plan's, not yet on `main`: `Blocked` is a worker waiting on an answer to its question, `PassQuestion` the wait after an automated review that didn't settle, `SplitChosen` the wait for a lead to open a split's pieces, the *driver* the crew process that runs a task's calls, `called` the record it writes before each call, and `crew release` the command that runs a stopped call again.
 
 Both shapes let the state machine know a goal task from any other, and both let a goal lead run the way workers will. They differ in how input reaches the goal lead.
 
