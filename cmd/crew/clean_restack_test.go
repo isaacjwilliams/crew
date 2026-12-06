@@ -608,6 +608,44 @@ func TestDisagreement(t *testing.T) {
 	}
 }
 
+// switchTo says whether HEAD ended where it was asked to be, whatever git's
+// exit status: a post-checkout hook that fails makes git fail once the switch
+// is made.
+func TestSwitchTo(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	start := g.git("rev-parse", "HEAD")
+	g.git("checkout", "-q", "-b", "agent/t")
+	tip := g.commit("own work", "own", "own\n")
+	g.git("checkout", "-q", "main")
+	for _, c := range []struct {
+		name, head, commit string
+		args               []string
+		want               bool
+	}{
+		{"onto a branch at its commit", "refs/heads/agent/t", tip, []string{"agent/t"}, true},
+		{"onto a detached HEAD", "", tip, []string{"--detach", "agent/t"}, true},
+		{"onto a branch that isn't there", "refs/heads/agent/gone", start, []string{"agent/gone"}, false},
+		{"onto a branch at another commit than asked", "refs/heads/agent/t", start, []string{"agent/t"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, hook := range []string{"", "exit 1"} {
+				g.git("checkout", "-q", "main")
+				t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
+				post := filepath.Join(g.repo, ".git", "hooks", "post-checkout")
+				os.Remove(post)
+				if hook != "" {
+					if err := os.WriteFile(post, []byte("#!/bin/sh\n"+hook+"\n"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got := switchTo(g.repo, c.head, c.commit, c.args...); got != c.want {
+					t.Errorf("with the post-checkout hook %q, switchTo = %v, want %v", hook, got, c.want)
+				}
+			}
+		})
+	}
+}
+
 // gitHook gives the task's repo the hook name (pre-push, say) running
 // script, as a project's own hook would.
 func (f testCrew) gitHook(t *testing.T, name, script string) {
@@ -764,52 +802,22 @@ func TestACleanRestackMovesTheBranchOnlyOnceOriginHasIt(t *testing.T) {
 	}
 }
 
-// A post-checkout hook that fails makes git switch fail once the switch is
-// made. crew reads where HEAD is instead, so a hook that fails on every
-// checkout, detached or on the branch, changes nothing about how each restack
-// ends.
+// A clean restack switches the worktree to a detached HEAD and back onto its
+// branch. A post-checkout hook that fails on every checkout doesn't stop it
+// (switchTo).
 func TestARestackGoesOnWhenAPostCheckoutHookFails(t *testing.T) {
-	for _, c := range []struct {
-		name  string
-		setUp func(t *testing.T, f testCrew)
-		check func(t *testing.T, f testCrew, task Task, err error)
-	}{
-		{"a clean restack", func(t *testing.T, f testCrew) {
-			parentMoves[1].move(t, f)
-		}, func(t *testing.T, f testCrew, task Task, err error) {
-			idx := f.branches("p")
-			if why := idx.restackReason(task, f.repo) + idx.retargetReason(task, f.repo); err != nil || why != "" {
-				t.Errorf("restack = %v, and crew still says %q; want it restacked and recorded", err, why)
-			}
-		}},
-		{"a restack that conflicts", func(t *testing.T, f testCrew) {
-			conflictingParent(t, f)
-		}, func(t *testing.T, f testCrew, task Task, err error) {
-			if err != nil || !strings.Contains(f.lastPrompt(t), "it stopped on conflicts in page.go. Your branch is where it was.") {
-				t.Errorf("restack = %v; want a session told where the rebase stopped", err)
-			}
-		}},
-		{"a restack whose push fails", func(t *testing.T, f testCrew) {
-			parentMoves[0].move(t, f)
-			f.gitHook(t, "pre-push", "exit 1")
-		}, func(t *testing.T, f testCrew, task Task, err error) {
-			if err == nil || !strings.HasSuffix(err.Error(), "The branch is where it was, so the restack is still due") {
-				t.Errorf("restack = %v, want the branch where it was and the restack still due", err)
-			}
-		}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f, task, _ := handedOverOnAParent(t)
-			f.workers("done", false)
-			c.setUp(t, f)
-			f.gitHook(t, "post-checkout", "exit 1")
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[1].move(t, f)
+	f.gitHook(t, "post-checkout", "exit 1")
 
-			err := f.restack()
-			c.check(t, f, task, err)
-			if head := (gitRepo{t, f.worktree()}).git("symbolic-ref", "--short", "HEAD"); head != testBranch {
-				t.Errorf("after the restack the worktree is on %s, want %s", head, testBranch)
-			}
-		})
+	err := f.restack()
+	idx := f.branches("p")
+	if why := idx.restackReason(task, f.repo) + idx.retargetReason(task, f.repo); err != nil || why != "" {
+		t.Errorf("restack = %v, and crew still says %q; want it restacked and recorded", err, why)
+	}
+	if head := (gitRepo{t, f.worktree()}).git("symbolic-ref", "--short", "HEAD"); head != testBranch {
+		t.Errorf("after the restack the worktree is on %s, want %s", head, testBranch)
 	}
 }
 
