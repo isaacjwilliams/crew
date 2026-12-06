@@ -18,6 +18,10 @@ import (
 // systemd 254 or later, which knows --expand-environment. systemd-run needs
 // XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS from the environment, to reach
 // the user's systemd. The scope goes once its last process exits.
+//
+// When systemd-run can't make the scope (the user's systemd is out of reach,
+// or a scope of that name is still there), the command still starts, but
+// never runs name: it exits 1, with systemd-run's reason on its stderr.
 func (g Group) Command(name string, args ...string) *exec.Cmd {
 	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--", name}
 	cmd := exec.Command("systemd-run", append(flags, args...)...)
