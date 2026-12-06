@@ -35,6 +35,8 @@ Followups and notes are the goal Logs' `followup (…)` and `note recorded` line
 
 ## How goals work today
 
+[ARCHITECTURE.md](../ARCHITECTURE.md#goals) and [LEDGER.md](../LEDGER.md#goals) describe goals in full. What follows is the part this plan builds on, with where it lives in the code.
+
 - **A goal** is a file at `projects/<p>/goals/<id>.md` in the ledger. Its front matter holds `status` (draft, running, done, abandoned), `max_in_flight`, and the goal lead's state: `lead_session`, `lead_job`, `checkout`, `unsent_notes`, `interrupted`. Its body holds Goal (Isaac's words), Items, Decisions and Log. A goal's tasks carry `goal: <id>`.
 - **The goal lead** is a `--bg` Claude session (`agents/goal-lead.md`) that `crew goal start` launches in a detached checkout, `_goal-<id>` under the project's work root (`cmd/crew/cmd_goal.go:161`, `:175`). It does the interactive lead's intake for each item, has each brief reviewed, marks it ready, answers its workers' questions, and parks with `crew ask` what it shouldn't decide alone. It hands a worker's question on to the user with `crew hand-on`.
 - **Input** reaches it through `crew tick`. `tickGoal` (`cmd/crew/cmd_tick.go:592`) runs `crew goal followup` when `goalHasInput` (`:615`) finds Isaac's unsent notes, a worker's question for the goal lead that hasn't been routed, a spike's unsent report, or word that a pause cut a turn short, and the goal lead isn't busy. `goalFollowup` (`cmd/crew/cmd_goal.go:369`) resumes the session with a list of what's new, records each question as `routed`, and sets `report_sent: yes` on each spike it reported.
@@ -43,7 +45,7 @@ Followups and notes are the goal Logs' `followup (…)` and `note recorded` line
 
 ## What's wrong
 
-Each shortcoming says what's wrong, the evidence, and what it costs. The four the lead found on 2026-12-06 are G1, G4, G8 and G11; the open proposals about goals are G5, G6, G7, and the two ruled out at the end.
+Each shortcoming says what's wrong, the evidence, and what it costs. The lead found G1, G4, G8 and G11 on 2026-12-06. G5, G6 and G7 are open proposals, and two more are ruled out at the end. G2, G3, G9 and G10 came up while measuring.
 
 ### G1. A goal lead resumes however cold it is
 
@@ -63,7 +65,7 @@ A fresh first turn read the goal file and its tasks from nothing, in a median of
 
 **Method.** Dollars at the API rates `crew costs` weighs tokens by. Each message counted once by its ID, keeping its fullest usage, since a resumed or forked session repeats its parent's messages.
 
-**Cost saving, able to go now.** `goalFollowup` applies `coldResume` to the goal's `lead_session`, as `followup` does to a worker's, and logs why it started fresh. `relaunch` already takes a fresh prompt for the goal lead (`cmd/crew/cmd_goal.go:446`), and the goal lead is told to read its goal file again at the start of every turn because its session can be replaced (`agents/goal-lead.md:20`). It's about ten lines and a Go test. S1 then tunes the threshold for goal leads.
+**Cost saving, able to go now.** `followup` and `goalFollowup` share one choice between resuming and starting fresh: the cold-cache rule and the changed-settings rule in one function, which logs why it started fresh. Then a goal lead starts fresh when a worker would, and S1's threshold, when it comes, changes one place. `relaunch` already takes a fresh prompt for the goal lead (`cmd/crew/cmd_goal.go:446`), and the goal lead is told to read its goal file again at the start of every turn because its session can be replaced (`agents/goal-lead.md:20`). It's about ten lines and a Go test. S1 then tunes the threshold for goal leads.
 
 ### G2. A goal lead's session only grows
 
@@ -118,9 +120,8 @@ A fresh first turn read the goal file and its tasks from nothing, in a median of
 
 **What.** The worker state machine leaves goal leads as they are:
 
-- They keep `--bg`, and with it Claude Code's daemon, agent view, `claude agents` and `claude attach` (`plans/worker-state-machine.md:174`, `:387`, `:1372`, `:1413`, `:1428`).
-- Its sessions table: "a goal lead | `cmd_goal.go`: its start, followups, `retireGoal` | out of scope. The same machine could run a goal lead's steps later; until then it keeps `--bg`" (`:1023`). `report_sent` is out of scope too (`:1084`).
-- Its measurements were "Read from this machine's worker transcripts (goal leads left out)" (`:1478`).
+- They keep `--bg`, and with it Claude Code's daemon, agent view, `claude agents` and `claude attach` ([Rules the design changes](worker-state-machine.md#rules-the-design-changes)). Its sessions table says of a goal lead: "out of scope. The same machine could run a goal lead's steps later; until then it keeps `--bg`" (`plans/worker-state-machine.md:1023`).
+- Its measurements left goal leads out (`:1478`).
 - The review plan's item 16 leaves the tick's goal dispatch and goal followups outside the cutover (`plans/review-findings.md:49`).
 
 So after the cutover crew will run two kinds of agent in two ways: workers as `claude -p` calls under a driver, with stops, time limits and recorded results; goal leads as `--bg` sessions resumed by the tick, with none of those.
@@ -309,7 +310,7 @@ Both shapes let the state machine know a goal task from any other, and both let 
 How a goal task's states and questions reach the goal lead instead of the user.
 
 - **(a) As today.** Questions carry `for`; `crew tick` routes the goal lead's and marks the task `needs-input` either way; `crew status` shows every open question as the user's (G3). *Changes:* nothing. *Cost:* G3 stays.
-- **(b) The task's approver (Shape B).** The machine's `Blocked`, `PassQuestion`, split and spike-report waits name the approver; `waitingOf` and the tick count only what waits on the user. *Changes:* the approver, read in those places. *Cost:* small, and it fixes G3 and G7's home (a second `PassQuestion` on one PR can name the user).
+- **(b) The task's approver (Shape B).** The machine's `Blocked`, `PassQuestion`, split and spike-report waits name the approver; `waitingOf` and the tick count only what waits on the user. *Changes:* the approver, read in those places. *Cost:* small, and it fixes G3.
 - **(c) Routed into an inbox (Shape A).** *Changes and cost:* as above.
 
 **Recommendation: (b).** Depends on the cutover: the waits it changes are the machine's steps.
@@ -354,14 +355,15 @@ Covers G4 and G6, and the proposal of 2026-11-13.
 
 - **(a) Let a goal lead re-point `depends_on` on tasks outside its goal** that name a task it abandoned. *Cost:* widens a goal lead's reach to tasks whose plans it doesn't own.
 - **(b) crew asks the approver.** When a task waits on an abandoned task, the tick asks that task's approver once, as `crew nudge` asks today (a question with `asker: crew`): the goal lead for a goal task, the user (through the interactive lead) for any other. The question names the pieces, when the abandoned task was split. *Cost:* one check in the tick and a question record; no new authority.
-- **(c) As today:** the goal lead logs a line for the user and waits.
+- **(c) A split records what replaced the task.** When a task is abandoned for pieces, a crew command records the pieces, and crew re-points what depended on it, or was stacked on it, to the last piece. Only an abandon with no pieces leaves dependents for (b). *Cost:* a record kind and the re-pointing; it fixes G4 with no wait at all, where (b) waits on whoever is asked (6 hours 43 minutes in G4).
+- **(d) As today:** the goal lead logs a line for the user and waits.
 
-**Recommendation: (b).** It doesn't depend on the cutover's shape, but it touches the tick, so it waits with the rest.
+**Recommendation: (c), with (b) for an abandon that names no pieces.** It doesn't depend on the cutover's shape, but it touches the tick, so it waits with the rest.
 
 ### D7. Dispatch and notes, slots and order
 
-- **Hold a goal's dispatches while input waits for its goal lead** (G5). `tickDispatches` returns false for a goal task while `goalHasInput` holds for its goal. *Cost:* a goal's tasks wait a turn of its goal lead, minutes by G3's figures. Recommended; doesn't depend on the cutover.
-- **Bound "review it anyway"** (G7). With D1 (b), a second `PassQuestion` on the same PR names the user, from the review records. Without it, a rule in `agents/goal-lead.md:66`. Recommended with D1; nothing measured makes it urgent.
+- **Hold a goal's dispatches while input waits for its goal lead** (G5). `tickDispatches` returns false for a goal task while `goalHasInput` holds for its goal. *Cost:* every ready task in the goal waits a turn of its goal lead, minutes by G3's figures, not just the one a note is about: crew can't tell from a note which task it concerns. A task outside a goal doesn't race this way, since the interactive lead settles a note with Isaac before it marks the task ready. Recommended; doesn't depend on the cutover.
+- **Bound "review it anyway"** (G7) in the machine, for every approver: after a pass that didn't settle was reviewed anyway once, the next `PassQuestion` on that PR offers only "take it as it is" or a split. Outside a goal this binds Isaac too, so it's his call; the narrower rule is a line in `agents/goal-lead.md:66` telling the goal lead to park the second one. Nothing measured makes it urgent: it never happened twice.
 - **Keep `max_in_flight` and `priority` as they are.** Isaac uses `max_in_flight` as a throttle: crew's goal Logs show 18 changes, 9 in goal 002, and goal 004 started at 0 as a hold. Only he sets priority. Nothing measured asks for a change.
 
 ### D8. What a goal costs, shown
@@ -372,13 +374,16 @@ Covers G4 and G6, and the proposal of 2026-11-13.
 
 Isaac's timing (2026-12-06): plan and measure now; change nothing until goals 003 and 004 are through, because they're the top priority and the release plan is tied to them.
 
-| Change | When | Depends on how the cutover lands |
-|---|---|---|
-| G1's saving: `goalFollowup` applies `coldResume` | **can go now**, as a cost saving | no |
-| S1 to S4 | after goals 003 and 004 (they're for Isaac to open) | S2 reads the driver as it lands |
-| D1 (b): waits name the approver | after the cutover | yes: the machine's waits |
-| D2 (b), D3 (b), D4 (b): the goal lead's call on the driver | after the cutover and S2 | yes: the driver and the call types |
-| D5 | after S3 and S4 | no |
-| D6 (b), D7: abandoned dependencies, holding dispatch for input, "review it anyway" | after goals 003 and 004 | D7's bound on "review it anyway" does, through D1 |
-| D8 | after the per-step cost work | no |
-| Close the forked-session proposal | now: a ledger change, not code | no |
+| Change | When | Waits on a spike | Depends on how the cutover lands |
+|---|---|---|---|
+| G1's saving: one resume-or-fresh choice for workers and goal leads | **can go now**, as a cost saving | no; S1 tunes it later | no |
+| S1 to S4 | after goals 003 and 004 (they're for Isaac to open) | | S2 reads the driver as it lands |
+| D1 (b): waits name the approver | after the cutover | no | yes: the machine's waits |
+| D2 (b), D4 (b): the goal lead's call on the driver | after the cutover | S2 | yes: the driver and the call types |
+| D3: fresh or resumed calls | with D2 | S1 | yes, through D2 |
+| D5: Isaac's part in goal briefs | after S3 and S4 | S3, S4 | no |
+| D6 (c): a split re-points what depended on it | after goals 003 and 004 | no | no |
+| D7: holding dispatch for input | after goals 003 and 004 | no | no |
+| D7: bounding "review it anyway" | after the cutover | no | yes: it's a `PassQuestion` rule |
+| D8: cost by goal | after the state machine plan's item 11 | no | no |
+| Close the forked-session proposal | now: a ledger change, not code | no | no |
