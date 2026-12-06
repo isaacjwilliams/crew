@@ -1,6 +1,8 @@
 package proc
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,6 +96,34 @@ func inScope(procs map[int]process, self int, pids []int) []int {
 	}
 	sort.Ints(members)
 	return members
+}
+
+// readScope lists the processes in a Linux group's scope, from cgroup.procs in
+// the cgroup controlGroup names under root: none when it names none, since the
+// scope has gone. When that cgroup.procs is missing, the scope may have gone
+// since controlGroup named it, and then it has no processes. If controlGroup
+// still names it, the cgroup isn't where cgroup v2 keeps it, and its processes
+// can't be listed.
+func readScope(root string, controlGroup func() (string, error)) ([]int, error) {
+	cgroup, err := controlGroup()
+	if err != nil || cgroup == "" {
+		return nil, err
+	}
+	procs, err := os.ReadFile(root + cgroup + "/cgroup.procs")
+	if errors.Is(err, fs.ErrNotExist) {
+		again, errAgain := controlGroup()
+		if errAgain != nil {
+			return nil, errAgain
+		}
+		if again != "" {
+			return nil, err
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parseCgroupProcs(string(procs)), nil
 }
 
 // parseCgroupProcs reads a cgroup's cgroup.procs: a pid a line.

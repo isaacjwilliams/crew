@@ -3,6 +3,7 @@ package proc
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -348,6 +349,41 @@ func TestInScope(t *testing.T) {
 	}
 	if got, want := inScope(procs, 900, []int{1200, 402, 401, 600, 700, 900, 901}), []int{402, 901, 1200}; !slices.Equal(got, want) {
 		t.Errorf("inScope = %v, want %v", got, want)
+	}
+}
+
+func TestReadScope(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "user.slice", "a.scope"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "user.slice", "a.scope", "cgroup.procs"), []byte("4242\n4243\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// answers gives the cgroups controlGroup names, one a call.
+	answers := func(cgroups ...string) func() (string, error) {
+		return func() (string, error) {
+			cgroup := cgroups[0]
+			cgroups = cgroups[1:]
+			return cgroup, nil
+		}
+	}
+
+	if got, err := readScope(root, answers("/user.slice/a.scope")); !slices.Equal(got, []int{4242, 4243}) || err != nil {
+		t.Errorf("a scope = %v, %v; want [4242 4243]", got, err)
+	}
+	if got, err := readScope(root, answers("")); got != nil || err != nil {
+		t.Errorf("a scope that has gone = %v, %v; want none", got, err)
+	}
+	if got, err := readScope(root, answers("/user.slice/b.scope", "")); got != nil || err != nil {
+		t.Errorf("a scope that went once named = %v, %v; want none", got, err)
+	}
+	if got, err := readScope(root, answers("/user.slice/b.scope", "/user.slice/b.scope")); got != nil || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a cgroup that isn't where cgroup v2 keeps it = %v, %v; want the read's error", got, err)
+	}
+	unreachable := errors.New("systemd can't be reached")
+	if got, err := readScope(root, func() (string, error) { return "", unreachable }); got != nil || !errors.Is(err, unreachable) {
+		t.Errorf("an unreachable systemd = %v, %v; want its error", got, err)
 	}
 }
 

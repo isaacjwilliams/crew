@@ -2,10 +2,7 @@ package proc
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"os/exec"
 	"strings"
 )
@@ -29,38 +26,11 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 // members is which of the processes in the group's scope are the group's
 // (inScope): none once the scope has gone.
 func (g Group) members(procs map[int]process, self int) ([]int, error) {
-	pids, err := g.scopeProcs()
+	pids, err := readScope("/sys/fs/cgroup", g.controlGroup)
 	if err != nil {
 		return nil, err
 	}
 	return inScope(procs, self, pids), nil
-}
-
-// scopeProcs lists the processes in the group's scope, from its cgroup's
-// cgroup.procs: none once the scope has gone.
-func (g Group) scopeProcs() ([]int, error) {
-	cgroup, err := g.controlGroup()
-	if err != nil || cgroup == "" {
-		return nil, err
-	}
-	procs, err := os.ReadFile("/sys/fs/cgroup" + cgroup + "/cgroup.procs")
-	if errors.Is(err, fs.ErrNotExist) {
-		// The scope may have gone since systemd named its cgroup, and then it has
-		// no processes. If systemd still names one, the cgroup isn't where cgroup
-		// v2 keeps it, and its processes can't be listed.
-		again, errAgain := g.controlGroup()
-		if errAgain != nil {
-			return nil, errAgain
-		}
-		if again != "" {
-			return nil, err
-		}
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return parseCgroupProcs(string(procs)), nil
 }
 
 // controlGroup is the path of the scope's cgroup under /sys/fs/cgroup, or ""
