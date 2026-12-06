@@ -82,7 +82,7 @@ A fresh first turn read the goal file and its tasks from nothing, in a median of
 - `tickTask` sets any in-flight task with open questions to `needs-input` and reports it as "waiting on you" (`cmd/crew/cmd_tick.go:335-341`), a goal task whose question waits on its goal lead included.
 - `crew status` counts any open question as waiting on the user (`waitingOf`, `cmd/crew/status_report.go:93-97`), and the row's note says so (`questionsNote`, `cmd/crew/status_wording.go:110-118`).
 
-**Evidence.** Since crew began writing question records (2026-12-01), workers asked their goal lead 14 questions in crew and 15 in the Rails project, splits included. Each was answered or handed on in a median of 2 to 3 minutes, at most 6. The ledger also holds older questions that `crew migrate` turned into records: 36 and 148 more asked of a goal lead.
+**Evidence.** Since crew began writing question records (2026-12-01), workers asked their goal lead 14 questions in crew and 15 in the Rails project, splits included. Each was answered or handed on in a median of 2 to 3 minutes, at most 6. The ledger also holds older questions that `crew migrate` turned into records: 36 more in crew and 148 in the Rails project, asked of a goal lead.
 
 **Cost.** Small today: the goal lead answers within minutes, so the user rarely sees the wrong line. But it's the same flaw Isaac's idea is about: a goal task's state is read as the user's. [D1](#d1-whom-a-goal-tasks-waits-name) fixes it at the root.
 
