@@ -96,7 +96,7 @@ func processesToStop(procs map[int]process, self int, dir string) []int {
 	return pids
 }
 
-// under reports whether path is root or inside it.
+// under reports whether path is root or inside it. Both must be canonical.
 func under(path, root string) bool {
 	return path == root || strings.HasPrefix(path, strings.TrimSuffix(root, "/")+"/")
 }
