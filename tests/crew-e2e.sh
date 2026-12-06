@@ -1120,6 +1120,9 @@ work() {  # worktree file — what a worker does: commit and push its branch
   (cd "$1" && echo x >"$2" && git add "$2" && git commit -qm "add $2" && git push -q -u origin HEAD 2>/dev/null)
 }
 last_prompt() { grep -- "--resume" "$HOME/claude-calls.log" | tail -1; }
+# with_notes worktree command...: runs the command while the worktree holds an uncommitted file, so the
+# restacks below need a session instead of being crew's own, then takes the file away again.
+with_notes() { local wt=$1 st; shift; echo notes >"$wt/notes.txt"; "$@"; st=$?; rm -f "$wt/notes.txt"; return "$st"; }
 restack_push() {  # worktree — runs the push the last restack note gives, as written
   local cmd; read -ra cmd <<<"$(last_launch | grep -o 'crew force-push [^`]*' | tail -1)"
   (cd "$1" && "${cmd[@]}" >/dev/null 2>&1)
@@ -1160,7 +1163,7 @@ out=$(crew sync)
 check "sync reports a child whose parent's branch moved, without restacking it" '[[ $out == *"010-season-admin: needs a restack, 009-season-model moved"* && $(crew get 10 base_sha) == "$T9" && $(git rev-parse "$(tip season-admin)~1") == "$T9" ]]'
 check "status shows the restack that's needed, once on the row" '[[ $(crew status | grep -c "needs restack: 009-season-model moved") == 1 ]]'
 crew set 10 effort medium
-setstate "done" null; L10=$(git rev-parse origin/agent/season-admin); s10=$(crew get 10 worker_session); crew restack 10 >/dev/null
+setstate "done" null; L10=$(git rev-parse origin/agent/season-admin); s10=$(crew get 10 worker_session); with_notes "$WT10" crew restack 10 >/dev/null
 check "restack starts a fresh worker on Sonnet for the rebase, never resuming the worker's conversation" 'restacked 10 && [[ $(crew get 10 worker_session) != "$s10" ]]'
 check "a restack on a task with an effort starts as it would without, and records none" '[[ $(last_launch) != *--effort* && -z $(crew get 10 worker_effort) ]]'
 check "restack gives the worker a push with the branch's origin commit as the lease" '[[ $(last_launch) == *"\`crew force-push 010-season-admin $L10\`"* ]]'
@@ -1181,16 +1184,16 @@ check "restack won't send the same restack twice" '[[ $(crew restack 10 2>&1) ==
 setstate working 4242; out=$(crew restack 10 --again 2>&1)
 check "restack starts nothing while the task's worker is busy" '[[ $out == *"is busy (working)"* && $(launches) == "$n" && $(crew get 10 status) == pr-open ]]'
 setstate "done" 4242; touch "$HOME/stop-noop"; job=$(crew get 10 worker_job); log=$(section "$F10" "## Log")
-out=$(crew restack 10 --again 2>&1); st=$?
+out=$(with_notes "$WT10" crew restack 10 --again 2>&1); st=$?
 check "a restack sends nothing while the worker's process won't close, starts no session beside it, records nothing, and says how to get past it" \
   '((st == 1)) && [[ $out == *"job $job is still running, so crew sent it nothing: a fresh session started now would work beside it. Stop it in claude agents, then try again"* && $(launches) == "$n" && $(crew get 10 status) == pr-open && $(crew get 10 restack_sent) == "$T9b" && $(section "$F10" "## Log") == "$log" ]]'
 rm -f "$HOME/stop-noop"; setstate "done" null
 jq 'map(.state="working" | .pid=4242 | .status="waiting")' "$HOME/agents.json" >"$HOME/agents-next"
-out=$(crew restack 10 --again 2>&1); st=$?
+out=$(with_notes "$WT10" crew restack 10 --again 2>&1); st=$?
 check "a restack sends nothing to a worker busy again by the time crew would replace it, and records nothing" \
   '((st == 1)) && [[ $out == *"job $job is still running, so crew sent it nothing: a fresh session started now would work beside it"* && $(launches) == "$n" && $(crew get 10 status) == pr-open && $(crew get 10 restack_sent) == "$T9b" && $(section "$F10" "## Log") == "$log" ]]'
 rm -f "$HOME/agents-next"; setstate "done" null
-check "restack --again sends it anyway" 'crew restack 10 --again >/dev/null && [[ $(launches) == $((n + 1)) ]] && restacked 10'
+check "restack --again sends it anyway" 'with_notes "$WT10" crew restack 10 --again >/dev/null && [[ $(launches) == $((n + 1)) ]] && restacked 10'
 (cd "$WT10" && git rebase -q --onto "$T9b" "$T9") && restack_push "$WT10"; hand_over 10
 check "evidence stays current through a restack, though the rebased branch no longer holds the commit it ran on" \
   '[[ $(crew get 10 status) == pr-open ]] && ! git merge-base --is-ancestor "$(evidence_commit 10)" "$(tip season-admin)"'
@@ -1249,7 +1252,7 @@ check "a raise of a task that makes no PR, after it hands over, says nothing of 
 sed -i '/^SENSITIVE_PATHS=/d' "$PE"; crew set 10 risk low; crew set 10 auto_review ""
 setstate "done" null
 check "restack goes bottom-up" '[[ $(crew restack 11 2>&1) == *"restack it first"* ]]'
-crew set 10 model opus; crew restack 10 >/dev/null; M=$(git rev-parse origin/main)
+crew set 10 model opus; with_notes "$WT10" crew restack 10 >/dev/null; M=$(git rev-parse origin/main)
 check "after a merge, restack targets the default branch and has the worker retarget the PR" '[[ $(last_launch) == *"git rebase --onto $M $T9b\`"* && $(last_launch) == *"gh pr edit --base main"* && $(last_launch) == *"crew set 010-season-admin base main"* ]]'
 check "a restack runs on Sonnet whatever the task's own model" 'restacked 10'
 check "crew leaves base alone until the worker has restacked" '[[ $(crew get 10 base) == agent/season-model ]]'
@@ -1266,7 +1269,7 @@ check "sync raises a stacked task for its own changes, not its rebased parent's:
   '[[ $(crew get 10 risk) == high && $(crew get 11 risk) == low && $out != *"011-season-picker: risk"* ]]'
 sed -i '/^SENSITIVE_PATHS=/d' "$PE"; crew set 10 risk low
 check "a restacked parent is done, and its own child is next" '[[ $out != *"010-season-admin: needs"* && $out == *"011-season-picker: needs a restack, 010-season-admin moved"* ]]'
-setstate "done" null; crew restack 11 >/dev/null
+setstate "done" null; with_notes "$WT11" crew restack 11 >/dev/null
 check "restack cuts at the parent's old tip after the parent was rebased" '[[ $(last_launch) == *"git rebase --onto $T10b $T10\`"* ]] && restacked 11'
 (cd "$WT11" && git rebase -q --onto "$T10b" "$T10") && restack_push "$WT11"
 s11=$(crew get 11 worker_session); setstate "done" null; out=$(crew followup 11 --note "go on")
@@ -1674,19 +1677,19 @@ F15=$(crew new "Tick child" --branch tick-child --on 14); fill "$F15"; crew read
 crew dispatch 15 >/dev/null; WT15=$(crew get 15 worktree)
 work "$WT15" c1.txt; crew set 15 pr https://github.com/isaac/webapp/pull/32; hand_over 15
 work "$WT14" p2.txt; setstate "done" null; n=$(launches)
-out=$(crew tick)
+out=$(with_notes "$WT15" crew tick)
 check "tick restacks a stacked task whose parent moved, in a fresh worker on Sonnet" '[[ $out == "015-tick-child: restack sent to its worker (014-tick-parent moved)" && $(last_launch) == *"git rebase --onto $(tip tick-parent)"* && $(launches) == $((n + 1)) ]] && restacked 15'
 hand_over 15; setstate "done" null
 out=$(crew tick 2>&1)
 check "tick doesn't send the same restack again when the worker didn't manage it" '[[ -z $out && $(launches) == $((n + 1)) ]]'
 # A restack by hand sends the restack alone: a round, or word of a pause, waits for the next tick.
-r15=$(crew get 15 review_rounds); crew set 15 review_rounds $((r15 + 1)); n=$(launches); crew restack 15 --again >/dev/null
+r15=$(crew get 15 review_rounds); crew set 15 review_rounds $((r15 + 1)); n=$(launches); with_notes "$WT15" crew restack 15 --again >/dev/null
 check "a restack by hand holds back a review round its worker hasn't been sent" \
   '[[ $(launches) == $((n + 1)) && $(last_launch) == *"Restack (014-tick-parent moved)"* && $(last_launch) != *"review feedback"* && $(crew get 15 last_round_sent) == "$r15" ]] && restacked 15'
 setstate "done" null; out=$(crew tick)
 check "and the next tick sends that round to the worker, afresh on the task's model" \
   '[[ $out == "015-tick-child: round $((r15 + 1)) sent to its worker" && $(last_launch) == *"New review feedback is in round $((r15 + 1))"* && $(last_launch) != *--resume* && $(last_launch) != *--model* && $(crew get 15 last_round_sent) == $((r15 + 1)) ]]'
-hand_over 15; crew set 15 interrupted 2026-11-20T10:00:00Z; setstate "done" null; n=$(launches); crew restack 15 --again >/dev/null
+hand_over 15; crew set 15 interrupted 2026-11-20T10:00:00Z; setstate "done" null; n=$(launches); with_notes "$WT15" crew restack 15 --again >/dev/null
 check "a restack by hand holds back word of a pause" \
   '[[ $(launches) == $((n + 1)) && $(last_launch) == *"Restack (014-tick-parent moved)"* && $(last_launch) != *"crew was paused"* && -n $(crew get 15 interrupted) ]] && restacked 15'
 setstate "done" null; out=$(crew tick)
@@ -1732,7 +1735,7 @@ crew restack 15 --again >/dev/null
 check "a retarget by hand starts no session either" '[[ $(launches) == "$n" && $(cat "$HOME/gh-pr-base-32") == agent/tick-replacement ]]'
 # 16 moves, its own PR targets the wrong branch, and 15's is back on its old one.
 echo main >"$HOME/gh-pr-base-33"; echo agent/tick-parent >"$HOME/gh-pr-base-32"; work "$(crew get "$FR" worktree)" r1.txt
-setstate "done" null; out=$(crew tick)
+setstate "done" null; out=$(with_notes "$WT15" crew tick)
 check "a parent whose PR targets the wrong branch doesn't hold back its child's rebase" \
   '[[ $out == *"016-tick-replacement: PR retargeted to agent/tick-parent (PR targets main, not agent/tick-parent)"* && $out == *"015-tick-child: restack sent to its worker (016-tick-replacement moved)"* && $out != *014-tick-parent* ]]'
 p15=$(prompt_of 015-tick-child)

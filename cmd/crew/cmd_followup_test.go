@@ -747,7 +747,7 @@ func TestRestackRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 			before := contents(t, child.Doc)
 
 			err = cmdRestack(f.Crew, []string{"002-child"})
-			if want := "not sending 002-child's worker the restack, since crew can't tell whether it's busy: " + b.says; err == nil || err.Error() != want {
+			if want := "not restacking 002-child, since crew can't tell whether its worker is busy: " + b.says; err == nil || err.Error() != want {
 				t.Errorf("restack said %v, want %q", err, want)
 			}
 			f.sessionsLeftAlone(t)
