@@ -46,15 +46,16 @@ func cmdForcePush(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.forcePush(p, t, lease)
+	return c.forcePush(p, t, "refs/heads/"+branch, lease)
 }
 
-// forcePush runs git push --force-with-lease=<branch>:<lease> origin <branch>,
-// for the task's own branch and no other ref. An empty lease tells git origin
-// must not have the branch yet. It refuses a branch that is the project's
+// forcePush runs git push --force-with-lease=<branch>:<lease> origin
+// <from>:<branch>, for the task's own branch and no other ref. from is what
+// origin's branch moves to: the branch here, or a commit. An empty lease tells
+// git origin must not have the branch yet. It refuses a branch that is the project's
 // default branch or another task's, and a worktree that isn't one of the
 // project's, since crew set can point a task at any branch or folder.
-func (c *Crew) forcePush(p *Project, t Task, lease string) error {
+func (c *Crew) forcePush(p *Project, t Task, from, lease string) error {
 	branch := t.Branch()
 	if branch == p.DefaultBranch() {
 		return fail("%s is %s's default branch; crew only force-pushes a task's own branch", branch, p.Name)
@@ -79,7 +80,7 @@ func (c *Crew) forcePush(p *Project, t Task, lease string) error {
 	if root, ok := repoRoot(wt); !ok || !sameFile(root, p.Repo()) {
 		return fail("%s isn't a worktree of %s's repo %s", wt, p.Name, p.Repo())
 	}
-	if err := gitRun(wt, "push", "--force-with-lease="+ref+":"+lease, "origin", ref+":"+ref); err != nil {
+	if err := gitRun(wt, "push", "--force-with-lease="+ref+":"+lease, "origin", from+":"+ref); err != nil {
 		return fail("git push refused to move origin's %s; see above for why", branch)
 	}
 	return nil

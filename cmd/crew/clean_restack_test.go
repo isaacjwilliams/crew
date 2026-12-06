@@ -213,7 +213,7 @@ func TestACleanRestackThatConflictsStartsASession(t *testing.T) {
 	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
-	want := "crew tried this restack itself, and it stopped on conflicts in page.go. crew put your branch back where it was. Restack (" + parentTask + " moved): rebase your branch with"
+	want := "crew tried this restack itself, and it stopped on conflicts in page.go. Your branch is where it was. Restack (" + parentTask + " moved): rebase your branch with"
 	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
 		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
 	}
@@ -459,7 +459,7 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 	before, state := contents(t, task.Doc), f.branchState(t)
 
 	err := f.restack()
-	want := "couldn't push 001-task's restack: git push refused to move origin's " + testBranch + "; see above for why. crew put the branch back where it was, so the restack is still due"
+	want := "couldn't push 001-task's restack: git push refused to move origin's " + testBranch + "; see above for why. The branch is where it was, so the restack is still due"
 	if err == nil || err.Error() != want {
 		t.Errorf("restack whose push fails = %v, want %q", err, want)
 	}
@@ -479,6 +479,32 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 	}
 	if why := f.branches("p").restackReason(task, f.repo); why != "" || len(f.fakes.claude.Launches) != 0 {
 		t.Errorf("after the next restack crew says %q, and started %d session(s); want it restacked, with none", why, len(f.fakes.claude.Launches))
+	}
+}
+
+// The branch here moves only once origin has the rebase: a restack stopped
+// while it pushes (crew killed, say) leaves the branch where it was, so the
+// restack is still due. The pre-push hook sees where the branch is mid-push.
+func TestACleanRestackMovesTheBranchOnlyOnceOriginHasIt(t *testing.T) {
+	f, _, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	old := gitRepo{t, f.repo}.git("rev-parse", testBranch)
+	seen := filepath.Join(t.TempDir(), "seen")
+	f.prePush(t, "git rev-parse refs/heads/"+testBranch+" >"+seen)
+
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	during, _ := os.ReadFile(seen)
+	if during := strings.TrimSpace(string(during)); during != old {
+		t.Errorf("while crew pushed, the branch here was at %s, want it still at %s", during, old)
+	}
+	if here, there := (gitRepo{t, f.repo}).git("rev-parse", testBranch), (gitRepo{t, f.origin}).git("rev-parse", testBranch); here != there || here == old {
+		t.Errorf("after the restack the branch is at %s here and %s on origin, want both at the rebase", here, there)
+	}
+	if head := (gitRepo{t, f.worktree()}).git("symbolic-ref", "--short", "HEAD"); head != testBranch {
+		t.Errorf("after the restack the worktree is on %s, want %s", head, testBranch)
 	}
 }
 
