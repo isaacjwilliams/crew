@@ -133,3 +133,13 @@ func refuses(t *testing.T, f testCrew, task Task, want string, args ...string) {
 		t.Errorf("crew %s committed to the ledger", strings.Join(args, " "))
 	}
 }
+
+// implementerMD is agents/implementer.md, as a worker reads it.
+func implementerMD(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../../agents/implementer.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

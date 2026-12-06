@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -77,14 +76,4 @@ func TestImplementerSaysWhatItsDoingAsCrewRegistersIt(t *testing.T) {
 			t.Errorf("implementer.md gives %q, which isn't crew now as crew help gives it: %s", s[1], usage)
 		}
 	}
-}
-
-// implementerMD is agents/implementer.md, as a worker reads it.
-func implementerMD(t *testing.T) string {
-	t.Helper()
-	b, err := os.ReadFile("../../agents/implementer.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }

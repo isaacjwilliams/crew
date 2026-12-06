@@ -78,7 +78,7 @@ func recordReviews(t *testing.T, task Task, reviews ...testReview) Task {
 func TestReviewRecordsReadBack(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	later := at.Add(time.Minute)
-	commit := strings.Repeat("a", 40)
+	const commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	review := func(id string, n, findings int, replaces string) Record {
 		return Record{ID: id, At: at, By: "crew automated-review", Payload: &AutomatedReview{Number: n, From: commit, Fork: commit, Head: commit,
 			Reviewers: []string{reviewerClaude}, FindingCount: findings, Replaces: replaces}}
@@ -96,7 +96,7 @@ func TestReviewRecordsReadBack(t *testing.T) {
 		return Record{ID: id, At: made, By: "crew user-decided", Payload: &UserDecided{Finding: finding, Decision: decision, Undone: decision == ""}}
 	}
 	const reviewLine = "- Review %d, 2026-11-25 10:00: `aaaaaaaaaaaa..aaaaaaaaaaaa` (fork point `aaaaaaaaaaaa`), by claude"
-	const reviewFact = "review %d at 2026-11-25 10:00, %s..%s (fork point %s), Claude reported true, clean %v, awaiting the user %d"
+	const reviewFact = "review %d at 2026-11-25 10:00, " + commit + ".." + commit + " (fork point " + commit + "), Claude reported true, clean %v, awaiting the user %d"
 	for _, c := range []struct {
 		name    string
 		records []Record
@@ -109,7 +109,7 @@ func TestReviewRecordsReadBack(t *testing.T) {
 		}, []string{
 			fmt.Sprintf(reviewLine, 1), "  - 1.1 [nitpick] f2: no outcome yet",
 		}, []string{
-			fmt.Sprintf(reviewFact, 1, commit, commit, commit, true, 0),
+			fmt.Sprintf(reviewFact, 1, true, 0),
 			`  1.1 nitpick split false flipped false pre-existing false must or should fix false: "", still open from 0, decided false, set aside false`,
 		}},
 		{"a review with a finding not recorded yet", []Record{
@@ -119,7 +119,7 @@ func TestReviewRecordsReadBack(t *testing.T) {
 			fmt.Sprintf(reviewLine, 1), "  - 1.1 [nitpick] f1: no outcome yet",
 			fmt.Sprintf(reviewLine, 2), "  - 2.1 [must fix] f2: no outcome yet", "  - 1 of its 2 findings not recorded yet",
 		}, []string{
-			fmt.Sprintf(reviewFact, 1, commit, commit, commit, true, 0),
+			fmt.Sprintf(reviewFact, 1, true, 0),
 			`  1.1 nitpick split false flipped false pre-existing false must or should fix false: "", still open from 0, decided false, set aside false`,
 		}},
 		{"an outcome and a decision made last, recorded first", []Record{
@@ -129,7 +129,7 @@ func TestReviewRecordsReadBack(t *testing.T) {
 		}, []string{
 			fmt.Sprintf(reviewLine, 1), "  - 1.1 [disputed] f1: left for the user", "    - the user decided: take it",
 		}, []string{
-			fmt.Sprintf(reviewFact, 1, commit, commit, commit, true, 0),
+			fmt.Sprintf(reviewFact, 1, true, 0),
 			`  1.1 disputed split false flipped false pre-existing false must or should fix false: "left for the user", still open from 0, decided true, set aside true`,
 		}},
 		{"a decision undone", []Record{
@@ -139,7 +139,7 @@ func TestReviewRecordsReadBack(t *testing.T) {
 		}, []string{
 			fmt.Sprintf(reviewLine, 1), "  - 1.1 [disputed] f1: left for the user",
 		}, []string{
-			fmt.Sprintf(reviewFact, 1, commit, commit, commit, true, 1),
+			fmt.Sprintf(reviewFact, 1, true, 1),
 			`  1.1 disputed split false flipped false pre-existing false must or should fix false: "left for the user", still open from 0, decided false, set aside true`,
 		}},
 	} {
