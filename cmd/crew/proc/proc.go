@@ -43,19 +43,18 @@ func WorkingIn(dirs ...string) (map[string][]int, error) {
 	return in, nil
 }
 
-// Stop sends pids TERM, then KILL to any still running after grace. It returns
-// those still running after that, which is almost always none.
-func Stop(pids []int, grace time.Duration) []int {
-	if len(pids) == 0 {
-		return nil
-	}
+// Term sends pids TERM and waits up to grace for them to exit. It returns those
+// that ignored it.
+func Term(pids []int, grace time.Duration) []int {
 	signal(pids, syscall.SIGTERM)
-	left := waitFor(pids, grace)
-	if len(left) == 0 {
-		return nil
-	}
-	signal(left, syscall.SIGKILL)
-	return waitFor(left, time.Second)
+	return waitFor(pids, grace)
+}
+
+// Kill sends pids KILL and returns those still running a second later, which
+// is almost always none.
+func Kill(pids []int) []int {
+	signal(pids, syscall.SIGKILL)
+	return waitFor(pids, time.Second)
 }
 
 // waitFor waits up to d for pids to exit, and returns those still running.

@@ -25,7 +25,15 @@ func stopProcessesIn(dirs ...string) {
 			pids = append(pids, in[dir]...)
 		}
 	}
-	if left := proc.Stop(pids, 10*time.Second); len(left) > 0 {
+	if len(pids) == 0 {
+		return
+	}
+	ignored := proc.Term(pids, 10*time.Second)
+	if len(ignored) == 0 {
+		return
+	}
+	warn("killing %d process(es) that ignored TERM", len(ignored))
+	if left := proc.Kill(ignored); len(left) > 0 {
 		warn("%d process(es) still running even after KILL: %v", len(left), left)
 	}
 }
