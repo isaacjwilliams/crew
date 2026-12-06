@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -14,7 +13,7 @@ import (
 // know, and neither touches the task file. The worker records each finding's
 // outcome, and the user's decision on one left for them, the same way, with
 // crew outcome and crew user-decided, which find the finding through
-// reviewRecords below. crew decides from these records alone
+// findingRecord below. crew decides from these records alone
 // (Task.AutomatedReviews): the text keeps the reviewers' reasoning for people
 // and agents to read.
 
@@ -218,120 +217,9 @@ func newestReview(records []Record) *recordedReview {
 	return &reviews[len(reviews)-1]
 }
 
-// whole: all the review's findings are recorded.
-func (r recordedReview) whole() bool {
-	return len(r.findings) >= r.AutomatedReview().FindingCount
-}
-
 // actedOn: the worker has recorded an outcome for one of the review's findings.
 func (r recordedReview) actedOn() bool {
 	return slices.ContainsFunc(r.findings, func(f recordedFinding) bool { return f.outcome != nil })
-}
-
-// recordedReviews are the automated reviews in records, in the order of their
-// numbers, each with its findings, what the worker did about them and whether
-// the user decided them. A review counts once all its findings are recorded:
-// the skill records them after the review, and records the review again if it
-// stops before it has.
-func recordedReviews(records []Record) []AutomatedReview {
-	var reviews []AutomatedReview
-	for _, rr := range reviewRecords(records) {
-		if !rr.whole() {
-			continue
-		}
-		review := *rr.AutomatedReview()
-		review.At = rr.At
-		for _, f := range rr.findings {
-			finding := *f.Finding()
-			if f.outcome != nil {
-				finding.Outcome, finding.StillOpenFrom = f.outcome.Outcome().Kind, f.outcome.Outcome().StillOpenFrom
-			}
-			finding.Decided = f.decided != nil
-			review.Findings = append(review.Findings, finding)
-		}
-		reviews = append(reviews, review)
-	}
-	return reviews
-}
-
-// A recordedReview is a review's record, with its findings'.
-type recordedReview struct {
-	Record
-	findings []recordedFinding
-}
-
-// A recordedFinding is a finding's record, with its review's number and the
-// records of its outcome and the user's decision, when it has them.
-type recordedFinding struct {
-	Record
-	reviewNumber     int
-	outcome, decided *Record
-}
-
-// reviewRecords pairs each review record in records with its findings', and
-// each finding's with its outcome and the user's decision, in the order of
-// their numbers: crew migrate records a review from the text after the ones
-// recorded since, which may have later numbers. A review recorded
-// anew stands in for the one it replaces. A finding's outcome and decision are
-// the last ones recorded for it, by when each was made, as lastConclusion reads
-// a spike's conclusion; when the last decision is undone, it has none. A merge
-// may put a record before the one it names, or a later record first, so each
-// kind is read in a pass of its own.
-func reviewRecords(records []Record) []recordedReview {
-	replaced := map[string]bool{}
-	for _, r := range records {
-		if r.AutomatedReview() != nil {
-			replaced[r.AutomatedReview().Replaces] = true
-		}
-	}
-	var reviews []recordedReview
-	at := map[string]int{} // a review record's ID → the review's place in reviews
-	for _, r := range records {
-		if r.AutomatedReview() != nil && !replaced[r.ID] {
-			at[r.ID] = len(reviews)
-			reviews = append(reviews, recordedReview{Record: r})
-		}
-	}
-	var findings []*recordedFinding
-	byID := map[string]*recordedFinding{} // a finding record's ID → the finding
-	for _, r := range records {
-		if r.Finding() == nil {
-			continue
-		}
-		if i, ok := at[r.Finding().Review]; ok {
-			f := &recordedFinding{Record: r, reviewNumber: reviews[i].AutomatedReview().Number}
-			findings = append(findings, f)
-			byID[r.ID] = f
-		}
-	}
-	for _, r := range records {
-		switch {
-		case r.Outcome() != nil:
-			if f := byID[r.Outcome().Finding]; f != nil && (f.outcome == nil || !r.At.Before(f.outcome.At)) {
-				f.outcome = &r
-			}
-		case r.UserDecided() != nil:
-			if f := byID[r.UserDecided().Finding]; f != nil && (f.decided == nil || !r.At.Before(f.decided.At)) {
-				f.decided = &r
-			}
-		}
-	}
-	for _, f := range findings {
-		if f.decided != nil && f.decided.UserDecided().Undone {
-			f.decided = nil
-		}
-		i := at[f.Finding().Review]
-		reviews[i].findings = append(reviews[i].findings, *f)
-	}
-	slices.SortStableFunc(reviews, func(a, b recordedReview) int {
-		return cmp.Compare(a.AutomatedReview().Number, b.AutomatedReview().Number)
-	})
-	for _, r := range reviews {
-		slices.SortStableFunc(r.findings, func(a, b recordedFinding) int {
-			return cmp.Compare(a.Finding().Number, b.Finding().Number)
-		})
-	}
-	return reviews
 }
 
 // findingRecord is the finding name, "<review>.<finding>", among the reviews
