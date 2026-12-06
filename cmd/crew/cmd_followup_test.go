@@ -758,6 +758,37 @@ func TestRestackRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 	}
 }
 
+// A rebase's worker starts in a worktree set up as any worker's is: a
+// WORKTREE_COPY file missing there is put back first.
+func TestRestackSetsUpTheWorktreeForARebase(t *testing.T) {
+	f := newTestCrew(t, "git")
+	child := stackedOnAMovedParent(t, f, PROpen)
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ensureWorktree(p, child); err != nil {
+		t.Fatal(err)
+	}
+	wt := p.taskWorktree(child)
+	f.setting(t, "WORKTREE_COPY=.env.local")
+	if err := os.WriteFile(filepath.Join(f.repo, ".env.local"), []byte("SECRET=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	onlyOnPath(t, "git", "cp") // crew copies WORKTREE_COPY files with cp
+
+	if err := cmdRestack(f.Crew, []string{"002-child"}); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	f.unlock()
+	if n := len(f.fakes.claude.Launches); n != 1 {
+		t.Errorf("the rebase started %d session(s), want 1", n)
+	}
+	if !exists(filepath.Join(wt, ".env.local")) {
+		t.Error("the rebase's worker started without .env.local in its worktree")
+	}
+}
+
 // Before crew migrate, settle can't read the task's questions, so it refuses
 // and leaves the task needs-input rather than guess the status it had before.
 func TestSettleRefusesBeforeMigrate(t *testing.T) {
@@ -1250,6 +1281,7 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(f.repo, ".env.local"), []byte("SECRET=1\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			onlyOnPath(t, "git", "cp") // crew copies WORKTREE_COPY files with cp
 			before := f.branchState(t)
 
 			if err := cmdRestack(f.Crew, []string{testTask}); err != nil {

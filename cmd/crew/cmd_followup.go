@@ -424,8 +424,9 @@ func cmdRestack(c *Crew, args []string) error {
 		return fail("not restacking %s, since crew can't record that it's working: %v", t.ID(), err)
 	}
 	// On a machine the task moved to, its branch may be on origin only, and
-	// its worktree missing: make it. A worktree that's here already is left
-	// as it is, since a retarget goes ahead while its worker is busy in it.
+	// its worktree missing: make it, so crew can tell whether the branch is on
+	// its base. A worktree that's here already is left as it is for now, since
+	// a retarget goes ahead while its worker is busy in it.
 	if wt := p.taskWorktree(t); t.Worktree() != wt || !isDir(wt) {
 		if _, err := c.ensureWorktree(p, t); err != nil {
 			return err
@@ -450,6 +451,11 @@ func cmdRestack(c *Crew, args []string) error {
 		return c.retarget(p, t, retarget, again)
 	}
 	if stacked {
+		// A rebase's worker gets its worktree set up as any worker's is,
+		// WORKTREE_COPY files and all.
+		if _, err := c.ensureWorktree(p, t); err != nil {
+			return err
+		}
 		return c.sendRebase(p, idx, t, parent, retarget, again)
 	}
 	if retarget == "" {
