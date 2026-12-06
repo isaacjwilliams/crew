@@ -1,6 +1,8 @@
 package proc
 
 import (
+	"os"
+	"sort"
 	"syscall"
 	"time"
 )
@@ -10,16 +12,34 @@ import (
 // or leave the directory. Any process can find a group again from its Name and
 // Dir alone, after the one that started it has exited.
 //
-// group_linux.go and group_darwin.go each define its methods:
+// group_linux.go and group_darwin.go each define how a group is made and found:
 //
 //   - Command(name, args...) is an *exec.Cmd that runs name in the group,
 //     working in Dir.
-//   - Running() lists the group's processes still running.
-//   - End(grace) sends them TERM, then KILL to any still running after grace,
-//     and returns those still running after that.
+//   - members(procs, self) is which processes are the group's, other than self
+//     and the processes that started it, from procs, a listing of the machine's
+//     processes.
 type Group struct {
 	Name string // unique on this machine, such as crew-call-<task>-<call>
 	Dir  string // the directory its command works in: the task's worktree
+}
+
+// Running lists the group's processes still running. This process and the
+// processes that started it are never among them, even when they run inside
+// the group. When the processes can't be listed, Running returns an error, never
+// an empty list.
+func (g Group) Running() ([]int, error) {
+	procs, err := processes()
+	if err != nil {
+		return nil, err
+	}
+	return g.members(procs, os.Getpid())
+}
+
+// End sends TERM to the group's processes, then KILL to those still running
+// after grace, and returns those still running after that: almost always none.
+func (g Group) End(grace time.Duration) ([]int, error) {
+	return end(g.Running, signalEach, grace)
 }
 
 // marker is the environment variable that names a process's group on a Mac,
@@ -48,11 +68,28 @@ func inGroup(procs map[int]process, self int, name, dir string) []int {
 	})
 }
 
+// inScope is which of pids, the processes in a Linux group's scope, are the
+// group's: all of them but this process (self), the processes that started it,
+// and zombies. procs lists the machine's processes a moment before the scope
+// was read, so a process in the scope that procs doesn't list has just started,
+// and is the group's.
+func inScope(procs map[int]process, self int, pids []int) []int {
+	mine := lineage(procs, self)
+	var members []int
+	for _, pid := range pids {
+		if !mine[pid] && !procs[pid].zombie {
+			members = append(members, pid)
+		}
+	}
+	sort.Ints(members)
+	return members
+}
+
 // end sends TERM to the processes running lists, then KILL to those it still
 // lists after grace, and returns those it lists a second after that. It lists
-// them afresh each time, so a process started after the TERM gets the KILL. When
-// signal fails and something still runs, end returns what runs and why.
-func end(running func() ([]int, error), signal func([]int, syscall.Signal) error, grace time.Duration) ([]int, error) {
+// them afresh each time, so a process started after the TERM gets the KILL.
+// When running fails, end returns its error.
+func end(running func() ([]int, error), signal func([]int, syscall.Signal), grace time.Duration) ([]int, error) {
 	left, err := running()
 	for _, step := range []struct {
 		sig  syscall.Signal
@@ -61,12 +98,7 @@ func end(running func() ([]int, error), signal func([]int, syscall.Signal) error
 		if err != nil || len(left) == 0 {
 			return left, err
 		}
-		if serr := signal(left, step.sig); serr != nil {
-			if left, err = running(); err == nil && len(left) > 0 {
-				err = serr
-			}
-			return left, err
-		}
+		signal(left, step.sig)
 		left, err = waitFor(running, step.wait)
 	}
 	return left, err
@@ -87,9 +119,8 @@ func waitFor(running func() ([]int, error), d time.Duration) ([]int, error) {
 
 // signalEach sends sig to each of pids. One that has exited since it was listed
 // is no error: it's what ending it was for.
-func signalEach(pids []int, sig syscall.Signal) error {
+func signalEach(pids []int, sig syscall.Signal) {
 	for _, pid := range pids {
 		syscall.Kill(pid, sig)
 	}
-	return nil
 }

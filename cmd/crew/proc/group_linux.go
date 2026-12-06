@@ -9,8 +9,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
-	"time"
 )
 
 // On Linux a group is a systemd scope of the user's, named for the group. A
@@ -29,15 +27,31 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// Running lists the processes in the group's scope: none once the scope has
-// gone.
-func (g Group) Running() ([]int, error) {
-	cgroup, err := systemctl("show", "--property", "ControlGroup", "--value", g.unit())
+// members is which of the processes in the group's scope are the group's
+// (inScope): none once the scope has gone.
+func (g Group) members(procs map[int]process, self int) ([]int, error) {
+	pids, err := g.scopeProcs()
+	if err != nil {
+		return nil, err
+	}
+	return inScope(procs, self, pids), nil
+}
+
+// scopeProcs lists the processes in the group's scope, from its cgroup's
+// cgroup.procs: none once the scope has gone.
+func (g Group) scopeProcs() ([]int, error) {
+	cgroup, err := g.controlGroup()
 	if err != nil || cgroup == "" {
 		return nil, err
 	}
 	procs, err := os.ReadFile("/sys/fs/cgroup" + cgroup + "/cgroup.procs")
 	if errors.Is(err, fs.ErrNotExist) {
+		// The scope may have gone since systemd named its cgroup. If it's still
+		// there, its cgroup isn't where cgroup v2 keeps it, and its processes
+		// can't be listed.
+		if again, errAgain := g.controlGroup(); errAgain != nil || again != "" {
+			return nil, errors.Join(err, errAgain)
+		}
 		return nil, nil
 	}
 	if err != nil {
@@ -52,17 +66,10 @@ func (g Group) Running() ([]int, error) {
 	return pids, nil
 }
 
-// End sends TERM to every process in the group's scope, then KILL to those
-// still running after grace, and returns those still running after that.
-func (g Group) End(grace time.Duration) ([]int, error) {
-	return end(g.Running, g.signal, grace)
-}
-
-// signal sends sig to every process in the scope, those started since Running
-// listed them too.
-func (g Group) signal(_ []int, sig syscall.Signal) error {
-	_, err := systemctl("kill", "--signal", strconv.Itoa(int(sig)), g.unit())
-	return err
+// controlGroup is the path of the scope's cgroup under /sys/fs/cgroup, or ""
+// when the scope has gone.
+func (g Group) controlGroup() (string, error) {
+	return systemctl("show", "--property", "ControlGroup", "--value", g.unit())
 }
 
 func (g Group) unit() string {

@@ -5,7 +5,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
-	"time"
 )
 
 // A Mac has no cgroups, so its group is what three looks find (inGroup): the
@@ -26,23 +25,13 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// Running lists the group's processes still running.
-func (g Group) Running() ([]int, error) {
-	procs, err := processes()
-	if err != nil {
-		return nil, err
-	}
+// members is which of procs the three looks find (inGroup).
+func (g Group) members(procs map[int]process, self int) ([]int, error) {
 	// ps and lsof give a directory with its links resolved: /private/var, not
 	// /var. A directory that has gone has nothing working in it.
 	dir, err := filepath.EvalSymlinks(g.Dir)
 	if err != nil {
 		dir = ""
 	}
-	return inGroup(procs, os.Getpid(), g.Name, dir), nil
-}
-
-// End sends TERM to the group's processes, then KILL to those still running
-// after grace, and returns those still running after that.
-func (g Group) End(grace time.Duration) ([]int, error) {
-	return end(g.Running, signalEach, grace)
+	return inGroup(procs, self, g.Name, dir), nil
 }

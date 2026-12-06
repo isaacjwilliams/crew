@@ -16,7 +16,8 @@ import (
 
 // The tests on real processes start this test binary as a helper, to do what
 // sh can't do the same way on both systems: start a session of its own (a Mac
-// has no setsid command), and start a group and exit.
+// has no setsid command), start a group and exit, and end a group from inside
+// it.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == helperArg {
 		if err := helper(os.Args[2:]); err != nil {
@@ -35,7 +36,9 @@ const helperArg = "proc-test-helper"
 //   - session DIR PIDFILE: start a session of its own, change to DIR, write its
 //     pid, and sleep;
 //   - start NAME DIR PIDFILE: start sh in the group NAME working in DIR, which
-//     writes its pid and sleeps, and exit without waiting for it.
+//     writes its pid and sleeps, and exit without waiting for it;
+//   - end NAME DIR: end the group NAME working in DIR, and fail if End reports
+//     anything still running.
 func helper(args []string) error {
 	switch {
 	case len(args) == 3 && args[0] == "session":
@@ -52,6 +55,12 @@ func helper(args []string) error {
 		return nil
 	case len(args) == 4 && args[0] == "start":
 		return Group{Name: args[1], Dir: args[2]}.Command("sh", "-c", `echo $$ > "$1"; exec sleep 300`, "sh", args[3]).Start()
+	case len(args) == 3 && args[0] == "end":
+		left, err := Group{Name: args[1], Dir: args[2]}.End(5 * time.Second)
+		if err == nil && len(left) > 0 {
+			err = fmt.Errorf("End left %v running", left)
+		}
+		return err
 	}
 	return fmt.Errorf("%s: unknown %q", helperArg, args)
 }
@@ -142,12 +151,110 @@ func TestGroupEndedByAnotherProcess(t *testing.T) {
 	}
 }
 
-func TestEndSaysWhyWhenItCantSignal(t *testing.T) {
+// The group's command ends its own group from inside it, as crew would if a
+// call ran it. It works in the worktree and, on a Mac, carries the marker. The
+// end leaves it, the sh that started it and everything outside the group
+// running, and ends the rest.
+func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
+	requireGroups(t)
+	g := Group{Name: groupName("own"), Dir: t.TempDir()}
+	pidDir := t.TempDir()
+	pidfile := func(name string) string { return filepath.Join(pidDir, name) }
+
+	other := Group{Name: groupName("other"), Dir: t.TempDir()}
+	otherGroup := other.Command("sh", "-c", `echo $$ > "$1"; exec sleep 300`, "sh", pidfile("other group"))
+	elsewhere := exec.Command("sh", "-c", `echo $$ > "$1"; exec sleep 300`, "sh", pidfile("elsewhere"))
+	elsewhere.Dir = t.TempDir()
+	elsewhere.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// A shell with a terminal, in the group's worktree: the user's. It starts
+	// elsewhere, so only the shell works in the worktree.
+	terminal := withTerminal("sh", "-c", `cd "$1"; echo $$ > "$2"; exec sleep 300`, "sh", g.Dir, pidfile("terminal"))
+	terminal.Dir = t.TempDir()
+	if _, err := terminal.StdinPipe(); err != nil { // script ends when its input does
+		t.Fatal(err)
+	}
+	for _, cmd := range []*exec.Cmd{otherGroup, elsewhere, terminal} {
+		if out, err := startLogged(cmd); err != nil {
+			t.Fatalf("starting %v: %v: %s", cmd.Args, err, out)
+		}
+		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	}
+	t.Cleanup(func() { other.End(0) })
+	outside := map[string]int{}
+	for _, name := range []string{"other group", "elsewhere", "terminal"} {
+		outside[name] = readPid(t, pidfile(name))
+		killAtCleanup(t, outside[name])
+	}
+
+	helperPath, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ender := g.Command("sh", "-c", `sleep 300 & echo $! > "$1"; "$2" `+helperArg+` end "$3" "$4"`,
+		"sh", pidfile("sibling"), helperPath, g.Name, g.Dir)
+	// A file rather than a pipe, which a process the end missed would hold open.
+	out, err := os.Create(filepath.Join(pidDir, "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ender.Stdout, ender.Stderr = out, out
+	if err := ender.Run(); err != nil {
+		said, _ := os.ReadFile(out.Name())
+		t.Fatalf("the ender or the sh that started it didn't exit on its own: %v: %s", err, said)
+	}
+	sibling := readPid(t, pidfile("sibling"))
+	killAtCleanup(t, sibling)
+	if !gone(sibling) {
+		t.Errorf("the group's own process %d is still running: %s", sibling, psLine(sibling))
+	}
+	for name, pid := range outside {
+		if psLine(pid) == "" {
+			t.Errorf("the process %s (%d) was ended", name, pid)
+		}
+	}
+}
+
+func TestEndNamesWhatOutlivesIt(t *testing.T) {
+	var sent []syscall.Signal
 	running := func() ([]int, error) { return []int{42}, nil }
-	refused := errors.New("not allowed")
-	left, err := end(running, func([]int, syscall.Signal) error { return refused }, time.Second)
-	if !slices.Equal(left, []int{42}) || !errors.Is(err, refused) {
-		t.Errorf("end = %v, %v; want [42] and the refusal", left, err)
+	left, err := end(running, func(_ []int, sig syscall.Signal) { sent = append(sent, sig) }, 0)
+	if !slices.Equal(left, []int{42}) || err != nil {
+		t.Errorf("end = %v, %v; want [42]", left, err)
+	}
+	if want := []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL}; !slices.Equal(sent, want) {
+		t.Errorf("end sent %v, want %v", sent, want)
+	}
+}
+
+func TestEndFailsWhenItCantList(t *testing.T) {
+	unlisted := errors.New("can't list")
+	listings := 0
+	running := func() ([]int, error) {
+		if listings++; listings > 1 {
+			return nil, unlisted
+		}
+		return []int{42}, nil
+	}
+	left, err := end(running, func([]int, syscall.Signal) {}, 0)
+	if left != nil || !errors.Is(err, unlisted) {
+		t.Errorf("end = %v, %v; want nothing and the listing's error", left, err)
+	}
+}
+
+func TestInScope(t *testing.T) {
+	// 900 is crew, started by 600 and 401, which run in the scope; 700 is a
+	// zombie; 1200 started after the machine's processes were listed.
+	procs := map[int]process{
+		1:   {},
+		401: {ppid: 1},
+		402: {ppid: 401},
+		600: {ppid: 401},
+		700: {ppid: 401, zombie: true},
+		900: {ppid: 600},
+		901: {ppid: 900},
+	}
+	if got, want := inScope(procs, 900, []int{1200, 402, 401, 600, 700, 900, 901}), []int{402, 901, 1200}; !slices.Equal(got, want) {
+		t.Errorf("inScope = %v, want %v", got, want)
 	}
 }
 
