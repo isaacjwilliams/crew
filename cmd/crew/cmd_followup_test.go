@@ -1343,7 +1343,7 @@ func TestRestackRetargetsOnceUnlessAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := cmdRestack(f.Crew, []string{testTask})
-	if want := "crew already retargeted 001-task's PR to main, and it has moved since; retarget it again with --again"; err == nil || err.Error() != want {
+	if want := "crew has already retargeted 001-task's PR to main, or asked its worker to, yet it targets agent/old; retarget it again with --again"; err == nil || err.Error() != want {
 		t.Errorf("a second restack = %v, want %q", err, want)
 	}
 	if err := cmdRestack(f.Crew, []string{testTask, "--again"}); err != nil {

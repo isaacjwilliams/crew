@@ -481,10 +481,11 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 		fmt.Printf("%s's PR targets %s already\n", t.ID(), base)
 		return nil
 	}
-	// The PR targets another branch again (retargetReason), after crew had
-	// already pointed it at this base: someone or GitHub moved it back.
+	// crew has retargeted the PR to this base before, or asked a rebase's
+	// worker to (startRestack), yet it targets another branch: someone or
+	// GitHub moved it back, or the worker didn't make it.
 	if !again && t.Get("retarget_sent") == base {
-		return fail("crew already retargeted %s's PR to %s, and it has moved since; retarget it again with --again", t.ID(), base)
+		return fail("crew has already retargeted %s's PR to %s, or asked its worker to, yet it targets %s; retarget it again with --again", t.ID(), base, t.Get("pr_base"))
 	}
 	if err := refuseIfPaused(p); err != nil {
 		return err

@@ -1732,7 +1732,7 @@ check "a retarget leaves the PR body, the task's worker, its status and its rest
 check "once a PR targets its task's base, status says nothing of it" 'crew sync >/dev/null && [[ $(crew status) != *"PR targets agent/tick-parent"* ]]'
 echo agent/tick-parent >"$HOME/gh-pr-base-32"; crew sync >/dev/null 2>&1; out=$(crew tick 2>&1)
 check "a PR moved back on GitHub after crew retargeted it is left alone by tick" '[[ $out != *015-tick-child* && $(cat "$HOME/gh-pr-base-32") == agent/tick-parent ]]'
-check "and crew restack won't without --again" '[[ $(crew restack 15 2>&1) == *"crew already retargeted 015-tick-child'"'"'s PR to agent/tick-replacement, and it has moved since; retarget it again with --again"* ]]'
+check "and crew restack won't without --again" '[[ $(crew restack 15 2>&1) == *"crew has already retargeted 015-tick-child'"'"'s PR to agent/tick-replacement, or asked its worker to, yet it targets agent/tick-parent; retarget it again with --again"* ]]'
 crew restack 15 --again >/dev/null
 check "a retarget by hand starts no session either" '[[ $(launches) == "$n" && $(cat "$HOME/gh-pr-base-32") == agent/tick-replacement ]]'
 # 16 moves, its own PR targets the wrong branch, and 15's is back on its old one.

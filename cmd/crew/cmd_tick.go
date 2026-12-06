@@ -360,9 +360,10 @@ type workerSend struct{ command, what, sent, asked string }
 // another branch and the branch needs no rebase (onBase), with crew restack,
 // which does it with no session. A retarget that comes with a rebase goes in
 // the rebase's note instead (forWorker). One that GitHub refused records
-// nothing, so each tick tries it again and says why it couldn't. Once one is
-// made (retarget_sent is the base), tick leaves the PR alone: crew restack
-// would refuse it without --again.
+// nothing, so each tick tries it again and says why it couldn't. Once crew
+// has made one, or asked a rebase's worker for it (retarget_sent is the
+// base), tick leaves the PR alone: crew restack would refuse it without
+// --again.
 func (c *Crew) tickRetarget(p *Project, idx Branches, t Task, paused bool, news *tickNews) {
 	repo := p.Repo()
 	reason := idx.retargetReason(t, repo)
