@@ -319,7 +319,8 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 		if openCount(t) == asked {
 			sent := send.sent
 			// A restack that's no longer due once the step is through is one
-			// crew made itself: a session's comes later.
+			// crew made itself. A session's comes later: the step only starts
+			// it, and the branch stays where it was until the session pushes.
 			if send.itself != "" && idx.restackReason(t, p.Repo()) == "" {
 				sent = send.itself
 			}

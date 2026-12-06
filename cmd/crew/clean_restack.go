@@ -60,9 +60,11 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		if !back() {
 			return "", fail("crew's rebase of %s stopped, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)
 		}
-		stopped := "git stopped it: " + strings.TrimSuffix(lastLine(out.String()), ".")
+		var stopped string
 		if conflicts != "" {
 			stopped = "it stopped on conflicts in " + strings.ReplaceAll(conflicts, "\n", ", ")
+		} else {
+			stopped = "git stopped it: " + strings.TrimSuffix(lastLine(out.String()), ".")
 		}
 		return fmt.Sprintf("crew tried this restack itself, and %s. Your branch is where it was.", stopped), nil
 	}

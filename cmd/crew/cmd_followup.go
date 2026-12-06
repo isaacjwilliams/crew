@@ -562,6 +562,7 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		return fail("worker %s is busy (%s). crew tick restacks %s once it's free", job, as.jobState(job), t.ID())
 	}
 	then, retargetTo := r.afterPush(t, retarget)
+	// Nothing for a session to face means crew made the restack itself.
 	faces, err := c.cleanRestack(p, t, r, retargetTo)
 	if err != nil || faces == "" {
 		return err
