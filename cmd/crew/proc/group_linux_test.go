@@ -6,13 +6,14 @@ import (
 	"testing"
 )
 
-// requireGroups skips a test on real groups where a group's command can't
-// run, as on a CI runner with no user session.
+// requireGroups skips a test on real groups where the user's systemd can't be
+// reached, as on a CI runner with no user session, or is older than 254, which
+// Command needs for --expand-environment. It runs systemd-run itself rather
+// than Command, so a broken Command fails the tests instead of skipping them.
 func requireGroups(t *testing.T) {
 	t.Helper()
-	probe := Group{Name: groupName("probe-" + t.Name()), Dir: t.TempDir()}
-	if out, err := probe.Command("true").CombinedOutput(); err != nil {
-		t.Skipf("a group's command can't run here: %v: %s", err, out)
+	if out, err := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--", "true").CombinedOutput(); err != nil {
+		t.Skipf("the user's systemd can't be reached, or is older than 254: %v: %s", err, out)
 	}
 }
 
