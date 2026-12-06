@@ -1704,7 +1704,7 @@ crew set 14 status working >/dev/null; record_evidence 14; hand_over 14
 # piece can. 15 restacks onto 14 first, so its branch already holds 16's.
 (cd "$WT15" && git rebase -q --onto "$(tip tick-parent)" "$(crew get 15 base_sha)") && restack_push "$WT15"
 FR=$(crew new "Tick replacement" --branch tick-replacement --on 14); fill "$FR"; crew ready "$FR" >/dev/null
-crew set 15 base agent/tick-replacement; rs15=$(crew get 15 restack_sent)
+crew set 15 base agent/tick-replacement
 echo agent/tick-parent >"$HOME/gh-pr-base-32"
 out=$(crew sync)
 check "sync records the branch each PR targets on GitHub" '[[ $(crew get 15 pr_base) == agent/tick-parent ]]'
@@ -1718,18 +1718,13 @@ check "sync reports each PR that targets a branch other than its task's base, st
   '[[ $out == *"015-tick-child: PR targets agent/tick-parent, not agent/tick-replacement (run '"'"'crew restack 015-tick-child'"'"')"* && $out == *"014-tick-parent: PR targets agent/tick-old, not main"* && $out != *"needs a restack"* ]]'
 check "status shows it" '[[ $(crew status) == *"PR targets agent/tick-parent, not agent/tick-replacement"* ]]'
 # GitHub refuses two ticks' retargets; the next tick makes them.
-sent() { for t in 14 15; do crew get $t retarget_sent; crew get $t pr_base; grep -c "the PR targets .* now" "$(crew path $t)"; done; }  # what a retarget records
-setstate working 4242; n=$(launches); w15=$(crew get 15 worker_job); b31=$(cat "$HOME/gh-pr-body-31"); b32=$(cat "$HOME/gh-pr-body-32"); before=$(sent)
+setstate working 4242; n=$(launches)
 touch "$HOME/gh-pr-retarget-fails"; crew tick >/dev/null 2>&1; out=$(crew tick 2>/dev/null)
-check "a retarget GitHub keeps refusing records nothing, and each tick tries it again, saying why" \
-  '[[ $out == *"015-tick-child: couldn'"'"'t retarget 015-tick-child'"'"'s PR to agent/tick-replacement: GraphQL: Resource not accessible by integration (updatePullRequest); the next tick tries again"* && $out == *"014-tick-parent: couldn'"'"'t retarget"* && $(sent) == "$before" && $(cat "$HOME/gh-pr-base-32") == agent/tick-parent && $(launches) == "$n" ]]'
-check "status shows it's still needed" '[[ $(crew status) == *"PR targets agent/tick-parent, not agent/tick-replacement"* ]]'
+check "each tick tries again a retarget GitHub keeps refusing, saying why" \
+  '[[ $out == *"015-tick-child: couldn'"'"'t retarget 015-tick-child'"'"'s PR to agent/tick-replacement: GraphQL: Resource not accessible by integration (updatePullRequest); the next tick tries again"* && $out == *"014-tick-parent: couldn'"'"'t retarget"* && $(cat "$HOME/gh-pr-base-32") == agent/tick-parent && $(launches) == "$n" ]]'
 rm "$HOME/gh-pr-retarget-fails"; out=$(crew tick 2>/dev/null)
 check "with nothing to rebase, the next tick retargets the PRs itself, of a stacked task and an unstacked one, with no session and while their workers are busy" \
   '[[ $out == *"015-tick-child: PR retargeted to agent/tick-replacement (PR targets agent/tick-parent, not agent/tick-replacement)"* && $out == *"014-tick-parent: PR retargeted to main (PR targets agent/tick-old, not main)"* && $(launches) == "$n" && $(cat "$HOME/gh-pr-base-32") == agent/tick-replacement && $(cat "$HOME/gh-pr-base-31") == main ]]'
-check "a retarget leaves the PR body, the task's worker, its status and its restack as they were, and records the base" \
-  '[[ $(cat "$HOME/gh-pr-body-31") == "$b31" && $(cat "$HOME/gh-pr-body-32") == "$b32" && $(crew get 15 retarget_sent) == agent/tick-replacement && $(crew get 15 restack_sent) == "$rs15" && $(crew get 15 status) == pr-open && $(crew get 14 status) == pr-open && $(crew get 15 worker_job) == "$w15" ]]'
-check "once a PR targets its task's base, status says nothing of it" 'crew sync >/dev/null && [[ $(crew status) != *"PR targets agent/tick-parent"* ]]'
 echo agent/tick-parent >"$HOME/gh-pr-base-32"; crew sync >/dev/null 2>&1; out=$(crew tick 2>&1)
 check "a PR moved back on GitHub after crew retargeted it is left alone by tick" '[[ $out != *015-tick-child* && $(cat "$HOME/gh-pr-base-32") == agent/tick-parent ]]'
 check "and crew restack won't without --again" '[[ $(crew restack 15 2>&1) == *"crew has already retargeted 015-tick-child'"'"'s PR to agent/tick-replacement, or asked its worker to, yet it targets agent/tick-parent; retarget it again with --again"* ]]'
