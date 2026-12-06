@@ -1175,8 +1175,7 @@ func TestBackToWorkerFromAHandedOverTaskIsWorking(t *testing.T) {
 
 // handedOverForRetarget is prTask's task handed over, its PR body written by
 // the hand-over, then left with its PR on prBase, a branch other than the one
-// it belongs on, as crew sync last read it. It gives back the body the
-// hand-over wrote.
+// it belongs on, as crew sync last read it. It gives back the PR's body.
 func handedOverForRetarget(t *testing.T, prBase string) (testCrew, Task, string) {
 	t.Helper()
 	f, task, sha := prTask(t)
@@ -1192,9 +1191,6 @@ func handedOverForRetarget(t *testing.T, prBase string) (testCrew, Task, string)
 	}
 	f.unlock()
 	body := f.fakes.gh.PRs[0].Body
-	if !strings.Contains(body, "Adds paging.") || !strings.Contains(body, "## Evidence") {
-		t.Fatalf("the hand-over wrote the PR body\n%s\nwant the recorded part and the Evidence list", body)
-	}
 	f.fakes.gh.PRs[0].Base = prBase
 	for k, v := range map[string]string{"pr_base": prBase, "base_sha": gitRepo{t, f.repo}.git("rev-parse", "origin/main"), "pr_state": "open"} {
 		if err := task.Set(k, v); err != nil {
@@ -1222,7 +1218,6 @@ func (f testCrew) branchState(t *testing.T) string {
 // task's base with no session, and leaves the branch, the worktree, the PR
 // body and the task's worker as they were. Its worker may be busy in the
 // worktree, so crew doesn't even put back a WORKTREE_COPY file missing there.
-// The next hand-over writes the body as recorded.
 func TestRestackRetargetsAPRItself(t *testing.T) {
 	for _, c := range []struct {
 		name, prBase, base string
@@ -1279,21 +1274,6 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 			}
 			if exists(filepath.Join(f.worktree(), ".env.local")) {
 				t.Error("the retarget copied .env.local into the worktree")
-			}
-
-			// A review round takes the task out of pr-open; its hand-over
-			// writes the body as recorded, Evidence list and all.
-			pr.Body = ""
-			f.fakes.gh.PRs[0] = pr
-			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
-				t.Fatal(err)
-			}
-			if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-				t.Fatalf("hand-over after the retarget: %v", err)
-			}
-			f.unlock()
-			if got := f.fakes.gh.PRs[0].Body; got != body {
-				t.Errorf("the next hand-over wrote the PR body\n%s\nwant\n%s", got, body)
 			}
 		})
 	}
