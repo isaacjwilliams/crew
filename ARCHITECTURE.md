@@ -77,7 +77,7 @@ A crew home is a clone of its person's private repo, which is a copy of this pub
 
 ### The `crew` binary
 
-One Go package, on the standard library and Charm's modules for the live view. A command returns its refusal as an error, and `crew tick` runs each of its steps as a `crew` process of its own, so a refusal skips one step and not the rest.
+Two Go packages, on the standard library and Charm's modules for the live view: `main` (`cmd/crew`) and `proc` (`cmd/crew/proc`), which finds and ends the processes a session leaves running. A command returns its refusal as an error, and `crew tick` runs each of its steps as a `crew` process of its own, so a refusal skips one step and not the rest.
 
 - **Operations:** code inside a long-lived crew process calls some commands' work directly. The comment at the top of `cmd/crew/operation.go` gives the rule such a command keeps.
 - **Outside tools:** every `claude`, `gh`, `wt` and `codex` command crew runs goes through the `tools` seam (`tools.go`), so a Go test can answer for the tool.
