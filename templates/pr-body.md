@@ -5,7 +5,6 @@
      From this alone, a reader should be able to tell whether to merge the PR outright, glance at
      the evidence, or read the code closely. Keep it short: the diff shows what changed.
 
-     - A stacked PR starts with "Stacked on #<parent PR>." on a line of its own.
      - The objective, in a sentence: the outcome this PR reaches, from the task's Goal, and why it
        matters.
      - Risk: first the task's tier and the look it asks for, as one of "Low risk: approve from the
