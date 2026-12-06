@@ -1717,11 +1717,11 @@ out=$(crew sync)
 check "sync reports each PR that targets a branch other than its task's base, stacked or not" \
   '[[ $out == *"015-tick-child: PR targets agent/tick-parent, not agent/tick-replacement (run '"'"'crew restack 015-tick-child'"'"')"* && $out == *"014-tick-parent: PR targets agent/tick-old, not main"* && $out != *"needs a restack"* ]]'
 check "status shows it" '[[ $(crew status) == *"PR targets agent/tick-parent, not agent/tick-replacement"* ]]'
-# GitHub refuses the first tick's retargets; the next tick makes them.
+# GitHub refuses two ticks' retargets; the next tick makes them.
 sent() { for t in 14 15; do crew get $t retarget_sent; crew get $t pr_base; grep -c "the PR targets .* now" "$(crew path $t)"; done; }  # what a retarget records
 setstate working 4242; n=$(launches); w15=$(crew get 15 worker_job); b31=$(cat "$HOME/gh-pr-body-31"); b32=$(cat "$HOME/gh-pr-body-32"); before=$(sent)
-touch "$HOME/gh-pr-retarget-fails"; out=$(crew tick 2>/dev/null)
-check "a retarget GitHub refuses records nothing, and tick says why and that it tries again" \
+touch "$HOME/gh-pr-retarget-fails"; crew tick >/dev/null 2>&1; out=$(crew tick 2>/dev/null)
+check "a retarget GitHub keeps refusing records nothing, and each tick tries it again, saying why" \
   '[[ $out == *"015-tick-child: couldn'"'"'t retarget 015-tick-child'"'"'s PR to agent/tick-replacement: GraphQL: Resource not accessible by integration (updatePullRequest); the next tick tries again"* && $out == *"014-tick-parent: couldn'"'"'t retarget"* && $(sent) == "$before" && $(cat "$HOME/gh-pr-base-32") == agent/tick-parent && $(launches) == "$n" ]]'
 check "status shows it's still needed" '[[ $(crew status) == *"PR targets agent/tick-parent, not agent/tick-replacement"* ]]'
 rm "$HOME/gh-pr-retarget-fails"; out=$(crew tick 2>/dev/null)
