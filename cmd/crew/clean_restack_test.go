@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -61,29 +63,501 @@ func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 	return f, task, f.fakes.gh.PRs[0].Body
 }
 
-// A restack of a handed-over task whose parent got new commits starts a
-// restack session on Sonnet with the rebase to run, and leaves the branch for
-// it.
-func TestRestackOfAParentThatMovedStartsASession(t *testing.T) {
+// parent is handedOverOnAParent's parent task.
+func (f testCrew) parent() Task {
+	return Task{Doc{f.path("projects", "p", "tasks", parentTask+".md")}}
+}
+
+// The ways a parent moves that a clean restack follows: each moves it, and
+// gives back the commit and the base the task's branch belongs on now.
+var parentMoves = []struct {
+	name string
+	move func(t *testing.T, f testCrew) (onto, base string)
+}{
+	{"a parent that got new commits", func(t *testing.T, f testCrew) (string, string) {
+		f.pushFromElsewhere(t, parentBranch, "parent3.go", "package a // the parent's third\n")
+		return gitRepo{t, f.origin}.git("rev-parse", parentBranch), parentBranch
+	}},
+	{"a parent squash-merged from several commits", func(t *testing.T, f testCrew) (string, string) {
+		f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
+		gitRepo{t, f.origin}.git("branch", "-D", parentBranch)
+		if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
+			t.Fatal(err)
+		}
+		return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
+	}},
+	{"a parent that was itself rebased", func(t *testing.T, f testCrew) (string, string) {
+		f.pushFromElsewhere(t, "main", "main.go", "package a // main moved on\n")
+		g := gitRepo{t, filepath.Join(t.TempDir(), "rebaser")}
+		runIn(t, f.origin, "git", "clone", "-q", "-b", parentBranch, f.origin, g.repo)
+		g.git("rebase", "-q", "origin/main")
+		g.git("push", "-q", "--force", "origin", "HEAD:"+parentBranch)
+		return g.git("rev-parse", "HEAD"), parentBranch
+	}},
+}
+
+// A clean restack after hand-over is crew's own: it starts no session, and
+// leaves the task as a finished restack would, on the commit and base it
+// belongs on now, with its PR, its worker and its evidence as they were.
+func TestRestackOfAHandedOverTaskIsCrewsOwn(t *testing.T) {
+	for _, m := range parentMoves {
+		t.Run(m.name, func(t *testing.T) {
+			f, task, body := handedOverOnAParent(t)
+			f.workers("done", false)
+			oldBaseSHA := task.Get("base_sha")
+			onto, base := m.move(t, f)
+
+			if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+				t.Fatalf("restack: %v", err)
+			}
+			f.unlock()
+			if n := len(f.fakes.claude.Launches); n != 0 {
+				t.Errorf("the restack started %d session(s), want none", n)
+			}
+			here := gitRepo{t, f.repo}.git("rev-parse", "refs/heads/"+testBranch)
+			wt := gitRepo{t, f.worktree()}
+			if head, there := wt.git("rev-parse", "HEAD"), (gitRepo{t, f.origin}).git("rev-parse", testBranch); head != here || there != here {
+				t.Errorf("the branch is at %s here, %s in the worktree and %s on origin; want them the same", here, head, there)
+			}
+			if st := wt.git("status", "--porcelain"); st != "" {
+				t.Errorf("the worktree isn't clean:\n%s", st)
+			}
+			if own := wt.git("log", "--format=%s", onto+".."+testBranch); own != "sort\npage" {
+				t.Errorf("the branch has\n%s\nover %s; want the task's own commits, sort and page", own, onto)
+			}
+			idx := f.branches("p")
+			if why := idx.restackReason(task, f.repo) + idx.retargetReason(task, f.repo); why != "" {
+				t.Errorf("after the restack crew still says %q", why)
+			}
+			if task.Get("base_sha") != onto || !strings.HasPrefix(task.Get("earlier_base_shas"), oldBaseSHA) {
+				t.Errorf("base_sha %s, earlier_base_shas %q; want %s, after %s", task.Get("base_sha"), task.Get("earlier_base_shas"), onto, oldBaseSHA)
+			}
+			pr := f.fakes.gh.PRs[0]
+			if task.Base() != base || pr.Base != base || pr.Body != body {
+				t.Errorf("the task's base is %s, and its PR targets %s with the body\n%s\nwant %s, and the body the hand-over wrote:\n%s", task.Base(), pr.Base, pr.Body, base, body)
+			}
+			if task.Status() != PROpen || task.WorkerJob() != "w1" || task.Get("worker_session") != "w1-session" {
+				t.Errorf("the task is %s with worker %s (session %s); want pr-open with w1 (w1-session)", task.Status(), task.WorkerJob(), task.Get("worker_session"))
+			}
+			if err := checkEvidence(task, f.repo); err != nil {
+				t.Errorf("after the restack, the evidence check says: %v", err)
+			}
+
+			// A review round takes the task out of pr-open; its hand-over
+			// writes the body as recorded.
+			f.fakes.gh.PRs[0].Body = ""
+			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+				t.Fatalf("hand-over after the restack: %v", err)
+			}
+			f.unlock()
+			if got := f.fakes.gh.PRs[0].Body; got != body {
+				t.Errorf("the next hand-over wrote the PR body\n%s\nwant\n%s", got, body)
+			}
+		})
+	}
+}
+
+// After a clean restack, the worker's next round resumes its own session.
+func TestARoundAfterACleanRestackResumesTheWorker(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.resumable(t, task)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	f.unlock()
+	if err := task.Set("review_rounds", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
+		t.Fatalf("followup: %v", err)
+	}
+	if got := f.lastLaunch(t); !slices.Equal(got[:3], []string{"--resume", "w1-session", "--bg"}) {
+		t.Errorf("claude ran with %q, want a resume of w1-session", got)
+	}
+}
+
+// conflictingParent gives the parent a commit that changes page.go, which the
+// task's own work adds too, so the task's rebase stops on it.
+func conflictingParent(t *testing.T, f testCrew) {
+	f.pushFromElsewhere(t, parentBranch, "page.go", "package a // the parent pages its own way\n")
+}
+
+// A restack whose rebase conflicts starts a restack session, told where crew's
+// own try stopped, and leaves nothing half done: no rebase in progress, and the
+// branch where it was here and on origin.
+func TestACleanRestackThatConflictsStartsASession(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
-	f.pushFromElsewhere(t, parentBranch, "parent3.go", "package a // the parent's third\n")
+	conflictingParent(t, f)
 	before := f.branchState(t)
 
 	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
 	f.unlock()
-	if n := len(f.fakes.claude.Launches); n != 1 {
-		t.Fatalf("restack started %d session(s), want one", n)
-	}
-	if prompt := f.lastPrompt(t); !strings.Contains(prompt, "Restack ("+parentTask+" moved): rebase your branch with") {
-		t.Errorf("the restack session's prompt is\n%s\nwant the rebase note", prompt)
+	want := "crew tried this restack itself, and it stopped on conflicts in page.go. crew put your branch back where it was. Restack (" + parentTask + " moved): rebase your branch with"
+	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
+		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
 	}
 	if task.Status() != Working {
 		t.Errorf("the task is %s, want working", task.Status())
 	}
+	wt := gitRepo{t, f.worktree()}
+	for _, dir := range []string{"rebase-merge", "rebase-apply"} {
+		if _, err := os.Stat(wt.git("rev-parse", "--path-format=absolute", "--git-path", dir)); err == nil {
+			t.Errorf("the worktree has a rebase in progress (%s)", dir)
+		}
+	}
+	if head := wt.git("symbolic-ref", "HEAD"); head != "refs/heads/"+testBranch {
+		t.Errorf("the worktree's HEAD is %s, want the task's branch", head)
+	}
 	if after := f.branchState(t); after != before {
-		t.Errorf("restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+	}
+}
+
+// After a restack that needed a session, the next round starts a fresh worker
+// on the task's own model, since that session only ran the restack.
+func TestARoundAfterARestackSessionStartsAFreshWorker(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	if err := task.Set("model", "opus"); err != nil {
+		t.Fatal(err)
+	}
+	f.resumable(t, task)
+	f.workers("done", false)
+	conflictingParent(t, f)
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	f.unlock()
+	if restack := f.lastLaunch(t); !hasFlag(restack, "--model", restackModel) {
+		t.Fatalf("the restack session ran with %q, want --model %s", restack, restackModel)
+	}
+	// Its worker pushes the restack, hands the PR over again and stops.
+	f.workers("done", false)
+	f.fakes.claude.Jobs[0].ID = task.WorkerJob()
+	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Set("review_rounds", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
+		t.Fatalf("followup: %v", err)
+	}
+	if got := f.lastLaunch(t); slices.Contains(got, "--resume") || !hasFlag(got, "--model", "opus") {
+		t.Errorf("claude ran with %q, want a fresh worker with --model opus", got)
+	}
+}
+
+// hasFlag says whether args hold flag followed by value.
+func hasFlag(args []string, flag, value string) bool {
+	i := slices.Index(args, flag)
+	return i >= 0 && i+1 < len(args) && args[i+1] == value
+}
+
+// While the worker is busy, restack changes nothing; once it's idle, the
+// restack goes through.
+func TestRestackWaitsForABusyWorker(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("working", true)
+	parentMoves[0].move(t, f)
+	before, state := contents(t, task.Doc), f.branchState(t)
+
+	err := cmdRestack(f.Crew, []string{testTask})
+	if err == nil || !strings.HasPrefix(err.Error(), "worker w1 is busy (") || !strings.HasSuffix(err.Error(), "). crew tick restacks 001-task once it's free") {
+		t.Errorf("restack while the worker is busy = %v, want it to wait", err)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("the restack changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+	if after := f.branchState(t); after != state {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, state)
+	}
+
+	f.workers("done", false)
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack once the worker is idle: %v", err)
+	}
+	f.unlock()
+	if why := f.branches("p").restackReason(task, f.repo); why != "" || len(f.fakes.claude.Launches) != 0 {
+		t.Errorf("once the worker is idle, crew still says %q, and started %d session(s); want it restacked, with none", why, len(f.fakes.claude.Launches))
+	}
+}
+
+// Uncommitted changes in the worktree are a session's to carry on from: crew
+// leaves them as they are, and the restack session's prompt says so.
+func TestRestackWithUncommittedChangesStartsASession(t *testing.T) {
+	f, _, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	gitRepo{t, f.worktree()}.write("page.go", "package a // pages, half rewritten\n", "half-done.go", "package a\n")
+	before := f.branchState(t)
+
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	f.unlock()
+	want := uncommittedChanges + " Once they're committed, restack as below. Restack (" + parentTask + " moved): rebase your branch with"
+	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
+		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
+	}
+	if after := f.branchState(t); after != before {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+	}
+}
+
+// A branch that holds a commit origin's doesn't, or the other way round, is a
+// session's to settle: crew publishes nothing, loses no commit, and tells the
+// session the two disagree.
+func TestRestackOfABranchThatDisagreesWithOriginsStartsASession(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		move func(t *testing.T, f testCrew)
+	}{
+		{"a commit only origin has", func(t *testing.T, f testCrew) {
+			f.pushFromElsewhere(t, testBranch, "suggested.go", "package a // a suggestion applied on GitHub\n")
+		}},
+		{"a commit only here", func(t *testing.T, f testCrew) {
+			gitRepo{t, f.worktree()}.commit("unpushed", "unpushed.go", "package a // not pushed yet\n")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, _, body := handedOverOnAParent(t)
+			f.workers("done", false)
+			parentMoves[0].move(t, f)
+			c.move(t, f)
+			before := f.branchState(t)
+
+			if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+				t.Fatalf("restack: %v", err)
+			}
+			f.unlock()
+			here := gitRepo{t, f.repo}.git("rev-parse", "--short=12", testBranch)
+			there := gitRepo{t, f.origin}.git("rev-parse", "--short=12", testBranch)
+			want := "Your branch " + testBranch + " and origin's disagree: it's at " + here + " here and at " + there + " on origin"
+			if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) || !strings.Contains(prompt, "push nothing whose lease would drop a commit only origin has") {
+				t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
+			}
+			if after := f.branchState(t); after != before {
+				t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+			}
+			if pr := f.fakes.gh.PRs[0]; pr.Base != parentBranch || pr.Body != body {
+				t.Errorf("the PR targets %s with the body\n%s\nwant %s and the body the hand-over wrote", pr.Base, pr.Body, parentBranch)
+			}
+		})
+	}
+}
+
+// prePush makes git run script before each push from the task's repo, as a
+// project's pre-push hook would.
+func (f testCrew) prePush(t *testing.T, script string) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
+	if err := os.WriteFile(filepath.Join(f.repo, ".git", "hooks", "pre-push"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// originMovesOnPush has someone else move origin's branch to a commit of
+// theirs while crew pushes, after crew read where origin had it, once. It
+// gives back that commit.
+func originMovesOnPush(t *testing.T, f testCrew) string {
+	t.Helper()
+	gitRepo{t, f.origin}.git("branch", "theirs", testBranch)
+	f.pushFromElsewhere(t, "theirs", "theirs.go", "package a // someone else's\n")
+	theirs := gitRepo{t, f.origin}.git("rev-parse", "theirs")
+	f.prePush(t, `rm -- "$0"; exec git --git-dir="`+f.origin+`" update-ref refs/heads/`+testBranch+" "+theirs)
+	return theirs
+}
+
+// A push refused because origin moved since crew read it leaves origin's
+// branch as the other side moved it, and the branch here where it was. The
+// restack is still due, and the next try starts a session to settle the two.
+func TestRestackWhenOriginMovesWhileCrewPushes(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	theirs := originMovesOnPush(t, f)
+	ours := gitRepo{t, f.repo}.git("rev-parse", testBranch)
+	before := contents(t, task.Doc)
+
+	if err := cmdRestack(f.Crew, []string{testTask}); err == nil {
+		t.Fatal("restack pushed over a branch origin moved")
+	}
+	f.unlock()
+	if there := (gitRepo{t, f.origin}).git("rev-parse", testBranch); there != theirs {
+		t.Errorf("origin has the branch at %s, want their commit %s", there, theirs)
+	}
+	if here := (gitRepo{t, f.repo}).git("rev-parse", testBranch); here != ours {
+		t.Errorf("the branch here is at %s, want it where it was, %s", here, ours)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("the cut-short restack changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+	if why := f.branches("p").restackReason(task, f.repo); why != parentTask+" moved" {
+		t.Errorf("after the cut-short restack crew says %q, want the restack still due", why)
+	}
+
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("the next restack: %v", err)
+	}
+	f.unlock()
+	if prompt := f.lastPrompt(t); !strings.Contains(prompt, "Your branch "+testBranch+" and origin's disagree") {
+		t.Errorf("the next restack's session prompt is\n%s\nwant it to say the branches disagree", prompt)
+	}
+}
+
+// A push that fails for any reason (here a pre-push hook) records nothing and
+// leaves the branch where it was, so the restack is still due, and the next
+// try makes it.
+func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	f.prePush(t, "echo 'pre-push: the build is broken' >&2; exit 1")
+	before, state := contents(t, task.Doc), f.branchState(t)
+
+	err := cmdRestack(f.Crew, []string{testTask})
+	f.unlock()
+	want := "couldn't push 001-task's restack: git push refused to move origin's " + testBranch + "; see above for why. crew put the branch back where it was, so the restack is still due"
+	if err == nil || err.Error() != want {
+		t.Errorf("restack whose push fails = %v, want %q", err, want)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("the cut-short restack changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+	if after := f.branchState(t); after != state {
+		t.Errorf("the cut-short restack changed the branch or worktree to\n%s\nfrom\n%s", after, state)
+	}
+	if why := f.branches("p").restackReason(task, f.repo); why != parentTask+" moved" {
+		t.Errorf("after the cut-short restack crew says %q, want the restack still due", why)
+	}
+
+	f.prePush(t, "exit 0")
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("the next restack: %v", err)
+	}
+	f.unlock()
+	if why := f.branches("p").restackReason(task, f.repo); why != "" || len(f.fakes.claude.Launches) != 0 {
+		t.Errorf("after the next restack crew says %q, and started %d session(s); want it restacked, with none", why, len(f.fakes.claude.Launches))
+	}
+}
+
+// A retarget GitHub refuses after crew pushed the restack leaves the retarget
+// due, and crew makes it once GitHub takes it.
+func TestARestackWhoseRetargetGitHubRefusesLeavesTheRetargetDue(t *testing.T) {
+	f, task, body := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[1].move(t, f) // squash-merged into main
+	f.fakes.gh.NoEdits = true
+
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	f.unlock()
+	if here, there := (gitRepo{t, f.repo}).git("rev-parse", testBranch), (gitRepo{t, f.origin}).git("rev-parse", testBranch); here != there || task.Base() != "main" {
+		t.Errorf("the branch is at %s here and %s on origin, with base %s; want the restack pushed and main recorded", here, there, task.Base())
+	}
+	idx := f.branches("p")
+	if pr, why := f.fakes.gh.PRs[0], idx.retargetReason(task, f.repo); pr.Base != parentBranch || why != "PR targets "+parentBranch+", not main" {
+		t.Errorf("the PR targets %s, and crew says %q; want it still on %s, with the retarget due", pr.Base, why, parentBranch)
+	}
+
+	f.fakes.gh.NoEdits = false
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack once GitHub takes it: %v", err)
+	}
+	f.unlock()
+	if pr := f.fakes.gh.PRs[0]; pr.Base != "main" || pr.Body != body || len(f.fakes.claude.Launches) != 0 {
+		t.Errorf("the PR targets %s with the body\n%s\nand %d session(s) started; want main, the body as written, and none", pr.Base, pr.Body, len(f.fakes.claude.Launches))
+	}
+}
+
+// A round that reaches the worker while a restack is cut short, with origin's
+// branch moved, tells the worker its branch and origin's disagree.
+func TestARoundWhileARestackIsCutShortSaysTheBranchesDisagree(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	theirs := originMovesOnPush(t, f)
+	if err := cmdRestack(f.Crew, []string{testTask}); err == nil {
+		t.Fatal("restack pushed over a branch origin moved")
+	}
+	f.unlock()
+	ours := gitRepo{t, f.repo}.git("rev-parse", testBranch)
+
+	if err := task.Set("review_rounds", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
+		t.Fatalf("followup: %v", err)
+	}
+	want := "Your branch " + testBranch + " and origin's disagree: it's at " + cut(ours, 12) + " here and at " + cut(theirs, 12) + " on origin"
+	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
+		t.Errorf("the round's prompt is\n%s\nwant it to say\n%s", prompt, want)
+	}
+	if here, there := (gitRepo{t, f.repo}).git("rev-parse", testBranch), (gitRepo{t, f.origin}).git("rev-parse", testBranch); here != ours || there != theirs {
+		t.Errorf("the branch is at %s here and %s on origin, want %s and %s", here, there, ours, theirs)
+	}
+}
+
+// Red CI on the commit a clean restack pushed reaches the worker as a CI
+// round: the task stays pr-open, so crew ci-fix reports it.
+func TestRedCIOnACleanRestackReachesTheWorker(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	f.unlock()
+	head := gitRepo{t, f.origin}.git("rev-parse", testBranch)
+	f.fakes.gh.PRs[0].Head, f.fakes.gh.PRs[0].Failed = head, []string{"test"}
+
+	if err := cmdCIFix(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("ci-fix: %v", err)
+	}
+	f.unlock()
+	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
+		t.Fatalf("followup: %v", err)
+	}
+	if round := "CI failed on " + shortSHA(head) + ": test"; !strings.Contains(contents(t, task.Doc), round) {
+		t.Errorf("the task file has no round saying %q", round)
+	}
+	if prompt, want := f.lastPrompt(t), "New review feedback is in round 1"; !strings.Contains(prompt, want) {
+		t.Errorf("the round's prompt is\n%s\nwant it to say %q", prompt, want)
+	}
+}
+
+// When crew restack leaves the task pr-open, crew made the restack itself, and
+// tick's news says so rather than that it went to the worker.
+func TestTickSaysCrewMadeACleanRestackItself(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	gitRepo{t, f.repo}.git("fetch", "-q", "origin") // as crew sync does first
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	as, err := f.listAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := recordSteps(t)
+	f.tickTask(p, f.branches("p"), task, as, false, &tickNews{c: f.Crew})
+
+	if got, want := steps(), []string{"restack " + task.Path}; !slices.Equal(got, want) {
+		t.Errorf("tick ran the steps %q, want %q", got, want)
+	}
+	news, _ := filepath.Glob(f.path("news", "*.log"))
+	if len(news) != 1 || !strings.HasSuffix(strings.TrimSpace(contents(t, Doc{news[0]})), "\tp\t001-task: restacked by crew ("+parentTask+" moved)") {
+		t.Errorf("tick's news is in %q; want one line saying crew restacked 001-task", news)
 	}
 }
