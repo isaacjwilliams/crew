@@ -53,12 +53,12 @@ func cmdForcePush(c *Crew, args []string) error {
 // <from>:<branch>, for the task's own branch and no other ref. from is what
 // origin's branch moves to: a commit, or the branch here when it's empty. It
 // reads the task's branch once, so the push's two sides always name the same
-// one. An empty lease tells
-// git origin must not have the branch yet. It refuses a branch that is the
-// project's default branch or another task's, and a worktree that isn't one
-// of the project's, since crew set can point a task at any branch or folder.
-// The caller has checked that the task has a worktree and a branch, and that
-// lease is a full commit SHA or empty.
+// one. With an empty lease, git refuses the push if origin has the branch
+// already. forcePush refuses a branch that is the project's default branch or
+// another task's, and a worktree that isn't one of the project's, since crew
+// set can point a task at any branch or folder. The caller has checked that
+// the task has a worktree and a branch, that lease is a full commit SHA or
+// empty, and that from is a commit SHA or empty.
 func (c *Crew) forcePush(p *Project, t Task, from, lease string) error {
 	branch := t.Branch()
 	if branch == p.DefaultBranch() {
