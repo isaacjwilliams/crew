@@ -41,9 +41,10 @@ func stillRunning(pids []int) []int {
 	return left
 }
 
-// ps lists the processes, without their working directories.
+// ps lists the processes, without their working directories. -ww keeps a long
+// environment whole.
 func ps() (map[int]process, error) {
-	out, err := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=,tty=,stat=").Output()
+	out, err := exec.Command("/bin/ps", "-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,tty=,stat=,command=").Output()
 	if err != nil {
 		return nil, err
 	}
