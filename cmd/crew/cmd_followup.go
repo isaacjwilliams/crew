@@ -356,25 +356,29 @@ func init() {
 		section: helpTasks,
 		order:   130,
 		usage:   `crew restack TASK [--again]`,
-		text: `Start a fresh worker on Sonnet to rebase a stacked
-task after its parent moved or merged (bottom of the
-stack first), with its PR's retarget if it needs one;
-with nothing to rebase, point a PR that targets another
-branch than its base at its base, with no session;
-only for a pr-open task; --again sends a rebase, or
-makes a retarget, crew has already sent or made`,
+		text: `Rebase a stacked task after its parent moved or
+merged (bottom of the stack first), push it, and point
+its PR at its base if it targets another branch, with
+no session; when the rebase conflicts, the worktree
+holds uncommitted changes or the branch here and on
+origin disagree, start a fresh worker on Sonnet to do
+it instead; only for a pr-open task whose worker is
+idle (a retarget alone goes ahead while it's busy);
+--again sends a rebase, or makes a retarget, crew has
+already sent or made`,
 	})
 }
 
-// crew restack TASK [--again]: has a task's worker rebase its branch after its
-// parent moved or merged, or points its PR at the task's base when GitHub has it
-// targeting another branch, or both. For a rebase, crew only works out what to
-// run; a fresh worker (startRestack) does the rebase, the push and any retarget,
-// and records a new base when it has succeeded, so a failed restack still shows
-// as one that's needed. A retarget with nothing to rebase crew makes itself
-// (retarget). restack_sent records the commit the last rebase was asked onto,
-// and retarget_sent the base the last retarget asked or made for, so neither is
-// sent or made twice unless --again.
+// crew restack TASK [--again]: rebases a task's branch after its parent moved
+// or merged, or points its PR at the task's base when GitHub has it targeting
+// another branch, or both. crew does a rebase itself when nothing needs
+// judgment (cleanRestack), and otherwise has a fresh worker (startRestack) do
+// the rebase, the push and any retarget. Either records a new base only once
+// the push has succeeded, so a failed restack still shows as one that's needed.
+// A retarget with nothing to rebase crew makes itself (retarget). restack_sent
+// records the commit the last rebase was asked onto, and retarget_sent the base
+// the last retarget asked or made for, so neither is sent or made twice unless
+// --again.
 //
 // A restack waits until the task is pr-open, as crew tick's does. Before its
 // first hand-over, the task's own worker moves it (refuseOffBase).
