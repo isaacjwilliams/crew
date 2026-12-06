@@ -1354,3 +1354,24 @@ func TestRestackRetargetsOnceUnlessAgain(t *testing.T) {
 		t.Errorf("after --again the PR targets %s, want main", base)
 	}
 }
+
+// Two crew restacks, a tick's and one run by hand say, can both find a
+// retarget due before either takes the lock. The second finds it made under
+// the lock and leaves the PR alone.
+func TestRetargetMadeMeanwhileIsLeftAlone(t *testing.T) {
+	f, task, _ := handedOverForRetarget(t, "agent/old")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := f.branches("p").retargetReason(task, p.Repo())
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	f.unlock()
+	f.fakes.gh.NoEdits = true
+	if err := f.retarget(p, task, reason, false); err != nil {
+		t.Errorf("the second retarget = %v, want it to leave the PR alone", err)
+	}
+	f.unlock()
+}

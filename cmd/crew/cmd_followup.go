@@ -468,18 +468,23 @@ func cmdRestack(c *Crew, args []string) error {
 // another branch is a new retarget.
 func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	base := t.Base()
+	if err := c.lock(); err != nil {
+		return err
+	}
+	// Under the lock: the task may have moved on since crew restack looked at
+	// it, another crew restack may have retargeted its PR since, and the
+	// project may have paused.
+	if st := t.Status(); st != PROpen {
+		return fail("%s is %s now; not retargeting its PR", t.ID(), st)
+	}
+	if t.Get("pr_base") == base {
+		fmt.Printf("%s's PR targets %s already\n", t.ID(), base)
+		return nil
+	}
 	// The PR targets another branch again (retargetReason), after crew had
 	// already pointed it at this base: someone or GitHub moved it back.
 	if !again && t.Get("retarget_sent") == base {
 		return fail("crew already retargeted %s's PR to %s, and it has moved since; retarget it again with --again", t.ID(), base)
-	}
-	if err := c.lock(); err != nil {
-		return err
-	}
-	// Again under the lock: the task may have moved on since crew restack
-	// looked at it, and the project may have paused.
-	if st := t.Status(); st != PROpen {
-		return fail("%s is %s now; not retargeting its PR", t.ID(), st)
 	}
 	if err := refuseIfPaused(p); err != nil {
 		return err
