@@ -1186,7 +1186,7 @@ check "restack starts nothing while the task's worker is busy" '[[ $out == *"is 
 setstate "done" 4242; touch "$HOME/stop-noop"; job=$(crew get 10 worker_job); log=$(section "$F10" "## Log")
 out=$(with_notes "$WT10" crew restack 10 --again 2>&1); st=$?
 check "a restack sends nothing while the worker's process won't close, starts no session beside it, records nothing, and says how to get past it" \
-  '((st == 1)) && [[ $out == *"job $job is still running, so crew sent it nothing: a fresh session started now would work beside it. Stop it in claude agents, then try again"* && $(launches) == "$n" && $(crew get 10 status) == pr-open && $(crew get 10 restack_sent) == "$T9b" && $(section "$F10" "## Log") == "$log" ]]'
+  '((st == 1)) && [[ $out == *"job $job is still running, so crew didn'"'"'t restack 010-season-admin: it would work beside the rebase. Stop it in claude agents, then try again"* && $(launches) == "$n" && $(crew get 10 status) == pr-open && $(crew get 10 restack_sent) == "$T9b" && $(section "$F10" "## Log") == "$log" ]]'
 rm -f "$HOME/stop-noop"; setstate "done" null
 jq 'map(.state="working" | .pid=4242 | .status="waiting")' "$HOME/agents.json" >"$HOME/agents-next"
 out=$(with_notes "$WT10" crew restack 10 --again 2>&1); st=$?

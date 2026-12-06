@@ -371,7 +371,7 @@ func TestRestackWaitsForAnOpenWorkerThatWontClose(t *testing.T) {
 	before, state := contents(t, task.Doc), f.branchState(t)
 
 	err := f.restack()
-	if want := "worker w1's process is still open and didn't close. crew tick restacks " + testTask + " once it's closed"; err == nil || err.Error() != want {
+	if want := "job w1 is still running, so crew didn't restack " + testTask + ": it would work beside the rebase. Stop it in claude agents, then try again"; err == nil || err.Error() != want {
 		t.Errorf("restack while the worker won't close = %v, want %q", err, want)
 	}
 	if after := contents(t, task.Doc); after != before {

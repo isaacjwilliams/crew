@@ -569,7 +569,7 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	// take a prompt while crew rewrites its worktree: close it, as a resume
 	// would. The session stays the one on record, for the next round to resume.
 	if job := c.closeSession(as, t.Get("worker_session")); job != "" {
-		return fail("worker %s's process is still open and didn't close. crew tick restacks %s once it's closed", job, t.ID())
+		return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
 	}
 	then, retargetTo := r.afterPush(t, retarget)
 	// Nothing for a session to face means crew made the restack itself.
