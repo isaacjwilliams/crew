@@ -1220,8 +1220,9 @@ func (f testCrew) branchState(t *testing.T) string {
 
 // A retarget with nothing to rebase is crew's own: it points the PR at the
 // task's base with no session, and leaves the branch, the worktree, the PR
-// body and the task's worker as they were. The next hand-over writes the body
-// as recorded.
+// body and the task's worker as they were. Its worker may be busy in the
+// worktree, so crew doesn't even put back a WORKTREE_COPY file missing there.
+// The next hand-over writes the body as recorded.
 func TestRestackRetargetsAPRItself(t *testing.T) {
 	for _, c := range []struct {
 		name, prBase, base string
@@ -1250,6 +1251,10 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 			if c.setUp != nil {
 				c.setUp(t, f, task)
 			}
+			f.setting(t, "WORKTREE_COPY=.env.local")
+			if err := os.WriteFile(filepath.Join(f.repo, ".env.local"), []byte("SECRET=1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			before := f.branchState(t)
 
 			if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
@@ -1271,6 +1276,9 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 			}
 			if after := f.branchState(t); after != before {
 				t.Errorf("the retarget changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+			}
+			if exists(filepath.Join(f.worktree(), ".env.local")) {
+				t.Error("the retarget copied .env.local into the worktree")
 			}
 
 			// A review round takes the task out of pr-open; its hand-over

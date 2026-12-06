@@ -423,9 +423,13 @@ func cmdRestack(c *Crew, args []string) error {
 	if err := t.canRecordStatus(); err != nil {
 		return fail("not restacking %s, since crew can't record that it's working: %v", t.ID(), err)
 	}
-	// On a machine the task moved to, its branch may be on origin only.
-	if _, err := c.ensureWorktree(p, t); err != nil {
-		return err
+	// On a machine the task moved to, its branch may be on origin only, and
+	// its worktree missing: make it. A worktree that's here already is left
+	// as it is, since a retarget goes ahead while its worker is busy in it.
+	if wt := p.taskWorktree(t); t.Worktree() != wt || !isDir(wt) {
+		if _, err := c.ensureWorktree(p, t); err != nil {
+			return err
+		}
 	}
 	if !gitOK(repo, "fetch", "--quiet", "origin") {
 		warn("git fetch failed; using local refs")
