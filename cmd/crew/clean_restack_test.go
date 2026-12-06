@@ -341,6 +341,42 @@ func TestRestackOfATaskMovedWhileItWaitedForTheLockWaits(t *testing.T) {
 	}
 }
 
+func TestRestackSentWhileItWaitedForTheLockIsNotSentAgain(t *testing.T) {
+	f, task, body := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	repo := gitRepo{t, f.repo}
+	repo.git("fetch", "-q", "origin")
+	onto := repo.git("rev-parse", "origin/"+parentBranch)
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := f.branchState(t)
+	other, err := flock(f.path(".crew.lock"), 0, time.Sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fakes.onSleep = func(time.Duration) {
+		if err := task.Set("restack_sent", onto); err != nil {
+			t.Fatal(err)
+		}
+		other.Close()
+	}
+
+	err = f.sendRebase(p, f.branches("p"), task, f.parent(), "", false)
+	f.unlock()
+	if want := testTask + "'s worker was already asked to restack onto " + cut(onto, 12); err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("restack sent while it waited = %v, want it to say %q", err, want)
+	}
+	if after := f.branchState(t); after != state {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, state)
+	}
+	if pr := f.fakes.gh.PRs[0]; pr.Base != parentBranch || pr.Body != body {
+		t.Errorf("the PR targets %s with the body\n%s\nwant %s and the body the hand-over wrote", pr.Base, pr.Body, parentBranch)
+	}
+}
+
 // An idle worker whose process is still open could take a prompt while crew
 // rewrites its worktree: crew closes it first, and restacks with no session. One
 // that won't close keeps the restack waiting, with nothing changed.
