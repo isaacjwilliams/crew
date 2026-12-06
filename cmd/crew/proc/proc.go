@@ -1,4 +1,5 @@
-// Package proc finds and ends the processes crew's sessions leave running.
+// Package proc finds and ends the processes crew's sessions leave running. It
+// says nothing itself: it returns what it found, and its caller reports it.
 package proc
 
 import (
@@ -25,6 +26,7 @@ type process struct {
 // below it, such as a dev server a worker started in a background shell:
 // stopping the worker leaves those running. It lists the machine's processes
 // once, for all the directories, and leaves out a directory that doesn't exist.
+// The map is keyed by the directory as passed.
 func WorkingIn(dirs ...string) (map[string][]int, error) {
 	procs, err := processes()
 	if err != nil {
