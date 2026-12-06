@@ -318,9 +318,9 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 		}
 		if openCount(t) == asked {
 			sent := send.sent
-			// A restack session moves the task off pr-open, so a task still
-			// pr-open was restacked by crew itself.
-			if send.itself != "" && t.Status() == PROpen {
+			// A restack that's no longer due once the step is through is one
+			// crew made itself: a session's comes later.
+			if send.itself != "" && idx.restackReason(t, p.Repo()) == "" {
 				sent = send.itself
 			}
 			news.did(p.Name, "%s: %s", id, sent)
@@ -359,8 +359,8 @@ func openCount(t Task) int {
 // workerSend is what crew tick resumes a task's idle worker with: the crew
 // command that sends it, what it is, and what tick says once it's sent. A nudge
 // can ask the lead instead of resuming the worker, and asked is what tick says
-// then. A restack crew makes itself leaves the task pr-open, and itself is what
-// tick says then.
+// then. A restack crew makes itself is done once the step is through, and
+// itself is what tick says then.
 type workerSend struct{ command, what, sent, asked, itself string }
 
 // tickRetarget points a task's PR at its base when crew sync saw it target
