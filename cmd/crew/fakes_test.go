@@ -499,7 +499,7 @@ type fakeGH struct {
 	Reviews  []fakeComment // the reviews on every PR
 	Inline   []fakeComment // the inline review comments on every PR
 	Down     bool          // GitHub can't be reached
-	NoEdits  bool          // gh pr edit fails, as for an account that can't edit the PR
+	NoEdits  bool          // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -549,8 +549,8 @@ type fakePR struct {
 	Repo           string
 	State          string // OPEN, MERGED or CLOSED
 	Draft          bool
-	ReviewDecision string // APPROVED, CHANGES_REQUESTED, …
-	Base           string
+	ReviewDecision string   // APPROVED, CHANGES_REQUESTED, …
+	Base           string   // as the last `gh pr edit --base` set it
 	Mergeable      string   // MERGEABLE, CONFLICTING or UNKNOWN
 	Body           string   // as the last `gh pr edit --body-file -` wrote it
 	Head           string   // the head commit's SHA
@@ -564,6 +564,9 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
 	edit, editing := match(args, "pr", "edit", "*", "--body-file", "-")
+	if retarget, ok := match(args, "pr", "edit", "*", "--base", "*"); ok {
+		edit, editing = retarget, true
+	}
 	if !list && !viewing && !editing {
 		return false, nil
 	}
@@ -582,6 +585,10 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 			if g.NoEdits {
 				fmt.Fprintln(stderr, "GraphQL: Resource not accessible by integration (updatePullRequest)")
 				return true, fakeExit(1)
+			}
+			if len(edit) == 2 { // --base
+				g.PRs[i].Base = edit[1]
+				return true, nil
 			}
 			body, err := io.ReadAll(stdin)
 			g.PRs[i].Body = string(body)

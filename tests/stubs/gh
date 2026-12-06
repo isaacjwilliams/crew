@@ -34,6 +34,8 @@
 # A PR is a draft while $HOME/gh-pr-draft exists. `pr view --json state,…` fails, as when GitHub
 # can't be reached, while $HOME/gh-pr-view-fails exists.
 # `pr edit <url> --body-file -` writes PR #<n>'s body to $HOME/gh-pr-body-<n>, and `pr view` shows it.
+# `pr edit <url> --base <branch>` writes PR #<n>'s base to $HOME/gh-pr-base-<n>, or fails, as for an
+# account that can't edit the PR, while $HOME/gh-pr-retarget-fails exists.
 echo "gh $*" >>"$HOME/gh-calls.log"
 for a in "$@"; do [[ $a == body=* ]] && printf '%s' "${a#body=}" >"$HOME/gh-last-body"; done
 isaac='"user":{"login":"isaac","type":"User"},"author_association":"OWNER"'
@@ -91,6 +93,9 @@ case "$*" in
     done ;;
   "pr list"*) [[ -e $HOME/gh-no-pr ]] || echo "https://github.com/isaac/webapp/pull/12" ;;
   "pr edit "*" --body-file -") cat >"$HOME/gh-pr-body-${3##*/}" ;;
+  "pr edit "*" --base "*)
+    [[ -e $HOME/gh-pr-retarget-fails ]] && { echo "GraphQL: Resource not accessible by integration (updatePullRequest)" >&2; exit 1; }
+    echo "$5" >"$HOME/gh-pr-base-${3##*/}" ;;
   "pr view"*)
     [[ -x $HOME/gh-pr-view-hook ]] && "$HOME/gh-pr-view-hook" "$@"
     [[ -e $HOME/gh-pr-view-fails ]] && exit 1

@@ -452,8 +452,6 @@ check "a fresh worker's prompt for review rounds and the implementer's exception
   "grep -qF 'Goal, Acceptance criteria, Out of scope and Decisions: you judge the rounds against them' <<<\"\$SRC\" && grep -qF 'and the Goal, Acceptance criteria, Out of scope and Decisions it judges them against' $A/implementer.md"
 check "implementer records the new base only after pushing the restack" \
   "awk '/^## Workflow: restack/ {w=1} w && /crew force-push/ && !p {p=NR} w && /crew set <task> base/ && !b {b=NR} END {exit !(p && b && p < b)}' $A/implementer.md"
-check "a retarget note is one the implementer's restack workflow knows: gh pr edit alone, and nothing to rebase" \
-  "grep -qF 'note := fmt.Sprintf(\"Retarget (%s): ' <<<\"\$SRC\" && grep -qF 'Run \`gh pr edit --base %s\`, then follow your restack workflow.' <<<\"\$SRC\" && grep -q 'A retarget note, one that starts \"Retarget\", has nothing to rebase or push: run the .gh pr edit --base. command it gives' $A/implementer.md"
 check "a restack note's retarget comes after the push, as the implementer runs it" \
   "grep -qF 'not your base: after pushing, run \`gh pr edit --base %s\`.' <<<\"\$SRC\" && grep -q 'If the note asks you to retarget your PR (.gh pr edit --base.) or to record a new base (.crew set <task> base.), run what it gives, only after the push' $A/implementer.md"
 check "lead restacks with crew restack and never edits base or depends_on to force a dispatch" \

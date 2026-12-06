@@ -2,8 +2,8 @@ package main
 
 // Commands that act on a task's worker session: crew followup resumes it,
 // crew attach opens it in this terminal, crew restack starts a fresh one with a
-// rebase or a retarget to run, and crew nudge resumes it when its turn ended
-// mid-task.
+// rebase to run (or retargets a PR itself), and crew nudge resumes it when its
+// turn ended mid-task.
 
 import (
 	"fmt"
@@ -353,20 +353,23 @@ func init() {
 		usage:   `crew restack TASK [--again]`,
 		text: `Start a fresh worker on Sonnet to rebase a stacked
 task after its parent moved or merged (bottom of the
-stack first), or to retarget a PR that targets another
-branch than its base; only for a pr-open task;
---again resends a restack the worker already has`,
+stack first), with its PR's retarget if it needs one;
+with nothing to rebase, point a PR that targets another
+branch than its base at its base, with no session;
+only for a pr-open task; --again sends a rebase, or
+makes a retarget, crew has already sent or made`,
 	})
 }
 
 // crew restack TASK [--again]: has a task's worker rebase its branch after its
-// parent moved or merged, or point its PR at the task's base when GitHub has it
-// targeting another branch, or both. crew only works out what to run; a fresh
-// worker (startRestack) does the rebase, the push and the retarget, and records a
-// new base when it has succeeded, so a failed restack still shows as one that's
-// needed. restack_sent records the commit the last rebase was asked onto, and
-// retarget_sent the base the last retarget asked for, so neither is sent twice
-// unless --again.
+// parent moved or merged, or points its PR at the task's base when GitHub has it
+// targeting another branch, or both. For a rebase, crew only works out what to
+// run; a fresh worker (startRestack) does the rebase, the push and any retarget,
+// and records a new base when it has succeeded, so a failed restack still shows
+// as one that's needed. A retarget with nothing to rebase crew makes itself
+// (retarget). restack_sent records the commit the last rebase was asked onto,
+// and retarget_sent the base the last retarget asked or made for, so neither is
+// sent or made twice unless --again.
 //
 // A restack waits until the task is pr-open, as crew tick's does. Before its
 // first hand-over, the task's own worker moves it (refuseOffBase).
@@ -440,7 +443,7 @@ func cmdRestack(c *Crew, args []string) error {
 	// state. Otherwise it goes in the rebase note, and waits with it.
 	retarget := idx.retargetReason(t, repo)
 	if retarget != "" && idx.onBase(t, repo) {
-		return c.sendRetarget(p, t, retarget, again)
+		return c.retarget(p, t, retarget, again)
 	}
 	if stacked {
 		return c.sendRebase(p, idx, t, parent, retarget, again)
@@ -451,16 +454,40 @@ func cmdRestack(c *Crew, args []string) error {
 	return fail("%s's branch doesn't start on %s (base_sha %s isn't on it), so its PR would bring other commits there. crew restack rebases only stacked tasks; tell its worker what to do with 'crew followup %s --note'", t.ID(), t.Base(), cut(t.Get("base_sha"), 12), t.ID())
 }
 
-// sendRetarget has a fresh worker point its PR at the task's base, with
-// nothing to rebase. retarget_sent is that base, not the PR's: moving the task
-// to yet another branch is a new retarget, to be sent.
-func (c *Crew) sendRetarget(p *Project, t Task, reason string, again bool) error {
+// retarget points the task's PR at its base, with nothing to rebase. crew does
+// it itself, with no session: it changes no branch and no worktree, so it waits
+// for no worker, and the worker stays the one on record, whose session the next
+// round resumes. It records the base as retarget_sent, and as pr_base, since
+// that's GitHub's base now. When GitHub refuses the edit, or can't be reached,
+// it records nothing, so the retarget is still due and crew tick tries again.
+// retarget_sent is the task's base, not the PR's: moving the task to yet
+// another branch is a new retarget.
+func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	base := t.Base()
 	if !again && t.Get("retarget_sent") == base {
-		return fail("%s's worker was already asked to retarget its PR to %s; check its questions (crew show) and log, or send it again with --again", t.ID(), base)
+		return fail("crew already retargeted %s's PR to %s, and it has moved since; retarget it again with --again", t.ID(), base)
 	}
-	note := fmt.Sprintf("Retarget (%s): your PR belongs on your base, %s, and there's nothing to rebase. Run `gh pr edit --base %s`, then follow your restack workflow.", reason, base, base)
-	return c.startRestack(p, t, note, "", base)
+	if err := c.lock(); err != nil {
+		return err
+	}
+	// Again under the lock: the task may have moved on since crew restack
+	// looked at it, and the project may have paused.
+	if st := t.Status(); st != PROpen {
+		return fail("%s is %s now; not retargeting its PR", t.ID(), st)
+	}
+	if err := refuseIfPaused(p); err != nil {
+		return err
+	}
+	if err := p.retargetPR(t.PR(), base); err != nil {
+		return fail("couldn't retarget %s's PR to %s: %v", t.ID(), base, err)
+	}
+	t.Set("retarget_sent", base)
+	t.Set("pr_base", base)
+	t.Touch()
+	t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
+	c.commit("retarget " + p.Name + "/" + t.ID())
+	fmt.Printf("%s's PR targets %s now\n", t.ID(), base)
+	return nil
 }
 
 // sendRebase has a fresh worker rebase a stacked task's branch onto its
@@ -490,7 +517,7 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 }
 
 // restackModel is the model a restack runs on, whatever the task's own: a
-// rebase or a retarget, with the exact commands to run, needs no more.
+// rebase, with the exact commands to run, needs no more.
 const restackModel = "sonnet"
 
 // pickUpPrompt opens a fresh worker's first message, before its input: the
@@ -532,8 +559,8 @@ func (c *Crew) launchRestack(p *Project) (launcher, error) {
 	return l, nil
 }
 
-// startRestack starts a fresh session on restackModel to run note, a rebase or
-// a retarget, and makes it the task's worker. Resuming the worker's own
+// startRestack starts a fresh session on restackModel to run note, a rebase
+// and any retarget that goes with it, and makes it the task's worker. Resuming the worker's own
 // conversation would cost far more than the restack does, since it's long: a
 // median of 491k weighted tokens, measured on workers' restacks in November
 // 2026.

@@ -188,3 +188,60 @@ func TestStandDownStopsNoSessionWhileClaudeCantListThem(t *testing.T) {
 		})
 	}
 }
+
+// tick has crew restack retarget a pr-open task's PR whatever its worker is
+// doing, since a retarget changes nothing the worker works in. It holds one
+// back, saying why, while the task isn't pr-open or the project is paused, and
+// leaves alone one crew has already made.
+func TestTickRetargetsAPRWhateverItsWorkerIsDoing(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status Status
+		paused bool
+		sent   string
+		ran    bool
+		held   string
+	}{
+		{name: "pr-open", status: PROpen, ran: true},
+		{name: "in a review round", status: AddressingFeedback, held: "001-task: retarget (PR targets agent/old, not main) waits until the task is pr-open; it's addressing-feedback"},
+		{name: "paused", status: PROpen, paused: true, held: "001-task: retarget (PR targets agent/old, not main) waits: p is paused"},
+		{name: "made already", status: PROpen, sent: "main"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, _ := handedOverForRetarget(t, "agent/old")
+			f.workers("working", true)
+			if c.status != PROpen {
+				if err := task.SetStatus(c.status, "test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.sent != "" {
+				if err := task.Set("retarget_sent", c.sent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			steps := recordSteps(t)
+			news := &tickNews{c: f.Crew}
+			f.tickRetarget(p, f.branches("p"), task, c.paused, news)
+
+			var want []string
+			if c.ran {
+				want = []string{"restack " + task.Path}
+			}
+			if got := steps(); !slices.Equal(got, want) {
+				t.Errorf("tick ran the steps %q, want %q", got, want)
+			}
+			var held []string
+			for _, h := range news.held {
+				held = append(held, h.text)
+			}
+			if wantHeld := []string{c.held}; c.held == "" && len(held) != 0 || c.held != "" && !slices.Equal(held, wantHeld) {
+				t.Errorf("tick held back %q, want %q", held, c.held)
+			}
+		})
+	}
+}

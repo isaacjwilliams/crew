@@ -1172,3 +1172,201 @@ func TestBackToWorkerFromAHandedOverTaskIsWorking(t *testing.T) {
 		t.Errorf("backToWorker = %s, %v; want working", got, err)
 	}
 }
+
+// handedOverForRetarget is prTask's task handed over, its PR body written by
+// the hand-over, then left with its PR on prBase, a branch other than the one
+// it belongs on, as crew sync last read it. It gives back the body the
+// hand-over wrote.
+func handedOverForRetarget(t *testing.T, prBase string) (testCrew, Task, string) {
+	t.Helper()
+	f, task, sha := prTask(t)
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n\n## Risk\nMedium: read the paging.\n")}); err != nil {
+		t.Fatal(err)
+	}
+	recordAllEvidence(t, f, sha, "go test ./...: ok")
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over: %v", err)
+	}
+	f.unlock()
+	body := f.fakes.gh.PRs[0].Body
+	if !strings.Contains(body, "Adds paging.") || !strings.Contains(body, "## Evidence") {
+		t.Fatalf("the hand-over wrote the PR body\n%s\nwant the recorded part and the Evidence list", body)
+	}
+	f.fakes.gh.PRs[0].Base = prBase
+	for k, v := range map[string]string{"pr_base": prBase, "base_sha": gitRepo{t, f.repo}.git("rev-parse", "origin/main"), "pr_state": "open"} {
+		if err := task.Set(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f, task, body
+}
+
+// branchState is everything a retarget must leave as it was: the task's
+// branch here and on origin, and what its worktree holds, uncommitted changes
+// included.
+func (f testCrew) branchState(t *testing.T) string {
+	t.Helper()
+	wt := gitRepo{t, f.worktree()}
+	return strings.Join([]string{
+		gitRepo{t, f.repo}.git("rev-parse", "refs/heads/"+testBranch),
+		gitRepo{t, f.origin}.git("rev-parse", "refs/heads/"+testBranch),
+		wt.git("status", "--porcelain"),
+		wt.git("diff", "HEAD"),
+	}, "\n")
+}
+
+// A retarget with nothing to rebase is crew's own: it points the PR at the
+// task's base with no session, and leaves the branch, the worktree, the PR
+// body and the task's worker as they were. The next hand-over writes the body
+// as recorded.
+func TestRestackRetargetsAPRItself(t *testing.T) {
+	for _, c := range []struct {
+		name, base string
+		setUp      func(t *testing.T, f testCrew, task Task)
+	}{
+		{name: "onto the default branch", base: "main"},
+		{name: "onto another task's branch", base: "agent/parent", setUp: func(t *testing.T, f testCrew, task Task) {
+			// The parent's branch is where the task's own work starts.
+			gitRepo{t, f.repo}.git("push", "-q", "origin", "origin/main:refs/heads/agent/parent")
+			reportTask(t, f.Crew, "p", "002-parent", false, "project: p", "status: pr-open", "base: main", "branch: agent/parent")
+			if err := task.Set("base", "agent/parent"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "with uncommitted changes in the worktree", base: "main", setUp: func(t *testing.T, f testCrew, task Task) {
+			for name, text := range map[string]string{"half-done.go": "package a // half done\n", "staged.go": "package a\n"} {
+				if err := os.WriteFile(filepath.Join(f.worktree(), name), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gitRepo{t, f.worktree()}.git("add", "staged.go")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			prBase := "agent/old"
+			if c.base == "agent/parent" {
+				prBase = "main"
+			}
+			f, task, body := handedOverForRetarget(t, prBase)
+			if c.setUp != nil {
+				c.setUp(t, f, task)
+			}
+			before := f.branchState(t)
+
+			if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+				t.Fatalf("restack: %v", err)
+			}
+			f.unlock()
+			if n := len(f.fakes.claude.Launches); n != 0 {
+				t.Errorf("the retarget started %d session(s), want none", n)
+			}
+			pr := f.fakes.gh.PRs[0]
+			if pr.Base != c.base || pr.Body != body {
+				t.Errorf("the PR targets %s with the body\n%s\nwant %s and the body the hand-over wrote:\n%s", pr.Base, pr.Body, c.base, body)
+			}
+			if task.Get("retarget_sent") != c.base || task.Get("pr_base") != c.base {
+				t.Errorf("retarget_sent %q, pr_base %q; want both %s", task.Get("retarget_sent"), task.Get("pr_base"), c.base)
+			}
+			if task.Status() != PROpen || task.WorkerJob() != "w1" || task.Get("worker_session") != "w1-session" {
+				t.Errorf("the task is %s with worker %s (session %s); want pr-open with w1 (w1-session)", task.Status(), task.WorkerJob(), task.Get("worker_session"))
+			}
+			if after := f.branchState(t); after != before {
+				t.Errorf("the retarget changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+			}
+
+			// A review round takes the task out of pr-open; its hand-over
+			// writes the body as recorded, Evidence list and all.
+			pr.Body = ""
+			f.fakes.gh.PRs[0] = pr
+			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+				t.Fatalf("hand-over after the retarget: %v", err)
+			}
+			f.unlock()
+			if got := f.fakes.gh.PRs[0].Body; got != body {
+				t.Errorf("the next hand-over wrote the PR body\n%s\nwant\n%s", got, body)
+			}
+		})
+	}
+}
+
+// After a retarget crew made, the worker's next round resumes the worker's own
+// session, as it would had there been no retarget.
+func TestARoundAfterARetargetResumesTheWorker(t *testing.T) {
+	f, task, _ := handedOverForRetarget(t, "agent/old")
+	f.resumable(t, task)
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	f.unlock()
+	if err := task.Set("review_rounds", "1"); err != nil {
+		t.Fatal(err)
+	}
+	f.workers("done", false)
+	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
+		t.Fatalf("followup: %v", err)
+	}
+	if got := f.lastLaunch(t); !slices.Equal(got[:3], []string{"--resume", "w1-session", "--bg"}) {
+		t.Errorf("claude ran with %q, want a resume of w1-session", got)
+	}
+}
+
+// A retarget GitHub refuses records nothing, so it's still due, and goes
+// through once GitHub takes it.
+func TestRestackRecordsNoRetargetGitHubRefused(t *testing.T) {
+	f, task, body := handedOverForRetarget(t, "agent/old")
+	before := contents(t, task.Doc)
+	f.fakes.gh.NoEdits = true
+
+	err := cmdRestack(f.Crew, []string{testTask})
+	f.unlock()
+	want := "couldn't retarget 001-task's PR to main: GraphQL: Resource not accessible by integration (updatePullRequest)"
+	if err == nil || err.Error() != want {
+		t.Errorf("restack when gh pr edit fails = %v, want %q", err, want)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("the refused retarget changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+	if got := f.branches("p").retargetReason(task, f.repo); got != "PR targets agent/old, not main" {
+		t.Errorf("after the refusal, retargetReason = %q; want the retarget still due", got)
+	}
+
+	f.fakes.gh.NoEdits = false
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack once GitHub takes it: %v", err)
+	}
+	f.unlock()
+	if pr := f.fakes.gh.PRs[0]; pr.Base != "main" || pr.Body != body || len(f.fakes.claude.Launches) != 0 {
+		t.Errorf("the PR targets %s with the body\n%s\nand %d session(s) started; want main, the body as written, and none", pr.Base, pr.Body, len(f.fakes.claude.Launches))
+	}
+}
+
+// A retarget crew made isn't made again while it stands, unless --again: GitHub
+// having the PR elsewhere since is someone's choice.
+func TestRestackRetargetsOnceUnlessAgain(t *testing.T) {
+	f, task, _ := handedOverForRetarget(t, "agent/old")
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	f.unlock()
+	f.fakes.gh.PRs[0].Base = "agent/old"
+	if err := task.Set("pr_base", "agent/old"); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdRestack(f.Crew, []string{testTask})
+	if want := "crew already retargeted 001-task's PR to main, and it has moved since; retarget it again with --again"; err == nil || err.Error() != want {
+		t.Errorf("a second restack = %v, want %q", err, want)
+	}
+	if err := cmdRestack(f.Crew, []string{testTask, "--again"}); err != nil {
+		t.Fatalf("restack --again: %v", err)
+	}
+	f.unlock()
+	if base := f.fakes.gh.PRs[0].Base; base != "main" {
+		t.Errorf("after --again the PR targets %s, want main", base)
+	}
+}
