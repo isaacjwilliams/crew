@@ -59,6 +59,32 @@ func TestForcePushWithoutASHAPushesANewBranch(t *testing.T) {
 	}
 }
 
+// forcePush moves origin's branch to the commit it's given, which needn't be
+// the branch here: the branch stays where it was.
+func TestForcePushPushesTheCommitItsGiven(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	wt := gitRepo{t, f.worktree()}
+	seen := wt.git("rev-parse", "origin/"+testBranch)
+	tip := wt.commit("work", "a.txt", "one")
+	wt.git("switch", "-q", "--detach")
+	rebased := wt.amend("a.txt", "two")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.forcePush(p, task, rebased, seen); err != nil {
+		t.Fatalf("a push of a commit off the branch: %v", err)
+	}
+	if got := gitOut(t, f.origin, "rev-parse", testBranch); got != rebased {
+		t.Errorf("origin's branch is at %s; want the commit pushed, %s", got, rebased)
+	}
+	if got := wt.git("rev-parse", "refs/heads/"+testBranch); got != tip {
+		t.Errorf("the branch here moved to %s; want it left at %s", got, tip)
+	}
+}
+
 // crew force-push pushes from the task's worktree, so the repo's pre-push
 // hook checks the branch being pushed rather than the main checkout.
 func TestForcePushRunsTheHooksInTheTasksWorktree(t *testing.T) {
