@@ -48,6 +48,8 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if !switchTo(wt, "", tip, "--detach") {
 		return "", fail("can't restack %s: git switch --detach failed in %s", t.ID(), wt)
 	}
+	// back checks the branch out again, where it was.
+	back := func() bool { return switchTo(wt, branch, tip, r.branch) }
 	// No other branch moves with this one, and no commit is squashed, whatever
 	// the user's git config says.
 	var out bytes.Buffer
@@ -55,7 +57,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		// Read the conflicts before the abort clears them.
 		conflicts, _ := git(wt, "diff", "--name-only", "--diff-filter=U")
 		gitOK(wt, "rebase", "--abort")
-		if !switchTo(wt, branch, tip, r.branch) {
+		if !back() {
 			return "", fail("crew's rebase of %s stopped, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)
 		}
 		stopped := "git stopped it: " + strings.TrimSuffix(lastLine(out.String()), ".")
@@ -66,14 +68,14 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	}
 	rebased, err := git(wt, "rev-parse", "HEAD")
 	if err != nil {
-		switchTo(wt, branch, tip, r.branch)
+		back()
 		return "", fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase", t.ID(), wt)
 	}
 	if err := c.forcePush(p, t, rebased, r.lease); err != nil {
 		// Fetch, so that when origin moved, the next round's prompt and the
 		// next try see the branches disagree.
 		gitOK(wt, "fetch", "--quiet", "origin")
-		if !switchTo(wt, branch, tip, r.branch) {
+		if !back() {
 			return "", fail("couldn't push %s's restack (%v), nor check %s out again: run git switch %s in %s", t.ID(), err, r.branch, r.branch, wt)
 		}
 		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), err)
