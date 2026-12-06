@@ -3,9 +3,9 @@ package proc
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,9 +24,10 @@ import (
 //
 //   - Command(name, args...) is an *exec.Cmd that runs name in the group,
 //     working in Dir.
-//   - members(procs, self, known) is which processes are the group's, other than
-//     self and the processes that started it, from procs, a listing of the
-//     machine's processes, and known, the group's processes found before.
+//   - members(procs, self, groups) is which processes are the group's, other
+//     than self and the processes that started it, from procs, a listing of the
+//     machine's processes. groups carries what a Mac's look learns from one
+//     listing to the next (inGroup).
 type Group struct {
 	Name string // unique on this machine, such as crew-call-<task>-<call>
 	Dir  string // the directory its command works in: the task's worktree
@@ -37,24 +38,23 @@ type Group struct {
 // the group. When the processes can't be listed, Running returns an error, never
 // an empty list.
 func (g Group) Running() ([]int, error) {
-	return g.running(nil)
+	return g.running(map[int]bool{})
 }
 
-// running is Running, given the group's processes found before (known), which
-// a Mac's look needs to keep finding what they start once the marked processes
-// have exited.
-func (g Group) running(known []int) ([]int, error) {
+// running is Running, given the group's process groups an earlier look found.
+func (g Group) running(groups map[int]bool) ([]int, error) {
 	procs, err := processes()
 	if err != nil {
 		return nil, err
 	}
-	return g.members(procs, os.Getpid(), known)
+	return g.members(procs, os.Getpid(), groups)
 }
 
 // End sends TERM to the group's processes, then KILL to those still running
 // after grace, and returns those still running after that: almost always none.
 func (g Group) End(grace time.Duration) ([]int, error) {
-	return thisMachine.end(g.running, grace)
+	groups := map[int]bool{}
+	return thisMachine.end(func() ([]int, error) { return g.running(groups) }, grace)
 }
 
 // realDir is Dir with its links resolved, as ps and lsof give a directory on a
@@ -74,20 +74,25 @@ func (g Group) realDir() string {
 const marker = "CREW_CALL"
 
 // inGroup is which of procs a Mac counts as the group's: those with the group's
-// marker, those in a process group with one of them or with one of known (the
-// group's processes found before), and the background processes working in dir
-// (when it isn't "") or below it. known keeps a process group the group's once
-// its marked processes have exited, while the rest of it still runs. This
-// process (self) and the processes that started it are never in the group, even
-// when crew runs inside a call: then their process groups are the call's too,
-// but they aren't.
-func inGroup(procs map[int]process, self int, name, dir string, known []int) []int {
-	groups := map[int]bool{}
-	for pid, p := range procs {
-		if p.pgid > 0 && (p.call == name || slices.Contains(known, pid)) {
-			groups[p.pgid] = true
+// marker, those in one of its process groups, and the background processes
+// working in dir (when it isn't "") or below it. This process (self) and the
+// processes that started it are never in the group, even when crew runs inside
+// a call: then their process groups are the call's too, but they aren't.
+//
+// The group's process groups are those of its marked processes, and those of
+// groups, the ones an earlier look found, that a process in procs is still in.
+// So once a process group's marked processes have exited, it stays the group's
+// until the last of its processes has, and then it's gone for good. inGroup
+// leaves in groups the ones it found.
+func inGroup(procs map[int]process, self int, name, dir string, groups map[int]bool) []int {
+	found := map[int]bool{}
+	for _, p := range procs {
+		if p.pgid > 0 && (p.call == name || groups[p.pgid]) {
+			found[p.pgid] = true
 		}
 	}
+	clear(groups)
+	maps.Copy(groups, found)
 	return pick(procs, lineage(procs, self), func(p process) bool {
 		return p.call == name || groups[p.pgid] || dir != "" && p.worksIn(dir)
 	})
@@ -159,22 +164,22 @@ type machine struct {
 // thisMachine signals and looks at the real processes.
 var thisMachine = machine{signal: signalEach, alive: stillRunning}
 
-// end sends TERM to the group's processes, then KILL to those still running
-// after grace, and returns those still running a second after that. running
-// lists the group's processes, given those it listed the time before (none at
-// first). It's asked afresh each time, so a process started after the TERM gets
+// end sends TERM to the processes running lists, then KILL to those still
+// running after grace, and returns those still running a second after that.
+// running is asked afresh each time, so a process started after the TERM gets
 // the KILL. When running fails, end returns its error.
-func (m machine) end(running func(known []int) ([]int, error), grace time.Duration) ([]int, error) {
-	left, err := running(nil)
+func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int, error) {
+	left, err := running()
 	if err != nil || len(left) == 0 {
 		return left, err
 	}
+	again := func([]int) ([]int, error) { return running() }
 	m.signal(left, syscall.SIGTERM)
-	if left, err = waitFor(running, left, grace); err != nil || len(left) == 0 {
+	if left, err = waitFor(again, left, grace); err != nil || len(left) == 0 {
 		return left, err
 	}
 	m.signal(left, syscall.SIGKILL)
-	return waitFor(running, left, time.Second)
+	return waitFor(again, left, time.Second)
 }
 
 // signalAndWait sends pids sig, waits up to d for them to exit, and returns

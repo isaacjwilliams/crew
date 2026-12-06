@@ -152,6 +152,30 @@ func TestGroupEndedByAnotherProcess(t *testing.T) {
 	}
 }
 
+// The group's command exits on the TERM, and leaves behind a process that
+// cleared its environment, left the worktree and ignores the TERM. On a Mac
+// only the process group they shared still finds it, once the marked command
+// has exited, so End has to carry that process group from look to look.
+func TestGroupEndKillsWhatOutlivesItsMarkedProcesses(t *testing.T) {
+	requireGroups(t)
+	g := Group{Name: groupName("outlives"), Dir: t.TempDir()}
+	pidfile := filepath.Join(t.TempDir(), "pid")
+	cmd := g.Command("sh", "-c", `env -i sh -c 'cd /; trap "" TERM; echo $$ > "$1"; exec sleep 300' sh "$1" & wait`, "sh", pidfile)
+	if out, err := startLogged(cmd); err != nil {
+		t.Fatalf("starting the group: %v: %s", err, out)
+	}
+	t.Cleanup(func() { cmd.Wait() })
+	pid := readPid(t, pidfile)
+	killAtCleanup(t, pid)
+
+	if left, err := g.End(time.Second); err != nil || len(left) > 0 {
+		t.Errorf("End left %v running: %v", left, err)
+	}
+	if !gone(pid) {
+		t.Errorf("%d is still running after End: %s", pid, psLine(pid))
+	}
+}
+
 // The group's command ends its own group from inside it, as crew would if a
 // call ran it. It works in the worktree and, on a Mac, carries the marker. The
 // end leaves it, the sh that started it and everything outside the group
@@ -248,7 +272,7 @@ func (f *fakeMachine) machine() machine {
 func TestEndNamesWhatOutlivesIt(t *testing.T) {
 	var sent []syscall.Signal
 	stubborn := machine{signal: func(_ []int, sig syscall.Signal) { sent = append(sent, sig) }}
-	running := func([]int) ([]int, error) { return []int{42}, nil }
+	running := func() ([]int, error) { return []int{42}, nil }
 	left, err := stubborn.end(running, 0)
 	if !slices.Equal(left, []int{42}) || err != nil {
 		t.Errorf("end = %v, %v; want [42]", left, err)
@@ -263,7 +287,7 @@ func TestEndNamesWhatOutlivesIt(t *testing.T) {
 func TestEndKillsWhatStartedAfterTheTerm(t *testing.T) {
 	f := &fakeMachine{live: map[int]bool{1: true, 3: true}}
 	listings := 0
-	running := func([]int) ([]int, error) {
+	running := func() ([]int, error) {
 		if listings++; listings == 1 {
 			return []int{1}, nil
 		}
@@ -278,30 +302,10 @@ func TestEndKillsWhatStartedAfterTheTerm(t *testing.T) {
 	}
 }
 
-// The look finds 2 through 1 while 1 runs, and after that only when it's told
-// it found 2 before, as a Mac's look keeps 2's process group once the marked 1
-// has exited. 2 ignores the TERM, so it gets the KILL.
-func TestEndTellsTheLookWhatItFoundBefore(t *testing.T) {
-	f := &fakeMachine{live: map[int]bool{1: true, 2: true}, ignoresTERM: map[int]bool{2: true}}
-	running := func(known []int) ([]int, error) {
-		if f.live[1] || slices.Contains(known, 2) {
-			return f.machine().alive([]int{1, 2}), nil
-		}
-		return nil, nil
-	}
-	left, err := f.machine().end(running, 0)
-	if len(left) > 0 || err != nil {
-		t.Errorf("end = %v, %v; want nothing left", left, err)
-	}
-	if want := []string{"terminated [1 2]", "killed [2]"}; !slices.Equal(f.sent, want) {
-		t.Errorf("end sent %q, want %q", f.sent, want)
-	}
-}
-
 func TestEndFailsWhenItCantList(t *testing.T) {
 	unlisted := errors.New("can't list")
 	listings := 0
-	running := func([]int) ([]int, error) {
+	running := func() ([]int, error) {
 		if listings++; listings > 1 {
 			return nil, unlisted
 		}
