@@ -53,7 +53,7 @@ func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Stacked on #11.\n\nAdds paging.\n")}); err != nil {
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
 		t.Fatal(err)
 	}
 	recordAllEvidence(t, f, sha, "go test ./...: ok")
