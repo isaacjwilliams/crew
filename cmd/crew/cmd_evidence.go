@@ -96,7 +96,7 @@ func cmdEvidence(c *Crew, args []string) error {
 	}
 
 	// One publish per project at a time: they share the clone.
-	lock, err := flock(c.path(".crew-evidence-"+t.Project()+".lock"), 2*time.Minute)
+	lock, err := flock(c.path(".crew-evidence-"+t.Project()+".lock"), 2*time.Minute, time.Sleep)
 	if errors.Is(err, errLocked) {
 		return fail("another crew evidence for %s has been running for 2 minutes; try again", t.Project())
 	} else if err != nil {

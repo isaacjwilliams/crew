@@ -108,8 +108,8 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		{pr.Mergeable == mergeableUnknown, stripOnly("GitHub still checking for conflicts")},
 		{pr.CI == ciRunning, stripOnly("CI running")},
 		{reviewsUnread == nil && atoiOr0(t.AutoReviews(s.settings["AUTO_REVIEWS"])) > 0 && len(reviews) == 0, standing("no automated review yet", underWaySign)},
-		// Clears once the branch is where it belongs: a restack or retarget crew
-		// sends the worker, or the parent's PR merging.
+		// Clears once the branch is where it belongs: a restack crew sends the
+		// worker, a retarget crew makes, or the parent's PR merging.
 		{restack != "", standing("needs restack: "+restack, mustMoveSign)},
 		{retarget != "", standing(retarget, mustMoveSign)},
 		{onParent, standing("stacked on "+taskNumber(parent), waitingSign)},

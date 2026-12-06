@@ -33,7 +33,7 @@ This phase waits on the records migration's last release, v0.36.0. Item 7 runs b
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
-| 5 | A clean restack or retarget starts no model session. [The state machine does all of it](worker-state-machine.md#167-and-the-review-plan), as [SM 1](worker-state-machine.md#migration-plan) | 10 | the migration, 22 | to do |
+| 5 | A clean restack or retarget starts no model session. [The state machine does all of it](worker-state-machine.md#167-and-the-review-plan), as [SM 1](worker-state-machine.md#migration-plan). Its retarget half is done: crew retargets a PR with nothing to rebase itself. The clean rebase is left | 10 | the migration, 22 | to do |
 | 7 | Every call to an outside tool has a time limit, no lock is held across the network, and a tick that didn't run shows in `crew status` | 3 | the migration | to do |
 | [SM 3a to 8](worker-state-machine.md#migration-plan) | The machine, built but not yet in use | none | the migration, [SM 2](worker-state-machine.md#migration-plan); for [SM 5](worker-state-machine.md#migration-plan), also 7 | to do |
 | [SM 9a, 9b, 10a and 10b](worker-state-machine.md#migration-plan) | The cutover | none | [SM 3a to 8](worker-state-machine.md#migration-plan) | to do |
@@ -261,7 +261,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 - `step` (`cmd_tick.go`) runs `os.Executable()` with the step's arguments, throws away its output and returns the exit code. It is called at 13 sites in `cmd_tick.go`.
 - Results come back three ways: exit codes 0, 3 and 4 (as `notYet` and `exitNotYet`); a before-and-after comparison of `review_rounds` and the open questions; and the last line of stderr with `crew: ` trimmed off (`splitRefusal`).
-- `forWorker`'s restack branch (`cmd_tick.go`) restates the rules of `cmdRestack`, `sendRetarget` and `sendRebase` (`cmd_followup.go`). Its own comment says "As in crew restack".
+- `forWorker`'s restack branch (`cmd_tick.go`) restates the rules of `cmdRestack`, `sendRetarget` and `sendRebase` (`cmd_followup.go`). Its own comment says "As in crew restack". Since then, `sendRetarget` is gone: crew makes a retarget with nothing to rebase itself, and tick asks for it in a step of its own (`tickRetarget`).
 - "Rounds unsent" (`review_rounds` above `last_round_sent`) is computed in the tick and in `cmd_followup.go`.
 - `operation.go` is the abstraction meant to replace this: a command an in-process caller can run, reporting through `c.warn` and `c.printf`. It covers `followup` and no other command.
 - `cmd_tick_test.go` is 20 lines and has one test. A step's decisions can be tested only through `tests/crew-e2e.sh`.
@@ -316,7 +316,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Where.**
 
-- A retarget is one `gh pr edit --base`. `sendRetarget` (`cmd_followup.go`) has a fresh worker do it.
+- A retarget is one `gh pr edit --base`. `sendRetarget` (`cmd_followup.go`) had a fresh worker do it. Since then, crew makes it itself, with no session (`retarget`, `cmd_followup.go`).
 - A restack is `git rebase --onto <sha> <sha>`, a leased push, and when needed `gh pr edit --base` and `crew set base`. `rebaseFor` computes all of it, and `sendRebase` and `startRestack` then start a worker on `restackModel`, which is `"sonnet"` (`cmd_followup.go`), with the commands in a note. The session loads `implementer.md`.
 - crew already calls `gh` itself for replies, reactions and summaries.
 - A stack k deep restacks one level at a time, each level waiting for the one below to push and for the next 3-minute tick.

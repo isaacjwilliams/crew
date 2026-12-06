@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 func init() {
@@ -47,7 +48,7 @@ func cmdUpgrade(c *Crew, args []string) error {
 	// One upgrade at a time: two would share the marks, and one that gave up
 	// would lift them under the other. Not .crew.lock: upgrade lets go of it
 	// while sessions wrap up.
-	upgrading, err := flock(c.path(".crew-upgrade.lock"), 0)
+	upgrading, err := flock(c.path(".crew-upgrade.lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {
 		return fail("another crew upgrade is running")
 	} else if err != nil {

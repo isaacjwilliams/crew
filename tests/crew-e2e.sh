@@ -1467,9 +1467,9 @@ check "a second tick on the same base commit records nothing, and crew catch-up 
 echo UNKNOWN >"$HOME/gh-pr-mergeable"; B2=$(base_moves)
 out=$(crew tick 2>/dev/null); byhand=$(crew catch-up 13)
 check "while GitHub is still working out whether the PR conflicts, sync records it and crew leaves it alone" '[[ $(crew get 13 mergeable) == unknown && -z $out && $byhand == "nothing to do: GitHub hasn'"'"'t worked out yet whether PR #12 conflicts with main" && $(crew get 13 review_rounds) == $((r + 1)) ]]'
-echo CONFLICTING >"$HOME/gh-pr-mergeable"; echo agent/elsewhere >"$HOME/gh-pr-base-12"; setstate working 4242   # busy, so no retarget goes out
-out=$(crew tick 2>/dev/null); byhand=$(crew catch-up 13)
-check "a PR whose GitHub base isn't the task's base gets no conflict round, only its retarget, which waits for the busy worker" '[[ $(crew get 13 mergeable) == conflicting && $out == "013-tick-routing: restack (PR targets agent/elsewhere, not main) waiting for its worker (working)" && $byhand == "nothing to do: PR #12 targets agent/elsewhere, not the task'"'"'s base main" && $(crew get 13 review_rounds) == $((r + 1)) ]] && ! grep -q "at $B2" "$F13"'
+echo CONFLICTING >"$HOME/gh-pr-mergeable"; echo agent/elsewhere >"$HOME/gh-pr-base-12"; setstate working 4242   # busy, and the retarget goes all the same
+crew sync >/dev/null 2>&1; byhand=$(crew catch-up 13); n=$(launches); out=$(crew tick 2>/dev/null)
+check "a PR whose GitHub base isn't the task's base gets no conflict round, only its retarget, which crew makes while the worker is busy" '[[ $(crew get 13 mergeable) == conflicting && $out == "013-tick-routing: PR retargeted to main (PR targets agent/elsewhere, not main)" && $(cat "$HOME/gh-pr-base-12") == main && $(launches) == "$n" && $byhand == "nothing to do: PR #12 targets agent/elsewhere, not the task'"'"'s base main" && $(crew get 13 review_rounds) == $((r + 1)) ]] && ! grep -q "at $B2" "$F13"'
 crew set 13 base agent/season-model; echo agent/season-model >"$HOME/gh-pr-base-12"
 out=$(crew tick 2>/dev/null); byhand=$(crew catch-up 13)
 check "a stacked task's conflict is left to a restack, by tick and by hand" '[[ $out != *onflict* && $byhand == "nothing to do: 013-tick-routing is stacked on 009-season-model, so its conflicts are a restack'"'"'s (crew restack)" && $(crew get 13 review_rounds) == $((r + 1)) ]] && ! grep -q "at $B2" "$F13"'
@@ -1704,7 +1704,7 @@ crew set 14 status working >/dev/null; record_evidence 14; hand_over 14
 # piece can. 15 restacks onto 14 first, so its branch already holds 16's.
 (cd "$WT15" && git rebase -q --onto "$(tip tick-parent)" "$(crew get 15 base_sha)") && restack_push "$WT15"
 FR=$(crew new "Tick replacement" --branch tick-replacement --on 14); fill "$FR"; crew ready "$FR" >/dev/null
-crew set 15 base agent/tick-replacement; rs15=$(crew get 15 restack_sent)
+crew set 15 base agent/tick-replacement
 echo agent/tick-parent >"$HOME/gh-pr-base-32"
 out=$(crew sync)
 check "sync records the branch each PR targets on GitHub" '[[ $(crew get 15 pr_base) == agent/tick-parent ]]'
@@ -1717,25 +1717,24 @@ out=$(crew sync)
 check "sync reports each PR that targets a branch other than its task's base, stacked or not" \
   '[[ $out == *"015-tick-child: PR targets agent/tick-parent, not agent/tick-replacement (run '"'"'crew restack 015-tick-child'"'"')"* && $out == *"014-tick-parent: PR targets agent/tick-old, not main"* && $out != *"needs a restack"* ]]'
 check "status shows it" '[[ $(crew status) == *"PR targets agent/tick-parent, not agent/tick-replacement"* ]]'
-setstate "done" null; n=$(launches)
-out=$(crew tick)
-check "with nothing to rebase, tick sends a retarget alone, to a stacked task and an unstacked one, each in a fresh worker on Sonnet" \
-  '[[ $out == *"015-tick-child: restack sent to its worker (PR targets agent/tick-parent, not agent/tick-replacement)"* && $out == *"014-tick-parent: restack sent to its worker (PR targets agent/tick-old, not main)"* && $(launches) == $((n + 2)) ]] && restacked 14 && restacked 15'
-p15=$(prompt_of 015-tick-child)
-check "a retarget note asks for gh pr edit --base and no rebase or push, and is recorded apart from restacks" \
-  '[[ $p15 == *"Retarget (PR targets agent/tick-parent, not agent/tick-replacement)"*"\`gh pr edit --base agent/tick-replacement\`"* && $p15 != *"git rebase"* && $p15 != *"git push"* && $(crew get 15 retarget_sent) == agent/tick-replacement && $(crew get 15 restack_sent) == "$rs15" ]]'
-record_evidence 14; hand_over 14; hand_over 15; setstate "done" null
-out=$(crew tick 2>&1)
-check "tick doesn't send the same retarget again when the worker didn't manage it" '[[ -z $out && $(launches) == $((n + 2)) ]]'
-check "and crew restack won't without --again" '[[ $(crew restack 15 2>&1) == *"already asked to retarget its PR to agent/tick-replacement"* && $(launches) == $((n + 2)) ]]'
-setstate "done" null; crew restack 15 --again >/dev/null
-check "a retarget by hand starts a fresh worker on Sonnet too" '[[ $(launches) == $((n + 3)) && $(last_launch) == *"Retarget (PR targets agent/tick-parent"* ]] && restacked 15'
-hand_over 15
-# 14's worker retargeted its PR. 16 moves, and its own PR targets the wrong branch.
-echo main >"$HOME/gh-pr-base-31"; echo main >"$HOME/gh-pr-base-33"; work "$(crew get "$FR" worktree)" r1.txt
+# GitHub refuses two ticks' retargets; the next tick makes them.
+setstate working 4242; n=$(launches)
+touch "$HOME/gh-pr-retarget-fails"; crew tick >/dev/null 2>&1; out=$(crew tick 2>/dev/null)
+check "each tick tries again a retarget GitHub keeps refusing, saying why" \
+  '[[ $out == *"015-tick-child: couldn'"'"'t retarget 015-tick-child'"'"'s PR to agent/tick-replacement: GraphQL: Resource not accessible by integration (updatePullRequest); the next tick tries again"* && $out == *"014-tick-parent: couldn'"'"'t retarget"* && $(cat "$HOME/gh-pr-base-32") == agent/tick-parent && $(launches) == "$n" ]]'
+rm "$HOME/gh-pr-retarget-fails"; out=$(crew tick 2>/dev/null)
+check "with nothing to rebase, the next tick retargets the PRs itself, of a stacked task and an unstacked one, with no session and while their workers are busy" \
+  '[[ $out == *"015-tick-child: PR retargeted to agent/tick-replacement (PR targets agent/tick-parent, not agent/tick-replacement)"* && $out == *"014-tick-parent: PR retargeted to main (PR targets agent/tick-old, not main)"* && $(launches) == "$n" && $(cat "$HOME/gh-pr-base-32") == agent/tick-replacement && $(cat "$HOME/gh-pr-base-31") == main ]]'
+echo agent/tick-parent >"$HOME/gh-pr-base-32"; crew sync >/dev/null 2>&1; out=$(crew tick 2>&1)
+check "a PR moved back on GitHub after crew retargeted it is left alone by tick" '[[ $out != *015-tick-child* && $(cat "$HOME/gh-pr-base-32") == agent/tick-parent ]]'
+check "and crew restack won't without --again" '[[ $(crew restack 15 2>&1) == *"crew has already retargeted 015-tick-child'"'"'s PR to agent/tick-replacement, or asked its worker to, yet it targets agent/tick-parent; retarget it again with --again"* ]]'
+crew restack 15 --again >/dev/null
+check "a retarget by hand starts no session either" '[[ $(launches) == "$n" && $(cat "$HOME/gh-pr-base-32") == agent/tick-replacement ]]'
+# 16 moves, its own PR targets the wrong branch, and 15's is back on its old one.
+echo main >"$HOME/gh-pr-base-33"; echo agent/tick-parent >"$HOME/gh-pr-base-32"; work "$(crew get "$FR" worktree)" r1.txt
 setstate "done" null; out=$(crew tick)
 check "a parent whose PR targets the wrong branch doesn't hold back its child's rebase" \
-  '[[ $out == *"016-tick-replacement: restack sent to its worker (PR targets main, not agent/tick-parent)"* && $out == *"015-tick-child: restack sent to its worker (016-tick-replacement moved)"* && $out != *014-tick-parent* ]]'
+  '[[ $out == *"016-tick-replacement: PR retargeted to agent/tick-parent (PR targets main, not agent/tick-parent)"* && $out == *"015-tick-child: restack sent to its worker (016-tick-replacement moved)"* && $out != *014-tick-parent* ]]'
 p15=$(prompt_of 015-tick-child)
 check "a rebase note asks for the retarget still due, after the push" \
   '[[ $p15 == *"git rebase --onto $(tip tick-replacement) "*"Your PR targets agent/tick-parent, not your base: after pushing, run \`gh pr edit --base agent/tick-replacement\`."* ]]'
@@ -1829,7 +1828,7 @@ check "sync fetches a new base that a PR doesn't target yet, for a task that isn
 (cd "$SB/other-clone" && git push -q origin origin/main~1:refs/heads/release/old)
 crew set "$FB" base release/old; crew sync >/dev/null; setstate "done" null; n=$(resumes)
 out=$(crew tick 2>&1)
-check "tick sends no retarget alone to an unstacked task whose branch doesn't start on its new base" '[[ $out != *"$(basename "$FB" .md): restack sent"* && $(resumes) == "$n" ]]'
+check "tick makes no retarget alone for an unstacked task whose branch doesn't start on its new base" '[[ $out != *"$(basename "$FB" .md): PR retargeted"* && $out != *"$(basename "$FB" .md): restack sent"* && $(cat "$HOME/gh-pr-base-34") == main && $(resumes) == "$n" ]]'
 out=$(crew restack "$FB" 2>&1); st=$?
 check "and crew restack refuses it, saying why" '((st == 1)) && [[ $out == *"branch doesn'"'"'t start on release/old"*"crew followup $(basename "$FB" .md) --note"* && $(resumes) == "$n" ]]'
 rm -f "$HOME/gh-pr-base-34"; crew set "$FB" status abandoned >/dev/null
@@ -3410,7 +3409,7 @@ as_worker set "$PI" status needs-input
 out=$(<"$HOME/news-heard")
 for heard in "merged; worktree cleaned up" "review round 1 recorded" "comment(s) from collaborators, for you" "recorded: red on" \
   " CI rounds the branch caused, for you" "recorded: conflicts with main" "a fresh worker picks it up" "round 1 sent to its worker" \
-  "restack sent to its worker (014-tick-parent moved)" "restack sent to its worker (PR targets agent/tick-old, not main)" "waiting on you (1 open question(s))" \
+  "restack sent to its worker (014-tick-parent moved)" "PR retargeted to main (PR targets agent/tick-old, not main)" "waiting on you (1 open question(s))" \
   "dispatched for goal" "goal $G: input sent to its goal lead" "goal $G: done, every task finished" "$TPI: its worker carries on after the pause" \
   "nudged it" "can't be nudged, for the lead" "$TPI: handed over (pr-open)" "$TPI: status → needs-input"; do
   check "a lead hears what crew did since its previous prompt: $heard" '[[ $out == *"$NL- "????-??-??" "??:??" "*$heard* ]]'
