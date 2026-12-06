@@ -1410,8 +1410,8 @@ func TestRestackRetargetsOnceUnlessAgain(t *testing.T) {
 }
 
 // Two crew restacks, a tick's and one run by hand say, can both find a
-// retarget due before either takes the lock. The second finds it made under
-// the lock and leaves the PR alone.
+// retarget due before either takes the lock. The second waits for the lock
+// while the first makes it, then finds it made and leaves the PR alone.
 func TestRetargetMadeMeanwhileIsLeftAlone(t *testing.T) {
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	p, err := f.loadProject("p")
@@ -1419,12 +1419,24 @@ func TestRetargetMadeMeanwhileIsLeftAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	reason := f.branches("p").retargetReason(task, p.Repo())
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
-		t.Fatalf("restack: %v", err)
+	first, err := flock(f.path(".crew.lock"), 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	f.unlock()
-	f.fakes.gh.NoEdits = true
-	if err := f.retarget(p, task, reason, false); err != nil {
+	f.fakes.gh.NoEdits = true // a second edit fails the test
+	second := make(chan error)
+	go func() { second <- f.retarget(p, task, reason, false) }()
+	time.Sleep(200 * time.Millisecond) // the second restack is waiting for the lock
+
+	// The first restack retargets the PR, then lets go of the lock.
+	f.fakes.gh.PRs[0].Base = "main"
+	for k, v := range map[string]string{"retarget_sent": "main", "pr_base": "main"} {
+		if err := task.Set(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first.Close()
+	if err := <-second; err != nil {
 		t.Errorf("the second retarget = %v, want it to leave the PR alone", err)
 	}
 	f.unlock()
