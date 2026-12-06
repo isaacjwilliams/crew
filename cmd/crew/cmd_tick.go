@@ -318,6 +318,8 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 		}
 		if openCount(t) == asked {
 			sent := send.sent
+			// A restack session moves the task off pr-open, so a task still
+			// pr-open was restacked by crew itself.
 			if send.itself != "" && t.Status() == PROpen {
 				sent = send.itself
 			}
