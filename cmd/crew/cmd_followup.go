@@ -542,14 +542,17 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		return err
 	}
 	// Under the lock: the task may have moved on since crew restack looked at
-	// it, or moved to another base, another crew restack may have sent this
-	// rebase since, the project may have paused, and a command that held the
-	// lock may have resumed the worker.
+	// it, or moved to another base or branch, another crew restack may have
+	// sent this rebase since, the project may have paused, and a command that
+	// held the lock may have resumed the worker.
 	if st := t.Status(); st != PROpen {
 		return fail("%s is %s now; not restacking it", t.ID(), st)
 	}
 	if base := t.Base(); base != parent.Branch() {
 		return fail("%s's base is %s now, not %s's branch; not restacking it onto %s", t.ID(), base, pid, cut(r.onto, 12))
+	}
+	if b := t.Branch(); b != r.branch {
+		return fail("%s's branch is %s now, not %s; not restacking it onto %s", t.ID(), b, r.branch, cut(r.onto, 12))
 	}
 	if !again && t.Get("restack_sent") == r.onto {
 		return fail("%s's worker was already asked to restack onto %s; check its questions (crew show) and log, or send it again with --again", t.ID(), cut(r.onto, 12))

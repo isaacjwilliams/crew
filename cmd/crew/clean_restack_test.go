@@ -301,43 +301,55 @@ func TestRestackWaitsForAWorkerResumedWhileItWaitedForTheLock(t *testing.T) {
 	}
 }
 
-// A task moved to another base while a restack waits for the lock isn't
-// restacked onto its old parent: crew leaves its base, branch and PR as they
-// are, for the next tick to restack it on the new base.
+// A task moved to another base or branch while a restack waits for the lock
+// isn't restacked by the plan crew made before: crew leaves its branches and
+// PR as they are, for the next tick to restack it as it is now.
 func TestRestackOfATaskMovedWhileItWaitedForTheLockWaits(t *testing.T) {
-	f, task, body := handedOverOnAParent(t)
-	f.workers("done", false)
-	parentMoves[0].move(t, f)
-	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
-	p, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	state := f.branchState(t)
-	other, err := flock(f.path(".crew.lock"), 0, time.Sleep)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.fakes.onSleep = func(time.Duration) {
-		if err := task.Set("base", "main"); err != nil {
-			t.Fatal(err)
-		}
-		other.Close()
-	}
+	const renamed = "agent/renamed"
+	for _, c := range []struct {
+		name, key, value, want string
+	}{
+		{"onto another base", "base", "main", testTask + "'s base is main now, not " + parentTask + "'s branch; not restacking it onto "},
+		{"to another branch at the same commit", "branch", renamed, testTask + "'s branch is " + renamed + " now, not " + testBranch + "; not restacking it onto "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, body := handedOverOnAParent(t)
+			f.workers("done", false)
+			parentMoves[0].move(t, f)
+			repo := gitRepo{t, f.repo}
+			repo.git("push", "-q", "origin", testBranch+":refs/heads/"+renamed)
+			repo.git("fetch", "-q", "origin")
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, other := f.branchState(t), gitRepo{t, f.origin}.git("rev-parse", renamed)
+			lock, err := flock(f.path(".crew.lock"), 0, time.Sleep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.fakes.onSleep = func(time.Duration) {
+				if err := task.Set(c.key, c.value); err != nil {
+					t.Fatal(err)
+				}
+				lock.Close()
+			}
 
-	err = f.sendRebase(p, f.branches("p"), task, f.parent(), "", false)
-	f.unlock()
-	if want := testTask + "'s base is main now, not " + parentTask + "'s branch; not restacking it onto "; err == nil || !strings.HasPrefix(err.Error(), want) {
-		t.Errorf("restack of a task moved while it waited = %v, want it to say %q", err, want)
-	}
-	if base := task.Base(); base != "main" {
-		t.Errorf("the task's base is %s, want main, where it was moved", base)
-	}
-	if after := f.branchState(t); after != state {
-		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, state)
-	}
-	if pr := f.fakes.gh.PRs[0]; pr.Base != parentBranch || pr.Body != body {
-		t.Errorf("the PR targets %s with the body\n%s\nwant %s and the body the hand-over wrote", pr.Base, pr.Body, parentBranch)
+			err = f.sendRebase(p, f.branches("p"), task, f.parent(), "", false)
+			f.unlock()
+			if err == nil || !strings.HasPrefix(err.Error(), c.want) {
+				t.Errorf("restack of a task moved while it waited = %v, want it to say %q", err, c.want)
+			}
+			if after := f.branchState(t); after != state {
+				t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, state)
+			}
+			if after := (gitRepo{t, f.origin}).git("rev-parse", renamed); after != other {
+				t.Errorf("the restack moved origin's %s to %s, from %s", renamed, after, other)
+			}
+			if pr := f.fakes.gh.PRs[0]; pr.Base != parentBranch || pr.Body != body {
+				t.Errorf("the PR targets %s with the body\n%s\nwant %s and the body the hand-over wrote", pr.Base, pr.Body, parentBranch)
+			}
+		})
 	}
 }
 
