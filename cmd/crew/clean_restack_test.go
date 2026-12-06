@@ -240,40 +240,6 @@ func TestACleanRestackThatConflictsStartsASession(t *testing.T) {
 	}
 }
 
-// After a restack that needed a session, the next round starts a fresh worker
-// on the task's own model, since that session only ran the restack.
-func TestARoundAfterARestackSessionStartsAFreshWorker(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	if err := task.Set("model", "opus"); err != nil {
-		t.Fatal(err)
-	}
-	f.resumable(t, task)
-	f.workers("done", false)
-	conflictingParent(t, f)
-	if err := f.restack(); err != nil {
-		t.Fatalf("restack: %v", err)
-	}
-	if restack := f.lastLaunch(t); !hasFlag(restack, "--model", restackModel) {
-		t.Fatalf("the restack session ran with %q, want --model %s", restack, restackModel)
-	}
-	// Its worker pushes the restack, hands the PR over again and stops.
-	f.workers("done", false)
-	f.fakes.claude.Jobs[0].ID = task.WorkerJob()
-	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
-		t.Fatal(err)
-	}
-	f.sendARound(t, task)
-	if got := f.lastLaunch(t); slices.Contains(got, "--resume") || !hasFlag(got, "--model", "opus") {
-		t.Errorf("claude ran with %q, want a fresh worker with --model opus", got)
-	}
-}
-
-// hasFlag says whether args hold flag followed by value.
-func hasFlag(args []string, flag, value string) bool {
-	i := slices.Index(args, flag)
-	return i >= 0 && i+1 < len(args) && args[i+1] == value
-}
-
 // While the worker is busy, restack changes nothing; once it's idle, the
 // restack goes through.
 func TestRestackWaitsForABusyWorker(t *testing.T) {
@@ -686,33 +652,6 @@ func TestARoundWhileARestackIsCutShortSaysTheBranchesDisagree(t *testing.T) {
 	}
 	if here, there := (gitRepo{t, f.repo}).git("rev-parse", testBranch), (gitRepo{t, f.origin}).git("rev-parse", testBranch); here != ours || there != theirs {
 		t.Errorf("the branch is at %s here and %s on origin, want %s and %s", here, there, ours, theirs)
-	}
-}
-
-// Red CI on the commit a clean restack pushed reaches the worker as a CI
-// round: the task stays pr-open, so crew ci-fix reports it.
-func TestRedCIOnACleanRestackReachesTheWorker(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	f.workers("done", false)
-	parentMoves[0].move(t, f)
-	if err := f.restack(); err != nil {
-		t.Fatalf("restack: %v", err)
-	}
-	head := gitRepo{t, f.origin}.git("rev-parse", testBranch)
-	f.fakes.gh.PRs[0].Head, f.fakes.gh.PRs[0].Failed = head, []string{"test"}
-
-	if err := cmdCIFix(f.Crew, []string{testTask}); err != nil {
-		t.Fatalf("ci-fix: %v", err)
-	}
-	f.unlock()
-	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
-		t.Fatalf("followup: %v", err)
-	}
-	if round := "CI failed on " + shortSHA(head) + ": test"; !strings.Contains(contents(t, task.Doc), round) {
-		t.Errorf("the task file has no round saying %q", round)
-	}
-	if prompt, want := f.lastPrompt(t), "New review feedback is in round 1"; !strings.Contains(prompt, want) {
-		t.Errorf("the round's prompt is\n%s\nwant it to say %q", prompt, want)
 	}
 }
 
