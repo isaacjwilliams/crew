@@ -138,7 +138,7 @@ So after the cutover crew will run two kinds of agent in two ways: workers as `c
 
 ### G10. What a goal costs isn't visible
 
-**What.** `crew costs` reports "Goal-lead sessions" and "Goal leads' agents" by project, not by goal (`cmd/crew/cmd_costs.go:30`, `:35`, `:178`). A brief review a goal lead starts is charged to the task it reviews (`cmd/crew/cmd_costs.go:443-460`), so a goal lead's figure leaves out its biggest helper. The figures below needed a script.
+**What.** `crew costs` reports "Goal-lead sessions" and "Goal leads' agents" by project, not by goal (`cmd/crew/cmd_costs.go:30`, `:36`, `:178`). A brief review a goal lead starts is charged to the task it reviews (`cmd/crew/cmd_costs.go:443-460`), so a goal lead's figure leaves out its biggest helper. The figures below needed a script.
 
 **Cost.** Nothing to save, but G1 and G2 went unnoticed for a month.
 
