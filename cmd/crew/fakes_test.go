@@ -230,6 +230,9 @@ type fakes struct {
 	slept  time.Duration // the time crew waited on the tools
 	ran    []string      // every command line crew ran, its words joined by spaces
 	misses []string      // command lines no fake knows
+	// onSleep, when a test sets it, runs each time crew waits, once the wait is
+	// counted: a test can act there while crew waits.
+	onSleep func(d time.Duration)
 }
 
 // newFakes are fakes that fail t, once it ends, if crew ran a command line
@@ -279,8 +282,12 @@ func (f *fakes) change(fn func()) {
 
 func (f *fakes) sleep(d time.Duration) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.slept += d
+	onSleep := f.onSleep
+	f.mu.Unlock()
+	if onSleep != nil {
+		onSleep(d)
+	}
 }
 
 func writerOr(w io.Writer) io.Writer {

@@ -65,7 +65,7 @@ func cmdTick(c *Crew, args []string) error {
 			return err
 		}
 	}
-	lock, err := flock(c.path(".crew-tick.lock"), 0)
+	lock, err := flock(c.path(".crew-tick.lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {
 		fmt.Println("another crew tick is running")
 		return nil

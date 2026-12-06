@@ -125,7 +125,7 @@ func cmdReviewEval(c *Crew, args []string) error {
 	}
 
 	// One run of a project at a time: they'd move each other's checkout.
-	lock, err := flock(c.path(".crew-eval-"+p.Name+".lock"), 0)
+	lock, err := flock(c.path(".crew-eval-"+p.Name+".lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {
 		return fail("a review eval of %s is running already", p.Name)
 	} else if err != nil {

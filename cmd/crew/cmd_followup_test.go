@@ -70,7 +70,7 @@ func (f testCrew) followupInProcess(t *testing.T, task Task, with followupWith) 
 	if out := said(); out != "" {
 		t.Errorf("followup wrote to the terminal:\n%s", out)
 	}
-	lock, lockErr := flock(f.path(".crew.lock"), 0)
+	lock, lockErr := flock(f.path(".crew.lock"), 0, time.Sleep)
 	if lockErr != nil {
 		t.Errorf("the ledger lock is still held after followup returned: %v", lockErr)
 	} else {
@@ -1419,25 +1419,32 @@ func TestRetargetMadeMeanwhileIsLeftAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	reason := f.branches("p").retargetReason(task, p.Repo())
-	first, err := flock(f.path(".crew.lock"), 0)
+	first, err := flock(f.path(".crew.lock"), 0, time.Sleep)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.fakes.gh.NoEdits = true // a second edit fails the test
-	second := make(chan error)
-	go func() { second <- f.retarget(p, task, reason, false) }()
-	time.Sleep(200 * time.Millisecond) // the second restack is waiting for the lock
-
-	// The first restack retargets the PR, then lets go of the lock.
-	f.fakes.gh.PRs[0].Base = "main"
-	for k, v := range map[string]string{"retarget_sent": "main", "pr_base": "main"} {
-		if err := task.Set(k, v); err != nil {
-			t.Fatal(err)
+	// The first restack retargets the PR while the second waits for the lock,
+	// then lets go of it.
+	waited := false
+	f.fakes.onSleep = func(time.Duration) {
+		if waited {
+			return
 		}
+		waited = true
+		f.fakes.change(func() { f.fakes.gh.PRs[0].Base = "main" })
+		for k, v := range map[string]string{"retarget_sent": "main", "pr_base": "main"} {
+			if err := task.Set(k, v); err != nil {
+				t.Error(err)
+			}
+		}
+		first.Close()
 	}
-	first.Close()
-	if err := <-second; err != nil {
+	f.fakes.gh.NoEdits = true // a second edit fails the test
+	if err := f.retarget(p, task, reason, false); err != nil {
 		t.Errorf("the second retarget = %v, want it to leave the PR alone", err)
+	}
+	if !waited {
+		t.Error("the second retarget didn't wait for the lock")
 	}
 	f.unlock()
 }

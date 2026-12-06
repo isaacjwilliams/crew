@@ -24,8 +24,9 @@ import (
 var errLocked = errors.New("locked")
 
 // flock opens path and takes an exclusive lock on it, trying for up to wait (or
-// once, when wait is 0). It returns errLocked when another process holds it.
-func flock(path string, wait time.Duration) (*os.File, error) {
+// once, when wait is 0) with sleep between tries. It returns errLocked when
+// another process holds it.
+func flock(path string, wait time.Duration, sleep func(time.Duration)) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
@@ -43,18 +44,19 @@ func flock(path string, wait time.Duration) (*os.File, error) {
 			}
 			return nil, err
 		}
-		time.Sleep(100 * time.Millisecond)
+		sleep(100 * time.Millisecond)
 	}
 }
 
 // takeLock takes the ledger lock until unlock or the end of the process. Every
 // change to the ledger takes it through lock, which also checks that this machine
-// runs the crew; takeLock alone is for the commands that move the lease.
+// runs the crew; takeLock alone is for the commands that move the lease. It
+// waits through the tools, so a test can act while a command waits for the lock.
 func (c *Crew) takeLock() error {
 	if c.ledgerLock != nil {
 		return nil
 	}
-	f, err := flock(c.path(".crew.lock"), 30*time.Second)
+	f, err := flock(c.path(".crew.lock"), 30*time.Second, c.tools.sleep)
 	if err != nil {
 		return fail("ledger is locked by another crew command")
 	}

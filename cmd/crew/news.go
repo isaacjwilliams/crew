@@ -46,7 +46,7 @@ type newsItem struct {
 // is closed. A line is timed and written under it, and a session reads and moves
 // its since under it, so no line can turn up behind a since that's passed it.
 func (c *Crew) lockNews() (*os.File, error) {
-	return flock(c.path(".crew-news.lock"), 10*time.Second)
+	return flock(c.path(".crew-news.lock"), 10*time.Second, time.Sleep)
 }
 
 // recordNews adds a line to today's news. News is never worth failing a
