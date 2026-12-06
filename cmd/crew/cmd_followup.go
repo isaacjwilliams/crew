@@ -537,6 +537,18 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	if !again && t.Get("restack_sent") == r.onto {
 		return fail("%s's worker was already asked to restack onto %s; check its questions (crew show) and log, or send it again with --again", t.ID(), cut(r.onto, 12))
 	}
+	if err := c.lock(); err != nil {
+		return err
+	}
+	// Under the lock: the task may have moved on since crew restack looked at
+	// it, the project may have paused, and a command that held the lock may
+	// have resumed the worker.
+	if st := t.Status(); st != PROpen {
+		return fail("%s is %s now; not restacking it", t.ID(), st)
+	}
+	if err := refuseIfPaused(p); err != nil {
+		return err
+	}
 	// A busy worker would be working in the same worktree.
 	as, err := c.listAgents()
 	if err != nil {
@@ -544,17 +556,6 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	}
 	if job := t.WorkerJob(); as.jobBusy(job) {
 		return fail("worker %s is busy (%s). crew tick restacks %s once it's free", job, as.jobState(job), t.ID())
-	}
-	if err := c.lock(); err != nil {
-		return err
-	}
-	// Again under the lock: the task may have moved on since crew restack
-	// looked at it, and the project may have paused.
-	if st := t.Status(); st != PROpen {
-		return fail("%s is %s now; not restacking it", t.ID(), st)
-	}
-	if err := refuseIfPaused(p); err != nil {
-		return err
 	}
 	then, retargetTo := r.afterPush(t, retarget)
 	faces, err := c.cleanRestack(p, t, r, retargetTo)
