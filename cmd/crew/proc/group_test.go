@@ -126,6 +126,22 @@ func TestGroupEndsEveryProcessItsCommandStarted(t *testing.T) {
 	}
 }
 
+func TestGroupCommandWorksInTheGroupsDirectory(t *testing.T) {
+	requireGroups(t)
+	g := Group{Name: groupName("dir"), Dir: t.TempDir()}
+	out, err := g.Command("pwd", "-P").Output()
+	if err != nil {
+		t.Fatalf("running pwd in the group: %v", err)
+	}
+	want, err := filepath.EvalSymlinks(g.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); got != want {
+		t.Errorf("the group's command worked in %s, want %s", got, want)
+	}
+}
+
 func TestGroupEndedByAnotherProcess(t *testing.T) {
 	requireGroups(t)
 	name, dir := groupName("another"), t.TempDir()
