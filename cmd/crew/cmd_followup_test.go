@@ -1279,6 +1279,28 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 	}
 }
 
+// A retarget leaves what the task recorded for its PR, so the next hand-over,
+// against the PR's new base, writes the same body.
+func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {
+	f, task, body := handedOverForRetarget(t, "agent/old")
+	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	f.unlock()
+	f.fakes.gh.PRs[0].Body = ""
+	// A review round takes the task out of pr-open.
+	if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over after the retarget: %v", err)
+	}
+	f.unlock()
+	if got := f.fakes.gh.PRs[0].Body; got != body {
+		t.Errorf("the next hand-over wrote the PR body\n%s\nwant\n%s", got, body)
+	}
+}
+
 // After a retarget crew made, the worker's next round resumes the worker's own
 // session, as it would had there been no retarget.
 func TestARoundAfterARetargetResumesTheWorker(t *testing.T) {
