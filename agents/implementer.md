@@ -233,7 +233,7 @@ Before your first hand-over, `crew check-base` or `crew hand-over` may give you 
 - uncommitted changes: carry on from them, as the note says, and commit them;
 - a worktree off your branch: get your branch back, keeping what's there;
 - your branch and origin's disagree: bring them together, so your branch holds every commit of both;
-- crew's own rebase stopped on conflicts: it put your branch back, so run the rebase yourself and settle them in step 2.
+- crew's own rebase stopped on conflicts: your branch is where it was, so run the rebase yourself and settle them in step 2.
 
 1. Check `git status` is clean, then run the command exactly as given. It moves only your own commits. Don't substitute a plain `git rebase` or a merge: after a squash merge that would replay the parent's commits and conflict with them.
 2. Resolve conflicts in your own commits so each still does what it did. If you can't settle a conflict, or it means the objective or a gate no longer fits what the parent became, `git rebase --abort` and ask (see "When you're blocked"). The session that gets the answer may start from the task file alone, so the question says where the rebase stopped: the command you ran, your commit it stopped at, each conflicting file, and what each side does there.

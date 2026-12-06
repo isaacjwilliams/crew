@@ -20,9 +20,10 @@ import (
 // branch that disagrees with origin's, or a rebase that stopped. Call it with
 // the lock held, once the worker is known to be idle.
 //
-// When the push fails, it puts the branch back where it was and records
-// nothing, so the restack is still due. When GitHub refuses the retarget after
-// the push, the retarget alone is still due, for crew tick to try again.
+// The branch moves only once origin has the rebase, so when the push fails,
+// or crew is stopped before it's through, the restack is still due. When
+// GitHub refuses the retarget after the push, the retarget alone is still
+// due, for crew tick to try again.
 func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (faces string, err error) {
 	wt, branch := t.Worktree(), "refs/heads/"+r.branch
 	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != branch {
@@ -37,9 +38,11 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if line := disagreement(t, p.Repo()); line != "" {
 		return line + " Then restack as below.", nil
 	}
-	old, err := git(wt, "rev-parse", branch)
-	if err != nil {
-		return "", fail("can't restack %s: git rev-parse %s failed in %s", t.ID(), branch, wt)
+	// The rebase runs on a detached HEAD, and the branch moves only once origin
+	// has the result. A restack cut short at any point, the process killed
+	// included, leaves the branch where it was, so the restack is still due.
+	if !gitOK(wt, "switch", "--quiet", "--detach") {
+		return "", fail("can't restack %s: git switch --detach failed in %s", t.ID(), wt)
 	}
 	// No other branch moves with this one, and no commit is squashed, whatever
 	// the user's git config says.
@@ -48,25 +51,31 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		// Read the conflicts before the abort clears them.
 		conflicts, _ := git(wt, "diff", "--name-only", "--diff-filter=U")
 		gitOK(wt, "rebase", "--abort")
-		head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
-		if tip, _ := git(wt, "rev-parse", "HEAD"); head != branch || tip != old {
-			return "", fail("crew's rebase of %s stopped, and git rebase --abort didn't put the branch back at %s: read git status in %s", r.branch, cut(old, 12), wt)
+		if !gitOK(wt, "switch", "--quiet", r.branch) {
+			return "", fail("crew's rebase of %s stopped, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)
 		}
 		stopped := "git stopped it: " + lastLine(out.String())
 		if conflicts != "" {
 			stopped = "it stopped on conflicts in " + strings.ReplaceAll(conflicts, "\n", ", ")
 		}
-		return fmt.Sprintf("crew tried this restack itself, and %s. crew put your branch back where it was.", stopped), nil
+		return fmt.Sprintf("crew tried this restack itself, and %s. Your branch is where it was.", stopped), nil
 	}
-	if err := c.forcePush(p, t, "", r.lease); err != nil {
+	rebased, err := git(wt, "rev-parse", "HEAD")
+	if err != nil {
+		gitOK(wt, "switch", "--quiet", r.branch)
+		return "", fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase", t.ID(), wt)
+	}
+	if err := c.forcePush(p, t, rebased, r.lease); err != nil {
 		// Fetch, so that when origin moved, the next round's prompt and the
-		// next try see the branches disagree. Then put the branch back, so the
-		// restack is still due.
+		// next try see the branches disagree.
 		gitOK(wt, "fetch", "--quiet", "origin")
-		if !gitOK(wt, "reset", "--quiet", "--keep", old) {
-			return "", fail("couldn't push %s's restack (%v), nor put %s back at %s: run git reset --keep %s in %s", t.ID(), err, r.branch, cut(old, 12), old, wt)
+		if !gitOK(wt, "switch", "--quiet", r.branch) {
+			return "", fail("couldn't push %s's restack (%v), nor check %s out again: run git switch %s in %s", t.ID(), err, r.branch, r.branch, wt)
 		}
-		return "", fail("couldn't push %s's restack: %v. crew put the branch back where it was, so the restack is still due", t.ID(), err)
+		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), err)
+	}
+	if !gitOK(wt, "switch", "--quiet", "-C", r.branch) {
+		return "", fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s in %s", t.ID(), r.branch, cut(rebased, 12), r.branch, wt)
 	}
 
 	t.Set("base", r.newBase)
