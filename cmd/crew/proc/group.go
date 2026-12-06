@@ -55,13 +55,14 @@ func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int,
 	if err != nil || len(left) == 0 {
 		return left, err
 	}
-	again := func([]int) ([]int, error) { return running() }
+	// The group is listed afresh, not narrowed to what the last look found.
+	relist := func([]int) ([]int, error) { return running() }
 	m.signal(left, syscall.SIGTERM)
-	if left, err = waitFor(again, left, grace); err != nil || len(left) == 0 {
+	if left, err = waitFor(relist, left, grace); err != nil || len(left) == 0 {
 		return left, err
 	}
 	m.signal(left, syscall.SIGKILL)
-	return waitFor(again, left, time.Second)
+	return waitFor(relist, left, time.Second)
 }
 
 // inScope is which of pids, the processes in a Linux group's scope, are the
@@ -73,6 +74,7 @@ func inScope(procs map[int]process, self int, pids []int) []int {
 	mine := lineage(procs, self)
 	var members []int
 	for _, pid := range pids {
+		// A pid procs doesn't list reads as no zombie, so it's kept.
 		if !mine[pid] && !procs[pid].zombie {
 			members = append(members, pid)
 		}
@@ -94,14 +96,9 @@ func readScope(root string, controlGroup func() (string, error)) ([]int, error) 
 	}
 	procs, err := os.ReadFile(root + cgroup + "/cgroup.procs")
 	if errors.Is(err, fs.ErrNotExist) {
-		again, errAgain := controlGroup()
-		if errAgain != nil {
-			return nil, errAgain
+		if still, errAgain := controlGroup(); errAgain != nil || still == "" {
+			return nil, errAgain // the scope has gone, or systemd can't say
 		}
-		if again != "" {
-			return nil, err
-		}
-		return nil, nil
 	}
 	if err != nil {
 		return nil, err

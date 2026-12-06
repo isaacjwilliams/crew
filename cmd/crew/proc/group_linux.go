@@ -18,8 +18,8 @@ import (
 // needs XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS from the environment, to
 // reach the user's systemd. The scope goes once its last process exits.
 func (g Group) Command(name string, args ...string) *exec.Cmd {
-	scope := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--", name}
-	cmd := exec.Command("systemd-run", append(scope, args...)...)
+	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--", name}
+	cmd := exec.Command("systemd-run", append(flags, args...)...)
 	cmd.Dir = g.Dir
 	return cmd
 }

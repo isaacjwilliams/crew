@@ -69,17 +69,20 @@ type machine struct {
 var thisMachine = machine{signal: signalEach, alive: stillRunning}
 
 // signalAndWait sends pids sig, waits up to d for them to exit, and returns
-// those still running. A pid it has seen exit it never looks at again, since
-// another process may have taken it.
+// those still running.
 func (m machine) signalAndWait(pids []int, sig syscall.Signal, d time.Duration) []int {
 	m.signal(pids, sig)
-	// alive can't fail, so neither can the wait.
+	// Each look is narrowed to what the last found. alive can't fail, so
+	// neither can the wait.
 	left, _ := waitFor(func(last []int) ([]int, error) { return m.alive(last), nil }, pids, d)
 	return left
 }
 
 // waitFor waits up to d for list to name nothing, and returns what it names
 // last. Each time, list is given what it named the time before: from, at first.
+// Looking only at those, as Term and Kill do, never looks again at a pid that
+// has exited, which another process may have taken. A group lists itself
+// afresh instead, so a process started since the last look is found.
 func waitFor(list func(last []int) ([]int, error), from []int, d time.Duration) ([]int, error) {
 	deadline := time.Now().Add(d)
 	left := from

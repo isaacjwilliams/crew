@@ -9,7 +9,8 @@ import (
 // so, rather than report nothing running.
 var errNoGroups = errors.New("process groups aren't built for macOS yet")
 
-// Command is name, working in Dir, that fails to start.
+// Command is name, working in Dir, that fails to start: its Start and Run
+// return its Err, errNoGroups.
 func (g Group) Command(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = g.Dir
