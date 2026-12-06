@@ -2,7 +2,7 @@ package main
 
 // A task's acceptance criteria, and the evidence for them by criterion: the
 // commit each names, which crew hand-over checks against the branch. The
-// evidence recorded through crew is read in cmd_record_evidence.go, and the
+// evidence recorded through crew is read in record_evidence.go, and the
 // prose a task's ## Evidence held before records only by crew migrate
 // (migrate_evidence.go).
 
