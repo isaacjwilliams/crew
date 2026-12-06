@@ -9,7 +9,8 @@ import (
 
 // On Linux a group is a systemd scope of the user's, named for the group. A
 // scope's cgroup holds every process started in it, whatever that process
-// does, and a process that isn't the scope's can't leave it.
+// does, unless it asks the user's systemd to run something in a unit of its
+// own: systemd-run does, and so does a tmux built with systemd support.
 
 // Command runs name in the group's scope, working in Dir. systemd-run makes
 // the scope and then becomes name, so the command's pid and pipes are name's

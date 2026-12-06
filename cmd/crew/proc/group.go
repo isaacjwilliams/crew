@@ -16,7 +16,9 @@ import (
 // A Group holds every process a command starts, so crew can end them all at
 // once, whatever they do: run in the background, start a session of their own,
 // or leave the directory. Any process can find a group again from its Name and
-// Dir alone, after the one that started it has exited.
+// Dir alone, after the one that started it has exited. What a group can miss,
+// or hold besides, differs between the systems: see group_linux.go and
+// group_darwin.go.
 //
 // group_linux.go and group_darwin.go each define how a group is made and found:
 //

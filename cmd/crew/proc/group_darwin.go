@@ -10,7 +10,9 @@ import (
 // marker in a process's environment, the process group the command starts in,
 // and the directory it works in. None of them finds a process that clears its
 // environment, starts a session of its own and leaves the directory, nor work
-// handed to a daemon.
+// handed to a daemon. The directory look also finds what the command didn't
+// start: every background process working in the directory is the group's,
+// another group's in the same directory included.
 
 // Command runs name in the group: in a session and process group of its own,
 // working in Dir, with the group's name in its environment as CREW_CALL, which
