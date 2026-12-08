@@ -2489,10 +2489,10 @@ echo OPEN >"$HOME/gh-pr-state"; setstate "done" null
 GF8=$(crew goal new "Season search" --max-in-flight 1); G8=$(basename "$GF8" .md)
 sed -i '/^## Goal$/a "Add search to the season page."' "$GF8"; crew goal start "$GF8" >/dev/null
 KD=$(crew new "Season search box" --goal "$GF8"); KDI=$(basename "$KD" .md); fill "$KD"
-crew to-learn "$KD" "Does the API page by cursor?" >/dev/null; KDX=$(crew to-learn "$KD" "Which index?"); crew to-learn "$KD" "Is a full scan fast enough?" >/dev/null
+KDC=$(crew to-learn "$KD" "Does the API page by cursor?"); KDX=$(crew to-learn "$KD" "Which index?"); KDF=$(crew to-learn "$KD" "Is a full scan fast enough?")
 crew learned "$KD" "$KDX" "The existing one." >/dev/null
 check "ready refuses a task with open items still to learn, counting them and naming the spike that can answer them" \
-  '[[ $(crew ready "$KD" 2>&1) == *"2 item(s) still to learn are open"*"crew new --kind spike --informs $KDI"* && $(crew get "$KD" status) == draft ]]'
+  '[[ $(crew ready "$KD" 2>&1) == *"2 item(s) still to learn are open"*"crew new --kind spike --informs $KDI --answers ITEM"* && $(crew get "$KD" status) == draft ]]'
 n=$(ls "$PD/tasks" | wc -l)
 check "new refuses a kind crew doesn't know, and --informs on a kind that takes none" \
   '[[ $(crew new "Drill" --kind drill 2>&1) == *"--kind must be build, spike, fix or refine, not '"'"'drill'"'"'"* && $(crew new "Built" --informs "$KD" 2>&1) == *"a build task doesn'"'"'t take --informs"* && $(ls "$PD/tasks" | wc -l) == "$n" ]]'
@@ -2500,13 +2500,13 @@ check "new refuses to stack a spike: its branch stays local" \
   '[[ $(crew new "Stacked spike" --kind spike --on "$KD" 2>&1) == *"a spike'"'"'s branch stays local, so it can'"'"'t be stacked"* && $(ls "$PD/tasks" | wc -l) == "$n" ]]'
 check "new --informs refuses a task that isn't a draft" \
   '[[ $(crew new "Late spike" --kind spike --informs "$OR" 2>&1) == *"informs must be a draft task in $(basename "$PD"); $(basename "$OR" .md) is '"'"'abandoned'"'"'"* && $(ls "$PD/tasks" | wc -l) == "$n" ]]'
-KS=$(crew new "Try cursor paging" --kind spike --informs "$KD" --goal "$GF8"); KSI=$(basename "$KS" .md)
-KT=$(crew new "Try a full scan" --kind spike --informs "$KD" --goal "$GF8")
-check "new --kind spike --informs makes a spike tied to the draft, and logs it" \
-  '[[ $(crew get "$KS" kind) == spike && $(crew get "$KS" informs) == "$KDI" && $(crew get "$KD" kind) == build && $(section "$KS" "## Log") == *" — created as a spike, informs $KDI, for goal $G8" ]]'
+KS=$(crew new "Try cursor paging" --kind spike --informs "$KD" --answers "$KDC" --goal "$GF8"); KSI=$(basename "$KS" .md)
+KT=$(crew new "Try a full scan" --kind spike --informs "$KD" --answers "$KDF" --goal "$GF8")
+check "new --kind spike --informs --answers makes a spike tied to the draft and its item, and logs it" \
+  '[[ $(crew get "$KS" kind) == spike && $(crew get "$KS" informs) == "$KDI" && $(crew get "$KD" kind) == build && $(recorded "$KD" spike_opened) == 2 && $(section "$KS" "## Log") == *" — created as a spike, informs $KDI (item $KDC), for goal $G8" ]]'
 check "set checks a spike's informs as new does, and records the draft's ID" \
   '! crew set "$KS" informs "$OR" 2>/dev/null && crew set "$KS" informs "$(num "$KD")" && [[ $(crew get "$KS" informs) == "$KDI" ]]'
-KU=$(crew new "Try nothing" --kind spike --informs "$KD")
+KU=$(crew new "Try nothing" --kind spike --informs "$KD" --answers "$KDF")
 check "set clears a spike's informs with an empty value" 'crew set "$KU" informs "" && [[ -z $(crew get "$KU" informs) ]]'
 crew set "$KU" status abandoned
 check "set refuses a kind crew doesn't know" '[[ $(crew set "$KS" kind drill 2>&1) == *"kind must be build, spike, fix or refine, not '"'"'drill'"'"'"* && $(crew get "$KS" kind) == spike ]]'
@@ -2586,8 +2586,8 @@ check "a report the goal lead has been sent isn't sent again" '[[ $out != *"goal
 # spike's conclusion: hand-over leaves the spike in flight, and the goal lead
 # isn't sent a report without its conclusion. crew migrate records the
 # conclusions from the Answer: lines the reports start with, and both go on.
-KW=$(crew new "Try an index" --kind spike --informs "$KD" --goal "$GF8"); KWI=$(basename "$KW" .md)
-KX=$(crew new "Try a cache" --kind spike --informs "$KD" --goal "$GF8"); KXI=$(basename "$KX" .md)
+KW=$(crew new "Try an index" --kind spike --informs "$KD" --answers "$KDF" --goal "$GF8"); KWI=$(basename "$KW" .md)
+KX=$(crew new "Try a cache" --kind spike --informs "$KD" --answers "$KDF" --goal "$GF8"); KXI=$(basename "$KX" .md)
 sed -i -e "s/^status: .*/status: working/" -e '/^## Automated reviews$/i ## Report\nAnswer: no, the index is too big\n' "$KW"
 sed -i -e "s/^status: .*/status: done/" -e '/^## Automated reviews$/i ## Report\nAnswer: yes, a cache halves it\n' "$KX"
 crew commit "spikes from before the upgrade" >/dev/null; echo 2 >"$PD/ledger-format"
@@ -2610,15 +2610,17 @@ stack3() { # <name>: sets ${1}_TOP, ${1}_MID, ${1}_END to the three drafts, top 
   printf -v "${1}_TOP" %s "$t"; printf -v "${1}_MID" %s "$m"; printf -v "${1}_END" %s "$e"
 }
 # FS: every spike finished; FU: a spike unfinished; FI: an open item; FQ: an open question.
-stack3 FS; FSD=$(crew new "FS done spike" --kind spike --informs "$(num "$FS_MID")"); FSA=$(crew new "FS abandoned spike" --kind spike --informs "$(num "$FS_MID")")
+stack3 FS; FSQ=$(crew to-learn "$FS_MID" "Will it fit?")
+FSD=$(crew new "FS done spike" --kind spike --informs "$(num "$FS_MID")" --answers "$FSQ"); FSA=$(crew new "FS abandoned spike" --kind spike --informs "$(num "$FS_MID")" --answers "$FSQ")
 sed -i "s/^status: .*/status: done/" "$FSD"; crew set "$FSA" status abandoned   # crew set refuses done
+crew learned "$FS_MID" "$FSQ" "Yes." >/dev/null
 st=$(crew status)
 check "status folds a stack whose middle draft has a done and an abandoned spike into the draft count" \
   '[[ $st == *"  3 draft(s)"* &&  $st != *"$(basename "$FS_TOP" .md)"* && $st != *"$(basename "$FS_MID" .md)"* && $st != *"$(basename "$FS_END" .md)"* ]]'
-stack3 FU; FUS=$(crew new "FU spike" --kind spike --informs "$(num "$FU_MID")"); crew set "$FUS" status working
+stack3 FU; FUQ=$(crew to-learn "$FU_MID" "Will it fit?"); FUS=$(crew new "FU spike" --kind spike --informs "$(num "$FU_MID")" --answers "$FUQ"); crew set "$FUS" status working
 stack3 FI; crew to-learn "$FI_MID" "Will it fit?" >/dev/null
 stack3 FQ; crew ask "$FQ_MID" "Which way?" >/dev/null
-FQS=$(crew new "FQ spike" --kind spike --informs "$(num "$FQ_MID")"); sed -i "s/^status: .*/status: done/" "$FQS"
+FQQ=$(crew to-learn "$FQ_MID" "Will it fit?"); FQS=$(crew new "FQ spike" --kind spike --informs "$(num "$FQ_MID")" --answers "$FQQ"); sed -i "s/^status: .*/status: done/" "$FQS"
 st=$(crew status)
 check "status lists a stack in full when its middle draft has an unfinished spike, an open item or an open question" \
   '[[ -n $(row "$(basename "$FU_TOP" .md)") && -n $(row "$(basename "$FU_MID" .md)") && -n $(row "$(basename "$FU_END" .md)") && -n $(row "$(basename "$FI_TOP" .md)") && -n $(row "$(basename "$FI_MID" .md)") && -n $(row "$(basename "$FI_END" .md)") && -n $(row "$(basename "$FQ_TOP" .md)") && -n $(row "$(basename "$FQ_MID" .md)") && -n $(row "$(basename "$FQ_END" .md)") ]]'
