@@ -1451,10 +1451,11 @@ func TestRetargetMadeMeanwhileIsLeftAlone(t *testing.T) {
 
 // A followup tells a worker whose branch here and origin's are different
 // commits which way to bring them together. It offers a push over origin's
-// only when the branch here holds the change each of origin's commits made
-// since the two last shared a commit, judged by trees: a rebase onto a change
-// next to the branch's lines still holds its work, while a merge of the base,
-// a merge's own change or a revert on origin each count as a change to bring
+// only when the branch here holds what origin's changed from each of its
+// commits since the two last shared one, judged by trees: a rebase onto a
+// change next to the branch's lines still holds its work, and so does one of
+// a commit whose line a later commit rewrote, while a merge of the base, a
+// merge's own change or a revert on origin each count as a change to bring
 // in, even when a rebase here took the change the revert undid.
 func TestFollowupSaysHowToBringTheBranchAndOriginsTogether(t *testing.T) {
 	f := newTestCrew(t, "git")
@@ -1470,6 +1471,11 @@ func TestFollowupSaysHowToBringTheBranchAndOriginsTogether(t *testing.T) {
 	g.git("update-ref", "refs/remotes/origin/main", nearby)
 	g.git("cherry-pick", own)
 	rebased := g.git("rev-parse", "HEAD")
+	g.git("checkout", "-q", "--detach", own)
+	rewritten := g.commit("rewrite own work", "shared", "1\n2\n3\n4\nFIVE\n6\n7\n")
+	g.git("checkout", "-q", "--detach", nearby)
+	g.git("cherry-pick", own, rewritten)
+	rebasedBoth := g.git("rev-parse", "HEAD")
 	g.git("checkout", "-q", "--detach", own)
 	g.git("merge", "-q", "--no-edit", nearby)
 	updated := g.git("rev-parse", "HEAD")
@@ -1492,6 +1498,7 @@ func TestFollowupSaysHowToBringTheBranchAndOriginsTogether(t *testing.T) {
 		{"a merge only origin has, with a change of its own", own, merged, lacks},
 		{"a commit only here", more, own, ahead},
 		{"a rebase not yet pushed, onto a change next to the branch's", rebased, own, holdsAll},
+		{"a rebase not yet pushed, of a commit and one that rewrites its line", rebasedBoth, rewritten, holdsAll},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g.git("reset", "-q", "--hard", c.here)

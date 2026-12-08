@@ -633,10 +633,12 @@ func disagreement(t Task, repo string) string {
 	return line + fmt.Sprintf(" Origin's holds changes yours doesn't: compare its commits (`git log --oneline %s..%s`) with yours, bring those changes in before you push, and push nothing whose lease would drop them.", h, o)
 }
 
-// holdsEach says whether here holds the change each commit after shared up to
-// there made: replaying any one of them onto here leaves its tree as it is.
-// One at a time, so a change and its revert don't cancel out, and a merge's
-// change is what it brought to its first parent, the base's commits included.
+// holdsEach says whether here holds what origin's branch changed from each of
+// its commits since shared on: replaying the change from just before any one
+// of them up to there onto here leaves its tree as it is. Each commit on its
+// own, so a revert isn't cancelled out by the change it undid, and up to
+// there, so a commit whose lines a later one rewrote isn't asked for. A
+// merge's change starts from its first parent, the base's commits and all.
 // Trees, not patches: a rebase onto changes next to the branch's lines still
 // holds them. It says no when git can't tell.
 func holdsEach(repo, here, shared, there string) bool {
@@ -646,7 +648,7 @@ func holdsEach(repo, here, shared, there string) bool {
 	}
 	mine := branchWork{since: here, tip: here}
 	for _, c := range strings.Fields(commits) {
-		if held, err := mine.unchangedSince(repo, branchWork{since: c + "^", tip: c}); err != nil || !held {
+		if held, err := mine.unchangedSince(repo, branchWork{since: c + "^", tip: there}); err != nil || !held {
 			return false
 		}
 	}
