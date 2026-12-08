@@ -562,8 +562,8 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	if err := c.lock(); err != nil {
 		return err
 	}
-	// Under the lock, since the command that held it may have changed what
-	// the rebase was worked out from: the task may have moved on, or to
+	// Under the lock, since another command may have changed what the rebase
+	// was worked out from since then: the task may have moved on, or to
 	// another base or branch, its parent may have merged, the same rebase
 	// may have been sent, and the project may have paused.
 	if st := t.Status(); st != PROpen {
@@ -572,7 +572,7 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	if now, err := plan(); err != nil {
 		return err
 	} else if now != r {
-		return fail("%s's restack onto %s changed while crew waited for the ledger lock; not sending it, and crew tick works it out again", t.ID(), cut(r.onto, 12))
+		return fail("%s's restack onto %s changed since crew worked it out; not sending it, and crew tick works it out again", t.ID(), cut(r.onto, 12))
 	}
 	if !again && t.Get("restack_sent") == r.onto {
 		return fail("%s's worker was already asked to restack onto %s; check its questions (crew show) and log, or send it again with --again", t.ID(), cut(r.onto, 12))
