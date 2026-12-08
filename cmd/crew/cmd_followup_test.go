@@ -1451,12 +1451,12 @@ func TestRetargetMadeMeanwhileIsLeftAlone(t *testing.T) {
 
 // A followup tells a worker whose branch here and origin's are different
 // commits which way to bring them together. It offers a push over origin's
-// only when the branch here holds what origin's changed from each of its
-// commits since the two last shared one, judged by trees: a rebase onto a
-// change next to the branch's lines still holds its work, and so does one of
-// a commit whose line a later commit rewrote, while a merge of the base, a
-// merge's own change or a revert on origin each count as a change to bring
-// in, even when a rebase here took the change the revert undid.
+// only when the branch here holds every change origin's made since the two
+// last shared one, judged by trees. A rebase onto a change next to the
+// branch's lines still holds its work. So does a rebase of a commit and a
+// later commit that rewrote its line. A merge of the base, a merge's own
+// change or a revert on origin each count as a change to bring in, even when
+// a rebase here took the change the revert undid.
 func TestFollowupSaysHowToBringTheBranchAndOriginsTogether(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
