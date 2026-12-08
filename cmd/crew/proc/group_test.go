@@ -231,9 +231,9 @@ echo $$ > "$2"; exec sleep 300`, "sh", g.Dir, editorPid, helperPid)
 // The group's command ends its own group from inside it, as crew would if a
 // call ran it. It works in the worktree and, on a Mac, carries the marker. The
 // end leaves it, the sh that started it and everything outside the group
-// running, a process that only mentions the marker included, and ends the
-// rest: a sleep, and a process that cleared its
-// environment and left the worktree, which a Mac finds by its process group.
+// running, a process that only mentions the marker included. It ends the rest:
+// a sleep, and a process that cleared its environment and left the worktree,
+// which a Mac finds by its process group.
 func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	requireGroups(t)
 	g := Group{Name: groupName("own"), Dir: t.TempDir()}
