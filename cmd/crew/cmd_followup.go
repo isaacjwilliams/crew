@@ -531,8 +531,27 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		fmt.Printf("%s already sits on %s's latest commit; nothing to restack\n", t.ID(), pid)
 		return nil
 	}
+	if err := c.lock(); err != nil {
+		return err
+	}
+	// Under the lock, since the command that held it may have changed what
+	// the rebase was worked out from: the task may have moved on, or to
+	// another base or branch, the same rebase may have been sent, and the
+	// project may have paused.
+	if st := t.Status(); st != PROpen {
+		return fail("%s is %s now; not restacking it", t.ID(), st)
+	}
+	if base := t.Base(); base != parent.Branch() {
+		return fail("%s's base is %s now, not %s's branch; not restacking it onto %s", t.ID(), base, pid, cut(r.onto, 12))
+	}
+	if b := t.Branch(); b != r.branch {
+		return fail("%s's branch is %s now, not %s; not restacking it onto %s", t.ID(), b, r.branch, cut(r.onto, 12))
+	}
 	if !again && t.Get("restack_sent") == r.onto {
 		return fail("%s's worker was already asked to restack onto %s; check its questions (crew show) and log, or send it again with --again", t.ID(), cut(r.onto, 12))
+	}
+	if err := refuseIfPaused(p); err != nil {
+		return err
 	}
 	then, retargetTo := r.afterPush(t, retarget)
 	return c.startRestack(p, t, "Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
@@ -595,6 +614,9 @@ func (c *Crew) launchRestack(p *Project) (launcher, error) {
 // The session gets the restack and nothing else. Review rounds and word of a
 // pause wait for the next followup, which starts a fresh worker on the task's
 // own model (launchRestack).
+//
+// Call it with the lock held, once sendRebase has checked the rebase still
+// holds.
 func (c *Crew) startRestack(p *Project, t Task, note, onto, retargetTo string) error {
 	// Building the launcher reads the worker settings, and a bad mcp.json would
 	// stop the launch: either stops here, before anything changes.
@@ -612,17 +634,6 @@ func (c *Crew) startRestack(p *Project, t Task, note, onto, retargetTo string) e
 	}
 	if job := t.WorkerJob(); as.jobBusy(job) {
 		return fail("worker %s is busy (%s). crew tick sends the restack once it's free", job, as.jobState(job))
-	}
-	if err := c.lock(); err != nil {
-		return err
-	}
-	// Again under the lock: the task may have moved on since crew restack
-	// looked at it, and the project may have paused.
-	if st := t.Status(); st != PROpen {
-		return fail("%s is %s now; not restacking it", t.ID(), st)
-	}
-	if err := refuseIfPaused(p); err != nil {
-		return err
 	}
 	wt := t.Worktree()
 	// fresh: never resume the worker's conversation.

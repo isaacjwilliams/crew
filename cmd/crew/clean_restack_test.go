@@ -114,6 +114,21 @@ func TestRestackRechecksItsPlanUnderTheLock(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "p is paused; 'crew resume --project p' lets its work go on"},
+		{"a task moved to another base", func(t *testing.T, f testCrew, task Task, p *Project) {
+			if err := task.Set("base", "main"); err != nil {
+				t.Fatal(err)
+			}
+		}, testTask + "'s base is main now, not " + parentTask + "'s branch; not restacking it onto "},
+		{"a task moved to another branch", func(t *testing.T, f testCrew, task Task, p *Project) {
+			if err := task.Set("branch", "agent/renamed"); err != nil {
+				t.Fatal(err)
+			}
+		}, testTask + "'s branch is agent/renamed now, not " + testBranch + "; not restacking it onto "},
+		{"a restack sent meanwhile", func(t *testing.T, f testCrew, task Task, p *Project) {
+			if err := task.Set("restack_sent", gitRepo{t, f.repo}.git("rev-parse", "origin/"+parentBranch)); err != nil {
+				t.Fatal(err)
+			}
+		}, testTask + "'s worker was already asked to restack onto "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, task := handedOverOnAParent(t)
@@ -140,8 +155,8 @@ func TestRestackRechecksItsPlanUnderTheLock(t *testing.T) {
 
 			err = f.sendRebase(p, f.branches("p"), task, Task{Doc{f.path("projects", "p", "tasks", parentTask+".md")}}, "", false)
 			f.unlock()
-			if err == nil || err.Error() != c.want {
-				t.Errorf("the restack = %v, want %q", err, c.want)
+			if err == nil || !strings.HasPrefix(err.Error(), c.want) {
+				t.Errorf("the restack = %v, want it to start %q", err, c.want)
 			}
 			if n := len(f.fakes.claude.Launches); n != 0 {
 				t.Errorf("the restack started %d session(s), want none", n)
