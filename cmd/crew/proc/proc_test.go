@@ -3,6 +3,7 @@ package proc
 import (
 	"bufio"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,6 +108,63 @@ func TestProcessesToStop(t *testing.T) {
 	// crew itself, 500, and the processes that started it, are left alone.
 	if got, want := processesToStop(procs, 500, dir), []int(nil); !reflect.DeepEqual(got, want) {
 		t.Errorf("from inside: %v, want %v", got, want)
+	}
+}
+
+func TestInGroup(t *testing.T) {
+	procs := parsePs(samplePs)
+	addLsofCwds(procs, sampleLsof)
+	dir := "/Users/me/agent-work/acme-app/007"
+	// 401, 402 and 1000 hold the marker; 1001 is in 401's process group; 500
+	// works in the worktree. crew (900) runs inside the call, so 901, in its
+	// process group, is the call's too. Not 601 (a terminal), 700 (a zombie),
+	// 800 (a directory that only starts the same), 1100 (another call's marker),
+	// or crew and the processes that started it.
+	if got, want := inGroup(procs, 900, "crew-call-007-c1", dir, map[int]bool{}), []int{401, 402, 500, 901, 1000, 1001}; !slices.Equal(got, want) {
+		t.Errorf("with the worktree: %v, want %v", got, want)
+	}
+	// Once the worktree has gone, the marker and the process group still find
+	// the rest.
+	if got, want := inGroup(procs, 900, "crew-call-007-c1", "", map[int]bool{}), []int{401, 402, 901, 1000, 1001}; !slices.Equal(got, want) {
+		t.Errorf("without the worktree: %v, want %v", got, want)
+	}
+}
+
+// Looks one after another during an end, as End makes them. A process group
+// stays the group's once its marked processes have exited, until nothing is
+// left in it, whichever of its processes come and go. A process found only in
+// the worktree never brings its process group in.
+func TestInGroupCarriesItsProcessGroupsFromLookToLook(t *testing.T) {
+	const call, dir = "crew-call-007-c1", "/Users/me/agent-work/acme-app/007"
+	// 401 is the call's command, and 1001 one of its processes that cleared
+	// its environment and left the worktree. 500 is an editor's helper working
+	// in the worktree, in the process group of the editor, 600.
+	editor := map[int]process{
+		600: {ppid: 1, pgid: 600, cwd: "/Applications"},
+		500: {ppid: 600, pgid: 600, cwd: dir},
+	}
+	pgids := map[int]bool{}
+	for _, look := range []struct {
+		about string
+		procs map[int]process
+		want  []int
+	}{
+		{"at first", map[int]process{
+			401:  {ppid: 1, pgid: 401, call: call},
+			1001: {ppid: 401, pgid: 401, cwd: "/"},
+		}, []int{401, 500, 1001}},
+		{"once the marked 401 has exited, and 1001 has started 1002 and exited", map[int]process{
+			1002: {ppid: 1, pgid: 401, cwd: "/"},
+		}, []int{500, 1002}},
+		{"once nothing is left in 401's process group", map[int]process{}, []int{500}},
+		{"when a new process takes 401's number", map[int]process{
+			401: {ppid: 1, pgid: 401, cwd: "/"},
+		}, []int{500}},
+	} {
+		maps.Copy(look.procs, editor)
+		if got := inGroup(look.procs, 900, call, dir, pgids); !slices.Equal(got, look.want) {
+			t.Errorf("%s: %v, want %v", look.about, got, look.want)
+		}
 	}
 }
 

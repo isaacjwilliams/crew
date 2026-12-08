@@ -3,7 +3,9 @@ package proc
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,15 +16,18 @@ import (
 // A Group holds every process a command starts, so crew can end them all at
 // once, whatever they do: run in the background, start a session of their own,
 // or leave the directory. Any process can find a group again from its Name and
-// Dir alone, after the one that started it has exited.
+// Dir alone, after the one that started it has exited. What a group can miss,
+// or hold besides, differs between the systems: see group_linux.go and
+// group_darwin.go.
 //
 // group_linux.go and group_darwin.go each define how a group is made and found:
 //
 //   - Command(name, args...) is an *exec.Cmd that runs name in the group,
 //     working in Dir.
-//   - members(procs, self) is which processes are the group's, other than self
-//     and the processes that started it, given procs, a listing of the
-//     machine's processes.
+//   - members(procs, self, pgids) is which processes are the group's, other
+//     than self and the processes that started it, given procs, a listing of the
+//     machine's processes. pgids carries what a Mac learns of the group from one
+//     look to the next (inGroup).
 type Group struct {
 	Name string // unique on this machine, such as crew-call-<task>-<call>
 	Dir  string // the directory its command works in: the task's worktree
@@ -33,23 +38,26 @@ type Group struct {
 // the group. When the processes can't be listed, Running returns an error, never
 // an empty list.
 func (g Group) Running() ([]int, error) {
+	return g.running(map[int]bool{})
+}
+
+// running is Running, given the group's process groups an earlier look found.
+func (g Group) running(pgids map[int]bool) ([]int, error) {
 	procs, err := processes()
 	if err != nil {
 		return nil, err
 	}
-	return g.members(procs, os.Getpid())
+	return g.members(procs, os.Getpid(), pgids)
 }
 
 // End sends TERM to the group's processes, then KILL to those still running
 // after grace, and returns those still running after that: almost always none.
+// Each look at the group during the end carries the process groups the last
+// one found.
 func (g Group) End(grace time.Duration) ([]int, error) {
-	return thisMachine.end(g.Running, grace)
+	pgids := map[int]bool{}
+	return thisMachine.end(func() ([]int, error) { return g.running(pgids) }, grace)
 }
-
-// marker is the environment variable that names a process's group on a Mac,
-// which has no cgroups: every process a group's command starts inherits it,
-// unless it clears its environment.
-const marker = "CREW_CALL"
 
 // end sends TERM to the processes running lists, then KILL to those still
 // running after grace, and returns those still running a second after that.
@@ -68,6 +76,48 @@ func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int,
 	}
 	m.signal(left, syscall.SIGKILL)
 	return waitFor(relist, left, time.Second)
+}
+
+// marker is the environment variable that names a process's group on a Mac,
+// which has no cgroups: every process a group's command starts inherits it,
+// unless it clears its environment.
+const marker = "CREW_CALL"
+
+// inGroup is which of procs a Mac counts as the group's: those with the group's
+// marker, those in one of its process groups, and the background processes
+// working in dir (when it isn't "") or below it. This process (self) and the
+// processes that started it are never in the group, even when crew runs inside
+// a call: then their process groups are the call's too, but they aren't.
+//
+// The group's process groups are those of its marked processes, and those of
+// pgids, the ones an earlier look found, that a process in procs is still in.
+// So once a process group's marked processes have exited, it stays the group's
+// until the last of its processes has, and then it's gone for good. A process
+// found only in dir never makes its process group the group's. inGroup leaves
+// in pgids the ones it found.
+func inGroup(procs map[int]process, self int, name, dir string, pgids map[int]bool) []int {
+	found := map[int]bool{}
+	for _, p := range procs {
+		if p.pgid > 0 && (p.call == name || pgids[p.pgid]) {
+			found[p.pgid] = true
+		}
+	}
+	clear(pgids)
+	maps.Copy(pgids, found)
+	return pick(procs, lineage(procs, self), func(p process) bool {
+		return p.call == name || pgids[p.pgid] || dir != "" && p.worksIn(dir)
+	})
+}
+
+// realDir is Dir with its links resolved, as ps and lsof give a directory on a
+// Mac: /private/var, not /var. It's "" once Dir has gone, since nothing works in
+// a directory that has gone.
+func (g Group) realDir() string {
+	dir, err := filepath.EvalSymlinks(g.Dir)
+	if err != nil {
+		return ""
+	}
+	return dir
 }
 
 // inScope is which of pids, the processes in a Linux group's scope, are the

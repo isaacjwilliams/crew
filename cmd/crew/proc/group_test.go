@@ -168,10 +168,71 @@ func TestGroupEndedByAnotherProcess(t *testing.T) {
 	}
 }
 
+// The group's command exits on the TERM, and leaves behind a process that
+// cleared its environment, left the worktree and ignores the TERM, but starts
+// a child when it gets one. On a Mac only the process group they share still
+// finds the two of them once the marked command has exited, so End has to
+// carry that process group from look to look.
+func TestGroupEndKillsWhatOutlivesItsMarkedProcesses(t *testing.T) {
+	requireGroups(t)
+	g := Group{Name: groupName("outlives"), Dir: t.TempDir()}
+	pidDir := t.TempDir()
+	survivorPid, childPid := filepath.Join(pidDir, "survivor"), filepath.Join(pidDir, "child")
+	const survivor = `cd /; trap 'sleep 300 & echo $! > "$2"' TERM; echo $$ > "$1"; while :; do sleep 0.1; done`
+	cmd := g.Command("sh", "-c", `env -i sh -c "$1" sh "$2" "$3" & wait`, "sh", survivor, survivorPid, childPid)
+	if out, err := startLogged(cmd); err != nil {
+		t.Fatalf("starting the group: %v: %s", err, out)
+	}
+	t.Cleanup(func() { cmd.Wait() })
+	pid := readPid(t, survivorPid)
+	killAtCleanup(t, pid)
+
+	left, err := g.End(time.Second)
+	if err != nil || len(left) > 0 {
+		t.Errorf("End left %v running: %v", left, err)
+	}
+	child := readPid(t, childPid)
+	killAtCleanup(t, child)
+	for name, pid := range map[string]int{"the survivor": pid, "its child": child} {
+		if !gone(pid) {
+			t.Errorf("%s (%d) is still running after End: %s", name, pid, psLine(pid))
+		}
+	}
+}
+
+// An editor works outside the worktree, and its helper, in the editor's
+// process group, works in the worktree and ignores TERM. On a Mac the group
+// takes the helper, as it takes every background process working in its
+// worktree, but never the editor.
+func TestGroupEndLeavesAloneTheProcessGroupOfAProcessInItsDirectory(t *testing.T) {
+	requireGroups(t)
+	g := Group{Name: groupName("editor"), Dir: t.TempDir()}
+	pidDir := t.TempDir()
+	editorPid, helperPid := filepath.Join(pidDir, "editor"), filepath.Join(pidDir, "helper")
+	editor := exec.Command("sh", "-c", `sh -c 'cd "$1"; trap "" TERM; echo $$ > "$2"; exec sleep 300' sh "$1" "$3" &
+echo $$ > "$2"; wait`, "sh", g.Dir, editorPid, helperPid)
+	editor.Dir = t.TempDir()
+	editor.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if out, err := startLogged(editor); err != nil {
+		t.Fatalf("starting the editor: %v: %s", err, out)
+	}
+	t.Cleanup(func() { editor.Process.Kill(); editor.Wait() })
+	killAtCleanup(t, readPid(t, helperPid))
+	readPid(t, editorPid)
+
+	if _, err := g.End(time.Second); err != nil {
+		t.Fatalf("End: %v", err)
+	}
+	if !stillRuns(editor.Process.Pid) {
+		t.Errorf("the editor (%d) was ended: %s", editor.Process.Pid, psLine(editor.Process.Pid))
+	}
+}
+
 // The group's command ends its own group from inside it, as crew would if a
-// call ran it, working in the worktree. The end leaves it, the sh that started
-// it and everything outside the group running, and ends the rest: a sleep, and
-// a process that cleared its environment and left the worktree.
+// call ran it. It works in the worktree and, on a Mac, carries the marker. The
+// end leaves it, the sh that started it and everything outside the group
+// running, and ends the rest: a sleep, and a process that cleared its
+// environment and left the worktree, which a Mac finds by its process group.
 func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	requireGroups(t)
 	g := Group{Name: groupName("own"), Dir: t.TempDir()}
@@ -341,6 +402,25 @@ func TestReadScope(t *testing.T) {
 func TestParseCgroupProcs(t *testing.T) {
 	if got := parseCgroupProcs(""); got != nil {
 		t.Errorf("an empty cgroup.procs gave %v", got)
+	}
+}
+
+// A Mac's ps and lsof give a directory with its links resolved, so the group
+// looks for that one.
+func TestRealDir(t *testing.T) {
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Group{Dir: link}).realDir(); got != real {
+		t.Errorf("realDir of a link = %q, want %q", got, real)
+	}
+	if got := (Group{Dir: filepath.Join(real, "gone")}).realDir(); got != "" {
+		t.Errorf("realDir of a directory that has gone = %q, want none", got)
 	}
 }
 

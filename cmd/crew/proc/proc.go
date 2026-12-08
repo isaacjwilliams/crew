@@ -25,6 +25,13 @@ type process struct {
 	zombie   bool   // it has exited, and waits for its parent to reap it
 }
 
+// worksIn reports whether p is a background process working in dir or below
+// it. A process with a terminal is the user's, such as their shell in a
+// worktree.
+func (p process) worksIn(dir string) bool {
+	return !p.terminal && p.cwd != "" && under(p.cwd, dir)
+}
+
 // WorkingIn lists, for each of dirs, the background processes working in it or
 // below it, such as a dev server a worker started in a background shell:
 // stopping the worker leaves those running. It lists the machine's processes
@@ -105,20 +112,11 @@ func signalEach(pids []int, sig syscall.Signal) {
 	}
 }
 
-// processesToStop is which of procs WorkingIn lists: those working in dir or
-// below it. A process with a terminal is the user's, such as their shell in a
-// worktree, so it's left alone, and so are this process (self) and the
-// processes that started it.
+// processesToStop is which of procs WorkingIn lists: the background processes
+// working in dir or below it, other than this process (self) and the processes
+// that started it.
 func processesToStop(procs map[int]process, self int, dir string) []int {
-	mine := lineage(procs, self)
-	var pids []int
-	for pid, p := range procs {
-		if !mine[pid] && !p.terminal && !p.zombie && p.cwd != "" && under(p.cwd, dir) {
-			pids = append(pids, pid)
-		}
-	}
-	sort.Ints(pids)
-	return pids
+	return pick(procs, lineage(procs, self), func(p process) bool { return p.worksIn(dir) })
 }
 
 // lineage is self and the processes that started it.
@@ -128,6 +126,19 @@ func lineage(procs map[int]process, self int) map[int]bool {
 		mine[pid] = true
 	}
 	return mine
+}
+
+// pick is which of procs, in order, are neither mine nor zombies, and are
+// wanted.
+func pick(procs map[int]process, mine map[int]bool, wanted func(process) bool) []int {
+	var pids []int
+	for pid, p := range procs {
+		if !mine[pid] && !p.zombie && wanted(p) {
+			pids = append(pids, pid)
+		}
+	}
+	sort.Ints(pids)
+	return pids
 }
 
 // under reports whether path is root or inside it. Both must be canonical.

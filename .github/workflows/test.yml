@@ -52,3 +52,7 @@ jobs:
           go-version-file: go.mod
       - name: Go tests
         run: go test ./...
+      # Again for the process groups' tests on real processes, case by case,
+      # so the log shows each one passing rather than skipped.
+      - name: Process groups
+        run: go test -v -run TestGroup ./cmd/crew/proc

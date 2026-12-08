@@ -30,8 +30,9 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 }
 
 // members is which of the processes in the group's scope are the group's
-// (inScope): none once the scope has gone.
-func (g Group) members(procs map[int]process, self int) ([]int, error) {
+// (inScope): none once the scope has gone. A scope keeps every process it
+// held, so it needs nothing carried from an earlier look (pgids).
+func (g Group) members(procs map[int]process, self int, _ map[int]bool) ([]int, error) {
 	pids, err := readScope("/sys/fs/cgroup", g.controlGroup)
 	if err != nil {
 		return nil, err
