@@ -368,13 +368,22 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	task("212-review-off", "", "status: working", "auto_review: no")
 	task("213-merged-pr", "", "status: addressing-feedback", "pr: https://github.com/o/r/pull/213", "pr_state: merged")
 
-	// Drafts that are still learning, and the spikes they learn from.
+	// Drafts that are still learning, and the spikes they learn from: 221 and
+	// 222 from before crew kept the item a spike answers, 223 and 224 tied to
+	// theirs, and 225 to a draft whose records can't be read.
 	task("220-learning", "", "status: draft")
 	learning := Task{Doc{c.path("projects", "p", "tasks", "220-learning.md")}}
-	add(t, learning, Record{Payload: &ToLearn{"Does it page?"}})
-	add(t, learning, Record{Payload: &ToLearn{"How fast?"}})
+	pages := add(t, learning, Record{Payload: &ToLearn{"Does it page?"}})
+	fast := add(t, learning, Record{Payload: &ToLearn{"How fast is a full scan of the largest table, cold?"}})
 	task("221-spike", "", "status: working", "kind: spike", "informs: 220-learning")
 	task("222-spike-done", "", "status: done", "kind: spike", "informs: 220-learning")
+	task("223-spike-answers", "", "status: done", "kind: spike", "informs: 220-learning")
+	add(t, learning, Record{Payload: &SpikeOpened{Item: pages.ID, Spike: "223-spike-answers"}})
+	task("224-spike-scans", "", "status: working", "kind: spike", "informs: 220-learning")
+	add(t, learning, Record{Payload: &SpikeOpened{Item: fast.ID, Spike: "224-spike-scans"}})
+	task("225-spike-unread", "", "status: working", "kind: spike", "informs: 226-records-unread")
+	task("226-records-unread", "", "status: draft")
+	writeFile(t, c, "not json\n", "projects", "p", "tasks", "226-records-unread.records.jsonl")
 
 	// Ready tasks outside a goal, and what they wait for.
 	task("230-by-hand", "", "status: ready")
@@ -415,7 +424,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 // everyNoteText is what crew status prints for everyNoteLedger.
 const everyNoteText = `workers running: 1/9
 to review in p: 127 low, #91 low, #101 low, #103 low, #104 low, #105 low, #106 low, #107 low, #108 low, #109 low, #110 low, #111 low, #112 low, #113 low, #114 low, #116 low, #117 low, #118 low, #119 low, #120 low, #121 low, #122 low, #123 low, #124 low, #125 low, #126 low, #128 low, #102 medium, #115 high (no security review yet), #130 high, #129 no risk tier
-spikes to read or dismiss in p: 222
+spikes to read or dismiss in p: 222, 223 on "Does it page?"
 
 p
   task                     status               worker   PR    model  effort  notes
@@ -471,9 +480,13 @@ p
   211-interrupted          working                                            interrupted by a pause
   212-review-off           working                                            automated review off
   213-merged-pr            addressing-feedback           #213                 (merged)
-  220-learning             draft                                              2 to learn; 221 working, 222 done
+  220-learning             draft                                              2 to learn; 221 working, 222 done, 223 done on "Does it page?", 224 working on "How fast is a full scan of the largest …"
   221-spike                working                                            informs 220
   222-spike-done           done                                               informs 220  report to read, then crew dismiss 222-spike-done
+  223-spike-answers        done                                               informs 220 on "Does it page?"  report to read, then crew dismiss 223-spike-answers
+  224-spike-scans          working                                            informs 220 on "How fast is a full scan of the largest …"
+  225-spike-unread         working                                            informs 226; can't read which of 226-records-unread's items 225-spike-unread answers: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u')
+  226-records-unread       draft                                              questions: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u')  to learn: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u'); 225 working
   230-by-hand              ready                                              dispatch by hand
   231-bad-go-ahead         ready                                              go_ahead 'nothing' isn't a task in this project and a status  dispatch by hand
   232-go-ahead-lost        ready                                              go-ahead never met: 092 abandoned  dispatch by hand

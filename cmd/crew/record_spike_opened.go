@@ -25,7 +25,7 @@ func (s *SpikeOpened) check() error {
 func (s *SpikeOpened) names() link { return link{s.Item, kindToLearn, "opens a spike for"} }
 func (*SpikeOpened) settles() bool { return false }
 func (s *SpikeOpened) lines(r Record) []string {
-	return []string{"spike " + s.Spike + " opened to answer it " + stamp(r)}
+	return []string{"spike opened " + stamp(r) + ": " + s.Spike}
 }
 
 // answeredBy is the item a spike was opened to answer, among a draft's items,

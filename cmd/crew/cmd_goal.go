@@ -359,6 +359,13 @@ func reportLine(t Task) (string, error) {
 	if d := t.Get("informs"); d != "" {
 		line += "; it informs " + d
 	}
+	item, ok, err := t.Answers()
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		line += fmt.Sprintf(" on item %s, %q", item.ID, item.ToLearn().Text)
+	}
 	return line + " (task file: " + t.Path + ")", nil
 }
 

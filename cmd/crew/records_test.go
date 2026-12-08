@@ -372,6 +372,7 @@ func TestShownTask(t *testing.T) {
 	write(task,
 		Record{ID: "aaaaaaaa", At: at, By: "crew to-learn", Payload: &ToLearn{"Does the API page?"}},
 		Record{ID: "bbbbbbbb", At: at, By: "crew migrate", Payload: &ToLearn{"Which index?"}},
+		Record{ID: "eeeeeeee", At: at.Add(30 * time.Minute), By: "crew new", Payload: &SpikeOpened{"aaaaaaaa", "042-try-cursor-paging"}},
 		Record{ID: "cccccccc", At: at.Add(time.Hour), By: "crew learned", Payload: &Learned{"bbbbbbbb", "The existing one."}},
 		Record{ID: "dddddddd", At: at.Add(2 * time.Hour), By: "crew learned", Payload: &Learned{"bbbbbbbb", "Either:\n- the existing one\n- a new one"}},
 	)
@@ -381,6 +382,7 @@ func TestShownTask(t *testing.T) {
 	}
 	want := "# A\n\n## Still to learn\n<!-- Items: crew to-learn.\n     More. -->\n" +
 		"- [ ] Does the API page? (aaaaaaaa, added 2026-11-25 10:00 by crew to-learn)\n" +
+		"  - spike opened 2026-11-25 10:30 by crew new: 042-try-cursor-paging\n" +
 		"- [x] Which index? (bbbbbbbb, added 2026-11-25 10:00 by crew migrate)\n" +
 		"  - settled 2026-11-25 11:00 by crew learned: The existing one.\n" +
 		"  - settled 2026-11-25 12:00 by crew learned:\n    Either:\n    - the existing one\n    - a new one\n" +
@@ -1572,6 +1574,14 @@ func TestReportLine(t *testing.T) {
 	}
 	if line, err := reportLine(task); err != nil || line != "001-a reported: yes, by cursor; it informs 002-b (task file: "+task.Path+")" {
 		t.Errorf("reportLine = %q, %v; want the recorded conclusion", line, err)
+	}
+	// Opened for one of the draft's items, it names the item in full.
+	draft := Task{Doc{filepath.Join(filepath.Dir(task.Path), "002-b.md")}}
+	item := add(t, draft, Record{Payload: &ToLearn{"Does the API page by cursor, and how many rows to a page?"}})
+	add(t, draft, Record{Payload: &SpikeOpened{Item: item.ID, Spike: task.ID()}})
+	want := "001-a reported: yes, by cursor; it informs 002-b on item " + item.ID + `, "Does the API page by cursor, and how many rows to a page?" (task file: ` + task.Path + ")"
+	if line, err := reportLine(task); err != nil || line != want {
+		t.Errorf("reportLine of a spike opened for an item = %q, %v; want %q", line, err, want)
 	}
 }
 

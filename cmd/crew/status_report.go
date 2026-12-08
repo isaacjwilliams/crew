@@ -787,7 +787,12 @@ func (s *statusView) notes(t Task) []wording {
 	// informs holds the draft's full ID, as crew new writes it: NNN-<name>.
 	if d := t.Get("informs"); d != "" {
 		n, _, _ := strings.Cut(d, "-")
-		notes = append(notes, stripOnly("informs "+n))
+		q, err := question(t)
+		if err != nil {
+			notes = append(notes, forUser("informs "+n+"; "+err.Error(), "item?"))
+		} else {
+			notes = append(notes, stripOnly("informs "+n+q))
+		}
 	}
 	if d := dismissalNote(s.Crew, t); d != (wording{}) {
 		notes = append(notes, d)
@@ -935,8 +940,9 @@ func (s *statusView) branchesOf(t Task) (branchRead, bool) {
 }
 
 // learning is what a draft is still learning: how many of its still-to-learn
-// items are open, and the spikes that inform it, with their status: "2 to learn;
-// 041 done, 042 working". When its items can't be read, it says why in place of
+// items are open, and the spikes that inform it, with their status and the
+// question each answers if crew kept it: "2 to learn; 041 done on "Does it
+// page?", 042 working". When its items can't be read, it says why in place of
 // their count, and that's the user's to fix. It's empty when there's nothing to
 // say.
 func (s *statusView) learning(t Task) wording {
@@ -952,7 +958,11 @@ func (s *statusView) learning(t Task) wording {
 	}
 	var spikes []string
 	for _, sp := range s.spikes[t.ID()] {
-		spikes = append(spikes, taskNumber(sp)+" "+string(sp.Status()))
+		spike := taskNumber(sp) + " " + string(sp.Status())
+		if i, ok := answeredBy(items, sp); ok {
+			spike += onQuestion(i)
+		}
+		spikes = append(spikes, spike)
 	}
 	if len(spikes) > 0 {
 		parts = append(parts, strings.Join(spikes, ", "))
@@ -965,6 +975,26 @@ func (s *statusView) learning(t Task) wording {
 		return forUser(text, "to learn?")
 	}
 	return standing(text, learningSign)
+}
+
+// questionWidth is as much of the question a spike answers as crew status
+// shows: an item can run long, and a draft's row can name several spikes.
+const questionWidth = 40
+
+// onQuestion is how crew status names the item a spike answers, after the
+// spike: ` on "<its text>"`, cut to questionWidth.
+func onQuestion(i Item) string {
+	return ` on "` + cutWithEllipsis(i.ToLearn().Text, questionWidth) + `"`
+}
+
+// question is onQuestion of the item spike answers, or "" when it answers
+// none: it informs no draft, or crew opened it before it kept that tie.
+func question(spike Task) (string, error) {
+	i, ok, err := spike.Answers()
+	if !ok {
+		return "", err
+	}
+	return onQuestion(i), nil
 }
 
 // dependencies are what tasks wait on, as crew dispatch sees them (pendingDeps).

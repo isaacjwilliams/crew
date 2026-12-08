@@ -2527,8 +2527,8 @@ check "set takes a base that stacks one build on another" 'crew set "$KA" base "
 check "a task that depends on a running spike waits for it" \
   '[[ $(crew dispatch "$KA" 2>&1) == *"depends on $KSI, which is '"'"'working'"'"' (must be merged or done)"* && $(crew get "$KA" status) == ready ]]'
 st=$(crew status)
-check "status shows a draft's open items and its spikes, and a spike the draft it informs" \
-  '[[ $(row "$KDI") == *"draft"*"2 to learn; $(num "$KS") working, $(num "$KT") draft" && $(row "$KSI") == *"working"*"informs $(num "$KD")" ]]'
+check "status shows a draft's open items and its spikes, and a spike the draft it informs, each with the question the spike answers" \
+  '[[ $(row "$KDI") == *"draft"*"2 to learn; $(num "$KS") working on \"Does the API page by cursor?\", $(num "$KT") draft on \"Is a full scan fast enough?\"" && $(row "$KSI") == *"working"*"informs $(num "$KD") on \"Does the API page by cursor?\"" ]]'
 check "status shows a task waiting on a running spike" '[[ $(row "$KAI") == *"after $(num "$KS")"* ]]'
 check "a running spike holds a slot of its goal's max_in_flight" '[[ $(row "goal $G8") == *"0 of 1 task(s) merged, 1/1 in flight: full" ]]'
 commit_in "$KWT" spike/paging.ts
@@ -2564,7 +2564,7 @@ check "conclude refuses a done spike, whose conclusion has gone out, and records
   '((rc == 1)) && [[ $out == "crew: $KSI is done, so its conclusion has gone to whoever reads its report, and can'"'"'t change now" && $(cksum <"$KR") == "$sum" ]]'
 st=$(crew status); crew dismiss "$KS" >/dev/null; rc=$?; after=$(crew status)
 check "a done spike doesn't hold its goal's slot, and stays in status for the user to read until a lead dismisses it, then is listed only with --done" \
-  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done, $(num "$KT") draft" && $(row "$KSI") == *done*"report to read, then crew dismiss $KSI" ]] &&
+  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done on \"Does the API page by cursor?\", $(num "$KT") draft on \"Is a full scan fast enough?\"" && $(row "$KSI") == *done*"report to read, then crew dismiss $KSI" ]] &&
      ((rc == 0)) && [[ $after != *"$KSI"* && $(crew status --done) == *"$KSI"*done* ]]'
 check "a task that depends on a done spike no longer waits for it" '[[ $(row "$KAI") != *after* ]]'
 # crew set drops the merged and done from depends_on; TestWithoutDelivered covers the forms and edge cases.
@@ -2577,8 +2577,8 @@ setstate "done" null; n=$(resumes)
 out=$(crew tick 2>&1)
 check "tick cleans up a done spike's worktree and local branch" \
   '[[ $out == *"$KSI: done; worktree cleaned up"* && ! -d $KWT && -z $(crew get "$KS" worktree) ]] && ! git -C "$SB/webapp" show-ref --verify --quiet "refs/heads/$KB"'
-check "tick sends a goal's done spike's report to its goal lead, with its conclusion and the draft it informs" \
-  '[[ $out == *"goal $G8: input sent to its goal lead"* && $(last_launch) == *"- $KSI reported: yes, 100 rows a page by cursor; it informs $KDI (task file: $KS)"* && $(crew get "$KS" report_sent) == yes && $(resumes) == $((n + 1)) ]]'
+check "tick sends a goal's done spike's report to its goal lead, with its conclusion, the draft it informs and the item it answers" \
+  '[[ $out == *"goal $G8: input sent to its goal lead"* && $(last_launch) == *"- $KSI reported: yes, 100 rows a page by cursor; it informs $KDI on item $KDC, \"Does the API page by cursor?\" (task file: $KS)"* && $(crew get "$KS" report_sent) == yes && $(resumes) == $((n + 1)) ]]'
 setstate "done" null
 out=$(crew tick 2>&1)
 check "a report the goal lead has been sent isn't sent again" '[[ $out != *"goal $G8"* && $(resumes) == $((n + 1)) ]]'
