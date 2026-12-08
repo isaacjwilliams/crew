@@ -230,8 +230,8 @@ until [ -s "$2" ]; do sleep 0.1; done
 		}
 	}
 	for name, pid := range outside {
-		if psLine(pid) == "" {
-			t.Errorf("the process %s (%d) was ended", name, pid)
+		if !stillRuns(pid) {
+			t.Errorf("the process %s (%d) was ended: %s", name, pid, psLine(pid))
 		}
 	}
 }
@@ -380,6 +380,13 @@ func gone(pid int) bool {
 		}
 	}
 	return false
+}
+
+// stillRuns reports whether ps lists pid, and not as a zombie: a child of the
+// test that was ended stays listed as one until the test waits for it.
+func stillRuns(pid int) bool {
+	f := strings.Fields(psLine(pid))
+	return len(f) > 1 && !strings.HasPrefix(f[1], "Z")
 }
 
 // psLine is ps's line for pid, from the system's own list, or "" when it
