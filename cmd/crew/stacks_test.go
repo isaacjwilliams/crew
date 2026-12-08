@@ -345,8 +345,8 @@ func TestEvidenceFromBeforeAParentWasRebased(t *testing.T) {
 	g.git("checkout", "-q", "agent/child")
 	g.git("rebase", "-q", "--onto", newParent, oldParent)
 
-	if !noteBaseSHA(child, parent, g.repo) {
-		t.Fatal("noteBaseSHA didn't move base_sha after the restack")
+	if moved, err := noteBaseSHA(child, parent, g.repo); !moved || err != nil {
+		t.Fatalf("noteBaseSHA = %v, %v; want it to move base_sha after the restack", moved, err)
 	}
 	if got := child.Get("earlier_base_shas"); got != oldParent {
 		t.Fatalf("earlier_base_shas = %q, want the cut it moved from, %s", got, oldParent)
@@ -364,5 +364,46 @@ func TestEvidenceFromBeforeAParentWasRebased(t *testing.T) {
 	}
 	if got, err := now.unchangedSince(g.repo, then); !got || err != nil {
 		t.Errorf("a restack onto a reworked parent: unchangedSince = %v, %v; want true", got, err)
+	}
+}
+
+// moveBaseSHA records the commit it's given, with the cut it moves from at the
+// front of the earlier ones.
+func TestMoveBaseSHARecordsTheCommitAndKeepsTheOldCut(t *testing.T) {
+	dir := t.TempDir()
+	task := stackTask(t, dir, "002-child", "base: agent/parent", "base_sha: aaa", "earlier_base_shas: bbb")
+
+	if err := moveBaseSHA(task, "ccc"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := task.Get("base_sha"); got != "ccc" {
+		t.Errorf("base_sha = %q, want the commit moved to, ccc", got)
+	}
+	if got := task.Get("earlier_base_shas"); got != "aaa bbb" {
+		t.Errorf("earlier_base_shas = %q, want the old cut in front, %q", got, "aaa bbb")
+	}
+}
+
+// A write that fails reports the failure and leaves both keys as they were.
+func TestMoveBaseSHAFailsWhenItCantWriteAndChangesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes wherever it likes")
+	}
+	task := stackTask(t, t.TempDir(), "002-child", "base: agent/parent", "base_sha: aaa", "earlier_base_shas: bbb")
+	tasks := filepath.Dir(task.Path)
+	if err := os.Chmod(tasks, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(tasks, 0o755) })
+
+	if err := moveBaseSHA(task, "ccc"); err == nil {
+		t.Error("moveBaseSHA reported success though the write failed")
+	}
+	if got := task.Get("base_sha"); got != "aaa" {
+		t.Errorf("base_sha = %q, want it left at aaa", got)
+	}
+	if got := task.Get("earlier_base_shas"); got != "bbb" {
+		t.Errorf("earlier_base_shas = %q, want it left at bbb", got)
 	}
 }

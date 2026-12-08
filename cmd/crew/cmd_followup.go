@@ -439,10 +439,14 @@ func cmdRestack(c *Crew, args []string) error {
 		if err := c.lock(); err != nil {
 			return err
 		}
-		if noteBaseSHA(t, parent, repo) {
+		moved, err := noteBaseSHA(t, parent, repo)
+		if moved {
 			c.commit("base_sha " + p.Name + "/" + t.ID())
 		}
 		c.unlock()
+		if err != nil {
+			return fmt.Errorf("%s: can't record base_sha: %w", t.ID(), err)
+		}
 	}
 	// With nothing to rebase, a retarget goes on its own, whatever the parent's
 	// state. Otherwise it goes in the rebase note, and waits with it.

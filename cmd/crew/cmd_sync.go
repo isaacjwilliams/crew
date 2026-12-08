@@ -136,7 +136,10 @@ func cmdSync(c *Crew, args []string) error {
 			}
 			if parent, ok := idx.parentOf(t); ok {
 				fetch()
-				if noteBaseSHA(t, parent, p.Repo()) {
+				if moved, err := noteBaseSHA(t, parent, p.Repo()); err != nil {
+					warn("%s: can't record base_sha: %v", t.ID(), err)
+					skipped = true
+				} else if moved {
 					changed = true
 				}
 				if reason := idx.restackReason(t, p.Repo()); reason != "" {

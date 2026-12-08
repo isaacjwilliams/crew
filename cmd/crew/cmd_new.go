@@ -618,8 +618,12 @@ func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHu
 		}
 		changed = changed || recorded || merged
 	}
-	if stacked && noteBaseSHA(t, parent, repo) {
-		changed = true
+	if stacked {
+		moved, err := noteBaseSHA(t, parent, repo)
+		if err != nil {
+			return fail("%s: can't record base_sha: %v", t.ID(), err)
+		}
+		changed = changed || moved
 	}
 	if changed {
 		c.commit("sync " + p.Name + "/" + t.ID())

@@ -59,6 +59,29 @@ func TestForcePushWithoutASHAPushesANewBranch(t *testing.T) {
 	}
 }
 
+// forcePush moves origin's branch to the commit it's given, which needn't be
+// the branch here.
+func TestForcePushPushesTheCommitItsGiven(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	wt := gitRepo{t, f.worktree()}
+	seen := wt.git("rev-parse", "origin/"+testBranch)
+	wt.commit("work", "a.txt", "one")
+	wt.git("switch", "-q", "--detach")
+	rebased := wt.amend("a.txt", "two")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.forcePush(p, task, rebased, seen); err != nil {
+		t.Fatalf("a push of a commit off the branch: %v", err)
+	}
+	if got := gitOut(t, f.origin, "rev-parse", testBranch); got != rebased {
+		t.Errorf("origin's branch is at %s; want the commit pushed, %s", got, rebased)
+	}
+}
+
 // crew force-push pushes from the task's worktree, so the repo's pre-push
 // hook checks the branch being pushed rather than the main checkout.
 func TestForcePushRunsTheHooksInTheTasksWorktree(t *testing.T) {
@@ -102,8 +125,8 @@ func TestForcePushRefusesAnyRefButTheTasksOwnBranch(t *testing.T) {
 		{nil, []string{testTask, main, "main"}, "usage: crew force-push TASK [SHA]"},
 		{[]string{"worktree: "}, []string{testTask, main}, testTask + " has no worktree, so it isn't in flight and has no branch to push"},
 		{[]string{"branch: "}, []string{testTask, main}, testTask + " has no branch"},
-		{[]string{"branch: main"}, []string{testTask, main}, "main is p's default branch; crew force-push only pushes a task's own branch"},
-		{[]string{"branch: agent/other"}, []string{testTask, main}, "agent/other is 002-other's branch too; crew force-push only pushes a branch no other task has"},
+		{[]string{"branch: main"}, []string{testTask, main}, "main is p's default branch; crew only force-pushes a task's own branch"},
+		{[]string{"branch: agent/other"}, []string{testTask, main}, "agent/other is 002-other's branch too; crew only force-pushes a branch no other task has"},
 		{[]string{"branch: HEAD:main"}, []string{testTask, main}, "HEAD:main isn't a branch name git accepts"},
 		{[]string{"branch: --mirror"}, []string{testTask, main}, "--mirror isn't a branch name git accepts"},
 		{[]string{"worktree: " + elsewhere}, []string{testTask, main}, elsewhere + " isn't a worktree of p's repo " + f.repo},
