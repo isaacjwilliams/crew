@@ -42,9 +42,7 @@ func stillRunning(pids []int) []int {
 }
 
 // ps lists the processes, without their working directories. -ww keeps a long
-// environment whole. ps lists itself too, and has exited by the time anyone
-// reads the list, so it's left out: started by a process in a group, it would
-// carry the group's marker and count as the group's.
+// environment whole.
 func ps() (map[int]process, error) {
 	cmd := exec.Command("/bin/ps", "-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,tty=,stat=,command=")
 	out, err := cmd.Output()
@@ -52,6 +50,8 @@ func ps() (map[int]process, error) {
 		return nil, err
 	}
 	procs := parsePs(string(out))
+	// ps lists itself, and has exited by now. Started by a process in a group,
+	// it would carry the group's marker and count as the group's.
 	delete(procs, cmd.Process.Pid)
 	return procs, nil
 }

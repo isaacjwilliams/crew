@@ -29,12 +29,14 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 // members lists what the three looks find (inGroup), carrying the group's
 // process groups from each look to the next.
 func (g Group) members() func() ([]int, error) {
-	pgids := map[int]bool{}
+	var pgids map[int]bool
 	return func() ([]int, error) {
 		procs, err := processes()
 		if err != nil {
 			return nil, err
 		}
-		return inGroup(procs, os.Getpid(), g.Name, g.realDir(), pgids), nil
+		var pids []int
+		pids, pgids = inGroup(procs, os.Getpid(), g.Name, g.realDir(), pgids)
+		return pids, nil
 	}
 }

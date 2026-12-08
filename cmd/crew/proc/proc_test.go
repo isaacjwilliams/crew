@@ -120,12 +120,14 @@ func TestInGroup(t *testing.T) {
 	// process group, is the call's too. Not 601 (a terminal), 700 (a zombie),
 	// 800 (a directory that only starts the same), 1100 (another call's marker),
 	// or crew and the processes that started it.
-	if got, want := inGroup(procs, 900, "crew-call-007-c1", dir, map[int]bool{}), []int{401, 402, 500, 901, 1000, 1001}; !slices.Equal(got, want) {
+	want := []int{401, 402, 500, 901, 1000, 1001}
+	if got, _ := inGroup(procs, 900, "crew-call-007-c1", dir, nil); !slices.Equal(got, want) {
 		t.Errorf("with the worktree: %v, want %v", got, want)
 	}
 	// Once the worktree has gone, the marker and the process group still find
 	// the rest.
-	if got, want := inGroup(procs, 900, "crew-call-007-c1", "", map[int]bool{}), []int{401, 402, 901, 1000, 1001}; !slices.Equal(got, want) {
+	want = []int{401, 402, 901, 1000, 1001}
+	if got, _ := inGroup(procs, 900, "crew-call-007-c1", "", nil); !slices.Equal(got, want) {
 		t.Errorf("without the worktree: %v, want %v", got, want)
 	}
 }
@@ -143,7 +145,7 @@ func TestInGroupCarriesItsProcessGroupsFromLookToLook(t *testing.T) {
 		600: {ppid: 1, pgid: 600, cwd: "/Applications"},
 		500: {ppid: 600, pgid: 600, cwd: dir},
 	}
-	pgids := map[int]bool{}
+	var pgids map[int]bool
 	for _, look := range []struct {
 		about string
 		procs map[int]process
@@ -162,7 +164,9 @@ func TestInGroupCarriesItsProcessGroupsFromLookToLook(t *testing.T) {
 		}, []int{500}},
 	} {
 		maps.Copy(look.procs, editor)
-		if got := inGroup(look.procs, 900, call, dir, pgids); !slices.Equal(got, look.want) {
+		var got []int
+		got, pgids = inGroup(look.procs, 900, call, dir, pgids)
+		if !slices.Equal(got, look.want) {
 			t.Errorf("%s: %v, want %v", look.about, got, look.want)
 		}
 	}

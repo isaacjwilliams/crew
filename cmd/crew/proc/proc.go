@@ -186,6 +186,8 @@ func parsePs(out string) map[int]process {
 			continue
 		}
 		p := process{ppid: ppid, pgid: pgid, terminal: f[3] != "??", zombie: strings.HasPrefix(f[4], "Z")}
+		// After the five columns come the command and then its environment, so
+		// the last marker is the environment's.
 		for _, word := range f[5:] {
 			if call, ok := strings.CutPrefix(word, marker+"="); ok {
 				p.call = call

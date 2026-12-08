@@ -3,7 +3,6 @@ package proc
 import (
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,7 +25,8 @@ import (
 //     working in Dir.
 //   - members() is a function that lists the group's processes, other than this
 //     process and the processes that started it, each time it's called. On a
-//     Mac it carries what one look learns of the group to the next (inGroup).
+//     Mac each call builds on what the earlier ones found (inGroup), so Running
+//     looks once with a new one, and End keeps one for all its looks.
 type Group struct {
 	Name string // unique on this machine, such as crew-call-<task>-<call>
 	Dir  string // the directory its command works in: the task's worktree
@@ -43,7 +43,6 @@ func (g Group) Running() ([]int, error) {
 
 // End sends TERM to the group's processes, then KILL to those still running
 // after grace, and returns those still running after that: almost always none.
-// Each look at the group during the end builds on the last.
 func (g Group) End(grace time.Duration) ([]int, error) {
 	return thisMachine.end(g.members(), grace)
 }
@@ -67,6 +66,9 @@ func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int,
 	return waitFor(relist, left, time.Second)
 }
 
+// The Mac's choices are here, not in group_darwin.go, so the tests run on Linux
+// too.
+
 // marker is the environment variable that names a process's group on a Mac,
 // which has no cgroups: every process a group's command starts inherits it,
 // unless it clears its environment.
@@ -79,23 +81,20 @@ const marker = "CREW_CALL"
 // a call: then their process groups are the call's too, but they aren't.
 //
 // The group's process groups are those of its marked processes, and those of
-// pgids, the ones an earlier look found, that a process in procs is still in.
-// So once a process group's marked processes have exited, it stays the group's
-// until the last of its processes has, and then it's gone for good. A process
-// found only in dir never makes its process group the group's. inGroup leaves
-// in pgids the ones it found.
-func inGroup(procs map[int]process, self int, name, dir string, pgids map[int]bool) []int {
-	found := map[int]bool{}
+// earlier, the ones the last look returned, that a process in procs is still
+// in. So a process group stays the group's until its last process has exited.
+// A process found only in dir never brings its process group in. inGroup
+// returns the group's process groups, for the next look.
+func inGroup(procs map[int]process, self int, name, dir string, earlier map[int]bool) ([]int, map[int]bool) {
+	pgids := map[int]bool{}
 	for _, p := range procs {
-		if p.pgid > 0 && (p.call == name || pgids[p.pgid]) {
-			found[p.pgid] = true
+		if p.pgid > 0 && (p.call == name || earlier[p.pgid]) {
+			pgids[p.pgid] = true
 		}
 	}
-	clear(pgids)
-	maps.Copy(pgids, found)
 	return pick(procs, lineage(procs, self), func(p process) bool {
 		return p.call == name || pgids[p.pgid] || dir != "" && p.worksIn(dir)
-	})
+	}), pgids
 }
 
 // realDir is Dir with its links resolved, as ps and lsof give a directory on a
