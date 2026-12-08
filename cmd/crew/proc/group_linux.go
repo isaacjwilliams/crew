@@ -3,6 +3,7 @@ package proc
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -29,14 +30,21 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// members is which of the processes in the group's scope are the group's
-// (inScope): none once the scope has gone.
-func (g Group) members(procs map[int]process, self int) ([]int, error) {
-	pids, err := readScope("/sys/fs/cgroup", g.controlGroup)
-	if err != nil {
-		return nil, err
+// members lists which of the processes in the group's scope are the group's
+// (inScope): none once the scope has gone. A scope keeps every process it
+// held, so each look stands on its own.
+func (g Group) members() func() ([]int, error) {
+	return func() ([]int, error) {
+		procs, err := processes()
+		if err != nil {
+			return nil, err
+		}
+		pids, err := readScope("/sys/fs/cgroup", g.controlGroup)
+		if err != nil {
+			return nil, err
+		}
+		return inScope(procs, os.Getpid(), pids), nil
 	}
-	return inScope(procs, self, pids), nil
 }
 
 // controlGroup is the path of the scope's cgroup under /sys/fs/cgroup, or ""
