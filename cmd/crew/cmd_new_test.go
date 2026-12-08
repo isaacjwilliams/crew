@@ -91,6 +91,27 @@ func TestHandOverRefusesAChangeItCantRecord(t *testing.T) {
 	}
 }
 
+// evidenceCrew is a test crew with one high-risk task that has three
+// acceptance criteria. It returns the task and a commit on the task's branch
+// that holds the task's own work. The project is at the ledger format crew
+// migrate leaves.
+func evidenceCrew(t *testing.T) (testCrew, Task, string) {
+	t.Helper()
+	f := newTestCrew(t, "git")
+	task := f.task(t, "risk: high", "pr_mode: none", "auto_review: no")
+	body := strings.Replace(contents(t, task.Doc), "## Log\n", "## Acceptance criteria\n- It pages.\n- It sorts.\n- User check: it looks right.\n\n## Log\n", 1)
+	if err := os.WriteFile(task.Path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLedgerFormat(task.projectDir()); err != nil {
+		t.Fatal(err)
+	}
+	runIn(t, f.Home, "git", "add", "-A")
+	runIn(t, f.Home, "git", "commit", "-qm", "task")
+	sha := gitRepo{t, f.worktree()}.commit("work", "a.go", "package a\n")
+	return f, task, sha
+}
+
 // prTask is evidenceCrew's task below high risk, so it needs no security
 // review, with its branch pushed and an open PR whose body its worker wrote
 // before crew wrote PR bodies: an Evidence list of the worker's own.
@@ -111,16 +132,40 @@ func prTask(t *testing.T) (testCrew, Task, string) {
 
 // recordAllEvidence records evidence on sha for each of evidenceCrew's three
 // criteria: the third, a user check, as not run.
-func recordAllEvidence(t *testing.T, f testCrew, sha, shows string) {
+func recordAllEvidence(t *testing.T, task Task, sha, shows string) {
 	t.Helper()
-	for _, args := range [][]string{
-		{"1", "--on", sha, "--ran", shows},
-		{"2", "--on", sha, "--ran", shows},
-		{"3", "--on", sha, "--not-run", "It needs a browser.\nTo try: open the list."},
-	} {
-		if err := cmdRecordEvidence(f.Crew, append([]string{testTask}, args...)); err != nil {
-			t.Fatalf("record-evidence %q: %v", args, err)
-		}
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 1, Commit: sha, Ran: true, Shows: shows}})
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Ran: true, Shows: shows}})
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 3, Commit: sha, Shows: "It needs a browser.\nTo try: open the list."}})
+}
+
+// crew hand-over decides from each criterion's newest evidence record, and
+// from nothing typed under ## Evidence: an entry typed as not run refuses
+// nothing when its criterion is recorded as ran. tests/crew-e2e.sh checks
+// hand-over's other refusals.
+func TestHandOverDecidesFromTheNewestEvidenceRecord(t *testing.T) {
+	f, task, sha := evidenceCrew(t)
+	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
+	// Below high risk, so it needs no security review.
+	if err := task.Set("risk", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.AppendToSection(evidenceHeading, "### 1. It pages. (on "+sha[:7]+")\nNot done. To try: page through it.\n"); err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n <= 3; n++ {
+		add(t, task, Record{Payload: &CriterionEvidence{Criterion: n, Commit: sha, Ran: true, Shows: "go test: ok"}})
+	}
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Shows: "CI was down."}})
+	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || !strings.Contains(err.Error(), "evidence for acceptance criteria 2 is recorded as not run") {
+		t.Errorf("hand-over with criterion 2 recorded as ran, then as not run = %v; want it refused for 2", err)
+	}
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Ran: true, Shows: "go test: ok"}})
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over with every criterion's newest record ran, and 1 typed as not run = %v; want it handed over", err)
+	}
+	if st := task.Status(); st != PROpen {
+		t.Errorf("hand-over left the task %s, want pr-open", st)
 	}
 }
 
@@ -143,7 +188,7 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 		body, _ := prBody(task, records)
 		return body
 	}
-	recordAllEvidence(t, f, sha, "go test ./...: ok")
+	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("hand-over: %v", err)
 	}
@@ -154,7 +199,7 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	// New work, and evidence for it: the next hand-over writes the list again.
 	next := gitRepo{t, f.worktree()}.commit("more work", "b.go", "package a\n")
 	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
-	recordAllEvidence(t, f, next, "go test ./... -run Sort: ok")
+	recordAllEvidence(t, task, next, "go test ./... -run Sort: ok")
 	if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +220,7 @@ func TestHandOverRefusesWhenThePRBodyCantBeWritten(t *testing.T) {
 	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
 		t.Fatal(err)
 	}
-	recordAllEvidence(t, f, sha, "go test ./...: ok")
+	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	f.fakes.gh.NoEdits = true
 	err := cmdHandOver(f.Crew, []string{testTask})
 	if want := "couldn't write the PR body: gh pr edit " + testPR + " failed"; err == nil || err.Error() != want {
@@ -195,7 +240,7 @@ func TestHandOverRefusesAPRWithNoBodyRecorded(t *testing.T) {
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
 		t.Fatal(err)
 	}
-	recordAllEvidence(t, f, sha, "go test ./...: ok")
+	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	before := f.fakes.gh.PRs[0].Body
 	err := cmdHandOver(f.Crew, []string{testTask})
 	want := "no PR body recorded: write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds, and record it with crew pr-body 001-task <file>, then hand over again"

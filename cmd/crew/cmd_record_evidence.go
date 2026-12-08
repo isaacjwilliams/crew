@@ -2,18 +2,14 @@ package main
 
 // A worker records what shows each of its task's acceptance criteria holds, and
 // a high-risk task's security review, through crew: crew record-evidence and
-// crew record-security-review write them as records, and crew show prints them
-// under ## Evidence. crew hand-over decides from them alone, and the merge
-// check and crew status from the security review's record: the prose typed
-// under ## Evidence is for people.
+// crew record-security-review write them as records. record_evidence.go,
+// record_security_review.go and record_pr_body.go read them back.
 //
 // crew evidence, apart from these, publishes the screenshots and other files
 // the evidence links to.
 
 import (
-	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -177,110 +173,4 @@ func cmdRecordSecurityReview(c *Crew, args []string) error {
 	c.commit("record-security-review " + t.ID())
 	fmt.Printf("recorded %s's security review\n", t.ID())
 	return nil
-}
-
-// recordedEvidence is the evidence recorded through crew, by the number of the
-// criterion it shows: each criterion's newest record, as newest picks it.
-func recordedEvidence(records []Record) map[int]Record {
-	evidence := map[int]Record{}
-	for _, r := range records {
-		if r.Evidence() == nil {
-			continue
-		}
-		n := r.Evidence().Criterion
-		if _, picked := evidence[n]; !picked {
-			evidence[n], _ = newest(records, func(r Record) bool { e := r.Evidence(); return e != nil && e.Criterion == n })
-		}
-	}
-	return evidence
-}
-
-// securityReviewRecord is the newest security review recorded through crew,
-// if there is one.
-func securityReviewRecord(records []Record) (Record, bool) {
-	return newest(records, func(r Record) bool { return r.SecurityReview() != nil })
-}
-
-// withEvidence is the task file's lines with the evidence and security review
-// recorded through crew under ## Evidence, above what's typed there
-// (withRecordedAbove). When crew can't read the records, the section says why;
-// before crew migrate, there are none to show.
-func withEvidence(t Task, ls []string) []string {
-	records, unread := t.Records()
-	var shown []string
-	switch {
-	case errors.Is(unread, errNotMigrated):
-	case unread != nil:
-		shown = []string{"crew can't read the evidence recorded through crew: " + unread.Error()}
-	default:
-		shown = evidenceLines(t, records)
-	}
-	return withRecordedAbove(ls, evidenceHeading, shown)
-}
-
-// evidenceLines are the evidence records as crew show prints them: each
-// criterion's newest, in order, with whether its check ran and what it shows,
-// then the newest security review.
-func evidenceLines(t Task, records []Record) []string {
-	var out []string
-	entry := func(heading, status, body string) {
-		if len(out) > 0 {
-			out = append(out, "")
-		}
-		out = append(append(out, heading, status), strings.Split(body, "\n")...)
-	}
-	criteria := t.AcceptanceCriteria()
-	evidence := recordedEvidence(records)
-	for _, n := range slices.Sorted(maps.Keys(evidence)) {
-		r := evidence[n]
-		criterion := "(a criterion the brief no longer has)" // its criteria were edited since
-		if n <= len(criteria) {
-			criterion = criteria[n-1]
-		}
-		e := r.Evidence()
-		ran := "Ran"
-		if !e.Ran {
-			ran = "Not run"
-		}
-		entry(fmt.Sprintf("### %d. %s (on %s)", n, criterion, cut(e.Commit, 12)),
-			fmt.Sprintf("%s; recorded %s:", ran, stamp(r)), e.Shows)
-	}
-	if r, ok := securityReviewRecord(records); ok {
-		entry(securityReview, fmt.Sprintf("Recorded %s:", stamp(r)), r.SecurityReview().Findings)
-	}
-	return out
-}
-
-// prEvidenceList is the Evidence section crew hand-over writes at the end of a
-// task's PR body: for each acceptance criterion, in order, an item with the
-// criterion and the commit its newest evidence record names, and what that
-// record shows indented under it. A check that didn't run says so first. The PR
-// is for the user's collaborators too, so the list names nothing of crew's.
-func prEvidenceList(t Task, records []Record) string {
-	evidence := recordedEvidence(records)
-	var b strings.Builder
-	b.WriteString(evidenceHeading + "\n")
-	for i, criterion := range t.AcceptanceCriteria() {
-		r, ok := evidence[i+1]
-		if !ok {
-			continue // hand-over refuses a criterion with none, so it writes no list then
-		}
-		e := r.Evidence()
-		marker := fmt.Sprintf("%d. ", i+1)
-		fmt.Fprintf(&b, "\n%s%s (on %s)\n\n", marker, criterion, cut(e.Commit, 12))
-		shows := e.Shows
-		if !e.Ran {
-			shows = "Not run here: for the reviewer to check.\n\n" + shows
-		}
-		// Indented to the item's text, so a fence or a heading in it stays in
-		// the item.
-		indent := strings.Repeat(" ", len(marker))
-		for _, l := range strings.Split(strings.TrimRight(shows, "\n"), "\n") {
-			if strings.TrimSpace(l) != "" {
-				l = indent + l
-			}
-			b.WriteString(l + "\n")
-		}
-	}
-	return b.String()
 }

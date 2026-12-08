@@ -37,3 +37,9 @@ func (t Task) AwaitsSecurityReview() (bool, error) {
 	_, reviewed := securityReviewRecord(records)
 	return !reviewed, nil
 }
+
+// securityReviewRecord is the newest security review recorded through crew,
+// if there is one.
+func securityReviewRecord(records []Record) (Record, bool) {
+	return newest(records, func(r Record) bool { return r.SecurityReview() != nil })
+}

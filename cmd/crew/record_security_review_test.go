@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestSecurityReviewRecordRefusals(t *testing.T) {
@@ -48,5 +49,28 @@ func TestAwaitsSecurityReview(t *testing.T) {
 				t.Errorf("AwaitsSecurityReview = %v, %v; want %v, %s", awaits, err, c.awaits, cmp.Or(c.err, "<nil>"))
 			}
 		})
+	}
+}
+
+// A task's security review is its newest record of one.
+func TestSecurityReviewRecordIsTheNewest(t *testing.T) {
+	task := learnTask(t, "# A\n\n## Log\n")
+	if _, ok := securityReviewRecord(nil); ok {
+		t.Error("securityReviewRecord with no records found one")
+	}
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	for _, r := range []Record{
+		{At: at.Add(time.Hour), Payload: &SecurityReview{Findings: "A token in a log line; removed it."}},
+		{At: at, Payload: &SecurityReview{Findings: "A token in a log line."}}, // older, though written later
+		{At: at.Add(2 * time.Hour), Payload: &ToLearn{Text: "Does it page?"}},
+	} {
+		add(t, task, r)
+	}
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := securityReviewRecord(records); !ok || r.SecurityReview().Findings != "A token in a log line; removed it." {
+		t.Errorf("securityReviewRecord = %+v, %v; want the newer review", r.SecurityReview(), ok)
 	}
 }
