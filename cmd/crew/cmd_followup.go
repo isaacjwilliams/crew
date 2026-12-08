@@ -619,10 +619,11 @@ func disagreement(t Task, repo string) string {
 	// The branch here holds origin's work when replaying that work onto it
 	// leaves its tree as it is. Trees, not patches: a rebase onto changes
 	// next to the branch's lines still holds the work, and a merge commit's
-	// own change counts.
+	// own change counts. When git can't tell, the worker hears the safer
+	// advice: bring origin's changes in.
 	commits := h + ".." + o
 	if w, err := workIn(t, repo, there); err == nil {
-		if held, err := (branchWork{here, here}).unchangedSince(repo, w); err == nil && held {
+		if held, err := (branchWork{since: here, tip: here}).unchangedSince(repo, w); err == nil && held {
 			return line + fmt.Sprintf(" Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push %s %s`.", t.ID(), there)
 		}
 		commits = cut(w.since, 12) + ".." + o
