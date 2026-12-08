@@ -33,7 +33,7 @@ This phase waits on the records migration's last release, v0.36.0. Item 7 runs b
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
-| 5 | A clean restack or retarget starts no model session. [The state machine does all of it](worker-state-machine.md#167-and-the-review-plan), as [SM 1](worker-state-machine.md#migration-plan). crew retargets a PR with nothing to rebase itself, and rebases and pushes a clean restack itself; a session starts only for a conflict, a merge commit's change the rebase would drop, uncommitted changes, a worktree off its branch or branches that disagree | 10 | the migration, 22 | done (#215, #218, #225) |
+| 5 | A clean restack or retarget starts no model session. [The state machine does all of it](worker-state-machine.md#167-and-the-review-plan), as [SM 1](worker-state-machine.md#migration-plan). crew retargets a PR with nothing to rebase itself, and rebases and pushes a clean restack itself; a session starts only for a conflict, a merge commit's change the rebase would drop, uncommitted changes, a worktree off its branch or branches that disagree | 10 | the migration, 22 | done (#215, #218, #225, #226) |
 | 7 | Every call to an outside tool has a time limit, no lock is held across the network, and a tick that didn't run shows in `crew status` | 3 | the migration | to do |
 | [SM 3a to 8](worker-state-machine.md#migration-plan) | The machine, built but not yet in use | none | the migration, [SM 2](worker-state-machine.md#migration-plan); for [SM 5](worker-state-machine.md#migration-plan), also 7 | to do |
 | [SM 9a, 9b, 10a and 10b](worker-state-machine.md#migration-plan) | The cutover | none | [SM 3a to 8](worker-state-machine.md#migration-plan) | to do |
