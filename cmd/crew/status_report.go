@@ -787,7 +787,7 @@ func (s *statusView) notes(t Task) []wording {
 	// informs holds the draft's full ID, as crew new writes it: NNN-<name>.
 	if d := t.Get("informs"); d != "" {
 		n, _, _ := strings.Cut(d, "-")
-		q, err := question(t)
+		q, err := onQuestionOf(t)
 		if err != nil {
 			notes = append(notes, forUser("informs "+n+"; "+err.Error(), "item?"))
 		} else {
@@ -987,9 +987,10 @@ func onQuestion(i Item) string {
 	return ` on "` + cutWithEllipsis(i.ToLearn().Text, questionWidth) + `"`
 }
 
-// question is onQuestion of the item spike answers, or "" when it answers
-// none: it informs no draft, or crew opened it before it kept that tie.
-func question(spike Task) (string, error) {
+// onQuestionOf is onQuestion of the item spike answers, or "" when it answers
+// none: it informs no draft, or crew opened it before it kept that tie. It reads
+// the draft's records; a draft's own row, which has its items, uses onQuestion.
+func onQuestionOf(spike Task) (string, error) {
 	i, ok, err := spike.Answers()
 	if err != nil || !ok {
 		return "", err

@@ -373,7 +373,7 @@ func toReviewLine(open []Task, project string) string {
 func toReadLine(done []Task, project string) string {
 	spikes := make([]string, len(done))
 	for i, t := range done {
-		q, err := question(t)
+		q, err := onQuestionOf(t)
 		if err != nil {
 			q = " (" + err.Error() + ")"
 		}

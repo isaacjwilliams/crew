@@ -70,6 +70,8 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 			return Task{}, fail("a %s task doesn't take --%s", kind, key)
 		}
 	}
+	// --answers on its own: whether the draft has the item, open, is checked
+	// once the draft is found, under the lock.
 	switch {
 	case answers != "" && rules.linkTo != Draft:
 		return Task{}, fail("a %s task doesn't take --answers", kind)
@@ -130,14 +132,7 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 	var draftRecords []Record
 	if rules.linkTo == Draft && link != "" {
 		draft = Task{Doc{filepath.Join(p.Dir, "tasks", link+".md")}}
-		if answers == "" {
-			return Task{}, fail("a %s that informs a draft answers one of its items still to learn: name it with --answers ITEM "+
-				"(crew show %s lists them, and crew to-learn %s \"<item>\" adds one)", kind, link, link)
-		}
-		if draftRecords, err = draft.Records(); err != nil {
-			return Task{}, fail("can't read what %s still has to learn: %v", link, err)
-		}
-		if err := openItemRefusal(draft, learnItems(draftRecords), answers); err != nil {
+		if draftRecords, err = itemToAnswer(kind, draft, answers); err != nil {
 			return Task{}, err
 		}
 	}
@@ -192,6 +187,22 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 		fmt.Println(t.Path)
 	}
 	return t, nil
+}
+
+// itemToAnswer reads the records of the draft a new task of kind informs, and
+// checks that item, the draft's item still to learn that the task answers, is
+// named and open. It returns the records, which the task's SpikeOpened record
+// joins.
+func itemToAnswer(kind Kind, draft Task, item string) ([]Record, error) {
+	if item == "" {
+		return nil, fail("a %s that informs a draft answers one of its items still to learn: name it with --answers ITEM "+
+			"(crew show %s lists them, and crew to-learn %s \"<item>\" adds one)", kind, draft.ID(), draft.ID())
+	}
+	records, err := draft.Records()
+	if err != nil {
+		return nil, fail("can't read what %s still has to learn: %v", draft.ID(), err)
+	}
+	return records, openItemRefusal(draft, learnItems(records), item)
 }
 
 // resolveLink is what a task of a kind with rules r records as its link: the ID
