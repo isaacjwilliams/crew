@@ -15,8 +15,8 @@ import (
 )
 
 // process is what this package needs to know about one. processes() lists
-// them: proc_linux.go from /proc, proc_darwin.go from ps and lsof, both with the
-// parsers below.
+// them: proc_linux.go from /proc, proc_darwin.go from ps, lsof and
+// kern.procargs2, both with the parsers below.
 type process struct {
 	ppid     int
 	pgid     int    // its process group, on a Mac
