@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -604,9 +605,11 @@ func pickUpPrompt(t Task, project, wt string, newRound bool) string {
 
 // disagreement tells t's worker that its branch here and origin's, as last
 // fetched, are different commits, or nothing when they're the same, or
-// either is missing. It says how to bring them together: bring in the changes
-// only origin's holds, or, when the branch here holds them all (a rebase not
-// yet pushed, say), push it over origin's.
+// either is missing. It says how to bring them together: push when the branch
+// here builds on origin's, push over origin's when it holds every change
+// origin's made since the two last shared a commit (a rebase not yet pushed,
+// say), and otherwise bring those changes in. When git can't tell, the worker
+// hears the safer advice: bring origin's changes in.
 func disagreement(t Task, repo string) string {
 	b := t.Branch()
 	here, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+b+"^{commit}")
@@ -616,19 +619,34 @@ func disagreement(t Task, repo string) string {
 	}
 	h, o := cut(here, 12), cut(there, 12)
 	line := fmt.Sprintf("Your branch %s and origin's disagree: it's at %s here and at %s on origin, as last fetched.", b, h, o)
-	// The branch here holds origin's work when replaying that work onto it
-	// leaves its tree as it is. Trees, not patches: a rebase onto changes
-	// next to the branch's lines still holds the work, and a merge commit's
-	// own change counts. When git can't tell, the worker hears the safer
-	// advice: bring origin's changes in.
-	commits := h + ".." + o
-	if w, err := workIn(t, repo, there); err == nil {
-		if held, err := (branchWork{since: here, tip: here}).unchangedSince(repo, w); err == nil && held {
-			return line + fmt.Sprintf(" Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push %s %s`.", t.ID(), there)
-		}
-		commits = cut(w.since, 12) + ".." + o
+	shared, _ := git(repo, "merge-base", here, there)
+	switch {
+	case shared == there:
+		return line + " Yours builds on origin's, so once it's ready, push it with `git push`."
+	case shared != "" && holdsEach(repo, here, shared, there):
+		return line + fmt.Sprintf(" Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push %s %s`.", t.ID(), there)
 	}
-	return line + fmt.Sprintf(" Origin's holds changes yours doesn't: compare its commits (`git log --oneline %s`) with yours, bring those changes in before you push, and push nothing whose lease would drop them.", commits)
+	return line + fmt.Sprintf(" Origin's holds changes yours doesn't: compare its commits (`git log --oneline %s..%s`) with yours, bring those changes in before you push, and push nothing whose lease would drop them.", h, o)
+}
+
+// holdsEach says whether here holds the change each commit after shared up to
+// there made: replaying any one of them onto here leaves its tree as it is.
+// One at a time, so a change and its revert don't cancel out, and a merge's
+// change is what it brought to its first parent, the base's commits included.
+// Trees, not patches: a rebase onto changes next to the branch's lines still
+// holds them. It says no when git can't tell.
+func holdsEach(repo, here, shared, there string) bool {
+	commits, err := git(repo, "rev-list", shared+".."+there)
+	if err != nil {
+		return false
+	}
+	mine := branchWork{since: here, tip: here}
+	for _, c := range strings.Fields(commits) {
+		if held, err := mine.unchangedSince(repo, branchWork{since: c + "^", tip: c}); err != nil || !held {
+			return false
+		}
+	}
+	return true
 }
 
 // restackPrompt opens a restack session's first message, before the note: the
