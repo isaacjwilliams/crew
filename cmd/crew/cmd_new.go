@@ -71,7 +71,7 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 		}
 	}
 	switch {
-	case answers != "" && !rules.answers:
+	case answers != "" && rules.linkTo != Draft:
 		return Task{}, fail("a %s task doesn't take --answers", kind)
 	case answers != "" && links[rules.link] == "":
 		return Task{}, fail("--answers names an item still to learn of the draft the spike informs: name the draft with --%s", rules.link)
@@ -124,11 +124,11 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 			return Task{}, err
 		}
 	}
-	// The draft whose item the task answers, and its records, which the
-	// SpikeOpened record joins.
+	// A task that informs a draft answers one of its items still to learn. The
+	// SpikeOpened record that says which joins the draft's records.
 	var draft Task
 	var draftRecords []Record
-	if rules.answers && link != "" {
+	if rules.linkTo == Draft && link != "" {
 		draft = Task{Doc{filepath.Join(p.Dir, "tasks", link+".md")}}
 		if answers == "" {
 			return Task{}, fail("a %s that informs a draft answers one of its items still to learn: name it with --answers ITEM "+
@@ -170,7 +170,7 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 		t.Set(rules.link, link)
 		msg += ", " + rules.link + " " + link
 	}
-	if draft.Path != "" {
+	if answers != "" {
 		r := newRecord("crew new", draftRecords)
 		r.Payload = &SpikeOpened{Item: answers, Spike: id}
 		if err := draft.AddRecords(r); err != nil {

@@ -991,7 +991,7 @@ func onQuestion(i Item) string {
 // none: it informs no draft, or crew opened it before it kept that tie.
 func question(spike Task) (string, error) {
 	i, ok, err := spike.Answers()
-	if !ok {
+	if err != nil || !ok {
 		return "", err
 	}
 	return onQuestion(i), nil

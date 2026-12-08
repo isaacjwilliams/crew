@@ -48,10 +48,6 @@ type kindRules struct {
 	link        string
 	linkTo      Status
 	linkUnknown bool
-	// answers: the task answers one of the items its linked draft still has to
-	// learn, which crew new takes with --answers and records in the draft's
-	// records (SpikeOpened). A task that links to a draft must name one.
-	answers bool
 	// handOver is what crew hand-over checks (handOverPR, handOverReport, in
 	// cmd_new.go): it reads what the checks need from outside the ledger, before
 	// crew takes the lock, and returns the checks to make with the lock held,
@@ -85,7 +81,6 @@ var kinds = []kindRules{
 		brief:      []string{"## Goal", "## Plan", "## Acceptance criteria"},
 		link:       "informs",
 		linkTo:     Draft,
-		answers:    true,
 		handOver:   handOverReport,
 		handedOver: Done,
 	},
