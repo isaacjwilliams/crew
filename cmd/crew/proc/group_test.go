@@ -210,7 +210,7 @@ func TestGroupEndLeavesAloneTheProcessGroupOfAProcessInItsDirectory(t *testing.T
 	pidDir := t.TempDir()
 	editorPid, helperPid := filepath.Join(pidDir, "editor"), filepath.Join(pidDir, "helper")
 	editor := exec.Command("sh", "-c", `sh -c 'cd "$1"; trap "" TERM; echo $$ > "$2"; exec sleep 300' sh "$1" "$3" &
-echo $$ > "$2"; wait`, "sh", g.Dir, editorPid, helperPid)
+echo $$ > "$2"; exec sleep 300`, "sh", g.Dir, editorPid, helperPid)
 	editor.Dir = t.TempDir()
 	editor.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if out, err := startLogged(editor); err != nil {
