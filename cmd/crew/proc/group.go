@@ -46,6 +46,11 @@ func (g Group) End(grace time.Duration) ([]int, error) {
 	return thisMachine.end(g.Running, grace)
 }
 
+// marker is the environment variable that names a process's group on a Mac,
+// which has no cgroups: every process a group's command starts inherits it,
+// unless it clears its environment.
+const marker = "CREW_CALL"
+
 // end sends TERM to the processes running lists, then KILL to those still
 // running after grace, and returns those still running a second after that.
 // running is asked afresh each time, so a process started after the TERM gets

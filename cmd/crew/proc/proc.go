@@ -18,7 +18,9 @@ import (
 // parsers below.
 type process struct {
 	ppid     int
+	pgid     int    // its process group, on a Mac
 	cwd      string // its working directory, or "" when it can't be read
+	call     string // its group's marker, on a Mac, or ""
 	terminal bool   // it has a controlling terminal
 	zombie   bool   // it has exited, and waits for its parent to reap it
 }
@@ -153,22 +155,32 @@ func parseProcStat(stat string) (process, bool) {
 	return process{ppid: ppid, terminal: f[4] != "0", zombie: f[0] == "Z"}, true
 }
 
-// parsePs reads `ps -A -o pid=,ppid=,tty=,stat=` on macOS: one process a line,
-// its terminal ?? when it has none, and its state starting with Z when it's a
-// zombie.
+// parsePs reads `ps -A -E -ww -o pid=,ppid=,pgid=,tty=,stat=,command=` on
+// macOS: one process a line, its terminal ?? when it has none, its state
+// starting with Z when it's a zombie, then its command with its environment
+// after it, as the process started. The group's marker is a word of that
+// environment. ps doesn't mark where the command ends, so a command whose own
+// arguments hold the marker counts as carrying it too, as when env sets it.
 func parsePs(out string) map[int]process {
 	procs := map[int]process{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 4 {
+		if len(f) < 5 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
-		if err1 != nil || err2 != nil {
+		pgid, err3 := strconv.Atoi(f[2])
+		if err1 != nil || err2 != nil || err3 != nil {
 			continue
 		}
-		procs[pid] = process{ppid: ppid, terminal: f[2] != "??", zombie: strings.HasPrefix(f[3], "Z")}
+		p := process{ppid: ppid, pgid: pgid, terminal: f[3] != "??", zombie: strings.HasPrefix(f[4], "Z")}
+		for _, word := range f[5:] {
+			if call, ok := strings.CutPrefix(word, marker+"="); ok {
+				p.call = call
+			}
+		}
+		procs[pid] = p
 	}
 	return procs
 }

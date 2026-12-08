@@ -14,16 +14,22 @@ import (
 )
 
 // The ps and lsof output here is written from their macOS man pages, not taken
-// from a Mac: swap in real output when one is at hand.
-const samplePs = `    1     0 ??       Ss
-  401     1 ??       S
-  402   401 ??       S
-  500   402 ??       S
-  600     1 ??       Ss
-  601   600 ttys001  S+
-  700   401 ??       Z
-  800     1 ??       S
-  900   600 ??       R
+// from a Mac: swap in real output when one is at hand. Processes 401 to 500 and
+// 1000 to 1001 are a call's, crew-call-007-c1, which works in the worktree 007,
+// and 900 is crew, run from inside it.
+const samplePs = `    1     0     1 ??       Ss   /sbin/launchd
+  401     1   401 ??       Ss   claude -p PATH=/usr/bin CREW_CALL=crew-call-007-c1
+  402   401   401 ??       S    npm run dev PATH=/usr/bin CREW_CALL=crew-call-007-c1
+  500   402   500 ??       Ss   sleep 300
+  600     1   600 ??       Ss   login -pf me
+  601   600   601 ttys001  S+   -zsh TERM=xterm-256color
+  700   401   401 ??       Z    <defunct>
+  800     1   800 ??       S    sleep 301
+  900   600   900 ??       R    crew stop 007 CREW_CALL=crew-call-007-c1
+  901   900   900 ??       S    git status
+ 1000     1  1000 ??       Ss   sleep 302 CREW_CALL=crew-call-007-c1
+ 1001     1   401 ??       S    sleep 303
+ 1100     1  1100 ??       Ss   sleep 304 CREW_CALL=crew-call-008-c1
 `
 
 const sampleLsof = `p1
@@ -47,6 +53,18 @@ n/Users/me/agent-work/acme-app/0070
 p900
 fcwd
 n/Users/me/crew
+p901
+fcwd
+n/
+p1000
+fcwd
+n/
+p1001
+fcwd
+n/
+p1100
+fcwd
+n/
 p999
 fcwd
 n/Users/me/agent-work/acme-app/007
@@ -55,16 +73,21 @@ n/Users/me/agent-work/acme-app/007
 func TestParsePsAndLsof(t *testing.T) {
 	procs := parsePs(samplePs)
 	addLsofCwds(procs, sampleLsof)
+	call := "crew-call-007-c1"
 	want := map[int]process{
-		1:   {ppid: 0, cwd: "/"},
-		401: {ppid: 1, cwd: "/Users/me/agent-work/acme-app/007"},
-		402: {ppid: 401, cwd: "/Users/me/agent-work/acme-app/007/web"},
-		500: {ppid: 402, cwd: "/Users/me/agent-work/acme-app/007"},
-		600: {ppid: 1},
-		601: {ppid: 600, cwd: "/Users/me/agent-work/acme-app/007", terminal: true},
-		700: {ppid: 401, zombie: true},
-		800: {ppid: 1, cwd: "/Users/me/agent-work/acme-app/0070"},
-		900: {ppid: 600, cwd: "/Users/me/crew"},
+		1:    {ppid: 0, pgid: 1, cwd: "/"},
+		401:  {ppid: 1, pgid: 401, cwd: "/Users/me/agent-work/acme-app/007", call: call},
+		402:  {ppid: 401, pgid: 401, cwd: "/Users/me/agent-work/acme-app/007/web", call: call},
+		500:  {ppid: 402, pgid: 500, cwd: "/Users/me/agent-work/acme-app/007"},
+		600:  {ppid: 1, pgid: 600},
+		601:  {ppid: 600, pgid: 601, cwd: "/Users/me/agent-work/acme-app/007", terminal: true},
+		700:  {ppid: 401, pgid: 401, zombie: true},
+		800:  {ppid: 1, pgid: 800, cwd: "/Users/me/agent-work/acme-app/0070"},
+		900:  {ppid: 600, pgid: 900, cwd: "/Users/me/crew", call: call},
+		901:  {ppid: 900, pgid: 900, cwd: "/"},
+		1000: {ppid: 1, pgid: 1000, cwd: "/", call: call},
+		1001: {ppid: 1, pgid: 401, cwd: "/"},
+		1100: {ppid: 1, pgid: 1100, cwd: "/", call: "crew-call-008-c1"},
 	}
 	if !reflect.DeepEqual(procs, want) {
 		t.Errorf("got  %+v\nwant %+v", procs, want)
