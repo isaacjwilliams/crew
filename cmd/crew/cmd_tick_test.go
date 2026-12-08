@@ -100,6 +100,20 @@ func TestTickHoldsBackADispatchWhoseGoAheadItCantRead(t *testing.T) {
 	}
 }
 
+func TestTickDispatchesAStackedTaskWhoseParentHasHandedOver(t *testing.T) {
+	for name, history := range parentsHandedOver {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			child := stackedOnTask(t, f, history...)
+			steps := recordSteps(t)
+			f.dispatchReady("", &tickNews{c: f.Crew})
+			if got, want := steps(), []string{"dispatch " + child.Path + " --tick"}; !slices.Equal(got, want) {
+				t.Errorf("tick ran the steps %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestTickRefusesAProjectCrewDoesntKnow(t *testing.T) {
 	c := newTestCrew(t, "git")
 	err := cmdTick(c.Crew, []string{"--project", "nope"})

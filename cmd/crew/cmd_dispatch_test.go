@@ -45,11 +45,54 @@ func TestDispatchHoldsATaskBackUntilItsDependencyInAnotherProjectMerges(t *testi
 	if want := "010-waiting depends on q/001-checkout, which is 'working' (must be merged or done)"; !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
 		t.Errorf("while q's task is working: %v, want it held back: %s", err, want)
 	}
+	if err := other.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.dispatchChecks(p, waiting, byHand); !errors.As(err, &held) || held.code != exitNotYet {
+		t.Errorf("while q's task is pr-open: %v, want it held back", err)
+	}
 	if err := other.SetStatus(Merged, "crew sync"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.dispatchChecks(p, waiting, byHand); err != nil {
 		t.Errorf("once q's task merged: %v, want it dispatched", err)
+	}
+}
+
+// stackedOnTask writes testCrew's task, in a goal that's running, and a ready
+// child stacked on it, 002-child. The task's branch is on origin from the start.
+// The task has been through each status given, in turn.
+func stackedOnTask(t *testing.T, f testCrew, history ...Status) (child Task) {
+	t.Helper()
+	writeFile(t, f.Crew, "---\nid: 001-g\nstatus: running\n---\n# g\n\n## Log\n", "projects", "p", "goals", "001-g.md")
+	parent := f.task(t)
+	for _, s := range history {
+		if err := parent.SetStatus(s, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: ready", "goal: 001-g", "base: "+testBranch, "branch: agent/child")
+}
+
+// parentsHandedOver are the histories of a parent that has finished its first
+// run, by where it is now.
+var parentsHandedOver = map[string][]Status{
+	"waiting for review":      {PROpen},
+	"back at work on a round": {PROpen, AddressingFeedback},
+}
+
+func TestDispatchStacksATaskOnAParentThatHasHandedOver(t *testing.T) {
+	for name, history := range parentsHandedOver {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			stackedOnTask(t, f, history...)
+			if err := cmdDispatch(f.Crew, []string{"002-child"}); err != nil {
+				t.Fatal(err)
+			}
+			if launches := len(f.fakes.claude.Launches); launches != 1 {
+				t.Errorf("dispatch started %d worker(s), want 1", launches)
+			}
+		})
 	}
 }
 
