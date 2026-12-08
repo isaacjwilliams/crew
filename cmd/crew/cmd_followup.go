@@ -126,6 +126,11 @@ func (c *Crew) followup(t Task, by string, with followupWith) (followupSent, err
 	if with.note != "" {
 		prompt += " Note from the lead (also check Decisions, in crew show " + t.ID() + "): " + with.note
 	}
+	// The branch here and origin's can differ: after a rebase a restack
+	// session didn't push, or a suggestion applied on GitHub, say.
+	if line := disagreement(t, p.Repo()); line != "" {
+		prompt += " " + line
+	}
 	if err := c.lock(); err != nil {
 		return followupSent{}, err
 	}
@@ -578,6 +583,33 @@ func pickUpPrompt(t Task, project, wt string, newRound bool) string {
 		prompt += "\nAn earlier session left changes uncommitted in your worktree. Read git status and git diff before you act, and carry on from them: don't redo or discard them."
 	}
 	return prompt
+}
+
+// disagreement tells t's worker that its branch here and origin's, as last
+// fetched, are different commits, or nothing when they're the same, or
+// either is missing. It says how to bring them together: bring in the changes
+// only origin's holds, or, when the branch here holds them all (a rebase not
+// yet pushed, say), push it over origin's.
+func disagreement(t Task, repo string) string {
+	b := t.Branch()
+	here, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+b+"^{commit}")
+	there, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+b+"^{commit}")
+	if here == "" || there == "" || here == there {
+		return ""
+	}
+	line := fmt.Sprintf("Your branch %s and origin's disagree: it's at %s here and at %s on origin, as last fetched.", b, cut(here, 12), cut(there, 12))
+	// The branch here holds origin's work when replaying that work onto it
+	// leaves its tree as it is. Trees, not patches: a rebase onto changes
+	// next to the branch's lines still holds the work, and a merge commit's
+	// own change counts.
+	commits := cut(here, 12) + ".." + cut(there, 12)
+	if w, err := workIn(t, repo, there); err == nil {
+		if held, err := (branchWork{here, here}).unchangedSince(repo, w); err == nil && held {
+			return line + fmt.Sprintf(" Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push %s %s`.", t.ID(), there)
+		}
+		commits = cut(w.since, 12) + ".." + cut(there, 12)
+	}
+	return line + fmt.Sprintf(" Origin's holds changes yours doesn't: compare its commits (`git log --oneline %s`) with yours, bring those changes in before you push, and push nothing whose lease would drop them.", commits)
 }
 
 // restackPrompt opens a restack session's first message, before the note: the

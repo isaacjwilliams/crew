@@ -1448,3 +1448,79 @@ func TestRetargetMadeMeanwhileIsLeftAlone(t *testing.T) {
 	}
 	f.unlock()
 }
+
+// A followup tells a worker whose branch here and origin's are different
+// commits which way to bring them together: push over origin's only when the
+// branch here holds every change origin's does, judged by trees, so a rebase
+// onto a change next to the branch's lines still holds its work and a merge
+// commit's own change counts.
+func TestFollowupSaysHowToBringTheBranchAndOriginsTogether(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	g := gitRepo{t, f.worktree()}
+	start := g.commit("start", "shared", "1\n2\n3\n4\n5\n6\n7\n")
+	own := g.commit("own work", "shared", "1\n2\n3\n4\nfive\n6\n7\n")
+	more := g.commit("more own work", "more", "more\n")
+	g.git("checkout", "-q", "--detach", start)
+	nearby := g.commit("main changes a line near the branch's", "shared", "1\n2\nthree\n4\n5\n6\n7\n")
+	g.git("update-ref", "refs/remotes/origin/main", nearby)
+	g.git("cherry-pick", own)
+	rebased := g.git("rev-parse", "HEAD")
+	g.git("checkout", "-q", "--detach", own)
+	g.git("merge", "-q", "--no-edit", nearby)
+	merged := g.amend("merge", "a change of the merge's own\n")
+	g.git("checkout", "-q", testBranch)
+
+	opening := func(here, there string) string {
+		return "Your branch " + testBranch + " and origin's disagree: it's at " + cut(here, 12) + " here and at " + cut(there, 12) + " on origin, as last fetched."
+	}
+	holdsAll := func(here, there string) string {
+		return opening(here, there) + " Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push " + testTask + " " + there + "`."
+	}
+	lacks := func(since string) func(here, there string) string {
+		return func(here, there string) string {
+			return opening(here, there) + " Origin's holds changes yours doesn't: compare its commits (`git log --oneline " + cut(since, 12) + ".." + cut(there, 12) + "`) with yours, bring those changes in before you push, and push nothing whose lease would drop them."
+		}
+	}
+	for _, c := range []struct {
+		name, here, there string
+		want              func(here, there string) string
+	}{
+		{"a suggestion applied on GitHub", own, more, lacks(start)},
+		{"a commit only here", more, own, holdsAll},
+		{"a rebase not yet pushed, onto a change next to the branch's", rebased, own, holdsAll},
+		{"a merge only origin has, with a change of its own", own, merged, lacks(nearby)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g.git("reset", "-q", "--hard", c.here)
+			g.git("update-ref", "refs/remotes/origin/"+testBranch, c.there)
+			f.workers("done", false)
+			if _, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"}); err != nil {
+				t.Fatalf("followup refused: %v", err)
+			}
+			prompt := f.lastPrompt(t)
+			if want := c.want(c.here, c.there); !strings.HasSuffix(prompt, "carry on "+want) {
+				t.Errorf("followup's prompt is\n%s\nwant it to end with the note and\n%s", prompt, want)
+			}
+			if c.here == own && strings.Contains(prompt, "crew force-push") {
+				t.Errorf("followup's prompt offers a push that drops origin's changes:\n%s", prompt)
+			}
+		})
+	}
+}
+
+// A followup says nothing of origin's branch when the branch here is the same
+// commit.
+func TestFollowupSaysNothingOfABranchThatAgreesWithOrigins(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	own := gitRepo{t, f.worktree()}.commit("own work", "own", "own\n")
+	gitRepo{t, f.repo}.git("update-ref", "refs/remotes/origin/"+testBranch, own)
+	f.workers("done", false)
+	if _, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"}); err != nil {
+		t.Fatalf("followup refused: %v", err)
+	}
+	if prompt := f.lastPrompt(t); strings.Contains(prompt, "disagree") {
+		t.Errorf("followup's prompt is\n%s\nwant nothing of the branches disagreeing", prompt)
+	}
+}
