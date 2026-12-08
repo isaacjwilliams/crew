@@ -1,5 +1,6 @@
-// Package proc finds and ends the processes crew's sessions leave running. It
-// says nothing itself: it returns what it found, and its caller reports it.
+// Package proc finds and ends processes: those left working in a directory,
+// and every process a command run in a Group starts. It says nothing itself:
+// it returns what it found, and its caller reports it.
 package proc
 
 import (
@@ -48,30 +49,55 @@ func WorkingIn(dirs ...string) (map[string][]int, error) {
 // Term sends pids TERM and waits up to grace for them to exit. It returns those
 // that ignored it.
 func Term(pids []int, grace time.Duration) []int {
-	signal(pids, syscall.SIGTERM)
-	return waitFor(pids, grace)
+	return thisMachine.signalAndWait(pids, syscall.SIGTERM, grace)
 }
 
 // Kill sends pids KILL and returns those still running a second later, which
 // is almost always none.
 func Kill(pids []int) []int {
-	signal(pids, syscall.SIGKILL)
-	return waitFor(pids, time.Second)
+	return thisMachine.signalAndWait(pids, syscall.SIGKILL, time.Second)
 }
 
-// waitFor waits up to d for pids to exit, and returns those still running.
-func waitFor(pids []int, d time.Duration) []int {
-	left := stillRunning(pids)
-	for deadline := time.Now().Add(d); len(left) > 0 && time.Now().Before(deadline); {
-		time.Sleep(250 * time.Millisecond)
-		left = stillRunning(left)
-	}
+// machine is what ending processes needs of the system: to send them a
+// signal, and to say which of them still run. Tests stand in for it.
+type machine struct {
+	signal func(pids []int, sig syscall.Signal)
+	alive  func(pids []int) []int
+}
+
+// thisMachine signals and looks at the real processes.
+var thisMachine = machine{signal: signalEach, alive: stillRunning}
+
+// signalAndWait sends pids sig, waits up to d for them to exit, and returns
+// those still running.
+func (m machine) signalAndWait(pids []int, sig syscall.Signal, d time.Duration) []int {
+	m.signal(pids, sig)
+	// Each look is narrowed to what the last found. alive can't fail, so
+	// neither can the wait.
+	left, _ := waitFor(func(last []int) ([]int, error) { return m.alive(last), nil }, pids, d)
 	return left
 }
 
-// signal sends sig to each of pids. One that has exited since it was listed is
-// no error: it's what stopping it was for.
-func signal(pids []int, sig syscall.Signal) {
+// waitFor waits up to d for list to name nothing, and returns what it names
+// last. Each time, list is given what it named the time before: from, at first.
+// Looking only at those, as Term and Kill do, never looks again at a pid that
+// has exited, which another process may have taken. A group lists itself
+// afresh instead, so a process started since the last look is found.
+func waitFor(list func(last []int) ([]int, error), from []int, d time.Duration) ([]int, error) {
+	deadline := time.Now().Add(d)
+	left := from
+	for {
+		var err error
+		if left, err = list(left); err != nil || len(left) == 0 || !time.Now().Before(deadline) {
+			return left, err
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// signalEach sends sig to each of pids. One that has exited since it was listed
+// is no error: it's what ending it was for.
+func signalEach(pids []int, sig syscall.Signal) {
 	for _, pid := range pids {
 		syscall.Kill(pid, sig)
 	}
@@ -82,10 +108,7 @@ func signal(pids []int, sig syscall.Signal) {
 // worktree, so it's left alone, and so are this process (self) and the
 // processes that started it.
 func processesToStop(procs map[int]process, self int, dir string) []int {
-	mine := map[int]bool{}
-	for pid := self; pid > 0 && !mine[pid]; pid = procs[pid].ppid {
-		mine[pid] = true
-	}
+	mine := lineage(procs, self)
 	var pids []int
 	for pid, p := range procs {
 		if !mine[pid] && !p.terminal && !p.zombie && p.cwd != "" && under(p.cwd, dir) {
@@ -94,6 +117,15 @@ func processesToStop(procs map[int]process, self int, dir string) []int {
 	}
 	sort.Ints(pids)
 	return pids
+}
+
+// lineage is self and the processes that started it.
+func lineage(procs map[int]process, self int) map[int]bool {
+	mine := map[int]bool{}
+	for pid := self; pid > 0 && !mine[pid]; pid = procs[pid].ppid {
+		mine[pid] = true
+	}
+	return mine
 }
 
 // under reports whether path is root or inside it. Both must be canonical.

@@ -1,0 +1,58 @@
+package proc
+
+import (
+	"bytes"
+	"fmt"
+	"os/exec"
+	"strings"
+)
+
+// On Linux a group is a systemd scope of the user's, named for the group. A
+// scope's cgroup holds every process started in it, whatever that process
+// does, unless it asks the user's systemd to run something in a unit of its
+// own: systemd-run does, and so does a tmux built with systemd support.
+
+// Command runs name in the group's scope, working in Dir. systemd-run makes
+// the scope and then becomes name, so the command's pid and pipes are name's
+// own, and it passes args on as they are, with no $ expanded: that takes
+// systemd 254 or later, which knows --expand-environment. systemd-run needs
+// XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS from the environment, to reach
+// the user's systemd. The scope goes once its last process exits.
+//
+// When systemd-run can't make the scope (the user's systemd is out of reach,
+// or a scope of that name is still there), the command still starts, but
+// never runs name: it exits 1, with systemd-run's reason on its stderr.
+func (g Group) Command(name string, args ...string) *exec.Cmd {
+	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--", name}
+	cmd := exec.Command("systemd-run", append(flags, args...)...)
+	cmd.Dir = g.Dir
+	return cmd
+}
+
+// members is which of the processes in the group's scope are the group's
+// (inScope): none once the scope has gone.
+func (g Group) members(procs map[int]process, self int) ([]int, error) {
+	pids, err := readScope("/sys/fs/cgroup", g.controlGroup)
+	if err != nil {
+		return nil, err
+	}
+	return inScope(procs, self, pids), nil
+}
+
+// controlGroup is the path of the scope's cgroup under /sys/fs/cgroup, or ""
+// when the scope has gone.
+func (g Group) controlGroup() (string, error) {
+	var stderr bytes.Buffer
+	cmd := exec.Command("systemctl", "--user", "show", "--property", "ControlGroup", "--value", g.unit())
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("%s: %w: %s", strings.Join(cmd.Args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// unit is systemd's name for the group's scope.
+func (g Group) unit() string {
+	return g.Name + ".scope"
+}

@@ -2,10 +2,12 @@ package proc
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -147,6 +149,52 @@ func TestTermReturnsNothingWhenTheProcessExits(t *testing.T) {
 
 	if ignored := Term([]int{cmd.Process.Pid}, 5*time.Second); len(ignored) > 0 {
 		t.Errorf("Term returned %v for a process that exits on TERM", ignored)
+	}
+}
+
+// fakeMachine stands in for the machine in the tests that end processes. live
+// is what still runs. A TERM ends what it's sent to unless it's in ignoresTERM;
+// a KILL ends what it's sent to. sent is each signal sent, with its pids.
+type fakeMachine struct {
+	live, ignoresTERM map[int]bool
+	sent              []string
+}
+
+func (f *fakeMachine) machine() machine {
+	return machine{
+		signal: func(pids []int, sig syscall.Signal) {
+			f.sent = append(f.sent, fmt.Sprint(sig, pids))
+			for _, pid := range pids {
+				if sig == syscall.SIGKILL || !f.ignoresTERM[pid] {
+					delete(f.live, pid)
+				}
+			}
+		},
+		alive: func(pids []int) []int {
+			return slices.DeleteFunc(slices.Clone(pids), func(pid int) bool { return !f.live[pid] })
+		},
+	}
+}
+
+// 1 exits on TERM, and at the second look another process has taken its pid.
+// The wait has seen 1 exit, so it doesn't look at it again, and it's over once
+// 2 exits, at the third look, long before its minute is up.
+func TestSignalAndWaitNeverLooksAgainAtAPidThatExited(t *testing.T) {
+	f := &fakeMachine{live: map[int]bool{1: true, 2: true}, ignoresTERM: map[int]bool{2: true}}
+	m := f.machine()
+	looks := 0
+	alive := m.alive
+	m.alive = func(pids []int) []int {
+		switch looks++; looks {
+		case 2:
+			f.live[1] = true // the pid is taken again
+		case 3:
+			delete(f.live, 2)
+		}
+		return alive(pids)
+	}
+	if left := m.signalAndWait([]int{1, 2}, syscall.SIGTERM, time.Minute); len(left) > 0 {
+		t.Errorf("signalAndWait = %v, want nothing left", left)
 	}
 }
 
