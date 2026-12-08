@@ -53,7 +53,7 @@ func handedOverOnAParent(t *testing.T) (testCrew, Task) {
 	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Stacked on #11.\n\nAdds paging.\n")}); err != nil {
 		t.Fatal(err)
 	}
-	recordAllEvidence(t, f, sha, "go test ./...: ok")
+	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("hand-over: %v", err)
 	}
