@@ -7,12 +7,20 @@ import (
 )
 
 // A Mac has no cgroups, so its group is what three looks find (inGroup): the
-// marker in a process's environment, the process group the command starts in,
-// and the directory it works in. None of them finds a process that clears its
-// environment, starts a session of its own and leaves the directory, nor work
-// handed to a daemon. The directory look also finds what the command didn't
-// start: every background process working in the directory is the group's,
-// another group's in the same directory included.
+// marker in a process's environment, the process groups of the processes that
+// carry it, and the directory the command works in. They miss:
+//
+//   - a process that clears its environment, starts a session of its own and
+//     leaves the directory;
+//   - one that clears its environment and leaves the directory, when no process
+//     that carries the marker is left in its process group as Running or End
+//     begins: a look learns of a process group only from a marked process in
+//     it, and only an End keeps what its looks learned;
+//   - work handed to a daemon.
+//
+// The directory look also finds what the command didn't start: every
+// background process working in the directory is the group's, another group's
+// in the same directory included.
 
 // Command runs name in the group: in a session and process group of its own,
 // working in Dir, with the group's name in its environment as CREW_CALL, which
