@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -125,6 +126,11 @@ func (c *Crew) followup(t Task, by string, with followupWith) (followupSent, err
 	}
 	if with.note != "" {
 		prompt += " Note from the lead (also check Decisions, in crew show " + t.ID() + "): " + with.note
+	}
+	// The branch here and origin's can differ: after a rebase a restack
+	// session didn't push, or a suggestion applied on GitHub, say.
+	if line := disagreement(t, p.Repo()); line != "" {
+		prompt += " " + line
 	}
 	if err := c.lock(); err != nil {
 		return followupSent{}, err
@@ -516,26 +522,75 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 // parent's latest commit, or onto what the parent merged into, and retarget
 // its PR when that's needed too. retarget is retargetReason's answer for t.
 func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarget string, again bool) error {
-	repo, pid := p.Repo(), parent.ID()
-	if idx.parentNeedsRestack(t, repo) {
-		return fail("%s needs a restack itself (%s); restack it first, a stack goes bottom-up", pid, idx.restackReason(parent, repo))
+	repo := p.Repo()
+	// plan works out the rebase onto parent from the ledger and git as they
+	// are: the tasks in idx read their files afresh.
+	plan := func() (rebase, error) {
+		pid := parent.ID()
+		if idx.parentNeedsRestack(t, repo) {
+			return rebase{}, fail("%s needs a restack itself (%s); restack it first, a stack goes bottom-up", pid, idx.restackReason(parent, repo))
+		}
+		if parent.Status() == Abandoned {
+			return rebase{}, fail("%s is abandoned; give %s another base with 'crew set %s base <branch>' and tell its worker", pid, t.ID(), t.ID())
+		}
+		return idx.rebaseFor(t, parent, repo)
 	}
-	if parent.Status() == Abandoned {
-		return fail("%s is abandoned; give %s another base with 'crew set %s base <branch>' and tell its worker", pid, t.ID(), t.ID())
-	}
-	r, err := idx.rebaseFor(t, parent, repo)
+	r, err := plan()
 	if err != nil {
 		return err
 	}
 	if r.reason == "" {
-		fmt.Printf("%s already sits on %s's latest commit; nothing to restack\n", t.ID(), pid)
+		fmt.Printf("%s already sits on %s's latest commit; nothing to restack\n", t.ID(), parent.ID())
 		return nil
+	}
+	// Building the launcher reads the worker settings, and a bad mcp.json would
+	// stop the launch: either stops here, before anything changes.
+	start, err := c.launchRestack(p)
+	if err != nil {
+		return err
+	}
+	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
+		return err
+	}
+	// A busy worker would be working in the same worktree.
+	as, err := c.listAgents()
+	if err != nil {
+		return fail("not sending %s's worker the restack, since crew can't tell whether it's busy: %v", t.ID(), err)
+	}
+	if job := t.WorkerJob(); as.jobBusy(job) {
+		return fail("worker %s is busy (%s). crew tick sends the restack once it's free", job, as.jobState(job))
+	}
+	if err := c.lock(); err != nil {
+		return err
+	}
+	// Check again under the lock: another command may have changed what the
+	// rebase was planned from. The task may have moved on, or to another base
+	// or branch, its parent may have merged, the same rebase may have been
+	// sent, and the project may have paused.
+	if st := t.Status(); st != PROpen {
+		return fail("%s is %s now; not restacking it", t.ID(), st)
+	}
+	// The index's keys are the branches as they were, so build it again to find
+	// the parent: a branch renamed meanwhile would still lead to it.
+	changed := fail("%s's restack onto %s changed since crew worked it out; not sending it, and crew tick works it out again", t.ID(), cut(r.onto, 12))
+	idx = c.branches(p.Name)
+	var stacked bool
+	if parent, stacked = idx.parentOf(t); !stacked {
+		return changed
+	}
+	if now, err := plan(); err != nil {
+		return err
+	} else if now != r {
+		return changed
 	}
 	if !again && t.Get("restack_sent") == r.onto {
 		return fail("%s's worker was already asked to restack onto %s; check its questions (crew show) and log, or send it again with --again", t.ID(), cut(r.onto, 12))
 	}
+	if err := refuseIfPaused(p); err != nil {
+		return err
+	}
 	then, retargetTo := r.afterPush(t, retarget)
-	return c.startRestack(p, t, "Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
+	return c.startRestack(p, t, start, "Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
 }
 
 // restackModel is the model a restack runs on, whatever the task's own: a
@@ -559,6 +614,55 @@ func pickUpPrompt(t Task, project, wt string, newRound bool) string {
 		prompt += "\nAn earlier session left changes uncommitted in your worktree. Read git status and git diff before you act, and carry on from them: don't redo or discard them."
 	}
 	return prompt
+}
+
+// disagreement tells t's worker that its branch here and origin's, as last
+// fetched, are different commits, or nothing when they're the same, or
+// either is missing. It says how to bring them together: push when the branch
+// here builds on origin's, push over origin's when it holds every change
+// origin's made since the two last shared a commit (a rebase not yet pushed,
+// say), and otherwise bring those changes in. When git can't tell, the worker
+// hears the safer advice: bring origin's changes in.
+func disagreement(t Task, repo string) string {
+	b := t.Branch()
+	here, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+b+"^{commit}")
+	there, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+b+"^{commit}")
+	if here == "" || there == "" || here == there {
+		return ""
+	}
+	h, o := cut(here, 12), cut(there, 12)
+	line := fmt.Sprintf("Your branch %s and origin's disagree: it's at %s here and at %s on origin, as last fetched.", b, h, o)
+	shared, _ := git(repo, "merge-base", here, there)
+	switch {
+	case shared == there:
+		return line + " Yours builds on origin's, so once it's ready, push it with `git push`."
+	case shared != "" && holdsEach(repo, here, shared, there):
+		return line + fmt.Sprintf(" Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push %s %s`.", t.ID(), there)
+	}
+	return line + fmt.Sprintf(" Origin's holds changes yours doesn't: compare its commits (`git log --oneline %s..%s`) with yours, bring those changes in before you push, and push nothing whose lease would drop them.", h, o)
+}
+
+// holdsEach says whether here already has, for each of origin's commits since
+// shared, everything origin's tip changed from just before that commit. It
+// replays that change onto here and checks that here's tree stays the same.
+// Checking from each commit means a revert still counts, rather than being
+// cancelled out by the change it undid. Checking up to the tip means a commit
+// whose lines a later one rewrote isn't asked for. A merge's change starts
+// from its first parent, so it includes the base's commits. Comparing trees,
+// not patches, means a rebase onto changes next to the branch's lines still
+// holds them. It says no when git can't tell.
+func holdsEach(repo, here, shared, there string) bool {
+	commits, err := git(repo, "rev-list", shared+".."+there)
+	if err != nil {
+		return false
+	}
+	mine := branchWork{since: here, tip: here}
+	for _, c := range strings.Fields(commits) {
+		if held, err := mine.unchangedSince(repo, branchWork{since: c + "^", tip: there}); err != nil || !held {
+			return false
+		}
+	}
+	return true
 }
 
 // restackPrompt opens a restack session's first message, before the note: the
@@ -595,35 +699,10 @@ func (c *Crew) launchRestack(p *Project) (launcher, error) {
 // The session gets the restack and nothing else. Review rounds and word of a
 // pause wait for the next followup, which starts a fresh worker on the task's
 // own model (launchRestack).
-func (c *Crew) startRestack(p *Project, t Task, note, onto, retargetTo string) error {
-	// Building the launcher reads the worker settings, and a bad mcp.json would
-	// stop the launch: either stops here, before anything changes.
-	start, err := c.launchRestack(p)
-	if err != nil {
-		return err
-	}
-	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
-		return err
-	}
-	// A busy worker would be working in the same worktree.
-	as, err := c.listAgents()
-	if err != nil {
-		return fail("not sending %s's worker the restack, since crew can't tell whether it's busy: %v", t.ID(), err)
-	}
-	if job := t.WorkerJob(); as.jobBusy(job) {
-		return fail("worker %s is busy (%s). crew tick sends the restack once it's free", job, as.jobState(job))
-	}
-	if err := c.lock(); err != nil {
-		return err
-	}
-	// Again under the lock: the task may have moved on since crew restack
-	// looked at it, and the project may have paused.
-	if st := t.Status(); st != PROpen {
-		return fail("%s is %s now; not restacking it", t.ID(), st)
-	}
-	if err := refuseIfPaused(p); err != nil {
-		return err
-	}
+//
+// start is the launcher it starts the session with. Call it with the lock
+// held, once sendRebase has checked the rebase still holds.
+func (c *Crew) startRestack(p *Project, t Task, start launcher, note, onto, retargetTo string) error {
 	wt := t.Worktree()
 	// fresh: never resume the worker's conversation.
 	l, err := c.relaunch(start, t.Doc, wt, note, fmt.Sprintf(restackPrompt, t.ID(), p.Name, t.Path, wt), true)
