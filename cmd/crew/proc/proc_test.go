@@ -2,6 +2,7 @@ package proc
 
 import (
 	"bufio"
+	"encoding/binary"
 	"fmt"
 	"maps"
 	"os"
@@ -18,41 +19,65 @@ import (
 // from a Mac: swap in real output when one is at hand. Processes 401 to 500 and
 // 1000 to 1001 are a call's, crew-call-007-c1, which works in the worktree 007,
 // and 900 is crew, run from inside it.
-const samplePs = `    1     0     1 ??       Ss   /sbin/launchd
-  401     1   401 ??       Ss   claude -p PATH=/usr/bin CREW_CALL=crew-call-007-c1
-  402   401   401 ??       S    npm run dev PATH=/usr/bin CREW_CALL=crew-call-007-c1
-  500   402   500 ??       Ss   sleep 300
-  600     1   600 ??       Ss   login -pf me
-  601   600   601 ttys001  S+   -zsh TERM=xterm-256color
-  700   401   401 ??       Z    <defunct>
-  800     1   800 ??       S    sleep 301
-  900   600   900 ??       R    crew stop 007 CREW_CALL=crew-call-007-c1
-  901   900   900 ??       S    git status
- 1000     1  1000 ??       Ss   sleep 302 CREW_CALL=crew-call-007-c1
- 1001     1   401 ??       S    sleep 303
- 1100     1  1100 ??       Ss   sleep 304 CREW_CALL=crew-call-008-c1
- 1200   601  1200 ttys001  S+   grep CREW_CALL=crew-call-007-c1 TERM=xterm-256color
- 1201   601  1200 ttys001  S+   less TERM=xterm-256color
- 1300     1  1300 ??       Ss   sleep 305 CREW_CALL=crew-call-007-c1
+const samplePs = `    1     0     1 ??       Ss
+  401     1   401 ??       Ss
+  402   401   401 ??       S
+  500   402   500 ??       Ss
+  600     1   600 ??       Ss
+  601   600   601 ttys001  S+
+  700   401   401 ??       Z
+  800     1   800 ??       S
+  900   600   900 ??       R
+  901   900   900 ??       S
+ 1000     1  1000 ??       Ss
+ 1001     1   401 ??       S
+ 1100     1  1100 ??       Ss
+ 1200   601  1200 ttys001  S+
+ 1201   601  1200 ttys001  S+
+ 1300     1  1300 ??       Ss
 `
 
-// The commands alone, listed just after samplePs: 1300 has exited since.
-const sampleCommands = `    1 /sbin/launchd
-  401 claude -p
-  402 npm run dev
-  500 sleep 300
-  600 login -pf me
-  601 -zsh
-  700 <defunct>
-  800 sleep 301
-  900 crew stop 007
-  901 git status
- 1000 sleep 302
- 1001 sleep 303
- 1100 sleep 304
- 1200 grep CREW_CALL=crew-call-007-c1
- 1201 less
-`
+// The arguments and environment of each process in samplePs that this user
+// can read, as sampleProcargs gives them.
+var sampleArgs = map[int]struct{ args, env []string }{
+	401:  {[]string{"claude", "-p"}, []string{"PATH=/usr/bin", "CREW_CALL=crew-call-007-c1"}},
+	402:  {[]string{"npm", "run", "dev"}, []string{"PATH=/usr/bin", "CREW_CALL=crew-call-007-c1"}},
+	500:  {[]string{"sleep", "300"}, nil},
+	601:  {[]string{"-zsh"}, []string{"TERM=xterm-256color"}},
+	800:  {[]string{"sleep", "301"}, []string{"PATH=/usr/bin"}},
+	900:  {[]string{"crew", "stop", "007"}, []string{"CREW_CALL=crew-call-007-c1"}},
+	901:  {[]string{"git", "status"}, []string{"PATH=/usr/bin"}},
+	1000: {[]string{"sleep", "302"}, []string{"CREW_CALL=crew-call-007-c1"}},
+	1001: {[]string{"sleep", "303"}, nil},
+	1100: {[]string{"sleep", "304"}, []string{"CREW_CALL=crew-call-008-c1"}},
+	// A grep for the call's marker, and a pager whose variable holds it.
+	1200: {[]string{"grep", "CREW_CALL=crew-call-007-c1"}, []string{"TERM=xterm-256color"}},
+	1201: {[]string{"less"}, []string{"NOTE=see CREW_CALL=crew-call-007-c1"}},
+	1300: {[]string{"sleep", "305"}, []string{"NOTE=not CREW_CALL=crew-call-007-c1", "CREW_CALL=crew-call-008-c1"}},
+}
+
+// sampleProcargs gives sampleArgs as a Mac's kern.procargs2 does, and fails
+// for the other processes, as a Mac does for another user's.
+func sampleProcargs(pid int) ([]byte, error) {
+	a, ok := sampleArgs[pid]
+	if !ok {
+		return nil, syscall.EINVAL
+	}
+	return procargs2(a.args, a.env), nil
+}
+
+// procargs2 lays out args and env as kern.procargs2 does: the number of
+// arguments, the executable's path padded with NULs, the arguments and the
+// environment, each ending in a NUL, then an empty entry and the strings the
+// system adds for itself.
+func procargs2(args, env []string) []byte {
+	b := binary.NativeEndian.AppendUint32(nil, uint32(len(args)))
+	b = append(b, "/usr/bin/"+args[0]+"\x00\x00\x00"...)
+	for _, word := range append(slices.Clone(args), env...) {
+		b = append(b, word+"\x00"...)
+	}
+	return append(b, "\x00executable_path=/usr/bin/"+args[0]+"\x00\x00"...)
+}
 
 const sampleLsof = `p1
 fcwd
@@ -92,9 +117,16 @@ fcwd
 n/Users/me/agent-work/acme-app/007
 `
 
-func TestParsePsAndLsof(t *testing.T) {
-	procs := parsePs(samplePs, sampleCommands)
+// sampleProcesses is the samples read as processes() reads a Mac's.
+func sampleProcesses() map[int]process {
+	procs := parsePs(samplePs)
 	addLsofCwds(procs, sampleLsof)
+	addCalls(procs, sampleProcargs)
+	return procs
+}
+
+func TestParsePsLsofAndProcargs(t *testing.T) {
+	procs := sampleProcesses()
 	call := "crew-call-007-c1"
 	want := map[int]process{
 		1:    {ppid: 0, pgid: 1, cwd: "/"},
@@ -110,20 +142,39 @@ func TestParsePsAndLsof(t *testing.T) {
 		1000: {ppid: 1, pgid: 1000, cwd: "/", call: call},
 		1001: {ppid: 1, pgid: 401, cwd: "/"},
 		1100: {ppid: 1, pgid: 1100, cwd: "/", call: "crew-call-008-c1"},
-		// A grep for the marker carries it in its arguments, not its environment.
+		// The marker counts only as an entry of its environment of its own.
 		1200: {ppid: 601, pgid: 1200, terminal: true},
 		1201: {ppid: 601, pgid: 1200, terminal: true},
-		// Exited between the two listings, so its marker isn't read.
-		1300: {ppid: 1, pgid: 1300},
+		1300: {ppid: 1, pgid: 1300, call: "crew-call-008-c1"},
 	}
 	if !reflect.DeepEqual(procs, want) {
 		t.Errorf("got  %+v\nwant %+v", procs, want)
 	}
 }
 
+// A procargs cut short, or with fewer words than it says it has arguments,
+// names no group.
+func TestCallInReadsNoGroupFromWhatIsCutShort(t *testing.T) {
+	whole := procargs2([]string{"sleep", "300"}, []string{"CREW_CALL=crew-call-007-c1"})
+	if got := callIn(whole); got != "crew-call-007-c1" {
+		t.Fatalf("callIn of the whole = %q, want crew-call-007-c1", got)
+	}
+	tooMany := slices.Clone(whole)
+	binary.NativeEndian.PutUint32(tooMany, 9)
+	for about, procargs := range map[string][]byte{
+		"empty":               nil,
+		"cut in its count":    whole[:3],
+		"cut in its path":     whole[:8],
+		"more arguments said": tooMany,
+	} {
+		if got := callIn(procargs); got != "" {
+			t.Errorf("%s: callIn = %q, want none", about, got)
+		}
+	}
+}
+
 func TestProcessesToStop(t *testing.T) {
-	procs := parsePs(samplePs, sampleCommands)
-	addLsofCwds(procs, sampleLsof)
+	procs := sampleProcesses()
 	dir := "/Users/me/agent-work/acme-app/007"
 	// From outside the worktree: everything in it without a terminal. Not 601 (a
 	// terminal), 700 (a zombie), 800 (a directory that only starts the same), or
@@ -138,15 +189,14 @@ func TestProcessesToStop(t *testing.T) {
 }
 
 func TestInGroup(t *testing.T) {
-	procs := parsePs(samplePs, sampleCommands)
-	addLsofCwds(procs, sampleLsof)
+	procs := sampleProcesses()
 	dir := "/Users/me/agent-work/acme-app/007"
 	// 401, 402 and 1000 hold the marker; 1001 is in 401's process group; 500
 	// works in the worktree. crew (900) runs inside the call, so 901, in its
 	// process group, is the call's too. Not 601 (a terminal), 700 (a zombie),
-	// 800 (a directory that only starts the same), 1100 (another call's marker),
-	// 1200 (a grep for the marker) and 1201 in its process group, or crew and the
-	// processes that started it.
+	// 800 (a directory that only starts the same), 1100 and 1300 (another call's
+	// marker), 1200 and 1201 (none of their own), or crew and the processes that
+	// started it.
 	want := []int{401, 402, 500, 901, 1000, 1001}
 	if got, _ := inGroup(procs, 900, "crew-call-007-c1", dir, nil); !slices.Equal(got, want) {
 		t.Errorf("with the worktree: %v, want %v", got, want)

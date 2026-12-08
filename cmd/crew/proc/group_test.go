@@ -231,7 +231,8 @@ echo $$ > "$2"; exec sleep 300`, "sh", g.Dir, editorPid, helperPid)
 // The group's command ends its own group from inside it, as crew would if a
 // call ran it. It works in the worktree and, on a Mac, carries the marker. The
 // end leaves it, the sh that started it and everything outside the group
-// running, and ends the rest: a sleep, and a process that cleared its
+// running, a process that only mentions the marker included, and ends the
+// rest: a sleep, and a process that cleared its
 // environment and left the worktree, which a Mac finds by its process group.
 func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	requireGroups(t)
@@ -244,6 +245,13 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	elsewhere := exec.Command("sh", "-c", `echo $$ > "$1"; exec sleep 300`, "sh", pidfile("elsewhere"))
 	elsewhere.Dir = t.TempDir()
 	elsewhere.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// A shell that names the group in an argument and inside another
+	// variable's value, but carries no marker of its own.
+	mentions := exec.Command("sh", "-c", `echo $$ > "$1"; while :; do sleep 1; done`, "sh", pidfile("mentions"), marker+"="+g.Name)
+	mentions.Env = append(os.Environ(), "NOTE=see "+marker+"="+g.Name)
+	mentions.Dir = t.TempDir()
+	mentions.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	t.Cleanup(func() { syscall.Kill(-mentions.Process.Pid, syscall.SIGKILL) })
 	// A shell with a terminal, in the group's worktree: the user's. It starts
 	// elsewhere, so only the shell works in the worktree.
 	terminal := withTerminal("sh", "-c", `cd "$1"; echo $$ > "$2"; exec sleep 300`, "sh", g.Dir, pidfile("terminal"))
@@ -251,7 +259,7 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	if _, err := terminal.StdinPipe(); err != nil { // script ends when its input does
 		t.Fatal(err)
 	}
-	for _, cmd := range []*exec.Cmd{otherGroup, elsewhere, terminal} {
+	for _, cmd := range []*exec.Cmd{otherGroup, elsewhere, mentions, terminal} {
 		if out, err := startLogged(cmd); err != nil {
 			t.Fatalf("starting %v: %v: %s", cmd.Args, err, out)
 		}
@@ -259,7 +267,7 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	}
 	t.Cleanup(func() { other.End(0) })
 	outside := map[string]int{}
-	for _, name := range []string{"other group", "elsewhere", "terminal"} {
+	for _, name := range []string{"other group", "elsewhere", "mentions", "terminal"} {
 		outside[name] = readPid(t, pidfile(name))
 		killAtCleanup(t, outside[name])
 	}

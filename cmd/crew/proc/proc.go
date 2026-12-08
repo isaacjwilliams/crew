@@ -4,9 +4,9 @@
 package proc
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -167,19 +167,14 @@ func parseProcStat(stat string) (process, bool) {
 	return process{ppid: ppid, terminal: f[4] != "0", zombie: f[0] == "Z"}, true
 }
 
-// parsePs reads two listings of ps on macOS, one a line for each process. out
-// is from `ps -A -E -ww -o pid=,ppid=,pgid=,tty=,stat=,command=`: its terminal
-// ?? when it has none, its state starting with Z when it's a zombie, then its
-// command with its environment after it, as the process started. ps doesn't
-// mark where the command ends, so commands, from `ps -A -ww -o pid=,command=`
-// just after, gives each command alone (commandsOf), and the words after it are
-// the environment's (markerIn).
-func parsePs(out, commands string) map[int]process {
-	command := commandsOf(commands)
+// parsePs reads `ps -A -o pid=,ppid=,pgid=,tty=,stat=` on macOS, a line for
+// each process: its terminal ?? when it has none, its state starting with Z
+// when it's a zombie.
+func parsePs(out string) map[int]process {
 	procs := map[int]process{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 5 {
+		if len(f) != 5 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
@@ -188,45 +183,46 @@ func parsePs(out, commands string) map[int]process {
 		if err1 != nil || err2 != nil || err3 != nil {
 			continue
 		}
-		procs[pid] = process{
-			ppid:     ppid,
-			pgid:     pgid,
-			terminal: f[3] != "??",
-			zombie:   strings.HasPrefix(f[4], "Z"),
-			call:     markerIn(f[5:], command[pid]),
-		}
+		procs[pid] = process{ppid: ppid, pgid: pgid, terminal: f[3] != "??", zombie: strings.HasPrefix(f[4], "Z")}
 	}
 	return procs
 }
 
-// commandsOf reads `ps -A -ww -o pid=,command=` into each process's command, as
-// words.
-func commandsOf(out string) map[int][]string {
-	commands := map[int][]string{}
-	for _, line := range strings.Split(out, "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 {
-			continue
-		}
-		if pid, err := strconv.Atoi(f[0]); err == nil {
-			commands[pid] = f[1:]
+// addCalls reads into procs each process's group, from the marker in its
+// environment. procargs gives a process's arguments and environment as a Mac
+// keeps them (callIn). A process it can't read, another user's or one that
+// has exited, has no group.
+func addCalls(procs map[int]process, procargs func(pid int) ([]byte, error)) {
+	for pid, p := range procs {
+		if args, err := procargs(pid); err == nil {
+			p.call = callIn(args)
+			procs[pid] = p
 		}
 	}
-	return commands
 }
 
-// markerIn is the group a process's environment names with the marker, or "".
-// words is its command followed by its environment, and command its command
-// alone, so the marker counts only after the command: a command whose own
-// arguments hold it, a grep for it say, isn't the group's. When words doesn't
-// start with command, the process has exited or started another program
-// between the two listings, and its marker isn't read.
-func markerIn(words, command []string) string {
-	if len(command) == 0 || len(words) < len(command) || !slices.Equal(words[:len(command)], command) {
+// callIn is the group that the marker in a process's environment names, or
+// "". procargs is the process's kern.procargs2 on a Mac: its number of
+// arguments, as a 32-bit int, then its executable's path, padded with NULs,
+// then its arguments, then the entries of its environment and some strings
+// the system adds (executable_path=…), each ending in a NUL. So the marker
+// counts only as an entry of its own: never in an argument, nor inside another
+// entry's value.
+func callIn(procargs []byte) string {
+	if len(procargs) < 4 {
 		return ""
 	}
-	for _, word := range words[len(command):] {
-		if call, ok := strings.CutPrefix(word, marker+"="); ok {
+	argc := int(binary.NativeEndian.Uint32(procargs))
+	_, rest, ok := strings.Cut(string(procargs[4:]), "\x00")
+	if !ok {
+		return ""
+	}
+	words := strings.Split(strings.TrimLeft(rest, "\x00"), "\x00")
+	if argc > len(words) {
+		return ""
+	}
+	for _, entry := range words[argc:] {
+		if call, ok := strings.CutPrefix(entry, marker+"="); ok {
 			return call
 		}
 	}
