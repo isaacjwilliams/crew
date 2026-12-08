@@ -26,7 +26,15 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// members is which of procs the three looks find (inGroup).
-func (g Group) members(procs map[int]process, self int, pgids map[int]bool) ([]int, error) {
-	return inGroup(procs, self, g.Name, g.realDir(), pgids), nil
+// members lists what the three looks find (inGroup), carrying the group's
+// process groups from each look to the next.
+func (g Group) members() func() ([]int, error) {
+	pgids := map[int]bool{}
+	return func() ([]int, error) {
+		procs, err := processes()
+		if err != nil {
+			return nil, err
+		}
+		return inGroup(procs, os.Getpid(), g.Name, g.realDir(), pgids), nil
+	}
 }

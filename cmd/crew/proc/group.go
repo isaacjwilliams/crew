@@ -24,10 +24,9 @@ import (
 //
 //   - Command(name, args...) is an *exec.Cmd that runs name in the group,
 //     working in Dir.
-//   - members(procs, self, pgids) is which processes are the group's, other
-//     than self and the processes that started it, given procs, a listing of the
-//     machine's processes. pgids carries what a Mac learns of the group from one
-//     look to the next (inGroup).
+//   - members() is a function that lists the group's processes, other than this
+//     process and the processes that started it, each time it's called. On a
+//     Mac it carries what one look learns of the group to the next (inGroup).
 type Group struct {
 	Name string // unique on this machine, such as crew-call-<task>-<call>
 	Dir  string // the directory its command works in: the task's worktree
@@ -38,25 +37,15 @@ type Group struct {
 // the group. When the processes can't be listed, Running returns an error, never
 // an empty list.
 func (g Group) Running() ([]int, error) {
-	return g.running(map[int]bool{})
-}
-
-// running is Running, given the group's process groups an earlier look found.
-func (g Group) running(pgids map[int]bool) ([]int, error) {
-	procs, err := processes()
-	if err != nil {
-		return nil, err
-	}
-	return g.members(procs, os.Getpid(), pgids)
+	running := g.members()
+	return running()
 }
 
 // End sends TERM to the group's processes, then KILL to those still running
 // after grace, and returns those still running after that: almost always none.
-// Each look at the group during the end carries the process groups the last
-// one found.
+// Each look at the group during the end builds on the last.
 func (g Group) End(grace time.Duration) ([]int, error) {
-	pgids := map[int]bool{}
-	return thisMachine.end(func() ([]int, error) { return g.running(pgids) }, grace)
+	return thisMachine.end(g.members(), grace)
 }
 
 // end sends TERM to the processes running lists, then KILL to those still
