@@ -216,11 +216,12 @@ On a Mac, `crew cleanup` and a process group find processes with `/bin/ps` and `
 
 ```sh
 /bin/ps -A -E -ww -o pid=,ppid=,pgid=,tty=,stat=,command= | head -20
+/bin/ps -A -ww -o pid=,command= | head -20
 /usr/sbin/lsof -nP -a -d cwd -F pn > /tmp/lsof-cwd.txt; echo "exit $?"
 head -20 /tmp/lsof-cwd.txt
 ```
 
-**Pass:** each `ps` line starts with five columns, with `??` or a terminal's name fourth, then the command and, for your own processes, `NAME=value` words of their environment. `lsof` prints a `p` line for each process and an `n` line with an absolute path under it, even if it exits 1.
+**Pass:** each `ps` line starts with five columns, with `??` or a terminal's name fourth, then the command and, for your own processes, `NAME=value` words of their environment. The second `ps` lists the same commands, each word for word as the first shows it, without the environment. `lsof` prints a `p` line for each process and an `n` line with an absolute path under it, even if it exits 1.
 
 The test samples `samplePs` and `sampleLsof` in `cmd/crew/proc/proc_test.go` were written from the man pages. Send your lead a few real lines of each to replace them.
 

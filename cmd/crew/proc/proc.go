@@ -6,6 +6,7 @@ package proc
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -166,13 +167,15 @@ func parseProcStat(stat string) (process, bool) {
 	return process{ppid: ppid, terminal: f[4] != "0", zombie: f[0] == "Z"}, true
 }
 
-// parsePs reads `ps -A -E -ww -o pid=,ppid=,pgid=,tty=,stat=,command=` on
-// macOS: one process a line, its terminal ?? when it has none, its state
-// starting with Z when it's a zombie, then its command with its environment
-// after it, as the process started. The group's marker is a word of that
-// environment. ps doesn't mark where the command ends, so a command whose own
-// arguments hold the marker counts as carrying it too, as when env sets it.
-func parsePs(out string) map[int]process {
+// parsePs reads two listings of ps on macOS, one a line for each process. out
+// is from `ps -A -E -ww -o pid=,ppid=,pgid=,tty=,stat=,command=`: its terminal
+// ?? when it has none, its state starting with Z when it's a zombie, then its
+// command with its environment after it, as the process started. ps doesn't
+// mark where the command ends, so commands, from `ps -A -ww -o pid=,command=`
+// just after, gives each command alone (commandsOf), and the words after it are
+// the environment's (markerIn).
+func parsePs(out, commands string) map[int]process {
+	command := commandsOf(commands)
 	procs := map[int]process{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
@@ -185,17 +188,49 @@ func parsePs(out string) map[int]process {
 		if err1 != nil || err2 != nil || err3 != nil {
 			continue
 		}
-		p := process{ppid: ppid, pgid: pgid, terminal: f[3] != "??", zombie: strings.HasPrefix(f[4], "Z")}
-		// After the five columns come the command and then its environment, so
-		// the last marker is the environment's.
-		for _, word := range f[5:] {
-			if call, ok := strings.CutPrefix(word, marker+"="); ok {
-				p.call = call
-			}
+		procs[pid] = process{
+			ppid:     ppid,
+			pgid:     pgid,
+			terminal: f[3] != "??",
+			zombie:   strings.HasPrefix(f[4], "Z"),
+			call:     markerIn(f[5:], command[pid]),
 		}
-		procs[pid] = p
 	}
 	return procs
+}
+
+// commandsOf reads `ps -A -ww -o pid=,command=` into each process's command, as
+// words.
+func commandsOf(out string) map[int][]string {
+	commands := map[int][]string{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		if pid, err := strconv.Atoi(f[0]); err == nil {
+			commands[pid] = f[1:]
+		}
+	}
+	return commands
+}
+
+// markerIn is the group a process's environment names with the marker, or "".
+// words is its command followed by its environment, and command its command
+// alone, so the marker counts only after the command: a command whose own
+// arguments hold it, a grep for it say, isn't the group's. When words doesn't
+// start with command, the process has exited or started another program
+// between the two listings, and its marker isn't read.
+func markerIn(words, command []string) string {
+	if len(command) == 0 || len(words) < len(command) || !slices.Equal(words[:len(command)], command) {
+		return ""
+	}
+	for _, word := range words[len(command):] {
+		if call, ok := strings.CutPrefix(word, marker+"="); ok {
+			return call
+		}
+	}
+	return ""
 }
 
 // addLsofCwds reads `lsof -a -d cwd -F pn` into procs: a line p<pid> starts a

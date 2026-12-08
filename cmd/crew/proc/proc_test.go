@@ -31,6 +31,27 @@ const samplePs = `    1     0     1 ??       Ss   /sbin/launchd
  1000     1  1000 ??       Ss   sleep 302 CREW_CALL=crew-call-007-c1
  1001     1   401 ??       S    sleep 303
  1100     1  1100 ??       Ss   sleep 304 CREW_CALL=crew-call-008-c1
+ 1200   601  1200 ttys001  S+   grep CREW_CALL=crew-call-007-c1 TERM=xterm-256color
+ 1201   601  1200 ttys001  S+   less TERM=xterm-256color
+ 1300     1  1300 ??       Ss   sleep 305 CREW_CALL=crew-call-007-c1
+`
+
+// The commands alone, listed just after samplePs: 1300 has exited since.
+const sampleCommands = `    1 /sbin/launchd
+  401 claude -p
+  402 npm run dev
+  500 sleep 300
+  600 login -pf me
+  601 -zsh
+  700 <defunct>
+  800 sleep 301
+  900 crew stop 007
+  901 git status
+ 1000 sleep 302
+ 1001 sleep 303
+ 1100 sleep 304
+ 1200 grep CREW_CALL=crew-call-007-c1
+ 1201 less
 `
 
 const sampleLsof = `p1
@@ -72,7 +93,7 @@ n/Users/me/agent-work/acme-app/007
 `
 
 func TestParsePsAndLsof(t *testing.T) {
-	procs := parsePs(samplePs)
+	procs := parsePs(samplePs, sampleCommands)
 	addLsofCwds(procs, sampleLsof)
 	call := "crew-call-007-c1"
 	want := map[int]process{
@@ -89,6 +110,11 @@ func TestParsePsAndLsof(t *testing.T) {
 		1000: {ppid: 1, pgid: 1000, cwd: "/", call: call},
 		1001: {ppid: 1, pgid: 401, cwd: "/"},
 		1100: {ppid: 1, pgid: 1100, cwd: "/", call: "crew-call-008-c1"},
+		// A grep for the marker carries it in its arguments, not its environment.
+		1200: {ppid: 601, pgid: 1200, terminal: true},
+		1201: {ppid: 601, pgid: 1200, terminal: true},
+		// Exited between the two listings, so its marker isn't read.
+		1300: {ppid: 1, pgid: 1300},
 	}
 	if !reflect.DeepEqual(procs, want) {
 		t.Errorf("got  %+v\nwant %+v", procs, want)
@@ -96,7 +122,7 @@ func TestParsePsAndLsof(t *testing.T) {
 }
 
 func TestProcessesToStop(t *testing.T) {
-	procs := parsePs(samplePs)
+	procs := parsePs(samplePs, sampleCommands)
 	addLsofCwds(procs, sampleLsof)
 	dir := "/Users/me/agent-work/acme-app/007"
 	// From outside the worktree: everything in it without a terminal. Not 601 (a
@@ -112,14 +138,15 @@ func TestProcessesToStop(t *testing.T) {
 }
 
 func TestInGroup(t *testing.T) {
-	procs := parsePs(samplePs)
+	procs := parsePs(samplePs, sampleCommands)
 	addLsofCwds(procs, sampleLsof)
 	dir := "/Users/me/agent-work/acme-app/007"
 	// 401, 402 and 1000 hold the marker; 1001 is in 401's process group; 500
 	// works in the worktree. crew (900) runs inside the call, so 901, in its
 	// process group, is the call's too. Not 601 (a terminal), 700 (a zombie),
 	// 800 (a directory that only starts the same), 1100 (another call's marker),
-	// or crew and the processes that started it.
+	// 1200 (a grep for the marker) and 1201 in its process group, or crew and the
+	// processes that started it.
 	want := []int{401, 402, 500, 901, 1000, 1001}
 	if got, _ := inGroup(procs, 900, "crew-call-007-c1", dir, nil); !slices.Equal(got, want) {
 		t.Errorf("with the worktree: %v, want %v", got, want)
