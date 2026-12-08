@@ -251,7 +251,6 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	mentions.Env = append(os.Environ(), "NOTE=see "+marker+"="+g.Name)
 	mentions.Dir = t.TempDir()
 	mentions.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	t.Cleanup(func() { syscall.Kill(-mentions.Process.Pid, syscall.SIGKILL) })
 	// A shell with a terminal, in the group's worktree: the user's. It starts
 	// elsewhere, so only the shell works in the worktree.
 	terminal := withTerminal("sh", "-c", `cd "$1"; echo $$ > "$2"; exec sleep 300`, "sh", g.Dir, pidfile("terminal"))
@@ -265,6 +264,7 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 		}
 		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 	}
+	t.Cleanup(func() { syscall.Kill(-mentions.Process.Pid, syscall.SIGKILL) })
 	t.Cleanup(func() { other.End(0) })
 	outside := map[string]int{}
 	for _, name := range []string{"other group", "elsewhere", "mentions", "terminal"} {
