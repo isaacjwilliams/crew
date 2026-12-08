@@ -20,8 +20,8 @@ import (
 //
 // A restack cut short leaves the restack, or only the retarget, still due.
 func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (faces string, err error) {
-	wt, branch := t.Worktree(), "refs/heads/"+r.branch
-	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != branch {
+	wt, ref := t.Worktree(), "refs/heads/"+r.branch
+	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != ref {
 		return fmt.Sprintf("Your worktree doesn't have your branch %s checked out, so crew didn't restack it itself. Read git status, and settle what's there without losing any work, before the restack below.", r.branch), nil
 	}
 	switch out, err := git(wt, "status", "--porcelain"); {
@@ -44,7 +44,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		return "", fail("can't restack %s: git switch --detach failed in %s", t.ID(), wt)
 	}
 	// back checks the branch out again, where it was.
-	back := func() bool { return switchTo(wt, branch, tip, r.branch) }
+	back := func() bool { return switchTo(wt, ref, tip, r.branch) }
 	// No other branch moves with this one, and no commit is squashed, whatever
 	// the user's git config says.
 	var out bytes.Buffer
@@ -71,7 +71,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	// A rebase drops merge commits, and with them any change made in a merge
 	// alone. crew pushes only a rebase that kept the branch's work as it was,
 	// by the check the hand-over makes of the evidence.
-	if kept, err := (branchWork{r.onto, rebased}).unchangedSince(wt, branchWork{r.baseSHA, tip}); err != nil || !kept {
+	if kept, err := (branchWork{since: r.onto, tip: rebased}).unchangedSince(wt, branchWork{since: r.baseSHA, tip: tip}); err != nil || !kept {
 		if !back() {
 			return "", fail("crew's rebase of %s changed its work, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)
 		}
@@ -89,7 +89,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		}
 		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), err)
 	}
-	if !switchTo(wt, branch, rebased, "-C", r.branch) {
+	if !switchTo(wt, ref, rebased, "-C", r.branch) {
 		return "", fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s in %s", t.ID(), r.branch, cut(rebased, 12), r.branch, wt)
 	}
 
