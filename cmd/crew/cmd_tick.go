@@ -317,7 +317,14 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 			return
 		}
 		if openCount(t) == asked {
-			news.did(p.Name, "%s: %s", id, send.sent)
+			sent := send.sent
+			// A restack that's no longer due once the step is through is one
+			// crew made itself. A session's comes later: the step only starts
+			// it, and the branch stays where it was until the session pushes.
+			if send.itself != "" && idx.restackReason(t, p.Repo()) == "" {
+				sent = send.itself
+			}
+			news.did(p.Name, "%s: %s", id, sent)
 			return
 		}
 		news.did(p.Name, "%s: %s", id, send.asked)
@@ -353,8 +360,9 @@ func openCount(t Task) int {
 // workerSend is what crew tick resumes a task's idle worker with: the crew
 // command that sends it, what it is, and what tick says once it's sent. A nudge
 // can ask the lead instead of resuming the worker, and asked is what tick says
-// then.
-type workerSend struct{ command, what, sent, asked string }
+// then. A restack crew makes itself is done once the step is through, and
+// itself is what tick says then.
+type workerSend struct{ command, what, sent, asked, itself string }
 
 // tickRetarget points a task's PR at its base when crew sync saw it target
 // another branch and the branch needs no rebase (onBase), with crew restack,
@@ -445,7 +453,8 @@ func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *work
 		if held := restackWaits(t, what); held != "" {
 			return nil, held
 		}
-		return &workerSend{command: "restack", what: what, sent: "restack sent to its worker (" + reason + ")"}, ""
+		return &workerSend{command: "restack", what: what, sent: "restack sent to its worker (" + reason + ")",
+			itself: "restacked by crew (" + reason + ")"}, ""
 	}
 	return nil, ""
 }
