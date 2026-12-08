@@ -220,9 +220,7 @@ func TestACleanRestackThatConflictsStartsASession(t *testing.T) {
 		t.Errorf("the restack session started with %q, want it on Sonnet", l)
 	}
 	want := "crew tried this restack itself, and it stopped on conflicts in page.go. Your branch is where it was. Restack (" + parentTask + " moved): rebase your branch with"
-	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
-		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
-	}
+	f.wantASessionTold(t, want, before)
 	if task.Status() != Working {
 		t.Errorf("the task is %s, want working", task.Status())
 	}
@@ -234,9 +232,6 @@ func TestACleanRestackThatConflictsStartsASession(t *testing.T) {
 	}
 	if head := wt.git("symbolic-ref", "HEAD"); head != "refs/heads/"+testBranch {
 		t.Errorf("the worktree's HEAD is %s, want the task's branch", head)
-	}
-	if after := f.branchState(t); after != before {
-		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
 	}
 }
 
@@ -400,12 +395,7 @@ func TestRestackWithUncommittedChangesStartsASession(t *testing.T) {
 		t.Fatalf("restack: %v", err)
 	}
 	want := uncommittedChanges + " Once they're committed, restack as below. Restack (" + parentTask + " moved): rebase your branch with"
-	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
-		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
-	}
-	if after := f.branchState(t); after != before {
-		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
-	}
+	f.wantASessionTold(t, want, before)
 }
 
 // A worktree off the task's branch is a session's to settle: crew rebases and
@@ -421,17 +411,14 @@ func TestRestackOfAWorktreeOffItsBranchStartsASession(t *testing.T) {
 			parentMoves[0].move(t, f)
 			wt := gitRepo{t, f.worktree()}
 			wt.git(append([]string{"switch", "--quiet"}, strings.Fields(c.switchTo)...)...)
-			before := f.branchState(t) + "\n" + wt.git("rev-parse", "HEAD")
+			before, head := f.branchState(t), wt.git("rev-parse", "HEAD")
 
 			if err := f.restack(); err != nil {
 				t.Fatalf("restack: %v", err)
 			}
-			want := "Your worktree doesn't have your branch " + testBranch + " checked out, so crew didn't restack it itself."
-			if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
-				t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
-			}
-			if after := f.branchState(t) + "\n" + wt.git("rev-parse", "HEAD"); after != before {
-				t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+			f.wantASessionTold(t, "Your worktree doesn't have your branch "+testBranch+" checked out, so crew didn't restack it itself.", before)
+			if after := wt.git("rev-parse", "HEAD"); after != head {
+				t.Errorf("the restack moved the worktree's HEAD to %s from %s", after, head)
 			}
 		})
 	}
@@ -443,21 +430,16 @@ func TestACleanRestackThatGitStopsStartsASession(t *testing.T) {
 	f, _, _ := handedOverOnAParent(t)
 	f.workers("done", false)
 	parentMoves[0].move(t, f)
-	f.gitHook(t, "pre-rebase", "echo 'pre-rebase: not on a Friday' >&2; exit 1")
+	gitHook(t, f.repo, "pre-rebase", "echo 'pre-rebase: not on a Friday' >&2; exit 1")
 	before := f.branchState(t)
 
 	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
 	want := "crew tried this restack itself, and git stopped it: error: The pre-rebase hook refused to rebase. Your branch is where it was."
-	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
-		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
-	}
+	f.wantASessionTold(t, want, before)
 	if head := (gitRepo{t, f.worktree()}).git("symbolic-ref", "--short", "HEAD"); head != testBranch {
 		t.Errorf("the worktree is on %s, want %s", head, testBranch)
-	}
-	if after := f.branchState(t); after != before {
-		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
 	}
 }
 
@@ -483,12 +465,7 @@ func TestACleanRestackThatWouldDropAMergesChangeStartsASession(t *testing.T) {
 		t.Fatalf("restack: %v", err)
 	}
 	want := "crew tried this restack itself, and the rebase changed your branch's work: a change made only in a merge commit, say, which a rebase drops. Your branch is where it was."
-	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
-		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
-	}
-	if after := f.branchState(t); after != before {
-		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
-	}
+	f.wantASessionTold(t, want, before)
 }
 
 // crew's rebase moves no branch but the task's, whatever the user's git config
@@ -528,12 +505,11 @@ func TestRestackOfABranchThatDisagreesWithOriginsStartsASession(t *testing.T) {
 	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
-	if want := disagreement(task, f.repo); want == "" || !strings.Contains(f.lastPrompt(t), want) {
-		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", f.lastPrompt(t), want)
+	want := disagreement(task, f.repo)
+	if want == "" {
+		t.Fatal("the branch here and origin's don't disagree")
 	}
-	if after := f.branchState(t); after != before {
-		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
-	}
+	f.wantASessionTold(t, want, before)
 	if pr := f.fakes.gh.PRs[0]; pr.Base != parentBranch || pr.Body != body {
 		t.Errorf("the PR targets %s with the body\n%s\nwant %s and the body the hand-over wrote", pr.Base, pr.Body, parentBranch)
 	}
@@ -561,14 +537,7 @@ func TestSwitchTo(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			for _, hook := range []string{"", "exit 1"} {
 				g.git("checkout", "-q", "main")
-				t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
-				post := filepath.Join(g.repo, ".git", "hooks", "post-checkout")
-				os.Remove(post)
-				if hook != "" {
-					if err := os.WriteFile(post, []byte("#!/bin/sh\n"+hook+"\n"), 0o755); err != nil {
-						t.Fatal(err)
-					}
-				}
+				gitHook(t, g.repo, "post-checkout", hook)
 				if got := switchTo(g.repo, c.head, c.commit, c.args...); got != c.want {
 					t.Errorf("with the post-checkout hook %q, switchTo = %v, want %v", hook, got, c.want)
 				}
@@ -577,13 +546,25 @@ func TestSwitchTo(t *testing.T) {
 	}
 }
 
-// gitHook gives the task's repo the hook name (pre-push, say) running
-// script, as a project's own hook would.
-func (f testCrew) gitHook(t *testing.T, name, script string) {
+// gitHook gives repo the hook name (pre-push, say) running script, as a
+// project's own hook would.
+func gitHook(t *testing.T, repo, name, script string) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
-	if err := os.WriteFile(filepath.Join(f.repo, ".git", "hooks", name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// wantASessionTold checks that the restack session's prompt says want, and
+// that the restack left the branch and the worktree as they were before.
+func (f testCrew) wantASessionTold(t *testing.T, want, before string) {
+	t.Helper()
+	if prompt := f.lastPrompt(t); !strings.Contains(prompt, want) {
+		t.Errorf("the restack session's prompt is\n%s\nwant it to say\n%s", prompt, want)
+	}
+	if after := f.branchState(t); after != before {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
 	}
 }
 
@@ -595,7 +576,7 @@ func originMovesOnPush(t *testing.T, f testCrew) string {
 	gitRepo{t, f.origin}.git("branch", "theirs", testBranch)
 	f.pushFromElsewhere(t, "theirs", "theirs.go", "package a // someone else's\n")
 	theirs := gitRepo{t, f.origin}.git("rev-parse", "theirs")
-	f.gitHook(t, "pre-push", `rm -- "$0"; exec git --git-dir="`+f.origin+`" update-ref refs/heads/`+testBranch+" "+theirs)
+	gitHook(t, f.repo, "pre-push", `rm -- "$0"; exec git --git-dir="`+f.origin+`" update-ref refs/heads/`+testBranch+" "+theirs)
 	return theirs
 }
 
@@ -641,7 +622,7 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
 	parentMoves[0].move(t, f)
-	f.gitHook(t, "pre-push", "echo 'pre-push: the build is broken' >&2; exit 1")
+	gitHook(t, f.repo, "pre-push", "echo 'pre-push: the build is broken' >&2; exit 1")
 	before, state := contents(t, task.Doc), f.branchState(t)
 
 	err := f.restack()
@@ -659,7 +640,7 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 		t.Errorf("after the cut-short restack crew says %q, want the restack still due", why)
 	}
 
-	f.gitHook(t, "pre-push", "exit 0")
+	gitHook(t, f.repo, "pre-push", "exit 0")
 	if err := f.restack(); err != nil {
 		t.Fatalf("the next restack: %v", err)
 	}
@@ -680,7 +661,7 @@ func TestACleanRestackThatCantRecordItsBaseSaysSo(t *testing.T) {
 	onto, base := parentMoves[1].move(t, f)
 	tasks := filepath.Dir(task.Path)
 	t.Cleanup(func() { os.Chmod(tasks, 0o755) })
-	f.gitHook(t, "pre-push", "/bin/chmod a-w "+tasks)
+	gitHook(t, f.repo, "pre-push", "/bin/chmod a-w "+tasks)
 
 	err := f.restack()
 	want := "pushed " + testTask + "'s restack onto " + cut(onto, 12) + ", but couldn't record its base ("
@@ -716,7 +697,7 @@ func TestACleanRestackMovesTheBranchOnlyOnceOriginHasIt(t *testing.T) {
 	parentMoves[0].move(t, f)
 	old := gitRepo{t, f.repo}.git("rev-parse", testBranch)
 	seen := filepath.Join(t.TempDir(), "seen")
-	f.gitHook(t, "pre-push", "git rev-parse refs/heads/"+testBranch+" >"+seen)
+	gitHook(t, f.repo, "pre-push", "git rev-parse refs/heads/"+testBranch+" >"+seen)
 
 	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
@@ -740,7 +721,7 @@ func TestARestackGoesOnWhenAPostCheckoutHookFails(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
 	parentMoves[1].move(t, f)
-	f.gitHook(t, "post-checkout", "exit 1")
+	gitHook(t, f.repo, "post-checkout", "exit 1")
 
 	err := f.restack()
 	idx := f.branches("p")
@@ -792,7 +773,7 @@ func TestARoundWhileARestackIsCutShortDescribesTheBranches(t *testing.T) {
 	}{
 		{"origin moved while crew pushed", originMovesOnPush},
 		{"a pre-push hook refused the push", func(t *testing.T, f testCrew) string {
-			f.gitHook(t, "pre-push", "exit 1")
+			gitHook(t, f.repo, "pre-push", "exit 1")
 			return ""
 		}},
 	} {

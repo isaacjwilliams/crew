@@ -14,17 +14,11 @@ import (
 // cleanRestack runs r in t's worktree, pushes the result with r's lease, and
 // moves the task and its PR to retargetTo when that's needed too (afterPush).
 // The worker stays the one on record, so its next round resumes its own
-// session. It runs only when nothing needs judgment, and then returns "".
-// When something does, it changes nothing, and returns what the session that
-// runs r faces instead: uncommitted changes, a worktree off its branch, a
-// branch that disagrees with origin's, or a rebase that stopped or would
-// drop a merge commit's change. Call it with the lock held, once the worker is
-// known to be idle with its process closed.
+// session. It returns "" once it's done. When the restack needs judgment
+// instead, it changes nothing and returns what the restack session faces.
+// Call it with the lock held, once the worker is idle with its process closed.
 //
-// The branch moves only once origin has the rebase, so when the push fails,
-// or crew is stopped before it's through, the restack is still due. When
-// GitHub refuses the retarget after the push, the retarget alone is still
-// due, for crew tick to try again.
+// A restack cut short leaves the restack, or only the retarget, still due.
 func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (faces string, err error) {
 	wt, branch := t.Worktree(), "refs/heads/"+r.branch
 	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != branch {
@@ -77,8 +71,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	// A rebase drops merge commits, and with them any change made in a merge
 	// alone. crew pushes only a rebase that kept the branch's work as it was,
 	// by the check the hand-over makes of the evidence.
-	switch kept, err := (branchWork{r.onto, rebased}).unchangedSince(wt, branchWork{r.baseSHA, tip}); {
-	case err != nil || !kept:
+	if kept, err := (branchWork{r.onto, rebased}).unchangedSince(wt, branchWork{r.baseSHA, tip}); err != nil || !kept {
 		if !back() {
 			return "", fail("crew's rebase of %s changed its work, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)
 		}
