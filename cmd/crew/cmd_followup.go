@@ -523,13 +523,18 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 // its PR when that's needed too. retarget is retargetReason's answer for t.
 func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarget string, again bool) error {
 	repo, pid := p.Repo(), parent.ID()
-	if idx.parentNeedsRestack(t, repo) {
-		return fail("%s needs a restack itself (%s); restack it first, a stack goes bottom-up", pid, idx.restackReason(parent, repo))
+	// plan works out the rebase from the ledger and git as they are: the
+	// tasks in idx read their files afresh.
+	plan := func() (rebase, error) {
+		if idx.parentNeedsRestack(t, repo) {
+			return rebase{}, fail("%s needs a restack itself (%s); restack it first, a stack goes bottom-up", pid, idx.restackReason(parent, repo))
+		}
+		if parent.Status() == Abandoned {
+			return rebase{}, fail("%s is abandoned; give %s another base with 'crew set %s base <branch>' and tell its worker", pid, t.ID(), t.ID())
+		}
+		return idx.rebaseFor(t, parent, repo)
 	}
-	if parent.Status() == Abandoned {
-		return fail("%s is abandoned; give %s another base with 'crew set %s base <branch>' and tell its worker", pid, t.ID(), t.ID())
-	}
-	r, err := idx.rebaseFor(t, parent, repo)
+	r, err := plan()
 	if err != nil {
 		return err
 	}
@@ -559,16 +564,15 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	}
 	// Under the lock, since the command that held it may have changed what
 	// the rebase was worked out from: the task may have moved on, or to
-	// another base or branch, the same rebase may have been sent, and the
-	// project may have paused.
+	// another base or branch, its parent may have merged, the same rebase
+	// may have been sent, and the project may have paused.
 	if st := t.Status(); st != PROpen {
 		return fail("%s is %s now; not restacking it", t.ID(), st)
 	}
-	if base := t.Base(); base != parent.Branch() {
-		return fail("%s's base is %s now, not %s's branch; not restacking it onto %s", t.ID(), base, pid, cut(r.onto, 12))
-	}
-	if b := t.Branch(); b != r.branch {
-		return fail("%s's branch is %s now, not %s; not restacking it onto %s", t.ID(), b, r.branch, cut(r.onto, 12))
+	if now, err := plan(); err != nil {
+		return err
+	} else if now != r {
+		return fail("%s's restack onto %s changed while crew waited for the ledger lock; not sending it, and crew tick works it out again", t.ID(), cut(r.onto, 12))
 	}
 	if !again && t.Get("restack_sent") == r.onto {
 		return fail("%s's worker was already asked to restack onto %s; check its questions (crew show) and log, or send it again with --again", t.ID(), cut(r.onto, 12))

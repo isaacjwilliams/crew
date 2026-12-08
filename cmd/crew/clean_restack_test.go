@@ -116,12 +116,17 @@ func TestRestackRechecksItsPlanUnderTheLock(t *testing.T) {
 			if err := task.Set("base", "main"); err != nil {
 				t.Fatal(err)
 			}
-		}, testTask + "'s base is main now, not " + parentTask + "'s branch; not restacking it onto "},
+		}, testTask + "'s restack onto "},
 		{"a task moved to another branch", func(t *testing.T, f testCrew, task Task) {
 			if err := task.Set("branch", "agent/renamed"); err != nil {
 				t.Fatal(err)
 			}
-		}, testTask + "'s branch is agent/renamed now, not " + testBranch + "; not restacking it onto "},
+		}, testTask + "'s restack onto "},
+		{"a parent that merged", func(t *testing.T, f testCrew, task Task) {
+			if err := (Task{Doc{f.path("projects", "p", "tasks", parentTask+".md")}}).SetStatus(Merged, "crew sync"); err != nil {
+				t.Fatal(err)
+			}
+		}, testTask + "'s restack onto "},
 		{"a restack sent meanwhile", func(t *testing.T, f testCrew, task Task) {
 			if err := task.Set("restack_sent", gitRepo{t, f.repo}.git("rev-parse", "origin/"+parentBranch)); err != nil {
 				t.Fatal(err)
