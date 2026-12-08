@@ -522,10 +522,11 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 // parent's latest commit, or onto what the parent merged into, and retarget
 // its PR when that's needed too. retarget is retargetReason's answer for t.
 func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarget string, again bool) error {
-	repo, pid := p.Repo(), parent.ID()
-	// plan works out the rebase from the ledger and git as they are: the
-	// tasks in idx read their files afresh.
+	repo := p.Repo()
+	// plan works out the rebase onto parent from the ledger and git as they
+	// are: the tasks in idx read their files afresh.
 	plan := func() (rebase, error) {
+		pid := parent.ID()
 		if idx.parentNeedsRestack(t, repo) {
 			return rebase{}, fail("%s needs a restack itself (%s); restack it first, a stack goes bottom-up", pid, idx.restackReason(parent, repo))
 		}
@@ -539,7 +540,7 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		return err
 	}
 	if r.reason == "" {
-		fmt.Printf("%s already sits on %s's latest commit; nothing to restack\n", t.ID(), pid)
+		fmt.Printf("%s already sits on %s's latest commit; nothing to restack\n", t.ID(), parent.ID())
 		return nil
 	}
 	// Building the launcher reads the worker settings, and a bad mcp.json would
@@ -569,10 +570,18 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	if st := t.Status(); st != PROpen {
 		return fail("%s is %s now; not restacking it", t.ID(), st)
 	}
+	// The index's keys are the branches as they were, so build it again to find
+	// the parent: a branch renamed meanwhile would still lead to it.
+	changed := fail("%s's restack onto %s changed since crew worked it out; not sending it, and crew tick works it out again", t.ID(), cut(r.onto, 12))
+	idx = c.branches(p.Name)
+	var stacked bool
+	if parent, stacked = idx.parentOf(t); !stacked {
+		return changed
+	}
 	if now, err := plan(); err != nil {
 		return err
 	} else if now != r {
-		return fail("%s's restack onto %s changed since crew worked it out; not sending it, and crew tick works it out again", t.ID(), cut(r.onto, 12))
+		return changed
 	}
 	if !again && t.Get("restack_sent") == r.onto {
 		return fail("%s's worker was already asked to restack onto %s; check its questions (crew show) and log, or send it again with --again", t.ID(), cut(r.onto, 12))
