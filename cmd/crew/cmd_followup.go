@@ -536,6 +536,23 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		fmt.Printf("%s already sits on %s's latest commit; nothing to restack\n", t.ID(), pid)
 		return nil
 	}
+	// Building the launcher reads the worker settings, and a bad mcp.json would
+	// stop the launch: either stops here, before anything changes.
+	start, err := c.launchRestack(p)
+	if err != nil {
+		return err
+	}
+	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
+		return err
+	}
+	// A busy worker would be working in the same worktree.
+	as, err := c.listAgents()
+	if err != nil {
+		return fail("not sending %s's worker the restack, since crew can't tell whether it's busy: %v", t.ID(), err)
+	}
+	if job := t.WorkerJob(); as.jobBusy(job) {
+		return fail("worker %s is busy (%s). crew tick sends the restack once it's free", job, as.jobState(job))
+	}
 	if err := c.lock(); err != nil {
 		return err
 	}
@@ -559,7 +576,7 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		return err
 	}
 	then, retargetTo := r.afterPush(t, retarget)
-	return c.startRestack(p, t, "Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
+	return c.startRestack(p, t, start, "Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
 }
 
 // restackModel is the model a restack runs on, whatever the task's own: a
@@ -597,17 +614,18 @@ func disagreement(t Task, repo string) string {
 	if here == "" || there == "" || here == there {
 		return ""
 	}
-	line := fmt.Sprintf("Your branch %s and origin's disagree: it's at %s here and at %s on origin, as last fetched.", b, cut(here, 12), cut(there, 12))
+	h, o := cut(here, 12), cut(there, 12)
+	line := fmt.Sprintf("Your branch %s and origin's disagree: it's at %s here and at %s on origin, as last fetched.", b, h, o)
 	// The branch here holds origin's work when replaying that work onto it
 	// leaves its tree as it is. Trees, not patches: a rebase onto changes
 	// next to the branch's lines still holds the work, and a merge commit's
 	// own change counts.
-	commits := cut(here, 12) + ".." + cut(there, 12)
+	commits := h + ".." + o
 	if w, err := workIn(t, repo, there); err == nil {
 		if held, err := (branchWork{here, here}).unchangedSince(repo, w); err == nil && held {
 			return line + fmt.Sprintf(" Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push %s %s`.", t.ID(), there)
 		}
-		commits = cut(w.since, 12) + ".." + cut(there, 12)
+		commits = cut(w.since, 12) + ".." + o
 	}
 	return line + fmt.Sprintf(" Origin's holds changes yours doesn't: compare its commits (`git log --oneline %s`) with yours, bring those changes in before you push, and push nothing whose lease would drop them.", commits)
 }
@@ -647,26 +665,9 @@ func (c *Crew) launchRestack(p *Project) (launcher, error) {
 // pause wait for the next followup, which starts a fresh worker on the task's
 // own model (launchRestack).
 //
-// Call it with the lock held, once sendRebase has checked the rebase still
-// holds.
-func (c *Crew) startRestack(p *Project, t Task, note, onto, retargetTo string) error {
-	// Building the launcher reads the worker settings, and a bad mcp.json would
-	// stop the launch: either stops here, before anything changes.
-	start, err := c.launchRestack(p)
-	if err != nil {
-		return err
-	}
-	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
-		return err
-	}
-	// A busy worker would be working in the same worktree.
-	as, err := c.listAgents()
-	if err != nil {
-		return fail("not sending %s's worker the restack, since crew can't tell whether it's busy: %v", t.ID(), err)
-	}
-	if job := t.WorkerJob(); as.jobBusy(job) {
-		return fail("worker %s is busy (%s). crew tick sends the restack once it's free", job, as.jobState(job))
-	}
+// start is the launcher it starts the session with. Call it with the lock
+// held, once sendRebase has checked the rebase still holds.
+func (c *Crew) startRestack(p *Project, t Task, start launcher, note, onto, retargetTo string) error {
 	wt := t.Worktree()
 	// fresh: never resume the worker's conversation.
 	l, err := c.relaunch(start, t.Doc, wt, note, fmt.Sprintf(restackPrompt, t.ID(), p.Name, t.Path, wt), true)

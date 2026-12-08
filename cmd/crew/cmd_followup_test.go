@@ -1471,25 +1471,16 @@ func TestFollowupSaysHowToBringTheBranchAndOriginsTogether(t *testing.T) {
 	merged := g.amend("merge", "a change of the merge's own\n")
 	g.git("checkout", "-q", testBranch)
 
-	opening := func(here, there string) string {
-		return "Your branch " + testBranch + " and origin's disagree: it's at " + cut(here, 12) + " here and at " + cut(there, 12) + " on origin, as last fetched."
-	}
-	holdsAll := func(here, there string) string {
-		return opening(here, there) + " Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push " + testTask + " " + there + "`."
-	}
-	lacks := func(since string) func(here, there string) string {
-		return func(here, there string) string {
-			return opening(here, there) + " Origin's holds changes yours doesn't: compare its commits (`git log --oneline " + cut(since, 12) + ".." + cut(there, 12) + "`) with yours, bring those changes in before you push, and push nothing whose lease would drop them."
-		}
-	}
 	for _, c := range []struct {
 		name, here, there string
-		want              func(here, there string) string
+		// since is where origin's changes start, when the branch here lacks
+		// some of them, or empty when it holds them all.
+		since string
 	}{
-		{"a suggestion applied on GitHub", own, more, lacks(start)},
-		{"a commit only here", more, own, holdsAll},
-		{"a rebase not yet pushed, onto a change next to the branch's", rebased, own, holdsAll},
-		{"a merge only origin has, with a change of its own", own, merged, lacks(nearby)},
+		{"a suggestion applied on GitHub", own, more, start},
+		{"a commit only here", more, own, ""},
+		{"a rebase not yet pushed, onto a change next to the branch's", rebased, own, ""},
+		{"a merge only origin has, with a change of its own", own, merged, nearby},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g.git("reset", "-q", "--hard", c.here)
@@ -1498,11 +1489,17 @@ func TestFollowupSaysHowToBringTheBranchAndOriginsTogether(t *testing.T) {
 			if _, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"}); err != nil {
 				t.Fatalf("followup refused: %v", err)
 			}
+			want := "Your branch " + testBranch + " and origin's disagree: it's at " + cut(c.here, 12) + " here and at " + cut(c.there, 12) + " on origin, as last fetched."
+			if c.since == "" {
+				want += " Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push " + testTask + " " + c.there + "`."
+			} else {
+				want += " Origin's holds changes yours doesn't: compare its commits (`git log --oneline " + cut(c.since, 12) + ".." + cut(c.there, 12) + "`) with yours, bring those changes in before you push, and push nothing whose lease would drop them."
+			}
 			prompt := f.lastPrompt(t)
-			if want := c.want(c.here, c.there); !strings.HasSuffix(prompt, "carry on "+want) {
+			if !strings.HasSuffix(prompt, "carry on "+want) {
 				t.Errorf("followup's prompt is\n%s\nwant it to end with the note and\n%s", prompt, want)
 			}
-			if c.here == own && strings.Contains(prompt, "crew force-push") {
+			if c.since != "" && strings.Contains(prompt, "crew force-push") {
 				t.Errorf("followup's prompt offers a push that drops origin's changes:\n%s", prompt)
 			}
 		})

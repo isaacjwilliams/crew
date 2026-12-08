@@ -101,30 +101,28 @@ func TestRestackRechecksItsPlanUnderTheLock(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		// change is what the command holding the lock does.
-		change func(t *testing.T, f testCrew, task Task, p *Project)
+		change func(t *testing.T, f testCrew, task Task)
 		want   string
 	}{
-		{"a task that moved on", func(t *testing.T, f testCrew, task Task, p *Project) {
+		{"a task that moved on", func(t *testing.T, f testCrew, task Task) {
 			if err := task.SetStatus(AddressingFeedback, "crew followup"); err != nil {
 				t.Fatal(err)
 			}
 		}, testTask + " is addressing-feedback now; not restacking it"},
-		{"a project that paused", func(t *testing.T, f testCrew, task Task, p *Project) {
-			if err := os.WriteFile(p.pauseMark().Path, []byte("by: crew pause\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+		{"a project that paused", func(t *testing.T, f testCrew, task Task) {
+			writeFile(t, f.Crew, "by: crew pause\n", "projects", "p", "paused")
 		}, "p is paused; 'crew resume --project p' lets its work go on"},
-		{"a task moved to another base", func(t *testing.T, f testCrew, task Task, p *Project) {
+		{"a task moved to another base", func(t *testing.T, f testCrew, task Task) {
 			if err := task.Set("base", "main"); err != nil {
 				t.Fatal(err)
 			}
 		}, testTask + "'s base is main now, not " + parentTask + "'s branch; not restacking it onto "},
-		{"a task moved to another branch", func(t *testing.T, f testCrew, task Task, p *Project) {
+		{"a task moved to another branch", func(t *testing.T, f testCrew, task Task) {
 			if err := task.Set("branch", "agent/renamed"); err != nil {
 				t.Fatal(err)
 			}
 		}, testTask + "'s branch is agent/renamed now, not " + testBranch + "; not restacking it onto "},
-		{"a restack sent meanwhile", func(t *testing.T, f testCrew, task Task, p *Project) {
+		{"a restack sent meanwhile", func(t *testing.T, f testCrew, task Task) {
 			if err := task.Set("restack_sent", gitRepo{t, f.repo}.git("rev-parse", "origin/"+parentBranch)); err != nil {
 				t.Fatal(err)
 			}
@@ -147,7 +145,7 @@ func TestRestackRechecksItsPlanUnderTheLock(t *testing.T) {
 			var changed string
 			f.fakes.onSleep = func(time.Duration) {
 				if changed == "" {
-					c.change(t, f, task, p)
+					c.change(t, f, task)
 					changed = contents(t, task.Doc)
 					other.Close()
 				}
