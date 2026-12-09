@@ -341,9 +341,10 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 	}
 }
 
-// Where a project follows its repo's own PR conventions, each hand-over writes
-// the body its worker recorded, byte for byte, with no Evidence list of crew's.
-func TestHandOverWritesTheBodyAsRecordedUnderRepoConventions(t *testing.T) {
+// Where a project follows its repo's own PR conventions, hand-over takes a body
+// in the repo's shape, an Evidence section of its own included, and writes it
+// in that project's shape (prBody).
+func TestHandOverWritesTheBodyInTheRepoShapeUnderRepoConventions(t *testing.T) {
 	f, task, sha := prTask(t)
 	f.setting(t, "PR_CONVENTIONS=repo")
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
@@ -357,8 +358,17 @@ func TestHandOverWritesTheBodyAsRecordedUnderRepoConventions(t *testing.T) {
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("hand-over: %v", err)
 	}
-	if got := f.fakes.gh.PRs[0].Body; got != body {
-		t.Errorf("PR body after hand-over = %q, want the body as recorded, %q", got, body)
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.ledgerProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := prBody(p, task, records)
+	if got := f.fakes.gh.PRs[0].Body; got != want {
+		t.Errorf("PR body after hand-over = %q, want %q", got, want)
 	}
 }
 
