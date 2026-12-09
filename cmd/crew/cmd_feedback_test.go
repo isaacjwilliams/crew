@@ -133,3 +133,17 @@ func TestReviewLeavesItsRoundForTheTickWhileClaudeCantListTheSessions(t *testing
 		})
 	}
 }
+
+func TestReplyTakesProjectOutOfTheReply(t *testing.T) {
+	f := sharedNumbers(t)
+	// Only q's task has a PR, so crew reply would refuse p's.
+	if err := (Doc{f.path("projects", "q", "tasks", "001-there.md")}).Set("pr", "https://github.com/o/r/pull/7"); err != nil {
+		t.Fatal(err)
+	}
+	f.fakes.gh.Comments = []fakeComment{{ID: 5, Body: "Why?", Issue: 7}}
+	crewPrints(t, f.Crew, "reply", "1", "5", "--force", "was", "needed", "--project", "q")
+	got := f.fakes.gh.Comments[len(f.fakes.gh.Comments)-1].Body
+	if want := "> [Comment](u5): Why?\n\n--force was needed\n\n" + replyMarker; got != want {
+		t.Errorf("reply: %q, want %q", got, want)
+	}
+}

@@ -140,3 +140,47 @@ func TestFilesAreInNumberOrder(t *testing.T) {
 		t.Errorf("nextNumber = %d, want 1001", n)
 	}
 }
+
+// sharedNumbers is a testCrew with a second project, q, which numbers its tasks
+// as p does: both have a task 001, and only p has a 002. A session for every
+// project can't tell a bare 1 apart.
+func sharedNumbers(t *testing.T) testCrew {
+	t.Helper()
+	t.Setenv("CREW_PROJECT", "all")
+	f := newTestCrew(t, "git")
+	env, err := os.ReadFile(f.path("projects", "p", "project.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.Crew, string(env), "projects", "q", "project.env")
+	for _, file := range []struct{ project, id string }{{"p", "001-here"}, {"q", "001-there"}, {"p", "002-only"}} {
+		reportTask(t, f.Crew, file.project, file.id, false, "project: "+file.project, "status: draft")
+		writeFile(t, f.Crew, "---\nid: "+file.id+"\nproject: "+file.project+"\nstatus: draft\n---\n## Decisions\n\n## Log\n",
+			"projects", file.project, "goals", file.id+".md")
+	}
+	return f
+}
+
+func TestResolveInProjectLooksInThatProjectOnly(t *testing.T) {
+	f := sharedNumbers(t)
+	here := f.path("projects", "p", "tasks", "001-here.md")
+	there := f.path("projects", "q", "tasks", "001-there.md")
+	only := f.path("projects", "p", "tasks", "002-only.md")
+	for _, tc := range []struct{ arg, project, want, err string }{
+		{"1", "q", there, ""},
+		{"1", "p", here, ""},
+		{there, "q", there, ""},
+		{"2", "q", "", "no task matches '2' in project q"},
+		{only, "q", "", "'" + only + "' isn't in project q"},
+		{"1", "nowhere", "", "unknown project 'nowhere'"},
+		{"1", "all", "", "--project all names every project; this command takes one"},
+	} {
+		got, err := f.Crew.resolveInProject("tasks", tc.arg, tc.project)
+		if tc.err != "" && (err == nil || err.Error() != tc.err) {
+			t.Errorf("%q in %s: %v, want %q", tc.arg, tc.project, err, tc.err)
+		}
+		if tc.err == "" && (err != nil || !sameFile(got, tc.want)) {
+			t.Errorf("%q in %s: %q, %v; want %q", tc.arg, tc.project, got, err, tc.want)
+		}
+	}
+}
