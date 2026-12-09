@@ -185,7 +185,11 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, _ := prBody(task, records)
+		p, err := f.ledgerProject("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := prBody(p, task, records)
 		return body
 	}
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
@@ -252,5 +256,137 @@ func TestHandOverRefusesAPRWithNoBodyRecorded(t *testing.T) {
 	}
 	if got := f.fakes.gh.PRs[0].Body; got != before {
 		t.Errorf("a refused hand-over wrote the PR body:\n%s", got)
+	}
+}
+
+// crew hand-over refuses the same way whatever the project's PR_CONVENTIONS:
+// the setting changes only the body's shape. Each case readies prTask's task
+// for hand-over but for one thing, and is refused for that thing. The commit
+// dates are fixed, so both settings' repos have the same commits, and a
+// refusal that names one reads the same under both.
+func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
+	t.Setenv("GIT_AUTHOR_DATE", "2026-12-08T10:00:00Z")
+	t.Setenv("GIT_COMMITTER_DATE", "2026-12-08T10:00:00Z")
+	userCheck := func(t *testing.T, f testCrew) {
+		t.Helper()
+		if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recordBody := func(t *testing.T, f testCrew) {
+		t.Helper()
+		if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready := func(t *testing.T, f testCrew, task Task, sha string) {
+		t.Helper()
+		userCheck(t, f)
+		recordBody(t, f)
+		recordAllEvidence(t, task, sha, "go test ./...: ok")
+	}
+	set := func(t *testing.T, task Task, key, value string) {
+		t.Helper()
+		if err := task.Set(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, refusal string
+		setUp         func(t *testing.T, f testCrew, task Task, sha string)
+	}{
+		{"no evidence recorded", "no evidence recorded for acceptance criteria", func(t *testing.T, f testCrew, task Task, sha string) {
+			userCheck(t, f)
+			recordBody(t, f)
+		}},
+		{"evidence recorded as not run", "is recorded as not run", func(t *testing.T, f testCrew, task Task, sha string) {
+			recordBody(t, f)
+			recordAllEvidence(t, task, sha, "go test ./...: ok")
+		}},
+		{"evidence on other work", "ran on other work than the branch has now", func(t *testing.T, f testCrew, task Task, sha string) {
+			ready(t, f, task, sha)
+			gitRepo{t, f.worktree()}.commit("more work", "b.go", "package a\n")
+			gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
+		}},
+		{"high risk with no security review", "high risk: run /security-review", func(t *testing.T, f testCrew, task Task, sha string) {
+			ready(t, f, task, sha)
+			set(t, task, "risk", "high")
+		}},
+		{"no automated review", "automated review hasn't run for this task", func(t *testing.T, f testCrew, task Task, sha string) {
+			ready(t, f, task, sha)
+			set(t, task, "auto_review", "")
+		}},
+		{"an automated review of other commits", "automated review 1 no longer covers your branch", func(t *testing.T, f testCrew, task Task, sha string) {
+			ready(t, f, task, sha)
+			set(t, task, "auto_review", "")
+			recordReviews(t, task, testReview{"2026-12-08 10:00", nil, nil})
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			refusal := map[string]string{}
+			for _, convention := range []string{"crew", "repo"} {
+				f, task, sha := prTask(t)
+				f.setting(t, "PR_CONVENTIONS="+convention)
+				c.setUp(t, f, task, sha)
+				err := cmdHandOver(f.Crew, []string{testTask})
+				if err == nil || task.Status() == PROpen || !strings.Contains(err.Error(), c.refusal) {
+					t.Fatalf("with PR_CONVENTIONS=%s, hand-over = %v, status %s; want it refused with %q", convention, err, task.Status(), c.refusal)
+				}
+				refusal[convention] = err.Error()
+			}
+			if refusal["crew"] != refusal["repo"] {
+				t.Errorf("hand-over refused with PR_CONVENTIONS=crew:\n%s\nand with repo:\n%s\nwant the same refusal", refusal["crew"], refusal["repo"])
+			}
+		})
+	}
+}
+
+// Where a project follows its repo's own PR conventions, hand-over takes a body
+// in the repo's shape, an Evidence section of its own included, and writes it
+// in that project's shape (prBody).
+func TestHandOverWritesTheBodyInTheRepoShapeUnderRepoConventions(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.setting(t, "PR_CONVENTIONS=repo")
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	body := "## What\n\nAdds paging.\n\n## Evidence\n\n- `go test ./...` passes.\n\nCloses #12\n\n"
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, body)}); err != nil {
+		t.Fatal(err)
+	}
+	recordAllEvidence(t, task, sha, "go test ./...: ok")
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over: %v", err)
+	}
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.ledgerProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := prBody(p, task, records)
+	if got := f.fakes.gh.PRs[0].Body; got != want {
+		t.Errorf("PR body after hand-over = %q, want %q", got, want)
+	}
+}
+
+// With no body recorded, where the repo's own PR conventions hold, hand-over
+// says to write it that way, not from crew's template.
+func TestHandOverRefusesAPRWithNoBodyRecordedUnderRepoConventions(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.setting(t, "PR_CONVENTIONS=repo")
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	recordAllEvidence(t, task, sha, "go test ./...: ok")
+	err := cmdHandOver(f.Crew, []string{testTask})
+	want := "no PR body recorded: write it the way the repo's own PRs are written, and record it with crew pr-body 001-task <file>, then hand over again"
+	if err == nil || err.Error() != want {
+		t.Errorf("hand-over with no PR body recorded = %v, want %q", err, want)
+	}
+	if st := task.Status(); st == PROpen {
+		t.Error("hand-over with no PR body recorded set pr-open")
 	}
 }

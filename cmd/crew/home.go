@@ -115,6 +115,16 @@ func (p *Project) DefaultBranch() string { return p.Settings["DEFAULT_BRANCH"] }
 func (p *Project) WorkRoot() string      { return p.Settings["WORK_ROOT"] }
 func (p *Project) EvidenceRepo() string  { return p.Settings["EVIDENCE_REPO"] }
 
+// FollowsRepoPRConventions: the project's PRs are written the way its repo's
+// own are (PR_CONVENTIONS is "repo"), so crew adds nothing to their bodies.
+// Any other value means crew's own, the default.
+func (p *Project) FollowsRepoPRConventions() bool { return p.Settings["PR_CONVENTIONS"] == "repo" }
+
+// PostsReviewSummary: each pass of automated review ends with its summary
+// comment on the PR, unless the project's REVIEW_SUMMARY is "no". Any other
+// value means yes, the default.
+func (p *Project) PostsReviewSummary() bool { return p.Settings["REVIEW_SUMMARY"] != "no" }
+
 // loadProject is a project that's cloned on this machine, with its settings.
 func (c *Crew) loadProject(name string) (*Project, error) {
 	p, err := c.ledgerProject(name)
