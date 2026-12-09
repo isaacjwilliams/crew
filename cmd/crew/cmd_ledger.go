@@ -549,8 +549,8 @@ func (c *Crew) checkStacks(t Task, key, value string) error {
 }
 
 // checkValue is the value crew set records for key, or a refusal that says what
-// the key takes. A key that links to another task (informs, fixes) names it, so
-// it's resolved as crew new resolves it, and recorded as that task's ID. Keys
+// the key takes. A key that links to another task (fixes) names it, so it's
+// resolved as crew new resolves it, and recorded as that task's ID. Keys
 // crew doesn't check take any value. crew ready checks the keys a task's kind
 // needs with it too.
 func (c *Crew) checkValue(proj, key, value string) (string, error) {
