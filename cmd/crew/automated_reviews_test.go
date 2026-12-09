@@ -122,7 +122,7 @@ func TestReviewRecordsReadBack(t *testing.T) {
 			fmt.Sprintf(reviewLine, 1), "  - 1.1 [nitpick] f2: no outcome yet",
 		}, []string{
 			fmt.Sprintf(reviewFact, 1, true, 0),
-			`  1.1 nitpick split false flipped false pre-existing false must or should fix false: "", still open from 0, decided false, set aside false`,
+			`  1.1 nitpick split false flipped false pre-existing false must or should fix false: "" from "", still open from 0, decided false, set aside false`,
 		}},
 		{"a review with a finding not recorded yet", []Record{
 			review("r1", 1, 1, ""), finding("f1", "r1", 1, SeverityNitpick),
@@ -132,17 +132,17 @@ func TestReviewRecordsReadBack(t *testing.T) {
 			fmt.Sprintf(reviewLine, 2), "  - 2.1 [must fix] f2: no outcome yet", "  - 1 of its 2 findings not recorded yet",
 		}, []string{
 			fmt.Sprintf(reviewFact, 1, true, 0),
-			`  1.1 nitpick split false flipped false pre-existing false must or should fix false: "", still open from 0, decided false, set aside false`,
+			`  1.1 nitpick split false flipped false pre-existing false must or should fix false: "" from "", still open from 0, decided false, set aside false`,
 		}},
 		{"an outcome and a decision made last, recorded first", []Record{
 			review("r1", 1, 1, ""), finding("f1", "r1", 1, SeverityDisputed),
-			outcome("o1", "f1", later, "left for the user"), outcome("o2", "f1", at, "fixed in abc1234"),
+			outcome("o1", "f1", later, "left for the user: its fix would cross criterion 2"), outcome("o2", "f1", at, "fixed in abc1234"),
 			decided("d1", "f1", later, "take it"), decided("d2", "f1", at, "no change"),
 		}, []string{
-			fmt.Sprintf(reviewLine, 1), "  - 1.1 [disputed] f1: left for the user", "    - the user decided: take it",
+			fmt.Sprintf(reviewLine, 1), "  - 1.1 [disputed] f1: left for the user: its fix would cross criterion 2", "    - the user decided: take it",
 		}, []string{
 			fmt.Sprintf(reviewFact, 1, true, 0),
-			`  1.1 disputed split false flipped false pre-existing false must or should fix false: "left for the user", still open from 0, decided true, set aside true`,
+			`  1.1 disputed split false flipped false pre-existing false must or should fix false: "left for the user" from "left for the user: its fix would cross criterion 2", still open from 0, decided true, set aside true`,
 		}},
 		{"a decision undone", []Record{
 			review("r1", 1, 1, ""), finding("f1", "r1", 1, SeverityDisputed),
@@ -152,7 +152,7 @@ func TestReviewRecordsReadBack(t *testing.T) {
 			fmt.Sprintf(reviewLine, 1), "  - 1.1 [disputed] f1: left for the user",
 		}, []string{
 			fmt.Sprintf(reviewFact, 1, true, 1),
-			`  1.1 disputed split false flipped false pre-existing false must or should fix false: "left for the user", still open from 0, decided false, set aside true`,
+			`  1.1 disputed split false flipped false pre-existing false must or should fix false: "left for the user" from "left for the user", still open from 0, decided false, set aside true`,
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -183,8 +183,8 @@ func reviewFacts(reviews []AutomatedReview) []string {
 		lines = append(lines, fmt.Sprintf("review %d at %s, %s..%s (fork point %s), Claude reported %v, clean %v, awaiting the user %d",
 			r.Number, r.At.Local().Format(logTime), r.From, r.Head, r.Fork, r.ClaudeReported(), r.Clean(), r.AwaitingUser()))
 		for _, f := range r.Findings {
-			lines = append(lines, fmt.Sprintf("  %d.%d %s split %v flipped %v pre-existing %v must or should fix %v: %q, still open from %d, decided %v, set aside %v",
-				r.Number, f.Number, f.Severity, f.Split, f.Flipped, f.PreExisting, f.mustOrShouldFix(), f.Outcome.Kind, f.Outcome.StillOpenFrom, f.Decided, f.SetAside()))
+			lines = append(lines, fmt.Sprintf("  %d.%d %s split %v flipped %v pre-existing %v must or should fix %v: %q from %q, still open from %d, decided %v, set aside %v",
+				r.Number, f.Number, f.Severity, f.Split, f.Flipped, f.PreExisting, f.mustOrShouldFix(), f.Outcome.Kind, f.Outcome.Text, f.Outcome.StillOpenFrom, f.Decided, f.SetAside()))
 		}
 	}
 	return lines
