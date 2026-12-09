@@ -1,0 +1,54 @@
+package main
+
+import "testing"
+
+// A run of refusals counts the ticks since the first refusal after the last
+// push that went through. A restack onto another commit, the parent having
+// moved, carries the run on; a restack that ended with no push says nothing
+// of the push, so it neither ends a run nor starts one.
+func TestRefusedPushesCountTicksFromTheFirstRefusalSinceAPushWentThrough(t *testing.T) {
+	var records []Record
+	add := func(p Payload) string {
+		r := newRecord("test", records)
+		r.Payload = p
+		records = append(records, r)
+		return r.ID
+	}
+	restack := func(from, onto string) string { return add(&Restack{From: from, Onto: onto}) }
+	refused := func(from, onto, said string) { add(&RestackEnded{Restack: restack(from, onto), Refused: said}) }
+	tick := func() { add(&RestackTick{}) }
+	check := func(when string, want refusedPush, wantOK bool) {
+		t.Helper()
+		if run, ok := refusedPushes(records); run != want || ok != wantOK {
+			t.Errorf("%s: refusedPushes = %+v, %v; want %+v, %v", when, run, ok, want, wantOK)
+		}
+	}
+
+	tick()
+	check("with no refusal", refusedPush{}, false)
+	refused("F", "A", "hook said no")
+	tick()
+	add(&RestackEnded{Restack: restack("F", "A")}) // ended with no push
+	tick()
+	check("after two ticks", refusedPush{from: "F", said: "hook said no", ticks: 2}, true)
+	refused("F", "B", "hook said no onto B")
+	tick()
+	check("after a refusal onto a parent that moved", refusedPush{from: "F", said: "hook said no onto B", ticks: 3}, true)
+	add(&RestackEnded{Restack: restack("F", "B"), Pushed: true})
+	tick()
+	check("after a push went through", refusedPush{}, false)
+	refused("G", "C", "hook said no again")
+	check("at a refusal after a push went through", refusedPush{from: "G", said: "hook said no again"}, true)
+}
+
+func TestRefusalIsTheFirstLineThatSaysWhy(t *testing.T) {
+	for said, want := range map[string]string{
+		"pre-push: no rebased pushes\nerror: failed to push some refs to 'origin'":                   "pre-push: no rebased pushes",
+		"To github.com:o/r.git\n ! [rejected]  b -> b (stale info)\nerror: failed to push some refs": "! [rejected]  b -> b (stale info)",
+		"\n": "git push said nothing",
+	} {
+		if got := refusal(said); got != want {
+			t.Errorf("refusal(%q) = %q; want %q", said, got, want)
+		}
+	}
+}
