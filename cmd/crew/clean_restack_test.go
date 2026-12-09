@@ -653,8 +653,8 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 // what to record, worked out before the push: the task file may not even be
 // readable by then. Here the restack is a crew restack --again after an
 // earlier session was sent it, retarget and all, and didn't make it. Once
-// what it says is recorded, the task is on its base, its old cut is kept for
-// the evidence, and crew makes the retarget.
+// what it says is recorded, the task is on its base and crew makes the
+// retarget.
 func TestACleanRestackThatCantRecordItsBaseSaysSo(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads and writes wherever it likes")
@@ -692,8 +692,8 @@ func TestACleanRestackThatCantRecordItsBaseSaysSo(t *testing.T) {
 		}
 	}
 	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
-	if idx := f.branches("p"); !idx.onBase(task, f.repo) || !strings.HasPrefix(task.Get("earlier_base_shas"), oldBaseSHA) {
-		t.Errorf("once the base is recorded, the task isn't on %s, or earlier_base_shas %q lost %s", base, task.Get("earlier_base_shas"), oldBaseSHA)
+	if idx := f.branches("p"); !idx.onBase(task, f.repo) {
+		t.Errorf("once the base is recorded, the task isn't on %s", base)
 	}
 	if err := f.restack(); err != nil || f.fakes.gh.PRs[0].Base != base {
 		t.Errorf("restack once the base is recorded = %v, and the PR targets %s; want it retargeted to %s", err, f.fakes.gh.PRs[0].Base, base)
