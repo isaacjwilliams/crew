@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,7 +33,8 @@ func TestMain(m *testing.M) {
 // runAsStep is what this binary does when crew runs it as a step of crew tick
 // (Crew.step), which under go test runs this binary in place of crew. It
 // records the step's arguments, a line each, in the file CREW_TEST_STEPS
-// names, and exits, rather than run every test again.
+// names, runs the shell line CREW_TEST_STEP_DOES gives (stepDoes), and exits,
+// rather than run every test again.
 func runAsStep(args []string) {
 	steps := os.Getenv("CREW_TEST_STEPS")
 	if steps == "" {
@@ -48,7 +50,21 @@ func runAsStep(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if does := os.Getenv("CREW_TEST_STEP_DOES"); does != "" {
+		cmd := exec.Command("/bin/sh", "-c", does)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	os.Exit(0)
+}
+
+// stepDoes has each recorded step run script too, standing in for what the
+// step's command would have changed.
+func stepDoes(t *testing.T, script string) {
+	t.Setenv("CREW_TEST_STEP_DOES", script)
 }
 
 // recordSteps has the steps crew runs from now on recorded rather than run

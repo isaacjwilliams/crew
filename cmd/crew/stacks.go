@@ -58,7 +58,7 @@ func (idx Branches) childrenOf(t Task) []Task {
 
 // stackRefusal says why a task of kind child can't be stacked on parent, of kind
 // parentKind, or nothing. Only kinds that make a PR take part in stacks: a
-// restack has its worker push, and a task waits for its parent's branch on
+// restack pushes the branch, and a task waits for its parent's branch on
 // origin. A kind crew doesn't know is left to the commands that report it.
 func stackRefusal(child Kind, parent Task, parentKind Kind) error {
 	if rules, ok := child.rules(); ok && !rules.pr {
@@ -432,10 +432,19 @@ func moveBaseSHA(t Task, to string) error {
 	if err != nil {
 		return err
 	}
-	if old := t.Get("base_sha"); old != "" {
-		ls = setKey(ls, "earlier_base_shas", strings.TrimSpace(old+" "+t.Get("earlier_base_shas")))
+	if old, _ := lookupKey(ls, "base_sha"); old != "" {
+		ls = setKey(ls, "earlier_base_shas", earlierBaseSHAs(ls))
 	}
 	return t.writeLines(setKey(ls, "base_sha", to))
+}
+
+// earlierBaseSHAs is what earlier_base_shas holds once base_sha moves, from
+// the lines of a task's file: the base_sha it moves from, then the ones
+// before it.
+func earlierBaseSHAs(ls []string) string {
+	old, _ := lookupKey(ls, "base_sha")
+	earlier, _ := lookupKey(ls, "earlier_base_shas")
+	return strings.TrimSpace(old + " " + earlier)
 }
 
 // goalTasks are the tasks that belong to the goal.
