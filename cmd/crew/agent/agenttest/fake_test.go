@@ -1,7 +1,6 @@
 package agenttest_test
 
 import (
-	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -135,13 +134,6 @@ func sameReturn(e agent.Event, want agent.TurnEnded) bool {
 		return false
 	}
 	g, w := got.Return, want.Return
-	var gotLimit, wantLimit agent.UsageLimit
-	if errors.As(w.Err, &wantLimit) {
-		if !errors.As(g.Err, &gotLimit) || !gotLimit.Until.Equal(wantLimit.Until) {
-			return false
-		}
-		g.Err, w.Err = nil, nil
-	}
 	g.Usage, w.Usage = agent.Usage{}, agent.Usage{}
 	return reflect.DeepEqual(g, w)
 }

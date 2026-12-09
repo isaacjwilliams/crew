@@ -16,7 +16,7 @@ func TestParseRefusesAStepItDoesntKnow(t *testing.T) {
 
 func TestMeetsSchema(t *testing.T) {
 	object := `{"type":"object","title":"An answer","properties":{"n":{"type":"integer","minimum":1,"maximum":3},` +
-		`"tags":{"type":"array","items":{"enum":["a","b"]}}},"required":["n"],"additionalProperties":false}`
+		`"tags":{"type":"array"}},"required":["n"],"additionalProperties":false}`
 	for _, c := range []struct {
 		name, schema, result string
 		want                 error
@@ -29,7 +29,7 @@ func TestMeetsSchema(t *testing.T) {
 		{"a number above the maximum", object, `{"n":4}`, agent.ErrNoResult},
 		{"a property it requires missing", object, `{"tags":[]}`, agent.ErrNoResult},
 		{"a property it doesn't name", object, `{"n":2,"extra":true}`, agent.ErrNoResult},
-		{"an item not in the enum", object, `{"n":2,"tags":["c"]}`, agent.ErrNoResult},
+		{"a property of another type", object, `{"n":2,"tags":"a"}`, agent.ErrNoResult},
 		{"one of the types it lists", `{"type":["string","null"]}`, `null`, nil},
 		{"no schema", ``, `{"anything":1}`, nil},
 		{"a keyword the fake can't check", `{"pattern":"^a"}`, `"a"`, agent.Failed{Why: `the fake agent can't check a schema's "pattern"`}},

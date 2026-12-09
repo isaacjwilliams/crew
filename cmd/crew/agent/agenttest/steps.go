@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"reflect"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -97,10 +96,10 @@ func meetsSchema(schema []byte, result json.RawMessage) error {
 	return nil
 }
 
-// meets says whether v meets schema. It knows the keywords a step's schema
-// uses: type, properties, required, additionalProperties (true or false),
-// items, enum, minimum and maximum. It passes over those that only describe,
-// and fails on any other.
+// meets says whether v meets schema. It knows the keywords the Contract's
+// schemas use: type, properties, required, additionalProperties (true or
+// false), minimum and maximum. It passes over those that only describe, and
+// fails on any other.
 func meets(schema, v any) (bool, error) {
 	keywords, ok := schema.(map[string]any)
 	if !ok {
@@ -138,21 +137,6 @@ func meets(schema, v any) (bool, error) {
 			for name := range object {
 				_, known := properties[name]
 				ok = ok && (allowed || known)
-			}
-		case "items":
-			items, _ := v.([]any)
-			for _, item := range items {
-				itemOK, err := meets(want, item)
-				if err != nil {
-					return false, err
-				}
-				ok = ok && itemOK
-			}
-		case "enum":
-			values, _ := want.([]any)
-			ok = false
-			for _, value := range values {
-				ok = ok || reflect.DeepEqual(value, v)
 			}
 		case "minimum", "maximum":
 			n, isNumber := v.(float64)

@@ -49,26 +49,26 @@ type session struct {
 	usage      agent.Usage
 }
 
-// An Outcome is how a call's first turn goes, in place of the steps its prompt
-// lists.
-type Outcome struct{ steps []step }
+// An Outcome is how a call's first turn goes: its one step, in place of the
+// steps its prompt lists.
+type Outcome struct{ step step }
 
 // Returns ends the turn with result, which is held to the call's schema as any
 // result is.
-func Returns(result string) Outcome { return Outcome{[]step{{kind: returnStep, arg: result}}} }
+func Returns(result string) Outcome { return Outcome{step{kind: returnStep, arg: result}} }
 
 // EndsWith ends the turn with err: agent.ErrInterrupted, agent.ErrNoResult, an
 // agent.UsageLimit, or an agent.Failed, which any other error is read back as.
-func EndsWith(err error) Outcome { return Outcome{[]step{{kind: endStep, err: err}}} }
+func EndsWith(err error) Outcome { return Outcome{step{kind: endStep, err: err}} }
 
 // Exits makes the call exit without ending its turn, as an agent that crashes
 // would.
-func Exits() Outcome { return Outcome{[]step{{kind: exitStep}}} }
+func Exits() Outcome { return Outcome{step{kind: exitStep}} }
 
 // Holds runs a command in the foreground that never ends, so the call keeps
 // running until its group ends.
 func Holds() Outcome {
-	return Outcome{[]step{{kind: foregroundStep, arg: "while :; do sleep 60; done"}}}
+	return Outcome{step{kind: foregroundStep, arg: "while :; do sleep 60; done"}}
 }
 
 // Then makes the next call the Fake starts take outcome in its first turn.
@@ -93,7 +93,7 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	}
 	f.mu.Lock()
 	if len(f.next) > 0 {
-		steps, f.next = f.next[0].steps, f.next[1:]
+		steps, f.next = []step{f.next[0].step}, f.next[1:]
 	}
 	f.mu.Unlock()
 	out, err := os.Create(spec.Output)
@@ -146,7 +146,7 @@ type call struct {
 	pids       map[string]int    // each command's pid, once it has started
 	abandoned  map[string]bool   // commands to kill once they've started
 	tools      int               // how many tool calls the call has made
-	body       *body             // the process that runs commands in the group
+	body       io.WriteCloser    // the input of the process that runs commands in the group, once it has started
 	writeErr   error             // the first write to the output that failed
 }
 
@@ -428,12 +428,10 @@ func (c *call) write(e agent.Event) {
 	}
 }
 
-// A body is the process that runs the call's commands, in the call's group. It
-// reads a command a line, with its ID first, runs each in the background, and
-// says when each has started, with its pid, and ended, with its status. Once its
-// input closes, it exits when its commands have.
-type body struct{ input io.WriteCloser }
-
+// bodyScript is the call's body: the process that runs the call's commands, in
+// the call's group. It reads a command a line, with its ID first, runs each in
+// the background, and says when each has started, with its pid, and ended, with
+// its status. Once its input closes, it exits when its commands have.
 const bodyScript = `while read -r id cmd; do
 	(sh -c "$cmd" </dev/null >/dev/null 2>&1 & echo "started $id $!"; wait $!; echo "ended $id $?") &
 done
@@ -458,7 +456,7 @@ func (c *call) runCommand(id, command string) error {
 		if err := cmd.Start(); err != nil {
 			return err
 		}
-		c.body = &body{input: input}
+		c.body = input
 		go func() {
 			lines := bufio.NewScanner(output)
 			for lines.Scan() {
@@ -477,7 +475,7 @@ func (c *call) runCommand(id, command string) error {
 			c.tell(bodyExited{err})
 		}()
 	}
-	_, err := fmt.Fprintf(c.body.input, "%s %s\n", id, command)
+	_, err := fmt.Fprintf(c.body, "%s %s\n", id, command)
 	return err
 }
 
@@ -486,7 +484,7 @@ func (c *call) endBody() error {
 	if c.body == nil {
 		return nil
 	}
-	c.body.input.Close()
+	c.body.Close()
 	for {
 		switch h := (<-c.happenings).(type) {
 		case started:

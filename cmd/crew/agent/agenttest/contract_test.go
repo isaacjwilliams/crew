@@ -15,6 +15,7 @@ import (
 )
 
 func TestFakeKeepsTheContract(t *testing.T) {
+	t.Parallel()
 	requireGroups(t)
 	for _, check := range agent.Contract {
 		t.Run(check.Name, func(t *testing.T) {
@@ -30,6 +31,7 @@ func TestFakeKeepsTheContract(t *testing.T) {
 
 // Each check fails against the fake with the promise it checks broken.
 func TestEachCheckFailsWhenItsPromiseIsBroken(t *testing.T) {
+	t.Parallel()
 	requireGroups(t)
 	breaks := brokenFakes(t)
 	if len(breaks) != len(agent.Contract) {

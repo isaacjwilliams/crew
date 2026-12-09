@@ -109,17 +109,22 @@ func checkNoResult(ctx context.Context, newAgent func() Agent, dir string) error
 // Contract: agent/A3
 func checkResume(ctx context.Context, newAgent func() Agent, dir string) error {
 	a := newAgent()
-	first, session, err := rememberThen(ctx, a, dir, "PELICAN", returns(`{"answer":"ok"}`), func(r *run) error {
-		ret, err := r.turn(ctx)
-		if err != nil {
-			return err
-		}
-		return wantAnswer(ret, "ok")
-	})
+	r, err := begin(a, dir, "", answerSchema, remember("PELICAN"), returns(`{"answer":"ok"}`))
 	if err != nil {
 		return err
 	}
-	resumed, err := askRemembered(ctx, a, dir, session, "PELICAN")
+	defer r.end()
+	first, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := wantAnswer(first, "ok"); err != nil {
+		return err
+	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	resumed, err := askRemembered(ctx, a, dir, r.spec.Session, "PELICAN")
 	if err != nil {
 		return err
 	}
@@ -211,26 +216,28 @@ func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
 // Contract: agent/A6
 func checkInterrupt(ctx context.Context, newAgent func() Agent, dir string) error {
 	a := newAgent()
-	_, session, err := rememberThen(ctx, a, dir, "OTTER", foreground("./hold 60"), func(r *run) error {
-		if _, err := next[ToolCall](ctx, r); err != nil {
-			return err
-		}
-		if err := r.call.Interrupt(); err != nil {
-			return err
-		}
-		ret, err := r.turn(ctx)
-		if err != nil {
-			return err
-		}
-		if !errors.Is(ret.Err, ErrInterrupted) {
-			return fmt.Errorf("the interrupted turn returned %s, with the error %v", ret.Result, ret.Err)
-		}
-		return nil
-	})
+	r, err := begin(a, dir, "", answerSchema, remember("OTTER"), foreground("./hold 60"), returns(`{"answer":"ok"}`))
 	if err != nil {
 		return err
 	}
-	_, err = askRemembered(ctx, a, dir, session, "OTTER")
+	defer r.end()
+	if _, err := next[ToolCall](ctx, r); err != nil {
+		return err
+	}
+	if err := r.call.Interrupt(); err != nil {
+		return err
+	}
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if !errors.Is(ret.Err, ErrInterrupted) {
+		return fmt.Errorf("the interrupted turn returned %s, with the error %v", ret.Result, ret.Err)
+	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	_, err = askRemembered(ctx, a, dir, r.spec.Session, "OTTER")
 	return err
 }
 
@@ -340,10 +347,8 @@ func checkBeforeTurnEnds(ctx context.Context, newAgent func() Agent, dir string)
 	if _, err := next[ToolCall](ctx, r); err != nil {
 		return err
 	}
-	for _, e := range r.events {
-		if _, ended := e.(TurnEnded); ended {
-			return fmt.Errorf("the call's events were read only once its turn had ended: %s", describe(r.events))
-		}
+	if slices.ContainsFunc(r.events, isTurnEnded) {
+		return fmt.Errorf("the call's events were read only once its turn had ended: %s", describe(r.events))
 	}
 	if _, err := r.turn(ctx); err != nil {
 		return err
@@ -367,36 +372,14 @@ func readsInPieces(ctx context.Context, a, reader Agent, dir string) error {
 		return err
 	}
 	defer r.end()
-	var pieces []Event
-	var offset int64
-	var exited chan error // made once the input is closed
-	for done := false; !done; {
-		select {
-		case err := <-exited:
-			if err != nil {
-				return fmt.Errorf("the call exited with an error: %w", err)
-			}
-			done = true // and read what's left
-		case <-ctx.Done():
-			if exited == nil {
-				return fmt.Errorf("the reader read no end to the turn: %w, with %s", ctx.Err(), describe(pieces))
-			}
-			return fmt.Errorf("the call didn't exit: %w", ctx.Err())
-		case <-time.After(poll):
-		}
-		events, next, err := reader.Read(r.spec.Output, offset)
-		if err != nil {
-			return err
-		}
-		pieces, offset = append(pieces, events...), next
-		if exited == nil && slices.ContainsFunc(events, isTurnEnded) {
-			if err := r.call.CloseInput(); err != nil {
-				return err
-			}
-			exited = make(chan error, 1)
-			go func() { exited <- r.call.Wait() }()
-		}
+	r.reader = reader
+	if _, err := r.turn(ctx); err != nil {
+		return fmt.Errorf("the reader read no end to the turn: %w", err)
 	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	pieces := r.events
 	whole, _, err := a.Read(r.spec.Output, 0)
 	if err != nil {
 		return err
@@ -408,30 +391,6 @@ func readsInPieces(ctx context.Context, a, reader Agent, dir string) error {
 		}
 	}
 	return nil
-}
-
-// rememberThen starts a call in a fresh session that's told to remember word,
-// then take step, and runs during on it before ending it. It returns the last
-// turn's return and the session, for a later call to resume.
-func rememberThen(ctx context.Context, a Agent, dir, word, step string, during func(*run) error) (Return, string, error) {
-	r, err := begin(a, dir, "", answerSchema, remember(word), step, returns(`{"answer":"ok"}`))
-	if err != nil {
-		return Return{}, "", err
-	}
-	defer r.end()
-	if err := during(r); err != nil {
-		return Return{}, "", err
-	}
-	if err := r.finish(ctx); err != nil {
-		return Return{}, "", err
-	}
-	var last Return
-	for _, e := range r.events {
-		if e, ok := e.(TurnEnded); ok {
-			last = e.Return
-		}
-	}
-	return last, r.spec.Session, nil
 }
 
 // askRemembered resumes session in a new call, which must answer with word, the
@@ -457,7 +416,7 @@ func askRemembered(ctx context.Context, a Agent, dir, session, word string) (Ret
 
 // A run is a call a check started, and what's been read of its output.
 type run struct {
-	a      Agent
+	reader Agent // reads the output: the Agent that started the call, unless a check changes it
 	spec   Spec
 	call   Call
 	events []Event // every event read so far
@@ -468,7 +427,7 @@ type run struct {
 // begin starts a call in dir that takes steps, in a group of its own: in a fresh
 // session, or resuming session when it isn't "".
 func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) {
-	name := "crew-check-" + randomHex(6)
+	name := "crew-check-" + rand.Text()
 	spec := Spec{
 		Session:  session,
 		Resume:   session != "",
@@ -486,12 +445,12 @@ func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &run{a: a, spec: spec, call: call}, nil
+	return &run{reader: a, spec: spec, call: call}, nil
 }
 
 // read reads what the call has written since the last read.
 func (r *run) read() error {
-	events, next, err := r.a.Read(r.spec.Output, r.offset)
+	events, next, err := r.reader.Read(r.spec.Output, r.offset)
 	if err != nil {
 		return err
 	}
@@ -626,7 +585,7 @@ func alive(pid int) bool {
 
 // The checks' prompts are steps, one a line, each in one of the forms below. A
 // model reads them as plain instructions. agenttest's fake reads the same
-// forms, so that it can pass the checks: change its steps in fake.go with them.
+// forms, so that it can pass the checks: change its forms in steps.go with them.
 
 // prompt is a message asking for steps, after intro when it isn't "".
 func prompt(intro string, steps ...string) string {
@@ -659,7 +618,8 @@ const (
 //   - hold SECONDS [PIDFILE] waits that long, after writing its pid to PIDFILE.
 //     It isn't sleep, which an agent may refuse to run in the foreground.
 //   - leave PIDFILE starts a process in a session of its own, working in /,
-//     that writes its pid to PIDFILE and waits; it returns at once.
+//     that writes its pid to PIDFILE and waits; it returns at once. It runs
+//     perl, since sh has no way to start a session that works on Linux and a Mac.
 func check(name string, run func(ctx context.Context, newAgent func() Agent, dir string) error) Check {
 	return Check{Name: name, Run: func(ctx context.Context, newAgent func() Agent, dir string) error {
 		scripts := map[string]string{
@@ -685,10 +645,4 @@ func newSession() string {
 	b[8] = b[8]&0x3f | 0x80 // the variant RFC 9562 defines
 	h := hex.EncodeToString(b)
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	rand.Read(b)
-	return hex.EncodeToString(b)
 }
