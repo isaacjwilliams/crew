@@ -2,7 +2,7 @@
 
 The agent connection is the one interface through which the worker machine starts an agent call, steers it, follows what it does and reads back what it returned: `agent.Agent` and `agent.Call`, in `cmd/crew/agent`. Nothing in it names an agent. Each agent crew can run is an implementation of its own, and every one keeps these obligations.
 
-Each obligation is a check in `agent.Contract` that runs against any implementation, in a scratch directory, with prompts any agent can follow. `agenttest.Fake` passes every check in `go test`, and each check fails against a copy of the fake that breaks its obligation. What one agent alone promises, such as its hooks firing, belongs to that agent's own checks.
+Each obligation is a check in `agent.Contract` that runs against any implementation, in a scratch directory, with prompts any agent can follow. `agenttest.Fake` passes every check in `go test`, and each check fails against copies of the fake that each break a part of its obligation. What one agent alone promises, such as its hooks firing, belongs to that agent's own checks.
 
 ## Obligations
 

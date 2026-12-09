@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,27 +30,33 @@ func TestFakeKeepsTheContract(t *testing.T) {
 	}
 }
 
-// Each check fails against the fake with the promise it checks broken.
+// Each check fails against each fake that breaks a part of the promise it
+// checks.
 func TestEachCheckFailsWhenItsPromiseIsBroken(t *testing.T) {
 	t.Parallel()
 	requireGroups(t)
 	breaks := brokenFakes(t)
 	if len(breaks) != len(agent.Contract) {
-		t.Errorf("there are %d broken fakes for %d checks", len(breaks), len(agent.Contract))
+		t.Errorf("there are broken fakes for %d checks, not the Contract's %d", len(breaks), len(agent.Contract))
 	}
 	for _, check := range agent.Contract {
 		t.Run(check.Name, func(t *testing.T) {
 			t.Parallel()
-			broken, ok := breaks[check.Name]
+			fakes, ok := breaks[check.Name]
 			if !ok {
 				t.Fatal("no fake breaks this check's promise")
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := check.Run(ctx, broken, t.TempDir()); err == nil {
-				t.Fatal("the check passed a fake that breaks its promise")
-			} else {
-				t.Log(err)
+			for part, broken := range fakes {
+				t.Run(part, func(t *testing.T) {
+					t.Parallel()
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					if err := check.Run(ctx, broken, t.TempDir()); err == nil {
+						t.Fatal("the check passed a fake that breaks its promise")
+					} else {
+						t.Log(err)
+					}
+				})
 			}
 		})
 	}
@@ -58,74 +65,126 @@ func TestEachCheckFailsWhenItsPromiseIsBroken(t *testing.T) {
 func newFake() agent.Agent { return agenttest.New() }
 
 // brokenFakes makes, for each check in the Contract, by its name, fakes that
-// break the check's promise.
-func brokenFakes(t *testing.T) map[string]func() agent.Agent {
+// each break a part of the check's promise, by the part they break.
+func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 	breaking := func(b broken) func() agent.Agent {
 		return func() agent.Agent { b.Fake = agenttest.New(); return &b }
 	}
-	return map[string]func() agent.Agent{
-		"a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
-			if e, ok := e.(agent.TurnEnded); ok {
-				e.Return.Session = "another"
-				return e
-			}
-			return e
-		})}),
-		"a call that can't meet its schema returns no result": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
-			if e, ok := e.(agent.TurnEnded); ok && errors.Is(e.Return.Err, agent.ErrNoResult) {
-				e.Return.Err, e.Return.Result = nil, []byte(`{"n":4}`)
-				return e
-			}
-			return e
-		})}),
-		"a resumed call carries on its session": breaking(broken{start: func(spec agent.Spec) agent.Spec {
-			if spec.Resume {
-				spec.Resume, spec.Session = false, "a-session-of-its-own"
-			}
-			return spec
-		}}),
-		"a call's events show its text, its tool calls, a subagent's text, and background work starting and ending": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
-			if e, ok := e.(agent.Said); ok && e.Agent != "" {
-				return nil
-			}
-			return e
-		})}),
-		"a message sent into a running call is taken in": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
-			if _, ok := e.(agent.Taken); ok {
-				return nil
-			}
-			return e
-		})}),
-		"an interrupt ends the turn and what it was running, and a call resuming the session carries on from it": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
-			return brokenCall{Call: c, interrupt: func() error { return nil }}
-		}}),
-		"a call whose input closes mid-turn finishes its turn or stops, and says which": breaking(broken{call: func(c agent.Call, spec agent.Spec) agent.Call {
-			return brokenCall{Call: c, closeInput: func() error {
-				_, err := spec.Group.End(time.Second)
-				return err
-			}}
-		}}),
-		"a call exits only once its background work is done": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
-			return brokenCall{Call: c, wait: func() error { return nil }}
-		}}),
-		"ending a call's group leaves nothing it started running": breaking(broken{start: func(spec agent.Spec) agent.Spec {
-			spec.Group.Name += "-elsewhere"
-			t.Cleanup(func() { spec.Group.End(time.Second) })
-			return spec
-		}}),
-		"reading a running call's output in pieces gives the same events as reading it whole": breaking(broken{read: func(f *agenttest.Fake, output string, _ int64) ([]agent.Event, int64, error) {
-			return f.Read(output, 0)
-		}}),
-		"a call's events can be read before its turn ends": breaking(broken{read: func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
-			events, next, err := f.Read(output, offset)
-			for _, e := range events {
-				if _, ok := e.(agent.TurnEnded); ok {
-					return events, next, err
+	return map[string]map[string]func() agent.Agent{
+		"a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far": {
+			"the session it returns": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if e, ok := e.(agent.TurnEnded); ok {
+					e.Return.Session = "another"
+					return e
 				}
-			}
-			return nil, offset, err
-		}}),
-		"a reader that didn't start a call reads the same events as the one that did": func() agent.Agent { return &forgetful{Fake: agenttest.New(), started: map[string]bool{}} },
+				return e
+			})}),
+			"the usage of every turn so far": breaking(broken{read: eachEvent(usageOfEachTurnAlone())}),
+		},
+		"a call that can't meet its schema returns no result": {
+			"no result": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if e, ok := e.(agent.TurnEnded); ok && errors.Is(e.Return.Err, agent.ErrNoResult) {
+					e.Return.Err, e.Return.Result = nil, []byte(`{"n":4}`)
+					return e
+				}
+				return e
+			})}),
+		},
+		"a resumed call carries on its session": {
+			"the session": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				if spec.Resume {
+					spec.Resume, spec.Session = false, "a-session-of-its-own"
+				}
+				return spec
+			}}),
+			"the usage of the calls before": breaking(broken{read: eachEvent(usageOfEachTurnAlone())}),
+		},
+		"a call's events show its text, its tool calls, a subagent's text, and background work starting and ending": {
+			"a subagent's text": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if e, ok := e.(agent.Said); ok && e.Agent != "" {
+					return nil
+				}
+				return e
+			})}),
+		},
+		"a message sent into a running call is taken in": {
+			"taken in": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if _, ok := e.(agent.Taken); ok {
+					return nil
+				}
+				return e
+			})}),
+		},
+		"an interrupt ends the turn and what it was running, and a call resuming the session carries on from it": {
+			"the turn": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
+				return brokenCall{Call: c, interrupt: func() error { return nil }}
+			}}),
+			// The command's own process group is out of the interrupt's reach.
+			"what it was running": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Prompt = strings.ReplaceAll(spec.Prompt, "./hold ", "perl -e 'setpgrp; exec @ARGV' ./hold ")
+				return spec
+			}}),
+		},
+		"a call whose input closes mid-turn finishes its turn or stops, and says which": {
+			"finishes or stops": breaking(broken{call: func(c agent.Call, spec agent.Spec) agent.Call {
+				return brokenCall{Call: c, closeInput: func() error {
+					_, err := spec.Group.End(time.Second)
+					return err
+				}}
+			}}),
+		},
+		"a call exits only once its background work is done": {
+			"exits only once": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
+				return brokenCall{Call: c, wait: func() error { return nil }}
+			}}),
+		},
+		"ending a call's group leaves nothing it started running": {
+			"nothing running": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Group.Name += "-elsewhere"
+				t.Cleanup(func() { spec.Group.End(time.Second) })
+				return spec
+			}}),
+		},
+		"reading a running call's output in pieces gives the same events as reading it whole": {
+			"in pieces": breaking(broken{read: func(f *agenttest.Fake, output string, _ int64) ([]agent.Event, int64, error) {
+				return f.Read(output, 0)
+			}}),
+		},
+		"a call's events can be read before its turn ends": {
+			"before its turn ends": breaking(broken{read: func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
+				events, next, err := f.Read(output, offset)
+				for _, e := range events {
+					if _, ok := e.(agent.TurnEnded); ok {
+						return events, next, err
+					}
+				}
+				return nil, offset, err
+			}}),
+		},
+		"a reader that didn't start a call reads the same events as the one that did": {
+			"another reader": func() agent.Agent { return &forgetful{Fake: agenttest.New(), started: map[string]bool{}} },
+		},
+	}
+}
+
+// usageOfEachTurnAlone changes the usage a turn's end reports, the session's
+// total so far, to the usage of that turn alone.
+func usageOfEachTurnAlone() func(agent.Event) agent.Event {
+	var mu sync.Mutex
+	before := map[string]agent.Usage{} // each session's total as its last turn ended
+	return func(e agent.Event) agent.Event {
+		ended, ok := e.(agent.TurnEnded)
+		if !ok {
+			return e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		total, last := ended.Return.Usage, before[ended.Return.Session]
+		before[ended.Return.Session] = total
+		ended.Return.Usage = agent.Usage{Input: total.Input - last.Input, CacheWrite: total.CacheWrite - last.CacheWrite,
+			CacheRead: total.CacheRead - last.CacheRead, Output: total.Output - last.Output, Context: total.Context,
+			Dollars: total.Dollars - last.Dollars}
+		return ended
 	}
 }
 
