@@ -2504,10 +2504,10 @@ KS=$(crew new "Try cursor paging" --kind spike --informs "$KD" --answers "$KDC" 
 KT=$(crew new "Try a full scan" --kind spike --informs "$KD" --answers "$KDF" --goal "$GF8")
 check "new --kind spike --informs --answers makes a spike tied to the draft and its item, and logs it" \
   '[[ $(crew get "$KS" kind) == spike && $(crew get "$KS" informs) == "$KDI" && $(crew get "$KD" kind) == build && $(recorded "$KD" spike_opened) == 2 && $(section "$KS" "## Log") == *" — created as a spike, informs $KDI (item $KDC), for goal $G8" ]]'
-check "set checks a spike's informs as new does, and records the draft's ID" \
-  '! crew set "$KS" informs "$OR" 2>/dev/null && crew set "$KS" informs "$(num "$KD")" && [[ $(crew get "$KS" informs) == "$KDI" ]]'
+check "set refuses to change a spike's informs, which crew new tied to its item" \
+  '! crew set "$KS" informs "$(num "$KD")" 2>/dev/null && [[ $(crew get "$KS" informs) == "$KDI" ]]'
 KU=$(crew new "Try nothing" --kind spike --informs "$KD" --answers "$KDF")
-check "set clears a spike's informs with an empty value" 'crew set "$KU" informs "" && [[ -z $(crew get "$KU" informs) ]]'
+check "set refuses to clear a spike's informs" '! crew set "$KU" informs "" 2>/dev/null && [[ $(crew get "$KU" informs) == "$KDI" ]]'
 crew set "$KU" status abandoned
 check "set refuses a kind crew doesn't know" '[[ $(crew set "$KS" kind drill 2>&1) == *"kind must be build, spike, fix or refine, not '"'"'drill'"'"'"* && $(crew get "$KS" kind) == spike ]]'
 sed -i -e '/^## Goal$/a Does the API page by cursor?' -e '/^## Acceptance criteria$/a - A page of results by cursor, or the error that says why not.' "$KS"
@@ -2528,7 +2528,7 @@ check "a task that depends on a running spike waits for it" \
   '[[ $(crew dispatch "$KA" 2>&1) == *"depends on $KSI, which is '"'"'working'"'"' (must be merged or done)"* && $(crew get "$KA" status) == ready ]]'
 st=$(crew status)
 check "status shows a draft's open items and its spikes, and a spike the draft it informs, each with the question the spike answers" \
-  '[[ $(row "$KDI") == *"draft"*"2 to learn; $(num "$KS") working on \"Does the API page by cursor?\", $(num "$KT") draft on \"Is a full scan fast enough?\"" && $(row "$KSI") == *"working"*"informs $(num "$KD") on \"Does the API page by cursor?\"" ]]'
+  '[[ $(row "$KDI") == *"draft"*"2 to learn; $(num "$KS") working on \"Does the API page by cursor?\", $(num "$KT") draft on \"Is a full scan fast enough?\", $(num "$KU") abandoned on \"Is a full scan fast enough?\"" && $(row "$KSI") == *"working"*"informs $(num "$KD") on \"Does the API page by cursor?\"" ]]'
 check "status shows a task waiting on a running spike" '[[ $(row "$KAI") == *"after $(num "$KS")"* ]]'
 check "a running spike holds a slot of its goal's max_in_flight" '[[ $(row "goal $G8") == *"0 of 1 task(s) merged, 1/1 in flight: full" ]]'
 commit_in "$KWT" spike/paging.ts
@@ -2564,7 +2564,7 @@ check "conclude refuses a done spike, whose conclusion has gone out, and records
   '((rc == 1)) && [[ $out == "crew: $KSI is done, so its conclusion has gone to whoever reads its report, and can'"'"'t change now" && $(cksum <"$KR") == "$sum" ]]'
 st=$(crew status); crew dismiss "$KS" >/dev/null; rc=$?; after=$(crew status)
 check "a done spike doesn't hold its goal's slot, and stays in status for the user to read until a lead dismisses it, then is listed only with --done" \
-  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done on \"Does the API page by cursor?\", $(num "$KT") draft on \"Is a full scan fast enough?\"" && $(row "$KSI") == *done*"report to read, then crew dismiss $KSI" ]] &&
+  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done on \"Does the API page by cursor?\", $(num "$KT") draft on \"Is a full scan fast enough?\", $(num "$KU") abandoned on \"Is a full scan fast enough?\"" && $(row "$KSI") == *done*"report to read, then crew dismiss $KSI" ]] &&
      ((rc == 0)) && [[ $after != *"$KSI"* && $(crew status --done) == *"$KSI"*done* ]]'
 check "a task that depends on a done spike no longer waits for it" '[[ $(row "$KAI") != *after* ]]'
 # crew set drops the merged and done from depends_on; TestWithoutDelivered covers the forms and edge cases.
