@@ -96,6 +96,30 @@ func TestExitsWithoutEndingItsTurn(t *testing.T) {
 	}
 }
 
+func TestAStartThatFailsLeavesNoSessionAndNoOutcomeTaken(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.Returns(`{"answer":"yes"}`))
+	dir := t.TempDir()
+	spec := agent.Spec{Session: "a-session", Prompt: "- Say exactly: hello\n", Schema: []byte(schema),
+		Output: filepath.Join(dir, "no such directory", "call.out"), Group: proc.Group{Name: "crew-agenttest-" + filepath.Base(dir), Dir: dir}}
+	if _, err := f.Start(spec); err == nil {
+		t.Fatal("Start wrote its output into a directory that doesn't exist")
+	}
+	spec.Output = filepath.Join(dir, "call.out")
+	call, err := f.Start(spec)
+	if err != nil {
+		t.Fatalf("Start failed a second time: %v", err)
+	}
+	err, events := finish(t, f, spec, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := agent.TurnEnded{Return: agent.Return{Result: []byte(`{"answer":"yes"}`), Session: "a-session", Turns: 1}}
+	if len(events) != 1 || !sameReturn(events[0], ended) {
+		t.Errorf("the call wrote %+v, not just its turn's end with the queued result", events)
+	}
+}
+
 // The call is still writing its first turn when its input closes, so the
 // close comes while the call can exit.
 func TestClosingTheInputOfARunningCallSucceeds(t *testing.T) {

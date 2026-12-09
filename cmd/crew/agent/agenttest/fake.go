@@ -87,8 +87,13 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	if err != nil {
 		return nil, err
 	}
+	out, err := os.Create(spec.Output)
+	if err != nil {
+		return nil, err
+	}
 	s, err := f.session(spec)
 	if err != nil {
+		out.Close()
 		return nil, err
 	}
 	f.mu.Lock()
@@ -96,10 +101,6 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 		steps, f.next = []step{f.next[0].step}, f.next[1:]
 	}
 	f.mu.Unlock()
-	out, err := os.Create(spec.Output)
-	if err != nil {
-		return nil, err
-	}
 	c := &call{f: f, spec: spec, session: s, out: out, happenings: make(chan any), exited: make(chan struct{})}
 	go c.run(steps, len(spec.Prompt))
 	return c, nil
