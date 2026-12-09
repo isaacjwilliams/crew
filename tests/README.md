@@ -6,7 +6,7 @@ tests/run.sh guard crew-e2e   # just these suites
 KEEP_TEST_TMP=1 tests/run.sh  # keep sandboxes in tests/.tmp/ for debugging
 ```
 
-Requires Linux, Go (each suite builds `crew` from this checkout), bash, git, jq, and flock, setsid and script from util-linux. shellcheck, fish and claude are optional; `lint` skips the checks that need them.
+Requires Linux, Go (each suite builds `crew` from this checkout), bash, git, jq, perl (the agent Contract's checks and its fake start processes with it), and flock, setsid and script from util-linux. shellcheck, fish and claude are optional; `lint` skips the checks that need them.
 
 CI (`.github/workflows/test.yml`) runs each suite as a check of its own on `ubuntu-latest`, and `go test ./...` on `macos-latest`, for every pull request, whatever branch it targets, and every push to `main`. Before it publishes, the release workflow waits for `main`'s run on the tagged commit to pass, and runs `test.yml` itself only when there's no such run. For a release, and only there, a macOS job that never got a runner doesn't count against the run. The runner has shellcheck but neither fish nor claude, so `lint` skips the fish syntax check and `claude plugin validate` there.
 
