@@ -1,0 +1,147 @@
+package agenttest_test
+
+import (
+	"errors"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+)
+
+const schema = `{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}`
+
+// start starts a call on f whose prompt asks it to say something, so a test
+// can tell when an outcome took the prompt's place.
+func start(t *testing.T, f *agenttest.Fake) (agent.Spec, agent.Call) {
+	t.Helper()
+	dir := t.TempDir()
+	spec := agent.Spec{
+		Session: "a-session",
+		Prompt:  "- Say exactly: the prompt's own step\n",
+		Schema:  []byte(schema),
+		Output:  filepath.Join(dir, "call.out"),
+		Group:   proc.Group{Name: "crew-agenttest-" + filepath.Base(dir), Dir: dir},
+	}
+	call, err := f.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spec, call
+}
+
+// finish closes the call's input, waits for it to exit, and returns its error
+// and every event it wrote.
+func finish(t *testing.T, f *agenttest.Fake, spec agent.Spec, call agent.Call) (error, []agent.Event) {
+	t.Helper()
+	call.CloseInput()
+	err := call.Wait()
+	events, _, readErr := f.Read(spec.Output, 0)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return err, events
+}
+
+func TestReturnsAGivenResult(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.Returns(`{"answer":"yes"}`))
+	spec, call := start(t, f)
+	err, events := finish(t, f, spec, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := agent.TurnEnded{Return: agent.Return{Result: []byte(`{"answer":"yes"}`), Session: "a-session", Turns: 1}}
+	if len(events) != 1 || !sameReturn(events[0], ended) {
+		t.Errorf("the call wrote %+v, not just its turn's end with the result", events)
+	}
+}
+
+func TestEndsWithEachKindOfError(t *testing.T) {
+	until := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
+	for _, err := range []error{
+		agent.UsageLimit{Until: until},
+		agent.UsageLimit{},
+		agent.Failed{Why: "the agent's server went away"},
+		agent.ErrInterrupted,
+		agent.ErrNoResult,
+	} {
+		t.Run(err.Error(), func(t *testing.T) {
+			f := agenttest.New()
+			f.Then(agenttest.EndsWith(err))
+			spec, call := start(t, f)
+			exitErr, events := finish(t, f, spec, call)
+			if exitErr != nil {
+				t.Fatal(exitErr)
+			}
+			ended := agent.TurnEnded{Return: agent.Return{Session: "a-session", Turns: 1, Err: err}}
+			if len(events) != 1 || !sameReturn(events[0], ended) {
+				t.Errorf("the call wrote %+v, not just its turn's end with %#v", events, err)
+			}
+		})
+	}
+}
+
+func TestExitsWithoutEndingItsTurn(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.Exits())
+	spec, call := start(t, f)
+	if err := call.Wait(); err == nil {
+		t.Error("Wait returned no error for a call that exited in the middle of its turn")
+	}
+	if events, _, err := f.Read(spec.Output, 0); err != nil || len(events) != 0 {
+		t.Errorf("the call wrote %+v (%v), where it should have written nothing", events, err)
+	}
+}
+
+func TestHoldsUntilItsGroupEnds(t *testing.T) {
+	requireGroups(t)
+	f := agenttest.New()
+	f.Then(agenttest.Holds())
+	spec, call := start(t, f)
+	call.CloseInput()
+	exited := make(chan error, 1)
+	go func() { exited <- call.Wait() }()
+	select {
+	case err := <-exited:
+		t.Fatalf("the call exited before its group ended: %v", err)
+	case <-time.After(time.Second):
+	}
+	if _, err := spec.Group.End(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-exited; err == nil {
+		t.Error("Wait returned no error for a call whose group was ended")
+	}
+	events, _, err := f.Read(spec.Output, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if _, ok := e.(agent.TurnEnded); ok {
+			t.Errorf("the call ended its turn: %+v", events)
+		}
+	}
+}
+
+// sameReturn says whether e ends a turn as want does, with the same error,
+// whatever its usage.
+func sameReturn(e agent.Event, want agent.TurnEnded) bool {
+	got, ok := e.(agent.TurnEnded)
+	if !ok {
+		return false
+	}
+	g, w := got.Return, want.Return
+	var gotLimit, wantLimit agent.UsageLimit
+	if errors.As(w.Err, &wantLimit) {
+		if !errors.As(g.Err, &gotLimit) || !gotLimit.Until.Equal(wantLimit.Until) {
+			return false
+		}
+		g.Err, w.Err = nil, nil
+	}
+	g.Usage, w.Usage = agent.Usage{}, agent.Usage{}
+	return reflect.DeepEqual(g, w)
+}
