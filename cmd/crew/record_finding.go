@@ -35,6 +35,24 @@ func (f *Finding) check() error {
 	return nil
 }
 
+// checkAmong says what's wrong with the finding it repeats, if any: it must
+// be a finding of an earlier review.
+func (f *Finding) checkAmong(byID map[string]Record) error {
+	if f.Repeats == "" {
+		return nil
+	}
+	earlier := byID[f.Repeats].Finding()
+	if earlier == nil {
+		return fmt.Errorf("it repeats %s, which no line adds as %s", f.Repeats, kindFinding)
+	}
+	// readRecords has checked that each finding names a review.
+	n, m := byID[f.Review].AutomatedReview().Number, byID[earlier.Review].AutomatedReview().Number
+	if m >= n {
+		return fmt.Errorf("finding %d.%d repeats %d.%d, but a repeat names a finding of an earlier review", n, f.Number, m, earlier.Number)
+	}
+	return nil
+}
+
 // adds a finding, for its outcome and the user's decision to name.
 func (*Finding) adds() string { return kindFinding }
 

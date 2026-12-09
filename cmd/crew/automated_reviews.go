@@ -38,6 +38,7 @@ func recordedReviews(records []Record) []AutomatedReview {
 		review.At = rr.At
 		for _, f := range rr.findings {
 			finding := *f.Finding()
+			finding.ID = f.ID
 			if f.outcome != nil {
 				finding.Outcome = *f.outcome.Outcome()
 			}
@@ -196,6 +197,7 @@ func (r AutomatedReview) ClaudeReported() bool { return !slices.Contains(r.Faile
 // on and names the review's record. What the worker did, and the user's
 // decision, are records of their own (FindingOutcome, UserDecided).
 type Finding struct {
+	ID       string   `json:"-"`      // the ID of its own record
 	Review   string   `json:"review"` // the ID of its review's record
 	Number   int      `json:"number"`
 	Title    string   `json:"title"`
@@ -206,6 +208,10 @@ type Finding struct {
 	Split       bool `json:"split,omitempty"`
 	Flipped     bool `json:"flipped,omitempty"`
 	PreExisting bool `json:"pre_existing,omitempty"`
+	// Repeats is the ID of the record of the finding this one repeats, of an
+	// earlier review: the latest finding of the same defect, whose settlement
+	// stands.
+	Repeats string `json:"repeats,omitempty"`
 
 	// Outcome is what the worker did about it. Until it's recorded, its Kind
 	// is OutcomeOpen.

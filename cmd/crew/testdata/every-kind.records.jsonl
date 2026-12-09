@@ -31,3 +31,4 @@
 {"id":"a000001f","at":"2026-11-25T10:29:00Z","by":"crew ci-summary","ci_cause":{"head":"abc1234","branch_caused":false}}
 {"id":"a0000020","at":"2026-11-25T10:30:00Z","by":"crew migrate","ci_cause":{"head":"abc1234","branch_caused":true}}
 {"id":"a0000021","at":"2026-11-25T10:31:00Z","by":"crew automated-review","automated_review":{"number":3,"from":"3333333333333333333333333333333333333333","fork":"0000000000000000000000000000000000000000","head":"4444444444444444444444444444444444444444","reviewers":["claude","codex"],"rounds":2,"finding_count":1}}
+{"id":"a0000022","at":"2026-11-25T10:32:00Z","by":"crew finding","finding":{"review":"a0000021","number":1,"title":"Repeat","severity":"should fix","repeats":"a0000016"}}
