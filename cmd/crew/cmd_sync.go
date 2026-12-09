@@ -136,11 +136,17 @@ func cmdSync(c *Crew, args []string) error {
 			}
 			if parent, ok := idx.parentOf(t); ok {
 				fetch()
-				if moved, err := noteBaseSHA(t, parent, p.Repo()); err != nil {
-					warn("%s: can't record base_sha: %v", t.ID(), err)
-					skipped = true
-				} else if moved {
-					changed = true
+				// A restack crew is making, or was stopped in, records base_sha
+				// itself once origin has it, and only while base_sha is the one
+				// it started from.
+				records, _ := t.Records()
+				if _, restacking := openRestack(records); !restacking {
+					if moved, err := noteBaseSHA(t, parent, p.Repo()); err != nil {
+						warn("%s: can't record base_sha: %v", t.ID(), err)
+						skipped = true
+					} else if moved {
+						changed = true
+					}
 				}
 				if reason := idx.restackReason(t, p.Repo()); reason != "" {
 					say("%s: needs a restack, %s (%s)", t.ID(), reason, mover(t))

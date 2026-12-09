@@ -150,6 +150,12 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 // step runs a crew command in a process of its own and returns its exit code. Its
 // output is thrown away; its errors are shown, or collected in errs when it's set.
 func (c *Crew) step(errs *strings.Builder, args ...string) int {
+	return runStep(errs, args...)
+}
+
+// runStep is step's run of the crew binary. A test that runs a tick as it
+// runs swaps it for one that runs the command in the test's own process.
+var runStep = func(errs *strings.Builder, args ...string) int {
 	exe, err := os.Executable()
 	if err != nil {
 		return 1
@@ -200,14 +206,23 @@ func splitRefusal(stderr string) (rest, why string) {
 }
 
 // tickRecords is the share of a tick that only records, for a task in flight,
-// paused or not: what settles its nudge questions, its PR's new comments, red
-// CI and conflicts. None of it reads the sessions. It goes before tickTask's,
-// so the nudge and waiting-on-you rules there see a task whose worker moved on
-// as the worker's, not as waiting on a settled question.
+// paused or not: a restack crew was stopped in, what settles its nudge
+// questions, its PR's new comments, red CI and conflicts. None of it reads the
+// sessions. It goes before tickTask's, so the nudge and waiting-on-you rules
+// there see a task whose worker moved on as the worker's, not as waiting on a
+// settled question.
 func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	id, st := t.ID(), t.Status()
 	if !st.InFlight() {
 		return
+	}
+	// No session starts in the worktree until the restack is through
+	// (launchSession). crew restack exits 4 while another is still at it.
+	records, _ := t.Records()
+	if _, open := openRestack(records); open {
+		if c.step(nil, "restack", t.Path, "--tick") == 0 {
+			news.did(p.Name, "%s: the restack crew was stopped in is through", id)
+		}
 	}
 	// Questions crew can't read count as none here: crew settle couldn't read
 	// them either, and the needs-input check below holds the task back.
