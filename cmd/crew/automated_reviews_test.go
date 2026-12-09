@@ -27,7 +27,7 @@ type testFinding struct {
 
 // reviews adds the records of each review, numbered on from first, as crew's
 // commands write them: the review, which read h<n-1>..h<n> of a PR that forked
-// at f1, then each of its findings, with its outcome and the user's decision.
+// at f1, then its findings.
 func (rs *testRecords) reviews(t *testing.T, first int, reviews ...testReview) {
 	t.Helper()
 	for i, r := range reviews {
@@ -36,22 +36,34 @@ func (rs *testRecords) reviews(t *testing.T, first int, reviews ...testReview) {
 		if n == 1 {
 			from = "f1"
 		}
-		review := rs.add(t, r.at, &AutomatedReview{Number: n, From: from, Fork: "f1", Head: fmt.Sprint("h", n),
-			Reviewers: reviewers, Failed: r.failed, FindingCount: len(r.findings)})
-		for k, tf := range r.findings {
-			f := tf.Finding
-			f.Review, f.Number = review, k+1
-			id := rs.add(t, r.at, &f)
-			if tf.outcome != "" {
-				o := FindingOutcome{Finding: id, Text: tf.outcome}
-				o.Kind, o.StillOpenFrom = outcomeKind(tf.outcome)
-				rs.add(t, r.at, &o)
-			}
-			if tf.decision != "" {
-				rs.add(t, r.at, &UserDecided{Finding: id, Decision: tf.decision})
-			}
+		rs.review(t, r.at, AutomatedReview{Number: n, From: from, Fork: "f1", Head: fmt.Sprint("h", n),
+			Reviewers: reviewers, Failed: r.failed}, r.findings...)
+	}
+}
+
+// review adds the records of the review, then each of its findings, with its
+// outcome and the user's decision, and returns the IDs of the findings'
+// records.
+func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findings ...testFinding) []string {
+	t.Helper()
+	r.FindingCount = len(findings)
+	review := rs.add(t, at, &r)
+	var ids []string
+	for k, tf := range findings {
+		f := tf.Finding
+		f.Review, f.Number = review, k+1
+		id := rs.add(t, at, &f)
+		ids = append(ids, id)
+		if tf.outcome != "" {
+			o := FindingOutcome{Finding: id, Text: tf.outcome}
+			o.Kind, o.StillOpenFrom = outcomeKind(tf.outcome)
+			rs.add(t, at, &o)
+		}
+		if tf.decision != "" {
+			rs.add(t, at, &UserDecided{Finding: id, Decision: tf.decision})
 		}
 	}
+	return ids
 }
 
 // recordReviews records the reviews on the task, numbered from 1, and returns

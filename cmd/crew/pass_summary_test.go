@@ -5,39 +5,16 @@ import (
 	"testing"
 )
 
-// A summaryFinding is a finding of a test review, with its outcome's words.
-type summaryFinding struct {
-	Finding
-	outcome string
-}
-
-// summaryRecords are the records of a task's reviews, as crew's commands
-// write them.
+// summaryRecords are the records of a task's reviews, each review run at its
+// own hour.
 type summaryRecords struct {
 	t  *testing.T
 	rs testRecords
 }
 
-// review records r with its findings, each with its outcome, and returns the
-// IDs of the findings' records.
-func (b *summaryRecords) review(r AutomatedReview, findings ...summaryFinding) []string {
+func (b *summaryRecords) review(r AutomatedReview, findings ...testFinding) []string {
 	b.t.Helper()
-	r.FindingCount = len(findings)
-	at := fmt.Sprintf("2026-12-01 %02d:00", r.Number)
-	review := b.rs.add(b.t, at, &r)
-	var ids []string
-	for k, sf := range findings {
-		f := sf.Finding
-		f.Review, f.Number = review, k+1
-		id := b.rs.add(b.t, at, &f)
-		ids = append(ids, id)
-		if sf.outcome != "" {
-			o := FindingOutcome{Finding: id, Text: sf.outcome}
-			o.Kind, o.StillOpenFrom = outcomeKind(sf.outcome)
-			b.rs.add(b.t, at, &o)
-		}
-	}
-	return ids
+	return b.rs.review(b.t, fmt.Sprintf("2026-12-01 %02d:00", r.Number), r, findings...)
 }
 
 // wholePR is review n by the reviewers, reading the whole PR: from its fork
@@ -56,8 +33,8 @@ func sinceLast(n int, by ...string) AutomatedReview {
 func failing(r AutomatedReview, failed ...string) AutomatedReview { r.Failed = failed; return r }
 func answering(r AutomatedReview, n int) AutomatedReview          { r.Rounds = n; return r }
 
-func fixed(severity Severity, title string) summaryFinding {
-	return summaryFinding{Finding{Severity: severity, Title: title}, "fixed in abc1234"}
+func fixed(severity Severity, title string) testFinding {
+	return testFinding{Finding{Severity: severity, Title: title}, "fixed in abc1234", ""}
 }
 
 const claude, codex = reviewerClaude, reviewerCodex
@@ -153,19 +130,19 @@ func TestPassSummary(t *testing.T) {
 		{"each heading", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude, codex),
 				fixed(SeverityMustFix, "a nil map"),
-				summaryFinding{Finding{Severity: SeverityWithdrawn, Title: "a typo"}, "withdrawn in round 1"},
-				summaryFinding{Finding{Severity: SeverityMustFix, Split: true, Title: "an unchecked error"}, "not a defect: `e.go:5` checks it first"},
-				summaryFinding{Finding{Severity: SeverityFixLater, Title: "a long function"}, "proposal 013-split-it.md"},
-				summaryFinding{Finding{Severity: SeverityNitpick, Title: "a name"}, "recorded"},
-				summaryFinding{Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old race"}, "left for the user: pre-existing, a day's work in the scheduler; proposal 014-race.md"},
-				summaryFinding{Finding{Severity: SeverityNitpick, PreExisting: true, Title: "an old name"}, "recorded"},
-				summaryFinding{Finding{Severity: SeverityDisputed, Title: "a missing index"}, "left for the user"},
-				summaryFinding{Finding{Severity: SeverityUncertain, Title: "a slow query"}, "left for the user"},
-				summaryFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, "left for the user: its fix would cross criterion 2"},
-				summaryFinding{Finding{Severity: SeverityFixLater, Title: "a cache"}, "left for the user: a day's work in the store"},
+				testFinding{Finding{Severity: SeverityWithdrawn, Title: "a typo"}, "withdrawn in round 1", ""},
+				testFinding{Finding{Severity: SeverityMustFix, Split: true, Title: "an unchecked error"}, "not a defect: `e.go:5` checks it first", ""},
+				testFinding{Finding{Severity: SeverityFixLater, Title: "a long function"}, "proposal 013-split-it.md", ""},
+				testFinding{Finding{Severity: SeverityNitpick, Title: "a name"}, "recorded", ""},
+				testFinding{Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old race"}, "left for the user: pre-existing, a day's work in the scheduler; proposal 014-race.md", ""},
+				testFinding{Finding{Severity: SeverityNitpick, PreExisting: true, Title: "an old name"}, "recorded", ""},
+				testFinding{Finding{Severity: SeverityDisputed, Title: "a missing index"}, "left for the user", ""},
+				testFinding{Finding{Severity: SeverityUncertain, Title: "a slow query"}, "left for the user", ""},
+				testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, "left for the user: its fix would cross criterion 2", ""},
+				testFinding{Finding{Severity: SeverityFixLater, Title: "a cache"}, "left for the user: a day's work in the store", ""},
 			)
-			b.review(sinceLast(2, claude, codex), summaryFinding{Finding{Severity: SeverityShouldFix, Flipped: true, Title: "a stale read"}, "left for the user: verdict changed since review 1"})
-			b.review(sinceLast(3, claude, codex), summaryFinding{Finding{Severity: SeverityDisputed, Title: "a leak"}, "left for the user: still open from review 2"})
+			b.review(sinceLast(2, claude, codex), testFinding{Finding{Severity: SeverityShouldFix, Flipped: true, Title: "a stale read"}, "left for the user: verdict changed since review 1", ""})
+			b.review(sinceLast(3, claude, codex), testFinding{Finding{Severity: SeverityDisputed, Title: "a leak"}, "left for the user: still open from review 2", ""})
 		}, top + "3 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the others only the commits since the last finished review. The last came back clean.\n\n" +
 			"**Fixed**\n- [must fix] a nil map (abc1234)\n\n" +
 			"**Set aside**\n- an unchecked error — `e.go:5` checks it first\n\n" +
@@ -190,8 +167,8 @@ func TestPassSummary(t *testing.T) {
 // pass shows in its own pass's summary.
 func TestPassSummaryShowsARepeatOnce(t *testing.T) {
 	b := &summaryRecords{t: t}
-	scan := b.review(wholePR(1, claude), summaryFinding{Finding{Severity: SeverityFixLater, Title: "a slow scan"}, "proposal 013-scan.md"})
-	b.review(sinceLast(2, claude), summaryFinding{Finding{Severity: SeverityShouldFix, Title: "a slow scan", Repeats: scan[0]}, "fixed in def5678"})
+	scan := b.review(wholePR(1, claude), testFinding{Finding{Severity: SeverityFixLater, Title: "a slow scan"}, "proposal 013-scan.md", ""})
+	b.review(sinceLast(2, claude), testFinding{Finding{Severity: SeverityShouldFix, Title: "a slow scan", Repeats: scan[0]}, "fixed in def5678", ""})
 	b.review(sinceLast(3, claude))
 	want := "## Automated review\n\n3 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer. Review 1 read the whole PR, and the others only the commits since the last finished review. The last came back clean.\n\n" +
 		"**Fixed**\n- [should fix] a slow scan (def5678)\n"
@@ -209,7 +186,7 @@ func TestPassSummaryShowsARepeatOnce(t *testing.T) {
 // that hasn't fails, as does one of a pass with no reviews.
 func TestPassSummaryRefusals(t *testing.T) {
 	b := &summaryRecords{t: t}
-	b.review(wholePR(1, claude), summaryFinding{Finding{Severity: SeverityMustFix, Title: "a nil map"}, ""})
+	b.review(wholePR(1, claude), testFinding{Finding{Severity: SeverityMustFix, Title: "a nil map"}, "", ""})
 	reviews := recordedReviews(b.rs)
 	for first, want := range map[int]string{1: "finding 1.1 has no outcome recorded yet", 2: "there's no review 2 to start the pass"} {
 		if _, err := passSummary(reviews, first, "main"); err == nil || err.Error() != want {

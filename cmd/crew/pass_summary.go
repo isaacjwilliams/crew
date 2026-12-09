@@ -40,7 +40,15 @@ type reviewPass struct {
 	before, reviews []AutomatedReview
 }
 
-func (p reviewPass) single() bool          { return len(p.reviews) == 1 }
+func (p reviewPass) single() bool { return len(p.reviews) == 1 }
+
+// each is how a sentence about every review of the pass starts: "It" for one.
+func (p reviewPass) each() string {
+	if p.single() {
+		return "It"
+	}
+	return "Each"
+}
 func (p reviewPass) last() AutomatedReview { return p.reviews[len(p.reviews)-1] }
 
 // numbers are the numbers of the pass's reviews that match.
@@ -82,23 +90,22 @@ func (p reviewPass) opening() string {
 // who says who reviewed: with Codex or not, whether they answered each
 // other's findings, and the reviews one did alone.
 func (p reviewPass) who() []string {
-	each := "Each was"
-	if p.single() {
-		each = "It was"
-	}
 	var out []string
 	switch withCodex := p.numbers(func(r AutomatedReview) bool { return slices.Contains(r.Reviewers, reviewerCodex) }); len(withCodex) {
 	case len(p.reviews):
-		out = append(out, each+" by a Claude reviewer and Codex.")
+		out = append(out, p.each()+" was by a Claude reviewer and Codex.")
 	case 0:
-		out = append(out, each+" by a Claude reviewer.")
+		out = append(out, p.each()+" was by a Claude reviewer.")
 	default:
 		out = append(out, "Each was by a Claude reviewer, and "+reviewList(withCodex)+" by Codex too.")
 	}
 	if rounds := p.numbers(func(r AutomatedReview) bool { return r.Rounds > 0 }); len(rounds) > 0 {
 		out = append(out, "They answered each other's findings"+p.in(rounds, "in each")+".")
 	}
-	for _, pair := range []struct{ failed, other string }{{reviewerCodex, reviewerClaude}, {reviewerClaude, reviewerCodex}} {
+	for _, pair := range []struct{ failed, other, failedName, otherName string }{
+		{reviewerCodex, reviewerClaude, "Codex", "the Claude reviewer"},
+		{reviewerClaude, reviewerCodex, "The Claude reviewer", "Codex"},
+	} {
 		alone := p.numbers(func(r AutomatedReview) bool { return r.failed(pair.failed) && r.reported(pair.other) })
 		if len(alone) == 0 {
 			continue
@@ -113,23 +120,18 @@ func (p reviewPass) who() []string {
 			those = "that one"
 		}
 		out = append(out, fmt.Sprintf("%s didn't report%s, so %s did %s alone.",
-			sentence(summaryNames[pair.failed]), p.in(alone, "in any of them"), summaryNames[pair.other], those))
+			pair.failedName, p.in(alone, "in any of them"), pair.otherName, those))
 	}
 	return out
 }
-
-// summaryNames are how the summary names each reviewer mid-sentence.
-var summaryNames = map[string]string{reviewerClaude: "the Claude reviewer", reviewerCodex: "Codex"}
 
 // read says what the pass's reviews read: the whole PR, or only the commits
 // since the review before.
 func (p reviewPass) read() string {
 	whole := p.numbers(func(r AutomatedReview) bool { return r.From == r.Fork })
 	switch {
-	case len(whole) == len(p.reviews) && p.single():
-		return "It read the whole PR."
 	case len(whole) == len(p.reviews):
-		return "Each read the whole PR."
+		return p.each() + " read the whole PR."
 	case len(whole) == 0 && p.single():
 		return "It read only the commits since " + p.since() + "."
 	case len(whole) == 0:
@@ -160,19 +162,9 @@ func (p reviewPass) ending() string {
 	if p.single() {
 		theLast = "It"
 	}
-	improvements := 0
-	for _, f := range last.Findings {
-		if f.Outcome.Kind == OutcomeFixed {
-			improvements++
-		}
-	}
 	switch {
-	case last.Clean() && improvements == 1:
-		return theLast + " came back clean; the small improvement made after it hasn't been reviewed again."
-	case last.Clean() && improvements > 1:
-		return fmt.Sprintf("%s came back clean; the %d small improvements made after it haven't been reviewed again.", theLast, improvements)
 	case last.Clean():
-		return theLast + " came back clean."
+		return theLast + " came back clean" + p.improvements() + "."
 	case last.fixedMustOrShouldFix():
 		return fmt.Sprintf("Review didn't settle after %s, so this PR isn't ready yet. The latest fixes haven't been reviewed again.", plural(len(p.reviews), "review"))
 	case p.noneReported():
@@ -183,20 +175,28 @@ func (p reviewPass) ending() string {
 	return theLast + " couldn't finish, so the latest fixes haven't been reviewed again."
 }
 
+// improvements follow a clean last review's "came back clean": the fixes made
+// for it, all of them below should fix, unreviewed.
+func (p reviewPass) improvements() string {
+	n := 0
+	for _, f := range p.last().Findings {
+		if f.Outcome.Kind == OutcomeFixed {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "; the small improvement made after it hasn't been reviewed again"
+	}
+	return fmt.Sprintf("; the %d small improvements made after it haven't been reviewed again", n)
+}
+
 // noneReported: no reviewer reported in any of the PR's reviews.
 func (p reviewPass) noneReported() bool {
-	return !slices.ContainsFunc(slices.Concat(p.before, p.reviews), AutomatedReview.anyReported)
+	return !slices.ContainsFunc(slices.Concat(p.before, p.reviews), func(r AutomatedReview) bool { return len(r.Failed) < len(r.Reviewers) })
 }
-
-func (r AutomatedReview) failed(reviewer string) bool { return slices.Contains(r.Failed, reviewer) }
-
-// reported: the reviewer ran the review and reported.
-func (r AutomatedReview) reported(reviewer string) bool {
-	return slices.Contains(r.Reviewers, reviewer) && !r.failed(reviewer)
-}
-
-// anyReported: some reviewer ran the review and reported.
-func (r AutomatedReview) anyReported() bool { return len(r.Failed) < len(r.Reviewers) }
 
 // A summarySection is a heading of a summary and its findings' lines.
 type summarySection struct {
@@ -209,9 +209,6 @@ type summarySection struct {
 // repeats is left out, so the repeat shows its latest outcome, and so is a
 // withdrawn one.
 func (p reviewPass) findings(base string) ([]summarySection, error) {
-	sections := []summarySection{headingFixed: {heading: "Fixed"}, headingSetAside: {heading: "Set aside"},
-		headingLeftForLater: {heading: "Left for later"}, headingAlreadyOnBase: {heading: "Already on " + base},
-		headingLeftForYou: {heading: "Left for you"}}
 	repeated := map[string]bool{}
 	for _, r := range p.reviews {
 		for _, f := range r.Findings {
@@ -220,6 +217,7 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			}
 		}
 	}
+	lines := map[string][]string{}
 	for _, r := range p.reviews {
 		for _, f := range r.Findings {
 			switch {
@@ -228,38 +226,35 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			case repeated[f.ID] || f.Outcome.Kind == OutcomeWithdrawn:
 				continue
 			}
-			heading, line := f.summaryLine()
-			sections[heading].lines = append(sections[heading].lines, line)
+			heading, line := f.summaryLine(base)
+			lines[heading] = append(lines[heading], line)
 		}
 	}
-	return slices.DeleteFunc(sections, func(s summarySection) bool { return len(s.lines) == 0 }), nil
+	var sections []summarySection
+	for _, heading := range []string{"Fixed", "Set aside", "Left for later", "Already on " + base, "Left for you"} {
+		if lines[heading] != nil {
+			sections = append(sections, summarySection{heading, lines[heading]})
+		}
+	}
+	return sections, nil
 }
-
-// The headings of a summary, in the order its sections list them.
-const (
-	headingFixed = iota
-	headingSetAside
-	headingLeftForLater
-	headingAlreadyOnBase
-	headingLeftForYou
-)
 
 // summaryLine is the line in a summary of a finding with an outcome, and the
 // heading it goes under.
-func (f Finding) summaryLine() (heading int, line string) {
+func (f Finding) summaryLine(base string) (heading, line string) {
 	o := f.Outcome
 	switch {
 	case o.Kind == OutcomeFixed:
 		in, _, _ := strings.Cut(strings.TrimPrefix(o.words(), "in "), ";")
-		return headingFixed, fmt.Sprintf("[%s] %s (%s)", f.Severity, f.Title, in)
+		return "Fixed", fmt.Sprintf("[%s] %s (%s)", f.Severity, f.Title, in)
 	case o.Kind == OutcomeNotADefect:
-		return headingSetAside, withWhy(f.Title, o.words())
+		return "Set aside", withWhy(f.Title, o.words())
 	case o.Kind == OutcomeLeftForUser && f.PreExisting:
-		return headingAlreadyOnBase, withWhy(fmt.Sprintf("[%s] %s", f.Severity, f.Title), f.whyLeft())
+		return "Already on " + base, withWhy(fmt.Sprintf("[%s] %s", f.Severity, f.Title), f.whyLeft())
 	case o.Kind == OutcomeLeftForUser:
-		return headingLeftForYou, withWhy(f.Title, f.whyLeft())
+		return "Left for you", withWhy(f.Title, f.whyLeft())
 	}
-	return headingLeftForLater, f.Title // a proposal, or recorded
+	return "Left for later", f.Title // a proposal, or recorded
 }
 
 // whyLeft is why the finding was left for the user, in a few words.

@@ -47,7 +47,7 @@ func (r *AutomatedReview) check() error {
 	switch {
 	case r.Rounds < 0:
 		return errors.New("an automated_review record can't have fewer than no rounds")
-	case r.Rounds > 0 && (len(r.Failed) > 0 || !slices.Contains(r.Reviewers, reviewerCodex) || !slices.Contains(r.Reviewers, reviewerClaude)):
+	case r.Rounds > 0 && !(r.reported(reviewerCodex) && r.reported(reviewerClaude)):
 		return errors.New("an automated_review record has rounds only when both reviewers ran it and reported")
 	}
 	return nil

@@ -189,7 +189,14 @@ const (
 var reviewers = []string{reviewerClaude, reviewerCodex}
 
 // ClaudeReported: the Claude reviewer didn't fail.
-func (r AutomatedReview) ClaudeReported() bool { return !slices.Contains(r.Failed, reviewerClaude) }
+func (r AutomatedReview) ClaudeReported() bool { return !r.failed(reviewerClaude) }
+
+func (r AutomatedReview) failed(reviewer string) bool { return slices.Contains(r.Failed, reviewer) }
+
+// reported: the reviewer ran the review and reported.
+func (r AutomatedReview) reported(reviewer string) bool {
+	return slices.Contains(r.Reviewers, reviewer) && !r.failed(reviewer)
+}
 
 // A finding of an automated review: its number in the review, the severity the
 // review agreed on and the labels on it, then what the worker did about it. It
