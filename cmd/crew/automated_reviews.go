@@ -204,7 +204,7 @@ func (r AutomatedReview) reported(reviewer string) bool {
 // on and names the review's record. What the worker did, and the user's
 // decision, are records of their own (FindingOutcome, UserDecided).
 type Finding struct {
-	ID       string   `json:"-"`      // the ID of its own record
+	ID       string   `json:"-"`      // the ID of its own record, which recordedReviews sets
 	Review   string   `json:"review"` // the ID of its review's record
 	Number   int      `json:"number"`
 	Title    string   `json:"title"`

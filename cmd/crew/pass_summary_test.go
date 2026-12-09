@@ -130,6 +130,7 @@ func TestPassSummary(t *testing.T) {
 		{"each heading", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude, codex),
 				fixed(SeverityMustFix, "a nil map"),
+				testFinding{Finding{Severity: SeverityShouldFix, Title: "an unclosed file"}, "fixed in def5678 (2 instances); left for the user: also at the fork point, f.go:9", ""},
 				testFinding{Finding{Severity: SeverityWithdrawn, Title: "a typo"}, "withdrawn in round 1", ""},
 				testFinding{Finding{Severity: SeverityMustFix, Split: true, Title: "an unchecked error"}, "not a defect: `e.go:5` checks it first", ""},
 				testFinding{Finding{Severity: SeverityFixLater, Title: "a long function"}, "proposal 013-split-it.md", ""},
@@ -144,7 +145,7 @@ func TestPassSummary(t *testing.T) {
 			b.review(sinceLast(2, claude, codex), testFinding{Finding{Severity: SeverityShouldFix, Flipped: true, Title: "a stale read"}, "left for the user: verdict changed since review 1", ""})
 			b.review(sinceLast(3, claude, codex), testFinding{Finding{Severity: SeverityDisputed, Title: "a leak"}, "left for the user: still open from review 2", ""})
 		}, top + "3 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the others only the commits since the last finished review. The last came back clean.\n\n" +
-			"**Fixed**\n- [must fix] a nil map (abc1234)\n\n" +
+			"**Fixed**\n- [must fix] a nil map (abc1234)\n- [should fix] an unclosed file (def5678)\n\n" +
 			"**Set aside**\n- an unchecked error — `e.go:5` checks it first\n\n" +
 			"**Left for later**\n- a long function\n- a name\n- an old name\n\n" +
 			"**Already on main**\n- [should fix] an old race — a day's work in the scheduler\n\n" +
