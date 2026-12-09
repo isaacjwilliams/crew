@@ -46,21 +46,21 @@ func cmdForcePush(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.forcePush(p, t, "", lease)
+	return c.forcePush(p, t, t.Worktree(), branch, "", lease)
 }
 
 // forcePush runs git push --force-with-lease=<branch>:<lease> origin
-// <from>:<branch>, for the task's own branch and no other ref. from is what
-// origin's branch moves to: a commit, or the branch here when it's empty. It
-// reads the task's branch once, so the push's two sides always name the same
-// one. With an empty lease, git refuses the push if origin has the branch
-// already. forcePush refuses a branch that is the project's default branch or
-// another task's, and a worktree that isn't one of the project's, since crew
-// set can point a task at any branch or folder. The caller has checked that
+// <from>:<branch> in wt, for t's own branch and worktree and no other ref.
+// from is what origin's branch moves to: a commit, or the branch here when
+// it's empty. The caller reads branch and wt from t, so a push crew makes
+// without the ledger lock goes where crew planned it, whatever crew set
+// changes meanwhile. With an empty lease, git refuses the push if origin has
+// the branch already. forcePush refuses a branch that is the project's default
+// branch or another task's, and a worktree that isn't one of the project's,
+// since crew set can point a task at any branch or folder. The caller has checked that
 // the task has a worktree and a branch, that lease is a full commit SHA or
 // empty, and that from is a commit SHA or empty.
-func (c *Crew) forcePush(p *Project, t Task, from, lease string) error {
-	branch := t.Branch()
+func (c *Crew) forcePush(p *Project, t Task, wt, branch, from, lease string) error {
 	if branch == p.DefaultBranch() {
 		return fail("%s is %s's default branch; crew only force-pushes a task's own branch", branch, p.Name)
 	}
@@ -80,7 +80,6 @@ func (c *Crew) forcePush(p *Project, t Task, from, lease string) error {
 	// The push runs in the task's worktree, so the repo's pre-push hooks check
 	// the branch being pushed, not the main checkout. The worktree must be one
 	// of the project's, so the push still goes to the project's origin.
-	wt := t.Worktree()
 	if root, ok := repoRoot(wt); !ok || !sameFile(root, p.Repo()) {
 		return fail("%s isn't a worktree of %s's repo %s", wt, p.Name, p.Repo())
 	}

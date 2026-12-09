@@ -74,7 +74,7 @@ func TestForcePushPushesTheCommitItsGiven(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := f.forcePush(p, task, rebased, seen); err != nil {
+	if err := f.forcePush(p, task, wt.repo, testBranch, rebased, seen); err != nil {
 		t.Fatalf("a push of a commit off the branch: %v", err)
 	}
 	if got := gitOut(t, f.origin, "rev-parse", testBranch); got != rebased {

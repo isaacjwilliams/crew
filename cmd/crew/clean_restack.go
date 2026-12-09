@@ -107,7 +107,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	// minutes.
 	c.commit("restack " + p.Name + "/" + t.ID())
 	c.unlock()
-	if err := c.forcePush(p, t, rebased, r.lease); err != nil {
+	if err := c.forcePush(p, t, wt, r.branch, rebased, r.lease); err != nil {
 		// Fetch, so that when origin moved, the next round's prompt and the
 		// next try see the branches disagree.
 		gitOK(wt, "fetch", "--quiet", "origin")
@@ -122,7 +122,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if err := c.lock(); err != nil {
 		return "", fail("pushed %s's restack, but couldn't record it: %v. crew tick records it", t.ID(), err)
 	}
-	onNewBase, err := finishRestack(t, push, rebased)
+	onNewBase, err := finishRestack(t, push, wt, rebased)
 	if err != nil {
 		return "", err
 	}
@@ -144,16 +144,17 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 // and returns holding it again, unless it fails because it couldn't take it
 // back. A retarget GitHub refused stays due, for crew tick to try again.
 func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error {
+	pr := t.PR()
 	c.commit("restack " + p.Name + "/" + t.ID())
 	c.unlock()
-	refused := p.retargetPR(t.PR(), base)
+	refused := p.retargetPR(pr, base)
 	if err := c.lock(); err != nil {
 		return fail("restacked %s, but couldn't record its PR's retarget: %v. crew tick makes it again", t.ID(), err)
 	}
 	switch {
 	case refused != nil:
 		warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), base, refused)
-	case t.Status() == PROpen && t.Base() == base:
+	case t.Status() == PROpen && t.Base() == base && t.PR() == pr:
 		t.Set("retarget_sent", base)
 		t.Set("pr_base", base)
 		t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
@@ -164,13 +165,13 @@ func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error 
 }
 
 // finishRestack records what the push of a restack made true, once origin has
-// the rebase, commit: the branch here moves to it, and the task to its new
-// base. It records the base only while the task is as the restack found it
-// (taskAsFound): a task abandoned, set back or moved meanwhile keeps its
-// own, and its log says why. It says whether the task is on the restack's new
-// base now. Call it with the ledger lock held; the caller ends the restack
-// once it's done with it.
-func finishRestack(t Task, push Record, commit string) (onNewBase bool, err error) {
+// the rebase, commit: the branch here moves to it, in the worktree wt, and the
+// task to its new base. It records the base only while the task is as the
+// restack found it (taskAsFound): a task abandoned, set back or moved
+// meanwhile keeps its own, and its log says why. It says whether the task is
+// on the restack's new base now. Call it with the ledger lock held; the caller
+// ends the restack once it's done with it.
+func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err error) {
 	rs := push.Restack()
 	cantRecord := func(err error) error {
 		return fail("pushed %s's restack onto %s, but couldn't record its base (%v). Once the task file can be written, crew tick records it", t.ID(), cut(rs.Onto, 12), err)
@@ -180,7 +181,7 @@ func finishRestack(t Task, push Record, commit string) (onNewBase bool, err erro
 		return false, cantRecord(err)
 	}
 	// git switch -C moves the branch to commit, and checks it out.
-	if wt, _ := lookupKey(ls, "worktree"); !switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit) {
+	if !switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit) {
 		return false, fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s %s in %s, and crew tick records the restack", t.ID(), rs.Branch, cut(commit, 12), rs.Branch, commit, wt)
 	}
 	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", rs.Reason, rs.NewBase, cut(rs.Onto, 12))
@@ -257,7 +258,7 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 		t.Log(fmt.Sprintf("restack (%s): crew was stopped before its push went through, and gave it up", rs.Reason))
 		return c.endRestack(p, t, push, false)
 	}
-	if _, err := finishRestack(t, push, head); err != nil {
+	if _, err := finishRestack(t, push, wt, head); err != nil {
 		return err
 	}
 	return c.endRestack(p, t, push, true)
