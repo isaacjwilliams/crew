@@ -148,9 +148,10 @@ open_questions() {
 # The ID of the last question of a kind that the task's records leave open.
 open_question() { open_questions "$1" "$2" | tail -n 1; }
 # Records a change of the task's status, as if crew set had made it at the time given: task-file "YYYY-MM-DD HH:MM" status.
+# The time is written as crew writes it, with Z for UTC, so it sorts with crew's own records.
 status_at() {
   printf '{"id":"%s","at":"%s","by":"crew set","status":{"to":"%s"}}\n' "$(printf '%s' "$*" | sha1sum | cut -c1-8)" \
-    "$(date -d "$2" -Iseconds)" "$3" >>"${1%.md}.records.jsonl"
+    "$(date -d "$2" -Iseconds | sed 's/+00:00$/Z/')" "$3" >>"${1%.md}.records.jsonl"
 }
 # Gives the task a hand-over in its history without the PR a real one takes: task-file. It writes the Log line too,
 # since a check at the end compares every task's status records with its Log.
