@@ -284,13 +284,12 @@ const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from revi
 // Clean is the rule for a review that ends a pass, as implementer.md's
 // "Workflow: automated review" step 3 states it: the worker fixed nothing at
 // must fix or should fix for it, and the Claude reviewer reported.
-func (r AutomatedReview) Clean() bool {
-	for _, f := range r.Findings {
-		if f.Outcome.Kind == OutcomeFixed && f.mustOrShouldFix() {
-			return false
-		}
-	}
-	return r.ClaudeReported()
+func (r AutomatedReview) Clean() bool { return !r.fixedMustOrShouldFix() && r.ClaudeReported() }
+
+// fixedMustOrShouldFix: the worker fixed a finding held at must fix or should
+// fix for the review.
+func (r AutomatedReview) fixedMustOrShouldFix() bool {
+	return slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Outcome.Kind == OutcomeFixed && f.mustOrShouldFix() })
 }
 
 // AwaitingUser counts the review's findings left for the user that the user
