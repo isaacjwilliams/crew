@@ -684,7 +684,7 @@ A component's **Contract** lists what it promises whoever uses it, one **obligat
   - **G7** A path or home it can't resolve blocks the edit.
   ```
 
-- **A tag** is a line that holds only a comment naming one obligation, in a test of any language whose comments start with `//` or `#`. Put it above the test that proves the obligation. A test that proves several gets one line for each.
+- **A tag** is a line that holds only a comment naming one obligation, in a test of any language whose comments start with `//` or `#`. Put it above the test that proves the obligation. A test that proves several gets one line for each. When the proof is a check that tests run against each implementation, like the agent Contract's checks in `cmd/crew/agent/contract.go`, put the tag above the check.
 
   ```go
   // Contract: guard/G7

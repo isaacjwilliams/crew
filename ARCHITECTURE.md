@@ -65,7 +65,7 @@ The code is the reference for what each part does: this section says how the par
 
 ### Where things are
 
-Each command is a `cmd…` function in its own `cmd/crew/cmd_<name>.go`, and `crew help` lists them. Each setting is in `config/defaults.env`, with its default and what it does. Each kind of record is a `cmd/crew/record_<kind>.go`, and each ledger format a step in `cmd/crew/cmd_migrate.go`. `LEDGER.md` gives the ledger's files, keys, statuses and sections. Each agent's file in `agents/` says in its `description` what the role does. What the write guard promises is its Contract, `contract/guard/README.md`. `tests/README.md` says what each suite covers and how to add a test. The comments at the top of a Go file say what it's for.
+Each command is a `cmd…` function in its own `cmd/crew/cmd_<name>.go`, and `crew help` lists them. Each setting is in `config/defaults.env`, with its default and what it does. Each kind of record is a `cmd/crew/record_<kind>.go`, and each ledger format a step in `cmd/crew/cmd_migrate.go`. `LEDGER.md` gives the ledger's files, keys, statuses and sections. Each agent's file in `agents/` says in its `description` what the role does. What the write guard promises is its Contract, `contract/guard/README.md`, and what every agent crew runs promises is `contract/agent/README.md`. `tests/README.md` says what each suite covers and how to add a test. The comments at the top of a Go file say what it's for.
 
 ### The home
 
@@ -77,7 +77,7 @@ A crew home is a clone of its person's private repo, which is a copy of this pub
 
 ### The `crew` binary
 
-Two Go packages, on the standard library and Charm's modules for the live view: `main` (`cmd/crew`) and `proc` (`cmd/crew/proc`), which finds and ends processes: those a session leaves working in a worktree, and a group that holds every process a command starts, even those that leave its session or its directory. A command returns its refusal as an error, and `crew tick` runs each of its steps as a `crew` process of its own, so a refusal skips one step and not the rest.
+Go packages on the standard library and Charm's modules for the live view: `main` (`cmd/crew`); `proc` (`cmd/crew/proc`), which finds and ends processes: those a session leaves working in a worktree, and a group that holds every process a command starts, even those that leave its session or its directory; and `agent` (`cmd/crew/agent`), the one interface through which crew will start an agent call, steer it and read what it did, with `agenttest`, a fake agent for tests. Nothing calls `agent` yet. A command returns its refusal as an error, and `crew tick` runs each of its steps as a `crew` process of its own, so a refusal skips one step and not the rest.
 
 - **Operations:** code inside a long-lived crew process calls some commands' work directly. The comment at the top of `cmd/crew/operation.go` gives the rule such a command keeps.
 - **Outside tools:** every `claude`, `gh`, `wt` and `codex` command crew runs goes through the `tools` seam (`tools.go`), so a Go test can answer for the tool.
