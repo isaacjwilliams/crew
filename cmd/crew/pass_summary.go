@@ -221,18 +221,23 @@ type summarySection struct {
 // the order the template gives them. A withdrawn finding is left out. A
 // finding repeated in the pass shows once, with the latest outcome that
 // settled it: a repeat that was withdrawn, or is still open from a review of
-// the pass, settled nothing.
+// the pass, settled nothing, so it stands for the line of the finding it
+// repeats.
 func (p reviewPass) findings(base string) ([]summarySection, error) {
-	inPass, unsettled, settledLater := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	// standsFor is the finding whose line each finding of the pass stands for.
+	standsFor, hidden := map[string]string{}, map[string]bool{}
 	for _, r := range p.reviews {
 		for _, f := range r.Findings {
-			inPass[f.ID] = true
+			earlier, repeatsOneOfThePass := standsFor[f.Repeats]
 			switch {
-			case f.Repeats == "" || f.Outcome.Kind == OutcomeWithdrawn:
-			case f.StillOpen() && inPass[f.Repeats]:
-				unsettled[f.ID] = true
+			case !repeatsOneOfThePass:
+				standsFor[f.ID] = f.ID
+			case f.Outcome.Kind == OutcomeWithdrawn || f.StillOpen():
+				standsFor[f.ID] = earlier
+				hidden[f.ID] = true
 			default:
-				settledLater[f.Repeats] = true
+				standsFor[f.ID] = f.ID
+				hidden[earlier] = true
 			}
 		}
 	}
@@ -242,7 +247,7 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			switch {
 			case f.Outcome.Kind == OutcomeOpen:
 				return nil, fmt.Errorf("finding %d.%d has no outcome recorded yet", r.Number, f.Number)
-			case f.Outcome.Kind == OutcomeWithdrawn || unsettled[f.ID] || settledLater[f.ID]:
+			case f.Outcome.Kind == OutcomeWithdrawn || hidden[f.ID]:
 				continue
 			}
 			heading, line := f.summaryLine(base)

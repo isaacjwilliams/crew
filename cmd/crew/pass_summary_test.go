@@ -204,6 +204,25 @@ func TestPassSummaryKeepsTheLineARepeatDidntSettle(t *testing.T) {
 	}
 }
 
+// A repeat that settled nothing stands for the finding it repeats, so a later
+// repeat of it that settles the finding takes that finding's line.
+func TestPassSummaryFollowsRepeatsThroughOnesThatSettledNothing(t *testing.T) {
+	b := &summaryRecords{t: t}
+	first := b.review(wholePR(1, claude, codex), fixed(SeverityMustFix, "a nil map"),
+		testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, "left for the user: its fix would cross criterion 2", ""})
+	second := b.review(sinceLast(2, claude, codex),
+		testFinding{Finding{Severity: SeverityWithdrawn, Title: "a nil map", Repeats: first[0]}, "withdrawn in round 1", ""},
+		testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: first[1]}, "left for the user: still open from review 1", ""})
+	b.review(sinceLast(3, claude, codex),
+		testFinding{Finding{Severity: SeverityMustFix, Title: "a nil map", Repeats: second[0]}, "fixed in def5678", ""},
+		testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: second[1]}, "fixed in def5678", ""})
+	want := "## Automated review\n\n3 automated reviews ran on this PR. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the others only the commits since the last finished review. Review didn't settle after 3 reviews, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n\n" +
+		"**Fixed**\n- [must fix] a nil map (def5678)\n- [must fix] a breaking rename (def5678)\n"
+	if got, err := passSummary(recordedReviews(b.rs), 1, "main"); err != nil || got != want {
+		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
+	}
+}
+
 // A pass ends once each of its findings has an outcome, so a summary of one
 // that hasn't fails, as does one of a pass with no reviews.
 func TestPassSummaryRefusals(t *testing.T) {
