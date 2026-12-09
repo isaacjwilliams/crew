@@ -31,3 +31,7 @@
 {"id":"a000001f","at":"2026-11-25T10:29:00Z","by":"crew ci-summary","ci_cause":{"head":"abc1234","branch_caused":false}}
 {"id":"a0000020","at":"2026-11-25T10:30:00Z","by":"crew migrate","ci_cause":{"head":"abc1234","branch_caused":true}}
 {"id":"a0000021","at":"2026-11-25T10:31:00Z","by":"crew new","spike_opened":{"item":"a0000001","spike":"042-try-cursor-paging"}}
+{"id":"a0000022","at":"2026-11-25T10:32:00Z","by":"crew restack","restack":{"reason":"000-parent merged","branch":"agent/task","from":"1111111111111111111111111111111111111111","base":"agent/parent","cut":"2222222222222222222222222222222222222222","onto":"3333333333333333333333333333333333333333","new_base":"main","retarget":"main"}}
+{"id":"a0000023","at":"2026-11-25T10:33:00Z","by":"crew restack","restack_ended":{"restack":"a0000022","pushed":true}}
+{"id":"a0000024","at":"2026-11-25T10:34:00Z","by":"crew restack","restack":{"reason":"000-parent moved","branch":"agent/task","from":"1111111111111111111111111111111111111111","base":"agent/parent","cut":"2222222222222222222222222222222222222222","onto":"3333333333333333333333333333333333333333","new_base":"agent/parent"}}
+{"id":"a0000025","at":"2026-11-25T10:35:00Z","by":"crew restack","restack_ended":{"restack":"a0000024"}}

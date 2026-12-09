@@ -1,0 +1,82 @@
+package main
+
+import "errors"
+
+// Restack, a restack record, is a clean restack crew has started: the rebase
+// it makes of the task's branch, on a detached HEAD, and what it records once
+// origin has the result. crew restack writes it under the ledger lock before
+// the rebase starts, and a restack_ended record settles it. While it's open,
+// no session starts in the task's worktree (launchSession), and the next crew
+// restack finishes it (finishCutShort), so a restack crew was stopped in is
+// never lost and never made twice.
+//
+// It holds no rebased commit: from the end of the rebase until crew records
+// the new base, that commit is the worktree's HEAD.
+type Restack struct {
+	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
+	Branch   string `json:"branch"`             // the task's branch
+	From     string `json:"from"`               // the branch's tip before the rebase
+	Base     string `json:"base"`               // the task's base then
+	Cut      string `json:"cut"`                // base_sha then: the last of the parent's commits in the branch
+	Onto     string `json:"onto"`               // the commit it's rebased onto: origin's tip of NewBase
+	NewBase  string `json:"new_base"`           // the branch the task belongs on now
+	Retarget string `json:"retarget,omitempty"` // the base its PR moves to once pushed, if it moves
+}
+
+func init() {
+	registerPayload("restack", &Restack{})
+	registerPayload("restack_ended", &RestackEnded{})
+}
+
+const kindRestack = "a restack"
+
+func (r Record) Restack() *Restack { p, _ := r.Payload.(*Restack); return p }
+
+func (r *Restack) check() error {
+	for _, v := range []string{r.Reason, r.Branch, r.From, r.Base, r.Cut, r.Onto, r.NewBase} {
+		if v == "" {
+			return errors.New("a restack record needs its reason, its branch, the bases it moves from and to, and the commits it moves from and onto")
+		}
+	}
+	return nil
+}
+
+func (*Restack) adds() string { return kindRestack }
+
+// RestackEnded, a restack_ended record, settles a Restack: origin has its
+// rebase (Pushed), or it ended with no push, with the branch where it was.
+// crew restack writes it.
+type RestackEnded struct {
+	Restack string `json:"restack"` // the Restack record's ID
+	Pushed  bool   `json:"pushed,omitempty"`
+}
+
+func (r Record) RestackEnded() *RestackEnded { p, _ := r.Payload.(*RestackEnded); return p }
+
+func (e *RestackEnded) check() error {
+	if e.Restack == "" {
+		return errors.New("a restack_ended record needs its restack")
+	}
+	return nil
+}
+
+func (e *RestackEnded) names() link { return link{e.Restack, kindRestack, "ends"} }
+func (*RestackEnded) settles() bool { return true }
+func (e *RestackEnded) lines(r Record) []string {
+	if e.Pushed {
+		return settledLines(r, "pushed")
+	}
+	return settledLines(r, "ended with no push")
+}
+
+// openRestack is the restack crew is making, or was stopped in, if there is
+// one. crew restack takes the task's restack lock before it starts one, and
+// settles any open one first, so there's at most one.
+func openRestack(records []Record) (Item, bool) {
+	for _, i := range items(records, kindRestack) {
+		if i.Open() {
+			return i, true
+		}
+	}
+	return Item{}, false
+}
