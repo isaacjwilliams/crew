@@ -1,0 +1,694 @@
+package agent
+
+// The Contract: the promises every implementation keeps, as checks that run
+// against any of them. contract/agent/README.md states each one; the tag above
+// each check names it there.
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+)
+
+// A Check is one promise every implementation keeps.
+type Check struct {
+	Name string // what it promises, as crew doctor prints it
+	// Run checks the promise in dir, a scratch directory of its own. Each agent
+	// newAgent makes shares nothing in memory with the others, as two crew
+	// processes would.
+	Run func(ctx context.Context, newAgent func() Agent, dir string) error
+}
+
+// Contract is every Check, in the order crew doctor prints them.
+var Contract = []Check{
+	check("a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far", checkResult),
+	check("a call that can't meet its schema returns no result", checkNoResult),
+	check("a resumed call carries on its session", checkResume),
+	check("a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
+	check("a message sent into a running call is taken in", checkTaken),
+	check("an interrupt ends the turn, and a call resuming the session carries on from it", checkInterrupt),
+	check("a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
+	check("a call exits only once its background work is done", checkBackground),
+	check("ending a call's group leaves nothing it started running", checkGroup),
+	check("reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
+	check("a call's events can be read before its turn ends", checkBeforeTurnEnds),
+	check("a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
+}
+
+// Contract: agent/A1
+// The first turn says more than the second, so a usage of one turn alone would
+// be less on the second turn than on the first.
+func checkResult(ctx context.Context, newAgent func() Agent, dir string) error {
+	r, err := begin(newAgent(), dir, "", answerSchema,
+		say("This sentence is here to give the first turn more to say than the second one has."),
+		returns(`{"answer":"ok"}`))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	first, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := wantAnswer(first, "ok"); err != nil {
+		return err
+	}
+	if first.Session != r.spec.Session {
+		return fmt.Errorf("the turn returned session %q, not %q, the one it was started with", first.Session, r.spec.Session)
+	}
+	if first.Turns < 1 || first.Usage.Output < 1 || first.Usage.Dollars <= 0 {
+		return fmt.Errorf("the turn returned no turns, no output tokens or no cost: %+v", first)
+	}
+	if _, err := r.call.Send(prompt("", returns(`{"answer":"again"}`))); err != nil {
+		return err
+	}
+	second, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := wantAnswer(second, "again"); err != nil {
+		return err
+	}
+	if second.Usage.Output <= first.Usage.Output || second.Usage.Dollars <= first.Usage.Dollars {
+		return fmt.Errorf("the second turn's usage, %+v, isn't the total of both turns: the first turn's was %+v", second.Usage, first.Usage)
+	}
+	return r.finish(ctx)
+}
+
+// Contract: agent/A2
+func checkNoResult(ctx context.Context, newAgent func() Agent, dir string) error {
+	r, err := begin(newAgent(), dir, "", impossibleSchema, returns(`{"n":4}`))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if !errors.Is(ret.Err, ErrNoResult) || ret.Result != nil {
+		return fmt.Errorf("a turn whose result can't meet its schema returned %s, with the error %v", ret.Result, ret.Err)
+	}
+	return r.finish(ctx)
+}
+
+// Contract: agent/A3
+func checkResume(ctx context.Context, newAgent func() Agent, dir string) error {
+	a := newAgent()
+	first, session, err := rememberThen(ctx, a, dir, "PELICAN", returns(`{"answer":"ok"}`), func(r *run) error {
+		ret, err := r.turn(ctx)
+		if err != nil {
+			return err
+		}
+		return wantAnswer(ret, "ok")
+	})
+	if err != nil {
+		return err
+	}
+	resumed, err := askRemembered(ctx, a, dir, session, "PELICAN")
+	if err != nil {
+		return err
+	}
+	if resumed.Usage.Dollars <= first.Usage.Dollars {
+		return fmt.Errorf("the resumed call's usage, %+v, doesn't count the first call's, %+v", resumed.Usage, first.Usage)
+	}
+	return nil
+}
+
+// Contract: agent/A4
+func checkEvents(ctx context.Context, newAgent func() Agent, dir string) error {
+	r, err := begin(newAgent(), dir, "", answerSchema,
+		say("Starting."),
+		foreground("./hold 1"),
+		subagentSays("Hello from the subagent."),
+		background("./hold 2"),
+		returns(`{"answer":"ok"}`))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	if _, err := r.turn(ctx); err != nil {
+		return err
+	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	calls := map[string]bool{} // the IDs of the call's own tool calls
+	var said, done, subagentSaid, running, ended bool
+	for _, e := range r.events {
+		switch e := e.(type) {
+		case Said:
+			said = said || e.Agent == "" && strings.Contains(e.Text, "Starting")
+			subagentSaid = subagentSaid || calls[e.Agent] && strings.Contains(e.Text, "Hello from the subagent")
+		case ToolCall:
+			calls[e.ID] = e.Agent == ""
+		case ToolDone:
+			done = done || calls[e.ID]
+		case Background:
+			ended = running && len(e.Running) == 0
+			running = running || len(e.Running) > 0
+		}
+	}
+	for what, seen := range map[string]bool{
+		"its text": said, "a tool call ending": done, "a subagent's text": subagentSaid,
+		"background work starting": running, "background work ending": ended,
+	} {
+		if !seen {
+			return fmt.Errorf("no event showed %s: %s", what, describe(r.events))
+		}
+	}
+	return nil
+}
+
+// Contract: agent/A5
+func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
+	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 5"), returns(`{"answer":"done"}`))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	if _, err := next[ToolCall](ctx, r); err != nil {
+		return err
+	}
+	id, err := r.call.Send(prompt("A change of plan: once the command has ended, take this step in place of returning done.", returns(`{"answer":"noted"}`)))
+	if err != nil {
+		return err
+	}
+	e, err := r.until(ctx, func(e Event) bool {
+		_, ended := e.(TurnEnded)
+		return ended || e == Taken{ID: id}
+	})
+	if err != nil {
+		return err
+	}
+	if _, ended := e.(TurnEnded); ended {
+		return fmt.Errorf("the turn ended before the message %s was taken in", id)
+	}
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := wantAnswer(ret, "noted"); err != nil {
+		return err
+	}
+	return r.finish(ctx)
+}
+
+// Contract: agent/A6
+func checkInterrupt(ctx context.Context, newAgent func() Agent, dir string) error {
+	a := newAgent()
+	_, session, err := rememberThen(ctx, a, dir, "OTTER", foreground("./hold 60"), func(r *run) error {
+		if _, err := next[ToolCall](ctx, r); err != nil {
+			return err
+		}
+		if err := r.call.Interrupt(); err != nil {
+			return err
+		}
+		ret, err := r.turn(ctx)
+		if err != nil {
+			return err
+		}
+		if !errors.Is(ret.Err, ErrInterrupted) {
+			return fmt.Errorf("the interrupted turn returned %s, with the error %v", ret.Result, ret.Err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	_, err = askRemembered(ctx, a, dir, session, "OTTER")
+	return err
+}
+
+// Contract: agent/A7
+func checkInputClosed(ctx context.Context, newAgent func() Agent, dir string) error {
+	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 2"), returns(`{"answer":"finished"}`))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	if _, err := next[ToolCall](ctx, r); err != nil {
+		return err
+	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	ret, err := next[TurnEnded](ctx, r)
+	if err != nil {
+		return fmt.Errorf("the call exited without saying whether it finished its turn: %s", describe(r.events))
+	}
+	if errors.Is(ret.Return.Err, ErrInterrupted) {
+		return nil
+	}
+	return wantAnswer(ret.Return, "finished")
+}
+
+// Contract: agent/A8
+func checkBackground(ctx context.Context, newAgent func() Agent, dir string) error {
+	r, err := begin(newAgent(), dir, "", answerSchema, background("./hold 2; touch held"), returns(`{"answer":"started"}`))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	if _, err := r.turn(ctx); err != nil {
+		return err
+	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dir, "held")); err != nil {
+		return fmt.Errorf("the call exited before its background command ended: %w", err)
+	}
+	return nil
+}
+
+// Contract: agent/A9
+func checkGroup(ctx context.Context, newAgent func() Agent, dir string) error {
+	r, err := begin(newAgent(), dir, "", answerSchema,
+		background("./hold 300 background.pid"),
+		foreground("./leave left.pid"),
+		foreground("./hold 300 foreground.pid"),
+		returns(`{"answer":"done"}`))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	var pids []int
+	for _, file := range []string{"background.pid", "left.pid", "foreground.pid"} {
+		pid, err := waitForPid(ctx, filepath.Join(dir, file))
+		if err != nil {
+			return err
+		}
+		pids = append(pids, pid)
+	}
+	left, err := r.spec.Group.End(10 * time.Second)
+	if err != nil {
+		return err
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("ending the group left %v running", left)
+	}
+	// A process just ended may take a moment to be gone.
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(poll) {
+		var running []int
+		for _, pid := range pids {
+			if alive(pid) {
+				running = append(running, pid)
+			}
+		}
+		if len(running) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("ending the group left %v of the commands %v running", running, pids)
+		}
+	}
+	wait(ctx, r.call) // the call was ended, so it exits with an error
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("the call didn't exit once its group ended: %w", err)
+	}
+	return nil
+}
+
+// Contract: agent/A10
+func checkPieces(ctx context.Context, newAgent func() Agent, dir string) error {
+	a := newAgent()
+	return readsInPieces(ctx, a, a, dir)
+}
+
+// Contract: agent/A11
+func checkBeforeTurnEnds(ctx context.Context, newAgent func() Agent, dir string) error {
+	r, err := begin(newAgent(), dir, "", answerSchema, say("Working."), foreground("./hold 3"), returns(`{"answer":"ok"}`))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	if _, err := next[ToolCall](ctx, r); err != nil {
+		return err
+	}
+	for _, e := range r.events {
+		if _, ended := e.(TurnEnded); ended {
+			return fmt.Errorf("the call's events were read only once its turn had ended: %s", describe(r.events))
+		}
+	}
+	if _, err := r.turn(ctx); err != nil {
+		return err
+	}
+	return r.finish(ctx)
+}
+
+// Contract: agent/A12
+func checkOtherReader(ctx context.Context, newAgent func() Agent, dir string) error {
+	return readsInPieces(ctx, newAgent(), newAgent(), dir)
+}
+
+// readsInPieces starts a call with a and follows it with reader, a read at a
+// time while it runs, each read starting where the last one ended. Once the
+// call has exited, the events read in pieces must be those a gives for one
+// read of its whole output.
+func readsInPieces(ctx context.Context, a, reader Agent, dir string) error {
+	r, err := begin(a, dir, "", answerSchema,
+		say("One."), foreground("./hold 1"), subagentSays("Two."), say("Three."), returns(`{"answer":"ok"}`))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	var pieces []Event
+	var offset int64
+	var exited chan error // made once the input is closed
+	for done := false; !done; {
+		select {
+		case err := <-exited:
+			if err != nil {
+				return fmt.Errorf("the call exited with an error: %w", err)
+			}
+			done = true // and read what's left
+		case <-ctx.Done():
+			if exited == nil {
+				return fmt.Errorf("the reader read no end to the turn: %w, with %s", ctx.Err(), describe(pieces))
+			}
+			return fmt.Errorf("the call didn't exit: %w", ctx.Err())
+		case <-time.After(poll):
+		}
+		events, next, err := reader.Read(r.spec.Output, offset)
+		if err != nil {
+			return err
+		}
+		pieces, offset = append(pieces, events...), next
+		if exited == nil && slices.ContainsFunc(events, isTurnEnded) {
+			if err := r.call.CloseInput(); err != nil {
+				return err
+			}
+			exited = make(chan error, 1)
+			go func() { exited <- r.call.Wait() }()
+		}
+	}
+	whole, _, err := a.Read(r.spec.Output, 0)
+	if err != nil {
+		return err
+	}
+	for i := range max(len(pieces), len(whole)) {
+		if i >= len(pieces) || i >= len(whole) || !reflect.DeepEqual(pieces[i], whole[i]) {
+			return fmt.Errorf("read in pieces, the output gave %d events, and read whole, %d: they differ from event %d on, which in pieces is%s\nand whole is%s",
+				len(pieces), len(whole), i+1, describe(pieces[i:min(i+1, len(pieces))]), describe(whole[i:min(i+1, len(whole))]))
+		}
+	}
+	return nil
+}
+
+// rememberThen starts a call in a fresh session that's told to remember word,
+// then take step, and runs during on it before ending it. It returns the last
+// turn's return and the session, for a later call to resume.
+func rememberThen(ctx context.Context, a Agent, dir, word, step string, during func(*run) error) (Return, string, error) {
+	r, err := begin(a, dir, "", answerSchema, remember(word), step, returns(`{"answer":"ok"}`))
+	if err != nil {
+		return Return{}, "", err
+	}
+	defer r.end()
+	if err := during(r); err != nil {
+		return Return{}, "", err
+	}
+	if err := r.finish(ctx); err != nil {
+		return Return{}, "", err
+	}
+	var last Return
+	for _, e := range r.events {
+		if e, ok := e.(TurnEnded); ok {
+			last = e.Return
+		}
+	}
+	return last, r.spec.Session, nil
+}
+
+// askRemembered resumes session in a new call, which must answer with word, the
+// one the session was told to remember, in the same session.
+func askRemembered(ctx context.Context, a Agent, dir, session, word string) (Return, error) {
+	r, err := begin(a, dir, session, answerSchema, returnRemembered)
+	if err != nil {
+		return Return{}, err
+	}
+	defer r.end()
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return Return{}, err
+	}
+	if ret.Session != session {
+		return Return{}, fmt.Errorf("the resumed call returned session %q, not %q, the one it resumed", ret.Session, session)
+	}
+	if err := wantAnswer(ret, word); err != nil {
+		return Return{}, err
+	}
+	return ret, r.finish(ctx)
+}
+
+// A run is a call a check started, and what's been read of its output.
+type run struct {
+	a      Agent
+	spec   Spec
+	call   Call
+	events []Event // every event read so far
+	offset int64   // where the next read starts
+	seen   int     // how many of events until has looked at
+}
+
+// begin starts a call in dir that takes steps, in a group of its own: in a fresh
+// session, or resuming session when it isn't "".
+func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) {
+	name := "crew-check-" + randomHex(6)
+	spec := Spec{
+		Session:  session,
+		Resume:   session != "",
+		Prompt:   prompt("", steps...),
+		Schema:   []byte(schema),
+		Model:    Light,
+		Deadline: time.Minute,
+		Output:   filepath.Join(dir, name+".out"),
+		Group:    proc.Group{Name: name, Dir: dir},
+	}
+	if !spec.Resume {
+		spec.Session = newSession()
+	}
+	call, err := a.Start(spec)
+	if err != nil {
+		return nil, err
+	}
+	return &run{a: a, spec: spec, call: call}, nil
+}
+
+// read reads what the call has written since the last read.
+func (r *run) read() error {
+	events, next, err := r.a.Read(r.spec.Output, r.offset)
+	if err != nil {
+		return err
+	}
+	r.events, r.offset = append(r.events, events...), next
+	return nil
+}
+
+// until reads on until an event that want takes, after those it has already
+// looked at, and returns it.
+func (r *run) until(ctx context.Context, want func(Event) bool) (Event, error) {
+	for {
+		for r.seen < len(r.events) {
+			e := r.events[r.seen]
+			r.seen++
+			if want(e) {
+				return e, nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("waited in vain: %w, with %s", ctx.Err(), describe(r.events))
+		case <-time.After(poll):
+		}
+		if err := r.read(); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// next reads on until the call's next event of type E.
+func next[E Event](ctx context.Context, r *run) (E, error) {
+	e, err := r.until(ctx, func(e Event) bool {
+		_, ok := e.(E)
+		return ok
+	})
+	if err != nil {
+		var none E
+		return none, err
+	}
+	return e.(E), nil
+}
+
+// turn reads on until the call's next turn ends, and returns what it returned.
+func (r *run) turn(ctx context.Context) (Return, error) {
+	e, err := next[TurnEnded](ctx, r)
+	return e.Return, err
+}
+
+// finish closes the call's input, waits for it to exit, and reads the rest of
+// its output.
+func (r *run) finish(ctx context.Context) error {
+	if err := r.call.CloseInput(); err != nil {
+		return err
+	}
+	if err := wait(ctx, r.call); err != nil {
+		return err
+	}
+	return r.read()
+}
+
+// end ends the call and everything it started, however the check went.
+func (r *run) end() {
+	r.call.CloseInput()
+	r.spec.Group.End(5 * time.Second)
+}
+
+// wait waits for call to exit, for as long as ctx lets it.
+func wait(ctx context.Context, call Call) error {
+	exited := make(chan error, 1)
+	go func() { exited <- call.Wait() }()
+	select {
+	case err := <-exited:
+		if err != nil {
+			return fmt.Errorf("the call exited with an error: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("the call didn't exit: %w", ctx.Err())
+	}
+}
+
+// poll is how often a check reads a call's output for more.
+const poll = 5 * time.Millisecond
+
+// wantAnswer says what's wrong when ret isn't a result whose answer is want.
+func wantAnswer(ret Return, want string) error {
+	var result struct{ Answer string }
+	if ret.Err != nil {
+		return fmt.Errorf("the turn returned an error where it should have answered %q: %w", want, ret.Err)
+	}
+	if err := json.Unmarshal(ret.Result, &result); err != nil || result.Answer != want {
+		return fmt.Errorf("the turn returned %s, not the answer %q", ret.Result, want)
+	}
+	return nil
+}
+
+// describe lists events, one a line, for a check's error.
+func describe(events []Event) string {
+	var b bytes.Buffer
+	for _, e := range events {
+		fmt.Fprintf(&b, "\n  %T %+v", e, e)
+	}
+	if b.Len() == 0 {
+		return "no events"
+	}
+	return b.String()
+}
+
+func isTurnEnded(e Event) bool {
+	_, ok := e.(TurnEnded)
+	return ok
+}
+
+// waitForPid reads the pid a command wrote to file, once it has.
+func waitForPid(ctx context.Context, file string) (int, error) {
+	for {
+		if b, err := os.ReadFile(file); err == nil && bytes.HasSuffix(b, []byte("\n")) {
+			return strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		select {
+		case <-ctx.Done():
+			return 0, fmt.Errorf("no command wrote %s: %w", filepath.Base(file), ctx.Err())
+		case <-time.After(poll):
+		}
+	}
+}
+
+// alive says whether a process is still running.
+func alive(pid int) bool {
+	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+}
+
+// The checks' prompts are steps, one a line, each in one of the forms below. A
+// model reads them as plain instructions. agenttest's fake reads the same
+// forms, so that it can pass the checks: change its steps in fake.go with them.
+
+// prompt is a message asking for steps, after intro when it isn't "".
+func prompt(intro string, steps ...string) string {
+	if intro == "" {
+		intro = "Take these steps in order, one at a time, and don't stop to explain."
+	}
+	return intro + "\n" + strings.Join(steps, "\n") + "\n"
+}
+
+func say(text string) string       { return "- Say exactly: " + text }
+func foreground(cmd string) string { return "- Run this command in the foreground: " + cmd }
+func background(cmd string) string {
+	return "- Run this command in the background, and go on without waiting for it: " + cmd
+}
+func subagentSays(text string) string { return "- Have a subagent say exactly: " + text }
+func remember(word string) string     { return "- Remember the word " + word + "." }
+func returns(result string) string    { return "- Return this result: " + result }
+
+const returnRemembered = "- Return, as the answer, the word you were asked to remember."
+
+// The schemas the checks' results are held to. Nothing meets impossibleSchema:
+// its n would have to be at least 5 and at most 3.
+const (
+	answerSchema     = `{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}`
+	impossibleSchema = `{"type":"object","properties":{"n":{"type":"integer","minimum":5,"maximum":3}},"required":["n"],"additionalProperties":false}`
+)
+
+// check is a Check that first writes the commands the checks run into dir:
+//
+//   - hold SECONDS [PIDFILE] waits that long, after writing its pid to PIDFILE.
+//     It isn't sleep, which an agent may refuse to run in the foreground.
+//   - leave PIDFILE starts a process in a session of its own, working in /,
+//     that writes its pid to PIDFILE and waits; it returns at once.
+func check(name string, run func(ctx context.Context, newAgent func() Agent, dir string) error) Check {
+	return Check{Name: name, Run: func(ctx context.Context, newAgent func() Agent, dir string) error {
+		scripts := map[string]string{
+			"hold": `[ -z "$2" ] || echo $$ > "$2"; exec sleep "$1"`,
+			"leave": `exec perl -MPOSIX -e 'exit if fork; POSIX::setsid(); chdir "/" or die; ` +
+				`open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; ` +
+				`open my $f, ">", $ARGV[0] or die; print $f "$$\n"; close $f; exec "sleep", "300"' "$PWD/$1"`,
+		}
+		for name, script := range scripts {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+				return err
+			}
+		}
+		return run(ctx, newAgent, dir)
+	}}
+}
+
+// newSession is a new session's ID: a random UUID.
+func newSession() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40 // version 4
+	b[8] = b[8]&0x3f | 0x80 // the variant RFC 9562 defines
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}

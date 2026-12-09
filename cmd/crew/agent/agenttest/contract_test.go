@@ -1,0 +1,225 @@
+package agenttest_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+)
+
+func TestFakeKeepsTheContract(t *testing.T) {
+	requireGroups(t)
+	for _, check := range agent.Contract {
+		t.Run(check.Name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if err := check.Run(ctx, newFake, t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Each check fails against the fake with the promise it checks broken.
+func TestEachCheckFailsWhenItsPromiseIsBroken(t *testing.T) {
+	requireGroups(t)
+	breaks := brokenFakes(t)
+	if len(breaks) != len(agent.Contract) {
+		t.Fatalf("there are %d broken fakes for %d checks", len(breaks), len(agent.Contract))
+	}
+	for i, check := range agent.Contract {
+		t.Run(check.Name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := check.Run(ctx, breaks[i], t.TempDir()); err == nil {
+				t.Fatal("the check passed a fake that breaks its promise")
+			} else {
+				t.Log(err)
+			}
+		})
+	}
+}
+
+func newFake() agent.Agent { return agenttest.New() }
+
+// brokenFakes makes, for each check in the Contract and in its order, fakes
+// that break the check's promise.
+func brokenFakes(t *testing.T) []func() agent.Agent {
+	breaking := func(b broken) func() agent.Agent {
+		return func() agent.Agent { b.Fake = agenttest.New(); return &b }
+	}
+	return []func() agent.Agent{
+		breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+			if e, ok := e.(agent.TurnEnded); ok {
+				e.Return.Session = "another"
+				return e
+			}
+			return e
+		})}),
+		breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+			if e, ok := e.(agent.TurnEnded); ok && errors.Is(e.Return.Err, agent.ErrNoResult) {
+				e.Return.Err, e.Return.Result = nil, []byte(`{"n":4}`)
+				return e
+			}
+			return e
+		})}),
+		breaking(broken{start: func(spec agent.Spec) agent.Spec {
+			if spec.Resume {
+				spec.Resume, spec.Session = false, "a-session-of-its-own"
+			}
+			return spec
+		}}),
+		breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+			if e, ok := e.(agent.Said); ok && e.Agent != "" {
+				return nil
+			}
+			return e
+		})}),
+		breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+			if _, ok := e.(agent.Taken); ok {
+				return nil
+			}
+			return e
+		})}),
+		breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
+			return brokenCall{Call: c, interrupt: func() error { return nil }}
+		}}),
+		breaking(broken{call: func(c agent.Call, spec agent.Spec) agent.Call {
+			return brokenCall{Call: c, closeInput: func() error {
+				_, err := spec.Group.End(time.Second)
+				return err
+			}}
+		}}),
+		breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
+			return brokenCall{Call: c, wait: func() error { return nil }}
+		}}),
+		breaking(broken{start: func(spec agent.Spec) agent.Spec {
+			spec.Group.Name += "-elsewhere"
+			t.Cleanup(func() { spec.Group.End(time.Second) })
+			return spec
+		}}),
+		breaking(broken{read: func(f *agenttest.Fake, output string, _ int64) ([]agent.Event, int64, error) {
+			return f.Read(output, 0)
+		}}),
+		breaking(broken{read: func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
+			events, next, err := f.Read(output, offset)
+			for _, e := range events {
+				if _, ok := e.(agent.TurnEnded); ok {
+					return events, next, err
+				}
+			}
+			return nil, offset, err
+		}}),
+		func() agent.Agent { return &forgetful{Fake: agenttest.New(), started: map[string]bool{}} },
+	}
+}
+
+// A broken fake changes what it starts from, the calls it starts, or what it
+// reads.
+type broken struct {
+	*agenttest.Fake
+	start func(agent.Spec) agent.Spec
+	call  func(agent.Call, agent.Spec) agent.Call
+	read  func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error)
+}
+
+func (b *broken) Start(spec agent.Spec) (agent.Call, error) {
+	if b.start != nil {
+		spec = b.start(spec)
+	}
+	c, err := b.Fake.Start(spec)
+	if err == nil && b.call != nil {
+		c = b.call(c, spec)
+	}
+	return c, err
+}
+
+func (b *broken) Read(output string, offset int64) ([]agent.Event, int64, error) {
+	if b.read != nil {
+		return b.read(b.Fake, output, offset)
+	}
+	return b.Fake.Read(output, offset)
+}
+
+// eachEvent reads as the fake does, then changes each event, or drops it when
+// change returns nil.
+func eachEvent(change func(agent.Event) agent.Event) func(*agenttest.Fake, string, int64) ([]agent.Event, int64, error) {
+	return func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
+		events, next, err := f.Read(output, offset)
+		var changed []agent.Event
+		for _, e := range events {
+			if e = change(e); e != nil {
+				changed = append(changed, e)
+			}
+		}
+		return changed, next, err
+	}
+}
+
+type brokenCall struct {
+	agent.Call
+	interrupt, closeInput, wait func() error
+}
+
+func (c brokenCall) Interrupt() error  { return or(c.interrupt, c.Call.Interrupt)() }
+func (c brokenCall) CloseInput() error { return or(c.closeInput, c.Call.CloseInput)() }
+func (c brokenCall) Wait() error       { return or(c.wait, c.Call.Wait)() }
+
+func or(f, otherwise func() error) func() error {
+	if f != nil {
+		return f
+	}
+	return otherwise
+}
+
+// forgetful reads only the calls it started itself, as an agent that kept what
+// a call did in memory would.
+type forgetful struct {
+	*agenttest.Fake
+	mu      sync.Mutex
+	started map[string]bool
+}
+
+func (f *forgetful) Start(spec agent.Spec) (agent.Call, error) {
+	f.mu.Lock()
+	f.started[spec.Output] = true
+	f.mu.Unlock()
+	return f.Fake.Start(spec)
+}
+
+func (f *forgetful) Read(output string, offset int64) ([]agent.Event, int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.started[output] {
+		return nil, offset, nil
+	}
+	return f.Fake.Read(output, offset)
+}
+
+var groups struct {
+	once sync.Once
+	err  error
+	out  []byte
+}
+
+// requireGroups skips the test where proc can't make a group: on Linux, where
+// the user's systemd can't be reached.
+func requireGroups(t *testing.T) {
+	t.Helper()
+	groups.once.Do(func() {
+		probe := proc.Group{Name: "crew-agenttest-probe-" + strconv.Itoa(os.Getpid()), Dir: os.TempDir()}
+		groups.out, groups.err = probe.Command("true").CombinedOutput()
+	})
+	if groups.err != nil {
+		t.Skipf("this machine can't make a process group: %v: %s", groups.err, groups.out)
+	}
+}
