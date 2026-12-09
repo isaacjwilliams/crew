@@ -61,9 +61,9 @@ func TestDispatchHoldsATaskBackUntilItsDependencyInAnotherProjectMerges(t *testi
 	}
 }
 
-// stackedOnTask writes testCrew's task, in a goal that's running, and a ready
-// child stacked on it, 002-child. The task's branch is on origin from the start.
-// The task has been through each status given, in turn.
+// stackedOnTask writes a parent, testCrew's task, and a ready child stacked on
+// it, 002-child, in a goal that's running. The parent's branch is on origin from
+// the start, and the parent has been through each status given, in turn.
 func stackedOnTask(t *testing.T, f testCrew, history ...Status) (child Task) {
 	t.Helper()
 	writeFile(t, f.Crew, "---\nid: 001-g\nstatus: running\n---\n# g\n\n## Log\n", "projects", "p", "goals", "001-g.md")

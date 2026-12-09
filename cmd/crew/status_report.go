@@ -744,7 +744,7 @@ func (s *statusView) hasUnfinishedSpike(t Task) bool {
 	return false
 }
 
-// waits: the task waits on other tasks, or on a dependency it can't name.
+// waits: the task waits on other tasks, or crew can't tell whether it does.
 func (s *statusView) waits(t Task) bool {
 	deps, err := s.deps.waitsOn(t)
 	return err != nil || len(deps) > 0
@@ -999,8 +999,8 @@ func (d *dependencies) waitsOn(t Task) ([]pendingDep, error) {
 // next are the tasks t waits on next. It leaves out one that another of them
 // waits for too, since that one has to go first. An abandoned task is always
 // named, since it will never be delivered, and so are tasks that wait for each
-// other in a loop, since none of them goes first. The error is waitsOn's,
-// returned with what it found.
+// other in a loop, since none of them goes first. It's empty only when t waits
+// on nothing. The error is waitsOn's, returned with what it found.
 func (d *dependencies) next(t Task) ([]pendingDep, error) {
 	deps, err := d.waitsOn(t)
 	waits := map[string]map[string]bool{} // a dependency's file → what it waits for
@@ -1062,11 +1062,11 @@ func afterNote(t Task, deps []pendingDep) wording {
 // any abandoned one, which will never merge.
 func after(t Task, deps []pendingDep) string {
 	var all, abandoned []string
-	var handOver string
+	var handOver string // there's one at most: the stack parent's
 	for _, d := range deps {
 		n := namedFrom(t, d.Task, taskNumber(d.Task))
 		switch {
-		case d.handOver:
+		case d.untilHandOver:
 			n += "'s hand-over"
 			handOver = n
 		case d.Status() == Abandoned:
@@ -1080,7 +1080,7 @@ func after(t Task, deps []pendingDep) string {
 	}
 	note := fmt.Sprintf("after %d tasks", len(deps))
 	if handOver != "" {
-		note += ", with " + handOver
+		note += ", including " + handOver
 	}
 	if len(abandoned) > 0 {
 		note += ", " + strings.Join(abandoned, ", ") + " abandoned"

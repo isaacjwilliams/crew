@@ -492,7 +492,7 @@ func (c *Crew) dispatchReady(scope string, news *tickNews) {
 			continue
 		}
 		project := taskProjectDir(t)
-		// What stops crew reading the dependencies is crew dispatch's to report.
+		// If crew can't read the dependencies, crew dispatch runs and reports why.
 		// Read afresh for each task: a dependency may have merged while tick
 		// dispatched the one before.
 		if next, err := newDependencies(c, idx).next(t); err == nil && len(next) > 0 {

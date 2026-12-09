@@ -214,7 +214,7 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 	}
 	if len(deps) > 0 {
 		d := deps[0]
-		if d.handOver {
+		if d.untilHandOver {
 			return notYet("%s is stacked on %s, which is '%s' and hasn't handed over yet; leaving %s ready", t.ID(), d.ID(), d.Status(), t.ID())
 		}
 		return notYet("%s depends on %s, which is '%s' (must be merged or done)", t.ID(), namedFrom(t, d.Task, d.ID()), d.Status())
@@ -245,9 +245,9 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 // pendingDep is a task that another one waits on before it can be dispatched.
 type pendingDep struct {
 	Task
-	// handOver: only its first hand-over is waited for, as for a stack parent.
-	// Otherwise it has to be delivered (merged, or for a spike, done).
-	handOver bool
+	// untilHandOver: only its first hand-over is waited for, as for a stack
+	// parent. Otherwise it has to be delivered (merged, or for a spike, done).
+	untilHandOver bool
 }
 
 // pendingDeps are the tasks this one waits on: its stack parent (liveParent, the
@@ -271,7 +271,7 @@ func (c *Crew) pendingDeps(idx Branches, t Task) ([]pendingDep, error) {
 			return nil, fail("can't tell whether %s has handed over: %v", parent.ID(), err)
 		}
 		if !handedOver {
-			deps = append(deps, pendingDep{Task: parent, handOver: true})
+			deps = append(deps, pendingDep{Task: parent, untilHandOver: true})
 		}
 	}
 	for _, dep := range dependencyNames(t.Get("depends_on")) {

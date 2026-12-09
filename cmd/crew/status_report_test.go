@@ -661,6 +661,17 @@ func TestGoalAfterNoteAlwaysNamesAnAbandonedTask(t *testing.T) {
 	}
 }
 
+func TestGoalAfterNoteStillNamesTheHandOverWhenItCountsTheTasks(t *testing.T) {
+	g := goalReportOf(goalLedger(t,
+		"001-parent working branch: bp",
+		"002-a working", "003-b working", "004-c working", "005-d working",
+		"006-child ready base: bp; depends_on: 002, 003, 004, 005",
+	))
+	if got, want := afterOnRow(t, g, "006-child"), "after 5 tasks, including 001's hand-over"; got != want {
+		t.Errorf("006-child's note = %q, want %q", got, want)
+	}
+}
+
 func TestGoalAfterNoteLeavesOutWhatItWaitsOnThroughATaskItDoesntName(t *testing.T) {
 	g := goalReportOf(goalLedger(t,
 		"w working",
