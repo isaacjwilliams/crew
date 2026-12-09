@@ -58,12 +58,9 @@ func (f testCrew) wantNote(t *testing.T, task Task, when, want, not string) {
 
 // A restack whose push git refuses every time goes to a session on the 10th
 // tick after the first refusal, counting the ticks whose busy worker held
-// the push back, and the session is told what git said. crew status says the
-// restack is stuck from the first refusal until a push goes through, and the
-// session's push that does starts the count afresh.
+// the push back, and the session is told what git said.
 func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing.T) {
-	f, task := refusedOnEveryPush(t)
-	f.wantNote(t, task, "after the first refusal", stuck, "")
+	f, _ := refusedOnEveryPush(t)
 	for n := 1; n <= 9; n++ {
 		if n%3 == 0 {
 			f.workers("working", true)
@@ -73,7 +70,6 @@ func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing
 		f.tick(t)
 	}
 	f.wantSessions(t, "by the 9th tick", 0)
-	f.wantNote(t, task, "by the 9th tick", stuck, "")
 
 	f.workers("done", false)
 	f.tick(t)
@@ -83,11 +79,24 @@ func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing
 			t.Errorf("the session's prompt is\n%s\nwant it to say %q", prompt, want)
 		}
 	}
-	f.wantNote(t, task, "after the session started", stuck, "")
-
 	f.tick(t)
 	f.wantSessions(t, "on the 11th tick", 1)
-	// The session settles the hook, and restacks as its prompt says.
+}
+
+// sessionGetsTheRefusedRestack runs the ticks that send refusedOnEveryPush's
+// restack to a session.
+func (f testCrew) sessionGetsTheRefusedRestack(t *testing.T) {
+	t.Helper()
+	for range refusedPushTicks {
+		f.tick(t)
+	}
+	f.wantSessions(t, "on the 10th tick", 1)
+}
+
+// sessionPushes has the session settle the hook refusedOnEveryPush set, make
+// the restack its prompt gives, push it and hand the task over.
+func (f testCrew) sessionPushes(t *testing.T, task Task) {
+	t.Helper()
 	gitHook(t, f.repo, "pre-push", "exit 0")
 	wt := gitRepo{t, f.worktree()}
 	lease := wt.git("rev-parse", "origin/"+testBranch)
@@ -100,15 +109,31 @@ func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing
 		t.Fatal(err)
 	}
 	f.workers("done", false)
+}
 
-	// The session's push ends the run: once the parent moves again, crew
-	// status says only that the restack is due, and the next refusal starts
-	// a fresh count of 10 ticks.
+// crew status says a restack is stuck from the first refusal, through the
+// session that gets it, until a push goes through: once the session's push
+// has, and the parent moves again, the restack is only due.
+func TestCrewStatusSaysARestackIsStuckUntilAPushGoesThrough(t *testing.T) {
+	f, task := refusedOnEveryPush(t)
+	f.wantNote(t, task, "after the first refusal", stuck, "")
+	f.sessionGetsTheRefusedRestack(t)
+	f.wantNote(t, task, "after the session started", stuck, "")
+	f.sessionPushes(t, task)
 	parentMoves[0].move(t, f)
 	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
 	f.wantNote(t, task, "once the session pushed and the parent moved again", "needs restack: "+parentTask+" moved", "stuck")
+}
+
+// A session's push ends a run of refusals: the next refusal starts a fresh
+// count of 10 ticks.
+func TestASessionsPushStartsAFreshCountOfRefusedTicks(t *testing.T) {
+	f, task := refusedOnEveryPush(t)
+	f.sessionGetsTheRefusedRestack(t)
+	f.sessionPushes(t, task)
+	parentMoves[0].move(t, f)
 	gitHook(t, f.repo, "pre-push", "echo 'pre-push: the build is broken' >&2; exit 1")
-	for range 10 {
+	for range refusedPushTicks {
 		f.tick(t)
 	}
 	f.wantSessions(t, "by the 9th tick after a refusal that followed the session's push", 1)
