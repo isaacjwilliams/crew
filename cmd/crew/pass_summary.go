@@ -89,8 +89,10 @@ func (p reviewPass) opening() string {
 
 // who says who reviewed, in a sentence or more: "Each was by a Claude reviewer
 // and Codex.", then "They answered each other's findings in review 2." when
-// they did, and "Codex didn't report in review 3, so the Claude reviewer did
-// that one alone." for a review one did alone.
+// they did, "Codex didn't report in review 3, so the Claude reviewer did
+// that one alone." for a review one did alone, and "No reviewer reported in
+// review 1." for one before the last that nobody did: the ending tells of the
+// last.
 func (p reviewPass) who() []string {
 	var out []string
 	switch withCodex := p.numbers(func(r AutomatedReview) bool { return slices.Contains(r.Reviewers, reviewerCodex) }); len(withCodex) {
@@ -114,6 +116,9 @@ func (p reviewPass) who() []string {
 		}
 		out = append(out, fmt.Sprintf("%s didn't report%s, so %s did %s alone.",
 			pair.failedName, p.in(alone, "in any of them"), pair.otherName, p.those(alone)))
+	}
+	if silent := p.numbers(func(r AutomatedReview) bool { return r.noneReported() && r.Number != p.last().Number }); len(silent) > 0 {
+		out = append(out, "No reviewer reported in "+reviewList(silent)+".")
 	}
 	return out
 }
@@ -203,7 +208,7 @@ func (p reviewPass) improvements() string {
 
 // noneReported: no reviewer reported in any of the PR's reviews.
 func (p reviewPass) noneReported() bool {
-	return !slices.ContainsFunc(slices.Concat(p.before, p.reviews), func(r AutomatedReview) bool { return len(r.Failed) < len(r.Reviewers) })
+	return !slices.ContainsFunc(slices.Concat(p.before, p.reviews), func(r AutomatedReview) bool { return !r.noneReported() })
 }
 
 // A summarySection is a heading of a summary and its findings' lines.

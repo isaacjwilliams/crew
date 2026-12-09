@@ -80,6 +80,10 @@ func TestPassSummary(t *testing.T) {
 		{"none could finish", 1, func(b *summaryRecords) {
 			b.review(failing(wholePR(1, claude, codex), claude, codex))
 		}, top + "1 automated review ran before this PR was ready for you. It was by a Claude reviewer and Codex. It read the whole PR. None could finish, so this PR hasn't had an automated review.\n"},
+		{"no reviewer reported in an earlier review", 1, func(b *summaryRecords) {
+			b.review(failing(wholePR(1, claude, codex), claude, codex))
+			b.review(wholePR(2, claude, codex))
+		}, top + "2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer and Codex. No reviewer reported in review 1. Each read the whole PR. The last came back clean.\n"},
 		{"the last couldn't finish", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude), fixed(SeverityMustFix, "a nil map"))
 			b.review(failing(sinceLast(2, claude), claude))

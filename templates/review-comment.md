@@ -25,6 +25,8 @@
      - for a reviewer that didn't report in some review, add "Codex didn't report in review 2, so the
        Claude reviewer did that one alone." or "The Claude reviewer didn't report in review 2, so Codex
        did that one alone." (name each review; "in any of them" when it never reported)
+     - for a review before the last that no reviewer reported in, add "No reviewer reported in
+       review 1." (name each review; the line on how the last ended tells of the last)
      The next says what they read. The PR's first review reads all of it. Each later one reads only
      the commits since the last finished review (one the Claude reviewer reported in), or the whole
      PR again when it can't (after a rebase, say).

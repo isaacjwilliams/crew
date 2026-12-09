@@ -198,6 +198,9 @@ func (r AutomatedReview) reported(reviewer string) bool {
 	return slices.Contains(r.Reviewers, reviewer) && !r.failed(reviewer)
 }
 
+// noneReported: no reviewer that ran the review reported.
+func (r AutomatedReview) noneReported() bool { return len(r.Failed) == len(r.Reviewers) }
+
 // A finding of an automated review: its number in the review, the severity the
 // review agreed on and the labels on it, then what the worker did about it. It
 // is also the payload of a finding record, which holds what the review agreed
