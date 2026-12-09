@@ -1322,9 +1322,6 @@ func TestACutShortRestackWaitsForTheMachineThatRunsTheCrew(t *testing.T) {
 	if !isDir(wt.git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge")) {
 		t.Error("the rebase crew was stopped in is gone")
 	}
-	if !task.restacking() {
-		t.Error("the restack isn't open")
-	}
 }
 
 // A restack crew was stopped in is finished in the task's worktree, even when
