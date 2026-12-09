@@ -80,7 +80,7 @@ func (e *RestackEnded) lines(r Record) []string {
 }
 
 // RestackTick, a restack_tick record, is a run of crew tick that passed while
-// the task's restack is stuck on a refused push (stuckRestack), whether that
+// a refused push holds up the task's restack (refusedRestack), whether that
 // tick tried the push again or not. crew restack --tick writes it.
 type RestackTick struct{}
 

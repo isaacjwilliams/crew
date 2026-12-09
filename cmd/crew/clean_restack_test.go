@@ -1162,17 +1162,20 @@ func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing
 }
 
 // crew tick runs crew restack --tick for a task crew was stopped in a restack
-// of, or whose restack, still due, a refused push holds up.
+// of, or whose restack, still due, a refused push onto the commit its branch
+// belongs on now holds up.
 func TestRestackTickDue(t *testing.T) {
 	for _, c := range []struct {
 		name          string
 		parentMoves   bool
 		open, refused bool
+		ontoTarget    bool // the restack crew pushed is onto the parent's tip now
 		want          bool
 	}{
 		{name: "a restack due, none tried", parentMoves: true},
 		{name: "a restack crew was stopped in", open: true, want: true},
-		{name: "a refused push of a restack still due", parentMoves: true, refused: true, want: true},
+		{name: "a refused push of a restack still due", parentMoves: true, refused: true, ontoTarget: true, want: true},
+		{name: "a refused push onto a commit the parent has since moved from", parentMoves: true, refused: true},
 		{name: "a refused push of a restack no longer due", refused: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1183,7 +1186,11 @@ func TestRestackTickDue(t *testing.T) {
 			}
 			if c.open || c.refused {
 				head := gitRepo{t, f.repo}.git("rev-parse", testBranch)
-				push, err := addRestackRecord(task, &Restack{Reason: "r", Branch: testBranch, From: head, Base: parentBranch, Cut: head, Onto: head, NewBase: parentBranch, Commit: head})
+				onto := head
+				if c.ontoTarget {
+					onto = gitRepo{t, f.repo}.git("rev-parse", "origin/"+parentBranch)
+				}
+				push, err := addRestackRecord(task, &Restack{Reason: "r", Branch: testBranch, From: head, Base: parentBranch, Cut: head, Onto: onto, NewBase: parentBranch, Commit: head})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -306,7 +306,7 @@ type statusReads struct {
 // branchRead is what git said of a task's branches: why it needs a restack, and
 // why its PR needs a retarget, when it does. Git's answer holds only for the
 // place in its stack the task had when git was asked. Refused is why git
-// refused crew's push of the restack, when that holds it up (stuckRestack).
+// refused crew's push of the restack, when that holds it up (refusedRestack).
 type branchRead struct {
 	restack, retarget, refused string
 	on                         stackPlace
@@ -359,9 +359,10 @@ func (c *Crew) readBranches(projects []string) branchReads {
 			if repo != "" {
 				b.restack, b.retarget = idx.restackReason(t, repo), idx.retargetReason(t, repo)
 			}
-			// Records crew can't read say nothing of a refused push.
-			if records, _ := t.Records(); b.restack != "" {
-				if run, stuck := stuckRestack(records, idx.restackTarget(t, repo)); stuck {
+			if b.restack != "" {
+				// Records crew can't read say nothing of a refused push.
+				records, _ := t.Records()
+				if run, refused := idx.refusedRestack(t, repo, records); refused {
 					b.refused = refusal(run.said)
 				}
 			}

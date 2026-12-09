@@ -119,13 +119,13 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	c.commit("restack " + p.Name + "/" + t.ID())
 	if recorded && retargetTo != "" && t.PR() != "" {
 		c.unlock()
-		err := p.retargetPR(t.PR(), retargetTo)
+		retargetErr := p.retargetPR(t.PR(), retargetTo)
 		if err := c.lock(); err != nil {
 			return "", fail("restacked %s, but couldn't record its PR's retarget: %v. crew tick makes it again", t.ID(), err)
 		}
 		switch {
-		case err != nil:
-			warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), retargetTo, err)
+		case retargetErr != nil:
+			warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), retargetTo, retargetErr)
 		// Record nothing of a task that moved on while GitHub answered.
 		case t.Status() == PROpen && t.Base() == retargetTo:
 			t.Set("retarget_sent", retargetTo)
@@ -190,12 +190,10 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 		return notYet("crew was stopped in %s's restack, and can't fetch to see whether origin has it", t.ID())
 	}
 	pushed := gitOK(p.Repo(), "merge-base", "--is-ancestor", rs.Commit, "refs/remotes/origin/"+rs.Branch)
-	if wt := t.Worktree(); !pushed {
-		// The branch moves only once origin has the push, so it's still where
-		// it was. A worktree off it otherwise goes to a session (cleanRestack).
-		if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head == "" {
-			switchTo(wt, "refs/heads/"+rs.Branch, rs.From, rs.Branch)
-		}
+	// The branch moves only once origin has the push, so it's still where it
+	// was. A worktree off it otherwise goes to a session (cleanRestack).
+	if head, _ := git(t.Worktree(), "symbolic-ref", "--quiet", "HEAD"); !pushed && head == "" {
+		switchTo(t.Worktree(), "refs/heads/"+rs.Branch, rs.From, rs.Branch)
 	}
 	if err := c.lock(); err != nil {
 		return err
@@ -212,28 +210,36 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 	return nil
 }
 
+// refusedRestack is the run of refused pushes that holds up t's restack: one
+// onto the commit its branch belongs on now, while the restack is still due.
+func (idx Branches) refusedRestack(t Task, repo string, records []Record) (refusedPush, bool) {
+	if idx.restackReason(t, repo) == "" {
+		return refusedPush{}, false
+	}
+	return stuckRestack(records, idx.restackTarget(t, repo))
+}
+
 // restackTickDue is whether crew tick runs crew restack --tick for t: crew
-// was stopped in a restack of it, or a refused push holds up a restack that's
-// still due. Records crew can't read hold neither.
+// was stopped in a restack of it, or a refused push holds it up. Records crew
+// can't read hold neither.
 func (idx Branches) restackTickDue(t Task, repo string) bool {
 	records, _ := t.Records()
 	if _, open := openRestack(records); open {
 		return true
 	}
-	_, refused := refusedPushes(records)
-	return refused && idx.restackReason(t, repo) != ""
+	_, refused := idx.refusedRestack(t, repo, records)
+	return refused
 }
 
-// countRefusedTick records a tick that passed while t's restack is stuck on a
-// refused push, until crew sends a session the restack, after
+// countRefusedTick records a tick that passed while a refused push holds up
+// t's restack, until crew sends a session the restack, after
 // refusedPushTicks of them.
 func (c *Crew) countRefusedTick(p *Project, idx Branches, t Task) error {
 	records, err := t.Records()
 	if err != nil {
 		return err
 	}
-	target := idx.restackTarget(t, p.Repo())
-	if _, stuck := stuckRestack(records, target); !stuck || idx.restackReason(t, p.Repo()) == "" || t.Get("restack_sent") == target {
+	if run, refused := idx.refusedRestack(t, p.Repo(), records); !refused || t.Get("restack_sent") == run.onto {
 		return nil
 	}
 	if err := c.lock(); err != nil {
