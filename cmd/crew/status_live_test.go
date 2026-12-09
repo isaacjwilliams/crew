@@ -629,8 +629,8 @@ const longHandle = "017-move-the-counts-out-of-the-trees-of-tasks"
 
 // crowdedReport is the varied report with each kind of line, and with what
 // makes a line long: a project heading that's paused and full, a read-only
-// line, more PRs to review than a screen is wide, a 45-character handle, a long
-// goal title, a status and a worker state the live view shortens, a PR with CI
+// line, more PRs awaiting review than a screen is wide, a 45-character handle, a
+// long goal title, a status and a worker state the live view shortens, a PR with CI
 // and conflict signs, and notes longer than the screen.
 func crowdedReport(t *testing.T) statusReport {
 	c := fullStatusLedger(t)
@@ -670,7 +670,7 @@ func TestLiveStatusDrawsEveryLineOnOneScreenLine(t *testing.T) {
 		if !m.inColumns {
 			t.Fatalf("at width %d, the rows are cards", width)
 		}
-		for _, holds := range []string{"paused", "workers full", longHandle, "goal 002-a-goal-whose-title", "feedback", "idle, 1 bg task", "CI✗ ↯", "to review in p", "q79"} {
+		for _, holds := range []string{"paused", "workers full", longHandle, "goal 002-a-goal-whose-title", "feedback", "idle, 1 bg task", "CI✗ ↯", "awaiting review in p", "q79"} {
 			if !slices.ContainsFunc(m.shown, func(l shownLine) bool { return strings.Contains(l.head+" "+showsLive(l.statusLine), holds) }) {
 				t.Fatalf("the report has no line with %q", holds)
 			}
@@ -957,7 +957,7 @@ func TestLiveStatusGivesEachKindOfLineALookOfItsOwn(t *testing.T) {
 // Group labels, and the lines that count drafts, open proposals, workers
 // running or the tasks a group leaves out, are faint. No other line shows a
 // faint cell: not a task, a goal or a project heading, not what waits on the
-// user (PRs to review, memory suggestions), and not a warning (read-only,
+// user (PRs awaiting review, memory suggestions), and not a warning (read-only,
 // paused, workers full, a count crew can't make). With colour and at the ASCII
 // profile.
 func TestLiveStatusQuietensOnlyTheQuietLines(t *testing.T) {
@@ -966,7 +966,7 @@ func TestLiveStatusQuietensOnlyTheQuietLines(t *testing.T) {
 	p := &warnings.Projects[slices.IndexFunc(warnings.Projects, func(p projectReport) bool { return p.Name == "p" })]
 	p.Waiting.MemoryUnread = errors.New("p's ledger isn't migrated")
 	quiet := []string{"workers running: 1/3", "1 draft(s)", "open proposals in p", "… ("}
-	loud := []string{"to review in p", "memory suggestions in p: 1", "memory suggestions in p: can't count them", "read-only", "workers running: 1/3: full, nothing dispatches", "p  paused"}
+	loud := []string{"awaiting review in p", "memory suggestions in p: 1", "memory suggestions in p: can't count them", "read-only", "workers running: 1/3: full, nothing dispatches", "p  paused"}
 	for _, ascii := range []bool{false, true} {
 		seen := map[string]bool{}
 		for _, r := range []statusReport{crowdedReport(t), warnings} {
@@ -1366,7 +1366,7 @@ func TestLiveStatusLinesUpItsColumns(t *testing.T) {
 	}
 }
 
-// Under --all, the live view shows the counts of PRs to review, memory
+// Under --all, the live view shows the counts of PRs awaiting review, memory
 // suggestions and open proposals above every project, outside the tree of
 // tasks, each naming its project.
 func TestLiveStatusCountsEachProjectAboveTheProjects(t *testing.T) {
@@ -1375,7 +1375,7 @@ func TestLiveStatusCountsEachProjectAboveTheProjects(t *testing.T) {
 	firstProject := slices.IndexFunc(m.shown, func(l shownLine) bool { return lineKindOf(l) == "project heading" })
 	var counts []string
 	for i, l := range m.shown {
-		for _, count := range []string{"to review", "memory suggestions", "open proposals"} {
+		for _, count := range []string{"awaiting review", "memory suggestions", "open proposals"} {
 			if !strings.HasPrefix(l.head, count) {
 				continue
 			}
@@ -1385,7 +1385,7 @@ func TestLiveStatusCountsEachProjectAboveTheProjects(t *testing.T) {
 			counts = append(counts, strings.SplitN(l.head, ":", 2)[0])
 		}
 	}
-	want := []string{"to review in p", "memory suggestions in p", "open proposals in p", "to review in q", "memory suggestions in q"}
+	want := []string{"awaiting review in p", "memory suggestions in p", "open proposals in p", "awaiting review in q", "memory suggestions in q"}
 	if !slices.Equal(counts, want) {
 		t.Errorf("the counts are %q, want %q", counts, want)
 	}

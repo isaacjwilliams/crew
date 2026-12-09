@@ -40,7 +40,7 @@ func TestPrintReport(t *testing.T) {
 	r.ReadOnlyOn = "laptop"
 	want := `read-only: crew runs on laptop
 workers running: 1/3
-to review in p: #5 low, #12 low, #9 high (no security review yet)
+awaiting review in p: #5 low, #12 low, #9 high (no security review yet)
 memory suggestions in p: 1  (crew show memory-suggestions --project p)
 open proposals in p: 1  (crew proposals --project p)
 
@@ -65,8 +65,8 @@ p
   015-earlier        pr-open           #5                   not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
   1 draft(s)  (crew list --project p --status draft)
 
-waiting on you in other projects  (crew status --all)
-  q: 1 task(s) with open questions, 1 PR(s) to review, 1 memory suggestion(s)
+in other projects  (crew status --all)
+  q: 1 task(s) with open questions, 1 PR(s) awaiting review, 1 memory suggestion(s)
   r: 1 task(s) with open questions
 `
 	if got := plainText(r); got != want {
@@ -134,22 +134,22 @@ func treeOf(lines []statusLine) (parents map[string]string, keys []string) {
 	return parents, keys
 }
 
-// Under --all, the counts of PRs to review, memory suggestions and open
+// Under --all, the counts of PRs awaiting review, memory suggestions and open
 // proposals sit above every project, each naming its project, and none is
 // among a project's goals and tasks.
 func TestPrintReportCountsEachProjectAboveTheProjects(t *testing.T) {
 	text := plainText(readReport(fullStatusLedger(t), "p", "q", "r"))
 	counts, projects, _ := strings.Cut(text, "\n\n")
 	want := `workers running: 1/3
-to review in p: #5 low, #12 low, #9 high (no security review yet)
+awaiting review in p: #5 low, #12 low, #9 high (no security review yet)
 memory suggestions in p: 1  (crew show memory-suggestions --project p)
 open proposals in p: 1  (crew proposals --project p)
-to review in q: #3 no risk tier
+awaiting review in q: #3 no risk tier
 memory suggestions in q: 1  (crew show memory-suggestions --project q)`
 	if counts != want {
 		t.Errorf("the counts read\n%s\nwant\n%s", counts, want)
 	}
-	for _, count := range []string{"to review", "memory suggestions", "open proposals"} {
+	for _, count := range []string{"awaiting review", "memory suggestions", "open proposals"} {
 		if strings.Contains(projects, count) {
 			t.Errorf("the projects hold %q:\n%s", count, projects)
 		}
@@ -201,9 +201,9 @@ func TestReportLines(t *testing.T) {
 		"└ 011-child":             "010-parent",
 		drafts:                    "p",
 		"012-idea":                drafts, // counted, not listed
-		"to review in p: #5 low, #12 low, #9 high (no security review yet)":      "",
-		"memory suggestions in p: 1  (crew show memory-suggestions --project p)": "",
-		"open proposals in p: 1  (crew proposals --project p)":                   "",
+		"awaiting review in p: #5 low, #12 low, #9 high (no security review yet)": "",
+		"memory suggestions in p: 1  (crew show memory-suggestions --project p)":  "",
+		"open proposals in p: 1  (crew proposals --project p)":                    "",
 		elsewhereHeading:                   "",
 		"r: 1 task(s) with open questions": elsewhereHeading,
 	} {
@@ -414,7 +414,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 
 // everyNoteText is what crew status prints for everyNoteLedger.
 const everyNoteText = `workers running: 1/9
-to review in p: 127 low, #91 low, #101 low, #103 low, #104 low, #105 low, #106 low, #107 low, #108 low, #109 low, #110 low, #111 low, #112 low, #113 low, #114 low, #116 low, #117 low, #118 low, #119 low, #120 low, #121 low, #122 low, #123 low, #124 low, #125 low, #126 low, #128 low, #102 medium, #115 high (no security review yet), #130 high, #129 no risk tier
+awaiting review in p: 127 low, #91 low, #101 low, #103 low, #104 low, #105 low, #106 low, #107 low, #108 low, #109 low, #110 low, #111 low, #112 low, #113 low, #114 low, #116 low, #117 low, #118 low, #119 low, #120 low, #121 low, #122 low, #123 low, #124 low, #125 low, #126 low, #128 low, #102 medium, #115 high (no security review yet), #130 high, #129 no risk tier
 spikes to read or dismiss in p: 222
 
 p

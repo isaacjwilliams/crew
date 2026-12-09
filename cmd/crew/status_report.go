@@ -147,8 +147,8 @@ func waitsOnUser(t Task) bool {
 	return waitingOf(t) != waitingOnUser{}
 }
 
-// String words what's waiting: "5 task(s) with open questions, 2 PR(s) to
-// review, 1 spike(s) to read or dismiss, 2 memory suggestion(s)". It's empty
+// String words what's waiting: "5 task(s) with open questions, 2 PR(s)
+// awaiting review, 1 spike(s) to read or dismiss, 2 memory suggestion(s)". It's empty
 // when nothing is.
 func (w waitingOnUser) String() string {
 	var parts []string
@@ -159,7 +159,7 @@ func (w waitingOnUser) String() string {
 		parts = append(parts, "questions not counted: "+w.QuestionsUnread.Error())
 	}
 	if w.PRs > 0 {
-		parts = append(parts, fmt.Sprintf("%d PR(s) to review", w.PRs))
+		parts = append(parts, fmt.Sprintf("%d PR(s) awaiting review", w.PRs))
 	}
 	if w.Spikes > 0 {
 		parts = append(parts, fmt.Sprintf("%d spike(s) to read or dismiss", w.Spikes))
