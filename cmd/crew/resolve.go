@@ -157,6 +157,9 @@ func (c *Crew) resolve(kind, arg string) (string, error) {
 // no project, it's resolve.
 func (c *Crew) resolveInProject(kind, arg, project string) (string, error) {
 	where := ""
+	if project == allProjects {
+		return "", fail("--project all names every project; this command takes one")
+	}
 	if project != "" {
 		if _, err := c.oneProject(project); err != nil {
 			return "", err
@@ -291,8 +294,7 @@ func (c *Crew) searchOrder() []string {
 func isProposal(f string) bool { return filepath.Base(filepath.Dir(f)) == "proposals" }
 
 func (c *Crew) resolveTask(arg string) (Task, error) {
-	f, err := c.resolve("tasks", arg)
-	return Task{Doc{f}}, err
+	return c.resolveTaskIn(arg, "")
 }
 
 // taskArg names t for a crew command run from here: by its ID when that resolves
