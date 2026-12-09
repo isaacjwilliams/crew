@@ -142,8 +142,8 @@ func TestFilesAreInNumberOrder(t *testing.T) {
 }
 
 // sharedNumbers is a testCrew with a second project, q, which numbers its tasks
-// as p does: both have a task 001, and only p has a 002. A session for every
-// project can't tell a bare 1 apart.
+// and goals as p does: both have a task and a goal 001, and only p has a 002.
+// A session for every project can't tell a bare 1 apart.
 func sharedNumbers(t *testing.T) testCrew {
 	t.Helper()
 	t.Setenv("CREW_PROJECT", "all")
