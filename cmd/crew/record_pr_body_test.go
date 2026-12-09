@@ -27,10 +27,10 @@ func TestPRBodyIsTheRecordedPartThenTheEvidenceList(t *testing.T) {
 		records = append(records, r)
 	}
 	want := "Adds paging.\n\n## Risk\n\nLow.\n\n" + prEvidenceList(task, records)
-	if got, ok := prBody(task, records); !ok || got != want {
+	if got, ok := prBody(&Project{Settings: Settings{"PR_CONVENTIONS": "crew"}}, task, records); !ok || got != want {
 		t.Errorf("prBody = %q, %v; want %q", got, ok, want)
 	}
-	if _, ok := prBody(task, records[1:]); ok {
+	if _, ok := prBody(&Project{Settings: Settings{"PR_CONVENTIONS": "crew"}}, task, records[1:]); ok {
 		t.Error("prBody with no body recorded is ok")
 	}
 }

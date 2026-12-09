@@ -115,6 +115,10 @@ func (p *Project) DefaultBranch() string { return p.Settings["DEFAULT_BRANCH"] }
 func (p *Project) WorkRoot() string      { return p.Settings["WORK_ROOT"] }
 func (p *Project) EvidenceRepo() string  { return p.Settings["EVIDENCE_REPO"] }
 
+// FollowsRepoPRConventions: the project's PRs are written the way its repo's
+// own are (PR_CONVENTIONS is "repo"), so crew adds nothing to their bodies.
+func (p *Project) FollowsRepoPRConventions() bool { return p.Settings["PR_CONVENTIONS"] == "repo" }
+
 // loadProject is a project that's cloned on this machine, with its settings.
 func (c *Crew) loadProject(name string) (*Project, error) {
 	p, err := c.ledgerProject(name)

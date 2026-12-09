@@ -62,3 +62,25 @@ func TestPRBodyRefusesAnEvidenceSectionOfItsOwn(t *testing.T) {
 		t.Errorf("a refused pr-body recorded %v", records)
 	}
 }
+
+// Where a project follows its repo's own PR conventions, the body is the
+// worker's to shape: crew pr-body takes an Evidence section of its own, and
+// says nothing of crew's list.
+func TestPRBodyTakesAnEvidenceSectionUnderRepoConventions(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	f.setting(t, "PR_CONVENTIONS=repo")
+	body := "## What\n\nAdds paging.\n\n## Evidence\n\n- `go test ./...` passes.\n"
+	said := watchTerminal(t)
+	err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, body)})
+	if out := said(); err != nil || out != "recorded 001-task's PR body: crew hand-over writes it to the PR as it is\n" {
+		t.Errorf("pr-body with an Evidence section of its own = %v, and said %q; want it recorded as it is", err, out)
+	}
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := prBodyRecord(records); !ok || r.PRBody().Text != body {
+		t.Errorf("PR body recorded = %+v, want %q", r.Payload, body)
+	}
+}

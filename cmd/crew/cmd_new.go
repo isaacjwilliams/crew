@@ -333,7 +333,8 @@ task a security review recorded (crew
 record-security-review); a branch that touches
 SENSITIVE_PATHS makes it high risk. It then writes
 the PR body recorded (crew pr-body), with the
-Evidence list from the evidence. Mark a spike done
+Evidence list from the evidence, or alone when the
+project's PR_CONVENTIONS is repo. Mark a spike done
 once its conclusion is recorded (crew conclude)
 (used by workers)`,
 	})
@@ -537,7 +538,7 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 	}, nil
 }
 
-// writePRBody writes the task's whole PR body to its PR (prBody): the part its
+// writePRBody writes the task's whole PR body to its PR (prBody): the body its
 // worker recorded with crew pr-body, and the Evidence list from the evidence
 // records, so the list always matches them. Each hand-over writes it again,
 // so the list follows the newest records. It's the last of the checks, under
@@ -548,7 +549,10 @@ func writePRBody(p *Project, t Task) error {
 	if err != nil {
 		return fail("can't read the PR body recorded for this task: %v", err)
 	}
-	body, ok := prBody(t, records)
+	body, ok := prBody(p, t, records)
+	if !ok && p.FollowsRepoPRConventions() {
+		return fail("no PR body recorded: write it the way the repo's own PRs are written, and record it with crew pr-body %s <file>, then hand over again", t.ID())
+	}
 	if !ok {
 		return fail("no PR body recorded: write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds, and record it with crew pr-body %s <file>, then hand over again", t.ID())
 	}

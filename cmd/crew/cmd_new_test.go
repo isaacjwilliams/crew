@@ -185,7 +185,11 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, _ := prBody(task, records)
+		p, err := f.ledgerProject("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := prBody(p, task, records)
 		return body
 	}
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
@@ -330,5 +334,45 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 				t.Errorf("hand-over refused with PR_CONVENTIONS=crew:\n%s\nand with repo:\n%s\nwant the same refusal", refusal["crew"], refusal["repo"])
 			}
 		})
+	}
+}
+
+// Where a project follows its repo's own PR conventions, each hand-over writes
+// the body its worker recorded, byte for byte, with no Evidence list of crew's.
+func TestHandOverWritesTheBodyAsRecordedUnderRepoConventions(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.setting(t, "PR_CONVENTIONS=repo")
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	body := "## What\n\nAdds paging.\n\n## Evidence\n\n- `go test ./...` passes.\n\nCloses #12\n\n"
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, body)}); err != nil {
+		t.Fatal(err)
+	}
+	recordAllEvidence(t, task, sha, "go test ./...: ok")
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over: %v", err)
+	}
+	if got := f.fakes.gh.PRs[0].Body; got != body {
+		t.Errorf("PR body after hand-over = %q, want the body as recorded, %q", got, body)
+	}
+}
+
+// With no body recorded, where the repo's own PR conventions hold, hand-over
+// says to write it that way, not from crew's template.
+func TestHandOverRefusesAPRWithNoBodyRecordedUnderRepoConventions(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.setting(t, "PR_CONVENTIONS=repo")
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	recordAllEvidence(t, task, sha, "go test ./...: ok")
+	err := cmdHandOver(f.Crew, []string{testTask})
+	want := "no PR body recorded: write it the way the repo's own PRs are written, and record it with crew pr-body 001-task <file>, then hand over again"
+	if err == nil || err.Error() != want {
+		t.Errorf("hand-over with no PR body recorded = %v, want %q", err, want)
+	}
+	if st := task.Status(); st == PROpen {
+		t.Error("hand-over with no PR body recorded set pr-open")
 	}
 }

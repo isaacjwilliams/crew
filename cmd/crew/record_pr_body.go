@@ -6,10 +6,10 @@ import (
 	"strings"
 )
 
-// PRBody, a pr_body record, is the worker's part of its task's PR body: all of
-// it but the Evidence list, which crew hand-over adds from the evidence records
-// each time it writes the body to the PR. crew pr-body writes it. A later
-// record replaces it.
+// PRBody, a pr_body record, is the PR body its worker wrote: all of it but the
+// Evidence list, which crew hand-over adds from the evidence records each time
+// it writes the body to the PR, unless the project follows its repo's own PR
+// conventions. crew pr-body writes it. A later record replaces it.
 type PRBody struct {
 	Text string `json:"text"`
 }
@@ -30,15 +30,21 @@ func prBodyRecord(records []Record) (Record, bool) {
 	return newest(records, func(r Record) bool { return r.PRBody() != nil })
 }
 
-// prBody is the task's whole PR body, as crew hand-over writes it: the
-// worker's part, recorded with crew pr-body, then the Evidence list from the
-// evidence records. It's false when no body is recorded.
-func prBody(t Task, records []Record) (string, bool) {
+// prBody is the task's whole PR body, as crew hand-over writes it: the body
+// recorded with crew pr-body, then the Evidence list from the evidence records.
+// A project that follows its repo's own PR conventions gets the body as it was
+// recorded, since crew's list would look foreign there. It's false when no
+// body is recorded.
+func prBody(p *Project, t Task, records []Record) (string, bool) {
 	r, ok := prBodyRecord(records)
 	if !ok {
 		return "", false
 	}
-	return strings.TrimRight(r.PRBody().Text, "\n") + "\n\n" + prEvidenceList(t, records), true
+	recorded := r.PRBody().Text
+	if p.FollowsRepoPRConventions() {
+		return recorded, true
+	}
+	return strings.TrimRight(recorded, "\n") + "\n\n" + prEvidenceList(t, records), true
 }
 
 // prEvidenceList is the Evidence section crew hand-over writes at the end of a
