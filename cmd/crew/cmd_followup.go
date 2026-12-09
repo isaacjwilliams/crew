@@ -462,12 +462,9 @@ func cmdRestack(c *Crew, args []string) error {
 	}
 	// On a machine the task moved to, its branch may be on origin only, and
 	// its worktree missing: make it, so crew can tell whether the branch is on
-	// its base. A worktree that's here already is left as it is for now, since
-	// a retarget goes ahead while its worker is busy in it.
-	if wt := p.taskWorktree(t); t.Worktree() != wt || !isDir(wt) {
-		if _, err := c.ensureWorktree(p, t); err != nil {
-			return err
-		}
+	// its base. A retarget goes ahead while the worker is busy in one that's here.
+	if err := c.makeMissingWorktree(p, t); err != nil {
+		return err
 	}
 	if !gitOK(repo, "fetch", "--quiet", "origin") {
 		warn("git fetch failed; using local refs")

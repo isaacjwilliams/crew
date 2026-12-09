@@ -205,6 +205,17 @@ func (p *Project) worktreeLog(t Task) string {
 	return filepath.Join(p.Home, "logs", "worktree-"+p.Name+"-"+t.ID()+".log")
 }
 
+// makeMissingWorktree makes the task's worktree when it isn't on this
+// machine, the task having moved here, say (ensureWorktree). A worktree that's
+// here already is left as it is, since a worker may be busy in it.
+func (c *Crew) makeMissingWorktree(p *Project, t Task) error {
+	if wt := p.taskWorktree(t); t.Worktree() == wt && isDir(wt) {
+		return nil
+	}
+	_, err := c.ensureWorktree(p, t)
+	return err
+}
+
 // ensureWorktree makes sure a dispatched task's worktree is on this machine, at
 // $WORK_ROOT/<p>/<id>. After a failover the task file names another machine's
 // path, and the task's branch may be on origin only, or nowhere, if that machine

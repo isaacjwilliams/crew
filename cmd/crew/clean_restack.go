@@ -205,10 +205,8 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 	rs := push.Restack()
 	// On a machine the task moved to, the worktree may be missing. Made again,
 	// it holds origin's branch, so it holds what crew pushed, if anything.
-	if wt := p.taskWorktree(t); t.Worktree() != wt || !isDir(wt) {
-		if _, err := c.ensureWorktree(p, t); err != nil {
-			return err
-		}
+	if err := c.makeMissingWorktree(p, t); err != nil {
+		return err
 	}
 	if !gitOK(p.Repo(), "fetch", "--quiet", "origin") {
 		return notYet("crew was stopped in %s's restack, and can't fetch to see whether origin has it", t.ID())

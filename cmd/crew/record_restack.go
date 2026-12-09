@@ -80,3 +80,11 @@ func openRestack(records []Record) (Item, bool) {
 	}
 	return Item{}, false
 }
+
+// restacking says whether a restack is open in d. Records crew can't read
+// hold none: a clean restack can't start one in them either (cleanRestack).
+func (d Doc) restacking() bool {
+	records, _ := d.Records()
+	_, open := openRestack(records)
+	return open
+}

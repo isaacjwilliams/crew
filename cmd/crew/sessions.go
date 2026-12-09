@@ -860,8 +860,7 @@ var (
 func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bool) (launch, error) {
 	// A clean restack works in the worktree, and pushes, without the ledger
 	// lock. A session started meanwhile would work on a detached HEAD.
-	records, _ := d.Records()
-	if _, open := openRestack(records); open {
+	if d.restacking() {
 		return launch{}, fail("crew is making %s's restack, or was stopped in it, so it started no session; crew tick tries again once the restack is through", d.ID())
 	}
 	mcp, err := c.refreshMCPConfig(start.p)
