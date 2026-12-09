@@ -550,11 +550,12 @@ func writePRBody(p *Project, t Task) error {
 		return fail("can't read the PR body recorded for this task: %v", err)
 	}
 	body, ok := prBody(p, t, records)
-	if !ok && p.FollowsRepoPRConventions() {
-		return fail("no PR body recorded: write it the way the repo's own PRs are written, and record it with crew pr-body %s <file>, then hand over again", t.ID())
-	}
 	if !ok {
-		return fail("no PR body recorded: write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds, and record it with crew pr-body %s <file>, then hand over again", t.ID())
+		how := "write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds"
+		if p.FollowsRepoPRConventions() {
+			how = "write it the way the repo's own PRs are written"
+		}
+		return fail("no PR body recorded: %s, and record it with crew pr-body %s <file>, then hand over again", how, t.ID())
 	}
 	if err := p.editPRBody(t.PR(), body); err != nil {
 		return fail("couldn't write the PR body: gh pr edit %s failed", t.PR())
