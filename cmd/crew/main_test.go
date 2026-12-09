@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -170,5 +171,149 @@ func TestFreeWordsThatStartWithDashesAreWritten(t *testing.T) {
 	crewPrints(t, f.Crew, "commit", "--force", "was", "needed")
 	if got := gitOut(t, f.Home, "log", "-1", "--format=%s"); strings.TrimSpace(got) != "--force was needed" {
 		t.Errorf("commit message: %q", got)
+	}
+}
+
+// sharedNumbers is a testCrew with a second project, q, which numbers its tasks
+// and goals as p does: both have a task 001 and a goal 001, and only p has a
+// 002. A session for every project can't tell a bare 1 apart.
+func sharedNumbers(t *testing.T) testCrew {
+	t.Helper()
+	t.Setenv("CREW_PROJECT", "all")
+	f := newTestCrew(t, "git")
+	env, err := os.ReadFile(f.path("projects", "p", "project.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.Crew, string(env), "projects", "q", "project.env")
+	for _, file := range []struct{ project, id string }{{"p", "001-here"}, {"q", "001-there"}, {"p", "002-only"}} {
+		reportTask(t, f.Crew, file.project, file.id, false, "project: "+file.project, "status: draft")
+		writeFile(t, f.Crew, "---\nid: "+file.id+"\nproject: "+file.project+"\nstatus: draft\n---\n## Decisions\n\n## Log\n",
+			"projects", file.project, "goals", file.id+".md")
+	}
+	return f
+}
+
+// positions is a command line with --project P in each place it can go: before
+// the task or goal, before the words, and after them. command is the words
+// that name the command, target its task or goal.
+func positions(project string, command []string, target string, words ...string) [][]string {
+	flag := []string{"--project", project}
+	return [][]string{
+		slices.Concat(command, flag, []string{target}, words),
+		slices.Concat(command, []string{target}, flag, words),
+		slices.Concat(command, []string{target}, words, flag),
+	}
+}
+
+func TestProjectFlagIsNeverWritten(t *testing.T) {
+	f := sharedNumbers(t)
+	task := Task{Doc{f.path("projects", "p", "tasks", "001-here.md")}}
+	goal := f.path("projects", "p", "goals", "001-here.md")
+	proposal := Doc{f.path("projects", "p", "proposals", "2026-12-01-idea.md")}
+	writeFile(t, f.Crew, "---\nid: 2026-12-01-idea\nproject: p\nstatus: open\n---\n## Log\n", "projects", "p", "proposals", "2026-12-01-idea.md")
+	if err := task.Set("pr", "https://github.com/o/r/pull/7"); err != nil {
+		t.Fatal(err)
+	}
+	f.fakes.gh.Comments = []fakeComment{{ID: 5, Body: "Why?"}}
+
+	for _, args := range positions("p", []string{"set"}, "1", "title", "two", "words") {
+		task.Set("title", "")
+		crewPrints(t, f.Crew, args...)
+		if got := task.Get("title"); got != "two words" {
+			t.Errorf("crew %q set the title to %q", args, got)
+		}
+	}
+	for _, args := range positions("p", []string{"set"}, proposal.Path, "status", "obsolete") {
+		proposal.Set("status", "open")
+		crewPrints(t, f.Crew, args...)
+		if got := proposal.Get("status"); got != "obsolete" {
+			t.Errorf("crew %q set the proposal's status to %q", args, got)
+		}
+	}
+	for _, path := range []string{task.Path, proposal.Path} {
+		for _, args := range positions("p", []string{"log"}, path, "two", "words") {
+			crewPrints(t, f.Crew, args...)
+			if got := lastLine(t, path); !strings.HasSuffix(got, " — two words") {
+				t.Errorf("crew %q logged %q", args, got)
+			}
+		}
+	}
+	for _, args := range positions("p", []string{"goal", "note"}, "1", "two", "words") {
+		crewPrints(t, f.Crew, args...)
+		b, err := os.ReadFile(goal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, notes, _ := strings.Cut(string(b), "## Decisions\n")
+		notes, _, _ = strings.Cut(notes, "## Log")
+		lines := strings.Split(strings.TrimSpace(notes), "\n")
+		if got := lines[len(lines)-1]; !strings.HasSuffix(got, "from the user: two words") {
+			t.Errorf("crew %q noted %q", args, got)
+		}
+	}
+	for _, args := range positions("p", []string{"reply"}, "1", "5", "two", "words") {
+		crewPrints(t, f.Crew, args...)
+		got := f.fakes.gh.Comments[len(f.fakes.gh.Comments)-1].Body
+		if want := "> [Comment](u5): Why?\n\ntwo words\n\n" + replyMarker; got != want {
+			t.Errorf("crew %q replied %q", args, got)
+		}
+	}
+	for i, args := range [][]string{{"commit", "--project", "p", "two", "words"}, {"commit", "two", "words", "--project", "p"}} {
+		writeFile(t, f.Crew, fmt.Sprintln("edit", i), "projects", "p", "notes.md")
+		crewPrints(t, f.Crew, args...)
+		if got := strings.TrimSpace(gitOut(t, f.Home, "log", "-1", "--format=%s")); got != "two words" {
+			t.Errorf("crew %q committed with %q", args, got)
+		}
+	}
+}
+
+func TestProjectFlagChoosesWhereATaskOrGoalIsLookedUp(t *testing.T) {
+	f := sharedNumbers(t)
+	// Only q's task has a PR, so crew reply refuses p's.
+	if err := (Doc{f.path("projects", "q", "tasks", "001-there.md")}).Set("pr", "https://github.com/o/r/pull/7"); err != nil {
+		t.Fatal(err)
+	}
+	f.fakes.gh.Comments = []fakeComment{{ID: 5, Body: "Why?"}}
+
+	for _, c := range []struct {
+		command []string
+		kind    string
+		words   []string
+	}{
+		{[]string{"set"}, "tasks", []string{"title", "x"}},
+		{[]string{"log"}, "tasks", []string{"x"}},
+		{[]string{"goal", "note"}, "goals", []string{"x"}},
+		{[]string{"reply"}, "tasks", []string{"5", "x"}},
+	} {
+		read := func(project, id string) string {
+			b, err := os.ReadFile(f.path("projects", project, c.kind, id+".md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}
+		for _, args := range positions("q", c.command, "1", c.words...) {
+			here, there, replies := read("p", "001-here"), read("q", "001-there"), len(f.fakes.gh.Comments)
+			crewPrints(t, f.Crew, args...)
+			if read("p", "001-here") != here {
+				t.Errorf("crew %q changed p's", args)
+			}
+			if read("q", "001-there") == there && len(f.fakes.gh.Comments) == replies {
+				t.Errorf("crew %q did nothing to q's", args)
+			}
+		}
+		for _, args := range positions("q", c.command, "2", c.words...) {
+			want := "no " + strings.TrimSuffix(c.kind, "s") + " matches '2' in project q"
+			if _, err := runCrew(t, f.Crew, args...); err == nil || err.Error() != want {
+				t.Errorf("crew %q: %v; want %q", args, err, want)
+			}
+		}
+	}
+
+	path := f.path("projects", "p", "tasks", "002-only.md")
+	want := "'" + path + "' isn't in project q"
+	if _, err := runCrew(t, f.Crew, "log", path, "x", "--project", "q"); err == nil || err.Error() != want {
+		t.Errorf("a path to p's task: %v; want %q", err, want)
 	}
 }
