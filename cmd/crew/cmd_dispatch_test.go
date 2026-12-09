@@ -76,6 +76,9 @@ func stackedOnTask(t *testing.T, f testCrew, history ...Status) (child Task) {
 	return reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: ready", "goal: 001-g", "base: "+testBranch, "branch: agent/child")
 }
 
+// firstRunStatuses are where a parent that hasn't handed over can be.
+var firstRunStatuses = []Status{Working, NeedsInput}
+
 // parentsHandedOver are the histories of a parent that has finished its first
 // run, by where it is now.
 var parentsHandedOver = map[string][]Status{
@@ -85,11 +88,11 @@ var parentsHandedOver = map[string][]Status{
 
 // With --force too: it skips only the check that the task is ready.
 func TestDispatchHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
-	for status, history := range parentsInTheirFirstRun {
+	for _, status := range firstRunStatuses {
 		for _, args := range [][]string{{"002-child"}, {"002-child", "--force"}} {
 			t.Run(string(status)+" "+strings.Join(args[1:], ""), func(t *testing.T) {
 				f := newTestCrew(t, "git")
-				stackedOnTask(t, f, history...)
+				stackedOnTask(t, f, status)
 
 				err := cmdDispatch(f.Crew, args)
 				var held *exitError

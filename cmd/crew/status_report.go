@@ -704,10 +704,9 @@ func lookNote(t Task) wording {
 	return forUser(tier+": "+t.Risk().Look(), tier)
 }
 
-// leavesStack: a ready task whose parent is in flight can dispatch while the
-// parent is still unmerged, once that has handed over. Listed under its parent,
-// it would hide whether it can go yet, so it's listed on its own instead (in its
-// goal's next or waiting group), and its row says "on <parent>".
+// leavesStack: a ready task whose parent is in flight is listed on its own, so
+// that its goal's next or waiting group shows whether it can go yet. Its row
+// says "on <parent>".
 func leavesStack(t, parent Task) bool {
 	return t.Status() == Ready && parent.Status().InFlight()
 }

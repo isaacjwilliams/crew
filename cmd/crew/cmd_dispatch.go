@@ -245,8 +245,8 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 // pendingDep is a task that another one waits on before it can be dispatched.
 type pendingDep struct {
 	Task
-	// handOver: it's the stack parent, so its first hand-over is enough. Any
-	// other has to be delivered (merged, or for a spike, done).
+	// handOver: only its first hand-over is waited for, as for a stack parent.
+	// Otherwise it has to be delivered (merged, or for a spike, done).
 	handOver bool
 }
 
@@ -261,14 +261,16 @@ type pendingDep struct {
 func (c *Crew) pendingDeps(idx Branches, t Task) ([]pendingDep, error) {
 	var deps []pendingDep
 	parent, stacked := idx.liveParent(t)
-	if stacked {
+	switch {
+	case !stacked:
+	case parent.Status() == Abandoned:
+		deps = append(deps, pendingDep{Task: parent})
+	default:
 		handedOver, err := parent.HandedOver()
-		switch {
-		case parent.Status() == Abandoned:
-			deps = append(deps, pendingDep{Task: parent})
-		case err != nil:
+		if err != nil {
 			return nil, fail("can't tell whether %s has handed over: %v", parent.ID(), err)
-		case !handedOver:
+		}
+		if !handedOver {
 			deps = append(deps, pendingDep{Task: parent, handOver: true})
 		}
 	}

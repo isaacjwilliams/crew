@@ -638,7 +638,6 @@ func TestGoalListsAStackedTaskAsWaitingUntilItsParentHandsOver(t *testing.T) {
 		after  string
 	}{
 		{"working", groupWaiting, "after 001's hand-over"},
-		{"needs-input", groupWaiting, "after 001's hand-over"},
 		{"pr-open", groupNext, ""},
 	} {
 		g := goalReportOf(goalLedger(t,

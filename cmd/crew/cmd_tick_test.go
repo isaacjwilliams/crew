@@ -7,18 +7,11 @@ import (
 	"testing"
 )
 
-// parentsInTheirFirstRun are the histories of a parent that hasn't handed over,
-// by where it is now.
-var parentsInTheirFirstRun = map[Status][]Status{
-	Working:    nil,
-	NeedsInput: {NeedsInput},
-}
-
 func TestTickHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
-	for status, history := range parentsInTheirFirstRun {
+	for _, status := range firstRunStatuses {
 		t.Run(string(status), func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			stackedOnTask(t, f, history...)
+			stackedOnTask(t, f, status)
 			steps := recordSteps(t)
 			news := &tickNews{c: f.Crew}
 			f.dispatchReady("", news)
