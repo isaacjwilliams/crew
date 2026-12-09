@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -364,5 +365,38 @@ func TestNewRefusesASpikeWithoutAnOpenItemOfItsDraft(t *testing.T) {
 				t.Errorf("committed %q", got)
 			}
 		})
+	}
+}
+
+// When the record that ties a new spike to its item can't be written, crew new
+// takes the spike back out, so a second try makes one spike, not two.
+func TestNewLeavesNoSpikeWhenItsItemRecordCantBeWritten(t *testing.T) {
+	t.Cleanup(func() { rename = os.Rename })
+	r, open, _ := draftToLearn(t)
+	before, err := os.ReadFile(r.task.RecordsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rename = func(old, new string) error {
+		if new == r.task.RecordsPath() {
+			return errors.New("the write didn't land")
+		}
+		return os.Rename(old, new)
+	}
+	args := []string{"Try cursor paging", "--project", "p", "--kind", "spike", "--informs", "001", "--answers", open.ID}
+
+	if out, err := r.run(t, cmdNew, args...); err == nil || err.Error() != "the write didn't land" || out != "" {
+		t.Errorf("crew new = %q, %v; want nothing printed and the failed write", out, err)
+	}
+	if after, _ := os.ReadFile(r.task.RecordsPath()); string(after) != string(before) {
+		t.Errorf("wrote the draft's records:\n%s", after)
+	}
+	if got, _ := git(r.Home, "status", "--porcelain", "--", "projects"); got != "" {
+		t.Errorf("left the ledger with %q", got)
+	}
+
+	rename = os.Rename
+	if out, err := r.run(t, cmdNew, args...); err != nil || out != r.path("projects", "p", "tasks", "002-try-cursor-paging.md")+"\n" {
+		t.Errorf("crew new again = %q, %v; want the spike made as 002", out, err)
 	}
 }

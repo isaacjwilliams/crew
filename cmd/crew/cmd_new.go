@@ -4,6 +4,7 @@ package main
 // and crew hand-over.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -169,7 +170,9 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 		r := newRecord("crew new", draftRecords)
 		r.Payload = &SpikeOpened{Item: answers, Spike: id}
 		if err := draft.AddRecords(r); err != nil {
-			return Task{}, err
+			// A spike without its record would read as one opened before crew
+			// kept the tie, so it goes too.
+			return Task{}, errors.Join(err, os.Remove(t.Path))
 		}
 		msg += " (item " + answers + ")"
 	}
