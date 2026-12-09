@@ -108,6 +108,11 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		if err := p.retargetPR(t.PR(), retargetTo); err != nil {
 			warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), retargetTo, err)
 			line += "; its PR still targets " + t.Get("pr_base")
+			// An earlier restack session may have been sent this retarget and
+			// not made it. Left recorded, it would stop tick from trying again.
+			if t.Get("retarget_sent") == retargetTo {
+				t.Set("retarget_sent", "")
+			}
 		} else {
 			t.Set("retarget_sent", retargetTo)
 			t.Set("pr_base", retargetTo)

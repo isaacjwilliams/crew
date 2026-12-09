@@ -736,30 +736,50 @@ func TestARestackGoesOnWhenAPostCheckoutHookFails(t *testing.T) {
 }
 
 // A retarget GitHub refuses after crew pushed the restack leaves the retarget
-// due, and crew makes it once GitHub takes it.
+// due, and crew makes it once GitHub takes it. That holds too when an earlier
+// restack session was sent the same retarget and never made it, and crew
+// restack --again then made the restack with no session.
 func TestARestackWhoseRetargetGitHubRefusesLeavesTheRetargetDue(t *testing.T) {
-	f, task, body := handedOverOnAParent(t)
-	f.workers("done", false)
-	parentMoves[1].move(t, f) // squash-merged into main
-	f.fakes.gh.NoEdits = true
+	for _, c := range []struct {
+		name         string
+		earlierSends bool
+	}{
+		{"crew's first try", false},
+		{"after a session sent the retarget", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, body := handedOverOnAParent(t)
+			f.workers("done", false)
+			onto, _ := parentMoves[1].move(t, f) // squash-merged into main
+			args := []string{testTask}
+			if c.earlierSends {
+				task.Set("restack_sent", onto)
+				task.Set("retarget_sent", "main")
+				args = append(args, "--again")
+			}
+			f.fakes.gh.NoEdits = true
 
-	if err := f.restack(); err != nil {
-		t.Fatalf("restack: %v", err)
-	}
-	if here, there := (gitRepo{t, f.repo}).git("rev-parse", testBranch), (gitRepo{t, f.origin}).git("rev-parse", testBranch); here != there || task.Base() != "main" {
-		t.Errorf("the branch is at %s here and %s on origin, with base %s; want the restack pushed and main recorded", here, there, task.Base())
-	}
-	idx := f.branches("p")
-	if pr, why := f.fakes.gh.PRs[0], idx.retargetReason(task, f.repo); pr.Base != parentBranch || why != "PR targets "+parentBranch+", not main" {
-		t.Errorf("the PR targets %s, and crew says %q; want it still on %s, with the retarget due", pr.Base, why, parentBranch)
-	}
+			err := cmdRestack(f.Crew, args)
+			f.unlock()
+			if err != nil {
+				t.Fatalf("restack: %v", err)
+			}
+			if here, there := (gitRepo{t, f.repo}).git("rev-parse", testBranch), (gitRepo{t, f.origin}).git("rev-parse", testBranch); here != there || task.Base() != "main" {
+				t.Errorf("the branch is at %s here and %s on origin, with base %s; want the restack pushed and main recorded", here, there, task.Base())
+			}
+			idx := f.branches("p")
+			if pr, why := f.fakes.gh.PRs[0], idx.retargetReason(task, f.repo); pr.Base != parentBranch || why != "PR targets "+parentBranch+", not main" {
+				t.Errorf("the PR targets %s, and crew says %q; want it still on %s, with the retarget due", pr.Base, why, parentBranch)
+			}
 
-	f.fakes.gh.NoEdits = false
-	if err := f.restack(); err != nil {
-		t.Fatalf("restack once GitHub takes it: %v", err)
-	}
-	if pr := f.fakes.gh.PRs[0]; pr.Base != "main" || pr.Body != body || len(f.fakes.claude.Launches) != 0 {
-		t.Errorf("the PR targets %s with the body\n%s\nand %d session(s) started; want main, the body as written, and none", pr.Base, pr.Body, len(f.fakes.claude.Launches))
+			f.fakes.gh.NoEdits = false
+			if err := f.restack(); err != nil {
+				t.Fatalf("restack once GitHub takes it: %v", err)
+			}
+			if pr := f.fakes.gh.PRs[0]; pr.Base != "main" || pr.Body != body || len(f.fakes.claude.Launches) != 0 {
+				t.Errorf("the PR targets %s with the body\n%s\nand %d session(s) started; want main, the body as written, and none", pr.Base, pr.Body, len(f.fakes.claude.Launches))
+			}
+		})
 	}
 }
 
