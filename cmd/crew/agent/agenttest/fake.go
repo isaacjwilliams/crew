@@ -141,6 +141,7 @@ type call struct {
 	// Only run uses these.
 	turn       *turn
 	inbox      []message         // messages sent, not yet taken in
+	lastInput  bool              // whether inbox holds the last of the input
 	foreground string            // the ID of the command the turn waits for, or ""
 	background map[string]string // the commands running in the background, by ID
 	pids       map[string]int    // each command's pid, once it has started
@@ -244,7 +245,7 @@ func (c *call) act() error {
 			c.begin(c.takeIn(), 0)
 			continue
 		}
-		if c.turn == nil && c.closed() && len(c.background) == 0 {
+		if c.turn == nil && c.lastInput && len(c.background) == 0 {
 			return c.endBody()
 		}
 		switch h := (<-c.happenings).(type) {
@@ -256,6 +257,7 @@ func (c *call) act() error {
 				c.turn.steps, c.turn.err = nil, agent.ErrInterrupted
 			}
 		case inputClosed:
+			c.lastInput = true
 		case started:
 			c.commandStarted(h)
 		case ended:
@@ -300,12 +302,6 @@ func (c *call) takeIn() []step {
 	c.write(agent.Taken{ID: m.id})
 	c.update(func(s *session) { s.usage.Input += m.size })
 	return m.steps
-}
-
-func (c *call) closed() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.inputClosed
 }
 
 // take takes one step of the turn.

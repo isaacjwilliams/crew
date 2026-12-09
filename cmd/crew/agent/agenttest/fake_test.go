@@ -96,6 +96,18 @@ func TestExitsWithoutEndingItsTurn(t *testing.T) {
 	}
 }
 
+// The call is still writing its first turn when its input closes, so the
+// close comes while the call can exit.
+func TestClosingTheInputOfARunningCallSucceeds(t *testing.T) {
+	_, call := start(t, agenttest.New())
+	if err := call.CloseInput(); err != nil {
+		t.Errorf("CloseInput returned %v", err)
+	}
+	if err := call.Wait(); err != nil {
+		t.Errorf("the call exited with %v", err)
+	}
+}
+
 func TestHoldsUntilItsGroupEnds(t *testing.T) {
 	requireGroups(t)
 	f := agenttest.New()
