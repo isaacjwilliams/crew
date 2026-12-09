@@ -59,7 +59,7 @@ p
     parked
          009-parked  draft                                  1 open question(s)
   010-parent         working                sonnet  high
-    └ 011-child      draft                                  1 open question(s)
+    └ 011-child      draft                                  1 open question(s)  after 010's hand-over
   013-risky          pr-open           #9                   not yet: no security review yet (couldn't read GitHub; as of the last sync)  high
   014-later          pr-open           #12                  not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
   015-earlier        pr-open           #5                   not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
@@ -483,7 +483,7 @@ p
   236-after                ready                                              after 206, 211  dispatch by hand
   237-after-abandoned      ready                                              after 092 (abandoned)  dispatch by hand
   238-after-many           ready                                              after 5 tasks, 092 abandoned  dispatch by hand
-  239-on-parent            ready                                              on 206  dispatch by hand
+  239-on-parent            ready                                              on 206  after 206's hand-over  dispatch by hand
   311-in-flight            working
   312-goal-full            ready                                              goal 003-done-full full  dispatch by hand
   313-goal-bad-cap         ready                                              goal 004-done-bad-cap: max_in_flight must be a whole number, not 'y' (set it with 'crew goal cap')  dispatch by hand

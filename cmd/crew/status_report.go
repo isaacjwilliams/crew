@@ -658,7 +658,7 @@ func (s *statusView) rowWaits(rows []taskRow, rowOf map[string]int, tasks func(t
 	for i, r := range rows {
 		waits[i] = make([]bool, len(rows))
 		for _, t := range tasks(r) {
-			for dep := range s.deps.deliveredBefore(t) {
+			for dep := range s.deps.ahead(t) {
 				if j, ok := rowOf[dep]; ok && j != i {
 					waits[i][j] = true
 				}
@@ -704,10 +704,10 @@ func lookNote(t Task) wording {
 	return forUser(tier+": "+t.Risk().Look(), tier)
 }
 
-// leavesStack: a ready task whose parent is in flight can dispatch as soon as the
-// parent's branch is pushed. Listed under its parent, it would hide that, so it's
-// listed on its own instead (in its goal's next or waiting group), and its row
-// says "on <parent>".
+// leavesStack: a ready task whose parent is in flight can dispatch while the
+// parent is still unmerged, once that has handed over. Listed under its parent,
+// it would hide whether it can go yet, so it's listed on its own instead (in its
+// goal's next or waiting group), and its row says "on <parent>".
 func leavesStack(t, parent Task) bool {
 	return t.Status() == Ready && parent.Status().InFlight()
 }
@@ -811,7 +811,7 @@ func (s *statusView) notes(t Task) []wording {
 	}
 	if !st.InFlight() && !st.Finished() {
 		if next, err := s.deps.next(t); err != nil {
-			notes = append(notes, forUser(err.Error(), "depends_on?"))
+			notes = append(notes, forUser(err.Error(), "waits?"))
 		} else if len(next) > 0 {
 			notes = append(notes, afterNote(t, next))
 		}
@@ -974,47 +974,43 @@ type dependencies struct {
 	*Crew             // for pendingDeps
 	branches Branches // the index pendingDeps reads
 	pending  map[string]depsOf
-	before   map[string]map[string]bool // a task's file → deliveredBefore
+	aheadOf  map[string]map[string]bool // a task's file → ahead
 }
 
 // depsOf is what a task waits on, error and all.
 type depsOf struct {
-	tasks []Task
-	err   error
+	deps []pendingDep
+	err  error
 }
 
 func newDependencies(c *Crew, idx Branches) *dependencies {
-	return &dependencies{Crew: c, branches: idx, pending: map[string]depsOf{}, before: map[string]map[string]bool{}}
+	return &dependencies{Crew: c, branches: idx, pending: map[string]depsOf{}, aheadOf: map[string]map[string]bool{}}
 }
 
 // waitsOn are the tasks t waits on.
-func (d *dependencies) waitsOn(t Task) ([]Task, error) {
+func (d *dependencies) waitsOn(t Task) ([]pendingDep, error) {
 	if p, ok := d.pending[t.Path]; ok {
-		return p.tasks, p.err
+		return p.deps, p.err
 	}
 	deps, err := d.pendingDeps(d.branches, t)
 	d.pending[t.Path] = depsOf{deps, err}
 	return deps, err
 }
 
-// next are the tasks t waits on next. It leaves out one that another of them,
-// or t's stack parent, waits for too, since that one has to go first. An
-// abandoned task is always named, since it will never be delivered, and so are
-// tasks that wait for each other in a loop, since none of them goes first.
-// The error is waitsOn's, returned with what it found.
-func (d *dependencies) next(t Task) ([]Task, error) {
+// next are the tasks t waits on next. It leaves out one that another of them
+// waits for too, since that one has to go first. An abandoned task is always
+// named, since it will never be delivered, and so are tasks that wait for each
+// other in a loop, since none of them goes first. The error is waitsOn's,
+// returned with what it found.
+func (d *dependencies) next(t Task) ([]pendingDep, error) {
 	deps, err := d.waitsOn(t)
-	var parentWaits map[string]bool
-	if p, ok := d.branches.liveParent(t); ok {
-		parentWaits = d.deliveredBefore(p)
-	}
 	waits := map[string]map[string]bool{} // a dependency's file → what it waits for
 	for _, dep := range deps {
-		waits[dep.Path] = d.deliveredBefore(dep)
+		waits[dep.Path] = d.ahead(dep.Task)
 	}
-	var next []Task
+	var next []pendingDep
 	for _, e := range deps {
-		waitedFor := parentWaits[e.Path] || slices.ContainsFunc(deps, func(f Task) bool {
+		waitedFor := slices.ContainsFunc(deps, func(f pendingDep) bool {
 			return waits[f.Path][e.Path] && !waits[e.Path][f.Path] // and not in a loop
 		})
 		if e.Status() == Abandoned || !waitedFor {
@@ -1024,15 +1020,14 @@ func (d *dependencies) next(t Task) ([]Task, error) {
 	return next, err
 }
 
-// deliveredBefore are the tasks that must be delivered before t can be
-// dispatched, by file: those it waits on, and theirs in turn, and those its
-// stack parent's dispatch waits for. It's empty for a task that's been
-// dispatched already, or never will be.
-func (d *dependencies) deliveredBefore(t Task) map[string]bool {
-	if b, ok := d.before[t.Path]; ok {
-		return b
+// ahead are the tasks that stand between t and its dispatch, by file: those it
+// waits on, and theirs in turn. It's empty for a task that's been dispatched
+// already, or never will be.
+func (d *dependencies) ahead(t Task) map[string]bool {
+	if a, ok := d.aheadOf[t.Path]; ok {
+		return a
 	}
-	delivered, seen := map[string]bool{}, map[string]bool{}
+	ahead, seen := map[string]bool{}, map[string]bool{}
 	var visit func(t Task)
 	visit = func(t Task) {
 		// A task that's been dispatched, or never will be, holds nothing up.
@@ -1042,46 +1037,52 @@ func (d *dependencies) deliveredBefore(t Task) map[string]bool {
 		seen[t.Path] = true
 		deps, _ := d.waitsOn(t)
 		for _, dep := range deps {
-			delivered[dep.Path] = true
-			visit(dep)
-		}
-		if p, ok := d.branches.liveParent(t); ok {
-			visit(p)
+			ahead[dep.Path] = true
+			visit(dep.Task)
 		}
 	}
 	visit(t)
-	d.before[t.Path] = delivered
-	return delivered
+	d.aheadOf[t.Path] = ahead
+	return ahead
 }
 
 const afterNamed = 4 // how many tasks "after" names before it only counts them
 
 // afterNote is a note on the tasks t waits on (after). An abandoned one will
 // never merge, so it's the user's to act on.
-func afterNote(t Task, deps []Task) wording {
-	if slices.ContainsFunc(deps, func(d Task) bool { return d.Status() == Abandoned }) {
+func afterNote(t Task, deps []pendingDep) wording {
+	if slices.ContainsFunc(deps, func(d pendingDep) bool { return d.Status() == Abandoned }) {
 		return forUser(after(t, deps), "dep abandoned")
 	}
 	return standing(after(t, deps), waitingSign)
 }
 
 // after names the tasks t waits on by number, with the project of one in
-// another (namedFrom), or counts them when there are more than a few. An
-// abandoned one will never merge, so it's always named.
-func after(t Task, deps []Task) string {
-	var ns, abandoned []string
+// another (namedFrom), saying so when it's only the hand-over of one. It counts
+// them when there are more than a few, still naming the one to hand over, and
+// any abandoned one, which will never merge.
+func after(t Task, deps []pendingDep) string {
+	var all, abandoned []string
+	var handOver string
 	for _, d := range deps {
-		n := namedFrom(t, d, taskNumber(d))
-		if d.Status() == Abandoned {
+		n := namedFrom(t, d.Task, taskNumber(d.Task))
+		switch {
+		case d.handOver:
+			n += "'s hand-over"
+			handOver = n
+		case d.Status() == Abandoned:
 			abandoned = append(abandoned, n)
 			n += " (abandoned)"
 		}
-		ns = append(ns, n)
+		all = append(all, n)
 	}
 	if len(deps) <= afterNamed {
-		return "after " + strings.Join(ns, ", ")
+		return "after " + strings.Join(all, ", ")
 	}
 	note := fmt.Sprintf("after %d tasks", len(deps))
+	if handOver != "" {
+		note += ", with " + handOver
+	}
 	if len(abandoned) > 0 {
 		note += ", " + strings.Join(abandoned, ", ") + " abandoned"
 	}

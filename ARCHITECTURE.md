@@ -182,7 +182,7 @@ Some rounds crew writes itself. Red CI on a handed-over PR becomes a round (`cre
 
 ### Stacked tasks
 
-A task is **stacked** when its base is another task's branch; that task is its parent. Nothing else records the relationship, so it can never disagree with the base, and moving a task onto another base is one change. Dispatch needs the parent's branch on origin, and records the parent's newest commit in the task's branch as the point where a later rebase cuts. The PR targets the parent's branch, so it shows only the task's own commits.
+A task is **stacked** when its base is another task's branch; that task is its parent. Nothing else records the relationship, so it can never disagree with the base, and moving a task onto another base is one change. Dispatch waits for the parent's first hand-over, so the task builds on a parent that has finished its first run, not one still being written. It records the parent's newest commit in the task's branch as the point where a later rebase cuts. The PR targets the parent's branch, so it shows only the task's own commits.
 
 Whether a task needs a restack is worked out from git each time, never stored: it does when its parent merged or was abandoned, or when the parent's branch on origin has commits the task's branch lacks. The cut point is kept for as long as the task's branch contains it, since after a squash merge or a rebase of the parent, git's merge base falls back to before the parent's work. Whether the PR needs retargeting, because it points at another branch than the task's base, is a question of its own, so a parent whose PR points the wrong way never holds back its child's rebase. crew never rebases a task that isn't stacked.
 

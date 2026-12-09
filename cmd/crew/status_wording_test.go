@@ -134,11 +134,11 @@ goal 002-bad-cap |  | max_in_flight?
 232-go-ahead-lost |  | dispatch
 233-go-ahead-met |  | »
 234-go-ahead-once |  | priority? ⋯
-235-bad-dependency |  | depends_on? dispatch
+235-bad-dependency |  | waits? dispatch
 236-after |  | ⋯ dispatch
 237-after-abandoned |  | dep abandoned dispatch
 238-after-many |  | dep abandoned dispatch
-239-on-parent |  | dispatch
+239-on-parent |  | ⋯ dispatch
 311-in-flight |  |
 312-goal-full |  | ▮ dispatch
 313-goal-bad-cap |  | max_in_flight? dispatch

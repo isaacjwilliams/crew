@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -81,6 +83,31 @@ var parentsHandedOver = map[string][]Status{
 	"back at work on a round": {PROpen, AddressingFeedback},
 }
 
+// With --force too: it skips only the check that the task is ready.
+func TestDispatchHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
+	for status, history := range parentsInTheirFirstRun {
+		for _, args := range [][]string{{"002-child"}, {"002-child", "--force"}} {
+			t.Run(string(status)+" "+strings.Join(args[1:], ""), func(t *testing.T) {
+				f := newTestCrew(t, "git")
+				stackedOnTask(t, f, history...)
+
+				err := cmdDispatch(f.Crew, args)
+				var held *exitError
+				want := "002-child is stacked on 001-task, which is '" + string(status) + "' and hasn't handed over yet; leaving 002-child ready"
+				if !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
+					t.Errorf("dispatch = %v, want it held back: %s", err, want)
+				}
+				if launches := len(f.fakes.claude.Launches); launches != 0 {
+					t.Errorf("dispatch started %d worker(s), want none", launches)
+				}
+				if _, err := os.Stat(filepath.Join(f.work, "p", "002-child")); err == nil {
+					t.Error("dispatch made the task's worktree")
+				}
+			})
+		}
+	}
+}
+
 func TestDispatchStacksATaskOnAParentThatHasHandedOver(t *testing.T) {
 	for name, history := range parentsHandedOver {
 		t.Run(name, func(t *testing.T) {
@@ -93,6 +120,20 @@ func TestDispatchStacksATaskOnAParentThatHasHandedOver(t *testing.T) {
 				t.Errorf("dispatch started %d worker(s), want 1", launches)
 			}
 		})
+	}
+}
+
+// GitHub deletes a merged PR's branch, which crew may not have synced yet.
+func TestDispatchHoldsBackAStackedTaskWhoseParentsBranchItCantFetch(t *testing.T) {
+	f := newTestCrew(t, "git")
+	stackedOnTask(t, f, PROpen)
+	runIn(t, f.repo, "git", "push", "-q", "origin", ":"+testBranch)
+
+	err := cmdDispatch(f.Crew, []string{"002-child"})
+	var held *exitError
+	want := "002-child is stacked on 001-task, whose branch " + testBranch + " crew couldn't fetch from origin; if that task's PR has merged, run 'crew sync' and dispatch 002-child again"
+	if !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
+		t.Errorf("dispatch = %v, want it held back: %s", err, want)
 	}
 }
 

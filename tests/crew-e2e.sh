@@ -152,6 +152,8 @@ status_at() {
   printf '{"id":"%s","at":"%s","by":"crew set","status":{"to":"%s"}}\n' "$(printf '%s' "$*" | sha1sum | cut -c1-8)" \
     "$(date -d "$2" -Iseconds)" "$3" >>"${1%.md}.records.jsonl"
 }
+# Gives the task a hand-over in its history, in its records and its Log, without the PR a real one takes: task-file.
+handed_over_before() { status_at "$1" now pr-open; printf -- '- %s — status → pr-open\n' "$(date '+%F %H:%M')" >>"$1"; }
 # Moves the task's records that the jq filter selects a day back, as if crew had written them then.
 a_day_back() {
   local f=${1%.md}.records.jsonl
@@ -1157,9 +1159,9 @@ check "an unstacked task records the commit it started from" '[[ $(crew get 9 ba
 F10=$(crew new "Season admin" --branch season-admin --on 9); fill "$F10"; crew ready 10 >/dev/null
 check "--on bases the task on its parent's branch and keeps the dependency" '[[ $(crew get 10 base) == agent/season-model && $(crew get 10 depends_on) == 009-season-model ]]'
 setstate "done" null; out=$(crew dispatch 10 2>&1)
-check "a stacked task waits until its parent's branch is on origin" '[[ $out == *"on origin yet"* && $(crew get 10 status) == ready && -z $(crew get 10 worktree) ]]'
+check "a stacked task waits until its parent has handed over" '[[ $out == *"hasn'"'"'t handed over yet"* && $(crew get 10 status) == ready && -z $(crew get 10 worktree) ]]'
 work "$WT9" model.txt; crew set 9 pr https://github.com/isaac/webapp/pull/21; hand_over 9
-check "a pushed, unmerged parent is enough to dispatch" 'crew dispatch 10 >/dev/null 2>&1'
+check "a handed-over, unmerged parent is enough to dispatch" 'crew dispatch 10 >/dev/null 2>&1'
 WT10=$(crew get 10 worktree); T9=$(tip season-model)
 check "the stacked worktree starts on the parent's tip, which is recorded" '[[ $(git -C "$WT10" rev-parse HEAD) == "$T9" && $(crew get 10 base_sha) == "$T9" ]]'
 check "the worker is told which task and PR it is stacked on" 'grep -q "stacked on task 009-season-model (PR #21): agent/season-model" "$HOME/claude-calls.log"'
@@ -2104,6 +2106,7 @@ sed -i '/^1\. Style the header\.$/d' "$GT1"
 out=$(crew tick 2>&1)
 check "tick dispatches a running goal's ready task, and no other ready task" '[[ $out == *"$T1: dispatched for goal $G"* && $(crew get "$GT1" status) == working && $(crew get "$NG" status) == ready ]]'
 GS=$(crew new "Season header styles" --goal "$GF" --on "$GT1"); fill "$GS"; crew ready "$GS" >/dev/null
+handed_over_before "$GT1"   # so only the cap holds the task stacked on it
 out=$(crew dispatch "$GS" 2>&1); code=$?
 check "a task stacked on one of its goal's counts against the goal's max_in_flight" '[[ $code == 4 && $out == *"goal $G already has 1 task(s) in flight (max_in_flight 1)"* && $(crew get "$GS" status) == ready ]]'
 check "status shows a goal's tasks in flight against its max_in_flight" '[[ $(crew status) == *"goal $G"*"0 of 3 task(s) merged, 1/1 in flight"* ]]'
@@ -2311,16 +2314,17 @@ check "status lists a goal's in-flight tasks under their own heading" '[[ $(head
 check "status numbers the next task to dispatch, though a higher priority one waits on another task" '[[ $(heading "$st" "next, in dispatch order") == "      1  $(basename "$SN" .md)"* ]]'
 check "status lists a held task under waiting, saying what it waits for" '[[ $(heading "$st" "waiting on other tasks") == "         $(basename "$SH" .md)"*"priority 2  after $(num "$SI")" ]]'
 check "status leaves a merged dependency out of a task's after" '[[ $(heading "$st" "next, in dispatch order" | head -1) == *"$(basename "$SN" .md)"* && $(row "$(basename "$SN" .md)") != *after* ]]'
-check "status lists a task stacked on a ready one once, under its parent, and not after it" '[[ $(grep -c "$(basename "$SK" .md)" <<<"$st") == 1 && $(grep -A1 "1  $(basename "$SN" .md)" <<<"$st" | tail -1) == "        └ $(basename "$SK" .md)"* && $(row "$(basename "$SK" .md)") != *after* ]]'
+check "status lists a task stacked on a ready one once, under its parent, after its hand-over" '[[ $(grep -c "$(basename "$SK" .md)" <<<"$st") == 1 && $(grep -A1 "1  $(basename "$SN" .md)" <<<"$st" | tail -1) == "        └ $(basename "$SK" .md)"* && $(row "$(basename "$SK" .md)") == *"after $(num "$SN")'"'"'s hand-over" ]]'
+handed_over_before "$SN"   # so the task stacked on it can go
 crew goal cap "$GF5" 3 >/dev/null; crew set "$SN" status working
 for i in 1 2 3 4 5; do SL=$(goal_task "$GF5" "Groups more $i"); done
 st=$(crew status)
 check "status doesn't call a goal under its max_in_flight full" '[[ $st == *"goal $G5"*"2/3 in flight"$'"'"'\n'"'"'"    in flight"* && $st != *"in flight: full"* ]]'
-check "status numbers a ready task stacked on one in flight in next, on its parent and not after it" '[[ $(grep -c "$(basename "$SK" .md)" <<<"$st") == 1 && $(heading "$st" "next, in dispatch order" | head -1) == "      1  $(basename "$SK" .md)"*"on $(num "$SN")" ]]'
+check "status numbers a ready task stacked on one that has handed over in next, on its parent and not after it" '[[ $(grep -c "$(basename "$SK" .md)" <<<"$st") == 1 && $(heading "$st" "next, in dispatch order" | head -1) == "      1  $(basename "$SK" .md)"*"on $(num "$SN")" ]]'
 check "status shows the first 5 tasks that can go next, and how many more there are" '[[ $(heading "$st" "next, in dispatch order" | grep -c "^      [1-5]  ") == 5 && $(heading "$st" "next, in dispatch order" | tail -1) == "      … (1 more)" ]]'
 SQ=$(crew new "Groups question on the sixth" --goal "$GF5" --on "$SL"); crew ask "$SQ" "Which way? I recommend this one." >/dev/null
 st=$(crew status)
-check "status still lists a task past the first 5 that has a question in its stack, with its number" '[[ $(heading "$st" "next, in dispatch order" | grep -A1 "^      6  $(basename "$SL" .md)" | tail -1) == "        └ $(num "$SQ")"*"1 open question(s)" && $(heading "$st" "next, in dispatch order") != *"more)"* ]]'
+check "status still lists a task past the first 5 that has a question in its stack, with its number" '[[ $(heading "$st" "next, in dispatch order" | grep -A1 "^      6  $(basename "$SL" .md)" | tail -1) == "        └ $(num "$SQ")"*"1 open question(s)"* && $(heading "$st" "next, in dispatch order") != *"more)"* ]]'
 crew set "$SQ" status abandoned
 SA=$(goal_task "$GF5" "Groups abandoned parent"); SC=$(crew new "Groups orphan" --goal "$GF5" --on "$SA"); fill "$SC"; crew ready "$SC" >/dev/null
 crew set "$SA" status abandoned
@@ -2339,7 +2343,7 @@ check "status names an abandoned dependency even where it only counts the rest" 
 crew set "$SZ" status abandoned
 # Dispatch moves a task whose parent merged onto the first task down the stack
 # that hasn't, so that one needn't merge first, even when depends_on names it.
-SG=$(goal_task "$GF5" "Groups grandparent"); crew set "$SG" status working
+SG=$(goal_task "$GF5" "Groups grandparent"); handed_over_before "$SG"; crew set "$SG" status working
 SP=$(goal_task "$GF5" "Groups merged middle"); crew set "$SP" base "$(crew get "$SG" branch)"; crew set "$SP" status merged
 SU=$(goal_task "$GF5" "Groups on a merged middle"); crew set "$SU" base "$(crew get "$SP" branch)"; crew set "$SU" depends_on "$(num "$SG") $(num "$SP")"; crew set "$SU" priority 9
 st=$(crew status)

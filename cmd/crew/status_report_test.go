@@ -404,7 +404,11 @@ func goalLedger(t *testing.T, tasks ...string) *Crew {
 		if !strings.Contains(keys, "base: ") {
 			fields = append(fields, "base: main")
 		}
-		reportTask(t, c, "p", id, false, fields...)
+		made := reportTask(t, c, "p", id, false, fields...)
+		// Only crew hand-over moves a task to pr-open, and records that it did.
+		if status == string(PROpen) {
+			add(t, made, Record{Payload: &StatusChanged{To: PROpen}})
+		}
 	}
 	return c
 }
@@ -597,20 +601,19 @@ func TestGoalAfterNotesNameOnlyWhatEachTaskWaitsOnNext(t *testing.T) {
 	for id, want := range map[string]string{
 		"195": "after 259",
 		"235": "after 195",
-		// 235 can be dispatched once 160's branch is pushed, but 165 waits for 160
-		// to merge.
-		"165": "after 160",
-		// 165, the stack parent, can't be dispatched until 160 has merged.
-		"236": "",
-		"170": "",
+		// 235 can be dispatched now that 160 has handed over, but 165 waits for
+		// 160 to merge.
+		"165": "after 235's hand-over, 160",
+		"236": "after 165's hand-over",
+		"170": "after 236's hand-over",
 		"242": "after 170",
 		// 242 can't be dispatched until 170 has merged.
 		"166": "after 242",
 		"148": "after 166",
-		// 148, then 243, the stack parents, can't be dispatched until 166 has
-		// merged.
-		"243": "",
-		"244": "",
+		// Both wait for 166 to merge too, but their stack parents can't be
+		// dispatched before that.
+		"243": "after 148's hand-over",
+		"244": "after 243's hand-over",
 	} {
 		if got := afterOnRow(t, g, id); got != want {
 			t.Errorf("%s's note = %q, want %q", id, got, want)
@@ -623,8 +626,31 @@ func TestGoalAfterNoteNamesWhatsStillToMergeOnceAParentIsInFlight(t *testing.T) 
 	tasks[1] = "259 merged depends_on: 160"
 	tasks[2] = "195 merged depends_on: 259"
 	tasks[3] = "235 working base: b160; branch: b235; depends_on: 160, 195"
-	if got := afterOnRow(t, goalReportOf(goalLedger(t, tasks...)), "165"); got != "after 160" {
-		t.Errorf("165's note = %q, want %q", got, "after 160")
+	if got, want := afterOnRow(t, goalReportOf(goalLedger(t, tasks...)), "165"), "after 235's hand-over, 160"; got != want {
+		t.Errorf("165's note = %q, want %q", got, want)
+	}
+}
+
+func TestGoalListsAStackedTaskAsWaitingUntilItsParentHandsOver(t *testing.T) {
+	for _, tc := range []struct {
+		parent string
+		group  groupKind
+		after  string
+	}{
+		{"working", groupWaiting, "after 001's hand-over"},
+		{"needs-input", groupWaiting, "after 001's hand-over"},
+		{"pr-open", groupNext, ""},
+	} {
+		g := goalReportOf(goalLedger(t,
+			"001-parent "+tc.parent+" branch: bp",
+			"002-child ready base: bp",
+		))
+		if !slices.Contains(rowIDs(groupOf(g, tc.group)), "002-child") {
+			t.Errorf("parent %s: groups = %+v, want 002-child in group %v", tc.parent, g.Groups, tc.group)
+		}
+		if got := afterOnRow(t, g, "002-child"); got != tc.after {
+			t.Errorf("parent %s: 002-child's note = %q, want %q", tc.parent, got, tc.after)
+		}
 	}
 }
 

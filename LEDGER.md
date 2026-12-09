@@ -190,7 +190,7 @@ A session that's mid-turn when the pause starts gets `interrupted` set on its ta
 
 A task whose `base` is another task's `branch` is stacked on that task, its parent. `crew new --on TASK` sets that up (and adds the parent to `depends_on`); `crew set TASK base <branch>` does the same for an existing task. There is no other marker.
 
-- A stacked task can be dispatched once its parent's branch is on GitHub. Its other `depends_on` entries must still be merged (or, for a spike, done).
+- A stacked task can be dispatched once its parent has handed over for the first time. Its other `depends_on` entries must still be merged (or, for a spike, done).
 - A parent is in the task's own project, since `base` is a branch of the project's repo. A `depends_on` entry in another project only holds the dispatch back until that task merges.
 - `base_sha` is the last commit of the parent's in the task's branch. `crew dispatch` records it and `crew sync` keeps it current, keeping the ones it moved from in `earlier_base_shas`; a restack cuts there.
 - `crew sync` and `crew status` report a stacked task that needs a restack: its parent's branch has new commits, or its parent merged. Before the task's first hand-over, its own worker moves the branch: `crew check-base`, which it runs before each costly step of its first run, and `crew hand-over` refuse while the branch doesn't hold its parent's latest commit, and give the worker the rebase to run. After that, `crew restack TASK` starts a fresh worker on Sonnet, in place of the task's worker, with the rebase to run. It waits until the task is `pr-open`, and its worker isn't busy. After a merge the worker also retargets the PR and sets `base` to the branch the parent merged into, which is what ends the stacking.
