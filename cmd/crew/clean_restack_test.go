@@ -1037,6 +1037,39 @@ func TestACleanRestackRecordsNothingForATaskThatChangedMeanwhile(t *testing.T) {
 	}
 }
 
+// A clean restack moves the branch in the worktree it rebased in, even when
+// the task file names another by the time origin has the push.
+func TestACleanRestackMovesTheBranchInTheWorktreeItRebasedIn(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	gitRepo{t, f.repo}.git("worktree", "add", "-q", "-b", "elsewhere", elsewhere)
+	started, release := holdPush(t, f)
+	restacked := f.restackInBackground()
+	started()
+	other := f.another()
+	if err := other.lock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Set("worktree", elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	other.unlock()
+
+	release()
+	if err := restacked(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	pushed := (gitRepo{t, f.origin}).git("rev-parse", testBranch)
+	if head, _ := git(f.worktree(), "symbolic-ref", "--quiet", "--short", "HEAD"); head != testBranch || (gitRepo{t, f.worktree()}).git("rev-parse", "HEAD") != pushed {
+		t.Errorf("the task's worktree is on %q, want %s at the commit crew pushed", head, testBranch)
+	}
+	if head := (gitRepo{t, elsewhere}).git("symbolic-ref", "--short", "HEAD"); head != "elsewhere" {
+		t.Errorf("the other worktree is on %s, want elsewhere", head)
+	}
+}
+
 // A clean restack records the retarget it made only while the task still has
 // the PR crew retargeted: a task given another PR meanwhile has that PR's
 // retarget still due.
