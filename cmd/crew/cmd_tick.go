@@ -39,10 +39,11 @@ func init() {
 (or one): sync, record new PR comments, red CI and
 conflicts, send review rounds to idle workers,
 restack stacked tasks once their workers are
-idle, nudge workers whose turn ended mid-task, mark tasks waiting on you, clean up
-merged tasks and done spikes, dispatch running
-goals' ready tasks and those whose go-ahead is
-met (run by a timer)`,
+idle, nudge workers whose turn ended mid-task,
+mark tasks waiting on you, clean up merged
+tasks and done spikes, dispatch running goals'
+ready tasks and those whose go-ahead is met
+(run by a timer)`,
 	})
 }
 
