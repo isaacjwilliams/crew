@@ -2,9 +2,11 @@ package agenttest_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +188,45 @@ func TestHoldsUntilItsGroupEnds(t *testing.T) {
 	}
 }
 
+// A reader ends a call's group as soon as the output shows the call's command,
+// so the call has to be in its group by then. Starting the group takes a moment
+// longer when others start too, so the test runs a dozen calls at once.
+func TestEndingTheGroupOnceACommandShowsEndsTheCall(t *testing.T) {
+	requireGroups(t)
+	f := agenttest.New()
+	for i := range 12 {
+		t.Run(fmt.Sprint("call ", i), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			spec := agent.Spec{Session: fmt.Sprint("session-", i), Prompt: "- Run this command in the foreground: sleep 30\n", Schema: []byte(schema),
+				Output: filepath.Join(dir, "call.out"), Group: proc.Group{Name: fmt.Sprintf("crew-agenttest-%d-%d", os.Getpid(), i), Dir: dir}}
+			call, err := f.Start(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for giveUp := time.Now().Add(10 * time.Second); !showsACommand(t, f, spec.Output); {
+				if time.Now().After(giveUp) {
+					t.Fatal("the call's command never showed")
+				}
+			}
+			if _, err := spec.Group.End(5 * time.Second); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan error, 1)
+			go func() { exited <- call.Wait() }()
+			select {
+			case err := <-exited:
+				if err == nil {
+					t.Error("Wait returned no error for a call whose group was ended")
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("the call carried on after its group ended")
+				spec.Group.End(5 * time.Second)
+			}
+		})
+	}
+}
+
 func TestReadStopsBeforeAHalfWrittenLine(t *testing.T) {
 	f := agenttest.New()
 	spec, call := start(t, f)
@@ -211,6 +252,19 @@ func TestReadStopsBeforeAHalfWrittenLine(t *testing.T) {
 	if err != nil || len(events) != 1 || next != int64(len(whole)) {
 		t.Errorf("reading on once the line was whole gave %+v and %d (%v), not one event and %d", events, next, err, len(whole))
 	}
+}
+
+// showsACommand says whether the output shows a command the call ran.
+func showsACommand(t *testing.T, f *agenttest.Fake, output string) bool {
+	t.Helper()
+	events, _, err := f.Read(output, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(events, func(e agent.Event) bool {
+		_, ok := e.(agent.ToolCall)
+		return ok
+	})
 }
 
 // sameReturn says whether e ends a turn as want does, with the same error,

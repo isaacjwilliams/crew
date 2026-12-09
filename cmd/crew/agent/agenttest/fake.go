@@ -29,8 +29,9 @@ import (
 // lines.
 //
 // A call runs its commands in its group, through one process it starts there
-// the first time it needs one. So it learns that its group ended only through
-// that process: a call that has run no command never learns it. Fake ignores
+// before it reports its first command. So it learns that its group ended only
+// through that process: a call that has reported no command never learns it.
+// Fake ignores
 // a Spec's Role, Model, Effort, Dirs and Deadline.
 type Fake struct {
 	mu       sync.Mutex // guards sessions, what's in them, and next
@@ -303,14 +304,17 @@ func (c *call) take(s step) error {
 	case sayStep:
 		c.write(agent.Said{Text: s.arg})
 	case foregroundStep:
-		c.foreground = c.toolCall("command", s.arg)
-		return c.runCommand(c.foreground, s.arg)
+		id, err := c.runCommand(s.arg)
+		c.foreground = id
+		return err
 	case backgroundStep:
-		id := c.toolCall("command", s.arg)
+		id, err := c.runCommand(s.arg)
+		if err != nil {
+			return err
+		}
 		c.background[id] = s.arg
 		c.write(agent.ToolDone{ID: id, Output: "started in the background"})
 		c.write(agent.Background{Running: c.running()})
-		return c.runCommand(id, s.arg)
 	case subagentStep:
 		id := c.toolCall("subagent", s.arg)
 		c.write(agent.Said{Agent: id, Text: s.arg})
@@ -427,54 +431,72 @@ func kill(pid int) {
 // bodyScript is the call's body: the process that runs the call's commands, in
 // the call's group. It reads a command a line, with its ID first, runs each in
 // the background, in a process group of its own, and says when each has
-// started, with its pid, and ended, with its status. Once its input closes, it
-// exits when its commands have. perl makes the process group: sh has no way to
-// make one that works on Linux and a Mac.
-const bodyScript = `while read -r id cmd; do
+// started, with its pid, and ended, with its status. It says it's ready first,
+// once it runs in the group. Once its input closes, it exits when its commands
+// have. perl makes the process group: sh has no way to make one that works on
+// Linux and a Mac.
+const bodyScript = `echo ready
+while read -r id cmd; do
 	(perl -e 'setpgrp; exec @ARGV' sh -c "$cmd" </dev/null >/dev/null 2>&1 & echo "started $id $!"; wait $!; echo "ended $id $?") &
 done
 wait
 `
 
-// runCommand starts command in the call's group, and the body first if it
-// hasn't started.
-func (c *call) runCommand(id, command string) error {
-	if c.body == nil {
-		cmd := c.spec.Group.Command("sh", "-c", bodyScript)
-		input, err := cmd.StdinPipe()
-		if err != nil {
-			return err
-		}
-		output, err := cmd.StdoutPipe()
-		if err != nil {
-			return err
-		}
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := cmd.Start(); err != nil {
-			return err
-		}
-		c.body = input
-		go func() {
-			lines := bufio.NewScanner(output)
-			for lines.Scan() {
-				var id string
-				var n int
-				if _, err := fmt.Sscanf(lines.Text(), "started %s %d", &id, &n); err == nil {
-					c.tell(started{id, n})
-				} else if _, err := fmt.Sscanf(lines.Text(), "ended %s %d", &id, &n); err == nil {
-					c.tell(ended{id, n})
-				}
-			}
-			err := cmd.Wait()
-			if why := strings.TrimSpace(stderr.String()); err != nil && why != "" {
-				err = fmt.Errorf("%w: %s", err, why)
-			}
-			c.tell(bodyExited{err})
-		}()
+// runCommand reports a call of command and starts it in the call's group,
+// returning the call's ID. The body is in the group before the call reports the
+// command, so a reader who ends the group once it sees the command ends the
+// call.
+func (c *call) runCommand(command string) (string, error) {
+	if err := c.startBody(); err != nil {
+		return "", err
 	}
+	id := c.toolCall("command", command)
 	_, err := fmt.Fprintf(c.body, "%s %s\n", id, command)
-	return err
+	return id, err
+}
+
+// startBody starts the body, if it hasn't started, and waits until it's ready.
+func (c *call) startBody() error {
+	if c.body != nil {
+		return nil
+	}
+	cmd := c.spec.Group.Command("sh", "-c", bodyScript)
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	lines := bufio.NewScanner(output)
+	if !lines.Scan() || lines.Text() != "ready" {
+		err := cmd.Wait()
+		return fmt.Errorf("the call's group didn't start its commands' process: %v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	c.body = input
+	go func() {
+		for lines.Scan() {
+			var id string
+			var n int
+			if _, err := fmt.Sscanf(lines.Text(), "started %s %d", &id, &n); err == nil {
+				c.tell(started{id, n})
+			} else if _, err := fmt.Sscanf(lines.Text(), "ended %s %d", &id, &n); err == nil {
+				c.tell(ended{id, n})
+			}
+		}
+		err := cmd.Wait()
+		if why := strings.TrimSpace(stderr.String()); err != nil && why != "" {
+			err = fmt.Errorf("%w: %s", err, why)
+		}
+		c.tell(bodyExited{err})
+	}()
+	return nil
 }
 
 // endBody closes the body's input and waits for it to exit, if it started.
