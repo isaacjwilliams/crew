@@ -44,6 +44,12 @@ func (r *AutomatedReview) check() error {
 			return fmt.Errorf("'%s' failed but isn't among the reviewers that ran it (%s)", name, strings.Join(r.Reviewers, ", "))
 		}
 	}
+	switch {
+	case r.Rounds < 0:
+		return errors.New("an automated_review record can't have fewer than no rounds")
+	case r.Rounds > 0 && (len(r.Failed) > 0 || !slices.Contains(r.Reviewers, reviewerCodex) || !slices.Contains(r.Reviewers, reviewerClaude)):
+		return errors.New("an automated_review record has rounds only when both reviewers ran it and reported")
+	}
 	return nil
 }
 

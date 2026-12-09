@@ -167,6 +167,9 @@ type AutomatedReview struct {
 	// round reported first.
 	Reviewers []string `json:"reviewers"`
 	Failed    []string `json:"failed,omitempty"`
+	// Rounds is how many rounds the reviewers ran, answering each other's
+	// findings. Only a review both reviewers reported in has any.
+	Rounds int `json:"rounds,omitempty"`
 	// FindingCount is how many findings the review has. Until all of them are
 	// recorded, the review doesn't count (recordedReviews).
 	FindingCount int `json:"finding_count"`
