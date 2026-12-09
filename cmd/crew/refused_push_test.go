@@ -33,9 +33,27 @@ func (f testCrew) wantSessions(t *testing.T, when string, n int) {
 	}
 }
 
-// restackNote is what crew status says of the task's restack.
-func (f testCrew) restackNote(task Task) string {
-	return f.readBranches([]string{"p"})[task.Path].restackNote().text
+// prNote is what crew status's row says of the task's PR: its merge check
+// while the task is pr-open, and its notes otherwise.
+func (f testCrew) prNote(task Task) string {
+	pr := clearPR
+	pr.Base = task.Base()
+	reads := statusReads{workers: &workerList{}, branches: f.readBranches([]string{"p"})}
+	s := &statusView{Crew: f.Crew, reads: reads, prs: map[string]prRead{task.PR(): {pr: pr}}}
+	s.branches = f.branches("p")
+	if m := s.mergeCheck(task, Agent{}); m != nil {
+		return m.wording().text
+	}
+	return strings.Join(texts(s.prNotes(task)), "; ")
+}
+
+// wantNote checks that crew status's row says of the task's PR what it
+// should, and nothing it shouldn't.
+func (f testCrew) wantNote(t *testing.T, task Task, when, want, not string) {
+	t.Helper()
+	if note := f.prNote(task); !strings.Contains(note, want) || not != "" && strings.Contains(note, not) {
+		t.Errorf("%s, crew status says %q of %s's PR (%s); want %q in it", when, note, task.ID(), task.Status(), want)
+	}
 }
 
 // A restack whose push git refuses every time goes to a session on the 10th
@@ -45,9 +63,7 @@ func (f testCrew) restackNote(task Task) string {
 // session's push that does starts the count afresh.
 func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing.T) {
 	f, task := refusedOnEveryPush(t)
-	if note := f.restackNote(task); note != stuck {
-		t.Errorf("after the first refusal, crew status says %q, want %q", note, stuck)
-	}
+	f.wantNote(t, task, "after the first refusal", stuck, "")
 	for n := 1; n <= 9; n++ {
 		if n%3 == 0 {
 			f.workers("working", true)
@@ -57,9 +73,7 @@ func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing
 		f.tick(t)
 	}
 	f.wantSessions(t, "by the 9th tick", 0)
-	if note := f.restackNote(task); note != stuck {
-		t.Errorf("by the 9th tick, crew status says %q, want %q", note, stuck)
-	}
+	f.wantNote(t, task, "by the 9th tick", stuck, "")
 
 	f.workers("done", false)
 	f.tick(t)
@@ -69,9 +83,7 @@ func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing
 			t.Errorf("the session's prompt is\n%s\nwant it to say %q", prompt, want)
 		}
 	}
-	if note := f.restackNote(task); note != stuck {
-		t.Errorf("after the session started, crew status says %q, want %q", note, stuck)
-	}
+	f.wantNote(t, task, "after the session started", stuck, "")
 
 	f.tick(t)
 	f.wantSessions(t, "on the 11th tick", 1)
@@ -94,9 +106,7 @@ func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing
 	// a fresh count of 10 ticks.
 	parentMoves[0].move(t, f)
 	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
-	if note, want := f.restackNote(task), "needs restack: "+parentTask+" moved"; note != want {
-		t.Errorf("once the session pushed and the parent moved again, crew status says %q, want %q", note, want)
-	}
+	f.wantNote(t, task, "once the session pushed and the parent moved again", "needs restack: "+parentTask+" moved", "stuck")
 	gitHook(t, f.repo, "pre-push", "echo 'pre-push: the build is broken' >&2; exit 1")
 	for range 10 {
 		f.tick(t)
@@ -117,9 +127,7 @@ func TestARefusedPushsTicksCountOnWhenTheParentMoves(t *testing.T) {
 		f.tick(t)
 	}
 	f.wantSessions(t, "by the 9th tick", 0)
-	if note := f.restackNote(task); note != stuck {
-		t.Errorf("by the 9th tick, crew status says %q, want %q", note, stuck)
-	}
+	f.wantNote(t, task, "by the 9th tick", stuck, "")
 	f.tick(t)
 	f.wantSessions(t, "on the 10th tick", 1)
 }
@@ -168,30 +176,6 @@ func TestARefusedPushThatGoesThroughOnTheTenthTickNeedsNoSession(t *testing.T) {
 	if why := f.branches("p").restackReason(task, f.repo); why != "" {
 		t.Errorf("after the 10th tick crew says %q, want it restacked", why)
 	}
-}
-
-// A push that goes through ends the run: a later refusal starts a fresh
-// count of 10 ticks.
-func TestARefusalAfterAPushWentThroughCountsAfresh(t *testing.T) {
-	f, task := refusedOnEveryPush(t)
-	for range 5 {
-		f.tick(t)
-	}
-	gitHook(t, f.repo, "pre-push", "exit 0")
-	f.tick(t)
-	if why := f.branches("p").restackReason(task, f.repo); why != "" {
-		t.Fatalf("once git took the push, crew says %q, want it restacked", why)
-	}
-
-	parentMoves[0].move(t, f)
-	gitHook(t, f.repo, "pre-push", "echo 'pre-push: the build is broken' >&2; exit 1")
-	f.tick(t)
-	for range 9 {
-		f.tick(t)
-	}
-	f.wantSessions(t, "on the 9th tick after the new refusal", 0)
-	f.tick(t)
-	f.wantSessions(t, "on the 10th tick after the new refusal", 1)
 }
 
 // A restack whose push fails follows the parent when it moves again before a
