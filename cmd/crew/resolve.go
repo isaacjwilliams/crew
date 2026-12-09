@@ -149,10 +149,33 @@ func ambiguous(arg string, matches []string) string {
 // takes, looked up in the default project first (defaultProject), then in all
 // of them.
 func (c *Crew) resolve(kind, arg string) (string, error) {
-	if isFile(arg) {
-		return realPath(arg)
+	return c.resolveInProject(kind, arg, "")
+}
+
+// resolveInProject is resolve for a command that was given --project: it looks
+// in that project only, and a path has to lead to a file of that project. With
+// no project, it's resolve.
+func (c *Crew) resolveInProject(kind, arg, project string) (string, error) {
+	where := ""
+	if project != "" {
+		if _, err := c.oneProject(project); err != nil {
+			return "", err
+		}
+		where = " in project " + project
 	}
-	for _, p := range c.searchOrder() {
+	if isFile(arg) {
+		f, err := realPath(arg)
+		// A ledger file is two folders below its project's: <project>/<kind>/<file>.
+		if err == nil && project != "" && !sameFile(filepath.Dir(filepath.Dir(f)), c.path("projects", project)) {
+			err = fail("'%s' isn't%s", arg, where)
+		}
+		return f, err
+	}
+	scopes := []string{project}
+	if project == "" {
+		scopes = c.searchOrder()
+	}
+	for _, p := range scopes {
 		if files := c.files(kind, p); len(files) > 0 {
 			f, matches := resolveIn(arg, files)
 			if f != "" {
@@ -163,7 +186,7 @@ func (c *Crew) resolve(kind, arg string) (string, error) {
 			}
 		}
 	}
-	return "", fail("no %s matches '%s'", strings.TrimSuffix(kind, "s"), arg)
+	return "", fail("no %s matches '%s'%s", strings.TrimSuffix(kind, "s"), arg, where)
 }
 
 // freeFiles are the free-form files a user reads, for a project or every project

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -145,6 +146,24 @@ func parseArgs(args []string, values map[string]*string, switches map[string]*bo
 		words, args = append(words, args[0]), args[1:]
 	}
 	return words, nil
+}
+
+// takeProject takes --project P out of the arguments of a command whose other
+// words are free: they're written down, or go to claude (crew lead). So unlike
+// parseArgs, it returns every other argument unchanged and in order, one that
+// starts with "--" too. project is "" when there's no --project, and the last
+// one's when there are several.
+func takeProject(args []string) (project string, rest []string, err error) {
+	for {
+		i := slices.Index(args, "--project")
+		switch {
+		case i < 0:
+			return project, args, nil
+		case i == len(args)-1:
+			return "", nil, fail("--project needs a project (crew status --all lists them)")
+		}
+		project, args = args[i+1], slices.Concat(args[:i], args[i+2:])
+	}
 }
 
 func warn(format string, a ...any) {

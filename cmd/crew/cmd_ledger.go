@@ -371,7 +371,7 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   410,
-		usage:   `crew set TASK KEY VALUE...`,
+		usage:   `crew set TASK KEY VALUE... [--project P]`,
 		text: `Write a front-matter field (not status pr-open:
 crew hand-over sets that). TASK can be a
 proposal's file; an accepted one keeps its task.
@@ -382,14 +382,19 @@ project is PROJECT/TASK`,
 	})
 }
 
-// crew set TASK KEY VALUE...: TASK can also be a proposal's file, by its path,
-// since resolve finds a proposal by ID only when asked for proposals. Each kind
-// runs its own checks.
+// crew set TASK KEY VALUE... [--project P]: TASK can also be a proposal's file,
+// by its path, since resolve finds a proposal by ID only when asked for
+// proposals. Each kind runs its own checks.
 func cmdSet(c *Crew, args []string) error {
-	if len(args) == 0 {
-		return usage("crew set TASK KEY VALUE")
+	const use = "crew set TASK KEY VALUE... [--project P]"
+	project, args, err := takeProject(args)
+	if err != nil {
+		return err
 	}
-	f, err := c.resolve("tasks", args[0])
+	if len(args) == 0 {
+		return usage(use)
+	}
+	f, err := c.resolveInProject("tasks", args[0], project)
 	if err != nil {
 		return err
 	}
@@ -597,20 +602,26 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   420,
-		usage:   `crew log TASK MESSAGE...`,
+		usage:   `crew log TASK MESSAGE... [--project P]`,
 		text:    `Append to the task's Log`,
 	})
 }
 
-// crew log TASK MESSAGE...
+// crew log TASK MESSAGE... [--project P]
 func cmdLog(c *Crew, args []string) error {
-	if len(args) == 0 {
-		return usage("crew log TASK MESSAGE")
-	}
-	t, err := c.resolveTask(args[0])
+	const use = "crew log TASK MESSAGE... [--project P]"
+	project, args, err := takeProject(args)
 	if err != nil {
 		return err
 	}
+	if len(args) == 0 {
+		return usage(use)
+	}
+	f, err := c.resolveInProject("tasks", args[0], project)
+	if err != nil {
+		return err
+	}
+	t := Task{Doc{f}}
 	msg := strings.Join(args[1:], " ")
 	if msg == "" {
 		return fail("message required")
@@ -631,8 +642,9 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   440,
-		usage:   `crew commit [MESSAGE]`,
-		text:    `Commit pending ledger edits`,
+		usage:   `crew commit [MESSAGE] [--project P]`,
+		text: `Commit pending ledger edits: every project's,
+whichever P names`,
 	})
 	addHelp(helpEntry{
 		section: helpTasks,
@@ -643,8 +655,13 @@ hook JSON on stdin (always exits 0)`,
 	})
 }
 
-// crew commit [MESSAGE] | crew commit --hook
+// crew commit [MESSAGE] [--project P] | crew commit --hook
 func cmdCommit(c *Crew, args []string) error {
+	// The ledger is committed whole, so --project is only kept out of MESSAGE.
+	_, args, err := takeProject(args)
+	if err != nil {
+		return err
+	}
 	if len(args) > 0 && args[0] == "--hook" {
 		// A hook must never fail the tool call, and lock can refuse (on another
 		// machine, say).
