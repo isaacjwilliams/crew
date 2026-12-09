@@ -32,9 +32,9 @@ func prBodyRecord(records []Record) (Record, bool) {
 
 // prBody is the task's whole PR body, as crew hand-over writes it: the body
 // recorded with crew pr-body, then the Evidence list from the evidence records.
-// A project that follows its repo's own PR conventions gets the body as it was
-// recorded, since crew's list would look foreign there. It's false when no
-// body is recorded.
+// A project that follows its repo's own PR conventions gets the body exactly as
+// it was recorded, byte for byte, since crew's list would look foreign there.
+// It's false when no body is recorded.
 func prBody(p *Project, t Task, records []Record) (string, bool) {
 	r, ok := prBodyRecord(records)
 	if !ok {

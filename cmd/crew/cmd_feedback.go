@@ -757,7 +757,7 @@ the project's REVIEW_SUMMARY is no (used by workers)`,
 // of automated review gets a summary of its own: when this GitHub account's
 // summary for that same review is there already, it is edited to FILE instead.
 // Earlier passes' summaries are left as they are. A project that turned the
-// summaries off (PostsReviewSummary) gets none.
+// summaries off (PostsReviewSummary) gets none, so it needs no gh.
 func cmdReviewSummary(c *Crew, args []string) error {
 	if len(args) != 2 {
 		return usage("crew review-summary TASK FILE")

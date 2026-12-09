@@ -33,6 +33,7 @@ func cmdPRBody(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Only the project's settings are needed here, not its clone.
 	p, err := c.ledgerProject(t.Project())
 	if err != nil {
 		return err
