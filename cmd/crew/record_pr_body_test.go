@@ -27,11 +27,33 @@ func TestPRBodyIsTheRecordedPartThenTheEvidenceList(t *testing.T) {
 		records = append(records, r)
 	}
 	want := "Adds paging.\n\n## Risk\n\nLow.\n\n" + prEvidenceList(task, records)
-	if got, ok := prBody(task, records); !ok || got != want {
+	crewShaped := &Project{Settings: Settings{"PR_CONVENTIONS": "crew"}}
+	if got, ok := prBody(crewShaped, task, records); !ok || got != want {
 		t.Errorf("prBody = %q, %v; want %q", got, ok, want)
 	}
-	if _, ok := prBody(task, records[1:]); ok {
+	if _, ok := prBody(crewShaped, task, records[1:]); ok {
 		t.Error("prBody with no body recorded is ok")
+	}
+}
+
+// Where a project follows its repo's own PR conventions, the PR body is the
+// worker's recorded body byte for byte, trailing blank lines included, with
+// no Evidence list.
+func TestPRBodyIsTheRecordedBodyAloneUnderRepoConventions(t *testing.T) {
+	task := learnTask(t, "## Acceptance criteria\n- It pages.\n\n## Log\n")
+	body := "## Summary\n\nAdds paging.\n\n## Evidence\n\n- `go test ./...` passes.\n\n"
+	var records []Record
+	for _, p := range []Payload{
+		&PRBody{Text: body},
+		&CriterionEvidence{Criterion: 1, Commit: strings.Repeat("0a1b2c3d", 5), Ran: true, Shows: "ok"},
+	} {
+		r := newRecord("test", records)
+		r.Payload = p
+		records = append(records, r)
+	}
+	repoShaped := &Project{Settings: Settings{"PR_CONVENTIONS": "repo"}}
+	if got, ok := prBody(repoShaped, task, records); !ok || got != body {
+		t.Errorf("prBody = %q, %v; want the recorded body, %q", got, ok, body)
 	}
 }
 
