@@ -218,17 +218,21 @@ func (rs *Restack) taskAsFound(ls []string) bool {
 }
 
 // finishCutShort finishes a restack crew was stopped in: one it recorded and
-// never ended, crew killed, say. Once origin has the rebase, which is the
-// worktree's HEAD from the end of the rebase until crew records the new base,
-// crew records what the push made true (finishRestack), with no second push
-// and no session. Otherwise the push never went through: crew puts the branch
-// back where it was, gives the restack up, and the restack is still due. Call
-// it with t's restack lock held, so that no crew restack is still at it, and
-// without the ledger lock. It returns holding the ledger lock, unless it fails.
+// never ended, crew killed, say. origin decides how it ends. Once origin's
+// branch holds the commit the restack moved onto, the push went through: the
+// branch here moves to origin's, and crew records what the push made true
+// (finishRestack), with no second push and no session. Otherwise crew puts the
+// branch back where it was, gives the restack up, and the restack is still due.
+// Call it with t's restack lock held, so that no crew restack is still at it,
+// and without the ledger lock. It returns holding the ledger lock, unless it
+// fails.
 func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 	rs := push.Restack()
-	// On a machine the task moved to, the worktree may be missing. Made again,
-	// it holds origin's branch, so it holds what crew pushed, if anything.
+	// It changes the worktree before it takes the ledger lock, which checks
+	// the host too late for that.
+	if err := c.requireHost(); err != nil {
+		return err
+	}
 	if err := c.makeMissingWorktree(p, t); err != nil {
 		return err
 	}
@@ -239,12 +243,11 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 	// A rebase crew was stopped in never got pushed. Aborting it puts HEAD
 	// back where the rebase started: detached, at the branch's old tip.
 	gitOK(wt, "rebase", "--abort")
-	head, err := git(wt, "rev-parse", "HEAD")
-	if err != nil {
-		return fail("crew was stopped in %s's restack, and git rev-parse HEAD failed in %s", t.ID(), wt)
-	}
-	rebased := head != rs.From
-	pushed := rebased && gitOK(p.Repo(), "merge-base", "--is-ancestor", head, "refs/remotes/origin/"+rs.Branch)
+	// Neither the worktree's HEAD nor the branch here says whether the push
+	// went through: a worktree made again starts from the branch here, which
+	// may be older than origin's.
+	tip, _ := git(p.Repo(), "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+rs.Branch)
+	pushed := tip != "" && gitOK(p.Repo(), "merge-base", "--is-ancestor", rs.Onto, tip)
 	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
 	if detached := on == ""; !pushed && detached {
 		if !switchTo(wt, "refs/heads/"+rs.Branch, rs.From, rs.Branch) {
@@ -258,7 +261,7 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 		t.Log(fmt.Sprintf("restack (%s): crew was stopped before its push went through, and gave it up", rs.Reason))
 		return c.endRestack(p, t, push, false)
 	}
-	if _, err := finishRestack(t, push, wt, head); err != nil {
+	if _, err := finishRestack(t, push, wt, tip); err != nil {
 		return err
 	}
 	return c.endRestack(p, t, push, true)

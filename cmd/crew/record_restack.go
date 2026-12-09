@@ -10,8 +10,8 @@ import "errors"
 // restack finishes it (finishCutShort), so a restack crew was stopped in is
 // never lost and never made twice.
 //
-// It holds no rebased commit: from the end of the rebase until crew records
-// the new base, that commit is the worktree's HEAD.
+// It holds no rebased commit: once origin's branch holds Onto, origin has the
+// rebase, and its tip is the commit crew pushed.
 type Restack struct {
 	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
 	Branch   string `json:"branch"`             // the task's branch

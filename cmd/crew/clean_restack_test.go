@@ -1072,6 +1072,38 @@ var restackStops = []struct {
 	}},
 }
 
+// stoppedRestack records a restack of task onto onto, for base, as crew does
+// before the rebase starts, and stops it with stop. It gives back the reason
+// for the restack.
+func (f testCrew) stoppedRestack(t *testing.T, task Task, onto, base string, stop func(t *testing.T, wt gitRepo, onto, cut string)) (reason string) {
+	t.Helper()
+	f.workers("done", false)
+	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+	reason = f.branches("p").restackReason(task, f.repo)
+	retarget := ""
+	if base != parentBranch {
+		retarget = base
+	}
+	wt := gitRepo{t, f.worktree()}
+	cut := task.Get("base_sha")
+	if _, err := addRestackRecord(task, &Restack{Reason: reason, Branch: testBranch, From: wt.git("rev-parse", "HEAD"), Base: parentBranch, Cut: cut, Onto: onto, NewBase: base, Retarget: retarget}); err != nil {
+		t.Fatal(err)
+	}
+	stop(t, wt, onto, cut)
+	return reason
+}
+
+// countPushes counts the pushes from f's repo from here on, in a pre-push
+// hook. It gives back a func that says how many there have been.
+func countPushes(t *testing.T, f testCrew) func() int {
+	pushes := filepath.Join(t.TempDir(), "pushes")
+	gitHook(t, f.repo, "pre-push", "echo >>"+pushes)
+	return func() int {
+		b, _ := os.ReadFile(pushes)
+		return len(b)
+	}
+}
+
 // A restack crew was stopped in, at any point once the rebase started, crew
 // tick makes exactly once, with no session: the branch, the task's base and
 // its PR's end up where they belong, and a session can start in the worktree
@@ -1093,23 +1125,11 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 		for _, m := range moves {
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
-				f.workers("done", false)
 				oldBaseSHA := task.Get("base_sha")
 				onto, base := m.move(t, f)
-				gitRepo{t, f.repo}.git("fetch", "-q", "origin")
-				reason := f.branches("p").restackReason(task, f.repo)
-				retarget := ""
-				if base != parentBranch {
-					retarget = base
-				}
+				reason := f.stoppedRestack(t, task, onto, base, s.stop)
 				wt := gitRepo{t, f.worktree()}
-				from := wt.git("rev-parse", "HEAD")
-				if _, err := addRestackRecord(task, &Restack{Reason: reason, Branch: testBranch, From: from, Base: parentBranch, Cut: oldBaseSHA, Onto: onto, NewBase: base, Retarget: retarget}); err != nil {
-					t.Fatal(err)
-				}
-				s.stop(t, wt, onto, oldBaseSHA)
-				pushes := filepath.Join(t.TempDir(), "pushes")
-				gitHook(t, f.repo, "pre-push", "echo >>"+pushes)
+				pushes := countPushes(t, f)
 
 				for range 2 {
 					if failed := f.tick(t); failed != "" {
@@ -1117,8 +1137,8 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 					}
 				}
 
-				if b, err := os.ReadFile(pushes); len(b) != s.pushes {
-					t.Errorf("crew pushed %d time(s) (%v), want %d", len(b), err, s.pushes)
+				if n := pushes(); n != s.pushes {
+					t.Errorf("crew pushed %d time(s), want %d", n, s.pushes)
 				}
 				if n := len(f.fakes.claude.Launches); n != 0 {
 					t.Errorf("the ticks started %d session(s), want none", n)
@@ -1148,6 +1168,79 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// finishRestackCutShort runs crew restack --tick on the task, and gives back
+// the ledger lock it may have kept.
+func (f testCrew) finishRestackCutShort() error {
+	err := cmdRestack(f.Crew, []string{testTask, "--tick"})
+	f.unlock()
+	return err
+}
+
+// Whether the push of a restack crew was stopped in went through is origin's
+// to say, whatever the worktree holds: a worktree made again starts from the
+// branch here, which may be older than origin's, as it may be on a machine
+// the crew moved to.
+func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		strand func(t *testing.T, f testCrew, wt gitRepo)
+	}{
+		{"with the worktree made again from the branch here", func(t *testing.T, f testCrew, wt gitRepo) {
+			gitRepo{t, f.repo}.git("worktree", "remove", "--force", wt.repo)
+		}},
+		{"with the worktree on an older commit of the branch", func(t *testing.T, f testCrew, wt gitRepo) {
+			wt.git("switch", "-q", "-C", testBranch, "HEAD~1")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			onto, base := parentMoves[0].move(t, f)
+			f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+			wt := gitRepo{t, f.worktree()}
+			c.strand(t, f, wt)
+			pushed := (gitRepo{t, f.origin}).git("rev-parse", testBranch)
+			pushes := countPushes(t, f)
+
+			if err := f.finishRestackCutShort(); err != nil {
+				t.Fatalf("restack --tick: %v", err)
+			}
+			if n := pushes(); n != 0 {
+				t.Errorf("crew pushed %d time(s), want none", n)
+			}
+			if here, there := wt.git("rev-parse", testBranch), (gitRepo{t, f.origin}).git("rev-parse", testBranch); here != pushed || there != pushed {
+				t.Errorf("the branch is at %s here and %s on origin, want both at the commit pushed, %s", here, there, pushed)
+			}
+			if sha := task.Get("base_sha"); sha != onto {
+				t.Errorf("base_sha is %s, want %s", sha, onto)
+			}
+			if task.restacking() {
+				t.Error("the restack is still open")
+			}
+		})
+	}
+}
+
+// crew restack --tick on a machine that doesn't run the crew leaves the
+// worktree alone: a rebase crew was stopped in stays where it stopped.
+func TestACutShortRestackWaitsForTheMachineThatRunsTheCrew(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	onto, base := parentMoves[0].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
+	writeFile(t, f.Crew, "laptop\n", "host")
+
+	err := f.finishRestackCutShort()
+	if want := "crew runs on laptop; this machine can only read (crew host up --take moves it here)"; err == nil || err.Error() != want {
+		t.Errorf("restack --tick = %v, want %q", err, want)
+	}
+	wt := gitRepo{t, f.worktree()}
+	if !isDir(wt.git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge")) {
+		t.Error("the rebase crew was stopped in is gone")
+	}
+	if !task.restacking() {
+		t.Error("the restack isn't open")
 	}
 }
 
