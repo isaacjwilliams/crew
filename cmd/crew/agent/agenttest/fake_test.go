@@ -120,6 +120,19 @@ func TestAStartThatFailsLeavesNoSessionAndNoOutcomeTaken(t *testing.T) {
 	}
 }
 
+func TestARefusedStartLeavesTheOutputItWasGiven(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.Returns(`{"answer":"yes"}`))
+	spec, call := start(t, f)
+	finish(t, f, spec, call)
+	if _, err := f.Start(spec); err == nil {
+		t.Fatal("Start started a second call in a session that has one")
+	}
+	if events, _, err := f.Read(spec.Output, 0); err != nil || len(events) != 1 {
+		t.Errorf("the first call's output holds %+v (%v), not its turn's end", events, err)
+	}
+}
+
 // The call is still writing its first turn when its input closes, so the
 // close comes while the call can exit.
 func TestClosingTheInputOfARunningCallSucceeds(t *testing.T) {

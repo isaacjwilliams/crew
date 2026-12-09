@@ -87,27 +87,6 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := os.Create(spec.Output)
-	if err != nil {
-		return nil, err
-	}
-	s, err := f.session(spec)
-	if err != nil {
-		out.Close()
-		return nil, err
-	}
-	f.mu.Lock()
-	if len(f.next) > 0 {
-		steps, f.next = []step{f.next[0].step}, f.next[1:]
-	}
-	f.mu.Unlock()
-	c := &call{f: f, spec: spec, session: s, out: out, happenings: make(chan any), exited: make(chan struct{})}
-	go c.run(steps, len(spec.Prompt))
-	return c, nil
-}
-
-// session is the session spec starts or resumes.
-func (f *Fake) session(spec agent.Spec) (*session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, ok := f.sessions[spec.Session]
@@ -116,11 +95,21 @@ func (f *Fake) session(spec agent.Spec) (*session, error) {
 		return nil, fmt.Errorf("there's no session %s to resume", spec.Session)
 	case !spec.Resume && ok:
 		return nil, fmt.Errorf("there's a session %s already", spec.Session)
-	case !ok:
+	}
+	out, err := os.Create(spec.Output)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
 		s = &session{}
 		f.sessions[spec.Session] = s
 	}
-	return s, nil
+	if len(f.next) > 0 {
+		steps, f.next = []step{f.next[0].step}, f.next[1:]
+	}
+	c := &call{f: f, spec: spec, session: s, out: out, happenings: make(chan any), exited: make(chan struct{})}
+	go c.run(steps, len(spec.Prompt))
+	return c, nil
 }
 
 // A call is one Start's call. Its goroutine, run, is the agent: it alone takes
