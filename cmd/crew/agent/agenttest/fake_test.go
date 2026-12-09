@@ -2,6 +2,7 @@ package agenttest_test
 
 import (
 	"bytes"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,13 +29,19 @@ func start(t *testing.T, f *agenttest.Fake) (agent.Spec, agent.Call) {
 		Prompt:  "- Say exactly: the prompt's own step\n",
 		Schema:  []byte(schema),
 		Output:  filepath.Join(dir, "call.out"),
-		Group:   proc.Group{Name: "crew-agenttest-" + filepath.Base(dir), Dir: dir},
+		Group:   group(dir),
 	}
 	call, err := f.Start(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return spec, call
+}
+
+// group makes a group for a call working in dir, with a name no other test's
+// group has, in this run or another.
+func group(dir string) proc.Group {
+	return proc.Group{Name: "crew-agenttest-" + rand.Text(), Dir: dir}
 }
 
 // finish closes the call's input, waits for it to exit, and returns its error
@@ -106,7 +113,7 @@ func TestAStartThatFailsLeavesNoSessionAndNoOutcomeTaken(t *testing.T) {
 	f.Then(agenttest.Returns(`{"answer":"yes"}`))
 	dir := t.TempDir()
 	spec := agent.Spec{Session: "a-session", Prompt: "- Say exactly: hello\n", Schema: []byte(schema),
-		Output: filepath.Join(dir, "no such directory", "call.out"), Group: proc.Group{Name: "crew-agenttest-" + filepath.Base(dir), Dir: dir}}
+		Output: filepath.Join(dir, "no such directory", "call.out"), Group: group(dir)}
 	if _, err := f.Start(spec); err == nil {
 		t.Fatal("Start wrote its output into a directory that doesn't exist")
 	}
@@ -145,7 +152,7 @@ func TestARefusedStartLeavesTheOutputItWasGiven(t *testing.T) {
 func TestClosingTheInputOfARunningCallSucceeds(t *testing.T) {
 	dir := t.TempDir()
 	spec := agent.Spec{Session: "a-session", Prompt: strings.Repeat("- Say exactly: a line of a long turn\n", 200),
-		Schema: []byte(schema), Output: filepath.Join(dir, "call.out"), Group: proc.Group{Name: "crew-agenttest-" + filepath.Base(dir), Dir: dir}}
+		Schema: []byte(schema), Output: filepath.Join(dir, "call.out"), Group: group(dir)}
 	call, err := agenttest.New().Start(spec)
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +206,7 @@ func TestEndingTheGroupOnceACommandShowsEndsTheCall(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			spec := agent.Spec{Session: fmt.Sprint("session-", i), Prompt: "- Run this command in the foreground: sleep 30\n", Schema: []byte(schema),
-				Output: filepath.Join(dir, "call.out"), Group: proc.Group{Name: fmt.Sprintf("crew-agenttest-%d-%d", os.Getpid(), i), Dir: dir}}
+				Output: filepath.Join(dir, "call.out"), Group: group(dir)}
 			call, err := f.Start(spec)
 			if err != nil {
 				t.Fatal(err)
