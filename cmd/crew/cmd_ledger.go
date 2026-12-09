@@ -642,8 +642,8 @@ func init() {
 		section: helpTasks,
 		order:   440,
 		usage:   `crew commit [MESSAGE] [--project P]`,
-		text: `Commit pending ledger edits: every project's,
-whichever P names`,
+		text: `Commit pending ledger edits, every project's
+(--project is accepted and ignored)`,
 	})
 	addHelp(helpEntry{
 		section: helpTasks,
@@ -656,8 +656,8 @@ hook JSON on stdin (always exits 0)`,
 
 // crew commit [MESSAGE] [--project P] | crew commit --hook
 func cmdCommit(c *Crew, args []string) error {
-	// Agents give every ledger command --project. crew commit always commits the
-	// whole ledger, so it only keeps the flag out of MESSAGE.
+	// Agents tend to give every ledger command --project. crew commit always
+	// commits the whole ledger, so it only keeps the flag out of MESSAGE.
 	_, args, err := takeProject(args)
 	if err != nil {
 		return err
