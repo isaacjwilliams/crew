@@ -126,6 +126,30 @@ func TestDispatchStacksATaskOnAParentThatHasHandedOver(t *testing.T) {
 	}
 }
 
+// dependingOnTask is stackedOnTask's pair, with the child only depending on the
+// parent, which has handed over.
+func dependingOnTask(t *testing.T, f testCrew) {
+	t.Helper()
+	child := stackedOnTask(t, f, PROpen)
+	for key, value := range map[string]string{"base": "main", "depends_on": "001-task"} {
+		if err := child.Set(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDispatchHoldsADependentTaskBackThoughItsDependencyHasHandedOver(t *testing.T) {
+	f := newTestCrew(t, "git")
+	dependingOnTask(t, f)
+
+	err := cmdDispatch(f.Crew, []string{"002-child"})
+	var held *exitError
+	want := "002-child depends on 001-task, which is 'pr-open' (must be merged or done)"
+	if !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
+		t.Errorf("dispatch = %v, want it held back: %s", err, want)
+	}
+}
+
 // GitHub deletes a merged PR's branch, which crew may not have synced yet.
 func TestDispatchHoldsBackAStackedTaskWhoseParentsBranchItCantFetch(t *testing.T) {
 	f := newTestCrew(t, "git")

@@ -92,6 +92,20 @@ func TestTickHoldsBackADispatchWhoseGoAheadItCantRead(t *testing.T) {
 	}
 }
 
+func TestTickHoldsADependentTaskBackThoughItsDependencyHasHandedOver(t *testing.T) {
+	f := newTestCrew(t, "git")
+	dependingOnTask(t, f)
+	steps := recordSteps(t)
+	news := &tickNews{c: f.Crew}
+	f.dispatchReady("", news)
+	if got := steps(); len(got) != 0 {
+		t.Errorf("tick ran the steps %q, want none", got)
+	}
+	if want := "002-child: dispatch waits: it comes after 001"; len(news.held) != 1 || news.held[0].text != want {
+		t.Errorf("tick held back %+v, want %q", news.held, want)
+	}
+}
+
 func TestTickDispatchesAStackedTaskWhoseParentHasHandedOver(t *testing.T) {
 	for name, history := range parentsHandedOver {
 		t.Run(name, func(t *testing.T) {
