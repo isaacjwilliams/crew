@@ -108,9 +108,9 @@ func TestWaitingOnUserWording(t *testing.T) {
 		w    waitingOnUser
 		want string
 	}{
-		{waitingOnUser{Questions: 5, PRs: 2, Spikes: 1, MemorySuggestions: 2}, "5 task(s) with open questions, 2 PR(s) to review, 1 spike(s) to read or dismiss, 2 memory suggestion(s)"},
+		{waitingOnUser{Questions: 5, PRs: 2, Spikes: 1, MemorySuggestions: 2}, "5 task(s) with open questions, 2 PR(s) awaiting review, 1 spike(s) to read or dismiss, 2 memory suggestion(s)"},
 		{waitingOnUser{SpikesUnread: errors.New("can't tell whether 001-s was dismissed: bad line")}, "spikes not counted: can't tell whether 001-s was dismissed: bad line"},
-		{waitingOnUser{PRs: 1}, "1 PR(s) to review"},
+		{waitingOnUser{PRs: 1}, "1 PR(s) awaiting review"},
 		{waitingOnUser{}, ""},
 	} {
 		if got := tc.w.String(); got != tc.want {
@@ -259,7 +259,7 @@ func TestBuildReportStacksAndFoldsTasksOutsideAGoal(t *testing.T) {
 func TestStatusReadsTheSecurityReviewFromItsRecord(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	task := reportTask(t, c, "p", "013-risky", false, "status: pr-open", "risk: high", "pr: https://github.com/o/r/pull/9")
-	if got := toReviewLine([]Task{task}, "p"); got != "to review in p: #9 high (no security review yet)" {
+	if got := toReviewLine([]Task{task}, "p"); got != "awaiting review in p: #9 high (no security review yet)" {
 		t.Errorf("to-review line = %q; want the PR waiting for its security review", got)
 	}
 	if got := lookNote(task).text; got != "high" {
@@ -271,7 +271,7 @@ func TestStatusReadsTheSecurityReviewFromItsRecord(t *testing.T) {
 	if err := task.AddRecords(r); err != nil {
 		t.Fatal(err)
 	}
-	if got := toReviewLine([]Task{task}, "p"); got != "to review in p: #9 high" {
+	if got := toReviewLine([]Task{task}, "p"); got != "awaiting review in p: #9 high" {
 		t.Errorf("to-review line = %q; want the PR with its security review recorded", got)
 	}
 	if got, want := lookNote(task).text, "high: "+RiskHigh.Look(); got != want {
@@ -281,7 +281,7 @@ func TestStatusReadsTheSecurityReviewFromItsRecord(t *testing.T) {
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := toReviewLine([]Task{task}, "p"), "to review in p: #9 high (can't tell whether its security review is recorded: p's ledger isn't migrated to this crew's records yet: run crew migrate)"; got != want {
+	if got, want := toReviewLine([]Task{task}, "p"), "awaiting review in p: #9 high (can't tell whether its security review is recorded: p's ledger isn't migrated to this crew's records yet: run crew migrate)"; got != want {
 		t.Errorf("to-review line before crew migrate = %q; want %q", got, want)
 	}
 	if got := lookNote(task).text; got != "high" {

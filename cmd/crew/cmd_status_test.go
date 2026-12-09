@@ -40,7 +40,7 @@ func TestPrintReport(t *testing.T) {
 	r.ReadOnlyOn = "laptop"
 	want := `read-only: crew runs on laptop
 workers running: 1/3
-to review in p: #5 low, #12 low, #9 high (no security review yet)
+awaiting review in p: #5 low, #12 low, #9 high (no security review yet)
 memory suggestions in p: 1  (crew show memory-suggestions --project p)
 open proposals in p: 1  (crew proposals --project p)
 
@@ -65,8 +65,8 @@ p
   015-earlier        pr-open           #5                   not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
   1 draft(s)  (crew list --project p --status draft)
 
-waiting on you in other projects  (crew status --all)
-  q: 1 task(s) with open questions, 1 PR(s) to review, 1 memory suggestion(s)
+in other projects  (crew status --all)
+  q: 1 task(s) with open questions, 1 PR(s) awaiting review, 1 memory suggestion(s)
   r: 1 task(s) with open questions
 `
 	if got := plainText(r); got != want {
@@ -134,22 +134,22 @@ func treeOf(lines []statusLine) (parents map[string]string, keys []string) {
 	return parents, keys
 }
 
-// Under --all, the counts of PRs to review, memory suggestions and open
+// Under --all, the counts of PRs awaiting review, memory suggestions and open
 // proposals sit above every project, each naming its project, and none is
 // among a project's goals and tasks.
 func TestPrintReportCountsEachProjectAboveTheProjects(t *testing.T) {
 	text := plainText(readReport(fullStatusLedger(t), "p", "q", "r"))
 	counts, projects, _ := strings.Cut(text, "\n\n")
 	want := `workers running: 1/3
-to review in p: #5 low, #12 low, #9 high (no security review yet)
+awaiting review in p: #5 low, #12 low, #9 high (no security review yet)
 memory suggestions in p: 1  (crew show memory-suggestions --project p)
 open proposals in p: 1  (crew proposals --project p)
-to review in q: #3 no risk tier
+awaiting review in q: #3 no risk tier
 memory suggestions in q: 1  (crew show memory-suggestions --project q)`
 	if counts != want {
 		t.Errorf("the counts read\n%s\nwant\n%s", counts, want)
 	}
-	for _, count := range []string{"to review", "memory suggestions", "open proposals"} {
+	for _, count := range []string{"awaiting review", "memory suggestions", "open proposals"} {
 		if strings.Contains(projects, count) {
 			t.Errorf("the projects hold %q:\n%s", count, projects)
 		}
@@ -201,9 +201,9 @@ func TestReportLines(t *testing.T) {
 		"└ 011-child":             "010-parent",
 		drafts:                    "p",
 		"012-idea":                drafts, // counted, not listed
-		"to review in p: #5 low, #12 low, #9 high (no security review yet)":      "",
-		"memory suggestions in p: 1  (crew show memory-suggestions --project p)": "",
-		"open proposals in p: 1  (crew proposals --project p)":                   "",
+		"awaiting review in p: #5 low, #12 low, #9 high (no security review yet)": "",
+		"memory suggestions in p: 1  (crew show memory-suggestions --project p)":  "",
+		"open proposals in p: 1  (crew proposals --project p)":                    "",
 		elsewhereHeading:                   "",
 		"r: 1 task(s) with open questions": elsewhereHeading,
 	} {
@@ -414,7 +414,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 
 // everyNoteText is what crew status prints for everyNoteLedger.
 const everyNoteText = `workers running: 1/9
-to review in p: 127 low, #91 low, #101 low, #103 low, #104 low, #105 low, #106 low, #107 low, #108 low, #109 low, #110 low, #111 low, #112 low, #113 low, #114 low, #116 low, #117 low, #118 low, #119 low, #120 low, #121 low, #122 low, #123 low, #124 low, #125 low, #126 low, #128 low, #102 medium, #115 high (no security review yet), #130 high, #129 no risk tier
+awaiting review in p: 127 low, #91 low, #101 low, #103 low, #104 low, #105 low, #106 low, #107 low, #108 low, #109 low, #110 low, #111 low, #112 low, #113 low, #114 low, #116 low, #117 low, #118 low, #119 low, #120 low, #121 low, #122 low, #123 low, #124 low, #125 low, #126 low, #128 low, #102 medium, #115 high (no security review yet), #130 high, #129 no risk tier
 spikes to read or dismiss in p: 222
 
 p
@@ -427,12 +427,12 @@ p
   goal 002-bad-cap         running                                            0 of 1 task(s) merged, 0/? in flight  goal 002-bad-cap: max_in_flight must be a whole number, not 'x' (set it with 'crew goal cap')
     next, in dispatch order
       1  303-next          ready
-  091-open-parent          pr-open                       #91                  merge now  low: approve from the evidence
+  091-open-parent          pr-open                       #91                  can merge  low: approve from the evidence
     └ 110-stacked          pr-open                       #110                 not yet: stacked on 091  low: approve from the evidence
     └ 128-branches-unread  pr-open                       #128                 not yet: branches not read yet; stacked on 091  low: approve from the evidence
     └ 209-branches-unread  working                                            branches not read yet
-  101-merge-now            pr-open                       #101                 merge now  low: approve from the evidence
-  102-findings-left        pr-open                       #102                 merge now, 2 finding(s) left for you  medium: read the diff
+  101-merge-now            pr-open                       #101                 can merge  low: approve from the evidence
+  102-findings-left        pr-open                       #102                 can merge, 2 finding(s) left for you  medium: read the diff
   103-worker-busy          pr-open              working  #103                 not yet: worker busy  low: approve from the evidence
   104-round-not-sent       pr-open                       #104                 not yet: round 2 not sent yet  low: approve from the evidence
   105-checking-conflicts   pr-open                       #105                 not yet: GitHub still checking for conflicts  low: approve from the evidence
@@ -457,8 +457,8 @@ p
   125-never-synced         pr-open                       #125                 not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
   126-not-asked            pr-open                       #126                 not yet: PR not read on GitHub yet  low: approve from the evidence
   127-no-pr                pr-open                                            not yet: no PR  low: approve from the evidence
-  129-no-risk-tier         pr-open                       #129                 merge now  no risk tier: read the diff
-  130-secured              pr-open                       #130                 merge now  high: read the diff; security review ran
+  129-no-risk-tier         pr-open                       #129                 can merge  no risk tier: read the diff
+  130-secured              pr-open                       #130                 can merge  high: read the diff; security review ran
   201-changes-requested    working                       #201                 (open, changes requested)
   202-draft                working                       #202                 (draft)
   203-closed               needs-input                   #203                 (closed)

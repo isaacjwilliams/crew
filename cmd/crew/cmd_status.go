@@ -19,12 +19,12 @@ dispatched waits for. A goal's tasks are grouped,
 the next ones in dispatch order; stacked tasks are
 listed under their parent. An open PR's row says
 the look it needs. Above the projects come each
-one's PRs to review, cheapest look first, then its
-done spikes to read or dismiss, its memory
+one's PRs awaiting review, cheapest look first,
+then its done spikes to read or dismiss, its memory
 suggestions and open proposals. A done spike stays
-until a lead dismisses it. For one
-project, it ends with what's waiting on you in the
-others. In a terminal it stays open, as a tree
+until a lead dismisses it. For one project, it ends
+with counts of what's open in the others. In a
+terminal it stays open, as a tree
 you can fold, and keeps itself up to date;
 --plain prints the text instead`,
 	})
@@ -34,7 +34,7 @@ you can fold, and keeps itself up to date;
 // (P, or the default project) or of all of them, with their workers' state.
 // Stacked tasks are listed under their parent, and a goal's tasks under the
 // goal, grouped by where they stand. Each task not yet dispatched says what it
-// waits for. Showing one project, the text ends with what's waiting on you in
+// waits for. Showing one project, the text ends with counts of what's open in
 // the others. In a terminal it's a live view (status_live.go), which lists the
 // others in full, folded; anywhere else, or with --plain, it prints the text and
 // exits. It writes nothing it learns to the ledger.
@@ -238,10 +238,10 @@ func workersLine(r statusReport) statusLine {
 	return l
 }
 
-const elsewhereHeading = "waiting on you in other projects  (crew status --all)"
+const elsewhereHeading = "in other projects  (crew status --all)"
 
 // waitingIn is the project's name with what waits on the user there: "q: 1
-// PR(s) to review".
+// PR(s) awaiting review".
 func (p projectReport) waitingIn() string {
 	return p.Name + ": " + p.Waiting.String()
 }
@@ -314,7 +314,7 @@ func draftsLine(folded []taskRow, project string) string {
 	return fmt.Sprintf("%d draft(s)  (crew list --project %s --status draft)", n, project)
 }
 
-// counts are the project's PRs to review, done spikes to read, memory
+// counts are the project's PRs awaiting review, done spikes to read, memory
 // suggestions and open proposals, each only when there are some, and each
 // naming the project, as they sit above every project's tasks. Memory
 // suggestions crew can't count say why instead.
@@ -347,8 +347,8 @@ func (r taskRow) stackSize() int {
 	return n
 }
 
-// toReviewLine words a project's PRs waiting on the user, in toReview's order:
-// "to review in p: #41 low, #38 medium, #35 high".
+// toReviewLine words a project's PRs awaiting review, in toReview's order:
+// "awaiting review in p: #41 low, #38 medium, #35 high".
 func toReviewLine(open []Task, project string) string {
 	items := make([]string, len(open))
 	for i, t := range open {
@@ -364,7 +364,7 @@ func toReviewLine(open []Task, project string) string {
 			items[i] += " (no security review yet)"
 		}
 	}
-	return "to review in " + project + ": " + strings.Join(items, ", ")
+	return "awaiting review in " + project + ": " + strings.Join(items, ", ")
 }
 
 // toReadLine words a project's done spikes waiting on the user: "spikes to read

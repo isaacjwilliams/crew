@@ -586,8 +586,8 @@ check "sync fetches and raises the risk of a task whose branch on origin gained 
 check "sync records an open PR's state with its review decision, its base, its checks and that it merges cleanly" \
   '[[ $(crew get 1 pr_state) == "open, approved" && $(crew get 1 pr_base) == "" && $(crew get 1 ci_state) == "" && $(crew get 1 mergeable) == "" ]]'
 echo OPEN >"$HOME/gh-pr-state"; row=$(crew status | grep "^  001-saved-search-filters "); rm "$HOME/gh-pr-state"
-check "status shows a pr-open task raised after its hand-over as waiting on its security review, once on its row, and in to review" \
-  '[[ $row == *"not yet: "*"no security review yet"*"  high" && $(grep -o "security review" <<<"$row" | wc -l) == 1 && $(crew status | grep "^to review in ") == *"#12 high (no security review yet)"* ]]'
+check "status shows a pr-open task raised after its hand-over as waiting on its security review, once on its row, and on the awaiting review line" \
+  '[[ $row == *"not yet: "*"no security review yet"*"  high" && $(grep -o "security review" <<<"$row" | wc -l) == 1 && $(crew status | grep "^awaiting review in ") == *"#12 high (no security review yet)"* ]]'
 # A review round's own commits: its return to pr-open is a hand-over, so they're checked too.
 crew set 1 status addressing-feedback; crew set 1 risk medium; crew set 1 auto_review no
 git -C "$WT" pull -q --ff-only; commit_in "$WT" db/migrate/001_add_filters.sql app/auth.rb; git -C "$WT" push -q origin HEAD; record_evidence 1
@@ -622,8 +622,8 @@ checks() { echo "[{\"__typename\": \"CheckRun\", \"name\": \"test\", $1}]" >"$HO
 passing='"status": "COMPLETED", "conclusion": "SUCCESS"'
 cp "$HOME/agents.json" "$HOME/agents.before"; setstate "done" null   # the worker is idle
 echo OPEN >"$HOME/gh-pr-state"; echo main >"$HOME/gh-pr-base-12"; checks "$passing"
-check "status says merge now for an open PR that merges cleanly, with its checks passing and its automated review recorded" \
-  '[[ $(merge_note) == *" #12  "*"  merge now  high: read the diff; security review ran" ]]'
+check "status says can merge for an open PR that merges cleanly, with its checks passing and its automated review recorded" \
+  '[[ $(merge_note) == *" #12  "*"  can merge  high: read the diff; security review ran" ]]'
 echo CONFLICTING >"$HOME/gh-pr-mergeable"; a=$(merge_note); rm "$HOME/gh-pr-mergeable"
 touch "$HOME/gh-pr-draft"; b=$(merge_note); rm "$HOME/gh-pr-draft"
 checks '"status": "COMPLETED", "conclusion": "FAILURE"'; c=$(merge_note); checks '"status": "IN_PROGRESS"'; d=$(merge_note); checks "$passing"
@@ -631,9 +631,9 @@ echo agent/elsewhere >"$HOME/gh-pr-base-12"; e=$(merge_note); echo main >"$HOME/
 check "status reads the PR on GitHub, so one the last sync found clear isn't while it conflicts, is a draft, its CI fails or runs, or it targets another branch" \
   '[[ $a == *" not yet: conflicts with main  high"* && $b == *" not yet: draft  high"* && $c == *" not yet: CI failing  high"* && $d == *" not yet: CI running  high"* && $e == *" not yet: PR targets agent/elsewhere, not main  high"* ]]'
 echo MERGED >"$HOME/gh-pr-state"; a=$(merge_note); echo CLOSED >"$HOME/gh-pr-state"; b=$(merge_note); echo OPEN >"$HOME/gh-pr-state"
-check "a PR merged or closed on GitHub never says merge now, though crew sync hasn't caught up" \
+check "a PR merged or closed on GitHub never says can merge, though crew sync hasn't caught up" \
   '[[ $a == *" merged on GitHub  high"* && $b == *" closed on GitHub  high"* && $(crew get 1 status) == pr-open ]]'
-check "only pr-open rows have a merge check" '[[ $(crew status | grep -v " pr-open " | grep -cE "merge now|not yet:|on GitHub") == 0 ]]'
+check "only pr-open rows have a merge check" '[[ $(crew status | grep -v " pr-open " | grep -cE "can merge|not yet:|on GitHub") == 0 ]]'
 before=$(git -C "$L" status --porcelain; git -C "$L" rev-parse HEAD); crew status --all >/dev/null; crew status --done >/dev/null
 check "status writes nothing" '[[ $(git -C "$L" status --porcelain; git -C "$L" rev-parse HEAD) == "$before" ]]'
 plain=$(script -qec "crew status --plain" /dev/null </dev/null 2>&1)
@@ -648,8 +648,8 @@ check "when claude agents fails, the merge check doesn't take the worker for idl
 touch "$HOME/gh-pr-view-fails"; a=$(merge_note); rm "$HOME/gh-pr-view-fails"
 echo UNKNOWN >"$HOME/gh-pr-mergeable"; crew sync >/dev/null 2>&1; rm "$HOME/gh-pr-mergeable"
 touch "$HOME/gh-pr-view-fails"; b=$(merge_note); rm "$HOME/gh-pr-view-fails"
-check "when GitHub can't be read, status goes by the last sync and says so, and one that found GitHub still checking for conflicts isn't merge now" \
-  '[[ $(crew get 1 mergeable) == unknown && $a == *" merge now (couldn'"'"'t read GitHub; as of the last sync)  high"* && $b == *" not yet: GitHub still checking for conflicts (couldn'"'"'t read GitHub; as of the last sync)  high"* ]]'
+check "when GitHub can't be read, status goes by the last sync and says so, and one that found GitHub still checking for conflicts doesn't say can merge" \
+  '[[ $(crew get 1 mergeable) == unknown && $a == *" can merge (couldn'"'"'t read GitHub; as of the last sync)  high"* && $b == *" not yet: GitHub still checking for conflicts (couldn'"'"'t read GitHub; as of the last sync)  high"* ]]'
 # Back as it was: the worker busy, the last sync found the PR clear, and GitHub has it merged.
 mv "$HOME/agents.before" "$HOME/agents.json"; sed -i '/^mergeable: unknown$/d' "$F1"; rm "$HOME/gh-pr-state" "$HOME/gh-pr-base-12" "$HOME/gh-pr-checks"
 returned=0
@@ -1175,11 +1175,11 @@ check "status lists a stacked task under its parent, columns aligned" \
 # and 5 join them for a moment.
 crew set 2 pr https://github.com/isaac/webapp/pull/41; hand_over 2
 crew set 5 pr https://github.com/isaac/webapp/pull/38; crew set 5 risk medium; hand_over 5; crew set 10 risk high
-check "status puts a project's PRs to review above the projects, under the workers line, cheapest look first, then by PR number" \
-  '[[ $(crew status | sed -n 2p) == "to review in $(basename "$PD"): #21 low, #41 low, #38 medium, #22 high (no security review yet)" ]]'
+check "status puts a project's PRs awaiting review above the projects, under the workers line, cheapest look first, then by PR number" \
+  '[[ $(crew status | sed -n 2p) == "awaiting review in $(basename "$PD"): #21 low, #41 low, #38 medium, #22 high (no security review yet)" ]]'
 crew set 5 risk high; sed -i 's/^risk: high$/risk:/' "$F10"; out=$(crew status)
-check "a pr-open task without a risk tier needs the diff read, and comes last in to review" \
-  '[[ $(grep "└ 010-season-admin" <<<"$out") == *"  no risk tier: read the diff" && $(sed -n 2p <<<"$out") == "to review in $(basename "$PD"): #21 low, #41 low, #38 high (no security review yet), #22 no risk tier" ]]'
+check "a pr-open task without a risk tier needs the diff read, and comes last on the awaiting review line" \
+  '[[ $(grep "└ 010-season-admin" <<<"$out") == *"  no risk tier: read the diff" && $(sed -n 2p <<<"$out") == "awaiting review in $(basename "$PD"): #21 low, #41 low, #38 high (no security review yet), #22 no risk tier" ]]'
 crew set 10 risk low; crew set 2 status working; crew set 2 pr ""; crew set 5 status working; crew set 5 pr ""; crew set 5 risk low
 out=$(crew sync)
 check "sync leaves a stack alone while the parent hasn't moved" '[[ $out != *restack* && $(crew get 9 status) == pr-open ]]'
@@ -2968,7 +2968,7 @@ mv "$HOME/agents.bak" "$HOME/agents.json"; sed -i "s/^status: .*/status: merged/
 rm "$TWIN"
 out=$(CREW_PROJECT=$P2 crew status)
 check "CREW_PROJECT scopes status to its project, over the current directory's" '[[ $out == *"$NL$P2$NL"* && $out != *"$NL$PJ$NL"* ]]'
-check "scoped status ends with what waits on you in other projects" '[[ $out == *"waiting on you in other projects"*"$PJ: "*"task(s) with open questions"* ]]'
+check "scoped status ends with what waits on you in other projects" '[[ $out == *"in other projects"*"$PJ: "*"task(s) with open questions"* ]]'
 check "CREW_PROJECT resolves a task number in its project first" '[[ $(CREW_PROJECT=$P2 crew find 1) == 001-shop-checkout ]]'
 check "crew new goes to CREW_PROJECT's project, over the current directory's" '[[ $(CREW_PROJECT=$P2 crew new "Shop cart") == "$L/projects/$P2/tasks/"* ]]'
 out=$(CREW_PROJECT=all crew status)
@@ -3096,7 +3096,7 @@ check "remember refuses an unknown flag and a flag with no value" \
 out=$(crew status --project "$PJ")
 check "status counts a project's memory suggestions waiting on the user, and names the command that shows them" '[[ $out == *"${NL}memory suggestions in $PJ: 2  (crew show memory-suggestions --project $PJ)$NL"* ]]'
 out=$(crew status --project "$P2")
-check "status counts memory suggestions among what waits on you in other projects" '[[ $out == *"waiting on you in other projects"*"$PJ: "*"2 memory suggestion(s)"* ]]'
+check "status counts memory suggestions among what waits on you in other projects" '[[ $out == *"in other projects"*"$PJ: "*"2 memory suggestion(s)"* ]]'
 # What's typed into the file is for people: a new line, a ticked one, and later
 # one ticked back change no count.
 printf '%s\n' "- [ ] **Typed by hand** Not through crew. (lead, $(date +%F))" "- [x] $S1 **Dashboard columns are unlimited** The user chose it over a cap of 12. (lead, $(date +%F)) → kept" >>"$MS"
