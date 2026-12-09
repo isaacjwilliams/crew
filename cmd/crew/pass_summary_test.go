@@ -183,6 +183,23 @@ func TestPassSummaryShowsARepeatOnce(t *testing.T) {
 	}
 }
 
+// A repeat that settled nothing, because it was withdrawn or is still open
+// from a review of the pass, leaves the finding it repeats its own line.
+func TestPassSummaryKeepsTheLineARepeatDidntSettle(t *testing.T) {
+	b := &summaryRecords{t: t}
+	first := b.review(wholePR(1, claude, codex), fixed(SeverityMustFix, "a nil map"),
+		testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, "left for the user: its fix would cross criterion 2", ""})
+	b.review(sinceLast(2, claude, codex),
+		testFinding{Finding{Severity: SeverityWithdrawn, Title: "a nil map", Repeats: first[0]}, "withdrawn in round 1", ""},
+		testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: first[1]}, "left for the user: still open from review 1", ""})
+	want := "## Automated review\n\n2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the other only the commits since the last finished review. The last came back clean.\n\n" +
+		"**Fixed**\n- [must fix] a nil map (abc1234)\n\n" +
+		"**Left for you**\n- a breaking rename — its fix would cross criterion 2\n"
+	if got, err := passSummary(recordedReviews(b.rs), 1, "main"); err != nil || got != want {
+		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
+	}
+}
+
 // A pass ends once each of its findings has an outcome, so a summary of one
 // that hasn't fails, as does one of a pass with no reviews.
 func TestPassSummaryRefusals(t *testing.T) {
