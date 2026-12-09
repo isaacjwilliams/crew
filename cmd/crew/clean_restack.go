@@ -248,10 +248,12 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 	if err := c.makeMissingWorktree(p, t); err != nil {
 		return err
 	}
+	// The worktree is the one makeMissingWorktree made sure of, named by the
+	// task's ID. The task file may name another by the time the fetch is done.
+	wt := p.taskWorktree(t)
 	if !gitOK(p.Repo(), "fetch", "--quiet", "origin") {
 		return notYet("crew was stopped in %s's restack, and can't fetch to see whether origin has it", t.ID())
 	}
-	wt := t.Worktree()
 	// A rebase crew was stopped in never got pushed. Aborting it puts HEAD
 	// back where the rebase started: detached, at the branch's old tip.
 	gitOK(wt, "rebase", "--abort")

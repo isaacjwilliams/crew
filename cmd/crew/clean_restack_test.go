@@ -833,15 +833,40 @@ func TestARoundWhileARestackIsCutShortDescribesTheBranches(t *testing.T) {
 // waits until a push has started, and one that lets it go.
 func holdPush(t *testing.T, f testCrew) (started, release func()) {
 	t.Helper()
+	hold, started, release := shellHold(t, "crew never pushed")
+	gitHook(t, f.repo, "pre-push", hold)
+	return started, release
+}
+
+// holdFetch holds crew's fetches from origin, in f's repo, until the test
+// lets them go, as a slow network would. It gives back a func that waits
+// until a fetch has started, and one that lets it go.
+func holdFetch(t *testing.T, f testCrew) (started, release func()) {
+	t.Helper()
+	hold, started, release := shellHold(t, "crew never fetched")
+	// git runs the upload-pack it's given on origin's side of a fetch.
+	uploadPack := filepath.Join(t.TempDir(), "upload-pack")
+	if err := os.WriteFile(uploadPack, []byte("#!/bin/sh\n"+hold+"\nexec git upload-pack \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRepo{t, f.repo}.git("config", "remote.origin.uploadpack", uploadPack)
+	return started, release
+}
+
+// shellHold is a line of shell that waits until the test lets it go, and the
+// funcs that wait until it has started, failing with never if it doesn't
+// start, and let it go.
+func shellHold(t *testing.T, never string) (hold string, started, release func()) {
+	t.Helper()
 	dir := t.TempDir()
-	gitHook(t, f.repo, "pre-push", `: >"`+dir+`/started"; while [ ! -e "`+dir+`/release" ]; do /bin/sleep 0.02; done`)
+	hold = `: >"` + dir + `/started"; while [ ! -e "` + dir + `/release" ]; do /bin/sleep 0.02; done`
 	release = func() { os.WriteFile(filepath.Join(dir, "release"), nil, 0o644) }
 	t.Cleanup(release)
-	return func() {
+	return hold, func() {
 		t.Helper()
 		for deadline := time.Now().Add(10 * time.Second); !isFile(filepath.Join(dir, "started")); time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(deadline) {
-				t.Fatal("crew never pushed")
+				t.Fatal(never)
 			}
 		}
 	}, release
@@ -1241,6 +1266,44 @@ func TestACutShortRestackWaitsForTheMachineThatRunsTheCrew(t *testing.T) {
 	}
 	if !task.restacking() {
 		t.Error("the restack isn't open")
+	}
+}
+
+// A restack crew was stopped in is finished in the task's worktree, even when
+// the task file names another by the time crew has fetched to see whether
+// origin has it.
+func TestACutShortRestackStaysInTheTasksWorktree(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	onto, base := parentMoves[0].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	gitRepo{t, f.repo}.git("worktree", "add", "-q", "-b", "elsewhere", elsewhere)
+	started, release := holdFetch(t, f)
+	finished := make(chan error, 1)
+	go func() { finished <- f.finishRestackCutShort() }()
+	started()
+	other := f.another()
+	if err := other.lock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Set("worktree", elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	other.unlock()
+
+	release()
+	if err := <-finished; err != nil {
+		t.Fatalf("restack --tick: %v", err)
+	}
+	wt := gitRepo{t, f.worktree()}
+	if isDir(wt.git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge")) {
+		t.Error("the rebase crew was stopped in is still there")
+	}
+	if head, _ := git(wt.repo, "symbolic-ref", "--quiet", "--short", "HEAD"); head != testBranch {
+		t.Errorf("the task's worktree is on %q, want %s", head, testBranch)
+	}
+	if head := (gitRepo{t, elsewhere}).git("symbolic-ref", "--short", "HEAD"); head != "elsewhere" {
+		t.Errorf("the other worktree is on %s, want elsewhere", head)
 	}
 }
 
