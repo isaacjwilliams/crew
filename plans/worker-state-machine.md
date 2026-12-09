@@ -417,7 +417,7 @@ var Contract []Check
 | a resumed call carries on its session in place | L3 |
 | a call's events come as it runs: its text, tool calls, a subagent's text, background work starting and ending | L12, L15 |
 | a message sent into a running call is taken in | L13 |
-| an interrupt ends the turn with `ErrInterrupted`, and a call resuming the session carries on from it | L14 |
+| an interrupt ends the turn, and what it was running, with `ErrInterrupted`, and a call resuming the session carries on from it | L14 |
 | a call whose input closes mid-turn finishes its turn or stops, and says which (Claude Code finishes it) | L17 |
 | a call exits only once its background work is done | L5 |
 | ending the group leaves nothing running: a background command, a `setsid` command, a process that left the worktree | L11, L16 |
