@@ -1,0 +1,515 @@
+// Package agenttest has Fake, an agent.Agent that runs no model, for tests of
+// the code that drives calls.
+package agenttest
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+)
+
+// Fake takes the steps a prompt lists, one a line, in the forms agent.Contract
+// writes them (see forms), so it passes every check in the Contract. A test can
+// script how the next call's first turn goes with Then.
+//
+// Sessions live in the Fake's memory, so only the Fake that started a session
+// can resume it. Any Fake reads any call's output, which is the Fake's own JSON
+// lines.
+//
+// A call runs its commands in its group, through one process it starts there
+// before it reports its first command. So it learns that its group ended only
+// through that process: a call that has reported no command never learns it.
+// Fake ignores a Spec's Role, Model, Effort, Dirs and Deadline.
+type Fake struct {
+	mu       sync.Mutex // guards sessions, what's in them, and next
+	sessions map[string]*session
+	next     []Outcome
+}
+
+// New is a Fake with no sessions.
+func New() *Fake {
+	return &Fake{sessions: map[string]*session{}}
+}
+
+type session struct {
+	remembered string // the word a step asked it to remember
+	turns      int
+	usage      agent.Usage
+}
+
+// An Outcome is how a call's first turn goes: its one step, in place of the
+// steps its prompt lists. The functions below make one.
+type Outcome struct{ step step }
+
+// Returns ends the turn with result, which is held to the call's schema as any
+// result is.
+func Returns(result string) Outcome { return Outcome{step{kind: returnStep, arg: result}} }
+
+// EndsWith ends the turn with err: agent.ErrInterrupted, agent.ErrNoResult, an
+// agent.UsageLimit, or an agent.Failed, which any other error is read back as.
+func EndsWith(err error) Outcome { return Outcome{step{kind: endStep, err: err}} }
+
+// Exits makes the call exit without ending its turn, as an agent that crashes
+// would.
+func Exits() Outcome { return Outcome{step{kind: exitStep}} }
+
+// Holds runs a command in the foreground that never ends, so the call keeps
+// running until its group ends.
+func Holds() Outcome {
+	return Outcome{step{kind: foregroundStep, arg: "while :; do sleep 60; done"}}
+}
+
+// Then makes the next call the Fake starts take outcome in its first turn.
+// Outcomes queue: each call takes the first one left.
+func (f *Fake) Then(outcome Outcome) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.next = append(f.next, outcome)
+}
+
+func (f *Fake) Cold(time.Duration, int) bool       { return false }
+func (f *Fake) Fingerprint(role agent.Role) string { return string(role) }
+
+func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
+	steps, err := parse(spec.Prompt)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.sessions[spec.Session]
+	switch {
+	case spec.Resume && !ok:
+		return nil, fmt.Errorf("there's no session %s to resume", spec.Session)
+	case !spec.Resume && ok:
+		return nil, fmt.Errorf("there's a session %s already", spec.Session)
+	}
+	out, err := os.Create(spec.Output)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		s = &session{}
+		f.sessions[spec.Session] = s
+	}
+	if len(f.next) > 0 {
+		steps, f.next = []step{f.next[0].step}, f.next[1:]
+	}
+	c := &call{f: f, spec: spec, session: s, out: out, happenings: make(chan any), exited: make(chan struct{})}
+	go c.run(steps, len(spec.Prompt))
+	return c, nil
+}
+
+// A call is one Start's call. Its goroutine, run, is the agent: it alone takes
+// steps, writes the output and changes the call's state. Everything else tells
+// it what happened, through happenings.
+type call struct {
+	f          *Fake
+	spec       agent.Spec
+	session    *session
+	out        *os.File
+	happenings chan any // a message, interrupt, inputClosed, started, ended or bodyExited
+	exited     chan struct{}
+	err        error // why the call exited, once exited is closed
+
+	// mu guards inputClosed and sent. Send and CloseInput hold it while they
+	// tell the call, so the call hears of each message Send accepts before it
+	// hears that the input closed.
+	mu          sync.Mutex
+	inputClosed bool
+	sent        int // how many messages were sent
+
+	// Only run uses these.
+	turn       *turn
+	inbox      []message         // messages sent, not yet taken in
+	lastInput  bool              // whether inbox holds the last of the input
+	foreground string            // the ID of the command the turn waits for, or ""
+	background map[string]string // the commands running in the background, by ID
+	pids       map[string]int    // each command's pid, once it has started
+	abandoned  map[string]bool   // commands to kill once they've started
+	tools      int               // how many tool calls the call has made
+	body       io.WriteCloser    // the input of the process that runs commands in the group, once it has started
+	writeErr   error             // the first write to the output that failed
+}
+
+type (
+	message struct {
+		id    string
+		steps []step
+		size  int // its length, which the fake counts as input tokens
+	}
+	interrupt   struct{}
+	inputClosed struct{}
+	started     struct {
+		id  string
+		pid int
+	}
+	ended struct {
+		id     string
+		status int
+	}
+	bodyExited struct{ err error }
+)
+
+// A turn is the steps a turn has left, and what it returns.
+type turn struct {
+	steps  []step
+	result json.RawMessage
+	err    error
+}
+
+var errExited = errors.New("the call has exited")
+
+func (c *call) Send(text string) (string, error) {
+	steps, err := parse(text)
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inputClosed {
+		return "", errors.New("the call's input is closed")
+	}
+	c.sent++
+	id := fmt.Sprintf("message-%d", c.sent)
+	return id, c.tell(message{id: id, steps: steps, size: len(text)})
+}
+
+func (c *call) Interrupt() error { return c.tell(interrupt{}) }
+
+func (c *call) CloseInput() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inputClosed {
+		return nil
+	}
+	c.inputClosed = true
+	return c.tell(inputClosed{})
+}
+
+func (c *call) Wait() error {
+	<-c.exited
+	return c.err
+}
+
+// tell hands what happened to the call's goroutine.
+func (c *call) tell(happening any) error {
+	select {
+	case c.happenings <- happening:
+		return nil
+	case <-c.exited:
+		return errExited
+	}
+}
+
+// run is the call, from its first turn's steps until it exits.
+// size is the prompt's length, which the fake counts as input tokens.
+func (c *call) run(first []step, size int) {
+	c.background, c.pids, c.abandoned = map[string]string{}, map[string]int{}, map[string]bool{}
+	c.begin(first, size)
+	c.err = c.act()
+	if c.err == nil {
+		c.err = c.writeErr
+	}
+	c.out.Close()
+	close(c.exited)
+}
+
+// act takes the call's steps and answers what happens, until the call exits.
+func (c *call) act() error {
+	for c.writeErr == nil {
+		if err := c.advance(); err != nil {
+			return err
+		}
+		if c.turn == nil && len(c.inbox) > 0 {
+			c.begin(c.takeIn(), 0)
+			continue
+		}
+		if c.turn == nil && c.lastInput && len(c.background) == 0 {
+			return c.endBody()
+		}
+		switch h := (<-c.happenings).(type) {
+		case message:
+			c.inbox = append(c.inbox, h)
+		case interrupt:
+			if c.turn != nil {
+				c.stopForeground()
+				c.turn.steps, c.turn.err = nil, agent.ErrInterrupted
+			}
+		case inputClosed:
+			c.lastInput = true
+		case started:
+			c.commandStarted(h)
+		case ended:
+			c.commandEnded(h)
+		case bodyExited:
+			return fmt.Errorf("the call's group ended: %w", h.err)
+		}
+	}
+	return nil
+}
+
+// advance takes the turn's steps until it waits for a command or ends. Between
+// steps it takes in a message: its steps replace those the turn has left, as
+// the Contract's messages ask. A turn that's ending takes in nothing.
+func (c *call) advance() error {
+	for c.turn != nil && c.foreground == "" {
+		if len(c.inbox) > 0 && c.turn.err == nil {
+			c.turn.steps = c.takeIn()
+		}
+		if len(c.turn.steps) == 0 {
+			c.endTurn()
+			return nil
+		}
+		s := c.turn.steps[0]
+		c.turn.steps = c.turn.steps[1:]
+		if err := c.take(s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *call) begin(steps []step, size int) {
+	c.turn = &turn{steps: steps}
+	c.update(func(s *session) { s.usage.Input += size })
+}
+
+// takeIn takes in the first message waiting, and returns its steps.
+func (c *call) takeIn() []step {
+	m := c.inbox[0]
+	c.inbox = c.inbox[1:]
+	c.write(agent.Taken{ID: m.id})
+	c.update(func(s *session) { s.usage.Input += m.size })
+	return m.steps
+}
+
+// take takes one step of the turn.
+func (c *call) take(s step) error {
+	c.update(func(ss *session) { ss.usage.Output += len(s.arg) })
+	switch s.kind {
+	case sayStep:
+		c.write(agent.Said{Text: s.arg})
+	case foregroundStep:
+		id, err := c.runCommand(s.arg)
+		c.foreground = id
+		return err
+	case backgroundStep:
+		id, err := c.runCommand(s.arg)
+		if err != nil {
+			return err
+		}
+		c.background[id] = s.arg
+		c.write(agent.ToolDone{ID: id, Output: "started in the background"})
+		c.write(agent.Background{Running: c.running()})
+	case subagentStep:
+		id := c.toolCall("subagent", s.arg)
+		c.write(agent.Said{Agent: id, Text: s.arg})
+		c.write(agent.ToolDone{ID: id, Output: s.arg})
+	case rememberStep:
+		c.update(func(ss *session) { ss.remembered = s.arg })
+	case returnStep:
+		c.turn.result = json.RawMessage(s.arg)
+	case returnRememberedStep:
+		c.update(func(ss *session) { c.turn.result, _ = json.Marshal(map[string]string{"answer": ss.remembered}) })
+	case endStep:
+		c.turn.steps, c.turn.err = nil, s.err
+	case exitStep:
+		return errors.New("the agent exited in the middle of its turn")
+	}
+	return nil
+}
+
+// toolCall writes a tool call, and returns its ID.
+func (c *call) toolCall(tool, input string) string {
+	c.tools++
+	id := fmt.Sprintf("tool-%d", c.tools)
+	c.write(agent.ToolCall{ID: id, Tool: tool, Input: input})
+	return id
+}
+
+func (c *call) commandStarted(s started) {
+	c.pids[s.id] = s.pid
+	if c.abandoned[s.id] {
+		kill(s.pid)
+	}
+}
+
+func (c *call) commandEnded(e ended) {
+	switch _, inBackground := c.background[e.id]; {
+	case e.id == c.foreground:
+		c.foreground = ""
+		c.write(agent.ToolDone{ID: e.id, Output: fmt.Sprintf("exited %d", e.status), Failed: e.status != 0})
+	case inBackground:
+		delete(c.background, e.id)
+		c.write(agent.Background{Running: c.running()})
+	}
+}
+
+// stopForeground kills the command the turn waits for, if any.
+func (c *call) stopForeground() {
+	if c.foreground == "" {
+		return
+	}
+	if pid, ok := c.pids[c.foreground]; ok {
+		kill(pid)
+	} else {
+		c.abandoned[c.foreground] = true
+	}
+	c.foreground = ""
+}
+
+// running lists the commands running in the background.
+func (c *call) running() []string {
+	return slices.Sorted(maps.Values(c.background))
+}
+
+// endTurn writes the turn's return, and ends it.
+func (c *call) endTurn() {
+	err := c.turn.err
+	if err == nil {
+		err = meetsSchema(c.spec.Schema, c.turn.result)
+	}
+	ret := agent.Return{Session: c.spec.Session, Err: err}
+	if err == nil {
+		ret.Result = c.turn.result
+	}
+	c.update(func(s *session) {
+		s.turns++
+		s.usage.Context = s.usage.Input + s.usage.Output
+		s.usage.Dollars = float64(3*s.usage.Input+15*s.usage.Output) / 1e6
+		ret.Turns, ret.Usage = s.turns, s.usage
+	})
+	c.write(agent.TurnEnded{Return: ret})
+	c.turn = nil
+}
+
+// update changes the call's session.
+func (c *call) update(change func(*session)) {
+	c.f.mu.Lock()
+	defer c.f.mu.Unlock()
+	change(c.session)
+}
+
+// write writes an event to the output, in two pieces with a pause between, so
+// a reader may find half a line.
+func (c *call) write(e agent.Event) {
+	b, err := json.Marshal(encode(e))
+	if err != nil {
+		panic(err) // every event encodes
+	}
+	b = append(b, '\n')
+	for _, piece := range [][]byte{b[:len(b)/2], b[len(b)/2:]} {
+		if _, err := c.out.Write(piece); err != nil && c.writeErr == nil {
+			c.writeErr = err
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// kill ends a command and every process it started. Until the command has made
+// its process group it has started nothing, so killing its pid is enough; once
+// it has, the group, under the same pid, holds the rest.
+func kill(pid int) {
+	syscall.Kill(pid, syscall.SIGKILL)
+	syscall.Kill(-pid, syscall.SIGKILL)
+}
+
+// bodyScript is the call's body: the process that runs the call's commands, in
+// the call's group. It reads a command a line, with its ID first, runs each in
+// the background, in a process group of its own, and says when each has
+// started, with its pid, and ended, with its status. It says it's ready first,
+// once it runs in the group. Once its input closes, it exits when its commands
+// have. perl makes the process group: sh has no way to make one that works on
+// Linux and a Mac.
+const bodyScript = `echo ready
+while read -r id cmd; do
+	(perl -e 'setpgrp; exec @ARGV' sh -c "$cmd" </dev/null >/dev/null 2>&1 & echo "started $id $!"; wait $!; echo "ended $id $?") &
+done
+wait
+`
+
+// runCommand reports a call of command and starts it in the call's group,
+// returning the call's ID. The body is in the group before the call reports the
+// command, so a reader who ends the group once it sees the command ends the
+// call.
+func (c *call) runCommand(command string) (string, error) {
+	if err := c.startBody(); err != nil {
+		return "", err
+	}
+	id := c.toolCall("command", command)
+	_, err := fmt.Fprintf(c.body, "%s %s\n", id, command)
+	return id, err
+}
+
+// startBody starts the body, if it hasn't started, and waits until it's ready.
+func (c *call) startBody() error {
+	if c.body != nil {
+		return nil
+	}
+	cmd := c.spec.Group.Command("sh", "-c", bodyScript)
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	lines := bufio.NewScanner(output)
+	if !lines.Scan() || lines.Text() != "ready" {
+		err := cmd.Wait()
+		return fmt.Errorf("the call's group didn't start its commands' process: %v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	c.body = input
+	go func() {
+		for lines.Scan() {
+			var id string
+			var n int
+			if _, err := fmt.Sscanf(lines.Text(), "started %s %d", &id, &n); err == nil {
+				c.tell(started{id, n})
+			} else if _, err := fmt.Sscanf(lines.Text(), "ended %s %d", &id, &n); err == nil {
+				c.tell(ended{id, n})
+			}
+		}
+		err := cmd.Wait()
+		if why := strings.TrimSpace(stderr.String()); err != nil && why != "" {
+			err = fmt.Errorf("%w: %s", err, why)
+		}
+		c.tell(bodyExited{err})
+	}()
+	return nil
+}
+
+// endBody closes the body's input and waits for it to exit, if it started.
+func (c *call) endBody() error {
+	if c.body == nil {
+		return nil
+	}
+	c.body.Close()
+	for {
+		switch h := (<-c.happenings).(type) {
+		case started:
+			c.commandStarted(h) // an interrupted command still has to be killed
+		case bodyExited:
+			return h.err
+		}
+	}
+}

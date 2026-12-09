@@ -34,10 +34,10 @@ func (m *mergeCheck) now() bool {
 	return m != nil && m.Closed == "" && len(m.InTheWay) == 0
 }
 
-// wording words the check as a note: "merge now", "not yet: CI running; draft"
+// wording words the check as a note: "can merge", "not yet: CI running; draft"
 // or "merged on GitHub", saying when it went by the last sync. The live view
 // shows what stands in the way as its notes show them, and a PR that can merge
-// now as merge, in green, with the findings left for the user. A merged or
+// as "can merge" in green, with the findings left for the user. A merged or
 // closed PR's mark says it all. A sign follows when it went by the last sync.
 func (m mergeCheck) wording() wording {
 	var w wording
@@ -45,7 +45,7 @@ func (m mergeCheck) wording() wording {
 	case m.Closed != "":
 		w = stripOnly(m.Closed + " on GitHub")
 	case m.now():
-		w = wording{"merge now", usersWords.Foreground(lipgloss.Green).Render("merge")}
+		w = wording{"can merge", usersWords.Foreground(lipgloss.Green).Render("can merge")}
 		if m.AwaitingUser > 0 {
 			w.text += fmt.Sprintf(", %d finding(s) left for you", m.AwaitingUser)
 			w.live += " " + usersWords.Render(plural(m.AwaitingUser, "finding"))
@@ -139,7 +139,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		}
 	}
 	// GitHub has the last word: a PR it blocks for a reason not named above, such
-	// as a required check that hasn't reported, isn't merge now either.
+	// as a required check that hasn't reported, can't merge either.
 	if len(m.InTheWay) == 0 && pr.MergeState == "BLOCKED" {
 		m.InTheWay = []wording{stripOnly("blocked by a branch rule on GitHub")}
 	}

@@ -747,7 +747,7 @@ func TestRestackRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 			before := contents(t, child.Doc)
 
 			err = cmdRestack(f.Crew, []string{"002-child"})
-			if want := "not sending 002-child's worker the restack, since crew can't tell whether it's busy: " + b.says; err == nil || err.Error() != want {
+			if want := "not restacking 002-child, since crew can't tell whether its worker is busy: " + b.says; err == nil || err.Error() != want {
 				t.Errorf("restack said %v, want %q", err, want)
 			}
 			f.sessionsLeftAlone(t)
@@ -759,7 +759,9 @@ func TestRestackRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 }
 
 // A rebase's worker starts in a worktree set up as any worker's is: a
-// WORKTREE_COPY file missing there is put back first.
+// WORKTREE_COPY file missing there is put back first. The repo doesn't ignore
+// the file, so the worktree holds a change crew didn't commit, and the rebase
+// is a session's rather than crew's own.
 func TestRestackSetsUpTheWorktreeForARebase(t *testing.T) {
 	f := newTestCrew(t, "git")
 	child := stackedOnAMovedParent(t, f, PROpen)

@@ -586,8 +586,8 @@ check "sync fetches and raises the risk of a task whose branch on origin gained 
 check "sync records an open PR's state with its review decision, its base, its checks and that it merges cleanly" \
   '[[ $(crew get 1 pr_state) == "open, approved" && $(crew get 1 pr_base) == "" && $(crew get 1 ci_state) == "" && $(crew get 1 mergeable) == "" ]]'
 echo OPEN >"$HOME/gh-pr-state"; row=$(crew status | grep "^  001-saved-search-filters "); rm "$HOME/gh-pr-state"
-check "status shows a pr-open task raised after its hand-over as waiting on its security review, once on its row, and in to review" \
-  '[[ $row == *"not yet: "*"no security review yet"*"  high" && $(grep -o "security review" <<<"$row" | wc -l) == 1 && $(crew status | grep "^to review in ") == *"#12 high (no security review yet)"* ]]'
+check "status shows a pr-open task raised after its hand-over as waiting on its security review, once on its row, and on the awaiting review line" \
+  '[[ $row == *"not yet: "*"no security review yet"*"  high" && $(grep -o "security review" <<<"$row" | wc -l) == 1 && $(crew status | grep "^awaiting review in ") == *"#12 high (no security review yet)"* ]]'
 # A review round's own commits: its return to pr-open is a hand-over, so they're checked too.
 crew set 1 status addressing-feedback; crew set 1 risk medium; crew set 1 auto_review no
 git -C "$WT" pull -q --ff-only; commit_in "$WT" db/migrate/001_add_filters.sql app/auth.rb; git -C "$WT" push -q origin HEAD; record_evidence 1
@@ -622,8 +622,8 @@ checks() { echo "[{\"__typename\": \"CheckRun\", \"name\": \"test\", $1}]" >"$HO
 passing='"status": "COMPLETED", "conclusion": "SUCCESS"'
 cp "$HOME/agents.json" "$HOME/agents.before"; setstate "done" null   # the worker is idle
 echo OPEN >"$HOME/gh-pr-state"; echo main >"$HOME/gh-pr-base-12"; checks "$passing"
-check "status says merge now for an open PR that merges cleanly, with its checks passing and its automated review recorded" \
-  '[[ $(merge_note) == *" #12  "*"  merge now  high: read the diff; security review ran" ]]'
+check "status says can merge for an open PR that merges cleanly, with its checks passing and its automated review recorded" \
+  '[[ $(merge_note) == *" #12  "*"  can merge  high: read the diff; security review ran" ]]'
 echo CONFLICTING >"$HOME/gh-pr-mergeable"; a=$(merge_note); rm "$HOME/gh-pr-mergeable"
 touch "$HOME/gh-pr-draft"; b=$(merge_note); rm "$HOME/gh-pr-draft"
 checks '"status": "COMPLETED", "conclusion": "FAILURE"'; c=$(merge_note); checks '"status": "IN_PROGRESS"'; d=$(merge_note); checks "$passing"
@@ -631,9 +631,9 @@ echo agent/elsewhere >"$HOME/gh-pr-base-12"; e=$(merge_note); echo main >"$HOME/
 check "status reads the PR on GitHub, so one the last sync found clear isn't while it conflicts, is a draft, its CI fails or runs, or it targets another branch" \
   '[[ $a == *" not yet: conflicts with main  high"* && $b == *" not yet: draft  high"* && $c == *" not yet: CI failing  high"* && $d == *" not yet: CI running  high"* && $e == *" not yet: PR targets agent/elsewhere, not main  high"* ]]'
 echo MERGED >"$HOME/gh-pr-state"; a=$(merge_note); echo CLOSED >"$HOME/gh-pr-state"; b=$(merge_note); echo OPEN >"$HOME/gh-pr-state"
-check "a PR merged or closed on GitHub never says merge now, though crew sync hasn't caught up" \
+check "a PR merged or closed on GitHub never says can merge, though crew sync hasn't caught up" \
   '[[ $a == *" merged on GitHub  high"* && $b == *" closed on GitHub  high"* && $(crew get 1 status) == pr-open ]]'
-check "only pr-open rows have a merge check" '[[ $(crew status | grep -v " pr-open " | grep -cE "merge now|not yet:|on GitHub") == 0 ]]'
+check "only pr-open rows have a merge check" '[[ $(crew status | grep -v " pr-open " | grep -cE "can merge|not yet:|on GitHub") == 0 ]]'
 before=$(git -C "$L" status --porcelain; git -C "$L" rev-parse HEAD); crew status --all >/dev/null; crew status --done >/dev/null
 check "status writes nothing" '[[ $(git -C "$L" status --porcelain; git -C "$L" rev-parse HEAD) == "$before" ]]'
 plain=$(script -qec "crew status --plain" /dev/null </dev/null 2>&1)
@@ -648,8 +648,8 @@ check "when claude agents fails, the merge check doesn't take the worker for idl
 touch "$HOME/gh-pr-view-fails"; a=$(merge_note); rm "$HOME/gh-pr-view-fails"
 echo UNKNOWN >"$HOME/gh-pr-mergeable"; crew sync >/dev/null 2>&1; rm "$HOME/gh-pr-mergeable"
 touch "$HOME/gh-pr-view-fails"; b=$(merge_note); rm "$HOME/gh-pr-view-fails"
-check "when GitHub can't be read, status goes by the last sync and says so, and one that found GitHub still checking for conflicts isn't merge now" \
-  '[[ $(crew get 1 mergeable) == unknown && $a == *" merge now (couldn'"'"'t read GitHub; as of the last sync)  high"* && $b == *" not yet: GitHub still checking for conflicts (couldn'"'"'t read GitHub; as of the last sync)  high"* ]]'
+check "when GitHub can't be read, status goes by the last sync and says so, and one that found GitHub still checking for conflicts doesn't say can merge" \
+  '[[ $(crew get 1 mergeable) == unknown && $a == *" can merge (couldn'"'"'t read GitHub; as of the last sync)  high"* && $b == *" not yet: GitHub still checking for conflicts (couldn'"'"'t read GitHub; as of the last sync)  high"* ]]'
 # Back as it was: the worker busy, the last sync found the PR clear, and GitHub has it merged.
 mv "$HOME/agents.before" "$HOME/agents.json"; sed -i '/^mergeable: unknown$/d' "$F1"; rm "$HOME/gh-pr-state" "$HOME/gh-pr-base-12" "$HOME/gh-pr-checks"
 returned=0
@@ -1146,6 +1146,9 @@ work() {  # worktree file — what a worker does: commit and push its branch
   (cd "$1" && echo x >"$2" && git add "$2" && git commit -qm "add $2" && git push -q -u origin HEAD 2>/dev/null)
 }
 last_prompt() { grep -- "--resume" "$HOME/claude-calls.log" | tail -1; }
+# with_notes worktree command...: runs the command while the worktree holds an uncommitted file, so the
+# restacks below need a session instead of being crew's own, then takes the file away again.
+with_notes() { local wt=$1 st; shift; echo notes >"$wt/notes.txt"; "$@"; st=$?; rm -f "$wt/notes.txt"; return "$st"; }
 restack_push() {  # worktree — runs the push the last restack note gives, as written
   local cmd; read -ra cmd <<<"$(last_launch | grep -o 'crew force-push [^`]*' | tail -1)"
   (cd "$1" && "${cmd[@]}" >/dev/null 2>&1)
@@ -1172,11 +1175,11 @@ check "status lists a stacked task under its parent, columns aligned" \
 # and 5 join them for a moment.
 crew set 2 pr https://github.com/isaac/webapp/pull/41; hand_over 2
 crew set 5 pr https://github.com/isaac/webapp/pull/38; crew set 5 risk medium; hand_over 5; crew set 10 risk high
-check "status puts a project's PRs to review above the projects, under the workers line, cheapest look first, then by PR number" \
-  '[[ $(crew status | sed -n 2p) == "to review in $(basename "$PD"): #21 low, #41 low, #38 medium, #22 high (no security review yet)" ]]'
+check "status puts a project's PRs awaiting review above the projects, under the workers line, cheapest look first, then by PR number" \
+  '[[ $(crew status | sed -n 2p) == "awaiting review in $(basename "$PD"): #21 low, #41 low, #38 medium, #22 high (no security review yet)" ]]'
 crew set 5 risk high; sed -i 's/^risk: high$/risk:/' "$F10"; out=$(crew status)
-check "a pr-open task without a risk tier needs the diff read, and comes last in to review" \
-  '[[ $(grep "└ 010-season-admin" <<<"$out") == *"  no risk tier: read the diff" && $(sed -n 2p <<<"$out") == "to review in $(basename "$PD"): #21 low, #41 low, #38 high (no security review yet), #22 no risk tier" ]]'
+check "a pr-open task without a risk tier needs the diff read, and comes last on the awaiting review line" \
+  '[[ $(grep "└ 010-season-admin" <<<"$out") == *"  no risk tier: read the diff" && $(sed -n 2p <<<"$out") == "awaiting review in $(basename "$PD"): #21 low, #41 low, #38 high (no security review yet), #22 no risk tier" ]]'
 crew set 10 risk low; crew set 2 status working; crew set 2 pr ""; crew set 5 status working; crew set 5 pr ""; crew set 5 risk low
 out=$(crew sync)
 check "sync leaves a stack alone while the parent hasn't moved" '[[ $out != *restack* && $(crew get 9 status) == pr-open ]]'
@@ -1186,7 +1189,7 @@ out=$(crew sync)
 check "sync reports a child whose parent's branch moved, without restacking it" '[[ $out == *"010-season-admin: needs a restack, 009-season-model moved"* && $(crew get 10 base_sha) == "$T9" && $(git rev-parse "$(tip season-admin)~1") == "$T9" ]]'
 check "status shows the restack that's needed, once on the row" '[[ $(crew status | grep -c "needs restack: 009-season-model moved") == 1 ]]'
 crew set 10 effort medium
-setstate "done" null; L10=$(git rev-parse origin/agent/season-admin); s10=$(crew get 10 worker_session); crew restack 10 >/dev/null
+setstate "done" null; L10=$(git rev-parse origin/agent/season-admin); s10=$(crew get 10 worker_session); with_notes "$WT10" crew restack 10 >/dev/null
 check "restack starts a fresh worker on Sonnet for the rebase, never resuming the worker's conversation" 'restacked 10 && [[ $(crew get 10 worker_session) != "$s10" ]]'
 check "a restack on a task with an effort starts as it would without, and records none" '[[ $(last_launch) != *--effort* && -z $(crew get 10 worker_effort) ]]'
 check "restack gives the worker a push with the branch's origin commit as the lease" '[[ $(last_launch) == *"\`crew force-push 010-season-admin $L10\`"* ]]'
@@ -1207,16 +1210,16 @@ check "restack won't send the same restack twice" '[[ $(crew restack 10 2>&1) ==
 setstate working 4242; out=$(crew restack 10 --again 2>&1)
 check "restack starts nothing while the task's worker is busy" '[[ $out == *"is busy (working)"* && $(launches) == "$n" && $(crew get 10 status) == pr-open ]]'
 setstate "done" 4242; touch "$HOME/stop-noop"; job=$(crew get 10 worker_job); log=$(section "$F10" "## Log")
-out=$(crew restack 10 --again 2>&1); st=$?
+out=$(with_notes "$WT10" crew restack 10 --again 2>&1); st=$?
 check "a restack sends nothing while the worker's process won't close, starts no session beside it, records nothing, and says how to get past it" \
-  '((st == 1)) && [[ $out == *"job $job is still running, so crew sent it nothing: a fresh session started now would work beside it. Stop it in claude agents, then try again"* && $(launches) == "$n" && $(crew get 10 status) == pr-open && $(crew get 10 restack_sent) == "$T9b" && $(section "$F10" "## Log") == "$log" ]]'
+  '((st == 1)) && [[ $out == *"job $job is still running, so crew didn'"'"'t restack 010-season-admin: it would work beside the rebase. Stop it in claude agents, then try again"* && $(launches) == "$n" && $(crew get 10 status) == pr-open && $(crew get 10 restack_sent) == "$T9b" && $(section "$F10" "## Log") == "$log" ]]'
 rm -f "$HOME/stop-noop"; setstate "done" null
 jq 'map(.state="working" | .pid=4242 | .status="waiting")' "$HOME/agents.json" >"$HOME/agents-next"
-out=$(crew restack 10 --again 2>&1); st=$?
+out=$(with_notes "$WT10" crew restack 10 --again 2>&1); st=$?
 check "a restack sends nothing to a worker busy again by the time crew would replace it, and records nothing" \
   '((st == 1)) && [[ $out == *"job $job is still running, so crew sent it nothing: a fresh session started now would work beside it"* && $(launches) == "$n" && $(crew get 10 status) == pr-open && $(crew get 10 restack_sent) == "$T9b" && $(section "$F10" "## Log") == "$log" ]]'
 rm -f "$HOME/agents-next"; setstate "done" null
-check "restack --again sends it anyway" 'crew restack 10 --again >/dev/null && [[ $(launches) == $((n + 1)) ]] && restacked 10'
+check "restack --again sends it anyway" 'with_notes "$WT10" crew restack 10 --again >/dev/null && [[ $(launches) == $((n + 1)) ]] && restacked 10'
 (cd "$WT10" && git rebase -q --onto "$T9b" "$T9") && restack_push "$WT10"; hand_over 10
 check "evidence stays current through a restack, though the rebased branch no longer holds the commit it ran on" \
   '[[ $(crew get 10 status) == pr-open ]] && ! git merge-base --is-ancestor "$(evidence_commit 10)" "$(tip season-admin)"'
@@ -1275,7 +1278,7 @@ check "a raise of a task that makes no PR, after it hands over, says nothing of 
 sed -i '/^SENSITIVE_PATHS=/d' "$PE"; crew set 10 risk low; crew set 10 auto_review ""
 setstate "done" null
 check "restack goes bottom-up" '[[ $(crew restack 11 2>&1) == *"restack it first"* ]]'
-crew set 10 model opus; crew restack 10 >/dev/null; M=$(git rev-parse origin/main)
+crew set 10 model opus; with_notes "$WT10" crew restack 10 >/dev/null; M=$(git rev-parse origin/main)
 check "after a merge, restack targets the default branch and has the worker retarget the PR" '[[ $(last_launch) == *"git rebase --onto $M $T9b\`"* && $(last_launch) == *"gh pr edit --base main"* && $(last_launch) == *"crew set 010-season-admin base main"* ]]'
 check "a restack runs on Sonnet whatever the task's own model" 'restacked 10'
 check "crew leaves base alone until the worker has restacked" '[[ $(crew get 10 base) == agent/season-model ]]'
@@ -1292,7 +1295,7 @@ check "sync raises a stacked task for its own changes, not its rebased parent's:
   '[[ $(crew get 10 risk) == high && $(crew get 11 risk) == low && $out != *"011-season-picker: risk"* ]]'
 sed -i '/^SENSITIVE_PATHS=/d' "$PE"; crew set 10 risk low
 check "a restacked parent is done, and its own child is next" '[[ $out != *"010-season-admin: needs"* && $out == *"011-season-picker: needs a restack, 010-season-admin moved"* ]]'
-setstate "done" null; crew restack 11 >/dev/null
+setstate "done" null; with_notes "$WT11" crew restack 11 >/dev/null
 check "restack cuts at the parent's old tip after the parent was rebased" '[[ $(last_launch) == *"git rebase --onto $T10b $T10\`"* ]] && restacked 11'
 (cd "$WT11" && git rebase -q --onto "$T10b" "$T10") && restack_push "$WT11"
 s11=$(crew get 11 worker_session); setstate "done" null; out=$(crew followup 11 --note "go on")
@@ -1700,19 +1703,19 @@ F15=$(crew new "Tick child" --branch tick-child --on 14); fill "$F15"; crew read
 crew dispatch 15 >/dev/null; WT15=$(crew get 15 worktree)
 work "$WT15" c1.txt; crew set 15 pr https://github.com/isaac/webapp/pull/32; hand_over 15
 work "$WT14" p2.txt; setstate "done" null; n=$(launches)
-out=$(crew tick)
+out=$(with_notes "$WT15" crew tick)
 check "tick restacks a stacked task whose parent moved, in a fresh worker on Sonnet" '[[ $out == "015-tick-child: restack sent to its worker (014-tick-parent moved)" && $(last_launch) == *"git rebase --onto $(tip tick-parent)"* && $(launches) == $((n + 1)) ]] && restacked 15'
 hand_over 15; setstate "done" null
 out=$(crew tick 2>&1)
 check "tick doesn't send the same restack again when the worker didn't manage it" '[[ -z $out && $(launches) == $((n + 1)) ]]'
 # A restack by hand sends the restack alone: a round, or word of a pause, waits for the next tick.
-r15=$(crew get 15 review_rounds); crew set 15 review_rounds $((r15 + 1)); n=$(launches); crew restack 15 --again >/dev/null
+r15=$(crew get 15 review_rounds); crew set 15 review_rounds $((r15 + 1)); n=$(launches); with_notes "$WT15" crew restack 15 --again >/dev/null
 check "a restack by hand holds back a review round its worker hasn't been sent" \
   '[[ $(launches) == $((n + 1)) && $(last_launch) == *"Restack (014-tick-parent moved)"* && $(last_launch) != *"review feedback"* && $(crew get 15 last_round_sent) == "$r15" ]] && restacked 15'
 setstate "done" null; out=$(crew tick)
 check "and the next tick sends that round to the worker, afresh on the task's model" \
   '[[ $out == "015-tick-child: round $((r15 + 1)) sent to its worker" && $(last_launch) == *"New review feedback is in round $((r15 + 1))"* && $(last_launch) != *--resume* && $(last_launch) != *--model* && $(crew get 15 last_round_sent) == $((r15 + 1)) ]]'
-hand_over 15; crew set 15 interrupted 2026-11-20T10:00:00Z; setstate "done" null; n=$(launches); crew restack 15 --again >/dev/null
+hand_over 15; crew set 15 interrupted 2026-11-20T10:00:00Z; setstate "done" null; n=$(launches); with_notes "$WT15" crew restack 15 --again >/dev/null
 check "a restack by hand holds back word of a pause" \
   '[[ $(launches) == $((n + 1)) && $(last_launch) == *"Restack (014-tick-parent moved)"* && $(last_launch) != *"crew was paused"* && -n $(crew get 15 interrupted) ]] && restacked 15'
 setstate "done" null; out=$(crew tick)
@@ -1758,7 +1761,7 @@ crew restack 15 --again >/dev/null
 check "a retarget by hand starts no session either" '[[ $(launches) == "$n" && $(cat "$HOME/gh-pr-base-32") == agent/tick-replacement ]]'
 # 16 moves, its own PR targets the wrong branch, and 15's is back on its old one.
 echo main >"$HOME/gh-pr-base-33"; echo agent/tick-parent >"$HOME/gh-pr-base-32"; work "$(crew get "$FR" worktree)" r1.txt
-setstate "done" null; out=$(crew tick)
+setstate "done" null; out=$(with_notes "$WT15" crew tick)
 check "a parent whose PR targets the wrong branch doesn't hold back its child's rebase" \
   '[[ $out == *"016-tick-replacement: PR retargeted to agent/tick-parent (PR targets main, not agent/tick-parent)"* && $out == *"015-tick-child: restack sent to its worker (016-tick-replacement moved)"* && $out != *014-tick-parent* ]]'
 p15=$(prompt_of 015-tick-child)
@@ -2965,7 +2968,7 @@ mv "$HOME/agents.bak" "$HOME/agents.json"; sed -i "s/^status: .*/status: merged/
 rm "$TWIN"
 out=$(CREW_PROJECT=$P2 crew status)
 check "CREW_PROJECT scopes status to its project, over the current directory's" '[[ $out == *"$NL$P2$NL"* && $out != *"$NL$PJ$NL"* ]]'
-check "scoped status ends with what waits on you in other projects" '[[ $out == *"waiting on you in other projects"*"$PJ: "*"task(s) with open questions"* ]]'
+check "scoped status ends with what waits on you in other projects" '[[ $out == *"in other projects"*"$PJ: "*"task(s) with open questions"* ]]'
 check "CREW_PROJECT resolves a task number in its project first" '[[ $(CREW_PROJECT=$P2 crew find 1) == 001-shop-checkout ]]'
 check "crew new goes to CREW_PROJECT's project, over the current directory's" '[[ $(CREW_PROJECT=$P2 crew new "Shop cart") == "$L/projects/$P2/tasks/"* ]]'
 out=$(CREW_PROJECT=all crew status)
@@ -3093,7 +3096,7 @@ check "remember refuses an unknown flag and a flag with no value" \
 out=$(crew status --project "$PJ")
 check "status counts a project's memory suggestions waiting on the user, and names the command that shows them" '[[ $out == *"${NL}memory suggestions in $PJ: 2  (crew show memory-suggestions --project $PJ)$NL"* ]]'
 out=$(crew status --project "$P2")
-check "status counts memory suggestions among what waits on you in other projects" '[[ $out == *"waiting on you in other projects"*"$PJ: "*"2 memory suggestion(s)"* ]]'
+check "status counts memory suggestions among what waits on you in other projects" '[[ $out == *"in other projects"*"$PJ: "*"2 memory suggestion(s)"* ]]'
 # What's typed into the file is for people: a new line, a ticked one, and later
 # one ticked back change no count.
 printf '%s\n' "- [ ] **Typed by hand** Not through crew. (lead, $(date +%F))" "- [x] $S1 **Dashboard columns are unlimited** The user chose it over a cap of 12. (lead, $(date +%F)) → kept" >>"$MS"

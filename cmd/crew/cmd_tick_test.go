@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -68,6 +69,47 @@ func TestTickHoldsBackARestackBeforeMigrate(t *testing.T) {
 	want := "restack (001-task moved) held back: crew can't tell whether the task has been handed over: p's ledger isn't migrated to this crew's records yet: run crew migrate"
 	if send != nil || held != want {
 		t.Errorf("forWorker = %+v, %q; want nothing sent, and %q", send, held, want)
+	}
+}
+
+// Tick says crew restacked a task itself when the restack is done once its
+// step is through, and that it sent the restack when a session has it to do.
+func TestTickSaysWhoMadeARestack(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		rebase bool // whether the step moves the branch onto the parent's tip
+		news   string
+	}{
+		{"crew, itself", true, "restacked by crew (" + parentTask + " moved)"},
+		{"a session", false, "restack sent to its worker (" + parentTask + " moved)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.workers("done", false)
+			parentMoves[0].move(t, f)
+			gitRepo{t, f.repo}.git("fetch", "-q", "origin") // as crew sync does first
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			as, err := f.listAgents()
+			if err != nil {
+				t.Fatal(err)
+			}
+			steps := recordSteps(t)
+			if c.rebase {
+				stepDoes(t, "git -C "+f.repo+" update-ref refs/heads/"+testBranch+" refs/remotes/origin/"+parentBranch)
+			}
+			f.tickTask(p, f.branches("p"), task, as, false, &tickNews{c: f.Crew})
+
+			if got, want := steps(), []string{"restack " + task.Path}; !slices.Equal(got, want) {
+				t.Errorf("tick ran the steps %q, want %q", got, want)
+			}
+			news, _ := filepath.Glob(f.path("news", "*.log"))
+			if len(news) != 1 || !strings.HasSuffix(strings.TrimSpace(contents(t, Doc{news[0]})), "\tp\t001-task: "+c.news) {
+				t.Errorf("tick's news is in %q; want one line saying %q", news, c.news)
+			}
+		})
 	}
 }
 

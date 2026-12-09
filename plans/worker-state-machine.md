@@ -241,15 +241,17 @@ Only crew's wiring, one function (`c.agent()`), imports `agent/claude`: it build
 type Agent interface {
 	// Start starts a call and sends it spec.Prompt. Every process the call
 	// starts runs in spec.Group. What the call prints goes to spec.Output as it
-	// runs, in the agent's own format, so it's kept if crew stops first.
-	Start(ctx context.Context, spec Spec) (Call, error)
+	// runs, in the agent's own format, so it's kept if crew stops first. It
+	// takes no context: a call outlives what started it, and only its input
+	// closing, or its group ending, ends it.
+	Start(spec Spec) (Call, error)
 	// Read decodes a call's output from offset on, into events, and says where
 	// the next read starts. The driver follows its call this way, crew attach
 	// does too, and so does a driver taking over from one that died.
 	Read(output string, offset int64) (events []Event, next int64, err error)
 	// Cold says resuming a session idle that long, with context tokens at its
 	// last request, would cost more than starting a fresh one.
-	Cold(idle time.Duration, context int) bool
+	Cold(idle time.Duration, contextTokens int) bool
 	// Fingerprint changes when what role loads changes (its instructions, its
 	// settings), so crew doesn't resume a session that started with others.
 	Fingerprint(role Role) string
@@ -292,23 +294,23 @@ type Spec struct {
 	Schema   []byte        // the JSON Schema its result is held to
 	Model    string        // the task's model, Light, or "" for the agent's default
 	Effort   string        // "" for the agent's default
-	Dir      string        // where it works: the task's worktree
-	Dirs     []string      // other directories it may use: crew's home
+	Dirs     []string      // other directories it may use besides Group.Dir, where it works: crew's home
 	Deadline time.Duration // how long its background work may run on after its turn
 	Output   string        // the file its output goes to: the run file
 	Group    proc.Group
 }
 
 // An Event is one thing a call did, as crew attach shows it and the driver
-// reads it. Agent is "" for the call's own agent, or the subagent it ran.
+// reads it. Agent is "" for the call's own agent; for a subagent, it's the ID
+// of the ToolCall that started it. A ToolDone has its ToolCall's ID.
 type Event interface{ event() }
 
 type (
 	Said     struct{ Agent, Text string }
-	ToolCall struct{ Agent, Tool, Input string }
+	ToolCall struct{ Agent, ID, Tool, Input string }
 	ToolDone struct {
-		Agent, Output string
-		Failed        bool
+		Agent, ID, Output string
+		Failed            bool
 	}
 	Taken      struct{ ID string }        // a message from Send, taken in
 	Background struct{ Running []string } // what runs in the background now, by description
@@ -397,7 +399,9 @@ The records hold only crew's words: `called` holds the role, model and effort cr
 // agenttest's fake; crew doctor runs each against Claude Code, on its light model.
 type Check struct {
 	Name string // what it promises, as crew doctor prints it
-	Run  func(ctx context.Context, a Agent, dir string) error
+	// Each Agent newAgent makes shares nothing in memory with the others, so a
+	// check can read a call through an Agent that didn't start it.
+	Run func(ctx context.Context, newAgent func() Agent, dir string) error
 }
 
 // Contract is every Check, in the order crew doctor prints them.
@@ -410,13 +414,18 @@ var Contract []Check
 |---|---|
 | a call returns a result held to its schema, in a fresh session with the ID crew chose, with its usage and cost | L1, L2, L4, L12 |
 | a call that can't meet its schema returns `ErrNoResult` | L2 |
-| a resumed call carries on its session in place, with its role | L3 |
+| a resumed call carries on its session in place | L3 |
 | a call's events come as it runs: its text, tool calls, a subagent's text, background work starting and ending | L12, L15 |
 | a message sent into a running call is taken in | L13 |
-| an interrupt ends the turn with `ErrInterrupted`, and a call resuming the session carries on from it | L14 |
+| an interrupt ends the turn, and what it was running, with `ErrInterrupted`, and a call resuming the session carries on from it | L14 |
 | a call whose input closes mid-turn finishes its turn or stops, and says which (Claude Code finishes it) | L17 |
 | a call exits only once its background work is done | L5 |
-| ending the group leaves nothing running: a background command, a `setsid` command, an MCP server, a process that left the worktree | L11, L16 |
+| ending the group leaves nothing running: a background command, a `setsid` command, a process that left the worktree | L11, L16 |
+| reading a running call's output in pieces gives the same events as reading it whole | none: the run file's reader |
+| a call's events can be read before its turn ends | L12 |
+| a reader that didn't start a call reads the same events as the one that did | none: `crew attach` |
+| (`claude`'s own) a resumed call keeps its role | L3 |
+| (`claude`'s own) ending the group ends an MCP server the call started | L16 |
 | (`claude`'s own) a PostToolUse hook fires | L7 |
 | (`claude`'s own) a skill loads and runs | L8 |
 | (`claude`'s own) `--agent` loads the role's profile | the launch options already in Assumptions |
