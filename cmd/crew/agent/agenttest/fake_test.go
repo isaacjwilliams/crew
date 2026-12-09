@@ -3,6 +3,7 @@ package agenttest_test
 import (
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,10 +134,18 @@ func TestARefusedStartLeavesTheOutputItWasGiven(t *testing.T) {
 	}
 }
 
-// The call is still writing its first turn when its input closes, so the
-// close comes while the call can exit.
+// The call's first turn is long, so its input closes while the call is still
+// writing it. The call takes no news between steps, so when the turn ends the
+// close is waiting for it: a call that decided to exit before it heard of the
+// close would refuse CloseInput.
 func TestClosingTheInputOfARunningCallSucceeds(t *testing.T) {
-	_, call := start(t, agenttest.New())
+	dir := t.TempDir()
+	spec := agent.Spec{Session: "a-session", Prompt: strings.Repeat("- Say exactly: a line of a long turn\n", 200),
+		Schema: []byte(schema), Output: filepath.Join(dir, "call.out"), Group: proc.Group{Name: "crew-agenttest-" + filepath.Base(dir), Dir: dir}}
+	call, err := agenttest.New().Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := call.CloseInput(); err != nil {
 		t.Errorf("CloseInput returned %v", err)
 	}
