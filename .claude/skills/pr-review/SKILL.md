@@ -458,7 +458,8 @@ A reviewer that didn't report is named on the Reviewers line with what happened:
 `Codex (failed in round 2: <what happened>)`; what it said before that stays in the record.
 
 Leave every `Outcome:` empty: you fill it in once you have acted on the finding, after this skill. A review with no
-findings says `No findings.` in place of the numbered ones. Once the PR's summary comment is posted, the newest review
-gets a last line, `Summary posted`; that isn't this skill's either.
+findings says `No findings.` in place of the numbered ones. When the pass ends, the newest review gets a last line:
+`Summary posted` once the PR's summary comment is posted, or `Pass ended` for a project that posts none. That isn't
+this skill's either.
 
 Finish with one line: the review's number, and how many findings it recorded at each agreed severity.

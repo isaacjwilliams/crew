@@ -119,6 +119,10 @@ func (p *Project) EvidenceRepo() string  { return p.Settings["EVIDENCE_REPO"] }
 // own are (PR_CONVENTIONS is "repo"), so crew adds nothing to their bodies.
 func (p *Project) FollowsRepoPRConventions() bool { return p.Settings["PR_CONVENTIONS"] == "repo" }
 
+// PostsReviewSummary: each pass of automated review ends with its summary
+// comment on the PR, unless the project's REVIEW_SUMMARY is "no".
+func (p *Project) PostsReviewSummary() bool { return p.Settings["REVIEW_SUMMARY"] != "no" }
+
 // loadProject is a project that's cloned on this machine, with its settings.
 func (c *Crew) loadProject(name string) (*Project, error) {
 	p, err := c.ledgerProject(name)

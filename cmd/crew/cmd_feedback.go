@@ -747,7 +747,8 @@ func init() {
 		order:   230,
 		usage:   `crew review-summary TASK FILE`,
 		text: `Post FILE as the automated-review summary on the
-task's PR, or edit the one there (used by workers)`,
+task's PR, or edit the one there; posts nothing when
+the project's REVIEW_SUMMARY is no (used by workers)`,
 	})
 }
 
@@ -755,16 +756,25 @@ task's PR, or edit the one there (used by workers)`,
 // of its automated review, up to the newest review the task records. Each pass
 // of automated review gets a summary of its own: when this GitHub account's
 // summary for that same review is there already, it is edited to FILE instead.
-// Earlier passes' summaries are left as they are.
+// Earlier passes' summaries are left as they are. A project that turned the
+// summaries off (PostsReviewSummary) gets none.
 func cmdReviewSummary(c *Crew, args []string) error {
-	if err := c.tools.need("gh"); err != nil {
-		return err
-	}
 	if len(args) != 2 {
 		return usage("crew review-summary TASK FILE")
 	}
 	t, err := c.resolveTask(args[0])
 	if err != nil {
+		return err
+	}
+	p, err := c.loadProject(t.Project())
+	if err != nil {
+		return err
+	}
+	if !p.PostsReviewSummary() {
+		fmt.Printf("posted nothing: %s's REVIEW_SUMMARY is no\n", p.Name)
+		return nil
+	}
+	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
 	text, err := textForGitHub(args[1])
@@ -782,10 +792,6 @@ func cmdReviewSummary(c *Crew, args []string) error {
 		return fail("%s has no automated review recorded to summarize: crew automated-review records one", t.ID())
 	}
 	review := reviews[len(reviews)-1].Number
-	p, err := c.loadProject(t.Project())
-	if err != nil {
-		return err
-	}
 	me, err := c.ghLogin()
 	if err != nil {
 		return err

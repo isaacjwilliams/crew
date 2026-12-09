@@ -18,7 +18,7 @@ These are invariants. Breaking one changes the design, not just the implementati
      - task branches pushed under `BRANCH_PREFIX`, after every commit;
      - the PRs workers open, with the Evidence list `crew hand-over` writes at the end of each one's body, unless the project follows its repo's own PR conventions (`PR_CONVENTIONS`);
      - optional one-line replies to the user's own review comments: in the thread for an inline comment, otherwise as a PR comment that quotes the one it answers;
-     - one comment per pass of automated review summing it up (`crew review-summary`), which a worker edits rather than posting a second for the same pass;
+     - one comment per pass of automated review summing it up (`crew review-summary`), which a worker edits rather than posting a second for the same pass, unless the project turns them off (`REVIEW_SUMMARY`);
      - one comment for each commit CI went red on after the worker handed its PR over, saying why and what it did (`crew ci-summary`), edited rather than posted twice for the same commit;
      - 👀 and 🚀 reactions to the user's own review comments (`crew react`): picked up, and being changed;
      - two lines in `.git/info/exclude`, which is local to the clone.
