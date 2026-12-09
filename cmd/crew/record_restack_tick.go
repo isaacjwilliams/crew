@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // RestackTick, a restack_tick record, is a run of crew tick that passed while
 // a refused push held up the task's restack (refusedRestack), whether that
@@ -38,18 +41,28 @@ type refusedPush struct {
 func refusedPushes(records []Record) (run refusedPush, ok bool) {
 	from := map[string]string{} // each restack's From, by its ID
 	for _, r := range records {
-		switch e := r.RestackEnded(); {
-		case r.Restack() != nil:
-			from[r.ID] = r.Restack().From
-		case e != nil && e.Pushed:
-			run, ok = refusedPush{}, false
-		case e != nil && e.Refused != "":
-			run.from, run.said, ok = from[e.Restack], e.Refused, true
-		case r.RestackTick() != nil && ok:
-			run.ticks++
+		switch p := r.Payload.(type) {
+		case *Restack:
+			from[r.ID] = p.From
+		case *RestackEnded:
+			if p.Pushed { // ends the run
+				run, ok = refusedPush{}, false
+			} else if p.Refused != "" { // starts a run, or carries it on
+				run.from, run.said, ok = from[p.Restack], p.Refused, true
+			}
+		case *RestackTick: // counts only within a run
+			if ok {
+				run.ticks++
+			}
 		}
 	}
 	return run, ok
+}
+
+// faces is what a restack session faces once git has refused crew's push of
+// the restack for refusedPushTicks ticks.
+func (run refusedPush) faces() string {
+	return fmt.Sprintf("crew tried this restack itself, and git refused its push each time, for %d ticks. The last time, it said:\n\n%s\n\nYour branch is where it was. Find out why git refuses the push and settle it, then restack as below.", run.ticks, blockquote(run.said))
 }
 
 // refusedRestack is the run of refused pushes that holds up t's restack, if
@@ -71,7 +84,11 @@ func refusedRestack(t Task, repo string) (refusedPush, bool) {
 // t's restack, until crew sends a session the restack.
 func (c *Crew) countRefusedTick(p *Project, idx Branches, t Task) error {
 	repo := p.Repo()
-	if _, refused := refusedRestack(t, repo); !refused || idx.restackReason(t, repo) == "" || t.Get("restack_sent") == idx.restackTarget(t, repo) {
+	_, refused := refusedRestack(t, repo)
+	due := refused && idx.restackReason(t, repo) != ""
+	// restack_sent is the commit a session was last sent a restack onto.
+	sent := t.Get("restack_sent") == idx.restackTarget(t, repo)
+	if !due || sent {
 		return nil
 	}
 	if err := c.lock(); err != nil {
@@ -85,8 +102,8 @@ func (c *Crew) countRefusedTick(p *Project, idx Branches, t Task) error {
 }
 
 // whatGitSaid is what a refused push printed, as a restack_ended record keeps
-// it: its last lines, where a hook's and git's own reasons are, or crew's own
-// reason when git printed nothing.
+// it: its last 30 lines, enough for a hook's reasons and git's own, or crew's
+// own reason when git printed nothing.
 func whatGitSaid(out string, err error) string {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if said := strings.Join(lines[max(0, len(lines)-30):], "\n"); said != "" {

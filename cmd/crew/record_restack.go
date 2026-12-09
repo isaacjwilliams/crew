@@ -45,8 +45,8 @@ func (*Restack) adds() string { return kindRestack }
 
 // RestackEnded, a restack_ended record, settles a Restack: origin has its
 // rebase (Pushed), or it ended with no push, with the branch where it was.
-// Refused, when git refused the push, holds what git said: a pre-push hook's
-// words, say. crew restack writes it.
+// When there was no push because git refused it, Refused holds what git said:
+// a pre-push hook's words, say. crew restack writes it.
 type RestackEnded struct {
 	Restack string `json:"restack"` // the Restack record's ID
 	Pushed  bool   `json:"pushed,omitempty"`

@@ -64,7 +64,8 @@ func cmdForcePush(c *Crew, args []string) error {
 // since crew set can point a task at any branch or folder. The caller has checked that
 // the task has a worktree and a branch, that lease is a full commit SHA or
 // empty, and that from is a commit SHA or empty. What git says, a pre-push
-// hook's words included, goes to out.
+// hook's words included, goes to out. Callers include stderr in it,
+// since a refusal says "see above" for git's reason.
 func (c *Crew) forcePush(p *Project, t Task, wt, branch, from, lease string, out io.Writer) error {
 	if branch == p.DefaultBranch() {
 		return fail("%s is %s's default branch; crew only force-pushes a task's own branch", branch, p.Name)
