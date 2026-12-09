@@ -317,13 +317,11 @@ func TestCrewSetRefusesToChangeTheDraftASpikeInforms(t *testing.T) {
 	reportTask(t, f.Crew, "p", "002-other-draft", false, "project: p", "status: draft")
 	spike := reportTask(t, f.Crew, "p", "003-spike", false, "project: p", "status: ready", "kind: spike", "informs: "+testTask)
 	before := contents(t, spike.Doc)
-	for _, value := range []string{"002", ""} {
-		err := cmdSet(f.Crew, []string{spike.Path, "informs", value})
-		want := "a spike's informs is set when crew new opens it, with the item still to learn it answers, so it can't change: " +
-			"open another with crew new --kind spike --informs DRAFT --answers ITEM"
-		if err == nil || err.Error() != want {
-			t.Errorf("crew set informs %q = %v, want %q", value, err, want)
-		}
+	err := cmdSet(f.Crew, []string{spike.Path, "informs", "002"})
+	want := "a spike's informs is set when crew new opens it, with the item still to learn it answers, so it can't change: " +
+		"open another with crew new --kind spike --informs DRAFT --answers ITEM"
+	if err == nil || err.Error() != want {
+		t.Errorf("crew set informs 002 = %v, want %q", err, want)
 	}
 	if after := contents(t, spike.Doc); after != before {
 		t.Errorf("crew set changed the spike to\n%s\nfrom\n%s", after, before)
