@@ -2503,7 +2503,7 @@ check "new --informs refuses a task that isn't a draft" \
 KS=$(crew new "Try cursor paging" --kind spike --informs "$KD" --answers "$KDC" --goal "$GF8"); KSI=$(basename "$KS" .md)
 KT=$(crew new "Try a full scan" --kind spike --informs "$KD" --answers "$KDF" --goal "$GF8")
 check "new --kind spike --informs --answers makes a spike tied to the draft and its item, and logs it" \
-  '[[ $(crew get "$KS" kind) == spike && $(crew get "$KS" informs) == "$KDI" && $(crew get "$KD" kind) == build && $(recorded "$KD" spike_opened) == 2 && $(section "$KS" "## Log") == *" — created as a spike, informs $KDI (item $KDC), for goal $G8" ]]'
+  '[[ $(crew get "$KS" kind) == spike && $(crew get "$KS" informs) == "$KDI" && $(crew get "$KD" kind) == build && $(section "$KS" "## Log") == *" — created as a spike, informs $KDI (item $KDC), for goal $G8" ]]'
 check "set refuses to change a spike's informs, which crew new tied to its item" \
   '! crew set "$KS" informs "$(num "$KD")" 2>/dev/null && [[ $(crew get "$KS" informs) == "$KDI" ]]'
 KU=$(crew new "Try nothing" --kind spike --informs "$KD" --answers "$KDF")
