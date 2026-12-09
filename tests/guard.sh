@@ -408,8 +408,10 @@ check "a tier raised after the hand-over sends the worker back for a security re
   "grep -q 'A .pr-open. row that says .not yet: no security review yet.*crew followup <task> --note.*and hand over again with crew hand-over' $A/lead.md && review_round_step 10 | grep -q 'Hand over again: .crew hand-over <task>. checks the round.s commits as it did the first run.s. When it refuses, do what first-run step 10 says'"
 check "the lead hands a task back with crew hand-over, and fixes only the refusals that are its own" \
   "grep -q '^.crew hand-over. is the only way into .pr-open.*Evidence, a security review and an automated review are the worker.s to add.*Acceptance criteria that aren.t .- . items are yours to fix.*When a worker asks you about them in its first run, rewrite them and answer it: it hands over itself' $A/lead.md"
-check "under the repo's own PR conventions, a task that turns high risk updates its body's Risk section only if it has one, and published screenshots go in the body the worker writes" \
-  "grep -q 'record the PR body again with its Risk section updated, if it has one (step 7)' $A/implementer.md && grep -q 'crew followup <task> --note .*record the PR body again with its Risk section updated, if it has one, run a pass' $A/lead.md && grep -q 'Under the repo.s PR conventions, the evidence isn.t on the PR: put each line, or what each file shows, in your PR body too' $A/implementer.md"
+check "a task that turns high risk updates its PR body's Risk section only if the body has one" \
+  "grep -q 'record the PR body again with its Risk section updated, if it has one (step 7)' $A/implementer.md && grep -q 'crew followup <task> --note .*record the PR body again with its Risk section updated, if it has one, run a pass' $A/lead.md"
+check "under the repo's own PR conventions, published screenshots go in the PR body the worker writes" \
+  "grep -q 'Under the repo.s PR conventions, the evidence isn.t on the PR: put each line, or what each file shows, in your PR body too' $A/implementer.md"
 check "the PR body's Risk section opens with the tier and its look" \
   "grep -q 'Its Risk section opens with the task.s tier and the look it asks for' $A/implementer.md && [[ \$(awk '/^## Risk\$/ {r=1; next} r && NF {print; exit}' $C/../templates/pr-body.md) == '<Low | Medium | High> risk: <the look>.' ]]"
 # --- spikes: a throwaway try that ends in a report, not a PR
