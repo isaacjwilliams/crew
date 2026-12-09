@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 )
 
@@ -82,6 +83,23 @@ func (t Task) StillToLearn() ([]Item, error) {
 // learnItems are the still-to-learn items records add, with their answers.
 func learnItems(records []Record) []Item {
 	return items(records, kindToLearn)
+}
+
+// Answers is the item still to learn, of the draft a spike informs, that the
+// spike was opened to answer, and false when it answers none: it informs no
+// draft, or crew opened it before it kept that tie.
+func (t Task) Answers() (Item, bool, error) {
+	d := t.Get("informs")
+	if d == "" {
+		return Item{}, false, nil
+	}
+	draft := Task{Doc{filepath.Join(filepath.Dir(t.Path), d+".md")}}
+	items, err := draft.StillToLearn()
+	if err != nil {
+		return Item{}, false, fmt.Errorf("can't read which of %s's items %s answers: %w", d, t.ID(), err)
+	}
+	i, ok := answeredBy(items, t)
+	return i, ok, nil
 }
 
 // Conclusion is a spike's conclusion, from its records alone: the last one

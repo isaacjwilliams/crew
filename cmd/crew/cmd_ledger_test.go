@@ -310,6 +310,24 @@ func TestCrewSetRefusesAStatusItCantRecord(t *testing.T) {
 	}
 }
 
+// A spike's tie to its draft's item is a record in the draft's records, so
+// crew set refuses to move the spike to another draft, or to none.
+func TestCrewSetRefusesToChangeTheDraftASpikeInforms(t *testing.T) {
+	f := newTestCrew(t, "git")
+	reportTask(t, f.Crew, "p", "002-other-draft", false, "project: p", "status: draft")
+	spike := reportTask(t, f.Crew, "p", "003-spike", false, "project: p", "status: ready", "kind: spike", "informs: "+testTask)
+	before := contents(t, spike.Doc)
+	err := cmdSet(f.Crew, []string{spike.Path, "informs", "002"})
+	want := "a spike's informs is set when crew new opens it, with the item still to learn it answers, so it can't change: " +
+		"open another with crew new --kind spike --informs DRAFT --answers ITEM"
+	if err == nil || err.Error() != want {
+		t.Errorf("crew set informs 002 = %v, want %q", err, want)
+	}
+	if after := contents(t, spike.Doc); after != before {
+		t.Errorf("crew set changed the spike to\n%s\nfrom\n%s", after, before)
+	}
+}
+
 func TestCheckGoAheadOnATaskInAnotherProject(t *testing.T) {
 	c := twoProjects(t)
 	reportTask(t, c, "q", "001-checkout", false, "status: working")

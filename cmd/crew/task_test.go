@@ -75,3 +75,34 @@ func TestPrePRReviewOff(t *testing.T) {
 		}
 	}
 }
+
+// A spike answers the item crew new tied it to in its draft's records, settled
+// or not, and none when it informs no draft or was opened before crew kept the
+// tie.
+func TestSpikeAnswersTheItemItWasOpenedFor(t *testing.T) {
+	f := newTestCrew(t, "git")
+	draft := reportTask(t, f.Crew, "p", "001-draft", false, "status: draft")
+	spike := reportTask(t, f.Crew, "p", "002-spike", false, "kind: spike", "informs: 001-draft")
+	older := reportTask(t, f.Crew, "p", "003-older-spike", false, "kind: spike", "informs: 001-draft")
+	alone := reportTask(t, f.Crew, "p", "004-spike-alone", false, "kind: spike")
+	other := add(t, draft, Record{Payload: &ToLearn{"Which index?"}})
+	pages := add(t, draft, Record{Payload: &ToLearn{"Does it page?"}})
+	add(t, draft, Record{Payload: &SpikeOpened{Item: pages.ID, Spike: spike.ID()}})
+	add(t, draft, Record{Payload: &Learned{Item: other.ID, Answer: "The existing one."}})
+	add(t, draft, Record{Payload: &Learned{Item: pages.ID, Answer: "Yes, by cursor."}})
+
+	if item, ok, err := spike.Answers(); err != nil || !ok || item.ID != pages.ID {
+		t.Errorf("Answers of the spike opened for a settled item = %s, %v, %v; want %s", item.ID, ok, err, pages.ID)
+	}
+	for _, s := range []Task{older, alone} {
+		if item, ok, err := s.Answers(); err != nil || ok {
+			t.Errorf("Answers of %s = %s, %v, %v; want none", s.ID(), item.ID, ok, err)
+		}
+	}
+
+	writeFile(t, f.Crew, "not json\n", "projects", "p", "tasks", "001-draft.records.jsonl")
+	want := "can't read which of 001-draft's items 002-spike answers: 001-draft.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u')"
+	if _, _, err := spike.Answers(); err == nil || err.Error() != want {
+		t.Errorf("Answers with the draft's records unreadable = %v, want %q", err, want)
+	}
+}

@@ -82,12 +82,12 @@ goal 001-full |  | ▮
     1  302-next |  |
 goal 002-bad-cap |  | max_in_flight?
     1  303-next |  |
-091-open-parent | #91 CI✓ | merge low
+091-open-parent | #91 CI✓ | can merge low
   └ 110-stacked | #110 CI✓ | ⋯ low
   └ 128-branches-unread | #128 CI✓ | ⋯ low
   └ 209-branches-unread |  |
-101-merge-now | #101 CI✓ | merge low
-102-findings-left | #102 CI✓ | merge 2 findings medium
+101-merge-now | #101 CI✓ | can merge low
+102-findings-left | #102 CI✓ | can merge 2 findings medium
 103-worker-busy | #103 CI✓ | ⧗ low
 104-round-not-sent | #104 CI✓ | ⧗ low
 105-checking-conflicts | #105 CI✓ ↯? | low
@@ -112,8 +112,8 @@ goal 002-bad-cap |  | max_in_flight?
 125-never-synced | #125 CI? | low
 126-not-asked | #126 CI- | low
 127-no-pr |  | no PR low
-129-no-risk-tier | #129 CI✓ | merge no risk tier
-130-secured | #130 CI✓ | merge high
+129-no-risk-tier | #129 CI✓ | can merge no risk tier
+130-secured | #130 CI✓ | can merge high
 201-changes-requested | #201 CI✗ ✎ |
 202-draft | #202 CI⧗ ◌ ↯ ⇣ |
 203-closed | #203 CI- ⊗ |
@@ -129,16 +129,20 @@ goal 002-bad-cap |  | max_in_flight?
 220-learning |  | ⌕
 221-spike |  |
 222-spike-done |  | to read
+223-spike-answers |  | to read
+224-spike-scans |  |
+225-spike-unread |  | item?
+226-records-unread |  | questions? to learn?
 230-by-hand |  | dispatch
 231-bad-go-ahead |  | go_ahead? dispatch
 232-go-ahead-lost |  | dispatch
 233-go-ahead-met |  | »
 234-go-ahead-once |  | priority? ⋯
-235-bad-dependency |  | depends_on? dispatch
+235-bad-dependency |  | waits? dispatch
 236-after |  | ⋯ dispatch
 237-after-abandoned |  | dep abandoned dispatch
 238-after-many |  | dep abandoned dispatch
-239-on-parent |  | dispatch
+239-on-parent |  | ⋯ dispatch
 311-in-flight |  |
 312-goal-full |  | ▮ dispatch
 313-goal-bad-cap |  | max_in_flight? dispatch
@@ -180,7 +184,7 @@ func TestTheUsersWordsStandOut(t *testing.T) {
 	}{
 		{questionsNote(twoQuestions), bold.Render("2 questions")},
 		{lookNote(Task{docWith(t, "---\nrisk: high\n---\n")}), bold.Render("high")},
-		{mergeCheck{AwaitingUser: 1}.wording(), bold.Foreground(lipgloss.Green).Render("merge") + " " + bold.Render("1 finding")},
+		{mergeCheck{AwaitingUser: 1}.wording(), bold.Foreground(lipgloss.Green).Render("can merge") + " " + bold.Render("1 finding")},
 	} {
 		if tc.note.live != tc.want {
 			t.Errorf("%q shows as %q, want %q", tc.note.text, tc.note.live, tc.want)
@@ -195,10 +199,10 @@ func TestAMergeCheckFromTheLastSyncShowsItsSign(t *testing.T) {
 		check mergeCheck
 		want  string
 	}{
-		{mergeCheck{LastSync: true}, "merge ◷"},
-		{mergeCheck{LastSync: true, AwaitingUser: 1}, "merge 1 finding ◷"},
+		{mergeCheck{LastSync: true}, "can merge ◷"},
+		{mergeCheck{LastSync: true, AwaitingUser: 1}, "can merge 1 finding ◷"},
 		{mergeCheck{LastSync: true, InTheWay: []wording{stripOnly("CI failing")}}, "◷"},
-		{mergeCheck{}, "merge"},
+		{mergeCheck{}, "can merge"},
 	} {
 		if got := uncolored(tc.check.wording().live); got != tc.want {
 			t.Errorf("%+v shows %q, want %q", tc.check, got, tc.want)

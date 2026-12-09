@@ -8,29 +8,21 @@ import (
 	"testing"
 )
 
-func TestWaitsForSaysWhatATaskWaitsForNext(t *testing.T) {
-	c := goalLedger(t, boardsGoal...)
-	deps := newDependencies(c, c.branches("p"))
-	for id, want := range map[string]string{
-		"166": "it comes after 242",
-		"243": "it's stacked on 148, which hasn't been dispatched yet",
-	} {
-		task, err := c.resolveTask(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := waitsFor(deps, task); got != want {
-			t.Errorf("%s waits for %q, want %q", id, got, want)
-		}
-	}
-}
-
-func TestWaitsForNamesATaskInAnotherProjectWithItsProject(t *testing.T) {
-	c := twoProjects(t)
-	reportTask(t, c, "q", "001-checkout", false, "status: working")
-	waiting := reportTask(t, c, "p", "010-waiting", false, "status: ready", "depends_on: q/1")
-	if got, want := waitsFor(newDependencies(c, c.branches("")), waiting), "it comes after q/001"; got != want {
-		t.Errorf("waits for %q, want %q", got, want)
+func TestTickHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
+	for _, status := range firstRunStatuses {
+		t.Run(string(status), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			stackedOnTask(t, f, status)
+			steps := recordSteps(t)
+			news := &tickNews{c: f.Crew}
+			f.dispatchReady("", news)
+			if got := steps(); len(got) != 0 {
+				t.Errorf("tick ran the steps %q, want none", got)
+			}
+			if want := "002-child: dispatch waits: it comes after 001's hand-over"; len(news.held) != 1 || news.held[0].text != want {
+				t.Errorf("tick held back %+v, want %q", news.held, want)
+			}
+		})
 	}
 }
 
@@ -139,6 +131,34 @@ func TestTickHoldsBackADispatchWhoseGoAheadItCantRead(t *testing.T) {
 	}
 	if !slices.Equal(held, want) {
 		t.Errorf("tick held back\n%s\nwant\n%s", strings.Join(held, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestTickHoldsADependentTaskBackThoughItsDependencyHasHandedOver(t *testing.T) {
+	f := newTestCrew(t, "git")
+	dependingOnTask(t, f)
+	steps := recordSteps(t)
+	news := &tickNews{c: f.Crew}
+	f.dispatchReady("", news)
+	if got := steps(); len(got) != 0 {
+		t.Errorf("tick ran the steps %q, want none", got)
+	}
+	if want := "002-child: dispatch waits: it comes after 001"; len(news.held) != 1 || news.held[0].text != want {
+		t.Errorf("tick held back %+v, want %q", news.held, want)
+	}
+}
+
+func TestTickDispatchesAStackedTaskWhoseParentHasHandedOver(t *testing.T) {
+	for name, history := range parentsHandedOver {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			child := stackedOnTask(t, f, history...)
+			steps := recordSteps(t)
+			f.dispatchReady("", &tickNews{c: f.Crew})
+			if got, want := steps(), []string{"dispatch " + child.Path + " --tick"}; !slices.Equal(got, want) {
+				t.Errorf("tick ran the steps %q, want %q", got, want)
+			}
+		})
 	}
 }
 

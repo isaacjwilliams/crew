@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -256,6 +257,148 @@ func TestHandOverRefusesAPRWithNoBodyRecorded(t *testing.T) {
 	}
 	if got := f.fakes.gh.PRs[0].Body; got != before {
 		t.Errorf("a refused hand-over wrote the PR body:\n%s", got)
+	}
+}
+
+// draftToLearn is a home whose draft, testTask, has two items still to learn:
+// open, which is open, and settled, which crew learned settled. Its records
+// and its task template are committed.
+func draftToLearn(t *testing.T) (r recorder, open, settled Record) {
+	t.Helper()
+	r = newRecorder(t, ledgerFormat)
+	template, err := os.ReadFile("../../templates/task.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, r.Crew, string(template), "templates", "task.md")
+	open = add(t, r.task, Record{Payload: &ToLearn{"Does the API page by cursor?"}})
+	settled = add(t, r.task, Record{Payload: &ToLearn{"Which index?"}})
+	add(t, r.task, Record{Payload: &Learned{Item: settled.ID, Answer: "The existing one."}})
+	runIn(t, r.Home, "git", "add", "-A")
+	runIn(t, r.Home, "git", "commit", "-qm", "the draft's items")
+	return r, open, settled
+}
+
+// A spike opened for a draft's item is tied to it by a record in the draft's
+// records, which leaves the item open.
+func TestNewTiesASpikeToTheItemItAnswers(t *testing.T) {
+	r, open, _ := draftToLearn(t)
+	out, err := r.run(t, cmdNew, "Try cursor paging", "--project", "p", "--kind", "spike", "--informs", "001", "--answers", open.ID)
+	spike := Task{Doc{r.path("projects", "p", "tasks", "002-try-cursor-paging.md")}}
+	if err != nil || out != spike.Path+"\n" {
+		t.Fatalf("crew new = %q, %v; want the spike's path", out, err)
+	}
+	items, err := r.task.StillToLearn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := items[0].FollowUps; len(s) != 1 || *s[0].SpikeOpened() != (SpikeOpened{Item: open.ID, Spike: spike.ID()}) || s[0].By != "crew new" || !items[0].Open() {
+		t.Errorf("the item's follow-ups = %+v, open %v; want crew new's record of the spike opened for it, leaving it open", s, items[0].Open())
+	}
+	if got := spike.Get("informs"); got != testTask {
+		t.Errorf("the spike informs %q, want %s", got, testTask)
+	}
+	if got, _ := git(r.Home, "status", "--porcelain", "--", "projects"); got != "" {
+		t.Errorf("left the ledger with %q uncommitted", got)
+	}
+}
+
+func TestNewRefusesASpikeWithoutAnOpenItemOfItsDraft(t *testing.T) {
+	// Each case's args and message name the draft's items as {open} and
+	// {settled}, and when the settled one was settled as {settled on}.
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			"a spike that informs a draft and names no item",
+			[]string{"--kind", "spike", "--informs", "001"},
+			`a spike that informs a draft answers one of its items still to learn: name it with --answers ITEM ` +
+				`(crew show 001-task lists them, and crew to-learn 001-task "<item>" adds one)`,
+		},
+		{
+			"an item the draft doesn't have",
+			[]string{"--kind", "spike", "--informs", "001", "--answers", "deadbeef"},
+			"001-task has no item deadbeef still to learn (crew show 001-task lists them)",
+		},
+		{
+			"an item already settled",
+			[]string{"--kind", "spike", "--informs", "001", "--answers", "{settled}"},
+			"{settled} is already settled, on {settled on}",
+		},
+		{
+			"an item with no draft named",
+			[]string{"--kind", "spike", "--answers", "{open}"},
+			"--answers names an item still to learn of the draft the spike informs: name the draft with --informs",
+		},
+		{
+			"an item for a kind that answers none",
+			[]string{"--answers", "{open}"},
+			"a build task doesn't take --answers",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, open, settled := draftToLearn(t)
+			items := strings.NewReplacer("{open}", open.ID, "{settled}", settled.ID, "{settled on}", settled.At.Local().Format(logTime))
+			args := []string{"Try cursor paging", "--project", "p"}
+			for _, a := range c.args {
+				args = append(args, items.Replace(a))
+			}
+			before, err := os.ReadFile(r.task.RecordsPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := r.run(t, cmdNew, args...)
+			if want := items.Replace(c.want); err == nil || err.Error() != want || out != "" {
+				t.Errorf("got %q, %v; want nothing printed and %q", out, err, want)
+			}
+			if after, _ := os.ReadFile(r.task.RecordsPath()); string(after) != string(before) {
+				t.Errorf("wrote the draft's records:\n%s", after)
+			}
+			if tasks := r.files("tasks", "p"); len(tasks) != 1 {
+				t.Errorf("left tasks %q; want the draft alone", tasks)
+			}
+			if got, _ := git(r.Home, "status", "--porcelain", "--", "projects"); got != "" {
+				t.Errorf("left the ledger with %q", got)
+			}
+			if got, _ := git(r.Home, "log", "-1", "--format=%s"); got != "the draft's items" {
+				t.Errorf("committed %q", got)
+			}
+		})
+	}
+}
+
+// When the record that ties a new spike to its item can't be written, crew new
+// takes the spike back out, so a second try makes one spike, not two.
+func TestNewLeavesNoSpikeWhenItsItemRecordCantBeWritten(t *testing.T) {
+	t.Cleanup(func() { rename = os.Rename })
+	r, open, _ := draftToLearn(t)
+	before, err := os.ReadFile(r.task.RecordsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rename = func(old, new string) error {
+		if new == r.task.RecordsPath() {
+			return errors.New("the write didn't land")
+		}
+		return os.Rename(old, new)
+	}
+	args := []string{"Try cursor paging", "--project", "p", "--kind", "spike", "--informs", "001", "--answers", open.ID}
+
+	if out, err := r.run(t, cmdNew, args...); err == nil || err.Error() != "the write didn't land" || out != "" {
+		t.Errorf("crew new = %q, %v; want nothing printed and the failed write", out, err)
+	}
+	if after, _ := os.ReadFile(r.task.RecordsPath()); string(after) != string(before) {
+		t.Errorf("wrote the draft's records:\n%s", after)
+	}
+	if got, _ := git(r.Home, "status", "--porcelain", "--", "projects"); got != "" {
+		t.Errorf("left the ledger with %q", got)
+	}
+
+	rename = os.Rename
+	if out, err := r.run(t, cmdNew, args...); err != nil || out != r.path("projects", "p", "tasks", "002-try-cursor-paging.md")+"\n" {
+		t.Errorf("crew new again = %q, %v; want the spike made as 002", out, err)
 	}
 }
 

@@ -148,10 +148,14 @@ open_questions() {
 # The ID of the last question of a kind that the task's records leave open.
 open_question() { open_questions "$1" "$2" | tail -n 1; }
 # Records a change of the task's status, as if crew set had made it at the time given: task-file "YYYY-MM-DD HH:MM" status.
+# The time is written as crew writes it, with Z for UTC, so it sorts with crew's own records.
 status_at() {
   printf '{"id":"%s","at":"%s","by":"crew set","status":{"to":"%s"}}\n' "$(printf '%s' "$*" | sha1sum | cut -c1-8)" \
-    "$(date -d "$2" -Iseconds)" "$3" >>"${1%.md}.records.jsonl"
+    "$(date -d "$2" -Iseconds | sed 's/+00:00$/Z/')" "$3" >>"${1%.md}.records.jsonl"
 }
+# Gives the task a hand-over in its history without the PR a real one takes: task-file. It writes the Log line too,
+# since a check at the end compares every task's status records with its Log.
+fake_hand_over() { status_at "$1" now pr-open; printf -- '- %s — status → pr-open\n' "$(date '+%F %H:%M')" >>"$1"; }
 # Moves the task's records that the jq filter selects a day back, as if crew had written them then.
 a_day_back() {
   local f=${1%.md}.records.jsonl
@@ -586,8 +590,8 @@ check "sync fetches and raises the risk of a task whose branch on origin gained 
 check "sync records an open PR's state with its review decision, its base, its checks and that it merges cleanly" \
   '[[ $(crew get 1 pr_state) == "open, approved" && $(crew get 1 pr_base) == "" && $(crew get 1 ci_state) == "" && $(crew get 1 mergeable) == "" ]]'
 echo OPEN >"$HOME/gh-pr-state"; row=$(crew status | grep "^  001-saved-search-filters "); rm "$HOME/gh-pr-state"
-check "status shows a pr-open task raised after its hand-over as waiting on its security review, once on its row, and in to review" \
-  '[[ $row == *"not yet: "*"no security review yet"*"  high" && $(grep -o "security review" <<<"$row" | wc -l) == 1 && $(crew status | grep "^to review in ") == *"#12 high (no security review yet)"* ]]'
+check "status shows a pr-open task raised after its hand-over as waiting on its security review, once on its row, and on the awaiting review line" \
+  '[[ $row == *"not yet: "*"no security review yet"*"  high" && $(grep -o "security review" <<<"$row" | wc -l) == 1 && $(crew status | grep "^awaiting review in ") == *"#12 high (no security review yet)"* ]]'
 # A review round's own commits: its return to pr-open is a hand-over, so they're checked too.
 crew set 1 status addressing-feedback; crew set 1 risk medium; crew set 1 auto_review no
 git -C "$WT" pull -q --ff-only; commit_in "$WT" db/migrate/001_add_filters.sql app/auth.rb; git -C "$WT" push -q origin HEAD; record_evidence 1
@@ -622,8 +626,8 @@ checks() { echo "[{\"__typename\": \"CheckRun\", \"name\": \"test\", $1}]" >"$HO
 passing='"status": "COMPLETED", "conclusion": "SUCCESS"'
 cp "$HOME/agents.json" "$HOME/agents.before"; setstate "done" null   # the worker is idle
 echo OPEN >"$HOME/gh-pr-state"; echo main >"$HOME/gh-pr-base-12"; checks "$passing"
-check "status says merge now for an open PR that merges cleanly, with its checks passing and its automated review recorded" \
-  '[[ $(merge_note) == *" #12  "*"  merge now  high: read the diff; security review ran" ]]'
+check "status says can merge for an open PR that merges cleanly, with its checks passing and its automated review recorded" \
+  '[[ $(merge_note) == *" #12  "*"  can merge  high: read the diff; security review ran" ]]'
 echo CONFLICTING >"$HOME/gh-pr-mergeable"; a=$(merge_note); rm "$HOME/gh-pr-mergeable"
 touch "$HOME/gh-pr-draft"; b=$(merge_note); rm "$HOME/gh-pr-draft"
 checks '"status": "COMPLETED", "conclusion": "FAILURE"'; c=$(merge_note); checks '"status": "IN_PROGRESS"'; d=$(merge_note); checks "$passing"
@@ -631,9 +635,9 @@ echo agent/elsewhere >"$HOME/gh-pr-base-12"; e=$(merge_note); echo main >"$HOME/
 check "status reads the PR on GitHub, so one the last sync found clear isn't while it conflicts, is a draft, its CI fails or runs, or it targets another branch" \
   '[[ $a == *" not yet: conflicts with main  high"* && $b == *" not yet: draft  high"* && $c == *" not yet: CI failing  high"* && $d == *" not yet: CI running  high"* && $e == *" not yet: PR targets agent/elsewhere, not main  high"* ]]'
 echo MERGED >"$HOME/gh-pr-state"; a=$(merge_note); echo CLOSED >"$HOME/gh-pr-state"; b=$(merge_note); echo OPEN >"$HOME/gh-pr-state"
-check "a PR merged or closed on GitHub never says merge now, though crew sync hasn't caught up" \
+check "a PR merged or closed on GitHub never says can merge, though crew sync hasn't caught up" \
   '[[ $a == *" merged on GitHub  high"* && $b == *" closed on GitHub  high"* && $(crew get 1 status) == pr-open ]]'
-check "only pr-open rows have a merge check" '[[ $(crew status | grep -v " pr-open " | grep -cE "merge now|not yet:|on GitHub") == 0 ]]'
+check "only pr-open rows have a merge check" '[[ $(crew status | grep -v " pr-open " | grep -cE "can merge|not yet:|on GitHub") == 0 ]]'
 before=$(git -C "$L" status --porcelain; git -C "$L" rev-parse HEAD); crew status --all >/dev/null; crew status --done >/dev/null
 check "status writes nothing" '[[ $(git -C "$L" status --porcelain; git -C "$L" rev-parse HEAD) == "$before" ]]'
 plain=$(script -qec "crew status --plain" /dev/null </dev/null 2>&1)
@@ -648,8 +652,8 @@ check "when claude agents fails, the merge check doesn't take the worker for idl
 touch "$HOME/gh-pr-view-fails"; a=$(merge_note); rm "$HOME/gh-pr-view-fails"
 echo UNKNOWN >"$HOME/gh-pr-mergeable"; crew sync >/dev/null 2>&1; rm "$HOME/gh-pr-mergeable"
 touch "$HOME/gh-pr-view-fails"; b=$(merge_note); rm "$HOME/gh-pr-view-fails"
-check "when GitHub can't be read, status goes by the last sync and says so, and one that found GitHub still checking for conflicts isn't merge now" \
-  '[[ $(crew get 1 mergeable) == unknown && $a == *" merge now (couldn'"'"'t read GitHub; as of the last sync)  high"* && $b == *" not yet: GitHub still checking for conflicts (couldn'"'"'t read GitHub; as of the last sync)  high"* ]]'
+check "when GitHub can't be read, status goes by the last sync and says so, and one that found GitHub still checking for conflicts doesn't say can merge" \
+  '[[ $(crew get 1 mergeable) == unknown && $a == *" can merge (couldn'"'"'t read GitHub; as of the last sync)  high"* && $b == *" not yet: GitHub still checking for conflicts (couldn'"'"'t read GitHub; as of the last sync)  high"* ]]'
 # Back as it was: the worker busy, the last sync found the PR clear, and GitHub has it merged.
 mv "$HOME/agents.before" "$HOME/agents.json"; sed -i '/^mergeable: unknown$/d' "$F1"; rm "$HOME/gh-pr-state" "$HOME/gh-pr-base-12" "$HOME/gh-pr-checks"
 returned=0
@@ -1160,9 +1164,9 @@ check "an unstacked task records the commit it started from" '[[ $(crew get 9 ba
 F10=$(crew new "Season admin" --branch season-admin --on 9); fill "$F10"; crew ready 10 >/dev/null
 check "--on bases the task on its parent's branch and keeps the dependency" '[[ $(crew get 10 base) == agent/season-model && $(crew get 10 depends_on) == 009-season-model ]]'
 setstate "done" null; out=$(crew dispatch 10 2>&1)
-check "a stacked task waits until its parent's branch is on origin" '[[ $out == *"on origin yet"* && $(crew get 10 status) == ready && -z $(crew get 10 worktree) ]]'
+check "a stacked task waits until its parent has handed over" '[[ $out == *"hasn'"'"'t handed over yet"* && $(crew get 10 status) == ready && -z $(crew get 10 worktree) ]]'
 work "$WT9" model.txt; crew set 9 pr https://github.com/isaac/webapp/pull/21; hand_over 9
-check "a pushed, unmerged parent is enough to dispatch" 'crew dispatch 10 >/dev/null 2>&1'
+check "a handed-over, unmerged parent is enough to dispatch" 'crew dispatch 10 >/dev/null 2>&1'
 WT10=$(crew get 10 worktree); T9=$(tip season-model)
 check "the stacked worktree starts on the parent's tip, which is recorded" '[[ $(git -C "$WT10" rev-parse HEAD) == "$T9" && $(crew get 10 base_sha) == "$T9" ]]'
 check "the worker is told which task and PR it is stacked on" 'grep -q "stacked on task 009-season-model (PR #21): agent/season-model" "$HOME/claude-calls.log"'
@@ -1175,11 +1179,11 @@ check "status lists a stacked task under its parent, columns aligned" \
 # and 5 join them for a moment.
 crew set 2 pr https://github.com/isaac/webapp/pull/41; hand_over 2
 crew set 5 pr https://github.com/isaac/webapp/pull/38; crew set 5 risk medium; hand_over 5; crew set 10 risk high
-check "status puts a project's PRs to review above the projects, under the workers line, cheapest look first, then by PR number" \
-  '[[ $(crew status | sed -n 2p) == "to review in $(basename "$PD"): #21 low, #41 low, #38 medium, #22 high (no security review yet)" ]]'
+check "status puts a project's PRs awaiting review above the projects, under the workers line, cheapest look first, then by PR number" \
+  '[[ $(crew status | sed -n 2p) == "awaiting review in $(basename "$PD"): #21 low, #41 low, #38 medium, #22 high (no security review yet)" ]]'
 crew set 5 risk high; sed -i 's/^risk: high$/risk:/' "$F10"; out=$(crew status)
-check "a pr-open task without a risk tier needs the diff read, and comes last in to review" \
-  '[[ $(grep "└ 010-season-admin" <<<"$out") == *"  no risk tier: read the diff" && $(sed -n 2p <<<"$out") == "to review in $(basename "$PD"): #21 low, #41 low, #38 high (no security review yet), #22 no risk tier" ]]'
+check "a pr-open task without a risk tier needs the diff read, and comes last on the awaiting review line" \
+  '[[ $(grep "└ 010-season-admin" <<<"$out") == *"  no risk tier: read the diff" && $(sed -n 2p <<<"$out") == "awaiting review in $(basename "$PD"): #21 low, #41 low, #38 high (no security review yet), #22 no risk tier" ]]'
 crew set 10 risk low; crew set 2 status working; crew set 2 pr ""; crew set 5 status working; crew set 5 pr ""; crew set 5 risk low
 out=$(crew sync)
 check "sync leaves a stack alone while the parent hasn't moved" '[[ $out != *restack* && $(crew get 9 status) == pr-open ]]'
@@ -2107,6 +2111,7 @@ sed -i '/^1\. Style the header\.$/d' "$GT1"
 out=$(crew tick 2>&1)
 check "tick dispatches a running goal's ready task, and no other ready task" '[[ $out == *"$T1: dispatched for goal $G"* && $(crew get "$GT1" status) == working && $(crew get "$NG" status) == ready ]]'
 GS=$(crew new "Season header styles" --goal "$GF" --on "$GT1"); fill "$GS"; crew ready "$GS" >/dev/null
+fake_hand_over "$GT1"   # so only the cap holds the task stacked on it
 out=$(crew dispatch "$GS" 2>&1); code=$?
 check "a task stacked on one of its goal's counts against the goal's max_in_flight" '[[ $code == 4 && $out == *"goal $G already has 1 task(s) in flight (max_in_flight 1)"* && $(crew get "$GS" status) == ready ]]'
 check "status shows a goal's tasks in flight against its max_in_flight" '[[ $(crew status) == *"goal $G"*"0 of 3 task(s) merged, 1/1 in flight"* ]]'
@@ -2314,16 +2319,17 @@ check "status lists a goal's in-flight tasks under their own heading" '[[ $(head
 check "status numbers the next task to dispatch, though a higher priority one waits on another task" '[[ $(heading "$st" "next, in dispatch order") == "      1  $(basename "$SN" .md)"* ]]'
 check "status lists a held task under waiting, saying what it waits for" '[[ $(heading "$st" "waiting on other tasks") == "         $(basename "$SH" .md)"*"priority 2  after $(num "$SI")" ]]'
 check "status leaves a merged dependency out of a task's after" '[[ $(heading "$st" "next, in dispatch order" | head -1) == *"$(basename "$SN" .md)"* && $(row "$(basename "$SN" .md)") != *after* ]]'
-check "status lists a task stacked on a ready one once, under its parent, and not after it" '[[ $(grep -c "$(basename "$SK" .md)" <<<"$st") == 1 && $(grep -A1 "1  $(basename "$SN" .md)" <<<"$st" | tail -1) == "        └ $(basename "$SK" .md)"* && $(row "$(basename "$SK" .md)") != *after* ]]'
+check "status lists a task stacked on a ready one once, under its parent, after its hand-over" '[[ $(grep -c "$(basename "$SK" .md)" <<<"$st") == 1 && $(grep -A1 "1  $(basename "$SN" .md)" <<<"$st" | tail -1) == "        └ $(basename "$SK" .md)"* && $(row "$(basename "$SK" .md)") == *"after $(num "$SN")'"'"'s hand-over" ]]'
+fake_hand_over "$SN"   # so the task stacked on it can go
 crew goal cap "$GF5" 3 >/dev/null; crew set "$SN" status working
 for i in 1 2 3 4 5; do SL=$(goal_task "$GF5" "Groups more $i"); done
 st=$(crew status)
 check "status doesn't call a goal under its max_in_flight full" '[[ $st == *"goal $G5"*"2/3 in flight"$'"'"'\n'"'"'"    in flight"* && $st != *"in flight: full"* ]]'
-check "status numbers a ready task stacked on one in flight in next, on its parent and not after it" '[[ $(grep -c "$(basename "$SK" .md)" <<<"$st") == 1 && $(heading "$st" "next, in dispatch order" | head -1) == "      1  $(basename "$SK" .md)"*"on $(num "$SN")" ]]'
+check "status numbers a ready task stacked on one that has handed over in next, on its parent and not after it" '[[ $(grep -c "$(basename "$SK" .md)" <<<"$st") == 1 && $(heading "$st" "next, in dispatch order" | head -1) == "      1  $(basename "$SK" .md)"*"on $(num "$SN")" ]]'
 check "status shows the first 5 tasks that can go next, and how many more there are" '[[ $(heading "$st" "next, in dispatch order" | grep -c "^      [1-5]  ") == 5 && $(heading "$st" "next, in dispatch order" | tail -1) == "      … (1 more)" ]]'
 SQ=$(crew new "Groups question on the sixth" --goal "$GF5" --on "$SL"); crew ask "$SQ" "Which way? I recommend this one." >/dev/null
 st=$(crew status)
-check "status still lists a task past the first 5 that has a question in its stack, with its number" '[[ $(heading "$st" "next, in dispatch order" | grep -A1 "^      6  $(basename "$SL" .md)" | tail -1) == "        └ $(num "$SQ")"*"1 open question(s)" && $(heading "$st" "next, in dispatch order") != *"more)"* ]]'
+check "status still lists a task past the first 5 that has a question in its stack, with its number" '[[ $(heading "$st" "next, in dispatch order" | grep -A1 "^      6  $(basename "$SL" .md)" | tail -1) == "        └ $(num "$SQ")"*"1 open question(s)"* && $(heading "$st" "next, in dispatch order") != *"more)"* ]]'
 crew set "$SQ" status abandoned
 SA=$(goal_task "$GF5" "Groups abandoned parent"); SC=$(crew new "Groups orphan" --goal "$GF5" --on "$SA"); fill "$SC"; crew ready "$SC" >/dev/null
 crew set "$SA" status abandoned
@@ -2342,7 +2348,7 @@ check "status names an abandoned dependency even where it only counts the rest" 
 crew set "$SZ" status abandoned
 # Dispatch moves a task whose parent merged onto the first task down the stack
 # that hasn't, so that one needn't merge first, even when depends_on names it.
-SG=$(goal_task "$GF5" "Groups grandparent"); crew set "$SG" status working
+SG=$(goal_task "$GF5" "Groups grandparent"); fake_hand_over "$SG"; crew set "$SG" status working
 SP=$(goal_task "$GF5" "Groups merged middle"); crew set "$SP" base "$(crew get "$SG" branch)"; crew set "$SP" status merged
 SU=$(goal_task "$GF5" "Groups on a merged middle"); crew set "$SU" base "$(crew get "$SP" branch)"; crew set "$SU" depends_on "$(num "$SG") $(num "$SP")"; crew set "$SU" priority 9
 st=$(crew status)
@@ -2492,10 +2498,10 @@ echo OPEN >"$HOME/gh-pr-state"; setstate "done" null
 GF8=$(crew goal new "Season search" --max-in-flight 1); G8=$(basename "$GF8" .md)
 sed -i '/^## Goal$/a "Add search to the season page."' "$GF8"; crew goal start "$GF8" >/dev/null
 KD=$(crew new "Season search box" --goal "$GF8"); KDI=$(basename "$KD" .md); fill "$KD"
-crew to-learn "$KD" "Does the API page by cursor?" >/dev/null; KDX=$(crew to-learn "$KD" "Which index?"); crew to-learn "$KD" "Is a full scan fast enough?" >/dev/null
+KDC=$(crew to-learn "$KD" "Does the API page by cursor?"); KDX=$(crew to-learn "$KD" "Which index?"); KDF=$(crew to-learn "$KD" "Is a full scan fast enough?")
 crew learned "$KD" "$KDX" "The existing one." >/dev/null
 check "ready refuses a task with open items still to learn, counting them and naming the spike that can answer them" \
-  '[[ $(crew ready "$KD" 2>&1) == *"2 item(s) still to learn are open"*"crew new --kind spike --informs $KDI"* && $(crew get "$KD" status) == draft ]]'
+  '[[ $(crew ready "$KD" 2>&1) == *"2 item(s) still to learn are open"*"crew new --kind spike --informs $KDI --answers ITEM"* && $(crew get "$KD" status) == draft ]]'
 n=$(ls "$PD/tasks" | wc -l)
 check "new refuses a kind crew doesn't know, and --informs on a kind that takes none" \
   '[[ $(crew new "Drill" --kind drill 2>&1) == *"--kind must be build, spike, fix or refine, not '"'"'drill'"'"'"* && $(crew new "Built" --informs "$KD" 2>&1) == *"a build task doesn'"'"'t take --informs"* && $(ls "$PD/tasks" | wc -l) == "$n" ]]'
@@ -2503,14 +2509,14 @@ check "new refuses to stack a spike: its branch stays local" \
   '[[ $(crew new "Stacked spike" --kind spike --on "$KD" 2>&1) == *"a spike'"'"'s branch stays local, so it can'"'"'t be stacked"* && $(ls "$PD/tasks" | wc -l) == "$n" ]]'
 check "new --informs refuses a task that isn't a draft" \
   '[[ $(crew new "Late spike" --kind spike --informs "$OR" 2>&1) == *"informs must be a draft task in $(basename "$PD"); $(basename "$OR" .md) is '"'"'abandoned'"'"'"* && $(ls "$PD/tasks" | wc -l) == "$n" ]]'
-KS=$(crew new "Try cursor paging" --kind spike --informs "$KD" --goal "$GF8"); KSI=$(basename "$KS" .md)
-KT=$(crew new "Try a full scan" --kind spike --informs "$KD" --goal "$GF8")
-check "new --kind spike --informs makes a spike tied to the draft, and logs it" \
-  '[[ $(crew get "$KS" kind) == spike && $(crew get "$KS" informs) == "$KDI" && $(crew get "$KD" kind) == build && $(section "$KS" "## Log") == *" — created as a spike, informs $KDI, for goal $G8" ]]'
-check "set checks a spike's informs as new does, and records the draft's ID" \
-  '! crew set "$KS" informs "$OR" 2>/dev/null && crew set "$KS" informs "$(num "$KD")" && [[ $(crew get "$KS" informs) == "$KDI" ]]'
-KU=$(crew new "Try nothing" --kind spike --informs "$KD")
-check "set clears a spike's informs with an empty value" 'crew set "$KU" informs "" && [[ -z $(crew get "$KU" informs) ]]'
+KS=$(crew new "Try cursor paging" --kind spike --informs "$KD" --answers "$KDC" --goal "$GF8"); KSI=$(basename "$KS" .md)
+KT=$(crew new "Try a full scan" --kind spike --informs "$KD" --answers "$KDF" --goal "$GF8")
+check "new --kind spike --informs --answers makes a spike tied to the draft and its item, and logs it" \
+  '[[ $(crew get "$KS" kind) == spike && $(crew get "$KS" informs) == "$KDI" && $(crew get "$KD" kind) == build && $(section "$KS" "## Log") == *" — created as a spike, informs $KDI (item $KDC), for goal $G8" ]]'
+check "set refuses to change a spike's informs, which crew new tied to its item" \
+  '! crew set "$KS" informs "$(num "$KD")" 2>/dev/null && [[ $(crew get "$KS" informs) == "$KDI" ]]'
+KU=$(crew new "Try nothing" --kind spike --informs "$KD" --answers "$KDF")
+check "set refuses to clear a spike's informs" '! crew set "$KU" informs "" 2>/dev/null && [[ $(crew get "$KU" informs) == "$KDI" ]]'
 crew set "$KU" status abandoned
 check "set refuses a kind crew doesn't know" '[[ $(crew set "$KS" kind drill 2>&1) == *"kind must be build, spike, fix or refine, not '"'"'drill'"'"'"* && $(crew get "$KS" kind) == spike ]]'
 sed -i -e '/^## Goal$/a Does the API page by cursor?' -e '/^## Acceptance criteria$/a - A page of results by cursor, or the error that says why not.' "$KS"
@@ -2530,8 +2536,8 @@ check "set takes a base that stacks one build on another" 'crew set "$KA" base "
 check "a task that depends on a running spike waits for it" \
   '[[ $(crew dispatch "$KA" 2>&1) == *"depends on $KSI, which is '"'"'working'"'"' (must be merged or done)"* && $(crew get "$KA" status) == ready ]]'
 st=$(crew status)
-check "status shows a draft's open items and its spikes, and a spike the draft it informs" \
-  '[[ $(row "$KDI") == *"draft"*"2 to learn; $(num "$KS") working, $(num "$KT") draft" && $(row "$KSI") == *"working"*"informs $(num "$KD")" ]]'
+check "status shows a draft's open items and its spikes, and a spike the draft it informs, each with the question the spike answers" \
+  '[[ $(row "$KDI") == *"draft"*"2 to learn; $(num "$KS") working on \"Does the API page by cursor?\", $(num "$KT") draft on \"Is a full scan fast enough?\", $(num "$KU") abandoned on \"Is a full scan fast enough?\"" && $(row "$KSI") == *"working"*"informs $(num "$KD") on \"Does the API page by cursor?\"" ]]'
 check "status shows a task waiting on a running spike" '[[ $(row "$KAI") == *"after $(num "$KS")"* ]]'
 check "a running spike holds a slot of its goal's max_in_flight" '[[ $(row "goal $G8") == *"0 of 1 task(s) merged, 1/1 in flight: full" ]]'
 commit_in "$KWT" spike/paging.ts
@@ -2567,7 +2573,7 @@ check "conclude refuses a done spike, whose conclusion has gone out, and records
   '((rc == 1)) && [[ $out == "crew: $KSI is done, so its conclusion has gone to whoever reads its report, and can'"'"'t change now" && $(cksum <"$KR") == "$sum" ]]'
 st=$(crew status); crew dismiss "$KS" >/dev/null; rc=$?; after=$(crew status)
 check "a done spike doesn't hold its goal's slot, and stays in status for the user to read until a lead dismisses it, then is listed only with --done" \
-  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done, $(num "$KT") draft" && $(row "$KSI") == *done*"report to read, then crew dismiss $KSI" ]] &&
+  '[[ $(row "goal $G8") == *"0/1 in flight" && $(row "$KDI") == *"2 to learn; $(num "$KS") done on \"Does the API page by cursor?\", $(num "$KT") draft on \"Is a full scan fast enough?\", $(num "$KU") abandoned on \"Is a full scan fast enough?\"" && $(row "$KSI") == *done*"report to read, then crew dismiss $KSI" ]] &&
      ((rc == 0)) && [[ $after != *"$KSI"* && $(crew status --done) == *"$KSI"*done* ]]'
 check "a task that depends on a done spike no longer waits for it" '[[ $(row "$KAI") != *after* ]]'
 # crew set drops the merged and done from depends_on; TestWithoutDelivered covers the forms and edge cases.
@@ -2580,8 +2586,8 @@ setstate "done" null; n=$(resumes)
 out=$(crew tick 2>&1)
 check "tick cleans up a done spike's worktree and local branch" \
   '[[ $out == *"$KSI: done; worktree cleaned up"* && ! -d $KWT && -z $(crew get "$KS" worktree) ]] && ! git -C "$SB/webapp" show-ref --verify --quiet "refs/heads/$KB"'
-check "tick sends a goal's done spike's report to its goal lead, with its conclusion and the draft it informs" \
-  '[[ $out == *"goal $G8: input sent to its goal lead"* && $(last_launch) == *"- $KSI reported: yes, 100 rows a page by cursor; it informs $KDI (task file: $KS)"* && $(crew get "$KS" report_sent) == yes && $(resumes) == $((n + 1)) ]]'
+check "tick sends a goal's done spike's report to its goal lead, with its conclusion, the draft it informs and the item it answers" \
+  '[[ $out == *"goal $G8: input sent to its goal lead"* && $(last_launch) == *"- $KSI reported: yes, 100 rows a page by cursor; it informs $KDI on item $KDC, \"Does the API page by cursor?\" (task file: $KS)"* && $(crew get "$KS" report_sent) == yes && $(resumes) == $((n + 1)) ]]'
 setstate "done" null
 out=$(crew tick 2>&1)
 check "a report the goal lead has been sent isn't sent again" '[[ $out != *"goal $G8"* && $(resumes) == $((n + 1)) ]]'
@@ -2589,8 +2595,8 @@ check "a report the goal lead has been sent isn't sent again" '[[ $out != *"goal
 # spike's conclusion: hand-over leaves the spike in flight, and the goal lead
 # isn't sent a report without its conclusion. crew migrate records the
 # conclusions from the Answer: lines the reports start with, and both go on.
-KW=$(crew new "Try an index" --kind spike --informs "$KD" --goal "$GF8"); KWI=$(basename "$KW" .md)
-KX=$(crew new "Try a cache" --kind spike --informs "$KD" --goal "$GF8"); KXI=$(basename "$KX" .md)
+KW=$(crew new "Try an index" --kind spike --informs "$KD" --answers "$KDF" --goal "$GF8"); KWI=$(basename "$KW" .md)
+KX=$(crew new "Try a cache" --kind spike --informs "$KD" --answers "$KDF" --goal "$GF8"); KXI=$(basename "$KX" .md)
 sed -i -e "s/^status: .*/status: working/" -e '/^## Automated reviews$/i ## Report\nAnswer: no, the index is too big\n' "$KW"
 sed -i -e "s/^status: .*/status: done/" -e '/^## Automated reviews$/i ## Report\nAnswer: yes, a cache halves it\n' "$KX"
 crew commit "spikes from before the upgrade" >/dev/null; echo 2 >"$PD/ledger-format"
@@ -2613,15 +2619,17 @@ stack3() { # <name>: sets ${1}_TOP, ${1}_MID, ${1}_END to the three drafts, top 
   printf -v "${1}_TOP" %s "$t"; printf -v "${1}_MID" %s "$m"; printf -v "${1}_END" %s "$e"
 }
 # FS: every spike finished; FU: a spike unfinished; FI: an open item; FQ: an open question.
-stack3 FS; FSD=$(crew new "FS done spike" --kind spike --informs "$(num "$FS_MID")"); FSA=$(crew new "FS abandoned spike" --kind spike --informs "$(num "$FS_MID")")
+stack3 FS; FSQ=$(crew to-learn "$FS_MID" "Will it fit?")
+FSD=$(crew new "FS done spike" --kind spike --informs "$(num "$FS_MID")" --answers "$FSQ"); FSA=$(crew new "FS abandoned spike" --kind spike --informs "$(num "$FS_MID")" --answers "$FSQ")
 sed -i "s/^status: .*/status: done/" "$FSD"; crew set "$FSA" status abandoned   # crew set refuses done
+crew learned "$FS_MID" "$FSQ" "Yes." >/dev/null
 st=$(crew status)
 check "status folds a stack whose middle draft has a done and an abandoned spike into the draft count" \
   '[[ $st == *"  3 draft(s)"* &&  $st != *"$(basename "$FS_TOP" .md)"* && $st != *"$(basename "$FS_MID" .md)"* && $st != *"$(basename "$FS_END" .md)"* ]]'
-stack3 FU; FUS=$(crew new "FU spike" --kind spike --informs "$(num "$FU_MID")"); crew set "$FUS" status working
+stack3 FU; FUQ=$(crew to-learn "$FU_MID" "Will it fit?"); FUS=$(crew new "FU spike" --kind spike --informs "$(num "$FU_MID")" --answers "$FUQ"); crew set "$FUS" status working
 stack3 FI; crew to-learn "$FI_MID" "Will it fit?" >/dev/null
 stack3 FQ; crew ask "$FQ_MID" "Which way?" >/dev/null
-FQS=$(crew new "FQ spike" --kind spike --informs "$(num "$FQ_MID")"); sed -i "s/^status: .*/status: done/" "$FQS"
+FQQ=$(crew to-learn "$FQ_MID" "Will it fit?"); FQS=$(crew new "FQ spike" --kind spike --informs "$(num "$FQ_MID")" --answers "$FQQ"); sed -i "s/^status: .*/status: done/" "$FQS"
 st=$(crew status)
 check "status lists a stack in full when its middle draft has an unfinished spike, an open item or an open question" \
   '[[ -n $(row "$(basename "$FU_TOP" .md)") && -n $(row "$(basename "$FU_MID" .md)") && -n $(row "$(basename "$FU_END" .md)") && -n $(row "$(basename "$FI_TOP" .md)") && -n $(row "$(basename "$FI_MID" .md)") && -n $(row "$(basename "$FI_END" .md)") && -n $(row "$(basename "$FQ_TOP" .md)") && -n $(row "$(basename "$FQ_MID" .md)") && -n $(row "$(basename "$FQ_END" .md)") ]]'
@@ -2968,7 +2976,7 @@ mv "$HOME/agents.bak" "$HOME/agents.json"; sed -i "s/^status: .*/status: merged/
 rm "$TWIN"
 out=$(CREW_PROJECT=$P2 crew status)
 check "CREW_PROJECT scopes status to its project, over the current directory's" '[[ $out == *"$NL$P2$NL"* && $out != *"$NL$PJ$NL"* ]]'
-check "scoped status ends with what waits on you in other projects" '[[ $out == *"waiting on you in other projects"*"$PJ: "*"task(s) with open questions"* ]]'
+check "scoped status ends with what waits on you in other projects" '[[ $out == *"in other projects"*"$PJ: "*"task(s) with open questions"* ]]'
 check "CREW_PROJECT resolves a task number in its project first" '[[ $(CREW_PROJECT=$P2 crew find 1) == 001-shop-checkout ]]'
 check "crew new goes to CREW_PROJECT's project, over the current directory's" '[[ $(CREW_PROJECT=$P2 crew new "Shop cart") == "$L/projects/$P2/tasks/"* ]]'
 out=$(CREW_PROJECT=all crew status)
@@ -3096,7 +3104,7 @@ check "remember refuses an unknown flag and a flag with no value" \
 out=$(crew status --project "$PJ")
 check "status counts a project's memory suggestions waiting on the user, and names the command that shows them" '[[ $out == *"${NL}memory suggestions in $PJ: 2  (crew show memory-suggestions --project $PJ)$NL"* ]]'
 out=$(crew status --project "$P2")
-check "status counts memory suggestions among what waits on you in other projects" '[[ $out == *"waiting on you in other projects"*"$PJ: "*"2 memory suggestion(s)"* ]]'
+check "status counts memory suggestions among what waits on you in other projects" '[[ $out == *"in other projects"*"$PJ: "*"2 memory suggestion(s)"* ]]'
 # What's typed into the file is for people: a new line, a ticked one, and later
 # one ticked back change no count.
 printf '%s\n' "- [ ] **Typed by hand** Not through crew. (lead, $(date +%F))" "- [x] $S1 **Dashboard columns are unlimited** The user chose it over a cap of 12. (lead, $(date +%F)) → kept" >>"$MS"

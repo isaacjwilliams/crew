@@ -100,9 +100,11 @@ func cmdDispatch(c *Crew, args []string) error {
 	// block every worker's `crew log`) meanwhile. The checks run again afterwards.
 	c.unlock()
 	if !gitOK(p.Repo(), "fetch", "--quiet", "origin", base) {
-		// A stacked task's PR targets its parent's branch, so that has to be pushed first.
+		// A stacked task's PR targets its parent's branch, so origin must have it.
+		// The parent has handed over, so it was pushed: it may be gone because
+		// its PR merged and crew sync hasn't seen that yet.
 		if stacked && parent.Status() != Merged {
-			return notYet("%s is stacked on %s, whose branch %s isn't on origin yet; dispatch %s once that task's worker has pushed", t.ID(), parent.ID(), base, t.ID())
+			return notYet("%s is stacked on %s, whose branch %s crew couldn't fetch from origin; if that task's PR has merged, run 'crew sync' and dispatch %s again", t.ID(), parent.ID(), base, t.ID())
 		}
 		warn("git fetch origin %s failed; using local refs", base)
 	}
@@ -170,11 +172,11 @@ const (
 // dispatchChecks refuses a dispatch the user hasn't readied, one whose brief
 // says how to meet its objective (with --force too), or one stacked on an
 // abandoned task, and holds back (notYet) one for a paused project, one crew
-// tick no longer dispatches, one whose dependencies haven't merged, or one that
-// would go over MAX_WORKERS or its goal's max_in_flight, or whose workers
-// claude agents can't count. The caps are counted only once the dependencies
-// have merged, since counting the workers running asks claude. Call it with
-// the lock held.
+// tick no longer dispatches, one that still waits on other tasks (pendingDeps),
+// or one that would go over MAX_WORKERS or its goal's max_in_flight, or whose
+// workers claude agents can't count. The caps are counted only once nothing is
+// waited on, since counting the workers running asks claude. Call it with the
+// lock held.
 func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 	if err := refuseIfPaused(p); err != nil {
 		return err
@@ -211,7 +213,11 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 		return err
 	}
 	if len(deps) > 0 {
-		return notYet("%s depends on %s, which is '%s' (must be merged or done)", t.ID(), namedFrom(t, deps[0], deps[0].ID()), deps[0].Status())
+		d := deps[0]
+		if d.untilHandOver {
+			return notYet("%s is stacked on %s, which is '%s' and hasn't handed over yet; leaving %s ready", t.ID(), d.ID(), d.Status(), t.ID())
+		}
+		return notYet("%s depends on %s, which is '%s' (must be merged or done)", t.ID(), namedFrom(t, d.Task, d.ID()), d.Status())
 	}
 	as, err := c.listAgents()
 	if err != nil {
@@ -236,20 +242,38 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 	return nil
 }
 
-// pendingDeps are the tasks this one waits on: its dependencies that aren't
-// delivered yet (merged, or for a spike, done), in its own project or another
-// (waitedOn). A stacked task's parent (liveParent, the one dispatch stacks it on)
-// needn't merge, since dispatch needs only its branch on origin, so it's listed
-// only when it's abandoned, whether or not it's in depends_on. A dependency
-// that doesn't name exactly one task is an error.
+// pendingDep is a task that another one waits on before it can be dispatched.
+type pendingDep struct {
+	Task
+	// untilHandOver: only its first hand-over is waited for, as for a stack
+	// parent. Otherwise it has to be delivered (merged, or for a spike, done).
+	untilHandOver bool
+}
+
+// pendingDeps are the tasks this one waits on: its stack parent (liveParent, the
+// one dispatch stacks it on) until that has handed over once, and its other
+// dependencies until they're delivered, in its own project or another
+// (waitedOn). An abandoned parent is listed too, handed over or not, whether or
+// not it's in depends_on. A dependency that doesn't name exactly one task is an
+// error, and so is a parent whose hand-over crew can't read.
 // idx indexes the task's project, or every project: building it reads every
 // task file, so a caller checking many tasks builds it once.
-func (c *Crew) pendingDeps(idx Branches, t Task) ([]Task, error) {
-	var deps []Task
-	if parent, ok := idx.abandonedParent(t); ok {
-		deps = append(deps, parent)
-	}
+func (c *Crew) pendingDeps(idx Branches, t Task) ([]pendingDep, error) {
+	var deps []pendingDep
 	parent, stacked := idx.liveParent(t)
+	switch {
+	case !stacked:
+	case parent.Status() == Abandoned:
+		deps = append(deps, pendingDep{Task: parent})
+	default:
+		handedOver, err := parent.HandedOver()
+		if err != nil {
+			return nil, fail("can't tell whether %s has handed over: %v", parent.ID(), err)
+		}
+		if !handedOver {
+			deps = append(deps, pendingDep{Task: parent, untilHandOver: true})
+		}
+	}
 	for _, dep := range dependencyNames(t.Get("depends_on")) {
 		f, matches, project := c.waitedOn(t, dep)
 		if f == "" {
@@ -259,7 +283,7 @@ func (c *Crew) pendingDeps(idx Branches, t Task) ([]Task, error) {
 			continue
 		}
 		if d := (Task{Doc{f}}); !d.Status().Delivered() {
-			deps = append(deps, d)
+			deps = append(deps, pendingDep{Task: d})
 		}
 	}
 	return deps, nil
