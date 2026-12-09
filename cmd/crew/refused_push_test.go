@@ -193,22 +193,32 @@ func TestRefusedTicksAreCountedUpToTheTenth(t *testing.T) {
 	}
 }
 
-// crew lets go of the ledger lock while it pushes, so a task abandoned, or a
-// project paused, while git refuses the 10th tick's push gets no session.
+// crew lets go of the ledger lock while it pushes, so what changed while git
+// refused the 10th tick's push is checked again before a session gets the
+// restack: the task, its parent, its worktree and the project.
 func TestARefusedPushStartsNoSessionForWhatChangedDuringThePush(t *testing.T) {
+	changed := testTask + "'s restack onto "
 	for _, c := range []struct {
 		name, status, want string
 		change             func(t *testing.T, f testCrew, task Task)
 	}{
-		{"the task abandoned", "abandoned",
-			"git refused " + testTask + "'s restack push again, but the task changed meanwhile, so no session gets the restack",
+		{"the task abandoned", "abandoned", testTask + " is abandoned now; not restacking it",
 			func(t *testing.T, f testCrew, task Task) {
 				if err := task.SetStatus(Abandoned, "crew abandon"); err != nil {
 					t.Fatal(err)
 				}
 			}},
-		{"the project paused", "pr-open",
-			"p is paused; 'crew resume --project p' lets its work go on",
+		{"the parent abandoned", "pr-open", parentTask + " is abandoned; give " + testTask + " another base with 'crew set " + testTask + " base <branch>' and tell its worker",
+			func(t *testing.T, f testCrew, task Task) {
+				if err := f.parent().SetStatus(Abandoned, "crew abandon"); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{"the worktree moved", "pr-open", changed,
+			func(t *testing.T, f testCrew, task Task) {
+				task.Set("worktree", t.TempDir())
+			}},
+		{"the project paused", "pr-open", "p is paused; 'crew resume --project p' lets its work go on",
 			func(t *testing.T, f testCrew, task Task) {
 				writeFile(t, f.Crew, "by: crew pause\n", "projects", "p", "paused")
 			}},
@@ -234,8 +244,8 @@ func TestARefusedPushStartsNoSessionForWhatChangedDuringThePush(t *testing.T) {
 			other.unlock()
 
 			release()
-			if err := restacked(); err == nil || err.Error() != c.want {
-				t.Errorf("the restack = %v, want %q", err, c.want)
+			if err := restacked(); err == nil || !strings.HasPrefix(err.Error(), c.want) {
+				t.Errorf("the restack = %v, want it to start %q", err, c.want)
 			}
 			f.wantSessions(t, "after the push", 0)
 			if st := task.Status(); string(st) != c.status {
