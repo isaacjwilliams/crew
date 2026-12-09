@@ -90,6 +90,30 @@ func TestForcePushPushesWhatItsGiven(t *testing.T) {
 	}
 }
 
+// forcePush writes what the push said to the writer it's given: a pre-push
+// hook's output, on stdout and stderr, and git's own words.
+func TestForcePushWritesWhatThePushSaid(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	wt := gitRepo{t, f.worktree()}
+	seen := wt.git("rev-parse", "origin/"+testBranch)
+	rebased := wt.amend("a.txt", "rebased")
+	gitHook(t, f.repo, "pre-push", "echo 'pre-push: running the tests'; echo 'pre-push: the build is broken' >&2; exit 1")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	if err := f.forcePush(p, task, wt.repo, testBranch, rebased, seen, &said); err == nil {
+		t.Fatal("a push the pre-push hook refuses went through")
+	}
+	for _, want := range []string{"pre-push: running the tests\n", "pre-push: the build is broken\n", "error: failed to push some refs"} {
+		if !strings.Contains(said.String(), want) {
+			t.Errorf("forcePush wrote\n%s\nwant %q in it", said.String(), want)
+		}
+	}
+}
+
 // crew force-push pushes from the task's worktree, so the repo's pre-push
 // hook checks the branch being pushed rather than the main checkout.
 func TestForcePushRunsTheHooksInTheTasksWorktree(t *testing.T) {

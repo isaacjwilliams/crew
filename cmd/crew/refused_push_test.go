@@ -133,10 +133,9 @@ func TestARefusedPushsTicksCountOnWhenTheParentMoves(t *testing.T) {
 }
 
 // A worker busy on the 10th tick gets the session on the next tick that
-// finds it free. Ticks stop being counted at the 10th, so a long wait adds
-// no records.
+// finds it free.
 func TestARefusedPushsSessionWaitsForABusyWorker(t *testing.T) {
-	f, task := refusedOnEveryPush(t)
+	f, _ := refusedOnEveryPush(t)
 	for range 9 {
 		f.tick(t)
 	}
@@ -145,22 +144,28 @@ func TestARefusedPushsSessionWaitsForABusyWorker(t *testing.T) {
 		f.tick(t)
 	}
 	f.wantSessions(t, "while the worker is busy", 0)
-	records, err := task.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ticks := 0
-	for _, r := range records {
-		if r.RestackTick() != nil {
-			ticks++
-		}
-	}
-	if ticks != refusedPushTicks {
-		t.Errorf("14 ticks after the first refusal, crew recorded %d of them; want %d", ticks, refusedPushTicks)
-	}
 	f.workers("done", false)
 	f.tick(t)
 	f.wantSessions(t, "once the worker is free", 1)
+}
+
+// Ticks a refused push holds a restack up are counted up to the 10th: from
+// then on, however long the restack waits, they add no records.
+func TestRefusedTicksAreCountedUpToTheTenth(t *testing.T) {
+	f, task := refusedOnEveryPush(t)
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range refusedPushTicks + 3 {
+		if err := f.countRefusedTick(p, f.branches("p"), task); err != nil {
+			t.Fatal(err)
+		}
+		f.unlock()
+	}
+	if run, _ := refusedRestack(task, f.repo); run.ticks != refusedPushTicks {
+		t.Errorf("after %d ticks, crew counted %d; want %d", refusedPushTicks+3, run.ticks, refusedPushTicks)
+	}
 }
 
 // crew lets go of the ledger lock while it pushes, so a task abandoned, or a
