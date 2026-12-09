@@ -143,3 +143,32 @@ func implementerMD(t *testing.T) string {
 	}
 	return string(b)
 }
+
+// lastLine is the last line of a ledger file that holds text.
+func lastLine(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	return lines[len(lines)-1]
+}
+
+func TestFreeWordsThatStartWithDashesAreWritten(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	crewPrints(t, f.Crew, "set", testTask, "title", "--force", "was", "needed")
+	if got := task.Get("title"); got != "--force was needed" {
+		t.Errorf("title: %q", got)
+	}
+	crewPrints(t, f.Crew, "log", testTask, "--force", "was", "needed")
+	if got := lastLine(t, task.Path); !strings.HasSuffix(got, " — --force was needed") {
+		t.Errorf("Log: %q", got)
+	}
+	writeFile(t, f.Crew, "edited\n", "projects", "p", "notes.md")
+	crewPrints(t, f.Crew, "commit", "--force", "was", "needed")
+	if got := gitOut(t, f.Home, "log", "-1", "--format=%s"); strings.TrimSpace(got) != "--force was needed" {
+		t.Errorf("commit message: %q", got)
+	}
+}
