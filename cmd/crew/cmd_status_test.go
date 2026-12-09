@@ -427,12 +427,12 @@ p
   goal 002-bad-cap         running                                            0 of 1 task(s) merged, 0/? in flight  goal 002-bad-cap: max_in_flight must be a whole number, not 'x' (set it with 'crew goal cap')
     next, in dispatch order
       1  303-next          ready
-  091-open-parent          pr-open                       #91                  merge now  low: approve from the evidence
+  091-open-parent          pr-open                       #91                  can merge  low: approve from the evidence
     └ 110-stacked          pr-open                       #110                 not yet: stacked on 091  low: approve from the evidence
     └ 128-branches-unread  pr-open                       #128                 not yet: branches not read yet; stacked on 091  low: approve from the evidence
     └ 209-branches-unread  working                                            branches not read yet
-  101-merge-now            pr-open                       #101                 merge now  low: approve from the evidence
-  102-findings-left        pr-open                       #102                 merge now, 2 finding(s) left for you  medium: read the diff
+  101-merge-now            pr-open                       #101                 can merge  low: approve from the evidence
+  102-findings-left        pr-open                       #102                 can merge, 2 finding(s) left for you  medium: read the diff
   103-worker-busy          pr-open              working  #103                 not yet: worker busy  low: approve from the evidence
   104-round-not-sent       pr-open                       #104                 not yet: round 2 not sent yet  low: approve from the evidence
   105-checking-conflicts   pr-open                       #105                 not yet: GitHub still checking for conflicts  low: approve from the evidence
@@ -457,8 +457,8 @@ p
   125-never-synced         pr-open                       #125                 not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
   126-not-asked            pr-open                       #126                 not yet: PR not read on GitHub yet  low: approve from the evidence
   127-no-pr                pr-open                                            not yet: no PR  low: approve from the evidence
-  129-no-risk-tier         pr-open                       #129                 merge now  no risk tier: read the diff
-  130-secured              pr-open                       #130                 merge now  high: read the diff; security review ran
+  129-no-risk-tier         pr-open                       #129                 can merge  no risk tier: read the diff
+  130-secured              pr-open                       #130                 can merge  high: read the diff; security review ran
   201-changes-requested    working                       #201                 (open, changes requested)
   202-draft                working                       #202                 (draft)
   203-closed               needs-input                   #203                 (closed)

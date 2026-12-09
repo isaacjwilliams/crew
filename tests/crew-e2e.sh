@@ -622,8 +622,8 @@ checks() { echo "[{\"__typename\": \"CheckRun\", \"name\": \"test\", $1}]" >"$HO
 passing='"status": "COMPLETED", "conclusion": "SUCCESS"'
 cp "$HOME/agents.json" "$HOME/agents.before"; setstate "done" null   # the worker is idle
 echo OPEN >"$HOME/gh-pr-state"; echo main >"$HOME/gh-pr-base-12"; checks "$passing"
-check "status says merge now for an open PR that merges cleanly, with its checks passing and its automated review recorded" \
-  '[[ $(merge_note) == *" #12  "*"  merge now  high: read the diff; security review ran" ]]'
+check "status says can merge for an open PR that merges cleanly, with its checks passing and its automated review recorded" \
+  '[[ $(merge_note) == *" #12  "*"  can merge  high: read the diff; security review ran" ]]'
 echo CONFLICTING >"$HOME/gh-pr-mergeable"; a=$(merge_note); rm "$HOME/gh-pr-mergeable"
 touch "$HOME/gh-pr-draft"; b=$(merge_note); rm "$HOME/gh-pr-draft"
 checks '"status": "COMPLETED", "conclusion": "FAILURE"'; c=$(merge_note); checks '"status": "IN_PROGRESS"'; d=$(merge_note); checks "$passing"
@@ -631,9 +631,9 @@ echo agent/elsewhere >"$HOME/gh-pr-base-12"; e=$(merge_note); echo main >"$HOME/
 check "status reads the PR on GitHub, so one the last sync found clear isn't while it conflicts, is a draft, its CI fails or runs, or it targets another branch" \
   '[[ $a == *" not yet: conflicts with main  high"* && $b == *" not yet: draft  high"* && $c == *" not yet: CI failing  high"* && $d == *" not yet: CI running  high"* && $e == *" not yet: PR targets agent/elsewhere, not main  high"* ]]'
 echo MERGED >"$HOME/gh-pr-state"; a=$(merge_note); echo CLOSED >"$HOME/gh-pr-state"; b=$(merge_note); echo OPEN >"$HOME/gh-pr-state"
-check "a PR merged or closed on GitHub never says merge now, though crew sync hasn't caught up" \
+check "a PR merged or closed on GitHub never says can merge, though crew sync hasn't caught up" \
   '[[ $a == *" merged on GitHub  high"* && $b == *" closed on GitHub  high"* && $(crew get 1 status) == pr-open ]]'
-check "only pr-open rows have a merge check" '[[ $(crew status | grep -v " pr-open " | grep -cE "merge now|not yet:|on GitHub") == 0 ]]'
+check "only pr-open rows have a merge check" '[[ $(crew status | grep -v " pr-open " | grep -cE "can merge|not yet:|on GitHub") == 0 ]]'
 before=$(git -C "$L" status --porcelain; git -C "$L" rev-parse HEAD); crew status --all >/dev/null; crew status --done >/dev/null
 check "status writes nothing" '[[ $(git -C "$L" status --porcelain; git -C "$L" rev-parse HEAD) == "$before" ]]'
 plain=$(script -qec "crew status --plain" /dev/null </dev/null 2>&1)
@@ -648,8 +648,8 @@ check "when claude agents fails, the merge check doesn't take the worker for idl
 touch "$HOME/gh-pr-view-fails"; a=$(merge_note); rm "$HOME/gh-pr-view-fails"
 echo UNKNOWN >"$HOME/gh-pr-mergeable"; crew sync >/dev/null 2>&1; rm "$HOME/gh-pr-mergeable"
 touch "$HOME/gh-pr-view-fails"; b=$(merge_note); rm "$HOME/gh-pr-view-fails"
-check "when GitHub can't be read, status goes by the last sync and says so, and one that found GitHub still checking for conflicts isn't merge now" \
-  '[[ $(crew get 1 mergeable) == unknown && $a == *" merge now (couldn'"'"'t read GitHub; as of the last sync)  high"* && $b == *" not yet: GitHub still checking for conflicts (couldn'"'"'t read GitHub; as of the last sync)  high"* ]]'
+check "when GitHub can't be read, status goes by the last sync and says so, and one that found GitHub still checking for conflicts doesn't say can merge" \
+  '[[ $(crew get 1 mergeable) == unknown && $a == *" can merge (couldn'"'"'t read GitHub; as of the last sync)  high"* && $b == *" not yet: GitHub still checking for conflicts (couldn'"'"'t read GitHub; as of the last sync)  high"* ]]'
 # Back as it was: the worker busy, the last sync found the PR clear, and GitHub has it merged.
 mv "$HOME/agents.before" "$HOME/agents.json"; sed -i '/^mergeable: unknown$/d' "$F1"; rm "$HOME/gh-pr-state" "$HOME/gh-pr-base-12" "$HOME/gh-pr-checks"
 returned=0

@@ -367,7 +367,7 @@ func TestLiveStatusOpensOnItsProjectWithTheOthersFolded(t *testing.T) {
 	if got := says(m.shown[lineOf(m, "021-upper")].statusLine); !strings.Contains(got, "needs restack: 020-lower moved") {
 		t.Errorf("opened, p shows 021-upper as %q, want its restack note", got)
 	}
-	if got := says(m.shown[lineOf(m, "024-ready")].statusLine); !strings.Contains(got, "merge now") {
+	if got := says(m.shown[lineOf(m, "024-ready")].statusLine); !strings.Contains(got, "can merge") {
 		t.Errorf("opened, p shows 024-ready as %q, want its merge check from GitHub", got)
 	}
 	for _, folded := range []string{"--status draft)", "more)"} {
@@ -1050,7 +1050,7 @@ func wantMark(r taskRow, says string) string {
 	switch {
 	case waits && r.Task.MayHaveOpenQuestions() || r.Worker.State == "blocked":
 		return answerSign.symbol
-	case waits && strings.Contains(says, "merge now"):
+	case waits && strings.Contains(says, "can merge"):
 		return mergeSign.symbol
 	case waits && strings.Contains(says, "report to read"):
 		return readSign.symbol
@@ -1108,7 +1108,7 @@ func TestLiveStatusMarksWhatWaitsOnTheUser(t *testing.T) {
 		}
 		merge, review := marks["101-merge-now"], marks["106-ci-running"]
 		if merge.text == review.text || !ascii && merge.look == review.look {
-			t.Errorf("ascii %v: merge now is marked as %+v, and not yet as %+v", ascii, merge, review)
+			t.Errorf("ascii %v: can merge is marked as %+v, and not yet as %+v", ascii, merge, review)
 		}
 	}
 }
@@ -1531,11 +1531,11 @@ func TestLiveStatusShowsEveryFieldAtAnyWidth(t *testing.T) {
 func TestACardWrapsStyledWordsOnce(t *testing.T) {
 	l := statusLine{head: "101-merge-now", fields: make([]wording, len(columns))}
 	l.fields[notesField] = joinNotes([]wording{
-		forUser("merge now", "merge"),
+		forUser("can merge", "can merge"),
 		forUser("2 finding(s) left for you", "2 findings"),
 		forUser("no risk tier: read the diff", "no risk tier"),
 	})
-	want := "notes: merge 2 findings no risk tier"
+	want := "notes: can merge 2 findings no risk tier"
 	for width := 12; width <= len(want)+2; width++ {
 		got := card("", l, width)
 		if under := uncolored(strings.Join(got[1:], " ")); squeezed(under) != squeezed(want) {
@@ -2806,7 +2806,7 @@ func TestLiveStatusShowsWorkersAndRestacksWithin15Seconds(t *testing.T) {
 	l.listWorkers("idle")
 	gitRepo{t, l.repo}.git("update-ref", "refs/remotes/origin/agent/lower", lowerWas)
 	settle(run.m, press(run.m, "r"))
-	if got := run.fields("024-ready"); got[workerField] != "idle" || !strings.HasPrefix(got[notesField], "merge now") {
+	if got := run.fields("024-ready"); got[workerField] != "idle" || !strings.HasPrefix(got[notesField], "can merge") {
 		t.Errorf("after r, with its worker idle, 024-ready shows %q", got)
 	}
 	if got := run.says("021-upper"); strings.Contains(got, "needs restack") {
@@ -2838,7 +2838,7 @@ func TestLiveStatusClaimsNothingBeforeTheFirstReads(t *testing.T) {
 
 	openAll(m)
 	for _, line := range m.shown {
-		if strings.Contains(says(line.statusLine), "merge now") {
+		if strings.Contains(says(line.statusLine), "can merge") {
 			t.Errorf("before the first listing, %s says %q", line.head, says(line.statusLine))
 		}
 	}
@@ -2862,13 +2862,13 @@ func TestLiveStatusClaimsNothingBeforeTheFirstReads(t *testing.T) {
 
 	close(hold) // the reads come back, and with them what they say
 	shows := func(id string) string { return says(m.shown[lineOf(m, id)].statusLine) }
-	for !strings.Contains(shows("024-ready"), "merge now") || !strings.Contains(shows("023-moved"), "PR targets agent/old, not main") {
+	for !strings.Contains(shows("024-ready"), "can merge") || !strings.Contains(shows("023-moved"), "PR targets agent/old, not main") {
 		handle()
 	}
 }
 
 // When listing the workers starts failing, the build after says so, and no
-// row says merge now until a listing succeeds again.
+// row says can merge until a listing succeeds again.
 func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
 	l := newLiveCrew(t)
 	run := newLiveRun(feedOf(l.Crew, "p", othersInFull, false))
@@ -2883,10 +2883,10 @@ func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
 		// The listings at 30s fails; the one at 45s succeeds.
 		failed := run.open() >= 30*time.Second && run.open() < 45*time.Second
 		got := run.says("024-ready")
-		if failed && (!strings.Contains(got, "workers couldn't be listed") || strings.Contains(got, "merge now")) {
+		if failed && (!strings.Contains(got, "workers couldn't be listed") || strings.Contains(got, "can merge")) {
 			t.Errorf("at %v, after a listing failed, 024-ready shows %q", run.open(), got)
 		}
-		if !failed && !strings.Contains(got, "merge now") {
+		if !failed && !strings.Contains(got, "can merge") {
 			t.Errorf("at %v, after a listing succeeded, 024-ready shows %q", run.open(), got)
 		}
 	}
