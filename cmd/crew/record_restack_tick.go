@@ -34,10 +34,13 @@ type refusedPush struct {
 }
 
 // refusedPushes is the run of refusals the task's restacks end on, if they end
-// on one: every refusal since the last push that went through. A restack onto
-// another commit, the parent having moved meanwhile, carries the run on. One
-// that ended with no push says nothing of whether a push would go through, so
-// it neither ends a run nor starts one.
+// on one: every refusal since a push last went through. crew pushes a restack
+// only from where origin has the branch (disagreement), so a refusal from
+// another commit means someone's push, a session's say, went through since
+// the last one, and starts a fresh run. A restack onto another commit, the
+// parent having moved meanwhile, carries the run on. One that ended with no
+// push says nothing of whether a push would go through, so it neither ends a
+// run nor starts one.
 func refusedPushes(records []Record) (run refusedPush, ok bool) {
 	from := map[string]string{} // each restack's From, by its ID
 	for _, r := range records {
@@ -45,10 +48,14 @@ func refusedPushes(records []Record) (run refusedPush, ok bool) {
 		case *Restack:
 			from[r.ID] = p.From
 		case *RestackEnded:
-			if p.Pushed { // ends the run
+			switch {
+			case p.Pushed: // ends the run
 				run, ok = refusedPush{}, false
-			} else if p.Refused != "" { // starts a run, or carries it on
-				run.from, run.said, ok = from[p.Restack], p.Refused, true
+			case p.Refused != "": // starts a run, or carries it on
+				if !ok || from[p.Restack] != run.from {
+					run = refusedPush{from: from[p.Restack]}
+				}
+				run.said, ok = p.Refused, true
 			}
 		case *RestackTick: // counts only within a run
 			if ok {

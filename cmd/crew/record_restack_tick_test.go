@@ -2,10 +2,11 @@ package main
 
 import "testing"
 
-// A run of refusals counts the ticks since the first refusal after the last
-// push that went through. A restack onto another commit, the parent having
-// moved, carries the run on; a restack that ended with no push says nothing
-// of the push, so it neither ends a run nor starts one.
+// A run of refusals counts the ticks since the first refusal after a push
+// last went through: crew's, or one a refusal from another commit shows. A
+// restack onto another commit, the parent having moved, carries the run on;
+// a restack that ended with no push says nothing of the push, so it neither
+// ends a run nor starts one.
 func TestRefusedPushesCountTicksFromTheFirstRefusalSinceAPushWentThrough(t *testing.T) {
 	var records []Record
 	add := func(p Payload) string {
@@ -39,6 +40,9 @@ func TestRefusedPushesCountTicksFromTheFirstRefusalSinceAPushWentThrough(t *test
 	check("after a push went through", refusedPush{}, false)
 	refused("G", "C", "hook said no again")
 	check("at a refusal after a push went through", refusedPush{from: "G", said: "hook said no again"}, true)
+	tick()
+	refused("H", "C", "hook said no from H")
+	check("at a refusal from a commit someone else pushed", refusedPush{from: "H", said: "hook said no from H"}, true)
 }
 
 func TestRefusalIsTheFirstLineThatSaysWhy(t *testing.T) {

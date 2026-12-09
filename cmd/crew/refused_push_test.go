@@ -41,7 +41,8 @@ func (f testCrew) restackNote(task Task) string {
 // A restack whose push git refuses every time goes to a session on the 10th
 // tick after the first refusal, counting the ticks whose busy worker held
 // the push back, and the session is told what git said. crew status says the
-// restack is stuck from the first refusal until it's done.
+// restack is stuck from the first refusal until a push goes through, and the
+// session's push that does starts the count afresh.
 func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing.T) {
 	f, task := refusedOnEveryPush(t)
 	if note := f.restackNote(task); note != stuck {
@@ -83,9 +84,26 @@ func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing
 		t.Fatalf("the session's push: %v", err)
 	}
 	f.unlock()
-	if b := f.readBranches([]string{"p"})[task.Path]; b.refused != "" {
-		t.Errorf("once the session pushed, crew status still says the push was refused: %q", b.refused)
+	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
 	}
+	f.workers("done", false)
+
+	// The session's push ends the run: once the parent moves again, crew
+	// status says only that the restack is due, and the next refusal starts
+	// a fresh count of 10 ticks.
+	parentMoves[0].move(t, f)
+	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+	if note, want := f.restackNote(task), "needs restack: "+parentTask+" moved"; note != want {
+		t.Errorf("once the session pushed and the parent moved again, crew status says %q, want %q", note, want)
+	}
+	gitHook(t, f.repo, "pre-push", "echo 'pre-push: the build is broken' >&2; exit 1")
+	for range 10 {
+		f.tick(t)
+	}
+	f.wantSessions(t, "by the 9th tick after a refusal that followed the session's push", 1)
+	f.tick(t)
+	f.wantSessions(t, "on the 10th tick after it", 2)
 }
 
 // The parent moving between refusals carries the count on: the session
