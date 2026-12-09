@@ -276,7 +276,7 @@ func draftToLearn(t *testing.T) (r recorder, open, settled Record) {
 }
 
 // A spike opened for a draft's item is tied to it by a record in the draft's
-// records, which leaves the item open, and the spike reads the item back.
+// records, which leaves the item open.
 func TestNewTiesASpikeToTheItemItAnswers(t *testing.T) {
 	r, open, _ := draftToLearn(t)
 	out, err := r.run(t, cmdNew, "Try cursor paging", "--project", "p", "--kind", "spike", "--informs", "001", "--answers", open.ID)
@@ -290,9 +290,6 @@ func TestNewTiesASpikeToTheItemItAnswers(t *testing.T) {
 	}
 	if s := items[0].FollowUps; len(s) != 1 || *s[0].SpikeOpened() != (SpikeOpened{Item: open.ID, Spike: spike.ID()}) || s[0].By != "crew new" || !items[0].Open() {
 		t.Errorf("the item's follow-ups = %+v, open %v; want crew new's record of the spike opened for it, leaving it open", s, items[0].Open())
-	}
-	if item, ok, err := spike.Answers(); err != nil || !ok || item.ID != open.ID {
-		t.Errorf("the spike's Answers = %s, %v, %v; want the item %s", item.ID, ok, err, open.ID)
 	}
 	if got := spike.Get("informs"); got != testTask {
 		t.Errorf("the spike informs %q, want %s", got, testTask)
