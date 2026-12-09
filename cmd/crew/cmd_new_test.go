@@ -261,8 +261,12 @@ func TestHandOverRefusesAPRWithNoBodyRecorded(t *testing.T) {
 
 // crew hand-over refuses the same way whatever the project's PR_CONVENTIONS:
 // the setting changes only the body's shape. Each case readies prTask's task
-// for hand-over but for one thing.
+// for hand-over but for one thing, and is refused for that thing. The commit
+// dates are fixed, so both settings' repos have the same commits, and a
+// refusal that names one reads the same under both.
 func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
+	t.Setenv("GIT_AUTHOR_DATE", "2026-12-08T10:00:00Z")
+	t.Setenv("GIT_COMMITTER_DATE", "2026-12-08T10:00:00Z")
 	userCheck := func(t *testing.T, f testCrew) {
 		t.Helper()
 		if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
@@ -288,31 +292,31 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 		}
 	}
 	for _, c := range []struct {
-		name  string
-		setUp func(t *testing.T, f testCrew, task Task, sha string)
+		name, refusal string
+		setUp         func(t *testing.T, f testCrew, task Task, sha string)
 	}{
-		{"no evidence recorded", func(t *testing.T, f testCrew, task Task, sha string) {
+		{"no evidence recorded", "no evidence recorded for acceptance criteria", func(t *testing.T, f testCrew, task Task, sha string) {
 			userCheck(t, f)
 			recordBody(t, f)
 		}},
-		{"evidence recorded as not run", func(t *testing.T, f testCrew, task Task, sha string) {
+		{"evidence recorded as not run", "is recorded as not run", func(t *testing.T, f testCrew, task Task, sha string) {
 			recordBody(t, f)
 			recordAllEvidence(t, task, sha, "go test ./...: ok")
 		}},
-		{"evidence on other work", func(t *testing.T, f testCrew, task Task, sha string) {
+		{"evidence on other work", "ran on other work than the branch has now", func(t *testing.T, f testCrew, task Task, sha string) {
 			ready(t, f, task, sha)
 			gitRepo{t, f.worktree()}.commit("more work", "b.go", "package a\n")
 			gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
 		}},
-		{"high risk with no security review", func(t *testing.T, f testCrew, task Task, sha string) {
+		{"high risk with no security review", "high risk: run /security-review", func(t *testing.T, f testCrew, task Task, sha string) {
 			ready(t, f, task, sha)
 			set(t, task, "risk", "high")
 		}},
-		{"no automated review", func(t *testing.T, f testCrew, task Task, sha string) {
+		{"no automated review", "automated review hasn't run for this task", func(t *testing.T, f testCrew, task Task, sha string) {
 			ready(t, f, task, sha)
 			set(t, task, "auto_review", "")
 		}},
-		{"an automated review of other commits", func(t *testing.T, f testCrew, task Task, sha string) {
+		{"an automated review of other commits", "automated review 1 no longer covers your branch", func(t *testing.T, f testCrew, task Task, sha string) {
 			ready(t, f, task, sha)
 			set(t, task, "auto_review", "")
 			recordReviews(t, task, testReview{"2026-12-08 10:00", nil, nil})
@@ -325,8 +329,8 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 				f.setting(t, "PR_CONVENTIONS="+convention)
 				c.setUp(t, f, task, sha)
 				err := cmdHandOver(f.Crew, []string{testTask})
-				if err == nil || task.Status() == PROpen {
-					t.Fatalf("with PR_CONVENTIONS=%s, hand-over = %v, status %s; want it refused", convention, err, task.Status())
+				if err == nil || task.Status() == PROpen || !strings.Contains(err.Error(), c.refusal) {
+					t.Fatalf("with PR_CONVENTIONS=%s, hand-over = %v, status %s; want it refused with %q", convention, err, task.Status(), c.refusal)
 				}
 				refusal[convention] = err.Error()
 			}
