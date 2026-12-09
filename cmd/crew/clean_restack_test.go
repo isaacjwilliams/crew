@@ -650,43 +650,53 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 }
 
 // A clean restack that pushed but can't write the task file says so, with
-// what to record. After a squash merge, the base and its cut have to move
-// together, and the old cut stays in earlier_base_shas for the evidence
-// (workIn): once they're recorded, the task is on its base and nothing is due.
+// what to record, worked out before the push: the task file may not even be
+// readable by then. Here the restack is a crew restack --again after an
+// earlier session was sent it, retarget and all, and didn't make it. Once
+// what it says is recorded, the task is on its base, its old cut is kept for
+// the evidence, and crew makes the retarget.
 func TestACleanRestackThatCantRecordItsBaseSaysSo(t *testing.T) {
 	if os.Geteuid() == 0 {
-		t.Skip("root writes wherever it likes")
+		t.Skip("root reads and writes wherever it likes")
 	}
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
 	oldBaseSHA := task.Get("base_sha")
-	onto, base := parentMoves[1].move(t, f)
+	onto, base := parentMoves[1].move(t, f) // squash-merged into main
+	task.Set("restack_sent", onto)
+	task.Set("retarget_sent", base)
 	tasks := filepath.Dir(task.Path)
-	t.Cleanup(func() { os.Chmod(tasks, 0o755) })
-	gitHook(t, f.repo, "pre-push", "/bin/chmod a-w "+tasks)
+	t.Cleanup(func() { os.Chmod(tasks, 0o755); os.Chmod(task.Path, 0o644) })
+	gitHook(t, f.repo, "pre-push", "/bin/chmod a-w "+tasks+" && /bin/chmod a-r "+task.Path)
 
-	err := f.restack()
+	err := cmdRestack(f.Crew, []string{testTask, "--again"})
+	f.unlock()
 	want := "pushed " + testTask + "'s restack onto " + cut(onto, 12) + ", but couldn't record its base ("
-	record := "record it with crew set " + testTask + " base " + base + ", crew set " + testTask + " base_sha " + onto + " and crew set " + testTask + " earlier_base_shas " + oldBaseSHA
+	set := "crew set " + testTask + " "
+	record := "record it with " + set + "base " + base + "; " + set + "base_sha " + onto + "; " + set + "earlier_base_shas " + oldBaseSHA + "; " + set + "retarget_sent"
 	if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), record) {
 		t.Fatalf("restack that can't write the task file = %v, want it to say %q and end %q", err, want, record)
 	}
 	if there := (gitRepo{t, f.origin}).git("rev-parse", testBranch); !gitOK(f.origin, "merge-base", "--is-ancestor", onto, there) {
 		t.Errorf("origin's branch is at %s, want the rebase onto %s pushed", there, cut(onto, 12))
 	}
-	if b, sha := task.Base(), task.Get("base_sha"); b != parentBranch || sha == onto {
-		t.Errorf("the task's base is %s at %s, want both as they were", b, sha)
-	}
 
 	os.Chmod(tasks, 0o755)
-	for _, kv := range [][]string{{"base", base}, {"base_sha", onto}, {"earlier_base_shas", oldBaseSHA}} {
+	os.Chmod(task.Path, 0o644)
+	if b, sha := task.Base(), task.Get("base_sha"); b != parentBranch || sha != oldBaseSHA {
+		t.Errorf("the task's base is %s at %s, want both as they were", b, sha)
+	}
+	for _, kv := range [][]string{{"base", base}, {"base_sha", onto}, {"earlier_base_shas", oldBaseSHA}, {"retarget_sent"}} {
 		if err := cmdSet(f.Crew, append([]string{testTask}, kv...)); err != nil {
 			t.Fatalf("crew set %s: %v", kv[0], err)
 		}
 	}
 	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
-	if idx := f.branches("p"); !idx.onBase(task, f.repo) {
-		t.Errorf("once the base is recorded, the task isn't on %s", base)
+	if idx := f.branches("p"); !idx.onBase(task, f.repo) || !strings.HasPrefix(task.Get("earlier_base_shas"), oldBaseSHA) {
+		t.Errorf("once the base is recorded, the task isn't on %s, or earlier_base_shas %q lost %s", base, task.Get("earlier_base_shas"), oldBaseSHA)
+	}
+	if err := f.restack(); err != nil || f.fakes.gh.PRs[0].Base != base {
+		t.Errorf("restack once the base is recorded = %v, and the PR targets %s; want it retargeted to %s", err, f.fakes.gh.PRs[0].Base, base)
 	}
 }
 

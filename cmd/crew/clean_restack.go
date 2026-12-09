@@ -37,6 +37,10 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if err != nil {
 		return "", fail("can't restack %s: git rev-parse HEAD failed in %s", t.ID(), wt)
 	}
+	record, err := restackRecord(t, r, retargetTo)
+	if err != nil {
+		return "", fail("can't restack %s: can't read its task file: %v", t.ID(), err)
+	}
 	// The rebase runs on a detached HEAD, and the branch moves only once origin
 	// has the result. A restack cut short at any point, the process killed
 	// included, leaves the branch where it was, so the restack is still due.
@@ -93,26 +97,25 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		return "", fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s in %s", t.ID(), r.branch, cut(rebased, 12), r.branch, wt)
 	}
 
-	// The base and base_sha go in one write. A task with one of them moved and
-	// not the other has no restack due and isn't on its base, so nothing would
-	// finish the restack.
 	ls, err := t.read()
 	if err == nil {
-		err = t.writeLines(movedBaseSHA(t, setKey(ls, "base", r.newBase), r.onto))
+		for _, kv := range record {
+			ls = setKey(ls, kv[0], kv[1])
+		}
+		err = t.writeLines(ls)
 	}
 	if err != nil {
-		return "", fail("pushed %s's restack onto %s, but couldn't record its base (%v). Once the task file can be written, record it with crew set %s base %s, crew set %s base_sha %s and crew set %s earlier_base_shas %s", t.ID(), cut(r.onto, 12), err, t.ID(), r.newBase, t.ID(), r.onto, t.ID(), earlierBaseSHAs(t))
+		sets := make([]string, len(record))
+		for i, kv := range record {
+			sets[i] = strings.TrimSpace("crew set " + t.ID() + " " + kv[0] + " " + kv[1])
+		}
+		return "", fail("pushed %s's restack onto %s, but couldn't record its base (%v). Once the task file can be written, record it with %s", t.ID(), cut(r.onto, 12), err, strings.Join(sets, "; "))
 	}
 	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", r.reason, r.newBase, cut(r.onto, 12))
 	if retargetTo != "" && t.PR() != "" {
 		if err := p.retargetPR(t.PR(), retargetTo); err != nil {
 			warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), retargetTo, err)
 			line += "; its PR still targets " + t.Get("pr_base")
-			// An earlier restack session may have been sent this retarget and
-			// not made it. Left recorded, it would stop tick from trying again.
-			if t.Get("retarget_sent") == retargetTo {
-				t.Set("retarget_sent", "")
-			}
 		} else {
 			t.Set("retarget_sent", retargetTo)
 			t.Set("pr_base", retargetTo)
@@ -124,6 +127,33 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	c.commit("restack " + p.Name + "/" + t.ID())
 	fmt.Printf("%s restacked onto %s, with no session\n", t.ID(), r.newBase)
 	return "", nil
+}
+
+// restackRecord is the keys, and their values, that a clean restack records
+// in t's file once origin has it, all in one write. They're worked out before
+// the push, from a file crew could read, so a write that fails after it can
+// say what to record.
+//   - base and base_sha move together: a task with one of them moved and not
+//     the other has no restack due and isn't on its base, so nothing would
+//     finish the restack.
+//   - the cut base_sha moves from goes to the front of earlier_base_shas, for
+//     the evidence from before the move (workIn).
+//   - a retarget_sent naming the retarget this restack makes was an earlier
+//     restack session's, which didn't make it. It's cleared, so tick tries the
+//     retarget again until crew has made it.
+func restackRecord(t Task, r rebase, retargetTo string) ([][2]string, error) {
+	ls, err := t.read()
+	if err != nil {
+		return nil, err
+	}
+	record := [][2]string{{"base", r.newBase}, {"base_sha", r.onto}}
+	if earlier := earlierBaseSHAs(ls); earlier != "" {
+		record = append(record, [2]string{"earlier_base_shas", earlier})
+	}
+	if sent, _ := lookupKey(ls, "retarget_sent"); retargetTo != "" && sent == retargetTo {
+		record = append(record, [2]string{"retarget_sent", ""})
+	}
+	return record, nil
 }
 
 // uncommittedChanges tells a worker that its worktree holds changes an earlier
