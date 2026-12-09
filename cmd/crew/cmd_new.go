@@ -379,7 +379,8 @@ task a security review recorded (crew
 record-security-review); a branch that touches
 SENSITIVE_PATHS makes it high risk. It then writes
 the PR body recorded (crew pr-body), with the
-Evidence list from the evidence. Mark a spike done
+Evidence list from the evidence, or alone when the
+project's PR_CONVENTIONS is repo. Mark a spike done
 once its conclusion is recorded (crew conclude)
 (used by workers)`,
 	})
@@ -494,8 +495,8 @@ func cmdCheckBase(c *Crew, args []string) error {
 // the task belongs (refuseOffBase), and the automated review read the branch's
 // own commits as they are now (staleReview). It reads the branch and the PR
 // first, before crew hand-over takes the lock, so a slow network doesn't hold
-// up other crew commands. Once nothing refuses, it writes the PR body, with the
-// Evidence list the user reads (writePRBody).
+// up other crew commands. Once nothing refuses, it writes the PR body
+// (writePRBody).
 func handOverPR(c *Crew, t Task) (func() error, error) {
 	p, err := c.loadProject(t.Project())
 	if err != nil {
@@ -583,10 +584,11 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 	}, nil
 }
 
-// writePRBody writes the task's whole PR body to its PR (prBody): the part its
-// worker recorded with crew pr-body, and the Evidence list from the evidence
-// records, so the list always matches them. Each hand-over writes it again,
-// so the list follows the newest records. It's the last of the checks, under
+// writePRBody writes the task's whole PR body to its PR (prBody): the body its
+// worker recorded with crew pr-body, and, unless the project follows its repo's
+// own PR conventions, the Evidence list from the evidence records, so the list
+// always matches them. Each hand-over writes it again, so the list follows the
+// newest records. It's the last of the checks, under
 // the lock, so the body is written from the records the checks read, and so a
 // failed write refuses the hand-over and leaves it to try again.
 func writePRBody(p *Project, t Task) error {
@@ -594,9 +596,13 @@ func writePRBody(p *Project, t Task) error {
 	if err != nil {
 		return fail("can't read the PR body recorded for this task: %v", err)
 	}
-	body, ok := prBody(t, records)
+	body, ok := prBody(p, t, records)
 	if !ok {
-		return fail("no PR body recorded: write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds, and record it with crew pr-body %s <file>, then hand over again", t.ID())
+		how := "write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds"
+		if p.FollowsRepoPRConventions() {
+			how = "write it the way the repo's own PRs are written"
+		}
+		return fail("no PR body recorded: %s, and record it with crew pr-body %s <file>, then hand over again", how, t.ID())
 	}
 	if err := p.editPRBody(t.PR(), body); err != nil {
 		return fail("couldn't write the PR body: gh pr edit %s failed", t.PR())

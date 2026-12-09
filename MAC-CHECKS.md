@@ -212,15 +212,15 @@ ask lead /tmp/x                               # 0: scratch
 
 ### Ending what's left in a worktree
 
-On a Mac, `crew cleanup` finds processes with `/bin/ps` and `/usr/sbin/lsof`. It assumes `ps` shows `??` for no terminal and a state starting `Z` for a zombie, and `lsof` writes `p<pid>` and `n<directory>` lines and lists what it can even when it exits 1.
+On a Mac, `crew cleanup` and a process group find processes with `/bin/ps` and `/usr/sbin/lsof`. They assume `ps` shows `??` for no terminal and a state starting `Z` for a zombie, and `lsof` writes `p<pid>` and `n<directory>` lines and lists what it can even when it exits 1. A group reads each process's environment from the sysctl `kern.procargs2`; the tests on real processes in CI's macOS job check that layout.
 
 ```sh
-/bin/ps -A -o pid=,ppid=,tty=,stat= | head -20
+/bin/ps -A -o pid=,ppid=,pgid=,tty=,stat= | head -20
 /usr/sbin/lsof -nP -a -d cwd -F pn > /tmp/lsof-cwd.txt; echo "exit $?"
 head -20 /tmp/lsof-cwd.txt
 ```
 
-**Pass:** each `ps` line has four columns, with `??` or a terminal's name third. `lsof` prints a `p` line for each process and an `n` line with an absolute path under it, even if it exits 1.
+**Pass:** each `ps` line has five columns, with `??` or a terminal's name fourth. `lsof` prints a `p` line for each process and an `n` line with an absolute path under it, even if it exits 1.
 
 The test samples `samplePs` and `sampleLsof` in `cmd/crew/proc/proc_test.go` were written from the man pages. Send your lead a few real lines of each to replace them.
 

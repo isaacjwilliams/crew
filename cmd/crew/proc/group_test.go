@@ -168,10 +168,72 @@ func TestGroupEndedByAnotherProcess(t *testing.T) {
 	}
 }
 
+// The group's command exits on the TERM, and leaves behind a process that
+// cleared its environment, left the worktree and ignores the TERM, but starts
+// a child when it gets one. On a Mac only the process group they share still
+// finds the two of them once the marked command has exited, so End has to
+// carry that process group from look to look.
+func TestGroupEndKillsWhatOutlivesItsMarkedProcesses(t *testing.T) {
+	requireGroups(t)
+	g := Group{Name: groupName("outlives"), Dir: t.TempDir()}
+	pidDir := t.TempDir()
+	survivorPid, childPid := filepath.Join(pidDir, "survivor"), filepath.Join(pidDir, "child")
+	const survivor = `cd /; trap 'sleep 300 & echo $! > "$2"' TERM; echo $$ > "$1"; while :; do sleep 0.1; done`
+	cmd := g.Command("sh", "-c", `env -i sh -c "$1" sh "$2" "$3" & wait`, "sh", survivor, survivorPid, childPid)
+	if out, err := startLogged(cmd); err != nil {
+		t.Fatalf("starting the group: %v: %s", err, out)
+	}
+	t.Cleanup(func() { cmd.Wait() })
+	pid := readPid(t, survivorPid)
+	killAtCleanup(t, pid)
+
+	left, err := g.End(time.Second)
+	if err != nil || len(left) > 0 {
+		t.Errorf("End left %v running: %v", left, err)
+	}
+	child := readPid(t, childPid)
+	killAtCleanup(t, child)
+	for name, pid := range map[string]int{"the survivor": pid, "its child": child} {
+		if !gone(pid) {
+			t.Errorf("%s (%d) is still running after End: %s", name, pid, psLine(pid))
+		}
+	}
+}
+
+// An editor works outside the worktree, and its helper, in the editor's
+// process group, works in the worktree and ignores TERM. On a Mac the group
+// takes the helper, as it takes every background process working in its
+// worktree, but never the editor.
+func TestGroupEndLeavesAloneTheProcessGroupOfAProcessInItsDirectory(t *testing.T) {
+	requireGroups(t)
+	g := Group{Name: groupName("editor"), Dir: t.TempDir()}
+	pidDir := t.TempDir()
+	editorPid, helperPid := filepath.Join(pidDir, "editor"), filepath.Join(pidDir, "helper")
+	editor := exec.Command("sh", "-c", `sh -c 'cd "$1"; trap "" TERM; echo $$ > "$2"; exec sleep 300' sh "$1" "$3" &
+echo $$ > "$2"; exec sleep 300`, "sh", g.Dir, editorPid, helperPid)
+	editor.Dir = t.TempDir()
+	editor.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if out, err := startLogged(editor); err != nil {
+		t.Fatalf("starting the editor: %v: %s", err, out)
+	}
+	t.Cleanup(func() { editor.Process.Kill(); editor.Wait() })
+	killAtCleanup(t, readPid(t, helperPid))
+	readPid(t, editorPid)
+
+	if _, err := g.End(time.Second); err != nil {
+		t.Fatalf("End: %v", err)
+	}
+	if !stillRuns(editor.Process.Pid) {
+		t.Errorf("the editor (%d) was ended: %s", editor.Process.Pid, psLine(editor.Process.Pid))
+	}
+}
+
 // The group's command ends its own group from inside it, as crew would if a
-// call ran it, working in the worktree. The end leaves it, the sh that started
-// it and everything outside the group running, and ends the rest: a sleep, and
-// a process that cleared its environment and left the worktree.
+// call ran it. It works in the worktree and, on a Mac, carries the marker. The
+// end leaves it, the sh that started it and everything outside the group
+// running, a process that only mentions the marker included. It ends the rest:
+// a sleep, and a process that cleared its environment and left the worktree,
+// which a Mac finds by its process group.
 func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	requireGroups(t)
 	g := Group{Name: groupName("own"), Dir: t.TempDir()}
@@ -183,6 +245,12 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	elsewhere := exec.Command("sh", "-c", `echo $$ > "$1"; exec sleep 300`, "sh", pidfile("elsewhere"))
 	elsewhere.Dir = t.TempDir()
 	elsewhere.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// A shell that names the group in an argument and inside another
+	// variable's value, but carries no marker of its own.
+	mentions := exec.Command("sh", "-c", `echo $$ > "$1"; while :; do sleep 1; done`, "sh", pidfile("mentions"), marker+"="+g.Name)
+	mentions.Env = append(os.Environ(), "NOTE=see "+marker+"="+g.Name)
+	mentions.Dir = t.TempDir()
+	mentions.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// A shell with a terminal, in the group's worktree: the user's. It starts
 	// elsewhere, so only the shell works in the worktree.
 	terminal := withTerminal("sh", "-c", `cd "$1"; echo $$ > "$2"; exec sleep 300`, "sh", g.Dir, pidfile("terminal"))
@@ -190,15 +258,16 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 	if _, err := terminal.StdinPipe(); err != nil { // script ends when its input does
 		t.Fatal(err)
 	}
-	for _, cmd := range []*exec.Cmd{otherGroup, elsewhere, terminal} {
+	for _, cmd := range []*exec.Cmd{otherGroup, elsewhere, mentions, terminal} {
 		if out, err := startLogged(cmd); err != nil {
 			t.Fatalf("starting %v: %v: %s", cmd.Args, err, out)
 		}
 		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 	}
+	t.Cleanup(func() { syscall.Kill(-mentions.Process.Pid, syscall.SIGKILL) })
 	t.Cleanup(func() { other.End(0) })
 	outside := map[string]int{}
-	for _, name := range []string{"other group", "elsewhere", "terminal"} {
+	for _, name := range []string{"other group", "elsewhere", "mentions", "terminal"} {
 		outside[name] = readPid(t, pidfile(name))
 		killAtCleanup(t, outside[name])
 	}
@@ -230,8 +299,8 @@ until [ -s "$2" ]; do sleep 0.1; done
 		}
 	}
 	for name, pid := range outside {
-		if psLine(pid) == "" {
-			t.Errorf("the process %s (%d) was ended", name, pid)
+		if !stillRuns(pid) {
+			t.Errorf("the process %s (%d) was ended: %s", name, pid, psLine(pid))
 		}
 	}
 }
@@ -344,6 +413,25 @@ func TestParseCgroupProcs(t *testing.T) {
 	}
 }
 
+// A Mac's ps and lsof give a directory with its links resolved, so the group
+// looks for that one.
+func TestRealDir(t *testing.T) {
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Group{Dir: link}).realDir(); got != real {
+		t.Errorf("realDir of a link = %q, want %q", got, real)
+	}
+	if got := (Group{Dir: filepath.Join(real, "gone")}).realDir(); got != "" {
+		t.Errorf("realDir of a directory that has gone = %q, want none", got)
+	}
+}
+
 func groupName(what string) string {
 	return fmt.Sprintf("crew-proc-test-%d-%s", os.Getpid(), what)
 }
@@ -380,6 +468,13 @@ func gone(pid int) bool {
 		}
 	}
 	return false
+}
+
+// stillRuns reports whether ps lists pid, and not as a zombie: a child of the
+// test that was ended stays listed as one until the test waits for it.
+func stillRuns(pid int) bool {
+	f := strings.Fields(psLine(pid))
+	return len(f) > 1 && !strings.HasPrefix(f[1], "Z")
 }
 
 // psLine is ps's line for pid, from the system's own list, or "" when it

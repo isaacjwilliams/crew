@@ -3,12 +3,14 @@ package proc
 import (
 	"errors"
 	"os/exec"
+	"syscall"
+	_ "unsafe" // for go:linkname
 )
 
 // The tools are named by their full paths: a launchd job's PATH may lack /usr/sbin.
 
-// processes lists this machine's processes with ps, and their working
-// directories with lsof, for WorkingIn.
+// processes lists this machine's processes with ps, their working directories
+// with lsof, for WorkingIn, and their groups from their environments.
 func processes() (map[int]process, error) {
 	procs, err := ps()
 	if err != nil {
@@ -22,6 +24,11 @@ func processes() (map[int]process, error) {
 		return nil, err
 	}
 	addLsofCwds(procs, string(out))
+	argmax, err := syscall.SysctlUint32("kern.argmax")
+	if err != nil {
+		return nil, err
+	}
+	addCalls(procs, procargs(make([]byte, argmax)))
 	return procs, nil
 }
 
@@ -41,11 +48,39 @@ func stillRunning(pids []int) []int {
 	return left
 }
 
-// ps lists the processes, without their working directories.
+// ps lists the processes, without their working directories or groups.
 func ps() (map[int]process, error) {
-	out, err := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=,tty=,stat=").Output()
+	cmd := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,tty=,stat=")
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
-	return parsePs(string(out)), nil
+	procs := parsePs(string(out))
+	// ps lists itself, and has exited by now. Started by a process in a group,
+	// it would be in that process group, and count as the group's.
+	delete(procs, cmd.Process.Pid)
+	return procs, nil
 }
+
+// procargs reads a process's kern.procargs2 (callIn says what it holds) into
+// buf, which must hold kern.argmax bytes.
+func procargs(buf []byte) func(pid int) ([]byte, error) {
+	return func(pid int) ([]byte, error) {
+		const ctlKern, kernProcargs2 = 1, 49 // from <sys/sysctl.h>
+		size := uintptr(len(buf))
+		if err := sysctl([]int32{ctlKern, kernProcargs2, int32(pid)}, &buf[0], &size, nil, 0); err != nil {
+			return nil, err
+		}
+		return buf[:size], nil
+	}
+}
+
+// sysctl is the standard library's, which reads a sysctl named by numbers, as
+// kern.procargs2 for a process is. Go doesn't export it, but keeps its
+// signature for golang.org/x/net, which links to it the same way
+// (syscall/linkname_bsd.go). golang.org/x/sys exports one, but crew takes no
+// modules but Charm's.
+//
+//go:linkname sysctl syscall.sysctl
+//go:noescape
+func sysctl(mib []int32, old *byte, oldlen *uintptr, new *byte, newlen uintptr) error

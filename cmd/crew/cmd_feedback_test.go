@@ -133,3 +133,25 @@ func TestReviewLeavesItsRoundForTheTickWhileClaudeCantListTheSessions(t *testing
 		})
 	}
 }
+
+// A project that turned the summaries off gets none: crew review-summary posts
+// nothing, and says so.
+func TestReviewSummaryPostsNothingWhenTurnedOff(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.fakes.gh.Login = "me"
+	f.setting(t, "REVIEW_SUMMARY=no")
+	task := f.task(t, "pr: https://github.com/o/r/pull/7")
+	recordReviews(t, task, testReview{"2026-11-06 10:00", nil, nil})
+	summary := filepath.Join(t.TempDir(), "summary.md")
+	if err := os.WriteFile(summary, []byte("A summary.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	said := watchTerminal(t)
+	err := cmdReviewSummary(f.Crew, []string{testTask, summary})
+	if out := said(); err != nil || out != "posted nothing: p's REVIEW_SUMMARY is no\n" {
+		t.Errorf("review-summary with REVIEW_SUMMARY=no = %v, and said %q; want it to say it posted nothing", err, out)
+	}
+	if comments := f.fakes.gh.Comments; len(comments) > 0 {
+		t.Errorf("review-summary with REVIEW_SUMMARY=no posted %+v", comments)
+	}
+}

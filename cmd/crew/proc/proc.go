@@ -4,6 +4,7 @@
 package proc
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,13 +15,22 @@ import (
 )
 
 // process is what this package needs to know about one. processes() lists
-// them: proc_linux.go from /proc, proc_darwin.go from ps and lsof, both with the
-// parsers below.
+// them: proc_linux.go from /proc, proc_darwin.go from ps, lsof and
+// kern.procargs2, both with the parsers below.
 type process struct {
 	ppid     int
+	pgid     int    // its process group, on a Mac
 	cwd      string // its working directory, or "" when it can't be read
+	call     string // its group's marker, on a Mac, or ""
 	terminal bool   // it has a controlling terminal
 	zombie   bool   // it has exited, and waits for its parent to reap it
+}
+
+// worksIn reports whether p is a background process working in dir or below
+// it. A process with a terminal is the user's, such as their shell in a
+// worktree.
+func (p process) worksIn(dir string) bool {
+	return !p.terminal && p.cwd != "" && under(p.cwd, dir)
 }
 
 // WorkingIn lists, for each of dirs, the background processes working in it or
@@ -103,20 +113,11 @@ func signalEach(pids []int, sig syscall.Signal) {
 	}
 }
 
-// processesToStop is which of procs WorkingIn lists: those working in dir or
-// below it. A process with a terminal is the user's, such as their shell in a
-// worktree, so it's left alone, and so are this process (self) and the
-// processes that started it.
+// processesToStop is which of procs WorkingIn lists: the background processes
+// working in dir or below it, other than this process (self) and the processes
+// that started it.
 func processesToStop(procs map[int]process, self int, dir string) []int {
-	mine := lineage(procs, self)
-	var pids []int
-	for pid, p := range procs {
-		if !mine[pid] && !p.terminal && !p.zombie && p.cwd != "" && under(p.cwd, dir) {
-			pids = append(pids, pid)
-		}
-	}
-	sort.Ints(pids)
-	return pids
+	return pick(procs, lineage(procs, self), func(p process) bool { return p.worksIn(dir) })
 }
 
 // lineage is self and the processes that started it.
@@ -126,6 +127,19 @@ func lineage(procs map[int]process, self int) map[int]bool {
 		mine[pid] = true
 	}
 	return mine
+}
+
+// pick is which of procs, in order, are neither mine nor zombies, and are
+// wanted.
+func pick(procs map[int]process, mine map[int]bool, wanted func(process) bool) []int {
+	var pids []int
+	for pid, p := range procs {
+		if !mine[pid] && !p.zombie && wanted(p) {
+			pids = append(pids, pid)
+		}
+	}
+	sort.Ints(pids)
+	return pids
 }
 
 // under reports whether path is root or inside it. Both must be canonical.
@@ -153,24 +167,66 @@ func parseProcStat(stat string) (process, bool) {
 	return process{ppid: ppid, terminal: f[4] != "0", zombie: f[0] == "Z"}, true
 }
 
-// parsePs reads `ps -A -o pid=,ppid=,tty=,stat=` on macOS: one process a line,
-// its terminal ?? when it has none, and its state starting with Z when it's a
-// zombie.
+// parsePs reads `ps -A -o pid=,ppid=,pgid=,tty=,stat=` on macOS, a line for
+// each process: its terminal ?? when it has none, its state starting with Z
+// when it's a zombie.
 func parsePs(out string) map[int]process {
 	procs := map[int]process{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 4 {
+		if len(f) != 5 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
 		ppid, err2 := strconv.Atoi(f[1])
-		if err1 != nil || err2 != nil {
+		pgid, err3 := strconv.Atoi(f[2])
+		if err1 != nil || err2 != nil || err3 != nil {
 			continue
 		}
-		procs[pid] = process{ppid: ppid, terminal: f[2] != "??", zombie: strings.HasPrefix(f[3], "Z")}
+		procs[pid] = process{ppid: ppid, pgid: pgid, terminal: f[3] != "??", zombie: strings.HasPrefix(f[4], "Z")}
 	}
 	return procs
+}
+
+// addCalls reads into procs each process's group, from the marker in its
+// environment. procargs gives a process's arguments and environment as a Mac
+// keeps them (callIn). A process it can't read, another user's or one that
+// has exited, has no group.
+func addCalls(procs map[int]process, procargs func(pid int) ([]byte, error)) {
+	for pid, p := range procs {
+		if args, err := procargs(pid); err == nil {
+			p.call = callIn(args)
+			procs[pid] = p
+		}
+	}
+}
+
+// callIn is the group that the marker in a process's environment names, or
+// "". procargs is the process's kern.procargs2 on a Mac: its number of
+// arguments, as a 32-bit int, then its executable's path, padded with NULs,
+// then its arguments, then the entries of its environment and some strings
+// the system adds (executable_path=…), each ending in a NUL. So the marker
+// counts only as an entry of its own: never in an argument, nor inside another
+// entry's value.
+func callIn(procargs []byte) string {
+	if len(procargs) < 4 {
+		return ""
+	}
+	argc := int(binary.NativeEndian.Uint32(procargs))
+	_, rest, ok := strings.Cut(string(procargs[4:]), "\x00")
+	if !ok {
+		return ""
+	}
+	words := strings.Split(strings.TrimLeft(rest, "\x00"), "\x00")
+	if argc > len(words) {
+		return ""
+	}
+	for _, entry := range words[argc:] {
+		if call, ok := strings.CutPrefix(entry, marker+"="); ok {
+			return call
+		}
+	}
+	return ""
 }
 
 // addLsofCwds reads `lsof -a -d cwd -F pn` into procs: a line p<pid> starts a

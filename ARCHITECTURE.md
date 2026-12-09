@@ -16,9 +16,9 @@ These are invariants. Breaking one changes the design, not just the implementati
    - No labels, comments other than the ones below, committed config, or files in the working tree. The repo belongs to other people too.
    - The only repo-side footprints are:
      - task branches pushed under `BRANCH_PREFIX`, after every commit;
-     - the PRs workers open, with the Evidence list `crew hand-over` writes at the end of each one's body;
+     - the PRs workers open, with the Evidence list `crew hand-over` writes at the end of each one's body, unless the project follows its repo's own PR conventions (`PR_CONVENTIONS`);
      - optional one-line replies to the user's own review comments: in the thread for an inline comment, otherwise as a PR comment that quotes the one it answers;
-     - one comment per pass of automated review summing it up (`crew review-summary`), which a worker edits rather than posting a second for the same pass;
+     - one comment per pass of automated review summing it up (`crew review-summary`), which a worker edits rather than posting a second for the same pass, unless the project turns them off (`REVIEW_SUMMARY`);
      - one comment for each commit CI went red on after the worker handed its PR over, saying why and what it did (`crew ci-summary`), edited rather than posted twice for the same commit;
      - 👀 and 🚀 reactions to the user's own review comments (`crew react`): picked up, and being changed;
      - two lines in `.git/info/exclude`, which is local to the clone.
@@ -402,6 +402,7 @@ As of `wt` 0.78:
 - Go's linker signs a darwin/arm64 binary ad hoc, and `curl` sets no quarantine attribute, so the binary crew downloads runs with no Gatekeeper prompt. `scutil` gives a Mac's name.
 - On Linux, `/proc` gives each process's working directory and terminal; on a Mac, `lsof` and `ps` do. crew finds the processes a session left in a worktree that way.
 - On Linux, `systemd-run --user --scope --unit <name> --collect --quiet --expand-environment=no -- <command>` puts the command in a scope of its own and then becomes it, and passes its arguments on as they are. Every process the command starts stays in the scope's cgroup, whatever it does: runs in the background, starts a session of its own, or leaves the directory. Only asking the user's systemd for a unit of its own takes it out, as `systemd-run` does. `systemctl --user show --property ControlGroup --value <name>.scope` gives the cgroup's path under `/sys/fs/cgroup` (cgroup v2), whose `cgroup.procs` lists its processes, and prints nothing once the scope has gone. `--expand-environment` needs systemd 254; from that version systemd-run would otherwise read a `$` in an argument as a variable. Checked on systemd 262, where `systemd-run` needs `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` to reach the user's systemd.
+- On a Mac, a process inherits its starter's environment, so a marker set in a group's command finds what it starts. The sysctl `kern.procargs2` gives a process of the same user its arguments and then its environment, each entry ending in a NUL, after a count of the arguments and the executable's path (`<sys/sysctl.h>`); crew reads it with the standard library's unexported `syscall.sysctl`, which Go keeps linkable for `golang.org/x/net`. `ps -o pgid=` gives a process's process group, and no process takes a process group's number while any process is still in that group.
 
 ### The user's pager
 
