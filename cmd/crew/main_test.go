@@ -187,8 +187,8 @@ func implementerMD(t *testing.T) string {
 	return string(b)
 }
 
-// lastLine is the last line of a ledger file that holds text.
-func lastLine(t *testing.T, path string) string {
+// lastLineOfFile is the last line of a ledger file that holds text.
+func lastLineOfFile(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {

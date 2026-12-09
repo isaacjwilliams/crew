@@ -372,10 +372,10 @@ func TestCrewLogTakesProjectOutOfTheMessage(t *testing.T) {
 	here := f.path("projects", "p", "tasks", "001-here.md")
 	there := f.path("projects", "q", "tasks", "001-there.md")
 	crewPrints(t, f.Crew, "log", "--project", "q", "1", "--force", "was", "needed")
-	if got := lastLine(t, there); !strings.HasSuffix(got, " — --force was needed") {
+	if got := lastLineOfFile(t, there); !strings.HasSuffix(got, " — --force was needed") {
 		t.Errorf("q's Log: %q", got)
 	}
-	if got := lastLine(t, here); strings.Contains(got, "was needed") {
+	if got := lastLineOfFile(t, here); strings.Contains(got, "was needed") {
 		t.Errorf("p's Log: %q", got)
 	}
 }
