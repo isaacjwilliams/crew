@@ -58,7 +58,7 @@ func (idx Branches) childrenOf(t Task) []Task {
 
 // stackRefusal says why a task of kind child can't be stacked on parent, of kind
 // parentKind, or nothing. Only kinds that make a PR take part in stacks: a
-// restack pushes the branch, and a task waits for its parent's branch on
+// restack pushes the branch, and a task's PR targets its parent's branch on
 // origin. A kind crew doesn't know is left to the commands that report it.
 func stackRefusal(child Kind, parent Task, parentKind Kind) error {
 	if rules, ok := child.rules(); ok && !rules.pr {

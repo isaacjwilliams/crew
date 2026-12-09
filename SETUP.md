@@ -617,9 +617,9 @@ When one piece of work builds on another that isn't merged yet, the second task 
 
 ```sh
 crew new "Season admin screens" --branch season-admin --on 044   # based on 044's branch, depends_on 044
-crew dispatch 045        # works as soon as 044's branch is on GitHub; 044 needn't be merged
+crew dispatch 045        # works once 044 has handed over its PR; 044 needn't be merged
 crew status              # a stack is listed bottom first, each task under its parent; a ready one whose
-                         #   parent is dispatched is listed on its own, "on <parent>", since it can go next
+                         #   parent is dispatched but unmerged is listed on its own, "on <parent>"
 ```
 
 ```
@@ -906,7 +906,7 @@ To change agent behaviour, edit `~/.claude/agents/*.md`; running sessions pick u
   - each worker, goal lead and gardener getting its own project and the home in its settings' `env`, whatever project the command that started it was for;
   - per-project MCP servers: workers and goal leads started with the project's `mcp.local.json`, filled in from `local.env`, git-ignored and private, and resumed without flags after it's rebuilt; a broken `mcp.json` stopping only its project's dispatches;
   - goals: starting a goal lead in its own checkout, tasks joining a goal, `crew tick` dispatching a goal's ready tasks (holding one back for a cap, saying why, a goal's `max_in_flight` among them, counting every task of a stack), sending the goal lead your notes and its workers' questions only once, and closing, reopening and abandoning a goal;
-  - stacked tasks: `--on`, dispatch once the parent's branch is pushed, sync reporting a moved or merged parent, `crew restack` through a real squash merge and rebases of a three-task stack, and a PR that targets a branch other than its task's base retargeted once, by crew alone or by the worker with a rebase, and again on the next tick when GitHub refused it;
+  - stacked tasks: `--on`, dispatch once the parent has handed over, sync reporting a moved or merged parent, `crew restack` through a real squash merge and rebases of a three-task stack, and a PR that targets a branch other than its task's base retargeted once, by crew alone or by the worker with a rebase, and again on the next tick when GitHub refused it;
   - the home: settings layered from `defaults.env`, `crew.env` and `project.env`, the ledger pushed to a bare origin in the background (rebased over commits from elsewhere), agents' own edits committed by the hook, `crew checkout`, and tasks that moved here getting their worktrees back and fresh workers.
 - Checks of a machine and its home, in fake `HOME`s: `crew install` (a fresh install, an unchanged re-run, an installed agent edited in place, a stray file where a link goes, new and dropped files, the fish files an older install shipped, skipped components, a home outside `~/crew`); the lease between two machines (claims, `--take`, a lost lease, the old machine standing down, a handover that has to rebase); `lead`, run in bash through its link: its project scope, and the MCP servers it syncs, then switches off for one project; `crew setup` against a fake public repo; `crew upgrade` to a release tag, a release whose binary isn't up yet, its confirmation, the pause it makes and lifts, and a conflict; and `bin/crew` downloading a missing binary, failing to, and fetching another version.
 - The fish completions were checked with fish 3.7.
