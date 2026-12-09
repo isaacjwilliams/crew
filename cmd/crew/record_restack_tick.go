@@ -55,18 +55,46 @@ func refusedPushes(records []Record) (run refusedPush, ok bool) {
 	return run, ok
 }
 
-// refusedRestack is the run of refused pushes that holds up t's restack, for a
-// task whose restack is due: one that origin's branch is still where the
-// refusals left it. Once it isn't, a push went through, a session's say.
-// Records crew can't read hold no run.
-func refusedRestack(t Task, repo string) (refusedPush, bool) {
+// refusedRestack is the run of refused pushes that holds up t's restack: one
+// whose restack is still due, with origin's branch still where the refusals
+// left it. Once it isn't there, a push went through, a session's say. Records
+// crew can't read hold no run.
+func (idx Branches) refusedRestack(t Task, repo string) (refusedPush, bool) {
 	records, _ := t.Records()
 	run, ok := refusedPushes(records)
 	if !ok {
 		return refusedPush{}, false
 	}
 	tip, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+t.Branch()+"^{commit}")
-	return run, tip == run.from
+	return run, tip == run.from && idx.restackReason(t, repo) != ""
+}
+
+// countRefusedTick records a tick that passed while a refused push holds up
+// t's restack, until crew sends a session the restack.
+func (c *Crew) countRefusedTick(p *Project, idx Branches, t Task) error {
+	repo := p.Repo()
+	if _, refused := idx.refusedRestack(t, repo); !refused || t.Get("restack_sent") == idx.restackTarget(t, repo) {
+		return nil
+	}
+	if err := c.lock(); err != nil {
+		return err
+	}
+	if _, err := addRestackRecord(t, &RestackTick{}); err != nil {
+		return err
+	}
+	c.commit("restack tick " + p.Name + "/" + t.ID())
+	return nil
+}
+
+// whatGitSaid is what a refused push printed, as a restack_ended record keeps
+// it: its last lines, where a hook's and git's own reasons are, or crew's own
+// reason when git printed nothing.
+func whatGitSaid(out string, err error) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if said := strings.Join(lines[max(0, len(lines)-30):], "\n"); said != "" {
+		return said
+	}
+	return err.Error()
 }
 
 // refusal is the line of what git push said that says why it was refused: the

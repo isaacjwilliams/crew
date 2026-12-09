@@ -365,8 +365,9 @@ a merge commit's change the rebase would drop,
 uncommitted changes, a worktree off its branch, branches
 that disagree); only for a pr-open task; --again sends a
 rebase, or makes a retarget, crew has already sent or
-made; --tick is crew tick's own: it only finishes a
-restack crew was stopped in`,
+made; --tick is crew tick's own: it finishes a restack
+crew was stopped in, and counts a tick while git refuses
+crew's push of one`,
 	})
 }
 
@@ -387,9 +388,10 @@ restack crew was stopped in`,
 // One crew restack of a task runs at a time, holding the task's restack lock,
 // since a clean restack lets go of the ledger lock while it pushes. Each first
 // finishes a restack crew was stopped in (finishCutShort). With --tick, that's
-// all it does: crew tick runs it for every task in flight with an open
-// restack, paused or not, whether its worker is busy or not, and whether or
-// not a restack is still due.
+// all it does, besides counting a tick while a refused push holds the restack
+// up (countRefusedTick): crew tick runs it for every task in flight with an
+// open restack or a refused push, paused or not, whether its worker is busy
+// or not.
 func cmdRestack(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
@@ -441,7 +443,7 @@ func cmdRestack(c *Crew, args []string) error {
 		c.unlock()
 	}
 	if tick {
-		return nil
+		return c.countRefusedTick(p, idx, t)
 	}
 	parent, stacked := idx.parentOf(t)
 	if !stacked && !idx.prOffBase(t) {
@@ -627,9 +629,11 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
 	}
 	then, retargetTo := r.afterPush(t, retarget)
-	// Nothing for a session to face means crew made the restack itself.
-	faces, err := c.cleanRestack(p, t, r, retargetTo)
-	if err != nil || faces == "" {
+	var faces string
+	if run, refused := idx.refusedRestack(t, repo); refused && run.ticks >= refusedPushTicks {
+		faces = fmt.Sprintf("crew tried this restack itself, and git refused its push each time, for %d ticks. The last time, it said:\n\n%s\n\nYour branch is where it was. Find out why git refuses the push and settle it, then restack as below.", run.ticks, blockquote(run.said))
+	} else if faces, err = c.cleanRestack(p, t, r, retargetTo); err != nil || faces == "" {
+		// Nothing for a session to face means crew made the restack itself.
 		return err
 	}
 	return c.startRestack(p, t, start, faces+" Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
