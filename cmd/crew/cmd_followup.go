@@ -370,9 +370,9 @@ restack crew was stopped in`,
 	})
 }
 
-// crew restack TASK [--again]: rebases a task's branch after its parent moved
-// or merged, or points its PR at the task's base when GitHub has it targeting
-// another branch, or both. crew does a rebase itself when nothing needs
+// crew restack TASK [--again | --tick]: rebases a task's branch after its
+// parent moved or merged, or points its PR at the task's base when GitHub has
+// it targeting another branch, or both. crew does a rebase itself when nothing needs
 // judgment (cleanRestack), and otherwise has a fresh worker (startRestack) do
 // the rebase, the push and any retarget. Either records a new base only once
 // the push has succeeded, so a failed restack still shows as one that's needed.

@@ -51,22 +51,32 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if err != nil {
 		return "", fail("can't restack %s: can't record the restack: %v", t.ID(), err)
 	}
-	// toSession ends the restack with no push, the branch back where it was,
-	// and gives a session what it faces.
+	// toSession and refuse end the restack with no push, the branch back where
+	// it was: toSession gives a session what it faces, and refuse fails with
+	// err.
 	toSession := func(why string) (string, error) {
 		if err := c.endRestack(p, t, push, false); err != nil {
 			return "", err
 		}
 		return why, nil
 	}
+	refuse := func(err error) (string, error) {
+		if ended := c.endRestack(p, t, push, false); ended != nil {
+			return "", ended
+		}
+		return "", err
+	}
+	// back checks the branch out again, where it was.
+	back := func() bool { return switchTo(wt, ref, tip, r.branch) }
 	// The rebase runs on a detached HEAD, and the branch moves only once origin
 	// has the result. A restack cut short at any point, the process killed
 	// included, leaves the branch where it was, so the restack is still due.
 	if !switchTo(wt, "", tip, "--detach") {
-		return "", fail("can't restack %s: git switch --detach failed in %s", t.ID(), wt)
+		if !back() {
+			return "", fail("can't restack %s: git switch --detach failed in %s, and crew couldn't check the branch out again: read git status there", t.ID(), wt)
+		}
+		return refuse(fail("can't restack %s: git switch --detach failed in %s", t.ID(), wt))
 	}
-	// back checks the branch out again, where it was.
-	back := func() bool { return switchTo(wt, ref, tip, r.branch) }
 	// No other branch moves with this one, and no commit is squashed, whatever
 	// the user's git config says.
 	var out bytes.Buffer
@@ -87,8 +97,10 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	}
 	rebased, err := git(wt, "rev-parse", "HEAD")
 	if err != nil {
-		back()
-		return "", fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase", t.ID(), wt)
+		if !back() {
+			return "", fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase, and crew couldn't check the branch out again: read git status there", t.ID(), wt)
+		}
+		return refuse(fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase", t.ID(), wt))
 	}
 	// A rebase drops merge commits, and with them any change made in a merge
 	// alone. crew pushes only a rebase that kept the branch's work as it was,
@@ -98,7 +110,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 			return "", fail("crew's rebase of %s changed its work, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)
 		}
 		if err != nil {
-			return "", fail("can't restack %s: %v", t.ID(), err)
+			return refuse(fail("can't restack %s: %v", t.ID(), err))
 		}
 		return toSession("crew tried this restack itself, and the rebase changed your branch's work: a change made only in a merge commit, say, which a rebase drops. Your branch is where it was. Restack so that it keeps every change it makes.")
 	}
