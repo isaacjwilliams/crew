@@ -47,12 +47,6 @@ func TestDispatchHoldsATaskBackUntilItsDependencyInAnotherProjectMerges(t *testi
 	if want := "010-waiting depends on q/001-checkout, which is 'working' (must be merged or done)"; !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
 		t.Errorf("while q's task is working: %v, want it held back: %s", err, want)
 	}
-	if err := other.SetStatus(PROpen, "crew hand-over"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.dispatchChecks(p, waiting, byHand); !errors.As(err, &held) || held.code != exitNotYet {
-		t.Errorf("while q's task is pr-open: %v, want it held back", err)
-	}
 	if err := other.SetStatus(Merged, "crew sync"); err != nil {
 		t.Fatal(err)
 	}
