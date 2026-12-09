@@ -111,9 +111,13 @@ func checkNoResult(ctx context.Context, newAgent func() Agent, dir string) error
 }
 
 // Contract: agent/A3
+// The first call says more than the resumed one, so a usage of the resumed
+// call alone would be less than the first call's.
 func checkResume(ctx context.Context, newAgent func() Agent, dir string) error {
 	a := newAgent()
-	r, err := begin(a, dir, "", answerSchema, remember("PELICAN"), returns(`{"answer":"ok"}`))
+	r, err := begin(a, dir, "", answerSchema,
+		say("This sentence is here to give the first call more to say than the resumed one has."),
+		remember("PELICAN"), returns(`{"answer":"ok"}`))
 	if err != nil {
 		return err
 	}
@@ -132,7 +136,7 @@ func checkResume(ctx context.Context, newAgent func() Agent, dir string) error {
 	if err != nil {
 		return err
 	}
-	if resumed.Usage.Dollars <= first.Usage.Dollars {
+	if resumed.Usage.Output < first.Usage.Output || resumed.Usage.Dollars <= first.Usage.Dollars {
 		return fmt.Errorf("the resumed call's usage, %+v, doesn't count the first call's, %+v", resumed.Usage, first.Usage)
 	}
 	return nil
