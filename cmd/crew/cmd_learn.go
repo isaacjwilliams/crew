@@ -90,12 +90,8 @@ func cmdLearned(c *Crew, args []string) error {
 		return fail("%v", err)
 	}
 	items := learnItems(records)
-	i := slices.IndexFunc(items, func(i Item) bool { return i.ID == id })
-	if i < 0 {
-		return fail("%s has no item %s still to learn (crew show %s lists them)", t.ID(), id, t.ID())
-	}
-	if !items[i].Open() {
-		return fail("%s is already settled, on %s", id, items[i].Settled()[0].At.Local().Format(logTime))
+	if err := openItemRefusal(t, items, id); err != nil {
+		return err
 	}
 	r := newRecord("crew learned", records)
 	r.Payload = &Learned{Item: id, Answer: answer}
@@ -104,6 +100,19 @@ func cmdLearned(c *Crew, args []string) error {
 	}
 	c.commit("learned " + t.ID())
 	fmt.Printf("settled %s; %d item(s) still open\n", id, openItems(items)-1)
+	return nil
+}
+
+// openItemRefusal says why id isn't one of t's items still open: t has no such
+// item, or it's settled already. It's nil for an open item.
+func openItemRefusal(t Task, items []Item, id string) error {
+	i := slices.IndexFunc(items, func(i Item) bool { return i.ID == id })
+	if i < 0 {
+		return fail("%s has no item %s still to learn (crew show %s lists them)", t.ID(), id, t.ID())
+	}
+	if !items[i].Open() {
+		return fail("%s is already settled, on %s", id, items[i].Settled()[0].At.Local().Format(logTime))
+	}
 	return nil
 }
 

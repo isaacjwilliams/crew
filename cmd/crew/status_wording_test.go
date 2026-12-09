@@ -129,6 +129,10 @@ goal 002-bad-cap |  | max_in_flight?
 220-learning |  | ⌕
 221-spike |  |
 222-spike-done |  | to read
+223-spike-answers |  | to read
+224-spike-scans |  |
+225-spike-unread |  | item?
+226-records-unread |  | questions? to learn?
 230-by-hand |  | dispatch
 231-bad-go-ahead |  | go_ahead? dispatch
 232-go-ahead-lost |  | dispatch

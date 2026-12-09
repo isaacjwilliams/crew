@@ -4,6 +4,7 @@ package main
 // and crew hand-over.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,22 +23,23 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   10,
-		usage:   `crew new "<title>" [--kind KIND] [--informs TASK] [--fixes TASK] [--branch NAME] [--on TASK] [--goal GOAL] [--project P]`,
+		usage:   `crew new "<title>" [--kind KIND] [--informs TASK --answers ITEM] [--fixes TASK] [--branch NAME] [--on TASK] [--goal GOAL] [--project P]`,
 		text: `Create a draft task; prints its path. KIND is build
 (the default); fix, for a defect live in production;
 refine, for any other change to existing work; or
 spike, which tries a path and reports instead of
 making a PR. --informs ties a spike to the draft
-TASK whose question it answers; --fixes ties a fix
-to the merged TASK that introduced the defect, or
-unknown.
+TASK it informs, and --answers to the item still
+to learn, ITEM, that it answers (crew show TASK
+lists them); --fixes ties a fix to the merged TASK
+that introduced the defect, or unknown.
 NAME is the branch without BRANCH_PREFIX (default:
 from title). --on stacks it on TASK's unmerged
 branch; --goal makes it one of GOAL's tasks`,
 	})
 }
 
-// crew new "<title>" [--kind KIND] [--informs TASK] [--fixes TASK] [--branch NAME] [--on TASK] [--goal GOAL] [--project P]
+// crew new "<title>" [--kind KIND] [--informs TASK --answers ITEM] [--fixes TASK] [--branch NAME] [--on TASK] [--goal GOAL] [--project P]
 func cmdNew(c *Crew, args []string) error {
 	_, err := c.newTask(args, true)
 	return err
@@ -45,10 +47,10 @@ func cmdNew(c *Crew, args []string) error {
 
 // newTask makes a draft task, prints its path when show is set, and returns it.
 func (c *Crew) newTask(args []string, show bool) (Task, error) {
-	const use = `crew new "<title>" [--kind KIND] [--informs TASK] [--fixes TASK] [--branch NAME] [--on TASK] [--goal GOAL] [--project P]`
-	var proj, name, on, goal, kindArg, informs, fixes string
+	const use = `crew new "<title>" [--kind KIND] [--informs TASK --answers ITEM] [--fixes TASK] [--branch NAME] [--on TASK] [--goal GOAL] [--project P]`
+	var proj, name, on, goal, kindArg, informs, answers, fixes string
 	title, err := parseText(args, map[string]*string{"--project": &proj, "--branch": &name, "--on": &on, "--goal": &goal,
-		"--kind": &kindArg, "--informs": &informs, "--fixes": &fixes}, use)
+		"--kind": &kindArg, "--informs": &informs, "--answers": &answers, "--fixes": &fixes}, use)
 	if err != nil {
 		return Task{}, err
 	}
@@ -68,6 +70,14 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 		if value != "" && key != rules.link {
 			return Task{}, fail("a %s task doesn't take --%s", kind, key)
 		}
+	}
+	// --answers on its own: whether the draft has the item, open, is checked
+	// once the draft is found, under the lock.
+	switch {
+	case answers != "" && rules.linkTo != Draft:
+		return Task{}, fail("a %s task doesn't take --answers", kind)
+	case answers != "" && links[rules.link] == "":
+		return Task{}, fail("--answers names an item still to learn of the draft the spike informs: name the draft with --%s", rules.link)
 	}
 	if name != "" && (!branchName.MatchString(name) || len(name) > 40) {
 		return Task{}, fail("--branch '%s': use a few lowercase words joined by hyphens, at most 40 characters, without the prefix (e.g. fix-invoice-rounding)", name)
@@ -117,6 +127,16 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 			return Task{}, err
 		}
 	}
+	// A task that informs a draft answers one of its items still to learn. The
+	// SpikeOpened record that says which joins the draft's records.
+	var draft Task
+	var draftRecords []Record
+	if rules.linkTo == Draft && link != "" {
+		draft = Task{Doc{filepath.Join(p.Dir, "tasks", link+".md")}}
+		if draftRecords, err = itemToAnswer(kind, draft, answers); err != nil {
+			return Task{}, err
+		}
+	}
 
 	n := c.nextNumber("tasks", proj)
 	s := name
@@ -146,6 +166,16 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 		t.Set(rules.link, link)
 		msg += ", " + rules.link + " " + link
 	}
+	if answers != "" {
+		r := newRecord("crew new", draftRecords)
+		r.Payload = &SpikeOpened{Item: answers, Spike: id}
+		if err := draft.AddRecords(r); err != nil {
+			// A spike without its record would read as one opened before crew
+			// kept the tie, so it goes too.
+			return Task{}, errors.Join(err, os.Remove(t.Path))
+		}
+		msg += " (item " + answers + ")"
+	}
 	if parent.Path != "" {
 		t.Set("depends_on", parent.ID())
 		msg += ", stacked on " + parent.ID()
@@ -160,6 +190,22 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 		fmt.Println(t.Path)
 	}
 	return t, nil
+}
+
+// itemToAnswer reads the records of the draft a new task of kind informs, and
+// checks that item, the draft's item still to learn that the task answers, is
+// named and open. It returns the records, which the task's SpikeOpened record
+// joins.
+func itemToAnswer(kind Kind, draft Task, item string) ([]Record, error) {
+	if item == "" {
+		return nil, fail("a %s that informs a draft answers one of its items still to learn: name it with --answers ITEM "+
+			"(crew show %s lists them, and crew to-learn %s \"<item>\" adds one)", kind, draft.ID(), draft.ID())
+	}
+	records, err := draft.Records()
+	if err != nil {
+		return nil, fail("can't read what %s still has to learn: %v", draft.ID(), err)
+	}
+	return records, openItemRefusal(draft, learnItems(records), item)
 }
 
 // resolveLink is what a task of a kind with rules r records as its link: the ID
@@ -296,7 +342,7 @@ func cmdReady(c *Crew, args []string) error {
 		return fail("can't read what %s still has to learn: %v", t.ID(), err)
 	}
 	if n := openItems(items); n > 0 {
-		return fail("%d item(s) still to learn are open: answer each, with a spike where it needs trying (crew new --kind spike --informs %s), then settle it with crew learned %s ITEM ANSWER", n, t.ID(), t.ID())
+		return fail("%d item(s) still to learn are open: answer each, with a spike where it needs trying (crew new --kind spike --informs %s --answers ITEM), then settle it with crew learned %s ITEM ANSWER", n, t.ID(), t.ID())
 	}
 	if rules.pr && !t.Risk().Valid() {
 		return fail("set its risk: crew set %s risk low|medium|high", t.ID())

@@ -30,3 +30,4 @@
 {"id":"a000001e","at":"2026-11-25T10:28:00Z","by":"crew catch-up","round":{"number":3,"pr":"7","conflict":{"base":"main","at":"def5678"}}}
 {"id":"a000001f","at":"2026-11-25T10:29:00Z","by":"crew ci-summary","ci_cause":{"head":"abc1234","branch_caused":false}}
 {"id":"a0000020","at":"2026-11-25T10:30:00Z","by":"crew migrate","ci_cause":{"head":"abc1234","branch_caused":true}}
+{"id":"a0000021","at":"2026-11-25T10:31:00Z","by":"crew new","spike_opened":{"item":"a0000001","spike":"042-try-cursor-paging"}}
