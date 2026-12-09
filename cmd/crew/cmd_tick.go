@@ -224,7 +224,7 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 		if c.step(nil, "restack", t.Path, "--tick") == 0 {
 			news.did(p.Name, "%s: the restack crew was stopped in is through", id)
 		}
-	} else if _, refused := idx.refusedRestack(t, p.Repo()); refused {
+	} else if _, refused := refusedRestack(t, p.Repo()); refused {
 		c.step(nil, "restack", t.Path, "--tick")
 	}
 	// Questions crew can't read count as none here: crew settle couldn't read

@@ -38,16 +38,13 @@ type refusedPush struct {
 func refusedPushes(records []Record) (run refusedPush, ok bool) {
 	from := map[string]string{} // each restack's From, by its ID
 	for _, r := range records {
-		switch {
+		switch e := r.RestackEnded(); {
 		case r.Restack() != nil:
 			from[r.ID] = r.Restack().From
-		case r.RestackEnded() != nil:
-			switch e := r.RestackEnded(); {
-			case e.Pushed:
-				run, ok = refusedPush{}, false
-			case e.Refused != "":
-				run.from, run.said, ok = from[e.Restack], e.Refused, true
-			}
+		case e != nil && e.Pushed:
+			run, ok = refusedPush{}, false
+		case e != nil && e.Refused != "":
+			run.from, run.said, ok = from[e.Restack], e.Refused, true
 		case r.RestackTick() != nil && ok:
 			run.ticks++
 		}
@@ -55,25 +52,26 @@ func refusedPushes(records []Record) (run refusedPush, ok bool) {
 	return run, ok
 }
 
-// refusedRestack is the run of refused pushes that holds up t's restack: one
-// whose restack is still due, with origin's branch still where the refusals
-// left it. Once it isn't there, a push went through, a session's say. Records
-// crew can't read hold no run.
-func (idx Branches) refusedRestack(t Task, repo string) (refusedPush, bool) {
+// refusedRestack is the run of refused pushes that holds up t's restack, if
+// the restack is still due: it holds while origin's branch is where the
+// refusals left it. Once it isn't there, a push went through, a session's
+// say. The caller checks the restack is still due. Records crew can't read
+// hold no run.
+func refusedRestack(t Task, repo string) (refusedPush, bool) {
 	records, _ := t.Records()
 	run, ok := refusedPushes(records)
 	if !ok {
 		return refusedPush{}, false
 	}
 	tip, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+t.Branch()+"^{commit}")
-	return run, tip == run.from && idx.restackReason(t, repo) != ""
+	return run, tip == run.from
 }
 
 // countRefusedTick records a tick that passed while a refused push holds up
 // t's restack, until crew sends a session the restack.
 func (c *Crew) countRefusedTick(p *Project, idx Branches, t Task) error {
 	repo := p.Repo()
-	if _, refused := idx.refusedRestack(t, repo); !refused || t.Get("restack_sent") == idx.restackTarget(t, repo) {
+	if _, refused := refusedRestack(t, repo); !refused || idx.restackReason(t, repo) == "" || t.Get("restack_sent") == idx.restackTarget(t, repo) {
 		return nil
 	}
 	if err := c.lock(); err != nil {

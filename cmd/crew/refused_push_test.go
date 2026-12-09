@@ -15,7 +15,7 @@ func refusedOnEveryPush(t *testing.T) (testCrew, Task) {
 	parentMoves[0].move(t, f)
 	gitHook(t, f.repo, "pre-push", "echo 'pre-push: the build is broken' >&2; exit 1")
 	f.tick(t)
-	if _, refused := f.branches("p").refusedRestack(task, f.repo); !refused {
+	if _, refused := refusedRestack(task, f.repo); !refused {
 		t.Fatal("the first tick's push wasn't refused")
 	}
 	return f, task

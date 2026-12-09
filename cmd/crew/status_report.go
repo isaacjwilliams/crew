@@ -358,7 +358,7 @@ func (c *Crew) readBranches(projects []string) branchReads {
 			b := branchRead{on: idx.placeOf(t)}
 			if repo != "" {
 				b.restack, b.retarget = idx.restackReason(t, repo), idx.retargetReason(t, repo)
-				if run, refused := idx.refusedRestack(t, repo); refused {
+				if run, refused := refusedRestack(t, repo); b.restack != "" && refused {
 					b.refused = refusal(run.said)
 				}
 			}

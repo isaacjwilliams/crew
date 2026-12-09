@@ -29,8 +29,13 @@ import (
 // (launchSession), and crew restack finishes a restack crew was stopped in
 // from it (finishCutShort).
 //
-// A restack cut short leaves the restack, or only the retarget, still due.
+// A restack cut short leaves the restack, or only the retarget, still due, and
+// one whose push git refuses goes to a session once it has been refused for
+// refusedPushTicks ticks.
 func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (faces string, err error) {
+	if run, refused := refusedRestack(t, p.Repo()); refused && run.ticks >= refusedPushTicks {
+		return fmt.Sprintf("crew tried this restack itself, and git refused its push each time, for %d ticks. The last time, it said:\n\n%s\n\nYour branch is where it was. Find out why git refuses the push and settle it, then restack as below.", run.ticks, blockquote(run.said)), nil
+	}
 	wt, ref := t.Worktree(), "refs/heads/"+r.branch
 	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != ref {
 		return fmt.Sprintf("Your worktree doesn't have your branch %s checked out, so crew didn't restack it itself. Read git status, and settle what's there without losing any work, before the restack below.", r.branch), nil
