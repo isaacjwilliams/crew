@@ -11,7 +11,7 @@ import "errors"
 // never lost and never made twice.
 //
 // It holds no rebased commit: once origin's branch holds Onto, origin has the
-// rebase, and its tip is the commit crew pushed.
+// rebase, and the branch here moves to origin's tip.
 type Restack struct {
 	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
 	Branch   string `json:"branch"`             // the task's branch
