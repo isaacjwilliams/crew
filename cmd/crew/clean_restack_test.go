@@ -737,6 +737,33 @@ func TestARestackGoesOnWhenAPostCheckoutHookFails(t *testing.T) {
 	}
 }
 
+// A clean restack git won't start, its switch to a detached HEAD failing,
+// leaves the branch where it was and ends the restack with no push, so
+// nothing waits on it.
+func TestACleanRestackGitWontStartEndsTheRestack(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentMoves[0].move(t, f)
+	// A post-checkout hook that checks the branch out again whenever HEAD is
+	// detached makes git switch --detach fail, and lets the switch back to
+	// the branch work.
+	gitHook(t, f.repo, "post-checkout", "git symbolic-ref -q HEAD >/dev/null || git symbolic-ref HEAD refs/heads/"+testBranch)
+	state := f.branchState(t)
+
+	err := f.restack()
+	if want := "can't restack " + testTask + ": git switch --detach failed in " + f.worktree(); err == nil || err.Error() != want {
+		t.Errorf("restack = %v, want %q", err, want)
+	}
+	if after := f.branchState(t); after != state {
+		t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, state)
+	}
+	if records, _ := task.Records(); len(items(records, kindRestack)) != 1 {
+		t.Errorf("%d restacks are recorded, want 1", len(items(records, kindRestack)))
+	} else if _, open := openRestack(records); open {
+		t.Error("the restack is still open")
+	}
+}
+
 // A retarget GitHub refuses after crew pushed the restack leaves the retarget
 // due, and crew makes it once GitHub takes it. That holds too when an earlier
 // restack session was sent the same retarget and never made it, and crew
@@ -1007,6 +1034,37 @@ func TestACleanRestackRecordsNothingForATaskThatChangedMeanwhile(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A clean restack records the retarget it made only while the task still has
+// the PR crew retargeted: a task given another PR meanwhile has that PR's
+// retarget still due.
+func TestACleanRestackRecordsNoRetargetOfAPRTheTaskNoLongerHas(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	_, base := parentMoves[1].move(t, f)
+	started, release := holdRetarget(t, f)
+	restacked := f.restackInBackground()
+	started()
+	other := f.another()
+	if err := other.lock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Set("pr", "https://github.com/o/r/pull/99"); err != nil {
+		t.Fatal(err)
+	}
+	other.unlock()
+
+	release()
+	if err := restacked(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if sent := task.Get("retarget_sent"); sent != "" {
+		t.Errorf("retarget_sent is %s, want none", sent)
+	}
+	if why, want := f.branches("p").retargetReason(task, f.repo), "PR targets "+parentBranch+", not "+base; why != want {
+		t.Errorf("after the restack crew says %q, want %q", why, want)
 	}
 }
 
