@@ -118,13 +118,22 @@ func whatGitSaid(out string, err error) string {
 }
 
 // refusal is the line of what git push said that says why it was refused: the
-// first that isn't git's "To <remote>". A pre-push hook's own words come
-// first, and git's "error: failed to push" last.
+// last before git's own "error: failed to push", where a hook ends with its
+// verdict and git names the ref it rejected, and why. It passes over git's
+// "To <remote>" and "hint:" lines.
 func refusal(said string) string {
+	why := ""
 	for l := range strings.SplitSeq(said, "\n") {
-		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "To ") {
-			return l
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "error: failed to push") && why != "" {
+			break
+		}
+		if l != "" && !strings.HasPrefix(l, "To ") && !strings.HasPrefix(l, "hint:") {
+			why = l
 		}
 	}
-	return "git push said nothing"
+	if why == "" {
+		return "git push said nothing"
+	}
+	return why
 }

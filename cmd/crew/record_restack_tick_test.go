@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+)
 
 // A run of refusals counts the ticks since the first refusal after a push
 // last went through: crew's, or one a refusal from another commit shows. A
@@ -45,14 +50,33 @@ func TestRefusedPushesCountTicksFromTheFirstRefusalSinceAPushWentThrough(t *test
 	check("at a refusal from a commit someone else pushed", refusedPush{from: "H", said: "hook said no from H"}, true)
 }
 
-func TestRefusalIsTheFirstLineThatSaysWhy(t *testing.T) {
+// What crew status shows of a refused push is the last line before git's own
+// "error: failed to push": a hook's verdict, after any lines it printed on
+// the way, or the ref git rejected and why.
+func TestRefusalIsTheLineBeforeGitGivesUp(t *testing.T) {
 	for said, want := range map[string]string{
-		"pre-push: no rebased pushes\nerror: failed to push some refs to 'origin'":                   "pre-push: no rebased pushes",
-		"To github.com:o/r.git\n ! [rejected]  b -> b (stale info)\nerror: failed to push some refs": "! [rejected]  b -> b (stale info)",
+		"pre-push: running the tests\nok 1\nFAIL: the build is broken\nerror: failed to push some refs to 'origin'":     "FAIL: the build is broken",
+		"To github.com:o/r.git\n ! [rejected]  b -> b (stale info)\nerror: failed to push some refs\nhint: fetch first": "! [rejected]  b -> b (stale info)",
+		"error: failed to push some refs to 'origin'":                                                                   "error: failed to push some refs to 'origin'",
 		"\n": "git push said nothing",
 	} {
 		if got := refusal(said); got != want {
 			t.Errorf("refusal(%q) = %q; want %q", said, got, want)
 		}
+	}
+}
+
+// A refused push keeps git's last 30 lines, or crew's own reason when git
+// said nothing.
+func TestWhatGitSaidKeepsItsLast30Lines(t *testing.T) {
+	var lines []string
+	for n := 1; n <= 40; n++ {
+		lines = append(lines, fmt.Sprintf("line %d", n))
+	}
+	if got, want := whatGitSaid(strings.Join(lines, "\n")+"\n", errors.New("exit status 1")), strings.Join(lines[10:], "\n"); got != want {
+		t.Errorf("whatGitSaid of 40 lines gave\n%s\nwant the last 30:\n%s", got, want)
+	}
+	if got := whatGitSaid("\n", errors.New("exit status 1")); got != "exit status 1" {
+		t.Errorf("whatGitSaid of no output = %q; want crew's own reason, %q", got, "exit status 1")
 	}
 }
