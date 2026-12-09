@@ -1,6 +1,8 @@
 package agenttest_test
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -181,6 +183,33 @@ func TestHoldsUntilItsGroupEnds(t *testing.T) {
 		if _, ok := e.(agent.TurnEnded); ok {
 			t.Errorf("the call ended its turn: %+v", events)
 		}
+	}
+}
+
+func TestReadStopsBeforeAHalfWrittenLine(t *testing.T) {
+	f := agenttest.New()
+	spec, call := start(t, f)
+	finish(t, f, spec, call)
+	whole, err := os.ReadFile(spec.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstLine := bytes.IndexByte(whole, '\n') + 1
+	cut := firstLine + (len(whole)-firstLine)/2
+	output := filepath.Join(t.TempDir(), "call.out")
+	if err := os.WriteFile(output, whole[:cut], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	events, next, err := f.Read(output, 0)
+	if err != nil || len(events) != 1 || next != int64(firstLine) {
+		t.Fatalf("reading a line and a half gave %+v and %d (%v), not one event and %d", events, next, err, firstLine)
+	}
+	if err := os.WriteFile(output, whole, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	events, next, err = f.Read(output, next)
+	if err != nil || len(events) != 1 || next != int64(len(whole)) {
+		t.Errorf("reading on once the line was whole gave %+v and %d (%v), not one event and %d", events, next, err, len(whole))
 	}
 }
 
