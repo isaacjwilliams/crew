@@ -12,8 +12,8 @@
      user because it already failed at the fork point goes under "Already on <base branch>", not
      "Left for you".
 
-     crew's passSummary (cmd/crew/pass_summary.go) writes this summary from the same records:
-     change it with these rules.
+     crew's passSummary (cmd/crew/pass_summary.go) makes the same summary from the same records,
+     though nothing calls it yet: change it with these rules.
 
      <N> counts every review in this pass, including one whose reviewers failed. When the record
      has a "Summary posted" line before this pass's reviews, open instead of the line below with
