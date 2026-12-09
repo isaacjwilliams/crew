@@ -101,7 +101,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		err = t.writeLines(movedBaseSHA(t, setKey(ls, "base", r.newBase), r.onto))
 	}
 	if err != nil {
-		return "", fail("pushed %s's restack onto %s, but couldn't record its base (%v). Once the task file can be written, record it with crew set %s base %s and crew set %s base_sha %s", t.ID(), cut(r.onto, 12), err, t.ID(), r.newBase, t.ID(), r.onto)
+		return "", fail("pushed %s's restack onto %s, but couldn't record its base (%v). Once the task file can be written, record it with crew set %s base %s, crew set %s base_sha %s and crew set %s earlier_base_shas %s", t.ID(), cut(r.onto, 12), err, t.ID(), r.newBase, t.ID(), r.onto, t.ID(), earlierBaseSHAs(t))
 	}
 	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", r.reason, r.newBase, cut(r.onto, 12))
 	if retargetTo != "" && t.PR() != "" {

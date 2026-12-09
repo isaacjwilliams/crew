@@ -651,13 +651,15 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 
 // A clean restack that pushed but can't write the task file says so, with
 // what to record. After a squash merge, the base and its cut have to move
-// together: once they're recorded, the task is on its base and nothing is due.
+// together, and the old cut stays in earlier_base_shas for the evidence
+// (workIn): once they're recorded, the task is on its base and nothing is due.
 func TestACleanRestackThatCantRecordItsBaseSaysSo(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes wherever it likes")
 	}
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
+	oldBaseSHA := task.Get("base_sha")
 	onto, base := parentMoves[1].move(t, f)
 	tasks := filepath.Dir(task.Path)
 	t.Cleanup(func() { os.Chmod(tasks, 0o755) })
@@ -665,7 +667,7 @@ func TestACleanRestackThatCantRecordItsBaseSaysSo(t *testing.T) {
 
 	err := f.restack()
 	want := "pushed " + testTask + "'s restack onto " + cut(onto, 12) + ", but couldn't record its base ("
-	record := "record it with crew set " + testTask + " base " + base + " and crew set " + testTask + " base_sha " + onto
+	record := "record it with crew set " + testTask + " base " + base + ", crew set " + testTask + " base_sha " + onto + " and crew set " + testTask + " earlier_base_shas " + oldBaseSHA
 	if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), record) {
 		t.Fatalf("restack that can't write the task file = %v, want it to say %q and end %q", err, want, record)
 	}
@@ -677,7 +679,7 @@ func TestACleanRestackThatCantRecordItsBaseSaysSo(t *testing.T) {
 	}
 
 	os.Chmod(tasks, 0o755)
-	for _, kv := range [][]string{{"base", base}, {"base_sha", onto}} {
+	for _, kv := range [][]string{{"base", base}, {"base_sha", onto}, {"earlier_base_shas", oldBaseSHA}} {
 		if err := cmdSet(f.Crew, append([]string{testTask}, kv...)); err != nil {
 			t.Fatalf("crew set %s: %v", kv[0], err)
 		}
