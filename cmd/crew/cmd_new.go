@@ -449,8 +449,8 @@ func cmdCheckBase(c *Crew, args []string) error {
 // the task belongs (refuseOffBase), and the automated review read the branch's
 // own commits as they are now (staleReview). It reads the branch and the PR
 // first, before crew hand-over takes the lock, so a slow network doesn't hold
-// up other crew commands. Once nothing refuses, it writes the PR body, with the
-// Evidence list the user reads (writePRBody).
+// up other crew commands. Once nothing refuses, it writes the PR body
+// (writePRBody).
 func handOverPR(c *Crew, t Task) (func() error, error) {
 	p, err := c.loadProject(t.Project())
 	if err != nil {
@@ -539,9 +539,10 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 }
 
 // writePRBody writes the task's whole PR body to its PR (prBody): the body its
-// worker recorded with crew pr-body, and the Evidence list from the evidence
-// records, so the list always matches them. Each hand-over writes it again,
-// so the list follows the newest records. It's the last of the checks, under
+// worker recorded with crew pr-body, and, unless the project follows its repo's
+// own PR conventions, the Evidence list from the evidence records, so the list
+// always matches them. Each hand-over writes it again, so the list follows the
+// newest records. It's the last of the checks, under
 // the lock, so the body is written from the records the checks read, and so a
 // failed write refuses the hand-over and leaves it to try again.
 func writePRBody(p *Project, t Task) error {
