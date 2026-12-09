@@ -350,7 +350,7 @@ func (c *call) toolCall(tool, input string) string {
 func (c *call) commandStarted(s started) {
 	c.pids[s.id] = s.pid
 	if c.abandoned[s.id] {
-		syscall.Kill(s.pid, syscall.SIGKILL)
+		kill(s.pid)
 	}
 }
 
@@ -371,7 +371,7 @@ func (c *call) stopForeground() {
 		return
 	}
 	if pid, ok := c.pids[c.foreground]; ok {
-		syscall.Kill(pid, syscall.SIGKILL)
+		kill(pid)
 	} else {
 		c.abandoned[c.foreground] = true
 	}
@@ -426,12 +426,22 @@ func (c *call) write(e agent.Event) {
 	}
 }
 
+// kill ends a command and every process it started. Until the command has made
+// its process group it has started nothing, so killing its pid is enough; once
+// it has, the group, under the same pid, holds the rest.
+func kill(pid int) {
+	syscall.Kill(pid, syscall.SIGKILL)
+	syscall.Kill(-pid, syscall.SIGKILL)
+}
+
 // bodyScript is the call's body: the process that runs the call's commands, in
 // the call's group. It reads a command a line, with its ID first, runs each in
-// the background, and says when each has started, with its pid, and ended, with
-// its status. Once its input closes, it exits when its commands have.
+// the background, in a process group of its own, and says when each has
+// started, with its pid, and ended, with its status. Once its input closes, it
+// exits when its commands have. perl makes the process group: sh has no way to
+// make one that works on Linux and a Mac.
 const bodyScript = `while read -r id cmd; do
-	(sh -c "$cmd" </dev/null >/dev/null 2>&1 & echo "started $id $!"; wait $!; echo "ended $id $?") &
+	(perl -e 'setpgrp; exec @ARGV' sh -c "$cmd" </dev/null >/dev/null 2>&1 & echo "started $id $!"; wait $!; echo "ended $id $?") &
 done
 wait
 `

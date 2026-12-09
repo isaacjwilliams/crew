@@ -44,7 +44,7 @@ var Contract = []Check{
 	check("a resumed call carries on its session", checkResume),
 	check("a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
 	check("a message sent into a running call is taken in", checkTaken),
-	check("an interrupt ends the turn, and a call resuming the session carries on from it", checkInterrupt),
+	check("an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt),
 	check("a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
 	check("a call exits only once its background work is done", checkBackground),
 	check("ending a call's group leaves nothing it started running", checkGroup),
@@ -220,12 +220,16 @@ func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
 // Contract: agent/A6
 func checkInterrupt(ctx context.Context, newAgent func() Agent, dir string) error {
 	a := newAgent()
-	r, err := begin(a, dir, "", answerSchema, remember("OTTER"), foreground("./hold 60"), returns(`{"answer":"ok"}`))
+	// The command is a list, so hold runs as a child of the shell that runs
+	// the command: the interrupt has to end more than the process it started.
+	r, err := begin(a, dir, "", answerSchema, remember("OTTER"),
+		foreground("./hold 60 interrupted.pid && echo held"), returns(`{"answer":"ok"}`))
 	if err != nil {
 		return err
 	}
 	defer r.end()
-	if _, err := next[ToolCall](ctx, r); err != nil {
+	pid, err := waitForPid(ctx, filepath.Join(dir, "interrupted.pid"))
+	if err != nil {
 		return err
 	}
 	if err := r.call.Interrupt(); err != nil {
@@ -237,6 +241,9 @@ func checkInterrupt(ctx context.Context, newAgent func() Agent, dir string) erro
 	}
 	if !errors.Is(ret.Err, ErrInterrupted) {
 		return fmt.Errorf("the interrupted turn returned %s, with the error %v", ret.Result, ret.Err)
+	}
+	if len(stillAlive([]int{pid})) > 0 {
+		return errors.New("the interrupt left the command it ended running")
 	}
 	if err := r.finish(ctx); err != nil {
 		return err
@@ -313,20 +320,8 @@ func checkGroup(ctx context.Context, newAgent func() Agent, dir string) error {
 	if len(left) > 0 {
 		return fmt.Errorf("ending the group left %v running", left)
 	}
-	// A process just ended may take a moment to be gone.
-	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(poll) {
-		var running []int
-		for _, pid := range pids {
-			if alive(pid) {
-				running = append(running, pid)
-			}
-		}
-		if len(running) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("ending the group left %v of the commands %v running", running, pids)
-		}
+	if running := stillAlive(pids); len(running) > 0 {
+		return fmt.Errorf("ending the group left %v of the commands %v running", running, pids)
 	}
 	wait(ctx, r.call) // the call was ended, so it exits with an error
 	if err := ctx.Err(); err != nil {
@@ -582,9 +577,17 @@ func waitForPid(ctx context.Context, file string) (int, error) {
 	}
 }
 
-// alive says whether a process is still running.
-func alive(pid int) bool {
-	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+// stillAlive is which of pids are still running once they've had a moment to
+// go: a process just ended may take that long to be gone.
+func stillAlive(pids []int) []int {
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(poll) {
+		running := slices.DeleteFunc(slices.Clone(pids), func(pid int) bool {
+			return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+		})
+		if len(running) == 0 || time.Now().After(deadline) {
+			return running
+		}
+	}
 }
 
 // The checks' prompts are steps, one a line, each in one of the forms below. A
