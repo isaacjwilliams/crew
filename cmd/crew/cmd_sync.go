@@ -138,7 +138,7 @@ func cmdSync(c *Crew, args []string) error {
 				fetch()
 				// A restack crew is making, or was stopped in, records base_sha
 				// itself once origin has it, and only while base_sha is the one
-				// it started from.
+				// it started from (finishRestack).
 				if !t.restacking() {
 					if moved, err := noteBaseSHA(t, parent, p.Repo()); err != nil {
 						warn("%s: can't record base_sha: %v", t.ID(), err)

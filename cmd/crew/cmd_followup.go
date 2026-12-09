@@ -436,6 +436,8 @@ func cmdRestack(c *Crew, args []string) error {
 		if err := c.finishCutShort(p, t, push.Record); err != nil {
 			return err
 		}
+		// It returns holding the ledger lock. What follows takes it once it
+		// has made the worktree, which runs without it.
 		c.unlock()
 	}
 	if tick {

@@ -153,8 +153,9 @@ func (c *Crew) step(errs *strings.Builder, args ...string) int {
 	return runStep(errs, args...)
 }
 
-// runStep is step's run of the crew binary. A test that runs a tick as it
-// runs swaps it for one that runs the command in the test's own process.
+// runStep is step's run of the crew binary. A test that runs crew tick as it
+// runs, its steps and all, swaps it for one that runs each step in the test's
+// own process (testCrew.tick), since a Go test has no crew binary to run.
 var runStep = func(errs *strings.Builder, args ...string) int {
 	exe, err := os.Executable()
 	if err != nil {
