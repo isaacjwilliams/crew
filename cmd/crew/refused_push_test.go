@@ -163,6 +163,58 @@ func TestARefusedPushsSessionWaitsForABusyWorker(t *testing.T) {
 	f.wantSessions(t, "once the worker is free", 1)
 }
 
+// crew lets go of the ledger lock while it pushes, so a task abandoned, or a
+// project paused, while git refuses the 10th tick's push gets no session.
+func TestARefusedPushStartsNoSessionForWhatChangedDuringThePush(t *testing.T) {
+	for _, c := range []struct {
+		name, status, want string
+		change             func(t *testing.T, f testCrew, task Task)
+	}{
+		{"the task abandoned", "abandoned",
+			"git refused " + testTask + "'s restack push again, but the task changed meanwhile, so no session gets the restack",
+			func(t *testing.T, f testCrew, task Task) {
+				if err := task.SetStatus(Abandoned, "crew abandon"); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{"the project paused", "pr-open",
+			"p is paused; 'crew resume --project p' lets its work go on",
+			func(t *testing.T, f testCrew, task Task) {
+				writeFile(t, f.Crew, "by: crew pause\n", "projects", "p", "paused")
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task := refusedOnEveryPush(t)
+			for range 9 {
+				f.tick(t)
+			}
+			if err := cmdRestack(f.Crew, []string{testTask, "--tick"}); err != nil {
+				t.Fatalf("counting the 10th tick: %v", err)
+			}
+			f.unlock()
+			hold, started, release := shellHold(t, "crew never pushed")
+			gitHook(t, f.repo, "pre-push", hold+"; echo 'pre-push: the build is broken' >&2; exit 1")
+			restacked := f.restackInBackground()
+			started()
+			other := f.another()
+			if err := other.lock(); err != nil {
+				t.Fatal(err)
+			}
+			c.change(t, f, task)
+			other.unlock()
+
+			release()
+			if err := restacked(); err == nil || err.Error() != c.want {
+				t.Errorf("the restack = %v, want %q", err, c.want)
+			}
+			f.wantSessions(t, "after the push", 0)
+			if st := task.Status(); string(st) != c.status {
+				t.Errorf("the task is %s, want %s", st, c.status)
+			}
+		})
+	}
+}
+
 // crew tries the push once more before a session gets the restack: when git
 // takes it on the 10th tick, crew makes the restack itself.
 func TestARefusedPushThatGoesThroughOnTheTenthTickNeedsNoSession(t *testing.T) {

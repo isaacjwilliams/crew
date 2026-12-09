@@ -133,6 +133,15 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		if err := c.endRestack(p, t, push, RestackEnded{Refused: whatGitSaid(said.String(), err)}); err != nil { // takes the lock back
 			warn("%v", err)
 		} else if run, refused := refusedRestack(t, p.Repo()); refused && run.ticks >= refusedPushTicks {
+			// sendRebase checked the task and the project before crew let go
+			// of the lock for the push: check them again before a session
+			// gets the restack.
+			if ls, err := t.read(); err != nil || !push.Restack().taskAsFound(ls) {
+				return "", fail("git refused %s's restack push again, but the task changed meanwhile, so no session gets the restack", t.ID())
+			}
+			if err := refuseIfPaused(p); err != nil {
+				return "", err
+			}
 			return run.faces(), nil
 		}
 		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), err)
