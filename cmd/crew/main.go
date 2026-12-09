@@ -152,7 +152,8 @@ func parseArgs(args []string, values map[string]*string, switches map[string]*bo
 // words are free: they're written down, or go to claude (crew lead). So unlike
 // parseArgs, it returns every other argument unchanged and in order, one that
 // starts with "--" too. project is "" when there's no --project, and the last
-// one's when there are several.
+// one's when there are several. The word "--project" is reserved, even inside
+// the text a command writes down.
 func takeProject(args []string) (project string, rest []string, err error) {
 	for {
 		i := slices.Index(args, "--project")

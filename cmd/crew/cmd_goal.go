@@ -82,7 +82,7 @@ func cmdGoal(c *Crew, args []string) error {
 	switch sub {
 	case "new":
 		return c.goalNew(args)
-	case "note":
+	case "note": // its own case: it takes --project, which picks where the goal is looked up
 		return c.goalNote(args)
 	case "start", "cap", "followup", "done", "abandon", "path":
 		if len(args) == 0 {
@@ -239,11 +239,11 @@ func (c *Crew) goalNote(args []string) error {
 	if len(args) == 0 {
 		return usage(use)
 	}
-	f, err := c.resolveInProject("goals", args[0], project)
+	g, err := c.resolveGoalIn(args[0], project)
 	if err != nil {
 		return err
 	}
-	g, text := Goal{Doc{f}}, strings.Join(args[1:], " ")
+	text := strings.Join(args[1:], " ")
 	if text == "" {
 		return usage(use)
 	}

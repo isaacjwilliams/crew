@@ -312,7 +312,18 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
 
+// resolveTaskIn is resolveTask for a command that was given --project.
+func (c *Crew) resolveTaskIn(arg, project string) (Task, error) {
+	f, err := c.resolveInProject("tasks", arg, project)
+	return Task{Doc{f}}, err
+}
+
 func (c *Crew) resolveGoal(arg string) (Goal, error) {
-	f, err := c.resolve("goals", arg)
+	return c.resolveGoalIn(arg, "")
+}
+
+// resolveGoalIn is resolveGoal for a command that was given --project.
+func (c *Crew) resolveGoalIn(arg, project string) (Goal, error) {
+	f, err := c.resolveInProject("goals", arg, project)
 	return Goal{Doc{f}}, err
 }

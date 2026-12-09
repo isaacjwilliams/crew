@@ -604,11 +604,10 @@ func cmdReply(c *Crew, args []string) error {
 	if len(args) == 0 {
 		return usage(use)
 	}
-	f, err := c.resolveInProject("tasks", args[0], project)
+	t, err := c.resolveTaskIn(args[0], project)
 	if err != nil {
 		return err
 	}
-	t := Task{Doc{f}}
 	if len(args) < 2 || args[1] == "" {
 		return fail("comment id required")
 	}

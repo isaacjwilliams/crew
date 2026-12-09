@@ -617,11 +617,10 @@ func cmdLog(c *Crew, args []string) error {
 	if len(args) == 0 {
 		return usage(use)
 	}
-	f, err := c.resolveInProject("tasks", args[0], project)
+	t, err := c.resolveTaskIn(args[0], project)
 	if err != nil {
 		return err
 	}
-	t := Task{Doc{f}}
 	msg := strings.Join(args[1:], " ")
 	if msg == "" {
 		return fail("message required")
@@ -657,7 +656,8 @@ hook JSON on stdin (always exits 0)`,
 
 // crew commit [MESSAGE] [--project P] | crew commit --hook
 func cmdCommit(c *Crew, args []string) error {
-	// The ledger is committed whole, so --project is only kept out of MESSAGE.
+	// Agents give every ledger command --project. crew commit always commits the
+	// whole ledger, so it only keeps the flag out of MESSAGE.
 	_, args, err := takeProject(args)
 	if err != nil {
 		return err
