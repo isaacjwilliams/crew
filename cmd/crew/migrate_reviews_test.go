@@ -144,8 +144,8 @@ func TestMigrateReviewsInOddForms(t *testing.T) {
 	if r.From+r.Fork+r.Head != "" || !slices.Equal(r.Reviewers, []string{reviewerClaude}) {
 		t.Errorf("range %q..%q (fork point %q), reviewers %v; want none, and the Claude reviewer alone", r.From, r.Head, r.Fork, r.Reviewers)
 	}
-	if f.Title != "a" || f.Severity != SeverityUncertain || f.Outcome != OutcomeLeftForUser {
-		t.Errorf("finding %q at %q, %q; want a at uncertain, left for the user", f.Title, f.Severity, f.Outcome)
+	if f.Title != "a" || f.Severity != SeverityUncertain || f.Outcome.Kind != OutcomeLeftForUser {
+		t.Errorf("finding %q at %q, %q; want a at uncertain, left for the user", f.Title, f.Severity, f.Outcome.Kind)
 	}
 
 	untimed := learnTask(t, "## Automated reviews\n### Automated review 1\n\n## Log\n")

@@ -172,7 +172,7 @@ func reviewFacts(reviews []AutomatedReview) []string {
 			r.Number, r.At.Local().Format(logTime), r.From, r.Head, r.Fork, r.ClaudeReported(), r.Clean(), r.AwaitingUser()))
 		for _, f := range r.Findings {
 			lines = append(lines, fmt.Sprintf("  %d.%d %s split %v flipped %v pre-existing %v must or should fix %v: %q, still open from %d, decided %v, set aside %v",
-				r.Number, f.Number, f.Severity, f.Split, f.Flipped, f.PreExisting, f.mustOrShouldFix(), f.Outcome, f.StillOpenFrom, f.Decided, f.SetAside()))
+				r.Number, f.Number, f.Severity, f.Split, f.Flipped, f.PreExisting, f.mustOrShouldFix(), f.Outcome.Kind, f.Outcome.StillOpenFrom, f.Decided, f.SetAside()))
 		}
 	}
 	return lines
@@ -233,7 +233,7 @@ func TestCleanReadsTheSeverityHeld(t *testing.T) {
 		{Finding{Severity: SeverityNitpick, Split: true}, true},
 		{Finding{Severity: SeverityFixLater}, true},
 	} {
-		c.f.Outcome = OutcomeFixed
+		c.f.Outcome.Kind = OutcomeFixed
 		r := AutomatedReview{FindingCount: 1, Findings: []Finding{c.f}}
 		if r.Clean() != c.clean {
 			t.Errorf("a fix at %q: Clean = %v, want %v", c.f.agreed(), r.Clean(), c.clean)

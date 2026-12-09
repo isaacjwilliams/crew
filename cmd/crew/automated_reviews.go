@@ -39,7 +39,7 @@ func recordedReviews(records []Record) []AutomatedReview {
 		for _, f := range rr.findings {
 			finding := *f.Finding()
 			if f.outcome != nil {
-				finding.Outcome, finding.StillOpenFrom = f.outcome.Outcome().Kind, f.outcome.Outcome().StillOpenFrom
+				finding.Outcome = *f.outcome.Outcome()
 			}
 			finding.Decided = f.decided != nil
 			review.Findings = append(review.Findings, finding)
@@ -204,10 +204,9 @@ type Finding struct {
 	Flipped     bool `json:"flipped,omitempty"`
 	PreExisting bool `json:"pre_existing,omitempty"`
 
-	Outcome Outcome `json:"-"`
-	// StillOpenFrom is the earlier review that left the finding for the user,
-	// when it repeats one the user hadn't decided when this review ran.
-	StillOpenFrom int `json:"-"`
+	// Outcome is what the worker did about it. Until it's recorded, its Kind
+	// is OutcomeOpen.
+	Outcome FindingOutcome `json:"-"`
 	// Decided: the user has decided the finding, after it was left for them.
 	Decided bool `json:"-"`
 }
@@ -278,7 +277,7 @@ const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from revi
 // must fix or should fix for it, and the Claude reviewer reported.
 func (r AutomatedReview) Clean() bool {
 	for _, f := range r.Findings {
-		if f.Outcome == OutcomeFixed && f.mustOrShouldFix() {
+		if f.Outcome.Kind == OutcomeFixed && f.mustOrShouldFix() {
 			return false
 		}
 	}
@@ -290,7 +289,7 @@ func (r AutomatedReview) Clean() bool {
 func (r AutomatedReview) AwaitingUser() int {
 	n := 0
 	for _, f := range r.Findings {
-		if f.Outcome == OutcomeLeftForUser && !f.Decided {
+		if f.Outcome.Kind == OutcomeLeftForUser && !f.Decided {
 			n++
 		}
 	}
@@ -323,12 +322,13 @@ const (
 var outcomes = []Outcome{OutcomeFixed, OutcomeProposal, OutcomeRecorded, OutcomeWithdrawn, OutcomeNotADefect, OutcomeLeftForUser}
 
 // StillOpen: the finding repeats one an earlier review left for the user,
-// which the user hadn't decided when this review ran (StillOpenFrom names it).
-// It stays true once the user decides it: that's Decided.
-func (f Finding) StillOpen() bool { return f.StillOpenFrom > 0 }
+// which the user hadn't decided when this review ran (its outcome's
+// StillOpenFrom names it). It stays true once the user decides it: that's
+// Decided.
+func (f Finding) StillOpen() bool { return f.Outcome.StillOpenFrom > 0 }
 
 // SetAside: the worker judged the finding not a defect, either settling a
 // split that way or disputing a finding no reviewer refuted.
 func (f Finding) SetAside() bool {
-	return f.Outcome == OutcomeNotADefect || f.Severity == SeverityDisputed
+	return f.Outcome.Kind == OutcomeNotADefect || f.Severity == SeverityDisputed
 }

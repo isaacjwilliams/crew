@@ -48,7 +48,7 @@ func TestAutomatedReviews(t *testing.T) {
 	for _, r := range reviews {
 		var found []Outcome
 		for _, f := range r.Findings {
-			found = append(found, f.Outcome)
+			found = append(found, f.Outcome.Kind)
 			if f.SetAside() {
 				setAside = append(setAside, fmt.Sprintf("%d.%d", r.Number, f.Number))
 			}
