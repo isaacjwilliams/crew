@@ -137,6 +137,31 @@ func TestSyncReportsAStackedChildWhoseParentMoved(t *testing.T) {
 	}
 }
 
+// While a restack of that child is open, the restack records its base_sha
+// itself once origin has it, so sync leaves base_sha alone even after the
+// branch here moved onto the parent's new tip.
+func TestSyncLeavesBaseSHAToAnOpenRestack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t)
+	g := gitRepo{t, f.repo}
+	parentTip := g.git("rev-parse", "origin/"+testBranch)
+	g.git("checkout", "-q", "-b", "agent/child", "origin/"+testBranch)
+	childTip := g.commit("child's work", "child.txt", "child\n")
+	child := reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: pr-open", "base: "+testBranch, "branch: agent/child", "base_sha: "+parentTip)
+	f.pushFromElsewhere(t, testBranch, "parent.txt", "more\n")
+	g.git("fetch", "-q", "origin")
+	onto := g.git("rev-parse", "origin/"+testBranch)
+	if _, err := addRestackRecord(child, &Restack{Reason: "001-task moved", Branch: "agent/child", From: childTip, Base: testBranch, Cut: parentTip, Onto: onto, NewBase: testBranch}); err != nil {
+		t.Fatal(err)
+	}
+	g.git("rebase", "-q", "--onto", onto, parentTip, "agent/child")
+
+	f.sync(t)
+	if got := child.Get("base_sha"); got != parentTip {
+		t.Errorf("the child's base_sha is %s, want %s as the restack found it", got, parentTip)
+	}
+}
+
 // Before crew migrate, sync can't tell whether that child has been handed
 // over, so it can't say whether crew restack or the child's worker moves it.
 func TestSyncBeforeMigrateSaysItCantTellWhoMovesAStackedChild(t *testing.T) {

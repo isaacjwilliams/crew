@@ -562,6 +562,37 @@ func TestFingerprintCountsAMissingFileAsMissing(t *testing.T) {
 	}
 }
 
+// A clean restack works in the worktree without the ledger lock, so while
+// one is open no session starts or resumes there.
+func TestNoSessionStartsWhileARestackIsOpen(t *testing.T) {
+	for name, resume := range map[string]bool{"a resume": true, "a fresh session": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.workers("done", false)
+			task := f.task(t)
+			f.resumable(t, task)
+			tip := gitRepo{t, f.worktree()}.git("rev-parse", "HEAD")
+			if _, err := addRestackRecord(task, &Restack{Reason: "parent moved", Branch: testBranch, From: tip, Base: "main", Cut: tip, Onto: tip, NewBase: "main"}); err != nil {
+				t.Fatal(err)
+			}
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			start, err := f.launchWorker(p, task.Model(), task.Effort())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = f.launchSession(start, task.Doc, f.worktree(), "carry on", resume)
+			if want := "crew is making 001-task's restack, or was stopped in it, so it started no session; crew tick tries again once the restack is through"; err == nil || err.Error() != want {
+				t.Errorf("launchSession said %v, want %q", err, want)
+			}
+			f.sessionsLeftAlone(t)
+		})
+	}
+}
+
 // When claude agents can't list the sessions, crew can't tell whether the
 // session it would resume, or start afresh beside, still has its process open,
 // so it starts nothing. Nor does it take that for a resume that failed, and
