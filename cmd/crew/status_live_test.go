@@ -367,7 +367,7 @@ func TestLiveStatusOpensOnItsProjectWithTheOthersFolded(t *testing.T) {
 	if got := says(m.shown[lineOf(m, "021-upper")].statusLine); !strings.Contains(got, "needs restack: 020-lower moved") {
 		t.Errorf("opened, p shows 021-upper as %q, want its restack note", got)
 	}
-	if got := says(m.shown[lineOf(m, "024-ready")].statusLine); !strings.Contains(got, "merge now") {
+	if got := says(m.shown[lineOf(m, "024-ready")].statusLine); !strings.Contains(got, "can merge") {
 		t.Errorf("opened, p shows 024-ready as %q, want its merge check from GitHub", got)
 	}
 	for _, folded := range []string{"--status draft)", "more)"} {
@@ -629,8 +629,8 @@ const longHandle = "017-move-the-counts-out-of-the-trees-of-tasks"
 
 // crowdedReport is the varied report with each kind of line, and with what
 // makes a line long: a project heading that's paused and full, a read-only
-// line, more PRs to review than a screen is wide, a 45-character handle, a long
-// goal title, a status and a worker state the live view shortens, a PR with CI
+// line, more PRs awaiting review than a screen is wide, a 45-character handle, a
+// long goal title, a status and a worker state the live view shortens, a PR with CI
 // and conflict signs, and notes longer than the screen.
 func crowdedReport(t *testing.T) statusReport {
 	c := fullStatusLedger(t)
@@ -670,7 +670,7 @@ func TestLiveStatusDrawsEveryLineOnOneScreenLine(t *testing.T) {
 		if !m.inColumns {
 			t.Fatalf("at width %d, the rows are cards", width)
 		}
-		for _, holds := range []string{"paused", "workers full", longHandle, "goal 002-a-goal-whose-title", "feedback", "idle, 1 bg task", "CI✗ ↯", "to review in p", "q79"} {
+		for _, holds := range []string{"paused", "workers full", longHandle, "goal 002-a-goal-whose-title", "feedback", "idle, 1 bg task", "CI✗ ↯", "awaiting review in p", "q79"} {
 			if !slices.ContainsFunc(m.shown, func(l shownLine) bool { return strings.Contains(l.head+" "+showsLive(l.statusLine), holds) }) {
 				t.Fatalf("the report has no line with %q", holds)
 			}
@@ -957,7 +957,7 @@ func TestLiveStatusGivesEachKindOfLineALookOfItsOwn(t *testing.T) {
 // Group labels, and the lines that count drafts, open proposals, workers
 // running or the tasks a group leaves out, are faint. No other line shows a
 // faint cell: not a task, a goal or a project heading, not what waits on the
-// user (PRs to review, memory suggestions), and not a warning (read-only,
+// user (PRs awaiting review, memory suggestions), and not a warning (read-only,
 // paused, workers full, a count crew can't make). With colour and at the ASCII
 // profile.
 func TestLiveStatusQuietensOnlyTheQuietLines(t *testing.T) {
@@ -966,7 +966,7 @@ func TestLiveStatusQuietensOnlyTheQuietLines(t *testing.T) {
 	p := &warnings.Projects[slices.IndexFunc(warnings.Projects, func(p projectReport) bool { return p.Name == "p" })]
 	p.Waiting.MemoryUnread = errors.New("p's ledger isn't migrated")
 	quiet := []string{"workers running: 1/3", "1 draft(s)", "open proposals in p", "… ("}
-	loud := []string{"to review in p", "memory suggestions in p: 1", "memory suggestions in p: can't count them", "read-only", "workers running: 1/3: full, nothing dispatches", "p  paused"}
+	loud := []string{"awaiting review in p", "memory suggestions in p: 1", "memory suggestions in p: can't count them", "read-only", "workers running: 1/3: full, nothing dispatches", "p  paused"}
 	for _, ascii := range []bool{false, true} {
 		seen := map[string]bool{}
 		for _, r := range []statusReport{crowdedReport(t), warnings} {
@@ -1050,7 +1050,7 @@ func wantMark(r taskRow, says string) string {
 	switch {
 	case waits && r.Task.MayHaveOpenQuestions() || r.Worker.State == "blocked":
 		return answerSign.symbol
-	case waits && strings.Contains(says, "merge now"):
+	case waits && strings.Contains(says, "can merge"):
 		return mergeSign.symbol
 	case waits && strings.Contains(says, "report to read"):
 		return readSign.symbol
@@ -1108,7 +1108,7 @@ func TestLiveStatusMarksWhatWaitsOnTheUser(t *testing.T) {
 		}
 		merge, review := marks["101-merge-now"], marks["106-ci-running"]
 		if merge.text == review.text || !ascii && merge.look == review.look {
-			t.Errorf("ascii %v: merge now is marked as %+v, and not yet as %+v", ascii, merge, review)
+			t.Errorf("ascii %v: can merge is marked as %+v, and not yet as %+v", ascii, merge, review)
 		}
 	}
 }
@@ -1366,7 +1366,7 @@ func TestLiveStatusLinesUpItsColumns(t *testing.T) {
 	}
 }
 
-// Under --all, the live view shows the counts of PRs to review, memory
+// Under --all, the live view shows the counts of PRs awaiting review, memory
 // suggestions and open proposals above every project, outside the tree of
 // tasks, each naming its project.
 func TestLiveStatusCountsEachProjectAboveTheProjects(t *testing.T) {
@@ -1375,7 +1375,7 @@ func TestLiveStatusCountsEachProjectAboveTheProjects(t *testing.T) {
 	firstProject := slices.IndexFunc(m.shown, func(l shownLine) bool { return lineKindOf(l) == "project heading" })
 	var counts []string
 	for i, l := range m.shown {
-		for _, count := range []string{"to review", "memory suggestions", "open proposals"} {
+		for _, count := range []string{"awaiting review", "memory suggestions", "open proposals"} {
 			if !strings.HasPrefix(l.head, count) {
 				continue
 			}
@@ -1385,7 +1385,7 @@ func TestLiveStatusCountsEachProjectAboveTheProjects(t *testing.T) {
 			counts = append(counts, strings.SplitN(l.head, ":", 2)[0])
 		}
 	}
-	want := []string{"to review in p", "memory suggestions in p", "open proposals in p", "to review in q", "memory suggestions in q"}
+	want := []string{"awaiting review in p", "memory suggestions in p", "open proposals in p", "awaiting review in q", "memory suggestions in q"}
 	if !slices.Equal(counts, want) {
 		t.Errorf("the counts are %q, want %q", counts, want)
 	}
@@ -1531,11 +1531,11 @@ func TestLiveStatusShowsEveryFieldAtAnyWidth(t *testing.T) {
 func TestACardWrapsStyledWordsOnce(t *testing.T) {
 	l := statusLine{head: "101-merge-now", fields: make([]wording, len(columns))}
 	l.fields[notesField] = joinNotes([]wording{
-		forUser("merge now", "merge"),
+		forUser("can merge", "can merge"),
 		forUser("2 finding(s) left for you", "2 findings"),
 		forUser("no risk tier: read the diff", "no risk tier"),
 	})
-	want := "notes: merge 2 findings no risk tier"
+	want := "notes: can merge 2 findings no risk tier"
 	for width := 12; width <= len(want)+2; width++ {
 		got := card("", l, width)
 		if under := uncolored(strings.Join(got[1:], " ")); squeezed(under) != squeezed(want) {
@@ -2806,7 +2806,7 @@ func TestLiveStatusShowsWorkersAndRestacksWithin15Seconds(t *testing.T) {
 	l.listWorkers("idle")
 	gitRepo{t, l.repo}.git("update-ref", "refs/remotes/origin/agent/lower", lowerWas)
 	settle(run.m, press(run.m, "r"))
-	if got := run.fields("024-ready"); got[workerField] != "idle" || !strings.HasPrefix(got[notesField], "merge now") {
+	if got := run.fields("024-ready"); got[workerField] != "idle" || !strings.HasPrefix(got[notesField], "can merge") {
 		t.Errorf("after r, with its worker idle, 024-ready shows %q", got)
 	}
 	if got := run.says("021-upper"); strings.Contains(got, "needs restack") {
@@ -2838,7 +2838,7 @@ func TestLiveStatusClaimsNothingBeforeTheFirstReads(t *testing.T) {
 
 	openAll(m)
 	for _, line := range m.shown {
-		if strings.Contains(says(line.statusLine), "merge now") {
+		if strings.Contains(says(line.statusLine), "can merge") {
 			t.Errorf("before the first listing, %s says %q", line.head, says(line.statusLine))
 		}
 	}
@@ -2862,13 +2862,13 @@ func TestLiveStatusClaimsNothingBeforeTheFirstReads(t *testing.T) {
 
 	close(hold) // the reads come back, and with them what they say
 	shows := func(id string) string { return says(m.shown[lineOf(m, id)].statusLine) }
-	for !strings.Contains(shows("024-ready"), "merge now") || !strings.Contains(shows("023-moved"), "PR targets agent/old, not main") {
+	for !strings.Contains(shows("024-ready"), "can merge") || !strings.Contains(shows("023-moved"), "PR targets agent/old, not main") {
 		handle()
 	}
 }
 
 // When listing the workers starts failing, the build after says so, and no
-// row says merge now until a listing succeeds again.
+// row says can merge until a listing succeeds again.
 func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
 	l := newLiveCrew(t)
 	run := newLiveRun(feedOf(l.Crew, "p", othersInFull, false))
@@ -2883,10 +2883,10 @@ func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
 		// The listings at 30s fails; the one at 45s succeeds.
 		failed := run.open() >= 30*time.Second && run.open() < 45*time.Second
 		got := run.says("024-ready")
-		if failed && (!strings.Contains(got, "workers couldn't be listed") || strings.Contains(got, "merge now")) {
+		if failed && (!strings.Contains(got, "workers couldn't be listed") || strings.Contains(got, "can merge")) {
 			t.Errorf("at %v, after a listing failed, 024-ready shows %q", run.open(), got)
 		}
-		if !failed && !strings.Contains(got, "merge now") {
+		if !failed && !strings.Contains(got, "can merge") {
 			t.Errorf("at %v, after a listing succeeded, 024-ready shows %q", run.open(), got)
 		}
 	}

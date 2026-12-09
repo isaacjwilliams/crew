@@ -357,25 +357,28 @@ func init() {
 		section: helpTasks,
 		order:   130,
 		usage:   `crew restack TASK [--again]`,
-		text: `Start a fresh worker on Sonnet to rebase a stacked
-task after its parent moved or merged (bottom of the
-stack first), with its PR's retarget if it needs one;
-with nothing to rebase, point a PR that targets another
-branch than its base at its base, with no session;
-only for a pr-open task; --again sends a rebase, or
-makes a retarget, crew has already sent or made`,
+		text: `Rebase a stacked task after its parent moved or
+merged (bottom of the stack first), push it, and point
+its PR at its base, with no session; a fresh worker on
+Sonnet does a rebase that needs judgment (a conflict,
+a merge commit's change the rebase would drop,
+uncommitted changes, a worktree off its branch, branches
+that disagree); only for a pr-open task; --again sends a
+rebase, or makes a retarget, crew has already sent or
+made`,
 	})
 }
 
-// crew restack TASK [--again]: has a task's worker rebase its branch after its
-// parent moved or merged, or points its PR at the task's base when GitHub has it
-// targeting another branch, or both. For a rebase, crew only works out what to
-// run; a fresh worker (startRestack) does the rebase, the push and any retarget,
-// and records a new base when it has succeeded, so a failed restack still shows
-// as one that's needed. A retarget with nothing to rebase crew makes itself
-// (retarget). restack_sent records the commit the last rebase was asked onto,
-// and retarget_sent the base the last retarget asked or made for, so neither is
-// sent or made twice unless --again.
+// crew restack TASK [--again]: rebases a task's branch after its parent moved
+// or merged, or points its PR at the task's base when GitHub has it targeting
+// another branch, or both. crew does a rebase itself when nothing needs
+// judgment (cleanRestack), and otherwise has a fresh worker (startRestack) do
+// the rebase, the push and any retarget. Either records a new base only once
+// the push has succeeded, so a failed restack still shows as one that's needed.
+// A retarget with nothing to rebase crew makes itself (retarget). restack_sent
+// records the commit the last rebase was asked onto, and retarget_sent the base
+// the last retarget asked or made for, so neither is sent or made twice unless
+// --again.
 //
 // A restack waits until the task is pr-open, as crew tick's does. Before its
 // first hand-over, the task's own worker moves it (refuseOffBase).
@@ -518,9 +521,10 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	return nil
 }
 
-// sendRebase has a fresh worker rebase a stacked task's branch onto its
-// parent's latest commit, or onto what the parent merged into, and retarget
-// its PR when that's needed too. retarget is retargetReason's answer for t.
+// sendRebase rebases a stacked task's branch onto its parent's latest commit,
+// or onto what the parent merged into, and retargets its PR when that's needed
+// too. retarget is retargetReason's answer for t. crew does it itself when it
+// can (cleanRestack), and has a fresh worker do it when it can't.
 func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarget string, again bool) error {
 	repo := p.Repo()
 	// plan works out the rebase onto parent from the ledger and git as they
@@ -552,21 +556,13 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
 		return err
 	}
-	// A busy worker would be working in the same worktree.
-	as, err := c.listAgents()
-	if err != nil {
-		return fail("not sending %s's worker the restack, since crew can't tell whether it's busy: %v", t.ID(), err)
-	}
-	if job := t.WorkerJob(); as.jobBusy(job) {
-		return fail("worker %s is busy (%s). crew tick sends the restack once it's free", job, as.jobState(job))
-	}
 	if err := c.lock(); err != nil {
 		return err
 	}
 	// Check again under the lock: another command may have changed what the
 	// rebase was planned from. The task may have moved on, or to another base
 	// or branch, its parent may have merged, the same rebase may have been
-	// sent, and the project may have paused.
+	// sent, the project may have paused, and the worker may have been resumed.
 	if st := t.Status(); st != PROpen {
 		return fail("%s is %s now; not restacking it", t.ID(), st)
 	}
@@ -589,8 +585,27 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	if err := refuseIfPaused(p); err != nil {
 		return err
 	}
+	// A busy worker would be working in the same worktree.
+	as, err := c.listAgents()
+	if err != nil {
+		return fail("not restacking %s, since crew can't tell whether its worker is busy: %v", t.ID(), err)
+	}
+	if job := t.WorkerJob(); as.jobBusy(job) {
+		return fail("worker %s is busy (%s). crew tick restacks %s once it's free", job, as.jobState(job), t.ID())
+	}
+	// An idle worker's process stays open for a while after its turn, and could
+	// take a prompt while crew rewrites its worktree: close it, as a resume
+	// would. The session stays the one on record, for the next round to resume.
+	if job := c.closeSession(as, t.Get("worker_session")); job != "" {
+		return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
+	}
 	then, retargetTo := r.afterPush(t, retarget)
-	return c.startRestack(p, t, start, "Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
+	// Nothing for a session to face means crew made the restack itself.
+	faces, err := c.cleanRestack(p, t, r, retargetTo)
+	if err != nil || faces == "" {
+		return err
+	}
+	return c.startRestack(p, t, start, faces+" Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
 }
 
 // restackModel is the model a restack runs on, whatever the task's own: a
@@ -611,7 +626,7 @@ func pickUpPrompt(t Task, project, wt string, newRound bool) string {
 			t.ID(), project, t.Path, wt, t.Path)
 	}
 	if out, _ := git(wt, "status", "--porcelain"); out != "" {
-		prompt += "\nAn earlier session left changes uncommitted in your worktree. Read git status and git diff before you act, and carry on from them: don't redo or discard them."
+		prompt += "\n" + uncommittedChanges
 	}
 	return prompt
 }
@@ -701,7 +716,8 @@ func (c *Crew) launchRestack(p *Project) (launcher, error) {
 // own model (launchRestack).
 //
 // start is the launcher it starts the session with. Call it with the lock
-// held, once sendRebase has checked the rebase still holds.
+// held, once sendRebase has checked the rebase still holds and the worker is
+// idle.
 func (c *Crew) startRestack(p *Project, t Task, start launcher, note, onto, retargetTo string) error {
 	wt := t.Worktree()
 	// fresh: never resume the worker's conversation.

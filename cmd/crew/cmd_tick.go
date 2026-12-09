@@ -2,12 +2,12 @@ package main
 
 // crew tick is one pass over every project, or over one with --project, doing
 // what needs no decision: sync with GitHub, record new PR comments and red CI
-// on PRs handed to the user, send review rounds and restacks to idle workers,
-// nudge workers whose turn ended mid-task, mark tasks that wait on the user,
-// clean up those that delivered (merged, or a spike done), pass goal leads
-// their input and close finished goals. Last, it dispatches the ready tasks of
-// running goals, highest priority first, and those outside a goal whose
-// go-ahead is met.
+// on PRs handed to the user, send review rounds to idle workers, restack
+// stacked tasks once their workers are idle, nudge workers whose turn ended
+// mid-task, mark tasks that wait on the user, clean up those that delivered
+// (merged, or a spike done), pass goal leads their input and close finished
+// goals. Last, it dispatches the ready tasks of running goals, highest
+// priority first, and those outside a goal whose go-ahead is met.
 // The crew-tick service runs it every few minutes; the lead runs it too. It
 // prints one line per thing it did, and one per thing it held back and why, and
 // keeps them as news for the leads (news.go).
@@ -37,12 +37,13 @@ func init() {
 		usage:   `crew tick [--project P]`,
 		text: `Do what needs no decision, across all projects
 (or one): sync, record new PR comments, red CI and
-conflicts, send review rounds and restacks to
-idle workers, nudge workers whose turn ended
-mid-task, mark tasks waiting on you, clean up
-merged tasks and done spikes, dispatch running
-goals' ready tasks and those whose go-ahead is
-met (run by a timer)`,
+conflicts, send review rounds to idle workers,
+restack stacked tasks once their workers are
+idle, nudge workers whose turn ended mid-task,
+mark tasks waiting on you, clean up merged
+tasks and done spikes, dispatch running goals'
+ready tasks and those whose go-ahead is met
+(run by a timer)`,
 	})
 }
 
@@ -317,7 +318,14 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 			return
 		}
 		if openCount(t) == asked {
-			news.did(p.Name, "%s: %s", id, send.sent)
+			sent := send.sent
+			// A restack that's no longer due once the step is through is one
+			// crew made itself. A session's comes later: the step only starts
+			// it, and the branch stays where it was until the session pushes.
+			if send.itself != "" && idx.restackReason(t, p.Repo()) == "" {
+				sent = send.itself
+			}
+			news.did(p.Name, "%s: %s", id, sent)
 			return
 		}
 		news.did(p.Name, "%s: %s", id, send.asked)
@@ -353,8 +361,9 @@ func openCount(t Task) int {
 // workerSend is what crew tick resumes a task's idle worker with: the crew
 // command that sends it, what it is, and what tick says once it's sent. A nudge
 // can ask the lead instead of resuming the worker, and asked is what tick says
-// then.
-type workerSend struct{ command, what, sent, asked string }
+// then. A restack crew makes itself is done once the step is through, and
+// itself is what tick says then.
+type workerSend struct{ command, what, sent, asked, itself string }
 
 // tickRetarget points a task's PR at its base when crew sync saw it target
 // another branch and the branch needs no rebase (onBase), with crew restack,
@@ -445,7 +454,8 @@ func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *work
 		if held := restackWaits(t, what); held != "" {
 			return nil, held
 		}
-		return &workerSend{command: "restack", what: what, sent: "restack sent to its worker (" + reason + ")"}, ""
+		return &workerSend{command: "restack", what: what, sent: "restack sent to its worker (" + reason + ")",
+			itself: "restacked by crew (" + reason + ")"}, ""
 	}
 	return nil, ""
 }

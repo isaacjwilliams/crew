@@ -36,7 +36,7 @@ type kindRules struct {
 	keys   []string
 	// pr: the kind makes a PR, so its branch is pushed for the user to review,
 	// and it needs a risk tier (the look its PR needs). Only such a kind takes
-	// part in stacks: a restack has its worker push, and a task stacked on
+	// part in stacks: a restack pushes the branch, and a task stacked on
 	// another needs that branch on origin. A kind that makes no PR keeps its
 	// branch local and throws it away.
 	pr bool
