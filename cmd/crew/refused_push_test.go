@@ -125,19 +125,49 @@ func TestARefusedPushsTicksCountOnWhenTheParentMoves(t *testing.T) {
 }
 
 // A worker busy on the 10th tick gets the session on the next tick that
-// finds it free.
+// finds it free. Ticks stop being counted at the 10th, so a long wait adds
+// no records.
 func TestARefusedPushsSessionWaitsForABusyWorker(t *testing.T) {
-	f, _ := refusedOnEveryPush(t)
+	f, task := refusedOnEveryPush(t)
 	for range 9 {
 		f.tick(t)
 	}
 	f.workers("working", true)
-	f.tick(t)
-	f.tick(t)
+	for range 5 {
+		f.tick(t)
+	}
 	f.wantSessions(t, "while the worker is busy", 0)
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticks := 0
+	for _, r := range records {
+		if r.RestackTick() != nil {
+			ticks++
+		}
+	}
+	if ticks != refusedPushTicks {
+		t.Errorf("14 ticks after the first refusal, crew recorded %d of them; want %d", ticks, refusedPushTicks)
+	}
 	f.workers("done", false)
 	f.tick(t)
 	f.wantSessions(t, "once the worker is free", 1)
+}
+
+// crew tries the push once more before a session gets the restack: when git
+// takes it on the 10th tick, crew makes the restack itself.
+func TestARefusedPushThatGoesThroughOnTheTenthTickNeedsNoSession(t *testing.T) {
+	f, task := refusedOnEveryPush(t)
+	for range 9 {
+		f.tick(t)
+	}
+	gitHook(t, f.repo, "pre-push", "exit 0")
+	f.tick(t)
+	f.wantSessions(t, "on the 10th tick", 0)
+	if why := f.branches("p").restackReason(task, f.repo); why != "" {
+		t.Errorf("after the 10th tick crew says %q, want it restacked", why)
+	}
 }
 
 // A push that goes through ends the run: a later refusal starts a fresh

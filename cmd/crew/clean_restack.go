@@ -29,15 +29,10 @@ import (
 // (launchSession), and crew restack finishes a restack crew was stopped in
 // from it (finishCutShort).
 //
-// A restack cut short leaves the restack, or only the retarget, still due, and
-// one whose push git refuses goes to a session once it has been refused for
-// refusedPushTicks ticks.
+// A restack cut short leaves the restack, or only the retarget, still due. One
+// whose push git refuses again once refusedPushTicks ticks have passed since
+// the first refusal goes to a session, with what git said.
 func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (faces string, err error) {
-	// First: a session can see a worktree to settle for itself, but not what
-	// git said.
-	if run, refused := refusedRestack(t, p.Repo()); refused && run.ticks >= refusedPushTicks {
-		return run.faces(), nil
-	}
 	wt, ref := t.Worktree(), "refs/heads/"+r.branch
 	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != ref {
 		return fmt.Sprintf("Your worktree doesn't have your branch %s checked out, so crew didn't restack it itself. Read git status, and settle what's there without losing any work, before the restack below.", r.branch), nil
@@ -137,6 +132,8 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		}
 		if err := c.endRestack(p, t, push, RestackEnded{Refused: whatGitSaid(said.String(), err)}); err != nil { // takes the lock back
 			warn("%v", err)
+		} else if run, refused := refusedRestack(t, p.Repo()); refused && run.ticks >= refusedPushTicks {
+			return run.faces(), nil
 		}
 		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), err)
 	}

@@ -19,8 +19,8 @@ func (r Record) RestackTick() *RestackTick { p, _ := r.Payload.(*RestackTick); r
 func (*RestackTick) check() error { return nil }
 
 // refusedPushTicks is how many ticks after the first refusal of a restack's
-// push crew stops trying the restack itself and starts a session: about 30
-// minutes, at a tick every 3 minutes. crew can't tell a GitHub outage from a
+// push crew sends the restack to a session if git refuses the push once more:
+// about 30 minutes, at a tick every 3 minutes. crew can't tell a GitHub outage from a
 // hook that refuses the branch, so this is what an outage costs before
 // sessions start.
 const refusedPushTicks = 10
@@ -88,14 +88,12 @@ func refusedRestack(t Task, repo string) (refusedPush, bool) {
 }
 
 // countRefusedTick records a tick that passed while a refused push holds up
-// t's restack, until crew sends a session the restack.
+// t's restack, up to refusedPushTicks: from then on, the next refusal sends
+// the restack to a session, and more ticks change nothing.
 func (c *Crew) countRefusedTick(p *Project, idx Branches, t Task) error {
 	repo := p.Repo()
-	_, refused := refusedRestack(t, repo)
-	due := refused && idx.restackReason(t, repo) != ""
-	// restack_sent is the commit a session was last sent a restack onto.
-	sent := t.Get("restack_sent") == idx.restackTarget(t, repo)
-	if !due || sent {
+	run, refused := refusedRestack(t, repo)
+	if !refused || run.ticks >= refusedPushTicks || idx.restackReason(t, repo) == "" {
 		return nil
 	}
 	if err := c.lock(); err != nil {
