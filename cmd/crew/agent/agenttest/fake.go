@@ -124,7 +124,10 @@ type call struct {
 	exited     chan struct{}
 	err        error // why the call exited, once exited is closed
 
-	mu          sync.Mutex // guards inputClosed and sent
+	// mu guards inputClosed and sent. Send and CloseInput hold it while they
+	// tell the call, so the call hears of each message Send accepts before it
+	// hears that the input closed.
+	mu          sync.Mutex
 	inputClosed bool
 	sent        int // how many messages were sent
 
@@ -175,13 +178,12 @@ func (c *call) Send(text string) (string, error) {
 		return "", err
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.inputClosed {
-		c.mu.Unlock()
 		return "", errors.New("the call's input is closed")
 	}
 	c.sent++
 	id := fmt.Sprintf("message-%d", c.sent)
-	c.mu.Unlock()
 	return id, c.tell(message{id: id, steps: steps, size: len(text)})
 }
 
@@ -189,12 +191,11 @@ func (c *call) Interrupt() error { return c.tell(interrupt{}) }
 
 func (c *call) CloseInput() error {
 	c.mu.Lock()
-	already := c.inputClosed
-	c.inputClosed = true
-	c.mu.Unlock()
-	if already {
+	defer c.mu.Unlock()
+	if c.inputClosed {
 		return nil
 	}
+	c.inputClosed = true
 	return c.tell(inputClosed{})
 }
 
