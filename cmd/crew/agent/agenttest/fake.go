@@ -50,7 +50,7 @@ type session struct {
 }
 
 // An Outcome is how a call's first turn goes: its one step, in place of the
-// steps its prompt lists.
+// steps its prompt lists. The functions below make one.
 type Outcome struct{ step step }
 
 // Returns ends the turn with result, which is held to the call's schema as any
@@ -155,7 +155,7 @@ type (
 	message struct {
 		id    string
 		steps []step
-		size  int
+		size  int // its length, which the fake counts as input tokens
 	}
 	interrupt   struct{}
 	inputClosed struct{}
@@ -224,6 +224,7 @@ func (c *call) tell(happening any) error {
 }
 
 // run is the call, from its first turn's steps until it exits.
+// size is the prompt's length, which the fake counts as input tokens.
 func (c *call) run(first []step, size int) {
 	c.background, c.pids, c.abandoned = map[string]string{}, map[string]int{}, map[string]bool{}
 	c.begin(first, size)

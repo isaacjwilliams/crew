@@ -2,7 +2,9 @@ package agent
 
 // The Contract: the promises every implementation keeps, as checks that run
 // against any of them. contract/agent/README.md states each one; the tag above
-// each check names it there.
+// each check names it there. agenttest's tests run them against its fake, and
+// crew doctor will run them against a real agent, so they live here rather
+// than in a test file.
 
 import (
 	"bytes"
@@ -33,7 +35,9 @@ type Check struct {
 	Run func(ctx context.Context, newAgent func() Agent, dir string) error
 }
 
-// Contract is every Check, in the order crew doctor prints them.
+// Contract is every Check, in the order crew doctor prints them. Each runs in a
+// directory that holds the commands its prompts run, hold and leave: check, at
+// the end of this file, writes them.
 var Contract = []Check{
 	check("a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far", checkResult),
 	check("a call that can't meet its schema returns no result", checkNoResult),
@@ -585,7 +589,8 @@ func alive(pid int) bool {
 
 // The checks' prompts are steps, one a line, each in one of the forms below. A
 // model reads them as plain instructions. agenttest's fake reads the same
-// forms, so that it can pass the checks: change its forms in steps.go with them.
+// forms, so that it can pass the checks: change its forms in steps.go with
+// them. TestFakeKeepsTheContract fails when the two differ.
 
 // prompt is a message asking for steps, after intro when it isn't "".
 func prompt(intro string, steps ...string) string {
@@ -617,9 +622,11 @@ const (
 //
 //   - hold SECONDS [PIDFILE] waits that long, after writing its pid to PIDFILE.
 //     It isn't sleep, which an agent may refuse to run in the foreground.
-//   - leave PIDFILE starts a process in a session of its own, working in /,
-//     that writes its pid to PIDFILE and waits; it returns at once. It runs
-//     perl, since sh has no way to start a session that works on Linux and a Mac.
+//   - leave PIDFILE starts a process that gets away from the call: in a session
+//     of its own, working in /. It writes its pid to PIDFILE and waits; leave
+//     returns at once. A9 checks that ending the group ends it all the same.
+//     It runs perl, since sh has no way to start a session that works on
+//     Linux and a Mac.
 func check(name string, run func(ctx context.Context, newAgent func() Agent, dir string) error) Check {
 	return Check{Name: name, Run: func(ctx context.Context, newAgent func() Agent, dir string) error {
 		scripts := map[string]string{
@@ -628,8 +635,8 @@ func check(name string, run func(ctx context.Context, newAgent func() Agent, dir
 				`open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; ` +
 				`open my $f, ">", $ARGV[0] or die; print $f "$$\n"; close $f; exec "sleep", "300"' "$PWD/$1"`,
 		}
-		for name, script := range scripts {
-			if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		for command, script := range scripts {
+			if err := os.WriteFile(filepath.Join(dir, command), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 				return err
 			}
 		}

@@ -32,7 +32,8 @@ const (
 )
 
 // forms are the steps a prompt can ask for, in the words agent.Contract's
-// prompts ask with: change them with contract.go's. A step's argument is what
+// prompts ask with: change them with contract.go's. TestFakeKeepsTheContract
+// fails when the two differ. A step's argument is what
 // follows its form, up to the end of the line, less a closing ".", if any.
 var forms = []struct {
 	prefix string
