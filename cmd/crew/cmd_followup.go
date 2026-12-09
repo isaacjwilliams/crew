@@ -6,6 +6,7 @@ package main
 // turn ended mid-task.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -356,7 +357,7 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   130,
-		usage:   `crew restack TASK [--again]`,
+		usage:   `crew restack TASK [--again | --tick]`,
 		text: `Rebase a stacked task after its parent moved or
 merged (bottom of the stack first), push it, and point
 its PR at its base, with no session; a fresh worker on
@@ -365,7 +366,9 @@ a merge commit's change the rebase would drop,
 uncommitted changes, a worktree off its branch, branches
 that disagree); only for a pr-open task; --again sends a
 rebase, or makes a retarget, crew has already sent or
-made`,
+made; --tick is crew tick's own: it finishes a restack
+crew was stopped in, and counts a tick while crew's
+push of one is refused`,
 	})
 }
 
@@ -382,20 +385,30 @@ made`,
 //
 // A restack waits until the task is pr-open, as crew tick's does. Before its
 // first hand-over, the task's own worker moves it (refuseOffBase).
+//
+// One crew restack of a task runs at a time, holding the task's restack lock:
+// a clean restack lets go of the ledger lock while it pushes. Each first
+// finishes a restack crew was stopped in (finishCutShort). With --tick, that's
+// all it does, besides counting a tick while a refused push holds the restack
+// up (countRefusedTick): crew tick runs it for every task in flight, paused or
+// not, and whether its worker is busy or not.
 func cmdRestack(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
 	}
-	arg, again := "", false
+	arg, again, tick := "", false, false
 	for _, a := range args {
-		if a == "--again" {
+		switch a {
+		case "--again":
 			again = true
-		} else {
+		case "--tick":
+			tick = true
+		default:
 			arg = a
 		}
 	}
-	if arg == "" {
-		return usage("crew restack TASK [--again]")
+	if arg == "" || again && tick {
+		return usage("crew restack TASK [--again | --tick]")
 	}
 	t, err := c.resolveTask(arg)
 	if err != nil {
@@ -412,6 +425,24 @@ func cmdRestack(c *Crew, args []string) error {
 	// Refuse a task there's nothing to send for before making its worktree.
 	if st := t.Status(); st.Finished() {
 		return fail("%s is %s; not restacking it", t.ID(), st)
+	}
+	held, err := flock(c.path(".crew-restack-"+p.Name+"-"+t.ID()+".lock"), 0, time.Sleep)
+	if errors.Is(err, errLocked) {
+		return notYet("crew is restacking %s already", t.ID())
+	} else if err != nil {
+		return err
+	}
+	defer held.Close()
+	// Records crew can't read hold no restack it could finish: the checks
+	// below refuse them, as they would without one.
+	records, _ := t.Records()
+	if push, open := openRestack(records); open {
+		if err := c.finishCutShort(p, t, push.Record); err != nil {
+			return err
+		}
+	}
+	if tick {
+		return c.countRefusedTick(p, idx, t)
 	}
 	parent, stacked := idx.parentOf(t)
 	if !stacked && !idx.prOffBase(t) {
@@ -600,9 +631,15 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
 	}
 	then, retargetTo := r.afterPush(t, retarget)
-	// Nothing for a session to face means crew made the restack itself.
-	faces, err := c.cleanRestack(p, t, r, retargetTo)
-	if err != nil || faces == "" {
+	records, err := t.Records()
+	if err != nil {
+		return fail("not restacking %s, since crew can't read its records: %v", t.ID(), err)
+	}
+	var faces string
+	if run, stuck := stuckRestack(records, r.onto); stuck && run.ticks >= refusedPushTicks {
+		faces = fmt.Sprintf("crew tried this restack itself, and git refused its push on every try for %d ticks. The last time, it said:\n\n%s\n\nYour branch is where it was. Find out why the push is refused and settle it, then restack as below.", run.ticks, blockquote(run.said))
+	} else if faces, err = c.cleanRestack(p, t, r, retargetTo); err != nil || faces == "" {
+		// Nothing for a session to face means crew made the restack itself.
 		return err
 	}
 	return c.startRestack(p, t, start, faces+" Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)

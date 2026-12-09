@@ -87,7 +87,6 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 	parent, onParent := s.branches.liveParent(t)
 	_, stacked := s.branches.parentOf(t)
 	branches, known := s.branchesOf(t)
-	restack := branches.restack
 	retarget := s.branches.offBaseReason(t, pr.Base)
 	defaultBranch := s.settings["DEFAULT_BRANCH"]
 	questions := questionsNote(t)
@@ -110,7 +109,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		{reviewsUnread == nil && atoiOr0(t.AutoReviews(s.settings["AUTO_REVIEWS"])) > 0 && len(reviews) == 0, standing("no automated review yet", underWaySign)},
 		// Clears once the branch is where it belongs: a restack crew sends the
 		// worker, a retarget crew makes, or the parent's PR merging.
-		{restack != "", standing("needs restack: "+restack, mustMoveSign)},
+		{branches.restack != "", branches.restackNote()},
 		{retarget != "", standing(retarget, mustMoveSign)},
 		{onParent, standing("stacked on "+taskNumber(parent), waitingSign)},
 		{!stacked && defaultBranch != "" && t.Base() != defaultBranch, standing(fmt.Sprintf("based on %s, not %s", t.Base(), defaultBranch), mustMoveSign)},

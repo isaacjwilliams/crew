@@ -5,7 +5,11 @@ package main
 // permission rule can tell a push of their own branch from one that names
 // another ref too, so crew names the ref for them.
 
-import "strings"
+import (
+	"io"
+	"os"
+	"strings"
+)
 
 func init() {
 	addCommand("force-push", cmdForcePush)
@@ -46,7 +50,7 @@ func cmdForcePush(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.forcePush(p, t, "", lease)
+	return c.forcePush(p, t, "", lease, os.Stderr)
 }
 
 // forcePush runs git push --force-with-lease=<branch>:<lease> origin
@@ -58,8 +62,9 @@ func cmdForcePush(c *Crew, args []string) error {
 // another task's, and a worktree that isn't one of the project's, since crew
 // set can point a task at any branch or folder. The caller has checked that
 // the task has a worktree and a branch, that lease is a full commit SHA or
-// empty, and that from is a commit SHA or empty.
-func (c *Crew) forcePush(p *Project, t Task, from, lease string) error {
+// empty, and that from is a commit SHA or empty. What git says, a pre-push
+// hook's words included, goes to out.
+func (c *Crew) forcePush(p *Project, t Task, from, lease string, out io.Writer) error {
 	branch := t.Branch()
 	if branch == p.DefaultBranch() {
 		return fail("%s is %s's default branch; crew only force-pushes a task's own branch", branch, p.Name)
@@ -87,7 +92,7 @@ func (c *Crew) forcePush(p *Project, t Task, from, lease string) error {
 	if from == "" {
 		from = ref
 	}
-	if err := gitRun(wt, "push", "--force-with-lease="+ref+":"+lease, "origin", from+":"+ref); err != nil {
+	if !gitTo(out, wt, "push", "--force-with-lease="+ref+":"+lease, "origin", from+":"+ref) {
 		return fail("git push refused to move origin's %s; see above for why", branch)
 	}
 	return nil

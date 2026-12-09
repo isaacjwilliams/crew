@@ -858,6 +858,13 @@ var (
 // view once it has started. Both refresh the project's MCP config first
 // (refreshMCPConfig), and close the recorded session's process (closeSession).
 func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bool) (launch, error) {
+	// A clean restack lets go of the ledger lock while it pushes, from a
+	// detached HEAD in the worktree: a session would work beside it.
+	// Records crew can't read, before crew migrate say, hold no restack.
+	records, _ := d.Records()
+	if _, open := openRestack(records); open {
+		return launch{}, fail("crew is pushing %s's restack, or was stopped in it, so it started no session; crew tick tries again once the restack is through", d.ID())
+	}
 	mcp, err := c.refreshMCPConfig(start.p)
 	if err != nil {
 		return launch{}, err

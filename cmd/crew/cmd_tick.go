@@ -201,13 +201,17 @@ func splitRefusal(stderr string) (rest, why string) {
 
 // tickRecords is the share of a tick that only records, for a task in flight,
 // paused or not: what settles its nudge questions, its PR's new comments, red
-// CI and conflicts. None of it reads the sessions. It goes before tickTask's,
-// so the nudge and waiting-on-you rules there see a task whose worker moved on
-// as the worker's, not as waiting on a settled question.
+// CI and conflicts, and a restack crew was stopped in or whose push git
+// refuses. None of it reads the sessions. It goes before tickTask's, so the
+// nudge and waiting-on-you rules there see a task whose worker moved on as the
+// worker's, not as waiting on a settled question.
 func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	id, st := t.ID(), t.Status()
 	if !st.InFlight() {
 		return
+	}
+	if idx.restackTickDue(t, p.Repo()) {
+		c.step(nil, "restack", t.Path, "--tick")
 	}
 	// Questions crew can't read count as none here: crew settle couldn't read
 	// them either, and the needs-input check below holds the task back.

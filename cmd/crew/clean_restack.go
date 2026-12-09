@@ -8,6 +8,8 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 )
 
@@ -16,9 +18,12 @@ import (
 // The worker stays the one on record, so its next round resumes its own
 // session. It returns "" once it's done. When the restack needs judgment
 // instead, it changes nothing and returns what the restack session faces.
-// Call it with the lock held, once the worker is idle with its process closed.
+// Call it with the ledger lock and t's restack lock held, once the worker is
+// idle with its process closed. It lets go of the ledger lock while it pushes,
+// and while GitHub retargets the PR, and may return without it.
 //
-// A restack cut short leaves the restack, or only the retarget, still due.
+// A restack refused, or cut short, leaves the restack, or only the retarget,
+// still due.
 func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (faces string, err error) {
 	wt, ref := t.Worktree(), "refs/heads/"+r.branch
 	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != ref {
@@ -36,10 +41,6 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	tip, err := git(wt, "rev-parse", "HEAD")
 	if err != nil {
 		return "", fail("can't restack %s: git rev-parse HEAD failed in %s", t.ID(), wt)
-	}
-	record, err := restackRecord(t, r, retargetTo)
-	if err != nil {
-		return "", fail("can't restack %s: can't read its task file: %v", t.ID(), err)
 	}
 	// The rebase runs on a detached HEAD, and the branch moves only once origin
 	// has the result. A restack cut short at any point, the process killed
@@ -84,55 +85,169 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		}
 		return "crew tried this restack itself, and the rebase changed your branch's work: a change made only in a merge commit, say, which a rebase drops. Your branch is where it was. Restack so that it keeps every change it makes.", nil
 	}
-	if err := c.forcePush(p, t, rebased, r.lease); err != nil {
+	// From here, origin decides how the restack ends, and crew asks it without
+	// the ledger lock: a push runs the repo's pre-push hooks, which may take
+	// minutes. The restack record says what crew is pushing, so that no
+	// session starts in the worktree meanwhile (launchSession), and a restack
+	// crew is stopped in is finished from it (finishCutShort).
+	push, err := addRestackRecord(t, &Restack{Reason: r.reason, Branch: r.branch, From: tip, Base: t.Base(), Cut: r.baseSHA, Onto: r.onto, NewBase: r.newBase, Commit: rebased, Retarget: retargetTo})
+	if err != nil {
+		back()
+		return "", fail("can't restack %s: can't record the restack: %v", t.ID(), err)
+	}
+	c.commit("restack " + p.Name + "/" + t.ID())
+	c.unlock()
+	var said bytes.Buffer
+	if err := c.forcePush(p, t, rebased, r.lease, io.MultiWriter(&said, os.Stderr)); err != nil {
 		// Fetch, so that when origin moved, the next round's prompt and the
 		// next try see the branches disagree.
 		gitOK(wt, "fetch", "--quiet", "origin")
-		if !back() {
+		backed := back()
+		c.endRestack(p, t, push, &RestackEnded{Refused: whatGitSaid(said.String(), err)})
+		if !backed {
 			return "", fail("couldn't push %s's restack (%v), nor check %s out again: run git switch %s in %s", t.ID(), err, r.branch, r.branch, wt)
 		}
 		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), err)
 	}
-	if !switchTo(wt, ref, rebased, "-C", r.branch) {
-		return "", fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s in %s", t.ID(), r.branch, cut(rebased, 12), r.branch, wt)
+	if err := c.lock(); err != nil {
+		return "", fail("pushed %s's restack, but couldn't record it: %v. crew tick records it", t.ID(), err)
 	}
-
-	ls, err := t.read()
-	if err == nil {
-		for _, kv := range record {
-			ls = setKey(ls, kv[0], kv[1])
-		}
-		err = t.writeLines(ls)
-	}
+	recorded, err := finishRestack(t, push)
 	if err != nil {
-		sets := make([]string, len(record))
-		for i, kv := range record {
-			sets[i] = strings.TrimSpace("crew set " + t.ID() + " " + kv[0] + " " + kv[1])
-		}
-		return "", fail("pushed %s's restack onto %s, but couldn't record its base (%v). Once the task file can be written, record it with %s", t.ID(), cut(r.onto, 12), err, strings.Join(sets, "; "))
+		return "", err
 	}
-	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", r.reason, r.newBase, cut(r.onto, 12))
-	if retargetTo != "" && t.PR() != "" {
-		if err := p.retargetPR(t.PR(), retargetTo); err != nil {
+	c.commit("restack " + p.Name + "/" + t.ID())
+	if recorded && retargetTo != "" && t.PR() != "" {
+		c.unlock()
+		err := p.retargetPR(t.PR(), retargetTo)
+		if err := c.lock(); err != nil {
+			return "", fail("restacked %s, but couldn't record its PR's retarget: %v. crew tick makes it again", t.ID(), err)
+		}
+		switch {
+		case err != nil:
 			warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), retargetTo, err)
-			line += "; its PR still targets " + t.Get("pr_base")
-		} else {
+		// Record nothing of a task that moved on while GitHub answered.
+		case t.Status() == PROpen && t.Base() == retargetTo:
 			t.Set("retarget_sent", retargetTo)
 			t.Set("pr_base", retargetTo)
-			line += "; the PR targets " + retargetTo + " now"
+			t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", r.reason, retargetTo))
 		}
 	}
-	t.Touch()
-	t.Log(line)
-	c.commit("restack " + p.Name + "/" + t.ID())
+	// The restack ends last, so no session starts while GitHub answers.
+	c.endRestack(p, t, push, &RestackEnded{Pushed: true})
 	fmt.Printf("%s restacked onto %s, with no session\n", t.ID(), r.newBase)
 	return "", nil
 }
 
-// restackRecord is the keys, and their values, that a clean restack records
-// in t's file once origin has it, all in one write. They're worked out before
-// the push, from a file crew could read, so a write that fails after it can
-// say what to record.
+// finishRestack records what the push of a restack made true, once origin has
+// its commit: the branch here moves to it, and the task to its new base. It
+// records the base only while the task is as crew read it before the push:
+// pr-open, on the branch, the base and the base_sha the restack moves from. A
+// task abandoned, set back or moved meanwhile keeps its own, and its log says
+// why. It says whether the base is recorded. Call it with the ledger lock
+// held; the caller ends the restack once it's done with it.
+func finishRestack(t Task, push Record) (recorded bool, err error) {
+	rs := push.Restack()
+	cantRecord := func(err error) error {
+		return fail("pushed %s's restack onto %s, but couldn't record its base (%v). Once the task file can be written, crew tick records it", t.ID(), cut(rs.Onto, 12), err)
+	}
+	ls, err := t.read()
+	if err != nil {
+		return false, cantRecord(err)
+	}
+	if wt := t.Worktree(); !switchTo(wt, "refs/heads/"+rs.Branch, rs.Commit, "-C", rs.Branch, rs.Commit) {
+		return false, fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s %s in %s, and crew tick records the restack", t.ID(), rs.Branch, cut(rs.Commit, 12), rs.Branch, rs.Commit, wt)
+	}
+	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", rs.Reason, rs.NewBase, cut(rs.Onto, 12))
+	switch {
+	case t.Base() == rs.NewBase && t.Get("base_sha") == rs.Onto: // recorded before crew was stopped
+		return true, nil
+	case t.Status() != PROpen || t.Branch() != rs.Branch || t.Base() != rs.Base || t.Get("base_sha") != rs.Cut:
+		t.Log(line + ", but the task changed meanwhile, so crew recorded no new base")
+		return false, nil
+	}
+	for _, kv := range restackKeys(ls, rs) {
+		ls = setKey(ls, kv[0], kv[1])
+	}
+	if err := t.writeLines(ls); err != nil {
+		return false, cantRecord(err)
+	}
+	t.Touch()
+	t.Log(line)
+	return true, nil
+}
+
+// finishCutShort finishes a restack crew was stopped in after it recorded the
+// restack and before it recorded how the push ended: crew killed, say. Once
+// origin has the pushed commit, crew records what the push made true
+// (finishRestack), with no second push and no session. Otherwise the push
+// never went through: crew gives the restack up, with the branch here checked
+// out again where it was, and the restack is still due. Call it with t's
+// restack lock held, so that no crew restack is still pushing.
+func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
+	rs := push.Restack()
+	if !gitOK(p.Repo(), "fetch", "--quiet", "origin") {
+		return notYet("crew was stopped in %s's restack, and can't fetch to see whether origin has it", t.ID())
+	}
+	pushed := gitOK(p.Repo(), "merge-base", "--is-ancestor", rs.Commit, "refs/remotes/origin/"+rs.Branch)
+	if wt := t.Worktree(); !pushed {
+		// The branch moves only once origin has the push, so it's still where
+		// it was. A worktree off it otherwise goes to a session (cleanRestack).
+		if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head == "" {
+			switchTo(wt, "refs/heads/"+rs.Branch, rs.From, rs.Branch)
+		}
+	}
+	if err := c.lock(); err != nil {
+		return err
+	}
+	if !pushed {
+		t.Log(fmt.Sprintf("restack (%s): crew was stopped before its push went through, and gave it up", rs.Reason))
+		c.endRestack(p, t, push, &RestackEnded{})
+		return nil
+	}
+	if _, err := finishRestack(t, push); err != nil {
+		return err
+	}
+	c.endRestack(p, t, push, &RestackEnded{Pushed: true})
+	return nil
+}
+
+// restackTickDue is whether crew tick runs crew restack --tick for t: crew
+// was stopped in a restack of it, or a refused push holds up a restack that's
+// still due. Records crew can't read hold neither.
+func (idx Branches) restackTickDue(t Task, repo string) bool {
+	records, _ := t.Records()
+	if _, open := openRestack(records); open {
+		return true
+	}
+	_, refused := refusedPushes(records)
+	return refused && idx.restackReason(t, repo) != ""
+}
+
+// countRefusedTick records a tick that passed while t's restack is stuck on a
+// refused push, until crew sends a session the restack, after
+// refusedPushTicks of them.
+func (c *Crew) countRefusedTick(p *Project, idx Branches, t Task) error {
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	target := idx.restackTarget(t, p.Repo())
+	if _, stuck := stuckRestack(records, target); !stuck || idx.restackReason(t, p.Repo()) == "" || t.Get("restack_sent") == target {
+		return nil
+	}
+	if err := c.lock(); err != nil {
+		return err
+	}
+	if _, err := addRestackRecord(t, &RestackTick{}); err != nil {
+		return err
+	}
+	c.commit("restack tick " + p.Name + "/" + t.ID())
+	return nil
+}
+
+// restackKeys is the keys, and their values, that a clean restack records
+// in the task's file, whose lines are ls, once origin has it, all in one write.
 //   - base and base_sha move together: a task with one of them moved and not
 //     the other has no restack due and isn't on its base, so nothing would
 //     finish the restack.
@@ -141,19 +256,52 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 //   - a retarget_sent naming the retarget this restack makes was an earlier
 //     restack session's, which didn't make it. It's cleared, so tick tries the
 //     retarget again until crew has made it.
-func restackRecord(t Task, r rebase, retargetTo string) ([][2]string, error) {
-	ls, err := t.read()
-	if err != nil {
-		return nil, err
-	}
-	record := [][2]string{{"base", r.newBase}, {"base_sha", r.onto}}
+func restackKeys(ls []string, rs *Restack) [][2]string {
+	record := [][2]string{{"base", rs.NewBase}, {"base_sha", rs.Onto}}
 	if earlier := earlierBaseSHAs(ls); earlier != "" {
 		record = append(record, [2]string{"earlier_base_shas", earlier})
 	}
-	if sent, _ := lookupKey(ls, "retarget_sent"); retargetTo != "" && sent == retargetTo {
+	if sent, _ := lookupKey(ls, "retarget_sent"); rs.Retarget != "" && sent == rs.Retarget {
 		record = append(record, [2]string{"retarget_sent", ""})
 	}
-	return record, nil
+	return record
+}
+
+// addRestackRecord adds a record of what crew restack did to t's records.
+func addRestackRecord(t Task, p Payload) (Record, error) {
+	records, err := t.Records()
+	if err != nil {
+		return Record{}, err
+	}
+	r := newRecord("crew restack", records)
+	r.Payload = p
+	return r, t.AddRecords(r)
+}
+
+// endRestack settles push as e says, under the ledger lock. When crew can't,
+// the restack stays open, and the next crew restack finishes it.
+func (c *Crew) endRestack(p *Project, t Task, push Record, e *RestackEnded) {
+	e.Restack = push.ID
+	err := c.lock()
+	if err == nil {
+		_, err = addRestackRecord(t, e)
+	}
+	if err != nil {
+		warn("couldn't record how %s's restack ended (%v); the next crew restack finds out", t.ID(), err)
+		return
+	}
+	c.commit("restack " + p.Name + "/" + t.ID())
+}
+
+// whatGitSaid is what a refused push printed, for the restack session that
+// takes over after refusedPushTicks: its last lines, where a hook's and git's
+// own reasons are, or crew's own reason when git never ran.
+func whatGitSaid(out string, err error) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if said := strings.Join(lines[max(0, len(lines)-30):], "\n"); said != "" {
+		return said
+	}
+	return err.Error()
 }
 
 // uncommittedChanges tells a worker that its worktree holds changes an earlier
