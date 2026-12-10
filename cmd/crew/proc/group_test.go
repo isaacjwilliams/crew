@@ -470,15 +470,6 @@ func TestRealDir(t *testing.T) {
 	}
 }
 
-// requireGroups skips a test on real groups where commands can't run in groups,
-// as on a CI runner with no user session.
-func requireGroups(t *testing.T) {
-	t.Helper()
-	if err := CheckGroups(); err != nil {
-		t.Skip(err)
-	}
-}
-
 func groupName(what string) string {
 	return fmt.Sprintf("crew-proc-test-%d-%s", os.Getpid(), what)
 }

@@ -6,6 +6,28 @@ import (
 	"testing"
 )
 
+// requireGroups skips a test on real groups where the user's systemd can't be
+// reached, as on a CI runner with no user session, or is older than 254, which
+// Contain needs for --expand-environment. It runs systemd-run itself rather
+// than through Contain, so a broken Contain fails the tests instead of
+// skipping them.
+func requireGroups(t *testing.T) {
+	t.Helper()
+	if out, err := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--", "true").CombinedOutput(); err != nil {
+		t.Skipf("the user's systemd can't be reached, or is older than 254: %v: %s", err, out)
+	}
+}
+
+// Where systemd-run makes a scope, CheckGroups says groups can be made. A
+// call runs in no group when it says they can't, so this is what fails when
+// Contain breaks, rather than every test of a call's group skipping.
+func TestCheckGroupsFindsTheScopesSystemdRunMakes(t *testing.T) {
+	requireGroups(t)
+	if err := CheckGroups(); err != nil {
+		t.Errorf("CheckGroups = %v, want nil", err)
+	}
+}
+
 // withTerminal runs name with a terminal of its own, through script.
 func withTerminal(name string, args ...string) *exec.Cmd {
 	words := []string{quote(name)}

@@ -161,7 +161,9 @@ func TestACallInNoGroupIsStoppedAlone(t *testing.T) {
 }
 
 // requireCallGroups skips a test of what a call starts where calls can't run
-// in groups, as on a CI runner with no user session.
+// in groups, as on a CI runner with no user session. Where they should run in
+// groups and a bug stops them, proc's TestCheckGroupsFindsTheScopesSystemdRunMakes
+// fails.
 func requireCallGroups(t *testing.T) {
 	t.Helper()
 	if err := checkGroups(); err != nil {
