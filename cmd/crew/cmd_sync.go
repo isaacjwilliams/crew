@@ -84,7 +84,7 @@ func (c *Crew) syncProject(p *Project, say func(string, ...any)) (whole bool, er
 	}
 	changed, prsWhole := notePRs(reads, say)
 	if changed {
-		c.commit("sync")
+		c.commit("sync " + p.Name)
 	}
 	c.unlock()
 	// noteTasksInFlight reads origin's branches: a branch's paths, a parent's
@@ -99,7 +99,7 @@ func (c *Crew) syncProject(p *Project, say func(string, ...any)) (whole bool, er
 	defer c.unlock()
 	changed, inFlightWhole := c.noteTasksInFlight(p, say)
 	if changed {
-		c.commit("sync")
+		c.commit("sync " + p.Name)
 	}
 	return prsWhole && inFlightWhole, nil
 }
