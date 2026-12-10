@@ -20,7 +20,7 @@ stands (used by workers)`,
 }
 
 // crew pr-body TASK FILE: records the PR body its task's worker wrote, for
-// crew hand-over to write to the PR (writePRBody). A later record replaces it.
+// crew hand-over to write to the PR (prBodyEdit). A later record replaces it.
 func cmdPRBody(c *Crew, args []string) error {
 	if len(args) != 2 {
 		return usage("crew pr-body TASK FILE")
