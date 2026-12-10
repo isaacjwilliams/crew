@@ -322,44 +322,84 @@ func TestCleanupActsOnTheTaskAsItIsAfterEachWait(t *testing.T) {
 // A task given another branch while crew cleanup removes its worktree keeps
 // both, whether the task delivered or a failed dispatch left its branch
 // without commits: cleanup deletes a branch only if the task still has the
-// one it read before it waited.
+// one it read before it waited. The first wait is cleanup's first look at the
+// worktree, and the last is the hooks.
 func TestCleanupKeepsTheBranchesOfATaskGivenAnotherWhileItWaits(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		status   Status
-		recorded bool // the task records its worktree
-	}{
-		{"delivered", Merged, true},
-		{"after a failed dispatch", Abandoned, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newTestCrew(t, "worktrunk")
-			task := f.task(t, "status: "+string(c.status))
-			if !c.recorded {
-				if err := task.Set("worktree", ""); err != nil {
-					t.Fatal(err)
+	for _, w := range []cleanupWait{whileItChecksForChanges, cleanupWaits[2]} {
+		for _, c := range []struct {
+			name     string
+			status   Status
+			recorded bool // the task records its worktree
+		}{
+			{"delivered", Merged, true},
+			{"after a failed dispatch", Abandoned, false},
+		} {
+			t.Run(c.name+" "+w.name, func(t *testing.T) {
+				f := newTestCrew(t, w.tool)
+				task := f.task(t, "status: "+string(c.status))
+				if !c.recorded {
+					if err := task.Set("worktree", ""); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			const other = "agent/other"
-			gitRepo{t, f.repo}.git("branch", other, "main")
-			f.whileRuns([]string{"wt", "-C", f.repo, "remove"}, func() {
-				if err := task.Set("branch", other); err != nil {
-					t.Error(err)
+				const other = "agent/other"
+				gitRepo{t, f.repo}.git("branch", other, "main")
+				joined := w.hold(t, f, f.worktree(), func() {
+					if err := task.Set("branch", other); err != nil {
+						t.Error(err)
+					}
+				})
+
+				f.cleanupWith(t, testTask)
+				joined()
+				for _, b := range []string{testBranch, other} {
+					if !gitOK(f.repo, "show-ref", "--verify", "--quiet", "refs/heads/"+b) {
+						t.Errorf("cleanup deleted %s", b)
+					}
+				}
+				if want := "cleaned up worktree (" + string(c.status) + ")"; lastLog(task) != want {
+					t.Errorf("the task's Log ends %q, want %q", lastLog(task), want)
 				}
 			})
-
-			f.cleanupWith(t, testTask)
-			for _, b := range []string{testBranch, other} {
-				if !gitOK(f.repo, "show-ref", "--verify", "--quiet", "refs/heads/"+b) {
-					t.Errorf("cleanup deleted %s", b)
-				}
-			}
-			if want := "cleaned up worktree (" + string(c.status) + ")"; lastLog(task) != want {
-				t.Errorf("the task's Log ends %q, want %q", lastLog(task), want)
-			}
-		})
+		}
 	}
 }
+
+// whileItChecksForChanges holds cleanup in its first look at the worktree,
+// the git status that tells whether it has uncommitted changes. git asks the
+// worktree's fsmonitor hook what changed, and the hook answers only once
+// meanwhile is done.
+var whileItChecksForChanges = cleanupWait{"while it checks for uncommitted changes", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
+	files := t.TempDir()
+	hook, asked, answer := filepath.Join(files, "fsmonitor"), filepath.Join(files, "asked"), filepath.Join(files, "answer")
+	// Exit 1 says the hook can't tell, so git looks at every file itself.
+	script := `#!/bin/sh
+[ -e "` + answer + `" ] && exit 1
+: >"` + asked + `"
+until [ -e "` + answer + `" ]; do /bin/sleep 0.05; done
+exit 1
+`
+	if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRepo{t, f.repo}.git("config", "extensions.worktreeConfig", "true")
+	runIn(t, dir, "git", "config", "--worktree", "core.fsmonitor", hook)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			if err := os.WriteFile(answer, nil, 0o644); err != nil {
+				t.Error(err)
+			}
+		}()
+		if !appears(asked) {
+			t.Error("cleanup never ran git status in the worktree")
+			return
+		}
+		meanwhile()
+	}()
+	return func() { <-done }
+}}
 
 // No session crew starts or resumes for a task while crew cleanup waits runs
 // in the worktree cleanup removes, and cleanup stops none: dispatch and
