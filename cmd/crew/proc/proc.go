@@ -69,9 +69,9 @@ func Kill(pids []int) []int {
 }
 
 // machine is what ending processes needs of the system: to send them a
-// signal, to hold them so a signal can't reach another process that takes the
-// number of one that exits, and to say which of them still run. Tests stand in
-// for it.
+// signal, to hold them so that, where the system allows, a signal can't reach
+// another process that takes the number of one that exits, and to say which of
+// them still run. Tests stand in for it.
 type machine struct {
 	signal func(pids []int, sig syscall.Signal)
 	hold   func(pids []int) held
