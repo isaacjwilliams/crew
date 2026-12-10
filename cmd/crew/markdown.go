@@ -23,17 +23,30 @@ type mdLine struct {
 //     that starts within a line also before a blank line or a fence;
 //   - a code span closes within its paragraph;
 //   - a fenced block that never closes runs to the next ## heading;
-//   - a line indented four spaces or a tab is code, unless it carries on a
-//     paragraph or a list.
+//   - a line indented four past the text around it, a list item's say, is code
+//     unless it carries on a paragraph.
 //
 // crew reads sections through this too (uncommented), not only crew show.
 func readMarkdown(lines []string) []mdLine {
 	out := make([]mdLine, 0, len(lines))
 	var open openMarkdown
 	fenceEnd := 0 // the line after the open fenced block
-	var inList, inParagraph bool
+	// margin is the column where the current list item's text starts, or 0.
+	margin, inParagraph := 0, false
 	for i, line := range lines {
+		indent, blank := indentation(line), strings.TrimSpace(line) == ""
+		heading := strings.HasPrefix(line, "#")
+		if !blank && (heading || !inParagraph) {
+			margin = min(margin, indent) // a line to the left of the item ends it
+		}
 		if i >= fenceEnd && !open.inComment && open.span == 0 {
+			if !blank && !inParagraph && indent >= margin+4 {
+				out = append(out, mdLine{text: line})
+				continue
+			}
+			if marker := listItem.FindString(line); marker != "" {
+				margin = len(marker)
+			}
 			if fence := fenceOpener(line); fence != "" {
 				fenceEnd = endOfFence(lines, i, fence)
 			}
@@ -43,27 +56,17 @@ func readMarkdown(lines []string) []mdLine {
 			inParagraph = false
 			continue
 		}
-		indented := codeIndented(line)
-		if indented && !inList && !inParagraph && !open.inComment && open.span == 0 {
-			out = append(out, mdLine{text: line})
-			continue
-		}
 		read := open.read(line, lines[i+1:])
 		out = append(out, read)
-		heading := strings.HasPrefix(line, "#")
-		switch {
-		case listItem.MatchString(line):
-			inList = true
-		case !indented && strings.TrimSpace(line) != "" && (heading || !inParagraph):
-			inList = false
-		}
 		inParagraph = !heading && strings.TrimSpace(read.text) != ""
 	}
 	return out
 }
 
-func codeIndented(line string) bool {
-	return strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t")
+// indentation is the column the line's text starts at, a tab counting as four.
+func indentation(line string) int {
+	margin := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+	return len(margin) + 3*strings.Count(margin, "\t")
 }
 
 // openMarkdown is what a line leaves open for the next one.
