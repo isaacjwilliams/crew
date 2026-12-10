@@ -1354,6 +1354,79 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 	}
 }
 
+// While crew restack retargets a PR, another crew command takes the ledger
+// lock at once, and what it writes stays.
+func TestNoCrewCommandWaitsOnARetarget(t *testing.T) {
+	f, task, _ := handedOverForRetarget(t, "agent/old")
+	var landed func()
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--base"}, func() { landed = f.logMeanwhile(t, task) })
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if landed == nil {
+		t.Fatal("restack never retargeted the PR")
+	}
+	landed()
+	if task.Get("pr_base") != "main" {
+		t.Errorf("pr_base %q after the retarget, want main", task.Get("pr_base"))
+	}
+}
+
+// Once GitHub has retargeted the PR, crew restack records what it did from the
+// ledger as it is then: a task moved to another base meanwhile has its PR's
+// target recorded and a retarget to its new base still due, and a task that
+// left pr-open, or has another PR, gets nothing recorded of it.
+func TestARetargetRecordsWhatGitHubDidFromTheLedgerAsItIsThen(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		meanwhile    func(t *testing.T, f testCrew, task Task)
+		prBase, sent string // the task's pr_base and retarget_sent after
+		due          string // the retarget crew says is due after
+	}{
+		{"moved to another base", func(t *testing.T, f testCrew, task Task) {
+			gitRepo{t, f.repo}.git("push", "-q", "origin", "origin/main:refs/heads/agent/other")
+			if err := task.Set("base", "agent/other"); err != nil {
+				t.Error(err)
+			}
+		}, "main", "main", "PR targets main, not agent/other"},
+		{"set back to its worker", func(t *testing.T, f testCrew, task Task) {
+			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
+				t.Error(err)
+			}
+		}, "agent/old", "", "PR targets agent/old, not main"},
+		{"given another PR", func(t *testing.T, f testCrew, task Task) {
+			if err := task.Set("pr", "https://github.com/o/r/pull/99"); err != nil {
+				t.Error(err)
+			}
+		}, "agent/old", "", "PR targets agent/old, not main"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, _ := handedOverForRetarget(t, "agent/old")
+			f.whileRuns([]string{"gh", "pr", "edit", testPR, "--base"}, func() {
+				other := f.another()
+				defer other.unlock()
+				if err := other.lock(); err != nil {
+					t.Error(err)
+					return
+				}
+				c.meanwhile(t, f, task)
+			})
+			if err := f.restack(); err != nil {
+				t.Fatalf("restack: %v", err)
+			}
+			if got := f.fakes.gh.PRs[0].Base; got != "main" {
+				t.Fatalf("the PR targets %s, want main", got)
+			}
+			if pb, sent := task.Get("pr_base"), task.Get("retarget_sent"); pb != c.prBase || sent != c.sent {
+				t.Errorf("pr_base %q, retarget_sent %q; want %q and %q", pb, sent, c.prBase, c.sent)
+			}
+			if due := f.branches("p").retargetReason(task, f.repo); due != c.due {
+				t.Errorf("crew says %q is due, want %q", due, c.due)
+			}
+		})
+	}
+}
+
 // A retarget leaves what the task recorded for its PR, so the next hand-over,
 // against the PR's new base, writes the same body.
 func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {

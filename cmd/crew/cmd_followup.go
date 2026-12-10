@@ -515,45 +515,78 @@ func cmdRestack(c *Crew, args []string) error {
 // retarget points the task's PR at its base, with nothing to rebase. crew does
 // it itself, with no session: it changes no branch and no worktree, so it waits
 // for no worker, and the worker stays the one on record, whose session the next
-// round resumes. It records the base as retarget_sent, and as pr_base, since
-// that's GitHub's base now. When GitHub refuses the edit, or can't be reached,
-// it records nothing, so the retarget is still due and crew tick tries again.
-// retarget_sent is the task's base, not the PR's: moving the task to yet
-// another branch is a new retarget.
+// round resumes. It records what GitHub did (recordRetarget). When GitHub
+// refuses the edit, or can't be reached, it records nothing, so the retarget is
+// still due and crew tick tries again.
+//
+// It asks GitHub without the ledger lock. crew restack holds the task's
+// worktree lock, so no other retarget of the PR runs meanwhile.
 func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	base := t.Base()
 	if err := c.lock(); err != nil {
 		return err
 	}
-	// Under the lock: the task may have moved on since crew restack looked at
-	// it, another crew restack may have retargeted its PR since, and the
-	// project may have paused.
+	due, err := retargetDue(p, t, base, again)
+	pr := t.PR()
+	c.unlock()
+	if err != nil || !due {
+		return err
+	}
+	if err := p.retargetPR(pr, base); err != nil {
+		return fail("couldn't retarget %s's PR to %s: %v", t.ID(), base, err)
+	}
+	if err := c.lock(); err != nil {
+		return fail("retargeted %s's PR to %s, but couldn't record it: %v", t.ID(), base, err)
+	}
+	defer c.unlock()
+	if !recordRetarget(t, pr, base, reason) {
+		fmt.Printf("%s's PR targets %s now; the task changed meanwhile, so crew recorded nothing of it\n", t.ID(), base)
+		return nil
+	}
+	t.Touch()
+	c.commit("retarget " + p.Name + "/" + t.ID())
+	fmt.Printf("%s's PR targets %s now\n", t.ID(), base)
+	return nil
+}
+
+// recordRetarget records that GitHub retargeted pr to base: as pr_base, since
+// that's GitHub's base now, and as retarget_sent. retarget_sent is the task's
+// base, not the PR's: moving the task to yet another branch, even while GitHub
+// answered, is a new retarget. It records nothing, and returns false, when the
+// task has left pr-open or has another PR by now. Call it with the ledger lock
+// held.
+func recordRetarget(t Task, pr, base, reason string) bool {
+	if t.Status() != PROpen || t.PR() != pr {
+		return false
+	}
+	t.Set("retarget_sent", base)
+	t.Set("pr_base", base)
+	t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
+	return true
+}
+
+// retargetDue says whether the task's PR is still to be retargeted to base, as
+// the ledger has it now. The task may have moved on since crew restack looked
+// at it, another crew restack may have retargeted its PR since, and the
+// project may have paused. Call it with the ledger lock held.
+func retargetDue(p *Project, t Task, base string, again bool) (bool, error) {
 	if st := t.Status(); st != PROpen {
-		return fail("%s is %s now; not retargeting its PR", t.ID(), st)
+		return false, fail("%s is %s now; not retargeting its PR", t.ID(), st)
 	}
 	if t.Get("pr_base") == base {
 		fmt.Printf("%s's PR targets %s already\n", t.ID(), base)
-		return nil
+		return false, nil
 	}
 	// crew has retargeted the PR to this base before, or asked a rebase's
 	// worker to (startRestack), yet it targets another branch: someone or
 	// GitHub moved it back, or the worker didn't make it.
 	if !again && t.Get("retarget_sent") == base {
-		return fail("crew has already retargeted %s's PR to %s, or asked its worker to, yet it targets %s; retarget it again with --again", t.ID(), base, t.Get("pr_base"))
+		return false, fail("crew has already retargeted %s's PR to %s, or asked its worker to, yet it targets %s; retarget it again with --again", t.ID(), base, t.Get("pr_base"))
 	}
 	if err := refuseIfPaused(p); err != nil {
-		return err
+		return false, err
 	}
-	if err := p.retargetPR(t.PR(), base); err != nil {
-		return fail("couldn't retarget %s's PR to %s: %v", t.ID(), base, err)
-	}
-	t.Set("retarget_sent", base)
-	t.Set("pr_base", base)
-	t.Touch()
-	t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
-	c.commit("retarget " + p.Name + "/" + t.ID())
-	fmt.Printf("%s's PR targets %s now\n", t.ID(), base)
-	return nil
+	return true, nil
 }
 
 // sendRebase rebases a stacked task's branch onto its parent's latest commit,

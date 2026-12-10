@@ -167,16 +167,11 @@ func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error 
 	if err := c.lock(); err != nil {
 		return fail("restacked %s, but couldn't record its PR's retarget: %v. crew tick makes it again", t.ID(), err)
 	}
-	switch {
-	case refused != nil:
+	if refused != nil {
 		warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), base, refused)
-	case t.Status() == PROpen && t.Base() == base && t.PR() == pr:
-		t.Set("retarget_sent", base)
-		t.Set("pr_base", base)
-		t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
-	default:
-		// The task moved on while GitHub answered: record nothing of it.
+		return nil
 	}
+	recordRetarget(t, pr, base, reason)
 	return nil
 }
 
