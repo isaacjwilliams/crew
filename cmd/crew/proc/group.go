@@ -92,9 +92,12 @@ const marker = "CREW_CALL"
 // for the next look.
 func inGroup(procs map[int]process, self int, name, dir string, earlier map[int]bool) ([]int, map[int]bool) {
 	mine := procs[self]
+	// A call Contain started stays in crew's process group, which holds crew
+	// and whatever runs beside it (the rest of a shell pipeline, say).
+	crewsOwn := func(pgid int) bool { return pgid == mine.pgid && mine.call != name }
 	pgids := map[int]bool{}
 	for _, p := range procs {
-		if p.pgid > 0 && (p.call == name || earlier[p.pgid]) && (p.pgid != mine.pgid || mine.call == name) {
+		if p.pgid > 0 && (p.call == name || earlier[p.pgid]) && !crewsOwn(p.pgid) {
 			pgids[p.pgid] = true
 		}
 	}

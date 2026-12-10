@@ -85,8 +85,9 @@ func (e timedOut) Error() string { return "timed out after " + e.limit.String() 
 // which reports through its Crew.
 var quietReports atomic.Int32
 
-// quietStops keeps the reports of stopped calls off stderr until restore runs.
-// Whoever calls it says a timedOut itself, where the user needs to know.
+// quietStops keeps the reports of stopped calls off stderr until restore runs:
+// every call's in the process, not only the caller's. Whoever calls it says a
+// timedOut itself, where the user needs to know.
 func quietStops() (restore func()) {
 	quietReports.Add(1)
 	return func() { quietReports.Add(-1) }
@@ -152,7 +153,9 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 		stopAlone(cmd.Process, waited)
 	})
 	err := cmd.Wait()
-	// Only a stop that began while cmd ran is what ended it.
+	// Only a stop that began while cmd ran is what ended it. One that begins
+	// after Wait returns finds nothing left to stop, but runWithin still waits
+	// for it to finish, so no stop outlives its call.
 	stoppedIt := late.Load()
 	close(waited)
 	if !timer.Stop() {

@@ -37,8 +37,9 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 // reaches crew. systemd-run looks cmd's tool up itself.
 func (g Group) Contain(cmd *exec.Cmd) {
 	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--"}
+	args := append([]string{"systemd-run"}, append(flags, cmd.Args...)...)
 	path, err := systemdRun()
-	cmd.Path, cmd.Args, cmd.Err = path, append([]string{"systemd-run"}, append(flags, cmd.Args...)...), err
+	cmd.Path, cmd.Args, cmd.Err = path, args, err
 }
 
 // systemdRun is where systemd-run is, found on the first PATH crew looks in,
