@@ -1,9 +1,12 @@
 package proc
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // requireGroups skips a test on real groups where the user's systemd can't be
@@ -48,5 +51,34 @@ func TestGroupUnreachableIsAnError(t *testing.T) {
 	}
 	if left, err := g.End(0); err == nil {
 		t.Errorf("End = %v with no error", left)
+	}
+}
+
+// A group CheckGroups said can be made is still ended once PATH no longer
+// finds systemd's tools, as when a test leaves only fakes on it.
+func TestGroupEndsAfterPATHChanges(t *testing.T) {
+	requireGroups(t)
+	if err := CheckGroups(); err != nil {
+		t.Fatal(err)
+	}
+	pidfile := filepath.Join(t.TempDir(), "pid")
+	g := Group{Name: groupName("path"), Dir: t.TempDir()}
+	cmd := g.Command("sh", "-c", `echo $$ > "$1"; exec sleep 300`, "sh", pidfile)
+	if out, err := startLogged(cmd); err != nil {
+		t.Fatalf("starting the group: %v: %s", err, out)
+	}
+	pid := readPid(t, pidfile)
+	killAtCleanup(t, pid)
+
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", t.TempDir())
+	left, err := g.End(time.Second)
+	os.Setenv("PATH", path)
+	if err != nil || len(left) > 0 {
+		t.Fatalf("End left %v running: %v", left, err)
+	}
+	cmd.Wait()
+	if stillRuns(pid) {
+		t.Errorf("%d is still running after End: %s", pid, psLine(pid))
 	}
 }

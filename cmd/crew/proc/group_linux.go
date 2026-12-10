@@ -42,18 +42,27 @@ func (g Group) Contain(cmd *exec.Cmd) {
 	cmd.Path, cmd.Args, cmd.Err = path, args, err
 }
 
-// systemdRun is where systemd-run is, found on the first PATH crew looks in,
-// so a later change to PATH doesn't take it away from groups CheckGroups said
-// can be made.
-var systemdRun = sync.OnceValues(func() (string, error) {
-	return exec.LookPath("systemd-run")
-})
+// systemdRun and systemctl are where those tools are, each found on the first
+// PATH crew looks in, so a later change to PATH doesn't take them away from
+// groups CheckGroups said can be made.
+var (
+	systemdRun = foundOnce("systemd-run")
+	systemctl  = foundOnce("systemctl")
+)
+
+func foundOnce(tool string) func() (string, error) {
+	return sync.OnceValues(func() (string, error) { return exec.LookPath(tool) })
+}
 
 // CheckGroups says why commands can't run in groups here, or nil when they
-// can: whether systemd-run can make a scope, which it checks once.
+// can: whether systemd-run can make a scope, and systemctl is there to find
+// what's in it. It checks once.
 func CheckGroups() error { return makesScopes() }
 
 var makesScopes = sync.OnceValue(func() error {
+	if _, err := systemctl(); err != nil {
+		return fmt.Errorf("a group's processes can't be listed: %w", err)
+	}
 	cmd := exec.Command("true")
 	Group{Name: "crew-check-" + rand.Text()}.Contain(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -84,6 +93,7 @@ func (g Group) members() func() ([]int, error) {
 func (g Group) controlGroup() (string, error) {
 	var stderr bytes.Buffer
 	cmd := exec.Command("systemctl", "--user", "show", "--property", "ControlGroup", "--value", g.unit())
+	cmd.Path, cmd.Err = systemctl()
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
