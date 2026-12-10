@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 )
@@ -97,14 +98,18 @@ func cmdCleanup(c *Crew, args []string) error {
 // removes the worktree, and deletes the branch of a task that delivered. It
 // says why when it leaves the worktree. Each of those can wait a long time, on
 // the session, the processes or the worktree tool's hooks, so they run without
-// the ledger lock, and the task is read again before each step that acts on
-// what it says.
-func (c *Crew) cleanUp(p *Project, t Task, force bool) (stays string, err error) {
+// the ledger lock. t reads its file afresh for each value, so each check after
+// a wait sees the task as it is then.
+func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 	// Held until the worktree is gone, so no restack works in it and no session
 	// starts in it meanwhile. The worker it stops is the one on record now.
 	held, err := c.worktreeLock(p, t)
-	if err != nil {
+	var busy *exitError
+	if errors.As(err, &busy) && busy.code == exitNotYet {
 		return err.Error(), nil
+	}
+	if err != nil {
+		return "", err
 	}
 	defer held.Close()
 	if why := cleanupBlocked(p, t, force); why != "" {
@@ -125,21 +130,27 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (stays string, err error)
 			return why, nil
 		}
 	}
-	dirs := worktreeDirs(p, t)
-	for _, dir := range dirs {
+	removed := worktreeDirs(p, t)
+	for _, dir := range removed {
 		// Gone already when two spellings of one path were both found.
 		if !isDir(dir) {
 			continue
 		}
 		stopProcessesIn(dir)
-		removed, err := p.worktreeRemove(dir, force, p.worktreeLog(t))
+		ok, err := p.worktreeRemove(dir, force, p.worktreeLog(t))
 		if err != nil {
 			return "", err
 		}
-		if !removed {
+		if !ok {
 			return fmt.Sprintf("the worktree tool couldn't remove %s", dir), nil
 		}
 	}
+	return c.recordCleanup(p, t, removed)
+}
+
+// recordCleanup records that cleanUp removed the task's worktrees, from the
+// task as it is now, and deletes its branch if it delivered.
+func (c *Crew) recordCleanup(p *Project, t Task, removed []string) (why string, err error) {
 	if err := c.lock(); err != nil {
 		return "", err
 	}
@@ -149,8 +160,8 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (stays string, err error)
 	if again := worktreeDirs(p, t); len(again) > 0 {
 		return fmt.Sprintf("%s was made again while crew removed it", again[0]), nil
 	}
-	// The status as it is now: a task set back while crew removed its worktree
-	// keeps its branch, which its next session's worktree is made from.
+	// A task set back while crew removed its worktree keeps its branch, which
+	// its next session's worktree is made from.
 	st := t.Status()
 	if st.Delivered() && t.Branch() != "" {
 		gitOK(p.Repo(), "branch", "-D", t.Branch())
@@ -158,7 +169,7 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (stays string, err error)
 	// No recorded worktree: either a dispatch failed while making one, or the task
 	// has none to clean up (never dispatched, or cleaned up before).
 	if t.Worktree() == "" {
-		if len(dirs) == 0 {
+		if len(removed) == 0 {
 			fmt.Println(t.ID() + " has no worktree to clean up")
 			return "", nil
 		}

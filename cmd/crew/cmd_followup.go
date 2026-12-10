@@ -91,7 +91,7 @@ func (c *Crew) followup(t Task, by string, with followupWith) (followupSent, err
 	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
 		return followupSent{}, err
 	}
-	// Taken before the checks, so a cleanup that finished meanwhile is seen.
+	// Taken before the checks, so they see what a cleanup that just finished left.
 	held, err := c.worktreeLock(p, t)
 	if err != nil {
 		return followupSent{}, err
