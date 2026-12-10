@@ -528,7 +528,7 @@ check "crew followup's prompt, not the worker, decides whether a review round ge
 check "the implementer takes the user's taste from their CLAUDE.md, not a copy of its own" \
   "grep -q '~/.claude/CLAUDE.md. with their taste' $A/implementer.md && ! grep -q '^## Engineering standards' $A/implementer.md"
 check "the implementer follows crew's process where the user's file gives an order against it" \
-  "grep -q 'where the user.s file gives an order against it.*follow this prompt' $A/implementer.md"
+  "grep -q 'Where a file of the user.s own.*follow this prompt' $A/implementer.md"
 check "the implementer checks a PR body's claims before it records it" \
   "grep -q 'check every factual claim in it.*against the code or the data.*Then record it with .crew pr-body' $A/implementer.md"
 check "brief-reviewer reads the code at the task's base in the project's repo, found with crew config, through git -C" \
