@@ -89,21 +89,30 @@ func TestShownTaskWithEverything(t *testing.T) {
 	task := learnTask(t, "---\nid: 001-a\nkind: spike\nworker_job: 12ab\n---\n# A\n\n"+sections+
 		"## Report\n<!--\n\nTwo lines of guidance.\n-->\nFound it. <!-- aside -->\n\n## Log\n- x\n")
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	record := func(p Payload) string { return add(t, task, Record{At: at, Payload: p}).ID }
+	item := record(&ToLearn{Text: "Does it page?"})
+	record(&SpikeOpened{Item: item, Spike: "002-b"})
+	record(&Learned{Item: item, Answer: "By cursor."})
+	asked := record(&Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which way?"})
+	record(&HandedOn{Question: asked, Why: "It's a product call."})
+	record(&Answered{Question: asked, Text: "The first."})
+	review := record(&AutomatedReview{Number: 1, Reviewers: []string{"claude"}, FindingCount: 1})
+	finding := record(&Finding{Review: review, Number: 1, Title: "A typo", Severity: SeverityNitpick})
+	record(&FindingOutcome{Finding: finding, Kind: OutcomeLeftForUser, Text: "left for the user"})
+	record(&UserDecided{Finding: finding, Decision: "Leave it."})
+	record(&CICause{Head: "abc1234", BranchCaused: true})
 	for _, p := range []Payload{
-		&ToLearn{Text: "Does it page?"},
-		&Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"},
 		&Decided{Text: "The first.", Call: "user"},
 		&CriterionEvidence{Criterion: 1, Commit: strings.Repeat("a", 40), Ran: true, Shows: "ok"},
 		&SecurityReview{Findings: "none"},
 		&UserCheck{Criterion: "under ## Acceptance criteria", Why: "needs a terminal"},
-		&AutomatedReview{Number: 1, Reviewers: []string{"claude"}},
-		&Round{Number: 1, PR: "12", ReviewRequests: []string{"crew review"}},
+		&Round{Number: 1, PR: "12", RedCI: RedCI{Head: "abc1234", Checks: []string{"lint"}}},
 		&StatusChanged{To: Working},
 		&Concluded{Conclusion: "yes"},
 		&NowLine{Line: "testing"},
 		&Split{Pieces: []string{"002-b", "003-c"}},
 	} {
-		add(t, task, Record{At: at, Payload: p})
+		record(p)
 	}
 	today, err := taskWithRecords(task.Path)
 	if err != nil {
