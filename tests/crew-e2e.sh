@@ -1220,8 +1220,8 @@ check "a restack sends nothing while the worker's process won't close, starts no
 rm -f "$HOME/stop-noop"; setstate "done" null
 jq 'map(.state="working" | .pid=4242 | .status="waiting")' "$HOME/agents.json" >"$HOME/agents-next"
 out=$(with_notes "$WT10" crew restack 10 --again 2>&1); st=$?
-check "a restack sends nothing to a worker busy again by the time crew would replace it, and records nothing" \
-  '((st == 1)) && [[ $out == *"job $job is still running, so crew sent it nothing: a fresh session started now would work beside it"* && $(launches) == "$n" && $(crew get 10 status) == pr-open && $(crew get 10 restack_sent) == "$T9b" && $(section "$F10" "## Log") == "$log" ]]'
+check "a restack sends nothing to a worker busy again once its process has closed, and records nothing" \
+  '((st == 1)) && [[ $out == *"worker $job is busy (working). crew tick restacks 010-season-admin once it'"'"'s free"* && $(launches) == "$n" && $(crew get 10 status) == pr-open && $(crew get 10 restack_sent) == "$T9b" && $(section "$F10" "## Log") == "$log" ]]'
 rm -f "$HOME/agents-next"; setstate "done" null
 check "restack --again sends it anyway" 'with_notes "$WT10" crew restack 10 --again >/dev/null && [[ $(launches) == $((n + 1)) ]] && restacked 10'
 (cd "$WT10" && git rebase -q --onto "$T9b" "$T9") && restack_push "$WT10"; hand_over 10
