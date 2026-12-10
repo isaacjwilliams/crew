@@ -1592,10 +1592,10 @@ func TestLiveStatusNamesAnUndescribedCommandByItsSummaryOnceItsIn(t *testing.T) 
 	}
 }
 
-// openOnTheWork opens the live view on c's report, with the cursor on the
-// task whose worker waits on background work, and its reads other than the
-// workers' left hanging, so only the report's builds and the summaries come in.
-func openOnTheWork(t *testing.T, c *Crew) (*liveStatus, chan tea.Msg) {
+// workersOnlyFeed is the live view's feed for c's project, with its reads
+// other than the workers' left hanging, so only the report's builds and the
+// summaries come in.
+func workersOnlyFeed(t *testing.T, c *Crew) statusFeed {
 	t.Helper()
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
@@ -1604,6 +1604,14 @@ func openOnTheWork(t *testing.T, c *Crew) (*liveStatus, chan tea.Msg) {
 	feed.readBranches = func() branchReads { <-hang; return nil }
 	feed.readPRs = func() prReads { <-hang; return nil }
 	feed.readTick = func() (tickTimer, error) { <-hang; return tickTimer{}, nil }
+	return feed
+}
+
+// openOnTheWork opens the live view on c's report, fed only the workers' reads,
+// with the cursor on the task whose worker waits on background work.
+func openOnTheWork(t *testing.T, c *Crew) (*liveStatus, chan tea.Msg) {
+	t.Helper()
+	feed := workersOnlyFeed(t, c)
 	m := newLiveStatus(feed)
 	m.now = func() time.Time { return tenOClock }
 	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
