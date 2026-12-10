@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"strings"
+	"slices"
 )
 
 func init() {
@@ -87,9 +87,10 @@ func (c *Crew) syncProject(p *Project, say func(string, ...any)) (whole bool, er
 		c.commit("sync")
 	}
 	c.unlock()
-	// Whether sync needs origin's branches depends on what GitHub said, a
-	// PR's base say, so it fetches once that's recorded.
-	if c.readsOrigin(p) && !gitOK(p.Repo(), "fetch", "--quiet", "origin") {
+	// noteTasksInFlight reads origin's branches: a branch's paths, a parent's
+	// tip, a PR's new base.
+	inFlight := slices.ContainsFunc(c.tasks(p.Name), func(t Task) bool { return t.Status().InFlight() })
+	if inFlight && !gitOK(p.Repo(), "fetch", "--quiet", "origin") {
 		warn("%s: git fetch failed; using the refs as last fetched", p.Name)
 	}
 	if err := c.lock(); err != nil {
@@ -191,27 +192,6 @@ func notePRs(reads []taskPR, say func(string, ...any)) (changed, whole bool) {
 		}
 	}
 	return changed, whole
-}
-
-// readsOrigin says whether noteTasksInFlight will read origin's branches for
-// any of the project's tasks in flight, so sync fetches them first. It reads
-// them for a task's risk, when the project has sensitive paths; for a stacked
-// task's place on its parent; and for a PR on another branch than its task's,
-// which may be new. Keep it in step with noteTasksInFlight.
-func (c *Crew) readsOrigin(p *Project) bool {
-	idx, sensitive := c.branches(p.Name), strings.TrimSpace(p.Settings["SENSITIVE_PATHS"]) != ""
-	for _, t := range c.tasks(p.Name) {
-		if !t.Status().InFlight() {
-			continue
-		}
-		if rules, err := t.rules(); sensitive && err == nil && rules.pr {
-			return true
-		}
-		if _, stacked := idx.parentOf(t); stacked || idx.prOffBase(t) {
-			return true
-		}
-	}
-	return false
 }
 
 // noteTasksInFlight checks the project's tasks in flight, now that the merges
