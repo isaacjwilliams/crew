@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -107,7 +108,7 @@ var cleanupWaits = []cleanupWait{
 	}},
 	{"while a process in the worktree ignores TERM", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
 		grace := termGrace
-		termGrace = 2 * time.Second
+		termGrace = time.Second
 		t.Cleanup(func() { termGrace = grace })
 		termed, exited := ignoresTerm(t, dir)
 		done := make(chan struct{})
@@ -140,15 +141,25 @@ var cleanupWaits = []cleanupWait{
 func ignoresTerm(t *testing.T, dir string) (termed func() bool, exited <-chan struct{}) {
 	t.Helper()
 	mark := filepath.Join(t.TempDir(), "termed")
-	p := exec.Command("/bin/sh", "-c", `trap ': >"`+mark+`"' TERM; while :; do /bin/sleep 0.05; done`)
+	exited = startIn(t, dir, `trap ': >"`+mark+`"' TERM; while :; do /bin/sleep 0.05; done`)
+	return func() bool { return isFile(mark) }, exited
+}
+
+// startIn starts script in dir, in a session of its own, so it has no
+// terminal and stopProcessesIn treats it as a background process. The
+// channel is closed once it has exited; the test kills it when it ends.
+func startIn(t *testing.T, dir, script string) <-chan struct{} {
+	t.Helper()
+	p := exec.Command("/bin/sh", "-c", script)
 	p.Dir = dir
+	p.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := p.Start(); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan struct{})
-	go func() { p.Wait(); close(done) }()
-	t.Cleanup(func() { p.Process.Kill(); <-done })
-	return func() bool { return isFile(mark) }, done
+	exited := make(chan struct{})
+	go func() { p.Wait(); close(exited) }()
+	t.Cleanup(func() { p.Process.Kill(); <-exited })
+	return exited
 }
 
 // While crew cleanup waits on the worker's session, the processes left in the
@@ -159,7 +170,7 @@ func TestNoCrewCommandWaitsOnWhatCleanupWaitsOn(t *testing.T) {
 		f.workers("working", true)
 		f.fakes.claude.Jobs[0].Stuck = true
 		var once sync.Once
-		f.fakes.onSleep = func(time.Duration) { once.Do(meanwhile) }
+		f.fakes.change(func() { f.fakes.onSleep = func(time.Duration) { once.Do(meanwhile) } })
 		return func() {}
 	}}
 	for _, w := range append(cleanupWaits, wontStop) {
@@ -206,16 +217,14 @@ func TestCleanupMergedLetsGoOfTheLedgerLockBetweenTasks(t *testing.T) {
 // again meanwhile stays, and the task isn't recorded as cleaned up.
 func TestCleanupActsOnTheTaskAsItIsAfterEachWait(t *testing.T) {
 	stopping, terming, hooks := cleanupWaits[0], cleanupWaits[1], cleanupWaits[2]
-	setBack := func(t *testing.T, f testCrew, task Task) {
-		if err := task.SetStatus(PROpen, "test"); err != nil {
-			t.Error(err)
+	setTo := func(st Status) func(t *testing.T, f testCrew, task Task) {
+		return func(t *testing.T, f testCrew, task Task) {
+			if err := task.SetStatus(st, "test"); err != nil {
+				t.Error(err)
+			}
 		}
 	}
-	abandon := func(t *testing.T, f testCrew, task Task) {
-		if err := task.SetStatus(Abandoned, "test"); err != nil {
-			t.Error(err)
-		}
-	}
+	setBack, abandon := setTo(PROpen), setTo(Abandoned)
 	makeAgain := func(t *testing.T, f testCrew, task Task) {
 		if err := os.MkdirAll(f.worktree(), 0o755); err != nil {
 			t.Error(err)
@@ -265,9 +274,10 @@ func TestCleanupActsOnTheTaskAsItIsAfterEachWait(t *testing.T) {
 			}
 			cleanedUp := ""
 			if task.Worktree() == "" {
-				cleanedUp = "worktree cleared, Log ending " + lastLog(task)
+				cleanedUp, _ = strings.CutPrefix(lastLog(task), "cleaned up worktree (")
+				cleanedUp, _ = strings.CutSuffix(cleanedUp, ")")
 			}
-			if want := "worktree cleared, Log ending cleaned up worktree (" + c.cleanedUp + ")"; c.cleanedUp == "" && cleanedUp != "" || c.cleanedUp != "" && cleanedUp != want {
+			if cleanedUp != c.cleanedUp {
 				t.Errorf("the task records worktree %q, its Log ending %q; want it cleaned up in status %q", task.Worktree(), lastLog(task), c.cleanedUp)
 			}
 		})
@@ -303,20 +313,11 @@ func TestNoSessionStartsInTheWorktreeCleanupRemoves(t *testing.T) {
 				// directory it runs in.
 				type standIn struct {
 					dir    string
-					exited chan struct{}
+					exited <-chan struct{}
 				}
 				var standIns []standIn
 				f.fakes.claude.StandIn = func(dir string) {
-					p := exec.Command("/bin/sleep", "60")
-					p.Dir = dir
-					if err := p.Start(); err != nil {
-						t.Error(err)
-						return
-					}
-					s := standIn{dir, make(chan struct{})}
-					go func() { p.Wait(); close(s.exited) }()
-					t.Cleanup(func() { p.Process.Kill(); <-s.exited })
-					standIns = append(standIns, s)
+					standIns = append(standIns, standIn{dir, startIn(t, dir, "exec /bin/sleep 60")})
 				}
 				var launched error
 				joined := w.hold(t, f, f.worktree(), func() {

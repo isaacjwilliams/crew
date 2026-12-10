@@ -146,8 +146,8 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (stays string, err error)
 	defer c.unlock()
 	// No crew session starts here meanwhile, but someone may make the worktree
 	// again by hand: it stays, recorded.
-	if wt := p.taskWorktree(t); isDir(wt) {
-		return fmt.Sprintf("%s was made again while crew removed it", wt), nil
+	if again := worktreeDirs(p, t); len(again) > 0 {
+		return fmt.Sprintf("%s was made again while crew removed it", again[0]), nil
 	}
 	// The status as it is now: a task set back while crew removed its worktree
 	// keeps its branch, which its next session's worktree is made from.
