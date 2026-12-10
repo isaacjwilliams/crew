@@ -568,7 +568,7 @@ func TestLiveStatusSaysWhenItCantReadTheSharedSettings(t *testing.T) {
 	feed.pullLedger = func() {}
 	feed.readPRs = func() prReads { return nil }
 	m := newLiveStatus(feed)
-	m.width = 200
+	m.width = 1000 // wide enough for the error's whole path, however long the temp dir's
 	settle(m, m.Init())
 	writeFile(t, c, "MAX_WORKERS = 6\n", "config", "crew.env")
 	settle(m, press(m, "r"))
