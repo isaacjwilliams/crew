@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMain keeps git from starting work in the background that outlives a test.
@@ -56,7 +57,9 @@ func runAsStep(args []string) {
 	if does := os.Getenv("CREW_TEST_STEP_DOES"); does != "" {
 		cmd := exec.Command("/bin/sh", "-c", does)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
+		// Through the call runner, as crew's own calls go: a step crew tick
+		// stops then stops this call with it.
+		if err := runWithin(cmd, limit{after: time.Hour}); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
