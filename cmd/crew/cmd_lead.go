@@ -41,7 +41,7 @@ const leadNamePrefix = "lead-"
 // crew lead [--project P] [claude options] ["<request>"]: talk to the lead. Every
 // run starts a new session; the ledger, not the conversation, carries state
 // between them. `lead -c` continues the most recent lead conversation, and
-// `lead "<request>"` starts on the request after the briefing.
+// `lead "<request>"` starts on the request.
 //
 // A lead works on one project when --project names it, or when it's started in
 // that project's repo; crew's commands then default to that project. Otherwise
@@ -130,8 +130,10 @@ func (c *Crew) leadFingerprint(flags []string) string {
 // Code adds what it prints to the prompt. With each prompt, the session hears
 // the news since its previous one (leadNews). A lead runs on the instructions
 // and settings it started with, so once they've changed, crew lead's session
-// is also told to have the user start a new lead. A goal lead runs with the
-// lead's settings, and hears nothing (see inWorkerOrGoalLead).
+// is also told to have the user start a new lead. A session that starts while no
+// project is registered is told that, so the lead can offer to add the first
+// one without running a command to find out. A goal lead runs with the lead's
+// settings, and hears nothing (see inWorkerOrGoalLead).
 func (c *Crew) leadHook(in io.Reader) error {
 	if inWorkerOrGoalLead() {
 		return nil
@@ -150,6 +152,9 @@ func (c *Crew) leadHook(in io.Reader) error {
 	// A session that's starting has just loaded what's current: nothing has changed.
 	starting := input.Event == "SessionStart"
 	var out string
+	if starting && len(c.projects("")) == 0 {
+		out = "crew: no project is registered, so this is a new crew.\n"
+	}
 	if started := os.Getenv("CREW_LEAD_FINGERPRINT"); started != "" && !starting {
 		flags, err := c.leadFlags(proj)
 		if err != nil {

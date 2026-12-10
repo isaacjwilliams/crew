@@ -24,7 +24,7 @@ These are invariants. Breaking one changes the design, not just the implementati
      - two lines in `.git/info/exclude`, which is local to the clone.
 2. **The ledger is the single source of truth, it's plain text, and it's pushed to the person's private remote.**
    - Every change is committed at once and pushed in the background, normally within seconds, so another machine can take over with what this one knew. A push that fails is retried by the next commit, and by every `crew tick`.
-   - Agents never rely on their conversation for state. The lead is effectively stateless: every session starts by reading the ledger.
+   - Agents never rely on their conversation for state. The lead is effectively stateless: it reads the ledger before it acts, so any new session can take over.
    - That holds for a long conversation too. The lead opens a draft task once the goal is agreed and writes each decision into it as it's made; the lead and workers reread the task file after a compaction or a resume. Compaction and fresh sessions lose nothing that matters, so no conversation has to live forever.
    - Task files hold the brief, the decisions, the review rounds, a log, and the worker's identifiers.
 3. **Work has identity; sessions are disposable.**
@@ -319,7 +319,6 @@ crew leans on tools it doesn't control. Each entry below is something crew assum
 - `--autocompact` takes `auto` or a token count from 100k to 1M, overrides the user's own auto-compact window, and holds across resumes. crew sets it because a worker on a 1M model otherwise compacts at about 967k.
 - `--add-dir` takes every path that follows it, up to the next flag.
 - A settings file's `"agent"` picks the session's agent, and `--agent` picks it when the settings name none.
-- An agent's `initialPrompt` is put before a prompt given on the command line, and can't be skipped.
 - An agent without a `tools:` list gets every tool of its session, MCP servers included, also when it's the main session; names in `disallowedTools` that match no tool are ignored.
 - `claudeMdExcludes`, absolute-path globs in any settings layer, keeps an instruction file out of a session and its subagents. Instruction files in parent folders load otherwise. A repo's AGENTS.md loads only if the repo has no CLAUDE.md or CLAUDE.local.md, or the user set Project instructions to load both.
 - `--settings` can turn off, for one session, what the user's setup would load, whichever settings file turned it on: a plugin (`enabledPlugins` set to `false`), a skill or a command by the name Claude Code gives it, bundled skills included (`skillOverrides` set to `"off"`), an MCP server by name in every scope (`deniedMcpServers`), and the Artifact tool (`enableArtifact: false`). A bundled skill added in a later version stays on until crew names it. The broader switches turn off too much: `disableBundledSkills` takes `/simplify` and `/security-review`, which workers use; `--strict-mcp-config` drops the repo's and the project's servers; `--setting-sources` drops the user's model and effort; and `syncClaudeAiSkills: false` moves the synced skills away.
@@ -329,7 +328,7 @@ crew leans on tools it doesn't control. Each entry below is something crew assum
 
 ### Claude Code: hooks
 
-- SessionStart hooks fire for background sessions at their start, and again at each resume, clear, compaction and fork; in `claude -p` too; before an agent's `initialPrompt`; and never for subagents.
+- SessionStart hooks fire for background sessions at their start, and again at each resume, clear, compaction and fork; in `claude -p` too; and never for subagents.
 - UserPromptSubmit hooks fire on every prompt the user sends. Their input carries the session's `session_id`, which `-c` and `--resume` keep, and `hook_event_name` names the event.
 - PostToolUse hooks with the matcher `*` fire after every tool call, in a background session too. Their input carries the `session_id`, and text in `hookSpecificOutput.additionalContext` reaches Claude, which acts on it mid-turn.
 - A hook's plain output on exit 0 reaches the session's context, up to 10,000 characters. Past that, Claude Code shows a 2,000-character preview and a file path instead, and doesn't ask the agent to read it.

@@ -57,7 +57,7 @@ git clone https://github.com/isaacjwilliams/crew ~/crew
 
 `crew setup` makes a private GitHub repo, `<you>/crew` (`--name` for another name, if you have a `crew` already), and turns the clone into yours: the private repo becomes `origin`, where your ledger is pushed, and the public one `upstream`, where new versions come from. Pushing to `upstream` is disabled, so your ledger can never reach the public repo. It writes your settings file, `config/crew.env`, from `templates/crew.env`, then runs `crew host up`, which puts this machine's files in place with `crew install` (below) and runs the crew here: it claims the lease and enables the timers. Before it enables them, it opens Claude Code in `~/agent-work`, where workers run, for you to trust that folder: accept the trust dialog, then type `/exit`. It does this once, and only when it has a terminal.
 
-Then make sure `~/.local/bin` is on your `PATH` (`crew install` says what to add if it isn't), and run `lead`. The first time, it asks you to trust its own folder, and offers to add your first repo.
+Then make sure `~/.local/bin` is on your `PATH` (`crew install` says what to add if it isn't), and run `lead`. The first time, it asks you to trust its own folder. Once it has answered your first message, it offers to add your first repo.
 
 ### Another machine of yours
 
@@ -241,14 +241,14 @@ Two details:
 ### Start work: talk to the lead
 
 ```sh
-lead            # new session; opens with a short briefing
-lead "<request>" # the same, starting on your request after a briefing of what needs you
+lead            # new session; waits for you
+lead "<request>" # the same, starting on your request
 lead --project isaac-webapp   # a lead for one project, from any directory
 lead -c         # continue the most recent lead conversation
 lead -r         # pick an earlier conversation to continue
 ```
 
-**One project or all of them.** Run `lead` in a project's repo, or name the project with `--project`, and the lead works on that project: its briefing, `crew status`, `crew list`, `crew proposals` and new tasks are that project's, and a task number like 7 means that project's task 7. Its briefing still mentions what is open in the other projects, in a line each. To reach another project's task or goal, give `crew set`, `crew log`, `crew goal note` or `crew reply` its `--project P`. Run `lead` anywhere else, or with `--project all`, and it covers every project you've registered; say which one you mean when more than one could fit, and the lead asks otherwise. `lead` passes the choice to the session as `CREW_PROJECT`, which `crew` reads; give `lead -c` the same `--project` as the conversation you continue.
+**One project or all of them.** Run `lead` in a project's repo, or name the project with `--project`, and the lead works on that project: `crew status`, `crew list`, `crew proposals` and new tasks are that project's, and a task number like 7 means that project's task 7. A status report still mentions what is open in the other projects, in a line each. To reach another project's task or goal, give `crew set`, `crew log`, `crew goal note` or `crew reply` its `--project P`. Run `lead` anywhere else, or with `--project all`, and it covers every project you've registered; say which one you mean when more than one could fit, and the lead asks otherwise. `lead` passes the choice to the session as `CREW_PROJECT`, which `crew` reads; give `lead -c` the same `--project` as the conversation you continue.
 
 The lead runs in `~/crew/lead`, whose settings make the session the lead, so `cd ~/crew/lead && claude` is a lead too, for every project. It reads each project's code in its own copy, `~/agent-work/<project>/_lead`, which `crew checkout` keeps on the default branch, and reads the project's `AGENTS.md` there itself, since it isn't loaded for a session outside the repo. For the same reason it doesn't get a repo's own MCP servers (`.mcp.json`); that repo's workers do. It also gets the servers each project declares for crew in its `mcp.json` (see [MCP servers for one project](#mcp-servers-for-one-project)): a lead for one project only that project's, and a lead for every project all of them.
 
@@ -322,7 +322,7 @@ journalctl --user -u crew-tick   # one line per thing it did
 
 On a Mac the jobs run only while you're logged in (see [On a Mac](#on-a-mac)), and a tick's lines go to its log: `tail -f ~/crew/logs/crew-tick.log`.
 
-The lead runs `crew tick` at the start of a session and whenever you ask how things are going, so it works without the timer too, only less promptly.
+The lead runs `crew tick` whenever you ask how things are going, not when it starts. So without the timer, review rounds and restacks go out only when you ask for status or run `crew tick` yourself.
 
 Whatever a tick does, and whatever it holds back, it says so with a line: a round waiting for a busy worker, a restack waiting for the one below it, a dispatch held by a cap or a dependency, a paused project's work. Your lead hears those lines with your next message, along with what workers did meanwhile (a PR handed over to you, a question for you), so it knows what crew did since you last spoke without running `crew tick` or being asked. It hears each line once, and something held back once until the reason changes. A new session starts with what happens from then on. A lead for one project hears only that project; a lead for every project (a plain `lead`) hears every project, with each line's project before it. The lines stay on the machine that runs the crew for 30 days, in `~/crew/news/`: a file a day, and `held-back`.
 
