@@ -955,7 +955,7 @@ func cmdNudge(c *Crew, args []string) error {
 	// repo's hooks, so without the ledger lock, and crew decides again after.
 	if !p.worktreeHere(t) {
 		c.unlock()
-		if err := c.makeMissingWorktree(p, t); err != nil {
+		if _, err := c.ensureWorktree(p, t); err != nil {
 			return err
 		}
 		if err := c.lock(); err != nil {
