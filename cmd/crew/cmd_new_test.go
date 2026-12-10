@@ -269,7 +269,7 @@ func TestHandOverChecksAgainOnceThePRBodyIsWritten(t *testing.T) {
 			if err := task.SetStatus(NeedsInput, "test"); err != nil {
 				t.Error(err)
 			}
-		}, "the task became 'needs-input' while crew hand-over wrote its PR body, so it wasn't handed over", NeedsInput},
+		}, "the task became 'needs-input' while crew hand-over wrote its PR body, so it wasn't handed over: find out why it changed before you hand over again", NeedsInput},
 		{"its body recorded again", func(t *testing.T, f testCrew, task Task) {
 			other := f.another()
 			defer other.unlock()

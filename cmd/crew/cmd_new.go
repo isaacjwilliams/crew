@@ -446,10 +446,10 @@ func cmdHandOver(c *Crew, args []string) error {
 		if err != nil {
 			return err
 		}
-		// A task set to needs-input, say, waits on an answer, whatever its PR
-		// has.
+		// Someone else changed the status: their change stands, and the worker
+		// learns why before it hands over again.
 		if t.Status() != status {
-			return fail("the task became '%s' while crew hand-over wrote its PR body, so it wasn't handed over", t.Status())
+			return fail("the task became '%s' while crew hand-over wrote its PR body, so it wasn't handed over: find out why it changed before you hand over again", t.Status())
 		}
 		// The body is built from the task's records, so the same body means
 		// the PR has what the records say now.
