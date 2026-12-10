@@ -40,7 +40,8 @@ var (
 )
 
 // gitLimitOf is the limit of a git call by its subcommand: a clone, a read of
-// a remote, or any other.
+// a remote, or any other. crew's git helpers take it from their first argument:
+// none passes git an option before the subcommand.
 func gitLimitOf(subcommand string) limit {
 	switch subcommand {
 	case "clone":
@@ -79,6 +80,7 @@ func (e timedOut) Error() string { return "timed out after " + e.limit.String() 
 var quietReports atomic.Int32
 
 // quietStops keeps the reports of stopped calls off stderr until restore runs.
+// Whoever calls it says a timedOut itself, where the user needs to know.
 func quietStops() (restore func()) {
 	quietReports.Add(1)
 	return func() { quietReports.Add(-1) }
@@ -139,7 +141,8 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 	})
 	err := cmd.Wait()
 	timer.Stop()
-	mu.Lock() // what it started may outlive it by a moment
+	// Wait for a stop already under way to finish, and let none start after.
+	mu.Lock()
 	exited = true
 	mu.Unlock()
 	if late {

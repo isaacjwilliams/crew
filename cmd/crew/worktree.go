@@ -259,7 +259,7 @@ func (c *Crew) ensureWorktree(p *Project, t Task) (string, error) {
 		base = p.DefaultBranch()
 	}
 	if !isDir(wt) {
-		// Said here, not only by the call runner, which is quiet in-process.
+		// In-process, the call runner doesn't say it stopped a call: say it here.
 		switch _, err := git(p.Repo(), "fetch", "--quiet", "origin"); {
 		case errors.As(err, new(timedOut)):
 			c.warn("git fetch origin %v; using local refs", err)
