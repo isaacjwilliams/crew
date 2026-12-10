@@ -21,39 +21,54 @@ w() {
   check "$role [$exp, got $got]: $p (cwd $dir)${out:+ → $out}" "[[ $got == $exp ]]"
 }
 
-# --- write guard
+# --- exit 0 allows an edit; exit 2 blocks one, and the reason goes to stderr
 # Contract: guard/G1
+json=$(jq -n --arg p "$W/src/a.ts" --arg d "$W" '{cwd:$d,tool_input:{file_path:$p}}')
+out=$(printf '%s' "$json" | CLAUDE_PROJECT_DIR='' CREW_HOME=$L "$G" worker 2>"$SB/stderr"); rc=$?
+check "an allowed edit exits 0 and says nothing (rc=$rc)" '[[ $rc == 0 && -z $out && ! -s $SB/stderr ]]'
+json=$(jq -n --arg p "$M/src/a.ts" --arg d "$W" '{cwd:$d,tool_input:{file_path:$p}}')
+out=$(printf '%s' "$json" | CLAUDE_PROJECT_DIR='' CREW_HOME=$L "$G" worker 2>"$SB/stderr"); rc=$?
+check "a blocked edit exits 2, with its reason on stderr and nothing on stdout (rc=$rc)" '[[ $rc == 2 && -z $out && -s $SB/stderr ]]'
+
+# --- a relative path is taken from the hook's cwd
 # Contract: guard/G4
-# Contract: guard/G14
-# Contract: guard/G15
-# Contract: guard/G16
-w allow worker "$W" "$W/src/a.ts"
 w allow worker "$W" "src/rel.ts"
+
+# --- a worker edits only inside the worktree its session started in, even once it has cd'd elsewhere
+# Contract: guard/G14
+w allow worker "$W" "$W/src/a.ts"
 w block worker "$W" "$M/src/a.ts"
 w block worker "$W" "$W/../main/x"
-w allow worker "$W" "$L/projects/p/tasks/001-x.md"
 w allow worker "$L" "$W/src/a.ts" "$W"          # session cd'd into the ledger; project dir is the worktree
+
+# --- a worker started outside a worktree edits nothing outside the home and the scratch directories
+# Contract: guard/G15
 w block worker "$M" "$M/a"                      # worker accidentally started in the main checkout
+
+# --- the lead and the gardener edit nothing outside the home and the scratch directories
+# Contract: guard/G16
 w block lead "$M" "$M/a"
-w allow lead "$M" "$L/projects/p/tasks/001-x.md"
 w block gardener "$W" "$W/a"
-w allow gardener "$W" "$L/projects/p/proposals/x.md"
+
 # --- only the lead edits a project's memory; the others suggest with crew remember
 # Contract: guard/G9
-# Contract: guard/G12
 w block worker "$W" "$L/projects/p/memory.md"
 w block gardener "$W" "$L/projects/p/memory.md"
-w block worker "$W" "$L/projects/p/Memory.md"
 w allow lead "$M" "$L/projects/p/memory.md"
+
 # --- no agent edits a project's MCP servers, which every lead starts without asking; the user does
 # Contract: guard/G10
-# Contract: guard/G12
 for role in worker gardener lead; do
   w block $role "$M" "$L/projects/p/mcp.json"
   w block $role "$M" "$L/projects/p/mcp.local.json"
 done
-w block worker "$W" "$L/projects/p/MCP.json"
 w allow lead "$M" "$L/projects/p/tasks/mcp.json"   # only the project's own file, not one of that name in a task folder
+
+# --- the names the guard keeps from agents match whatever their case
+# Contract: guard/G12
+w block worker "$W" "$L/projects/p/Memory.md"
+w block worker "$W" "$L/projects/p/MCP.json"
+
 # --- no agent edits records or the ledger's format: only crew commands write them
 # Contract: guard/G11
 for role in worker gardener lead; do
@@ -62,19 +77,26 @@ for role in worker gardener lead; do
 done
 out=$(jq -n --arg p "$L/projects/p/tasks/001-x.records.jsonl" --arg d "$M" '{cwd:$d,tool_input:{file_path:$p}}' | CREW_HOME=$L "$G" worker 2>&1 >/dev/null)
 check "the guard names, on stderr, the crew commands that write a task's records" '[[ $out == *"crew to-learn TASK"*"crew learned TASK ITEM"*"crew conclude TASK"* ]]'
-# --- a path is judged by where it leads, and one that can't be worked out is blocked
+
+# --- a path is judged by where it leads
 # Contract: guard/G6
-# Contract: guard/G7
-ln -s "$L/bin" "$W/into-home"; ln -s "$L/projects" "$SB/ledger-link"; ln -s loop "$W/loop"
+ln -s "$L/bin" "$W/into-home"; ln -s "$L/projects" "$SB/ledger-link"
 w block worker "$W" "$W/into-home/crew"
 w allow lead "$M" "$SB/ledger-link/p/tasks/001-x.md"
-w block worker "$W" "$W/loop/a.ts"
 w block worker "$W" "into-home/../bin/crew"       # relative: the .. applies where the link leads, the home's bin/
 w allow lead "$SB" "ledger-link/../projects/p/tasks/001-x.md"
+
+# --- a path that can't be worked out is blocked
+# Contract: guard/G7
+ln -s loop "$W/loop"
+w block worker "$W" "$W/loop/a.ts"
+
+# --- hook input that isn't JSON is blocked
 # Contract: guard/G1
 # Contract: guard/G3
 printf '{not json' | CREW_HOME=$L "$G" lead >/dev/null 2>&1; rc=$?
 check "hook input that isn't JSON blocks (rc=$rc)" "[[ $rc == 2 ]]"
+
 # --- every role may write in each scratch directory the guard lists
 # Contract: guard/G13
 for role in lead worker gardener; do
@@ -85,12 +107,16 @@ done
 
 # --- in the crew home, only the state paths (the ledger) take edits, for every role
 # Contract: guard/G8
+w allow worker "$W" "$L/projects/p/tasks/001-x.md"
+w allow lead "$M" "$L/projects/p/tasks/001-x.md"
+w allow gardener "$W" "$L/projects/p/proposals/x.md"
 for r in lead worker gardener; do
   d=$W; [[ $r == worker ]] || d=$M
   w allow $r "$d" "$L/projects/p/tasks/1.md"
   w allow $r "$d" "$L/reports/x.md"
   for f in bin/crew agents/lead.md config/defaults.env lead/.claude/settings.json; do w block $r "$d" "$L/$f"; done
 done
+
 tracked=$(git -C "$REPO_DIR" ls-files -- projects reports config/crew.env host)
 check "VERSION holds a semantic version" 'grep -qxE "[0-9]+\.[0-9]+\.[0-9]+" "$REPO_DIR/VERSION"'
 check "the repo tracks no state: nothing under projects/ but .gitkeep, no reports/, config/crew.env or host (got: ${tracked//$'\n'/ })" '[[ $tracked == projects/.gitkeep ]]'
@@ -215,12 +241,14 @@ own_reruns 0 "pass when the macOS job got no runner on any attempt" "$no_mac" "$
 check "the workflows name the Mac job \"test / macos\", as suites-passed.sh expects: release.yml's job test calls test.yml, whose Mac job is macos" \
   'grep -A3 -x "  test:" "$REPO_DIR/.github/workflows/release.yml" | grep -q "uses: ./.github/workflows/test.yml" && grep -qx "  macos:" "$REPO_DIR/.github/workflows/test.yml"'
 
+# --- the guard takes one argument, the role; any other argument, or none, blocks
 # Contract: guard/G1
 # Contract: guard/G2
 printf '{}' | CREW_HOME=$L "$G" bash >/dev/null 2>&1; rc=$?
 check "unknown role blocks (rc=$rc)" "[[ $rc == 2 ]]"
 printf '{}' | CREW_HOME=$L "$G" >/dev/null 2>&1; rc=$?
 check "no role blocks (rc=$rc)" "[[ $rc == 2 ]]"
+
 # --- every hook in the agent files passes a role the guard accepts, and none hooks Bash
 # Contract: guard/G18
 roles=$(grep -ho 'crew-guard" [a-z]*' "$REPO_DIR"/agents/*.md | awk '{print $2}' | sort -u | tr '\n' ' ')
@@ -247,6 +275,7 @@ for f in "$REPO_DIR"/agents/*.md; do
   got=$(awk '/^hooks:/ {h = 1} h && /^[^ ]/ && !/^hooks:/ {h = 0} h' <<<"$fm")
   check "$a's frontmatter hooks Edit, Write and NotebookEdit to crew-guard as $r, and nothing else" "[[ \$got == \"\$want\" ]]"
 done
+
 # --- the lead and workers inherit every tool, MCP servers included, so their settings carry the guard
 #     too: settings hooks also fire for the subagents they spawn, which their frontmatter hooks don't cover.
 A=$REPO_DIR/agents; C=$REPO_DIR/config; LS=$REPO_DIR/lead/.claude/settings.json
@@ -267,6 +296,8 @@ s allow worker "$W/src/a.ts"
 s block worker "$M/src/a.ts"
 s allow lead "$L/projects/p/tasks/001-x.md"
 s block lead "$W/src/a.ts"
+
+# --- the lead, goal leads and workers see every tool, and spawn no crew agent
 for a in lead implementer goal-lead; do
   r=$(role_of "$a")
   check "$a has no tools allowlist (it would hide the repo's MCP servers)" "! grep -q '^tools:' $A/$a.md"
