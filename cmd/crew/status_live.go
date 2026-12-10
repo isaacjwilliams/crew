@@ -44,7 +44,7 @@ const (
 // workers, reading the tasks' branches, reading GitHub for the open PRs, and
 // building a report from those reads. The live view runs each in the
 // background, on its own, so one that hangs holds back none of the others. It
-// also reads crew tick's timer, for its bar.
+// also reads crew tick's timer, for its bar, and opens a PR, for the o key.
 type statusFeed struct {
 	pullLedger   func()
 	listWorkers  func() *workerList
