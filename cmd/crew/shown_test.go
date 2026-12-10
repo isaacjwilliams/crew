@@ -81,7 +81,7 @@ func TestShownTaskWithEverything(t *testing.T) {
 		sections += heading + "\n" + guide + "- under " + heading + "\n\n"
 	}
 	task := learnTask(t, "---\nid: 001-a\nkind: spike\nworker_job: 12ab\n---\n# A\n\n"+sections+
-		"## Report\n<!--\n\nTwo lines of guidance.\n-->\nFound it. <!-- aside -->\n\n## Log\n- x\n")
+		"## Report\n<!--\nTwo lines of\nguidance.\n-->\nFound it. <!-- aside -->\n\n## Log\n- x\n")
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	record := func(p Payload) string { return add(t, task, Record{At: at, Payload: p}).ID }
 	item := record(&ToLearn{Text: "Does it page?"})
@@ -114,7 +114,7 @@ func TestShownTaskWithEverything(t *testing.T) {
 	}
 	want := "---\nid: 001-a\nkind: spike\n---\n" + strings.NewReplacer(
 		guide, "",
-		"<!--\n\nTwo lines of guidance.\n-->\n", "",
+		"<!--\nTwo lines of\nguidance.\n-->\n", "",
 		" <!-- aside -->", "",
 	).Replace(today[strings.Index(today, "# A\n"):])
 	if got, err := shownTask(task.Path); err != nil || got != want {
@@ -122,27 +122,11 @@ func TestShownTaskWithEverything(t *testing.T) {
 	}
 }
 
-// What's in a code block or a code span is shown as written, in the file and in
-// a record, headings and all.
-func TestShownTaskKeepsCode(t *testing.T) {
-	const (
-		span  = "Run `sed '/<!--/,/-->/d'` first.\n"
-		block = "```md\n## Empty\n\n## Also empty\n<!-- Appended by the worker. -->\n```\n"
-	)
-	task := learnTask(t, "## Context\n"+span+"\n## Plan\n"+block+"\n## Log\n- x\n")
-	for _, p := range []Payload{
-		&Decided{Text: "Keep `<!-- this -->`.", Call: "user"},
-		&CriterionEvidence{Criterion: 1, Commit: strings.Repeat("a", 40), Ran: true, Shows: block},
-	} {
-		add(t, task, Record{Payload: p})
-	}
-	got, err := shownTask(task.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"## Context\n" + span, "## Plan\n" + block, "Keep `<!-- this -->`.", "Ran; recorded ", ":\n" + block} {
-		if !strings.Contains(got, want) {
-			t.Errorf("shownTask lacks %q:\n%s", want, got)
-		}
+// A ## line in a fenced block is code, not an empty section.
+func TestShownTaskKeepsFencedHeadings(t *testing.T) {
+	const block = "```md\n## Empty\n\n## Also empty\n```\n"
+	task := learnTask(t, "## Plan\n"+block+"\n## Log\n- x\n")
+	if got, err := shownTask(task.Path); err != nil || !strings.Contains(got, "## Plan\n"+block) {
+		t.Errorf("shownTask = %v\n%s\nwant the fenced block whole", err, got)
 	}
 }

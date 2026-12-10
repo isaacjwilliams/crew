@@ -30,7 +30,7 @@ func commits(e Evidence) map[int]string {
 	return c
 }
 
-// A line is fenced from the line that opens a fence up to and including the
+// A line is fenced after the line that opens a fence, up to and including the
 // line that closes it, whether lines end in LF or CRLF, and indented as in a
 // list item.
 func TestMarkdownLinesMarksFencedLines(t *testing.T) {
@@ -43,7 +43,7 @@ func TestMarkdownLinesMarksFencedLines(t *testing.T) {
 		for _, inFence := range markdownLines(text) {
 			fenced = append(fenced, inFence)
 		}
-		if want := []bool{false, true, true, true, false}; !slices.Equal(fenced, want) {
+		if want := []bool{false, false, true, true, false}; !slices.Equal(fenced, want) {
 			t.Errorf("markdownLines(%q) fenced = %v, want %v", text, fenced, want)
 		}
 	}

@@ -176,6 +176,37 @@ func section(lines []string, heading string) string {
 	return strings.Join(out, "\n")
 }
 
+// uncommented is each of lines without the HTML comments in it, which may run
+// across lines.
+func uncommented(lines []string) []string {
+	var out []string
+	inComment := false
+	for _, l := range lines {
+		var b strings.Builder
+		for l != "" {
+			if inComment {
+				i := strings.Index(l, "-->")
+				if i < 0 {
+					l = ""
+					break
+				}
+				l, inComment = l[i+3:], false
+			} else {
+				i := strings.Index(l, "<!--")
+				if i < 0 {
+					b.WriteString(l)
+					l = ""
+				} else {
+					b.WriteString(l[:i])
+					l, inComment = l[i+4:], true
+				}
+			}
+		}
+		out = append(out, b.String())
+	}
+	return out
+}
+
 // trimBlankEnd is lines without the blank lines at their end.
 func trimBlankEnd(lines []string) []string {
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {

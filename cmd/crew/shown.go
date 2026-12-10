@@ -70,14 +70,14 @@ func shortHeader(ls []string) (header, body []string) {
 	return append(header, "---"), ls[end+2:]
 }
 
-// withoutComments is the lines with their HTML comments taken out, and with
-// them any line that held nothing else.
-func withoutComments(ls []string) []mdLine {
-	var out []mdLine
-	for _, l := range readMarkdown(ls) {
-		if l.commented {
-			l.text = strings.TrimRight(l.text, " \t")
-			if l.text == "" {
+// withoutComments is the lines with their HTML comments taken out, as
+// uncommented finds them, and with them any line that held nothing else.
+func withoutComments(ls []string) []string {
+	var out []string
+	for i, l := range uncommented(ls) {
+		if l != ls[i] {
+			l = strings.TrimRight(l, " \t")
+			if l == "" {
 				continue
 			}
 		}
@@ -86,23 +86,26 @@ func withoutComments(ls []string) []mdLine {
 	return out
 }
 
-// withoutEmptySections is the lines' text, less every ## heading with nothing
-// but blank lines under it.
-func withoutEmptySections(ls []mdLine) []string {
-	isSectionStart := func(l mdLine) bool { return !l.fenced && isHeading(l.text) }
+// withoutEmptySections is the lines, less every ## heading with nothing but
+// blank lines under it.
+func withoutEmptySections(ls []string) []string {
+	var starts []bool // whether each line starts a section
+	for l, fenced := range markdownLines(strings.Join(ls, "\n")) {
+		starts = append(starts, !fenced && strings.HasPrefix(l, "## "))
+	}
 	var out []string
 	for i := 0; i < len(ls); i++ {
-		if isSectionStart(ls[i]) {
+		if starts[i] {
 			next := i + 1
-			for next < len(ls) && strings.TrimSpace(ls[next].text) == "" {
+			for next < len(ls) && strings.TrimSpace(ls[next]) == "" {
 				next++
 			}
-			if next == len(ls) || isSectionStart(ls[next]) {
+			if next == len(ls) || starts[next] {
 				i = next - 1
 				continue
 			}
 		}
-		out = append(out, ls[i].text)
+		out = append(out, ls[i])
 	}
 	return out
 }
