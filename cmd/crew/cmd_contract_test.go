@@ -100,8 +100,8 @@ func testsByObligation(check *contractCheck) map[string][]string {
 	tests := map[string][]string{}
 	for _, o := range check.obligations {
 		tests[o.id] = nil
-		for _, t := range o.tests {
-			tests[o.id] = append(tests[o.id], t.String())
+		for _, tg := range o.tags {
+			tests[o.id] = append(tests[o.id], tg.String())
 		}
 	}
 	return tests

@@ -41,23 +41,23 @@ type obligation struct {
 	id      string // guard/G7
 	promise string // the sentence after the ID
 	where   string // contract/guard/README.md:12
-	tests   []*test
+	tags    []*tag
 }
 
-// test is where a tag for an obligation sits: its file and line, and in Go, the
-// function it's for.
-type test struct {
+// tag is one Contract tag for an obligation, which marks a test of it: the
+// tag's file and line, and in Go, the function it's for.
+type tag struct {
 	file   string
 	line   int
 	fn     string // the Go function the tag is for, if any
 	within bool   // the tag is on a case within fn, not above it
 }
 
-// String names the test for the list: "tests/guard.sh:90" for a tag outside
+// String names the tag's test for the list: "tests/guard.sh:90" for a tag outside
 // Go, "guard_test.go:113 TestGuardBlocksAPathItCantResolve" for one above a Go
 // function, "guard_test.go:139 in TestGuardLetsOnlyTheLeadEditMemory" for one
 // on a case within it.
-func (t test) String() string {
+func (t tag) String() string {
 	switch {
 	case t.fn == "":
 		return fmt.Sprintf("%s:%d", t.file, t.line)
@@ -127,7 +127,7 @@ func checkContract(root string) (*contractCheck, error) {
 		}
 	}
 	for _, o := range check.obligations {
-		if len(o.tests) == 0 {
+		if len(o.tags) == 0 {
 			check.problem("%s: %s has no test tagged for it", o.where, o.id)
 		}
 	}
@@ -202,7 +202,7 @@ func (check *contractCheck) readTags(root, f string) error {
 	if err != nil {
 		return err
 	}
-	var found []*test // f's tests, named once f has been read
+	var found []*tag // f's tags, named once f has been read
 	for i, line := range lines {
 		if !tagLike.MatchString(line) {
 			continue
@@ -222,15 +222,15 @@ func (check *contractCheck) readTags(root, f string) error {
 		case o == nil:
 			check.problem("%s: the tag names %s, which contract/%s/README.md doesn't list", where, id, component)
 		default:
-			t := &test{file: f, line: i + 1}
-			o.tests = append(o.tests, t)
-			found = append(found, t)
+			tg := &tag{file: f, line: i + 1}
+			o.tags = append(o.tags, tg)
+			found = append(found, tg)
 		}
 	}
 	if len(found) > 0 && path.Ext(f) == ".go" {
 		funcs := goFuncs(f, lines)
-		for _, t := range found {
-			t.fn, t.within = funcFor(funcs, t.line)
+		for _, tg := range found {
+			tg.fn, tg.within = funcFor(funcs, tg.line)
 		}
 	}
 	return nil
@@ -294,13 +294,13 @@ func (check *contractCheck) print() {
 	covered := 0
 	for _, o := range check.obligations {
 		fmt.Printf("%s %s\n", o.id, o.promise)
-		if len(o.tests) == 0 {
+		if len(o.tags) == 0 {
 			fmt.Println("  no test")
 			continue
 		}
 		covered++
-		for _, t := range o.tests {
-			fmt.Printf("  %s\n", t)
+		for _, tg := range o.tags {
+			fmt.Printf("  %s\n", tg)
 		}
 	}
 	fmt.Printf("%d of %d obligations have a test.\n", covered, len(check.obligations))
