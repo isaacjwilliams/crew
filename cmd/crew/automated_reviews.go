@@ -226,7 +226,7 @@ type Finding struct {
 	// Outcome is what the worker did about it. Until it's recorded, its Kind
 	// is OutcomeOpen.
 	Outcome FindingOutcome `json:"-"`
-	// Decided: the user has decided the finding, after it was left for them.
+	// Decided: the user has decided the finding.
 	Decided bool `json:"-"`
 }
 

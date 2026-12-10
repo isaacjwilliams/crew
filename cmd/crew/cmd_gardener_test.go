@@ -96,6 +96,36 @@ func TestSortMissesBeforeCrewMigrateLeavesItsCursor(t *testing.T) {
 	}
 }
 
+// The misses agent's prompt names crew's worker and brief review instructions,
+// since a miss can come from either, and both files are outside the project's
+// checkout.
+func TestSortMissesNamesCrewsInstructions(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+	if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	task := f.task(t, "status: "+string(Merged))
+	recordReviews(t, task, testReview{"2026-11-06 10:00", nil, nil})
+	recordRounds(t, task, testRound{"2026-11-06 11:00", Round{Number: 1, Comments: []PRComment{convo("5", "rename it")}}})
+	recordStatus(t, task, Merged, time.Date(2026, 11, 6, 12, 0, 0, 0, time.Local))
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.Crew, "2026-11-01T00:00:00Z\n", "projects", "p", "misses.last")
+
+	if err := f.sortMisses(p, f.repo); err != nil {
+		t.Fatal(err)
+	}
+	run := f.fakes.claude.Prints
+	want := "\nCrew's worker instructions: " + f.path("agents/implementer.md") +
+		"\nCrew's brief review instructions: " + f.path("agents/brief-reviewer.md") + "\n"
+	if len(run) != 1 || !strings.Contains(run[0][len(run[0])-1], want) {
+		t.Errorf("claude ran %q; want one misses session whose prompt holds %q", run, want)
+	}
+}
+
 // The gardener's claude session writes its output to a log of its own, which
 // crew tails, and a failed session fails the run.
 func TestRunAgentKeepsTheSessionsOutputInItsLog(t *testing.T) {

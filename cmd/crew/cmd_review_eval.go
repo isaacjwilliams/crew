@@ -583,12 +583,14 @@ func (e *evalRun) checkOut(t Task, head string) error {
 // notAFinding is what the judge counts as not a review finding: the kinds of
 // comment that agents/misses.md says aren't a miss, in its words. The judge
 // tells the last two from the brief and the user's words before the review.
-// misses.md's last kind, a point the review already raised, needs the review's
-// record, which the judge doesn't see.
+// misses.md's other kinds, a call only the user can make and the user keeping
+// the worker's call, need the review's record, which the judge doesn't see.
+// Nor does it see whether the user approved the brief: a goal lead's they
+// didn't.
 var notAFinding = []string{
 	"a question, or praise",
 	"a change of mind: the user asking for something other than what they approved",
-	"something the brief or the user's decisions settled, such as a structure the brief chose",
+	"something the user's decisions settled, or that a gate of a brief they approved measures",
 }
 
 // judgePrompt asks whether report raised miss. brief is the task's brief and
