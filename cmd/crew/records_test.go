@@ -2081,11 +2081,6 @@ func TestMigrateCarriesOnAfterARunCutShort(t *testing.T) {
 	for _, c := range cutShort {
 		t.Run(c.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			template, err := os.ReadFile("../../templates/task.md")
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeFile(t, f.Crew, string(template), "templates", "task.md")
 			var tasks []Task
 			for _, id := range []string{"001-a", "002-b", "003-c"} {
 				task := reportTask(t, f.Crew, "p", id, false, "status: working")
@@ -2328,7 +2323,6 @@ func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			writeFile(t, f.Crew, "---\n---\n## Still to learn\n\n## Decisions\n\n## Log\n", "templates", "task.md")
 			task := reportTask(t, f.Crew, "p", "001-a", false, "status: working")
 			task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works.\nRan it: it works.\n\n")
 			format := filepath.Join(task.projectDir(), "ledger-format")
@@ -2368,7 +2362,6 @@ func TestMigrateEvidenceCarriesOnAfterARunCutShort(t *testing.T) {
 	for _, c := range cutShort {
 		t.Run(c.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			writeFile(t, f.Crew, "---\n---\n## Still to learn\n\n## Decisions\n\n## Log\n", "templates", "task.md")
 			head := gitRepo{t, f.repo}.commit("the work", "work.txt", "the work")
 			var tasks []Task
 			for _, id := range []string{"001-a", "002-b", "003-c"} {

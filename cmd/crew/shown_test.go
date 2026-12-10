@@ -20,8 +20,8 @@ func fromTemplate(t *testing.T, name string) Doc {
 	return docWith(t, text)
 }
 
-// A file fresh from its template shows as its header and title: the guidance is
-// all comments, and no section holds anything yet.
+// A file fresh from its template shows as its header and title: no section
+// holds anything yet.
 func TestShownFreshFiles(t *testing.T) {
 	for template, want := range map[string]string{
 		"task.md": "---\nid: 001-a\nproject: p\nstatus: draft\nkind: build\nbase: main\nbranch: agent/a\n" +

@@ -1121,12 +1121,6 @@ func (f testCrew) unmigrated(t *testing.T, task Task, logged ...string) {
 		t.Fatal(err)
 	}
 	writeFile(t, f.Crew, "7\n", "projects", "p", "ledger-format")
-	// crew migrate reads the template's comments, to move what's under them.
-	template, err := os.ReadFile("../../templates/task.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, f.Crew, string(template), "templates", "task.md")
 }
 
 // A worker crew nudged before the upgrade isn't resumed a second time at the
