@@ -106,6 +106,14 @@ tasks:
 				continue
 			}
 		}
+		// A clean restack works in the worktree without the ledger lock. Its
+		// lock is held until the worktree is gone, so none starts meanwhile.
+		held, err := c.restackLock(p, t)
+		if err != nil {
+			stay(t, err.Error())
+			continue
+		}
+		defer held.Close()
 		// The worker goes first, so it doesn't carry on in a deleted directory, and
 		// the worktree tool's remove hooks run without it or the processes it left.
 		if job != "" {
