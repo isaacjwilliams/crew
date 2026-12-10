@@ -45,7 +45,7 @@ func TestOutcomeRecordedAgain(t *testing.T) {
 		if got, want := crewPrints(t, f.Crew, "outcome", testTask, "1.1", o.text), "- Outcome: "+o.text; got != want {
 			t.Errorf("crew outcome %q printed %q, want %q", o.text, got, want)
 		}
-		if got := recordedOf(t, task)[0].Findings[0].Outcome; got != o.kind {
+		if got := recordedOf(t, task)[0].Findings[0].Outcome.Kind; got != o.kind {
 			t.Errorf("after crew outcome %q, the finding's outcome is %q, want %q", o.text, got, o.kind)
 		}
 	}

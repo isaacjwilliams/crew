@@ -81,6 +81,15 @@ type namer interface {
 	names() link
 }
 
+// A crossChecker is a payload that's checked against the records it names, as
+// well as alone: a finding that repeats another must name one of an earlier
+// review, say.
+type crossChecker interface {
+	// checkAmong says what's wrong with the payload among the records, by
+	// ID, once readRecords has checked every record's name.
+	checkAmong(byID map[string]Record) error
+}
+
 // A link is the record a payload names: its ID, the kind of item it adds, and
 // how an error says the payload names it ("hands on", "names").
 type link struct {
@@ -188,6 +197,17 @@ func (d Doc) readRecords() ([]Record, error) {
 	for i, r := range records {
 		if l := r.names(); l.id != "" && adds[l.id] != l.kind {
 			return nil, fmt.Errorf("%s:%d: it %s %s, which no line adds as %s", name, i+1, l.verb, l.id, l.kind)
+		}
+	}
+	byID := map[string]Record{}
+	for _, r := range records {
+		byID[r.ID] = r
+	}
+	for i, r := range records {
+		if c, ok := r.Payload.(crossChecker); ok {
+			if err := c.checkAmong(byID); err != nil {
+				return nil, fmt.Errorf("%s:%d: %v", name, i+1, err)
+			}
 		}
 	}
 	return records, nil

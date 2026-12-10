@@ -38,3 +38,5 @@
 {"id":"a0000026","at":"2026-11-25T10:36:00Z","by":"crew restack","restack":{"reason":"000-parent moved","branch":"agent/task","from":"1111111111111111111111111111111111111111","base":"agent/parent","cut":"2222222222222222222222222222222222222222","onto":"3333333333333333333333333333333333333333","new_base":"agent/parent"}}
 {"id":"a0000027","at":"2026-11-25T10:37:00Z","by":"crew restack","restack_ended":{"restack":"a0000026","refused":"pre-push: no\nerror: failed to push some refs"}}
 {"id":"a0000028","at":"2026-11-25T10:38:00Z","by":"crew restack","restack_tick":{}}
+{"id":"a0000029","at":"2026-11-25T10:39:00Z","by":"crew automated-review","automated_review":{"number":3,"from":"3333333333333333333333333333333333333333","fork":"0000000000000000000000000000000000000000","head":"4444444444444444444444444444444444444444","reviewers":["claude","codex"],"rounds":2,"finding_count":1}}
+{"id":"a000002a","at":"2026-11-25T10:40:00Z","by":"crew finding","finding":{"review":"a0000029","number":1,"title":"Repeat","severity":"should fix","repeats":"a0000016"}}

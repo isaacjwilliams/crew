@@ -70,19 +70,19 @@ func TestMigrateReviewsFromEachPeriod(t *testing.T) {
 	want := []string{
 		// Review 1's text alone: the finding whose outcome crew can't read stays open.
 		"review 1 at 2026-11-10 10:00, f1..h1 (fork point f1), Claude reported true, clean false, awaiting the user 0",
-		`  1.1 must fix split false flipped false pre-existing false must or should fix true: "fixed", still open from 0, decided false, set aside false`,
-		`  1.2 disputed split false flipped false pre-existing false must or should fix false: "left for the user", still open from 0, decided true, set aside true`,
-		`  1.3 nitpick split false flipped false pre-existing false must or should fix false: "", still open from 0, decided false, set aside false`,
+		`  1.1 must fix split false flipped false pre-existing false must or should fix true: "fixed" from "fixed in abc1234", still open from 0, decided false, set aside false`,
+		`  1.2 disputed split false flipped false pre-existing false must or should fix false: "left for the user" from "left for the user", still open from 0, decided true, set aside true`,
+		`  1.3 nitpick split false flipped false pre-existing false must or should fix false: "" from "", still open from 0, decided false, set aside false`,
 		// Review 2's outcomes, from its text.
 		"review 2 at 2026-11-11 10:00, h1..h2 (fork point f1), Claude reported false, clean false, awaiting the user 1",
-		`  2.1 should fix split false flipped false pre-existing true must or should fix true: "left for the user", still open from 0, decided false, set aside false`,
-		`  2.2 must fix split true flipped false pre-existing false must or should fix true: "not a defect", still open from 0, decided false, set aside true`,
+		`  2.1 should fix split false flipped false pre-existing true must or should fix true: "left for the user" from "left for the user: pre-existing, proposal 013-d.md", still open from 0, decided false, set aside false`,
+		"  2.2 must fix split true flipped false pre-existing false must or should fix true: \"not a defect\" from \"not a defect: `e.go:5` checks it first\", still open from 0, decided false, set aside true",
 		// Review 3: the decision the text alone gives, and the outcome it words
 		// differently, as crew read them until now.
 		"review 3 at 2026-11-12 10:00, h2..h3 (fork point f1), Claude reported true, clean true, awaiting the user 1",
-		`  3.1 disputed split false flipped false pre-existing false must or should fix false: "left for the user", still open from 1, decided true, set aside true`,
-		`  3.2 must fix split false flipped false pre-existing false must or should fix true: "left for the user", still open from 0, decided true, set aside false`,
-		`  3.3 should fix split false flipped false pre-existing false must or should fix true: "left for the user", still open from 0, decided false, set aside false`,
+		`  3.1 disputed split false flipped false pre-existing false must or should fix false: "left for the user" from "left for the user: still open from review 1", still open from 1, decided true, set aside true`,
+		`  3.2 must fix split false flipped false pre-existing false must or should fix true: "left for the user" from "left for the user: its fix would cross criterion 2", still open from 0, decided true, set aside false`,
+		`  3.3 should fix split false flipped false pre-existing false must or should fix true: "left for the user" from "left for the user: a day's work", still open from 0, decided false, set aside false`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("migrated reviews:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -144,8 +144,8 @@ func TestMigrateReviewsInOddForms(t *testing.T) {
 	if r.From+r.Fork+r.Head != "" || !slices.Equal(r.Reviewers, []string{reviewerClaude}) {
 		t.Errorf("range %q..%q (fork point %q), reviewers %v; want none, and the Claude reviewer alone", r.From, r.Head, r.Fork, r.Reviewers)
 	}
-	if f.Title != "a" || f.Severity != SeverityUncertain || f.Outcome != OutcomeLeftForUser {
-		t.Errorf("finding %q at %q, %q; want a at uncertain, left for the user", f.Title, f.Severity, f.Outcome)
+	if f.Title != "a" || f.Severity != SeverityUncertain || f.Outcome.Kind != OutcomeLeftForUser {
+		t.Errorf("finding %q at %q, %q; want a at uncertain, left for the user", f.Title, f.Severity, f.Outcome.Kind)
 	}
 
 	untimed := learnTask(t, "## Automated reviews\n### Automated review 1\n\n## Log\n")

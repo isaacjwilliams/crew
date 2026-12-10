@@ -38,8 +38,9 @@ func recordedReviews(records []Record) []AutomatedReview {
 		review.At = rr.At
 		for _, f := range rr.findings {
 			finding := *f.Finding()
+			finding.ID = f.ID
 			if f.outcome != nil {
-				finding.Outcome, finding.StillOpenFrom = f.outcome.Outcome().Kind, f.outcome.Outcome().StillOpenFrom
+				finding.Outcome = *f.outcome.Outcome()
 			}
 			finding.Decided = f.decided != nil
 			review.Findings = append(review.Findings, finding)
@@ -167,6 +168,9 @@ type AutomatedReview struct {
 	// round reported first.
 	Reviewers []string `json:"reviewers"`
 	Failed    []string `json:"failed,omitempty"`
+	// Rounds is how many rounds the reviewers ran, answering each other's
+	// findings. Only a review both reviewers reported in has any.
+	Rounds int `json:"rounds,omitempty"`
 	// FindingCount is how many findings the review has. Until all of them are
 	// recorded, the review doesn't count (recordedReviews).
 	FindingCount int `json:"finding_count"`
@@ -185,7 +189,17 @@ const (
 var reviewers = []string{reviewerClaude, reviewerCodex}
 
 // ClaudeReported: the Claude reviewer didn't fail.
-func (r AutomatedReview) ClaudeReported() bool { return !slices.Contains(r.Failed, reviewerClaude) }
+func (r AutomatedReview) ClaudeReported() bool { return !r.failed(reviewerClaude) }
+
+func (r AutomatedReview) failed(reviewer string) bool { return slices.Contains(r.Failed, reviewer) }
+
+// reported: the reviewer ran the review and reported.
+func (r AutomatedReview) reported(reviewer string) bool {
+	return slices.Contains(r.Reviewers, reviewer) && !r.failed(reviewer)
+}
+
+// noneReported: no reviewer that ran the review reported.
+func (r AutomatedReview) noneReported() bool { return len(r.Failed) == len(r.Reviewers) }
 
 // A finding of an automated review: its number in the review, the severity the
 // review agreed on and the labels on it, then what the worker did about it. It
@@ -193,6 +207,7 @@ func (r AutomatedReview) ClaudeReported() bool { return !slices.Contains(r.Faile
 // on and names the review's record. What the worker did, and the user's
 // decision, are records of their own (FindingOutcome, UserDecided).
 type Finding struct {
+	ID       string   `json:"-"`      // the ID of its own record, which recordedReviews sets
 	Review   string   `json:"review"` // the ID of its review's record
 	Number   int      `json:"number"`
 	Title    string   `json:"title"`
@@ -203,11 +218,14 @@ type Finding struct {
 	Split       bool `json:"split,omitempty"`
 	Flipped     bool `json:"flipped,omitempty"`
 	PreExisting bool `json:"pre_existing,omitempty"`
+	// Repeats is the ID of the record of the finding this one repeats, of an
+	// earlier review: the latest finding of the same defect, whose settlement
+	// stands.
+	Repeats string `json:"repeats,omitempty"`
 
-	Outcome Outcome `json:"-"`
-	// StillOpenFrom is the earlier review that left the finding for the user,
-	// when it repeats one the user hadn't decided when this review ran.
-	StillOpenFrom int `json:"-"`
+	// Outcome is what the worker did about it. Until it's recorded, its Kind
+	// is OutcomeOpen.
+	Outcome FindingOutcome `json:"-"`
 	// Decided: the user has decided the finding, after it was left for them.
 	Decided bool `json:"-"`
 }
@@ -276,13 +294,12 @@ const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from revi
 // Clean is the rule for a review that ends a pass, as implementer.md's
 // "Workflow: automated review" step 3 states it: the worker fixed nothing at
 // must fix or should fix for it, and the Claude reviewer reported.
-func (r AutomatedReview) Clean() bool {
-	for _, f := range r.Findings {
-		if f.Outcome == OutcomeFixed && f.mustOrShouldFix() {
-			return false
-		}
-	}
-	return r.ClaudeReported()
+func (r AutomatedReview) Clean() bool { return !r.fixedMustOrShouldFix() && r.ClaudeReported() }
+
+// fixedMustOrShouldFix: the worker fixed a finding held at must fix or should
+// fix for the review.
+func (r AutomatedReview) fixedMustOrShouldFix() bool {
+	return slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Outcome.Kind == OutcomeFixed && f.mustOrShouldFix() })
 }
 
 // AwaitingUser counts the review's findings left for the user that the user
@@ -290,7 +307,7 @@ func (r AutomatedReview) Clean() bool {
 func (r AutomatedReview) AwaitingUser() int {
 	n := 0
 	for _, f := range r.Findings {
-		if f.Outcome == OutcomeLeftForUser && !f.Decided {
+		if f.Outcome.Kind == OutcomeLeftForUser && !f.Decided {
 			n++
 		}
 	}
@@ -323,12 +340,13 @@ const (
 var outcomes = []Outcome{OutcomeFixed, OutcomeProposal, OutcomeRecorded, OutcomeWithdrawn, OutcomeNotADefect, OutcomeLeftForUser}
 
 // StillOpen: the finding repeats one an earlier review left for the user,
-// which the user hadn't decided when this review ran (StillOpenFrom names it).
-// It stays true once the user decides it: that's Decided.
-func (f Finding) StillOpen() bool { return f.StillOpenFrom > 0 }
+// which the user hadn't decided when this review ran (its outcome's
+// StillOpenFrom names it). It stays true once the user decides it: that's
+// Decided.
+func (f Finding) StillOpen() bool { return f.Outcome.StillOpenFrom > 0 }
 
 // SetAside: the worker judged the finding not a defect, either settling a
 // split that way or disputing a finding no reviewer refuted.
 func (f Finding) SetAside() bool {
-	return f.Outcome == OutcomeNotADefect || f.Severity == SeverityDisputed
+	return f.Outcome.Kind == OutcomeNotADefect || f.Severity == SeverityDisputed
 }

@@ -4,12 +4,16 @@
      section that would be empty. One line per finding: a reader should take it in at a glance.
      It's for the user's collaborators too, so it never mentions the ledger, tasks, proposals or
      agents. Each finding is listed by its outcome. One whose outcome is "withdrawn in round <n>"
-     isn't listed. A finding that repeats one from earlier in this pass is one line, from its latest
-     review's outcome. A fix-later finding fixed in the PR goes under "Fixed", like any other, and
+     isn't listed. A finding repeated in this pass is one line, from the latest outcome that settled
+     it: a repeat that was withdrawn, or is still open from a review of this pass, settled nothing.
+     A fix-later finding fixed in the PR goes under "Fixed", like any other, and
      one whose fix is too big for this PR goes under "Left for you";
      "Left for later" holds only work outside the lines this PR changed. A finding left for the
      user because it already failed at the fork point goes under "Already on <base branch>", not
      "Left for you".
+
+     crew's passSummary (cmd/crew/pass_summary.go) makes the same summary from the same records,
+     though nothing calls it yet: change it with these rules.
 
      <N> counts every review in this pass, including one whose reviewers failed. When the record
      has a "Summary posted" line before this pass's reviews, open instead of the line below with
@@ -24,6 +28,8 @@
      - for a reviewer that didn't report in some review, add "Codex didn't report in review 2, so the
        Claude reviewer did that one alone." or "The Claude reviewer didn't report in review 2, so Codex
        did that one alone." (name each review; "in any of them" when it never reported)
+     - for a review before the last that no reviewer reported in, add "No reviewer reported in
+       review 1." (name each review; the line on how the last ended tells of the last)
      The next says what they read. The PR's first review reads all of it. Each later one reads only
      the commits since the last finished review (one the Claude reviewer reported in), or the whole
      PR again when it can't (after a rebase, say).

@@ -78,7 +78,7 @@ func (t Task) ReviewRuns() ([]ReviewRun, error) {
 	for _, r := range reviews {
 		run := ReviewRun{Step: stepAutomatedReview, At: r.At, Raised: len(r.Findings), Known: true}
 		for _, f := range r.Findings {
-			if f.Outcome == OutcomeFixed {
+			if f.Outcome.Kind == OutcomeFixed {
 				run.Taken++
 			}
 		}

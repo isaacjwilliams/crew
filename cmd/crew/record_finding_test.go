@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -43,5 +44,41 @@ func TestFindingRefusesLabelsItsSeverityCantCarry(t *testing.T) {
 		if err := f.check(); err != nil {
 			t.Errorf("%+v: %v", f, err)
 		}
+	}
+}
+
+// A finding repeats a finding of an earlier review, which it names by its
+// record's ID, and reads back naming it.
+func TestFindingRepeats(t *testing.T) {
+	const reviews = `{"id":"a1000001","at":"2026-11-25T10:00:00Z","by":"crew x","automated_review":{"number":1,"reviewers":["claude"],"finding_count":1}}
+{"id":"a1000002","at":"2026-11-25T10:00:00Z","by":"crew x","finding":{"review":"a1000001","number":1,"title":"T","severity":"must fix"}}
+{"id":"a2000001","at":"2026-11-25T11:00:00Z","by":"crew x","automated_review":{"number":2,"reviewers":["claude"],"finding_count":2}}
+{"id":"a2000002","at":"2026-11-25T11:00:00Z","by":"crew x","finding":{"review":"a2000001","number":1,"title":"T","severity":"must fix"}}
+`
+	read := func(repeat string) ([]Record, error) {
+		t.Helper()
+		task := learnTask(t, "## Log\n")
+		if err := os.WriteFile(task.RecordsPath(), []byte(reviews+repeat+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return task.Records()
+	}
+	for repeat, want := range map[string]string{
+		`{"id":"bbbbbbbb","at":"2026-11-25T11:00:00Z","by":"crew x","finding":{"review":"a2000001","number":2,"title":"T","severity":"must fix","repeats":"cccccccc"}}`: "it repeats cccccccc, which no line adds as a finding",
+		`{"id":"bbbbbbbb","at":"2026-11-25T11:00:00Z","by":"crew x","finding":{"review":"a2000001","number":2,"title":"T","severity":"must fix","repeats":"a1000001"}}`: "it repeats a1000001, which no line adds as a finding",
+		`{"id":"bbbbbbbb","at":"2026-11-25T11:00:00Z","by":"crew x","finding":{"review":"a2000001","number":2,"title":"T","severity":"must fix","repeats":"a2000002"}}`: "finding 2.2 repeats 2.1, but a repeat names a finding of an earlier review",
+		`{"id":"bbbbbbbb","at":"2026-11-25T11:00:00Z","by":"crew x","finding":{"review":"a1000001","number":2,"title":"T","severity":"must fix","repeats":"a2000002"}}`: "finding 1.2 repeats 2.1, but a repeat names a finding of an earlier review",
+	} {
+		if _, err := read(repeat); err == nil || err.Error() != "001-a.records.jsonl:5: "+want {
+			t.Errorf("reading\n%s\n= %v\nwant 001-a.records.jsonl:5: %s", repeat, err, want)
+		}
+	}
+	records, err := read(`{"id":"bbbbbbbb","at":"2026-11-25T11:00:00Z","by":"crew x","finding":{"review":"a2000001","number":2,"title":"T","severity":"must fix","repeats":"a1000002"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewed := recordedReviews(records)
+	if got := reviewed[1].Findings[1]; got.Repeats != reviewed[0].Findings[0].ID || got.ID != "bbbbbbbb" {
+		t.Errorf("finding 2.2 reads back as %s repeating %q, want bbbbbbbb repeating 1.1, %s", got.ID, got.Repeats, reviewed[0].Findings[0].ID)
 	}
 }
