@@ -987,6 +987,23 @@ func TestNudgeResumesAgainAfterProgress(t *testing.T) {
 	}
 }
 
+// A worktree that isn't where this machine keeps the task's is left to the
+// lead, as a missing one is: making it can take minutes of a repo's hooks,
+// and crew nudge holds the ledger lock. Here the task file names a directory
+// that's still on this machine, after the task's worktree moved away.
+func TestNudgeLeavesAWorktreeElsewhereToTheLead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "worktree: "+t.TempDir())
+	f.resumable(t, task)
+	runIn(t, f.repo, "git", "worktree", "remove", f.worktree())
+	if got := f.nudge(t, task); got != "asked" {
+		t.Errorf("nudge did %q, want it to ask the lead", got)
+	}
+	if isDir(f.worktree()) {
+		t.Errorf("nudge made the worktree %s again", f.worktree())
+	}
+}
+
 // crew settle settles the lead's nudge question once the worker moved on after
 // it: a new commit, a change of status other than needs-input, or a followup.
 // What came before the question doesn't settle it: here a change of status, a

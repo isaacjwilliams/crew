@@ -924,8 +924,9 @@ func cmdNudge(c *Crew, args []string) error {
 		return nil
 	}
 	// Making the worktree again can take minutes of a repo's hooks, and isn't
-	// a tick's to do: it's left to the lead.
-	if wt := t.Worktree(); !isDir(wt) {
+	// a tick's to do: it's left to the lead. So is moving it to where this
+	// machine keeps it, which followup would do under the lock.
+	if wt := p.taskWorktree(t); t.Worktree() != wt || !isDir(wt) {
 		return ask(Nudged{}, fmt.Sprintf("Its worker's turn ended mid-task, but its worktree, %s, isn't on this machine, so crew didn't nudge it. To have a fresh worker carry on here, run `crew followup %s --fresh --note \"Carry on from where your Log says you stopped.\"`: it makes the worktree again.", wt, c.taskArg(t)),
 			nudgeWorktreeMissing+nudgeForLead)
 	}
