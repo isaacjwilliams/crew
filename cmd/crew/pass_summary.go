@@ -276,12 +276,12 @@ func (f Finding) summaryLine(base string) (heading, line string) {
 	case o.Kind == OutcomeLeftForUser:
 		return "Left for you", withWhy(f.Title, f.whyLeft())
 	}
-	// A proposal: "<file>: <the bound its fix would cross>".
-	_, bound, _ := strings.Cut(o.words(), ": ")
+	// A proposal: "<file>: <why its fix is large>".
+	_, why, _ := strings.Cut(o.words(), ": ")
 	if f.PreExisting {
-		return "Already on " + base, withWhy(fmt.Sprintf("[%s] %s", f.Severity, f.Title), bound)
+		return "Already on " + base, withWhy(fmt.Sprintf("[%s] %s", f.Severity, f.Title), why)
 	}
-	return "Left for later", withWhy(f.Title, bound)
+	return "Left for later", withWhy(f.Title, why)
 }
 
 // fixedIn is what a fixed outcome was fixed in: the commit, or the PR
@@ -311,17 +311,14 @@ func (f Finding) whyLeft() string {
 	return words
 }
 
-// words are what the outcome says after its kind, up to a proposal it names,
-// which a summary leaves out. crew outcome takes an outcome in the forms
+// words are what the outcome says after its kind. crew outcome takes an outcome in the forms
 // implementer.md's "Workflow: automated review" step 2 gives it, such as
 // "fixed in <sha> (<n> instances); proposal <file>: its fix would <bound>",
 // "fixed in the PR description", "proposal <file>: its fix would <bound>",
 // "not a defect: <evidence>" or "left for the user: <why>". Of
-// "fixed in abc1234; proposal 013-d.md: …", they're "in abc1234".
+// "left for the user: reviews disagree", they're "reviews disagree".
 func (o FindingOutcome) words() string {
-	words := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(o.Text, string(o.Kind)), ":"))
-	words, _, _ = strings.Cut(words, "; proposal ")
-	return words
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(o.Text, string(o.Kind)), ":"))
 }
 
 // withWhy is a finding's line, with why after a dash when there's a why.

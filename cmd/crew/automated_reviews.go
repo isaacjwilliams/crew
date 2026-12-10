@@ -269,7 +269,7 @@ func (f Finding) agreed() string {
 }
 
 // outcomeKind reads an outcome as the worker words it. Its kind is the first
-// words ("left for the user: pre-existing, …" is OutcomeLeftForUser, say), and
+// words ("left for the user: its fix would cross …" is OutcomeLeftForUser, say), and
 // a repeat names the review it's still open from ("left for the user: still
 // open from review <N>"); stillOpenFrom is 0 for any other.
 func outcomeKind(text string) (kind Outcome, stillOpenFrom int) {

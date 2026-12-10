@@ -4,12 +4,13 @@
      section that would be empty. One line per finding: a reader should take it in at a glance.
      It's for the user's collaborators too, so it never mentions the ledger, tasks, proposals or
      agents. Each finding is listed by its outcome. One whose outcome is "withdrawn in round <n>"
-     or "recorded" isn't listed. A finding repeated in this pass is one line, from the latest outcome that settled
-     it: a repeat that was withdrawn, or is still open from a review of this pass, settled nothing.
+     or "recorded" isn't listed. A finding repeated in this pass is one line, from the latest
+     outcome that settled it: a repeat that was withdrawn, or is still open from a review of this
+     pass, settled nothing.
      A fixed finding goes under "Fixed", whatever its severity and wherever its code is. One whose
-     outcome is "proposal …" was left for later, and its line gives the bound its fix would cross,
-     which the outcome states: under "Already on <base branch>" when its severity is
-     pre-existing, and under "Left for later" otherwise.
+     outcome is "proposal …" was left for later, and its line says why its fix is large, as the
+     outcome does: under "Already on <base branch>" when its severity is pre-existing, and under
+     "Left for later" otherwise.
 
      crew's passSummary (cmd/crew/pass_summary.go) makes the same summary from the same records,
      though nothing calls it yet: change it with these rules.
@@ -65,10 +66,10 @@
 - <the finding, in a line> — <one reviewer raised it, the other refuted it, and the evidence sided with the refuter, in a few words>
 
 **Left for later**
-- <what could be better, in a line> — <the bound its fix would cross, in a few words>
+- <what could be better, in a line> — <why its fix is large, in a few words>
 
 **Already on <base branch>**
-- [<severity>] <the finding, in a line> — <the bound its fix would cross, in a few words>
+- [<severity>] <the finding, in a line> — <why its fix is large, in a few words>
 
 **Left for you**
 - <the finding, in a line> — <why it's left: disputed, with the evidence in a few words / couldn't be settled / its fix would break an acceptance criterion or a project rule, or go out of scope, and which / only a deploy window would close it, and what that costs in a few words / too big a fix for this PR, and its size in a few words / reviews disagreed about it / still open from an earlier review>

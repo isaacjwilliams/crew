@@ -152,21 +152,21 @@ A pass is the reviews recorded after the last `Summary posted` or `Pass ended` l
    By severity:
    - **must fix, should fix**: fix it in the PR, one commit per finding or coherent group: `fixed in <short sha>`. In that commit, fix every instance of the finding's class that fails because of this change: the ones the reviewer listed, and any others you find (`git grep`, read the callers), in lines the change adds or in old code it newly reaches. When there's more than one, say how many: `fixed in <short sha> (<n> instances)`. If the fix would cross a bound, don't change the code: `left for the user: its fix would cross <the bound>`.
 
-     An instance that already failed the same way at the fork point isn't this change's doing. Unless a pre-existing finding covers it, fix it in the same commit when that fix is small. When it's large, propose it, and put the proposal after the fix: `fixed in <short sha> (<n> instances); proposal <its file name>: its fix would …`.
+     An instance that already failed the same way at the fork point isn't this change's doing. Unless a pre-existing finding covers it, handle it as the pre-existing bullet says, in the same commit when you fix it. When you propose it instead, put the proposal after the fix: `fixed in <short sha> (<n> instances); proposal <its file name>: its fix would …`.
 
      Only a code change that removes the failure fixes a must fix. A deploy step, a note in the docs or a paragraph in the PR description doesn't. If one of those is the only remedy you see (a deploy window in which old and new code disagree, say), don't write it in: `left for the user: <the cost: what fails, for whom, and for how long>`.
    - **fix later**: where it is matters only when its fix is large. (A `pre-existing: fix later` follows the pre-existing bullet instead.)
      - A small fix: fix it in the PR, every instance of its class as for should fix: `fixed in <short sha>`.
      - A large one, in lines this PR changed: don't change the code, so the user can weigh it: `left for the user: <the fix's cost: its size and what it touches>`.
      - A large one, outside them: propose it.
-   - **nitpick**: fix it when it's in lines this PR changed or its fix is small (`fixed in <short sha>`); otherwise propose it. A nitpick about a commit message or the commit history is only `recorded`: the branch isn't rewritten for it.
+   - **nitpick**: fix it when it's in lines this PR changed or its fix is small (`fixed in <short sha>`); otherwise propose it.
    - **pre-existing** (`pre-existing: <severity>`): the failure already happens at the fork point, so this change didn't cause it. At any severity, fix it in the PR when its fix is small, every instance of its class: `fixed in <short sha>`. Propose it when its fix is large.
    - **withdrawn**: its raiser withdrew it in a round and no reviewer holds it; don't change the code: `withdrawn in round <n>`.
    - **split**: one reviewer holds it and the other refutes it, and you settle it. With cited evidence that sides with the refuter (a `file:line`, a passing test, a fact about the code), don't change the code: `not a defect: <the evidence>`. Otherwise act on it as above, at the severity it's held at.
    - **flipped**: an earlier review settled it as not a defect, and this one holds it at must fix or should fix. Unless the user has since decided it (above), the reviews disagree, so don't change the code: `left for the user: verdict changed since review <N>`.
    - **disputed, uncertain**: don't change the code: `left for the user`.
 
-   A finding about the PR's description has no commit to fix it. Record the body again (`crew pr-body`), which the next hand-over writes to the PR: `fixed in the PR description`.
+   Two kinds of finding have no commit to fix them. Fix one about the PR's description by recording the body again (first-run step 7): `fixed in the PR description`. A nitpick about a commit message or the commit history is only `recorded`: the branch isn't rewritten for it.
 
    If you committed fixes, rerun the evidence for every criterion on the branch as it now stands, and record it again (first-run step 6), with what it shows and the commit it ran on: evidence from before a change to your own work no longer counts. Then run the checks and push.
 3. A review is **clean** when you fixed nothing at must fix or should fix for it in step 2, pre-existing findings and old instances included: those fixes need a review of their own. Fix-later and nitpick fixes don't count: they're improvements, not defects, and making them wait for another review would only push the pass toward its limit. A review the Claude reviewer didn't report on isn't clean either, whatever Codex said. One where only Codex failed can be: the record and the summary say Codex didn't report. If this one isn't clean, and this pass has run fewer reviews than `AUTO_REVIEWS`, go back to step 1.
