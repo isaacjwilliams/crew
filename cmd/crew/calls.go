@@ -86,14 +86,14 @@ func quietStops() (restore func()) {
 	return func() { quietReports.Add(-1) }
 }
 
-// stopped says crew stopped the call args at its limit, unless the reports are
-// quiet, and returns the error the call gives its caller. Most callers of git
+// stopped says crew stopped the call args, and why, unless the reports are
+// quiet, and returns err for the call to give its caller. Most callers of git
 // drop its error, so this is where a person learns which call it was.
-func stopped(args []string, l limit) error {
+func stopped(args []string, why string, err error) error {
 	if quietReports.Load() == 0 {
-		warn("stopped %s: it ran past its %s limit", callName(args), l)
+		warn("stopped %s: %s", callName(args), why)
 	}
-	return timedOut{l}
+	return err
 }
 
 // callName is a call as a person needs it: the tool and its first words, on
@@ -145,19 +145,21 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 	watch := awaitExit(pid)
 	mu.Lock() // so a stop under way finishes first
 	exited = true
-	unwatched := false
 	if watch != nil && !late {
 		// With no watch, nothing would keep a stop from coming after Wait
-		// reaped cmd. So cmd is stopped now, while its pid is its own.
-		unwatched = stopTree(pid)
+		// reaped cmd, when its pid may be another process's. So cmd is
+		// stopped now, while its pid is its own, and fails even if it had
+		// exited.
+		stopTree(pid)
 	}
 	mu.Unlock()
 	err := cmd.Wait()
 	switch {
 	case late:
-		return stopped(cmd.Args, l)
-	case unwatched:
-		return fmt.Errorf("stopped %s: crew couldn't watch for it to exit: %w", callName(cmd.Args), watch)
+		return stopped(cmd.Args, "it ran past its "+l.String()+" limit", timedOut{l})
+	case watch != nil:
+		unwatched := fmt.Errorf("crew couldn't watch for it to exit: %w", watch)
+		return stopped(cmd.Args, unwatched.Error(), unwatched)
 	case errors.Is(err, exec.ErrWaitDelay):
 		return nil
 	}
