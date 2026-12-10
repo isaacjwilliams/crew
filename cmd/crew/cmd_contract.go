@@ -10,6 +10,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path"
@@ -24,7 +27,7 @@ var (
 	// A list item in a component's README that starts in bold, ** or __, is meant
 	// as an obligation, and obligationLine is the one form it may take.
 	obligationLike = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+(?:\*\*|__)`)
-	obligationLine = regexp.MustCompile(`^- \*\*([A-Z]+[0-9]+)\*\* +\S`)
+	obligationLine = regexp.MustCompile(`^- \*\*([A-Z]+[0-9]+)\*\* +(\S.*?)\s*$`)
 	// A comment line that starts with "Contract:", in any case, is meant as a tag,
 	// and tagLine is the one form it may take.
 	tagLike       = regexp.MustCompile(`(?i)^\s*(?://+|#+)\s*contract\s*:`)
@@ -32,12 +35,28 @@ var (
 	componentName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
-// obligation is one promise in a component's Contract, with the files that hold
-// a tag for it.
+// obligation is one promise in a component's Contract, with the tests tagged
+// for it.
 type obligation struct {
-	id    string // guard/G7
-	where string // contract/guard/README.md:12
-	tests []string
+	id      string // guard/G7
+	promise string // the sentence after the ID
+	where   string // contract/guard/README.md:12
+	tests   []*test
+}
+
+// test is where a tag for an obligation sits: its file and line, and in Go, the
+// function it's for.
+type test struct {
+	file string
+	line int
+	name string // TestGuard for a tag above the function, "in TestGuard" for one on a case within it
+}
+
+func (t test) String() string {
+	if t.name == "" {
+		return fmt.Sprintf("%s:%d", t.file, t.line)
+	}
+	return fmt.Sprintf("%s:%d %s", t.file, t.line, t.name)
 }
 
 // contractCheck is what crew contract found in a repo: its components, their
@@ -59,8 +78,8 @@ func init() {
 that every obligation in a component's Contract
 (contract/<component>/README.md) has a test
 tagged for it, and that every tag names one.
-Lists each obligation with its tests' files;
-needs no crew home and writes nothing`,
+Lists each obligation with the tests tagged for
+it; needs no crew home and writes nothing`,
 	})
 }
 
@@ -158,15 +177,15 @@ func (check *contractCheck) readObligations(root, component string) error {
 			check.problem("%s: %s is listed twice, here and at %s", where, id, first.where)
 			continue
 		}
-		o := &obligation{id: id, where: where}
+		o := &obligation{id: id, promise: m[2], where: where}
 		check.byID[id] = o
 		check.obligations = append(check.obligations, o)
 	}
 	return nil
 }
 
-// readTags adds file f to the tests of each obligation it holds a tag for, and a
-// problem for each line meant as a tag that isn't in its form or names nothing.
+// readTags adds each tag in file f to the tests of the obligation it names, and
+// a problem for each line meant as a tag that isn't in its form or names nothing.
 func (check *contractCheck) readTags(root, f string) error {
 	if ext := strings.ToLower(path.Ext(f)); ext == ".md" || ext == ".markdown" {
 		return nil // a "# Contract: …" line there is a heading
@@ -175,6 +194,7 @@ func (check *contractCheck) readTags(root, f string) error {
 	if err != nil {
 		return err
 	}
+	var found []*test // f's tests, named once f has been read
 	for i, line := range lines {
 		if !tagLike.MatchString(line) {
 			continue
@@ -193,36 +213,87 @@ func (check *contractCheck) readTags(root, f string) error {
 			check.problem("%s: the tag names %s, but there's no component %s (no contract/%s/README.md)", where, id, component, component)
 		case o == nil:
 			check.problem("%s: the tag names %s, which contract/%s/README.md doesn't list", where, id, component)
-		case !slices.Contains(o.tests, f):
-			o.tests = append(o.tests, f)
+		default:
+			t := &test{file: f, line: i + 1}
+			o.tests = append(o.tests, t)
+			found = append(found, t)
+		}
+	}
+	if len(found) > 0 && path.Ext(f) == ".go" {
+		funcs := goFuncs(f, lines)
+		for _, t := range found {
+			t.name = testName(funcs, t.line)
 		}
 	}
 	return nil
+}
+
+// goFunc is a function declared in a Go file: its name, the line its doc
+// comment starts on, and the lines it spans.
+type goFunc struct {
+	name            string
+	doc, start, end int // doc is start when it has no doc comment
+}
+
+// goFuncs lists the functions declared in the Go file f, whose lines are given.
+// A file Go can't parse, such as a test's broken fixture, declares none.
+func goFuncs(f string, lines []string) []goFunc {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, f, strings.Join(lines, "\n"), parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		return nil
+	}
+	var funcs []goFunc
+	for _, d := range file.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok {
+			g := goFunc{name: fn.Name.Name, start: fset.Position(fn.Pos()).Line, end: fset.Position(fn.End()).Line}
+			g.doc = g.start
+			if fn.Doc != nil {
+				g.doc = fset.Position(fn.Doc.Pos()).Line
+			}
+			funcs = append(funcs, g)
+		}
+	}
+	return funcs
+}
+
+// testName names what a tag at line in a Go file is for: the function whose doc
+// comment holds it, or "in" and the function, for a tag on a case within one.
+// A tag anywhere else is named by its file and line alone.
+func testName(funcs []goFunc, line int) string {
+	for _, g := range funcs {
+		switch {
+		case g.doc <= line && line < g.start:
+			return g.name
+		case g.start < line && line <= g.end:
+			return "in " + g.name
+		}
+	}
+	return ""
 }
 
 func (check *contractCheck) problem(format string, a ...any) {
 	check.problems = append(check.problems, fmt.Sprintf(format, a...))
 }
 
-// print lists each obligation with the files tagged for it, then the problems.
+// print lists each obligation with what it promises and the tests tagged for
+// it, then the problems.
 func (check *contractCheck) print() {
 	if len(check.components) == 0 && len(check.problems) == 0 {
 		fmt.Println("No Contract here: no contract/<component>/README.md.")
 		return
 	}
-	width := 0
-	for _, o := range check.obligations {
-		width = max(width, len(o.id))
-	}
 	covered := 0
 	for _, o := range check.obligations {
-		tests := strings.Join(o.tests, ", ")
-		if tests == "" {
-			tests = "no test"
-		} else {
-			covered++
+		fmt.Printf("%s %s\n", o.id, o.promise)
+		if len(o.tests) == 0 {
+			fmt.Println("  no test")
+			continue
 		}
-		fmt.Printf("%-*s  %s\n", width, o.id, tests)
+		covered++
+		for _, t := range o.tests {
+			fmt.Printf("  %s\n", t)
+		}
 	}
 	fmt.Printf("%d of %d obligations have a test.\n", covered, len(check.obligations))
 	for _, p := range check.problems {

@@ -95,22 +95,95 @@ func treeSnapshot(t *testing.T, root string) string {
 	return b.String()
 }
 
+// testsByObligation is each obligation's tests, as crew contract names them.
+func testsByObligation(check *contractCheck) map[string][]string {
+	tests := map[string][]string{}
+	for _, o := range check.obligations {
+		tests[o.id] = nil
+		for _, t := range o.tests {
+			tests[o.id] = append(tests[o.id], t.String())
+		}
+	}
+	return tests
+}
+
 func TestContractListsEachObligationWithItsTests(t *testing.T) {
 	repo := contractRepo(t, map[string]string{
 		"contract/guard/README.md":  guardReadme,
-		"contract/ledger/README.md": "# Ledger\n\n- **L1** Front matter is flat key: value lines.\n",
+		"contract/ledger/README.md": "# Ledger\n\n- **L1** Front matter is flat key: value lines.  \n",
 		"guard/guard_test.go":       "package guard\n\n// Contract: guard/G1\n// Contract: guard/G2\nfunc TestGuard(t *testing.T) {}\n",
 		"tests/guard.sh":            "# Contract: guard/G2\ncheck 'an edit outside the worktree is blocked'\n",
 		"ledger/ledger_test.go":     "package ledger\n\n\t// Contract: ledger/L1\nfunc TestFrontMatter(t *testing.T) {}\n",
 	})
 	code, out := runContract(t, repo)
 	t.Logf("crew contract:\n%s", out)
-	want := "guard/G1   guard/guard_test.go\n" +
-		"guard/G2   guard/guard_test.go, tests/guard.sh\n" +
-		"ledger/L1  ledger/ledger_test.go\n" +
+	want := "guard/G1 Exit 0 allows the edit.\n" +
+		"  guard/guard_test.go:3 TestGuard\n" +
+		"guard/G2 Exit 2 blocks it.\n" +
+		"  guard/guard_test.go:4 TestGuard\n" +
+		"  tests/guard.sh:1\n" +
+		"ledger/L1 Front matter is flat key: value lines.\n" +
+		"  ledger/ledger_test.go:3 TestFrontMatter\n" +
 		"3 of 3 obligations have a test.\n"
 	if code != 0 || out != want {
 		t.Errorf("exit %d with\n%s\nwant exit 0 with\n%s", code, out, want)
+	}
+}
+
+func TestContractNamesTheGoFunctionATagIsFor(t *testing.T) {
+	for _, c := range []struct {
+		name, src string
+		want      string
+	}{
+		{
+			"a tag above a test",
+			"package guard\n\n// Contract: guard/G1\nfunc TestGuard(t *testing.T) {}\n",
+			"guard/guard_test.go:3 TestGuard",
+		},
+		{
+			"a tag above a check, with the rest of its comment below the tag",
+			"package agent\n\n// Contract: guard/G1\n// The first turn says more than the second.\nfunc checkResult(ctx context.Context, dir string) error {\n\treturn nil\n}\n",
+			"guard/guard_test.go:3 checkResult",
+		},
+		{
+			"a tag above a method",
+			"package guard\n\ntype suite struct{}\n\n// Contract: guard/G1\nfunc (suite) TestGuard(t *testing.T) {}\n",
+			"guard/guard_test.go:5 TestGuard",
+		},
+		{
+			"a tag on a case within a test",
+			"package guard\n\nfunc TestGuard(t *testing.T) {\n\tfor _, name := range []string{\n\t\t\"memory.md\",\n\t\t// Contract: guard/G1\n\t\t\"Memory.md\",\n\t} {\n\t\t_ = name\n\t}\n}\n",
+			"guard/guard_test.go:6 in TestGuard",
+		},
+		{
+			"a tag kept from the function by a blank line",
+			"package guard\n\n// Contract: guard/G1\n\nfunc TestGuard(t *testing.T) {}\n",
+			"guard/guard_test.go:3",
+		},
+		{
+			"a tag above a table, outside any function",
+			"package guard\n\n// Contract: guard/G1\nvar cases = []string{\"memory.md\"}\n\nfunc TestGuard(t *testing.T) {}\n",
+			"guard/guard_test.go:3",
+		},
+		{
+			"a tag in a file Go can't parse",
+			"package guard\n\n// Contract: guard/G1\nfunc TestGuard(t *testing.T) {\n",
+			"guard/guard_test.go:3",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := contractRepo(t, map[string]string{
+				"contract/guard/README.md": "- **G1** Exit 0 allows the edit.\n",
+				"guard/guard_test.go":      c.src,
+			})
+			check, err := checkContract(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := testsByObligation(check)["guard/G1"]; !slices.Equal(got, []string{c.want}) {
+				t.Errorf("guard/G1's tests: %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
@@ -245,7 +318,7 @@ func TestContractAllowsCodeWithNoContract(t *testing.T) {
 				"ledger/ledger.go":         "package ledger\n",
 				"ledger/ledger_test.go":    "package ledger\n",
 			},
-			"guard/G1  guard/guard_test.go\nguard/G2  guard/guard_test.go\n2 of 2 obligations have a test.\n",
+			"guard/G1 Exit 0 allows the edit.\n  guard/guard_test.go:1\nguard/G2 Exit 2 blocks it.\n  guard/guard_test.go:2\n2 of 2 obligations have a test.\n",
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -263,20 +336,18 @@ func TestContractReadsTagsInAnyLanguageButMarkdown(t *testing.T) {
 		"guard/guard_test.go":      "package guard\n\n// Contract: guard/G1\nfunc TestGuard(t *testing.T) {}\n",
 		"tests/guard.sh":           "#!/bin/sh\n# Contract: guard/G2\n",
 		"spec/guard_spec.rb":       "describe Guard do\n  # Contract: guard/G3\n  it 'blocks' do\n  end\nend\n",
+		"tests/test_guard.py":      "import guard\n\n# Contract: guard/G3\ndef test_blocks():\n    pass\n",
 		"docs/guard.md":            "# Contract: guard/G4\n\nA heading, not a tag.\n",
 	})
 	check, err := checkContract(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string][]string{}
-	for _, o := range check.obligations {
-		got[o.id] = o.tests
-	}
+	got := testsByObligation(check)
 	want := map[string][]string{
-		"guard/G1": {"guard/guard_test.go"},
-		"guard/G2": {"tests/guard.sh"},
-		"guard/G3": {"spec/guard_spec.rb"},
+		"guard/G1": {"guard/guard_test.go:3 TestGuard"},
+		"guard/G2": {"tests/guard.sh:2"},
+		"guard/G3": {"spec/guard_spec.rb:2", "tests/test_guard.py:3"},
 		"guard/G4": nil,
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -311,8 +382,10 @@ func TestContractReadsTheWholeRepoButWhatGitIgnores(t *testing.T) {
 		"guard/new_test.go":   "// Contract: guard/G2\n", // a new test, not committed yet
 	})
 	code, out := runContract(t, filepath.Join(repo, "guard"))
-	want := "guard/G1  no test\n" +
-		"guard/G2  guard/new_test.go\n" +
+	want := "guard/G1 Exit 0 allows the edit.\n" +
+		"  no test\n" +
+		"guard/G2 Exit 2 blocks it.\n" +
+		"  guard/new_test.go:1\n" +
 		"1 of 2 obligations have a test.\n" +
 		"contract/guard/README.md:7: guard/G1 has no test tagged for it\n" +
 		"crew: the Contract isn't kept: 1 problem\n"
