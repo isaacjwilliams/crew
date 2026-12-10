@@ -76,7 +76,7 @@ func (cm UserComment) item() string {
 func (cm UserComment) name() string {
 	switch cm.Kind {
 	case reviewSummary, leadNote:
-		return string(cm.Kind) + " " + cm.ID
+		return cm.key()
 	}
 	return "comment " + cm.ID
 }
@@ -218,8 +218,8 @@ func (t Task) hasUnwrittenRounds() bool {
 	return err == nil && len(t.unwrittenRounds(records)) > 0
 }
 
-// key names the comment among all the PR's: "review 7", "inline comment 9" or
-// "comment 10". Each kind has IDs of its own.
+// key names the comment among all the task's: "review 7", "inline comment 9",
+// "comment 10" or "note 1". Each kind has IDs of its own.
 func (cm UserComment) key() string { return string(cm.Kind) + " " + cm.ID }
 
 // without is the round without the comments and requests in held.

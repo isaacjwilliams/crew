@@ -289,10 +289,13 @@ func cmdFeedback(c *Crew, args []string) error {
 		return err
 	}
 	written, err := c.feedback(p, t, since, "crew feedback", "")
+	if err != nil {
+		return err
+	}
 	if feedbackIn(written) {
 		c.reportManyRounds(p, t)
 	}
-	return err
+	return nil
 }
 
 // feedback pulls the PR comments newer than since, or feedback_since when it's
