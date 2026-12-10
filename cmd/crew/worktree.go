@@ -9,12 +9,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // unknownTool refuses a WORKTREE_TOOL these functions have no case for. A new
@@ -203,6 +205,20 @@ func (p *Project) taskWorktree(t Task) string {
 
 func (p *Project) worktreeLog(t Task) string {
 	return filepath.Join(p.Home, "logs", "worktree-"+p.Name+"-"+t.ID()+".log")
+}
+
+// worktreeLock takes t's worktree lock, without waiting: one crew command
+// works in a task's worktree at a time. crew restack and crew cleanup work
+// there without the ledger lock, and dispatch and followup hold it from
+// making the worktree until the session they start there is recorded, so
+// cleanup never removes a worktree a session is starting in, or stops one it
+// didn't know of. Close the file to let it go.
+func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
+	held, err := flock(c.path(".crew-worktree-"+p.Name+"-"+t.ID()+".lock"), 0, time.Sleep)
+	if errors.Is(err, errLocked) {
+		return nil, notYet("another crew command is working in %s's worktree; this one can run once it's done", t.ID())
+	}
+	return held, err
 }
 
 // makeMissingWorktree makes the task's worktree when it isn't on this
