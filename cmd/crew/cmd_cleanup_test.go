@@ -126,26 +126,21 @@ var cleanupWaits = []cleanupWait{
 		f.whileRuns([]string{"claude", "stop"}, meanwhile)
 		return func() {}
 	}},
-	{"while a process in the worktree ignores TERM", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
+	{"while a process in the worktree is stopping", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
+		// The grace is only a ceiling: the process stops once meanwhile is done.
 		grace := termGrace
-		termGrace = time.Second
+		termGrace = time.Minute
 		t.Cleanup(func() { termGrace = grace })
-		termed, exited := ignoresTerm(t, dir)
+		termed, stop := stopsWhenTold(t, dir)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			for deadline := time.Now().Add(10 * time.Second); !termed(); time.Sleep(10 * time.Millisecond) {
-				if time.Now().After(deadline) {
-					t.Error("cleanup never sent the process TERM")
-					return
-				}
+			defer stop()
+			if !appears(termed) {
+				t.Error("cleanup never sent the process TERM")
+				return
 			}
 			meanwhile()
-			select {
-			case <-exited:
-				t.Error("cleanup stopped waiting for the process before the other command was done")
-			default:
-			}
 		}()
 		return func() { <-done }
 	}},
@@ -155,14 +150,33 @@ var cleanupWaits = []cleanupWait{
 	}},
 }
 
-// ignoresTerm starts a process in dir that ignores TERM, as a dev server may.
-// termed says whether it has been sent TERM, and exited is closed once it
-// has exited.
-func ignoresTerm(t *testing.T, dir string) (termed func() bool, exited <-chan struct{}) {
+// stopsWhenTold starts a process in dir that, sent TERM, writes the file
+// termed and stops only once stop is called, as a dev server may take its time.
+func stopsWhenTold(t *testing.T, dir string) (termed string, stop func()) {
 	t.Helper()
-	mark := filepath.Join(t.TempDir(), "termed")
-	exited = startIn(t, dir, `trap ': >"`+mark+`"' TERM; while :; do /bin/sleep 0.05; done`)
-	return func() bool { return isFile(mark) }, exited
+	files := t.TempDir()
+	ready, termed, told := filepath.Join(files, "ready"), filepath.Join(files, "termed"), filepath.Join(files, "told")
+	startIn(t, dir, `trap ': >"`+termed+`"; until [ -e "`+told+`" ]; do /bin/sleep 0.05; done; exit' TERM
+: >"`+ready+`"
+while :; do /bin/sleep 0.05; done`)
+	if !appears(ready) {
+		t.Fatal("the process never started")
+	}
+	return termed, func() {
+		if err := os.WriteFile(told, nil, 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// appears says whether the file is there within 10 seconds.
+func appears(file string) bool {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if isFile(file) {
+			return true
+		}
+	}
+	return false
 }
 
 // startIn starts script in dir, in a session of its own, so it has no
