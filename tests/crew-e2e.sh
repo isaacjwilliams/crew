@@ -905,7 +905,7 @@ crew set 1 model ""; crew set 1 auto_review ""; crew set 1 risk high
 check "running workers are counted by recorded job, whatever their name" '[[ $(crew status) == *"workers running: 1/"* ]]'
 setstate blocked null
 check "a worker that ended its turn on a question doesn't count as running" '[[ $(crew status) == *"workers running: 0/"* ]]'
-line='<img src="https://raw.githubusercontent.com/isaacjwilliams/crew/main/assets/crew-logo.png" height="16" alt=""> Posted by Claude through [crew](https://github.com/isaacjwilliams/crew)'
+line='<img src="https://raw.githubusercontent.com/isaacjwilliams/crew/main/assets/crew-logo.png" height="16" align="absmiddle" alt=""> Posted by Claude through [crew](https://github.com/isaacjwilliams/crew)'
 check "reply goes to the thread root" 'crew reply 1 113 "done" >/dev/null && grep -q "pulls/12/comments/111/replies" "$HOME/gh-calls.log"'
 check "a thread reply begins with the attribution line and carries the crew marker" '[[ $(cat "$HOME/gh-last-body") == "$line"$'"'"'\n\ndone\n\n<!-- crew -->'"'"' ]]'
 out=$(crew reply 1 115 "Done in 969c9c9." 2>&1); body=$(cat "$HOME/gh-last-body")

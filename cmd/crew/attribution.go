@@ -12,7 +12,7 @@ import (
 // only from an absolute URL.
 const logoURL = "https://raw.githubusercontent.com/isaacjwilliams/crew/main/assets/crew-logo.png"
 
-const attribution = `<img src="` + logoURL + `" height="16" alt=""> Posted by Claude through [crew](https://github.com/isaacjwilliams/crew)`
+const attribution = `<img src="` + logoURL + `" height="16" align="absmiddle" alt=""> Posted by Claude through [crew](https://github.com/isaacjwilliams/crew)`
 
 // claudeCodeLine is the line Claude Code asks a session to end a PR body with.
 // crew's line replaces it.
