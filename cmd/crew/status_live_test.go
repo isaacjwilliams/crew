@@ -3258,18 +3258,32 @@ func TestLiveStatusSaysWhatAnActionDidAboveTheBar(t *testing.T) {
 	}
 }
 
-// s stays on the drawn bar at 80 columns while the tick counts down and the
-// view reads GitHub, the longest the bar's state gets without a settings error.
-func TestLiveStatusOffersShowOnTheBarAt80Columns(t *testing.T) {
-	m := liveOn(readReport(fullStatusLedger(t), "p"))
-	m.now = func() time.Time { return tenOClock }
-	m.tick = &tickTimer{on: true, next: tenOClock.Add(4*time.Minute + 59*time.Second)}
-	m.readingGitHub.running = true
-	shows := terminal(t, drawnWithoutColour(t, m, 80, 12), 80, 12)
-	bar := shows[len(shows)-1]
-	for _, want := range []string{"tick in 4:59", "reading GitHub…", "s show"} {
-		if !strings.Contains(bar, want) {
-			t.Errorf("at 80 columns, the bar shows %q, want %q in it", bar, want)
-		}
-	}
+// actionsLedger is fullStatusLedger with a task that has a PR in each place a
+// task's line can be: straight under a project (013-risky), in a goal's group
+// (001-in-flight), under a group's "… (2 more)" (007-next), stacked under
+// another (011-child), stacked in a folded draft stack (017-on-draft), and in
+// another project (q's 002-pr). It has a project with no tasks, s, too. GitHub
+// is up, with every PR open.
+func actionsLedger(t *testing.T) *Crew {
+	t.Helper()
+	c := fullStatusLedger(t)
+	goal := []string{"goal: 001-launch", "base: main"}
+	reportTask(t, c, "p", "001-in-flight", false, slices.Concat(goal, []string{"status: working", "worker_job: w1", "pr: https://github.com/o/r/pull/31"})...)
+	reportTask(t, c, "p", "007-next", false, slices.Concat(goal, []string{"status: ready", "pr: https://github.com/o/r/pull/37"})...)
+	reportTask(t, c, "p", "011-child", true, "status: draft", "base: agent/parent", "branch: agent/child", "pr: https://github.com/o/r/pull/41")
+	reportTask(t, c, "p", "016-draft", false, "status: draft", "base: main", "branch: agent/draft")
+	reportTask(t, c, "p", "017-on-draft", false, "status: draft", "base: agent/draft", "branch: agent/on-draft", "pr: https://github.com/o/r/pull/47")
+	writeFile(t, c, "", "projects", "s", "project.env")
+	openPRs(c)
+	return c
+}
+
+// actionsView is the live view of actionsLedger's p, with every other project
+// folded and every line opened.
+func actionsView(t *testing.T) (*liveStatus, *Crew) {
+	t.Helper()
+	c := actionsLedger(t)
+	m := liveOn(liveReport(c, "p"))
+	openAll(m)
+	return m, c
 }

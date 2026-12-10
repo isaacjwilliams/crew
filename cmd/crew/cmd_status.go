@@ -26,7 +26,8 @@ until a lead dismisses it. For one project, it ends
 with counts of what's open in the others. In a
 terminal it stays open, as a tree
 you can fold, and keeps itself up to date;
---plain prints the text instead`,
+? lists its keys. --plain prints the text
+instead`,
 	})
 }
 

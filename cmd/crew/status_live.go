@@ -173,9 +173,13 @@ type liveStatus struct {
 	// about.
 	stripTop int
 	stripOf  string
-	// said is what the view says of the last key, above the bar: why it did
-	// nothing, or what went wrong. The next key clears it.
+	// said is what the view says of the last key, above the bar: what it did,
+	// why it did nothing, or what went wrong. The next key clears it.
 	said string
+	// legendOpen is whether the legend of the view's keys covers the screen,
+	// and legendTop how many of its lines are scrolled above it.
+	legendOpen bool
+	legendTop  int
 	// table is the report's columns fitted to the screen, and inColumns whether
 	// they fit; when they don't, each task and goal is a card. headings are
 	// the table's, pinned at the top of the screen: none for cards.
@@ -324,7 +328,7 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.wheel(1)
 		}
 	case tea.MouseClickMsg:
-		if msg.Button == tea.MouseLeft {
+		if msg.Button == tea.MouseLeft && !m.legendOpen {
 			m.click(msg.X, msg.Y)
 		}
 	}
@@ -398,43 +402,23 @@ func (m *liveStatus) indexOf(key string) int {
 	return slices.IndexFunc(m.shown, func(l shownLine) bool { return l.key == key })
 }
 
-func (m *liveStatus) press(key string) tea.Cmd {
-	switch key {
-	case "q", "ctrl+c":
-		return tea.Quit
-	case "up", "k":
-		m.step(-1)
-	case "down", "j":
-		m.step(1)
-	case "pgup":
-		m.page(-1)
-	case "pgdown":
-		m.page(1)
-	case "home", "g":
-		m.moveTo(0)
-	case "end", "G":
-		m.moveTo(len(m.shown) - 1)
-	case "left", "h":
-		m.closeOrUp()
-	case "right", "l":
-		m.setOpen(true)
-	case "enter", "space":
-		if l, ok := m.current(); ok {
-			m.setOpen(!l.open)
-		}
-	case "s":
-		return m.showTask()
-	case "r":
-		// A read or pull under way may have started before what the user
-		// wants to see, so another follows it. Each builds when it ends.
-		m.listingWorkers.ask()
-		m.readingBranches.ask()
-		m.readingGitHub.ask()
-		m.readingTick.ask()
-		m.pulling.ask()
-		return m.startDue()
+// toggle opens the line the cursor is on, or closes it.
+func (m *liveStatus) toggle() {
+	if l, ok := m.current(); ok {
+		m.setOpen(!l.open)
 	}
-	return nil
+}
+
+// refresh lists the workers, reads the branches, GitHub and the tick's timer,
+// and pulls the ledger, now. A read or pull under way may have started before
+// what the user wants to see, so another follows it. Each builds when it ends.
+func (m *liveStatus) refresh() tea.Cmd {
+	m.listingWorkers.ask()
+	m.readingBranches.ask()
+	m.readingGitHub.ask()
+	m.readingTick.ask()
+	m.pulling.ask()
+	return m.startDue()
 }
 
 // showTask opens what crew show prints for the cursor's task in the user's
@@ -443,10 +427,6 @@ func (m *liveStatus) press(key string) tea.Cmd {
 // since PAGER often holds arguments (less -R).
 func (m *liveStatus) showTask() tea.Cmd {
 	l, _ := m.current()
-	if l.task == nil {
-		m.say("s shows a task, and this line isn't one")
-		return nil
-	}
 	id := l.task.ID()
 	text, err := shownTask(l.task.Path)
 	if err != nil {
@@ -776,8 +756,13 @@ const wheelStep = 3
 // wheel scrolls the screen a turn up or down (by is -1 or 1), and not past
 // either end. A turn is wheelStep lines, or the whole screen when that's less,
 // so no line goes by unseen. The cursor and the strip stay as they are, even
-// when the cursor's line goes off the screen.
+// when the cursor's line goes off the screen. Over the legend, it scrolls the
+// legend a line.
 func (m *liveStatus) wheel(by int) {
+	if m.legendOpen {
+		m.scrollLegend(by)
+		return
+	}
 	m.top = max(0, min(m.top+by*min(wheelStep, m.bodyHeight()), m.lastTop()))
 }
 
@@ -846,11 +831,23 @@ func highlight(line string, width int) string {
 	return lipgloss.NewStyle().Reverse(true).Width(width).Render(strings.ReplaceAll(line, reset, reset+reverse))
 }
 
-// View is the headings, the lines on show from the top, the strip, what the
+// View is the report, or the legend while it's open.
+func (m *liveStatus) View() tea.View {
+	screen := m.legend
+	if !m.legendOpen {
+		screen = m.report
+	}
+	v := tea.NewView(strings.Join(screen(), "\n"))
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}
+
+// report is the headings, the lines on show from the top, the strip, what the
 // view says and the bar.
 // Each line on show has its mark at the left edge. The cursor's line is
 // highlighted across the screen, all of a card.
-func (m *liveStatus) View() tea.View {
+func (m *liveStatus) report() []string {
 	body := m.bodyHeight()
 	var screen []string
 	for _, line := range m.headings {
@@ -878,10 +875,7 @@ func (m *liveStatus) View() tea.View {
 	}
 	screen = append(screen, m.strip()...)
 	screen = append(screen, m.saying()...)
-	v := tea.NewView(strings.Join(append(screen, fit(m.bar(), m.width)), "\n"))
-	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
-	return v
+	return append(screen, fit(m.bar(), m.width))
 }
 
 // mark is what the screen shows at its left edge, beside the first of a
@@ -925,8 +919,8 @@ func (l shownLine) marker() string {
 func indentWidth(depth int) int { return 2*depth + 2 }
 
 // bar is the line at the bottom: how fresh the report is, when crew tick runs
-// next, and the keys. s comes before r and q, which an 80-column screen cuts
-// while the tick counts down and GitHub is read.
+// next, and the keys the cursor's line takes. The keys show whole: what comes
+// before them is cut short to leave them room.
 func (m *liveStatus) bar() string {
 	state := "loading…"
 	if m.lines != nil {
@@ -941,7 +935,8 @@ func (m *liveStatus) bar() string {
 	if m.settingsErr != nil {
 		state += ", on the settings crew started with: " + m.settingsErr.Error()
 	}
-	return state + "   ↑↓ move  ←→ fold  s show  r refresh  q quit"
+	keys := m.barKeys()
+	return cutWithEllipsis(state, max(0, m.width-lipgloss.Width(keys)-3)) + "   " + keys
 }
 
 // tickWords is what the bar says of crew tick: how long until its timer runs

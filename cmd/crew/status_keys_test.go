@@ -1,0 +1,183 @@
+package main
+
+import (
+	"errors"
+	"maps"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// everyKindOfLine are views, every line opened, that between them show each
+// kind of line the live view has: actionsLedger's p, read-only, the same ledger
+// with the other projects as the plain text counts them, and a ledger with no
+// projects.
+func everyKindOfLine(t *testing.T) []*liveStatus {
+	t.Helper()
+	c := actionsLedger(t)
+	r := liveReport(c, "p")
+	r.ReadOnlyOn = "laptop"
+	views := []*liveStatus{liveOn(r), liveOn(readReport(c, "p")), liveOn(statusReport{})}
+	for _, v := range views {
+		openAll(v)
+	}
+	return views
+}
+
+// offeredOn is what the bar should offer on l: s on a task, then the keys that
+// work on every line.
+func offeredOn(l shownLine) string {
+	var keys []string
+	if l.task != nil {
+		keys = append(keys, "s show")
+	}
+	return strings.Join(append(keys, "? keys", "q quit"), "  ")
+}
+
+// On each kind of line, the bar drawn at 80 columns offers the actions that line
+// takes and the keys that work on every line, whole, however long the rest of
+// the bar gets.
+func TestLiveStatusBarOffersTheKeysTheCursorsLineTakes(t *testing.T) {
+	states := []struct {
+		name string
+		set  func(m *liveStatus)
+	}{
+		{"with nothing more to say", func(m *liveStatus) {}},
+		{"while reading GitHub", func(m *liveStatus) { m.readingGitHub.running = true }},
+		{"with the tick a day off, its words at their longest", func(m *liveStatus) {
+			m.tick = &tickTimer{on: true, next: tenOClock.Add(24 * time.Hour)}
+		}},
+		{"with the settings error", func(m *liveStatus) {
+			m.settingsErr = errors.New(`crew.env:1: want KEY=value, got "MAX_WORKERS = 6"`)
+		}},
+		{"with all of them", func(m *liveStatus) {
+			m.readingGitHub.running = true
+			m.tick = &tickTimer{on: true, next: tenOClock.Add(24 * time.Hour)}
+			m.settingsErr = errors.New(`crew.env:1: want KEY=value, got "MAX_WORKERS = 6"`)
+		}},
+	}
+	seen := map[lineKind]bool{}
+	for _, m := range everyKindOfLine(t) {
+		m.now = func() time.Time { return tenOClock }
+		for i, l := range m.shown {
+			seen[l.kind] = true
+			m.moveTo(i)
+			for _, state := range states {
+				state.set(m)
+				shows := terminal(t, drawnWithoutColour(t, m, 80, 24), 80, 24)
+				if bar, want := shows[len(shows)-1], offeredOn(l); !strings.HasSuffix(bar, "   "+want) {
+					t.Errorf("on %q %s, the bar at 80 columns is %q, want it to end with %q", l.head, state.name, bar, want)
+				}
+				m.readingGitHub.running, m.tick, m.settingsErr = false, nil, nil
+			}
+		}
+	}
+	if len(seen) != int(lineWarning)+1 {
+		t.Errorf("the views show %d kinds of line, want all %d", len(seen), lineWarning+1)
+	}
+}
+
+// The view takes no key the legend doesn't list: any other key, on a task's
+// line or on one that folds, changes nothing on the screen and runs nothing.
+// And the legend names each key a binding takes.
+func TestTheLegendListsEveryKeyTheViewTakes(t *testing.T) {
+	taken := map[string]bool{}
+	for _, b := range bindings {
+		for _, k := range b.keys {
+			taken[k] = true
+			if !strings.Contains(" "+b.names+" ", " "+legendName(k)+" ") {
+				t.Errorf("the legend names %q as %q, which doesn't name %s", b.does, b.names, k)
+			}
+		}
+	}
+	var probes []tea.KeyPressMsg
+	for r := rune(0x21); r < 0x7f; r++ {
+		probes = append(probes, tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	for r := 'a'; r <= 'z'; r++ {
+		probes = append(probes, tea.KeyPressMsg{Code: r, Mod: tea.ModCtrl})
+	}
+	for _, code := range []rune{tea.KeyUp, tea.KeyDown, tea.KeyLeft, tea.KeyRight, tea.KeyEnter, tea.KeySpace, tea.KeyEscape,
+		tea.KeyTab, tea.KeyBackspace, tea.KeyDelete, tea.KeyInsert, tea.KeyHome, tea.KeyEnd, tea.KeyPgUp, tea.KeyPgDown, tea.KeyF1} {
+		probes = append(probes, tea.KeyPressMsg{Code: code})
+	}
+	m, _ := actionsView(t)
+	for _, line := range []string{"013-risky", "goal 001-launch"} {
+		goTo(t, m, line)
+		for _, key := range probes {
+			if taken[key.String()] {
+				continue
+			}
+			before := m.View().Content
+			if _, cmd := m.Update(key); cmd != nil || m.View().Content != before {
+				t.Errorf("on %s, %s does something, and the legend doesn't list it", line, key)
+			}
+		}
+	}
+}
+
+// legendName is how the legend names a key.
+func legendName(key string) string {
+	if name, ok := map[string]string{"up": "↑", "down": "↓", "left": "←", "right": "→"}[key]; ok {
+		return name
+	}
+	return key
+}
+
+// ? opens the legend over the view, and ?, q or esc close it, leaving the view
+// as it was: the keys pressed while it's open go to the legend, not the view.
+func TestLiveStatusLegendLeavesTheViewAsItWas(t *testing.T) {
+	m, _ := actionsView(t)
+	goTo(t, m, "013-risky")
+	before, open := m.View().Content, maps.Clone(m.open)
+	for _, closeKey := range []string{"?", "q", "esc"} {
+		press(m, "?")
+		if !strings.Contains(m.View().Content, "show these keys") {
+			t.Fatalf("? doesn't show the legend:\n%s", m.View().Content)
+		}
+		for _, key := range []string{"j", "down", "left", "enter", "s", "o", "r", "G"} {
+			if cmd := press(m, key); cmd != nil {
+				t.Errorf("%s over the legend ran something", key)
+			}
+		}
+		if cmd := press(m, closeKey); cmd != nil {
+			t.Errorf("%s ran something as it closed the legend", closeKey)
+		}
+		if got := m.View().Content; got != before || !maps.Equal(m.open, open) {
+			t.Errorf("after the legend, closed with %s, the view is\n%s\nwant it as it was:\n%s", closeKey, got, before)
+		}
+	}
+	press(m, "?")
+	if !quits(press(m, "ctrl+c")) {
+		t.Error("ctrl+c over the legend doesn't quit")
+	}
+}
+
+// At 80 columns and any height down to 4 rows, every line of the legend shows
+// whole on one screen or another as ↓ scrolls it, and its bar says how to close
+// it on each.
+func TestLiveStatusLegendReadsWholeOnAShortScreen(t *testing.T) {
+	m, _ := actionsView(t)
+	press(m, "?")
+	for _, height := range []int{24, 12, 10, 4} {
+		m.legendTop = 0
+		read := map[string]bool{}
+		for range bindings {
+			shows := terminal(t, drawnWithoutColour(t, m, 80, height), 80, height)
+			if bar := shows[height-1]; !strings.Contains(bar, "? close") {
+				t.Errorf("at %d rows, the legend's bar is %q, want it to say how to close it", height, bar)
+			}
+			for _, line := range shows[:height-1] {
+				read[strings.Join(strings.Fields(line), " ")] = true
+			}
+			press(m, "down")
+		}
+		for _, b := range bindings {
+			if entry := b.names + " " + b.does; !read[entry] {
+				t.Errorf("at %d rows, the legend never shows %q whole", height, entry)
+			}
+		}
+	}
+}
