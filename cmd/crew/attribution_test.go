@@ -15,6 +15,19 @@ func TestAttributedEndsTextWithTheLineOnce(t *testing.T) {
 	}
 }
 
+func TestWithoutClaudeCodeLineTakesOutOnlyThatLine(t *testing.T) {
+	line := "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+	for text, want := range map[string]string{
+		"Done.\n\n" + line:                     "Done.\n\n",
+		line + "\r\n\nDone.":                   "\n\nDone.",
+		"crew takes out `" + line + "` lines.": "crew takes out `" + line + "` lines.",
+	} {
+		if got := withoutClaudeCodeLine(text); got != want {
+			t.Errorf("withoutClaudeCodeLine(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
 // The line's image is a file of this repo, served from its default branch.
 func TestAttributionLogoIsInTheRepo(t *testing.T) {
 	path, ok := strings.CutPrefix(logoURL, "https://raw.githubusercontent.com/isaacjwilliams/crew/main/")

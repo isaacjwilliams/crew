@@ -463,7 +463,7 @@ The worker writes all of the body but its Evidence, and records it with `crew pr
 
 #### The attribution line
 
-Crew posts under your GitHub account, so your collaborators can't otherwise tell what you wrote from what an agent did. Every comment crew posts (replies, the automated-review and CI summaries) and every PR body ends with the line "Written by Claude through crew", with crew's logo and a link to its public repo. It replaces Claude Code's "Generated with Claude Code" line on PR bodies, which workers' settings turn off. crew's line is added under a repo's own PR conventions too.
+Crew posts under your GitHub account, so your collaborators can't otherwise tell what you wrote from what an agent did. Every comment crew posts (replies, the automated-review and CI summaries) and every PR body ends with the line "Written by Claude through crew", with crew's logo and a link to its public repo. It replaces Claude Code's "Generated with Claude Code" line on PR bodies: crew takes that line out of each one. crew's line is added under a repo's own PR conventions too.
 
 #### A repo with PR conventions of its own
 

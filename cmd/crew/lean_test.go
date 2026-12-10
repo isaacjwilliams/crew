@@ -430,39 +430,3 @@ func TestLaunchingASessionLeavesYourSetupAsItWas(t *testing.T) {
 		}
 	}
 }
-
-// Setting attribution.pr makes Claude Code ignore includeCoAuthoredBy, which
-// would bring back a commit trailer you turned off, so crew doesn't set it there.
-func TestWorkerSettingsLeaveAttributionToIncludeCoAuthoredByWhereItIsInForce(t *testing.T) {
-	for _, tc := range []struct {
-		name, yours, repo string
-		want              bool // crew sets attribution.pr
-	}{
-		{"nothing set", `{}`, `{}`, true},
-		{"off in yours", `{"includeCoAuthoredBy": false}`, `{}`, false},
-		{"off in the repo", `{}`, `{"includeCoAuthoredBy": false}`, false},
-		{"the repo turns it back on", `{"includeCoAuthoredBy": false}`, `{"includeCoAuthoredBy": true}`, true},
-		{"replaced by a commit trailer", `{"includeCoAuthoredBy": false}`, `{"attribution": {"commit": "Mine"}}`, true},
-		{"replaced by a PR line", `{"includeCoAuthoredBy": false, "attribution": {"pr": ""}}`, `{}`, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			home := fakeYourSetup(t)
-			writeFile(t, &Crew{Home: home}, tc.yours, ".claude/settings.json")
-			repo := t.TempDir()
-			writeFile(t, &Crew{Home: repo}, tc.repo, ".claude/settings.json")
-			c := &Crew{Home: t.TempDir()}
-			writeFile(t, c, `{"attribution": {"pr": ""}}`, "config/worker-settings.json")
-			p := &Project{Name: "p", Dir: t.TempDir(), Settings: Settings{"WORKER_AUTOCOMPACT_WINDOW": "400k", "REPO": repo}}
-			out, err := c.workerSettings(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := strings.Contains(out, `"attribution":{"pr":""}`); got != tc.want {
-				t.Errorf("crew sets attribution.pr = %t, want %t: %s", got, tc.want, out)
-			}
-			if strings.Contains(out, `"commit"`) {
-				t.Errorf("crew sets commit attribution: %s", out)
-			}
-		})
-	}
-}

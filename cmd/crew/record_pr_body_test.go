@@ -14,10 +14,11 @@ func TestPRBodyRefusals(t *testing.T) {
 
 // The PR body is the worker's recorded part as written, its trailing blank
 // lines aside, then a blank line, the Evidence list and the attribution line.
-// A part that ends with the line already doesn't keep it above the list.
+// A part that ends with the line already doesn't keep it above the list, and
+// Claude Code's line is left out.
 func TestPRBodyIsTheRecordedPartThenTheEvidenceList(t *testing.T) {
 	task := learnTask(t, "## Acceptance criteria\n- It pages.\n\n## Log\n")
-	part := "Adds paging.\n\n## Risk\n\nLow.\n\n" + attribution + "\n"
+	part := "Adds paging.\n\n## Risk\n\nLow.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n" + attribution + "\n"
 	var records []Record
 	for _, p := range []Payload{
 		&PRBody{Text: part},

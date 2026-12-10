@@ -1,7 +1,4 @@
 {
-  "attribution": {
-    "pr": ""
-  },
   "permissions": {
     "allow": [
       "Bash(crew *)",

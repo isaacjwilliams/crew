@@ -42,7 +42,7 @@ func prBody(p *Project, t Task, records []Record) (string, bool) {
 	}
 	// The worker may record the same file again, which then ends with the line
 	// already. Take it off, so it doesn't sit above the Evidence list.
-	body := unattributed(r.PRBody().Text)
+	body := unattributed(withoutClaudeCodeLine(r.PRBody().Text))
 	if !p.FollowsRepoPRConventions() {
 		body += "\n\n" + prEvidenceList(t, records)
 	}

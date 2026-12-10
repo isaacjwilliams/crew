@@ -325,8 +325,6 @@ done
 for f in "$LS" "$C"/*-settings.json; do
   check "${f#"$REPO_DIR"/}: no sandbox" "jq -e >/dev/null '.sandbox == null' $f"
 done
-check "config/worker-settings.json: Claude Code adds no attribution line of its own to a worker's PR body" \
-  "jq -e >/dev/null '.attribution.pr == \"\"' $C/worker-settings.json"
 for f in "$LS" "$C/worker-settings.json"; do
   check "${f#"$REPO_DIR"/} commits the agent's ledger edits after each Edit, Write or Bash call" "jq -e >/dev/null '.hooks.PostToolUse[] | select(.matcher == \"Edit|Write|NotebookEdit|Bash\") | .hooks[0].command == \"\\\"\${CREW_HOME:-\$HOME/crew}/bin/crew\\\" commit --hook\"' $f"
 done

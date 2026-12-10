@@ -1166,44 +1166,9 @@ func (c *Crew) workerSettings(p *Project) (string, error) {
 		}
 		settings = addOnly(settings, more).(*object)
 	}
-	leaveToIncludeCoAuthoredBy(settings, p.Repo())
 	settings = leanSettings(settings, "implementer", c.keepLoaded(p))
 	addPauseHook(settings)
 	return c.sessionSettings(settings, p), nil
-}
-
-// leaveToIncludeCoAuthoredBy takes crew's attribution setting out of a worker's
-// settings where the old includeCoAuthoredBy setting is in force. It already
-// hides Claude Code's PR line there, and setting any attribution would make
-// Claude Code ignore it, bringing its commit trailer back. The files are read
-// from the lowest precedence to the highest, as Claude Code does.
-func leaveToIncludeCoAuthoredBy(settings *object, repo string) {
-	var layers []*object
-	for _, f := range []string{
-		filepath.Join(claudeConfigDir(), "settings.json"),
-		filepath.Join(repo, ".claude", "settings.json"),
-		filepath.Join(repo, ".claude", "settings.local.json"),
-	} {
-		// A file that's missing or broken sets nothing.
-		if s, err := readSettings(f); err == nil {
-			layers = append(layers, s)
-		}
-	}
-	off, replaced := false, false
-	for _, s := range layers {
-		if include, ok := s.vals["includeCoAuthoredBy"].(bool); ok {
-			off = !include
-		}
-		// Any attribution string of yours already makes Claude Code ignore it.
-		if a, ok := s.vals["attribution"].(*object); ok {
-			_, commit := a.get("commit")
-			_, pr := a.get("pr")
-			replaced = replaced || commit || pr
-		}
-	}
-	if off && !replaced {
-		settings.del("attribution")
-	}
 }
 
 // goalLeadSettings is the --settings value goal leads run with: the lead's

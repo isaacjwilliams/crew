@@ -88,11 +88,12 @@ func TestPRBodyTakesAnEvidenceSectionUnderRepoConventions(t *testing.T) {
 }
 
 // The worker opens its PR with the file it recorded, so crew pr-body ends the
-// file with the attribution line, once however often it's recorded.
+// file with the attribution line, once however often it's recorded, in place
+// of Claude Code's.
 func TestPRBodyEndsTheFileWithTheAttributionLine(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.task(t)
-	path := bodyFile(t, "Adds paging.\n")
+	path := bodyFile(t, "Adds paging.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n")
 	for range 2 {
 		if err := cmdPRBody(f.Crew, []string{testTask, path}); err != nil {
 			t.Fatal(err)
