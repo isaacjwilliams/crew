@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -116,24 +117,32 @@ func TestOutputWithinKeepsAFailuresStderr(t *testing.T) {
 	}
 }
 
-// A call that succeeded succeeds, and crew says nothing, though what it
-// started still holds its output past its limit, while Wait waits for that
-// output.
-func TestACallThatSucceededSucceedsWhileWhatItStartedHoldsItsOutput(t *testing.T) {
-	pidsFile := filepath.Join(t.TempDir(), "pids")
-	cmd := exec.Command("sh", "-c", "sleep 600 & echo $! > "+pidsFile)
-	cmd.WaitDelay = time.Second
-	t.Cleanup(func() {
-		if pids, err := readPids(pidsFile); err == nil {
-			syscall.Kill(pids[0], syscall.SIGKILL)
+// A call's limit ends when it exits. Here what it started holds its output
+// past the limit, while crew waits for that output: the call still gives its
+// own result, crew says nothing, and what it started is left running.
+func TestACallsLimitEndsWhenItExits(t *testing.T) {
+	grace := stopGrace
+	stopGrace = time.Second
+	t.Cleanup(func() { stopGrace = grace })
+	for _, code := range []int{0, 3} {
+		pidsFile := filepath.Join(t.TempDir(), "pids")
+		cmd := exec.Command("sh", "-c", fmt.Sprintf("sleep 600 & echo $! > %s; exit %d", pidsFile, code))
+		t.Cleanup(func() {
+			if pids, err := readPids(pidsFile); err == nil {
+				syscall.Kill(pids[0], syscall.SIGKILL)
+			}
+		})
+		terminal := watchTerminal(t)
+		_, err := outputWithin(cmd, limit(300*time.Millisecond))
+		if x, ok := err.(*exec.ExitError); code == 0 && err != nil || code != 0 && (!ok || x.ExitCode() != code) {
+			t.Errorf("a call that exited %d gave %v, want its own result", code, err)
 		}
-	})
-	terminal := watchTerminal(t)
-	if _, err := outputWithin(cmd, limit(300*time.Millisecond)); err != nil {
-		t.Errorf("the call gave %v, want no error", err)
-	}
-	if said := terminal(); said != "" {
-		t.Errorf("crew said %q, want nothing", said)
+		if said := terminal(); said != "" {
+			t.Errorf("crew said %q, want nothing", said)
+		}
+		if pids, err := readPids(pidsFile); err != nil || syscall.Kill(pids[0], 0) != nil {
+			t.Errorf("what a call that exited %d started was stopped, want it left running", code)
+		}
 	}
 }
 

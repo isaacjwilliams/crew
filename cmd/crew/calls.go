@@ -18,12 +18,13 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
-	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -122,22 +123,23 @@ func callName(args []string) string {
 }
 
 // runWithin runs cmd with limit l, as exec.Cmd.Run does. Past its limit, cmd
-// is stopped with what it started, and gives timedOut. A call that succeeded
-// gives no error even when something it started still held its output
-// (exec.ErrWaitDelay).
+// is stopped with what it started, and gives timedOut. The limit ends when cmd
+// exits, even while something it started still holds its output.
 func runWithin(cmd *exec.Cmd, l limit) error {
-	if cmd.WaitDelay == 0 {
-		// How long Wait waits for the output of what cmd started, once cmd
-		// has exited.
-		cmd.WaitDelay = stopGrace
-	}
 	args := cmd.Args // Contain changes them on Linux
 	group := proc.Group{Name: "crew-limit-" + rand.Text()}
 	contained := checkGroups() == nil
 	if contained {
 		group.Contain(cmd)
 	}
-	if err := cmd.Start(); err != nil {
+	out, err := copyOutput(cmd)
+	if err != nil {
+		return err
+	}
+	err = cmd.Start()
+	out.started()
+	if err != nil {
+		out.wait()
 		return err
 	}
 	var late atomic.Bool
@@ -146,28 +148,88 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 		defer close(stopping)
 		late.Store(true)
 		if contained {
-			if _, err := group.End(stopGrace); err == nil {
-				return
-			}
+			group.End(stopGrace)
 		}
+		// cmd itself is stopped alone too, in case End didn't reach it: in a
+		// scope systemd-run hasn't yet made, say.
 		stopAlone(cmd.Process, waited)
 	})
-	err := cmd.Wait()
-	// Only a stop that began while cmd ran is what ended it. One that begins
-	// after Wait returns finds nothing left to stop, but runWithin still waits
-	// for it to finish, so no stop outlives its call.
+	err = cmd.Wait()
+	// A stop that began before Wait returned ended cmd. One that begins after
+	// finds nothing to stop, but runWithin still waits for it to finish, so no
+	// stop outlives its call.
 	stoppedIt := late.Load()
 	close(waited)
 	if !timer.Stop() {
 		<-stopping
 	}
-	switch {
-	case errors.Is(err, exec.ErrWaitDelay):
-		return nil
-	case stoppedIt && err != nil:
+	out.wait()
+	if stoppedIt && err != nil {
 		return stopped(args, l)
 	}
 	return err
+}
+
+// output is the output of a call that crew copies itself, through pipes of
+// its own. exec's Wait waits for the output it copies, which something the
+// call started can hold open long after the call has exited.
+type output struct {
+	ends, reads []*os.File
+	copied      sync.WaitGroup
+}
+
+// copyOutput gives cmd's stdout and stderr a pipe each, or one pipe when both
+// are the same writer, unless they're files, which exec doesn't copy.
+func copyOutput(cmd *exec.Cmd) (*output, error) {
+	o := &output{}
+	stdout, err := o.pipe(cmd.Stdout)
+	stderr := stdout
+	if err == nil && cmd.Stderr != cmd.Stdout {
+		stderr, err = o.pipe(cmd.Stderr)
+	}
+	if err != nil {
+		o.started()
+		o.wait()
+		return nil, err
+	}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	return o, nil
+}
+
+func (o *output) pipe(w io.Writer) (io.Writer, error) {
+	if _, isFile := w.(*os.File); isFile || w == nil {
+		return w, nil
+	}
+	r, end, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	o.ends, o.reads = append(o.ends, end), append(o.reads, r)
+	o.copied.Go(func() { io.Copy(w, r) })
+	return end, nil
+}
+
+// started closes crew's copies of the ends the call writes to, once it has
+// its own.
+func (o *output) started() {
+	for _, end := range o.ends {
+		end.Close()
+	}
+}
+
+// wait waits for the output to be copied, once the call has exited: for at
+// most stopGrace while something it started holds the output open.
+func (o *output) wait() {
+	copied := make(chan struct{})
+	go func() { o.copied.Wait(); close(copied) }()
+	select {
+	case <-copied:
+	case <-time.After(stopGrace):
+	}
+	for _, r := range o.reads {
+		r.Close()
+	}
+	<-copied
 }
 
 // checkGroups is proc.CheckGroups. Tests stand in for a machine where groups
