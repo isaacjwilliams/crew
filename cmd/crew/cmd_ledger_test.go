@@ -358,3 +358,51 @@ func TestCheckGoAheadOnATaskInAnotherProject(t *testing.T) {
 		})
 	}
 }
+
+// The crew set, log and commit tests below give --project P among words that
+// start with --, which are written as they are.
+
+func TestCrewSetTakesProjectOutOfTheValue(t *testing.T) {
+	f := sharedNumbers(t)
+	here := Task{Doc{f.path("projects", "p", "tasks", "001-here.md")}}
+	there := Task{Doc{f.path("projects", "q", "tasks", "001-there.md")}}
+	crewPrints(t, f.Crew, "set", "1", "title", "--force", "was", "needed", "--project", "q")
+	if got := there.Get("title"); got != "--force was needed" {
+		t.Errorf("q's title: %q", got)
+	}
+	if got := here.Get("title"); got == "--force was needed" {
+		t.Errorf("p's title: %q", got)
+	}
+}
+
+func TestCrewSetOnAProposalTakesProjectOutOfTheValue(t *testing.T) {
+	f := sharedNumbers(t)
+	proposal := Doc{f.path("projects", "p", "proposals", "2026-12-01-idea.md")}
+	writeFile(t, f.Crew, "---\nid: 2026-12-01-idea\nproject: p\nstatus: open\n---\n## Log\n", "projects", "p", "proposals", "2026-12-01-idea.md")
+	crewPrints(t, f.Crew, "set", proposal.Path, "status", "obsolete", "--project", "p")
+	if got := proposal.Get("status"); got != "obsolete" {
+		t.Errorf("status: %q", got)
+	}
+}
+
+func TestCrewLogTakesProjectOutOfTheMessage(t *testing.T) {
+	f := sharedNumbers(t)
+	here := f.path("projects", "p", "tasks", "001-here.md")
+	there := f.path("projects", "q", "tasks", "001-there.md")
+	crewPrints(t, f.Crew, "log", "--project", "q", "1", "--force", "was", "needed")
+	if got := lastLineOfFile(t, there); !strings.HasSuffix(got, " — --force was needed") {
+		t.Errorf("q's Log: %q", got)
+	}
+	if got := lastLineOfFile(t, here); strings.Contains(got, "was needed") {
+		t.Errorf("p's Log: %q", got)
+	}
+}
+
+func TestCrewCommitTakesProjectOutOfTheMessage(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "edited\n", "projects", "p", "notes.md")
+	crewPrints(t, f.Crew, "commit", "--force", "was", "needed", "--project", "p")
+	if got := gitOut(t, f.Home, "log", "-1", "--format=%s"); strings.TrimSpace(got) != "--force was needed" {
+		t.Errorf("commit message: %q", got)
+	}
+}

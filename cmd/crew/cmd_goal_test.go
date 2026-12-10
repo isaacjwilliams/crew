@@ -255,3 +255,30 @@ func TestGoalLeftAsItIsWhileClaudeCantListTheSessions(t *testing.T) {
 		}
 	}
 }
+
+func TestGoalNoteTakesProjectOutOfTheNote(t *testing.T) {
+	f := sharedNumbers(t)
+	here := f.path("projects", "p", "goals", "001-here.md")
+	there := f.path("projects", "q", "goals", "001-there.md")
+	crewPrints(t, f.Crew, "goal", "note", "1", "--force", "was", "needed", "--project", "q")
+	if got := lastLineOf(t, there, "## Decisions"); !strings.HasSuffix(got, "from the user: --force was needed") {
+		t.Errorf("q's note: %q", got)
+	}
+	if got := lastLineOf(t, here, "## Decisions"); strings.Contains(got, "was needed") {
+		t.Errorf("p's note: %q", got)
+	}
+}
+
+// lastLineOf is the last line of the section of a ledger file that starts at
+// heading.
+func lastLineOf(t *testing.T, path, heading string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(b), heading+"\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	lines := strings.Split(strings.TrimSpace(section), "\n")
+	return lines[len(lines)-1]
+}

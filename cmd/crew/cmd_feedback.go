@@ -582,24 +582,29 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   210,
-		usage:   `crew reply TASK COMMENT_ID TEXT`,
+		usage:   `crew reply TASK COMMENT_ID TEXT [--project P]`,
 		text: `Reply to a review comment, conversation comment or
 review summary on the task's PR (used by workers)`,
 	})
 }
 
-// crew reply TASK COMMENT_ID TEXT: replies to one of the review comments a round
-// lists, on the task's own PR only. An inline comment gets a reply in its thread.
-// A conversation comment or a review summary has no thread, so the reply is a
-// new PR comment that quotes it first.
+// crew reply TASK COMMENT_ID TEXT [--project P]: replies to one of the review
+// comments a round lists, on the task's own PR only. An inline comment gets a
+// reply in its thread. A conversation comment or a review summary has no thread,
+// so the reply is a new PR comment that quotes it first.
 func cmdReply(c *Crew, args []string) error {
 	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
-	if len(args) == 0 {
-		return usage("crew reply TASK COMMENT_ID TEXT")
+	const use = "crew reply TASK COMMENT_ID TEXT [--project P]"
+	project, args, err := takeProject(args)
+	if err != nil {
+		return err
 	}
-	t, err := c.resolveTask(args[0])
+	if len(args) == 0 {
+		return usage(use)
+	}
+	t, err := c.resolveTaskIn(args[0], project)
 	if err != nil {
 		return err
 	}

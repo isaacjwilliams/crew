@@ -35,7 +35,7 @@ GOAL_MAX_IN_FLIGHT)`,
 	addHelp(helpEntry{
 		section: helpGoals,
 		order:   30,
-		usage:   `crew goal note GOAL TEXT`,
+		usage:   `crew goal note GOAL TEXT [--project P]`,
 		text: `Record your words under the goal's Decisions and
 pass them to its goal lead`,
 	})
@@ -82,9 +82,11 @@ func cmdGoal(c *Crew, args []string) error {
 	switch sub {
 	case "new":
 		return c.goalNew(args)
-	case "start", "note", "cap", "followup", "done", "abandon", "path":
+	case "note": // its own case: it takes --project, which picks where the goal is looked up
+		return c.goalNote(args)
+	case "start", "cap", "followup", "done", "abandon", "path":
 		if len(args) == 0 {
-			return usage(map[string]string{"start": "crew goal start GOAL", "note": "crew goal note GOAL TEXT", "cap": "crew goal cap GOAL N",
+			return usage(map[string]string{"start": "crew goal start GOAL", "cap": "crew goal cap GOAL N",
 				"followup": "crew goal followup GOAL", "done": "crew goal done GOAL", "abandon": "crew goal abandon GOAL", "path": "crew goal path GOAL"}[sub])
 		}
 		g, err := c.resolveGoal(args[0])
@@ -94,8 +96,6 @@ func cmdGoal(c *Crew, args []string) error {
 		switch sub {
 		case "start":
 			return c.goalStart(g)
-		case "note":
-			return c.goalNote(g, strings.Join(args[1:], " "))
 		case "cap":
 			return c.goalCap(g, args[1:])
 		case "followup":
@@ -226,13 +226,26 @@ func (c *Crew) goalStart(g Goal) error {
 	return nil
 }
 
-// crew goal note GOAL TEXT: records the user's words under the goal's Decisions
-// and passes them to the goal lead, now if it's free, or through crew tick once
-// it is. A note to a done goal reopens it, for work the user adds later ("pick up
-// the new cards").
-func (c *Crew) goalNote(g Goal, text string) error {
+// crew goal note GOAL TEXT [--project P]: records the user's words under the
+// goal's Decisions and passes them to the goal lead, now if it's free, or
+// through crew tick once it is. A note to a done goal reopens it, for work the
+// user adds later ("pick up the new cards").
+func (c *Crew) goalNote(args []string) error {
+	const use = "crew goal note GOAL TEXT [--project P]"
+	project, args, err := takeProject(args)
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		return usage(use)
+	}
+	g, err := c.resolveGoalIn(args[0], project)
+	if err != nil {
+		return err
+	}
+	text := strings.Join(args[1:], " ")
 	if text == "" {
-		return usage("crew goal note GOAL TEXT")
+		return usage(use)
 	}
 	st := g.Status()
 	if st == GoalAbandoned {
