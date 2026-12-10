@@ -366,6 +366,7 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 - `reviewDecision` `CHANGES_REQUESTED` or `REVIEW_REQUIRED` stands in the way of a merge. `mergeStateStatus` is `BEHIND` only when the branch rules want the branch up to date with its base, and `BLOCKED` while any branch rule is unmet, a required check that hasn't reported included.
 - A PR's `updatedAt` moves with every review and conversation comment. GitHub doesn't document it. If it stops, crew misses comments on a quiet PR until something else touches it.
 - `gh pr view <url> --json <fields>` prints one object with those fields, and `gh pr list --head <branch> --state all --json url` lists the branch's PRs, newest first.
+- `gh pr view <url> --web` opens the PR in the browser and exits 0, or exits non-zero and says why on stderr. The browser it starts may keep gh's stdout and stderr open after gh exits, so the live view stops waiting for them a second after. If gh's errors move to stdout, the view's `o` says only gh's exit status.
 - `gh pr edit <url> --body-file -` reads the body from stdin and replaces the PR's whole body with it. GitHub refuses a body past 65,536 characters, and so does `gh`. If either changes, `crew hand-over` refuses with `couldn't write the PR body`, gh's own error above it, and the PR keeps its last body.
 - A release's asset downloads from `https://github.com/<owner>/<repo>/releases/download/v<version>/<asset>`, which `curl -fsSL` follows through GitHub's redirect to its storage.
 

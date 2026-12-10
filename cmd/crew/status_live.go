@@ -47,8 +47,9 @@ const (
 // workers, reading the tasks' branches, reading GitHub for the open PRs, and
 // building a report from those reads. The live view runs each in the
 // background, on its own, so one that hangs holds back none of the others. It
-// also reads crew tick's timer, for its bar, and summarizes the background
-// commands that came with no description, for its strip.
+// also reads crew tick's timer, for its bar, summarizes the background
+// commands that came with no description, for its strip, and opens a PR, for
+// the o key.
 type statusFeed struct {
 	pullLedger   func()
 	listWorkers  func() *workerList
@@ -61,6 +62,8 @@ type statusFeed struct {
 	// summarize is a few words on what a command does, or "" when none can
 	// be had or ctx stops the call.
 	summarize func(ctx context.Context, command string) string
+	// openPR opens a PR in the browser, or says why it couldn't.
+	openPR func(url string) error
 }
 
 // feedOf is crew status's feed for the scope it takes, one project or "" for
@@ -92,7 +95,28 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 			}
 			return buildReport(&now, c.projects(scope), o, doneToo, reads), err
 		},
+		openPR: c.browsePR,
 	}
+}
+
+// browsePR opens a PR in the browser with gh.
+func (c *Crew) browsePR(url string) error {
+	return runOffScreen(c.tools, exec.Command("gh", "pr", "view", url, "--web"))
+}
+
+// runOffScreen runs cmd with nothing it writes reaching the terminal, which the
+// live view draws on. When cmd fails, what it wrote on stderr says why. gh may
+// start a browser that keeps gh's output open after gh ends, so runOffScreen
+// waits for the output only a second after cmd ends.
+func runOffScreen(t tools, cmd *exec.Cmd) error {
+	var stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = nil, &stderr // nil is /dev/null
+	cmd.WaitDelay = time.Second
+	err := t.run(cmd)
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) { // ErrWaitDelay: cmd succeeded, and something it started still held its output
+		return nil
+	}
+	return errors.New(cmp.Or(strings.TrimSpace(stderr.String()), err.Error()))
 }
 
 // watchStatus runs the live view until the user quits, and returns once any
@@ -192,9 +216,14 @@ type liveStatus struct {
 	// about.
 	stripTop int
 	stripOf  string
-	// said is what the view says of the last key, in a line above the bar:
-	// why it did nothing, or what went wrong. The next key clears it.
+	// said is what the view says of the last key, above the bar: what it did,
+	// why it did nothing, or what went wrong. The next key the view takes
+	// clears it; keys pressed over the legend leave it.
 	said string
+	// legendOpen is whether the legend of the view's keys covers the screen,
+	// and legendTop how many of its lines are scrolled above it.
+	legendOpen bool
+	legendTop  int
 	// table is the report's columns fitted to the screen, and inColumns whether
 	// they fit; when they don't, each task and goal is a card. headings are
 	// the table's, pinned at the top of the screen: none for cards.
@@ -238,6 +267,11 @@ type (
 		taskID string
 		pager  string
 		err    error
+	}
+	// prOpened: the browser opened the PR at url, or err says why it couldn't.
+	prOpened struct {
+		taskID, url string
+		err         error
 	}
 )
 
@@ -358,8 +392,18 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.say("couldn't show " + msg.taskID + ": " + pagerFailure(msg.pager, msg.err))
 		}
+	case prOpened:
+		if msg.err != nil {
+			m.say("couldn't open " + msg.taskID + "'s PR: " + msg.err.Error())
+		} else {
+			m.say("opened " + msg.taskID + "'s PR in your browser: " + msg.url)
+		}
 	case tea.KeyPressMsg:
-		m.clearSaid()
+		// What the view says lasts until the next key, but the keys pressed
+		// over the legend leave it to be read once the legend closes.
+		if !m.legendOpen {
+			m.clearSaid()
+		}
 		return m, m.press(msg.String())
 	case tea.MouseWheelMsg:
 		switch msg.Button {
@@ -369,7 +413,7 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.wheel(1)
 		}
 	case tea.MouseClickMsg:
-		if msg.Button == tea.MouseLeft {
+		if msg.Button == tea.MouseLeft && !m.legendOpen {
 			m.click(msg.X, msg.Y)
 		}
 	}
@@ -443,55 +487,32 @@ func (m *liveStatus) indexOf(key string) int {
 	return slices.IndexFunc(m.shown, func(l shownLine) bool { return l.key == key })
 }
 
-func (m *liveStatus) press(key string) tea.Cmd {
-	switch key {
-	case "q", "ctrl+c":
-		return tea.Quit
-	case "up", "k":
-		m.step(-1)
-	case "down", "j":
-		m.step(1)
-	case "pgup":
-		m.page(-1)
-	case "pgdown":
-		m.page(1)
-	case "home", "g":
-		m.moveTo(0)
-	case "end", "G":
-		m.moveTo(len(m.shown) - 1)
-	case "left", "h":
-		m.closeOrUp()
-	case "right", "l":
-		m.setOpen(true)
-	case "enter", "space":
-		if l, ok := m.current(); ok {
-			m.setOpen(!l.open)
-		}
-	case "s":
-		return m.showTask()
-	case "r":
-		// A read or pull under way may have started before what the user
-		// wants to see, so another follows it. Each builds when it ends.
-		m.listingWorkers.ask()
-		m.readingBranches.ask()
-		m.readingGitHub.ask()
-		m.readingTick.ask()
-		m.pulling.ask()
-		return m.startDue()
+// toggle opens the line the cursor is on, or closes it.
+func (m *liveStatus) toggle() {
+	if l, ok := m.current(); ok {
+		m.setOpen(!l.open)
 	}
-	return nil
+}
+
+// refresh lists the workers, reads the branches, GitHub and the tick's timer,
+// and pulls the ledger, now. A read or pull under way may have started before
+// what the user wants to see, so another follows it. Each builds when it ends.
+func (m *liveStatus) refresh() tea.Cmd {
+	m.listingWorkers.ask()
+	m.readingBranches.ask()
+	m.readingGitHub.ask()
+	m.readingTick.ask()
+	m.pulling.ask()
+	return m.startDue()
 }
 
 // showTask opens what crew show prints for the cursor's task in the user's
 // pager, which has the terminal until the user quits it. The pager is $PAGER,
 // or less when that's unset or empty. It runs through sh, as git runs it,
-// since PAGER often holds arguments (less -R).
+// since PAGER often holds arguments (less -R). press runs it only on a task's
+// line.
 func (m *liveStatus) showTask() tea.Cmd {
 	l, _ := m.current()
-	if l.task == nil {
-		m.say("s shows a task, and this line isn't one")
-		return nil
-	}
 	id := l.task.ID()
 	text, err := shownTask(l.task.Path)
 	if err != nil {
@@ -507,6 +528,15 @@ func (m *liveStatus) showTask() tea.Cmd {
 	return m.handOver(pager, func(err error) tea.Msg { return pagerEnded{id, command, err} })
 }
 
+// openPR opens the cursor's task's PR in the browser, in the background, and
+// the view says which PR it opened, or why it couldn't. press runs it only on
+// the line of a task with a PR.
+func (m *liveStatus) openPR() tea.Cmd {
+	l, _ := m.current()
+	id, url, open := l.task.ID(), l.task.PR(), m.feed.openPR
+	return func() tea.Msg { return prOpened{id, url, open(url)} }
+}
+
 // pagerFailure says what went wrong with the pager command, in a line. What
 // the pager wrote is behind the view, on the terminal's main screen.
 func pagerFailure(command string, err error) string {
@@ -516,14 +546,14 @@ func pagerFailure(command string, err error) string {
 	return command + ": " + err.Error()
 }
 
-// say puts words in the line above the bar, and keeps the cursor's line on
+// say puts words in the lines above the bar, and keeps the cursor's line on
 // the screen.
 func (m *liveStatus) say(words string) {
 	m.said = words
 	m.scroll()
 }
 
-// clearSaid takes the line above the bar away. The screen stays where it is,
+// clearSaid takes the words above the bar away. The screen stays where it is,
 // unless that would leave room empty under the report's last line.
 func (m *liveStatus) clearSaid() {
 	m.said = ""
@@ -666,24 +696,27 @@ func (m *liveStatus) isOpen(l statusLine) bool {
 }
 
 // bodyHeight is how many screen lines the report's lines get: the screen less
-// the headings, the strip, the line the view says something in and the bar
-// under them. It's at least 1, so a short screen still shows the cursor's line.
+// the headings, the strip, what the view says and the bar under them. It's at
+// least 1, so a short screen still shows the cursor's line.
 func (m *liveStatus) bodyHeight() int {
 	return max(1, m.height-1-len(m.headings)-len(m.strip())-len(m.saying()))
 }
 
 // spareRows is how many screen lines are left beside the headings, a line of
-// the report and the bar. The line the view says something in takes the first
-// of them, and the strip the rest.
+// the report and the bar. What the view says takes as many of them as it
+// needs, and the strip the rest.
 func (m *liveStatus) spareRows() int { return m.height - len(m.headings) - 2 }
 
-// saying is the line above the bar that says what the view said, cut to the
-// screen: none when it has nothing to say, or no spare row to say it in.
+// saying is the lines above the bar that say what the view said, wrapped to
+// the screen: none when it has nothing to say. They take no more than the spare
+// rows, the last cut short with … when more follow, so the cursor's line and
+// the bar stay on the screen.
 func (m *liveStatus) saying() []string {
-	if m.said == "" || m.spareRows() < 1 {
+	room := m.spareRows()
+	if m.said == "" || room < 1 {
 		return nil
 	}
-	return []string{cutWithEllipsis(m.said, m.width)}
+	return firstRows(strings.Split(lipgloss.Wrap(m.said, max(1, m.width-1), ""), "\n"), room)
 }
 
 // strip is what it words of the cursor's line, between the report's lines and
@@ -694,7 +727,13 @@ func (m *liveStatus) strip() []string {
 	if room <= 0 {
 		return nil
 	}
-	lines := m.stripWords()[m.wordsTop():]
+	return firstRows(m.stripWords()[m.wordsTop():], room)
+}
+
+// firstRows are as many of lines as fit in room, the last cut short with …
+// when more follow. The lines are wrapped a cell short of the screen, so …
+// fits after any of them.
+func firstRows(lines []string, room int) []string {
 	if len(lines) > room {
 		lines = lines[:room]
 		lines[room-1] += "…"
@@ -702,8 +741,8 @@ func (m *liveStatus) strip() []string {
 	return lines
 }
 
-// stripRoom is how many screen lines the strip may take: the spare rows the
-// line the view says something in leaves.
+// stripRoom is how many screen lines the strip may take: the spare rows what
+// the view says leaves.
 func (m *liveStatus) stripRoom() int { return m.spareRows() - len(m.saying()) }
 
 // stripWords are the strip's lines for the cursor's line: each value the line
@@ -849,8 +888,13 @@ const wheelStep = 3
 // wheel scrolls the screen a turn up or down (by is -1 or 1), and not past
 // either end. A turn is wheelStep lines, or the whole screen when that's less,
 // so no line goes by unseen. The cursor and the strip stay as they are, even
-// when the cursor's line goes off the screen.
+// when the cursor's line goes off the screen. Over the legend, it scrolls the
+// legend a line.
 func (m *liveStatus) wheel(by int) {
+	if m.legendOpen {
+		m.scrollLegend(by)
+		return
+	}
 	m.top = max(0, min(m.top+by*min(wheelStep, m.bodyHeight()), m.lastTop()))
 }
 
@@ -919,11 +963,23 @@ func highlight(line string, width int) string {
 	return lipgloss.NewStyle().Reverse(true).Width(width).Render(strings.ReplaceAll(line, reset, reset+reverse))
 }
 
-// View is the headings, the lines on show from the top, the strip, what the
+// View is the report, or the legend while it's open.
+func (m *liveStatus) View() tea.View {
+	screen := m.report()
+	if m.legendOpen {
+		screen = m.legend()
+	}
+	v := tea.NewView(strings.Join(screen, "\n"))
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}
+
+// report is the headings, the lines on show from the top, the strip, what the
 // view says and the bar.
 // Each line on show has its mark at the left edge. The cursor's line is
 // highlighted across the screen, all of a card.
-func (m *liveStatus) View() tea.View {
+func (m *liveStatus) report() []string {
 	body := m.bodyHeight()
 	var screen []string
 	for _, line := range m.headings {
@@ -951,10 +1007,7 @@ func (m *liveStatus) View() tea.View {
 	}
 	screen = append(screen, m.strip()...)
 	screen = append(screen, m.saying()...)
-	v := tea.NewView(strings.Join(append(screen, fit(m.bar(), m.width)), "\n"))
-	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
-	return v
+	return append(screen, fit(m.bar(), m.width))
 }
 
 // mark is what the screen shows at its left edge, beside the first of a
@@ -998,8 +1051,8 @@ func (l shownLine) marker() string {
 func indentWidth(depth int) int { return 2*depth + 2 }
 
 // bar is the line at the bottom: how fresh the report is, when crew tick runs
-// next, and the keys. s comes before r and q, which an 80-column screen cuts
-// while the tick counts down and GitHub is read.
+// next, and the keys the cursor's line takes. The keys show whole: what comes
+// before them is cut short to leave them room.
 func (m *liveStatus) bar() string {
 	state := "loading…"
 	if m.lines != nil {
@@ -1014,7 +1067,8 @@ func (m *liveStatus) bar() string {
 	if m.settingsErr != nil {
 		state += ", on the settings crew started with: " + m.settingsErr.Error()
 	}
-	return state + "   ↑↓ move  ←→ fold  s show  r refresh  q quit"
+	keys := "   " + m.barKeys()
+	return cutWithEllipsis(state, max(0, m.width-lipgloss.Width(keys))) + keys
 }
 
 // tickWords is what the bar says of crew tick: how long until its timer runs

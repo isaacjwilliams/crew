@@ -573,6 +573,7 @@ type fakeGH struct {
 	Inline   []fakeComment // the inline review comments on every PR
 	Down     bool          // GitHub can't be reached
 	NoEdits  bool          // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
+	Opened   []string      // the PRs gh pr view --web opened in the browser
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -640,10 +641,11 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
+	browse, browsing := match(args, "pr", "view", "*", "--web")
 	_, editingBody := match(args, "pr", "edit", "*", "--body-file", "-")
 	retarget, retargeting := match(args, "pr", "edit", "*", "--base", "*")
 	editing := editingBody || retargeting // args[2] is the PR either way
-	if !list && !viewing && !editing {
+	if !list && !viewing && !browsing && !editing {
 		return false, nil
 	}
 	if g.Down {
@@ -657,6 +659,9 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 			return true, nil
 		case viewing && pr.URL == view[0] && (pr.Repo == "" || pr.Repo == dir):
 			return true, json.NewEncoder(stdout).Encode(pr.fields(strings.Split(view[1], ",")))
+		case browsing && pr.URL == browse[0]:
+			g.Opened = append(g.Opened, pr.URL)
+			return true, nil
 		case editing && pr.URL == args[2]:
 			if g.NoEdits {
 				fmt.Fprintln(stderr, "GraphQL: Resource not accessible by integration (updatePullRequest)")
@@ -671,7 +676,7 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 			return true, err
 		}
 	}
-	if viewing || editing {
+	if viewing || browsing || editing {
 		fmt.Fprintf(stderr, "no pull requests found for %s\n", args[2])
 		return true, fakeExit(1)
 	}

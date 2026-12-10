@@ -25,7 +25,8 @@ suggestions and open proposals. A done spike stays
 until a lead dismisses it. For one project, it ends
 with counts of what's open in the others. In a
 terminal it stays open, as a tree
-you can fold, and keeps itself up to date;
+you can fold, keeps itself up to date and
+opens the PR you're on; ? lists its keys.
 --plain prints the text instead`,
 	})
 }

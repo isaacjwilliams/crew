@@ -342,6 +342,18 @@ func TestLiveStatusFoldsGoalsStacksAndWhatTheTextCounts(t *testing.T) {
 	}
 }
 
+// On a line with nothing under it, ← goes up to the line it's under, as h does.
+func TestLiveStatusLeftOnALineWithNothingUnderItGoesUp(t *testing.T) {
+	m := liveOn(readReport(statusLedger(t), "p"))
+	for _, key := range []string{"left", "h"} {
+		goTo(t, m, "013-risky")
+		press(m, key)
+		if got := m.shown[m.cursor].head; got != "p" {
+			t.Errorf("%s on 013-risky goes to %q, want p, the line it's under", key, got)
+		}
+	}
+}
+
 // The view opens on its project in full, with every other project on one
 // folded line that says what waits on the user there, as the text's line for
 // it does. Opened, another project shows what its reads found, and the view
@@ -559,7 +571,7 @@ func TestLiveStatusSaysWhenItCantReadTheSharedSettings(t *testing.T) {
 	feed.pullLedger = func() {}
 	feed.readPRs = func() prReads { return nil }
 	m := newLiveStatus(feed)
-	m.width = 200
+	m.width = 1000 // wide enough for the error's whole path, however long the temp dir's
 	settle(m, m.Init())
 	writeFile(t, c, "MAX_WORKERS = 6\n", "config", "crew.env")
 	settle(m, press(m, "r"))
@@ -3442,18 +3454,134 @@ func TestLiveStatusSaysWhyItShowedNoTaskAboveTheBar(t *testing.T) {
 	}
 }
 
-// s stays on the drawn bar at 80 columns while the tick counts down and the
-// view reads GitHub, the longest the bar's state gets without a settings error.
-func TestLiveStatusOffersShowOnTheBarAt80Columns(t *testing.T) {
-	m := liveOn(readReport(fullStatusLedger(t), "p"))
-	m.now = func() time.Time { return tenOClock }
-	m.tick = &tickTimer{on: true, next: tenOClock.Add(4*time.Minute + 59*time.Second)}
-	m.readingGitHub.running = true
-	shows := terminal(t, drawnWithoutColour(t, m, 80, 12), 80, 12)
-	bar := shows[len(shows)-1]
-	for _, want := range []string{"tick in 4:59", "reading GitHub…", "s show"} {
-		if !strings.Contains(bar, want) {
-			t.Errorf("at 80 columns, the bar shows %q, want %q in it", bar, want)
+// What the view says of an action, however long, leaves the cursor's line and
+// the bar on the screen, and at 4 rows its first line still shows; on a taller
+// screen it shows as much as there's room for above the bar.
+func TestLiveStatusSaysWhatAnActionDidAboveTheBar(t *testing.T) {
+	long := errors.New("GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)\n" +
+		strings.Repeat("and a great deal more that it had to say about it ", 20))
+	for _, height := range []int{4, 12} {
+		m := liveOn(readReport(statusLedger(t), "p"))
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: height})
+		goTo(t, m, "013-risky")
+		m.Update(pagerEnded{"013-risky", "less", long})
+		lines := uncoloredLines(screen(m))
+		cursorShows := slices.ContainsFunc(body(m), func(l string) bool {
+			return strings.Contains(l, "\x1b[7m") && strings.Contains(l, "013-risky")
+		})
+		if len(lines) != height || !cursorShows {
+			t.Fatalf("at %d rows, the view is %d lines, want them with the cursor on 013-risky:\n%s", height, len(lines), strings.Join(lines, "\n"))
 		}
+		said := m.saying()
+		if want := height - len(m.headings) - 2; len(said) != want {
+			t.Errorf("at %d rows, the view says %d lines, want %d", height, len(said), want)
+		}
+		if first := lines[height-1-len(said)]; !strings.HasPrefix(first, "couldn't show 013-risky: less: GraphQL") {
+			t.Errorf("at %d rows, the first line of what the view says is %q", height, first)
+		}
+		if last := said[len(said)-1]; !strings.HasSuffix(last, "…") {
+			t.Errorf("at %d rows, the last line of what the view says is %q, want … for what it leaves out", height, last)
+		}
+		if bar := lines[height-1]; !strings.HasPrefix(bar, "updated") {
+			t.Errorf("at %d rows, the last line is %q, want the bar", height, bar)
+		}
+	}
+}
+
+// actionsLedger is fullStatusLedger with a task that has a PR in each place a
+// task's line can be: straight under a project (013-risky), in a goal's group
+// (001-in-flight), under a group's "… (2 more)" (007-next), stacked under
+// another (011-child), stacked in a folded draft stack (017-on-draft), and in
+// another project (q's 002-pr). It has a project with no tasks, s, too. GitHub
+// is up, with every PR open.
+func actionsLedger(t *testing.T) *Crew {
+	t.Helper()
+	c := fullStatusLedger(t)
+	goal := []string{"goal: 001-launch", "base: main"}
+	reportTask(t, c, "p", "001-in-flight", false, slices.Concat(goal, []string{"status: working", "worker_job: w1", "pr: https://github.com/o/r/pull/31"})...)
+	reportTask(t, c, "p", "007-next", false, slices.Concat(goal, []string{"status: ready", "pr: https://github.com/o/r/pull/37"})...)
+	reportTask(t, c, "p", "011-child", true, "status: draft", "base: agent/parent", "branch: agent/child", "pr: https://github.com/o/r/pull/41")
+	reportTask(t, c, "p", "016-draft", false, "status: draft", "base: main", "branch: agent/draft")
+	reportTask(t, c, "p", "017-on-draft", false, "status: draft", "base: agent/draft", "branch: agent/on-draft", "pr: https://github.com/o/r/pull/47")
+	writeFile(t, c, "", "projects", "s", "project.env")
+	openPRs(c)
+	return c
+}
+
+// actionsView is the live view of actionsLedger's p, with every other project
+// folded and every line opened, opening PRs through gh.
+func actionsView(t *testing.T) (*liveStatus, *Crew) {
+	t.Helper()
+	c := actionsLedger(t)
+	m := liveOn(liveReport(c, "p"))
+	m.feed.openPR = c.browsePR
+	openAll(m)
+	return m, c
+}
+
+// On a task's line in each place one can be, o opens the task's PR in the
+// browser and says which it opened.
+func TestLiveStatusOpensTheCursorsTaskPR(t *testing.T) {
+	m, c := actionsView(t)
+	for _, place := range []struct{ task, under string }{
+		{"013-risky", "p"},
+		{"001-in-flight", "in flight"},
+		{"007-next", "… (2 more)"},
+		{"011-child", "010-parent"},
+		{"017-on-draft", "016-draft"},
+		{"002-pr", "q: "},
+	} {
+		goTo(t, m, place.task)
+		if under := m.shown[m.above(m.cursor)].head; !strings.Contains(under, place.under) {
+			t.Fatalf("%s is under %q, want it under %q", place.task, under, place.under)
+		}
+		task := *m.shown[m.cursor].task
+		settle(m, press(m, "o"))
+		if opened := fakesOf(c).gh.Opened; !slices.Equal(opened, []string{task.PR()}) {
+			t.Errorf("o on %s opened %v, want its PR, %s", place.task, opened, task.PR())
+		}
+		if want := "opened " + place.task + "'s PR in your browser: " + task.PR(); m.said != want {
+			t.Errorf("after opening %s's PR, the view says %q, want %q", place.task, m.said, want)
+		}
+		fakesOf(c).gh.Opened = nil
+	}
+}
+
+// When gh can't open the PR, the view says why in gh's own words.
+func TestLiveStatusSaysWhyGhCouldntOpenThePR(t *testing.T) {
+	m, c := actionsView(t)
+	fakesOf(c).gh.Down = true
+	goTo(t, m, "013-risky")
+	settle(m, press(m, "o"))
+	if want := "couldn't open 013-risky's PR: error connecting to api.github.com"; m.said != want {
+		t.Errorf("when gh fails, the view says %q, want %q", m.said, want)
+	}
+}
+
+// runOffScreen keeps what a program writes off the terminal, and doesn't wait
+// for a process it leaves behind holding its output, as a browser gh starts
+// may. When the program fails, what it wrote on stderr is the error, whole.
+func TestRunOffScreenKeepsAProgramOffTheScreen(t *testing.T) {
+	said := watchTerminal(t)
+	start := time.Now()
+	err := runOffScreen(tools{}, exec.Command("sh", "-c", "echo Opening the PR; echo in your browser >&2; sleep 5 &"))
+	took := time.Since(start)
+	if out := said(); out != "" {
+		t.Errorf("the program wrote over the view:\n%s", out)
+	}
+	if err != nil {
+		t.Errorf("a program that succeeded gave %v", err)
+	}
+	if took > 3*time.Second {
+		t.Errorf("runOffScreen waited %v for what the program left behind", took)
+	}
+
+	err = runOffScreen(tools{}, exec.Command("sh", "-c", "echo Opening the PR; echo no pull requests found >&2; echo for that URL >&2; exit 1"))
+	if want := "no pull requests found\nfor that URL"; err == nil || err.Error() != want {
+		t.Errorf("a program that failed gave %v, want %q", err, want)
+	}
+	err = runOffScreen(tools{}, exec.Command("sh", "-c", "exit 3"))
+	if want := "exit status 3"; err == nil || err.Error() != want {
+		t.Errorf("a program that failed silently gave %v, want %q", err, want)
 	}
 }
