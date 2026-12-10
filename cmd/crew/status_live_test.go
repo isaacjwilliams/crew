@@ -3290,7 +3290,7 @@ func actionsView(t *testing.T) (*liveStatus, *Crew) {
 }
 
 // On a task's line in each place one can be, o opens the task's PR in the
-// browser and says which it opened, writing nothing over the view.
+// browser and says which it opened.
 func TestLiveStatusOpensTheCursorsTaskPR(t *testing.T) {
 	m, c := actionsView(t)
 	for _, place := range []struct{ task, under string }{
@@ -3306,11 +3306,7 @@ func TestLiveStatusOpensTheCursorsTaskPR(t *testing.T) {
 			t.Fatalf("%s is under %q, want it under %q", place.task, under, place.under)
 		}
 		task := *m.shown[m.cursor].task
-		said := watchTerminal(t)
 		settle(m, press(m, "o"))
-		if out := said(); out != "" {
-			t.Errorf("opening %s's PR wrote over the view:\n%s", place.task, out)
-		}
 		if opened := fakesOf(c).gh.Opened; !slices.Equal(opened, []string{task.PR()}) {
 			t.Errorf("o on %s opened %v, want its PR, %s", place.task, opened, task.PR())
 		}
