@@ -28,6 +28,16 @@ func TestWithoutClaudeCodeLineTakesOutOnlyThatLine(t *testing.T) {
 	}
 }
 
+func TestAttributionLinesQuotedInAFenceStay(t *testing.T) {
+	quoted := "```\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n" + attribution + "\n```"
+	if got := withoutClaudeCodeLine(quoted); got != quoted {
+		t.Errorf("withoutClaudeCodeLine(%q) = %q, want it as it was", quoted, got)
+	}
+	if got, want := attributed(quoted), attribution+"\n\n"+quoted+"\n"; got != want {
+		t.Errorf("attributed(%q) = %q, want %q", quoted, got, want)
+	}
+}
+
 // The line's image is a file of this repo, served from its default branch.
 func TestAttributionLogoIsInTheRepo(t *testing.T) {
 	path, ok := strings.CutPrefix(logoURL, "https://raw.githubusercontent.com/isaacjwilliams/crew/main/")
