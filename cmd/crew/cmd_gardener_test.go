@@ -105,20 +105,15 @@ func TestSortMissesNamesCrewsWorkerInstructions(t *testing.T) {
 	if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	task := f.task(t)
+	task := f.task(t, "status: "+string(Merged))
 	recordReviews(t, task, testReview{"2026-11-06 10:00", nil, nil})
 	recordRounds(t, task, testRound{"2026-11-06 11:00", Round{Number: 1, Comments: []PRComment{convo("5", "rename it")}}})
 	recordStatus(t, task, Merged, time.Date(2026, 11, 6, 12, 0, 0, 0, time.Local))
-	if err := (Doc{task.Path}).Set("status", string(Merged)); err != nil {
-		t.Fatal(err)
-	}
 	p, err := f.loadProject("p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(p.Dir, "misses.last"), []byte("2026-11-01T00:00:00Z\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, f.Crew, "2026-11-01T00:00:00Z\n", "projects", "p", "misses.last")
 
 	if err := f.sortMisses(p, f.repo); err != nil {
 		t.Fatal(err)

@@ -6,8 +6,7 @@ import (
 )
 
 // UserDecided, a user_decided record, is the user's decision on a review
-// finding, one the worker left for them or one left for later that they took
-// in, or, when Undone, takes back one recorded on the wrong finding. crew
+// finding or, when Undone, takes back one recorded on the wrong finding. crew
 // user-decided writes it, and a later one for the same finding stands in its
 // place.
 type UserDecided struct {
