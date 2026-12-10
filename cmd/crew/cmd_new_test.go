@@ -293,6 +293,29 @@ func TestHandOverChecksAgainOnceThePRBodyIsWritten(t *testing.T) {
 	}
 }
 
+// One crew hand-over of a task runs at a time: a second one while the first
+// writes the PR body waits, so no older body lands on the PR after a newer one.
+func TestOneHandOverAtATimeWritesThePRBody(t *testing.T) {
+	f, task := handOverReady(t)
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--body-file"}, func() {
+		f.fakes.change(func() { f.fakes.onRun = nil }) // the second's write, if it makes one, goes through
+		other := f.another()
+		err := cmdHandOver(other, []string{testTask})
+		other.unlock()
+		var waits *exitError
+		if want := "another crew command is working in 001-task's worktree; this one can run once it's done"; !errors.As(err, &waits) || waits.code != exitNotYet || err.Error() != want {
+			t.Errorf("a second hand-over while the first writes the PR body = %v, want it to exit %d saying %q", err, exitNotYet, want)
+		}
+	})
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over: %v", err)
+	}
+	f.unlock()
+	if task.Status() != PROpen {
+		t.Errorf("hand-over left the task %s, want pr-open", task.Status())
+	}
+}
+
 // A body GitHub didn't take refuses the hand-over, and the next one writes it.
 func TestHandOverRefusesWhenThePRBodyCantBeWritten(t *testing.T) {
 	f, task, sha := prTask(t)

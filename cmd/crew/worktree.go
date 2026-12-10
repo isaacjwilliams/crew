@@ -215,11 +215,12 @@ func (p *Project) worktreeLog(t Task) string {
 }
 
 // worktreeLock takes t's worktree lock, without waiting: one crew command
-// works in a task's worktree at a time. crew restack, crew cleanup and crew
-// nudge work there without the ledger lock, and dispatch and followup hold it
-// from making the worktree until the session they start there is recorded, so
-// cleanup never removes a worktree a session is starting in, or stops one it
-// didn't know of. Close the file to let it go.
+// works in a task's worktree, or edits its PR, at a time. crew restack, crew
+// cleanup and crew nudge work there without the ledger lock, and dispatch and
+// followup hold it from making the worktree until the session they start there
+// is recorded, so cleanup never removes a worktree a session is starting in,
+// or stops one it didn't know of. crew hand-over holds it while it writes the
+// PR body. Close the file to let it go.
 func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
 	held, err := flock(c.path(".crew-worktree-"+p.Name+"-"+t.ID()+".lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {

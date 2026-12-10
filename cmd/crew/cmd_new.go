@@ -403,6 +403,17 @@ func cmdHandOver(c *Crew, args []string) error {
 	if err != nil {
 		return fail("%v", err)
 	}
+	p, err := c.loadProject(t.Project())
+	if err != nil {
+		return err
+	}
+	// The PR body is written without the ledger lock: the task's worktree lock
+	// keeps a second hand-over from writing its body in between.
+	held, err := c.worktreeLock(p, t)
+	if err != nil {
+		return err
+	}
+	defer held.Close()
 	// Read what the checks need from outside the ledger (git, GitHub) first, so
 	// a slow network doesn't hold up other crew commands; check it under the lock.
 	check, err := rules.handOver(c, t)
