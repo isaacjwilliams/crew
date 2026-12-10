@@ -305,3 +305,27 @@ func TestTickRetargetsAPROnceItsTaskIsPROpenAndUnpaused(t *testing.T) {
 		})
 	}
 }
+
+// The timer's crew tick sends a round with stderr that no lead reads, so a
+// round past MAX_REVIEW_ROUNDS reaches the lead's note with its next message.
+func TestTickTellsTheLeadOfARoundPastTheLimit(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.setting(t, "MAX_REVIEW_ROUNDS=0")
+	f.workers("done", false)
+	task := f.task(t, "status: pr-open", "pr: "+testPR)
+	if err := task.AppendToSection("## Review rounds", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	f.fakes.gh.Comments = []fakeComment{userComment(100, "Not this way.")}
+	f.leadNews("lead", "p", false, 10000)
+
+	if failed := f.tick(t); failed != "" {
+		t.Fatalf("tick failed:\n%s", failed)
+	}
+
+	want := testTask + " has had 1 rounds of the user's review, past MAX_REVIEW_ROUNDS=0"
+	if msg := f.leadNews("lead", "p", false, 10000); !strings.Contains(msg, want) {
+		t.Errorf("the lead's note says %q, want %q in it", msg, want)
+	}
+}

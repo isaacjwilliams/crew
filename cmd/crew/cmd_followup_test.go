@@ -1891,3 +1891,37 @@ func TestFollowupSaysNothingOfABranchThatAgreesWithOrigins(t *testing.T) {
 		t.Errorf("followup's prompt is\n%s\nwant nothing of the branches disagreeing", prompt)
 	}
 }
+
+// A round that only reports red CI or a conflict isn't the user's, so sending
+// one past MAX_REVIEW_ROUNDS isn't news to the lead again.
+func TestFollowupOfACIRoundPastTheLimitIsNoNews(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.setting(t, "MAX_REVIEW_ROUNDS=0")
+	f.workers("done", false)
+	task := f.task(t, "status: pr-open", "pr: "+testPR)
+	if err := task.AppendToSection("## Review rounds", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, round := range []Round{
+		{PR: "12", ReviewRequests: []string{"crew review"}},
+		{PR: "12", RedCI: RedCI{Head: "aaaa111", Checks: []string{"test"}}},
+		{PR: "12", Conflict: BaseConflict{Base: "main", At: "bbbb222"}},
+	} {
+		if _, err := task.addRound("crew ci-fix", round); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The user's round was sent already; only crew's are left.
+	if err := task.Set("last_round_sent", "1"); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now()
+
+	if _, _, err := f.followupInProcess(t, task, followupWith{}); err != nil {
+		t.Fatalf("followup refused: %v", err)
+	}
+
+	if news := f.newsSince(since); len(news) != 0 {
+		t.Errorf("followup told the lead %v, want nothing", news)
+	}
+}

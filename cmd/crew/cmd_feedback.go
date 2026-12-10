@@ -524,6 +524,26 @@ func (c *Crew) warnManyRounds(p *Project, t Task) {
 	}
 }
 
+// tellLeadOfManyRounds puts in the lead's news that the user's rounds on a task
+// are past MAX_REVIEW_ROUNDS, when a round just sent, one after sent, holds
+// feedback. warnManyRounds only reaches whoever ran the command, and crew tick's
+// timer runs it with nobody reading. A task whose records crew can't read gets
+// no news: warnManyRounds says why.
+func (c *Crew) tellLeadOfManyRounds(p *Project, t Task, sent int) {
+	max, err := intSetting(p.Settings, "MAX_REVIEW_ROUNDS")
+	if err != nil {
+		return
+	}
+	rounds, err := t.ReviewRounds()
+	if err != nil {
+		return
+	}
+	unsentFeedback := slices.ContainsFunc(rounds, func(r ReviewRound) bool { return r.Number > sent && r.Feedback() })
+	if n := feedbackRounds(rounds); unsentFeedback && n > max {
+		c.recordNews(p.Name, fmt.Sprintf("%s has had %d rounds of the user's review, past MAX_REVIEW_ROUNDS=%d", t.ID(), n, max))
+	}
+}
+
 func atoiOr0(s string) int {
 	n := 0
 	fmt.Sscan(s, &n)
