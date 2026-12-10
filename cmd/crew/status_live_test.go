@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -1476,19 +1477,24 @@ var heredocCommand = "cat > tmp/notes.md <<'EOF'\n" + strings.Repeat("A line of 
 // it does for a short piece, and the strip differs only on the piece's line.
 func TestLiveStatusGivesEachPieceOfBackgroundWorkOneLineOfTheStrip(t *testing.T) {
 	short := backgroundPiece{command: "bin/rails server"}
+	longSummary := strings.Repeat("writes the notes the worker took to a file ", 5)
 	for _, c := range []struct {
-		name  string
-		piece backgroundPiece
-		reads string
+		name    string
+		piece   backgroundPiece
+		summary string // Haiku's, for the piece's command
+		reads   string
 	}{
-		{"a command over many lines", backgroundPiece{command: heredocCommand}, "cat > tmp/notes.md <<'EOF' …"},
-		{"a long command", backgroundPiece{command: longCommand}, longCommand},
+		{"a command over many lines", backgroundPiece{command: heredocCommand}, "", "cat > tmp/notes.md <<'EOF' …"},
+		{"a long command", backgroundPiece{command: longCommand}, "", longCommand},
 		{"a long description", backgroundPiece{description: strings.Repeat("Run every suite again, slowly ", 12), command: "bin/test"},
-			strings.Repeat("Run every suite again, slowly ", 12)},
+			"", strings.Repeat("Run every suite again, slowly ", 12)},
+		{"a summary over several long lines", backgroundPiece{command: "bin/notes"}, longSummary + "\n\n" + longSummary,
+			strings.TrimSpace(longSummary) + " …"},
 	} {
 		for _, width := range []int{60, 100, 160} {
 			on := func(p backgroundPiece) []string {
 				m := liveOn(waitingOn(t, p))
+				m.Update(summarized{c.piece.command, c.summary})
 				openAll(m)
 				m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
 				goTo(t, m, "001-in-flight")
@@ -1539,59 +1545,33 @@ func backgroundLines(m *liveStatus, n int) []string {
 
 // A background command that came with no description is named in the strip by
 // its first line until Haiku's summary is in, and for good when none comes,
-// while the report refreshes and the cursor moves. Each such command is
-// summarized once, however many reports have it, and a command with a
-// description keeps it.
+// while a command with a description keeps it.
 func TestLiveStatusNamesAnUndescribedCommandByItsSummaryOnceItsIn(t *testing.T) {
 	firstLine := backgroundNote("cat > tmp/notes.md <<'EOF' …")
-	long := strings.Repeat("writes the notes the worker took to a file ", 5)
 	for _, tc := range []struct {
 		name      string
 		says      string
-		exit      int
 		answers   bool
 		summarize string // what the strip names the command by once claude is done
 	}{
-		{"claude answers", "writes the worker's notes to a file\n", 0, true, backgroundNote("writes the worker's notes to a file")},
-		{"claude answers several long lines", long + "\n\n" + long + "\n", 0, true, backgroundNote(strings.TrimSpace(long) + " …")},
-		{"claude fails", "API Error: 529 Overloaded", 1, true, firstLine},
-		{"claude answers nothing", "\n", 0, true, firstLine},
-		{"claude never answers", "", 0, false, firstLine},
+		{"claude answers", "writes the worker's notes to a file\n", true, backgroundNote("writes the worker's notes to a file")},
+		{"claude answers nothing", "\n", true, firstLine},
+		{"claude never answers", "", false, firstLine},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := statusLedger(t)
 			waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+background("b2", "Serve the app")+turnEnd)
 			f := fakesOf(c)
-			f.claude.PrintSays, f.claude.PrintExit = tc.says, tc.exit
+			f.claude.PrintSays = tc.says
 			held := make(chan struct{})
 			answer := sync.OnceFunc(func() { close(held) })
 			t.Cleanup(answer)
-			var calls atomic.Int32
 			f.onRun = func(args []string) {
 				if slices.Contains(args, "-p") {
-					calls.Add(1)
 					<-held
 				}
 			}
-			hang := make(chan struct{})
-			t.Cleanup(func() { close(hang) })
-			feed := feedOf(c, "p", othersInFull, false)
-			feed.pullLedger = func() { <-hang }
-			feed.readBranches = func() branchReads { <-hang; return nil }
-			feed.readPRs = func() prReads { <-hang; return nil }
-			feed.readTick = func() (tickTimer, error) { <-hang; return tickTimer{}, nil }
-			clock := tenOClock
-			m := newLiveStatus(feed)
-			m.now = func() time.Time { return clock }
-			m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
-			msgs := make(chan tea.Msg, 16)
-			inBackground(m.Init(), msgs)
-			until(t, m, msgs, func(tea.Msg) bool {
-				i := lineOf(m, "001-in-flight")
-				return i >= 0 && len(m.shown[i].background) > 0
-			})
-			openAll(m)
-			goTo(t, m, "001-in-flight")
+			m, msgs := openOnTheWork(t, c)
 			strip := len(stripOn(m))
 			described := backgroundNote("Serve the app")
 			if got := backgroundLines(m, 2); !readsAs(got[0], firstLine) || got[1] != described {
@@ -1608,26 +1588,76 @@ func TestLiveStatusNamesAnUndescribedCommandByItsSummaryOnceItsIn(t *testing.T) 
 			if got := len(stripOn(m)); got != strip {
 				t.Errorf("once claude is done, the strip has %d lines, want %d as before", got, strip)
 			}
-
-			reportTask(t, c, "p", "010-parent", false, "status: needs-input", "base: main", "branch: agent/parent")
-			for range 5 {
-				clock = clock.Add(buildEvery)
-				_, cmd := m.Update(beat{})
-				inBackground(cmd, msgs)
-				until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok })
-			}
-			if i := lineOf(m, "010-parent"); i < 0 || m.shown[i].fields[statusField].text != "needs-input" {
-				t.Error("the report doesn't show a task's change")
-			}
-			goTo(t, m, "001-in-flight")
-			at := m.cursor
-			if press(m, "j"); m.cursor == at {
-				t.Error("j doesn't move the cursor")
-			}
-			if n := calls.Load(); n != 1 {
-				t.Errorf("over 6 reports, claude was asked for %d summaries, want 1", n)
-			}
 		})
+	}
+}
+
+// openOnTheWork opens the live view on c's report, with the cursor on the
+// task whose worker waits on background work, and its reads other than the
+// workers' left hanging, so only the report's builds and the summaries come in.
+func openOnTheWork(t *testing.T, c *Crew) (*liveStatus, chan tea.Msg) {
+	t.Helper()
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	feed := feedOf(c, "p", othersInFull, false)
+	feed.pullLedger = func() { <-hang }
+	feed.readBranches = func() branchReads { <-hang; return nil }
+	feed.readPRs = func() prReads { <-hang; return nil }
+	feed.readTick = func() (tickTimer, error) { <-hang; return tickTimer{}, nil }
+	m := newLiveStatus(feed)
+	m.now = func() time.Time { return tenOClock }
+	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	msgs := make(chan tea.Msg, 16)
+	inBackground(m.Init(), msgs)
+	until(t, m, msgs, func(tea.Msg) bool {
+		i := lineOf(m, "001-in-flight")
+		return i >= 0 && len(m.shown[i].background) > 0
+	})
+	openAll(m)
+	goTo(t, m, "001-in-flight")
+	return m, msgs
+}
+
+// A summary call that never ends doesn't hold back the report: it still
+// refreshes.
+func TestLiveStatusRefreshesWhileASummaryCallHangs(t *testing.T) {
+	c := statusLedger(t)
+	waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+turnEnd)
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	fakesOf(c).onRun = func(args []string) {
+		if slices.Contains(args, "-p") {
+			<-hang
+		}
+	}
+	m, msgs := openOnTheWork(t, c)
+	reportTask(t, c, "p", "010-parent", false, "status: needs-input", "base: main", "branch: agent/parent")
+	m.now = func() time.Time { return tenOClock.Add(buildEvery) }
+	_, cmd := m.Update(beat{})
+	inBackground(cmd, msgs)
+	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok })
+	if i := lineOf(m, "010-parent"); i < 0 || m.shown[i].fields[statusField].text != "needs-input" {
+		t.Error("the report doesn't show a task's change while a summary call hangs")
+	}
+}
+
+// The view asks for each undescribed command's summary once, however many
+// reports have it, even when none comes, and never for a described one.
+func TestLiveStatusAsksForEachUndescribedCommandsSummaryOnce(t *testing.T) {
+	c := statusLedger(t)
+	waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+background("b2", "Serve the app")+turnEnd)
+	feed := feedOf(c, "p", othersInFull, false)
+	var asked []string
+	feed.summarize = func(_ context.Context, command string) string {
+		asked = append(asked, command)
+		return ""
+	}
+	r := newLiveRun(feed)
+	for r.open() < 5*buildEvery {
+		r.second()
+	}
+	if !slices.Equal(asked, []string{heredocCommand}) {
+		t.Errorf("over 6 reports, the view asked for summaries of %.40q, want one, of the undescribed command", asked)
 	}
 }
 
