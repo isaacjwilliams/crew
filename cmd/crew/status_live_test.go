@@ -339,6 +339,18 @@ func TestLiveStatusFoldsGoalsStacksAndWhatTheTextCounts(t *testing.T) {
 	}
 }
 
+// On a line with nothing under it, ← goes up to the line it's under, as h does.
+func TestLiveStatusLeftOnALineWithNothingUnderItGoesUp(t *testing.T) {
+	m := liveOn(readReport(statusLedger(t), "p"))
+	for _, key := range []string{"left", "h"} {
+		goTo(t, m, "013-risky")
+		press(m, key)
+		if got := m.shown[m.cursor].head; got != "p" {
+			t.Errorf("%s on 013-risky goes to %q, want p, the line it's under", key, got)
+		}
+	}
+}
+
 // The view opens on its project in full, with every other project on one
 // folded line that says what waits on the user there, as the text's line for
 // it does. Opened, another project shows what its reads found, and the view
