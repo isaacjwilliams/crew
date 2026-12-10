@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -114,6 +115,32 @@ func TestParseArgsSetsSwitches(t *testing.T) {
 	}
 }
 
+func TestTakeProjectKeepsTheOtherArgumentsInOrder(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args, rest []string
+		project    string
+	}{
+		"no --project":            {[]string{"-c", "hello"}, []string{"-c", "hello"}, ""},
+		"no arguments":            {nil, nil, ""},
+		"--project first":         {[]string{"--project", "shop", "-c"}, []string{"-c"}, "shop"},
+		"--project in the middle": {[]string{"-c", "--project", "shop", "hello"}, []string{"-c", "hello"}, "shop"},
+		"--project last":          {[]string{"hello", "--project", "all"}, []string{"hello"}, "all"},
+		"the last one wins":       {[]string{"--project", "a", "hello", "--project", "b"}, []string{"hello"}, "b"},
+	} {
+		project, rest, err := takeProject(tc.args)
+		if err != nil || project != tc.project || !slices.Equal(rest, tc.rest) {
+			t.Errorf("%s: got %q %q %v, want %q %q", name, project, rest, err, tc.project, tc.rest)
+		}
+	}
+}
+
+func TestTakeProjectRefusesAProjectlessFlag(t *testing.T) {
+	_, _, err := takeProject([]string{"-c", "--project"})
+	if err == nil || !strings.Contains(err.Error(), "--project needs a project") {
+		t.Errorf("got %v", err)
+	}
+}
+
 // runCrew runs a crew command and returns what it printed.
 func runCrew(t *testing.T, c *Crew, args ...string) (string, error) {
 	t.Helper()
@@ -158,4 +185,15 @@ func implementerMD(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// lastLineOfFile is the last line of a ledger file that holds text.
+func lastLineOfFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	return lines[len(lines)-1]
 }

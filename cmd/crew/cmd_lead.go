@@ -163,16 +163,3 @@ func (c *Crew) leadHook(in io.Reader) error {
 	fmt.Print(out)
 	return nil
 }
-
-// takeProject takes the first --project P out of crew lead's arguments. The rest
-// go to claude unchanged and in order. project is "" when there's no --project.
-func takeProject(args []string) (project string, rest []string, err error) {
-	i := slices.Index(args, "--project")
-	switch {
-	case i < 0:
-		return "", args, nil
-	case i == len(args)-1:
-		return "", nil, fail("--project needs a project (crew status --all lists them)")
-	}
-	return args[i+1], slices.Concat(args[:i], args[i+2:]), nil
-}

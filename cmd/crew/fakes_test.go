@@ -532,6 +532,7 @@ type fakeComment struct {
 	// moved on (OriginalLine), and the comment it replies to.
 	Path                          string
 	Line, OriginalLine, InReplyTo int
+	Issue                         int // the PR a conversation comment is on
 }
 
 // json is the comment as the REST API gives it, with u<id> for its link. One
@@ -549,6 +550,9 @@ func (c fakeComment) json() map[string]any {
 	}
 	if c.Path != "" {
 		v["path"] = c.Path
+	}
+	if c.Issue != 0 {
+		v["issue_url"] = fmt.Sprintf("https://api.github.com/repos/o/r/issues/%d", c.Issue)
 	}
 	for k, n := range map[string]int{"line": c.Line, "original_line": c.OriginalLine, "in_reply_to_id": c.InReplyTo} {
 		if n != 0 {
@@ -682,8 +686,8 @@ func (w *fakeWT) run(args []string, stdout, stderr io.Writer) (bool, error) {
 }
 
 // runAPI answers `gh api`: who is signed in, listing a PR's reviews, inline
-// comments or conversation comments, and posting or editing a conversation
-// comment.
+// comments or conversation comments, reading a conversation comment, and
+// posting or editing one.
 func (g *fakeGH) runAPI(args []string, stdout io.Writer) (bool, error) {
 	if _, ok := match(args, "api", "user", "--jq", ".login"); ok {
 		fmt.Fprintln(stdout, g.Login)
@@ -708,6 +712,21 @@ func (g *fakeGH) runAPI(args []string, stdout io.Writer) (bool, error) {
 			}
 		}
 		return true, nil
+	}
+	// One comment by its ID: a conversation comment's, or an inline comment's,
+	// which the fake never has.
+	if took, ok := match(args, "api", "*"); ok {
+		if strings.Contains(took[0], "/pulls/comments/") {
+			return true, fakeExit(1)
+		}
+		if _, id, found := strings.Cut(took[0], "/issues/comments/"); found {
+			for _, c := range g.Comments {
+				if fmt.Sprint(c.ID) == id {
+					return true, json.NewEncoder(stdout).Encode(c.json())
+				}
+			}
+			return true, fakeExit(1)
+		}
 	}
 	if took, ok := match(args, "api", "--silent", "*", "-f", "*"); ok && strings.HasSuffix(took[0], "/comments") {
 		body, _ := strings.CutPrefix(took[1], "body=")
