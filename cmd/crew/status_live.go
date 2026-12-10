@@ -127,6 +127,9 @@ func runOffScreen(t tools, cmd *exec.Cmd) error {
 func watchStatus(feed statusFeed, opts ...tea.ProgramOption) error {
 	m := newLiveStatus(feed)
 	defer m.summarizer.stop()
+	// The view has the terminal: a read it runs that times out shows only as
+	// that read failing.
+	defer quietStops()()
 	p := tea.NewProgram(m, opts...)
 	stop := make(chan struct{})
 	defer close(stop)
