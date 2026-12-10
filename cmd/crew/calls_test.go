@@ -146,6 +146,25 @@ func TestACallsLimitEndsWhenItExits(t *testing.T) {
 	}
 }
 
+// A call past its limit is stopped, though ending its group finds nothing to
+// stop: here the call has moved into a scope of its own.
+func TestACallThatLeftItsGroupIsStoppedAtItsLimit(t *testing.T) {
+	requireCallGroups(t)
+	t.Cleanup(quietStops())
+	cmd := exec.Command("sh", "-c", "exec systemd-run --user --scope --collect --quiet -- sleep 600")
+	done := make(chan error, 1)
+	go func() { done <- runWithin(cmd, limit(300*time.Millisecond)) }()
+	select {
+	case err := <-done:
+		if !errors.As(err, new(timedOut)) {
+			t.Errorf("the call gave %v, want it timed out", err)
+		}
+	case <-time.After(10 * time.Second):
+		cmd.Process.Kill()
+		t.Fatal("the call still ran 10s after its limit")
+	}
+}
+
 // Where groups can't be made, a call past its limit is stopped alone: TERM,
 // then KILL once the grace has passed, here to a call that ignores TERM.
 func TestACallInNoGroupIsStoppedAlone(t *testing.T) {
