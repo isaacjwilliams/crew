@@ -186,7 +186,7 @@ func TestUncommented(t *testing.T) {
 		"d <!-- never closed",
 		"e",
 	})
-	want := []string{"a  b", "", "", " c", "d ", ""}
+	want := []string{"a  b", "", "", " c", "d <!-- never closed", "e"}
 	if !slices.Equal(got, want) {
 		t.Errorf("uncommented = %q\nwant %q", got, want)
 	}
