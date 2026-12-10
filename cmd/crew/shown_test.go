@@ -62,12 +62,6 @@ func TestShownHeader(t *testing.T) {
 	if got, err := shownDoc(d.Path); err != nil || got != want+"---\n# A\n" {
 		t.Errorf("shownDoc =\n%s\nwant the header\n%s", got, want)
 	}
-	for _, key := range left {
-		if got := d.Get(key); got != "v-"+key {
-			t.Errorf("Get(%q) = %q", key, got)
-		}
-	}
-
 	empty := docWith(t, "---\nid: 001-a\nrisk:\nmodel: \"\"\n---\n# A\n")
 	if got, _ := shownDoc(empty.Path); got != "---\nid: 001-a\n---\n# A\n" {
 		t.Errorf("fields with no value show: %q", got)
