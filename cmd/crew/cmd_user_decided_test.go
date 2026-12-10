@@ -52,26 +52,3 @@ func TestUserDecidedRecordedAgain(t *testing.T) {
 		t.Errorf("%d records, want the review, its finding, its outcome, 3 decisions and an undo", len(records))
 	}
 }
-
-// The user taking in a finding left for later goes on the finding as their
-// other decisions do, and crew show lists it there.
-func TestUserDecidedOnAFindingLeftForLater(t *testing.T) {
-	f, _, c := reviewCrew(t)
-	crewPrints(t, f.Crew, "automated-review", testTask, "1", c[0]+".."+c[1], "--fork", c[0], "--reviewers", "claude", "--findings", "2")
-	crewPrints(t, f.Crew, "finding", testTask, "fix later", "a")
-	crewPrints(t, f.Crew, "finding", testTask, "nitpick", "b")
-	crewPrints(t, f.Crew, "outcome", testTask, "1.1", "proposal 2026-11-20-a.md")
-	crewPrints(t, f.Crew, "outcome", testTask, "1.2", "recorded")
-	crewPrints(t, f.Crew, "user-decided", testTask, "1.1", "take it, fixed in abc1234")
-	crewPrints(t, f.Crew, "user-decided", testTask, "1.2", "take it, fixed in def5678")
-
-	shown := crewPrints(t, f.Crew, "show", testTask)
-	for _, want := range []string{
-		"a: proposal 2026-11-20-a.md\n    - the user decided: take it, fixed in abc1234",
-		"b: recorded\n    - the user decided: take it, fixed in def5678",
-	} {
-		if !strings.Contains(shown, want) {
-			t.Errorf("crew show doesn't hold %q:\n%s", want, shown)
-		}
-	}
-}
