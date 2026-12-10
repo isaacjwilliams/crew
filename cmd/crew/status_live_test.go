@@ -620,7 +620,7 @@ func variedReport(t *testing.T) statusReport {
 	if inFlight.Task.ID() != "001-in-flight" {
 		t.Fatalf("the goal's first row is %s, want 001-in-flight", inFlight.Task.ID())
 	}
-	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: []string{"bin/rails server"}}}
+	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: commandsOnly("bin/rails server")}}
 	return r
 }
 
@@ -655,7 +655,7 @@ func crowdedReport(t *testing.T) statusReport {
 		feedback.Notes = append(feedback.Notes, forUser(fmt.Sprintf("question %d on the plan", i), fmt.Sprintf("q%d", i)))
 	}
 	inFlight := &p.Goals[0].Groups[0].Rows[0]
-	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: []string{"bin/rails server"}}}
+	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: commandsOnly("bin/rails server")}}
 	return r
 }
 

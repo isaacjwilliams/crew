@@ -547,7 +547,7 @@ func rowText(t *testing.T, r statusReport, id string) string {
 func waitingReport(t *testing.T, commands ...string) statusReport {
 	r := readReport(fullStatusLedger(t), "p")
 	g := &r.Projects[slices.IndexFunc(r.Projects, func(p projectReport) bool { return p.Name == "p" })].Goals[0]
-	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: commands}}
+	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: commandsOnly(commands...)}}
 	g.Lead, g.Groups[0].Rows[0].Worker = waits, waits
 	return r
 }

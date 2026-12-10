@@ -403,17 +403,17 @@ func goalFields(g goalReport) []wording {
 	case g.InFlight.full():
 		notes[0] = standing(progress+": full", goalFullSign)
 	}
-	notes = append(notes, backgroundNotes(g.Lead)...)
+	notes = append(notes, backgroundNotes(g.Lead.Background.running)...)
 	return []wording{statusField: same(g.Goal.Get("status")), workerField: shortened(g.Lead.stateText()), notesField: joinNotes(notes)}
 }
 
-// backgroundNotes name each piece of background work a's turn waits on, in
+// backgroundNotes name each piece of background work a turn waits on, in
 // full: its worker column only counts them. The live view leaves them to the
 // strip.
-func backgroundNotes(a Agent) []wording {
+func backgroundNotes(pieces []backgroundPiece) []wording {
 	var notes []wording
-	for _, label := range a.Background.running {
-		notes = append(notes, stripOnly("in the background: "+label))
+	for _, p := range pieces {
+		notes = append(notes, stripOnly("in the background: "+p.label()))
 	}
 	return notes
 }
@@ -531,7 +531,7 @@ func rowFields(r taskRow) []wording {
 	if r.Merge != nil {
 		notes = []wording{r.Merge.wording()}
 	}
-	notes = slices.Concat(notes, r.Notes, backgroundNotes(r.Worker))
+	notes = slices.Concat(notes, r.Notes, backgroundNotes(r.Worker.Background.running))
 	return []wording{
 		statusField: shortened(string(r.Task.Status())),
 		workerField: shortened(r.Worker.stateText()),

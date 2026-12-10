@@ -175,14 +175,20 @@ func turnEnded(session string) bool {
 // backgroundWork is what a session's transcript says its ended turn waits on:
 // the background commands and subagents it started that still run.
 type backgroundWork struct {
-	// running names each piece still running, in the order it started: a
-	// command by its Bash call's description, or its command without one, and
-	// a subagent by its Agent call's description.
-	running []string
+	// running is each piece still running, in the order it started.
+	running []backgroundPiece
 	// unsure: crew can't name what runs, and a background subagent may be
 	// among it.
 	unsure bool
 }
+
+// backgroundPiece is a piece of background work as the call that started it
+// names it: a command by its Bash call's description and its command, and a
+// subagent by its Agent call's description.
+type backgroundPiece struct{ description, command string }
+
+// label names the piece: by its description, or its command without one.
+func (p backgroundPiece) label() string { return cmp.Or(p.description, p.command) }
 
 // waiting: the session may still be waiting on background work it started.
 func (w backgroundWork) waiting() bool { return len(w.running) > 0 || w.unsure }
@@ -209,9 +215,10 @@ type backgroundLog struct {
 	subagentStarted                 bool
 }
 
-// piece is a piece of background work: a command or a subagent.
+// piece is a piece of background work as the transcript follows it: a command
+// or a subagent.
 type piece struct {
-	label    string
+	backgroundPiece
 	subagent bool
 	starts   int // a subagent starts again each time SendMessage resumes it
 }
@@ -224,11 +231,14 @@ type piece struct {
 // with an Agent result whose status is async_launched, and again with each
 // SendMessage result that resumes it.
 func scanBackground(path string) backgroundLog {
-	type call struct{ tool, label string }
+	type call struct {
+		tool string
+		backgroundPiece
+	}
 	calls := map[string]call{} // by tool_use ID
 	log := backgroundLog{pieces: map[string]*piece{}}
-	start := func(id, label string, subagent bool) {
-		log.pieces[id] = &piece{label: label, subagent: subagent, starts: 1}
+	start := func(id string, named backgroundPiece, subagent bool) {
+		log.pieces[id] = &piece{backgroundPiece: named, subagent: subagent, starts: 1}
 		log.started = append(log.started, log.pieces[id])
 	}
 	// A notice is read once however many times it's written. Its delivery
@@ -264,7 +274,7 @@ func scanBackground(path string) backgroundLog {
 			for _, u := range l.toolUses() {
 				var in struct{ Command, Description string }
 				json.Unmarshal(u.Input, &in)
-				calls[u.ID] = call{u.Name, cmp.Or(in.Description, in.Command)}
+				calls[u.ID] = call{u.Name, backgroundPiece{in.Description, in.Command}}
 			}
 		case "user": // a tool's result: a start, a resume, or a TaskStop
 			var result struct {
@@ -278,12 +288,12 @@ func scanBackground(path string) backgroundLog {
 			c := calls[l.toolResultID()]
 			switch {
 			case result.BackgroundTaskID != "":
-				log.unnamedCommand = log.unnamedCommand || c.tool != "Bash" || c.label == ""
-				start(result.BackgroundTaskID, c.label, false)
+				log.unnamedCommand = log.unnamedCommand || c.tool != "Bash" || c.label() == ""
+				start(result.BackgroundTaskID, c.backgroundPiece, false)
 			case result.Status == "async_launched":
 				log.subagentStarted = true
-				log.unnamedSubagent = log.unnamedSubagent || c.tool != "Agent" || c.label == "" || result.AgentID == ""
-				start(result.AgentID, c.label, true)
+				log.unnamedSubagent = log.unnamedSubagent || c.tool != "Agent" || c.label() == "" || result.AgentID == ""
+				start(result.AgentID, c.backgroundPiece, true)
 			case result.ResumedAgentID != "":
 				log.subagentStarted = true
 				if p := log.pieces[result.ResumedAgentID]; p != nil && p.subagent {
@@ -351,7 +361,7 @@ func (log backgroundLog) work() backgroundWork {
 	subagentRuns := false
 	for _, p := range log.started {
 		if runs[p] > 0 {
-			w.running = append(w.running, p.label)
+			w.running = append(w.running, p.backgroundPiece)
 			subagentRuns = subagentRuns || p.subagent
 		}
 	}
