@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"syscall"
+	"unsafe"
 )
 
 // processes lists this machine's processes from /proc, for WorkingIn.
@@ -44,4 +46,23 @@ func stillRunning(pids []int) []int {
 		}
 	}
 	return left
+}
+
+// AwaitExit returns once pid, a child of this process, has exited. It leaves
+// pid for its parent to wait for, so till then no other process can take it.
+func AwaitExit(pid int) error {
+	const pPID = 1     // waitid's P_PID: wait for the one process
+	var info [128]byte // a siginfo_t, which nothing reads
+	for {
+		_, _, errno := syscall.Syscall6(syscall.SYS_WAITID, pPID, uintptr(pid),
+			uintptr(unsafe.Pointer(&info)), syscall.WEXITED|syscall.WNOWAIT, 0, 0)
+		switch errno {
+		case 0:
+			return nil
+		case syscall.EINTR:
+			continue
+		default:
+			return errno
+		}
+	}
 }

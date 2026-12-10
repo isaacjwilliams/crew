@@ -63,18 +63,26 @@ func TestOutputWithinKeepsAFailuresStderr(t *testing.T) {
 }
 
 // A call that succeeded succeeds, though what it started still holds its
-// output once it has exited.
+// output once it has exited: past its limit too, while Wait waits for that
+// output.
 func TestACallThatSucceededSucceedsWhileWhatItStartedHoldsItsOutput(t *testing.T) {
 	pidsFile := filepath.Join(t.TempDir(), "pids")
 	cmd := exec.Command("sh", "-c", "sleep 600 & echo $! > "+pidsFile)
-	cmd.WaitDelay = 100 * time.Millisecond
+	cmd.WaitDelay = time.Second
 	t.Cleanup(func() {
 		if pids, err := readPids(pidsFile); err == nil {
 			syscall.Kill(pids[0], syscall.SIGKILL)
 		}
 	})
-	if _, err := outputWithin(cmd, limit(time.Minute)); err != nil {
+	terminal := watchTerminal(t)
+	if _, err := outputWithin(cmd, limit(300*time.Millisecond)); err != nil {
 		t.Errorf("the call gave %v, want no error", err)
+	}
+	if said := terminal(); said != "" {
+		t.Errorf("crew said %q, want nothing", said)
+	}
+	if pids, err := readPids(pidsFile); err != nil || !processRuns(pids[0]) {
+		t.Errorf("the call's sleep was stopped, want it left: the call had exited")
 	}
 }
 

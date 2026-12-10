@@ -1,6 +1,7 @@
 // Package proc finds and ends processes: those left working in a directory,
 // those a process started (Tree), and every process a command run in a Group
-// starts. It says nothing itself:
+// starts. It also waits for a child to exit without reaping it (AwaitExit).
+// It says nothing itself:
 // it returns what it found, and its caller reports it.
 package proc
 

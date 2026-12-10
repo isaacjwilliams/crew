@@ -127,24 +127,33 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	// mu is held through a stop, and by wait once cmd has exited: from then
-	// on its pid may be another process's, and nothing stops it.
+	// mu is held through a stop. Once cmd has exited, no stop starts: Wait
+	// reaps it, and from then on its pid may be another process's.
+	pid := cmd.Process.Pid
 	var mu sync.Mutex
 	exited, late := false, false
 	timer := time.AfterFunc(time.Duration(l), func() {
 		mu.Lock()
 		defer mu.Unlock()
 		if !exited {
-			late = true
-			stopTree(cmd.Process.Pid)
+			late = stopTree(pid)
 		}
 	})
+	defer timer.Stop()
+	// Takes mu, so a stop under way finishes first.
+	markExited := func() {
+		mu.Lock()
+		exited = true
+		mu.Unlock()
+	}
+	// AwaitExit sees cmd exit before Wait reaps it. Wait may then wait a while
+	// longer, for what cmd started to let go of its output. When AwaitExit
+	// can't tell, Wait's return has to do.
+	if proc.AwaitExit(pid) == nil {
+		markExited()
+	}
 	err := cmd.Wait()
-	timer.Stop()
-	// Wait for a stop already under way to finish, and let none start after.
-	mu.Lock()
-	exited = true
-	mu.Unlock()
+	markExited()
 	if late {
 		return stopped(cmd.Args, l)
 	}
@@ -155,15 +164,20 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 }
 
 // stopTree ends pid and what it started: TERM, then KILL to what's still there
-// after stopGrace.
-func stopTree(pid int) {
+// after stopGrace. It reports whether pid still ran: one that has exited, and
+// waits to be reaped, isn't stopped.
+func stopTree(pid int) bool {
 	// Listed before TERM, while each still has the parent that started it.
 	// When the listing fails, the call itself is still stopped.
-	pids := []int{pid}
-	if tree, err := proc.Tree(pid); err == nil {
-		pids = tree
+	pids, err := proc.Tree(pid)
+	if err != nil {
+		pids = []int{pid}
+	}
+	if len(pids) == 0 {
+		return false
 	}
 	proc.Kill(proc.Term(pids, stopGrace))
+	return true
 }
 
 // outputWithin is cmd's stdout, as exec.Cmd.Output gives it, run with limit l.

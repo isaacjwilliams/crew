@@ -427,3 +427,34 @@ func TestWorkingInKeysByTheDirectoryAsGiven(t *testing.T) {
 		t.Errorf("WorkingIn = %v, want %v", in, want)
 	}
 }
+
+// AwaitExit returns once the child exits, whether that's while it waits or
+// before, and leaves it for Wait.
+func TestAwaitExitLeavesTheChildForItsParentToWaitFor(t *testing.T) {
+	for name, script := range map[string]string{
+		"exits while awaited": "sleep 0.2; exit 3",
+		"exited before":       "exit 3",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.Command("sh", "-c", script)
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if name == "exited before" {
+				for len(stillRunning([]int{cmd.Process.Pid})) > 0 {
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			if err := AwaitExit(cmd.Process.Pid); err != nil {
+				t.Fatalf("AwaitExit gave %v", err)
+			}
+			if left := stillRunning([]int{cmd.Process.Pid}); len(left) != 0 {
+				t.Errorf("AwaitExit returned while the child ran")
+			}
+			// Reaped, Wait would fail for want of a child, and not give its exit code.
+			if err := cmd.Wait(); cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 3 {
+				t.Errorf("Wait gave %v, want the child's exit 3", err)
+			}
+		})
+	}
+}

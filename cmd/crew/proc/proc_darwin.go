@@ -52,6 +52,31 @@ func stillRunning(pids []int) []int {
 	return left
 }
 
+// AwaitExit returns once pid, a child of this process, has exited. It leaves
+// pid for its parent to wait for, so till then no other process can take it.
+func AwaitExit(pid int) error {
+	kq, err := syscall.Kqueue()
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(kq)
+	var exit syscall.Kevent_t
+	syscall.SetKevent(&exit, pid, syscall.EVFILT_PROC, syscall.EV_ADD|syscall.EV_ONESHOT)
+	exit.Fflags = syscall.NOTE_EXIT
+	// Watched with no room for events, a pid that has exited already is an
+	// error, ESRCH, rather than an event.
+	if _, err := syscall.Kevent(kq, []syscall.Kevent_t{exit}, nil, nil); err == syscall.ESRCH {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	for {
+		if _, err := syscall.Kevent(kq, nil, make([]syscall.Kevent_t, 1), nil); err != syscall.EINTR {
+			return err
+		}
+	}
+}
+
 // ps lists the processes, without their working directories or groups.
 func ps() (map[int]process, error) {
 	cmd := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,tty=,stat=")
