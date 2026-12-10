@@ -40,7 +40,7 @@ Your working directory is a detached checkout of the default branch, with the me
      - a question, or praise;
      - a change of mind: the user asking for something other than what they approved;
      - something the brief or the user's decisions settled, such as a structure the brief chose;
-     - a call only the user can make: a fix that would cross the brief's Acceptance criteria or Out of scope, or accepting a deploy window's cost;
+     - a call only the user can make: a fix that would cross the brief's Acceptance criteria, its Out of scope or a project rule, or accepting a deploy window's cost;
      - the user agreeing with the worker's call or keeping it: they decline a finding left for later, say, or leave one that's already on the default branch as it is.
 
    A listed comment that overrules a call may also be recorded under its finding, where `crew show task` lists it as `the user decided:`. That records the comment: it isn't a decision that had settled the point beforehand.
