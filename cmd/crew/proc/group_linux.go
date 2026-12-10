@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 )
 
 // On Linux a group is a systemd scope of the user's, named for the group. A
@@ -24,11 +25,32 @@ import (
 // or a scope of that name is still there), the command still starts, but
 // never runs name: it exits 1, with systemd-run's reason on its stderr.
 func (g Group) Command(name string, args ...string) *exec.Cmd {
-	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--", name}
-	cmd := exec.Command("systemd-run", append(flags, args...)...)
+	cmd := exec.Command(name, args...)
 	cmd.Dir = g.Dir
+	g.Contain(cmd)
 	return cmd
 }
+
+// Contain makes cmd, not yet started, run in the group's scope, as Command
+// does. It keeps cmd's terminal and process group: Ctrl-C reaches it as it
+// reaches crew. systemd-run looks cmd's tool up itself.
+func (g Group) Contain(cmd *exec.Cmd) {
+	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--"}
+	scoped := exec.Command("systemd-run", append(flags, cmd.Args...)...)
+	cmd.Path, cmd.Args, cmd.Err = scoped.Path, scoped.Args, scoped.Err
+}
+
+// CheckGroups says why commands can't run in groups here, or nil when they
+// can: whether systemd-run can make a scope, which it checks once.
+func CheckGroups() error { return makesScopes() }
+
+var makesScopes = sync.OnceValue(func() error {
+	cmd := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--", "true")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("systemd-run can't make a scope: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
+})
 
 // members lists which of the processes in the group's scope are the group's
 // (inScope): none once the scope has gone. A scope keeps every process it

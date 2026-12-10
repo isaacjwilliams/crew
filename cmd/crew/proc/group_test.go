@@ -142,6 +142,41 @@ func TestGroupCommandWorksInTheGroupsDirectory(t *testing.T) {
 	}
 }
 
+// A command Contain puts in a group stays in this process's process group, so
+// Ctrl-C reaches it as it reaches crew. The group still holds it and what it
+// starts, and End stops them, with no directory to look in.
+func TestContainedCommandKeepsThisProcesssGroupAndEndsWithTheGroup(t *testing.T) {
+	requireGroups(t)
+	g := Group{Name: groupName("contained")}
+	pidDir := t.TempDir()
+	cmd := exec.Command("sh", "-c", `echo $$ > "$1"; sleep 300 & echo $! > "$2"; wait`, "sh",
+		filepath.Join(pidDir, "sh"), filepath.Join(pidDir, "sleep"))
+	g.Contain(cmd)
+	if out, err := startLogged(cmd); err != nil {
+		t.Fatalf("starting the contained command: %v: %s", err, out)
+	}
+	t.Cleanup(func() {
+		g.End(0)
+		cmd.Wait()
+	})
+	sh, sleep := readPid(t, filepath.Join(pidDir, "sh")), readPid(t, filepath.Join(pidDir, "sleep"))
+	killAtCleanup(t, sleep)
+
+	if pgid, err := syscall.Getpgid(sh); err != nil || pgid != syscall.Getpgrp() {
+		t.Errorf("the contained command's process group is %d (%v), want this process's, %d", pgid, err, syscall.Getpgrp())
+	}
+	running, err := g.Running()
+	if err != nil || !slices.Contains(running, sh) || !slices.Contains(running, sleep) {
+		t.Errorf("the group's processes are %v (%v), want %d and %d among them", running, err, sh, sleep)
+	}
+	if left, err := g.End(time.Second); err != nil || len(left) > 0 {
+		t.Errorf("End left %v running: %v", left, err)
+	}
+	if !gone(sleep) {
+		t.Errorf("%d is still running after End: %s", sleep, psLine(sleep))
+	}
+}
+
 func TestGroupEndedByAnotherProcess(t *testing.T) {
 	requireGroups(t)
 	name, dir := groupName("another"), t.TempDir()
@@ -429,6 +464,18 @@ func TestRealDir(t *testing.T) {
 	}
 	if got := (Group{Dir: filepath.Join(real, "gone")}).realDir(); got != "" {
 		t.Errorf("realDir of a directory that has gone = %q, want none", got)
+	}
+	if got := (Group{}).realDir(); got != "" {
+		t.Errorf("realDir of a group with no directory = %q, want none", got)
+	}
+}
+
+// requireGroups skips a test on real groups where commands can't run in groups,
+// as on a CI runner with no user session.
+func requireGroups(t *testing.T) {
+	t.Helper()
+	if err := CheckGroups(); err != nil {
+		t.Skip(err)
 	}
 }
 

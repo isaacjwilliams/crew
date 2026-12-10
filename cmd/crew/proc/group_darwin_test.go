@@ -1,12 +1,6 @@
 package proc
 
-import (
-	"os/exec"
-	"testing"
-)
-
-// requireGroups does nothing on a Mac, whose groups need no service.
-func requireGroups(*testing.T) {}
+import "os/exec"
 
 // withTerminal runs name with a terminal of its own, through script.
 func withTerminal(name string, args ...string) *exec.Cmd {

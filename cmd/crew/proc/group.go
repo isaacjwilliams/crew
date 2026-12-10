@@ -23,13 +23,16 @@ import (
 //
 //   - Command(name, args...) is an *exec.Cmd that runs name in the group,
 //     working in Dir.
+//   - Contain(cmd) makes an *exec.Cmd, not yet started, run in the group,
+//     keeping its own directory, and crew's terminal and process group.
+//   - CheckGroups() says why commands can't run in groups here, if they can't.
 //   - members() is a function that lists the group's processes, other than this
 //     process and the processes that started it, each time it's called. On a
 //     Mac each call builds on what the earlier ones found (inGroup), so Running
 //     looks once with a new one, and End keeps one for all its looks.
 type Group struct {
 	Name string // unique on this machine, such as crew-call-<task>-<call>
-	Dir  string // the directory its command works in: the task's worktree
+	Dir  string // the directory its command works in: the task's worktree, or "" for none of its own
 }
 
 // Running lists the group's processes still running. This process and the
@@ -83,12 +86,15 @@ const marker = "CREW_CALL"
 // The group's process groups are those of its marked processes, and those of
 // earlier, the ones the last look returned, that a process in procs is still
 // in. So a process group stays the group's until its last process has exited.
-// A process found only in dir never brings its process group in. inGroup
-// returns the group's process groups, for the next look.
+// A process found only in dir never brings its process group in. Nor does a
+// call Contain started in crew's own process group: that one is the call's only
+// when crew runs inside the call. inGroup returns the group's process groups,
+// for the next look.
 func inGroup(procs map[int]process, self int, name, dir string, earlier map[int]bool) ([]int, map[int]bool) {
+	mine := procs[self]
 	pgids := map[int]bool{}
 	for _, p := range procs {
-		if p.pgid > 0 && (p.call == name || earlier[p.pgid]) {
+		if p.pgid > 0 && (p.call == name || earlier[p.pgid]) && (p.pgid != mine.pgid || mine.call == name) {
 			pgids[p.pgid] = true
 		}
 	}
@@ -99,8 +105,11 @@ func inGroup(procs map[int]process, self int, name, dir string, earlier map[int]
 
 // realDir is Dir with its links resolved, as ps and lsof give a directory on a
 // Mac: /private/var, not /var. It's "" once Dir has gone, since nothing works in
-// a directory that has gone.
+// a directory that has gone, and for a group with no directory of its own.
 func (g Group) realDir() string {
+	if g.Dir == "" {
+		return ""
+	}
 	dir, err := filepath.EvalSymlinks(g.Dir)
 	if err != nil {
 		return ""

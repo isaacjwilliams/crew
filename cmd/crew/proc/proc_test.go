@@ -250,6 +250,29 @@ func TestInGroup(t *testing.T) {
 	}
 }
 
+// A call Contain started runs in crew's own process group, and that process
+// group isn't the call's: crew isn't in the call. A process group the call
+// starts is the call's, as ever.
+func TestInGroupLeavesCrewsProcessGroupOutOfACallItContains(t *testing.T) {
+	const call = "crew-limit-1"
+	procs := map[int]process{
+		900: {ppid: 1, pgid: 900, cwd: "/repo"},               // crew
+		901: {ppid: 1, pgid: 900, cwd: "/repo"},               // crew's pipe into less
+		902: {ppid: 900, pgid: 900, cwd: "/repo", call: call}, // the call
+		903: {ppid: 902, pgid: 903, cwd: "/", call: call},     // in a session of its own
+		904: {ppid: 1, pgid: 903, cwd: "/"},                   // in that session, its environment cleared
+	}
+	if got, want := inGroupOf(procs, call), []int{902, 903, 904}; !slices.Equal(got, want) {
+		t.Errorf("the call's processes are %v, want %v", got, want)
+	}
+}
+
+// inGroupOf is inGroup's first look for crew, 900, with no directory.
+func inGroupOf(procs map[int]process, call string) []int {
+	got, _ := inGroup(procs, 900, call, "", nil)
+	return got
+}
+
 // Looks one after another during an end, as End makes them. A process group
 // stays the group's once its marked processes have exited, until nothing is
 // left in it, whichever of its processes come and go. A process found only in
