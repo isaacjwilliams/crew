@@ -524,7 +524,7 @@ check "the lead knows other lead sessions may run beside it, rereads a task file
 check "the tick service stops only crew when a run ends, so the workers it resumed keep running" \
   "grep -qx 'KillMode=process' $REPO_DIR/systemd/crew-tick.service"
 check "crew followup's prompt, not the worker, decides whether a review round gets replies" \
-  "grep -q 'Your prompt says whether to reply' $A/implementer.md && ! grep -q REPLY_TO_THREADS $A/implementer.md && grep -q 'Reply to each comment in those rounds with' <<<\"\$SRC\""
+  "grep -q 'Your prompt says whether to reply' $A/implementer.md && ! grep -q REPLY_TO_THREADS $A/implementer.md && grep -q 'Reply to each GitHub comment in those rounds with' <<<\"\$SRC\""
 check "the implementer takes the user's taste from their CLAUDE.md, not a copy of its own" \
   "grep -q '~/.claude/CLAUDE.md. with their taste' $A/implementer.md && ! grep -q '^## Engineering standards' $A/implementer.md"
 check "brief-reviewer reads the code at the task's base in the project's repo, found with crew config, through git -C" \
