@@ -125,9 +125,9 @@ func readTaskPRs(p *Project, tasks []Task) []taskPR {
 			continue
 		}
 		r := taskPR{task: t, url: t.PR()}
-		if r.url == "" && t.Branch() != "" {
-			if r.url = p.prOfBranch(t.Branch()); r.url != "" {
-				r.foundBy = t.Branch()
+		if branch := t.Branch(); r.url == "" && branch != "" {
+			if r.url = p.prOfBranch(branch); r.url != "" {
+				r.foundBy = branch
 			}
 		}
 		if r.url == "" {

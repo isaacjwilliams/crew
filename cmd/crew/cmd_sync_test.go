@@ -118,6 +118,23 @@ func TestSyncFindsAMissingPRByItsBranch(t *testing.T) {
 	}
 }
 
+// A PR found by the task's branch goes only into a task still on that branch:
+// it may have moved to another while GitHub answered.
+func TestSyncRecordsAPRFoundByItsBranchOnlyWhileTheTaskIsOnIt(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	f.whileRuns([]string{"gh", "pr", "list"}, func() {
+		if err := task.Set("branch", "agent/other"); err != nil {
+			t.Error(err)
+		}
+	})
+	f.sync(t)
+	if task.PR() != "" || task.Get("pr_state") != "" {
+		t.Errorf("the task, moved to agent/other while GitHub found %s by its old branch, has PR %q (%q); want none", testPR, task.PR(), task.Get("pr_state"))
+	}
+}
+
 func TestSyncSaysWhenGitHubCantBeRead(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: pr-open", "pr: "+testPR)
