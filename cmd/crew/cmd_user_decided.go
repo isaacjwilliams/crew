@@ -8,8 +8,8 @@ func init() {
 		section: helpTasks,
 		order:   206,
 		usage:   `crew user-decided TASK REVIEW.FINDING "<decision>"`,
-		text: `Record the user's decision on a finding left for
-them (used by workers)`,
+		text: `Record the user's decision on a review
+finding (used by workers)`,
 	})
 	addHelp(helpEntry{
 		section: helpTasks,
@@ -21,7 +21,7 @@ finding`,
 }
 
 // crew user-decided TASK REVIEW.FINDING "<decision>": records the user's
-// decision on a finding left for them, and prints the decision that stands.
+// decision on a review finding, and prints the decision that stands.
 // Recording it again in other words replaces it: the last decision stands.
 // With --undo and no decision, it takes back the one recorded on the finding.
 func cmdUserDecided(c *Crew, args []string) error {
