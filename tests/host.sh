@@ -462,9 +462,11 @@ check "a version without a release says so and exits 1" '[[ $rc == 1 && $out == 
 # Contract: guard/G17
 rc=0; "$H/bin/crew" guard worker </dev/null >/dev/null 2>&1 || rc=$?
 check "and exits 2 for crew guard, so the edit is blocked" '[[ $rc == 2 ]]'
+
 mkdir -p "$RELEASES/v9.9.6"; printf '#!/bin/sh\necho 0.0.1\n' >"$RELEASES/v9.9.6/$ASSET"
 rc=0; out=$("$H/bin/crew" version 2>&1) || rc=$?
 check "a download that isn't the version asked for is refused, and not kept" '[[ $rc == 1 && $out == *"couldn'"'"'t download crew 9.9.6"* ]] && ! compgen -G "$H/bin/release/crew-9.9.6*" >/dev/null'
+
 # Contract: guard/G17
 # A binary that can't start, say one built for another platform, would exit 126 if exec'd.
 printf '\177ELF\002\001\001\000not for this machine' >"$H/bin/release/crew-9.9.6"; chmod +x "$H/bin/release/crew-9.9.6"
