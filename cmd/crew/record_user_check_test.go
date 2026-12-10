@@ -101,7 +101,7 @@ func TestShownTaskUserChecks(t *testing.T) {
 	file := "# A\n\n## Acceptance criteria\n<!-- One each. -->\n- one\n  and more of one\n  - nested, not a criterion\n- two\n- three\n\n## Log\n- x\n"
 	task := learnTask(t, file)
 	if got, _ := taskWithRecords(task.Path); got != file {
-		t.Errorf("shownTask with no records = %q; want the file as it is", got)
+		t.Errorf("taskWithRecords with no records = %q; want the file as it is", got)
 	}
 	if err := task.AddRecords(
 		Record{ID: "bbbbbbbb", At: at, By: "crew user-check", Payload: &UserCheck{"one", "Needs a live session"}},
@@ -114,13 +114,13 @@ func TestShownTaskUserChecks(t *testing.T) {
 		"The user check recorded 2026-11-25 11:00 by crew user-check covers no criterion: no single criterion of the brief has the first line \"gone\".\n\n" +
 		"## Log\n- x\n"
 	if got, err := taskWithRecords(task.Path); err != nil || got != want {
-		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+		t.Errorf("taskWithRecords =\n%s\nwant\n%s", got, want)
 	}
 
 	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
 	want = "## Acceptance criteria\ncrew can't read the user checks recorded: 001-a.records.jsonl:1: not a record crew can read"
 	if got, _ := taskWithRecords(task.Path); !strings.Contains(got, want) {
-		t.Errorf("shownTask with an unreadable records file =\n%s\nwant it to hold\n%s", got, want)
+		t.Errorf("taskWithRecords with an unreadable records file =\n%s\nwant it to hold\n%s", got, want)
 	}
 
 	// Before crew migrate, crew can't read the user checks, and says so.
@@ -128,6 +128,6 @@ func TestShownTaskUserChecks(t *testing.T) {
 	os.WriteFile(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))), []byte("2\n"), 0o644)
 	want = "## Acceptance criteria\ncrew can't read the user checks recorded: p's ledger isn't migrated to this crew's records yet: run crew migrate\n<!-- One each. -->\n- one\n"
 	if got, _ := taskWithRecords(task.Path); !strings.Contains(got, want) {
-		t.Errorf("shownTask in a project not yet migrated =\n%s\nwant it to hold\n%s", got, want)
+		t.Errorf("taskWithRecords in a project not yet migrated =\n%s\nwant it to hold\n%s", got, want)
 	}
 }

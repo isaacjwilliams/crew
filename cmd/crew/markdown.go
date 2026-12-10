@@ -154,7 +154,7 @@ func fenceOpener(line string) string {
 // on lines[open].
 func endOfFence(lines []string, open int, fence string) int {
 	for i := open + 1; i < len(lines); i++ {
-		l := strings.TrimRight(strings.TrimLeft(lines[i], " \t>"), " \t")
+		l := strings.TrimRight(strings.TrimLeft(lines[i], " \t>"), " \t\r")
 		if strings.HasPrefix(l, fence) && strings.Trim(l, fence[:1]) == "" {
 			return i + 1
 		}

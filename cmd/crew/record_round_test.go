@@ -70,7 +70,7 @@ func TestShownTaskRounds(t *testing.T) {
 		"- Round 5, 2026-11-25 14:00: only crew's report\n  - red CI on cccc333: e2e (counts toward MAX_CI_FIXES)\n\n" +
 		text + "## Log\n- x\n"
 	if got, err := taskWithRecords(task.Path); err != nil || got != want {
-		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+		t.Errorf("taskWithRecords =\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -82,14 +82,14 @@ func TestShownTaskUnreadableRounds(t *testing.T) {
 	const text = "\n### Round 1 — 2026-11-25 10:00 (PR #12)\n\n- [ ] Automated review requested (crew review)\n\n"
 	task := learnTask(t, "# A\n\n"+rounds+text+"## Log\n- x\n")
 	if got, _ := taskWithRecords(task.Path); got != "# A\n\n"+rounds+text+"## Log\n- x\n" {
-		t.Errorf("shownTask of a task with no round records =\n%s\nwant the file as it is", got)
+		t.Errorf("taskWithRecords of a task with no round records =\n%s\nwant the file as it is", got)
 	}
 	shows := func(why string) {
 		t.Helper()
 		want := rounds + "crew can't read the review rounds it recorded: " + why
 		got, err := taskWithRecords(task.Path)
 		if err != nil || !strings.Contains(got, want) || !strings.Contains(got, text+"## ") || !strings.HasSuffix(got, "## Log\n- x\n") {
-			t.Errorf("shownTask =\n%s\nwant the whole task, saying under Review rounds, above its text\n%s", got, want)
+			t.Errorf("taskWithRecords =\n%s\nwant the whole task, saying under Review rounds, above its text\n%s", got, want)
 		}
 	}
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
@@ -130,6 +130,6 @@ func TestShownTaskMigratedReports(t *testing.T) {
 		"- Round 3, 2026-10-03 09:00: only crew's report\n" +
 		"  - a conflict with main at ccc3333\n\n" + text + "## Log\n"
 	if got, err := taskWithRecords(task.Path); err != nil || !strings.Contains(got, want) {
-		t.Errorf("shownTask =\n%s\nwant it to hold\n%s", got, want)
+		t.Errorf("taskWithRecords =\n%s\nwant it to hold\n%s", got, want)
 	}
 }

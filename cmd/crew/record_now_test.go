@@ -66,7 +66,7 @@ func TestShownTaskNowLines(t *testing.T) {
 	file := "# A\n\n## Log\n- x\n"
 	task := learnTask(t, file)
 	if got, _ := taskWithRecords(task.Path); got != file {
-		t.Errorf("shownTask with no lines = %q; want the file as it is", got)
+		t.Errorf("taskWithRecords with no lines = %q; want the file as it is", got)
 	}
 	recordNow(t, task, "timing master again for a fair comparison", at.Add(4*time.Minute))
 	recordNow(t, task, "running the gates on a59f8f5", at)
@@ -75,12 +75,12 @@ func TestShownTaskNowLines(t *testing.T) {
 		"- timing master again for a fair comparison (2026-12-02 10:04 by crew now)\n\n" +
 		"## Log\n- x\n"
 	if got, err := taskWithRecords(task.Path); err != nil || got != want {
-		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+		t.Errorf("taskWithRecords =\n%s\nwant\n%s", got, want)
 	}
 
 	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
 	want = "## Now\ncrew can't read what the worker said it was doing: 001-a.records.jsonl:1: not a record crew can read"
 	if got, _ := taskWithRecords(task.Path); !strings.Contains(got, want) {
-		t.Errorf("shownTask with an unreadable records file =\n%s\nwant it to hold\n%s", got, want)
+		t.Errorf("taskWithRecords with an unreadable records file =\n%s\nwant it to hold\n%s", got, want)
 	}
 }

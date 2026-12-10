@@ -28,6 +28,7 @@ func TestUncommentedLeavesCodeAsWritten(t *testing.T) {
 
 func TestUncommentedStripsComments(t *testing.T) {
 	for name, c := range map[string]struct{ text, want string }{
+		"inside a line and across lines":     {"a <!-- one --> b\n<!-- opens\n\ncloses --> c", "a  b\n\n\n c"},
 		"after a code span":                  {"`a` <!-- b -->c", "`a` c"},
 		"after a backtick that's alone":      {"a ` <!-- b -->c", "a ` c"},
 		"between list items' backticks":      {"- a `\n- <!-- b -->`", "- a `\n- `"},

@@ -3169,7 +3169,7 @@ rm "$L/projects/$P2/memory.md"
 check "the hook exits 0 whatever it's given: hook JSON, an unknown project, no crew home" \
   'echo "{\"agent_type\":\"casual-observer\"}" | CREW_PROJECT=$PJ crew memory --hook >/dev/null && echo "{not json" | CREW_PROJECT=nope crew memory --hook && CREW_HOME=$SB crew memory --hook'
 
-# crew show prints a ledger file as it is on disk (a task with what its records add), and crew path prints its path.
+# crew show prints memory and a file as it is on disk, and a task, goal or proposal focused; crew path prints the path.
 shows() {  # file arg...: crew show arg... prints file, and crew path arg... its path
   local f=$1; shift
   [[ $(crew path "$@") == "$f" ]] && cmp -s <(crew show "$@") "$f"

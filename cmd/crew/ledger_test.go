@@ -176,18 +176,3 @@ func TestLogEntriesReadPastAQuotedCommentOpener(t *testing.T) {
 		t.Errorf("LogEntries = %q\nwant %q", got, want)
 	}
 }
-
-func TestUncommented(t *testing.T) {
-	got := uncommented([]string{
-		"a <!-- one --> b",
-		"<!-- opens",
-		"",
-		"closes --> c",
-		"d <!-- never closed",
-		"e",
-	})
-	want := []string{"a  b", "", "", " c", "d <!-- never closed", "e"}
-	if !slices.Equal(got, want) {
-		t.Errorf("uncommented = %q\nwant %q", got, want)
-	}
-}

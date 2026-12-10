@@ -60,7 +60,7 @@ func TestShownTaskReviews(t *testing.T) {
 	file := "# A\n\n## Automated reviews\n<!-- Reviews. -->\n\n" + textReview + "\n" + recordedText + "\n## Log\n- x\n"
 	task := learnTask(t, file)
 	if got, _ := taskWithRecords(task.Path); got != file {
-		t.Errorf("shownTask of a task with no review records =\n%s\nwant the file as it is", got)
+		t.Errorf("taskWithRecords of a task with no review records =\n%s\nwant the file as it is", got)
 	}
 	if err := task.AddRecords(
 		Record{ID: "r2", At: at, By: "crew automated-review", Payload: &AutomatedReview{Number: 2, From: from, Fork: fork, Head: head, Reviewers: []string{"claude", "codex"}, Failed: []string{"codex"}, FindingCount: 4}},
@@ -85,7 +85,7 @@ func TestShownTaskReviews(t *testing.T) {
 		"  - no findings\n\n" +
 		textReview + "\n" + recordedText + "\n## Log\n- x\n"
 	if got, err := taskWithRecords(task.Path); err != nil || got != want {
-		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+		t.Errorf("taskWithRecords =\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -97,7 +97,7 @@ func TestShownTaskUnreadableReviews(t *testing.T) {
 	got, err := taskWithRecords(task.Path)
 	want := "## Automated reviews\ncrew can't read the automated reviews recorded through crew: 001-a.records.jsonl:1: not a record crew can read"
 	if err != nil || !strings.Contains(got, want) || !strings.Contains(got, textReview) || !strings.HasSuffix(got, "## Log\n- x\n") {
-		t.Errorf("shownTask with an unreadable records file =\n%s\nwant the whole task, saying under Automated reviews\n%s", got, want)
+		t.Errorf("taskWithRecords with an unreadable records file =\n%s\nwant the whole task, saying under Automated reviews\n%s", got, want)
 	}
 }
 

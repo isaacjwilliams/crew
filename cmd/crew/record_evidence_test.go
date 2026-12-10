@@ -87,7 +87,7 @@ func TestShownTaskEvidence(t *testing.T) {
 	shows := func(t *testing.T, task Task, want string) {
 		t.Helper()
 		if got, _ := taskWithRecords(task.Path); got != want {
-			t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+			t.Errorf("taskWithRecords =\n%s\nwant\n%s", got, want)
 		}
 	}
 
@@ -127,7 +127,7 @@ func TestShownTaskEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got, _ := taskWithRecords(task.Path); !strings.Contains(got, "## Evidence\ncrew can't read the evidence recorded through crew: 001-a.records.jsonl:1: not a record crew can read") {
-			t.Errorf("shownTask = %q; want the Evidence section to say it can't read the records", got)
+			t.Errorf("taskWithRecords = %q; want the Evidence section to say it can't read the records", got)
 		}
 	})
 	t.Run("before crew migrate: as written", func(t *testing.T) {
@@ -142,7 +142,7 @@ func TestShownTaskEvidence(t *testing.T) {
 			return strings.Join(sectionLines(strings.Split(task, "\n"), evidenceHeading), "\n")
 		}
 		if got, want := evidenceOf(got), evidenceOf(typedEvidence); got != want {
-			t.Errorf("shownTask's Evidence =\n%s\nwant it as written:\n%s", got, want)
+			t.Errorf("taskWithRecords's Evidence =\n%s\nwant it as written:\n%s", got, want)
 		}
 	})
 }
