@@ -37,16 +37,16 @@ func TestCleanupLeavesTheWorktreeWhileClaudeCantListTheSessions(t *testing.T) {
 	}
 }
 
-// A clean restack works in the worktree without the ledger lock, so while
-// crew restacks a task, cleanup leaves its worktree, saying why.
-func TestCleanupLeavesTheWorktreeWhileCrewRestacksTheTask(t *testing.T) {
+// While another crew command works in the task's worktree, a restack say,
+// cleanup leaves the worktree, saying why.
+func TestCleanupLeavesTheWorktreeWhileAnotherCrewCommandWorksInIt(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: merged")
 	p, err := f.loadProject("p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, err := f.restackLock(p, task)
+	held, err := f.worktreeLock(p, task)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestCleanupLeavesTheWorktreeWhileCrewRestacksTheTask(t *testing.T) {
 	if !errors.As(err, &stays) || stays.code != exitNotYet {
 		t.Errorf("cleanup = %v, want it to exit %d", err, exitNotYet)
 	}
-	if want := "crew: 001-task: worktree stays: crew is restacking 001-task already\n"; out != want {
+	if want := "crew: 001-task: worktree stays: another crew command is working in 001-task's worktree\n"; out != want {
 		t.Errorf("cleanup said %q, want %q", out, want)
 	}
 	if !isDir(f.worktree()) {

@@ -106,9 +106,9 @@ tasks:
 				continue
 			}
 		}
-		// A clean restack works in the worktree without the ledger lock. Its
-		// lock is held until the worktree is gone, so none starts meanwhile.
-		held, err := c.restackLock(p, t)
+		// Held until the worktree is gone, so no restack works in it and no
+		// session starts in it meanwhile.
+		held, err := c.worktreeLock(p, t)
 		if err != nil {
 			stay(t, err.Error())
 			continue

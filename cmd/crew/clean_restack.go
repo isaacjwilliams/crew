@@ -7,12 +7,10 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
-	"time"
 )
 
 // cleanRestack runs r in t's worktree, pushes the result with r's lease, and
@@ -335,17 +333,6 @@ func (c *Crew) endRestack(p *Project, t Task, push Record, ended RestackEnded) e
 	}
 	c.commit("restack " + p.Name + "/" + t.ID())
 	return nil
-}
-
-// restackLock takes t's restack lock, without waiting: one crew restack of a
-// task runs at a time, since a clean restack works in the worktree without
-// the ledger lock. Close the file to let it go.
-func (c *Crew) restackLock(p *Project, t Task) (*os.File, error) {
-	held, err := flock(c.path(".crew-restack-"+p.Name+"-"+t.ID()+".lock"), 0, time.Sleep)
-	if errors.Is(err, errLocked) {
-		return nil, notYet("crew is restacking %s already", t.ID())
-	}
-	return held, err
 }
 
 // uncommittedChanges tells a worker that its worktree holds changes an earlier

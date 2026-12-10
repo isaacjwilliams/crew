@@ -74,6 +74,11 @@ func cmdDispatch(c *Crew, args []string) error {
 	branch := t.Branch()
 	wt := p.taskWorktree(t)
 
+	held, err := c.worktreeLock(p, t)
+	if err != nil {
+		return err
+	}
+	defer held.Close()
 	if err := c.lock(); err != nil {
 		return err
 	}

@@ -976,8 +976,8 @@ func TestNoCrewCommandWaitsOnACleanRestacksNetworkCalls(t *testing.T) {
 			other := f.another()
 			_, err = other.followup(task, "crew followup", followupWith{})
 			other.unlock()
-			want := "crew is making " + testTask + "'s restack, or was stopped in it, so it started no session"
-			if err == nil || !strings.HasPrefix(err.Error(), want) {
+			want := "another crew command is working in " + testTask + "'s worktree"
+			if err == nil || err.Error() != want {
 				t.Errorf("a round sent while crew restacks = %v, want it to say %q", err, want)
 			}
 
@@ -1395,9 +1395,9 @@ func TestACutShortRestackStaysInTheTasksWorktree(t *testing.T) {
 	}
 }
 
-// One crew restack of a task runs at a time: another waits for a later tick,
-// and changes nothing meanwhile.
-func TestRestackWaitsWhileAnotherRestacksTheTask(t *testing.T) {
+// While another crew command works in the task's worktree, a restack waits
+// for a later tick, and changes nothing meanwhile.
+func TestRestackWaitsWhileAnotherCrewCommandWorksInTheWorktree(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
 	parentMoves[0].move(t, f)
@@ -1405,7 +1405,7 @@ func TestRestackWaitsWhileAnotherRestacksTheTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, err := f.restackLock(p, task)
+	held, err := f.worktreeLock(p, task)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1414,8 +1414,8 @@ func TestRestackWaitsWhileAnotherRestacksTheTask(t *testing.T) {
 
 	err = f.restack()
 	var waits *exitError
-	if !errors.As(err, &waits) || waits.code != exitNotYet || err.Error() != "crew is restacking 001-task already" {
-		t.Errorf("restack = %v, want it to exit %d saying crew is restacking 001-task already", err, exitNotYet)
+	if want := "another crew command is working in 001-task's worktree"; !errors.As(err, &waits) || waits.code != exitNotYet || err.Error() != want {
+		t.Errorf("restack = %v, want it to exit %d saying %q", err, exitNotYet, want)
 	}
 	if after := contents(t, task.Doc); after != before {
 		t.Errorf("the restack changed the task file to\n%s\nfrom\n%s", after, before)
