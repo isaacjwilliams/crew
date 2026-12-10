@@ -92,8 +92,10 @@ func TestReviewRoundLandsWithItsRecord(t *testing.T) {
 	}
 }
 
-// A roundWriter is one of the four commands that write rounds, and what makes
-// it write one.
+// A roundWriter is one of the four commands that write rounds from what crew
+// reads on GitHub, and what makes it write one. crew send-back writes rounds
+// too, but from the words it's given, so running it again is news of its own:
+// TestAStoppedSendBackPassesTheWordsOnOnce covers it stopping.
 type roundWriter struct {
 	command string
 	// news gives the task's PR what makes the command's i-th round, and

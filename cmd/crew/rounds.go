@@ -1,11 +1,11 @@
 package main
 
-// Writing review rounds: what crew feedback, crew review, crew ci-fix and crew
-// catch-up send a task's worker once its PR is handed over. Each round is
-// recorded first (a Round record), then written into the task file from the
-// record: its text, the review_rounds count and its Log line, in one write. A
-// run that stops between the two writes leaves a recorded round whose number
-// is past review_rounds. Each of those commands writes such rounds before it
+// Writing review rounds: what crew feedback, crew send-back, crew review, crew
+// ci-fix and crew catch-up send a task's worker once its PR is handed over.
+// Each round is recorded first (a Round record), then written into the task
+// file from the record: its text, the review_rounds count and its Log line, in
+// one write. A run that stops between the two writes leaves a recorded round
+// whose number is past review_rounds. Each of those commands writes such rounds before it
 // records one of its own (finishRounds), crew tick runs crew feedback for a
 // task that has one, and a task that finishes has them written first.
 

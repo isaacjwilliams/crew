@@ -9,8 +9,9 @@ import (
 )
 
 // A Round, a round record, is a review round crew wrote for the task's worker,
-// with all it holds: the user's comments and requests for another automated
-// review (crew feedback, crew review), or crew's own report of red CI (crew
+// with all it holds: the user's comments, their words a lead passed on, and
+// requests for another automated review (crew feedback, crew send-back, crew
+// review), or crew's own report of red CI (crew
 // ci-fix) or of a conflict with the base (crew catch-up). Its record's at is
 // the round's time. Each of those commands records the round first, then
 // writes its text under ## Review rounds from the record (rounds.go).

@@ -568,7 +568,10 @@ Review in GitHub as you normally would: submit a review, or leave a PR comment. 
 crew feedback '#42'    # YOUR new comments → "Round N"; collaborators' → Open questions, for you
 crew followup '#42'    # resumes the same worker session on the rounds it hasn't had
 crew review '#42'      # asks for another pass of automated review, as a round of its own
+crew send-back '#42' "Keep the cutover dates."   # your words, as a round with your new comments
 ```
+
+You can also send a worker back through the lead: tell it what the worker should change, that it should act on a collaborator's comment, or what you decide about a finding automated review left for you. The lead passes your words on with `crew send-back`, as a note in a review round beside any PR comments you've made since the last round, and the worker is sent it like any round. A note counts as one of your comments: toward `MAX_REVIEW_ROUNDS`, and in `crew stats`, the misses agent and `crew review-eval`. It isn't on GitHub, so the worker answers it in its report, not with a reply. An answer to a worker's question isn't a send-back: the lead passes that on as before.
 
 When the worker picks up a round, it reacts 👀 to each of your comments in it, and then 🚀 to each one it's about to change code for. A comment it answers without a change, a question say, keeps only its 👀. A `crew review` comment gets 👀 when it's picked up and 🚀 when its pass starts.
 
