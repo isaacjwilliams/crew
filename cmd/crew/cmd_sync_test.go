@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -150,18 +149,12 @@ func TestSyncSaysWhenGitHubCantBeRead(t *testing.T) {
 	}
 }
 
-// A git fetch from a remote that never answers is stopped at its limit, with
-// the helper it started for http, and sync goes on from the refs as last
-// fetched.
+// A git fetch from a remote that never answers is stopped at its limit, and
+// sync goes on from the refs as last fetched.
 func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
-	psPath, err := exec.LookPath("ps") // before only git is on PATH
-	if err != nil {
-		t.Fatal(err)
-	}
 	f := newTestCrew(t, "git")
 	f.task(t)
-	url := "http://" + silentServer(t) + "/r.git"
-	runIn(t, f.repo, "git", "remote", "set-url", "origin", url)
+	runIn(t, f.repo, "git", "remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
 	shorten(t, &gitReadLimit, time.Second)
 
 	started := time.Now()
@@ -170,15 +163,6 @@ func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 	for _, want := range []string{"crew: stopped 'git fetch --quiet origin': it ran past its 1s limit\n", "p: git fetch failed; using the refs as last fetched\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("sync said\n%s\nwant it to say %q", out, want)
-		}
-	}
-	ps, err := exec.Command(psPath, "-eo", "pid,stat,args").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range strings.Split(string(ps), "\n") {
-		if f := strings.Fields(line); strings.Contains(line, url) && len(f) > 1 && !strings.HasPrefix(f[1], "Z") {
-			t.Errorf("the fetch left a process running: %s", line)
 		}
 	}
 }

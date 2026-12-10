@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -77,6 +78,29 @@ wait`)
 	if processRuns(pids[0]) {
 		syscall.Kill(pids[0], syscall.SIGKILL)
 		t.Errorf("the sleep the TERM handler started still runs")
+	}
+}
+
+// A fetch from a remote that never answers is stopped with the helper git
+// started to read the remote.
+func TestAFetchPastItsLimitIsStoppedWithItsRemoteHelper(t *testing.T) {
+	repo := t.TempDir()
+	gitOut(t, repo, "init", "-q")
+	url := "http://" + silentServer(t) + "/r.git"
+	t.Cleanup(quietStops())
+
+	ran := make(chan error)
+	go func() { ran <- runWithin(exec.Command("git", "-C", repo, "fetch", "--quiet", url), limit(time.Second)) }()
+	pids := processesNaming(t, url, 2) // git fetch, and git remote-http
+	err := <-ran
+
+	if !errors.As(err, new(timedOut)) {
+		t.Errorf("the fetch gave %v, want it timed out", err)
+	}
+	for _, pid := range pids {
+		if processRuns(pid) {
+			t.Errorf("process %d still runs:\n%s", pid, psOf([]int{pid}))
+		}
 	}
 }
 
@@ -171,6 +195,32 @@ func readPids(path string) ([]int, error) {
 	return pids, nil
 }
 
+// processesNaming waits for n processes to hold word in their arguments, and
+// gives their pids.
+func processesNaming(t *testing.T, word string, n int) []int {
+	t.Helper()
+	var pids []int
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		out, err := exec.Command("ps", "-eo", "pid=,args=").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pids = nil
+		for _, line := range strings.Split(string(out), "\n") {
+			if f := strings.Fields(line); len(f) > 0 && strings.Contains(line, word) {
+				if pid, err := strconv.Atoi(f[0]); err == nil {
+					pids = append(pids, pid)
+				}
+			}
+		}
+		if len(pids) >= n {
+			return pids
+		}
+	}
+	t.Fatalf("%d processes hold %s, want %d", len(pids), word, n)
+	return nil
+}
+
 // processRuns: pid is a process that hasn't exited.
 func processRuns(pid int) bool {
 	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
@@ -199,6 +249,36 @@ func TestGitLimitOfGoesByTheSubcommand(t *testing.T) {
 	} {
 		if got := gitLimitOf(subcommand); got != want {
 			t.Errorf("gitLimitOf(%s) = %s, want %s", subcommand, got, want)
+		}
+	}
+}
+
+// Each of git's helpers stops a call at git's limit for it: here a fetch from
+// a remote that never answers.
+func TestGitsHelpersStopACallAtItsLimit(t *testing.T) {
+	repo := t.TempDir()
+	gitOut(t, repo, "init", "-q")
+	fetch := []string{"fetch", "--quiet", "http://" + silentServer(t) + "/r.git"}
+	shorten(t, &gitReadLimit, 300*time.Millisecond)
+	t.Cleanup(quietStops())
+
+	for name, failed := range map[string]func() bool{
+		"git":    func() bool { _, err := git(repo, fetch...); return err != nil },
+		"gitOK":  func() bool { return !gitOK(repo, fetch...) },
+		"gitRun": func() bool { return gitRun(repo, fetch...) != nil },
+		"gitDo":  func() bool { return gitDo(repo, fetch...) != nil },
+		"gitTo":  func() bool { return !gitTo(io.Discard, repo, fetch...) },
+	} {
+		started := time.Now()
+		done := make(chan bool, 1)
+		go func() { done <- failed() }()
+		select {
+		case ok := <-done:
+			if took := time.Since(started); !ok || took < 300*time.Millisecond {
+				t.Errorf("%s's fetch ended after %s, failed %v; want it to fail at its 300ms limit", name, took, ok)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s's fetch still runs, past its 300ms limit", name)
 		}
 	}
 }
