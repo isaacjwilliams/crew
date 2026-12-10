@@ -54,6 +54,8 @@ type statusFeed struct {
 	// build's error says the shared settings couldn't be read again, so the
 	// report went by the ones crew started with.
 	build func(statusReads) (statusReport, error)
+	// openPR opens a PR in the browser, or says why it couldn't.
+	openPR func(url string) error
 }
 
 // feedOf is crew status's feed for the scope it takes, one project or "" for
@@ -84,7 +86,28 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 			}
 			return buildReport(&now, c.projects(scope), o, doneToo, reads), err
 		},
+		openPR: c.browsePR,
 	}
+}
+
+// browsePR opens a PR in the browser with gh.
+func (c *Crew) browsePR(url string) error {
+	return runOffScreen(c.tools, exec.Command("gh", "pr", "view", url, "--web"))
+}
+
+// runOffScreen runs cmd with nothing it writes reaching the terminal, which the
+// live view draws on. A browser that gh starts may keep gh's output open after
+// gh ends, so runOffScreen stops waiting for it a second after cmd ends. When cmd
+// fails, what it wrote on stderr says why.
+func runOffScreen(t tools, cmd *exec.Cmd) error {
+	var stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = nil, &stderr // nil is /dev/null
+	cmd.WaitDelay = time.Second
+	err := t.run(cmd)
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return errors.New(cmp.Or(strings.TrimSpace(stderr.String()), err.Error()))
 }
 
 // watchStatus runs the live view until the user quits. Its beat comes from
@@ -223,6 +246,11 @@ type (
 		pager  string
 		err    error
 	}
+	// prOpened: the browser opened the PR at url, or err says why it couldn't.
+	prOpened struct {
+		taskID, url string
+		err         error
+	}
 )
 
 func newLiveStatus(feed statusFeed) *liveStatus {
@@ -316,6 +344,12 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// if the pager failed.
 		if msg.err != nil {
 			m.say("couldn't show " + msg.taskID + ": " + pagerFailure(msg.pager, msg.err))
+		}
+	case prOpened:
+		if msg.err != nil {
+			m.say("couldn't open " + msg.taskID + "'s PR: " + msg.err.Error())
+		} else {
+			m.say("opened " + msg.taskID + "'s PR in your browser: " + msg.url)
 		}
 	case tea.KeyPressMsg:
 		m.clearSaid()
@@ -440,6 +474,14 @@ func (m *liveStatus) showTask() tea.Cmd {
 	pager := exec.Command("sh", "-c", command)
 	pager.Stdin = strings.NewReader(text)
 	return m.handOver(pager, func(err error) tea.Msg { return pagerEnded{id, command, err} })
+}
+
+// openPR opens the cursor's task's PR in the browser, in the background, and
+// the view says which PR it opened, or why it couldn't.
+func (m *liveStatus) openPR() tea.Cmd {
+	l, _ := m.current()
+	id, url, open := l.task.ID(), l.task.PR(), m.feed.openPR
+	return func() tea.Msg { return prOpened{id, url, open(url)} }
 }
 
 // pagerFailure says what went wrong with the pager command, in a line. What

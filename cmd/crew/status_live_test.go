@@ -3279,11 +3279,83 @@ func actionsLedger(t *testing.T) *Crew {
 }
 
 // actionsView is the live view of actionsLedger's p, with every other project
-// folded and every line opened.
+// folded and every line opened, opening PRs through gh.
 func actionsView(t *testing.T) (*liveStatus, *Crew) {
 	t.Helper()
 	c := actionsLedger(t)
 	m := liveOn(liveReport(c, "p"))
+	m.feed.openPR = c.browsePR
 	openAll(m)
 	return m, c
+}
+
+// On a task's line in each place one can be, o opens the task's PR in the
+// browser and says which it opened, writing nothing over the view.
+func TestLiveStatusOpensTheCursorsTaskPR(t *testing.T) {
+	m, c := actionsView(t)
+	for _, place := range []struct{ task, under string }{
+		{"013-risky", "p"},
+		{"001-in-flight", "in flight"},
+		{"007-next", "… (2 more)"},
+		{"011-child", "010-parent"},
+		{"017-on-draft", "016-draft"},
+		{"002-pr", "q: "},
+	} {
+		goTo(t, m, place.task)
+		if under := m.shown[m.above(m.cursor)].head; !strings.Contains(under, place.under) {
+			t.Fatalf("%s is under %q, want it under %q", place.task, under, place.under)
+		}
+		task := *m.shown[m.cursor].task
+		said := watchTerminal(t)
+		settle(m, press(m, "o"))
+		if out := said(); out != "" {
+			t.Errorf("opening %s's PR wrote over the view:\n%s", place.task, out)
+		}
+		if opened := fakesOf(c).gh.Opened; !slices.Equal(opened, []string{task.PR()}) {
+			t.Errorf("o on %s opened %v, want its PR, %s", place.task, opened, task.PR())
+		}
+		if want := "opened " + place.task + "'s PR in your browser: " + task.PR(); m.said != want {
+			t.Errorf("after opening %s's PR, the view says %q, want %q", place.task, m.said, want)
+		}
+		fakesOf(c).gh.Opened = nil
+	}
+}
+
+// When gh can't open the PR, the view says why in gh's own words.
+func TestLiveStatusSaysWhyGhCouldntOpenThePR(t *testing.T) {
+	m, c := actionsView(t)
+	fakesOf(c).gh.Down = true
+	goTo(t, m, "013-risky")
+	settle(m, press(m, "o"))
+	if want := "couldn't open 013-risky's PR: error connecting to api.github.com"; m.said != want {
+		t.Errorf("when gh fails, the view says %q, want %q", m.said, want)
+	}
+}
+
+// runOffScreen keeps what a program writes off the terminal, and doesn't wait
+// for a process it leaves behind holding its output, as a browser gh starts
+// may. When the program fails, what it wrote on stderr is the error, whole.
+func TestRunOffScreenKeepsAProgramOffTheScreen(t *testing.T) {
+	said := watchTerminal(t)
+	start := time.Now()
+	err := runOffScreen(tools{}, exec.Command("sh", "-c", "echo Opening the PR; echo in your browser >&2; sleep 5 &"))
+	took := time.Since(start)
+	if out := said(); out != "" {
+		t.Errorf("the program wrote over the view:\n%s", out)
+	}
+	if err != nil {
+		t.Errorf("a program that succeeded gave %v", err)
+	}
+	if took > 3*time.Second {
+		t.Errorf("runOffScreen waited %v for what the program left behind", took)
+	}
+
+	err = runOffScreen(tools{}, exec.Command("sh", "-c", "echo Opening the PR; echo no pull requests found >&2; echo for that URL >&2; exit 1"))
+	if want := "no pull requests found\nfor that URL"; err == nil || err.Error() != want {
+		t.Errorf("a program that failed gave %v, want %q", err, want)
+	}
+	err = runOffScreen(tools{}, exec.Command("sh", "-c", "exit 3"))
+	if want := "exit status 3"; err == nil || err.Error() != want {
+		t.Errorf("a program that failed silently gave %v, want %q", err, want)
+	}
 }

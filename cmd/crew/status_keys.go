@@ -45,6 +45,16 @@ var bindings = []binding{
 			}
 			return ""
 		}},
+	{keys: []string{"o"}, names: "o", does: "open the task's PR in your browser", bar: "o open PR", act: (*liveStatus).openPR,
+		refuses: func(l shownLine) string {
+			switch {
+			case l.task == nil:
+				return "o opens a task's PR, and this line isn't a task"
+			case l.task.PR() == "":
+				return l.task.ID() + " has no PR to open"
+			}
+			return ""
+		}},
 	{keys: []string{"r"}, names: "r", does: "read the workers, branches, GitHub and the tick again now", act: (*liveStatus).refresh},
 	{keys: []string{"?"}, names: "?", does: "show these keys", bar: "? keys", act: func(m *liveStatus) tea.Cmd { m.legendOpen, m.legendTop = true, 0; return nil }},
 	{keys: []string{"q", "ctrl+c"}, names: "q ctrl+c", does: "quit", bar: "q quit", act: func(*liveStatus) tea.Cmd { return tea.Quit }},

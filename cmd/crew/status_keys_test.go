@@ -21,17 +21,21 @@ func everyKindOfLine(t *testing.T) []*liveStatus {
 	r.ReadOnlyOn = "laptop"
 	views := []*liveStatus{liveOn(r), liveOn(readReport(c, "p")), liveOn(statusReport{})}
 	for _, v := range views {
+		v.feed.openPR = c.browsePR
 		openAll(v)
 	}
 	return views
 }
 
-// offeredOn is what the bar should offer on l: s on a task, then the keys that
-// work on every line.
+// offeredOn is what the bar should offer on l: s on a task, o on one with a PR,
+// then the keys that work on every line.
 func offeredOn(l shownLine) string {
 	var keys []string
 	if l.task != nil {
 		keys = append(keys, "s show")
+		if l.task.PR() != "" {
+			keys = append(keys, "o open PR")
+		}
 	}
 	return strings.Join(append(keys, "? keys", "q quit"), "  ")
 }
@@ -76,6 +80,36 @@ func TestLiveStatusBarOffersTheKeysTheCursorsLineTakes(t *testing.T) {
 	}
 	if len(seen) != int(lineWarning)+1 {
 		t.Errorf("the views show %d kinds of line, want all %d", len(seen), lineWarning+1)
+	}
+}
+
+// An action the cursor's line doesn't take runs nothing, changes nothing and
+// says why: o on a task without a PR, and on each line that isn't a task.
+func TestLiveStatusSaysWhyALineDoesntTakeAnAction(t *testing.T) {
+	for _, m := range everyKindOfLine(t) {
+		opened := 0
+		m.feed.openPR = func(string) error { opened++; return nil }
+		for i, l := range m.shown {
+			if l.task != nil && l.task.PR() != "" {
+				continue
+			}
+			m.moveTo(i)
+			cursor, top, open, lines := m.cursor, m.top, maps.Clone(m.open), len(m.shown)
+			cmd := press(m, "o")
+			if cmd != nil || opened > 0 {
+				t.Errorf("o on %q ran something", l.head)
+			}
+			if m.cursor != cursor || m.top != top || !maps.Equal(m.open, open) || len(m.shown) != lines {
+				t.Errorf("o on %q moved the cursor or the screen, or folded a line", l.head)
+			}
+			want := "o opens a task's PR, and this line isn't a task"
+			if l.task != nil {
+				want = l.task.ID() + " has no PR to open"
+			}
+			if m.said != want {
+				t.Errorf("o on %q says %q, want %q", l.head, m.said, want)
+			}
+		}
 	}
 }
 
@@ -129,7 +163,7 @@ func legendName(key string) string {
 // ? opens the legend over the view, and ?, q or esc close it, leaving the view
 // as it was: the keys pressed while it's open go to the legend, not the view.
 func TestLiveStatusLegendLeavesTheViewAsItWas(t *testing.T) {
-	m, _ := actionsView(t)
+	m, c := actionsView(t)
 	goTo(t, m, "013-risky")
 	before, open := m.View().Content, maps.Clone(m.open)
 	for _, closeKey := range []string{"?", "q", "esc"} {
@@ -148,6 +182,9 @@ func TestLiveStatusLegendLeavesTheViewAsItWas(t *testing.T) {
 		if got := m.View().Content; got != before || !maps.Equal(m.open, open) {
 			t.Errorf("after the legend, closed with %s, the view is\n%s\nwant it as it was:\n%s", closeKey, got, before)
 		}
+	}
+	if opened := fakesOf(c).gh.Opened; opened != nil {
+		t.Errorf("o over the legend opened %v", opened)
 	}
 	press(m, "?")
 	if !quits(press(m, "ctrl+c")) {
