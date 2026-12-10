@@ -2,6 +2,7 @@ package proc
 
 import (
 	"bytes"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"os/exec"
@@ -52,11 +53,8 @@ var systemdRun = sync.OnceValues(func() (string, error) {
 func CheckGroups() error { return makesScopes() }
 
 var makesScopes = sync.OnceValue(func() error {
-	path, err := systemdRun()
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command(path, "--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--", "true")
+	cmd := exec.Command("true")
+	Group{Name: "crew-check-" + rand.Text()}.Contain(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("systemd-run can't make a scope: %w: %s", err, bytes.TrimSpace(out))
 	}
