@@ -61,7 +61,7 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	onPROpen := GoAhead{After: task, Status: PROpen}
+	onPROpen := GoAhead{After: []Task{task}, Status: PROpen}
 	// handedOver says whether the task has been handed over, and whether a
 	// go-ahead on its pr-open is met.
 	handedOver := func() (bool, bool) {
@@ -247,7 +247,7 @@ func TestALogLineLikeCrewsOwnChangesNoDecision(t *testing.T) {
 		task := f.task(t)
 		logLikeCrew(t, f)
 		for _, s := range []Status{PROpen, Merged} {
-			if met, err := (GoAhead{After: task, Status: s}).Met(); err != nil || met {
+			if met, err := (GoAhead{After: []Task{task}, Status: s}).Met(); err != nil || met {
 				t.Errorf("a go-ahead on a working task's %s: met %v, %v; want unmet", s, met, err)
 			}
 		}
@@ -283,7 +283,7 @@ func TestStatusDecisionsFailBeforeMigrate(t *testing.T) {
 	if handedOver, err := task.HandedOver(); !errors.Is(err, errNotMigrated) {
 		t.Errorf("HandedOver = %v, %v; want %v", handedOver, err, errNotMigrated)
 	}
-	if met, err := (GoAhead{After: task, Status: PROpen}).Met(); !errors.Is(err, errNotMigrated) {
+	if met, err := (GoAhead{After: []Task{task}, Status: PROpen}).Met(); !errors.Is(err, errNotMigrated) {
 		t.Errorf("a go-ahead on its pr-open: met %v, %v; want %v", met, err, errNotMigrated)
 	}
 	if got, err := statusBeforeNeedsInput(task); !errors.Is(err, errNotMigrated) {
@@ -332,9 +332,15 @@ func TestCheckGoAheadOnATaskInAnotherProject(t *testing.T) {
 	c := twoProjects(t)
 	reportTask(t, c, "q", "001-checkout", false, "status: working")
 	reportTask(t, c, "q", "002-dropped", false, "status: abandoned")
+	reportTask(t, c, "p", "003-here", false, "status: working")
 	waiting := reportTask(t, c, "p", "010-waiting", false, "status: ready")
 	for _, tc := range []struct{ name, value, want, refusal string }{
 		{"records it with the project", "q/1 merged", "q/001-checkout merged", ""},
+		{"records several tasks, each once", "3 q/1 3 merged", "003-here q/001-checkout merged", ""},
+		{"refuses no status", "q/1", "",
+			"go_ahead must be one or more tasks, then the status to wait for, not 'q/1'"},
+		{"refuses an abandoned task among several", "3 q/2 merged", "",
+			"q/002-dropped is abandoned, so a go-ahead waiting on it would never be met"},
 		{"refuses a status the task's kind never reaches", "q/1 done", "",
 			"a go-ahead can wait for q/001-checkout to be pr-open or merged, not 'done'"},
 		{"refuses an abandoned task", "q/2 merged", "",

@@ -601,9 +601,9 @@ func TestGoalAfterNotesNameOnlyWhatEachTaskWaitsOnNext(t *testing.T) {
 	for id, want := range map[string]string{
 		"195": "after 259",
 		"235": "after 195",
-		// 235 can be dispatched now that 160 has handed over, but 165 waits for
-		// 160 to merge.
-		"165": "after 235's hand-over, 160",
+		// 160 is below 165 in its stack, under 235, so 165 needs only its
+		// hand-over, which it's had.
+		"165": "after 235's hand-over",
 		"236": "after 165's hand-over",
 		"170": "after 236's hand-over",
 		"242": "after 170",
@@ -626,7 +626,9 @@ func TestGoalAfterNoteNamesWhatsStillToMergeOnceAParentIsInFlight(t *testing.T) 
 	tasks[1] = "259 merged depends_on: 160"
 	tasks[2] = "195 merged depends_on: 259"
 	tasks[3] = "235 working base: b160; branch: b235; depends_on: 160, 195"
-	if got, want := afterOnRow(t, goalReportOf(goalLedger(t, tasks...)), "165"), "after 235's hand-over, 160"; got != want {
+	tasks[4] = "165 ready base: b235; branch: b165; depends_on: 235, 300; priority: 1"
+	tasks = append(tasks, "300 working")
+	if got, want := afterOnRow(t, goalReportOf(goalLedger(t, tasks...)), "165"), "after 235's hand-over, 300"; got != want {
 		t.Errorf("165's note = %q, want %q", got, want)
 	}
 }

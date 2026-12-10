@@ -242,51 +242,67 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 	return nil
 }
 
-// pendingDep is a task that another one waits on before it can be dispatched.
+// pendingDep is a task that another one needs (needs) and that doesn't let it
+// be dispatched yet.
 type pendingDep struct {
 	Task
-	// untilHandOver: only its first hand-over is waited for, as for a stack
-	// parent. Otherwise it has to be delivered (merged, or for a spike, done).
+	// untilHandOver: it's below the waiting task in that task's stack, so only
+	// its first hand-over is waited for. Otherwise it has to be delivered
+	// (merged, or for a spike, done).
 	untilHandOver bool
 }
 
-// pendingDeps are the tasks this one waits on: its stack parent (liveParent, the
-// one dispatch stacks it on) until that has handed over once, and its other
-// dependencies until they're delivered, in its own project or another
-// (waitedOn). An abandoned parent is listed too, handed over or not, whether or
-// not it's in depends_on. A dependency that doesn't name exactly one task is an
-// error, and so is a parent whose hand-over crew can't read.
+// pendingDeps are the tasks t needs (needs) that don't let it be dispatched
+// yet. A task it needs lets it go once it's delivered, or, when it's below t
+// in t's own stack (below), once it has handed over: t's branch starts from
+// its branch, so its work is in t's from the start. An abandoned one never
+// does. It fails as needs does, and when it can't read a hand-over.
 // idx indexes the task's project, or every project: building it reads every
 // task file, so a caller checking many tasks builds it once.
 func (c *Crew) pendingDeps(idx Branches, t Task) ([]pendingDep, error) {
+	needs, err := c.needs(idx, t)
+	if err != nil {
+		return nil, err
+	}
 	var deps []pendingDep
-	parent, stacked := idx.liveParent(t)
-	switch {
-	case !stacked:
-	case parent.Status() == Abandoned:
-		deps = append(deps, pendingDep{Task: parent})
-	default:
-		handedOver, err := parent.HandedOver()
-		if err != nil {
-			return nil, fail("can't tell whether %s has handed over: %v", parent.ID(), err)
+	for _, d := range needs {
+		switch st := d.Status(); {
+		case st.Delivered():
+		case st == Abandoned || !idx.below(t, d):
+			deps = append(deps, pendingDep{Task: d})
+		default:
+			handedOver, err := d.HandedOver()
+			if err != nil {
+				return nil, fail("can't tell whether %s has handed over: %v", d.ID(), err)
+			}
+			if !handedOver {
+				deps = append(deps, pendingDep{Task: d, untilHandOver: true})
+			}
 		}
-		if !handedOver {
-			deps = append(deps, pendingDep{Task: parent, untilHandOver: true})
-		}
+	}
+	return deps, nil
+}
+
+// needs are the tasks t needs before it can be dispatched, each once: first
+// the one it's on, its stack parent once dispatch has moved it past any that
+// merged (liveParent), then those its depends_on names, in its own project or
+// another (waitedOn). A depends_on entry that doesn't name exactly one task is
+// an error.
+func (c *Crew) needs(idx Branches, t Task) ([]Task, error) {
+	var needs []Task
+	if parent, ok := idx.liveParent(t); ok {
+		needs = append(needs, parent)
 	}
 	for _, dep := range dependencyNames(t.Get("depends_on")) {
 		f, matches, project := c.waitedOn(t, dep)
 		if f == "" {
 			return nil, ambiguousFail(dep, matches, "%s depends on '%s', which doesn't match exactly one task in %s", t.ID(), dep, project)
 		}
-		if stacked && f == parent.Path {
-			continue
-		}
-		if d := (Task{Doc{f}}); !d.Status().Delivered() {
-			deps = append(deps, pendingDep{Task: d})
+		if !among(needs, f) {
+			needs = append(needs, Task{Doc{f}})
 		}
 	}
-	return deps, nil
+	return needs, nil
 }
 
 // dependencyNames are the entries of a depends_on value, which may be space or

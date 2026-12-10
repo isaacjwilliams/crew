@@ -2487,7 +2487,7 @@ crew ready "$WM" >/dev/null
 check "set go_ahead refuses the task itself, an abandoned task, and a task that doesn't exist" \
   '[[ $(crew set "$WM" go_ahead "$(num "$WM") pr-open" 2>&1) == *"not $(basename "$WM" .md) itself"* && $(crew set "$WM" go_ahead "$(num "$WH") pr-open" 2>&1) == *"is abandoned"* && $(crew set "$WM" go_ahead "9999 pr-open" 2>&1) == *"doesn'"'"'t match exactly one task"* ]]'
 check "set go_ahead refuses a status a go-ahead can't wait for, or the other task's kind never reaches, and a value without one" \
-  '[[ $(crew set "$WM" go_ahead "$(num "$WC") working" 2>&1) == *"to be pr-open or merged, not '"'"'working'"'"'"* && $(crew set "$WM" go_ahead "$(num "$WS") merged" 2>&1) == *"to be done, not '"'"'merged'"'"'"* && $(crew set "$WM" go_ahead "$(num "$WC")" 2>&1) == *"go_ahead must be a task and the status it waits for"* && -z $(crew get "$WM" go_ahead) ]]'
+  '[[ $(crew set "$WM" go_ahead "$(num "$WC") working" 2>&1) == *"to be pr-open or merged, not '"'"'working'"'"'"* && $(crew set "$WM" go_ahead "$(num "$WS") merged" 2>&1) == *"to be done, not '"'"'merged'"'"'"* && $(crew set "$WM" go_ahead "$(num "$WC")" 2>&1) == *"go_ahead must be one or more tasks, then the status to wait for"* && -z $(crew get "$WM" go_ahead) ]]'
 crew goal abandon "$GFG" >/dev/null 2>&1
 for f in "$PD"/tasks/*.md; do case $(crew get "$f" status) in merged|abandoned) ;; *) crew set "$f" status abandoned ;; esac; done
 rm -f "$HOME/gh-pr-state"

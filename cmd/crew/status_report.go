@@ -879,9 +879,14 @@ func (s *statusView) waitedFromElsewhere() map[string][]wording {
 			}
 		}
 		// A go-ahead crew can't read says so on its own task's row (goAheadNotes).
-		if g, err := w.GoAhead(); err == nil && g != nil && taskProjectDir(g.After) != here {
-			if met, err := g.Met(); err == nil && !met {
-				add(g.After, "go-ahead for "+namedFrom(g.After, w, taskNumber(w))+" once it's "+string(g.Status))
+		if g, err := w.GoAhead(); err == nil && g != nil {
+			for _, a := range g.After {
+				if taskProjectDir(a) == here {
+					continue
+				}
+				if reached, err := g.reached(a); err == nil && !reached {
+					add(a, "go-ahead for "+namedFrom(a, w, taskNumber(w))+" once it's "+string(g.Status))
+				}
 			}
 		}
 	}
@@ -899,17 +904,30 @@ func goAheadNotes(t Task) []wording {
 	case g == nil:
 		return []wording{byHand}
 	}
-	after := namedFrom(t, g.After, taskNumber(g.After))
-	met, err := g.Met()
-	switch {
-	case g.After.Status() == Abandoned:
-		return []wording{stripOnly("go-ahead never met: " + after + " abandoned"), byHand}
-	case err != nil:
-		return []wording{forUser("can't tell whether the go-ahead on "+after+" is met: "+err.Error(), "go-ahead?")}
-	case met:
-		return []wording{standing("go-ahead met: "+after+" reached "+string(g.Status), goAheadSign)}
+	var abandoned, toCome []Task
+	for _, a := range g.After {
+		reached, err := g.reached(a)
+		switch {
+		case a.Status() == Abandoned:
+			abandoned = append(abandoned, a)
+		case err != nil:
+			return []wording{forUser("can't tell whether the go-ahead on "+namedFrom(t, a, taskNumber(a))+" is met: "+err.Error(), "go-ahead?")}
+		case !reached:
+			toCome = append(toCome, a)
+		}
 	}
-	return []wording{standing("go-ahead once "+after+" is "+string(g.Status), waitingSign)}
+	names := func(ts []Task) string { return andList(namesFrom(t, ts, taskNumber)) }
+	switch {
+	case len(abandoned) > 0:
+		return []wording{stripOnly("go-ahead never met: " + names(abandoned) + " abandoned"), byHand}
+	case len(toCome) == 0:
+		return []wording{standing("go-ahead met: "+names(g.After)+" reached "+string(g.Status), goAheadSign)}
+	}
+	verb := " is "
+	if len(toCome) > 1 {
+		verb = " are "
+	}
+	return []wording{standing("go-ahead once "+names(toCome)+verb+string(g.Status), waitingSign)}
 }
 
 // prNotes is what a task that isn't pr-open says of its PR and its branch: the
@@ -1103,17 +1121,16 @@ func afterNote(t Task, deps []pendingDep) wording {
 
 // after names the tasks t waits on by number, with the project of one in
 // another (namedFrom), saying so when it's only the hand-over of one. It counts
-// them when there are more than a few, still naming the one to hand over, and
+// them when there are more than a few, still naming those to hand over, and
 // any abandoned one, which will never merge.
 func after(t Task, deps []pendingDep) string {
-	var all, abandoned []string
-	var handOver string // there's one at most: the stack parent's
+	var all, handOver, abandoned []string
 	for _, d := range deps {
 		n := namedFrom(t, d.Task, taskNumber(d.Task))
 		switch {
 		case d.untilHandOver:
 			n += "'s hand-over"
-			handOver = n
+			handOver = append(handOver, n)
 		case d.Status() == Abandoned:
 			abandoned = append(abandoned, n)
 			n += " (abandoned)"
@@ -1124,8 +1141,8 @@ func after(t Task, deps []pendingDep) string {
 		return "after " + strings.Join(all, ", ")
 	}
 	note := fmt.Sprintf("after %d tasks", len(deps))
-	if handOver != "" {
-		note += ", including " + handOver
+	if len(handOver) > 0 {
+		note += ", including " + strings.Join(handOver, ", ")
 	}
 	if len(abandoned) > 0 {
 		note += ", " + strings.Join(abandoned, ", ") + " abandoned"

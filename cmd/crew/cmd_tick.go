@@ -532,7 +532,7 @@ func (c *Crew) dispatchReady(scope string, news *tickNews) {
 		// has read it without an error.
 		because := "for goal " + t.Goal()
 		if g, _ := t.GoAhead(); g != nil {
-			because = fmt.Sprintf("on its go-ahead: %s reached %s", namedFrom(t, g.After, g.After.ID()), g.Status)
+			because = fmt.Sprintf("on its go-ahead: %s reached %s", andList(namesFrom(t, g.After, Task.ID)), g.Status)
 		}
 		var errs strings.Builder
 		switch c.step(&errs, "dispatch", t.Path, "--tick") {

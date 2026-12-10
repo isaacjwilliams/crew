@@ -488,7 +488,7 @@ p
   225-spike-unread         working                                            informs 226; can't read which of 226-records-unread's items 225-spike-unread answers: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u')
   226-records-unread       draft                                              questions: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u')  to learn: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u'); 225 working
   230-by-hand              ready                                              dispatch by hand
-  231-bad-go-ahead         ready                                              go_ahead 'nothing' isn't a task in this project and a status  dispatch by hand
+  231-bad-go-ahead         ready                                              go_ahead 'nothing' doesn't name a task and a status  dispatch by hand
   232-go-ahead-lost        ready                                              go-ahead never met: 092 abandoned  dispatch by hand
   233-go-ahead-met         ready                                              priority 2  go-ahead met: 090 reached merged
   234-go-ahead-once        ready                                              priority ?  go-ahead once 206 is pr-open

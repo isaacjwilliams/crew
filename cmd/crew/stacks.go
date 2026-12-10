@@ -84,6 +84,22 @@ func (idx Branches) liveParent(t Task) (Task, bool) {
 	return Task{}, false
 }
 
+// below: d is further down t's stack, its parent or a task the parent is
+// stacked on, and so on down.
+func (idx Branches) below(t, d Task) bool {
+	for range 50 {
+		p, ok := idx.parentOf(t)
+		if !ok {
+			return false
+		}
+		if p.Path == d.Path {
+			return true
+		}
+		t = p
+	}
+	return false
+}
+
 // abandonedParent is the task t is stacked on (liveParent), when that task is
 // abandoned: it will never push or merge, so t can't dispatch on it.
 func (idx Branches) abandonedParent(t Task) (Task, bool) {
