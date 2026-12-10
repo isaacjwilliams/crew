@@ -54,6 +54,32 @@ wait`)
 	}
 }
 
+// What a stopped call starts as it's stopped, from a TERM handler say, is
+// stopped too, when what started it outlasts the grace.
+func TestWhatAStoppedCallStartsAfterTERMIsStoppedToo(t *testing.T) {
+	was := stopGrace
+	stopGrace = 500 * time.Millisecond
+	t.Cleanup(func() { stopGrace = was })
+	pidsFile := filepath.Join(t.TempDir(), "pids")
+	cmd := exec.Command("sh", "-c", `trap '/bin/sleep 600 & echo $! > `+pidsFile+`; wait' TERM
+/bin/sleep 600 &
+wait`)
+	t.Cleanup(quietStops())
+
+	err := runWithin(cmd, limit(300*time.Millisecond))
+	pids, readErr := readPids(pidsFile)
+	if readErr != nil {
+		t.Fatalf("the TERM handler started nothing: %v", readErr)
+	}
+	if !errors.As(err, new(timedOut)) {
+		t.Errorf("the call gave %v, want it timed out", err)
+	}
+	if processRuns(pids[0]) {
+		syscall.Kill(pids[0], syscall.SIGKILL)
+		t.Errorf("the sleep the TERM handler started still runs")
+	}
+}
+
 func TestOutputWithinKeepsAFailuresStderr(t *testing.T) {
 	out, err := outputWithin(exec.Command("sh", "-c", "echo said; echo oops >&2; exit 3"), limit(time.Minute))
 	var x *exec.ExitError

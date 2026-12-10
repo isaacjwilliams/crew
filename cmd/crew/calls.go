@@ -53,7 +53,7 @@ func gitLimitOf(subcommand string) limit {
 }
 
 // stopGrace is how long a stopped call has to exit after TERM, before KILL.
-const stopGrace = 5 * time.Second
+var stopGrace = 5 * time.Second
 
 func (l limit) String() string {
 	switch d := time.Duration(l); {
@@ -163,9 +163,9 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 	return err
 }
 
-// stopTree ends pid and what it started: TERM, then KILL to what's still there
-// after stopGrace. It reports whether pid still ran: one that has exited, and
-// waits to be reaped, isn't stopped.
+// stopTree ends pid and what it started: TERM, then KILL after stopGrace to
+// what's still there and what that started meanwhile. It reports whether pid
+// still ran: one that has exited, and waits to be reaped, isn't stopped.
 func stopTree(pid int) bool {
 	// Listed before TERM, while each still has the parent that started it.
 	// When the listing fails, the call itself is still stopped.
@@ -176,7 +176,12 @@ func stopTree(pid int) bool {
 	if len(pids) == 0 {
 		return false
 	}
-	proc.Kill(proc.Term(pids, stopGrace))
+	left := proc.Term(pids, stopGrace)
+	// A hook's TERM handler, say, may have started more.
+	if more, err := proc.Tree(left...); err == nil {
+		left = more
+	}
+	proc.Kill(left)
 	return true
 }
 

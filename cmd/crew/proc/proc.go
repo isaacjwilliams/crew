@@ -59,26 +59,26 @@ func WorkingIn(dirs ...string) (map[string][]int, error) {
 	return in, nil
 }
 
-// Tree lists pid and every process it started that still runs, theirs too, down
-// the line: pid first, then each process before the ones it started. It's empty
-// once pid has exited. A process whose parent exited first has been handed to
-// another, so Tree finds it only while that parent runs.
-func Tree(pid int) ([]int, error) {
+// Tree lists pids and every process each started that still runs, theirs too,
+// down the line: pids first, then each process before the ones it started. A
+// pid that has exited isn't listed. A process whose parent exited first has
+// been handed to another, so Tree finds it only while that parent runs.
+func Tree(pids ...int) ([]int, error) {
 	procs, err := family()
 	if err != nil {
 		return nil, err
 	}
-	return tree(procs, pid), nil
+	return tree(procs, pids...), nil
 }
 
 // tree is Tree's list, read from procs.
-func tree(procs map[int]process, root int) []int {
+func tree(procs map[int]process, roots ...int) []int {
 	children := map[int][]int{}
 	for pid, p := range procs {
 		children[p.ppid] = append(children[p.ppid], pid)
 	}
 	var pids []int
-	for next := []int{root}; len(next) > 0; next = next[1:] {
+	for next := slices.Clone(roots); len(next) > 0; next = next[1:] {
 		pid := next[0]
 		if p, ok := procs[pid]; !ok || p.zombie || slices.Contains(pids, pid) {
 			continue

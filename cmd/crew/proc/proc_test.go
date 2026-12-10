@@ -199,6 +199,10 @@ func TestTreeListsWhatAProcessStartedDownTheLine(t *testing.T) {
 	if got, want := tree(procs, 600), []int{600, 601, 900, 1200, 1201, 901}; !reflect.DeepEqual(got, want) {
 		t.Errorf("tree from 600 = %v, want %v", got, want)
 	}
+	// From several, each is listed with what it started, and once only.
+	if got, want := tree(procs, 402, 900, 500), []int{402, 900, 500, 901}; !reflect.DeepEqual(got, want) {
+		t.Errorf("tree from 402, 900 and 500 = %v, want %v", got, want)
+	}
 	if got := tree(procs, 999); got != nil {
 		t.Errorf("tree from a process that isn't running = %v, want none", got)
 	}
