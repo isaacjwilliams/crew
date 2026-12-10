@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -213,5 +215,123 @@ func TestSyncRaiseBeforeMigrateSaysItCantTellWhetherThePrePRPassesAreBehind(t *t
 	want := "risk → high: touches config/auth.yml; pre-PR passes back on unless it has handed over, which crew can't tell: p's ledger isn't migrated to this crew's records yet: run crew migrate"
 	if task.Risk() != RiskHigh || lastLog(task) != want {
 		t.Errorf("the task's risk is %q and its Log ends %q, want high and %q", task.Risk(), lastLog(task), want)
+	}
+}
+
+// whileGHRuns runs do once, the first time crew runs gh with args, before gh
+// answers: as if GitHub were slow to.
+func (f testCrew) whileGHRuns(args []string, do func()) {
+	var once sync.Once
+	f.fakes.change(func() {
+		f.fakes.onRun = func(ran []string) {
+			if len(ran) > len(args) && slices.Equal(ran[1:len(args)+1], args) {
+				once.Do(do)
+			}
+		}
+	})
+}
+
+// While crew sync waits on GitHub, another crew command takes the ledger lock
+// at once, and what it writes stays.
+func TestNoCrewCommandWaitsOnSyncsCallsToGitHub(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		pr    string // the task's PR as recorded
+		while []string
+	}{
+		{"while GitHub finds the PR by its branch", "", []string{"pr", "list"}},
+		{"while GitHub reads the PR", testPR, []string{"pr", "view"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t, "status: pr-open", "pr: "+c.pr)
+			merged := prOpen()
+			merged.State = "MERGED"
+			f.fakes.gh.PRs = []fakePR{merged}
+			var landed func()
+			f.whileGHRuns(c.while, func() { landed = f.logMeanwhile(t, task) })
+			f.sync(t)
+			if landed == nil {
+				t.Fatalf("sync never ran gh %s", strings.Join(c.while, " "))
+			}
+			landed()
+			if task.Status() != Merged {
+				t.Errorf("the task is %s after sync, want merged", task.Status())
+			}
+		})
+	}
+}
+
+// While crew sync fetches the project's origin, another crew command takes
+// the ledger lock at once.
+func TestNoCrewCommandWaitsOnSyncsFetch(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.setting(t, "SENSITIVE_PATHS=config/auth.yml")
+	task := f.task(t, "status: pr-open", "pr: "+testPR, "risk: low")
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	f.pushFromElsewhere(t, testBranch, "config/auth.yml", "secret: x\n")
+	started, release := holdFetch(t, f)
+	synced := make(chan error, 1)
+	go func() {
+		said := watchTerminal(t)
+		err := cmdSync(f.Crew, []string{"--project", "p", "--quiet"})
+		said()
+		synced <- err
+	}()
+	started()
+	landed := f.logMeanwhile(t, task)
+	release()
+	if err := <-synced; err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	f.unlock()
+	landed()
+	if task.Risk() != RiskHigh {
+		t.Errorf("the task's risk is %q after sync, want it raised to high from what it fetched", task.Risk())
+	}
+}
+
+// What GitHub said of a task's PR goes only into a task sync still asks about,
+// whose PR is still the one it asked about: the ledger may change while sync
+// waits for GitHub's answer.
+func TestSyncRecordsWhatGitHubSaidOnlyIfTheTaskIsAsItAsked(t *testing.T) {
+	const otherPR = "https://github.com/o/r/pull/13"
+	for _, c := range []struct {
+		name      string
+		pr        string // the task's PR as recorded when sync asks GitHub
+		meanwhile []string
+		while     []string
+		status    Status
+		wantPR    string
+	}{
+		{"abandoned", testPR, []string{"status: abandoned"}, []string{"pr", "view"}, Abandoned, testPR},
+		{"set back to ready", testPR, []string{"status: ready"}, []string{"pr", "view"}, Ready, testPR},
+		{"given another PR", testPR, []string{"pr: " + otherPR}, []string{"pr", "view"}, PROpen, otherPR},
+		{"given a PR while GitHub found one by its branch", "", []string{"pr: " + otherPR}, []string{"pr", "list"}, PROpen, otherPR},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.setting(t, "SENSITIVE_PATHS=config/auth.yml")
+			task := f.task(t, "status: pr-open", "pr: "+c.pr, "risk: low")
+			f.pushFromElsewhere(t, testBranch, "config/auth.yml", "secret: x\n")
+			merged := prOpen()
+			merged.State = "MERGED"
+			f.fakes.gh.PRs = []fakePR{merged}
+			f.whileGHRuns(c.while, func() {
+				for _, field := range c.meanwhile {
+					k, v, _ := strings.Cut(field, ": ")
+					if err := task.Set(k, v); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			f.sync(t)
+			if task.Status() != c.status || task.PR() != c.wantPR || task.Get("pr_state") != "" || lastLog(task) == "PR merged" {
+				t.Errorf("after sync the task is %s, its PR %q (%q), its Log ending %q; want %s, %s, nothing recorded of the merge", task.Status(), task.PR(), task.Get("pr_state"), lastLog(task), c.status, c.wantPR)
+			}
+			if raised := task.Risk() == RiskHigh; raised != c.status.InFlight() {
+				t.Errorf("after sync the task's risk is %q; want it raised only while the task is in flight", task.Risk())
+			}
+		})
 	}
 }
