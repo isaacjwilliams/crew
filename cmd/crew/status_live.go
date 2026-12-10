@@ -80,7 +80,7 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		readBranches: func() branchReads { return c.readBranches(readFor()) },
 		readPRs:      func() prReads { return c.readPRs(readFor()) },
 		readTick:     readTickTimer,
-		summarize:    c.summary,
+		summarize:    c.commandSummary,
 		build: func(reads statusReads) (statusReport, error) {
 			// The shared settings are read again for each report, so a change
 			// to crew.env shows while the view is open.
@@ -285,7 +285,10 @@ func (m *liveStatus) summarizeNew(lines []statusLine) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, l := range lines {
 		for _, p := range l.background {
-			if _, asked := m.summaries[p.command]; p.description != "" || p.command == "" || asked {
+			if p.description != "" || p.command == "" {
+				continue // its call named it already, or there's nothing to summarize
+			}
+			if _, asked := m.summaries[p.command]; asked {
 				continue
 			}
 			m.summaries[p.command] = ""

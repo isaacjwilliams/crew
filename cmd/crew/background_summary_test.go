@@ -13,7 +13,7 @@ func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 	c := statusLedger(t)
 	f := fakesOf(c)
 	f.claude.PrintSays = "  runs the Rails server\n"
-	if got := c.summary("bin/rails server"); got != "runs the Rails server" {
+	if got := c.commandSummary("bin/rails server"); got != "runs the Rails server" {
 		t.Errorf("summary = %q, want %q", got, "runs the Rails server")
 	}
 	want := []string{"-p", "--model", "haiku", "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config",
@@ -42,13 +42,13 @@ func TestTheSummaryIsNothingWhenNoneCanBeHad(t *testing.T) {
 	} {
 		c := statusLedger(t)
 		fakesOf(c).claude.PrintSays, fakesOf(c).claude.PrintExit = tc.says, tc.exit
-		if got := c.summary("bin/rails server"); got != "" {
+		if got := c.commandSummary("bin/rails server"); got != "" {
 			t.Errorf("when %s, summary = %q, want nothing", tc.name, got)
 		}
 	}
 	onlyOnPath(t, "git")
 	c := &Crew{Home: t.TempDir()}
-	if got := c.summary("bin/rails server"); got != "" {
+	if got := c.commandSummary("bin/rails server"); got != "" {
 		t.Errorf("without claude installed, summary = %q, want nothing", got)
 	}
 }

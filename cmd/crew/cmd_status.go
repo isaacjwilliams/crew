@@ -176,6 +176,7 @@ func asPrinted(lines []statusLine) []statusLine {
 			l.kids = nil
 		}
 		if len(l.background) > 0 {
+			// The line's notes are joined already, and may have no words.
 			l.fields = slices.Clone(l.fields)
 			l.fields[notesField] = joinNotes(append([]wording{l.fields[notesField]}, backgroundNotes(l.background)...))
 		}
@@ -417,7 +418,8 @@ func goalFields(g goalReport) []wording {
 }
 
 // backgroundNotes name each piece of background work a turn waits on, in
-// full: its worker column only counts them.
+// full: its worker column only counts them. Plain status never asks for a
+// summary, so a command with no description is named by its command.
 func backgroundNotes(pieces []backgroundPiece) []wording {
 	var notes []wording
 	for _, p := range pieces {

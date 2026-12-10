@@ -12,12 +12,12 @@ import (
 // is given: its start says what it does, and the rest only costs time.
 const summaryCommandLimit = 4000
 
-// summary is a few words on what command does, from Haiku, or "" when none can
+// commandSummary is a few words on what command does, from Haiku, or "" when none can
 // be had: claude isn't installed, or the call fails or answers nothing. The
 // call can't act on the command: it has no tools, built-in or MCP, saves no
 // session, and runs away from any repo, so no project's CLAUDE.md, settings or
 // MCP servers reach it.
-func (c *Crew) summary(command string) string {
+func (c *Crew) commandSummary(command string) string {
 	// --tools and --disallowedTools take lists, so each is followed by
 	// another flag, never by the prompt.
 	cmd := c.claude("-p", "--model", "haiku", "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config",
