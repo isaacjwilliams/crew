@@ -7,21 +7,21 @@ import (
 	"time"
 )
 
-// fromTemplate is a new file of crew's template of that name, filled in.
-func fromTemplate(t *testing.T, name string) Doc {
+// filled is the template at path with its placeholders filled in, as for a new
+// file.
+func filled(t *testing.T, path string) string {
 	t.Helper()
-	b, err := os.ReadFile("../../templates/" + name)
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.NewReplacer("{{ID}}", "001-a", "{{TITLE}}", "A", "{{PROJECT}}", "p", "{{KIND}}", "build",
+	return strings.NewReplacer("{{ID}}", "001-a", "{{TITLE}}", "A", "{{PROJECT}}", "p", "{{KIND}}", "build",
 		"{{BASE}}", "main", "{{BRANCH}}", "agent/a", "{{PRE_PR_REVIEW}}", "yes", "{{PR_MODE}}", "draft",
 		"{{SOURCE}}", "lead", "{{NOW}}", "2026-12-10T10:00:00-05:00").Replace(string(b))
-	return docWith(t, text)
 }
 
-// A file fresh from its template shows as its header and title: the guidance is
-// all comments, and no section holds anything yet.
+// A file fresh from its template shows as its header and title: no section
+// holds anything yet.
 func TestShownFreshFiles(t *testing.T) {
 	for template, want := range map[string]string{
 		"task.md": "---\nid: 001-a\nproject: p\nstatus: draft\nkind: build\nbase: main\nbranch: agent/a\n" +
@@ -29,7 +29,7 @@ func TestShownFreshFiles(t *testing.T) {
 		"goal.md":     "---\nid: 001-a\nproject: p\nstatus: draft\n---\n# A\n",
 		"proposal.md": "---\nid: 001-a\nproject: p\nstatus: open\nsource: lead\n---\n# A\n",
 	} {
-		if got, err := shownDoc(fromTemplate(t, template).Path); err != nil || got != want {
+		if got, err := shownDoc(docWith(t, filled(t, "../../templates/"+template)).Path); err != nil || got != want {
 			t.Errorf("%s shows as\n%s\nwant\n%s", template, got, want)
 		}
 	}

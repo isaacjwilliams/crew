@@ -208,7 +208,7 @@ func init() {
 		usage:   `crew show [task] TASK`,
 		text: `Print a task: a short header, then what it
 says and what crew recorded of it, without
-template comments or empty sections`,
+HTML comments or empty sections`,
 	})
 	addHelp(helpEntry{
 		section: helpReading,

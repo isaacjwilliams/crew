@@ -1,8 +1,8 @@
 package main
 
 // A task, goal or proposal as crew show prints it: what it says and what crew
-// recorded of it. The file keeps the rest, the template's guidance included, for
-// whoever edits it: crew path names it.
+// recorded of it. The file keeps the rest for whoever edits it: crew path names
+// it.
 
 import (
 	"slices"

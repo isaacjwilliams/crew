@@ -607,8 +607,7 @@ Some prose that isn't an item.
 ## Plan
 `)
 	os.Remove(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))))
-	comment := []string{"<!-- The new comment. -->", ""}
-	n, err := migrateStillToLearn(task, comment)
+	n, err := migrateStillToLearn(task)
 	if err != nil || n != 5 {
 		t.Fatalf("migrateStillToLearn = %d, %v; want 5 items", n, err)
 	}
@@ -649,8 +648,6 @@ status: draft
 G.
 
 ## Still to learn
-<!-- The new comment. -->
-
   A note under an open item.
 Some prose that isn't an item.
 
@@ -673,14 +670,14 @@ status: draft
 `
 	task := learnTask(t, file)
 	os.Remove(ledgerFormatPath(filepath.Dir(filepath.Dir(task.Path))))
-	if _, err := migrateStillToLearn(task, nil); err != nil {
+	if _, err := migrateStillToLearn(task); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(task.RecordsPath())
 	if err := os.WriteFile(task.Path, []byte(file), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := migrateStillToLearn(task, nil); err != nil || n != 0 {
+	if n, err := migrateStillToLearn(task); err != nil || n != 0 {
 		t.Fatalf("migrateStillToLearn run again = %d, %v; want 0 items", n, err)
 	}
 	if after, _ := os.ReadFile(task.RecordsPath()); string(after) != string(before) {
@@ -1644,7 +1641,7 @@ func TestMigrateDecisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(ledgerFormatPath(task.projectDir()), []byte(fmt.Sprintln(ledgerFormat-1)), 0o644)
-	decisions, checks, err := migrateDecisions(task, []string{"<!-- The new comment. -->", ""})
+	decisions, checks, err := migrateDecisions(task)
 	if err != nil || decisions != 10 || checks != 2 {
 		t.Fatalf("migrateDecisions = %d, %d, %v; want 10 decisions and 2 user checks", decisions, checks, err)
 	}
@@ -1673,7 +1670,7 @@ func TestMigrateDecisions(t *testing.T) {
 	}
 	b, _ := os.ReadFile(task.Path)
 	wantFile := strings.Replace(decisionsBefore, decisionsBefore[strings.Index(decisionsBefore, "<!-- The old"):strings.Index(decisionsBefore, "Some prose")],
-		"<!-- The new comment. -->\n\n", 1)
+		"", 1)
 	if string(b) != wantFile {
 		t.Errorf("task file =\n%s\nwant\n%s", b, wantFile)
 	}
@@ -1689,7 +1686,7 @@ func TestMigrateDecisions(t *testing.T) {
 func TestMigrateDecisionsAfterARunCutShort(t *testing.T) {
 	task := learnTask(t, decisionsBefore)
 	os.WriteFile(ledgerFormatPath(task.projectDir()), []byte(fmt.Sprintln(ledgerFormat-1)), 0o644)
-	if _, _, err := migrateDecisions(task, nil); err != nil {
+	if _, _, err := migrateDecisions(task); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(task.RecordsPath())
@@ -1697,7 +1694,7 @@ func TestMigrateDecisionsAfterARunCutShort(t *testing.T) {
 	if err := os.WriteFile(task.Path, []byte(decisionsBefore), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if d, u, err := migrateDecisions(task, nil); err != nil || d+u != 0 {
+	if d, u, err := migrateDecisions(task); err != nil || d+u != 0 {
 		t.Fatalf("migrateDecisions run again = %d, %d, %v; want nothing moved", d, u, err)
 	}
 	if after, _ := os.ReadFile(task.RecordsPath()); string(after) != string(before) {
@@ -1713,12 +1710,12 @@ func TestMigrateDecisionsAfterARunCutShort(t *testing.T) {
 func TestMigrateDecisionsDatesByCreatedOnlyWhenItMust(t *testing.T) {
 	dated := learnTask(t, "## Decisions\n- 2026-11-02 — Keep the cache (user)\n")
 	os.WriteFile(ledgerFormatPath(dated.projectDir()), []byte(fmt.Sprintln(ledgerFormat-1)), 0o644)
-	if d, _, err := migrateDecisions(dated, nil); err != nil || d != 1 {
+	if d, _, err := migrateDecisions(dated); err != nil || d != 1 {
 		t.Errorf("migrateDecisions of a dated decision, with no created = %d, %v; want it moved", d, err)
 	}
 	undated := learnTask(t, "## Decisions\n- Keep the cache (user)\n")
 	os.WriteFile(ledgerFormatPath(undated.projectDir()), []byte(fmt.Sprintln(ledgerFormat-1)), 0o644)
-	_, _, err := migrateDecisions(undated, nil)
+	_, _, err := migrateDecisions(undated)
 	if want := `its created isn't a time, to date a decision or user check that has no date by: parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"`; err == nil || err.Error() != want {
 		t.Errorf("migrateDecisions of an undated decision, with no created = %v; want %q", err, want)
 	}
@@ -1741,7 +1738,7 @@ func TestMigrateDecisionsRefusesAUserCheckItCantTellApart(t *testing.T) {
 	} {
 		task := learnTask(t, c.file)
 		os.WriteFile(ledgerFormatPath(task.projectDir()), []byte(fmt.Sprintln(ledgerFormat-1)), 0o644)
-		if _, _, err := migrateDecisions(task, nil); err == nil || err.Error() != c.want {
+		if _, _, err := migrateDecisions(task); err == nil || err.Error() != c.want {
 			t.Errorf("%s: migrateDecisions = %v; want %q", c.name, err, c.want)
 		}
 		if _, err := os.Stat(task.RecordsPath()); err == nil {
@@ -2084,11 +2081,6 @@ func TestMigrateCarriesOnAfterARunCutShort(t *testing.T) {
 	for _, c := range cutShort {
 		t.Run(c.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			template, err := os.ReadFile("../../templates/task.md")
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeFile(t, f.Crew, string(template), "templates", "task.md")
 			var tasks []Task
 			for _, id := range []string{"001-a", "002-b", "003-c"} {
 				task := reportTask(t, f.Crew, "p", id, false, "status: working")
@@ -2331,7 +2323,6 @@ func TestMigrateEvidenceWaitsForAClone(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			writeFile(t, f.Crew, "---\n---\n## Still to learn\n\n## Decisions\n\n## Log\n", "templates", "task.md")
 			task := reportTask(t, f.Crew, "p", "001-a", false, "status: working")
 			task.InsertBefore("## Log", "## Acceptance criteria\n- It works.\n\n## Evidence\n### 1. It works.\nRan it: it works.\n\n")
 			format := filepath.Join(task.projectDir(), "ledger-format")
@@ -2371,7 +2362,6 @@ func TestMigrateEvidenceCarriesOnAfterARunCutShort(t *testing.T) {
 	for _, c := range cutShort {
 		t.Run(c.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			writeFile(t, f.Crew, "---\n---\n## Still to learn\n\n## Decisions\n\n## Log\n", "templates", "task.md")
 			head := gitRepo{t, f.repo}.commit("the work", "work.txt", "the work")
 			var tasks []Task
 			for _, id := range []string{"001-a", "002-b", "003-c"} {

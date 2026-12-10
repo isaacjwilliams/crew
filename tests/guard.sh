@@ -437,7 +437,7 @@ check "LEDGER.md lets the worker that wrote a proposal set it accepted, from ope
 check "every pass of automated review reruns all the evidence after its fixes, before it pushes" \
   "awk '/^## Workflow: automated review/ {w=1} w && /If you committed fixes, rerun the evidence for every criterion/ && !e {e=NR} w && /Then run the checks and push/ && !p {p=NR} END {exit !(e && p && e <= p)}' $A/implementer.md"
 check "evidence is recorded through crew, naming the commit it ran on, crew hand-over reads only the records, and, under crew's PR conventions, the worker writes it knowing hand-over publishes it on the PR" \
-  "grep -q 'record the command and its output: .crew record-evidence <task> <n> --on <sha> --ran \"<what ran and what it showed>\".' $A/implementer.md && grep -q 'Record it with .--not-run. in place of .--ran.' $A/implementer.md && grep -q '.crew hand-over. reads only the records: anything typed under .## Evidence. is for people, and decides nothing' $A/implementer.md && grep -q 'crew record-evidence <task> <n> --on <sha> --ran \"<what ran and$' $C/../templates/task.md && grep -q '^     reads only the records:' $C/../templates/task.md && grep -q 'what you record is published: each hand-over writes it into your PR body, as its Evidence list, which the user.s collaborators read as well as the user. So write it as you would on the PR: never mention the ledger, task files, agents or crew' $A/implementer.md"
+  "grep -q 'record the command and its output, trimmed to what shows the result: .crew record-evidence <task> <n> --on <sha> --ran \"<what ran and what it showed>\".' $A/implementer.md && grep -q 'Record it with .--not-run. in place of .--ran.' $A/implementer.md && grep -q '.crew hand-over. reads only the records: anything typed under .## Evidence. is for people, and decides nothing' $A/implementer.md && grep -q 'what you record is published: each hand-over writes it into your PR body, as its Evidence list, which the user.s collaborators read as well as the user. So write it as you would on the PR: never mention the ledger, task files, agents or crew' $A/implementer.md"
 # --- risk tiers: the lead sets one at intake; a high-risk worker runs a security review
 check "the lead sets the risk tier at intake, with the rule for each tier in a line" \
   "grep -q 'Set it with .crew set <task> risk low|medium|high.' $A/lead.md && grep -q '^   - \\*\\*high\\*\\* when the change will touch one of the project.s sensitive paths (.crew config SENSITIVE_PATHS --project <p>.)' $A/lead.md && grep -q '^   - \\*\\*medium\\*\\* when it adds or changes structure' $A/lead.md && grep -q '^   - \\*\\*low\\*\\* when it adds none' $A/lead.md"
@@ -512,7 +512,7 @@ done
 check "a question is opened with crew ask and settled with crew answer, never written or ticked in the task file" \
   "grep -q 'Ask it with .crew ask <task> \"<question>\".' $A/implementer.md && grep -q 'Never write or tick a question in the task file yourself' $A/implementer.md &&
    grep -q 'settle the question with .crew answer <task> <id> ' $A/implementer.md && grep -q 'settle the question with .crew answer <task> <id> ' $A/lead.md &&
-   grep -q 'Don.t write or tick one by hand' $C/../templates/task.md && ! grep -q 'unchecked item (.- \[ \]\|tick the question\|tick the item' $A/*.md"
+   grep -q 'Never write or tick an item under Still to learn or Open questions by hand' $A/lead.md && ! grep -q 'unchecked item (.- \[ \]\|tick the question\|tick the item' $A/*.md"
 check "collaborators' comments wait for the user: the lead asks, and workers leave them alone unless told" \
   "grep -q 'never acted on without the user' $A/lead.md && grep -q 'quote a collaborator.s PR comment are for the user' $A/implementer.md"
 check "the lead runs crew tick for status, and has no prompt of its own at a session's start" \
@@ -538,15 +538,15 @@ check "goal leads read code in their working directory, a checkout, not through 
 check "lead relays answers to a finished worker with crew followup, not SendMessage" \
   "grep -q 'Only if .crew followup. refuses' $A/lead.md"
 # --- a brief sets the objective and the gates that measure it; the design is the worker's
-check "the template's brief has a Size, a Plan only for a spike, and no Structure or Constraints, as a Go test checks against crew ready's rules" \
-  "T=$C/../templates/task.md && grep -qx '## Size' \$T && ! grep -qx '## Structure' \$T && ! grep -qx '## Constraints and conventions' \$T && grep -A1 -x '## Plan' \$T | grep -q 'A spike.s only' && grep -q '^func TestTemplateHasTheBriefSections' $C/../cmd/crew/kinds_test.go"
+check "the template's brief has a Size and a Plan, and no Structure or Constraints, as a Go test checks against crew ready's rules" \
+  "T=$C/../templates/task.md && grep -qx '## Size' \$T && ! grep -qx '## Structure' \$T && ! grep -qx '## Constraints and conventions' \$T && grep -qx '## Plan' \$T && grep -q '^func TestTemplateHasTheBriefSections' $C/../cmd/crew/kinds_test.go"
 check "the lead shows the objective and its gates first, and its briefs say nothing about how" \
   "grep -q 'Lead with the objective and the gates: they.re what the user approves' $A/lead.md && section '### The brief standard' $A/lead.md | grep -q '^- Nothing about how: no structure, plan steps, names for new code' && ! grep -qi 'prescribe structure\\|Give structure its own line\\|alternative that lost' $A/lead.md $A/goal-lead.md $REPO_DIR/templates/task.md"
 check "crew's refusal of a brief with a plan names the SETUP.md section whose prompt rewrites one, which holds it" \
   "grep -qF 'Rewriting briefs that still have a plan\\\" says, then run crew ready' <<<\"\$SRC\" && section '### Rewriting briefs that still have a plan' $REPO_DIR/SETUP.md | grep -q '^> 1\\. Find them: every task in every project that is draft or ready, isn.t a spike'"
 check "the goal lead sets each item's objective, gates and size itself" "grep -q 'Steps 5 to 7 are yours.\\*\\* Set the objective, its gates and the size to the brief standard' $A/goal-lead.md"
 check "the lead quotes the user's own words in the Goal" \
-  "grep -q 'own description of the problem, quoted' $C/../templates/task.md && grep -q 'own description of the problem, quoted' $A/lead.md"
+  "grep -q 'own description of the problem, quoted' $A/lead.md"
 check "findings a worker declines in its pre-PR review reach the user with its reasons" \
   "grep -q 'list it under \"Findings declined\" in a \"Pre-PR review\" entry in the Log, with your reason from the code' $A/implementer.md && grep -q 'pass on the \"Findings declined\" from its task.s Log.*each with the worker.s reason' $A/lead.md"
 check "what automated review left for the user reaches the user" \
@@ -615,10 +615,10 @@ check "fix-later and nitpick fixes don't make a review unclean, and the summary 
   "grep -q 'Fix-later and nitpick fixes don.t count: they.re improvements, not defects' $A/implementer.md && grep -q 'improvements made after it haven.t been reviewed again' $C/../templates/review-comment.md && awk '/^     - clean, with fix-later or nitpick fixes made for it:/ && !f {f=NR} /^     - clean: / && !c {c=NR} END {exit !(f && c && f < c)}' $C/../templates/review-comment.md"
 for f in $A/lead.md $A/goal-lead.md $A/implementer.md; do
   check "$(basename "$f") records each decision with crew decide, saying whose call it was" \
-    "grep -q '^- Record each decision.* with .crew decide <task> user|lead.*.user. when it records the user.s own words or answer' $f"
+    "grep -q '^- Record each decision.* with .crew decide <task> user|lead.*.user. when it records the user.s own words or answer' $f && grep -q 'A line typed under Decisions is no decision crew counts' $f"
 done
-check "the task template and LEDGER.md say decisions are recorded with crew decide, and a line typed under Decisions isn't one" \
-  "grep -q 'record one with crew decide <this task> user|lead|worker' $C/../templates/task.md && grep -q 'A line typed under Decisions is no decision of yours' $REPO_DIR/LEDGER.md"
+check "LEDGER.md says a line typed under Decisions isn't a decision" \
+  "grep -q 'A line typed under Decisions is no decision of yours' $REPO_DIR/LEDGER.md"
 check "pr-review takes only the decisions crew user-decisions prints as the user's, and never sorts them into hard constraints" \
   "grep -q 'every line .crew user-decisions <task>. prints, and no other' $SK/SKILL.md && grep -q '^Write .None recorded.. The user.s decisions all go under stated intent' $SK/SKILL.md"
 check "pr-review turns the PR body's and commit messages' headings into #### ones, so stated intent stays the last section" \
@@ -720,8 +720,8 @@ check "Splitting a task links each piece by depends_on or by stacking, then reco
 check "nothing points at the old Replacing a task bullet" "! grep -q 'Replacing a task' $A/*.md $REPO_DIR/*.md"
 check "only lead.md's Splitting a task says how to record a split, and no agent re-points what waits on a split task by hand" \
   "[[ \$(cat $A/*.md | grep -c 'crew split <task>') == 1 && \$(section '## Splitting a task' $A/lead.md | grep -c 'crew split <task>') == 1 ]] && ! grep -qi 'crew set <child> base' $A/*.md"
-check "a brief's Size holds the lead's estimate in the form the brief standard, intake step 7 and the task template give" \
-  "section '### The brief standard' $A/lead.md | grep -qF '**Size**: \`About <n> lines: <areas>\`' && grep -q '^7\\. \\*\\*Right-size it.*Write it under the brief.s Size as .About <n> lines: <areas>.' $A/lead.md && awk '/^## Size\$/ {s=1; next} s && /^## / {s=0} s && /About <n> lines: <areas>/ {ok=1} END {exit !ok}' $REPO_DIR/templates/task.md"
+check "a brief's Size holds the lead's estimate in the form the brief standard and intake step 7 give" \
+  "section '### The brief standard' $A/lead.md | grep -qF '**Size**: \`About <n> lines: <areas>\`' && grep -q '^7\\. \\*\\*Right-size it.*Write it under the brief.s Size as .About <n> lines: <areas>.' $A/lead.md"
 check "intake step 7 splits a plan past MAX_PR_LINES or holding two concerns, as Splitting a task says, and no agent keeps another measure of too big" \
   "awk '/^7\\. \\*\\*Right-size it/ && /crew config MAX_PR_LINES --project <p>/ && /two concerns that would be reviewed for different things/ && /Splitting a task. says how/ {ok=1} END {exit !ok}' $A/lead.md && ! grep -q 'few hundred lines' $A/*.md && grep -q '^3\\. .*An item too big for one PR becomes a few tasks, as .Splitting a task. in .lead.md. says' $A/goal-lead.md"
 check "the brief reviewer asks the Size question, and raises a brief past MAX_PR_LINES or holding two concerns with a proposed split" \

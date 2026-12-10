@@ -83,7 +83,6 @@ func TestDismissRefusesBeforeMigrate(t *testing.T) {
 func TestNothingButCrewDismissDismissesADoneSpike(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "kind: spike", "status: done")
-	writeFile(t, f.Crew, "# Task\n", "templates", "task.md")
 	for _, c := range []struct {
 		name string
 		cmd  func(*Crew, []string) error

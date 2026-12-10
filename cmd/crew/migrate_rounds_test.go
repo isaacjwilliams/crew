@@ -164,11 +164,9 @@ func TestMigrateRoundsNamesWhatItCantRecord(t *testing.T) {
 }
 
 // migrateTask is a task in the project that crew wrote rounds for before it
-// recorded them, as text alone, at the ledger format before them, with the
-// crew's task template, which crew migrate reads.
+// recorded them, as text alone, at the ledger format before them.
 func migrateTask(t *testing.T, c *Crew, project, id, rounds string, n int) Task {
 	t.Helper()
-	copyTemplate(t, c)
 	task := reportTask(t, c, project, id, false, fmt.Sprintf("review_rounds: %d", n))
 	if err := task.InsertBefore("## Log", "## Review rounds\n"+rounds+"\n"); err != nil {
 		t.Fatal(err)
@@ -381,7 +379,6 @@ func (h *roundsHistory) migratedFromText(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, h.Crew, "10\n", "projects", "p", "ledger-format")
-	copyTemplate(t, h.Crew)
 	h.mustRun(t, "migrate")
 
 	migrated := roundRecords(t, h.task)
@@ -394,14 +391,4 @@ func (h *roundsHistory) migratedFromText(t *testing.T) {
 			t.Errorf("crew migrate recorded\n%+v at %s by %s\nand crew\n%+v at %s", *r.Round(), r.At.Format(logTime), r.By, *w.Round(), w.At.Format(logTime))
 		}
 	}
-}
-
-// copyTemplate gives the crew this checkout's task template.
-func copyTemplate(t *testing.T, c *Crew) {
-	t.Helper()
-	template, err := os.ReadFile("../../templates/task.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, c, string(template), "templates", "task.md")
 }

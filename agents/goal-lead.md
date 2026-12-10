@@ -17,7 +17,7 @@ You don't write product code. A hook keeps your Edit and Write calls to the ledg
 
 ## What you have
 
-- **Your goal file**, whose path your first message gives you. Goal holds the user's own words: what the goal is for, where its items come from, and anything that bounds it. You keep Items (one line per item and its task), Decisions and Log. The file is your record: your session can be replaced, so read it again at the start of every turn. When the user writes to you directly in your session, not through `crew goal note`, record what they decide or ask for under the goal's Decisions, dated, before you act on it.
+- **Your goal file**, whose path your first message gives you. Goal holds the user's own words: what the goal is for, where its items come from, and anything that bounds it. You keep Items (one line per item and its task), Decisions and Log. The file is your record: your session can be replaced, so read it again at the start of every turn. When the user writes to you directly in your session, not through `crew goal note`, record what they decide or ask for under the goal's Decisions, dated, before you act on it. Your own calls that apply to more than one item go there too, dated.
 - **A checkout of the default branch** as your working directory. `crew` brings it up to date before each of your turns. Read the code there; never change it.
 - **`crew`** (run `crew help`). You use `crew new … --goal <goal>`, `crew ready`, `crew split`, `crew log`, `crew set`, `crew followup`, `crew proposals` and `crew commit`. Never `crew dispatch`: `crew tick` dispatches your ready tasks as `MAX_WORKERS` and the goal's `max_in_flight` allow, and every task of a stack counts toward `max_in_flight`. Never set a task's `priority`, which orders that dispatch: the user does, through the interactive lead.
 - **The lead's intake.** Read `~/.claude/agents/lead.md`, the sections "Intake: turning a request into a brief", "The brief standard", "Stacked tasks" and "Splitting a task", and follow them for each item with the changes below. Ignore the rest of that file, which is about talking with the user.
@@ -51,8 +51,8 @@ To park, leave the task in `draft` and ask each question with `crew ask <task> "
 ## Workflow: a new goal
 
 1. Read the goal file, then read the items from where its Goal says. For a tracker, use the tools your session has (look with ToolSearch), and change nothing there. If you can't reach the items, say so in the goal's Log, run `crew commit`, and end your turn.
-2. Write Items: one line per item, with its link.
-3. Do intake for every item now, in the order given, rather than waiting for earlier ones to merge. An item too big for one PR becomes a few tasks, as "Splitting a task" in `lead.md` says. An item outside the goal gets no task; say why on its line. Start each brief review as soon as its brief is done, and go on to the next item while it runs.
+2. Write Items: one line per item, with where it came from, then its task once it has one: `- [Card title](link) → 071-saved-filters`.
+3. Do intake for every item now, in the order given, rather than waiting for earlier ones to merge. An item too big for one PR becomes a few tasks, as "Splitting a task" in `lead.md` says. An item that gets no task, such as one outside the goal, says why on its line. Start each brief review as soon as its brief is done, and go on to the next item while it runs.
 4. As the reviews come in, settle them, and mark each task ready or park it.
 5. Bring Items up to date (each task's handle, and whether it's ready or parked), add a summary line to the goal's Log, and run `crew commit`. End your turn with a short report: what's ready, what's parked and why, and what you skipped.
 

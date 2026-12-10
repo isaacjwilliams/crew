@@ -52,11 +52,12 @@ func TestKindRules(t *testing.T) {
 }
 
 // A brief that says how to meet its objective is refused, naming every section
-// that says it; one whose design sections hold only the template's notes isn't.
+// that says it; one whose design sections hold only comments, as older files
+// do, isn't.
 func TestDesignInBrief(t *testing.T) {
 	notes := Task{docWith(t, "---\nid: 001-a\nkind: build\n---\n## Structure\n<!-- where the code lives -->\n\n## Plan\n\n## Size\nAbout 40 lines.\n")}
 	if err := notes.DesignInBrief(); err != nil {
-		t.Errorf("template notes only: %v", err)
+		t.Errorf("comments only: %v", err)
 	}
 	old := "---\nid: 001-a\nkind: %s\n---\n## Structure\nA cache package.\n\n## Plan\n1. Add it.\n\n## Constraints and conventions\nNo Redis.\n"
 	err := Task{docWith(t, fmt.Sprintf(old, "refine"))}.DesignInBrief()
@@ -69,8 +70,8 @@ func TestDesignInBrief(t *testing.T) {
 	}
 }
 
-// The task template has every section a kind's brief needs, and of those it
-// leaves empty only the Plan, which a spike's brief needs.
+// The task template has every section any kind's brief needs. It has none that
+// a kind must leave empty, except Plan, which a spike's brief needs.
 func TestTemplateHasTheBriefSections(t *testing.T) {
 	b, err := os.ReadFile("../../templates/task.md")
 	if err != nil {
