@@ -120,6 +120,26 @@ func TestDispatchStacksATaskOnAParentThatHasHandedOver(t *testing.T) {
 	}
 }
 
+// A task further down a task's stack than its parent needs only to have handed
+// over too: the task's branch starts with its work.
+func TestDispatchNeedsOnlyTheHandOverOfATaskFurtherDownItsStack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	mid := stackedOnTask(t, f, PROpen)
+	for _, s := range []Status{Working, PROpen} {
+		if err := mid.SetStatus(s, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	top := reportTask(t, f.Crew, "p", "003-top", false, "project: p", "status: ready", "goal: 001-g", "base: agent/child", "branch: agent/top", "depends_on: 002-child 001-task")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.dispatchChecks(p, top, byHand); err != nil {
+		t.Errorf("with 001-task and 002-child handed over: %v, want it dispatched", err)
+	}
+}
+
 // dependingOnTask is stackedOnTask's pair, with the child only depending on the
 // parent, which has handed over.
 func dependingOnTask(t *testing.T, f testCrew) {

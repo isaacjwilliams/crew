@@ -613,7 +613,7 @@ This stops the worker and removes its agent-view row, ends any background proces
 
 ### Stacked tasks
 
-When one piece of work builds on another that isn't merged yet, the second task can be stacked on the first: its branch starts from the first task's branch, and its PR targets that branch, so each PR shows only its own diff. Ask the lead to stack it, or:
+When one piece of work builds on another that isn't merged yet, the second task can be stacked on the first: its branch starts from the first task's branch, and its PR targets that branch, so each PR shows only its own diff. A task needs the tasks its `depends_on` names and the one it's stacked on: it's on that one, and comes after the rest. Dispatch waits for a task it needs to merge, or, for one below it in its stack, only to hand over. Ask the lead to stack it, or:
 
 ```sh
 crew new "Season admin screens" --branch season-admin --on 044   # based on 044's branch, depends_on 044

@@ -1103,17 +1103,16 @@ func afterNote(t Task, deps []pendingDep) wording {
 
 // after names the tasks t waits on by number, with the project of one in
 // another (namedFrom), saying so when it's only the hand-over of one. It counts
-// them when there are more than a few, still naming the one to hand over, and
+// them when there are more than a few, still naming those to hand over, and
 // any abandoned one, which will never merge.
 func after(t Task, deps []pendingDep) string {
-	var all, abandoned []string
-	var handOver string // there's one at most: the stack parent's
+	var all, handOver, abandoned []string
 	for _, d := range deps {
 		n := namedFrom(t, d.Task, taskNumber(d.Task))
 		switch {
 		case d.untilHandOver:
 			n += "'s hand-over"
-			handOver = n
+			handOver = append(handOver, n)
 		case d.Status() == Abandoned:
 			abandoned = append(abandoned, n)
 			n += " (abandoned)"
@@ -1124,8 +1123,8 @@ func after(t Task, deps []pendingDep) string {
 		return "after " + strings.Join(all, ", ")
 	}
 	note := fmt.Sprintf("after %d tasks", len(deps))
-	if handOver != "" {
-		note += ", including " + handOver
+	if len(handOver) > 0 {
+		note += ", including " + strings.Join(handOver, ", ")
 	}
 	if len(abandoned) > 0 {
 		note += ", " + strings.Join(abandoned, ", ") + " abandoned"
