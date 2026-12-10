@@ -283,12 +283,11 @@ func (c *Crew) pendingDeps(idx Branches, t Task) ([]pendingDep, error) {
 	return deps, nil
 }
 
-// needs are the tasks t needs before it can be dispatched: the one it's on,
-// its stack parent once dispatch has moved it past any that merged
-// (liveParent), and those its depends_on names, in its own project or another
-// (waitedOn). It comes after the ones it isn't on. Each is listed once, the
-// parent first. A depends_on entry that doesn't name exactly one task is an
-// error.
+// needs are the tasks t needs before it can be dispatched, each once: first
+// the one it's on, its stack parent once dispatch has moved it past any that
+// merged (liveParent), then those its depends_on names, in its own project or
+// another (waitedOn). A depends_on entry that doesn't name exactly one task is
+// an error.
 func (c *Crew) needs(idx Branches, t Task) ([]Task, error) {
 	var needs []Task
 	if parent, ok := idx.liveParent(t); ok {

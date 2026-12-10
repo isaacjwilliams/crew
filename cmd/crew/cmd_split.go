@@ -143,10 +143,11 @@ func (c *Crew) splitMoves(t Task, pieces []Task) ([]move, error) {
 	return append(moves, waiters...), err
 }
 
-// pieceMoves have each piece need what t needed (needs), but for the pieces
-// themselves, whose links to each other are the lead's, and what's delivered
-// already. A piece t's needs are added to after its dispatch isn't held back
-// by them, as with crew set.
+// pieceMoves have each piece need what t needed (needs), leaving out the
+// pieces themselves, whose links to each other are the lead's, and what's
+// merged or done already. t as its own first piece has its needs already. A
+// piece already dispatched takes the needs too, but they don't hold it back:
+// a wait only holds back a dispatch, as when crew set adds one.
 func (c *Crew) pieceMoves(idx Branches, t Task, pieces []Task) ([]move, error) {
 	needs, err := c.needs(idx, t)
 	if err != nil {
@@ -171,9 +172,9 @@ func (c *Crew) pieceMoves(idx Branches, t Task, pieces []Task) ([]move, error) {
 }
 
 // waiterMoves have each other task that needed t, in any project, need every
-// piece instead, and one on t be on the last piece, which builds on all of t's
-// work. A go-ahead waiting for t waits for every piece. A finished task is
-// left as it is, since it waits on nothing.
+// piece instead (waiterNeedsMove), one on t be on the last piece, which builds
+// on all of t's work, and a go-ahead waiting for t wait for every piece
+// (goAheadMove). A finished task is left as it is, since it waits on nothing.
 func (c *Crew) waiterMoves(idx Branches, t Task, pieces []Task) ([]move, error) {
 	last := pieces[len(pieces)-1]
 	var moves []move
@@ -183,24 +184,8 @@ func (c *Crew) waiterMoves(idx Branches, t Task, pieces []Task) ([]move, error) 
 		}
 		parent, stacked := idx.parentOf(w)
 		onT := stacked && parent.Path == t.Path
-		pieceNames := namesFrom(w, pieces, Task.ID)
-		var entries []string
-		named := false
-		for _, e := range dependencyNames(w.Get("depends_on")) {
-			if f, _, _ := c.waitedOn(w, e); f == t.Path {
-				named = true
-				entries = append(entries, pieceNames...)
-			} else {
-				entries = append(entries, e)
-			}
-		}
-		if onT {
-			entries = append(entries, pieceNames...) // dependsOnMove drops repeats
-		}
-		if named || onT {
-			if m, ok := c.dependsOnMove(w, entries); ok {
-				moves = append(moves, m)
-			}
+		if m, ok := c.waiterNeedsMove(w, t, pieces, onT); ok {
+			moves = append(moves, m)
 		}
 		if onT {
 			if err := c.checkStacks(w, "base", last.Branch()); err != nil {
@@ -208,21 +193,60 @@ func (c *Crew) waiterMoves(idx Branches, t Task, pieces []Task) ([]move, error) 
 			}
 			moves = append(moves, move{w, "base", w.Base(), last.Branch()})
 		}
-		if g, _ := w.GoAhead(); g != nil && among(g.After, t.Path) {
-			after := slices.DeleteFunc(slices.Clone(g.After), func(a Task) bool { return a.Path == t.Path })
-			for _, p := range pieces {
-				if !among(after, p.Path) {
-					after = append(after, p)
-				}
-			}
-			moved, err := newGoAhead(w, after, g.Status)
-			if err != nil {
-				return nil, fail("%s's go-ahead can't wait for %s's pieces: %v", namedFrom(t, w, w.ID()), t.ID(), err)
-			}
-			moves = append(moves, move{w, "go_ahead", w.Get("go_ahead"), moved.String()})
+		m, ok, err := goAheadMove(w, t, pieces)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			moves = append(moves, m)
 		}
 	}
 	return moves, nil
+}
+
+// waiterNeedsMove has w's depends_on name every piece where it named t. A task
+// on t needs the pieces even when its depends_on doesn't name t, since its
+// stack parent is one of its needs. A task that didn't need t is left as it
+// is.
+func (c *Crew) waiterNeedsMove(w, t Task, pieces []Task, onT bool) (move, bool) {
+	pieceNames := namesFrom(w, pieces, Task.ID)
+	var entries []string
+	named := false
+	for _, e := range dependencyNames(w.Get("depends_on")) {
+		if f, _, _ := c.waitedOn(w, e); f == t.Path {
+			named = true
+			entries = append(entries, pieceNames...)
+		} else {
+			entries = append(entries, e)
+		}
+	}
+	if !named && !onT {
+		return move{}, false
+	}
+	if onT {
+		entries = append(entries, pieceNames...) // dependsOnMove drops repeats
+	}
+	return c.dependsOnMove(w, entries)
+}
+
+// goAheadMove has w's go-ahead, when it waits for t, wait for every piece in
+// its place.
+func goAheadMove(w, t Task, pieces []Task) (move, bool, error) {
+	g, _ := w.GoAhead()
+	if g == nil || !among(g.After, t.Path) {
+		return move{}, false, nil
+	}
+	after := slices.DeleteFunc(slices.Clone(g.After), func(a Task) bool { return a.Path == t.Path })
+	for _, p := range pieces {
+		if !among(after, p.Path) {
+			after = append(after, p)
+		}
+	}
+	moved, err := newGoAhead(w, after, g.Status)
+	if err != nil {
+		return move{}, false, fail("%s's go-ahead can't wait for %s's pieces: %v", namedFrom(t, w, w.ID()), t.ID(), err)
+	}
+	return move{w, "go_ahead", w.Get("go_ahead"), moved.String()}, true, nil
 }
 
 // dependsOnMove is the move that gives t's depends_on these entries, each task
