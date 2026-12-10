@@ -858,6 +858,11 @@ var (
 // view once it has started. Both refresh the project's MCP config first
 // (refreshMCPConfig), and close the recorded session's process (closeSession).
 func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bool) (launch, error) {
+	// A clean restack works in the worktree, and pushes, without the ledger
+	// lock. A session started meanwhile would work on a detached HEAD.
+	if d.restacking() {
+		return launch{}, fail("crew is making %s's restack, or was stopped in it, so it started no session; crew tick tries again once the restack is through", d.ID())
+	}
 	mcp, err := c.refreshMCPConfig(start.p)
 	if err != nil {
 		return launch{}, err

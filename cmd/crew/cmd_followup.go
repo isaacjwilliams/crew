@@ -356,7 +356,7 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   130,
-		usage:   `crew restack TASK [--again]`,
+		usage:   `crew restack TASK [--again | --tick]`,
 		text: `Rebase a stacked task after its parent moved or
 merged (bottom of the stack first), push it, and point
 its PR at its base, with no session; a fresh worker on
@@ -365,13 +365,14 @@ a merge commit's change the rebase would drop,
 uncommitted changes, a worktree off its branch, branches
 that disagree); only for a pr-open task; --again sends a
 rebase, or makes a retarget, crew has already sent or
-made`,
+made; --tick is crew tick's own: it only finishes a
+restack crew was stopped in`,
 	})
 }
 
-// crew restack TASK [--again]: rebases a task's branch after its parent moved
-// or merged, or points its PR at the task's base when GitHub has it targeting
-// another branch, or both. crew does a rebase itself when nothing needs
+// crew restack TASK [--again | --tick]: rebases a task's branch after its
+// parent moved or merged, or points its PR at the task's base when GitHub has
+// it targeting another branch, or both. crew does a rebase itself when nothing needs
 // judgment (cleanRestack), and otherwise has a fresh worker (startRestack) do
 // the rebase, the push and any retarget. Either records a new base only once
 // the push has succeeded, so a failed restack still shows as one that's needed.
@@ -382,20 +383,30 @@ made`,
 //
 // A restack waits until the task is pr-open, as crew tick's does. Before its
 // first hand-over, the task's own worker moves it (refuseOffBase).
+//
+// One crew restack of a task runs at a time, holding the task's restack lock,
+// since a clean restack lets go of the ledger lock while it pushes. Each first
+// finishes a restack crew was stopped in (finishCutShort). With --tick, that's
+// all it does: crew tick runs it for every task in flight with an open
+// restack, paused or not, whether its worker is busy or not, and whether or
+// not a restack is still due.
 func cmdRestack(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
 	}
-	arg, again := "", false
+	arg, again, tick := "", false, false
 	for _, a := range args {
-		if a == "--again" {
+		switch a {
+		case "--again":
 			again = true
-		} else {
+		case "--tick":
+			tick = true
+		default:
 			arg = a
 		}
 	}
-	if arg == "" {
-		return usage("crew restack TASK [--again]")
+	if arg == "" || again && tick {
+		return usage("crew restack TASK [--again | --tick]")
 	}
 	t, err := c.resolveTask(arg)
 	if err != nil {
@@ -412,6 +423,25 @@ func cmdRestack(c *Crew, args []string) error {
 	// Refuse a task there's nothing to send for before making its worktree.
 	if st := t.Status(); st.Finished() {
 		return fail("%s is %s; not restacking it", t.ID(), st)
+	}
+	held, err := c.restackLock(p, t)
+	if err != nil {
+		return err
+	}
+	defer held.Close()
+	// Records crew can't read hold no restack it could finish, and a clean
+	// restack can't start one in them either (cleanRestack).
+	records, _ := t.Records()
+	if push, open := openRestack(records); open {
+		if err := c.finishCutShort(p, t, push.Record); err != nil {
+			return err
+		}
+		// It returns holding the ledger lock. What follows takes it once it
+		// has made the worktree, which runs without it.
+		c.unlock()
+	}
+	if tick {
+		return nil
 	}
 	parent, stacked := idx.parentOf(t)
 	if !stacked && !idx.prOffBase(t) {
@@ -434,12 +464,9 @@ func cmdRestack(c *Crew, args []string) error {
 	}
 	// On a machine the task moved to, its branch may be on origin only, and
 	// its worktree missing: make it, so crew can tell whether the branch is on
-	// its base. A worktree that's here already is left as it is for now, since
-	// a retarget goes ahead while its worker is busy in it.
-	if wt := p.taskWorktree(t); t.Worktree() != wt || !isDir(wt) {
-		if _, err := c.ensureWorktree(p, t); err != nil {
-			return err
-		}
+	// its base. A retarget goes ahead while the worker is busy in one that's here.
+	if err := c.makeMissingWorktree(p, t); err != nil {
+		return err
 	}
 	if !gitOK(repo, "fetch", "--quiet", "origin") {
 		warn("git fetch failed; using local refs")

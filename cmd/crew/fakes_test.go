@@ -233,6 +233,10 @@ type fakes struct {
 	// onSleep, when a test sets it, runs each time crew waits, once the wait is
 	// counted: a test can act there while crew waits.
 	onSleep func(d time.Duration)
+	// onRun, when a test sets it, runs before each command is answered, with
+	// the fakes unlocked: a test can hold a command there, as a slow network
+	// would, while crew and other commands go on.
+	onRun func(args []string)
 }
 
 // newFakes are fakes that fail t, once it ends, if crew ran a command line
@@ -249,6 +253,12 @@ func newFakes(t *testing.T) *fakes {
 }
 
 func (f *fakes) run(cmd *exec.Cmd) error {
+	f.mu.Lock()
+	onRun := f.onRun
+	f.mu.Unlock()
+	if onRun != nil {
+		onRun(cmd.Args)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ran = append(f.ran, strings.Join(cmd.Args, " "))

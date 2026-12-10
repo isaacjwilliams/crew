@@ -36,3 +36,33 @@ func TestCleanupLeavesTheWorktreeWhileClaudeCantListTheSessions(t *testing.T) {
 		})
 	}
 }
+
+// A clean restack works in the worktree without the ledger lock, so while
+// crew restacks a task, cleanup leaves its worktree, saying why.
+func TestCleanupLeavesTheWorktreeWhileCrewRestacksTheTask(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "status: merged")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.restackLock(p, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	said := watchTerminal(t)
+	err = cmdCleanup(f.Crew, []string{testTask})
+	out := said()
+	var stays *exitError
+	if !errors.As(err, &stays) || stays.code != exitNotYet {
+		t.Errorf("cleanup = %v, want it to exit %d", err, exitNotYet)
+	}
+	if want := "crew: 001-task: worktree stays: crew is restacking 001-task already\n"; out != want {
+		t.Errorf("cleanup said %q, want %q", out, want)
+	}
+	if !isDir(f.worktree()) {
+		t.Error("cleanup removed the worktree")
+	}
+}

@@ -60,8 +60,10 @@ func TestForcePushWithoutASHAPushesANewBranch(t *testing.T) {
 }
 
 // forcePush moves origin's branch to the commit it's given, which needn't be
-// the branch here.
-func TestForcePushPushesTheCommitItsGiven(t *testing.T) {
+// the branch here. It pushes the branch it's given, from the worktree it's
+// given, whatever the task file says by then: a clean restack reads them
+// under the ledger lock and pushes without it.
+func TestForcePushPushesWhatItsGiven(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
 	wt := gitRepo{t, f.worktree()}
@@ -73,8 +75,14 @@ func TestForcePushPushesTheCommitItsGiven(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := task.Set("branch", "agent/other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Set("worktree", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
 
-	if err := f.forcePush(p, task, rebased, seen); err != nil {
+	if err := f.forcePush(p, task, wt.repo, testBranch, rebased, seen); err != nil {
 		t.Fatalf("a push of a commit off the branch: %v", err)
 	}
 	if got := gitOut(t, f.origin, "rev-parse", testBranch); got != rebased {
