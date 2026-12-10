@@ -2,7 +2,13 @@ package main
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // When claude agents can't list the sessions, crew can't tell whether the
@@ -64,5 +70,294 @@ func TestCleanupLeavesTheWorktreeWhileAnotherCrewCommandWorksInIt(t *testing.T) 
 	}
 	if !isDir(f.worktree()) {
 		t.Error("cleanup removed the worktree")
+	}
+}
+
+// cleanupWith runs crew cleanup with args, and gives back what it said and
+// whether it left a task's worktree (exitNotYet).
+func (f testCrew) cleanupWith(t *testing.T, args ...string) (out string, stays bool) {
+	t.Helper()
+	said := watchTerminal(t)
+	err := cmdCleanup(f.Crew, args)
+	out = said()
+	var exit *exitError
+	if err != nil && !(errors.As(err, &exit) && exit.code == exitNotYet) {
+		t.Fatalf("cleanup: %v\n%s", err, out)
+	}
+	return out, err != nil
+}
+
+// cleanupWait is one of the waits in crew cleanup: hold has cleanup run
+// meanwhile, once, while it waits there on the task whose worktree is at dir,
+// and gives back a func, for once cleanup has ended, that waits for meanwhile.
+type cleanupWait struct {
+	name string
+	tool string // WORKTREE_TOOL
+	hold func(t *testing.T, f testCrew, dir string, meanwhile func()) (joined func())
+}
+
+// cleanupWaits are the waits crew cleanup makes without the ledger lock: on
+// the worker's session, on the processes left in the worktree, and on the
+// worktree tool's hooks.
+var cleanupWaits = []cleanupWait{
+	{"while claude stops the worker", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
+		f.workers("working", true)
+		f.whileRuns([]string{"claude", "stop"}, meanwhile)
+		return func() {}
+	}},
+	{"while a process in the worktree ignores TERM", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
+		grace := termGrace
+		termGrace = 2 * time.Second
+		t.Cleanup(func() { termGrace = grace })
+		termed, exited := ignoresTerm(t, dir)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for deadline := time.Now().Add(10 * time.Second); !termed(); time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Error("cleanup never sent the process TERM")
+					return
+				}
+			}
+			meanwhile()
+			select {
+			case <-exited:
+				t.Error("cleanup stopped waiting for the process before the other command was done")
+			default:
+			}
+		}()
+		return func() { <-done }
+	}},
+	{"while the worktree tool's hooks run", "worktrunk", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
+		f.whileRuns([]string{"wt", "-C", f.repo, "remove"}, meanwhile)
+		return func() {}
+	}},
+}
+
+// ignoresTerm starts a process in dir that ignores TERM, as a dev server may.
+// termed says whether it has been sent TERM, and exited is closed once it
+// has exited.
+func ignoresTerm(t *testing.T, dir string) (termed func() bool, exited <-chan struct{}) {
+	t.Helper()
+	mark := filepath.Join(t.TempDir(), "termed")
+	p := exec.Command("/bin/sh", "-c", `trap ': >"`+mark+`"' TERM; while :; do /bin/sleep 0.05; done`)
+	p.Dir = dir
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { p.Wait(); close(done) }()
+	t.Cleanup(func() { p.Process.Kill(); <-done })
+	return func() bool { return isFile(mark) }, done
+}
+
+// While crew cleanup waits on the worker's session, the processes left in the
+// worktree or the worktree tool's hooks, another crew command takes the ledger
+// lock at once, and what it writes stays.
+func TestNoCrewCommandWaitsOnWhatCleanupWaitsOn(t *testing.T) {
+	wontStop := cleanupWait{"while the worker won't stop", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
+		f.workers("working", true)
+		f.fakes.claude.Jobs[0].Stuck = true
+		var once sync.Once
+		f.fakes.onSleep = func(time.Duration) { once.Do(meanwhile) }
+		return func() {}
+	}}
+	for _, w := range append(cleanupWaits, wontStop) {
+		t.Run(w.name, func(t *testing.T) {
+			f := newTestCrew(t, w.tool)
+			task := f.task(t, "status: merged")
+			var landed func()
+			joined := w.hold(t, f, f.worktree(), func() { landed = f.logMeanwhile(t, task) })
+			f.cleanupWith(t, testTask)
+			joined()
+			if landed == nil {
+				t.Fatal("cleanup never waited")
+			}
+			landed()
+		})
+	}
+}
+
+// crew cleanup --merged takes the ledger lock for each task only to record
+// what it did: while it waits on a later task, another crew command takes the
+// lock at once.
+func TestCleanupMergedLetsGoOfTheLedgerLockBetweenTasks(t *testing.T) {
+	f := newTestCrew(t, "git")
+	first := f.task(t, "status: merged")
+	other := filepath.Join(f.work, "p", "002-other")
+	runIn(t, f.repo, "git", "worktree", "add", "-q", "-b", "agent/other", other, "main")
+	reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: merged", "base: main", "branch: agent/other",
+		"worktree: "+other, "worker_job: w2", "worker_session: w2-session")
+	f.fakes.claude.Jobs = []fakeJob{{ID: "w2", State: "working", Status: "busy", SessionID: "w2-session", Open: true}}
+	var landed func()
+	f.whileRuns([]string{"claude", "stop", "w2"}, func() { landed = f.logMeanwhile(t, first) })
+
+	f.cleanupWith(t, "--merged", "--project", "p")
+	if landed == nil {
+		t.Fatal("cleanup --merged never stopped the second task's worker")
+	}
+	landed()
+}
+
+// crew cleanup reads the task again after each wait. A task set back while
+// the worker stops keeps its worktree; one set back later loses its clean
+// worktree but keeps its branch, and its record shows its status after the
+// wait. A task abandoned meanwhile is cleaned up as abandoned. A worktree made
+// again meanwhile stays, and the task isn't recorded as cleaned up.
+func TestCleanupActsOnTheTaskAsItIsAfterEachWait(t *testing.T) {
+	stopping, terming, hooks := cleanupWaits[0], cleanupWaits[1], cleanupWaits[2]
+	setBack := func(t *testing.T, f testCrew, task Task) {
+		if err := task.SetStatus(PROpen, "test"); err != nil {
+			t.Error(err)
+		}
+	}
+	abandon := func(t *testing.T, f testCrew, task Task) {
+		if err := task.SetStatus(Abandoned, "test"); err != nil {
+			t.Error(err)
+		}
+	}
+	makeAgain := func(t *testing.T, f testCrew, task Task) {
+		if err := os.MkdirAll(f.worktree(), 0o755); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, c := range []struct {
+		name      string
+		wait      cleanupWait
+		meanwhile func(t *testing.T, f testCrew, task Task)
+		stays     string // what cleanup says of the worktree it leaves, with %s for the task's own path
+		removed   bool   // the recorded worktree is gone
+		cleanedUp string // the status the task's Log says it was cleaned up in, or "" when it records its worktree still
+	}{
+		{name: "set back", wait: stopping, meanwhile: setBack, stays: "it is 'pr-open' (crew cleanup --force removes it)"},
+		{name: "set back", wait: terming, meanwhile: setBack, removed: true, cleanedUp: "pr-open"},
+		{name: "set back", wait: hooks, meanwhile: setBack, removed: true, cleanedUp: "pr-open"},
+		{name: "abandoned", wait: stopping, meanwhile: abandon, removed: true, cleanedUp: "abandoned"},
+		{name: "abandoned", wait: terming, meanwhile: abandon, removed: true, cleanedUp: "abandoned"},
+		{name: "abandoned", wait: hooks, meanwhile: abandon, removed: true, cleanedUp: "abandoned"},
+		{name: "made again", wait: terming, meanwhile: makeAgain, stays: "%s was made again while crew removed it", removed: true},
+		{name: "made again", wait: hooks, meanwhile: makeAgain, stays: "%s was made again while crew removed it", removed: true},
+	} {
+		t.Run(c.name+" "+c.wait.name, func(t *testing.T) {
+			f := newTestCrew(t, c.wait.tool)
+			task := f.task(t, "status: merged")
+			// Recorded at another machine's path, which is here too, so crew
+			// removes that one, and the task's own path is free meanwhile.
+			recorded := filepath.Join(t.TempDir(), testTask)
+			g := gitRepo{t, f.repo}
+			g.git("worktree", "remove", f.worktree())
+			g.git("worktree", "add", "-q", recorded, testBranch)
+			if err := task.Set("worktree", recorded); err != nil {
+				t.Fatal(err)
+			}
+			joined := c.wait.hold(t, f, recorded, func() { c.meanwhile(t, f, task) })
+
+			out, stays := f.cleanupWith(t, testTask)
+			joined()
+			if want := "crew: 001-task: worktree stays: " + strings.ReplaceAll(c.stays, "%s", f.worktree()) + "\n"; stays != (c.stays != "") || stays && !strings.HasSuffix(out, want) {
+				t.Errorf("cleanup said %q, want it to leave the worktree: %v, saying %q", out, c.stays != "", want)
+			}
+			if gone := !isDir(recorded); gone != c.removed {
+				t.Errorf("cleanup removed the worktree: %v, want %v", gone, c.removed)
+			}
+			if !gitOK(f.repo, "show-ref", "--verify", "--quiet", "refs/heads/"+testBranch) {
+				t.Error("cleanup deleted the branch of a task it read as merged before it waited")
+			}
+			cleanedUp := ""
+			if task.Worktree() == "" {
+				cleanedUp = "worktree cleared, Log ending " + lastLog(task)
+			}
+			if want := "worktree cleared, Log ending cleaned up worktree (" + c.cleanedUp + ")"; c.cleanedUp == "" && cleanedUp != "" || c.cleanedUp != "" && cleanedUp != want {
+				t.Errorf("the task records worktree %q, its Log ending %q; want it cleaned up in status %q", task.Worktree(), lastLog(task), c.cleanedUp)
+			}
+		})
+	}
+}
+
+// No session crew starts or resumes for a task while crew cleanup waits runs
+// in the worktree cleanup removes, and cleanup stops none: dispatch and
+// followup are held back until cleanup is done.
+func TestNoSessionStartsInTheWorktreeCleanupRemoves(t *testing.T) {
+	launches := []struct {
+		name   string
+		launch func(c *Crew, task Task) error
+	}{
+		{"crew dispatch", func(c *Crew, task Task) error {
+			return cmdDispatch(c, []string{"--force", testTask})
+		}},
+		{"a followup that resumes the worker", func(c *Crew, task Task) error {
+			_, err := c.followup(task, "crew followup", followupWith{note: "Carry on."})
+			return err
+		}},
+		{"a followup that starts a fresh worker", func(c *Crew, task Task) error {
+			_, err := c.followup(task, "crew followup", followupWith{fresh: true, note: "Carry on."})
+			return err
+		}},
+	}
+	for _, w := range cleanupWaits {
+		for _, l := range launches {
+			t.Run(l.name+" "+w.name, func(t *testing.T) {
+				f := newTestCrew(t, w.tool)
+				task := f.task(t, "status: merged")
+				// A process stands in for each session claude starts, in the
+				// directory it runs in.
+				type standIn struct {
+					dir    string
+					exited chan struct{}
+				}
+				var standIns []standIn
+				f.fakes.claude.StandIn = func(dir string) {
+					p := exec.Command("/bin/sleep", "60")
+					p.Dir = dir
+					if err := p.Start(); err != nil {
+						t.Error(err)
+						return
+					}
+					s := standIn{dir, make(chan struct{})}
+					go func() { p.Wait(); close(s.exited) }()
+					t.Cleanup(func() { p.Process.Kill(); <-s.exited })
+					standIns = append(standIns, s)
+				}
+				var launched error
+				joined := w.hold(t, f, f.worktree(), func() {
+					// Set back, with its worker idle, so only cleanup holds the launch back.
+					if err := task.SetStatus(PROpen, "test"); err != nil {
+						t.Error(err)
+					}
+					f.fakes.change(func() {
+						if j := f.fakes.claude.job("w1"); j != nil {
+							j.State, j.Status, j.Open = "idle", "", false
+						}
+					})
+					other := f.another()
+					launched = l.launch(other, task)
+					other.unlock()
+				})
+
+				f.cleanupWith(t, testTask)
+				joined()
+				var held *exitError
+				if want := "another crew command is working in 001-task's worktree"; !errors.As(launched, &held) || held.code != exitNotYet || launched.Error() != want {
+					t.Errorf("%s while cleanup waited = %v, want it held back, saying %q", l.name, launched, want)
+				}
+				for _, s := range standIns {
+					select {
+					case <-s.exited:
+						t.Errorf("cleanup ended the session started in %s while it waited", s.dir)
+					default:
+						if !isDir(s.dir) {
+							t.Errorf("cleanup removed %s, where a session started while it waited runs", s.dir)
+						}
+					}
+				}
+				f.fakes.mu.Lock()
+				defer f.fakes.mu.Unlock()
+				for _, ran := range f.fakes.ran {
+					if job, ok := strings.CutPrefix(ran, "claude stop "); ok && job != "w1" {
+						t.Errorf("cleanup stopped job %s, which wasn't on record when it began", job)
+					}
+				}
+			})
+		}
 	}
 }
