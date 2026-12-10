@@ -9,7 +9,8 @@ import (
 )
 
 // The summary call gives Haiku the command to word and nothing to act on it
-// with: no tools, built-in or MCP, no saved session, and no repo around it.
+// with: no tools, built-in or MCP, no saved session, none of the user's
+// customizations, and no repo around it.
 func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 	c := statusLedger(t)
 	f := fakesOf(c)
@@ -17,7 +18,7 @@ func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 	if got := c.commandSummary(context.Background(), "bin/rails server"); got != "runs the Rails server" {
 		t.Errorf("summary = %q, want %q", got, "runs the Rails server")
 	}
-	want := []string{"-p", "--model", "haiku", "--tools", "", "--disallowedTools", "mcp__*",
+	want := []string{"-p", "--model", "haiku", "--safe-mode", "--tools", "", "--disallowedTools", "mcp__*",
 		"--strict-mcp-config", "--no-session-persistence", summaryPrompt("bin/rails server")}
 	if len(f.claude.Prints) != 1 || !slices.Equal(f.claude.Prints[0], want) {
 		t.Fatalf("the summary ran claude %q, want once with %q", f.claude.Prints, want)
