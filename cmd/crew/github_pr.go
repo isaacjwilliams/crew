@@ -65,7 +65,7 @@ func (p *Project) readPR(url string) (gitHubPR, error) {
 }
 
 // editPRBody makes body the body of the PR at url. crew writes a PR's body
-// only at a hand-over, whole, and never reads one back (writePRBody).
+// only at a hand-over, whole, and never reads one back (prBodyEdit).
 func (p *Project) editPRBody(url, body string) error {
 	cmd := p.gh("pr", "edit", url, "--body-file", "-")
 	cmd.Stdin = strings.NewReader(body)
