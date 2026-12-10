@@ -662,18 +662,47 @@ func (m *liveStatus) strip() []string {
 func (m *liveStatus) stripRoom() int { return m.spareRows() - len(m.saying()) }
 
 // stripWords are the strip's lines for the cursor's line: each value the line
-// cuts short, in full, then the line's notes as the plain text has them.
-// They're wrapped a cell short of the screen, so … fits after any of them. A
-// line with neither gets one empty line.
+// cuts short, in full, then the line's notes, wrapped together; then a line
+// for each piece of background work it waits on, cut short however long its
+// words. They fit a cell short of the screen, so … fits after any of them. A
+// line with none of these gets one empty line.
 func (m *liveStatus) stripWords() []string {
 	var words []string
+	var background []backgroundPiece
 	if l, ok := m.current(); ok {
 		words = m.cuts(l)
 		if l.hasFields() && l.fields[notesField].text != "" {
 			words = append(words, l.fields[notesField].text)
 		}
+		background = l.background
 	}
-	return strings.Split(lipgloss.Wrap(strings.Join(words, "  "), max(1, m.width-1), ""), "\n")
+	width := max(1, m.width-1)
+	var lines []string
+	if len(words) > 0 || len(background) == 0 {
+		lines = strings.Split(lipgloss.Wrap(strings.Join(words, "  "), width, ""), "\n")
+	}
+	for _, p := range background {
+		lines = append(lines, cutWithEllipsis(backgroundNote(headline(p.label())), width))
+	}
+	return lines
+}
+
+// headline is the first line of s that has words on it, as oneLine words it,
+// and … after it when more lines with words follow.
+func headline(s string) string {
+	var lines []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = oneLine(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	switch len(lines) {
+	case 0:
+		return ""
+	case 1:
+		return lines[0]
+	}
+	return lines[0] + " …"
 }
 
 // wordsTop is how many lines of the strip's words are above the strip: as many

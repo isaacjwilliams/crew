@@ -123,11 +123,16 @@ type statusLine struct {
 	// fields are a task's or a goal's values, one for each of columns, in
 	// order; nil for any other line.
 	fields []wording
-	kids   []statusLine
-	folded bool // the text shows only this line, which counts its kids
-	kind   lineKind
-	asks   ask   // what the line itself asks of the user, which the live view marks
-	task   *Task // the task the line is about; nil on every other line
+	// background is the background work a task's worker or a goal's lead
+	// waits on. The plain text names each piece in full in the line's notes,
+	// after the rest (asPrinted); the live view's strip words each on a line
+	// of its own (stripWords).
+	background []backgroundPiece
+	kids       []statusLine
+	folded     bool // the text shows only this line, which counts its kids
+	kind       lineKind
+	asks       ask   // what the line itself asks of the user, which the live view marks
+	task       *Task // the task the line is about; nil on every other line
 }
 
 // lineKind is what a status line is. The live view gives each kind a look of
@@ -162,12 +167,17 @@ func (l statusLine) hasRows() bool {
 }
 
 // asPrinted is lines as the plain text prints them: each folded line without
-// its kids, so it neither prints nor measures them.
+// its kids, so it neither prints nor measures them, and each line's notes
+// naming its background work last.
 func asPrinted(lines []statusLine) []statusLine {
 	var out []statusLine
 	for _, l := range lines {
 		if l.folded {
 			l.kids = nil
+		}
+		if len(l.background) > 0 {
+			l.fields = slices.Clone(l.fields)
+			l.fields[notesField] = joinNotes(append([]wording{l.fields[notesField]}, backgroundNotes(l.background)...))
 		}
 		l.kids = asPrinted(l.kids)
 		out = append(out, l)
@@ -384,7 +394,7 @@ func toReadLine(done []Task, project string) string {
 
 // goalLines is a goal's line, with its groups of tasks under it.
 func goalLines(g goalReport) statusLine {
-	l := statusLine{key: "goal " + g.Goal.Path, head: "goal " + g.Goal.ID(), fields: goalFields(g), kind: lineGoal}
+	l := statusLine{key: "goal " + g.Goal.Path, head: "goal " + g.Goal.ID(), fields: goalFields(g), background: g.Lead.Background.running, kind: lineGoal}
 	for _, group := range g.Groups {
 		l.kids = append(l.kids, groupLines(l.key, group))
 	}
@@ -392,8 +402,8 @@ func goalLines(g goalReport) statusLine {
 }
 
 // goalFields are what a goal's line says after its ID: its status, its lead's
-// state under worker, and in its notes how many of its tasks have merged, how
-// many are in flight, and what its lead waits on in the background.
+// state under worker, and in its notes how many of its tasks have merged and
+// how many are in flight.
 func goalFields(g goalReport) []wording {
 	progress := fmt.Sprintf("%d of %d task(s) merged, %s in flight", g.Merged, g.Total, slotsText(g.InFlight, g.CapErr))
 	notes := []wording{stripOnly(progress)}
@@ -403,20 +413,21 @@ func goalFields(g goalReport) []wording {
 	case g.InFlight.full():
 		notes[0] = standing(progress+": full", goalFullSign)
 	}
-	notes = append(notes, backgroundNotes(g.Lead.Background.running)...)
 	return []wording{statusField: same(g.Goal.Get("status")), workerField: shortened(g.Lead.stateText()), notesField: joinNotes(notes)}
 }
 
 // backgroundNotes name each piece of background work a turn waits on, in
-// full: its worker column only counts them. The live view leaves them to the
-// strip.
+// full: its worker column only counts them.
 func backgroundNotes(pieces []backgroundPiece) []wording {
 	var notes []wording
 	for _, p := range pieces {
-		notes = append(notes, stripOnly("in the background: "+p.label()))
+		notes = append(notes, stripOnly(backgroundNote(p.label())))
 	}
 	return notes
 }
+
+// backgroundNote is a note on a piece of background work, by its words.
+func backgroundNote(words string) string { return "in the background: " + words }
 
 // slotsText is "used/limit", with ? for a limit set to something that isn't a
 // whole number.
@@ -510,7 +521,8 @@ func noNumber(taskRow) string { return "" }
 // rowLines is a task's line, with the tasks stacked on it under it. before is
 // what goes before its ID: its group's number column, or └ for a stacked task.
 func rowLines(r taskRow, before string) statusLine {
-	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), kind: lineTask, asks: r.asks(), task: &r.Task}
+	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), background: r.Worker.Background.running,
+		kind: lineTask, asks: r.asks(), task: &r.Task}
 	for _, k := range r.Kids {
 		l.kids = append(l.kids, rowLines(k, "└ "))
 	}
@@ -519,8 +531,7 @@ func rowLines(r taskRow, before string) statusLine {
 
 // rowFields are what a task's row says after its ID: its status, its worker's
 // state, its PR (in the live view with its marks), the model and effort it runs
-// with, and in its notes its merge check, the rest, and what its worker waits on
-// in the background.
+// with, and in its notes its merge check and the rest.
 func rowFields(r taskRow) []wording {
 	var pr wording
 	if r.Task.PR() != "" {
@@ -531,7 +542,7 @@ func rowFields(r taskRow) []wording {
 	if r.Merge != nil {
 		notes = []wording{r.Merge.wording()}
 	}
-	notes = slices.Concat(notes, r.Notes, backgroundNotes(r.Worker.Background.running))
+	notes = append(notes, r.Notes...)
 	return []wording{
 		statusField: shortened(string(r.Task.Status())),
 		workerField: shortened(r.Worker.stateText()),

@@ -545,9 +545,15 @@ func rowText(t *testing.T, r statusReport, id string) string {
 // waitingReport is fullStatusLedger's report with 001-in-flight's worker and
 // the goal's lead each idle while the background commands run.
 func waitingReport(t *testing.T, commands ...string) statusReport {
+	return waitingOn(t, commandsOnly(commands...)...)
+}
+
+// waitingOn is fullStatusLedger's report with 001-in-flight's worker and the
+// goal's lead each idle while the pieces of background work run.
+func waitingOn(t *testing.T, pieces ...backgroundPiece) statusReport {
 	r := readReport(fullStatusLedger(t), "p")
 	g := &r.Projects[slices.IndexFunc(r.Projects, func(p projectReport) bool { return p.Name == "p" })].Goals[0]
-	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: commandsOnly(commands...)}}
+	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: pieces}}
 	g.Lead, g.Groups[0].Rows[0].Worker = waits, waits
 	return r
 }

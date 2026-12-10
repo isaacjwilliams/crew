@@ -1426,17 +1426,13 @@ func readsAs(cell, value string) bool {
 // A worker or goal lead waiting on background work takes one line in the
 // worker column, at every width the report is in columns, however long the
 // work's labels: the column says how many, as the plain text does, and the
-// strip names each in full when the cursor is on its row.
+// strip names each on a line of its own when the cursor is on its row.
 func TestLiveStatusKeepsABackgroundWaitOnOneLine(t *testing.T) {
 	for _, commands := range [][]string{{longCommand}, {longCommand, longCommand + " --verbose", "bin/rails server"}} {
 		r := waitingReport(t, commands...)
 		m := liveOn(r)
 		openAll(m)
 		worker := plural(len(commands), "bg task")
-		var named []string
-		for _, c := range commands {
-			named = append(named, "in the background: "+c)
-		}
 		inColumns := 0
 		for width := 60; width <= 240; width += 5 {
 			m.Update(tea.WindowSizeMsg{Width: width, Height: 400})
@@ -1453,9 +1449,11 @@ func TestLiveStatusKeepsABackgroundWaitOnOneLine(t *testing.T) {
 				if got := cellsOf(m.table, l.drawn)[workerField+1]; got != "idle, "+worker {
 					t.Errorf("at width %d, %s's worker column reads %q over its lines, want %q", width, id, got, "idle, "+worker)
 				}
-				// The strip cuts a word wider than the screen, so compare without spaces.
-				if strip := stripSays(m); !strings.HasSuffix(squeezed(strip), squeezed(strings.Join(named, ""))) {
-					t.Errorf("at width %d, on %s the strip says %q, want it to end naming %q", width, id, strip, named)
+				strip := stripOn(m)
+				for i, c := range commands {
+					if got := words(strip[len(strip)-len(commands)+i]); !readsAs(got, backgroundNote(c)) {
+						t.Errorf("at width %d, on %s the strip's line for %.30q says %q", width, id, c, got)
+					}
 				}
 			}
 		}
@@ -1464,6 +1462,51 @@ func TestLiveStatusKeepsABackgroundWaitOnOneLine(t *testing.T) {
 		}
 		if text := plainText(r); !strings.Contains(text, " idle, "+worker+" ") {
 			t.Errorf("the plain text doesn't say %q:\n%s", "idle, "+worker, text)
+		}
+	}
+}
+
+// heredocCommand is a background command as a worker might run one to write a
+// file: about 1,100 characters over many lines, with no description.
+var heredocCommand = "cat > tmp/notes.md <<'EOF'\n" + strings.Repeat("A line of the notes the worker writes, long enough to wrap twice.\n", 16) + "EOF"
+
+// Each piece of background work takes one line of the strip, however long its
+// words and however many lines they span, so the report shows the same rows as
+// it does for a short piece, and the strip differs only on the piece's line.
+func TestLiveStatusGivesEachPieceOfBackgroundWorkOneLineOfTheStrip(t *testing.T) {
+	short := backgroundPiece{command: "bin/rails server"}
+	for _, c := range []struct {
+		name  string
+		piece backgroundPiece
+		reads string
+	}{
+		{"a command over many lines", backgroundPiece{command: heredocCommand}, "cat > tmp/notes.md <<'EOF' …"},
+		{"a long command", backgroundPiece{command: longCommand}, longCommand},
+		{"a long description", backgroundPiece{description: strings.Repeat("Run every suite again, slowly ", 12), command: "bin/test"},
+			strings.Repeat("Run every suite again, slowly ", 12)},
+	} {
+		for _, width := range []int{60, 100, 160} {
+			on := func(p backgroundPiece) []string {
+				m := liveOn(waitingOn(t, p))
+				openAll(m)
+				m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
+				goTo(t, m, "001-in-flight")
+				return screen(m)
+			}
+			got, want := on(c.piece), on(short)
+			if len(got) != len(want) {
+				t.Fatalf("%s, at width %d: the screen has %d lines, want %d as for a short piece", c.name, width, len(got), len(want))
+			}
+			var differ []int
+			for i := range got {
+				if got[i] != want[i] {
+					differ = append(differ, i)
+				}
+			}
+			if len(differ) != 1 || !readsAs(words(got[differ[0]]), backgroundNote(c.reads)) {
+				t.Errorf("%s, at width %d: the screen differs from a short piece's on lines %v, want only the piece's, reading %.60q:\n%s",
+					c.name, width, differ, backgroundNote(c.reads), strings.Join(got, "\n"))
+			}
 		}
 	}
 }
@@ -1672,11 +1715,11 @@ func TestLiveStatusHighlightsTheCursorsRowAcrossTheScreen(t *testing.T) {
 // stripSays is what the strip says, its lines joined.
 func stripSays(m *liveStatus) string { return words(strings.Join(stripOn(m), " ")) }
 
-// notesOf is what the cursor's line's notes say in the plain text, or nothing
-// for a line without notes.
+// notesOf is what the cursor's line's notes say in the plain text, its
+// background work included, or nothing for a line without notes.
 func notesOf(m *liveStatus) string {
 	if l := m.shown[m.cursor]; l.hasFields() {
-		return words(l.fields[notesField].text)
+		return words(asPrinted([]statusLine{l.statusLine})[0].fields[notesField].text)
 	}
 	return ""
 }
