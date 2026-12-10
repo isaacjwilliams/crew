@@ -415,6 +415,7 @@ func cmdFeedback(c *Crew, args []string) error {
 	}
 	if feedbackIn(written) {
 		c.warnManyRounds(p, t)
+		c.tellLeadOfManyRounds(p, t)
 	}
 	if len(written) == 0 && no == 0 {
 		// Every comment it read is in a round a stopped run recorded. It still
@@ -481,6 +482,7 @@ func cmdReview(c *Crew, args []string) error {
 	}
 	n := request.Round().Number
 	c.unlock()
+	c.tellLeadOfManyRounds(p, t)
 	if p.Paused() {
 		fmt.Printf("round %d asks for another automated review; %s is paused, so crew tick sends it once 'crew resume --project %s' lets the work go on\n", n, p.Name, p.Name)
 		return nil
@@ -506,41 +508,37 @@ func isReviewRequest(cm ghComment) bool {
 	return strings.EqualFold(strings.TrimSpace(cm.Body), "crew review")
 }
 
-// warnManyRounds warns once a task has had more than MAX_REVIEW_ROUNDS rounds of
-// the user's feedback. Rounds that only report red CI or a conflict don't count.
-// If it can't read the task's records (the home isn't migrated yet, say), it
-// warns about that instead.
-func (c *Crew) warnManyRounds(p *Project, t Task) {
+// manyRounds says that a task has had more than MAX_REVIEW_ROUNDS rounds of the
+// user's feedback, or "" when it hasn't. Rounds that only report red CI or a
+// conflict don't count. If it can't read the task's records (the home isn't
+// migrated yet, say), it warns about that instead.
+func (c *Crew) manyRounds(p *Project, t Task) string {
 	max, err := intSetting(p.Settings, "MAX_REVIEW_ROUNDS")
 	if err != nil {
-		return
+		return ""
 	}
 	n, err := t.FeedbackRounds()
 	switch {
 	case err != nil:
 		c.warn("can't count %s's rounds of review against MAX_REVIEW_ROUNDS: %v", t.ID(), err)
 	case n > max:
-		c.warn("%s has had %d rounds of review (MAX_REVIEW_ROUNDS=%d); consider whether the plan needs a rethink", t.ID(), n, max)
+		return fmt.Sprintf("%s has had %d rounds of review (MAX_REVIEW_ROUNDS=%d); consider whether the plan needs a rethink", t.ID(), n, max)
+	}
+	return ""
+}
+
+func (c *Crew) warnManyRounds(p *Project, t Task) {
+	if m := c.manyRounds(p, t); m != "" {
+		c.warn("%s", m)
 	}
 }
 
-// tellLeadOfManyRounds puts in the lead's news that the user's rounds on a task
-// are past MAX_REVIEW_ROUNDS, when a round just sent, one after sent, holds
-// feedback. warnManyRounds only reaches whoever ran the command, and crew tick's
-// timer runs it with nobody reading. A task whose records crew can't read gets
-// no news: warnManyRounds says why.
-func (c *Crew) tellLeadOfManyRounds(p *Project, t Task, sent int) {
-	max, err := intSetting(p.Settings, "MAX_REVIEW_ROUNDS")
-	if err != nil {
-		return
-	}
-	rounds, err := t.ReviewRounds()
-	if err != nil {
-		return
-	}
-	unsentFeedback := slices.ContainsFunc(rounds, func(r ReviewRound) bool { return r.Number > sent && r.Feedback() })
-	if n := feedbackRounds(rounds); unsentFeedback && n > max {
-		c.recordNews(p.Name, fmt.Sprintf("%s has had %d rounds of the user's review, past MAX_REVIEW_ROUNDS=%d", t.ID(), n, max))
+// tellLeadOfManyRounds puts manyRounds in the lead's news. A command calls it
+// once it has written a round of the user's feedback: its warning only reaches
+// whoever ran it, and crew tick's timer runs it with nobody reading.
+func (c *Crew) tellLeadOfManyRounds(p *Project, t Task) {
+	if m := c.manyRounds(p, t); m != "" {
+		c.recordNews(p.Name, m)
 	}
 }
 

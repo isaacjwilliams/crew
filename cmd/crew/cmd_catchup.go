@@ -101,6 +101,7 @@ func cmdCatchUp(c *Crew, args []string) error {
 	}
 	if feedbackIn(finished) {
 		defer c.warnManyRounds(p, t)
+		defer c.tellLeadOfManyRounds(p, t)
 	}
 	switch st := t.Status(); {
 	case st.Finished():

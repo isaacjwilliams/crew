@@ -178,7 +178,6 @@ func (c *Crew) followupInWorktree(p *Project, t Task, by string, with followupWi
 	}
 	l.record(t.Doc)
 	t.Set("last_round_sent", fmt.Sprint(rounds))
-	c.tellLeadOfManyRounds(p, t, sent)
 	t.Set("interrupted", "")
 	if err := t.SetStatus(next, by); err != nil {
 		c.warn("%s's worker has it, but crew couldn't record that the task is %s: %v", t.ID(), next, err)

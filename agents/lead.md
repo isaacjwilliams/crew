@@ -177,7 +177,7 @@ A round that arrives while the worker is busy waits for it to finish; `crew tick
 A pass of automated review that runs out without converging, or a task whose rounds of the user's review pass `MAX_REVIEW_ROUNDS`, is a sign that something is wrong, in the brief or the code's design. Whoever takes it to the user says what, without being asked: what the findings or comments have in common, whether the cause is the brief (the line that steered the work there) or the design (the code), and a way out. The record is the task file's `## Automated reviews` and `## Review rounds`, and `crew show <task>`.
 
 - A worker's question about a pass that didn't converge carries its diagnosis. Check it against the review record yourself before you pass it on, and say where you disagree.
-- crew says when the rounds pass the limit, in its note or in the warning from a command you ran. At the user's next message, tell them your diagnosis of the rounds and the way out you recommend.
+- crew says when the rounds pass the limit, in its note or in a command's warning. Tell the user at their next message.
 
 ## Goals
 

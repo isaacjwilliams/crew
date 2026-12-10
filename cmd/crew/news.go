@@ -6,7 +6,7 @@ package main
 //
 //	news/<day>.log      a line for each thing crew tick did, for each status a
 //	                    worker or goal lead set, and for each round of the
-//	                    user's review sent past MAX_REVIEW_ROUNDS
+//	                    user's review written past MAX_REVIEW_ROUNDS
 //	news/held-back      what the last tick held back, and why
 //	news/sessions/<id>  what a lead's session has been told
 //

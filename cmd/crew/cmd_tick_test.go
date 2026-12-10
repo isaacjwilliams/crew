@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTickHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
@@ -324,8 +325,30 @@ func TestTickTellsTheLeadOfARoundPastTheLimit(t *testing.T) {
 		t.Fatalf("tick failed:\n%s", failed)
 	}
 
-	want := testTask + " has had 1 rounds of the user's review, past MAX_REVIEW_ROUNDS=0"
+	want := testTask + " has had 1 rounds of review (MAX_REVIEW_ROUNDS=0)"
 	if msg := f.leadNews("lead", "p", false, 10000); !strings.Contains(msg, want) {
 		t.Errorf("the lead's note says %q, want %q in it", msg, want)
+	}
+}
+
+// crew review writes a round of its own, which a busy worker gets later. The
+// lead hears that it's past the limit now.
+func TestReviewTellsTheLeadOfARoundPastTheLimit(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.setting(t, "MAX_REVIEW_ROUNDS=0")
+	f.workers("working", true)
+	task := f.task(t, "status: pr-open", "pr: "+testPR)
+	if err := task.AppendToSection("## Review rounds", ""); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now()
+
+	if said, err := runCrew(t, f.Crew, "review", testTask); err != nil {
+		t.Fatalf("review: %v\n%s", err, said)
+	}
+
+	news := f.newsSince(since)
+	if len(news) != 1 || !strings.HasPrefix(news[0].text, testTask+" has had 1 rounds of review") {
+		t.Errorf("news = %v, want the round past the limit", news)
 	}
 }
