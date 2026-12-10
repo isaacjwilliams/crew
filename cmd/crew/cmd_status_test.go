@@ -157,6 +157,44 @@ memory suggestions in q: 1  (crew show memory-suggestions --project q)`
 	}
 }
 
+// When GitHub doesn't answer, crew status stops its reads at their limit and
+// answers within 5 seconds, from the last sync: the reads of the PRs, and the
+// pull of the ledger another machine pushes.
+func TestStatusAnswersWithin5sWhenGitHubDoesntAnswer(t *testing.T) {
+	c := statusLedger(t)
+	fakes := fakesOf(c)
+	fakes.change(func() { fakes.gh.Down = false })
+	fakes.hang("gh", "pr", "view")
+	writeFile(t, c, "REPO="+t.TempDir()+"\n", "projects", "p", "project.env")
+	writeFile(t, c, "laptop\n", "host")
+	runIn(t, c.Home, "git", "init", "-q", "-b", "main")
+	runIn(t, c.Home, "git", "remote", "add", "origin", "http://"+silentServer(t)+"/ledger.git")
+	runIn(t, c.Home, "git", "config", "branch.main.remote", "origin")
+	runIn(t, c.Home, "git", "config", "branch.main.merge", "refs/heads/main")
+
+	said := watchTerminal(t)
+	started := time.Now()
+	err := cmdStatus(c, []string{"--plain", "--project", "p"})
+	took := time.Since(started)
+	out := said()
+	t.Logf("crew status took %s", took.Round(time.Millisecond))
+	if err != nil {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+	if took > 5*time.Second {
+		t.Errorf("crew status took %s, want it within 5s", took)
+	}
+	for _, want := range []string{
+		"crew: stopped 'git pull -q --ff-only': it ran past its 4s limit\n",
+		"crew: stopped 'gh pr view https://github.com/o/r/pull/9",
+		"(couldn't read GitHub; as of the last sync)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("crew status said\n%s\nwant it to say %q", out, want)
+		}
+	}
+}
+
 // When claude agents can't list the workers, the count above the projects
 // says it's unknown, and warns. p, whose MAX_WORKERS its worker w1 would fill,
 // isn't called full, and w1's state is unknown rather than blank.

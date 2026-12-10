@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 )
 
 func init() {
@@ -62,8 +64,17 @@ func cmdStatus(c *Crew, args []string) error {
 	}
 	if plain || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
 		feed := feedOf(c, scope, othersWaiting, doneToo)
-		feed.pullLedger()
-		r, err := feed.build(statusReads{prs: feed.readPRs(), workers: feed.listWorkers(), branches: feed.readBranches()})
+		// All at once, as the live view reads them, so status answers within
+		// the limit of a read when GitHub doesn't. A PR the pull brings in
+		// shows as not read yet.
+		var reads statusReads
+		var wg sync.WaitGroup
+		wg.Go(feed.pullLedger)
+		wg.Go(func() { reads.prs = feed.readPRs() })
+		wg.Go(func() { reads.workers = feed.listWorkers() })
+		wg.Go(func() { reads.branches = feed.readBranches() })
+		wg.Wait()
+		r, err := feed.build(reads)
 		if err != nil {
 			warn("went by the settings crew started with: %v", err)
 		}
@@ -74,10 +85,11 @@ func cmdStatus(c *Crew, args []string) error {
 }
 
 // catchUpLedger pulls the ledger when another machine runs the crew and pushes
-// it. No crew command changes the ledger here, so this needs no lock.
+// it, within crew status's limit for its reads. No crew command changes the
+// ledger here, so this needs no lock.
 func (c *Crew) catchUpLedger() {
 	if c.holder() != c.Host {
-		gitOK(c.Home, "pull", "-q", "--ff-only")
+		runWithin(exec.Command("git", "-C", c.Home, "pull", "-q", "--ff-only"), statusReadLimit)
 	}
 }
 
