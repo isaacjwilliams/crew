@@ -40,7 +40,7 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 		if startRef != "" {
 			args = []string{"worktree", "add", "--quiet", "--no-track", "-b", branch, wt, startRef}
 		}
-		if said, err := exec.Command("git", append([]string{"-C", p.Repo()}, args...)...).CombinedOutput(); err != nil {
+		if said, err := combinedOutputWithin(exec.Command("git", append([]string{"-C", p.Repo()}, args...)...), gitLimit); err != nil {
 			return fail("git couldn't create the worktree: %s", strings.TrimSpace(string(said)))
 		}
 		return nil

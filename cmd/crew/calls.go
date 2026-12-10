@@ -27,6 +27,29 @@ import (
 // limit is how long a call may run.
 type limit time.Duration
 
+// git's limits, by what the call does (gitLimitOf).
+var (
+	// git clone, a repo in full.
+	gitCloneLimit = limit(30 * time.Minute)
+	// git fetch, pull and ls-remote, which read a remote.
+	gitReadLimit = limit(5 * time.Minute)
+	// Any other git: local work, and push. Hooks run in both (a worktree's
+	// post-checkout, a pre-push).
+	gitLimit = limit(15 * time.Minute)
+)
+
+// gitLimitOf is the limit of a git call by its subcommand: a clone, a read of
+// a remote, or any other.
+func gitLimitOf(subcommand string) limit {
+	switch subcommand {
+	case "clone":
+		return gitCloneLimit
+	case "fetch", "pull", "ls-remote":
+		return gitReadLimit
+	}
+	return gitLimit
+}
+
 // stopGrace is how long a stopped call has to exit after TERM, before KILL.
 const stopGrace = 5 * time.Second
 

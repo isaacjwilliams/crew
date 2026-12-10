@@ -151,3 +151,26 @@ func psOf(pids []int) string {
 	out, _ := exec.Command("ps", "-o", "pid,ppid,stat,etime,args", "-p", strings.Join(list, ",")).CombinedOutput()
 	return string(out)
 }
+
+func TestGitLimitOfGoesByTheSubcommand(t *testing.T) {
+	for subcommand, want := range map[string]limit{
+		"clone":     gitCloneLimit,
+		"fetch":     gitReadLimit,
+		"pull":      gitReadLimit,
+		"ls-remote": gitReadLimit,
+		"push":      gitLimit,
+		"worktree":  gitLimit,
+	} {
+		if got := gitLimitOf(subcommand); got != want {
+			t.Errorf("gitLimitOf(%s) = %s, want %s", subcommand, got, want)
+		}
+	}
+}
+
+// shorten sets the limit *l to d for this test, so a call that hangs is
+// stopped without waiting the real limit.
+func shorten(t *testing.T, l *limit, d time.Duration) {
+	was := *l
+	*l = limit(d)
+	t.Cleanup(func() { *l = was })
+}
