@@ -881,7 +881,10 @@ func (s *statusView) waitedFromElsewhere() map[string][]wording {
 		// A go-ahead crew can't read says so on its own task's row (goAheadNotes).
 		if g, err := w.GoAhead(); err == nil && g != nil {
 			for _, a := range g.After {
-				if reached, err := g.reached(a); err == nil && !reached && taskProjectDir(a) != here {
+				if taskProjectDir(a) == here {
+					continue
+				}
+				if reached, err := g.reached(a); err == nil && !reached {
 					add(a, "go-ahead for "+namedFrom(a, w, taskNumber(w))+" once it's "+string(g.Status))
 				}
 			}

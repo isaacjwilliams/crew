@@ -135,6 +135,11 @@ func namedFrom(reader, task Task, name string) string {
 	return name
 }
 
+// among: one of tasks is the task at path.
+func among(tasks []Task, path string) bool {
+	return slices.ContainsFunc(tasks, func(t Task) bool { return t.Path == path })
+}
+
 // namesFrom names each of tasks as namedFrom does, by name (Task.ID, say).
 func namesFrom(reader Task, tasks []Task, name func(Task) string) []string {
 	s := make([]string, len(tasks))

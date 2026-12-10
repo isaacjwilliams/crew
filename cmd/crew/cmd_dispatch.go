@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -300,7 +299,7 @@ func (c *Crew) needs(idx Branches, t Task) ([]Task, error) {
 		if f == "" {
 			return nil, ambiguousFail(dep, matches, "%s depends on '%s', which doesn't match exactly one task in %s", t.ID(), dep, project)
 		}
-		if !slices.ContainsFunc(needs, func(n Task) bool { return n.Path == f }) {
+		if !among(needs, f) {
 			needs = append(needs, Task{Doc{f}})
 		}
 	}

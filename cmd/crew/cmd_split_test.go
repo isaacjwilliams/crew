@@ -371,7 +371,7 @@ func TestSplitRefusals(t *testing.T) {
 		{"the task after the first piece", []string{"010-big", "011-a", "010-big"}, "010-big can only be its own first piece"},
 		{"a dispatched task as its own piece", []string{"010-big", "010-big", "011-a"}, "010-big is 'working': only a task not yet dispatched stays as its own first piece"},
 		{"a finished piece", []string{"010-big", "011-a", "014-gone"}, "014-gone is 'abandoned'; a piece is a task still to do"},
-		{"a piece in no task", []string{"010-big", "011-a", "099"}, "'099' doesn't match exactly one task in p"},
+		{"a piece in no task", []string{"010-big", "011-a", "099"}, "no task matches '099' in project p"},
 		{"a task whose waits crew can't read", []string{"017-unread", "011-a", "012-b"}, "017-unread depends on '099', which doesn't match exactly one task in p"},
 		{"a go-ahead a piece can't meet", []string{"010-big", "011-a", "015-spike"}, "020-after's go-ahead can't wait for 010-big's pieces: a go-ahead can wait for 015-spike to be done, not 'pr-open'"},
 	} {

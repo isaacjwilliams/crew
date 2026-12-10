@@ -85,11 +85,11 @@ func (c *Crew) splitPieces(t Task, args []string) ([]Task, error) {
 	proj := taskProjectDir(t)
 	var pieces []Task
 	for i, arg := range args {
-		f, matches := resolveIn(arg, c.files("tasks", proj))
-		if f == "" {
-			return nil, ambiguousFail(arg, matches, "'%s' doesn't match exactly one task in %s", arg, proj)
+		p, err := c.resolveTaskIn(arg, proj)
+		if err != nil {
+			return nil, err
 		}
-		p := Task{Doc{f}}
+		f := p.Path
 		switch st := p.Status(); {
 		case among(pieces, f):
 			return nil, fail("%s is named twice", p.ID())
@@ -103,10 +103,6 @@ func (c *Crew) splitPieces(t Task, args []string) ([]Task, error) {
 		pieces = append(pieces, p)
 	}
 	return pieces, nil
-}
-
-func among(tasks []Task, path string) bool {
-	return slices.ContainsFunc(tasks, func(t Task) bool { return t.Path == path })
 }
 
 // A move is a change crew split makes to one of a task's waits: its key goes
@@ -198,8 +194,8 @@ func (c *Crew) waiterMoves(idx Branches, t Task, pieces []Task) ([]move, error) 
 				entries = append(entries, e)
 			}
 		}
-		if onT && !named {
-			entries = append(entries, pieceNames...)
+		if onT {
+			entries = append(entries, pieceNames...) // dependsOnMove drops repeats
 		}
 		if named || onT {
 			if m, ok := c.dependsOnMove(w, entries); ok {

@@ -523,7 +523,7 @@ func (c *Crew) checkGoAhead(t Task, value string) (string, error) {
 		case a.Status() == Abandoned:
 			return "", fail("%s is abandoned, so a go-ahead waiting on it would never be met", namedFrom(t, a, a.ID()))
 		}
-		if !slices.ContainsFunc(after, func(o Task) bool { return o.Path == a.Path }) {
+		if !among(after, a.Path) {
 			after = append(after, a)
 		}
 	}
