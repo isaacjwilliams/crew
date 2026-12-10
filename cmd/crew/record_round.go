@@ -41,7 +41,8 @@ type BaseConflict struct {
 // IsZero: the round reports no conflict.
 func (c BaseConflict) IsZero() bool { return c == BaseConflict{} }
 
-// A UserComment is one of the user's comments on the PR, as a round holds it.
+// A UserComment is one of the user's comments, as a round holds it: one they
+// made on the PR, or their words a lead passed on (leadNote).
 type UserComment struct {
 	Kind  commentKind `json:"kind"`
 	ID    string      `json:"id"`
@@ -57,7 +58,7 @@ type UserComment struct {
 	Text string `json:"text"`
 }
 
-var commentKinds = []commentKind{reviewSummary, inlineComment, convoComment}
+var commentKinds = []commentKind{reviewSummary, inlineComment, convoComment, leadNote}
 
 func init() {
 	registerPayload("round", &Round{})
@@ -85,6 +86,8 @@ func (r *Round) check() error {
 			return errors.New("a round's comment needs its id")
 		case cm.Kind == inlineComment && cm.Path == "":
 			return errors.New("a round's inline comment needs its path")
+		case cm.Kind == leadNote && cm.Text == "":
+			return errors.New("a round's note needs its text")
 		}
 	}
 	return nil
@@ -165,13 +168,16 @@ func (r *Round) shownLines(at time.Time, words CIWords) []string {
 }
 
 // shownName is the comment as crew show names it: "review 7 (changes
-// requested)", "inline comment 9 on `a.go:3`" or "conversation comment 10".
+// requested)", "inline comment 9 on `a.go:3`", "conversation comment 10" or
+// "note 1, passed on by the lead".
 func (cm UserComment) shownName() string {
 	switch cm.Kind {
 	case reviewSummary:
 		return fmt.Sprintf("review %s (%s)", cm.ID, strings.ReplaceAll(cm.State, "_", " "))
 	case inlineComment:
 		return fmt.Sprintf("inline comment %s on %s", cm.ID, place(cm.Path, cm.Line))
+	case leadNote:
+		return "note " + cm.ID + ", passed on by the lead"
 	}
 	return "conversation comment " + cm.ID
 }

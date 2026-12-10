@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -287,7 +288,7 @@ func cmdFeedback(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	written, err := c.feedback(p, t, since)
+	written, err := c.feedback(p, t, since, "crew feedback", "")
 	if feedbackIn(written) {
 		c.reportManyRounds(p, t)
 	}
@@ -295,10 +296,11 @@ func cmdFeedback(c *Crew, args []string) error {
 }
 
 // feedback pulls the PR comments newer than since, or feedback_since when it's
-// "": the user's become a review round, and collaborators' questions for the
-// user. It gives back the rounds it wrote: any a stopped run recorded, then
-// its own. It exits 3 when there was nothing new.
-func (c *Crew) feedback(p *Project, t Task, since string) ([]Record, error) {
+// "": the user's become a review round, with note, their words a lead passed
+// on, if any, and collaborators' questions for the user. by is the command
+// that records them. It gives back the rounds it wrote: any a stopped run
+// recorded, then its own. It exits 3 when there was nothing new.
+func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, error) {
 	pr := t.PR()
 	if pr == "" {
 		if pr = p.prOfBranch(t.Branch()); pr == "" {
@@ -390,6 +392,11 @@ func (c *Crew) feedback(p *Project, t Task, since string) ([]Record, error) {
 	if err != nil {
 		return nil, fail("%v", err)
 	}
+	// A run that stopped once it had recorded its round passed the note on
+	// already, so running it again sends that round, not a second note.
+	if note != "" && !slices.ContainsFunc(written, func(r Record) bool { return r.Round().holdsNote(note) }) {
+		round.Comments = append(round.Comments, UserComment{Kind: leadNote, ID: strconv.Itoa(notes(records) + 1), Text: note})
+	}
 	if !round.Feedback() && no == 0 && len(written) == 0 {
 		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
 		return nil, exitQuietly(3)
@@ -397,7 +404,7 @@ func (c *Crew) feedback(p *Project, t Task, since string) ([]Record, error) {
 	round = round.without(heldComments(records))
 	// Asked before the round: when crew can't record them, nothing is written,
 	// and the next run reads the comments again.
-	rs, err := t.askOnce("crew feedback", questions)
+	rs, err := t.askOnce(by, questions)
 	if err != nil {
 		return nil, fail("%v", err)
 	}
@@ -410,7 +417,7 @@ func (c *Crew) feedback(p *Project, t Task, since string) ([]Record, error) {
 	}
 	var added Record
 	if round.Feedback() {
-		if added, err = t.addRound("crew feedback", round); err != nil {
+		if added, err = t.addRound(by, round); err != nil {
 			return nil, fail("%v", err)
 		}
 	}
@@ -579,6 +586,9 @@ const (
 	inlineComment commentKind = "inline comment"
 	convoComment  commentKind = "comment"
 	reviewSummary commentKind = "review"
+	// leadNote is the user's words that a lead passed on with crew send-back.
+	// It isn't on GitHub, so crew numbers it among the task's notes.
+	leadNote commentKind = "note"
 )
 
 // prComment looks up comment or review id on PR #num: an inline review comment,
