@@ -1665,6 +1665,7 @@ func TestQuittingTheLiveViewEndsItsSummaryCalls(t *testing.T) {
 		return ""
 	}
 	keys, typed := io.Pipe()
+	t.Cleanup(func() { keys.Close(); typed.Close() })
 	go func() {
 		<-asked
 		io.WriteString(typed, "q")
