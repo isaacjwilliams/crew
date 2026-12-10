@@ -18,6 +18,7 @@ func TestUncommentedLeavesCodeAsWritten(t *testing.T) {
 		"a fence holding a heading":   "```\n## Log\n<!-- a -->\n```",
 		"a fence that never closes":   "```\n<!-- a -->",
 		"a comment that never closes": "a <!-- b\n## Log\nc -->",
+		"a stray opener in a line":    "a <!-- b\n\n```\nc --> d\n```",
 	} {
 		lines := splitLines(text)
 		if got := uncommented(lines); !slices.Equal(got, lines) {

@@ -96,7 +96,7 @@ func TestCriterionEnds(t *testing.T) {
 
 // crew show gives each user check under the criterion it covers, or below the
 // criteria when it covers none.
-func TestShownTaskUserChecks(t *testing.T) {
+func TestTaskWithRecordsUserChecks(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	file := "# A\n\n## Acceptance criteria\n<!-- One each. -->\n- one\n  and more of one\n  - nested, not a criterion\n- two\n- three\n\n## Log\n- x\n"
 	task := learnTask(t, file)

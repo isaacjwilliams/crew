@@ -14,7 +14,7 @@ func TestSplitRecordRefusals(t *testing.T) {
 
 // crew show lists each split of the task, oldest first, under Split into
 // before the Log.
-func TestShownTaskSplits(t *testing.T) {
+func TestTaskWithRecordsSplits(t *testing.T) {
 	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.Local)
 	task := learnTask(t, "# A\n\n## Log\n- x\n")
 	add(t, task, Record{At: at.Add(time.Hour), Payload: &Split{Pieces: []string{"001-a", "003-c"}}})

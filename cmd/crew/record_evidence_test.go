@@ -63,7 +63,7 @@ const (
 // crew show gives the evidence typed under ## Evidence as it's written, and
 // above it the evidence and security review recorded through crew: each
 // criterion's newest record, and the newest review.
-func TestShownTaskEvidence(t *testing.T) {
+func TestTaskWithRecordsEvidence(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	sha := strings.Repeat("abc1234", 5) + "abcde"
 	criteria := "## Acceptance criteria\n- It pages.\n  Check: go test.\n- User check: it looks right.\n\n"

@@ -178,16 +178,6 @@ const (
 	statusHistoryHeading = "## Status history"
 )
 
-// shownTask is a task as crew show prints it (focused), with what crew
-// recorded of it (taskWithRecords).
-func shownTask(path string) (string, error) {
-	text, err := taskWithRecords(path)
-	if err != nil {
-		return "", err
-	}
-	return focused(splitLines(text)), nil
-}
-
 // taskWithRecords is a task's file, with what its records say put in the
 // sections they belong to, by the views kinds register.
 func taskWithRecords(path string) (string, error) {

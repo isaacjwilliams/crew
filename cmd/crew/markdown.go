@@ -16,63 +16,74 @@ type mdLine struct {
 	fenced    bool   // whether it belongs to a fenced code block, fences included
 }
 
-// readMarkdown reads each of lines for comments, which may run across lines,
-// leaving alone what's in a fenced code block or a code span.
+// readMarkdown reads each of lines for comments and code. Comments and code
+// spans may run across lines, each only so far, so a stray "<!--" or backtick
+// hides little:
+//   - a comment that starts a line closes before the next ## heading, and one
+//     that starts within a line also before a blank line or a fence;
+//   - a code span closes within its paragraph;
+//   - a fenced block that never closes runs to the next ## heading.
 //
-// A comment counts only when it closes before the next ## heading, so a stray
-// "<!--" hides nothing. A fence that never closes runs to that heading too.
+// crew reads sections through this too (uncommented), not only crew show.
 func readMarkdown(lines []string) []mdLine {
 	out := make([]mdLine, 0, len(lines))
-	var (
-		inComment bool
-		span      int // the length of the backtick run that ends the open code span
-		fenceEnd  int // the line after the open fenced block
-	)
-	for i, rest := range lines {
+	var open openMarkdown
+	fenceEnd := 0 // the line after the open fenced block
+	for i, line := range lines {
+		if i >= fenceEnd && !open.inComment && open.span == 0 {
+			if fence := fenceOpener(line); fence != "" {
+				fenceEnd = endOfFence(lines, i, fence)
+			}
+		}
 		if i < fenceEnd {
-			out = append(out, mdLine{text: rest, fenced: true})
+			out = append(out, mdLine{text: line, fenced: true})
 			continue
 		}
-		if !inComment && span == 0 {
-			if fence := fenceOpener(rest); fence != "" {
-				fenceEnd = endOfFence(lines, i, fence)
-				out = append(out, mdLine{text: rest, fenced: true})
-				continue
-			}
-		}
-		var kept strings.Builder
-		commented := inComment
-		for rest != "" {
-			switch {
-			case inComment:
-				_, after, closed := strings.Cut(rest, "-->")
-				rest, inComment = after, !closed
-			case span > 0:
-				end := afterBackticks(rest, span)
-				if end < 0 {
-					end = len(rest)
-				} else {
-					span = 0
-				}
-				kept.WriteString(rest[:end])
-				rest = rest[end:]
-			case strings.HasPrefix(rest, "<!--") && closesComment(rest[4:], lines[i+1:]):
-				rest, inComment, commented = rest[4:], true, true
-			case rest[0] == '`':
-				n := len(rest) - len(strings.TrimLeft(rest, "`"))
-				if closesSpan(rest[n:], lines[i+1:], n) {
-					span = n
-				}
-				kept.WriteString(rest[:n])
-				rest = rest[n:]
-			default:
-				kept.WriteByte(rest[0])
-				rest = rest[1:]
-			}
-		}
-		out = append(out, mdLine{text: kept.String(), commented: commented})
+		out = append(out, open.read(line, lines[i+1:]))
 	}
 	return out
+}
+
+// openMarkdown is what a line leaves open for the next one.
+type openMarkdown struct {
+	inComment bool
+	span      int // the length of the backtick run that ends the open code span
+}
+
+// read is a line outside fenced blocks, with the lines following it.
+func (o *openMarkdown) read(line string, following []string) mdLine {
+	var kept strings.Builder
+	commented := o.inComment
+	for rest := line; rest != ""; {
+		after, opens := strings.CutPrefix(rest, "<!--")
+		switch {
+		case o.inComment:
+			_, after, closed := strings.Cut(rest, "-->")
+			rest, o.inComment = after, !closed
+		case o.span > 0:
+			end := afterBackticks(rest, o.span)
+			if end < 0 {
+				end = len(rest)
+			} else {
+				o.span = 0
+			}
+			kept.WriteString(rest[:end])
+			rest = rest[end:]
+		case opens && closesComment(after, following, strings.TrimSpace(kept.String()) == ""):
+			rest, o.inComment, commented = after, true, true
+		case rest[0] == '`':
+			n := len(rest) - len(strings.TrimLeft(rest, "`"))
+			if closesSpan(rest[n:], following, n) {
+				o.span = n
+			}
+			kept.WriteString(rest[:n])
+			rest = rest[n:]
+		default:
+			kept.WriteByte(rest[0])
+			rest = rest[1:]
+		}
+	}
+	return mdLine{text: kept.String(), commented: commented}
 }
 
 // uncommented is each of lines without the HTML comments in it, as readMarkdown
@@ -89,13 +100,23 @@ func uncommented(lines []string) []string {
 func isHeading(line string) bool { return strings.HasPrefix(line, "## ") }
 
 // closesComment says whether a comment opened just before rest closes there, or
-// on one of the following lines before the next heading.
-func closesComment(rest string, following []string) bool {
-	if end := slices.IndexFunc(following, isHeading); end >= 0 {
+// on a following line it may run to.
+func closesComment(rest string, following []string, startsLine bool) bool {
+	ends := endsBlock
+	if startsLine {
+		ends = isHeading
+	}
+	if end := slices.IndexFunc(following, ends); end >= 0 {
 		following = following[:end]
 	}
 	return strings.Contains(rest, "-->") ||
 		slices.ContainsFunc(following, func(l string) bool { return strings.Contains(l, "-->") })
+}
+
+// endsBlock says whether the line is blank, a heading or a fence's opener.
+func endsBlock(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return trimmed == "" || strings.HasPrefix(trimmed, "#") || fenceOpener(line) != ""
 }
 
 // closesSpan says whether a run of n backticks just before rest opens a code
@@ -131,9 +152,7 @@ var listItem = regexp.MustCompile(`^\s*([-*+]|\d+[.)]) `)
 
 // endsParagraph says whether the line can't carry on the one before it.
 func endsParagraph(line string) bool {
-	trimmed := strings.TrimSpace(line)
-	return trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "<!--") ||
-		listItem.MatchString(line) || fenceOpener(line) != ""
+	return endsBlock(line) || strings.HasPrefix(strings.TrimSpace(line), "<!--") || listItem.MatchString(line)
 }
 
 // A fence may be indented, quoted or start a list item. A backtick fence's info

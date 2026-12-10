@@ -359,7 +359,7 @@ func TestLedgerFormat(t *testing.T) {
 	}
 }
 
-func TestShownTask(t *testing.T) {
+func TestTaskWithRecords(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	write := func(task Task, records ...Record) {
 		for _, r := range records {
@@ -417,7 +417,7 @@ func TestShownTask(t *testing.T) {
 
 // crew show gives the task's status history its own section, just before the
 // Log, oldest change first.
-func TestShownTaskStatusHistory(t *testing.T) {
+func TestTaskWithRecordsStatusHistory(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := learnTask(t, "# A\n\n## Still to learn\n\n## Plan\n\n## Log\n- x\n")
 	if err := task.AddRecords(
@@ -454,7 +454,7 @@ func TestShownTaskStatusHistory(t *testing.T) {
 // record is shown as written. An item ticked or removed by hand settles
 // nothing: its question still waits, and one whose item is gone is shown
 // with an item again.
-func TestShownTaskQuestions(t *testing.T) {
+func TestTaskWithRecordsQuestions(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := learnTask(t, "# A\n\n## Open questions\n<!-- Questions. -->\n"+
 		"- [ ] Which way? A or B.\n"+
@@ -525,7 +525,7 @@ func TestShownTaskQuestions(t *testing.T) {
 
 // A question's follow-ups are shown in the order they were recorded, whatever
 // their kinds.
-func TestShownTaskGivesFollowUpsInTheOrderRecorded(t *testing.T) {
+func TestTaskWithRecordsGivesFollowUpsInTheOrderRecorded(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := learnTask(t, "# A\n\n## Open questions\n- [ ] Which tier? (question 11111111)\n\n## Log\n")
 	for _, r := range []Record{
@@ -555,7 +555,7 @@ func TestShownTaskGivesFollowUpsInTheOrderRecorded(t *testing.T) {
 
 // crew show adds each section a task's records need and its file lacks before
 // the Log, in alphabetical order of their headings, not the template's order.
-func TestShownTaskAddsMissingSectionsInAlphabeticalOrder(t *testing.T) {
+func TestTaskWithRecordsAddsMissingSectionsInAlphabeticalOrder(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := learnTask(t, "# A\n\n## Log\n- x\n")
 	for _, r := range []Record{
@@ -867,7 +867,7 @@ func TestConclusionIsTheLastRecorded(t *testing.T) {
 	}
 }
 
-func TestShownTaskGivesASpikesConclusion(t *testing.T) {
+func TestTaskWithRecordsGivesASpikesConclusion(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := spikeTask(t, "working", "## Report\nTried paging.\n\n")
 	if got, _ := taskWithRecords(task.Path); strings.Contains(got, "## Conclusion") {

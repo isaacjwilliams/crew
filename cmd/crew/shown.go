@@ -10,7 +10,9 @@ import (
 )
 
 // shownKeys are the front-matter keys a reader acts on, of a task, goal or
-// proposal. The rest are crew's own bookkeeping, which crew get reads.
+// proposal: what it is, what it waits on, how it's to be run, and what it came
+// from or led to. The rest are crew's own bookkeeping (sessions, SHAs, counters
+// and the PR's synced state), which crew get reads.
 var shownKeys = []string{
 	"id", "project", "status", "kind", "risk", "priority",
 	"branch", "base", "pr", "depends_on", "go_ahead", "goal",
@@ -20,18 +22,28 @@ var shownKeys = []string{
 	"source", "revisit_when", "size", "task", "duplicate_of", "nits",
 }
 
+// shownTask is a task as crew show prints it (focusedText), with what crew
+// recorded of it (taskWithRecords).
+func shownTask(path string) (string, error) {
+	text, err := taskWithRecords(path)
+	if err != nil {
+		return "", err
+	}
+	return focusedText(splitLines(text)), nil
+}
+
 // shownDoc is a goal or proposal as crew show prints it.
 func shownDoc(path string) (string, error) {
 	ls, err := Doc{path}.read()
 	if err != nil {
 		return "", err
 	}
-	return focused(ls), nil
+	return focusedText(ls), nil
 }
 
-// focused is a file's lines as crew show prints them: a short header of its
+// focusedText is a file's lines as crew show prints them: a short header of its
 // front matter, then its body without comments and empty sections.
-func focused(ls []string) string {
+func focusedText(ls []string) string {
 	header, body := shortHeader(ls)
 	out := append(header, withoutEmptySections(withoutComments(body))...)
 	return strings.Join(trimBlankEnd(out), "\n") + "\n"
@@ -50,6 +62,7 @@ func shortHeader(ls []string) (header, body []string) {
 	header = []string{"---"}
 	for _, l := range ls[1 : end+1] {
 		key, _, _ := strings.Cut(l, ":")
+		// lookupKey unquotes the value, so "" counts as none.
 		if v, _ := lookupKey(ls, key); v != "" && slices.Contains(shownKeys, key) {
 			header = append(header, l)
 		}
@@ -76,15 +89,15 @@ func withoutComments(ls []string) []mdLine {
 // withoutEmptySections is the lines' text, less every ## heading with nothing
 // but blank lines under it.
 func withoutEmptySections(ls []mdLine) []string {
-	starts := func(l mdLine) bool { return !l.fenced && isHeading(l.text) }
+	isSectionStart := func(l mdLine) bool { return !l.fenced && isHeading(l.text) }
 	var out []string
 	for i := 0; i < len(ls); i++ {
-		if starts(ls[i]) {
+		if isSectionStart(ls[i]) {
 			next := i + 1
 			for next < len(ls) && strings.TrimSpace(ls[next].text) == "" {
 				next++
 			}
-			if next == len(ls) || starts(ls[next]) {
+			if next == len(ls) || isSectionStart(ls[next]) {
 				i = next - 1
 				continue
 			}

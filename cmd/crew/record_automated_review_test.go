@@ -47,7 +47,7 @@ const textReview = "### Automated review 1 — 2026-11-20 09:00\n" +
 // crew show lists the reviews recorded through crew at the top of Automated
 // reviews, and keeps every review's text below as it's written: one from
 // before crew recorded reviews, and the reasoning of one it recorded.
-func TestShownTaskReviews(t *testing.T) {
+func TestTaskWithRecordsReviews(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	fork, from, head := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
 	recordedText := "### Automated review 2 — 2026-11-25 10:00\n" +
@@ -91,7 +91,7 @@ func TestShownTaskReviews(t *testing.T) {
 
 // When crew can't read a task's records, crew show still prints the whole task,
 // and says so under Automated reviews.
-func TestShownTaskUnreadableReviews(t *testing.T) {
+func TestTaskWithRecordsUnreadableReviews(t *testing.T) {
 	task := learnTask(t, "# A\n\n## Automated reviews\n\n"+textReview+"\n## Log\n- x\n")
 	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
 	got, err := taskWithRecords(task.Path)

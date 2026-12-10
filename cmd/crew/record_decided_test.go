@@ -18,7 +18,7 @@ func TestDecidedRecordRefusals(t *testing.T) {
 // crew show gives each recorded decision under Decisions, with its date and
 // whose call it was, and what's typed there below them, as not decisions crew
 // counts.
-func TestShownTaskDecisions(t *testing.T) {
+func TestTaskWithRecordsDecisions(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	file := "# A\n\n## Decisions\n<!-- Dated. -->\n- 2026-11-20 — Typed by hand (user)\n\n## Log\n- x\n"
 	task := learnTask(t, file)

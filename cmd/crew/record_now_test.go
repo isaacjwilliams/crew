@@ -61,7 +61,7 @@ func TestCurrentNowLineIsTheLatestSinceTheStatusChanged(t *testing.T) {
 
 // crew show lists every line the worker recorded, oldest first, each with
 // when, under ## Now before the Log.
-func TestShownTaskNowLines(t *testing.T) {
+func TestTaskWithRecordsNowLines(t *testing.T) {
 	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.Local)
 	file := "# A\n\n## Log\n- x\n"
 	task := learnTask(t, file)
