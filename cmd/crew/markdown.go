@@ -172,8 +172,13 @@ func fenceOpener(line string) string {
 // endOfFence is the index of the line after the fenced block that fence opened
 // on lines[open].
 func endOfFence(lines []string, open int, fence string) int {
+	// Only a quoted block closes on a quoted line: in any other, ">" is code.
+	margin := " \t"
+	if before, _, _ := strings.Cut(lines[open], fence); strings.Contains(before, ">") {
+		margin += ">"
+	}
 	for i := open + 1; i < len(lines); i++ {
-		l := strings.TrimRight(strings.TrimLeft(lines[i], " \t>"), " \t\r")
+		l := strings.TrimRight(strings.TrimLeft(lines[i], margin), " \t\r")
 		if strings.HasPrefix(l, fence) && strings.Trim(l, fence[:1]) == "" {
 			return i + 1
 		}
