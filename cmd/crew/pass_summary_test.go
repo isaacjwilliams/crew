@@ -72,9 +72,9 @@ func TestPassSummary(t *testing.T) {
 		}, top + "1 automated review ran before this PR was ready for you. It was by a Claude reviewer. It read the whole PR. It came back clean; the small improvement made after it hasn't been reviewed again.\n\n" +
 			"**Fixed**\n- [nitpick] a name (abc1234)\n"},
 		{"clean, with only a fix to the PR description", 1, func(b *summaryRecords) {
-			b.review(wholePR(1, claude), description(SeverityShouldFix, "a stale claim"))
+			b.review(wholePR(1, claude), description(SeverityNitpick, "a stale claim"))
 		}, top + "1 automated review ran before this PR was ready for you. It was by a Claude reviewer. It read the whole PR. It came back clean.\n\n" +
-			"**Fixed**\n- [should fix] a stale claim (PR description)\n"},
+			"**Fixed**\n- [nitpick] a stale claim (PR description)\n"},
 		{"clean, with small improvements made after the last", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude), fixed(SeverityMustFix, "a nil map"))
 			b.review(sinceLast(2, claude), fixed(SeverityNitpick, "a name"), fixed(SeverityFixLater, "a long function"))
