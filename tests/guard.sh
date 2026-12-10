@@ -597,7 +597,7 @@ check "each reviewer reads the project's testing guide and its linked guides bef
 check "the rubric asks for a test that sets the order itself, and a narrower timing window doesn't answer it" \
   "grep -q 'test that sets the order itself' $SK/rubric.md && grep -q \"again doesn't answer the finding\" $SK/rubric.md"
 check "the rubric asks about a mechanism built by hand: the built-in's name, and a finding when it fits, no reason is given or the reason fails" \
-  "grep -q 'Mechanisms the change builds by hand where the framework' $SK/rubric.md && grep -q 'Name the built-in. Raise a finding when it fits, when the change doesn.t say why it didn.t' $SK/rubric.md && grep -q \"reason it gives doesn't hold\" $SK/rubric.md"
+  "grep -q 'Mechanisms built by hand where the framework' $SK/rubric.md && grep -q 'Name the built-in. It.s a finding when the built-in fits' $SK/rubric.md && grep -q 'change doesn.t say why it built its own, or gives a reason that doesn.t hold' $SK/rubric.md"
 check "reviewer is read-only (a tools allowlist without Edit, Write or NotebookEdit)" "grep -qx 'tools: Read, Glob, Grep, Bash' $A/reviewer.md"
 check "reviewer leaves commit messages, which are stated intent, until it has derived intent" \
   "grep -q 'Commit messages are stated intent' $A/reviewer.md && grep -q 'log --format=%H <range>' $A/reviewer.md && ! grep -q 'diff and log' $A/reviewer.md"

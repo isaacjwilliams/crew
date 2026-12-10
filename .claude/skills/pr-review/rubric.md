@@ -22,9 +22,9 @@ Review for:
 - Logic errors, regressions, race conditions, and stale-state behavior.
 - Authorization and ownership boundaries.
 - Object-oriented design, and the project's own conventions in its `AGENTS.md` (or `CLAUDE.md`).
-- Mechanisms the change builds by hand where the framework, a library the project already uses, or the codebase already
-  offers one. Name the built-in. Raise a finding when it fits, when the change doesn't say why it didn't, or when the
-  reason it gives doesn't hold.
+- Mechanisms built by hand where the framework, a library the project already uses, or the codebase already offers one.
+  Name the built-in. It's a finding when the built-in fits. It's also one, even if you can't tell whether it fits, when
+  the change doesn't say why it built its own, or gives a reason that doesn't hold.
 - Public and internal interfaces that are broader than current callers require.
 - Speculative compatibility, defensive code, and legacy runtime paths.
 - Tests, judged by the rule under "Judging tests" below.
