@@ -4,8 +4,9 @@ package main
 // running crew tick or being asked. It lives in the home's news/, which is this
 // machine's own, like logs/:
 //
-//	news/<day>.log      a line for each thing crew tick did, and for each status
-//	                    a worker or goal lead set
+//	news/<day>.log      a line for each thing crew tick did, for each status a
+//	                    worker or goal lead set, and for each round of the
+//	                    user's review written past MAX_REVIEW_ROUNDS
 //	news/held-back      what the last tick held back, and why
 //	news/sessions/<id>  what a lead's session has been told
 //

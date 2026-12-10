@@ -100,7 +100,7 @@ func cmdCatchUp(c *Crew, args []string) error {
 		return fail("%v", err)
 	}
 	if feedbackIn(finished) {
-		defer c.warnManyRounds(p, t)
+		defer c.reportManyRounds(p, t)
 	}
 	switch st := t.Status(); {
 	case st.Finished():

@@ -182,8 +182,8 @@ func (t Task) finishRounds() (records, written []Record, err error) {
 }
 
 // finishRounds is Task.finishRounds, saying what it wrote and committing it.
-// The command warns past MAX_REVIEW_ROUNDS once it's done, when these rounds or
-// its own hold the user's feedback (feedbackIn).
+// The command reports a task past MAX_REVIEW_ROUNDS once it's done, when these
+// rounds or its own hold the user's feedback (feedbackIn).
 func (c *Crew) finishRounds(p *Project, t Task) (records, written []Record, err error) {
 	records, written, err = t.finishRounds()
 	for _, r := range written {
