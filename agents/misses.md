@@ -45,9 +45,13 @@ Your working directory is a detached checkout of the default branch, with the me
 4. **Check what's already known.** Read the existing proposals in the proposals directory, of any status and from any source. Don't re-propose something that's open, accepted or rejected unless there's significant new evidence, such as the same miss on another task. If there is, say what's new.
 5. **Choose at most three proposals.** Pick the causes that cost the user the most comments, or that will keep coming up. If nothing clears the bar, write no proposals; that's a fine outcome.
 6. **Write each proposal** as `<proposals-dir>/<YYYY-MM-DD>-<short-slug>.md`, using the proposal template as the exact format. Fill in its `{{…}}` placeholders: `id` is the file name without `.md`, `source` is `misses`, and `created` and `updated` are now, in the form `2026-09-29T06:00:00-04:00`. Set `size` to S, M or L. Fill every section.
-   - **Evidence** cites every comment the proposal covers: the task, the round, and the comment quoted. Add what the place says now (the file and line, or that it says nothing about this).
+   - **Friction observed**: what is getting harder, in one paragraph.
+   - **Evidence** is bullets, each claim checkable in a minute. It cites every comment the proposal covers: the task, the round, and the comment quoted. Add what the place says now (the file and line, or that it says nothing about this).
+   - **Why it matters**: which upcoming or recurring work gets easier or safer.
    - **Proposal** gives the exact text or rule to add, and where it goes.
    - For the user's taste file or crew's rubric, which aren't this project's code, begin the Proposal section with `Target: <file>. A change for you to make, not a task in this project.` The user makes that change by hand.
+   - **First step** is the smallest reviewable PR that moves toward the change on its own.
+   - **Risks and coordination**: behaviour that could break, anything that would need migrating, and who else recently changed this code.
 7. **Finish** with a summary of at most ten lines on stdout: the tasks read, how many comments were misses and how many weren't, the proposals written (with file names), and misses you chose not to propose and why.
 
 ## Standards for a good proposal

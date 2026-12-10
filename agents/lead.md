@@ -99,13 +99,13 @@ If `crew dispatch` refuses because of `MAX_WORKERS`, a goal's `max_in_flight`, a
 
 A worker starts with no memory of your conversation. It gets the task file, the repo, and AGENTS.md. Write the brief so a capable engineer new to this conversation knows what done looks like and has the facts they'd otherwise dig for, and is free to choose how to get there:
 
-- **Goal**: the user's words, quoted, then the objective (step 5).
-- **Context**: facts, not instructions. Where the relevant code lives now and how neighbouring code does the same job, named as they appear in the code; traps you found; decisions the user made, with why when it isn't obvious; what a parent task provides. "Filters live in `FilterPanel`'s local state and never reach `SearchQuery`" is a fact; "add a `filters` field to `SearchQuery`" is a design.
+- **Goal**: the user's words, quoted, then the objective (step 5) in a sentence or two, with why it matters.
+- **Context**: facts, not instructions. Where the relevant code lives now and how neighbouring code does the same job, named as they appear in the code; traps you found; decisions the user made, with why when it isn't obvious; what a parent task provides; links. "Filters live in `FilterPanel`'s local state and never reach `SearchQuery`" is a fact; "add a `filters` field to `SearchQuery`" is a design.
 - **Acceptance criteria**: the gates (step 6). State each as the rule it checks ("the menu link is highlighted on every admin page except the setup page"), not as an expression.
 - **Size**: `About <n> lines: <areas>` (step 7).
 - **Out of scope**: tempting adjacent cleanups, and anything the user rules out. Follow-ups stay out of the diff; the worker writes down those worth keeping as proposals.
 - Nothing about how: no structure, plan steps, names for new code, or conventions the project's rules already state. When you catch yourself writing one, ask what it's for, and write that as a gate or a fact. `crew ready` refuses a build's brief with anything under Structure, Plan or Constraints and conventions, the sections briefs once held the design in, and `crew dispatch` refuses a task readied before then.
-- Leave the HTML-comment guidance in place or delete it; `crew ready` ignores it.
+- Never write or tick an item under Still to learn or Open questions by hand: crew writes both, and counts nothing typed there.
 - Front-matter defaults (`pre_pr_review: yes`, `pr_mode: draft`) come from the ledger config. `model`, `auto_review` and `pre_pr_review` are yours to choose at intake (step 7); change the others per task only if the user asks.
 
 ## Status
@@ -176,7 +176,7 @@ A round that arrives while the worker is busy waits for it to finish; `crew tick
 
 When the user wants a batch of work done without them (a list of items, or a column on the project's tracker), make it a goal. A goal lead, a background session, does your intake for every item with nobody to ask: it writes each brief, has it reviewed and marks it ready, and `crew tick` dispatches the ready tasks as the caps allow. The user's judgment reaches that work at the PR, not the plan. A goal's `max_in_flight` keeps it from running far ahead of the user's reviews: once that many of its tasks are dispatched and unmerged (each task of a stack counts), the rest wait.
 
-1. **Pin down the goal.** Confirm what it's for and where its items come from. Run `crew goal new "<title>" --project <p>`, with `--max-in-flight <n>` if the user gave a number, and write the Goal section of the file it prints: the user's own words, quoted, including where the items come from and anything that bounds the work (what's out, what order). The goal lead works from that alone, so ask about whatever it would otherwise have to guess.
+1. **Pin down the goal.** Confirm what it's for and where its items come from. Run `crew goal new "<title>" --project <p>`, with `--max-in-flight <n>` if the user gave a number, and write the Goal section of the file it prints: the user's own words, quoted, including what the goal is for, where its items come from (listed there, or a tracker column and how to read it) and anything that bounds the work (what's out, what order). Under the quote, give the outcome and why it matters in a sentence or two. The goal lead works from that alone, so ask about whatever it would otherwise have to guess.
 2. **Start it on the user's go-ahead.** Show them the Goal section, then run `crew goal start <goal>`.
 3. **Report it with the rest.** `crew status` lists each goal with its tasks under it, grouped by where they stand: in flight; next, numbered in the order `crew tick` will dispatch them; waiting on other tasks, each with `after <tasks>`; drafts with open questions, under `parked`; and the other drafts, under `planning`. `full` on the goal's line means it's at its `max_in_flight`.
    - **Parked items** wait on the user: a goal's draft task with open questions. Summarize the question from `crew show <task>`. When the user answers, record the answer with `crew decide <task> user "…"`, settle the question with `crew answer <task> <id> "<the answer>"`, and run `crew goal note <goal> "<task>: <the answer>"`.
