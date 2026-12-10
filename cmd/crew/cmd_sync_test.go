@@ -1,11 +1,9 @@
 package main
 
 import (
-	"net"
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -183,38 +181,6 @@ func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 			t.Errorf("the fetch left a process running: %s", line)
 		}
 	}
-}
-
-// silentServer listens on a local port, takes each connection and never
-// answers it. It gives back its address.
-func silentServer(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	var held []net.Conn
-	go func() {
-		for {
-			conn, err := l.Accept()
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			held = append(held, conn)
-			mu.Unlock()
-		}
-	}()
-	t.Cleanup(func() {
-		l.Close()
-		mu.Lock()
-		defer mu.Unlock()
-		for _, conn := range held {
-			conn.Close()
-		}
-	})
-	return l.Addr().String()
 }
 
 // A child stacked on the task needs a restack once the task's branch moves on

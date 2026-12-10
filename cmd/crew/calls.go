@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
@@ -72,33 +73,22 @@ type timedOut struct{ limit limit }
 
 func (e timedOut) Error() string { return "timed out after " + e.limit.String() }
 
-// stopReports counts what keeps the reports of stopped calls off stderr: crew
+// quietReports counts what keeps the reports of stopped calls off stderr: crew
 // status's live view, which has the terminal, and an operation run in-process,
 // which reports through its Crew.
-var stopReports struct {
-	sync.Mutex
-	quiet int
-}
+var quietReports atomic.Int32
 
 // quietStops keeps the reports of stopped calls off stderr until restore runs.
 func quietStops() (restore func()) {
-	stopReports.Lock()
-	defer stopReports.Unlock()
-	stopReports.quiet++
-	return func() {
-		stopReports.Lock()
-		defer stopReports.Unlock()
-		stopReports.quiet--
-	}
+	quietReports.Add(1)
+	return func() { quietReports.Add(-1) }
 }
 
 // stopped says crew stopped the call args at its limit, unless the reports are
 // quiet, and returns the error the call gives its caller. Most callers of git
 // drop its error, so this is where a person learns which call it was.
 func stopped(args []string, l limit) error {
-	stopReports.Lock()
-	defer stopReports.Unlock()
-	if stopReports.quiet == 0 {
+	if quietReports.Load() == 0 {
 		warn("stopped %s: it ran past its %s limit", callName(args), l)
 	}
 	return timedOut{l}
