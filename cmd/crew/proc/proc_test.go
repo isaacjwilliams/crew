@@ -346,20 +346,35 @@ type fakeMachine struct {
 }
 
 func (f *fakeMachine) machine() machine {
-	return machine{
-		signal: func(pids []int, sig syscall.Signal) {
-			f.sent = append(f.sent, fmt.Sprint(sig, pids))
-			for _, pid := range pids {
-				if sig == syscall.SIGKILL || !f.ignoresTERM[pid] {
-					delete(f.live, pid)
-				}
+	signal := func(pids []int, sig syscall.Signal) {
+		f.sent = append(f.sent, fmt.Sprint(sig, pids))
+		for _, pid := range pids {
+			if sig == syscall.SIGKILL || !f.ignoresTERM[pid] {
+				delete(f.live, pid)
 			}
-		},
+		}
+	}
+	return machine{
+		signal: signal,
+		hold:   func(pids []int) held { return heldPids{pids, signal} },
 		alive: func(pids []int) []int {
 			return slices.DeleteFunc(slices.Clone(pids), func(pid int) bool { return !f.live[pid] })
 		},
 	}
 }
+
+// heldPids stands in for held processes: it passes on to send a signal for
+// those of its pids it's asked to signal.
+type heldPids struct {
+	pids []int
+	send func(pids []int, sig syscall.Signal)
+}
+
+func (h heldPids) signal(pids []int, sig syscall.Signal) {
+	h.send(slices.DeleteFunc(slices.Clone(pids), func(pid int) bool { return !slices.Contains(h.pids, pid) }), sig)
+}
+
+func (heldPids) release() {}
 
 // 1 exits on TERM, and at the second look another process has taken its pid.
 // The wait has seen 1 exit, so it doesn't look at it again, and it's over once

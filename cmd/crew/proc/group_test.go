@@ -342,7 +342,8 @@ until [ -s "$2" ]; do sleep 0.1; done
 
 func TestEndNamesWhatOutlivesIt(t *testing.T) {
 	var sent []syscall.Signal
-	stubborn := machine{signal: func(_ []int, sig syscall.Signal) { sent = append(sent, sig) }}
+	record := func(_ []int, sig syscall.Signal) { sent = append(sent, sig) }
+	stubborn := machine{hold: func(pids []int) held { return heldPids{pids, record} }}
 	running := func() ([]int, error) { return []int{42}, nil }
 	left, err := stubborn.end(running, 0)
 	if !slices.Equal(left, []int{42}) || err != nil {
@@ -369,6 +370,25 @@ func TestEndKillsWhatStartedAfterTheTerm(t *testing.T) {
 		t.Errorf("end = %v, %v; want nothing left", left, err)
 	}
 	if want := []string{"terminated [1]", "killed [3]"}; !slices.Equal(f.sent, want) {
+		t.Errorf("end sent %q, want %q", f.sent, want)
+	}
+}
+
+// 1 is listed, then exits, and before the TERM a process outside the group
+// takes its pid: the group no longer lists 1, so it gets no signal.
+func TestEndSignalsNoPidTheGroupNoLongerLists(t *testing.T) {
+	f := &fakeMachine{live: map[int]bool{1: true, 2: true}}
+	listings := 0
+	running := func() ([]int, error) {
+		if listings++; listings == 1 {
+			return []int{1, 2}, nil
+		}
+		return f.machine().alive([]int{2}), nil
+	}
+	if left, err := f.machine().end(running, 0); len(left) > 0 || err != nil {
+		t.Errorf("end = %v, %v; want nothing left", left, err)
+	}
+	if want := []string{"terminated [2]"}; !slices.Equal(f.sent, want) {
 		t.Errorf("end sent %q, want %q", f.sent, want)
 	}
 }

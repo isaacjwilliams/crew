@@ -55,18 +55,37 @@ func (g Group) End(grace time.Duration) ([]int, error) {
 // running is asked afresh each time, so a process started after the TERM gets
 // the KILL. When running fails, end returns its error.
 func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int, error) {
-	left, err := running()
+	// The group is listed afresh, not narrowed to what the last look found.
+	relist := func([]int) ([]int, error) { return running() }
+	left, err := m.signalGroup(running, syscall.SIGTERM)
 	if err != nil || len(left) == 0 {
 		return left, err
 	}
-	// The group is listed afresh, not narrowed to what the last look found.
-	relist := func([]int) ([]int, error) { return running() }
-	m.signal(left, syscall.SIGTERM)
 	if left, err = waitFor(relist, left, grace); err != nil || len(left) == 0 {
 		return left, err
 	}
-	m.signal(left, syscall.SIGKILL)
+	if left, err = m.signalGroup(running, syscall.SIGKILL); err != nil || len(left) == 0 {
+		return left, err
+	}
 	return waitFor(relist, left, time.Second)
+}
+
+// signalGroup sends sig to the processes running lists, and returns them. A
+// member that exits after it's listed may have its number taken by a process
+// outside the group, so each is held first, the group is listed again, and
+// only those it still lists get sig, through what holds them. On Linux that
+// reaches the very process the group lists, or none.
+func (m machine) signalGroup(running func() ([]int, error), sig syscall.Signal) ([]int, error) {
+	listed, err := running()
+	if err != nil || len(listed) == 0 {
+		return listed, err
+	}
+	h := m.hold(listed)
+	defer h.release()
+	if listed, err = running(); err == nil {
+		h.signal(listed, sig)
+	}
+	return listed, err
 }
 
 // The Mac's choices are here, not in group_darwin.go, so the tests run on Linux
