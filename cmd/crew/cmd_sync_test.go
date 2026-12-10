@@ -339,8 +339,8 @@ func TestNoCrewCommandWaitsOnSyncsFetch(t *testing.T) {
 }
 
 // What GitHub said of a task's PR goes only into a task sync still asks about,
-// whose PR is still the one it asked about: the ledger may change while sync
-// waits for GitHub's answer.
+// whose PR, and what crew recorded of it, are as they were when sync asked: the
+// ledger may change while sync waits for GitHub's answer.
 func TestSyncRecordsWhatGitHubSaidOnlyIfTheTaskIsAsItAsked(t *testing.T) {
 	const otherPR = "https://github.com/o/r/pull/13"
 	for _, c := range []struct {
@@ -354,6 +354,7 @@ func TestSyncRecordsWhatGitHubSaidOnlyIfTheTaskIsAsItAsked(t *testing.T) {
 		{"abandoned", testPR, []string{"status: abandoned"}, []string{"pr", "view"}, Abandoned, testPR},
 		{"set back to ready", testPR, []string{"status: ready"}, []string{"pr", "view"}, Ready, testPR},
 		{"given another PR", testPR, []string{"pr: " + otherPR}, []string{"pr", "view"}, PROpen, otherPR},
+		{"retargeted", testPR, []string{"pr_base: release/next"}, []string{"pr", "view"}, PROpen, testPR},
 		{"given a PR while GitHub found one by its branch", "", []string{"pr: " + otherPR}, []string{"pr", "list"}, PROpen, otherPR},
 	} {
 		t.Run(c.name, func(t *testing.T) {

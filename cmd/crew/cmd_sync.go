@@ -109,7 +109,9 @@ type taskPR struct {
 	// task reads its file afresh, like every Task: under the lock it says
 	// what the task is now, which may not be what it was when crew asked.
 	task Task
-	url  string // the PR crew asked for
+	// asked is the task's PR as recorded when crew asked GitHub about it.
+	asked gitHubPR
+	url   string // the PR crew asked for
 	// foundBy is the branch crew found the PR by, when the task had none.
 	foundBy string
 	prRead
@@ -124,7 +126,7 @@ func readTaskPRs(p *Project, tasks []Task) []taskPR {
 		if !syncsPR(t) {
 			continue
 		}
-		r := taskPR{task: t, url: t.PR()}
+		r := taskPR{task: t, asked: syncedPR(t), url: t.PR()}
 		if branch := t.Branch(); r.url == "" && branch != "" {
 			if r.url = p.prOfBranch(branch); r.url != "" {
 				r.foundBy = branch
@@ -153,22 +155,23 @@ func syncsPR(t Task) bool {
 // notePRs records what GitHub said of each PR, and says whether that changed
 // the ledger and whether it recorded all it should. The ledger may have
 // changed while crew asked: what GitHub said goes only into a task that sync
-// still asks about, and whose PR is still the one it asked about. Call it with
-// the lock held.
+// still asks about, and whose PR, with all crew recorded of it, is as it was
+// when crew asked. Anything else, a retarget or a newer sync's answer say, is
+// left as it is for the next sync. Call it with the lock held.
 func notePRs(reads []taskPR, say func(string, ...any)) (changed, whole bool) {
 	whole = true
 	for _, r := range reads {
 		t := r.task
-		if !syncsPR(t) {
+		if !syncsPR(t) || syncedPR(t) != r.asked {
 			continue
 		}
-		if r.foundBy != "" && t.PR() == "" && t.Branch() == r.foundBy {
+		if r.foundBy != "" {
+			if t.Branch() != r.foundBy {
+				continue
+			}
 			t.Set("pr", r.url)
 			changed = true
 			say("%s: found PR %s", t.ID(), r.url)
-		}
-		if t.PR() != r.url {
-			continue
 		}
 		if r.err != nil {
 			warn("%s: couldn't read %s", t.ID(), r.url)
