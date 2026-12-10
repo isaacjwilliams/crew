@@ -481,8 +481,11 @@ func cmdReview(c *Crew, args []string) error {
 	}
 	n := request.Round().Number
 	c.unlock()
-	// followup only warns, so tell the lead here, whether or not it sends the round.
-	c.tellLeadOfManyRounds(p, t)
+	// followup only warns, so the news is recorded here, whether or not the round
+	// goes out now.
+	if m := c.manyRounds(p, t); m != "" {
+		c.recordNews(p.Name, m)
+	}
 	if p.Paused() {
 		fmt.Printf("round %d asks for another automated review; %s is paused, so crew tick sends it once 'crew resume --project %s' lets the work go on\n", n, p.Name, p.Name)
 		return nil
@@ -533,19 +536,13 @@ func (c *Crew) warnManyRounds(p *Project, t Task) {
 	}
 }
 
-// reportManyRounds both warns of manyRounds and puts it in the lead's news.
+// reportManyRounds both warns of manyRounds and puts it in the lead's news. A
+// command calls it once it has written a round of the user's feedback: its
+// warning only reaches whoever ran it, and crew tick's timer runs it with nobody
+// reading.
 func (c *Crew) reportManyRounds(p *Project, t Task) {
 	if m := c.manyRounds(p, t); m != "" {
 		c.warn("%s", m)
-		c.recordNews(p.Name, m)
-	}
-}
-
-// tellLeadOfManyRounds puts manyRounds in the lead's news. A command calls it
-// once it has written a round of the user's feedback: its warning only reaches
-// whoever ran it, and crew tick's timer runs it with nobody reading.
-func (c *Crew) tellLeadOfManyRounds(p *Project, t Task) {
-	if m := c.manyRounds(p, t); m != "" {
 		c.recordNews(p.Name, m)
 	}
 }
