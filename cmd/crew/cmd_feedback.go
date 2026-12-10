@@ -649,7 +649,6 @@ func cmdReply(c *Crew, args []string) error {
 		return fail("task has no PR")
 	}
 	num := t.PRNumber()
-	body := text + "\n\n" + replyMarker
 	cm, kind, err := p.prComment(num, cid)
 	if err != nil {
 		return err
@@ -660,7 +659,7 @@ func cmdReply(c *Crew, args []string) error {
 		if cm.InReplyTo != nil {
 			root = *cm.InReplyTo
 		}
-		if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/pulls/"+num+"/comments/"+root.String()+"/replies", "-f", "body="+body); err != nil {
+		if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/pulls/"+num+"/comments/"+root.String()+"/replies", "-f", "body="+commentBody(text)); err != nil {
 			return quietly(err)
 		}
 		fmt.Printf("replied to comment %s in its thread\n", cid)
@@ -681,7 +680,7 @@ func cmdReply(c *Crew, args []string) error {
 		label = "Review"
 	}
 	quote := fmt.Sprintf("> [%s](%s): %s", label, cm.HTMLURL, first)
-	if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+quote+"\n\n"+body); err != nil {
+	if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+commentBody(quote+"\n\n"+text)); err != nil {
 		return quietly(err)
 	}
 	fmt.Printf("replied to %s %s on PR #%s\n", kind, cid, num)
@@ -851,12 +850,19 @@ func textForGitHub(path string) (string, error) {
 	return string(text), nil
 }
 
+// commentBody is text as crew posts it in a comment: beginning with the
+// attribution line, and ending with any markers and replyMarker, which are
+// hidden.
+func commentBody(text string, markers ...string) string {
+	return attributed(text) + "\n" + strings.Join(append(markers, replyMarker), "\n")
+}
+
 // postOrEditComment posts text on PR #num, tagged with marker, which finds it
 // again, and with replyMarker, which keeps crew feedback from reading it back as
 // the user's feedback. When this GitHub account (me) has a comment with that
 // marker there already, it edits that one to text instead, and says so.
 func (p *Project) postOrEditComment(num, me, marker, text string) (edited bool, err error) {
-	body := strings.TrimRight(text, "\n") + "\n\n" + marker + "\n" + replyMarker
+	body := commentBody(text, marker)
 	comments, err := p.ghList("repos/{owner}/{repo}/issues/" + num + "/comments")
 	if err != nil {
 		return false, err

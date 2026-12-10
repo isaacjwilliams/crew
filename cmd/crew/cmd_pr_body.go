@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -11,9 +12,10 @@ func init() {
 		section: helpTasks,
 		order:   278,
 		usage:   `crew pr-body TASK FILE`,
-		text: `Record FILE as the task's PR body: crew hand-over
-writes it to the PR, with the Evidence list from the
-recorded evidence, or alone when the project's
+		text: `Record FILE as the task's PR body, and add crew's
+attribution line to FILE: crew hand-over writes it
+to the PR, with the Evidence list from the recorded
+evidence, or without when the project's
 PR_CONVENTIONS is repo. The last one recorded
 stands (used by workers)`,
 	})
@@ -21,6 +23,8 @@ stands (used by workers)`,
 
 // crew pr-body TASK FILE: records the PR body its task's worker wrote, for
 // crew hand-over to write to the PR (prBodyEdit). A later record replaces it.
+// It also begins FILE with the attribution line, and takes out Claude Code's,
+// for the worker to open the PR with.
 func cmdPRBody(c *Crew, args []string) error {
 	if len(args) != 2 {
 		return usage("crew pr-body TASK FILE")
@@ -48,6 +52,10 @@ func cmdPRBody(c *Crew, args []string) error {
 			}
 		}
 	}
+	if err := os.WriteFile(args[1], []byte(attributed(withoutClaudeCodeLine(text))), 0o644); err != nil {
+		return fail("can't add the attribution line to %s: %v", args[1], err)
+	}
+	fmt.Printf("began %s with the attribution line\n", args[1])
 	if err := c.lock(); err != nil {
 		return err
 	}
@@ -62,7 +70,7 @@ func cmdPRBody(c *Crew, args []string) error {
 	}
 	c.commit("pr-body " + t.ID())
 	if p.FollowsRepoPRConventions() {
-		fmt.Printf("recorded %s's PR body: crew hand-over writes it to the PR as it is\n", t.ID())
+		fmt.Printf("recorded %s's PR body: crew hand-over writes it to the PR\n", t.ID())
 	} else {
 		fmt.Printf("recorded %s's PR body: crew hand-over writes it to the PR, with the Evidence list\n", t.ID())
 	}
