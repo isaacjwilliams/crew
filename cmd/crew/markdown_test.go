@@ -17,6 +17,7 @@ func TestUncommentedLeavesCodeAsWritten(t *testing.T) {
 		"a fence in a list item":       "- ```\n  <!-- a -->\n  ```",
 		"a quoted fence's line in one": "```md\n> ```\n<!-- a -->\n```",
 		"a fence holding a heading":    "```\n## Log\n<!-- a -->\n```",
+		"an indented code block":       "a\n\n    <!-- b -->\n\t<!-- c -->",
 		"a fence that never closes":    "```\n<!-- a -->",
 		"a comment that never closes":  "a <!-- b\n## Log\nc -->",
 		"a stray opener in a line":     "a <!-- b\n\n```\nc --> d\n```",
@@ -30,6 +31,7 @@ func TestUncommentedLeavesCodeAsWritten(t *testing.T) {
 
 func TestUncommentedStripsComments(t *testing.T) {
 	for name, c := range map[string]struct{ text, want string }{
+		"indented under a line of text":      {"- a\n    <!-- b -->c", "- a\n    c"},
 		"inside a line and across lines":     {"a <!-- one --> b\n<!-- opens\n\ncloses --> c", "a  b\n\n\n c"},
 		"after a code span":                  {"`a` <!-- b -->c", "`a` c"},
 		"after a backtick that's alone":      {"a ` <!-- b -->c", "a ` c"},

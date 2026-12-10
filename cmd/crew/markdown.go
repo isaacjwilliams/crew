@@ -22,13 +22,16 @@ type mdLine struct {
 //   - a comment that starts a line closes before the next ## heading, and one
 //     that starts within a line also before a blank line or a fence;
 //   - a code span closes within its paragraph;
-//   - a fenced block that never closes runs to the next ## heading.
+//   - a fenced block that never closes runs to the next ## heading;
+//   - a line indented four spaces or a tab, after a blank line or another such
+//     line, is code too.
 //
 // crew reads sections through this too (uncommented), not only crew show.
 func readMarkdown(lines []string) []mdLine {
 	out := make([]mdLine, 0, len(lines))
 	var open openMarkdown
-	fenceEnd := 0 // the line after the open fenced block
+	fenceEnd := 0        // the line after the open fenced block
+	codeMayStart := true // whether an indented line here would be code
 	for i, line := range lines {
 		if i >= fenceEnd && !open.inComment && open.span == 0 {
 			if fence := fenceOpener(line); fence != "" {
@@ -37,11 +40,22 @@ func readMarkdown(lines []string) []mdLine {
 		}
 		if i < fenceEnd {
 			out = append(out, mdLine{text: line, fenced: true})
+			codeMayStart = false
 			continue
 		}
+		blank := strings.TrimSpace(line) == ""
+		if codeMayStart && !blank && codeIndented(line) && !open.inComment && open.span == 0 {
+			out = append(out, mdLine{text: line})
+			continue
+		}
+		codeMayStart = blank
 		out = append(out, open.read(line, lines[i+1:]))
 	}
 	return out
+}
+
+func codeIndented(line string) bool {
+	return strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t")
 }
 
 // openMarkdown is what a line leaves open for the next one.
