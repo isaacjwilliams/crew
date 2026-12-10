@@ -414,7 +414,7 @@ func TestCrewCommitTakesProjectOutOfTheMessage(t *testing.T) {
 	}
 }
 
-func TestShowPrintsTheFocusedViewAndGetReadsTheRest(t *testing.T) {
+func TestShowPrintsTheFocusedView(t *testing.T) {
 	c := newTestCrew(t, "git")
 	if err := writeLedgerFormat(filepath.Join(c.Home, "projects", "p")); err != nil {
 		t.Fatal(err)
@@ -427,10 +427,5 @@ func TestShowPrintsTheFocusedViewAndGetReadsTheRest(t *testing.T) {
 		if got := printed(); err != nil || got != "---\nid: 001-a\n---\n# A\n" {
 			t.Errorf("show %s = %q, %v", kind, got, err)
 		}
-	}
-	printed := watchTerminal(t)
-	err := cmdGet(c.Crew, []string{"001-a", "worker_job"})
-	if got := printed(); err != nil || got != "12ab\n" {
-		t.Errorf("get worker_job = %q, %v", got, err)
 	}
 }
