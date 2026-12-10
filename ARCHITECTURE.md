@@ -82,6 +82,7 @@ Go packages on the standard library and Charm's modules for the live view: `main
 
 - **Operations:** code inside a long-lived crew process calls some commands' work directly. The comment at the top of `cmd/crew/operation.go` gives the rule such a command keeps.
 - **Outside tools:** every `claude`, `gh`, `wt` and `codex` command crew runs goes through the `tools` seam (`tools.go`), so a Go test can answer for the tool.
+- **Time limits:** every `git` call runs with a limit fit to what it does (`calls.go`): 30 minutes for a clone, 5 for a fetch, pull or `ls-remote`, and 15 for anything else, a worktree's hooks and a push included. A call past its limit is stopped with what it started: TERM, then KILL 5 seconds later. crew names the call on stderr, unless the live view of `crew status` has the terminal or an operation runs in-process, and its caller goes on as it does when the call fails.
 - **Ledger files** are read afresh for every value and written at once, under the ledger lock, since agents edit them too. A rewrite writes a temporary file and renames it over the old one, so a write that fails leaves the old file whole. Records are written only by crew commands, and never changed: see `records.go`.
 - **Locks** are files in the home, taken with `flock(2)` (`lock.go`). Go opens files close-on-exec, so the sessions crew starts never hold one. The ledger lock is held only while crew reads and writes the ledger: never while crew waits on GitHub, on a git call that reaches a remote, on a session or process to stop, or on a worktree's hooks, which can take minutes. A command makes such a call without it, then takes it again and checks the ledger before it records anything. Only `crew upgrade`, `crew host`, `crew pause` and `crew project add` hold it across such a wait, on purpose, and so does `launchSession`, to close the process of a session it resumes or replaces.
 - **One machine at a time:** every change to the ledger checks the lease after it takes the lock, and so does everything that starts a session (`lease.go`).
@@ -358,6 +359,10 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 - A turn's end writes a `turn_duration` entry. If it stops being written, crew takes every `working` worker as mid-turn: rounds wait, and nothing is nudged or interrupted.
 - A background command's start carries a `backgroundTaskId`, and its end comes back as a `<task-notification>` with the same ID and a status. A background subagent's launch and resumes carry its ID, and its end comes back the same way with a summary that says it finished, was stopped or didn't finish in time. Each line delivering a notice has a `uuid`. If an end stops matching its start, crew thinks the work still runs, and never counts that worker as stalled.
 - Claude Code deletes a session's transcript, with its subagents', once the session has been idle for its cleanup period, and keeps one started or last continued in Claude Desktop or Cowork at any age. `crew costs` takes the transcripts as complete from the oldest command-line session's last write.
+
+### git
+
+- A hook git runs, and the helper that reads a remote (`git-remote-http`, `ssh`), are git's children while they run, so listing a call's descendants before TERM finds them. A fetch from a remote that never answers waits with no limit of its own.
 
 ### GitHub
 
