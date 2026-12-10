@@ -45,13 +45,19 @@ jobs:
   macos:
     if: github.repository == 'isaacjwilliams/crew'
     runs-on: macos-latest
+    # A hung test turns the check red within 20 minutes. go test's own limit
+    # below fires first, so the log says which test hung; this one catches
+    # anything else.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # A Mac takes several times as long as Linux over cmd/crew, whose tests
+      # run one at a time: give them more than go test's 10 minutes.
       - name: Go tests
-        run: go test ./...
+        run: go test -timeout 18m ./...
       # Again for the process groups' tests on real processes (those named
       # TestGroup…), case by case, so the log shows each one passing rather
       # than skipped.
