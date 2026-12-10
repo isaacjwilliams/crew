@@ -414,8 +414,7 @@ func cmdFeedback(c *Crew, args []string) error {
 		written = append(written, added)
 	}
 	if feedbackIn(written) {
-		c.warnManyRounds(p, t)
-		c.tellLeadOfManyRounds(p, t)
+		c.reportManyRounds(p, t)
 	}
 	if len(written) == 0 && no == 0 {
 		// Every comment it read is in a round a stopped run recorded. It still
@@ -482,6 +481,7 @@ func cmdReview(c *Crew, args []string) error {
 	}
 	n := request.Round().Number
 	c.unlock()
+	// followup only warns, so tell the lead here, whether or not it sends the round.
 	c.tellLeadOfManyRounds(p, t)
 	if p.Paused() {
 		fmt.Printf("round %d asks for another automated review; %s is paused, so crew tick sends it once 'crew resume --project %s' lets the work go on\n", n, p.Name, p.Name)
@@ -522,7 +522,7 @@ func (c *Crew) manyRounds(p *Project, t Task) string {
 	case err != nil:
 		c.warn("can't count %s's rounds of review against MAX_REVIEW_ROUNDS: %v", t.ID(), err)
 	case n > max:
-		return fmt.Sprintf("%s has had %d rounds of review (MAX_REVIEW_ROUNDS=%d); consider whether the plan needs a rethink", t.ID(), n, max)
+		return fmt.Sprintf("%s has had %d rounds of review (MAX_REVIEW_ROUNDS=%d); consider whether the brief or the design needs a rethink", t.ID(), n, max)
 	}
 	return ""
 }
@@ -530,6 +530,14 @@ func (c *Crew) manyRounds(p *Project, t Task) string {
 func (c *Crew) warnManyRounds(p *Project, t Task) {
 	if m := c.manyRounds(p, t); m != "" {
 		c.warn("%s", m)
+	}
+}
+
+// reportManyRounds both warns of manyRounds and puts it in the lead's news.
+func (c *Crew) reportManyRounds(p *Project, t Task) {
+	if m := c.manyRounds(p, t); m != "" {
+		c.warn("%s", m)
+		c.recordNews(p.Name, m)
 	}
 }
 
