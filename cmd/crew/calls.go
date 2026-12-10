@@ -140,28 +140,32 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 		}
 	})
 	defer timer.Stop()
-	// Takes mu, so a stop under way finishes first.
-	markExited := func() {
-		mu.Lock()
-		exited = true
-		mu.Unlock()
+	// awaitExit sees cmd exit before Wait reaps it. Wait may then wait a while
+	// longer, for what cmd started to let go of its output.
+	watch := awaitExit(pid)
+	mu.Lock() // so a stop under way finishes first
+	exited = true
+	unwatched := false
+	if watch != nil && !late {
+		// With no watch, nothing would keep a stop from coming after Wait
+		// reaped cmd. So cmd is stopped now, while its pid is its own.
+		unwatched = stopTree(pid)
 	}
-	// AwaitExit sees cmd exit before Wait reaps it. Wait may then wait a while
-	// longer, for what cmd started to let go of its output. When AwaitExit
-	// can't tell, Wait's return has to do.
-	if proc.AwaitExit(pid) == nil {
-		markExited()
-	}
+	mu.Unlock()
 	err := cmd.Wait()
-	markExited()
-	if late {
+	switch {
+	case late:
 		return stopped(cmd.Args, l)
-	}
-	if errors.Is(err, exec.ErrWaitDelay) {
+	case unwatched:
+		return fmt.Errorf("stopped %s: crew couldn't watch for it to exit: %w", callName(cmd.Args), watch)
+	case errors.Is(err, exec.ErrWaitDelay):
 		return nil
 	}
 	return err
 }
+
+// awaitExit is proc.AwaitExit. Tests stand in for the system failing it.
+var awaitExit = proc.AwaitExit
 
 // stopTree ends pid and what it started: TERM, then KILL after stopGrace to
 // what's still there and what that started meanwhile. It reports whether pid

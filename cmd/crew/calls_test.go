@@ -136,6 +136,48 @@ func TestACallThatSucceededSucceedsWhileWhatItStartedHoldsItsOutput(t *testing.T
 	}
 }
 
+// A call crew can't watch for its exit is stopped at once, with what it
+// started: a stop at its limit might come after its pid was another's.
+func TestACallCrewCantWatchIsStoppedAtOnce(t *testing.T) {
+	failWatches(t, 500*time.Millisecond)
+	pidsFile := filepath.Join(t.TempDir(), "pids")
+	cmd := exec.Command("sh", "-c", "sleep 600 & echo $! > "+pidsFile+"; wait")
+	cmd.Stdout = io.Discard
+	ran := make(chan error, 1)
+	go func() { ran <- runWithin(cmd, limit(time.Hour)) }()
+	pids := waitForPids(t, pidsFile)
+	t.Cleanup(func() { syscall.Kill(pids[0], syscall.SIGKILL) })
+
+	select {
+	case err := <-ran:
+		if !errors.Is(err, syscall.EMFILE) || errors.As(err, new(timedOut)) {
+			t.Errorf("the call gave %v, want an error saying crew couldn't watch it", err)
+		}
+		if processRuns(pids[0]) {
+			t.Errorf("the call's sleep still runs")
+		}
+	case <-time.After(10 * time.Second):
+		t.Errorf("the call still runs, want it stopped at once")
+	}
+}
+
+// A call that had exited by the time its watch failed gives its own result.
+func TestACallThatExitedBeforeItsWatchFailedGivesItsOwnResult(t *testing.T) {
+	failWatches(t, 500*time.Millisecond)
+	var x *exec.ExitError
+	if err := runWithin(exec.Command("sh", "-c", "exit 3"), limit(time.Hour)); !errors.As(err, &x) || x.ExitCode() != 3 {
+		t.Errorf("the call gave %v, want its own exit 3", err)
+	}
+}
+
+// failWatches makes each watch for a call's exit fail with EMFILE after
+// waiting d, as kqueue may when crew is out of files.
+func failWatches(t *testing.T, d time.Duration) {
+	was := awaitExit
+	awaitExit = func(int) error { time.Sleep(d); return syscall.EMFILE }
+	t.Cleanup(func() { awaitExit = was })
+}
+
 func TestCallNameIsTheToolAndItsFirstWordsOnOneLine(t *testing.T) {
 	for args, want := range map[string]string{
 		"git -C /some/repo fetch --quiet origin": "'git fetch --quiet origin'",
