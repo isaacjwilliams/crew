@@ -190,7 +190,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 - `flock` waiters give up after 30 seconds (`lock.go`: "ledger is locked by another crew command"). The tick takes `.crew-tick.lock` without waiting, so a second tick prints "another crew tick is running" and returns.
 - `systemd/crew-tick.service` is `Type=oneshot` with no `TimeoutStartSec`. The launchd twin has no timeout either. Systemd doesn't start a oneshot unit that is still running, so a hung tick stops all later ones.
 - `handOverPR`'s comment (`cmd_new.go`) says it reads the branch and the PR "before crew hand-over takes the lock, so a slow network doesn't hold up other crew commands". Sync does the opposite.
-- `crew cleanup` holds the lock across a session stop (which waits up to 10 seconds) and the worktree removal's hooks. Dispatch lets go of the lock for the same hooks.
+- `crew cleanup` no longer holds the lock across a session stop (which waits up to 10 seconds) or the worktree removal's hooks: while it waits it holds only the task's worktree lock (`cmd_cleanup.go`), and it takes the ledger lock to record what it did. Dispatch lets go of the lock for the same hooks.
 
 **What it costs.** When a `gh pr view` or `git fetch` inside sync blocks on a dead connection, the lock stays held, so every worker's `crew log`, `crew set` and `crew hand-over` fails after 30 seconds. The tick never ends, so nothing is routed, dispatched or pushed. Nothing says so: `crew status` shows the last sync, and no news line is written for a step that failed. Even without a hang, a sync over enough PRs holds the lock past 30 seconds. How long a real sync takes on this ledger has not been measured.
 
