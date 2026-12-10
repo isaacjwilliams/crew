@@ -173,8 +173,8 @@ type liveStatus struct {
 	// about.
 	stripTop int
 	stripOf  string
-	// said is what the view says of the last key, in a line above the bar:
-	// why it did nothing, or what went wrong. The next key clears it.
+	// said is what the view says of the last key, above the bar: why it did
+	// nothing, or what went wrong. The next key clears it.
 	said string
 	// table is the report's columns fitted to the screen, and inColumns whether
 	// they fit; when they don't, each task and goal is a card. headings are
@@ -471,14 +471,14 @@ func pagerFailure(command string, err error) string {
 	return command + ": " + err.Error()
 }
 
-// say puts words in the line above the bar, and keeps the cursor's line on
+// say puts words in the lines above the bar, and keeps the cursor's line on
 // the screen.
 func (m *liveStatus) say(words string) {
 	m.said = words
 	m.scroll()
 }
 
-// clearSaid takes the line above the bar away. The screen stays where it is,
+// clearSaid takes the words above the bar away. The screen stays where it is,
 // unless that would leave room empty under the report's last line.
 func (m *liveStatus) clearSaid() {
 	m.said = ""
@@ -621,24 +621,27 @@ func (m *liveStatus) isOpen(l statusLine) bool {
 }
 
 // bodyHeight is how many screen lines the report's lines get: the screen less
-// the headings, the strip, the line the view says something in and the bar
-// under them. It's at least 1, so a short screen still shows the cursor's line.
+// the headings, the strip, what the view says and the bar under them. It's at
+// least 1, so a short screen still shows the cursor's line.
 func (m *liveStatus) bodyHeight() int {
 	return max(1, m.height-1-len(m.headings)-len(m.strip())-len(m.saying()))
 }
 
 // spareRows is how many screen lines are left beside the headings, a line of
-// the report and the bar. The line the view says something in takes the first
-// of them, and the strip the rest.
+// the report and the bar. What the view says takes as many of them as it
+// needs, and the strip the rest.
 func (m *liveStatus) spareRows() int { return m.height - len(m.headings) - 2 }
 
-// saying is the line above the bar that says what the view said, cut to the
-// screen: none when it has nothing to say, or no spare row to say it in.
+// saying is the lines above the bar that say what the view said, wrapped to
+// the screen: none when it has nothing to say. They take no more than the spare
+// rows, the last cut short with … when more follow, so the cursor's line and
+// the bar stay on the screen.
 func (m *liveStatus) saying() []string {
-	if m.said == "" || m.spareRows() < 1 {
+	room := m.spareRows()
+	if m.said == "" || room < 1 {
 		return nil
 	}
-	return []string{cutWithEllipsis(m.said, m.width)}
+	return firstRows(strings.Split(lipgloss.Wrap(m.said, max(1, m.width-1), ""), "\n"), room)
 }
 
 // strip is what it words of the cursor's line, between the report's lines and
@@ -649,7 +652,13 @@ func (m *liveStatus) strip() []string {
 	if room <= 0 {
 		return nil
 	}
-	lines := m.stripWords()[m.wordsTop():]
+	return firstRows(m.stripWords()[m.wordsTop():], room)
+}
+
+// firstRows are as many of lines as fit in room, the last cut short with …
+// when more follow. The lines are wrapped a cell short of the screen, so …
+// fits after any of them.
+func firstRows(lines []string, room int) []string {
 	if len(lines) > room {
 		lines = lines[:room]
 		lines[room-1] += "…"
@@ -657,8 +666,8 @@ func (m *liveStatus) strip() []string {
 	return lines
 }
 
-// stripRoom is how many screen lines the strip may take: the spare rows the
-// line the view says something in leaves.
+// stripRoom is how many screen lines the strip may take: the spare rows what
+// the view says leaves.
 func (m *liveStatus) stripRoom() int { return m.spareRows() - len(m.saying()) }
 
 // stripWords are the strip's lines for the cursor's line: each value the line

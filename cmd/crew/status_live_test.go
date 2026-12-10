@@ -3224,6 +3224,40 @@ func TestLiveStatusSaysWhyItShowedNoTaskAboveTheBar(t *testing.T) {
 	}
 }
 
+// What the view says of an action, however long, leaves the cursor's line and
+// the bar on the screen, and at 4 rows its first line still shows; on a taller
+// screen it shows as much as there's room for above the bar.
+func TestLiveStatusSaysWhatAnActionDidAboveTheBar(t *testing.T) {
+	long := errors.New("GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)\n" +
+		strings.Repeat("and a great deal more that it had to say about it ", 20))
+	for _, height := range []int{4, 12} {
+		m := liveOn(readReport(statusLedger(t), "p"))
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: height})
+		goTo(t, m, "013-risky")
+		m.Update(pagerEnded{"013-risky", "less", long})
+		lines := uncoloredLines(screen(m))
+		cursorShows := slices.ContainsFunc(body(m), func(l string) bool {
+			return strings.Contains(l, "\x1b[7m") && strings.Contains(l, "013-risky")
+		})
+		if len(lines) != height || !cursorShows {
+			t.Fatalf("at %d rows, the view is %d lines, want them with the cursor on 013-risky:\n%s", height, len(lines), strings.Join(lines, "\n"))
+		}
+		said := m.saying()
+		if want := height - len(m.headings) - 2; len(said) != want {
+			t.Errorf("at %d rows, the view says %d lines, want %d", height, len(said), want)
+		}
+		if first := lines[height-1-len(said)]; !strings.HasPrefix(first, "couldn't show 013-risky: less: GraphQL") {
+			t.Errorf("at %d rows, the first line of what the view says is %q", height, first)
+		}
+		if last := said[len(said)-1]; !strings.HasSuffix(last, "…") {
+			t.Errorf("at %d rows, the last line of what the view says is %q, want … for what it leaves out", height, last)
+		}
+		if bar := lines[height-1]; !strings.HasPrefix(bar, "updated") {
+			t.Errorf("at %d rows, the last line is %q, want the bar", height, bar)
+		}
+	}
+}
+
 // s stays on the drawn bar at 80 columns while the tick counts down and the
 // view reads GitHub, the longest the bar's state gets without a settings error.
 func TestLiveStatusOffersShowOnTheBarAt80Columns(t *testing.T) {
