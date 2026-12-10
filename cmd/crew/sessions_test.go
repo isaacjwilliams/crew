@@ -315,6 +315,18 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 	}
 }
 
+// A transcript keeps each piece's description and its command apart, so the
+// live view can tell a command that came with no description.
+func TestBackgroundCommandsKeepTheDescriptionAndTheCommandApart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	os.WriteFile(path, []byte(background("b1", "Serve the app")+undescribed("b2", "npm run dev")+reviewLaunched+turnEnd), 0o644)
+	want := []backgroundPiece{{description: "Serve the app", command: "bin/b1"}, {command: "npm run dev"},
+		{description: "Pre-PR readability review"}}
+	if got := readBackground(path).running; !slices.Equal(got, want) {
+		t.Errorf("readBackground names %+v, want %+v", got, want)
+	}
+}
+
 // Lines copied from real transcripts, trimmed to the fields crew reads and a
 // little more. A launch is the Agent call and the result that says it's
 // running in the background.
