@@ -181,7 +181,7 @@ func (c *Crew) resolveInProject(kind, arg, project string) (string, error) {
 		where = " in project " + project
 	}
 	if isFile(arg) {
-		f, err := realPath(arg)
+		f, err := c.realPath(arg)
 		// A ledger file is two folders below its project's: <project>/<kind>/<file>.
 		if err == nil && project != "" && !sameFile(filepath.Dir(filepath.Dir(f)), c.path("projects", project)) {
 			err = fail("'%s' isn't%s", arg, where)
@@ -256,7 +256,7 @@ func resolveName(arg string, files []string) (string, []string) {
 // default project first, then all of them.
 func (c *Crew) resolveFile(arg, project string) (string, error) {
 	if isFile(arg) {
-		return realPath(arg)
+		return c.realPath(arg)
 	}
 	var scopes []string
 	if project == "" {
@@ -285,13 +285,27 @@ func (c *Crew) resolveFile(arg, project string) (string, error) {
 	return "", fail("no file matches '%s'", arg)
 }
 
-// realPath is the absolute path a file's path leads to.
-func realPath(f string) (string, error) {
+// realPath is the absolute path a file's path leads to, named under the home
+// as crew was given it when it leads into the home. That's how crew lists the
+// home's files, so a task named by its path is the same task as the one crew
+// lists, even when the home is reached through a symlink.
+func (c *Crew) realPath(f string) (string, error) {
 	abs, err := filepath.Abs(f)
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(abs)
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	home, err := filepath.EvalSymlinks(c.Home)
+	if err != nil {
+		return real, nil
+	}
+	if rel, err := filepath.Rel(home, real); err == nil && filepath.IsLocal(rel) {
+		return filepath.Join(c.Home, rel), nil
+	}
+	return real, nil
 }
 
 // searchOrder is the scopes a lookup tries in turn: the default project

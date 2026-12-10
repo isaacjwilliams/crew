@@ -161,6 +161,24 @@ func sharedNumbers(t *testing.T) testCrew {
 	return f
 }
 
+// A path to a ledger file resolves to the path crew lists it by, under the home
+// as crew was given it, even when the home is reached through a symlink (as
+// macOS's temporary folders are), so the task it names is the one crew lists.
+func TestAPathResolvesToTheFileAsTheHomeListsIt(t *testing.T) {
+	f := newTestCrew(t, "git")
+	reportTask(t, f.Crew, "p", "001-here", false, "project: p", "status: draft")
+	real := f.path("projects", "p", "tasks", "001-here.md")
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(f.Home, link); err != nil {
+		t.Fatal(err)
+	}
+	f.Home = link
+	got, err := f.resolveInProject("tasks", real, "p")
+	if want := f.path("projects", "p", "tasks", "001-here.md"); err != nil || got != want {
+		t.Errorf("resolving %s = %q, %v; want %q", real, got, err, want)
+	}
+}
+
 func TestResolveInProjectLooksInThatProjectOnly(t *testing.T) {
 	f := sharedNumbers(t)
 	here := f.path("projects", "p", "tasks", "001-here.md")
