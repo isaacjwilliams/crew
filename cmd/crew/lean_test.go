@@ -431,17 +431,19 @@ func TestLaunchingASessionLeavesYourSetupAsItWas(t *testing.T) {
 	}
 }
 
-// attribution.pr makes Claude Code ignore includeCoAuthoredBy, so a worker whose
-// commit trailer that setting turns off gets attribution.commit set empty too.
-func TestWorkersCommitsStayWithoutATrailerWhenIncludeCoAuthoredByIsOff(t *testing.T) {
+// Setting attribution.pr makes Claude Code ignore includeCoAuthoredBy, which
+// would bring back a commit trailer you turned off, so crew doesn't set it there.
+func TestWorkerSettingsLeaveAttributionToIncludeCoAuthoredByWhereItIsInForce(t *testing.T) {
 	for _, tc := range []struct {
 		name, yours, repo string
-		want              bool
+		want              bool // crew sets attribution.pr
 	}{
-		{"nothing set", `{}`, `{}`, false},
-		{"off in yours", `{"includeCoAuthoredBy": false}`, `{}`, true},
-		{"the repo turns it back on", `{"includeCoAuthoredBy": false}`, `{"includeCoAuthoredBy": true}`, false},
-		{"a commit trailer of your own", `{"includeCoAuthoredBy": false}`, `{"attribution": {"commit": "Mine"}}`, false},
+		{"nothing set", `{}`, `{}`, true},
+		{"off in yours", `{"includeCoAuthoredBy": false}`, `{}`, false},
+		{"off in the repo", `{}`, `{"includeCoAuthoredBy": false}`, false},
+		{"the repo turns it back on", `{"includeCoAuthoredBy": false}`, `{"includeCoAuthoredBy": true}`, true},
+		{"replaced by a commit trailer", `{"includeCoAuthoredBy": false}`, `{"attribution": {"commit": "Mine"}}`, true},
+		{"replaced by a PR line", `{"includeCoAuthoredBy": false, "attribution": {"pr": ""}}`, `{}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := fakeYourSetup(t)
@@ -455,8 +457,11 @@ func TestWorkersCommitsStayWithoutATrailerWhenIncludeCoAuthoredByIsOff(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Contains(out, `"commit":""`); got != tc.want {
-				t.Errorf("attribution.commit set empty = %t, want %t: %s", got, tc.want, out)
+			if got := strings.Contains(out, `"attribution":{"pr":""}`); got != tc.want {
+				t.Errorf("crew sets attribution.pr = %t, want %t: %s", got, tc.want, out)
+			}
+			if strings.Contains(out, `"commit"`) {
+				t.Errorf("crew sets commit attribution: %s", out)
 			}
 		})
 	}

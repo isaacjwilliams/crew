@@ -1166,18 +1166,18 @@ func (c *Crew) workerSettings(p *Project) (string, error) {
 		}
 		settings = addOnly(settings, more).(*object)
 	}
-	keepCommitTrailerOff(settings, p.Repo())
+	leaveToIncludeCoAuthoredBy(settings, p.Repo())
 	settings = leanSettings(settings, "implementer", c.keepLoaded(p))
 	addPauseHook(settings)
 	return c.sessionSettings(settings, p), nil
 }
 
-// keepCommitTrailerOff sets attribution.commit to "" in a worker's settings when
-// the old includeCoAuthoredBy setting is what keeps the trailer off their
-// commits. Claude Code ignores that setting once attribution.pr is set, as
-// crew's worker settings set it. The files are read from the lowest precedence
-// to the highest, as Claude Code does.
-func keepCommitTrailerOff(settings *object, repo string) {
+// leaveToIncludeCoAuthoredBy takes crew's attribution setting out of a worker's
+// settings where the old includeCoAuthoredBy setting is in force. It already
+// hides Claude Code's PR line there, and setting any attribution would make
+// Claude Code ignore it, bringing its commit trailer back. The files are read
+// from the lowest precedence to the highest, as Claude Code does.
+func leaveToIncludeCoAuthoredBy(settings *object, repo string) {
 	var layers []*object
 	for _, f := range []string{
 		filepath.Join(claudeConfigDir(), "settings.json"),
@@ -1189,18 +1189,20 @@ func keepCommitTrailerOff(settings *object, repo string) {
 			layers = append(layers, s)
 		}
 	}
-	off, commitSet := false, false
-	for _, s := range append(layers, settings) {
+	off, replaced := false, false
+	for _, s := range layers {
 		if include, ok := s.vals["includeCoAuthoredBy"].(bool); ok {
 			off = !include
 		}
+		// Any attribution string of yours already makes Claude Code ignore it.
 		if a, ok := s.vals["attribution"].(*object); ok {
-			_, set := a.get("commit")
-			commitSet = commitSet || set
+			_, commit := a.get("commit")
+			_, pr := a.get("pr")
+			replaced = replaced || commit || pr
 		}
 	}
-	if off && !commitSet {
-		settings.child("attribution").set("commit", "")
+	if off && !replaced {
+		settings.del("attribution")
 	}
 }
 

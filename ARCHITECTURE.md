@@ -313,6 +313,7 @@ crew leans on tools it doesn't control. Each entry below is something crew assum
 ### Claude Code: launch options and settings
 
 - `--settings` given a JSON string applies just as a file would, hooks and `env` included.
+- `attribution.pr: ""` given with `--settings` stops a session adding "Generated with Claude Code" to the PR bodies it writes, and leaves commit attribution as it is. Setting it also makes Claude Code ignore the old `includeCoAuthoredBy`, so crew leaves it out where that setting is in force, which hides the same line. If it stops working, a worker's PR body carries that line beside crew's.
 - `haiku` names a model that supports auto mode from Claude Code 2.1.293 on, which is why crew needs at least that version; before it, a Haiku worker would start in manual mode.
 - `claude -p --agent reviewer` prints the reviewer's final message on stdout, and `--tools ""` leaves a session no tools, as the review eval's judge needs.
 - In `claude -p`, `--model haiku` runs Haiku, `--disallowedTools "mcp__*"` removes every MCP tool, `--strict-mcp-config` with no `--mcp-config` starts no MCP server (none from `.mcp.json`, `~/.claude.json` or a plugin), `--no-session-persistence` saves no session, and `--safe-mode` (from 2.1.169) loads none of the user's customizations, such as CLAUDE.md, plugins, hooks or an output style, while keeping their login, and prints nothing more on stdout. Admin-managed policy settings, and the hooks of managed plugins, still apply. With `--tools ""`, the live view's summary of a background command can only answer in words.
@@ -359,7 +360,6 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 - A turn's end writes a `turn_duration` entry. If it stops being written, crew takes every `working` worker as mid-turn: rounds wait, and nothing is nudged or interrupted.
 - A background command's start carries a `backgroundTaskId`, and its end comes back as a `<task-notification>` with the same ID and a status. A background subagent's launch and resumes carry its ID, and its end comes back the same way with a summary that says it finished, was stopped or didn't finish in time. Each line delivering a notice has a `uuid`. If an end stops matching its start, crew thinks the work still runs, and never counts that worker as stalled.
 - Claude Code deletes a session's transcript, with its subagents', once the session has been idle for its cleanup period, and keeps one started or last continued in Claude Desktop or Cowork at any age. `crew costs` takes the transcripts as complete from the oldest command-line session's last write.
-- `attribution.pr: ""` in a `--settings` file stops a session adding "Generated with Claude Code" to the PR bodies it writes, but also makes Claude Code ignore the old `includeCoAuthoredBy`, so crew sets `attribution.commit: ""` too where that setting is what keeps the commit trailer off. Otherwise commit attribution is left as it is. If `attribution.pr` stops working, a worker's PR body carries that line beside crew's.
 
 ### GitHub
 
