@@ -23,7 +23,8 @@ func TestRestackRecordRefusals(t *testing.T) {
 
 func TestRestackEndedRecordRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
-		`"restack_ended":{"restack":""}`:                       "a restack_ended record needs its restack",
-		`"restack_ended":{"restack":"aaaaaaaa","pushed":true}`: "it ends aaaaaaaa, which no line adds as a restack",
+		`"restack_ended":{"restack":""}`:                                      "a restack_ended record needs its restack",
+		`"restack_ended":{"restack":"aaaaaaaa","pushed":true,"refused":"no"}`: "a restack_ended record says the push went through or was refused, not both",
+		`"restack_ended":{"restack":"aaaaaaaa","pushed":true}`:                "it ends aaaaaaaa, which no line adds as a restack",
 	})
 }

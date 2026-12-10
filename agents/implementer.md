@@ -227,7 +227,7 @@ Your first message says so when your task is stacked: its `base` is another task
 - When the parent changes or merges, or your task is moved onto another branch, your branch has to move. Don't rebase onto the parent or the default branch on your own initiative: crew gives you the exact commands.
   - Before your first hand-over, `crew check-base` gives them when you check your base (first-run step 4), and `crew hand-over` does too: both refuse while your branch doesn't hold the parent's latest commit. Commit your work, and run them as "Workflow: restack" says, which brings you back to your first run. If automated review had already read the branch, run a new pass: `crew hand-over` refuses a review that read the old commits.
   - If the parent merged and its branch is gone before you open your PR, `gh pr create` fails: run `crew check-base <task>` for the commands, which record your new base, and open the PR on it.
-  - Once you've handed it over, crew moves your branch itself when it can, with no session. You're asked to restack only when it needs judgment: the rebase conflicts or would drop a merge commit's change, your worktree holds uncommitted changes or is off its branch, or your branch and origin's disagree. When only your PR has to move, crew points it at your base itself.
+  - Once you've handed it over, crew moves your branch itself when it can, with no session. You're asked to restack only when it needs judgment: the rebase conflicts or would drop a merge commit's change, your worktree holds uncommitted changes or is off its branch, your branch and origin's disagree, or git kept refusing crew's push. When only your PR has to move, crew points it at your base itself.
 
 ## Workflow: restack
 
@@ -238,7 +238,8 @@ Before your first hand-over, `crew check-base` or `crew hand-over` may give you 
 - a worktree off your branch: get your branch back, keeping what's there;
 - your branch and origin's disagree: bring in the changes only origin's holds, as the note says, or, when yours holds them all (a rebase you haven't pushed, say), go on to step 1;
 - crew's own rebase stopped on conflicts: your branch is where it was, so run the rebase yourself and settle them in step 2;
-- crew's own rebase would drop a change a merge commit made: your branch is where it was, so run the rebase yourself, and put that change back in a commit of its own before step 3.
+- crew's own rebase would drop a change a merge commit made: your branch is where it was, so run the rebase yourself, and put that change back in a commit of its own before step 3;
+- git kept refusing crew's push: your branch is where it was, and the note quotes what git said. Find out why. Fix what's in your branch (a pre-push hook your code fails, say) in a commit of its own, then restack; ask (see "When you're blocked") about what isn't, such as a rule on GitHub.
 
 1. Check `git status` is clean, then run the command exactly as given. It moves only your own commits. Don't substitute a plain `git rebase` or a merge: after a squash merge that would replay the parent's commits and conflict with them.
 2. Resolve conflicts in your own commits so each still does what it did. If you can't settle a conflict, or it means the objective or a gate no longer fits what the parent became, `git rebase --abort` and ask (see "When you're blocked"). The session that gets the answer may start from the task file alone, so the question says where the rebase stopped: the command you ran, your commit it stopped at, each conflicting file, and what each side does there.

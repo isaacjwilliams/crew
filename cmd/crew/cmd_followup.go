@@ -365,8 +365,9 @@ a merge commit's change the rebase would drop,
 uncommitted changes, a worktree off its branch, branches
 that disagree); only for a pr-open task; --again sends a
 rebase, or makes a retarget, crew has already sent or
-made; --tick is crew tick's own: it only finishes a
-restack crew was stopped in`,
+made; --tick is crew tick's own: it finishes a restack
+crew was stopped in, and counts a tick while git refuses
+crew's push of one`,
 	})
 }
 
@@ -387,9 +388,10 @@ restack crew was stopped in`,
 // One crew restack of a task runs at a time, holding the task's restack lock,
 // since a clean restack lets go of the ledger lock while it pushes. Each first
 // finishes a restack crew was stopped in (finishCutShort). With --tick, that's
-// all it does: crew tick runs it for every task in flight with an open
-// restack, paused or not, whether its worker is busy or not, and whether or
-// not a restack is still due.
+// all it does, besides counting a tick while a refused push holds the restack
+// up (countRefusedTick): crew tick runs it for every task in flight with an
+// open restack or a refused push, paused or not, whether its worker is busy
+// or not.
 func cmdRestack(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
@@ -441,7 +443,7 @@ func cmdRestack(c *Crew, args []string) error {
 		c.unlock()
 	}
 	if tick {
-		return nil
+		return c.countRefusedTick(p, idx, t)
 	}
 	parent, stacked := idx.parentOf(t)
 	if !stacked && !idx.prOffBase(t) {
@@ -590,26 +592,29 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	// rebase was planned from. The task may have moved on, or to another base
 	// or branch, its parent may have merged, the same rebase may have been
 	// sent, the project may have paused, and the worker may have been resumed.
-	if st := t.Status(); st != PROpen {
-		return fail("%s is %s now; not restacking it", t.ID(), st)
-	}
 	// The index's keys are the branches as they were, so build it again to find
 	// the parent: a branch renamed meanwhile would still lead to it.
 	changed := fail("%s's restack onto %s changed since crew worked it out; not sending it, and crew tick works it out again", t.ID(), cut(r.onto, 12))
-	idx = c.branches(p.Name)
-	var stacked bool
-	if parent, stacked = idx.parentOf(t); !stacked {
-		return changed
+	stillPlanned := func() error {
+		if st := t.Status(); st != PROpen {
+			return fail("%s is %s now; not restacking it", t.ID(), st)
+		}
+		idx = c.branches(p.Name)
+		var stacked bool
+		if parent, stacked = idx.parentOf(t); !stacked {
+			return changed
+		}
+		if now, err := plan(); err != nil {
+			return err
+		} else if now != r {
+			return changed
+		}
+		if !again && t.Get("restack_sent") == r.onto {
+			return fail("%s's worker was already asked to restack onto %s; check its questions (crew show) and log, or send it again with --again", t.ID(), cut(r.onto, 12))
+		}
+		return refuseIfPaused(p)
 	}
-	if now, err := plan(); err != nil {
-		return err
-	} else if now != r {
-		return changed
-	}
-	if !again && t.Get("restack_sent") == r.onto {
-		return fail("%s's worker was already asked to restack onto %s; check its questions (crew show) and log, or send it again with --again", t.ID(), cut(r.onto, 12))
-	}
-	if err := refuseIfPaused(p); err != nil {
+	if err := stillPlanned(); err != nil {
 		return err
 	}
 	// A busy worker would be working in the same worktree.
@@ -627,10 +632,20 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
 	}
 	then, retargetTo := r.afterPush(t, retarget)
+	wt := t.Worktree()
 	// Nothing for a session to face means crew made the restack itself.
 	faces, err := c.cleanRestack(p, t, r, retargetTo)
 	if err != nil || faces == "" {
 		return err
+	}
+	// cleanRestack may have let go of the lock to push: check again before a
+	// session gets the restack, and that the task's worktree is still the one
+	// cleanRestack looked at, since the session starts there.
+	if err := stillPlanned(); err != nil {
+		return err
+	}
+	if t.Worktree() != wt {
+		return changed
 	}
 	return c.startRestack(p, t, start, faces+" Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
 }
