@@ -134,13 +134,14 @@ func TestPassSummary(t *testing.T) {
 		{"each heading", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude, codex),
 				fixed(SeverityMustFix, "a nil map"),
-				testFinding{Finding{Severity: SeverityShouldFix, Title: "an unclosed file"}, "fixed in def5678 (2 instances); left for the user: also at the fork point, f.go:9", ""},
+				testFinding{Finding{Severity: SeverityShouldFix, Title: "an unclosed file"}, "fixed in def5678 (2 instances); proposal 015-close.md: its fix would cross criterion 3", ""},
+				testFinding{Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old leak"}, "fixed in fed9876", ""},
+				testFinding{Finding{Severity: SeverityNitpick, Title: "a stale claim"}, "fixed in the PR description", ""},
 				testFinding{Finding{Severity: SeverityWithdrawn, Title: "a typo"}, "withdrawn in round 1", ""},
 				testFinding{Finding{Severity: SeverityMustFix, Split: true, Title: "an unchecked error"}, "not a defect: `e.go:5` checks it first", ""},
-				testFinding{Finding{Severity: SeverityFixLater, Title: "a long function"}, "proposal 013-split-it.md", ""},
-				testFinding{Finding{Severity: SeverityNitpick, Title: "a name"}, "recorded", ""},
-				testFinding{Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old race"}, "left for the user: pre-existing, a day's work in the scheduler; proposal 014-race.md", ""},
-				testFinding{Finding{Severity: SeverityNitpick, PreExisting: true, Title: "an old name"}, "recorded", ""},
+				testFinding{Finding{Severity: SeverityFixLater, Title: "a long function"}, "proposal 013-split-it.md: its fix would take the PR past 1000 lines", ""},
+				testFinding{Finding{Severity: SeverityNitpick, Title: "a commit message"}, "recorded", ""},
+				testFinding{Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old race"}, "proposal 014-race.md: its fix would change db/schema.rb, a sensitive path", ""},
 				testFinding{Finding{Severity: SeverityDisputed, Title: "a missing index"}, "left for the user", ""},
 				testFinding{Finding{Severity: SeverityUncertain, Title: "a slow query"}, "left for the user", ""},
 				testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, "left for the user: its fix would cross criterion 2", ""},
@@ -149,10 +150,10 @@ func TestPassSummary(t *testing.T) {
 			b.review(sinceLast(2, claude, codex), testFinding{Finding{Severity: SeverityShouldFix, Flipped: true, Title: "a stale read"}, "left for the user: verdict changed since review 1", ""})
 			b.review(sinceLast(3, claude, codex), testFinding{Finding{Severity: SeverityDisputed, Title: "a leak"}, "left for the user: still open from review 2", ""})
 		}, top + "3 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the others only the commits since the last finished review. The last came back clean.\n\n" +
-			"**Fixed**\n- [must fix] a nil map (abc1234)\n- [should fix] an unclosed file (def5678)\n\n" +
+			"**Fixed**\n- [must fix] a nil map (abc1234)\n- [should fix] an unclosed file (def5678)\n- [should fix] an old leak (fed9876)\n- [nitpick] a stale claim (PR description)\n\n" +
 			"**Set aside**\n- an unchecked error — `e.go:5` checks it first\n\n" +
-			"**Left for later**\n- a long function\n- a name\n- an old name\n\n" +
-			"**Already on main**\n- [should fix] an old race — a day's work in the scheduler\n\n" +
+			"**Left for later**\n- a long function — its fix would take the PR past 1000 lines\n\n" +
+			"**Already on main**\n- [should fix] an old race — its fix would change db/schema.rb, a sensitive path\n\n" +
 			"**Left for you**\n- a missing index — disputed\n- a slow query — couldn't be settled\n- a breaking rename — its fix would cross criterion 2\n- a cache — a day's work in the store\n" +
 			"- a stale read — reviews disagreed about it\n- a leak — still open from an earlier review\n"},
 	} {

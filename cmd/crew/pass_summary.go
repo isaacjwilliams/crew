@@ -218,7 +218,8 @@ type summarySection struct {
 }
 
 // findings are the pass's findings under the headings of their outcomes, in
-// the order the template gives them. A withdrawn finding is left out. A
+// the order the template gives them. A withdrawn finding is left out, as is a
+// recorded one, a nitpick about a commit message or the history. A
 // finding repeated in the pass shows once, with the latest outcome that
 // settled it: a repeat that was withdrawn, or is still open from a review of
 // the pass, settled nothing, so it stands for the line of the finding it
@@ -247,7 +248,7 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			switch {
 			case f.Outcome.Kind == OutcomeOpen:
 				return nil, fmt.Errorf("finding %d.%d has no outcome recorded yet", r.Number, f.Number)
-			case f.Outcome.Kind == OutcomeWithdrawn || hidden[f.ID]:
+			case f.Outcome.Kind == OutcomeWithdrawn || f.Outcome.Kind == OutcomeRecorded || hidden[f.ID]:
 				continue
 			}
 			heading, line := f.summaryLine(base)
@@ -263,22 +264,35 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 	return sections, nil
 }
 
-// summaryLine is the line in a summary of a finding with an outcome, and the
-// heading it goes under.
+// summaryLine is the line in a summary of a finding with an outcome the
+// summary lists, and the heading it goes under.
 func (f Finding) summaryLine(base string) (heading, line string) {
 	o := f.Outcome
 	switch {
 	case o.Kind == OutcomeFixed:
-		sha, _, _ := strings.Cut(strings.TrimPrefix(o.words(), "in "), " ")
-		return "Fixed", fmt.Sprintf("[%s] %s (%s)", f.Severity, f.Title, strings.TrimSuffix(sha, ";"))
+		return "Fixed", fmt.Sprintf("[%s] %s (%s)", f.Severity, f.Title, o.fixedIn())
 	case o.Kind == OutcomeNotADefect:
 		return "Set aside", withWhy(f.Title, o.words())
-	case o.Kind == OutcomeLeftForUser && f.PreExisting:
-		return "Already on " + base, withWhy(fmt.Sprintf("[%s] %s", f.Severity, f.Title), f.whyLeft())
 	case o.Kind == OutcomeLeftForUser:
 		return "Left for you", withWhy(f.Title, f.whyLeft())
 	}
-	return "Left for later", f.Title // a proposal, or recorded
+	// A proposal: "<file>: <the bound its fix would cross>".
+	_, bound, _ := strings.Cut(o.words(), ": ")
+	if f.PreExisting {
+		return "Already on " + base, withWhy(fmt.Sprintf("[%s] %s", f.Severity, f.Title), bound)
+	}
+	return "Left for later", withWhy(f.Title, bound)
+}
+
+// fixedIn is what a fixed outcome was fixed in: the commit, or the PR
+// description, whose fix has none.
+func (o FindingOutcome) fixedIn() string {
+	words := strings.TrimPrefix(o.words(), "in ")
+	if strings.HasPrefix(words, "the PR description") {
+		return "PR description"
+	}
+	sha, _, _ := strings.Cut(words, " ")
+	return strings.TrimSuffix(sha, ";")
 }
 
 // whyLeft is why the finding was left for the user, in a few words.
@@ -287,8 +301,6 @@ func (f Finding) whyLeft() string {
 	switch {
 	case f.StillOpen():
 		return "still open from an earlier review"
-	case f.PreExisting:
-		return strings.TrimPrefix(words, "pre-existing, ") // the size of its fix
 	case f.Flipped:
 		return "reviews disagreed about it"
 	case f.Severity == SeverityDisputed:
@@ -302,10 +314,10 @@ func (f Finding) whyLeft() string {
 // words are what the outcome says after its kind, up to a proposal it names,
 // which a summary leaves out. crew outcome takes an outcome in the forms
 // implementer.md's "Workflow: automated review" step 2 gives it, such as
-// "fixed in <sha> (<n> instances); left for the user: also at the fork point,
-// <path:line>", "not a defect: <evidence>", "left for the user: pre-existing,
-// <the fix's size>; proposal <file>" or "left for the user: <why>". Of
-// "left for the user: a day's work; proposal 013-d.md", they're "a day's work".
+// "fixed in <sha> (<n> instances); proposal <file>: its fix would <bound>",
+// "fixed in the PR description", "proposal <file>: its fix would <bound>",
+// "not a defect: <evidence>" or "left for the user: <why>". Of
+// "fixed in abc1234; proposal 013-d.md: …", they're "in abc1234".
 func (o FindingOutcome) words() string {
 	words := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(o.Text, string(o.Kind)), ":"))
 	words, _, _ = strings.Cut(words, "; proposal ")

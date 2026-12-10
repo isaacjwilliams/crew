@@ -327,7 +327,7 @@ type Outcome string
 const (
 	OutcomeFixed       Outcome = "fixed"             // fixed in <sha>
 	OutcomeProposal    Outcome = "proposal"          // proposal <file>
-	OutcomeRecorded    Outcome = "recorded"          // a nitpick outside the PR's lines
+	OutcomeRecorded    Outcome = "recorded"          // a nitpick about a commit message or the history
 	OutcomeWithdrawn   Outcome = "withdrawn"         // withdrawn in round <n>
 	OutcomeNotADefect  Outcome = "not a defect"      // not a defect: <evidence>
 	OutcomeLeftForUser Outcome = "left for the user" // left for the user[: <reason>]
