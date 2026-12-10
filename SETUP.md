@@ -232,7 +232,7 @@ Two details:
 - Creating a `CLAUDE.local.md` in the repo also stops `AGENTS.md` from loading under the default setting.
 - To confirm what loaded, run `/memory` in a lead session and look for the `AGENTS.md` path.
 
-**Crew is a coding standard of its own.** Its agents bring their own rules for how to work: a PR meets one objective with nothing else in the diff, tests sit at the narrowest layer, the claims in a PR's description are checked against the code, and automated review reads the diff before you do. If you don't like that standard, don't use crew.
+**Crew is a coding standard of its own.** Its agents bring their own rules for how to work: a PR meets one objective with nothing else in the diff, tests sit at the narrowest layer, the claims in a PR's description are checked against the code, and automated review reads the diff before you do, unless you've turned it off. If you don't like that standard, don't use crew.
 
 **Your files add your taste on top. Put it in your user-level files, not the shared AGENTS.md.** `~/.claude/CLAUDE.md` and `~/.claude/rules/*.md` load alongside `AGENTS.md` in every project and every agent. Use them for the conventions you distil from your review comments ("prefer X over Y", "new data fetching goes through Z"), which you'd otherwise repeat on every PR. Crew works without them. Where one of them gives an order against crew's process ("squash your commits before pushing", say), a worker follows crew's.
 
