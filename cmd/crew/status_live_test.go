@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1646,6 +1647,33 @@ func TestLiveStatusRefreshesWhileASummaryCallHangs(t *testing.T) {
 	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok })
 	if i := lineOf(m, "010-parent"); i < 0 || m.shown[i].fields[statusField].text != "needs-input" {
 		t.Error("the report doesn't show a task's change while a summary call hangs")
+	}
+}
+
+// Quitting the view ends a summary call that hangs: crew status returns only
+// once the call has ended, so no claude process outlives the view.
+func TestQuittingTheLiveViewEndsItsSummaryCalls(t *testing.T) {
+	c := statusLedger(t)
+	waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+turnEnd)
+	feed := workersOnlyFeed(t, c)
+	asked := make(chan struct{})
+	ended := false
+	feed.summarize = func(ctx context.Context, command string) string {
+		close(asked)
+		<-ctx.Done()
+		ended = true
+		return ""
+	}
+	keys, typed := io.Pipe()
+	go func() {
+		<-asked
+		io.WriteString(typed, "q")
+	}()
+	if err := watchStatus(feed, tea.WithInput(keys), tea.WithOutput(io.Discard), tea.WithWindowSize(160, 40)); err != nil {
+		t.Fatal(err)
+	}
+	if !ended {
+		t.Error("the live view returned with its summary call still running")
 	}
 }
 

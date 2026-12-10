@@ -95,13 +95,15 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 	}
 }
 
-// watchStatus runs the live view until the user quits. Its beat comes from
-// outside the view, so a beat with nothing due gives no command, and tests can
-// beat it on their own clock without waiting a real second.
-func watchStatus(feed statusFeed) error {
+// watchStatus runs the live view until the user quits, and returns once any
+// summary call still running has ended. Its beat comes from outside the view,
+// so a beat with nothing due gives no command, and tests can beat it on their
+// own clock without waiting a real second. Tests also give it options, for a
+// program with no terminal.
+func watchStatus(feed statusFeed, opts ...tea.ProgramOption) error {
 	m := newLiveStatus(feed)
 	defer m.summarizer.stop()
-	p := tea.NewProgram(m)
+	p := tea.NewProgram(m, opts...)
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
