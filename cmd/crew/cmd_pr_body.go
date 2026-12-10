@@ -23,8 +23,8 @@ stands (used by workers)`,
 
 // crew pr-body TASK FILE: records the PR body its task's worker wrote, for
 // crew hand-over to write to the PR (prBodyEdit). A later record replaces it.
-// It adds the attribution line to FILE, which the worker opens the PR with, but
-// not to the record: prBody adds it after the Evidence list.
+// It also ends FILE with the attribution line, for the worker to open the PR
+// with.
 func cmdPRBody(c *Crew, args []string) error {
 	if len(args) != 2 {
 		return usage("crew pr-body TASK FILE")
@@ -63,7 +63,7 @@ func cmdPRBody(c *Crew, args []string) error {
 		return fail("%v", err)
 	}
 	r := newRecord("crew pr-body", records)
-	r.Payload = &PRBody{Text: unattributed(text)}
+	r.Payload = &PRBody{Text: text}
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}

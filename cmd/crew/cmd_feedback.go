@@ -626,7 +626,7 @@ func cmdReply(c *Crew, args []string) error {
 		return fail("task has no PR")
 	}
 	num := t.PRNumber()
-	body := attributed(text) + "\n" + replyMarker
+	body := commentBody(text)
 	cm, kind, err := p.prComment(num, cid)
 	if err != nil {
 		return err
@@ -828,12 +828,18 @@ func textForGitHub(path string) (string, error) {
 	return string(text), nil
 }
 
-// postOrEditComment posts text on PR #num, attributed and tagged with marker,
-// which finds it again, and with replyMarker, which keeps crew feedback from reading it back as
+// commentBody is text as crew posts it in a comment: ending with the
+// attribution line, then any markers and replyMarker, which are hidden.
+func commentBody(text string, markers ...string) string {
+	return attributed(text) + "\n" + strings.Join(append(markers, replyMarker), "\n")
+}
+
+// postOrEditComment posts text on PR #num, tagged with marker, which finds it
+// again, and with replyMarker, which keeps crew feedback from reading it back as
 // the user's feedback. When this GitHub account (me) has a comment with that
 // marker there already, it edits that one to text instead, and says so.
 func (p *Project) postOrEditComment(num, me, marker, text string) (edited bool, err error) {
-	body := attributed(text) + "\n" + marker + "\n" + replyMarker
+	body := commentBody(text, marker)
 	comments, err := p.ghList("repos/{owner}/{repo}/issues/" + num + "/comments")
 	if err != nil {
 		return false, err

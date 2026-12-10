@@ -40,11 +40,12 @@ func prBody(p *Project, t Task, records []Record) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	recorded := r.PRBody().Text
-	if p.FollowsRepoPRConventions() {
-		return attributed(recorded), true
+	// The body file crew pr-body ended with the line can be recorded again.
+	body := unattributed(r.PRBody().Text)
+	if !p.FollowsRepoPRConventions() {
+		body += "\n\n" + prEvidenceList(t, records)
 	}
-	return attributed(strings.TrimRight(recorded, "\n") + "\n\n" + prEvidenceList(t, records)), true
+	return attributed(body), true
 }
 
 // prEvidenceList is the Evidence section crew hand-over writes at the end of a

@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -30,7 +29,7 @@ func TestPRBodyRecordsTheNewestBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, ok := prBodyRecord(records)
-	if want := "Adds paging and sorting."; !ok || r.PRBody().Text != want {
+	if want := "Adds paging and sorting.\n"; !ok || r.PRBody().Text != want {
 		t.Errorf("PR body recorded = %q, want the newest, %q", r.PRBody(), want)
 	}
 }
@@ -81,17 +80,16 @@ func TestPRBodyTakesAnEvidenceSectionUnderRepoConventions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, ok := prBodyRecord(records); !ok || r.PRBody().Text != strings.TrimRight(body, "\n") {
+	if r, ok := prBodyRecord(records); !ok || r.PRBody().Text != body {
 		t.Errorf("PR body recorded = %+v, want %q", r.Payload, body)
 	}
 }
 
 // The worker opens its PR with the file it recorded, so crew pr-body ends the
-// file with the attribution line, once however often it's recorded. The record
-// leaves the line out, for hand-over to add after the Evidence list.
+// file with the attribution line, once however often it's recorded.
 func TestPRBodyEndsTheFileWithTheAttributionLine(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.task(t)
+	f.task(t)
 	path := bodyFile(t, "Adds paging.\n")
 	for range 2 {
 		if err := cmdPRBody(f.Crew, []string{testTask, path}); err != nil {
@@ -104,12 +102,5 @@ func TestPRBodyEndsTheFileWithTheAttributionLine(t *testing.T) {
 	}
 	if want := "Adds paging.\n\n" + attribution + "\n"; string(file) != want {
 		t.Errorf("the body file = %q, want %q", file, want)
-	}
-	records, err := task.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r, ok := prBodyRecord(records); !ok || r.PRBody().Text != "Adds paging." {
-		t.Errorf("PR body recorded = %+v, want the body without the line", r.Payload)
 	}
 }
