@@ -458,7 +458,8 @@ func (m *liveStatus) refresh() tea.Cmd {
 // showTask opens what crew show prints for the cursor's task in the user's
 // pager, which has the terminal until the user quits it. The pager is $PAGER,
 // or less when that's unset or empty. It runs through sh, as git runs it,
-// since PAGER often holds arguments (less -R).
+// since PAGER often holds arguments (less -R). press runs it only on a task's
+// line.
 func (m *liveStatus) showTask() tea.Cmd {
 	l, _ := m.current()
 	id := l.task.ID()
@@ -477,7 +478,8 @@ func (m *liveStatus) showTask() tea.Cmd {
 }
 
 // openPR opens the cursor's task's PR in the browser, in the background, and
-// the view says which PR it opened, or why it couldn't.
+// the view says which PR it opened, or why it couldn't. press runs it only on
+// the line of a task with a PR.
 func (m *liveStatus) openPR() tea.Cmd {
 	l, _ := m.current()
 	id, url, open := l.task.ID(), l.task.PR(), m.feed.openPR
@@ -875,11 +877,11 @@ func highlight(line string, width int) string {
 
 // View is the report, or the legend while it's open.
 func (m *liveStatus) View() tea.View {
-	screen := m.legend
-	if !m.legendOpen {
-		screen = m.report
+	screen := m.report()
+	if m.legendOpen {
+		screen = m.legend()
 	}
-	v := tea.NewView(strings.Join(screen(), "\n"))
+	v := tea.NewView(strings.Join(screen, "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	return v

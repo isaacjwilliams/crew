@@ -115,15 +115,11 @@ func TestLiveStatusSaysWhyALineDoesntTakeAnAction(t *testing.T) {
 
 // The view takes no key the legend doesn't list: any other key, on a task's
 // line or on one that folds, changes nothing on the screen and runs nothing.
-// And the legend names each key a binding takes.
 func TestTheLegendListsEveryKeyTheViewTakes(t *testing.T) {
 	taken := map[string]bool{}
 	for _, b := range bindings {
 		for _, k := range b.keys {
 			taken[k] = true
-			if !strings.Contains(" "+b.names+" ", " "+legendName(k)+" ") {
-				t.Errorf("the legend names %q as %q, which doesn't name %s", b.does, b.names, k)
-			}
 		}
 	}
 	var probes []tea.KeyPressMsg
@@ -150,14 +146,6 @@ func TestTheLegendListsEveryKeyTheViewTakes(t *testing.T) {
 			}
 		}
 	}
-}
-
-// legendName is how the legend names a key.
-func legendName(key string) string {
-	if name, ok := map[string]string{"up": "↑", "down": "↓", "left": "←", "right": "→"}[key]; ok {
-		return name
-	}
-	return key
 }
 
 // ? opens the legend over the view, and ?, q or esc close it, leaving the view
@@ -212,7 +200,7 @@ func TestLiveStatusLegendReadsWholeOnAShortScreen(t *testing.T) {
 			press(m, "down")
 		}
 		for _, b := range bindings {
-			if entry := b.names + " " + b.does; !read[entry] {
+			if entry := b.names() + " " + b.does; !read[entry] {
 				t.Errorf("at %d rows, the legend never shows %q whole", height, entry)
 			}
 		}
