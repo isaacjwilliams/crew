@@ -127,9 +127,10 @@ var cleanupWaits = []cleanupWait{
 		return func() {}
 	}},
 	{"while a process in the worktree is stopping", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
-		// The grace is only a ceiling: the process stops once meanwhile is done.
+		// Longer than go test lets a test run, so cleanup goes on only once
+		// the process stops, after meanwhile.
 		grace := termGrace
-		termGrace = time.Minute
+		termGrace = 24 * time.Hour
 		t.Cleanup(func() { termGrace = grace })
 		termed, stop := stopsWhenTold(t, dir)
 		done := make(chan struct{})
