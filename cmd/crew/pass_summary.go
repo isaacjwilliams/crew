@@ -287,12 +287,16 @@ func (f Finding) summaryLine(base string) (heading, line string) {
 // fixedIn is what a fixed outcome was fixed in: the commit, or the PR
 // description, whose fix has none.
 func (o FindingOutcome) fixedIn() string {
-	words := strings.TrimPrefix(o.words(), "in ")
-	if strings.HasPrefix(words, "the PR description") {
+	if o.inDescription() {
 		return "PR description"
 	}
-	sha, _, _ := strings.Cut(words, " ")
+	sha, _, _ := strings.Cut(strings.TrimPrefix(o.words(), "in "), " ")
 	return strings.TrimSuffix(sha, ";")
+}
+
+// inDescription: the fix was to the PR's description, so no commit holds it.
+func (o FindingOutcome) inDescription() bool {
+	return strings.HasPrefix(o.words(), "in the PR description")
 }
 
 // whyLeft is why the finding was left for the user, in a few words.
@@ -313,8 +317,8 @@ func (f Finding) whyLeft() string {
 
 // words are what the outcome says after its kind. crew outcome takes an outcome in the forms
 // implementer.md's "Workflow: automated review" step 2 gives it, such as
-// "fixed in <sha> (<n> instances); proposal <file>: its fix would <bound>",
-// "fixed in the PR description", "proposal <file>: its fix would <bound>",
+// "fixed in <sha> (<n> instances); proposal <file>: its fix would <why it's large>",
+// "fixed in the PR description", "proposal <file>: its fix would <why it's large>",
 // "not a defect: <evidence>" or "left for the user: <why>". Of
 // "left for the user: reviews disagree", they're "reviews disagree".
 func (o FindingOutcome) words() string {

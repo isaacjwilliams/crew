@@ -245,11 +245,20 @@ func TestCleanReadsTheSeverityHeld(t *testing.T) {
 		{Finding{Severity: SeverityNitpick, Split: true}, true},
 		{Finding{Severity: SeverityFixLater}, true},
 	} {
-		c.f.Outcome.Kind = OutcomeFixed
+		c.f.Outcome.Kind, c.f.Outcome.Text = OutcomeFixed, "fixed in abc1234"
 		r := AutomatedReview{FindingCount: 1, Findings: []Finding{c.f}}
 		if r.Clean() != c.clean {
 			t.Errorf("a fix at %q: Clean = %v, want %v", c.f.agreed(), r.Clean(), c.clean)
 		}
+	}
+}
+
+// A fix to the PR's description leaves the review clean: the next review
+// couldn't read it before the hand-over writes it.
+func TestCleanAfterDescriptionFix(t *testing.T) {
+	f := Finding{Severity: SeverityShouldFix, Outcome: FindingOutcome{Kind: OutcomeFixed, Text: "fixed in the PR description"}}
+	if r := (AutomatedReview{FindingCount: 1, Findings: []Finding{f}}); !r.Clean() {
+		t.Error("a should fix fixed in the PR description: Clean = false, want true")
 	}
 }
 
