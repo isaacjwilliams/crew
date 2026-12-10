@@ -305,10 +305,21 @@ type statusReads struct {
 
 // branchRead is what git said of a task's branches: why it needs a restack, and
 // why its PR needs a retarget, when it does. Git's answer holds only for the
-// place in its stack the task had when git was asked.
+// place in its stack the task had when git was asked. refused is why git
+// refused crew's push of the restack, when that holds it up (refusedRestack).
 type branchRead struct {
-	restack, retarget string
-	on                stackPlace
+	restack, retarget, refused string
+	on                         stackPlace
+}
+
+// restackNote says the restack the task needs, and what holds it up when git
+// refuses crew's push of it: "restack stuck (020-parent moved): push refused:
+// <git's words>".
+func (b branchRead) restackNote() wording {
+	if b.refused != "" {
+		return standing("restack stuck ("+b.restack+"): push refused: "+b.refused, mustMoveSign)
+	}
+	return standing("needs restack: "+b.restack, mustMoveSign)
 }
 
 // stackPlace is where a task sits in its stack, as the ledger says: its base,
@@ -347,6 +358,9 @@ func (c *Crew) readBranches(projects []string) branchReads {
 			b := branchRead{on: idx.placeOf(t)}
 			if repo != "" {
 				b.restack, b.retarget = idx.restackReason(t, repo), idx.retargetReason(t, repo)
+				if run, refused := refusedRestack(t, repo); b.restack != "" && refused {
+					b.refused = refusal(run.said)
+				}
 			}
 			reads[t.Path] = b
 		}
@@ -913,7 +927,7 @@ func (s *statusView) prNotes(t Task) []wording {
 			notes = append(notes, stripOnly("branches not read yet"))
 		}
 		if b.restack != "" {
-			notes = append(notes, standing("needs restack: "+b.restack, mustMoveSign))
+			notes = append(notes, b.restackNote())
 		}
 		if b.retarget != "" {
 			notes = append(notes, standing(b.retarget, mustMoveSign))
