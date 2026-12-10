@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"slices"
 	"strings"
@@ -13,11 +14,11 @@ func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 	c := statusLedger(t)
 	f := fakesOf(c)
 	f.claude.PrintSays = "  runs the Rails server\n"
-	if got := c.commandSummary("bin/rails server"); got != "runs the Rails server" {
+	if got := c.commandSummary(context.Background(), "bin/rails server"); got != "runs the Rails server" {
 		t.Errorf("summary = %q, want %q", got, "runs the Rails server")
 	}
-	want := []string{"-p", "--model", "haiku", "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config",
-		"--no-session-persistence", summaryPrompt("bin/rails server")}
+	want := []string{"-p", "--model", "haiku", "--tools", "", "--disallowedTools", "mcp__*",
+		"--strict-mcp-config", "--no-session-persistence", summaryPrompt("bin/rails server")}
 	if len(f.claude.Prints) != 1 || !slices.Equal(f.claude.Prints[0], want) {
 		t.Fatalf("the summary ran claude %q, want once with %q", f.claude.Prints, want)
 	}
@@ -42,13 +43,13 @@ func TestTheSummaryIsNothingWhenNoneCanBeHad(t *testing.T) {
 	} {
 		c := statusLedger(t)
 		fakesOf(c).claude.PrintSays, fakesOf(c).claude.PrintExit = tc.says, tc.exit
-		if got := c.commandSummary("bin/rails server"); got != "" {
+		if got := c.commandSummary(context.Background(), "bin/rails server"); got != "" {
 			t.Errorf("when %s, summary = %q, want nothing", tc.name, got)
 		}
 	}
 	onlyOnPath(t, "git")
 	c := &Crew{Home: t.TempDir()}
-	if got := c.commandSummary("bin/rails server"); got != "" {
+	if got := c.commandSummary(context.Background(), "bin/rails server"); got != "" {
 		t.Errorf("without claude installed, summary = %q, want nothing", got)
 	}
 }
@@ -58,5 +59,31 @@ func TestTheSummaryPromptCutsALongCommand(t *testing.T) {
 	prompt := summaryPrompt(strings.Repeat("x", summaryCommandLimit+500))
 	if n := strings.Count(prompt, "x"); n != summaryCommandLimit {
 		t.Errorf("the prompt holds %d of the command's characters, want %d", n, summaryCommandLimit)
+	}
+}
+
+// Stopping the view's summary calls ends the one still running, and returns
+// only once it has: a call that hangs leaves no claude process behind the
+// view. No call starts after that.
+func TestStoppingTheSummarizerEndsItsCalls(t *testing.T) {
+	started, ended := make(chan struct{}), make(chan struct{})
+	calls := 0
+	s := newSummarizer(func(ctx context.Context, command string) string {
+		calls++
+		close(started)
+		<-ctx.Done()
+		close(ended)
+		return ""
+	})
+	go s.commandSummary("bin/rails server")
+	<-started
+	s.stop()
+	select {
+	case <-ended:
+	default:
+		t.Fatal("stop returned while the call it stopped was still running")
+	}
+	if got := s.commandSummary("bin/test"); got != "" || calls != 1 {
+		t.Errorf("after stop, a summary was asked for (%d calls) and is %q, want none", calls, got)
 	}
 }

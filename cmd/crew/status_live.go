@@ -12,6 +12,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -58,8 +59,8 @@ type statusFeed struct {
 	// report went by the ones crew started with.
 	build func(statusReads) (statusReport, error)
 	// summarize is a few words on what a command does, or "" when none can
-	// be had.
-	summarize func(command string) string
+	// be had or ctx stops the call.
+	summarize func(ctx context.Context, command string) string
 }
 
 // feedOf is crew status's feed for the scope it takes, one project or "" for
@@ -98,7 +99,9 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 // outside the view, so a beat with nothing due gives no command, and tests can
 // beat it on their own clock without waiting a real second.
 func watchStatus(feed statusFeed) error {
-	p := tea.NewProgram(newLiveStatus(feed))
+	m := newLiveStatus(feed)
+	defer m.summarizer.stop()
+	p := tea.NewProgram(m)
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
@@ -174,6 +177,8 @@ type liveStatus struct {
 	// a report has its command, and is "" until it's in, and for good when
 	// none could be had.
 	summaries map[string]string
+	// summarizer asks for them, in calls that end when the view does.
+	summarizer *summarizer
 	// open is whether the user left a line open, by its key. A line the user
 	// hasn't opened or closed is open unless the plain text folds it.
 	open   map[string]bool
@@ -240,7 +245,8 @@ func newLiveStatus(feed statusFeed) *liveStatus {
 		building: job{every: buildEvery}, listingWorkers: job{every: listWorkersEvery},
 		readingBranches: job{every: readBranchesEvery}, readingGitHub: job{every: readGitHubEvery},
 		readingTick: job{every: readTickEvery}, pulling: job{every: pullLedgerEvery},
-		open: map[string]bool{}, summaries: map[string]string{}, width: 80, height: 24,
+		open: map[string]bool{}, summaries: map[string]string{}, summarizer: newSummarizer(feed.summarize),
+		width: 80, height: 24,
 	}
 }
 
@@ -292,8 +298,8 @@ func (m *liveStatus) summarizeNew(lines []statusLine) tea.Cmd {
 				continue
 			}
 			m.summaries[p.command] = ""
-			summarize, command := m.feed.summarize, p.command
-			cmds = append(cmds, func() tea.Msg { return summarized{command, summarize(command)} })
+			summarizer, command := m.summarizer, p.command
+			cmds = append(cmds, func() tea.Msg { return summarized{command, summarizer.commandSummary(command)} })
 		}
 		cmds = append(cmds, m.summarizeNew(l.kids))
 	}

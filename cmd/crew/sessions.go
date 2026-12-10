@@ -5,6 +5,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -41,7 +42,12 @@ type Agents []Agent
 // A session's own project goes in its settings instead (sessionSettings), and
 // only crew lead sets a fingerprint.
 func (c *Crew) claude(args ...string) *exec.Cmd {
-	cmd := exec.Command("claude", args...)
+	return c.claudeContext(context.Background(), args...)
+}
+
+// claudeContext is claude, killed when ctx is done.
+func (c *Crew) claudeContext(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "claude", args...)
 	env := environWithout("CLAUDECODE", "PATH", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT")
 	cmd.Env = append(env, "PATH="+c.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return cmd
