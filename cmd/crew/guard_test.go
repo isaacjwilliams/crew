@@ -137,7 +137,7 @@ func TestGuardLetsOnlyTheLeadEditMemory(t *testing.T) {
 		{false, "worker", s.wt, memory, ""},
 		{false, "gardener", s.wt, memory, ""},
 		// Contract: guard/G12
-		{false, "worker", s.wt, s.home + "/projects/p/Memory.md", ""},
+		{false, "worker", s.wt, s.home + "/projects/p/Memory.md", ""}, // memory.md, on a Mac
 		{true, "lead", s.main, memory, ""},
 		{true, "worker", s.wt, s.home + "/projects/p/memory-suggestions.md", ""},
 	})
@@ -162,7 +162,7 @@ func TestGuardKeepsRecordsForCrewCommands(t *testing.T) {
 		for _, f := range []string{
 			"tasks/001-x.records.jsonl", "goals/001-g.records.jsonl", "memory-suggestions.records.jsonl", "ledger-format",
 			// Contract: guard/G12
-			"tasks/001-x.Records.JSONL", "Memory-Suggestions.Records.jsonl",
+			"tasks/001-x.Records.JSONL", "Memory-Suggestions.Records.jsonl", // the same files, on a Mac
 		} {
 			err := (guard{role: role, home: s.home, projectDir: s.wt}).check(hookInput(s.main, s.home+"/projects/p/"+f))
 			want := "crew to-learn TASK"
@@ -213,8 +213,10 @@ func TestGuardBlocksTheLeadAndTheGardenerOutsideTheHome(t *testing.T) {
 		{false, "lead", s.main, s.main + "/a", ""},
 		{false, "gardener", s.wt, s.wt + "/a", ""},
 	})
+}
 
-	// A gardener blocked outside the ledger is told where it may write.
+func TestGuardTellsTheGardenerWhereItMayWrite(t *testing.T) {
+	s := newGuardSandbox(t)
 	err := (guard{role: "gardener", home: s.home}).check(hookInput(s.wt, s.wt+"/a"))
 	if want := "the gardener only writes to the ledger"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("a gardener's edit outside the ledger: %v; want it blocked, saying %q", err, want)
@@ -233,7 +235,7 @@ func TestGuardKeepsTheLaunchSettingsForTheUser(t *testing.T) {
 		for _, f := range []string{
 			"project.env", "local.env", "worker-settings.json",
 			// Contract: guard/G12
-			"Project.ENV", "LOCAL.env", "Worker-Settings.json",
+			"Project.ENV", "LOCAL.env", "Worker-Settings.json", // the same files, on a Mac
 		} {
 			path := home + "/projects/p/" + f
 			// The file tools name it as file_path (Edit, Write) or notebook_path

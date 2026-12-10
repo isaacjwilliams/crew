@@ -53,6 +53,10 @@ type test struct {
 	within bool   // the tag is on a case within fn, not above it
 }
 
+// String names the test for the list: "tests/guard.sh:90" for a tag outside
+// Go, "guard_test.go:113 TestGuardBlocksAPathItCantResolve" for one above a Go
+// function, "guard_test.go:139 in TestGuardLetsOnlyTheLeadEditMemory" for one
+// on a case within it.
 func (t test) String() string {
 	switch {
 	case t.fn == "":

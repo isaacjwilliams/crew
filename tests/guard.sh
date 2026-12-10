@@ -92,7 +92,6 @@ ln -s loop "$W/loop"
 w block worker "$W" "$W/loop/a.ts"
 
 # --- hook input that isn't JSON is blocked
-# Contract: guard/G1
 # Contract: guard/G3
 printf '{not json' | CREW_HOME=$L "$G" lead >/dev/null 2>&1; rc=$?
 check "hook input that isn't JSON blocks (rc=$rc)" "[[ $rc == 2 ]]"
@@ -242,7 +241,6 @@ check "the workflows name the Mac job \"test / macos\", as suites-passed.sh expe
   'grep -A3 -x "  test:" "$REPO_DIR/.github/workflows/release.yml" | grep -q "uses: ./.github/workflows/test.yml" && grep -qx "  macos:" "$REPO_DIR/.github/workflows/test.yml"'
 
 # --- the guard takes one argument, the role; any other argument, or none, blocks
-# Contract: guard/G1
 # Contract: guard/G2
 printf '{}' | CREW_HOME=$L "$G" bash >/dev/null 2>&1; rc=$?
 check "unknown role blocks (rc=$rc)" "[[ $rc == 2 ]]"
