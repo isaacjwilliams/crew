@@ -22,6 +22,23 @@ func (f testCrew) sync(t *testing.T) string {
 	return out
 }
 
+// syncInBackground starts crew sync on project p, and gives back a func that
+// waits for it to end, with what it returned.
+func (f testCrew) syncInBackground(t *testing.T) func() error {
+	done := make(chan error, 1)
+	go func() {
+		said := watchTerminal(t)
+		err := cmdSync(f.Crew, []string{"--project", "p", "--quiet"})
+		said()
+		done <- err
+	}()
+	return func() error {
+		err := <-done
+		f.unlock()
+		return err
+	}
+}
+
 // prOpen is the task's PR, open and approved, waiting to merge into main.
 func prOpen() fakePR {
 	return fakePR{URL: testPR, Branch: testBranch, State: "OPEN", ReviewDecision: "APPROVED", Base: "main", Mergeable: "MERGEABLE"}
@@ -176,13 +193,7 @@ func TestSyncLeavesBaseSHAToARestackThatBeganWhileItFetched(t *testing.T) {
 	g.git("fetch", "-q", "origin")
 	onto := g.git("rev-parse", "origin/"+testBranch)
 	started, release := holdFetch(t, f)
-	synced := make(chan error, 1)
-	go func() {
-		said := watchTerminal(t)
-		err := cmdSync(f.Crew, []string{"--project", "p", "--quiet"})
-		said()
-		synced <- err
-	}()
+	synced := f.syncInBackground(t)
 
 	started()
 	other := f.another()
@@ -195,10 +206,9 @@ func TestSyncLeavesBaseSHAToARestackThatBeganWhileItFetched(t *testing.T) {
 	other.unlock()
 	g.git("rebase", "-q", "--onto", onto, parentTip, "agent/child")
 	release()
-	if err := <-synced; err != nil {
+	if err := synced(); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	f.unlock()
 	if got := child.Get("base_sha"); got != parentTip {
 		t.Errorf("the child's base_sha is %s, want %s as the restack found it", got, parentTip)
 	}
@@ -298,20 +308,13 @@ func TestNoCrewCommandWaitsOnSyncsFetch(t *testing.T) {
 	f.fakes.gh.PRs = []fakePR{prOpen()}
 	f.pushFromElsewhere(t, testBranch, "config/auth.yml", "secret: x\n")
 	started, release := holdFetch(t, f)
-	synced := make(chan error, 1)
-	go func() {
-		said := watchTerminal(t)
-		err := cmdSync(f.Crew, []string{"--project", "p", "--quiet"})
-		said()
-		synced <- err
-	}()
+	synced := f.syncInBackground(t)
 	started()
 	landed := f.logMeanwhile(t, task)
 	release()
-	if err := <-synced; err != nil {
+	if err := synced(); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	f.unlock()
 	landed()
 	if task.Risk() != RiskHigh {
 		t.Errorf("the task's risk is %q after sync, want it raised to high from what it fetched", task.Risk())

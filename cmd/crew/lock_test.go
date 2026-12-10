@@ -41,8 +41,13 @@ func (f testCrew) logMeanwhile(t *testing.T, task Task) (landed func()) {
 	}
 	return func() {
 		t.Helper()
-		if !slices.ContainsFunc(task.LogEntries(), func(e logEntry) bool { return e.msg == line }) {
+		if !logged(task, line) {
 			t.Errorf("the task's Log lost %q, which another crew command logged while crew waited", line)
 		}
 	}
+}
+
+// logged says whether the task's Log has an entry that says msg.
+func logged(task Task, msg string) bool {
+	return slices.ContainsFunc(task.LogEntries(), func(e logEntry) bool { return e.msg == msg })
 }

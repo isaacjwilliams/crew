@@ -4,7 +4,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -103,6 +102,14 @@ func TestNoCrewCommandWaitsOnTheLedgerPushsFetches(t *testing.T) {
 	for _, l := range landed {
 		l()
 	}
+	f.adoptedWithOneMore(t)
+}
+
+// adoptedWithOneMore fails t unless the ledger holds origin's commit and this
+// machine's (ledgerOrigin), with nothing left uncommitted, and one more commit
+// on top: the one another crew command made while the push ran.
+func (f testCrew) adoptedWithOneMore(t *testing.T) {
+	t.Helper()
 	home := gitRepo{t, f.Home}
 	for _, file := range []string{"from-elsewhere", "from-here"} {
 		if !isFile(filepath.Join(f.Home, file)) {
@@ -113,7 +120,7 @@ func TestNoCrewCommandWaitsOnTheLedgerPushsFetches(t *testing.T) {
 		t.Errorf("the ledger has changes left uncommitted:\n%s", got)
 	}
 	if got := home.git("rev-list", "--count", "@{u}..HEAD"); got != "2" {
-		t.Errorf("the ledger is %s commit(s) ahead of origin, want 2: this machine's and the one logged while the push waited", got)
+		t.Errorf("the ledger is %s commit(s) ahead of origin, want 2: this machine's and the one another crew command made while the push ran", got)
 	}
 }
 
@@ -169,19 +176,8 @@ func TestALedgerCommitTriedWhileThePushRebasesLandsAfterIt(t *testing.T) {
 	if !<-adopted {
 		t.Fatal("the push couldn't take in origin's commits")
 	}
-	home := gitRepo{t, f.Home}
-	for _, file := range []string{"from-elsewhere", "from-here"} {
-		if !isFile(filepath.Join(f.Home, file)) {
-			t.Errorf("the ledger lost the commit of %s", file)
-		}
-	}
-	if !slices.ContainsFunc(task.LogEntries(), func(e logEntry) bool { return e.msg == line }) {
+	if !logged(task, line) {
 		t.Errorf("the task's Log lost %q, which crew logged once the rebase ended", line)
 	}
-	if got := home.git("status", "--porcelain", "--untracked-files=no"); got != "" {
-		t.Errorf("the ledger has changes left uncommitted:\n%s", got)
-	}
-	if got := home.git("rev-list", "--count", "@{u}..HEAD"); got != "2" {
-		t.Errorf("the ledger is %s commit(s) ahead of origin, want 2: this machine's and the one logged after the rebase", got)
-	}
+	f.adoptedWithOneMore(t)
 }
