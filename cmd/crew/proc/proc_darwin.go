@@ -32,6 +32,10 @@ func processes() (map[int]process, error) {
 	return procs, nil
 }
 
+// family lists the processes with their parents, for Tree: ps alone, without
+// the slow looks at their directories and environments.
+func family() (map[int]process, error) { return ps() }
+
 // stillRunning is which of pids haven't exited: ps still lists them, and not as
 // zombies. When ps fails, they all count as running.
 func stillRunning(pids []int) []int {

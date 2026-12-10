@@ -1,5 +1,6 @@
 // Package proc finds and ends processes: those left working in a directory,
-// and every process a command run in a Group starts. It says nothing itself:
+// those a process started (Tree), and every process a command run in a Group
+// starts. It says nothing itself:
 // it returns what it found, and its caller reports it.
 package proc
 
@@ -7,6 +8,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,6 +56,38 @@ func WorkingIn(dirs ...string) (map[string][]int, error) {
 		}
 	}
 	return in, nil
+}
+
+// Tree lists pid and every process it started that still runs, theirs too, down
+// the line: pid first, then each process before the ones it started. It's empty
+// once pid has exited. A process whose parent exited first has been handed to
+// another, so Tree finds it only while that parent runs.
+func Tree(pid int) ([]int, error) {
+	procs, err := family()
+	if err != nil {
+		return nil, err
+	}
+	return tree(procs, pid), nil
+}
+
+// tree is Tree's list, read from procs.
+func tree(procs map[int]process, root int) []int {
+	children := map[int][]int{}
+	for pid, p := range procs {
+		children[p.ppid] = append(children[p.ppid], pid)
+	}
+	var pids []int
+	for next := []int{root}; len(next) > 0; next = next[1:] {
+		pid := next[0]
+		if p, ok := procs[pid]; !ok || p.zombie || slices.Contains(pids, pid) {
+			continue
+		}
+		pids = append(pids, pid)
+		kids := children[pid]
+		sort.Ints(kids)
+		next = append(next, kids...)
+	}
+	return pids
 }
 
 // Term sends pids TERM and waits up to grace for them to exit. It returns those

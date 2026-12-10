@@ -188,6 +188,43 @@ func TestProcessesToStop(t *testing.T) {
 	}
 }
 
+func TestTreeListsWhatAProcessStartedDownTheLine(t *testing.T) {
+	procs := sampleProcesses()
+	// 401 started 402 and 700, and 402 started 500. 700 is a zombie. 1001 is in
+	// 401's process group, but 401 didn't start it.
+	if got, want := tree(procs, 401), []int{401, 402, 500}; !reflect.DeepEqual(got, want) {
+		t.Errorf("tree from 401 = %v, want %v", got, want)
+	}
+	// 600 started 601 and 900; 601 started 1200 and 1201, and 900 started 901.
+	if got, want := tree(procs, 600), []int{600, 601, 900, 1200, 1201, 901}; !reflect.DeepEqual(got, want) {
+		t.Errorf("tree from 600 = %v, want %v", got, want)
+	}
+	if got := tree(procs, 999); got != nil {
+		t.Errorf("tree from a process that isn't running = %v, want none", got)
+	}
+}
+
+func TestTreeFindsWhatARealProcessStarted(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "sleep 60 & echo $!; wait")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var sleep int
+	if _, err := fmt.Fscan(out, &sleep); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { Kill([]int{cmd.Process.Pid, sleep}); cmd.Wait() })
+
+	got, err := Tree(cmd.Process.Pid)
+	if want := []int{cmd.Process.Pid, sleep}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("Tree = %v, %v; want %v", got, err, want)
+	}
+}
+
 func TestInGroup(t *testing.T) {
 	procs := sampleProcesses()
 	dir := "/Users/me/agent-work/acme-app/007"
