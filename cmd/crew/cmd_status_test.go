@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -567,13 +566,7 @@ func waitsInTheBackground(t *testing.T, c *Crew, transcript string) {
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	fakesOf(c).claude.Jobs[0].SessionID = "w1-s"
-	dir := filepath.Join(config, "projects", "-work")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "w1-s.jsonl"), []byte(transcript), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTranscript(t, config, "projects/-work/w1-s.jsonl", transcript)
 }
 
 // undescribed is a transcript's Bash call of command, run in the background

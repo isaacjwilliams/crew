@@ -712,11 +712,14 @@ func (m *liveStatus) stripWords() []string {
 	}
 	width := max(1, m.width-1)
 	var lines []string
-	if len(words) > 0 || len(background) == 0 {
+	if len(words) > 0 {
 		lines = strings.Split(lipgloss.Wrap(strings.Join(words, "  "), width, ""), "\n")
 	}
 	for _, p := range background {
 		lines = append(lines, cutWithEllipsis(backgroundNote(headline(m.wordsFor(p))), width))
+	}
+	if len(lines) == 0 {
+		return []string{""}
 	}
 	return lines
 }
@@ -731,19 +734,17 @@ func (m *liveStatus) wordsFor(p backgroundPiece) string {
 // headline is the first line of s that has words on it, as oneLine words it,
 // and … after it when more lines with words follow.
 func headline(s string) string {
-	var lines []string
-	for _, l := range strings.Split(s, "\n") {
-		if l = oneLine(l); l != "" {
-			lines = append(lines, l)
+	var first string
+	for l := range strings.Lines(s) {
+		switch l = oneLine(l); {
+		case l == "":
+		case first == "":
+			first = l
+		default:
+			return first + " …"
 		}
 	}
-	switch len(lines) {
-	case 0:
-		return ""
-	case 1:
-		return lines[0]
-	}
-	return lines[0] + " …"
+	return first
 }
 
 // wordsTop is how many lines of the strip's words are above the strip: as many
