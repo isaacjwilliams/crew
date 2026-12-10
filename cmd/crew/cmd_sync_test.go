@@ -22,6 +22,23 @@ func (f testCrew) sync(t *testing.T) string {
 	return out
 }
 
+// syncInBackground starts crew sync on project p, and gives back a func that
+// waits for it to end, with what it returned.
+func (f testCrew) syncInBackground(t *testing.T) func() error {
+	done := make(chan error, 1)
+	go func() {
+		said := watchTerminal(t)
+		err := cmdSync(f.Crew, []string{"--project", "p", "--quiet"})
+		said()
+		done <- err
+	}()
+	return func() error {
+		err := <-done
+		f.unlock()
+		return err
+	}
+}
+
 // prOpen is the task's PR, open and approved, waiting to merge into main.
 func prOpen() fakePR {
 	return fakePR{URL: testPR, Branch: testBranch, State: "OPEN", ReviewDecision: "APPROVED", Base: "main", Mergeable: "MERGEABLE"}
@@ -101,6 +118,23 @@ func TestSyncFindsAMissingPRByItsBranch(t *testing.T) {
 	}
 }
 
+// A PR found by the task's branch goes only into a task still on that branch:
+// it may have moved to another while GitHub answered.
+func TestSyncRecordsAPRFoundByItsBranchOnlyWhileTheTaskIsOnIt(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	f.whileRuns([]string{"gh", "pr", "list"}, func() {
+		if err := task.Set("branch", "agent/other"); err != nil {
+			t.Error(err)
+		}
+	})
+	f.sync(t)
+	if task.PR() != "" || task.Get("pr_state") != "" {
+		t.Errorf("the task, moved to agent/other while GitHub found %s by its old branch, has PR %q (%q); want none", testPR, task.PR(), task.Get("pr_state"))
+	}
+}
+
 func TestSyncSaysWhenGitHubCantBeRead(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: pr-open", "pr: "+testPR)
@@ -162,6 +196,41 @@ func TestSyncLeavesBaseSHAToAnOpenRestack(t *testing.T) {
 	}
 }
 
+// A restack of that child that begins while sync fetches is open by the time
+// sync records what it fetched, so sync leaves base_sha to it too.
+func TestSyncLeavesBaseSHAToARestackThatBeganWhileItFetched(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t)
+	g := gitRepo{t, f.repo}
+	parentTip := g.git("rev-parse", "origin/"+testBranch)
+	g.git("checkout", "-q", "-b", "agent/child", "origin/"+testBranch)
+	childTip := g.commit("child's work", "child.txt", "child\n")
+	child := reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: pr-open", "base: "+testBranch, "branch: agent/child", "base_sha: "+parentTip)
+	f.pushFromElsewhere(t, testBranch, "parent.txt", "more\n")
+	g.git("fetch", "-q", "origin")
+	onto := g.git("rev-parse", "origin/"+testBranch)
+	started, release := holdFetch(t, f)
+	synced := f.syncInBackground(t)
+
+	started()
+	other := f.another()
+	if err := other.lock(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := addRestackRecord(child, &Restack{Reason: "001-task moved", Branch: "agent/child", From: childTip, Base: testBranch, Cut: parentTip, Onto: onto, NewBase: testBranch}); err != nil {
+		t.Fatal(err)
+	}
+	other.unlock()
+	g.git("rebase", "-q", "--onto", onto, parentTip, "agent/child")
+	release()
+	if err := synced(); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := child.Get("base_sha"); got != parentTip {
+		t.Errorf("the child's base_sha is %s, want %s as the restack found it", got, parentTip)
+	}
+}
+
 // Before crew migrate, sync can't tell whether that child has been handed
 // over, so it can't say whether crew restack or the child's worker moves it.
 func TestSyncBeforeMigrateSaysItCantTellWhoMovesAStackedChild(t *testing.T) {
@@ -213,5 +282,104 @@ func TestSyncRaiseBeforeMigrateSaysItCantTellWhetherThePrePRPassesAreBehind(t *t
 	want := "risk → high: touches config/auth.yml; pre-PR passes back on unless it has handed over, which crew can't tell: p's ledger isn't migrated to this crew's records yet: run crew migrate"
 	if task.Risk() != RiskHigh || lastLog(task) != want {
 		t.Errorf("the task's risk is %q and its Log ends %q, want high and %q", task.Risk(), lastLog(task), want)
+	}
+}
+
+// While crew sync waits on GitHub, another crew command takes the ledger lock
+// at once, and what it writes stays.
+func TestNoCrewCommandWaitsOnSyncsCallsToGitHub(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		pr    string // the task's PR as recorded
+		while []string
+	}{
+		{"while GitHub finds the PR by its branch", "", []string{"pr", "list"}},
+		{"while GitHub reads the PR", testPR, []string{"pr", "view"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t, "status: pr-open", "pr: "+c.pr)
+			merged := prOpen()
+			merged.State = "MERGED"
+			f.fakes.gh.PRs = []fakePR{merged}
+			var landed func()
+			f.whileRuns(append([]string{"gh"}, c.while...), func() { landed = f.logMeanwhile(t, task) })
+			f.sync(t)
+			if landed == nil {
+				t.Fatalf("sync never ran gh %s", strings.Join(c.while, " "))
+			}
+			landed()
+			if task.Status() != Merged {
+				t.Errorf("the task is %s after sync, want merged", task.Status())
+			}
+		})
+	}
+}
+
+// While crew sync fetches the project's origin, another crew command takes
+// the ledger lock at once.
+func TestNoCrewCommandWaitsOnSyncsFetch(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.setting(t, "SENSITIVE_PATHS=config/auth.yml")
+	task := f.task(t, "status: pr-open", "pr: "+testPR, "risk: low")
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	f.pushFromElsewhere(t, testBranch, "config/auth.yml", "secret: x\n")
+	started, release := holdFetch(t, f)
+	synced := f.syncInBackground(t)
+	started()
+	landed := f.logMeanwhile(t, task)
+	release()
+	if err := synced(); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	landed()
+	if task.Risk() != RiskHigh {
+		t.Errorf("the task's risk is %q after sync, want it raised to high from what it fetched", task.Risk())
+	}
+}
+
+// What GitHub said of a task's PR goes only into a task sync still asks about,
+// whose PR, and what crew recorded of it, are as they were when sync asked: the
+// ledger may change while sync waits for GitHub's answer.
+func TestSyncRecordsWhatGitHubSaidOnlyIfTheTaskIsAsItAsked(t *testing.T) {
+	const otherPR = "https://github.com/o/r/pull/13"
+	for _, c := range []struct {
+		name      string
+		pr        string // the task's PR as recorded when sync asks GitHub
+		meanwhile []string
+		while     []string
+		status    Status
+		wantPR    string
+	}{
+		{"abandoned", testPR, []string{"status: abandoned"}, []string{"pr", "view"}, Abandoned, testPR},
+		{"set back to ready", testPR, []string{"status: ready"}, []string{"pr", "view"}, Ready, testPR},
+		{"given another PR", testPR, []string{"pr: " + otherPR}, []string{"pr", "view"}, PROpen, otherPR},
+		{"retargeted", testPR, []string{"pr_base: release/next"}, []string{"pr", "view"}, PROpen, testPR},
+		{"given a PR while GitHub found one by its branch", "", []string{"pr: " + otherPR}, []string{"pr", "list"}, PROpen, otherPR},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.setting(t, "SENSITIVE_PATHS=config/auth.yml")
+			task := f.task(t, "status: pr-open", "pr: "+c.pr, "risk: low")
+			f.pushFromElsewhere(t, testBranch, "config/auth.yml", "secret: x\n")
+			merged := prOpen()
+			merged.State = "MERGED"
+			f.fakes.gh.PRs = []fakePR{merged}
+			f.whileRuns(append([]string{"gh"}, c.while...), func() {
+				for _, field := range c.meanwhile {
+					k, v, _ := strings.Cut(field, ": ")
+					if err := task.Set(k, v); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			f.sync(t)
+			if task.Status() != c.status || task.PR() != c.wantPR || task.Get("pr_state") != "" || lastLog(task) == "PR merged" {
+				t.Errorf("after sync the task is %s, its PR %q (%q), its Log ending %q; want %s, %s, nothing recorded of the merge", task.Status(), task.PR(), task.Get("pr_state"), lastLog(task), c.status, c.wantPR)
+			}
+			if raised := task.Risk() == RiskHigh; raised != c.status.InFlight() {
+				t.Errorf("after sync the task's risk is %q; want it raised only while the task is in flight", task.Risk())
+			}
+		})
 	}
 }

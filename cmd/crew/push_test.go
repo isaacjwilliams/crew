@@ -1,0 +1,183 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// ledgerOrigin gives the test's home an origin with a commit the home lacks,
+// pushed from another clone, and the home a commit origin lacks.
+func (f testCrew) ledgerOrigin(t *testing.T) {
+	t.Helper()
+	origin := t.TempDir()
+	runIn(t, origin, "git", "init", "-q", "--bare")
+	home := gitRepo{t, f.Home}
+	home.git("remote", "add", "origin", origin)
+	home.git("push", "-q", "-u", "origin", "HEAD")
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	runIn(t, t.TempDir(), "git", "clone", "-q", origin, elsewhere)
+	other := gitRepo{t, elsewhere}
+	if err := os.WriteFile(filepath.Join(elsewhere, "from-elsewhere"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other.git("add", "from-elsewhere")
+	other.git("commit", "-qm", "from elsewhere")
+	other.git("push", "-q", "origin", "HEAD")
+	if err := os.WriteFile(filepath.Join(f.Home, "from-here"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home.git("add", "from-here")
+	home.git("commit", "-qm", "from here")
+}
+
+// holdEachFetch holds each fetch from the home's origin until the test lets
+// it go: the nth's started waits until it has begun, or crew has ended
+// (done), and reports which; release lets it go.
+func holdEachFetch(t *testing.T, home string) (started func(n int, done <-chan struct{}) bool, release func(n int)) {
+	t.Helper()
+	dir := t.TempDir()
+	// git runs the upload-pack it's given on origin's side of a fetch.
+	uploadPack := filepath.Join(t.TempDir(), "upload-pack")
+	script := `#!/bin/sh
+n=1; while [ -e "` + dir + `/started-$n" ]; do n=$((n + 1)); done
+: >"` + dir + `/started-$n"
+while [ ! -e "` + dir + `/release-$n" ]; do /bin/sleep 0.02; done
+exec git upload-pack "$@"
+`
+	if err := os.WriteFile(uploadPack, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRepo{t, home}.git("config", "remote.origin.uploadpack", uploadPack)
+	release = func(n int) { os.WriteFile(filepath.Join(dir, "release-"+strconv.Itoa(n)), nil, 0o644) }
+	t.Cleanup(func() {
+		for n := 1; n <= 10; n++ {
+			release(n)
+		}
+	})
+	started = func(n int, done <-chan struct{}) bool {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if isFile(filepath.Join(dir, "started-"+strconv.Itoa(n))) {
+				return true
+			}
+			select {
+			case <-done:
+				return false
+			default:
+			}
+		}
+		t.Fatalf("fetch %d never began, and crew never ended", n)
+		return false
+	}
+	return started, release
+}
+
+// While the ledger's push takes in origin's commits, another crew command
+// takes the ledger lock at once whenever the push waits on origin, and the
+// commit that command makes meanwhile is in the ledger the push ends with,
+// along with origin's and this machine's own.
+func TestNoCrewCommandWaitsOnTheLedgerPushsFetches(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	f.ledgerOrigin(t)
+	started, release := holdEachFetch(t, f.Home)
+	done := make(chan struct{})
+	var adopted bool
+	go func() {
+		defer close(done)
+		adopted = f.adoptOriginCommits(io.Discard)
+	}()
+	var landed []func()
+	for n := 1; started(n, done); n++ {
+		landed = append(landed, f.logMeanwhile(t, task))
+		release(n)
+	}
+	if !adopted {
+		t.Fatal("the push couldn't take in origin's commits")
+	}
+	for _, l := range landed {
+		l()
+	}
+	f.adoptedWithOneMore(t)
+}
+
+// adoptedWithOneMore fails t unless the ledger holds origin's commit and this
+// machine's (ledgerOrigin), with nothing left uncommitted, and one more commit
+// on top: the one another crew command made while the push ran.
+func (f testCrew) adoptedWithOneMore(t *testing.T) {
+	t.Helper()
+	home := gitRepo{t, f.Home}
+	for _, file := range []string{"from-elsewhere", "from-here"} {
+		if !isFile(filepath.Join(f.Home, file)) {
+			t.Errorf("the ledger lost the commit of %s", file)
+		}
+	}
+	if got := home.git("status", "--porcelain", "--untracked-files=no"); got != "" {
+		t.Errorf("the ledger has changes left uncommitted:\n%s", got)
+	}
+	if got := home.git("rev-list", "--count", "@{u}..HEAD"); got != "2" {
+		t.Errorf("the ledger is %s commit(s) ahead of origin, want 2: this machine's and the one another crew command made while the push ran", got)
+	}
+}
+
+// holdRebase holds the ledger's rebase onto origin until the test lets it
+// go, as it checks out origin's commit from elsewhere (ledgerOrigin). It
+// gives back a func that waits until the rebase has started, and one that
+// lets it go.
+func holdRebase(t *testing.T, home string) (started, release func()) {
+	t.Helper()
+	hold, started, release := shellHold(t, "the ledger never rebased onto origin")
+	// git runs a file's smudge filter as it checks the file out.
+	smudge := filepath.Join(t.TempDir(), "smudge")
+	if err := os.WriteFile(smudge, []byte("#!/bin/sh\n"+hold+"\nexec cat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g := gitRepo{t, home}
+	g.git("config", "filter.hold.smudge", smudge)
+	attributes := filepath.Join(home, g.git("rev-parse", "--git-path", "info/attributes"))
+	if err := os.MkdirAll(filepath.Dir(attributes), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(attributes, []byte("from-elsewhere filter=hold\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return started, release
+}
+
+// A ledger commit another crew command tries to make while the push rebases
+// the ledger onto origin waits for the rebase to end, then lands on top of it.
+func TestALedgerCommitTriedWhileThePushRebasesLandsAfterIt(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	f.ledgerOrigin(t)
+	started, release := holdRebase(t, f.Home)
+	adopted := make(chan bool, 1)
+	go func() { adopted <- f.adoptOriginCommits(io.Discard) }()
+	started()
+
+	// The other command really waits for the lock, and lets the rebase go
+	// once it has begun to.
+	fakes := newFakes(t)
+	fakes.onSleep = func(d time.Duration) {
+		release()
+		time.Sleep(d)
+	}
+	other := &Crew{Home: f.Home, Settings: f.Settings, Host: f.Host, tools: tools{fake: fakes}}
+	const line = "logged while the push rebased"
+	err := cmdLog(other, []string{task.ID(), line})
+	other.unlock()
+	if err != nil || fakes.slept == 0 {
+		t.Fatalf("crew log while the push rebased = %v, after %v waiting for the ledger lock; want it to wait for the rebase, then log", err, fakes.slept)
+	}
+	if !<-adopted {
+		t.Fatal("the push couldn't take in origin's commits")
+	}
+	if !logged(task, line) {
+		t.Errorf("the task's Log lost %q, which crew logged once the rebase ended", line)
+	}
+	f.adoptedWithOneMore(t)
+}
