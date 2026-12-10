@@ -10,16 +10,47 @@ func TestGoAheadOnATaskInAnotherProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.After.Path != other.Path || g.Status != Merged {
-		t.Errorf("go-ahead waits for %s to be %s, want %s merged", g.After.Path, g.Status, other.Path)
+	if len(g.After) != 1 || g.After[0].Path != other.Path || g.Status != Merged {
+		t.Errorf("go-ahead waits for %v to be %s, want %s merged", g.After, g.Status, other.Path)
 	}
 	for value, want := range map[string]string{
-		"nowhere/001-checkout merged": "go_ahead 'nowhere/001-checkout merged' isn't a task in this project and a status",
-		"q/009-gone merged":           "go_ahead 'q/009-gone merged' isn't a task in q and a status",
+		"nowhere/001-checkout merged": "go_ahead 'nowhere/001-checkout merged' names 'nowhere/001-checkout', which isn't a task in this project",
+		"q/009-gone merged":           "go_ahead 'q/009-gone merged' names 'q/009-gone', which isn't a task in q",
 	} {
 		waiting.Set("go_ahead", value)
 		if _, err := waiting.GoAhead(); err == nil || err.Error() != want {
 			t.Errorf("reading go_ahead %q: %v, want %q", value, err, want)
 		}
+	}
+}
+
+func TestAGoAheadOnSeveralTasksIsMetOnceEachHasReachedItsStatus(t *testing.T) {
+	c := twoProjects(t)
+	first := reportTask(t, c, "p", "001-first", false, "status: working")
+	second := reportTask(t, c, "q", "002-second", false, "status: working")
+	waiting := reportTask(t, c, "p", "010-waiting", false, "status: ready", "go_ahead: 001-first q/002-second pr-open")
+	met := func() bool {
+		t.Helper()
+		g, err := waiting.GoAhead()
+		if err != nil {
+			t.Fatal(err)
+		}
+		met, err := g.Met()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return met
+	}
+	if err := second.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
+	}
+	if met() {
+		t.Error("met with only q/002-second pr-open, want it to wait for 001-first too")
+	}
+	if err := first.SetStatus(PROpen, "crew hand-over"); err != nil {
+		t.Fatal(err)
+	}
+	if !met() {
+		t.Error("not met with both pr-open")
 	}
 }

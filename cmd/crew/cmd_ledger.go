@@ -375,8 +375,9 @@ func init() {
 		text: `Write a front-matter field (not status pr-open:
 crew hand-over sets that). TASK can be a
 proposal's file; an accepted one keeps its task.
-go_ahead "OTHER STATUS": crew tick dispatches the
-ready TASK once OTHER is pr-open, merged or done.
+go_ahead "OTHER... STATUS": crew tick dispatches
+the ready TASK once each OTHER is pr-open, merged
+or done.
 In go_ahead and depends_on, a task in another
 project is PROJECT/TASK`,
 	})
@@ -494,10 +495,10 @@ func (c *Crew) withoutDelivered(t Task, value string) string {
 }
 
 // checkGoAhead is the go_ahead crew set records for a ready task outside a
-// goal: value names another task, in its project or another (waitedOn), and a
-// status, and is recorded with that task's ID, named from the task's project
-// (namedFrom). It refuses a wait that could never end: a status the other
-// task's kind never reaches, or an abandoned task.
+// goal: value names other tasks, in its project or another (waitedOn), and a
+// status, and is recorded with those tasks' IDs, named from the task's project
+// (namedFrom). It refuses a wait that could never end: a status one of the
+// other tasks' kind never reaches, or an abandoned task.
 func (c *Crew) checkGoAhead(t Task, value string) (string, error) {
 	if g := t.Goal(); g != "" {
 		return "", fail("%s is one of goal %s's tasks, which crew tick dispatches while the goal runs; a go-ahead is for a task outside a goal", t.ID(), g)
@@ -505,22 +506,28 @@ func (c *Crew) checkGoAhead(t Task, value string) (string, error) {
 	if st := t.Status(); st != Ready {
 		return "", fail("%s is '%s'; a go-ahead is for a ready task", t.ID(), st)
 	}
-	arg, st, ok := strings.Cut(value, " ")
-	if !ok {
-		return "", mustBe("go_ahead", "a task and the status it waits for", value)
+	fields := strings.Fields(value)
+	if len(fields) < 2 {
+		return "", mustBe("go_ahead", "one or more tasks, then the status to wait for", value)
 	}
-	f, matches, project := c.waitedOn(t, arg)
-	if f == "" {
-		return "", ambiguousFail(arg, matches, "go_ahead: '%s' doesn't match exactly one task in %s", arg, project)
+	var after []Task
+	for _, arg := range fields[:len(fields)-1] {
+		f, matches, project := c.waitedOn(t, arg)
+		if f == "" {
+			return "", ambiguousFail(arg, matches, "go_ahead: '%s' doesn't match exactly one task in %s", arg, project)
+		}
+		a := Task{Doc{f}}
+		switch {
+		case a.Path == t.Path:
+			return "", fail("a go-ahead waits on other tasks, not %s itself", t.ID())
+		case a.Status() == Abandoned:
+			return "", fail("%s is abandoned, so a go-ahead waiting on it would never be met", namedFrom(t, a, a.ID()))
+		}
+		if !slices.ContainsFunc(after, func(o Task) bool { return o.Path == a.Path }) {
+			after = append(after, a)
+		}
 	}
-	after := Task{Doc{f}}
-	switch {
-	case after.Path == t.Path:
-		return "", fail("a go-ahead waits on another task, not %s itself", t.ID())
-	case after.Status() == Abandoned:
-		return "", fail("%s is abandoned, so a go-ahead waiting on it would never be met", namedFrom(t, after, after.ID()))
-	}
-	g, err := newGoAhead(t, after, Status(strings.TrimSpace(st)))
+	g, err := newGoAhead(t, after, Status(fields[len(fields)-1]))
 	if err != nil {
 		return "", fail("%v", err)
 	}

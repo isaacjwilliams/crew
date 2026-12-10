@@ -215,7 +215,7 @@ It starts with two gates, run in its own process because they decide whether the
 
 **Priority orders the dispatch** across every goal and project, since the cap on workers counts them all: a free slot goes to the highest-priority task that its caps and dependencies let through. A task held back doesn't hold back those after it.
 
-**Outside a goal, tick dispatches only on a go-ahead**, the user's word to start a task once another reaches a given status. The lead records it and never has to watch for the moment. It's met once the other task has reached that status, even if it went past it between two ticks. It lasts only while the task is ready, so a task sent back to draft and made ready again needs a new word, and dispatch checks it again once the worktree is set up, so a go-ahead withdrawn meanwhile starts nothing.
+**Outside a goal, tick dispatches only on a go-ahead**, the user's word to start a task once one or more others reach a given status. The lead records it and never has to watch for the moment. It's met once each of the others has reached that status, even if it went past it between two ticks. It lasts only while the task is ready, so a task sent back to draft and made ready again needs a new word, and dispatch checks it again once the worktree is set up, so a go-ahead withdrawn meanwhile starts nothing.
 
 **A paused project gets nothing new** (see [Pausing](#pausing)): the steps that would start a session are held back, and the ones that only record still run.
 

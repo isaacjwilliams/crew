@@ -135,6 +135,15 @@ func namedFrom(reader, task Task, name string) string {
 	return name
 }
 
+// namesFrom names each of tasks as namedFrom does, by name (Task.ID, say).
+func namesFrom(reader Task, tasks []Task, name func(Task) string) []string {
+	s := make([]string, len(tasks))
+	for i, t := range tasks {
+		s[i] = namedFrom(reader, t, name(t))
+	}
+	return s
+}
+
 // ambiguous says that arg matches more than one file, and lists them with their
 // projects, since two projects can have files of the same name.
 func ambiguous(arg string, matches []string) string {
