@@ -117,10 +117,12 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 		return "", err
 	}
 	defer held.Close()
+	// Read before anything that waits, so the branch it deletes is the one its
+	// worktree was on.
+	branch := t.Branch()
 	if why := cleanupBlocked(p, t, force); why != "" {
 		return why, nil
 	}
-	branch := t.Branch()
 	// The worker goes first, so it doesn't carry on in a deleted directory, and
 	// the worktree tool's remove hooks run without it or the processes it left.
 	if job := t.WorkerJob(); job != "" {
@@ -166,8 +168,8 @@ func (c *Crew) recordCleanup(p *Project, t Task, branch string, removed []string
 	if again := worktreeDirs(p, t); len(again) > 0 {
 		return fmt.Sprintf("%s was made again while crew removed it", again[0]), nil
 	}
-	// A task given another branch while crew removed its worktree keeps both:
-	// crew deletes only the branch it removed the worktree of.
+	// crew deletes a branch only if the task still has the one it read before
+	// it waited: a task given another meanwhile keeps both.
 	if t.Branch() != branch {
 		branch = ""
 	}

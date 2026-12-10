@@ -319,8 +319,9 @@ func TestCleanupActsOnTheTaskAsItIsAfterEachWait(t *testing.T) {
 }
 
 // A task given another branch while crew cleanup removes its worktree keeps
-// both: cleanup deletes only the branch it removed the worktree of, whether
-// the task delivered or a failed dispatch left that branch without commits.
+// both, whether the task delivered or a failed dispatch left its branch
+// without commits: cleanup deletes a branch only if the task still has the
+// one it read before it waited.
 func TestCleanupKeepsTheBranchesOfATaskGivenAnotherWhileItWaits(t *testing.T) {
 	for _, c := range []struct {
 		name     string
