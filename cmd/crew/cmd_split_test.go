@@ -135,7 +135,8 @@ func TestATaskStackedOnASplitTaskIsDispatchedFromTheLastPiece(t *testing.T) {
 	taskOnMain(t, f.Crew, "005-other", Merged)
 	taskOnMain(t, f.Crew, "010-big", PROpen)
 	first := taskOnMain(t, f.Crew, "011-a", Working)
-	child := reportTask(t, f.Crew, "p", "020-child", false, "project: p", "status: ready", "goal: 001-g", "base: agent/010-big", "branch: agent/020-child", "depends_on: 005-other 010-big")
+	// Stacked with crew set base, it names 010-big only there.
+	child := reportTask(t, f.Crew, "p", "020-child", false, "project: p", "status: ready", "goal: 001-g", "base: agent/010-big", "branch: agent/020-child", "depends_on: 005-other")
 	splitTask(t, f.Crew, "010-big", "011-a", testTask)
 
 	if got, want := child.Get("depends_on")+", base "+child.Base(), "005-other 011-a "+testTask+", base "+testBranch; got != want {
@@ -276,23 +277,28 @@ func TestAGoAheadOnASplitTaskWaitsForEveryPiece(t *testing.T) {
 }
 
 // Each piece needs what the split task needed, its stack parent included,
-// whatever the pieces' links to each other. Dispatch holds a piece back until
-// each is merged, or, when it's below the piece in its stack, has handed over:
-// here the parent, 001-task, has handed over and 005-other is still working.
+// whatever the pieces' links to each other, and leaving out what's merged and
+// the pieces themselves. Dispatch holds a piece back until each is merged, or,
+// when it's below the piece in its stack, has handed over: here the parent,
+// 001-task, has handed over and 005-other is still working.
 func TestThePiecesNeedWhatTheSplitTaskNeeded(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		first, second []string            // the pieces' own keys
+		dependsOn     map[string]string   // each piece's depends_on after the split
 		pending       map[string][]string // what dispatch holds each piece back for
 	}{
 		{"stacked on another piece",
 			[]string{"base: " + testBranch, "depends_on: 001-task"}, []string{"base: agent/011-a", "depends_on: 011-a"},
+			map[string]string{"011-a": "001-task 005-other", "012-b": "011-a 001-task 005-other"},
 			map[string][]string{"011-a": {"005-other"}, "012-b": {"011-a's hand-over", "005-other"}}},
 		{"depending on another piece",
 			[]string{"base: main"}, []string{"base: main", "depends_on: 011-a"},
+			map[string]string{"011-a": "001-task 005-other", "012-b": "011-a 001-task 005-other"},
 			map[string][]string{"011-a": {"001-task", "005-other"}, "012-b": {"011-a", "001-task", "005-other"}}},
 		{"neither",
 			[]string{"base: main"}, []string{"base: main"},
+			map[string]string{"011-a": "001-task 005-other", "012-b": "001-task 005-other"},
 			map[string][]string{"011-a": {"001-task", "005-other"}, "012-b": {"001-task", "005-other"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -303,8 +309,9 @@ func TestThePiecesNeedWhatTheSplitTaskNeeded(t *testing.T) {
 			}
 			taskOnMain(t, f.Crew, "005-other", Working)
 			taskOnMain(t, f.Crew, "006-merged", Merged)
-			// Stacked with crew set base, it names its parent only there.
-			reportTask(t, f.Crew, "p", "010-big", false, "project: p", "status: working", "base: "+testBranch, "branch: agent/big", "depends_on: 005-other 006-merged")
+			// Stacked with crew set base, it names its parent only there. It
+			// needed 011-a before 011-a became one of its pieces.
+			reportTask(t, f.Crew, "p", "010-big", false, "project: p", "status: working", "base: "+testBranch, "branch: agent/big", "depends_on: 005-other 006-merged 011-a")
 			pieces := map[string]Task{
 				"011-a": reportTask(t, f.Crew, "p", "011-a", false, append([]string{"project: p", "status: ready", "branch: agent/011-a"}, tc.first...)...),
 				"012-b": reportTask(t, f.Crew, "p", "012-b", false, append([]string{"project: p", "status: ready", "branch: agent/012-b"}, tc.second...)...),
@@ -312,6 +319,9 @@ func TestThePiecesNeedWhatTheSplitTaskNeeded(t *testing.T) {
 			splitTask(t, f.Crew, "010-big", "011-a", "012-b")
 
 			for id, piece := range pieces {
+				if got := piece.Get("depends_on"); got != tc.dependsOn[id] {
+					t.Errorf("%s depends on %q, want %q", id, got, tc.dependsOn[id])
+				}
 				deps, err := f.pendingDeps(f.branches("p"), piece)
 				if err != nil {
 					t.Fatal(err)
