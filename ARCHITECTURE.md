@@ -313,7 +313,7 @@ crew leans on tools it doesn't control. Each entry below is something crew assum
 ### Claude Code: launch options and settings
 
 - `--settings` given a JSON string applies just as a file would, hooks and `env` included.
-- The line Claude Code asks a session to end a PR body with reads `🤖 Generated with [Claude Code](…)`: crew takes that line out of each PR body it records and writes. If its wording changes, a worker's PR body can carry it beside crew's.
+- The line Claude Code asks a session to end a PR body with reads `🤖 Generated with [Claude Code](…)`: crew takes that line out of each PR body file given to `crew pr-body` and each body it writes to a PR. If its wording changes, a worker's PR body can carry it beside crew's.
 - `haiku` names a model that supports auto mode from Claude Code 2.1.293 on, which is why crew needs at least that version; before it, a Haiku worker would start in manual mode.
 - `claude -p --agent reviewer` prints the reviewer's final message on stdout, and `--tools ""` leaves a session no tools, as the review eval's judge needs.
 - In `claude -p`, `--model haiku` runs Haiku, `--disallowedTools "mcp__*"` removes every MCP tool, `--strict-mcp-config` with no `--mcp-config` starts no MCP server (none from `.mcp.json`, `~/.claude.json` or a plugin), `--no-session-persistence` saves no session, and `--safe-mode` (from 2.1.169) loads none of the user's customizations, such as CLAUDE.md, plugins, hooks or an output style, while keeping their login, and prints nothing more on stdout. Admin-managed policy settings, and the hooks of managed plugins, still apply. With `--tools ""`, the live view's summary of a background command can only answer in words.

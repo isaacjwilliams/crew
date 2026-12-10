@@ -6,11 +6,11 @@ import (
 	"strings"
 )
 
-// PRBody, a pr_body record, is the PR body its worker wrote: all of it but what
-// crew adds each time it writes the body to the PR, which is the Evidence list
-// from the evidence records (unless the project follows its repo's own PR
-// conventions) and the attribution line. crew pr-body writes it. A later record
-// replaces it.
+// PRBody, a pr_body record, is the PR body its worker wrote, as the file given
+// to crew pr-body held it. Each time crew writes it to the PR, it takes out
+// Claude Code's line, adds the Evidence list from the evidence records (unless
+// the project follows its repo's own PR conventions) and begins the body with
+// the attribution line. crew pr-body writes it. A later record replaces it.
 type PRBody struct {
 	Text string `json:"text"`
 }
