@@ -40,7 +40,7 @@ func TestPRBodyIsTheRecordedPartThenTheEvidenceList(t *testing.T) {
 // Where a project follows its repo's own PR conventions, the PR body is the
 // worker's recorded body, its trailing blank lines aside, then the attribution
 // line, with no Evidence list.
-func TestPRBodyIsTheRecordedBodyAloneUnderRepoConventions(t *testing.T) {
+func TestPRBodyHasNoEvidenceListUnderRepoConventions(t *testing.T) {
 	task := learnTask(t, "## Acceptance criteria\n- It pages.\n\n## Log\n")
 	body := "## Summary\n\nAdds paging.\n\n## Evidence\n\n- `go test ./...` passes.\n\n"
 	var records []Record

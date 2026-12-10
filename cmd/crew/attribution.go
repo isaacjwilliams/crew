@@ -16,8 +16,8 @@ func attributed(text string) string {
 	return unattributed(text) + "\n\n" + attribution + "\n"
 }
 
-// unattributed is text without the attribution line it ends with, if it does,
-// or the blank lines at its end.
+// unattributed is text with its trailing whitespace trimmed, and without the
+// attribution line if it ended with one.
 func unattributed(text string) string {
 	text = strings.TrimRight(text, " \t\r\n")
 	return strings.TrimRight(strings.TrimSuffix(text, attribution), "\r\n")

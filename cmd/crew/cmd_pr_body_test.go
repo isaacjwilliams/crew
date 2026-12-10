@@ -72,8 +72,10 @@ func TestPRBodyTakesAnEvidenceSectionUnderRepoConventions(t *testing.T) {
 	f.setting(t, "PR_CONVENTIONS=repo")
 	body := "## What\n\nAdds paging.\n\n## Evidence\n\n- `go test ./...` passes.\n"
 	said := watchTerminal(t)
-	err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, body)})
-	if out := said(); err != nil || out != "recorded 001-task's PR body: crew hand-over writes it to the PR, with the attribution line\n" {
+	path := bodyFile(t, body)
+	err := cmdPRBody(f.Crew, []string{testTask, path})
+	want := "ended " + path + " with the attribution line\nrecorded 001-task's PR body: crew hand-over writes it to the PR\n"
+	if out := said(); err != nil || out != want {
 		t.Errorf("pr-body with an Evidence section of its own = %v, and said %q; want it recorded", err, out)
 	}
 	records, err := task.Records()

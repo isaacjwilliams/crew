@@ -33,14 +33,15 @@ func prBodyRecord(records []Record) (Record, bool) {
 // prBody is the task's whole PR body, as crew hand-over writes it: the body
 // recorded with crew pr-body, then the Evidence list from the evidence records,
 // then the attribution line. A project that follows its repo's own PR
-// conventions gets no list, which would look foreign there.
-// It's false when no body is recorded.
+// conventions gets no list, which would look foreign there. It's false when no
+// body is recorded.
 func prBody(p *Project, t Task, records []Record) (string, bool) {
 	r, ok := prBodyRecord(records)
 	if !ok {
 		return "", false
 	}
-	// The body file crew pr-body ended with the line can be recorded again.
+	// The worker may record the same file again, which then ends with the line
+	// already. Take it off, so it doesn't sit above the Evidence list.
 	body := unattributed(r.PRBody().Text)
 	if !p.FollowsRepoPRConventions() {
 		body += "\n\n" + prEvidenceList(t, records)

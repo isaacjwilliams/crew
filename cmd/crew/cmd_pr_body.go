@@ -55,6 +55,7 @@ func cmdPRBody(c *Crew, args []string) error {
 	if err := os.WriteFile(args[1], []byte(attributed(text)), 0o644); err != nil {
 		return fail("can't add the attribution line to %s: %v", args[1], err)
 	}
+	fmt.Printf("ended %s with the attribution line\n", args[1])
 	if err := c.lock(); err != nil {
 		return err
 	}
@@ -69,7 +70,7 @@ func cmdPRBody(c *Crew, args []string) error {
 	}
 	c.commit("pr-body " + t.ID())
 	if p.FollowsRepoPRConventions() {
-		fmt.Printf("recorded %s's PR body: crew hand-over writes it to the PR, with the attribution line\n", t.ID())
+		fmt.Printf("recorded %s's PR body: crew hand-over writes it to the PR\n", t.ID())
 	} else {
 		fmt.Printf("recorded %s's PR body: crew hand-over writes it to the PR, with the Evidence list\n", t.ID())
 	}
