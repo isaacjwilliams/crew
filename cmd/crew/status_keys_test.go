@@ -221,3 +221,23 @@ func TestLiveStatusLegendShowsWholeOnceTheScreenGrows(t *testing.T) {
 		t.Errorf("after the screen grew, the legend doesn't show its first line:\n%s", shows)
 	}
 }
+
+// Over the legend, the wheel scrolls the legend and a click does nothing, so
+// the view under it is as it was when the legend closes.
+func TestLiveStatusLegendTakesTheMouse(t *testing.T) {
+	m := mouseOn(t, tea.WindowSizeMsg{Width: 80, Height: 6})
+	before, cursor, open := m.View().Content, m.cursor, maps.Clone(m.open)
+	press(m, "?")
+	wheeled(m, tea.MouseWheelDown, 2)
+	if m.legendTop != 2 {
+		t.Errorf("two turns of the wheel over the legend scrolled it to its line %d, want 2", m.legendTop)
+	}
+	clicked(m, m.width-1, len(m.headings)+startOf(m, 2))
+	if m.cursor != cursor {
+		t.Errorf("a click over the legend moved the cursor from line %d to %d", cursor, m.cursor)
+	}
+	press(m, "?")
+	if got := m.View().Content; got != before || !maps.Equal(m.open, open) {
+		t.Errorf("after the mouse over the legend, the view is\n%s\nwant it as it was:\n%s", got, before)
+	}
+}
