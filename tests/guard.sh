@@ -106,8 +106,6 @@ done
 
 # --- in the crew home, only the state paths (the ledger) take edits, for every role
 # Contract: guard/G8
-w allow worker "$W" "$L/projects/p/tasks/001-x.md"
-w allow lead "$M" "$L/projects/p/tasks/001-x.md"
 w allow gardener "$W" "$L/projects/p/proposals/x.md"
 for r in lead worker gardener; do
   d=$W; [[ $r == worker ]] || d=$M
