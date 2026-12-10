@@ -977,25 +977,28 @@ func shellHold(t *testing.T, never string) (hold string, started, release func()
 // GitHub would. It gives back a func that waits until the call has started,
 // and one that lets it go.
 func holdRetarget(t *testing.T, f testCrew) (started, release func()) {
+	return holdRun(t, f, "crew never retargeted the PR", "gh", "pr", "edit")
+}
+
+// holdRun holds the first command crew runs that begins with args until the
+// test lets it go. It gives back a func that waits until the command has
+// started, failing with never if it doesn't, and one that lets it go.
+func holdRun(t *testing.T, f testCrew, never string, args ...string) (started, release func()) {
 	t.Helper()
 	called, let := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	f.fakes.change(func() {
-		f.fakes.onRun = func(args []string) {
-			if slices.Equal(args[:3], []string{"gh", "pr", "edit"}) {
-				close(called)
-				<-let
-			}
-		}
-	})
 	release = func() { once.Do(func() { close(let) }) }
 	t.Cleanup(release)
+	f.whileRuns(args, func() {
+		close(called)
+		<-let
+	})
 	return func() {
 		t.Helper()
 		select {
 		case <-called:
 		case <-time.After(10 * time.Second):
-			t.Fatal("crew never retargeted the PR")
+			t.Fatal(never)
 		}
 	}, release
 }

@@ -203,14 +203,21 @@ func (p *Project) taskWorktree(t Task) string {
 	return filepath.Join(p.WorkRoot(), p.Name, t.ID())
 }
 
+// worktreeHere: the task's worktree is where this machine keeps it, and the
+// task records it there.
+func (p *Project) worktreeHere(t Task) bool {
+	wt := p.taskWorktree(t)
+	return t.Worktree() == wt && isDir(wt)
+}
+
 func (p *Project) worktreeLog(t Task) string {
 	return filepath.Join(p.Home, "logs", "worktree-"+p.Name+"-"+t.ID()+".log")
 }
 
 // worktreeLock takes t's worktree lock, without waiting: one crew command
-// works in a task's worktree at a time. crew restack and crew cleanup work
-// there without the ledger lock, and dispatch and followup hold it from
-// making the worktree until the session they start there is recorded, so
+// works in a task's worktree at a time. crew restack, crew cleanup and crew
+// nudge work there without the ledger lock, and dispatch and followup hold it
+// from making the worktree until the session they start there is recorded, so
 // cleanup never removes a worktree a session is starting in, or stops one it
 // didn't know of. Close the file to let it go.
 func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
@@ -225,7 +232,7 @@ func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
 // machine, the task having moved here, say (ensureWorktree). A worktree that's
 // here already is left as it is, since a worker may be busy in it.
 func (c *Crew) makeMissingWorktree(p *Project, t Task) error {
-	if wt := p.taskWorktree(t); t.Worktree() == wt && isDir(wt) {
+	if p.worktreeHere(t) {
 		return nil
 	}
 	_, err := c.ensureWorktree(p, t)
