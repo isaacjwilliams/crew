@@ -1,7 +1,8 @@
 package main
 
 // The keys the live view takes. One table says what each key does: press runs
-// it, the legend lists it, and the bar offers the ones it names.
+// it, the legend lists it, and the bar offers the ones it names. While the
+// legend is open, its own keys, to scroll it and close it, are pressInLegend's.
 
 import (
 	"cmp"
@@ -61,6 +62,14 @@ var bindings = []binding{
 	{keys: []string{"q", "ctrl+c"}, does: "quit", bar: "q quit", act: func(*liveStatus) tea.Cmd { return tea.Quit }},
 }
 
+// refusal says why l doesn't take b, or is "" when it does.
+func (b binding) refusal(l shownLine) string {
+	if b.refuses == nil {
+		return ""
+	}
+	return b.refuses(l)
+}
+
 // names is how the legend names b's keys: as bubbletea does, with arrows for
 // the arrow keys.
 func (b binding) names() string {
@@ -85,12 +94,10 @@ func (m *liveStatus) press(key string) tea.Cmd {
 		return nil
 	}
 	b := bindings[i]
-	if b.refuses != nil {
-		l, _ := m.current()
-		if why := b.refuses(l); why != "" {
-			m.say(why)
-			return nil
-		}
+	l, _ := m.current()
+	if why := b.refusal(l); why != "" {
+		m.say(why)
+		return nil
 	}
 	return b.act(m)
 }
@@ -101,7 +108,7 @@ func (m *liveStatus) barKeys() string {
 	l, _ := m.current()
 	var offered []string
 	for _, b := range bindings {
-		if b.bar != "" && (b.refuses == nil || b.refuses(l) == "") {
+		if b.bar != "" && b.refusal(l) == "" {
 			offered = append(offered, b.bar)
 		}
 	}

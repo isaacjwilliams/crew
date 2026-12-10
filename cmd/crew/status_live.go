@@ -96,15 +96,15 @@ func (c *Crew) browsePR(url string) error {
 }
 
 // runOffScreen runs cmd with nothing it writes reaching the terminal, which the
-// live view draws on. A browser that gh starts may keep gh's output open after
-// gh ends, so runOffScreen stops waiting for it a second after cmd ends. When cmd
-// fails, what it wrote on stderr says why.
+// live view draws on. When cmd fails, what it wrote on stderr says why. gh may
+// start a browser that keeps gh's output open after gh ends, so runOffScreen
+// waits for the output only a second after cmd ends.
 func runOffScreen(t tools, cmd *exec.Cmd) error {
 	var stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = nil, &stderr // nil is /dev/null
 	cmd.WaitDelay = time.Second
 	err := t.run(cmd)
-	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) { // ErrWaitDelay: cmd succeeded, and something it started still held its output
 		return nil
 	}
 	return errors.New(cmp.Or(strings.TrimSpace(stderr.String()), err.Error()))
@@ -979,8 +979,8 @@ func (m *liveStatus) bar() string {
 	if m.settingsErr != nil {
 		state += ", on the settings crew started with: " + m.settingsErr.Error()
 	}
-	keys := m.barKeys()
-	return cutWithEllipsis(state, max(0, m.width-lipgloss.Width(keys)-3)) + "   " + keys
+	keys := "   " + m.barKeys()
+	return cutWithEllipsis(state, max(0, m.width-lipgloss.Width(keys))) + keys
 }
 
 // tickWords is what the bar says of crew tick: how long until its timer runs
