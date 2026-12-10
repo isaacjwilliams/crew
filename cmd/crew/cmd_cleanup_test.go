@@ -86,7 +86,7 @@ func TestCleanupLeavesTheWorktreeWhileAnotherCrewCommandWorksInIt(t *testing.T) 
 	if !errors.As(err, &stays) || stays.code != exitNotYet {
 		t.Errorf("cleanup = %v, want it to exit %d", err, exitNotYet)
 	}
-	if want := "crew: 001-task: worktree stays: another crew command is working in 001-task's worktree\n"; out != want {
+	if want := "crew: 001-task: worktree stays: another crew command is working in 001-task's worktree; try again once it's done\n"; out != want {
 		t.Errorf("cleanup said %q, want %q", out, want)
 	}
 	if !isDir(f.worktree()) {
@@ -413,7 +413,7 @@ func TestNoSessionStartsInTheWorktreeCleanupRemoves(t *testing.T) {
 				f.cleanupWith(t, testTask)
 				joined()
 				var held *exitError
-				if want := "another crew command is working in 001-task's worktree"; !errors.As(launched, &held) || held.code != exitNotYet || launched.Error() != want {
+				if want := "another crew command is working in 001-task's worktree; try again once it's done"; !errors.As(launched, &held) || held.code != exitNotYet || launched.Error() != want {
 					t.Errorf("%s while cleanup waited = %v, want it held back, saying %q", l.name, launched, want)
 				}
 				for _, s := range standIns {

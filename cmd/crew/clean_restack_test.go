@@ -976,7 +976,7 @@ func TestNoCrewCommandWaitsOnACleanRestacksNetworkCalls(t *testing.T) {
 			other := f.another()
 			_, err = other.followup(task, "crew followup", followupWith{})
 			other.unlock()
-			want := "another crew command is working in " + testTask + "'s worktree"
+			want := "another crew command is working in " + testTask + "'s worktree; try again once it's done"
 			if err == nil || err.Error() != want {
 				t.Errorf("a round sent while crew restacks = %v, want it to say %q", err, want)
 			}
@@ -1414,7 +1414,7 @@ func TestRestackWaitsWhileAnotherCrewCommandWorksInTheWorktree(t *testing.T) {
 
 	err = f.restack()
 	var waits *exitError
-	if want := "another crew command is working in 001-task's worktree"; !errors.As(err, &waits) || waits.code != exitNotYet || err.Error() != want {
+	if want := "another crew command is working in 001-task's worktree; try again once it's done"; !errors.As(err, &waits) || waits.code != exitNotYet || err.Error() != want {
 		t.Errorf("restack = %v, want it to exit %d saying %q", err, exitNotYet, want)
 	}
 	if after := contents(t, task.Doc); after != before {
