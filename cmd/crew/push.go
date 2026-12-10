@@ -54,10 +54,11 @@ func (c *Crew) ledgerPushed() bool {
 }
 
 // adoptOriginCommits takes in the commits origin has and this machine hasn't (one
-// made on GitHub, or pushed from another clone), by rebasing the ledger onto them
-// under the ledger lock, so no crew command commits meanwhile. Call it without the
-// ledger lock. It fails if they moved the lease to another machine: that marks
-// the lease lost, and this machine must not push over them.
+// made on GitHub, or pushed from another clone). It fetches them without the
+// ledger lock, then rebases the ledger onto what it fetched under the lock, so no
+// crew command commits meanwhile. Call it without the ledger lock. It fails if
+// they moved the lease to another machine: that marks the lease lost, and this
+// machine must not push over them.
 func (c *Crew) adoptOriginCommits(w io.Writer) bool {
 	if !gitTo(w, c.Home, "fetch", "-q", "origin") {
 		return false
@@ -70,7 +71,8 @@ func (c *Crew) adoptOriginCommits(w io.Writer) bool {
 	lock, err := flock(c.path(".crew.lock"), 30*time.Second, time.Sleep)
 	if err == nil {
 		defer lock.Close()
-		if gitTo(w, c.Home, "pull", "-q", "--rebase", "--autostash") {
+		// Onto the upstream, as git pull --rebase would after its own fetch.
+		if gitTo(w, c.Home, "rebase", "-q", "--autostash") {
 			return true
 		}
 		gitOK(c.Home, "rebase", "--abort")
