@@ -527,6 +527,10 @@ check "crew followup's prompt, not the worker, decides whether a review round ge
   "grep -q 'Your prompt says whether to reply' $A/implementer.md && ! grep -q REPLY_TO_THREADS $A/implementer.md && grep -q 'Reply to each comment in those rounds with' <<<\"\$SRC\""
 check "the implementer takes the user's taste from their CLAUDE.md, not a copy of its own" \
   "grep -q '~/.claude/CLAUDE.md. with their taste' $A/implementer.md && ! grep -q '^## Engineering standards' $A/implementer.md"
+check "the implementer follows crew's process where the user's file gives an order against it" \
+  "grep -q 'Where a file of the user.s own.*follow this prompt' $A/implementer.md"
+check "the implementer checks a PR body's claims before it records it" \
+  "grep -q 'check every factual claim in it.*against the code or the data.*Then record it with .crew pr-body' $A/implementer.md"
 check "brief-reviewer reads the code at the task's base in the project's repo, found with crew config, through git -C" \
   "grep -q 'as it is on .origin/<base>.' $A/brief-reviewer.md && grep -q 'crew config REPO --project <project>' $A/brief-reviewer.md && grep -q 'git -C <repo> show origin/<base>:<path>' $A/brief-reviewer.md && grep -q 'git -C <repo> grep' $A/brief-reviewer.md && grep -q 'git -C <repo> fetch' $A/brief-reviewer.md && jq -e >/dev/null '.permissions.allow | index(\"Bash(crew *)\")' $LS"
 check "brief-reviewer reads the project's AGENTS.md at the task's base, since it doesn't load" "grep -q 'Start with the project.s AGENTS.md or CLAUDE.md at that ref' $A/brief-reviewer.md"

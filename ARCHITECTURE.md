@@ -32,7 +32,7 @@ These are invariants. Breaking one changes the design, not just the implementati
    - A task file records how to reach its worker (`worker_session`, `worker_job`, `worker_name`) and where its work lives (`worktree`, `branch`, `pr`).
    - Routing feedback is a lookup, not something the lead has to remember.
    - Any worker can be replaced by a fresh one that rebuilds context from the task file and the branch.
-4. **Judgment goes in at the objective, before the code.** The lead's intake produces a brief the user approves before any code is written: one objective a single task can reach, the gates that show it's met, the facts a worker needs, and a size estimate. It says nothing about how to meet the objective. The design is the worker's, held to the project's rules (AGENTS.md, the user's CLAUDE.md, these principles), which the worker follows and automated review applies before the user reads the diff. A gate measures the objective, never a way to it, so no gate stands between a worker and a better design. `crew ready` refuses a brief that says how, and `crew dispatch` one readied before briefs left that out.
+4. **Judgment goes in at the objective, before the code.** The lead's intake produces a brief the user approves before any code is written: one objective a single task can reach, the gates that show it's met, the facts a worker needs, and a size estimate. It says nothing about how to meet the objective. The design is the worker's, held to crew's own standard (in the agent files) and to the project's rules (AGENTS.md, the user's CLAUDE.md, these principles), which the worker follows and automated review applies before the user reads the diff. A gate measures the objective, never a way to it, so no gate stands between a worker and a better design. `crew ready` refuses a brief that says how, and `crew dispatch` one readied before briefs left that out.
    - **Goal tasks are the exception.** For the tasks of a goal the user started, the brief review and the goal lead stand in for the user's approval of the brief, so the user's judgment reaches the work at the PR instead. A wrong objective there costs a PR the user closes, not a brief the user fixes. Parking keeps the decisions that are expensive to undo with the user: anything irreversible, anything outside the goal, and any brief-review finding the goal lead can't settle with confidence.
 5. **Throughput is capped by review capacity.**
    - `MAX_WORKERS` limits concurrent sessions.
@@ -45,7 +45,7 @@ These are invariants. Breaking one changes the design, not just the implementati
    - File edits are enforced mechanically: `crew guard` checks Edit/Write paths. Bash isn't sandboxed (see [Bash](#bash-no-sandbox)). Workers run it in auto mode, the same trust you give your own sessions, and the gardener only runs its read-only allow list, `crew show memory-suggestions` among it, and `crew remember`.
 7. **Project-agnostic agents, project-specific conventions.**
    - Agents live at user level (`~/.claude/agents/`).
-   - Project conventions come from the repo's `AGENTS.md`/`CLAUDE.md`, which Claude Code loads automatically for every session in the repo. The lead and brief-reviewer, which run outside every repo, read it explicitly. The user's personal taste goes in `~/.claude/CLAUDE.md` or `~/.claude/rules/`.
+   - Project conventions come from the repo's `AGENTS.md`/`CLAUDE.md`, which Claude Code loads automatically for every session in the repo. The lead and brief-reviewer, which run outside every repo, read it explicitly. Crew's process is a standard of its own, stated in the agent files. The user's personal taste goes in `~/.claude/CLAUDE.md` or `~/.claude/rules/` and adds to it: where such a file gives an order against crew's process, a worker follows crew's.
    - Facts about a project that the user approved, and that collaborators shouldn't see or that would be lost in a merged task's Decisions, go in its project memory in the ledger (see [Project memory](#project-memory)).
    - Agent prompts should stay generic.
 8. **One machine runs the crew at a time.**
@@ -389,7 +389,7 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 As of `codex-cli` 0.167.0:
 
 - `codex exec` takes `-c key=<TOML>`, `-m`, `--skip-git-repo-check`, `--json`, `-o <file>` for its last message, `-C <dir>`, and `-` to read the prompt on stdin. With `--json` it prints one event a line, each `{"type": …}`, and a turn's usage (`input_tokens`, which includes `cached_input_tokens`, and `output_tokens`) comes only in its `turn.completed` event.
-- `codex login status` fails when signed out. `CODEX_HOME` is where Codex finds its `config.toml` and `auth.json`, and a repo's `.codex/config.toml` loads only for a project the user's config trusts.
+- `codex login status` fails when signed out. `CODEX_HOME` is where Codex finds its `config.toml`, `auth.json` and global instructions (`AGENTS.override.md`, else `AGENTS.md`, through a symlink too), and a repo's `.codex/config.toml` loads only for a project the user's config trusts.
 
 ### Worktrunk
 
