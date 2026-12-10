@@ -30,6 +30,10 @@ func processes() (map[int]process, error) {
 	return procs, nil
 }
 
+// family lists the processes with their parents, for Tree. /proc is cheap to
+// read in full.
+func family() (map[int]process, error) { return processes() }
+
 // stillRunning is which of pids haven't exited. One that has exited has no cwd,
 // even before its parent reaps it.
 func stillRunning(pids []int) []int {
