@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
 
 // The summary call gives Haiku the command to word and nothing to act on it
@@ -67,24 +68,31 @@ func TestTheSummaryPromptCutsALongCommand(t *testing.T) {
 // only once it has: a call that hangs leaves no claude process behind the
 // view. No call starts after that.
 func TestStoppingTheSummarizerEndsItsCalls(t *testing.T) {
-	started, ended := make(chan struct{}), make(chan struct{})
-	calls := 0
-	s := newSummarizer(func(ctx context.Context, command string) string {
-		calls++
-		close(started)
-		<-ctx.Done()
-		close(ended)
-		return ""
+	synctest.Test(t, func(t *testing.T) {
+		stopped, finish := make(chan struct{}), make(chan struct{})
+		calls := 0
+		s := newSummarizer(func(ctx context.Context, command string) string {
+			calls++
+			<-ctx.Done()
+			<-finish // the call takes a moment to end once it's stopped
+			return ""
+		})
+		go s.commandSummary("bin/rails server")
+		synctest.Wait()
+		go func() {
+			s.stop()
+			close(stopped)
+		}()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Fatal("stop returned while the call it stopped was still running")
+		default:
+		}
+		close(finish)
+		<-stopped
+		if got := s.commandSummary("bin/test"); got != "" || calls != 1 {
+			t.Errorf("after stop, a summary was asked for (%d calls) and is %q, want none", calls, got)
+		}
 	})
-	go s.commandSummary("bin/rails server")
-	<-started
-	s.stop()
-	select {
-	case <-ended:
-	default:
-		t.Fatal("stop returned while the call it stopped was still running")
-	}
-	if got := s.commandSummary("bin/test"); got != "" || calls != 1 {
-		t.Errorf("after stop, a summary was asked for (%d calls) and is %q, want none", calls, got)
-	}
 }
