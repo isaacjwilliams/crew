@@ -197,7 +197,8 @@ type liveStatus struct {
 	stripTop int
 	stripOf  string
 	// said is what the view says of the last key, above the bar: what it did,
-	// why it did nothing, or what went wrong. The next key clears it.
+	// why it did nothing, or what went wrong. The next key the view takes
+	// clears it; keys pressed over the legend leave it.
 	said string
 	// legendOpen is whether the legend of the view's keys covers the screen,
 	// and legendTop how many of its lines are scrolled above it.
