@@ -124,6 +124,20 @@ run_suites=$(sed -n 's/.*suites=(\([^)]*\)).*/\1/p' "$REPO_DIR/tests/run.sh" | x
 ci_suites=$(sed -n 's/^ *suite: \[\(.*\)\]$/\1/p' "$REPO_DIR/.github/workflows/test.yml" | tr , ' ' | xargs)
 check "CI runs the suites tests/run.sh runs (run.sh: $run_suites; CI: $ci_suites)" '[[ $ci_suites == "$run_suites" ]]'
 
+# --- the contract suite prints crew contract's list to the log, pass or fail: run on a copy of this
+#     checkout as it is, then with an obligation nobody tags
+copy=$(new_sandbox contract-suite)
+git -C "$REPO_DIR" ls-files -z -co --exclude-standard \
+  | tar -C "$REPO_DIR" --null --ignore-failed-read -T - -cf - 2>/dev/null | tar -C "$copy" -xf -
+git -C "$copy" init -q
+out=$("$copy/tests/contract.sh" 2>&1); rc=$?
+check "the contract suite passing prints each obligation with its tests (rc=$rc)" \
+  '[[ $rc == 0 && $out == *$'\''\nguard/G1 Exit 0 allows the tool call.'\''* && $out == *" obligations have a test."* ]]'
+printf -- '- **G99** An obligation nobody tests.\n' >>"$copy/contract/guard/README.md"
+out=$("$copy/tests/contract.sh" 2>&1); rc=$?
+check "the contract suite failing prints the list too (rc=$rc)" \
+  '[[ $rc != 0 && $out == *$'\''\nguard/G1 Exit 0 allows the tool call.'\''* && $out == *$'\''guard/G99 An obligation nobody tests.\n  no test'\''* ]]'
+
 # --- the release reuses the test run a push to main started on the tagged commit
 # (.github/main-checks.sh). A gh of its own answers each `gh run list` with the
 # next list of runs, and `gh api` with the run's attempts and their jobs:
