@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -20,5 +21,28 @@ func TestTakeLockGivesUpAfterThirtySeconds(t *testing.T) {
 	}
 	if fakes.slept != 30*time.Second {
 		t.Errorf("takeLock waited %v, want 30s", fakes.slept)
+	}
+}
+
+// logMeanwhile runs crew log on the task as another crew command would, while
+// the test holds one of crew's calls to the network, a session or a hook. It
+// fails t unless that command took the ledger lock at once, and gives back a
+// func, for once crew's command has ended, that fails t unless the line it
+// logged is still in the task's Log.
+func (f testCrew) logMeanwhile(t *testing.T, task Task) (landed func()) {
+	t.Helper()
+	fakes := newFakes(t)
+	other := &Crew{Home: f.Home, Settings: f.Settings, Host: f.Host, tools: tools{fake: fakes}}
+	const line = "logged while crew waited"
+	err := cmdLog(other, []string{task.ID(), line})
+	other.unlock()
+	if err != nil || fakes.slept != 0 {
+		t.Errorf("crew log while crew waited = %v, after %v waiting for the ledger lock; want it to take the lock at once", err, fakes.slept)
+	}
+	return func() {
+		t.Helper()
+		if !slices.ContainsFunc(task.LogEntries(), func(e logEntry) bool { return e.msg == line }) {
+			t.Errorf("the task's Log lost %q, which another crew command logged while crew waited", line)
+		}
 	}
 }
