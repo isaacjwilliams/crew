@@ -86,7 +86,7 @@ func TestShownTaskEvidence(t *testing.T) {
 	}
 	shows := func(t *testing.T, task Task, want string) {
 		t.Helper()
-		if got, _ := shownTask(task.Path); got != want {
+		if got, _ := taskWithRecords(task.Path); got != want {
 			t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
 		}
 	}
@@ -126,7 +126,7 @@ func TestShownTaskEvidence(t *testing.T) {
 		if err := os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := shownTask(task.Path); !strings.Contains(got, "## Evidence\ncrew can't read the evidence recorded through crew: 001-a.records.jsonl:1: not a record crew can read") {
+		if got, _ := taskWithRecords(task.Path); !strings.Contains(got, "## Evidence\ncrew can't read the evidence recorded through crew: 001-a.records.jsonl:1: not a record crew can read") {
 			t.Errorf("shownTask = %q; want the Evidence section to say it can't read the records", got)
 		}
 	})
@@ -137,7 +137,7 @@ func TestShownTaskEvidence(t *testing.T) {
 		}
 		// The other sections say they can't read the records: only this one's
 		// view is under test.
-		got, _ := shownTask(task.Path)
+		got, _ := taskWithRecords(task.Path)
 		evidenceOf := func(task string) string {
 			return strings.Join(sectionLines(strings.Split(task, "\n"), evidenceHeading), "\n")
 		}

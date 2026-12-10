@@ -376,7 +376,7 @@ func TestShownTask(t *testing.T) {
 		Record{ID: "cccccccc", At: at.Add(time.Hour), By: "crew learned", Payload: &Learned{"bbbbbbbb", "The existing one."}},
 		Record{ID: "dddddddd", At: at.Add(2 * time.Hour), By: "crew learned", Payload: &Learned{"bbbbbbbb", "Either:\n- the existing one\n- a new one"}},
 	)
-	got, err := shownTask(task.Path)
+	got, err := taskWithRecords(task.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,23 +394,23 @@ func TestShownTask(t *testing.T) {
 
 	plain := "# B\n\n## Still to learn\n<!-- Items. -->\n\n## Log\n"
 	bare := learnTask(t, plain)
-	if got, _ := shownTask(bare.Path); got != plain {
+	if got, _ := taskWithRecords(bare.Path); got != plain {
 		t.Errorf("shownTask of a task with no items = %q; want the file as it is", got)
 	}
 	noSection := learnTask(t, "# C\n\n## Log\n- x\n")
-	if got, _ := shownTask(noSection.Path); got != "# C\n\n## Log\n- x\n" {
+	if got, _ := taskWithRecords(noSection.Path); got != "# C\n\n## Log\n- x\n" {
 		t.Errorf("shownTask of a task with no section and no items = %q; want the file as it is", got)
 	}
 	write(noSection, Record{ID: "aaaaaaaa", At: at, By: "crew to-learn", Payload: &ToLearn{"Q?"}})
-	if got, _ := shownTask(noSection.Path); got != "# C\n\n## Still to learn\n- [ ] Q? (aaaaaaaa, added 2026-11-25 10:00 by crew to-learn)\n\n## Log\n- x\n" {
+	if got, _ := taskWithRecords(noSection.Path); got != "# C\n\n## Still to learn\n- [ ] Q? (aaaaaaaa, added 2026-11-25 10:00 by crew to-learn)\n\n## Log\n- x\n" {
 		t.Errorf("shownTask of a task with items and no section = %q; want the section before Log", got)
 	}
 	os.WriteFile(noSection.RecordsPath(), []byte("oops\n"), 0o644)
-	if got, _ := shownTask(noSection.Path); !strings.Contains(got, "## Still to learn\ncrew can't read the items still to learn: 001-a.records.jsonl:1: not a record crew can read") {
+	if got, _ := taskWithRecords(noSection.Path); !strings.Contains(got, "## Still to learn\ncrew can't read the items still to learn: 001-a.records.jsonl:1: not a record crew can read") {
 		t.Errorf("shownTask with an unreadable records file = %q; want it to say so in the section", got)
 	}
 	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
-	if got, _ := shownTask(task.Path); !strings.Contains(got, "\n\nTyped into the file, so not items crew counts (crew to-learn adds one):\n- [ ] typed by hand\n") {
+	if got, _ := taskWithRecords(task.Path); !strings.Contains(got, "\n\nTyped into the file, so not items crew counts (crew to-learn adds one):\n- [ ] typed by hand\n") {
 		t.Errorf("shownTask with an unreadable records file in a migrated project = %q; want what's typed still marked as not items", got)
 	}
 }
@@ -427,7 +427,7 @@ func TestShownTaskStatusHistory(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	got, err := shownTask(task.Path)
+	got, err := taskWithRecords(task.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,12 +439,12 @@ func TestShownTaskStatusHistory(t *testing.T) {
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := shownTask(task.Path); strings.Contains(got, "## Status history") {
+	if got, _ := taskWithRecords(task.Path); strings.Contains(got, "## Status history") {
 		t.Errorf("shownTask in a project not yet migrated =\n%s\nwant no status history: its Log is the history there", got)
 	}
 	writeLedgerFormat(task.projectDir())
 	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
-	if got, _ := shownTask(task.Path); !regexp.MustCompile("\n## Status history\ncrew can't read the status history: 001-a.records.jsonl:1: not a record crew can read[^\n]*\n\n## Log\n").MatchString(got) {
+	if got, _ := taskWithRecords(task.Path); !regexp.MustCompile("\n## Status history\ncrew can't read the status history: 001-a.records.jsonl:1: not a record crew can read[^\n]*\n\n## Log\n").MatchString(got) {
 		t.Errorf("shownTask with an unreadable records file =\n%s\nwant the section to say so", got)
 	}
 }
@@ -481,7 +481,7 @@ func TestShownTaskQuestions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := shownTask(task.Path)
+	got, err := taskWithRecords(task.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,14 +511,14 @@ func TestShownTaskQuestions(t *testing.T) {
 	}
 
 	plain := "# B\n\n## Open questions\n- [ ] Typed by hand?\n\n## Log\n"
-	if got, _ := shownTask(learnTask(t, plain).Path); got != plain {
+	if got, _ := taskWithRecords(learnTask(t, plain).Path); got != plain {
 		t.Errorf("shownTask of a task with no question records = %q; want the file as it is", got)
 	}
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
 		t.Fatal(err)
 	}
 	asWritten, _, _ := strings.Cut(contents(t, task.Doc), "## Log")
-	if got, _ := shownTask(task.Path); !strings.HasPrefix(got, asWritten) {
+	if got, _ := taskWithRecords(task.Path); !strings.HasPrefix(got, asWritten) {
 		t.Errorf("shownTask before crew migrate = %q; want Open questions as written", got)
 	}
 }
@@ -538,7 +538,7 @@ func TestShownTaskGivesFollowUpsInTheOrderRecorded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := shownTask(task.Path)
+	got, err := taskWithRecords(task.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,7 +566,7 @@ func TestShownTaskAddsMissingSectionsInAlphabeticalOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := shownTask(task.Path)
+	got, err := taskWithRecords(task.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -870,7 +870,7 @@ func TestConclusionIsTheLastRecorded(t *testing.T) {
 func TestShownTaskGivesASpikesConclusion(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := spikeTask(t, "working", "## Report\nTried paging.\n\n")
-	if got, _ := shownTask(task.Path); strings.Contains(got, "## Conclusion") {
+	if got, _ := taskWithRecords(task.Path); strings.Contains(got, "## Conclusion") {
 		t.Errorf("shownTask of a spike with no conclusion recorded = %q; want no Conclusion section", got)
 	}
 	for _, r := range []Record{
@@ -883,11 +883,11 @@ func TestShownTaskGivesASpikesConclusion(t *testing.T) {
 	}
 	want := "---\nkind: spike\nstatus: working\n---\n# S\n\n## Report\nTried paging.\n\n" +
 		"## Conclusion\nyes, by cursor (recorded 2026-11-25 11:00 by crew conclude)\n\n## Log\n- x\n"
-	if got, _ := shownTask(task.Path); got != want {
+	if got, _ := taskWithRecords(task.Path); got != want {
 		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
 	}
 	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
-	if got, _ := shownTask(task.Path); !strings.Contains(got, "## Conclusion\ncrew can't read the conclusion: 001-a.records.jsonl:1: not a record crew can read") {
+	if got, _ := taskWithRecords(task.Path); !strings.Contains(got, "## Conclusion\ncrew can't read the conclusion: 001-a.records.jsonl:1: not a record crew can read") {
 		t.Errorf("shownTask with an unreadable records file = %q; want the Conclusion section to say so", got)
 	}
 }

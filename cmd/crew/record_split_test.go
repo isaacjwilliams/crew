@@ -23,7 +23,7 @@ func TestShownTaskSplits(t *testing.T) {
 		"- 001-a, 002-b (2026-12-09 10:00 by test)\n" +
 		"- 001-a, 003-c (2026-12-09 11:00 by test)\n\n" +
 		"## Log\n- x\n"
-	if got, err := shownTask(task.Path); err != nil || got != want {
+	if got, err := taskWithRecords(task.Path); err != nil || got != want {
 		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
 	}
 }

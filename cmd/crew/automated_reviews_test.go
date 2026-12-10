@@ -161,7 +161,7 @@ func TestReviewRecordsReadBack(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := "# A\n\n## Automated reviews\nRecorded through crew:\n" + strings.Join(c.shown, "\n") + "\n\n## Log\n"
-			if got, err := shownTask(task.Path); err != nil || got != want {
+			if got, err := taskWithRecords(task.Path); err != nil || got != want {
 				t.Errorf("crew show lists\n%s\nwant\n%s", got, want)
 			}
 			reviews, err := task.AutomatedReviews()

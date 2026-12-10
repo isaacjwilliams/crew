@@ -1,0 +1,95 @@
+package main
+
+// A task, goal or proposal as crew show prints it: what it says and what crew
+// recorded of it. The file keeps the rest, the template's guidance included, for
+// whoever edits it: crew path names it.
+
+import (
+	"slices"
+	"strings"
+)
+
+// shownKeys are the front-matter keys a reader acts on, of a task, goal or
+// proposal. The rest are crew's own bookkeeping, which crew get reads.
+var shownKeys = []string{
+	"id", "project", "status", "kind", "risk", "priority",
+	"branch", "base", "pr", "depends_on", "go_ahead", "goal",
+	"informs", "fixes", "missed_by",
+	"model", "effort", "auto_review", "pre_pr_review", "pr_mode",
+	"max_in_flight",
+	"source", "revisit_when", "size", "task", "duplicate_of", "nits",
+}
+
+// shownDoc is a goal or proposal as crew show prints it.
+func shownDoc(path string) (string, error) {
+	ls, err := Doc{path}.read()
+	if err != nil {
+		return "", err
+	}
+	return focused(ls), nil
+}
+
+// focused is a file's lines as crew show prints them: a short header of its
+// front matter, then its body without comments and empty sections.
+func focused(ls []string) string {
+	header, body := shortHeader(ls)
+	out := append(header, withoutEmptySections(withoutComments(body))...)
+	return strings.Join(trimBlankEnd(out), "\n") + "\n"
+}
+
+// shortHeader is the front matter cut to the shownKeys that have a value, and
+// the lines after it.
+func shortHeader(ls []string) (header, body []string) {
+	if len(ls) == 0 || ls[0] != "---" {
+		return nil, ls
+	}
+	end := slices.Index(ls[1:], "---")
+	if end < 0 {
+		return nil, ls
+	}
+	header = []string{"---"}
+	for _, l := range ls[1 : end+1] {
+		key, _, _ := strings.Cut(l, ":")
+		if v, _ := lookupKey(ls, key); v != "" && slices.Contains(shownKeys, key) {
+			header = append(header, l)
+		}
+	}
+	return append(header, "---"), ls[end+2:]
+}
+
+// withoutComments is the lines with their HTML comments taken out, and with
+// them any line that held nothing else.
+func withoutComments(ls []string) []mdLine {
+	var out []mdLine
+	for _, l := range readMarkdown(ls) {
+		if l.commented {
+			l.text = strings.TrimRight(l.text, " \t")
+			if l.text == "" {
+				continue
+			}
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// withoutEmptySections is the lines' text, less every ## heading with nothing
+// but blank lines under it.
+func withoutEmptySections(ls []mdLine) []string {
+	starts := func(l mdLine) bool { return !l.fenced && isHeading(l.text) }
+	var out []string
+	for i := 0; i < len(ls); i++ {
+		if starts(ls[i]) {
+			next := i + 1
+			for next < len(ls) && strings.TrimSpace(ls[next].text) == "" {
+				next++
+			}
+			if next == len(ls) || starts(ls[next]) {
+				i = next - 1
+				continue
+			}
+		}
+		out = append(out, ls[i].text)
+	}
+	return out
+}

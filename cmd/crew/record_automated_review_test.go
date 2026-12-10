@@ -59,7 +59,7 @@ func TestShownTaskReviews(t *testing.T) {
 		"- Outcome: fixed in abc1234\n"
 	file := "# A\n\n## Automated reviews\n<!-- Reviews. -->\n\n" + textReview + "\n" + recordedText + "\n## Log\n- x\n"
 	task := learnTask(t, file)
-	if got, _ := shownTask(task.Path); got != file {
+	if got, _ := taskWithRecords(task.Path); got != file {
 		t.Errorf("shownTask of a task with no review records =\n%s\nwant the file as it is", got)
 	}
 	if err := task.AddRecords(
@@ -84,7 +84,7 @@ func TestShownTaskReviews(t *testing.T) {
 		"- Review 3, 2026-11-25 11:00: `cccccccccccc..cccccccccccc` (fork point `aaaaaaaaaaaa`), by claude\n" +
 		"  - no findings\n\n" +
 		textReview + "\n" + recordedText + "\n## Log\n- x\n"
-	if got, err := shownTask(task.Path); err != nil || got != want {
+	if got, err := taskWithRecords(task.Path); err != nil || got != want {
 		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
 	}
 }
@@ -94,7 +94,7 @@ func TestShownTaskReviews(t *testing.T) {
 func TestShownTaskUnreadableReviews(t *testing.T) {
 	task := learnTask(t, "# A\n\n## Automated reviews\n\n"+textReview+"\n## Log\n- x\n")
 	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
-	got, err := shownTask(task.Path)
+	got, err := taskWithRecords(task.Path)
 	want := "## Automated reviews\ncrew can't read the automated reviews recorded through crew: 001-a.records.jsonl:1: not a record crew can read"
 	if err != nil || !strings.Contains(got, want) || !strings.Contains(got, textReview) || !strings.HasSuffix(got, "## Log\n- x\n") {
 		t.Errorf("shownTask with an unreadable records file =\n%s\nwant the whole task, saying under Automated reviews\n%s", got, want)
