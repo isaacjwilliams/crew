@@ -36,16 +36,27 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 // reaches crew. systemd-run looks cmd's tool up itself.
 func (g Group) Contain(cmd *exec.Cmd) {
 	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--"}
-	scoped := exec.Command("systemd-run", append(flags, cmd.Args...)...)
-	cmd.Path, cmd.Args, cmd.Err = scoped.Path, scoped.Args, scoped.Err
+	path, err := systemdRun()
+	cmd.Path, cmd.Args, cmd.Err = path, append([]string{"systemd-run"}, append(flags, cmd.Args...)...), err
 }
+
+// systemdRun is where systemd-run is, found on the first PATH crew looks in,
+// so a later change to PATH doesn't take it away from groups CheckGroups said
+// can be made.
+var systemdRun = sync.OnceValues(func() (string, error) {
+	return exec.LookPath("systemd-run")
+})
 
 // CheckGroups says why commands can't run in groups here, or nil when they
 // can: whether systemd-run can make a scope, which it checks once.
 func CheckGroups() error { return makesScopes() }
 
 var makesScopes = sync.OnceValue(func() error {
-	cmd := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--", "true")
+	path, err := systemdRun()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(path, "--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--", "true")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("systemd-run can't make a scope: %w: %s", err, bytes.TrimSpace(out))
 	}
