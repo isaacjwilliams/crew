@@ -414,7 +414,7 @@ func cmdFeedback(c *Crew, args []string) error {
 		written = append(written, added)
 	}
 	if feedbackIn(written) {
-		c.warnManyRounds(p, t)
+		c.reportManyRounds(p, t)
 	}
 	if len(written) == 0 && no == 0 {
 		// Every comment it read is in a round a stopped run recorded. It still
@@ -481,6 +481,11 @@ func cmdReview(c *Crew, args []string) error {
 	}
 	n := request.Round().Number
 	c.unlock()
+	// followup only warns, so the news is recorded here, whether or not the round
+	// goes out now.
+	if m := c.manyRounds(p, t); m != "" {
+		c.recordNews(p.Name, m)
+	}
 	if p.Paused() {
 		fmt.Printf("round %d asks for another automated review; %s is paused, so crew tick sends it once 'crew resume --project %s' lets the work go on\n", n, p.Name, p.Name)
 		return nil
@@ -506,21 +511,39 @@ func isReviewRequest(cm ghComment) bool {
 	return strings.EqualFold(strings.TrimSpace(cm.Body), "crew review")
 }
 
-// warnManyRounds warns once a task has had more than MAX_REVIEW_ROUNDS rounds of
-// the user's feedback. Rounds that only report red CI or a conflict don't count.
-// If it can't read the task's records (the home isn't migrated yet, say), it
-// warns about that instead.
-func (c *Crew) warnManyRounds(p *Project, t Task) {
+// manyRounds says that a task has had more than MAX_REVIEW_ROUNDS rounds of the
+// user's feedback, or "" when it hasn't. Rounds that only report red CI or a
+// conflict don't count. If it can't read the task's records (the home isn't
+// migrated yet, say), it warns about that instead.
+func (c *Crew) manyRounds(p *Project, t Task) string {
 	max, err := intSetting(p.Settings, "MAX_REVIEW_ROUNDS")
 	if err != nil {
-		return
+		return ""
 	}
 	n, err := t.FeedbackRounds()
 	switch {
 	case err != nil:
 		c.warn("can't count %s's rounds of review against MAX_REVIEW_ROUNDS: %v", t.ID(), err)
 	case n > max:
-		c.warn("%s has had %d rounds of review (MAX_REVIEW_ROUNDS=%d); consider whether the plan needs a rethink", t.ID(), n, max)
+		return fmt.Sprintf("%s has had %d rounds of review (MAX_REVIEW_ROUNDS=%d); consider whether the brief or the design needs a rethink", t.ID(), n, max)
+	}
+	return ""
+}
+
+func (c *Crew) warnManyRounds(p *Project, t Task) {
+	if m := c.manyRounds(p, t); m != "" {
+		c.warn("%s", m)
+	}
+}
+
+// reportManyRounds both warns of manyRounds and puts it in the lead's news. A
+// command calls it once it has written a round of the user's feedback: its
+// warning only reaches whoever ran it, and crew tick's timer runs it with nobody
+// reading.
+func (c *Crew) reportManyRounds(p *Project, t Task) {
+	if m := c.manyRounds(p, t); m != "" {
+		c.warn("%s", m)
+		c.recordNews(p.Name, m)
 	}
 }
 

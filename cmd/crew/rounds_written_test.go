@@ -52,11 +52,39 @@ func TestWhatCrewDecidesFromTheRoundsItWrites(t *testing.T) {
 				if !slices.Equal(h.warned, wantWarned) {
 					t.Errorf("the MAX_REVIEW_ROUNDS warnings were %q, want %q", h.warned, wantWarned)
 				}
+				if !slices.Equal(h.told, wantWarned) {
+					t.Errorf("the lead's news of MAX_REVIEW_ROUNDS was %q, want %q", h.told, wantWarned)
+				}
 
 				h.checksCIFixAndCatchUp(t)
 				recordsMatchTheText(t, h.task)
 				h.checksTheMergedTask(t)
 			})
+		})
+	}
+}
+
+// A round of the user's feedback that a stopped run only recorded is written by
+// whichever command comes next, and that command tells the lead when it's past
+// MAX_REVIEW_ROUNDS.
+func TestACommandThatFinishesAFeedbackRoundTellsTheLead(t *testing.T) {
+	for _, command := range []string{"ci-fix", "catch-up"} {
+		t.Run(command, func(t *testing.T) {
+			h := newRoundsHistory(t)
+			h.setting(t, "MAX_REVIEW_ROUNDS=0")
+			h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(100, "Split this."))
+			h.stopAfterRecord(t, "feedback", testTask)
+			h.ciFails("aaaa111", "test")
+			h.pr.Mergeable = "CONFLICTING"
+			h.pushFromElsewhere(t, "main", "README.md", "moved on\n")
+			since := time.Now()
+
+			h.mustRun(t, command, testTask)
+
+			news := h.newsSince(since)
+			if len(news) != 1 || !warnedRounds.MatchString(news[0].text) {
+				t.Errorf("the lead's news was %v, want the task past MAX_REVIEW_ROUNDS", news)
+			}
 		})
 	}
 }
@@ -68,6 +96,7 @@ type roundsHistory struct {
 	pr     *fakePR
 	task   Task
 	warned []string // each MAX_REVIEW_ROUNDS warning: "round <n>: <rounds it counted>"
+	told   []string // the same, for each time the lead's news says so
 	// The rounds whose run stops once it has recorded them, so the next
 	// round's command writes them.
 	stopsAfterRecord []int
@@ -414,7 +443,13 @@ func (h *roundsHistory) round(t *testing.T, args ...string) {
 		}
 		return
 	}
+	before := len(h.newsSince(time.Unix(0, 0)))
 	said := h.mustRun(t, args...)
+	for _, item := range h.newsSince(time.Unix(0, 0))[before:] {
+		if m := warnedRounds.FindStringSubmatch(item.text); m != nil {
+			h.told = append(h.told, fmt.Sprintf("round %d: %s", n, m[1]))
+		}
+	}
 	if got := atoiOr0(h.task.Get("review_rounds")); got != n {
 		t.Fatalf("round %d wasn't written, and review_rounds is %d:\n%s", n, got, said)
 	}
