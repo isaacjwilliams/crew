@@ -91,6 +91,12 @@ func (c *Crew) followup(t Task, by string, with followupWith) (followupSent, err
 	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
 		return followupSent{}, err
 	}
+	// Taken before the checks, so they see what a cleanup that just finished left.
+	held, err := c.worktreeLock(p, t)
+	if err != nil {
+		return followupSent{}, err
+	}
+	defer held.Close()
 	workers := c.listWorkers()
 	noted := with.note != ""
 	if err := c.followupRefusal(p, t, workers, noted); err != nil {
@@ -426,7 +432,7 @@ func cmdRestack(c *Crew, args []string) error {
 	if st := t.Status(); st.Finished() {
 		return fail("%s is %s; not restacking it", t.ID(), st)
 	}
-	held, err := c.restackLock(p, t)
+	held, err := c.worktreeLock(p, t)
 	if err != nil {
 		return err
 	}

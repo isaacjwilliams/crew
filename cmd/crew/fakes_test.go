@@ -62,13 +62,7 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 		t.Fatal(err)
 	}
 
-	origin, repo := t.TempDir(), filepath.Join(t.TempDir(), "repo")
-	runIn(t, origin, "git", "init", "-q", "--bare", "-b", "main")
-	runIn(t, origin, "git", "clone", "-q", origin, repo)
-	g := gitRepo{t, repo}
-	g.git("commit", "-q", "--allow-empty", "-m", "init")
-	g.git("push", "-q", "origin", "HEAD:main", "HEAD:"+testBranch)
-	g.git("fetch", "-q", "origin")
+	origin, repo := copyStartingRepos(t)
 
 	f := testCrew{Crew: c, origin: origin, repo: repo, work: t.TempDir(), fakes: fakes}
 	writeFile(t, c, "REPO="+repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
@@ -76,6 +70,46 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 	runIn(t, c.Home, "git", "add", "-A")
 	runIn(t, c.Home, "git", "commit", "-qm", "home")
 	return f
+}
+
+// startingRepos holds the origin and the clone of it that every testCrew starts
+// with, made by the first test that needs them. TestMain removes it.
+var startingRepos struct {
+	once sync.Once
+	dir  string
+}
+
+// copyStartingRepos copies startingRepos for one test, and points the clone at
+// its copy of origin. That takes one git process where making the repos takes
+// several, a push and a fetch among them, and starting processes is what's slow
+// on a Mac.
+func copyStartingRepos(t *testing.T) (origin, repo string) {
+	t.Helper()
+	startingRepos.once.Do(func() {
+		dir, err := os.MkdirTemp("", "crew-starting-repos")
+		if err != nil {
+			t.Fatal(err)
+		}
+		from, clone := filepath.Join(dir, "origin"), filepath.Join(dir, "repo")
+		runIn(t, dir, "git", "init", "-q", "--bare", "-b", "main", from)
+		runIn(t, dir, "git", "clone", "-q", from, clone)
+		g := gitRepo{t, clone}
+		g.git("commit", "-q", "--allow-empty", "-m", "init")
+		g.git("push", "-q", "origin", "HEAD:main", "HEAD:"+testBranch)
+		g.git("fetch", "-q", "origin")
+		startingRepos.dir = dir
+	})
+	// The test that was making them may have failed, and once won't run again.
+	if startingRepos.dir == "" {
+		t.Fatal("the starting repos weren't made")
+	}
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(startingRepos.dir)); err != nil {
+		t.Fatal(err)
+	}
+	origin, repo = filepath.Join(root, "origin"), filepath.Join(root, "repo")
+	runIn(t, repo, "git", "remote", "set-url", "origin", origin)
+	return origin, repo
 }
 
 // goTestPath is the PATH go test ran with.
@@ -364,6 +398,10 @@ type fakeClaude struct {
 	// writes its prompt to its transcript (NeverPrompted).
 	NeverListed, NeverPrompted bool
 	Launches                   [][]string // every `--bg` launch's arguments, in order
+	// StandIn, when a test sets it, runs for each launch with the directory
+	// the session runs in: the test can start a process there to stand in for
+	// the session.
+	StandIn func(dir string)
 	// Prints is every `-p` run's arguments, in order, and PrintDirs the
 	// directory each ran in. Each prints PrintSays and exits with PrintExit.
 	Prints    [][]string
@@ -455,6 +493,9 @@ func (c *fakeClaude) listing() []map[string]any {
 // directory, as the real one does.
 func (c *fakeClaude) launch(args []string, dir string, stdout io.Writer) error {
 	c.Launches = append(c.Launches, args)
+	if c.StandIn != nil {
+		c.StandIn(dir)
+	}
 	c.ListingFails = c.ListingFails || c.LaunchBreaksListing
 	if c.LaunchSays != "" {
 		fmt.Fprintln(stdout, c.LaunchSays)
