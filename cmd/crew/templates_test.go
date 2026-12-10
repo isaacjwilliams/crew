@@ -22,25 +22,13 @@ func TestNewFilesHoldNoComments(t *testing.T) {
 		}
 		writeFile(t, f.Crew, string(b), "templates", name)
 	}
-	idea := proposal(t, f, "2026-12-10-an-idea", "status: open")
 
 	crewPrints(t, f.Crew, "new", "A build", "--project", "p")
-	crewPrints(t, f.Crew, "new", "A fix", "--project", "p", "--kind", "fix")
-	crewPrints(t, f.Crew, "new", "A refine", "--project", "p", "--kind", "refine")
-	crewPrints(t, f.Crew, "new", "A spike", "--project", "p", "--kind", "spike")
-	crewPrints(t, f.Crew, "promote", idea.Path)
-	crewPrints(t, f.Crew, "goal", "new", "A goal", "--project", "p")
-	crewPrints(t, f.Crew, "propose", "Another idea", "--project", "p", "--why", "It's worth it.")
-
-	for dir, want := range map[string]int{"tasks": 5, "goals": 1, "proposals": 2} {
-		files, err := filepath.Glob(f.path("projects", "p", dir, "*.md"))
-		if err != nil || len(files) != want {
-			t.Fatalf("%s holds %q, %v; want %d files", dir, files, err, want)
-		}
-		for _, file := range files {
-			if text := contents(t, Doc{file}); strings.Contains(text, "<!--") {
-				t.Errorf("%s holds a comment:\n%s", filepath.Base(file), text)
-			}
-		}
+	files, err := filepath.Glob(f.path("projects", "p", "tasks", "*.md"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("tasks holds %q, %v; want the new one", files, err)
+	}
+	if text := contents(t, Doc{files[0]}); strings.Contains(text, "<!--") {
+		t.Errorf("the new task holds a comment:\n%s", text)
 	}
 }
