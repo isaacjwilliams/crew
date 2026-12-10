@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -556,6 +558,46 @@ func waitingOn(t *testing.T, pieces ...backgroundPiece) statusReport {
 	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: pieces}}
 	g.Lead, g.Groups[0].Rows[0].Worker = waits, waits
 	return r
+}
+
+// waitsInTheBackground has statusLedger's worker w1, on 001-in-flight, wait on
+// the background work its transcript started.
+func waitsInTheBackground(t *testing.T, c *Crew, transcript string) {
+	t.Helper()
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	fakesOf(c).claude.Jobs[0].SessionID = "w1-s"
+	dir := filepath.Join(config, "projects", "-work")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "w1-s.jsonl"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// undescribed is a transcript's Bash call of command, run in the background
+// with no description.
+func undescribed(id, command string) string {
+	return bashCall(id, fmt.Sprintf(`"command":%q`, command), `"run_in_background":true,`)
+}
+
+// Plain crew status makes no summary call: it names a background command that
+// came with no description by the command, in full, as it always has.
+func TestPlainStatusNamesAnUndescribedCommandWithoutASummary(t *testing.T) {
+	c := statusLedger(t)
+	waitsInTheBackground(t, c, undescribed("b1", "bin/rails server")+turnEnd)
+	f := fakesOf(c)
+	f.onRun = func(args []string) {
+		if slices.Contains(args, "-p") {
+			t.Errorf("plain crew status ran %q", args)
+		}
+	}
+	t.Setenv("CREW_PROJECT", "p")
+	out := regexp.MustCompile(`   +`).ReplaceAllString(crewPrints(t, c, "status", "--plain"), "  ")
+	if !strings.Contains(out, " 001-in-flight  working  idle, 1 bg task  in the background: bin/rails server\n") {
+		t.Errorf("plain crew status doesn't name the command in 001-in-flight's notes:\n%s", out)
+	}
 }
 
 // longCommand is a background command of 300 characters, with no description

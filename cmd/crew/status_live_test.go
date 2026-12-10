@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1508,6 +1509,125 @@ func TestLiveStatusGivesEachPieceOfBackgroundWorkOneLineOfTheStrip(t *testing.T)
 					c.name, width, differ, backgroundNote(c.reads), strings.Join(got, "\n"))
 			}
 		}
+	}
+}
+
+// until gives the view the messages its commands send, and starts each command
+// it gives back, until it's had one that done says it waits for.
+func until(t *testing.T, m *liveStatus, msgs chan tea.Msg, done func(tea.Msg) bool) {
+	t.Helper()
+	for {
+		msg := next(t, msgs)
+		_, cmd := m.Update(msg)
+		inBackground(cmd, msgs)
+		if done(msg) {
+			return
+		}
+	}
+}
+
+// backgroundLines are the strip's last n lines, on the background work of the
+// cursor's line, in words.
+func backgroundLines(m *liveStatus, n int) []string {
+	strip := stripOn(m)
+	var out []string
+	for _, l := range strip[len(strip)-n:] {
+		out = append(out, words(l))
+	}
+	return out
+}
+
+// A background command that came with no description is named in the strip by
+// its first line until Haiku's summary is in, and for good when none comes,
+// while the report refreshes and the cursor moves. Each such command is
+// summarized once, however many reports have it, and a command with a
+// description keeps it.
+func TestLiveStatusNamesAnUndescribedCommandByItsSummaryOnceItsIn(t *testing.T) {
+	firstLine := backgroundNote("cat > tmp/notes.md <<'EOF' …")
+	long := strings.Repeat("writes the notes the worker took to a file ", 5)
+	for _, tc := range []struct {
+		name      string
+		says      string
+		exit      int
+		answers   bool
+		summarize string // what the strip names the command by once claude is done
+	}{
+		{"claude answers", "writes the worker's notes to a file\n", 0, true, backgroundNote("writes the worker's notes to a file")},
+		{"claude answers several long lines", long + "\n\n" + long + "\n", 0, true, backgroundNote(strings.TrimSpace(long) + " …")},
+		{"claude fails", "API Error: 529 Overloaded", 1, true, firstLine},
+		{"claude answers nothing", "\n", 0, true, firstLine},
+		{"claude never answers", "", 0, false, firstLine},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := statusLedger(t)
+			waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+background("b2", "Serve the app")+turnEnd)
+			f := fakesOf(c)
+			f.claude.PrintSays, f.claude.PrintExit = tc.says, tc.exit
+			held := make(chan struct{})
+			answer := sync.OnceFunc(func() { close(held) })
+			t.Cleanup(answer)
+			var calls atomic.Int32
+			f.onRun = func(args []string) {
+				if slices.Contains(args, "-p") {
+					calls.Add(1)
+					<-held
+				}
+			}
+			hang := make(chan struct{})
+			t.Cleanup(func() { close(hang) })
+			feed := feedOf(c, "p", othersInFull, false)
+			feed.pullLedger = func() { <-hang }
+			feed.readBranches = func() branchReads { <-hang; return nil }
+			feed.readPRs = func() prReads { <-hang; return nil }
+			feed.readTick = func() (tickTimer, error) { <-hang; return tickTimer{}, nil }
+			clock := tenOClock
+			m := newLiveStatus(feed)
+			m.now = func() time.Time { return clock }
+			m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+			msgs := make(chan tea.Msg, 16)
+			inBackground(m.Init(), msgs)
+			until(t, m, msgs, func(tea.Msg) bool {
+				i := lineOf(m, "001-in-flight")
+				return i >= 0 && len(m.shown[i].background) > 0
+			})
+			openAll(m)
+			goTo(t, m, "001-in-flight")
+			strip := len(stripOn(m))
+			described := backgroundNote("Serve the app")
+			if got := backgroundLines(m, 2); !readsAs(got[0], firstLine) || got[1] != described {
+				t.Errorf("before the summary is in, the strip names the work %q, want %q and %q", got, firstLine, described)
+			}
+
+			if tc.answers {
+				answer()
+				until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(summarized); return ok })
+			}
+			if got := backgroundLines(m, 2); !readsAs(got[0], tc.summarize) || got[1] != described {
+				t.Errorf("once claude is done, the strip names the work %q, want %q and %q", got, tc.summarize, described)
+			}
+			if got := len(stripOn(m)); got != strip {
+				t.Errorf("once claude is done, the strip has %d lines, want %d as before", got, strip)
+			}
+
+			reportTask(t, c, "p", "010-parent", false, "status: needs-input", "base: main", "branch: agent/parent")
+			for range 5 {
+				clock = clock.Add(buildEvery)
+				_, cmd := m.Update(beat{})
+				inBackground(cmd, msgs)
+				until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok })
+			}
+			if i := lineOf(m, "010-parent"); i < 0 || m.shown[i].fields[statusField].text != "needs-input" {
+				t.Error("the report doesn't show a task's change")
+			}
+			goTo(t, m, "001-in-flight")
+			at := m.cursor
+			if press(m, "j"); m.cursor == at {
+				t.Error("j doesn't move the cursor")
+			}
+			if n := calls.Load(); n != 1 {
+				t.Errorf("over 6 reports, claude was asked for %d summaries, want 1", n)
+			}
+		})
 	}
 }
 
