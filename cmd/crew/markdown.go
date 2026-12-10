@@ -23,15 +23,15 @@ type mdLine struct {
 //     that starts within a line also before a blank line or a fence;
 //   - a code span closes within its paragraph;
 //   - a fenced block that never closes runs to the next ## heading;
-//   - a line indented four spaces or a tab, after a blank line or another such
-//     line, is code too.
+//   - a line indented four spaces or a tab is code, unless it carries on a
+//     paragraph or a list.
 //
 // crew reads sections through this too (uncommented), not only crew show.
 func readMarkdown(lines []string) []mdLine {
 	out := make([]mdLine, 0, len(lines))
 	var open openMarkdown
-	fenceEnd := 0        // the line after the open fenced block
-	codeMayStart := true // whether an indented line here would be code
+	fenceEnd := 0 // the line after the open fenced block
+	var inList, inParagraph bool
 	for i, line := range lines {
 		if i >= fenceEnd && !open.inComment && open.span == 0 {
 			if fence := fenceOpener(line); fence != "" {
@@ -40,16 +40,24 @@ func readMarkdown(lines []string) []mdLine {
 		}
 		if i < fenceEnd {
 			out = append(out, mdLine{text: line, fenced: true})
-			codeMayStart = false
+			inParagraph = false
 			continue
 		}
-		blank := strings.TrimSpace(line) == ""
-		if codeMayStart && !blank && codeIndented(line) && !open.inComment && open.span == 0 {
+		indented := codeIndented(line)
+		if indented && !inList && !inParagraph && !open.inComment && open.span == 0 {
 			out = append(out, mdLine{text: line})
 			continue
 		}
-		codeMayStart = blank
-		out = append(out, open.read(line, lines[i+1:]))
+		read := open.read(line, lines[i+1:])
+		out = append(out, read)
+		heading := strings.HasPrefix(line, "#")
+		switch {
+		case listItem.MatchString(line):
+			inList = true
+		case !indented && strings.TrimSpace(line) != "" && (heading || !inParagraph):
+			inList = false
+		}
+		inParagraph = !heading && strings.TrimSpace(read.text) != ""
 	}
 	return out
 }

@@ -32,6 +32,8 @@ func TestUncommentedLeavesCodeAsWritten(t *testing.T) {
 
 func TestUncommentedStripsComments(t *testing.T) {
 	for name, c := range map[string]struct{ text, want string }{
+		"in a list item, after a blank":      {"- a\n\n    <!-- b -->c", "- a\n\n    c"},
+		"under a comment's own line":         {"<!-- a -->\n    <!-- b -->", "\n    <!-- b -->"},
 		"indented under a line of text":      {"- a\n    <!-- b -->c", "- a\n    c"},
 		"inside a line and across lines":     {"a <!-- one --> b\n<!-- opens\n\ncloses --> c", "a  b\n\n\n c"},
 		"after a code span":                  {"`a` <!-- b -->c", "`a` c"},
