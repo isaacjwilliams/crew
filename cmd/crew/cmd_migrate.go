@@ -1194,8 +1194,9 @@ func withMarkers(ls []string, olds []oldQuestion) []string {
 // migrateDecisions moves the items under the task's Decisions into decided
 // records, and its user checks into user_check records. It leaves the section
 // any line that wasn't part of an item, and leaves the criteria as they are.
-// It says how many decisions and user checks it moved. It refuses a task with a user check on a criterion whose first line
-// another criterion shares, and writes nothing for it (tellApart).
+// It says how many decisions and user checks it moved. It refuses a task with a
+// user check on a criterion whose first line another criterion shares, and
+// writes nothing for it (tellApart).
 //
 // It writes the records in one go before it changes the file, so a run
 // stopped in between is safe to run again: when crew migrate has written
