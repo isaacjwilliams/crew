@@ -318,6 +318,24 @@ func TestHandOverKeepsWhatSyncRecordedWhileItWroteThePRBody(t *testing.T) {
 	}
 }
 
+// A spike hands over from the ledger alone: its report needs no clone of the
+// project on this machine.
+func TestASpikeHandsOverWithNoCloneHere(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "kind: spike")
+	add(t, task, Record{By: "crew conclude", Payload: &Concluded{"yes, by cursor"}})
+	if err := os.RemoveAll(f.repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over of a spike with no clone here: %v", err)
+	}
+	f.unlock()
+	if task.Status() != Done {
+		t.Errorf("hand-over left the spike %s, want done", task.Status())
+	}
+}
+
 // One crew hand-over of a task runs at a time: a second one while the first
 // writes the PR body waits, so no older body lands on the PR after a newer one.
 func TestOneHandOverAtATimeWritesThePRBody(t *testing.T) {

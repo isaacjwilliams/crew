@@ -403,7 +403,9 @@ func cmdHandOver(c *Crew, args []string) error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	p, err := c.loadProject(t.Project())
+	// A spike hands over from the ledger alone, so the project needn't be
+	// cloned here.
+	p, err := c.ledgerProject(t.Project())
 	if err != nil {
 		return err
 	}
