@@ -47,16 +47,20 @@ type obligation struct {
 // test is where a tag for an obligation sits: its file and line, and in Go, the
 // function it's for.
 type test struct {
-	file string
-	line int
-	name string // TestGuard for a tag above the function, "in TestGuard" for one on a case within it
+	file   string
+	line   int
+	fn     string // the Go function the tag is for, if any
+	within bool   // the tag is on a case within fn, not above it
 }
 
 func (t test) String() string {
-	if t.name == "" {
+	switch {
+	case t.fn == "":
 		return fmt.Sprintf("%s:%d", t.file, t.line)
+	case t.within:
+		return fmt.Sprintf("%s:%d in %s", t.file, t.line, t.fn)
 	}
-	return fmt.Sprintf("%s:%d %s", t.file, t.line, t.name)
+	return fmt.Sprintf("%s:%d %s", t.file, t.line, t.fn)
 }
 
 // contractCheck is what crew contract found in a repo: its components, their
@@ -222,7 +226,7 @@ func (check *contractCheck) readTags(root, f string) error {
 	if len(found) > 0 && path.Ext(f) == ".go" {
 		funcs := goFuncs(f, lines)
 		for _, t := range found {
-			t.name = testName(funcs, t.line)
+			t.fn, t.within = funcFor(funcs, t.line)
 		}
 	}
 	return nil
@@ -257,19 +261,19 @@ func goFuncs(f string, lines []string) []goFunc {
 	return funcs
 }
 
-// testName names what a tag at line in a Go file is for: the function whose doc
-// comment holds it, or "in" and the function, for a tag on a case within one.
-// A tag anywhere else is named by its file and line alone.
-func testName(funcs []goFunc, line int) string {
+// funcFor finds the function among funcs that a tag at line is for: the one
+// whose doc comment holds it, or the one it's within, on one of its cases. A
+// tag anywhere else is for none.
+func funcFor(funcs []goFunc, line int) (fn string, within bool) {
 	for _, g := range funcs {
 		switch {
 		case g.doc <= line && line < g.start:
-			return g.name
+			return g.name, false
 		case g.start < line && line <= g.end:
-			return "in " + g.name
+			return g.name, true
 		}
 	}
-	return ""
+	return "", false
 }
 
 func (check *contractCheck) problem(format string, a ...any) {
