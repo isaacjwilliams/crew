@@ -687,7 +687,7 @@ A component's **Contract** lists what it promises whoever uses it, one **obligat
   - **G7** A path or home it can't resolve blocks the edit.
   ```
 
-- **A tag** is a line that holds only a comment naming one obligation, in a test of any language whose comments start with `//` or `#`. Put it above the test that proves the obligation. A test that proves several gets one line for each. When the proof is a check that tests run against each implementation, like the agent Contract's checks in `cmd/crew/agent/contract.go`, put the tag above the check.
+- **A tag** is a line that holds only a comment naming one obligation, in a test of any language whose comments start with `//` or `#`. Put it above the test that proves the obligation. A test that proves several gets one line for each. When only some cases of a test prove it, put the tag on those cases, inside the test, so the list doesn't name the whole test for it. When the proof is a check that tests run against each implementation, like the agent Contract's checks in `cmd/crew/agent/contract.go`, put the tag above the check.
 
   ```go
   // Contract: guard/G7
@@ -700,7 +700,7 @@ A component's **Contract** lists what it promises whoever uses it, one **obligat
   ```
 
 - **What it reads**: the whole repo, wherever in it you run the check. It reads the files git tracks and the new ones git doesn't ignore, so a tag in a test you haven't committed yet counts, and one in an ignored file (a build output, a test sandbox, a vendored dependency) doesn't. Markdown files (`.md`, `.markdown`) hold no tags: a `# Contract: …` line there is a heading.
-- **What it says**: each obligation with the files that hold a tag for it, then each problem as `<file>:<line>: <what's wrong>`. It exits 1 when there's a problem:
+- **What it says**: each obligation with what it promises and the tests tagged for it, then how many have a test, then each problem as `<file>:<line>: <what's wrong>`. It names a test by its tag's file and line. In Go it adds the function the tag is for: the one whose doc comment holds the tag, or `in` and the function for a tag on a case within it. It exits 1 when there's a problem:
   - an obligation with no tag;
   - a tag that names an obligation or a component that doesn't exist;
   - a line meant as an obligation that isn't in its form. Any list item in a component's README that starts in bold is meant as one, so `* **G7** …`, `1. **G7** …`, `- __G7__ …`, `- **g7** …` and `- **G7**: …` are each a problem, never skipped;
@@ -708,15 +708,19 @@ A component's **Contract** lists what it promises whoever uses it, one **obligat
   - two obligations with the same ID in one component;
   - a directory in `contract/` with no `README.md`, or with a name that isn't lowercase.
 - **What isn't a problem**: a repo with no `contract/` at all, and code that no component's Contract mentions. A Contract grows where work happens, a component at a time, never all up front.
-- **Tags are a floor.** The check counts tags, not what the tagged tests cover: a tag above a test that proves half an obligation counts the obligation as kept. Nor does it check that a tagged file is a test: a tag above the code that keeps the promise counts too, and the list shows which file it's in. Mutation testing, such as [flinch](https://github.com/tools4imps/flinch), is what shows those gaps.
+- **Tags are a floor.** The check counts tags, not what the tagged tests cover: a tag above a test that proves half an obligation counts the obligation as kept. Nor does it check that a tagged file is a test: a tag above the code that keeps the promise counts too, and the list shows where it is. Mutation testing, such as [flinch](https://github.com/tools4imps/flinch), is what shows those gaps.
 
 ```console
 $ crew contract
-guard/G1   cmd/crew/guard_test.go, tests/guard.sh
-guard/G5   no test
-ledger/L1  cmd/crew/ledger_test.go
+guard/G7 A path or home it can't resolve blocks the edit.
+  cmd/crew/guard_test.go:120 TestGuardBlocksWhatItCantResolve
+  tests/guard.sh:84
+guard/G12 The names in G9 to G11 match whatever their case.
+  cmd/crew/guard_test.go:151 in TestGuardLetsOnlyTheLeadEditMemory
+guard/G13 Every role may write in the scratch directories.
+  no test
 2 of 3 obligations have a test.
-contract/guard/README.md:9: guard/G5 has no test tagged for it
+contract/guard/README.md:19: guard/G13 has no test tagged for it
 crew: the Contract isn't kept: 1 problem
 ```
 
