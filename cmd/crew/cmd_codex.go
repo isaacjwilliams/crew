@@ -137,7 +137,7 @@ func (t tools) runCodex(argv []string, home reviewCodexHome, root, prompt, event
 	// Once Codex has exited, don't wait long for a process it started that still
 	// holds its output open.
 	cmd.WaitDelay = 5 * time.Second
-	proc, err := t.start(cmd)
+	proc, err := t.start(cmd, codexLimit)
 	if err != nil {
 		return 0, false, fail("can't run codex: %v", err)
 	}
@@ -246,7 +246,7 @@ func (t tools) codexSignedIn() bool {
 	defer home.remove()
 	cmd := exec.Command("codex", "login", "status")
 	cmd.Env = home.environ()
-	return t.run(cmd) == nil
+	return t.run(cmd, askLimit) == nil
 }
 
 // reviewCodexHome is the Codex home a review runs in: the user's own with no

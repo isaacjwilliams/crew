@@ -100,12 +100,12 @@ type timedOut struct{ limit limit }
 
 func (e timedOut) Error() string { return "timed out after " + e.limit.String() }
 
-// stopReports is where crew says it stopped a call: stderr, or nothing while
-// crew status's live view has the terminal.
-var stopReports = struct {
+// stopReports is where crew says it stopped a call: stderr when w is nil, or
+// nothing while crew status's live view has the terminal.
+var stopReports struct {
 	sync.Mutex
 	w io.Writer
-}{w: os.Stderr}
+}
 
 // reportStopsTo sends the reports of stopped calls to w until restore runs.
 func reportStopsTo(w io.Writer) (restore func()) {
@@ -125,7 +125,11 @@ func reportStopsTo(w io.Writer) (restore func()) {
 func stopped(args []string, l limit) error {
 	stopReports.Lock()
 	defer stopReports.Unlock()
-	fmt.Fprintf(stopReports.w, "crew: stopped %s: it ran past its %s limit\n", callName(args), l)
+	w := stopReports.w
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, "crew: stopped %s: it ran past its %s limit\n", callName(args), l)
 	return timedOut{l}
 }
 

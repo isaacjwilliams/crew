@@ -30,7 +30,7 @@ func (c *Crew) commandSummary(ctx context.Context, command string) string {
 	// Once the call is stopped, its output is waited for only briefly, in
 	// case something it started still holds it open.
 	cmd.WaitDelay = time.Second
-	out, err := c.tools.output(cmd)
+	out, err := c.tools.output(cmd, summaryLimit)
 	if err != nil {
 		return ""
 	}

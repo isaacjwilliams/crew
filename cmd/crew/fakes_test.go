@@ -284,6 +284,45 @@ type fakes struct {
 	// the fakes unlocked: a test can hold a command there, as a slow network
 	// would, while crew and other commands go on.
 	onRun func(args []string)
+	// hung is the commands that never answer, each by the words it begins
+	// with (hang).
+	hung [][]string
+}
+
+// hang has the commands that begin with words never answer from now on, a
+// -C and its directory aside: crew waits out each one's limit, then stops it.
+func (f *fakes) hang(words ...string) {
+	f.change(func() { f.hung = append(f.hung, words) })
+}
+
+// hangs: cmd is a command that never answers.
+func (f *fakes) hangs(cmd *exec.Cmd) bool {
+	var args []string
+	for i := 0; i < len(cmd.Args); i++ {
+		if cmd.Args[i] == "-C" {
+			i++
+			continue
+		}
+		args = append(args, cmd.Args[i])
+	}
+	return slices.ContainsFunc(f.hung, func(words []string) bool {
+		return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
+	})
+}
+
+// shorten sets the limit *l to d for this test: a hung command's limit is
+// waited out in full.
+func shorten(t *testing.T, l *limit, d time.Duration) {
+	was := *l
+	l.after = d
+	t.Cleanup(func() { *l = was })
+}
+
+// waitOut is crew waiting out a hung command's limit, as it would a real
+// one's, and stopping it.
+func waitOut(cmd *exec.Cmd, l limit) error {
+	time.Sleep(l.after)
+	return stopped(cmd.Args, l)
 }
 
 // newFakes are fakes that fail t, once it ends, if crew ran a command line
@@ -299,7 +338,7 @@ func newFakes(t *testing.T) *fakes {
 	return f
 }
 
-func (f *fakes) run(cmd *exec.Cmd) error {
+func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	f.mu.Lock()
 	onRun := f.onRun
 	f.mu.Unlock()
@@ -309,6 +348,12 @@ func (f *fakes) run(cmd *exec.Cmd) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ran = append(f.ran, strings.Join(cmd.Args, " "))
+	if f.hangs(cmd) {
+		// Unlocked while it waits, so other commands answer meanwhile.
+		f.mu.Unlock()
+		defer f.mu.Lock()
+		return waitOut(cmd, l)
+	}
 	stdout, stderr := writerOr(cmd.Stdout), writerOr(cmd.Stderr)
 	var known bool
 	var err error
@@ -888,7 +933,7 @@ func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
 	return r, nil
 }
 
-func (f *fakes) start(cmd *exec.Cmd) (running, error) {
+func (f *fakes) start(cmd *exec.Cmd, l limit) (running, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ran = append(f.ran, strings.Join(cmd.Args, " "))

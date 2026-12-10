@@ -112,7 +112,7 @@ func runOffScreen(t tools, cmd *exec.Cmd) error {
 	var stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = nil, &stderr // nil is /dev/null
 	cmd.WaitDelay = time.Second
-	err := t.run(cmd)
+	err := t.run(cmd, ghLimit)
 	if err == nil || errors.Is(err, exec.ErrWaitDelay) { // ErrWaitDelay: cmd succeeded, and something it started still held its output
 		return nil
 	}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The URL of the task's PR on the fake GitHub.
@@ -142,6 +143,24 @@ func TestSyncSaysWhenGitHubCantBeRead(t *testing.T) {
 	out := f.sync(t)
 	if want := "001-task: couldn't read " + testPR; !strings.Contains(out, want) {
 		t.Errorf("sync said %q, want %q", out, want)
+	}
+	if task.Status() != PROpen || task.Get("pr_state") != "" {
+		t.Errorf("the task is %s with its PR %q, want pr-open and nothing recorded", task.Status(), task.Get("pr_state"))
+	}
+}
+
+// A gh that never answers is stopped at its limit, and sync goes on as when gh
+// fails, saying which call it stopped.
+func TestSyncStopsAGitHubReadThatNeverAnswers(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "status: pr-open", "pr: "+testPR)
+	shorten(t, &ghLimit, 50*time.Millisecond)
+	f.fakes.hang("gh", "pr", "view")
+	out := f.sync(t)
+	for _, want := range []string{"crew: stopped 'gh pr view " + testPR, "it ran past its 50ms limit\n", "001-task: couldn't read " + testPR} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sync said %q, want %q", out, want)
+		}
 	}
 	if task.Status() != PROpen || task.Get("pr_state") != "" {
 		t.Errorf("the task is %s with its PR %q, want pr-open and nothing recorded", task.Status(), task.Get("pr_state"))

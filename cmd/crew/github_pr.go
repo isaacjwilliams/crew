@@ -33,9 +33,9 @@ const (
 	mergeableUnknown = "unknown"
 )
 
-// readPR asks GitHub for the PR at url.
-func (p *Project) readPR(url string) (gitHubPR, error) {
-	out, err := p.tools.output(p.gh("pr", "view", url, "--json", "state,isDraft,reviewDecision,updatedAt,baseRefName,statusCheckRollup,mergeable,mergeStateStatus"))
+// readPR asks GitHub for the PR at url, within limit l.
+func (p *Project) readPR(url string, l limit) (gitHubPR, error) {
+	out, err := p.tools.output(p.gh("pr", "view", url, "--json", "state,isDraft,reviewDecision,updatedAt,baseRefName,statusCheckRollup,mergeable,mergeStateStatus"), l)
 	if err != nil {
 		return gitHubPR{}, err
 	}
@@ -70,7 +70,7 @@ func (p *Project) editPRBody(url, body string) error {
 	cmd := p.gh("pr", "edit", url, "--body-file", "-")
 	cmd.Stdin = strings.NewReader(body)
 	cmd.Stderr = os.Stderr
-	_, err := p.tools.output(cmd)
+	_, err := p.tools.output(cmd, ghLimit)
 	return err
 }
 
@@ -80,7 +80,7 @@ func (p *Project) retargetPR(url, base string) error {
 	cmd := p.gh("pr", "edit", url, "--base", base)
 	var said strings.Builder
 	cmd.Stderr = &said
-	if _, err := p.tools.output(cmd); err != nil {
+	if _, err := p.tools.output(cmd, ghLimit); err != nil {
 		if lines := splitLines(said.String()); len(lines) > 0 {
 			return errors.New(lines[len(lines)-1])
 		}

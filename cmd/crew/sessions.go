@@ -72,7 +72,7 @@ func environWithout(names ...string) []string {
 // string or not at all, so a field whose type changes in a later Claude Code
 // loses only that field, not every entry.
 func (c *Crew) listAgents() (Agents, error) {
-	out, err := c.tools.output(c.claude("agents", "--json", "--all"))
+	out, err := c.tools.output(c.claude("agents", "--json", "--all"), agentsLimit)
 	if err != nil {
 		return Agents{}, fail("couldn't list the sessions with claude agents: %v", err)
 	}
@@ -691,7 +691,7 @@ func (c *Crew) stopJob(job string) bool { return len(c.stopJobs([]string{job})) 
 // stopped once claude agents lists it closed, or not at all.
 func (c *Crew) stopJobs(jobs []string) []string {
 	for _, job := range jobs {
-		c.tools.run(c.claude("stop", job))
+		c.tools.run(c.claude("stop", job), agentsLimit)
 	}
 	open := slices.Clone(jobs)
 	for range 20 {
@@ -738,7 +738,7 @@ func (c *Crew) removeSession(as Agents, job string) bool {
 	if a.open() && !c.stopJob(job) {
 		return false
 	}
-	if c.tools.run(c.claude("rm", job)) != nil {
+	if c.tools.run(c.claude("rm", job), agentsLimit) != nil {
 		c.warn("couldn't remove job %s from agent view; delete it in claude agents", job)
 	}
 	return true
@@ -853,15 +853,13 @@ type notStarted struct{ why string }
 
 func (e notStarted) Error() string { return e.why }
 
-// unrecordedSession is launchSession's error when claude started a session but
-// crew can't tell which: it holds claude's output. The session runs unrecorded,
-// so crew mustn't start another, and followup's caller can tell it from a
-// refusal.
-type unrecordedSession struct{ output string }
+// unrecordedSession is launchSession's error when claude started a session, or
+// may have, but crew can't tell which: it says why. The session runs
+// unrecorded, so crew mustn't start another, and followup's caller can tell it
+// from a refusal.
+type unrecordedSession struct{ why string }
 
-func (e unrecordedSession) Error() string {
-	return "claude started a session but crew can't read its job ID from this output; find it in 'claude agents' and record it with 'crew set':\n" + e.output
-}
+func (e unrecordedSession) Error() string { return e.why }
 
 var (
 	ansiCode = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]`)
@@ -924,7 +922,11 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	}
 	cmd.Dir = wt
 	before := transcriptSize(session)
-	raw, _ := c.tools.combinedOutput(cmd)
+	raw, err := c.tools.combinedOutput(cmd, launchLimit)
+	// A launch stopped at its limit may have started a session all the same.
+	if errors.As(err, new(timedOut)) {
+		return launch{}, unrecordedSession{fmt.Sprintf("claude --bg %v, so it may have started a session that crew couldn't record; look for it in 'claude agents' before starting another, and record it with 'crew set'", err)}
+	}
 	// The job ID can come wrapped in color codes, which would never match `claude agents`.
 	out := ansiCode.ReplaceAllString(string(raw), "")
 	job := ""
@@ -944,7 +946,7 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	}
 	// A session did start, so don't fall back to starting another one.
 	if !jobID.MatchString(job) {
-		return launch{}, unrecordedSession{strings.TrimRight(out, "\n")}
+		return launch{}, unrecordedSession{"claude started a session but crew can't read its job ID from this output; find it in 'claude agents' and record it with 'crew set':\n" + strings.TrimRight(out, "\n")}
 	}
 	for _, l := range strings.Split(out, "\n") {
 		if strings.HasPrefix(strings.ToLower(l), "note:") {

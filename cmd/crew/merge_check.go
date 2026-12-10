@@ -205,7 +205,7 @@ func (c *Crew) readPRs(projects []string) prReads {
 				keep(gitHubPR{}, projectErr)
 				continue
 			}
-			wg.Go(func() { keep(p.readPR(ref)) })
+			wg.Go(func() { keep(p.readPR(ref, statusReadLimit)) })
 		}
 	}
 	wg.Wait()
