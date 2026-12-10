@@ -403,6 +403,19 @@ func cmdHandOver(c *Crew, args []string) error {
 	if err != nil {
 		return fail("%v", err)
 	}
+	// A spike hands over from the ledger alone, so the project needn't be
+	// cloned here.
+	p, err := c.ledgerProject(t.Project())
+	if err != nil {
+		return err
+	}
+	// The PR body is written without the ledger lock: the task's worktree lock
+	// keeps a second hand-over from writing its body in between.
+	held, err := c.worktreeLock(p, t)
+	if err != nil {
+		return err
+	}
+	defer held.Close()
 	// Read what the checks need from outside the ledger (git, GitHub) first, so
 	// a slow network doesn't hold up other crew commands; check it under the lock.
 	check, err := rules.handOver(c, t)
@@ -414,11 +427,35 @@ func cmdHandOver(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	if st := t.Status(); !st.InFlight() || st == PROpen {
-		return fail("task is '%s': only a task in flight, and not in pr-open, can be handed over", st)
-	}
-	if err := check(); err != nil {
+	edit, err := checkHandOver(c, t, rules, check)
+	if err != nil {
 		return err
+	}
+	// GitHub can be slow to take a PR body, so crew writes it without the lock,
+	// then checks again: the task or its records may have changed meanwhile.
+	if edit.url != "" {
+		status := t.Status()
+		c.unlock()
+		if err := edit.write(); err != nil {
+			return err
+		}
+		if err := c.lock(); err != nil {
+			return err
+		}
+		again, err := checkHandOver(c, t, rules, check)
+		if err != nil {
+			return err
+		}
+		// Someone else changed the status: their change stands, and the worker
+		// learns why before it hands over again.
+		if t.Status() != status {
+			return fail("the task became '%s' while crew hand-over wrote its PR body, so it wasn't handed over: find out why it changed before you hand over again", t.Status())
+		}
+		// The body is built from the task's records, so the same body means
+		// the PR has what the records say now.
+		if again.url != edit.url || again.body != edit.body {
+			return fail("the task's PR or its body changed while crew hand-over wrote it: hand over again")
+		}
 	}
 	if err := t.SetStatus(rules.handedOver, "crew hand-over"); err != nil {
 		return err
@@ -431,6 +468,26 @@ func cmdHandOver(c *Crew, args []string) error {
 	c.commit("hand over " + t.ID())
 	fmt.Printf("handed over: %s (%s)\n", t.ID(), rules.handedOver)
 	return nil
+}
+
+// checkHandOver makes crew hand-over's checks, with the ledger lock held: the
+// task is in flight and not pr-open, and its kind's checks pass. Then, for a
+// task with a PR, it gives the body to write to it, or no edit otherwise.
+func checkHandOver(c *Crew, t Task, rules kindRules, check func() error) (prBodyEdit, error) {
+	if st := t.Status(); !st.InFlight() || st == PROpen {
+		return prBodyEdit{}, fail("task is '%s': only a task in flight, and not in pr-open, can be handed over", st)
+	}
+	if err := check(); err != nil {
+		return prBodyEdit{}, err
+	}
+	if !rules.pr || t.PR() == "" {
+		return prBodyEdit{}, nil
+	}
+	p, err := c.loadProject(t.Project())
+	if err != nil {
+		return prBodyEdit{}, err
+	}
+	return prBodyFor(p, t)
 }
 
 func init() {
@@ -495,8 +552,8 @@ func cmdCheckBase(c *Crew, args []string) error {
 // the task belongs (refuseOffBase), and the automated review read the branch's
 // own commits as they are now (staleReview). It reads the branch and the PR
 // first, before crew hand-over takes the lock, so a slow network doesn't hold
-// up other crew commands. Once nothing refuses, it writes the PR body
-// (writePRBody).
+// up other crew commands. Once nothing refuses, crew hand-over writes the PR
+// body (prBodyFor).
 func handOverPR(c *Crew, t Task) (func() error, error) {
 	p, err := c.loadProject(t.Project())
 	if err != nil {
@@ -524,7 +581,11 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 		// Before the PR check: a worker whose parent merged can't open its PR on
 		// the parent's branch once GitHub has deleted it.
 		if first {
-			if err := c.refuseOffBase(p, t, onGitHub, parentOnGitHub, "crew hand-over", "hand over again"); err != nil {
+			err := c.refuseOffBase(p, t, onGitHub, parentOnGitHub, "crew hand-over", "hand over again")
+			// The PRs read before the first check are recorded once: by a
+			// check made again, crew sync may have recorded newer ones.
+			onGitHub, parentOnGitHub = nil, nil
+			if err != nil {
 				return err
 			}
 		}
@@ -575,26 +636,28 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 				}
 			}
 		}
-		// Last, once nothing refuses: the list then has an item for every
-		// criterion, and evidence from the branch as it is now.
-		if t.PR() != "" {
-			return writePRBody(p, t)
-		}
 		return nil
 	}, nil
 }
 
-// writePRBody writes the task's whole PR body to its PR (prBody): the body its
-// worker recorded with crew pr-body, and, unless the project follows its repo's
-// own PR conventions, the Evidence list from the evidence records, so the list
-// always matches them. Each hand-over writes it again, so the list follows the
-// newest records. It's the last of the checks, under
-// the lock, so the body is written from the records the checks read, and so a
-// failed write refuses the hand-over and leaves it to try again.
-func writePRBody(p *Project, t Task) error {
+// prBodyEdit is a body for crew hand-over to write to a PR: the body its
+// worker recorded with crew pr-body, and, unless the project follows its
+// repo's own PR conventions, the Evidence list from the evidence records, so
+// the list always matches them (prBody). Each hand-over writes it again, so
+// the list follows the newest records. A failed write refuses the hand-over and
+// leaves it to try again.
+type prBodyEdit struct {
+	p         *Project
+	url, body string
+}
+
+// prBodyFor is the edit that writes the task's whole PR body to its PR. It
+// comes once nothing refuses: the list then has an item for every criterion,
+// and evidence from the branch as it is now.
+func prBodyFor(p *Project, t Task) (prBodyEdit, error) {
 	records, err := t.Records()
 	if err != nil {
-		return fail("can't read the PR body recorded for this task: %v", err)
+		return prBodyEdit{}, fail("can't read the PR body recorded for this task: %v", err)
 	}
 	body, ok := prBody(p, t, records)
 	if !ok {
@@ -602,10 +665,15 @@ func writePRBody(p *Project, t Task) error {
 		if p.FollowsRepoPRConventions() {
 			how = "write it the way the repo's own PRs are written"
 		}
-		return fail("no PR body recorded: %s, and record it with crew pr-body %s <file>, then hand over again", how, t.ID())
+		return prBodyEdit{}, fail("no PR body recorded: %s, and record it with crew pr-body %s <file>, then hand over again", how, t.ID())
 	}
-	if err := p.editPRBody(t.PR(), body); err != nil {
-		return fail("couldn't write the PR body: gh pr edit %s failed", t.PR())
+	return prBodyEdit{p, t.PR(), body}, nil
+}
+
+// write writes the body to the PR. Call it without the ledger lock.
+func (e prBodyEdit) write() error {
+	if err := e.p.editPRBody(e.url, e.body); err != nil {
+		return fail("couldn't write the PR body: gh pr edit %s failed", e.url)
 	}
 	return nil
 }

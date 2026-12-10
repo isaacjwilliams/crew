@@ -960,6 +960,279 @@ func (f testCrew) newCommit(t *testing.T) string {
 	return shortSHA(gitRepo{t, f.worktree()}.commit("more work"))
 }
 
+// crew nudge resumes a worker only in a worktree on this machine. One the task
+// records at a path that isn't here gets the lead's question, and crew makes
+// no worktree for it. One here at another path, as another machine's layout
+// would leave it, is made at this machine's path, where the worker is resumed.
+func TestNudgeMakesTheWorktreeOnlyFromOneThatsHere(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		recorded func(t *testing.T) string // the worktree the task records
+		did      string                    // "resumed" or "asked"
+	}{
+		{"missing here", func(t *testing.T) string { return filepath.Join(t.TempDir(), "gone") }, "asked"},
+		{"here at another path", func(t *testing.T) string { return t.TempDir() }, "resumed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			f.resumable(t, task)
+			runIn(t, f.repo, "git", "worktree", "remove", f.worktree())
+			recorded := c.recorded(t)
+			if err := task.Set("worktree", recorded); err != nil {
+				t.Fatal(err)
+			}
+			var resumedIn string
+			f.fakes.claude.StandIn = func(dir string) { resumedIn = dir }
+
+			if got := f.nudge(t, task); got != c.did {
+				t.Fatalf("nudge did %q, want %q", got, c.did)
+			}
+			if c.did == "asked" {
+				if task.Worktree() != recorded || isDir(f.worktree()) {
+					t.Errorf("the task records the worktree %s, and %s is there: %v; want %s recorded and no worktree made", task.Worktree(), f.worktree(), isDir(f.worktree()), recorded)
+				}
+				return
+			}
+			if task.Worktree() != f.worktree() || resumedIn != f.worktree() || !gitOK(f.worktree(), "rev-parse", "--is-inside-work-tree") {
+				t.Errorf("the task records the worktree %s, and the worker resumed in %s; want both %s, a worktree", task.Worktree(), resumedIn, f.worktree())
+			}
+		})
+	}
+}
+
+// stalledElsewhere is a task whose worker stalled, and whose worktree is here
+// but not where this machine keeps it, with tool as the worktree tool.
+func stalledElsewhere(t *testing.T, tool string) (testCrew, Task) {
+	t.Helper()
+	f := newTestCrew(t, tool)
+	task := f.task(t)
+	f.resumable(t, task)
+	runIn(t, f.repo, "git", "worktree", "remove", f.worktree())
+	if err := task.Set("worktree", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	f.stalls(t, task)
+	return f, task
+}
+
+// nudgeInBackground starts crew nudge on the task, and gives back a func that
+// waits for it to end, with what it returned.
+func (f testCrew) nudgeInBackground() func() error {
+	done := make(chan error, 1)
+	go func() {
+		err := cmdNudge(f.Crew, []string{testTask})
+		f.unlock()
+		done <- err
+	}()
+	return func() error { return <-done }
+}
+
+// holdWorktreeHooks holds Worktrunk's wt switch, which runs the repo's hooks,
+// until the test lets it go.
+func holdWorktreeHooks(t *testing.T, f testCrew) (started, release func()) {
+	return holdRun(t, f, "crew never made the worktree", "wt", "-C", f.repo, "switch")
+}
+
+// While crew nudge makes a worktree at this machine's path, another crew
+// command takes the ledger lock at once, and what it writes stays. The nudge
+// then resumes the worker there.
+func TestNoCrewCommandWaitsOnTheWorktreeANudgeMakes(t *testing.T) {
+	for _, h := range []struct {
+		name, tool string
+		hold       func(t *testing.T, f testCrew) (started, release func())
+	}{
+		{"while it fetches", "git", holdFetch},
+		{"while the worktree's hooks run", "worktrunk", holdWorktreeHooks},
+	} {
+		t.Run(h.name, func(t *testing.T) {
+			f, task := stalledElsewhere(t, h.tool)
+			started, release := h.hold(t, f)
+			nudged := f.nudgeInBackground()
+			started()
+			landed := f.logMeanwhile(t, task)
+			release()
+			if err := nudged(); err != nil {
+				t.Fatalf("nudge: %v", err)
+			}
+			landed()
+			if n := len(f.fakes.claude.Launches); n != 1 || task.Worktree() != f.worktree() {
+				t.Errorf("the nudge resumed the worker %d time(s), with the worktree %s; want once, in %s", n, task.Worktree(), f.worktree())
+			}
+		})
+	}
+}
+
+// crew nudge decides again once it has made the worktree, from the task as it
+// is then: a worker resumed meanwhile, or a task no longer in its worker's
+// turn, isn't nudged, and one nudged meanwhile at the same head gets the
+// lead's question rather than a second resume.
+func TestANudgeDecidesAgainOnceItHasMadeTheWorktree(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		meanwhile func(t *testing.T, f testCrew, task Task)
+		asked     bool // whether it asks the lead; if not, it has nothing to do
+	}{
+		{"its worker resumed", func(t *testing.T, f testCrew, task Task) {
+			// As a resume from agent view would: a new turn in its transcript.
+			f.fakes.change(func() { f.workers("working", true) })
+			if err := appendTranscript(task.Get("worker_session"), f.worktree(), map[string]any{"type": "user"}); err != nil {
+				t.Error(err)
+			}
+		}, false},
+		{"its status changed", func(t *testing.T, f testCrew, task Task) {
+			if err := task.SetStatus(NeedsInput, "test"); err != nil {
+				t.Error(err)
+			}
+		}, false},
+		{"nudged at the same head", func(t *testing.T, f testCrew, task Task) {
+			head := shortSHA(gitRepo{t, f.repo}.git("rev-parse", testBranch))
+			if err := task.recordNudge(Nudged{Head: head, Resumed: true}); err != nil {
+				t.Error(err)
+			}
+		}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task := stalledElsewhere(t, "worktrunk")
+			f.whileRuns([]string{"wt", "-C", f.repo, "switch"}, func() {
+				other := f.another()
+				defer other.unlock()
+				if err := other.lock(); err != nil {
+					t.Error(err)
+					return
+				}
+				c.meanwhile(t, f, task)
+			})
+
+			err := cmdNudge(f.Crew, []string{testTask})
+			f.unlock()
+			var quiet *exitError
+			nothing := errors.As(err, &quiet) && quiet.code == 3
+			if c.asked && err != nil || !c.asked && !nothing {
+				t.Errorf("nudge = %v; want it to exit 3, with nothing to do, only when it doesn't ask the lead", err)
+			}
+			if n := len(f.fakes.claude.Launches); n != 0 {
+				t.Errorf("the nudge resumed the worker %d time(s), want none", n)
+			}
+			if asked := openNudgeQuestions(t, task) > 0; asked != c.asked {
+				t.Errorf("the nudge asked the lead: %v, want %v", asked, c.asked)
+			}
+			if task.Worktree() != f.worktree() {
+				t.Errorf("the task records the worktree %s, want the one the nudge made, %s", task.Worktree(), f.worktree())
+			}
+		})
+	}
+}
+
+// While crew nudge makes the worktree, a second nudge, or a followup, waits
+// for it rather than make the worktree or resume the worker too.
+func TestOneNudgeOrFollowupAtATimeMakesTheWorktree(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		run  func(other *Crew, task Task) error
+	}{
+		{"a second nudge", func(other *Crew, task Task) error { return cmdNudge(other, []string{task.ID()}) }},
+		{"a followup", func(other *Crew, task Task) error {
+			_, err := other.followup(task, "crew followup", followupWith{note: "carry on"})
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task := stalledElsewhere(t, "worktrunk")
+			f.whileRuns([]string{"wt", "-C", f.repo, "switch"}, func() {
+				other := f.another()
+				err := c.run(other, task)
+				other.unlock()
+				var waits *exitError
+				if want := "another crew command is working in 001-task's worktree; this one can run once it's done"; !errors.As(err, &waits) || waits.code != exitNotYet || err.Error() != want {
+					t.Errorf("%s while crew nudge makes the worktree = %v, want it to exit %d saying %q", c.name, err, exitNotYet, want)
+				}
+			})
+			if err := cmdNudge(f.Crew, []string{testTask}); err != nil {
+				t.Fatalf("nudge: %v", err)
+			}
+			f.unlock()
+			made := 0
+			for _, ran := range f.fakes.ran {
+				if strings.HasPrefix(ran, "wt -C "+f.repo+" switch") {
+					made++
+				}
+			}
+			if n := len(f.fakes.claude.Launches); made != 1 || n != 1 {
+				t.Errorf("the worktree was made %d time(s), and the worker resumed %d time(s); want once each", made, n)
+			}
+		})
+	}
+}
+
+// crew cleanup --force can't remove the worktree while crew nudge decides or
+// resumes the worker in it: it leaves it, saying why. A worktree gone all the
+// same by the time crew nudge looks, here or once it's made, is missing: the
+// lead gets the question, and crew makes no worktree.
+func TestAWorktreeGoneWhileNudgeRunsIsMissing(t *testing.T) {
+	t.Run("cleanup --force", func(t *testing.T) {
+		f := newTestCrew(t, "git")
+		task := f.task(t)
+		f.resumable(t, task)
+		p, err := f.loadProject("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Once, as crew nudge lists the sessions: cleanup lists them too.
+		cleaned := false
+		f.fakes.change(func() {
+			f.fakes.onRun = func(ran []string) {
+				if cleaned || !slices.Equal(ran[:2], []string{"claude", "agents"}) {
+					return
+				}
+				cleaned = true
+				why, err := f.another().cleanUp(p, task, true)
+				if want := "another crew command is working in 001-task's worktree; this one can run once it's done"; err != nil || why != want {
+					t.Errorf("cleanup --force while crew nudge runs = %q, %v; want %q", why, err, want)
+				}
+			}
+		})
+		if got := f.nudge(t, task); got != "resumed" || !isDir(f.worktree()) {
+			t.Errorf("nudge did %q, leaving the worktree there: %v; want it resumed in the worktree", got, isDir(f.worktree()))
+		}
+	})
+	for _, c := range []struct {
+		name    string
+		listing int // the claude agents listing the worktree is gone by
+		task    func(t *testing.T) (testCrew, Task)
+	}{
+		{"here", 1, func(t *testing.T) (testCrew, Task) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			f.resumable(t, task)
+			f.stalls(t, task)
+			return f, task
+		}},
+		{"made at this machine's path", 2, func(t *testing.T) (testCrew, Task) { return stalledElsewhere(t, "git") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task := c.task(t)
+			listings := 0
+			f.fakes.change(func() {
+				f.fakes.onRun = func(ran []string) {
+					if slices.Equal(ran[:2], []string{"claude", "agents"}) {
+						if listings++; listings == c.listing {
+							runIn(t, f.repo, "git", "worktree", "remove", "--force", f.worktree())
+						}
+					}
+				}
+			})
+			if err := cmdNudge(f.Crew, []string{testTask}); err != nil {
+				t.Fatalf("nudge: %v", err)
+			}
+			f.unlock()
+			if n, asked := len(f.fakes.claude.Launches), openNudgeQuestions(t, task); n != 0 || asked != 1 || isDir(f.worktree()) {
+				t.Errorf("the nudge resumed the worker %d time(s), asked %d question(s) and left a worktree: %v; want no resume, the question and no worktree", n, asked, isDir(f.worktree()))
+			}
+		})
+	}
+}
+
 // A new commit or a change of status since the last nudge is progress, so a
 // worker that stalls after either is resumed again.
 func TestNudgeResumesAgainAfterProgress(t *testing.T) {
@@ -1308,6 +1581,79 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 			}
 			if exists(filepath.Join(f.worktree(), ".env.local")) {
 				t.Error("the retarget copied .env.local into the worktree")
+			}
+		})
+	}
+}
+
+// While crew restack retargets a PR, another crew command takes the ledger
+// lock at once, and what it writes stays.
+func TestNoCrewCommandWaitsOnARetarget(t *testing.T) {
+	f, task, _ := handedOverForRetarget(t, "agent/old")
+	var landed func()
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--base"}, func() { landed = f.logMeanwhile(t, task) })
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if landed == nil {
+		t.Fatal("restack never retargeted the PR")
+	}
+	landed()
+	if task.Get("pr_base") != "main" {
+		t.Errorf("pr_base %q after the retarget, want main", task.Get("pr_base"))
+	}
+}
+
+// Once GitHub has retargeted the PR, crew restack records what it did from the
+// ledger as it is then: a task moved to another base meanwhile has its PR's
+// target recorded and a retarget to its new base still due, and a task that
+// left pr-open, or has another PR, gets nothing recorded of it.
+func TestARetargetRecordsWhatGitHubDidFromTheLedgerAsItIsThen(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		meanwhile    func(t *testing.T, f testCrew, task Task)
+		prBase, sent string // the task's pr_base and retarget_sent after
+		due          string // the retarget crew says is due after
+	}{
+		{"moved to another base", func(t *testing.T, f testCrew, task Task) {
+			gitRepo{t, f.repo}.git("push", "-q", "origin", "origin/main:refs/heads/agent/other")
+			if err := task.Set("base", "agent/other"); err != nil {
+				t.Error(err)
+			}
+		}, "main", "main", "PR targets main, not agent/other"},
+		{"set back to its worker", func(t *testing.T, f testCrew, task Task) {
+			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
+				t.Error(err)
+			}
+		}, "agent/old", "", "PR targets agent/old, not main"},
+		{"given another PR", func(t *testing.T, f testCrew, task Task) {
+			if err := task.Set("pr", "https://github.com/o/r/pull/99"); err != nil {
+				t.Error(err)
+			}
+		}, "agent/old", "", "PR targets agent/old, not main"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, _ := handedOverForRetarget(t, "agent/old")
+			f.whileRuns([]string{"gh", "pr", "edit", testPR, "--base"}, func() {
+				other := f.another()
+				defer other.unlock()
+				if err := other.lock(); err != nil {
+					t.Error(err)
+					return
+				}
+				c.meanwhile(t, f, task)
+			})
+			if err := f.restack(); err != nil {
+				t.Fatalf("restack: %v", err)
+			}
+			if got := f.fakes.gh.PRs[0].Base; got != "main" {
+				t.Fatalf("the PR targets %s, want main", got)
+			}
+			if pb, sent := task.Get("pr_base"), task.Get("retarget_sent"); pb != c.prBase || sent != c.sent {
+				t.Errorf("pr_base %q, retarget_sent %q; want %q and %q", pb, sent, c.prBase, c.sent)
+			}
+			if due := f.branches("p").retargetReason(task, f.repo); due != c.due {
+				t.Errorf("crew says %q is due, want %q", due, c.due)
 			}
 		})
 	}

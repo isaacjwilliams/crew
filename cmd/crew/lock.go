@@ -10,10 +10,18 @@ package main
 //	.crew-eval-<p>.lock  one crew review-eval of project p at a time
 //	.crew-evidence-<p>.lock  one crew evidence of project p at a time
 //	.crew-news.lock  writing a line of news, or reading it for a lead (lockNews)
-//	.crew-worktree-<p>-<task>.lock  one crew command in a task's worktree at a time (worktreeLock)
+//	.crew-worktree-<p>-<task>.lock  one crew command in a task's worktree, or editing its PR, at a time (worktreeLock)
 //
 // A lock is held by its open file. Go opens files close-on-exec, so the sessions
 // and processes crew starts never hold one.
+//
+// Every other crew command waits for .crew.lock, so it's held only while crew
+// reads and writes the ledger: never while crew waits on GitHub, on a git call
+// that reaches a remote, on a session or process to stop, or on a worktree's
+// hooks. A command makes such a call without it, then takes it and checks the
+// ledger again before it records what it decided. crew upgrade, crew host,
+// crew pause and crew project add hold it across them on purpose, and so does
+// launchSession, to close the process of a session it resumes or replaces.
 
 import (
 	"errors"

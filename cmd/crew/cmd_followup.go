@@ -74,6 +74,18 @@ func (c *Crew) followup(t Task, by string, with followupWith) (followupSent, err
 	if err != nil {
 		return followupSent{}, err
 	}
+	// Taken before the checks, so they see what a cleanup that just finished left.
+	held, err := c.worktreeLock(p, t)
+	if err != nil {
+		return followupSent{}, err
+	}
+	defer held.Close()
+	return c.followupInWorktree(p, t, by, with)
+}
+
+// followupInWorktree is followup for a caller that holds t's worktree lock
+// already.
+func (c *Crew) followupInWorktree(p *Project, t Task, by string, with followupWith) (followupSent, error) {
 	// Building the launcher reads the worker settings, so a bad one stops here,
 	// before anything changes.
 	start, err := c.launchWorker(p, t.Model(), t.Effort())
@@ -91,12 +103,6 @@ func (c *Crew) followup(t Task, by string, with followupWith) (followupSent, err
 	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
 		return followupSent{}, err
 	}
-	// Taken before the checks, so they see what a cleanup that just finished left.
-	held, err := c.worktreeLock(p, t)
-	if err != nil {
-		return followupSent{}, err
-	}
-	defer held.Close()
 	workers := c.listWorkers()
 	noted := with.note != ""
 	if err := c.followupRefusal(p, t, workers, noted); err != nil {
@@ -515,45 +521,79 @@ func cmdRestack(c *Crew, args []string) error {
 // retarget points the task's PR at its base, with nothing to rebase. crew does
 // it itself, with no session: it changes no branch and no worktree, so it waits
 // for no worker, and the worker stays the one on record, whose session the next
-// round resumes. It records the base as retarget_sent, and as pr_base, since
-// that's GitHub's base now. When GitHub refuses the edit, or can't be reached,
-// it records nothing, so the retarget is still due and crew tick tries again.
-// retarget_sent is the task's base, not the PR's: moving the task to yet
-// another branch is a new retarget.
+// round resumes. It records what GitHub did (recordRetarget). When GitHub
+// refuses the edit, or can't be reached, it records nothing, so the retarget is
+// still due and crew tick tries again.
+//
+// It asks GitHub without the ledger lock. crew restack holds the task's
+// worktree lock, so no other retarget of the PR runs meanwhile.
 func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	base := t.Base()
 	if err := c.lock(); err != nil {
 		return err
 	}
-	// Under the lock: the task may have moved on since crew restack looked at
-	// it, another crew restack may have retargeted its PR since, and the
-	// project may have paused.
+	due, err := retargetDue(p, t, base, again)
+	pr := t.PR()
+	c.unlock()
+	if err != nil || !due {
+		return err
+	}
+	if err := p.retargetPR(pr, base); err != nil {
+		return fail("couldn't retarget %s's PR to %s: %v", t.ID(), base, err)
+	}
+	if err := c.lock(); err != nil {
+		return fail("retargeted %s's PR to %s, but couldn't record it: %v", t.ID(), base, err)
+	}
+	defer c.unlock()
+	if !recordRetarget(t, pr, base, reason) {
+		fmt.Printf("%s's PR targets %s now; the task changed meanwhile, so crew recorded nothing of it\n", t.ID(), base)
+		return nil
+	}
+	t.Touch()
+	c.commit("retarget " + p.Name + "/" + t.ID())
+	fmt.Printf("%s's PR targets %s now\n", t.ID(), base)
+	return nil
+}
+
+// recordRetarget records that GitHub retargeted pr to base: as pr_base, since
+// that's GitHub's base now, and as retarget_sent. retarget_sent is the task's
+// base, not the PR's: moving the task to yet another branch, even while GitHub
+// answered, is a new retarget. It records nothing, and returns false, when the
+// task has left pr-open or has another PR by now. Call it with the ledger lock
+// held.
+func recordRetarget(t Task, pr, base, reason string) bool {
+	if t.Status() != PROpen || t.PR() != pr {
+		return false
+	}
+	t.Set("retarget_sent", base)
+	t.Set("pr_base", base)
+	t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
+	return true
+}
+
+// retargetDue says whether the task's PR is still to be retargeted to base, as
+// the ledger has it now. The task may have moved on since crew restack looked
+// at it, another crew restack may have retargeted its PR since, and the
+// project may have paused. When the PR targets base already, it says so and
+// gives false. Call it with the ledger lock held.
+func retargetDue(p *Project, t Task, base string, again bool) (bool, error) {
 	if st := t.Status(); st != PROpen {
-		return fail("%s is %s now; not retargeting its PR", t.ID(), st)
+		return false, fail("%s is %s now; not retargeting its PR", t.ID(), st)
 	}
 	if t.Get("pr_base") == base {
 		fmt.Printf("%s's PR targets %s already\n", t.ID(), base)
-		return nil
+		return false, nil
 	}
 	// crew has retargeted the PR to this base before, or asked a rebase's
 	// worker to (startRestack), yet it targets another branch: someone or
 	// GitHub moved it back, or the worker didn't make it.
 	if !again && t.Get("retarget_sent") == base {
-		return fail("crew has already retargeted %s's PR to %s, or asked its worker to, yet it targets %s; retarget it again with --again", t.ID(), base, t.Get("pr_base"))
+		return false, fail("crew has already retargeted %s's PR to %s, or asked its worker to, yet it targets %s; retarget it again with --again", t.ID(), base, t.Get("pr_base"))
 	}
 	if err := refuseIfPaused(p); err != nil {
-		return err
+		return false, err
 	}
-	if err := p.retargetPR(t.PR(), base); err != nil {
-		return fail("couldn't retarget %s's PR to %s: %v", t.ID(), base, err)
-	}
-	t.Set("retarget_sent", base)
-	t.Set("pr_base", base)
-	t.Touch()
-	t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
-	c.commit("retarget " + p.Name + "/" + t.ID())
-	fmt.Printf("%s's PR targets %s now\n", t.ID(), base)
-	return nil
+	return true, nil
 }
 
 // sendRebase rebases a stacked task's branch onto its parent's latest commit,
@@ -620,22 +660,44 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		}
 		return refuseIfPaused(p)
 	}
-	if err := stillPlanned(); err != nil {
-		return err
-	}
 	// A busy worker would be working in the same worktree.
-	as, err := c.listAgents()
-	if err != nil {
-		return fail("not restacking %s, since crew can't tell whether its worker is busy: %v", t.ID(), err)
+	idle := func() (Agents, error) {
+		if err := stillPlanned(); err != nil {
+			return nil, err
+		}
+		as, err := c.listAgents()
+		if err != nil {
+			return nil, fail("not restacking %s, since crew can't tell whether its worker is busy: %v", t.ID(), err)
+		}
+		if job := t.WorkerJob(); as.jobBusy(job) {
+			return nil, fail("worker %s is busy (%s). crew tick restacks %s once it's free", job, as.jobState(job), t.ID())
+		}
+		return as, nil
 	}
-	if job := t.WorkerJob(); as.jobBusy(job) {
-		return fail("worker %s is busy (%s). crew tick restacks %s once it's free", job, as.jobState(job), t.ID())
+	as, err := idle()
+	if err != nil {
+		return err
 	}
 	// An idle worker's process stays open for a while after its turn, and could
 	// take a prompt while crew rewrites its worktree: close it, as a resume
 	// would. The session stays the one on record, for the next round to resume.
-	if job := c.closeSession(as, t.Get("worker_session")); job != "" {
-		return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
+	// A process can take seconds to close, so crew waits without the lock, then
+	// checks again that nothing has resumed the worker meanwhile.
+	if session := t.Get("worker_session"); as.sessionOpen(session) {
+		c.unlock()
+		if job := c.closeSession(as, session); job != "" {
+			return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
+		}
+		if err := c.lock(); err != nil {
+			return err
+		}
+		if as, err = idle(); err != nil {
+			return err
+		}
+		// Something resumed the worker while its process closed.
+		if as.sessionOpen(t.Get("worker_session")) {
+			return changed
+		}
 	}
 	then, retargetTo := r.afterPush(t, retarget)
 	wt := t.Worktree()
@@ -876,24 +938,69 @@ func cmdNudge(c *Crew, args []string) error {
 	if err := refuseIfPaused(p); err != nil {
 		return err
 	}
-	// Decided under the ledger lock, held until this command exits (followup
-	// takes it again at no cost), so two runs can't both act. The worker is
-	// read again here, so one resumed since crew tick looked isn't nudged.
+	// Held until this command exits, so two nudges, or a nudge and a followup,
+	// can't both act, and no cleanup removes the worktree meanwhile.
+	held, err := c.worktreeLock(p, t)
+	if err != nil {
+		return err
+	}
+	defer held.Close()
 	if err := c.lock(); err != nil {
 		return err
 	}
+	head, err := c.nudgeDue(p, t)
+	if err != nil || head == "" {
+		return err
+	}
+	// A worktree here at another path, as another machine's layout would leave
+	// it, is made again at this machine's path. That fetches and runs the
+	// repo's hooks, so without the ledger lock, and crew decides again after.
+	if !p.worktreeHere(t) {
+		c.unlock()
+		if _, err := c.ensureWorktree(p, t); err != nil {
+			return err
+		}
+		if err := c.lock(); err != nil {
+			return err
+		}
+		if head, err = c.nudgeDue(p, t); err != nil || head == "" {
+			return err
+		}
+	}
+	// The ledger lock is held from the last decision until this command exits,
+	// through the resume (followup takes it again at no cost) and the record.
+	if _, err := c.followupInWorktree(p, t, "crew nudge", followupWith{stalled: true}); err != nil {
+		return err
+	}
+	// Recorded after the followup, so NudgedWithoutProgress finds it only once
+	// the worker was resumed.
+	if err := t.recordNudge(Nudged{Head: head, Resumed: true}); err != nil {
+		return fail("resumed %s's worker, but couldn't record the nudge: %v", t.ID(), err)
+	}
+	t.Log(nudgedAt + head)
+	c.commit("nudge " + p.Name + "/" + t.ID())
+	return nil
+}
+
+// nudgeDue decides whether crew nudge resumes t's worker, from the task and its
+// worker as they are now, and gives the branch's head when it does. When the
+// worker hasn't stalled, it gives nothingToDo's error. When the worktree isn't
+// on this machine, or the worker stalled again after a nudge, it asks the lead
+// instead, and gives no head. Call it with the ledger lock held.
+func (c *Crew) nudgeDue(p *Project, t Task) (head string, err error) {
 	// A worker waiting on an answer hasn't stalled, so crew doesn't nudge one
 	// whose questions it can't read.
 	if _, err := t.OpenQuestions(); err != nil {
-		return fail("can't tell whether %s waits on a question: %v", t.ID(), err)
+		return "", fail("can't tell whether %s waits on a question: %v", t.ID(), err)
 	}
+	// Read here, so a worker resumed since crew tick looked isn't nudged.
 	as, err := c.listAgents()
 	if err != nil {
-		return fail("can't tell whether %s's worker stalled: %v", t.ID(), err)
+		return "", fail("can't tell whether %s's worker stalled: %v", t.ID(), err)
 	}
 	worker := as.find(t.WorkerJob())
 	if !stalled(t, worker) {
-		return nothingToDo("%s hasn't stalled", t.ID())
+		return "", nothingToDo("%s hasn't stalled", t.ID())
 	}
 	// The nudge is recorded before its question, so crew settle never finds a
 	// question without the nudge that asked it.
@@ -913,33 +1020,23 @@ func cmdNudge(c *Crew, args []string) error {
 	// Making the worktree again can take minutes of a repo's hooks, and isn't
 	// a tick's to do: it's left to the lead.
 	if wt := t.Worktree(); !isDir(wt) {
-		return ask(Nudged{}, fmt.Sprintf("Its worker's turn ended mid-task, but its worktree, %s, isn't on this machine, so crew didn't nudge it. To have a fresh worker carry on here, run `crew followup %s --fresh --note \"Carry on from where your Log says you stopped.\"`: it makes the worktree again.", wt, c.taskArg(t)),
+		return "", ask(Nudged{}, fmt.Sprintf("Its worker's turn ended mid-task, but its worktree, %s, isn't on this machine, so crew didn't nudge it. To have a fresh worker carry on here, run `crew followup %s --fresh --note \"Carry on from where your Log says you stopped.\"`: it makes the worktree again.", wt, c.taskArg(t)),
 			nudgeWorktreeMissing+nudgeForLead)
 	}
 	sha, err := git(p.Repo(), "rev-parse", "--verify", "--quiet", "refs/heads/"+t.Branch()+"^{commit}")
 	if err != nil {
-		return fail("%s's branch %s isn't in %s", t.ID(), t.Branch(), p.Repo())
+		return "", fail("%s's branch %s isn't in %s", t.ID(), t.Branch(), p.Repo())
 	}
-	head := shortSHA(sha)
+	head = shortSHA(sha)
 	again, err := t.NudgedWithoutProgress(head)
 	if err != nil {
-		return fail("can't tell whether %s's worker stalled again: %v", t.ID(), err)
+		return "", fail("can't tell whether %s's worker stalled again: %v", t.ID(), err)
 	}
 	if again {
-		return ask(Nudged{Head: head}, fmt.Sprintf("Its worker's turn ended mid-task again after a nudge, with no new commit (the branch is still at %s) and no change of status. Its last turn is in its transcript, %s. Answer it with `crew followup %s --note \"…\"`, or look into it yourself.", head, transcript(worker.SessionID), c.taskArg(t)),
+		return "", ask(Nudged{Head: head}, fmt.Sprintf("Its worker's turn ended mid-task again after a nudge, with no new commit (the branch is still at %s) and no change of status. Its last turn is in its transcript, %s. Answer it with `crew followup %s --note \"…\"`, or look into it yourself.", head, transcript(worker.SessionID), c.taskArg(t)),
 			nudgeStalledAgain+head+nudgeForLead)
 	}
-	if _, err := c.followup(t, "crew nudge", followupWith{stalled: true}); err != nil {
-		return err
-	}
-	// Recorded after the followup, so NudgedWithoutProgress finds it only once
-	// the worker was resumed.
-	if err := t.recordNudge(Nudged{Head: head, Resumed: true}); err != nil {
-		return fail("resumed %s's worker, but couldn't record the nudge: %v", t.ID(), err)
-	}
-	t.Log(nudgedAt + head)
-	c.commit("nudge " + p.Name + "/" + t.ID())
-	return nil
+	return head, nil
 }
 
 func init() {

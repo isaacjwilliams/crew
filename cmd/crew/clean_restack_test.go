@@ -385,6 +385,88 @@ func TestRestackClosesAnIdleWorkersOpenProcess(t *testing.T) {
 	}
 }
 
+// While crew restack waits for an idle worker's process to close, another
+// crew command takes the ledger lock at once, and what it writes stays.
+func TestNoCrewCommandWaitsOnTheWorkerARestackCloses(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", true)
+	parentMoves[0].move(t, f)
+	var landed func()
+	f.whileRuns([]string{"claude", "stop", "w1"}, func() { landed = f.logMeanwhile(t, task) })
+
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if landed == nil {
+		t.Fatal("restack never closed the worker's process")
+	}
+	landed()
+	if why := f.branches("p").restackReason(task, f.repo); why != "" {
+		t.Errorf("crew still says %q after the restack", why)
+	}
+}
+
+// crew restack checks again once the worker's process has closed: a worker
+// resumed meanwhile would work beside the rebase, whether the task records its
+// new job or not, and a task set back to its worker is no longer the
+// restack's. Either way crew leaves the worker and the branch alone, and sends
+// no rebase.
+func TestRestackChecksAgainOnceTheWorkersProcessCloses(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		meanwhile func(t *testing.T, f testCrew, task Task)
+		refused   string // <onto> stands for the parent's commit the restack was onto
+	}{
+		{"its worker resumed", func(t *testing.T, f testCrew, task Task) {
+			// As a resume from agent view would: a new job of the same session.
+			f.fakes.change(func() {
+				f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "w2", State: "working", Status: "busy", SessionID: "w1-session", Open: true})
+			})
+			if err := task.Set("worker_job", "w2"); err != nil {
+				t.Error(err)
+			}
+		}, "worker w2 is busy (working). crew tick restacks 001-task once it's free"},
+		{"its worker resumed outside crew", func(t *testing.T, f testCrew, task Task) {
+			// From agent view say: the task still records the closed job.
+			f.fakes.change(func() {
+				f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "w2", State: "working", Status: "busy", SessionID: "w1-session", Open: true})
+			})
+		}, "001-task's restack onto <onto> changed since crew worked it out; not sending it, and crew tick works it out again"},
+		{"set back to its worker", func(t *testing.T, f testCrew, task Task) {
+			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
+				t.Error(err)
+			}
+		}, "001-task is addressing-feedback now; not restacking it"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.workers("done", true)
+			onto, _ := parentMoves[0].move(t, f)
+			f.whileRuns([]string{"claude", "stop", "w1"}, func() {
+				other := f.another()
+				defer other.unlock()
+				if err := other.lock(); err != nil {
+					t.Error(err)
+					return
+				}
+				c.meanwhile(t, f, task)
+			})
+			before := f.branchState(t)
+
+			err := f.restack()
+			if want := strings.ReplaceAll(c.refused, "<onto>", onto[:12]); err == nil || err.Error() != want {
+				t.Errorf("restack = %v, want %q", err, want)
+			}
+			if after := f.branchState(t); after != before {
+				t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+			}
+			if slices.Contains(f.fakes.ran, "claude stop w2") || len(f.fakes.claude.Launches) != 0 {
+				t.Errorf("the restack ran %q; want it to leave the resumed worker alone and start no session", f.fakes.ran)
+			}
+		})
+	}
+}
+
 // Uncommitted changes in the worktree are a session's to carry on from: crew
 // leaves them as they are, and the restack session's prompt says so.
 func TestRestackWithUncommittedChangesStartsASession(t *testing.T) {
@@ -903,25 +985,28 @@ func shellHold(t *testing.T, never string) (hold string, started, release func()
 // GitHub would. It gives back a func that waits until the call has started,
 // and one that lets it go.
 func holdRetarget(t *testing.T, f testCrew) (started, release func()) {
+	return holdRun(t, f, "crew never retargeted the PR", "gh", "pr", "edit")
+}
+
+// holdRun holds the first command crew runs that begins with args until the
+// test lets it go. It gives back a func that waits until the command has
+// started, failing with never if it doesn't, and one that lets it go.
+func holdRun(t *testing.T, f testCrew, never string, args ...string) (started, release func()) {
 	t.Helper()
 	called, let := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	f.fakes.change(func() {
-		f.fakes.onRun = func(args []string) {
-			if slices.Equal(args[:3], []string{"gh", "pr", "edit"}) {
-				close(called)
-				<-let
-			}
-		}
-	})
 	release = func() { once.Do(func() { close(let) }) }
 	t.Cleanup(release)
+	f.whileRuns(args, func() {
+		close(called)
+		<-let
+	})
 	return func() {
 		t.Helper()
 		select {
 		case <-called:
 		case <-time.After(10 * time.Second):
-			t.Fatal("crew never retargeted the PR")
+			t.Fatal(never)
 		}
 	}, release
 }

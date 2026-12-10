@@ -216,6 +216,149 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	}
 }
 
+// handOverReady is prTask with a PR body and evidence recorded for every
+// criterion, so nothing refuses its hand-over.
+func handOverReady(t *testing.T) (testCrew, Task) {
+	t.Helper()
+	f, task, sha := prTask(t)
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
+		t.Fatal(err)
+	}
+	recordAllEvidence(t, task, sha, "go test ./...: ok")
+	return f, task
+}
+
+// While crew hand-over writes the PR body, another crew command takes the
+// ledger lock at once, and what it writes stays.
+func TestNoCrewCommandWaitsOnTheHandOversPRBody(t *testing.T) {
+	f, task := handOverReady(t)
+	var landed func()
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--body-file"}, func() { landed = f.logMeanwhile(t, task) })
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over: %v", err)
+	}
+	if landed == nil {
+		t.Fatal("hand-over never wrote the PR body")
+	}
+	landed()
+	if task.Status() != PROpen {
+		t.Errorf("hand-over left the task %s, want pr-open", task.Status())
+	}
+}
+
+// crew hand-over checks the task again once GitHub has taken the PR body: a
+// task abandoned or set to another status meanwhile isn't handed over, nor one
+// whose PR or body changed since crew wrote it, which the next hand-over writes
+// again.
+func TestHandOverChecksAgainOnceThePRBodyIsWritten(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		meanwhile func(t *testing.T, f testCrew, task Task)
+		refused   string
+		status    Status // the task's after the refusal
+	}{
+		{"abandoned", func(t *testing.T, f testCrew, task Task) {
+			if err := task.SetStatus(Abandoned, "test"); err != nil {
+				t.Error(err)
+			}
+		}, "task is 'abandoned': only a task in flight, and not in pr-open, can be handed over", Abandoned},
+		{"set to needs-input", func(t *testing.T, f testCrew, task Task) {
+			if err := task.SetStatus(NeedsInput, "test"); err != nil {
+				t.Error(err)
+			}
+		}, "the task became 'needs-input' while crew hand-over wrote its PR body, so it wasn't handed over: find out why it changed before you hand over again", NeedsInput},
+		{"its body recorded again", func(t *testing.T, f testCrew, task Task) {
+			other := f.another()
+			defer other.unlock()
+			if err := cmdPRBody(other, []string{testTask, bodyFile(t, "Adds paging, faster.\n")}); err != nil {
+				t.Error(err)
+			}
+		}, "the task's PR or its body changed while crew hand-over wrote it: hand over again", Working},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task := handOverReady(t)
+			f.whileRuns([]string{"gh", "pr", "edit", testPR, "--body-file"}, func() { c.meanwhile(t, f, task) })
+			err := cmdHandOver(f.Crew, []string{testTask})
+			f.unlock()
+			if err == nil || err.Error() != c.refused {
+				t.Errorf("hand-over = %v, want %q", err, c.refused)
+			}
+			if st := task.Status(); st != c.status {
+				t.Errorf("hand-over left the task %s, want %s", st, c.status)
+			}
+		})
+	}
+}
+
+// What crew sync records while crew hand-over writes the PR body stays: the
+// check made again doesn't record the PR as GitHub had it before.
+func TestHandOverKeepsWhatSyncRecordedWhileItWroteThePRBody(t *testing.T) {
+	f, task := handOverReady(t)
+	const newer = "2099-01-01T00:00:00Z"
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--body-file"}, func() {
+		other := f.another()
+		defer other.unlock()
+		if err := other.lock(); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := task.Set("pr_updated", newer); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over: %v", err)
+	}
+	f.unlock()
+	if got := task.Get("pr_updated"); got != newer {
+		t.Errorf("pr_updated = %q after the hand-over, want %q, which crew sync recorded while it wrote the PR body", got, newer)
+	}
+}
+
+// A spike hands over from the ledger alone: its report needs no clone of the
+// project on this machine.
+func TestASpikeHandsOverWithNoCloneHere(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "kind: spike")
+	add(t, task, Record{By: "crew conclude", Payload: &Concluded{"yes, by cursor"}})
+	if err := os.RemoveAll(f.repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over of a spike with no clone here: %v", err)
+	}
+	f.unlock()
+	if task.Status() != Done {
+		t.Errorf("hand-over left the spike %s, want done", task.Status())
+	}
+}
+
+// One crew hand-over of a task runs at a time: a second one while the first
+// writes the PR body waits, so no older body lands on the PR after a newer one.
+func TestOneHandOverAtATimeWritesThePRBody(t *testing.T) {
+	f, task := handOverReady(t)
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--body-file"}, func() {
+		f.fakes.change(func() { f.fakes.onRun = nil }) // the second's write, if it makes one, goes through
+		other := f.another()
+		err := cmdHandOver(other, []string{testTask})
+		other.unlock()
+		var waits *exitError
+		if want := "another crew command is working in 001-task's worktree; this one can run once it's done"; !errors.As(err, &waits) || waits.code != exitNotYet || err.Error() != want {
+			t.Errorf("a second hand-over while the first writes the PR body = %v, want it to exit %d saying %q", err, exitNotYet, want)
+		}
+	})
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over: %v", err)
+	}
+	f.unlock()
+	if task.Status() != PROpen {
+		t.Errorf("hand-over left the task %s, want pr-open", task.Status())
+	}
+}
+
 // A body GitHub didn't take refuses the hand-over, and the next one writes it.
 func TestHandOverRefusesWhenThePRBodyCantBeWritten(t *testing.T) {
 	f, task, sha := prTask(t)

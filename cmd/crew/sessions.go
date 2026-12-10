@@ -656,6 +656,11 @@ func (as Agents) jobOpen(job string) bool {
 	return a != nil && a.open()
 }
 
+// sessionOpen: a job of the session is listed, and its process is running.
+func (as Agents) sessionOpen(session string) bool {
+	return slices.ContainsFunc(as, func(a Agent) bool { return a.SessionID == session && a.open() })
+}
+
 // jobListed: claude agents on this machine knows the job.
 func (as Agents) jobListed(job string) bool { return as.find(job) != nil }
 
