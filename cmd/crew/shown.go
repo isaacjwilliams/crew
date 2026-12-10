@@ -12,7 +12,8 @@ import (
 // shownKeys are the front-matter keys a reader acts on, of a task, goal or
 // proposal: what it is, what it waits on, how it's to be run, and what it came
 // from or led to. The rest are crew's own bookkeeping (sessions, SHAs, counters
-// and the PR's synced state), which crew get reads.
+// and the PR's synced state), which crew get reads. A key not listed here isn't
+// shown.
 var shownKeys = []string{
 	"id", "project", "status", "kind", "risk", "priority",
 	"branch", "base", "pr", "depends_on", "go_ahead", "goal",
@@ -71,7 +72,9 @@ func shortHeader(ls []string) (header, body []string) {
 }
 
 // withoutComments is the lines with their HTML comments taken out, as
-// uncommented finds them, and with them any line that held nothing else.
+// uncommented finds them, and with them any line that held nothing else. As in
+// the rest of crew's reads, a <!-- inside code is a comment too, and one that's
+// never closed hides all that follows. The file keeps it all.
 func withoutComments(ls []string) []string {
 	var out []string
 	for i, l := range uncommented(ls) {
@@ -87,25 +90,20 @@ func withoutComments(ls []string) []string {
 }
 
 // withoutEmptySections is the lines, less every ## heading with nothing but
-// blank lines under it.
+// blank lines under it. A ## line in a fenced block is code, not a heading.
 func withoutEmptySections(ls []string) []string {
-	var starts []bool // whether each line starts a section
-	for l, fenced := range markdownLines(strings.Join(ls, "\n")) {
-		starts = append(starts, !fenced && strings.HasPrefix(l, "## "))
-	}
 	var out []string
-	for i := 0; i < len(ls); i++ {
-		if starts[i] {
-			next := i + 1
-			for next < len(ls) && strings.TrimSpace(ls[next]) == "" {
-				next++
-			}
-			if next == len(ls) || starts[next] {
-				i = next - 1
-				continue
-			}
+	var held []string // a heading, and the blank lines under it so far
+	for l, fenced := range markdownLines(strings.Join(ls, "\n")) {
+		switch {
+		case !fenced && strings.HasPrefix(l, "## "):
+			held = []string{l}
+		case held != nil && strings.TrimSpace(l) == "":
+			held = append(held, l)
+		default:
+			out = append(append(out, held...), l)
+			held = nil
 		}
-		out = append(out, ls[i])
 	}
 	return out
 }

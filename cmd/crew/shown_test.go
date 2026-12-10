@@ -69,8 +69,7 @@ func TestShownHeader(t *testing.T) {
 }
 
 // With every section filled and every kind of record, crew show prints all that
-// the file and the records say, less the comments, the empty sections and the
-// bookkeeping.
+// the file and the records say, less the comments and the bookkeeping.
 func TestShownTaskWithEverything(t *testing.T) {
 	const guide = "<!-- Guidance. -->\n"
 	sections := ""
@@ -108,7 +107,7 @@ func TestShownTaskWithEverything(t *testing.T) {
 	} {
 		record(p)
 	}
-	today, err := taskWithRecords(task.Path)
+	full, err := taskWithRecords(task.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +115,7 @@ func TestShownTaskWithEverything(t *testing.T) {
 		guide, "",
 		"<!--\nTwo lines of\nguidance.\n-->\n", "",
 		" <!-- aside -->", "",
-	).Replace(today[strings.Index(today, "# A\n"):])
+	).Replace(full[strings.Index(full, "# A\n"):])
 	if got, err := shownTask(task.Path); err != nil || got != want {
 		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
 	}
