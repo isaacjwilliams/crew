@@ -318,6 +318,47 @@ func TestCleanupActsOnTheTaskAsItIsAfterEachWait(t *testing.T) {
 	}
 }
 
+// A task given another branch while crew cleanup removes its worktree keeps
+// both: cleanup deletes only the branch it removed the worktree of, whether
+// the task delivered or a failed dispatch left that branch without commits.
+func TestCleanupKeepsTheBranchesOfATaskGivenAnotherWhileItWaits(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		status   Status
+		recorded bool // the task records its worktree
+	}{
+		{"delivered", Merged, true},
+		{"after a failed dispatch", Abandoned, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "worktrunk")
+			task := f.task(t, "status: "+string(c.status))
+			if !c.recorded {
+				if err := task.Set("worktree", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const other = "agent/other"
+			gitRepo{t, f.repo}.git("branch", other, "main")
+			f.whileRuns([]string{"wt", "-C", f.repo, "remove"}, func() {
+				if err := task.Set("branch", other); err != nil {
+					t.Error(err)
+				}
+			})
+
+			f.cleanupWith(t, testTask)
+			for _, b := range []string{testBranch, other} {
+				if !gitOK(f.repo, "show-ref", "--verify", "--quiet", "refs/heads/"+b) {
+					t.Errorf("cleanup deleted %s", b)
+				}
+			}
+			if want := "cleaned up worktree (" + string(c.status) + ")"; lastLog(task) != want {
+				t.Errorf("the task's Log ends %q, want %q", lastLog(task), want)
+			}
+		})
+	}
+}
+
 // No session crew starts or resumes for a task while crew cleanup waits runs
 // in the worktree cleanup removes, and cleanup stops none: dispatch and
 // followup are held back until cleanup is done.

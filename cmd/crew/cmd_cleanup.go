@@ -120,6 +120,7 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 	if why := cleanupBlocked(p, t, force); why != "" {
 		return why, nil
 	}
+	branch := t.Branch()
 	// The worker goes first, so it doesn't carry on in a deleted directory, and
 	// the worktree tool's remove hooks run without it or the processes it left.
 	if job := t.WorkerJob(); job != "" {
@@ -150,12 +151,12 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 			return fmt.Sprintf("the worktree tool couldn't remove %s", dir), nil
 		}
 	}
-	return c.recordCleanup(p, t, removed)
+	return c.recordCleanup(p, t, branch, removed)
 }
 
 // recordCleanup records that cleanUp removed the task's worktrees, from the
-// task as it is now, and deletes its branch if it delivered.
-func (c *Crew) recordCleanup(p *Project, t Task, removed []string) (why string, err error) {
+// task as it is now, and deletes the branch they were on if the task delivered.
+func (c *Crew) recordCleanup(p *Project, t Task, branch string, removed []string) (why string, err error) {
 	if err := c.lock(); err != nil {
 		return "", err
 	}
@@ -165,11 +166,16 @@ func (c *Crew) recordCleanup(p *Project, t Task, removed []string) (why string, 
 	if again := worktreeDirs(p, t); len(again) > 0 {
 		return fmt.Sprintf("%s was made again while crew removed it", again[0]), nil
 	}
+	// A task given another branch while crew removed its worktree keeps both:
+	// crew deletes only the branch it removed the worktree of.
+	if t.Branch() != branch {
+		branch = ""
+	}
 	// A task set back while crew removed its worktree keeps its branch, which
 	// its next session's worktree is made from.
 	st := t.Status()
-	if st.Delivered() && t.Branch() != "" {
-		gitOK(p.Repo(), "branch", "-D", t.Branch())
+	if st.Delivered() && branch != "" {
+		gitOK(p.Repo(), "branch", "-D", branch)
 	}
 	// No recorded worktree: either a dispatch failed while making one, or the task
 	// has none to clean up (never dispatched, or cleaned up before).
@@ -178,7 +184,7 @@ func (c *Crew) recordCleanup(p *Project, t Task, removed []string) (why string, 
 			fmt.Println(t.ID() + " has no worktree to clean up")
 			return "", nil
 		}
-		p.dropBranchWithoutCommits(t)
+		p.dropBranchWithoutCommits(t, branch)
 	}
 	t.Set("worktree", "")
 	t.Touch()
@@ -222,16 +228,17 @@ func worktreeDirs(p *Project, t Task) []string {
 	return dirs
 }
 
-// dropBranchWithoutCommits deletes the branch a failed dispatch's setup created.
-// Left alone, it would pin the next dispatch to the base's old tip. A branch with
-// commits of its own stays. It compares with the last fetched origin/<base>.
-func (p *Project) dropBranchWithoutCommits(t Task) {
+// dropBranchWithoutCommits deletes the branch a failed dispatch's setup created
+// for the task. Left alone, it would pin the next dispatch to the base's old
+// tip. A branch with commits of its own stays. It compares with the last
+// fetched origin/<base>.
+func (p *Project) dropBranchWithoutCommits(t Task, branch string) {
 	base := t.Base()
 	if base == "" {
 		base = p.DefaultBranch()
 	}
-	if t.Branch() != "" && gitOK(p.Repo(), "merge-base", "--is-ancestor", "refs/heads/"+t.Branch(), "origin/"+base) {
-		gitOK(p.Repo(), "branch", "-D", t.Branch())
+	if branch != "" && gitOK(p.Repo(), "merge-base", "--is-ancestor", "refs/heads/"+branch, "origin/"+base) {
+		gitOK(p.Repo(), "branch", "-D", branch)
 	}
 }
 
