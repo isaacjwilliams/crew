@@ -141,15 +141,7 @@ func TestReviewCodexHomeHoldsTheUsersGlobalInstructions(t *testing.T) {
 			for _, name := range tc.instructions {
 				files[name] = "instructions in " + name + "\n"
 			}
-			for name, text := range files {
-				path := filepath.Join(real, name)
-				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			addFiles(t, real, files)
 
 			home, err := newReviewCodexHome()
 			if err != nil {
