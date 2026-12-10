@@ -430,3 +430,34 @@ func TestLaunchingASessionLeavesYourSetupAsItWas(t *testing.T) {
 		}
 	}
 }
+
+// attribution.pr makes Claude Code ignore includeCoAuthoredBy, so a worker whose
+// commit trailer that setting turns off gets attribution.commit set empty too.
+func TestWorkersCommitsStayWithoutATrailerWhenIncludeCoAuthoredByIsOff(t *testing.T) {
+	for _, tc := range []struct {
+		name, yours, repo string
+		want              bool
+	}{
+		{"nothing set", `{}`, `{}`, false},
+		{"off in yours", `{"includeCoAuthoredBy": false}`, `{}`, true},
+		{"the repo turns it back on", `{"includeCoAuthoredBy": false}`, `{"includeCoAuthoredBy": true}`, false},
+		{"a commit trailer of your own", `{"includeCoAuthoredBy": false}`, `{"attribution": {"commit": "Mine"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := fakeYourSetup(t)
+			writeFile(t, &Crew{Home: home}, tc.yours, ".claude/settings.json")
+			repo := t.TempDir()
+			writeFile(t, &Crew{Home: repo}, tc.repo, ".claude/settings.json")
+			c := &Crew{Home: t.TempDir()}
+			writeFile(t, c, `{"attribution": {"pr": ""}}`, "config/worker-settings.json")
+			p := &Project{Name: "p", Dir: t.TempDir(), Settings: Settings{"WORKER_AUTOCOMPACT_WINDOW": "400k", "REPO": repo}}
+			out, err := c.workerSettings(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(out, `"commit":""`); got != tc.want {
+				t.Errorf("attribution.commit set empty = %t, want %t: %s", got, tc.want, out)
+			}
+		})
+	}
+}

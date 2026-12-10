@@ -1166,9 +1166,42 @@ func (c *Crew) workerSettings(p *Project) (string, error) {
 		}
 		settings = addOnly(settings, more).(*object)
 	}
+	keepCommitTrailerOff(settings, p.Repo())
 	settings = leanSettings(settings, "implementer", c.keepLoaded(p))
 	addPauseHook(settings)
 	return c.sessionSettings(settings, p), nil
+}
+
+// keepCommitTrailerOff sets attribution.commit to "" in a worker's settings when
+// the old includeCoAuthoredBy setting is what keeps the trailer off their
+// commits. Claude Code ignores that setting once attribution.pr is set, as
+// crew's worker settings set it. The files are read from the lowest precedence
+// to the highest, as Claude Code does.
+func keepCommitTrailerOff(settings *object, repo string) {
+	var layers []*object
+	for _, f := range []string{
+		filepath.Join(claudeConfigDir(), "settings.json"),
+		filepath.Join(repo, ".claude", "settings.json"),
+		filepath.Join(repo, ".claude", "settings.local.json"),
+	} {
+		// A file that's missing or broken sets nothing.
+		if s, err := readSettings(f); err == nil {
+			layers = append(layers, s)
+		}
+	}
+	off, commitSet := false, false
+	for _, s := range append(layers, settings) {
+		if include, ok := s.vals["includeCoAuthoredBy"].(bool); ok {
+			off = !include
+		}
+		if a, ok := s.vals["attribution"].(*object); ok {
+			_, set := a.get("commit")
+			commitSet = commitSet || set
+		}
+	}
+	if off && !commitSet {
+		settings.child("attribution").set("commit", "")
+	}
 }
 
 // goalLeadSettings is the --settings value goal leads run with: the lead's
