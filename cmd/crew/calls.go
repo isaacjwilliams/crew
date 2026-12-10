@@ -142,11 +142,15 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 		out.wait()
 		return err
 	}
-	var late atomic.Bool
+	// Whichever comes first, cmd's exit or its limit, decides the call: a stop
+	// never begins once cmd has exited.
+	var decided atomic.Bool
 	waited, stopping := make(chan struct{}), make(chan struct{})
 	timer := time.AfterFunc(time.Duration(l), func() {
 		defer close(stopping)
-		late.Store(true)
+		if !decided.CompareAndSwap(false, true) {
+			return
+		}
 		if contained {
 			group.End(stopGrace)
 		}
@@ -155,16 +159,13 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 		stopAlone(cmd.Process, waited)
 	})
 	err = cmd.Wait()
-	// A stop that began before Wait returned ended cmd. One that begins after
-	// finds nothing to stop, but runWithin still waits for it to finish, so no
-	// stop outlives its call.
-	stoppedIt := late.Load()
+	exitedFirst := decided.CompareAndSwap(false, true)
 	close(waited)
 	if !timer.Stop() {
-		<-stopping
+		<-stopping // no stop outlives its call
 	}
 	out.wait()
-	if stoppedIt && err != nil {
+	if !exitedFirst && err != nil {
 		return stopped(args, l)
 	}
 	return err
