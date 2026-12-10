@@ -346,10 +346,10 @@ check "the gardener's allow list is the read-only one, plus crew remember, crew 
   "[[ \$(jq -c --argjson g '$GARDENER_CREW' '.permissions.allow - \$g' $C/gardener-settings.json) == \"\$(jq -c .permissions.allow $C/readonly-settings.json)\" ]]"
 # --- the misses agent: the gardener's powers, its own job
 MS=$A/misses.md
-check "misses.md names the four places a miss is fixed" \
-  "grep -q \"The repo's AGENTS.md\" $MS && grep -q 'A lint rule' $MS && grep -q '~/.claude/CLAUDE.md' $MS && grep -q \"Crew's review rubric\" $MS"
-check "misses.md sorts each comment, and what review already raised isn't a miss" \
-  "grep -q 'Sort each comment: a miss, or not' $MS && grep -q 'a question, or praise' $MS && grep -q 'a change of mind' $MS && grep -q \"the brief or the user's decisions settled\" $MS && grep -q 'something review already raised: a finding left for the user, a finding written up as a proposal, or a split or disputed finding' $MS"
+check "misses.md names the five places a miss is fixed" \
+  "grep -q \"The repo's AGENTS.md\" $MS && grep -q 'A lint rule' $MS && grep -q '~/.claude/CLAUDE.md' $MS && grep -q \"Crew's review rubric\" $MS && grep -q \"Crew's worker instructions\" $MS"
+check "misses.md sorts each comment, and overruling a call crew could have made is a miss" \
+  "grep -q 'Sort each comment: a miss, or not' $MS && grep -q 'a question, or praise' $MS && grep -q 'a change of mind' $MS && grep -q \"the brief or the user's decisions settled\" $MS && grep -q 'the user overruling a call crew could have made itself' $MS && grep -q 'a call only the user can make' $MS"
 check "misses.md keeps the rubric generic: a project's miss goes to its AGENTS.md" \
   "grep -q 'it never names a framework, a language or a project' $MS && grep -q \"goes to the repo's AGENTS.md, never to the rubric\" $MS"
 check "misses.md writes at most three proposals, source misses, citing every comment" \

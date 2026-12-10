@@ -141,7 +141,7 @@ The goal lead hears about three things, through `crew goal followup`, which `cre
 
 ## Proposals
 
-A proposal is an idea worth keeping that isn't ready to be a task, in `proposals/<YYYY-MM-DD>-<slug>.md`. The gardener writes refactor proposals on its schedule, and the misses agent proposals that fix the cause of your review comments that automated review missed; the user, a lead or a worker writes one with `crew propose "<title>" --why "<a paragraph>"`. A proposal stays out of the task list, so it doesn't look like work in progress. The lead raises an open one at intake when it touches the task's area, and `crew promote` turns one into a draft task.
+A proposal is an idea worth keeping that isn't ready to be a task, in `proposals/<YYYY-MM-DD>-<slug>.md`. The gardener writes refactor proposals on its schedule, and the misses agent proposals that fix the cause of your review comments that count as misses; the user, a lead or a worker writes one with `crew propose "<title>" --why "<a paragraph>"`. A proposal stays out of the task list, so it doesn't look like work in progress. The lead raises an open one at intake when it touches the task's area, and `crew promote` turns one into a draft task.
 
 | status | meaning | set by |
 |---|---|---|
@@ -159,7 +159,7 @@ Each run, the gardener reads every open proposal, from any source, against the c
 
 An accepted proposal with a `task` stays with that task: `crew set` won't change or clear its `task`, or move it out of `accepted`, and says to raise it with the lead. That guards against mistakes, not deliberate edits: `crew` can't tell a lead from a worker, so it isn't a lock. When the link is wrong, the lead fixes it on purpose by editing the proposal's front matter by hand. A proposal with no `task` takes any status.
 
-A proposal from the misses agent may target a file outside the project: your `~/.claude/CLAUDE.md`, or crew's review rubric (`.claude/skills/pr-review/rubric.md` in crew's repo). Its Proposal section then starts `Target: <file>. A change for you to make, not a task in this project.` You make the change by hand, and the lead sets the proposal `accepted`.
+A proposal from the misses agent may target a file outside the project: your `~/.claude/CLAUDE.md`, crew's review rubric (`.claude/skills/pr-review/rubric.md` in crew's repo) or its worker instructions (`agents/implementer.md`). Its Proposal section then starts `Target: <file>. A change for you to make, not a task in this project.` You make the change by hand, and the lead sets the proposal `accepted`.
 
 ## Review eval
 

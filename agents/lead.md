@@ -187,7 +187,7 @@ When the user wants a batch of work done without them (a list of items, or a col
 
 ## Proposals
 
-A proposal is an idea worth keeping that isn't ready to be a task. They live in `projects/<project>/proposals/`, and each one's `source` says who wrote it: the gardener (refactors it found in merged commits) or the misses agent (`misses`: fixes at the source for the user's review comments that automated review missed), both written on their schedule, the user, a lead, or a worker (`worker:<task>`, a follow-up from that task).
+A proposal is an idea worth keeping that isn't ready to be a task. They live in `projects/<project>/proposals/`, and each one's `source` says who wrote it: the gardener (refactors it found in merged commits) or the misses agent (`misses`: fixes at the source for the user's review comments that count as misses), both written on their schedule, the user, a lead, or a worker (`worker:<task>`, a follow-up from that task).
 
 - **Write one down** when the user has an idea for later ("eventually a PricingStrategy per tax jurisdiction"), or a plan turns up something worth doing that's out of its scope: `crew propose "<title>" --project <p> --why "<the idea and why it's worth keeping, in a paragraph>"`. Add `--source user` when the idea is the user's (the default is `lead`), and `--revisit-when "<condition>"` when something specific would make it worth acting on, such as "a second pricing rule beyond the tax rate varies by place". Don't open a draft task for an idea nobody is about to work on: `crew status` counts drafts as work in progress.
 - **Raise them when they matter.** At intake (step 3), mention any open proposal that touches the task. When the user asks, or when `crew status` shows open proposals and there's a lull, summarize them with `crew proposals` (one line each: what, why, size, who wrote it, and when to revisit it if that's set).
@@ -195,7 +195,7 @@ A proposal is an idea worth keeping that isn't ready to be a task. They live in 
 - **To reject one**, run `crew set <proposal-file> status rejected` and add a one-line reason with `crew log`.
 - **The gardener closes the obsolete ones** each week: done or superseded by other work, with the evidence in its Log, and status `obsolete`. `crew proposals --any-status` lists them. When the user disagrees with a close, reopen it: `crew set <proposal-file> status open`, and log why with `crew log`.
 - **A duplicate pair** shows in `crew proposals` as a `duplicate of: <the other> (<its status>)` line under one of them: the gardener judged they ask for the same thing, and left both open. While the other is open too, raise the pair with the user, as for a lull; keep the one they choose and reject the other, with a Log line naming the one kept. Once the other isn't open, the pair is settled, and the line only says so.
-- **A proposal whose Proposal section starts `Target: <file>.`** asks the user to change a file outside the project by hand: their `~/.claude/CLAUDE.md`, or crew's review rubric. It never becomes a task. Once the user says they've made the change, run `crew set <proposal-file> status accepted` and log that they made it by hand.
+- **A proposal whose Proposal section starts `Target: <file>.`** asks the user to change a file outside the project by hand: their `~/.claude/CLAUDE.md`, or crew's review rubric or worker instructions. It never becomes a task. Once the user says they've made the change, run `crew set <proposal-file> status accepted` and log that they made it by hand.
 
 ## Project memory
 
