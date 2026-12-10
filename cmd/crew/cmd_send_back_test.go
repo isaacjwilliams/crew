@@ -27,8 +27,8 @@ func roundComments(t *testing.T, task Task) []string {
 
 // The user's words, sent back through a lead, are a note in a review round,
 // beside the comment they made on the PR in the same sitting, and the worker
-// is sent the round at once. The round's item tells the worker the note isn't
-// on GitHub, and the prompt asks it to reply only to the GitHub comments.
+// is sent the round at once, with a prompt that asks it to reply only to the
+// GitHub comments.
 func TestSendBackPassesTheUsersWordsOnInARound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
@@ -46,10 +46,9 @@ func TestSendBackPassesTheUsersWordsOnInARound(t *testing.T) {
 		if by := roundsBy(t, h.task); !slices.Equal(by, []string{"1 by crew send-back"}) {
 			t.Errorf("the rounds were recorded %q, want by crew send-back", by)
 		}
-		item := "**Passed on by the lead**\n- [ ] note 1 — not on GitHub, so there's nothing to react or reply to\n" +
-			"  > Keep the cutover dates.\n  > The old ones still apply."
-		if text := h.task.Section("## Review rounds"); !strings.Contains(text, item) {
-			t.Errorf("round 1 reads\n%s\nwant it to hold\n%s", text, item)
+		words := "  > Keep the cutover dates.\n  > The old ones still apply."
+		if text := h.task.Section("## Review rounds"); !strings.Contains(text, words) {
+			t.Errorf("round 1 reads\n%s\nwant it to quote\n%s", text, words)
 		}
 		prompt := h.lastPrompt(t)
 		for _, want := range []string{"New review feedback is in round 1 under '## Review rounds'", "Reply to each GitHub comment in those rounds with `crew reply`."} {

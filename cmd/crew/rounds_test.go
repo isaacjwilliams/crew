@@ -48,6 +48,28 @@ func recordsMatchTheText(t *testing.T, task Task) {
 	}
 }
 
+// A round's text sets the user's words a lead passed on apart from their
+// comments on the PR: under a heading of their own, as a note that has no
+// link and nothing on GitHub to react or reply to. The note's item names it
+// "note 1".
+func TestARoundsTextSetsTheLeadsNotesApart(t *testing.T) {
+	round := Round{Number: 1, PR: "7", Comments: []UserComment{
+		{Kind: convoComment, ID: "100", URL: "u100", Text: "Rename `f`."},
+		{Kind: leadNote, ID: "1", Text: "Keep the cutover dates.\nThe old ones still apply."},
+	}}
+	at := time.Date(2026, 12, 10, 9, 15, 0, 0, time.Local)
+	want := "### Round 1 — 2026-12-10 09:15 (PR #7)\n\n" +
+		"**Conversation comments**\n- [ ] comment 100 — [link](u100)\n  > Rename `f`.\n\n" +
+		"**Passed on by the lead**\n- [ ] note 1 — not on GitHub, so there's nothing to react or reply to\n" +
+		"  > Keep the cutover dates.\n  > The old ones still apply.\n\n"
+	if got := round.text(at); got != want {
+		t.Errorf("the round reads\n%s\nwant\n%s", got, want)
+	}
+	if got := round.Comments[1].name(); got != "note 1" {
+		t.Errorf("the note's item is named %q, want note 1", got)
+	}
+}
+
 // A review round's record comes first, then its text, its count and its Log
 // line in one write. When a write fails, or the run stops between them, the
 // next finishRounds writes what's missing, so the task ends up with the round
