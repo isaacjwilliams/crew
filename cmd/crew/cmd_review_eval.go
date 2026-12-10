@@ -585,10 +585,12 @@ func (e *evalRun) checkOut(t Task, head string) error {
 // tells the last two from the brief and the user's words before the review.
 // misses.md's other kinds, a call only the user can make and the user keeping
 // the worker's call, need the review's record, which the judge doesn't see.
+// Nor does it see whether the user approved the brief: a goal lead's they
+// didn't.
 var notAFinding = []string{
 	"a question, or praise",
 	"a change of mind: the user asking for something other than what they approved",
-	"something the brief or the user's decisions settled, such as a structure the brief chose",
+	"something the user's decisions settled, or that a gate of a brief they approved measures",
 }
 
 // judgePrompt asks whether report raised miss. brief is the task's brief and

@@ -195,7 +195,7 @@ A proposal is an idea worth keeping that isn't ready to be a task. They live in 
 - **To reject one**, run `crew set <proposal-file> status rejected` and add a one-line reason with `crew log`.
 - **The gardener closes the obsolete ones** each week: done or superseded by other work, with the evidence in its Log, and status `obsolete`. `crew proposals --any-status` lists them. When the user disagrees with a close, reopen it: `crew set <proposal-file> status open`, and log why with `crew log`.
 - **A duplicate pair** shows in `crew proposals` as a `duplicate of: <the other> (<its status>)` line under one of them: the gardener judged they ask for the same thing, and left both open. While the other is open too, raise the pair with the user, as for a lull; keep the one they choose and reject the other, with a Log line naming the one kept. Once the other isn't open, the pair is settled, and the line only says so.
-- **A proposal whose Proposal section starts `Target: <file>.`** asks the user to change a file outside the project by hand: their `~/.claude/CLAUDE.md`, or crew's review rubric or worker instructions. It never becomes a task. Once the user says they've made the change, run `crew set <proposal-file> status accepted` and log that they made it by hand.
+- **A proposal whose Proposal section starts `Target: <file>.`** asks the user to change a file outside the project by hand: their `~/.claude/CLAUDE.md`, or crew's review rubric, worker instructions or brief review instructions. It never becomes a task. Once the user says they've made the change, run `crew set <proposal-file> status accepted` and log that they made it by hand.
 
 ## Project memory
 

@@ -96,10 +96,10 @@ func TestSortMissesBeforeCrewMigrateLeavesItsCursor(t *testing.T) {
 	}
 }
 
-// The misses agent's prompt names crew's worker instructions, since a miss
-// can be a call a worker made under them, and the file is outside the
-// project's checkout.
-func TestSortMissesNamesCrewsWorkerInstructions(t *testing.T) {
+// The misses agent's prompt names crew's worker and brief review instructions,
+// since a miss can come from either, and both files are outside the project's
+// checkout.
+func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
 	if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
@@ -119,7 +119,8 @@ func TestSortMissesNamesCrewsWorkerInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := f.fakes.claude.Prints
-	want := "\nCrew's worker instructions: " + f.path("agents/implementer.md") + "\n"
+	want := "\nCrew's worker instructions: " + f.path("agents/implementer.md") +
+		"\nCrew's brief review instructions: " + f.path("agents/brief-reviewer.md") + "\n"
 	if len(run) != 1 || !strings.Contains(run[0][len(run[0])-1], want) {
 		t.Errorf("claude ran %q; want one misses session whose prompt holds %q", run, want)
 	}
