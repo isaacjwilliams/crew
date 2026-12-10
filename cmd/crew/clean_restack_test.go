@@ -407,14 +407,15 @@ func TestNoCrewCommandWaitsOnTheWorkerARestackCloses(t *testing.T) {
 }
 
 // crew restack checks again once the worker's process has closed: a worker
-// resumed meanwhile would work beside the rebase, and a task set back to its
-// worker is no longer the restack's. Either way crew leaves the worker and the
-// branch alone, and sends no rebase.
+// resumed meanwhile would work beside the rebase, whether the task records its
+// new job or not, and a task set back to its worker is no longer the
+// restack's. Either way crew leaves the worker and the branch alone, and sends
+// no rebase.
 func TestRestackChecksAgainOnceTheWorkersProcessCloses(t *testing.T) {
 	for _, c := range []struct {
 		name      string
 		meanwhile func(t *testing.T, f testCrew, task Task)
-		refused   string
+		refused   string // <onto> stands for the parent's commit the restack was onto
 	}{
 		{"its worker resumed", func(t *testing.T, f testCrew, task Task) {
 			// As a resume from agent view would: a new job of the same session.
@@ -425,6 +426,12 @@ func TestRestackChecksAgainOnceTheWorkersProcessCloses(t *testing.T) {
 				t.Error(err)
 			}
 		}, "worker w2 is busy (working). crew tick restacks 001-task once it's free"},
+		{"its worker resumed outside crew", func(t *testing.T, f testCrew, task Task) {
+			// From agent view say: the task still records the closed job.
+			f.fakes.change(func() {
+				f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "w2", State: "working", Status: "busy", SessionID: "w1-session", Open: true})
+			})
+		}, "001-task's restack onto <onto> changed since crew worked it out; not sending it, and crew tick works it out again"},
 		{"set back to its worker", func(t *testing.T, f testCrew, task Task) {
 			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
 				t.Error(err)
@@ -434,7 +441,7 @@ func TestRestackChecksAgainOnceTheWorkersProcessCloses(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			f.workers("done", true)
-			parentMoves[0].move(t, f)
+			onto, _ := parentMoves[0].move(t, f)
 			f.whileRuns([]string{"claude", "stop", "w1"}, func() {
 				other := f.another()
 				defer other.unlock()
@@ -446,8 +453,9 @@ func TestRestackChecksAgainOnceTheWorkersProcessCloses(t *testing.T) {
 			})
 			before := f.branchState(t)
 
-			if err := f.restack(); err == nil || err.Error() != c.refused {
-				t.Errorf("restack = %v, want %q", err, c.refused)
+			err := f.restack()
+			if want := strings.ReplaceAll(c.refused, "<onto>", onto[:12]); err == nil || err.Error() != want {
+				t.Errorf("restack = %v, want %q", err, want)
 			}
 			if after := f.branchState(t); after != before {
 				t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
