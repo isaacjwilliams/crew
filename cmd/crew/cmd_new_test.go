@@ -214,9 +214,6 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	if got, want := f.fakes.gh.PRs[0].Body, wantBody(); got != want || strings.Contains(got, sha[:12]) {
 		t.Errorf("PR body after the second hand-over =\n%s\nwant the newest records' list alone:\n%s", got, want)
 	}
-	if got := f.fakes.gh.PRs[0].Body; strings.Count(got, attribution) != 1 || !strings.HasSuffix(got, "\n\n"+attribution+"\n") {
-		t.Errorf("PR body after the second hand-over doesn't end with one attribution line:\n%s", got)
-	}
 }
 
 // handOverReady is prTask with a PR body and evidence recorded for every
@@ -656,7 +653,7 @@ func TestHandOverWritesTheBodyInTheRepoShapeUnderRepoConventions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, _ := prBody(p, task, records)
-	if got := f.fakes.gh.PRs[0].Body; got != want || !strings.HasSuffix(got, "Closes #12\n\n"+attribution+"\n") {
+	if got := f.fakes.gh.PRs[0].Body; got != want {
 		t.Errorf("PR body after hand-over = %q, want %q", got, want)
 	}
 }

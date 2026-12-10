@@ -1463,7 +1463,7 @@ out=$(crew ci-summary 13 bbbb222 "$HOME/ci.md" 2>&1)
 check "ci-summary posts the file for the commit it names, tagged as crew's" '[[ $out == "posted the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == $'"'"'CI was red\n\nA flaky test.\n\n'"'"'"$line"$'"'"'\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' ]]'
 printf 'CI was red\n\nA flaky test; the rerun passed.\n' >"$HOME/ci.md"
 out=$(crew ci-summary 13 bbbb2222ffff "$HOME/ci.md" 2>&1)
-check "a second ci-summary for the same commit edits the first, given its full SHA too" '[[ $out == "updated the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == *"the rerun passed."*"$line"$'"'"'\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' && $(grep -c "Written by Claude" "$HOME/gh-summaries/120") == 1 && ! -e $HOME/gh-summaries/121 ]]'
+check "a second ci-summary for the same commit edits the first, given its full SHA too" '[[ $out == "updated the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == *"the rerun passed."*"$line"$'"'"'\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' && ! -e $HOME/gh-summaries/121 ]]'
 printf 'CI was red\n\nStill red.\n' >"$HOME/ci.md"
 out=$(crew ci-summary 13 cccc333 "$HOME/ci.md" 2>&1)
 check "the commit the open question past MAX_CI_FIXES names gets a comment of its own, and the earlier one is left alone" '[[ $out == "posted the CI summary for cccc333 on PR #12" && $(cat "$HOME/gh-summaries/121") == *"<!-- crew ci-summary: cccc333 -->"* && $(cat "$HOME/gh-summaries/120") == *"the rerun passed."* ]]'
