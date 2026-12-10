@@ -216,7 +216,7 @@ func (p *Project) worktreeLog(t Task) string {
 func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
 	held, err := flock(c.path(".crew-worktree-"+p.Name+"-"+t.ID()+".lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {
-		return nil, notYet("another crew command is working in %s's worktree; try again once it's done", t.ID())
+		return nil, notYet("another crew command is working in %s's worktree; this one can run once it's done", t.ID())
 	}
 	return held, err
 }
