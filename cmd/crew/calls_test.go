@@ -212,16 +212,16 @@ func psOf(pids []int) string {
 }
 
 func TestGitLimitOfGoesByTheSubcommand(t *testing.T) {
-	for args, want := range map[string]limit{
-		"git -C /repo clone --quiet url dir":   gitCloneLimit,
-		"git -C /repo fetch --quiet origin":    gitReadLimit,
-		"git -c a=b pull -q --ff-only":         gitReadLimit,
-		"git ls-remote origin refs/heads/main": gitReadLimit,
-		"git -C /repo push -q origin HEAD":     gitLimit,
-		"git -C /repo worktree add wt branch":  gitLimit,
+	for subcommand, want := range map[string]limit{
+		"clone":     gitCloneLimit,
+		"fetch":     gitReadLimit,
+		"pull":      gitReadLimit,
+		"ls-remote": gitReadLimit,
+		"push":      gitLimit,
+		"worktree":  gitLimit,
 	} {
-		if got := gitLimitOf(strings.Fields(args)); got != want {
-			t.Errorf("gitLimitOf(%s) = %s, want %s", args, got, want)
+		if got := gitLimitOf(subcommand); got != want {
+			t.Errorf("gitLimitOf(%s) = %s, want %s", subcommand, got, want)
 		}
 	}
 }

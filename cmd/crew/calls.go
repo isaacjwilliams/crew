@@ -85,20 +85,14 @@ var (
 	tickLimit = limit{after: 30 * time.Minute, leaveChildren: true, grace: 2 * stopGrace}
 )
 
-// gitLimitOf is the limit of the git call args, by its subcommand: a clone, a
-// read of a remote, or any other.
-func gitLimitOf(args []string) limit {
-	for i := 1; i < len(args); i++ {
-		switch args[i] {
-		case "-C", "-c":
-			i++
-		case "clone":
-			return gitCloneLimit
-		case "fetch", "pull", "ls-remote":
-			return gitReadLimit
-		default:
-			return gitLimit
-		}
+// gitLimitOf is the limit of a git call by its subcommand: a clone, a read of
+// a remote, or any other.
+func gitLimitOf(subcommand string) limit {
+	switch subcommand {
+	case "clone":
+		return gitCloneLimit
+	case "fetch", "pull", "ls-remote":
+		return gitReadLimit
 	}
 	return gitLimit
 }
@@ -258,12 +252,13 @@ func (c *call) wait() error {
 	c.timer.Stop()
 	calls.Lock()
 	delete(calls.inFlight, c)
+	ending := calls.ending
 	calls.Unlock()
 	c.mu.Lock()
 	c.exited = true
 	timedOut := c.timedOut
 	c.mu.Unlock()
-	if ending() {
+	if ending {
 		select {} // crew ends before its caller acts on the stop
 	}
 	if timedOut {
@@ -322,12 +317,6 @@ var calls = struct {
 	// ending: crew is stopping its calls before it ends (endCalls).
 	ending bool
 }{inFlight: map[*call]bool{}}
-
-func ending() bool {
-	calls.Lock()
-	defer calls.Unlock()
-	return calls.ending
-}
 
 // endCalls stops every call in flight, each by its rules, for crew to end: it
 // returns once they've all been stopped, and they never return to their

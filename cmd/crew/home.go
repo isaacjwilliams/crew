@@ -316,7 +316,7 @@ func exists(p string) bool {
 // git runs git in dir and returns its output without trailing newlines.
 func git(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	out, err := outputWithin(cmd, gitLimitOf(cmd.Args))
+	out, err := outputWithin(cmd, gitLimitOf(args[0]))
 	return strings.TrimRight(string(out), "\n"), err
 }
 
@@ -344,14 +344,14 @@ func ownRepo(dir string) error {
 // gitOK runs git in dir, quietly, and reports whether it succeeded.
 func gitOK(dir string, args ...string) bool {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	return runWithin(cmd, gitLimitOf(cmd.Args)) == nil
+	return runWithin(cmd, gitLimitOf(args[0])) == nil
 }
 
 // gitRun runs git in dir with its output going to crew's own.
 func gitRun(dir string, args ...string) error {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return runWithin(cmd, gitLimitOf(cmd.Args))
+	return runWithin(cmd, gitLimitOf(args[0]))
 }
 
 // say and note are what crew install and the host commands report progress with.

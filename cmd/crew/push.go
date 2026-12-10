@@ -202,5 +202,5 @@ func cmdPush(c *Crew, args []string) error {
 func gitTo(w io.Writer, dir string, args ...string) bool {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Stdout, cmd.Stderr = w, w
-	return runWithin(cmd, gitLimitOf(cmd.Args)) == nil
+	return runWithin(cmd, gitLimitOf(args[0])) == nil
 }
