@@ -83,13 +83,28 @@ func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing
 	f.wantSessions(t, "on the 11th tick", 1)
 }
 
-// sessionGetsTheRefusedRestack runs the ticks that send refusedOnEveryPush's
-// restack to a session.
-func (f testCrew) sessionGetsTheRefusedRestack(t *testing.T) {
+// countTicksUpTo brings the count of ticks that task's refused push has held
+// its restack up from 0 to n. The push refused first isn't one of them. It runs
+// only crew restack --tick, which is how a tick counts, and skips the rest of
+// the tick, the push it would try again included.
+func (f testCrew) countTicksUpTo(t *testing.T, task Task, n int) {
 	t.Helper()
-	for range refusedPushTicks {
-		f.tick(t)
+	for range n {
+		if err := f.restackTick(); err != nil {
+			t.Fatalf("counting a refused tick: %v", err)
+		}
 	}
+	if run, _ := refusedRestack(task, f.repo); run.ticks != n {
+		t.Fatalf("crew counted %d refused ticks, want %d", run.ticks, n)
+	}
+}
+
+// sessionGetsTheRefusedRestack has the 10th tick send refusedOnEveryPush's
+// restack to a session.
+func (f testCrew) sessionGetsTheRefusedRestack(t *testing.T, task Task) {
+	t.Helper()
+	f.countTicksUpTo(t, task, refusedPushTicks-1)
+	f.tick(t)
 	f.wantSessions(t, "on the 10th tick", 1)
 }
 
@@ -117,7 +132,7 @@ func (f testCrew) sessionPushes(t *testing.T, task Task) {
 func TestCrewStatusSaysARestackIsStuckUntilAPushGoesThrough(t *testing.T) {
 	f, task := refusedOnEveryPush(t)
 	f.wantNote(t, task, "after the first refusal", stuck, "")
-	f.sessionGetsTheRefusedRestack(t)
+	f.sessionGetsTheRefusedRestack(t, task)
 	f.wantNote(t, task, "after the session started", stuck, "")
 	f.sessionPushes(t, task)
 	parentMoves[0].move(t, f)
@@ -129,13 +144,12 @@ func TestCrewStatusSaysARestackIsStuckUntilAPushGoesThrough(t *testing.T) {
 // count of 10 ticks.
 func TestASessionsPushStartsAFreshCountOfRefusedTicks(t *testing.T) {
 	f, task := refusedOnEveryPush(t)
-	f.sessionGetsTheRefusedRestack(t)
+	f.sessionGetsTheRefusedRestack(t, task)
 	f.sessionPushes(t, task)
 	parentMoves[0].move(t, f)
 	gitHook(t, f.repo, "pre-push", "echo 'pre-push: the build is broken' >&2; exit 1")
-	for range refusedPushTicks {
-		f.tick(t)
-	}
+	f.tick(t) // its push is refused, which starts a fresh count
+	f.countTicksUpTo(t, task, refusedPushTicks-1)
 	f.wantSessions(t, "by the 9th tick after a refusal that followed the session's push", 1)
 	f.tick(t)
 	f.wantSessions(t, "on the 10th tick after it", 2)
@@ -160,10 +174,8 @@ func TestARefusedPushsTicksCountOnWhenTheParentMoves(t *testing.T) {
 // A worker busy on the 10th tick gets the session on the next tick that
 // finds it free.
 func TestARefusedPushsSessionWaitsForABusyWorker(t *testing.T) {
-	f, _ := refusedOnEveryPush(t)
-	for range 9 {
-		f.tick(t)
-	}
+	f, task := refusedOnEveryPush(t)
+	f.countTicksUpTo(t, task, refusedPushTicks-1)
 	f.workers("working", true)
 	for range 5 {
 		f.tick(t)
@@ -225,13 +237,9 @@ func TestARefusedPushStartsNoSessionForWhatChangedDuringThePush(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, task := refusedOnEveryPush(t)
-			for range 9 {
-				f.tick(t)
-			}
-			if err := cmdRestack(f.Crew, []string{testTask, "--tick"}); err != nil {
-				t.Fatalf("counting the 10th tick: %v", err)
-			}
-			f.unlock()
+			// The 10th tick is counted too, so the restack below is the one
+			// that would send the session.
+			f.countTicksUpTo(t, task, refusedPushTicks)
 			hold, started, release := shellHold(t, "crew never pushed")
 			gitHook(t, f.repo, "pre-push", hold+"; echo 'pre-push: the build is broken' >&2; exit 1")
 			restacked := f.restackInBackground()
@@ -259,9 +267,7 @@ func TestARefusedPushStartsNoSessionForWhatChangedDuringThePush(t *testing.T) {
 // takes it on the 10th tick, crew makes the restack itself.
 func TestARefusedPushThatGoesThroughOnTheTenthTickNeedsNoSession(t *testing.T) {
 	f, task := refusedOnEveryPush(t)
-	for range 9 {
-		f.tick(t)
-	}
+	f.countTicksUpTo(t, task, refusedPushTicks-1)
 	gitHook(t, f.repo, "pre-push", "exit 0")
 	f.tick(t)
 	f.wantSessions(t, "on the 10th tick", 0)
