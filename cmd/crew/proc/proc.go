@@ -78,8 +78,9 @@ type machine struct {
 	alive  func(pids []int) []int
 }
 
-// held is processes, each held by its number, that a signal sent through it
-// reaches.
+// held is processes held so that a signal sent through it reaches only them,
+// where the system allows: on Linux, not a process that has since taken one's
+// number.
 type held interface {
 	signal(pids []int, sig syscall.Signal) // to those of pids it holds
 	release()
