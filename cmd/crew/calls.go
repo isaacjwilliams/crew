@@ -6,20 +6,26 @@ package main
 // caller then gets an error, timedOut, and goes on as it does when that call
 // fails.
 //
-// A call is stopped by its process tree, found from the process table: TERM to
-// the call and what it started, then KILL to what's left after a grace. It
-// isn't given a process group of its own, so Ctrl-C, SIGHUP and a terminal
-// prompt (an ssh passphrase) reach it as they reach crew.
+// A call runs in a group of its own (proc.Group.Contain): a systemd scope on
+// Linux, which holds every process the call starts, and on a Mac the marker
+// those processes inherit. At its limit the group is ended: TERM, then KILL
+// after a grace. The call keeps crew's terminal and process group, so Ctrl-C,
+// SIGHUP and a terminal prompt (an ssh passphrase) reach it as they reach crew.
+//
+// Where groups can't be made (no user systemd, as on a CI runner), a call runs
+// in no group, and a stop reaches the call alone.
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
@@ -86,14 +92,14 @@ func quietStops() (restore func()) {
 	return func() { quietReports.Add(-1) }
 }
 
-// stopped says crew stopped the call args, and why, unless the reports are
-// quiet, and returns err for the call to give its caller. Most callers of git
-// drop its error, so this is where a person learns which call it was.
-func stopped(args []string, why string, err error) error {
+// stopped says crew stopped the call args at its limit l, unless the reports
+// are quiet, and returns timedOut for the call to give its caller. Most callers
+// of git drop its error, so this is where a person learns which call it was.
+func stopped(args []string, l limit) error {
 	if quietReports.Load() == 0 {
-		warn("stopped %s: %s", callName(args), why)
+		warn("stopped %s: it ran past its %s limit", callName(args), l)
 	}
-	return err
+	return timedOut{l}
 }
 
 // callName is a call as a person needs it: the tool and its first words, on
@@ -115,80 +121,66 @@ func callName(args []string) string {
 }
 
 // runWithin runs cmd with limit l, as exec.Cmd.Run does. Past its limit, cmd
-// is stopped with what it started (stopTree), and gives timedOut. A call that
-// succeeded gives no error even when something it started still held its
-// output (exec.ErrWaitDelay).
+// is stopped with what it started, and gives timedOut. A call that succeeded
+// gives no error even when something it started still held its output
+// (exec.ErrWaitDelay).
 func runWithin(cmd *exec.Cmd, l limit) error {
 	if cmd.WaitDelay == 0 {
 		// How long Wait waits for the output of what cmd started, once cmd
 		// has exited.
 		cmd.WaitDelay = stopGrace
 	}
+	args := cmd.Args // Contain changes them on Linux
+	group := proc.Group{Name: "crew-limit-" + rand.Text()}
+	contained := checkGroups() == nil
+	if contained {
+		group.Contain(cmd)
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	// mu is held through a stop. Once cmd has exited, no stop starts: Wait
-	// reaps it, and from then on its pid may be another process's.
-	pid := cmd.Process.Pid
-	var mu sync.Mutex
-	exited, late := false, false
+	var late atomic.Bool
+	waited, stopping := make(chan struct{}), make(chan struct{})
 	timer := time.AfterFunc(time.Duration(l), func() {
-		mu.Lock()
-		defer mu.Unlock()
-		if !exited {
-			late = stopTree(pid)
+		defer close(stopping)
+		late.Store(true)
+		if contained {
+			if _, err := group.End(stopGrace); err == nil {
+				return
+			}
 		}
+		stopAlone(cmd.Process, waited)
 	})
-	defer timer.Stop()
-	// awaitExit sees cmd exit before Wait reaps it. Wait may then wait a while
-	// longer, for what cmd started to let go of its output.
-	watch := awaitExit(pid)
-	mu.Lock() // so a stop under way finishes first
-	exited = true
-	if watch != nil && !late {
-		// With no watch, nothing would keep a stop from coming after Wait
-		// reaped cmd, when its pid may be another process's. So cmd is
-		// stopped now, while its pid is its own, and fails even if it had
-		// exited.
-		stopTree(pid)
-	}
-	mu.Unlock()
 	err := cmd.Wait()
+	// Only a stop that began while cmd ran is what ended it.
+	stoppedIt := late.Load()
+	close(waited)
+	if !timer.Stop() {
+		<-stopping
+	}
 	switch {
-	case late:
-		return stopped(cmd.Args, "it ran past its "+l.String()+" limit", timedOut{l})
-	case watch != nil:
-		unwatched := fmt.Errorf("crew couldn't watch for it to exit: %w", watch)
-		return stopped(cmd.Args, unwatched.Error(), unwatched)
 	case errors.Is(err, exec.ErrWaitDelay):
 		return nil
+	case stoppedIt && err != nil:
+		return stopped(args, l)
 	}
 	return err
 }
 
-// awaitExit is proc.AwaitExit. Tests stand in for the system failing it.
-var awaitExit = proc.AwaitExit
+// checkGroups is proc.CheckGroups. Tests stand in for a machine where groups
+// can't be made.
+var checkGroups = proc.CheckGroups
 
-// stopTree ends pid and what it started: TERM, then KILL after stopGrace to
-// what's still there and what that started meanwhile. It reports whether pid
-// still ran: one that has exited, and waits to be reaped, isn't stopped.
-func stopTree(pid int) bool {
-	// Listed before TERM, while each still has the parent that started it.
-	// When the listing fails, the call itself is still stopped.
-	pids, err := proc.Tree(pid)
-	if err != nil {
-		pids = []int{pid}
+// stopAlone stops a call in no group: TERM, then KILL if it hasn't exited
+// after stopGrace. waited closes once Wait has seen it exit. Go's own handle
+// on the process never signals another process that took its number.
+func stopAlone(p *os.Process, waited <-chan struct{}) {
+	p.Signal(syscall.SIGTERM)
+	select {
+	case <-waited:
+	case <-time.After(stopGrace):
+		p.Kill()
 	}
-	if len(pids) == 0 {
-		return false
-	}
-	left := proc.Term(pids, stopGrace)
-	// A hook's TERM handler, say, may have started more.
-	if more, err := proc.Tree(left...); err == nil {
-		left = more
-	}
-	proc.Kill(left)
-	return true
 }
 
 // outputWithin is cmd's stdout, as exec.Cmd.Output gives it, run with limit l.

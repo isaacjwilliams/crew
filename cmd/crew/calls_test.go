@@ -16,15 +16,17 @@ import (
 )
 
 // A call past its limit is stopped with what it started: here a git commit
-// whose hook starts a sleep of its own.
+// whose hook leaves a sleep behind, its parent gone, as a daemon would.
 func TestACallPastItsLimitIsStoppedWithWhatItStarted(t *testing.T) {
+	requireCallGroups(t)
 	repo := t.TempDir()
 	gitOut(t, repo, "init", "-q")
 	hooks := filepath.Join(repo, "hooks")
-	pidsFile := filepath.Join(t.TempDir(), "pids")
-	writeScript(t, filepath.Join(hooks, "pre-commit"), `sleep 600 &
-echo $PPID $$ $! > `+pidsFile+`
-wait`)
+	dir := t.TempDir()
+	pidsFile, sleepFile := filepath.Join(dir, "pids"), filepath.Join(dir, "sleep")
+	writeScript(t, filepath.Join(hooks, "pre-commit"), `(sleep 600 & echo $! > `+sleepFile+`)
+echo $PPID $$ $(cat `+sleepFile+`) > `+pidsFile+`
+exec sleep 600`)
 	terminal := watchTerminal(t)
 
 	cmd := exec.Command("git", "-C", repo, "-c", "core.hooksPath="+hooks,
@@ -32,7 +34,7 @@ wait`)
 	started := time.Now()
 	ran := make(chan error)
 	go func() { ran <- runWithin(cmd, limit(time.Second)) }()
-	pids := waitForPids(t, pidsFile) // git, its hook, the hook's sleep
+	pids := waitForPids(t, pidsFile) // git, its hook, the sleep it left
 	t.Logf("running, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(pids))
 	err := <-ran
 	took := time.Since(started)
@@ -44,7 +46,7 @@ wait`)
 	}
 	for _, pid := range pids {
 		if processRuns(pid) {
-			t.Errorf("process %d (of git, its hook, the hook's sleep) still runs", pid)
+			t.Errorf("process %d (of git, its hook, the sleep it left) still runs", pid)
 		}
 	}
 	if took > 3*time.Second {
@@ -58,6 +60,7 @@ wait`)
 // What a stopped call starts as it's stopped, from a TERM handler say, is
 // stopped too, when what started it outlasts the grace.
 func TestWhatAStoppedCallStartsAfterTERMIsStoppedToo(t *testing.T) {
+	requireCallGroups(t)
 	was := stopGrace
 	stopGrace = 500 * time.Millisecond
 	t.Cleanup(func() { stopGrace = was })
@@ -84,6 +87,7 @@ wait`)
 // A fetch from a remote that never answers is stopped with the helper git
 // started to read the remote.
 func TestAFetchPastItsLimitIsStoppedWithItsRemoteHelper(t *testing.T) {
+	requireCallGroups(t)
 	repo := t.TempDir()
 	gitOut(t, repo, "init", "-q")
 	url := "http://" + silentServer(t) + "/r.git"
@@ -112,8 +116,8 @@ func TestOutputWithinKeepsAFailuresStderr(t *testing.T) {
 	}
 }
 
-// A call that succeeded succeeds, though what it started still holds its
-// output once it has exited: past its limit too, while Wait waits for that
+// A call that succeeded succeeds, and crew says nothing, though what it
+// started still holds its output past its limit, while Wait waits for that
 // output.
 func TestACallThatSucceededSucceedsWhileWhatItStartedHoldsItsOutput(t *testing.T) {
 	pidsFile := filepath.Join(t.TempDir(), "pids")
@@ -131,42 +135,37 @@ func TestACallThatSucceededSucceedsWhileWhatItStartedHoldsItsOutput(t *testing.T
 	if said := terminal(); said != "" {
 		t.Errorf("crew said %q, want nothing", said)
 	}
-	if pids, err := readPids(pidsFile); err != nil || !processRuns(pids[0]) {
-		t.Errorf("the call's sleep was stopped, want it left: the call had exited")
+}
+
+// Where groups can't be made, a call past its limit is stopped alone: TERM,
+// then KILL once the grace has passed, here to a call that ignores TERM.
+func TestACallInNoGroupIsStoppedAlone(t *testing.T) {
+	was := checkGroups
+	checkGroups = func() error { return errors.New("no user systemd") }
+	t.Cleanup(func() { checkGroups = was })
+	grace := stopGrace
+	stopGrace = 300 * time.Millisecond
+	t.Cleanup(func() { stopGrace = grace })
+	t.Cleanup(quietStops())
+
+	started := time.Now()
+	err := runWithin(exec.Command("sh", "-c", `trap '' TERM; exec sleep 600`), limit(300*time.Millisecond))
+	took := time.Since(started)
+
+	if !errors.As(err, new(timedOut)) {
+		t.Errorf("the call gave %v, want it timed out", err)
+	}
+	if took < 600*time.Millisecond || took > 3*time.Second {
+		t.Errorf("the call took %s to stop, want its limit and the grace, 600ms", took)
 	}
 }
 
-// A call crew can't watch for its exit is stopped at once, with what it
-// started, and crew says so: a stop at its limit might come after its pid was
-// another's.
-func TestACallCrewCantWatchIsStoppedAtOnce(t *testing.T) {
-	started := make(chan struct{})
-	was := awaitExit
-	awaitExit = func(int) error { <-started; return syscall.EMFILE } // as kqueue may, out of files
-	t.Cleanup(func() { awaitExit = was })
-	pidsFile := filepath.Join(t.TempDir(), "pids")
-	cmd := exec.Command("sh", "-c", "sleep 600 & echo $! > "+pidsFile+"; wait")
-	terminal := watchTerminal(t)
-
-	ran := make(chan error, 1)
-	go func() { ran <- runWithin(cmd, limit(time.Hour)) }()
-	pids := waitForPids(t, pidsFile)
-	t.Cleanup(func() { syscall.Kill(pids[0], syscall.SIGKILL) })
-	close(started)
-
-	select {
-	case err := <-ran:
-		if !errors.Is(err, syscall.EMFILE) || errors.As(err, new(timedOut)) {
-			t.Errorf("the call gave %v, want an error saying crew couldn't watch it", err)
-		}
-		if processRuns(pids[0]) {
-			t.Errorf("the call's sleep still runs")
-		}
-		if said, want := terminal(), "crew: stopped "+callName(cmd.Args)+": crew couldn't watch for it to exit: too many open files\n"; said != want {
-			t.Errorf("crew said %q, want %q", said, want)
-		}
-	case <-time.After(10 * time.Second):
-		t.Errorf("the call still runs, want it stopped at once")
+// requireCallGroups skips a test of what a call starts where calls can't run
+// in groups, as on a CI runner with no user session.
+func requireCallGroups(t *testing.T) {
+	t.Helper()
+	if err := checkGroups(); err != nil {
+		t.Skip(err)
 	}
 }
 

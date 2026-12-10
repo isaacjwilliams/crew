@@ -232,6 +232,15 @@ Then the whole of it, on a task whose worktree you can lose (`--force` removes i
 
 **Pass:** `sleep 601` is gone, and `sleep 602` still runs.
 
+### A git call keeps your terminal
+
+Each `git` call crew makes runs with the `CREW_CALL` marker in its environment and no session of its own, so that a stop at its time limit finds what it started while Ctrl-C and an ssh passphrase prompt still reach it. You need a project whose remote is SSH, through a key with a passphrase.
+
+1. Empty your ssh-agent with `ssh-add -D`, then run `~/crew/bin/crew sync` in a terminal.
+2. Run it again, and press Ctrl-C at the passphrase prompt. Then `pgrep -fl 'git|ssh'`.
+
+**Pass:** ssh asks for the passphrase in your terminal the first time, and `crew sync` goes on once you type it. Ctrl-C ends `crew sync`, and `pgrep` lists nothing it started.
+
 ## Failover with a Linux machine
 
 This needs both machines, and goes both ways. How it should go is under [Hosting and failover](ARCHITECTURE.md#hosting-and-failover) in `ARCHITECTURE.md`. If crew's multi-machine design has changed since (item 12 in `plans/review-findings.md`), check against what that says now.
