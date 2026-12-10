@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 func TestTickHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
@@ -219,6 +221,50 @@ func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T)
 				t.Errorf("tick recorded as held back %+v, want only %q for p", got, held)
 			}
 		})
+	}
+}
+
+// A tick past its limit is stopped with its steps, and each step with what it
+// started, so the next tick can start on schedule. Here a step runs a shell that
+// starts a sleep, and never ends.
+func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
+	recordSteps(t)
+	pidsFile := filepath.Join(t.TempDir(), "pids")
+	stepDoes(t, "sleep 600 & echo $PPID $$ $! > "+pidsFile+"; wait")
+	shorten(t, &tickLimit, time.Second)
+	t.Cleanup(func() {
+		calls.Lock()
+		defer calls.Unlock()
+		calls.ending = false
+	})
+	said := watchTerminal(t)
+	exited := make(chan int, 1)
+	started := time.Now()
+	defer watchTick(func(code int) { exited <- code })()
+
+	go runStep(nil, "sync", "--quiet", "--all") // a step crew stops never returns
+	pids := waitForPids(t, pidsFile)
+	t.Logf("running, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(pids))
+	var code int
+	select {
+	case code = <-exited:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the tick still runs 30s after its limit")
+	}
+	t.Logf("stopped, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(pids))
+
+	if code != 1 {
+		t.Errorf("the tick exited %d, want 1", code)
+	}
+	for _, pid := range pids {
+		if processRuns(pid) {
+			t.Errorf("process %d (of the step, its shell, the shell's sleep) still runs", pid)
+		}
+	}
+	proc.Kill(pids) // any left running hold the terminal open
+	out := said()
+	if want := "crew: crew tick ran past its 1s limit, so crew stopped it, with 'crew.test sync --quiet --all'\n"; !strings.Contains(out, want) {
+		t.Errorf("the tick said\n%s\nwant it to say %q", out, want)
 	}
 }
 

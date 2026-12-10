@@ -74,6 +74,7 @@ func cmdTick(c *Crew, args []string) error {
 		return err
 	}
 	defer lock.Close()
+	defer watchTick(os.Exit)()
 	news := &tickNews{c: c, scope: scope}
 	// A machine that ran the crew, and finds on origin that another one does now,
 	// steps back and does nothing else.
@@ -166,7 +167,7 @@ var runStep = func(errs *strings.Builder, args ...string) int {
 	if errs != nil {
 		cmd.Stderr = errs
 	}
-	if err := cmd.Run(); err != nil {
+	if err := runWithin(cmd, tickLimit); err != nil {
 		var x *exec.ExitError
 		if errors.As(err, &x) {
 			return x.ExitCode()
@@ -174,6 +175,21 @@ var runStep = func(errs *strings.Builder, args ...string) int {
 		return 1
 	}
 	return 0
+}
+
+// watchTick stops crew tick once it has run for tickLimit, so the next tick
+// starts on schedule: it stops the steps and calls in flight, says which, and
+// exits 1 through exit. stop ends the watch.
+func watchTick(exit func(code int)) (stop func()) {
+	t := time.AfterFunc(tickLimit.after, func() {
+		stopped := ""
+		if names := endCalls(); len(names) > 0 {
+			stopped = ", with " + strings.Join(names, ", ")
+		}
+		warn("crew tick ran past its %s limit, so crew stopped it%s", tickLimit, stopped)
+		exit(1)
+	})
+	return func() { t.Stop() }
 }
 
 // tickCleanup cleans up a delivered task's worktree. When cleanup leaves it

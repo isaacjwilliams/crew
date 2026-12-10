@@ -13,11 +13,12 @@ package main
 // step stops its own calls when it gets TERM, by their own rules.
 //
 // While a call runs, crew catches SIGTERM: it stops the calls in flight, then
-// dies by the signal as it would have. The tick's watchdog stops them the same
-// way (stopCalls).
+// dies by the signal as it would have. crew tick's watchdog stops them the same
+// way when the tick runs past its limit (endCalls).
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -33,12 +35,14 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// limit is how long a call may run, and whether stopping it stops what it
-// started too.
+// limit is how long a call may run, and how it's stopped.
 type limit struct {
 	after time.Duration
 	// leaveChildren stops only the call's own process.
 	leaveChildren bool
+	// grace is how long the call has to exit after TERM, before KILL:
+	// stopGrace unless it says otherwise.
+	grace time.Duration
 }
 
 // The limits, by what the call does.
@@ -76,6 +80,9 @@ var (
 	// Any other git: local work, and push. Hooks run in both (a worktree's
 	// post-checkout, a pre-push).
 	gitLimit = limit{after: 15 * time.Minute}
+	// crew tick, and each of its steps. A step stops its own calls when it
+	// gets TERM, which takes them up to stopGrace, so it gets longer.
+	tickLimit = limit{after: 30 * time.Minute, leaveChildren: true, grace: 2 * stopGrace}
 )
 
 // gitLimitOf is the limit of the git call args, by its subcommand: a clone, a
@@ -193,6 +200,10 @@ func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
 	}
 	c := &call{cmd: cmd, limit: l, done: make(chan struct{})}
 	calls.Lock()
+	if calls.ending {
+		calls.Unlock()
+		select {} // crew is ending, and starts nothing more
+	}
 	defer calls.Unlock()
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -234,7 +245,7 @@ func (c *call) stop() {
 				pids = tree
 			}
 		}
-		proc.Kill(proc.Term(pids, stopGrace))
+		proc.Kill(proc.Term(pids, cmp.Or(c.limit.grace, stopGrace)))
 	})
 	<-c.done
 }
@@ -252,8 +263,8 @@ func (c *call) wait() error {
 	c.exited = true
 	timedOut := c.timedOut
 	c.mu.Unlock()
-	if terminating() {
-		select {} // crew dies by SIGTERM before its caller acts on the stop
+	if ending() {
+		select {} // crew ends before its caller acts on the stop
 	}
 	if timedOut {
 		<-c.done // what it started may outlive it by a moment
@@ -308,34 +319,28 @@ var calls = struct {
 	sync.Mutex
 	inFlight  map[*call]bool
 	catchTerm sync.Once
-	// terminating: crew got SIGTERM, and is stopping its calls before it dies.
-	terminating bool
+	// ending: crew is stopping its calls before it ends (endCalls).
+	ending bool
 }{inFlight: map[*call]bool{}}
 
-func terminating() bool {
+func ending() bool {
 	calls.Lock()
 	defer calls.Unlock()
-	return calls.terminating
+	return calls.ending
 }
 
-// callsInFlight names the calls running now.
-func callsInFlight() []string {
+// endCalls stops every call in flight, each by its rules, for crew to end: it
+// returns once they've all been stopped, and they never return to their
+// callers, nor does a call start from then on. It gives the names of the calls
+// it stopped, sorted.
+func endCalls() []string {
 	calls.Lock()
-	defer calls.Unlock()
+	calls.ending = true
+	var running []*call
 	var names []string
 	for c := range calls.inFlight {
-		names = append(names, callName(c.cmd.Args))
-	}
-	return names
-}
-
-// stopCalls stops every call in flight, each by its rules, and returns once
-// they've all been stopped.
-func stopCalls() {
-	calls.Lock()
-	var running []*call
-	for c := range calls.inFlight {
 		running = append(running, c)
+		names = append(names, callName(c.cmd.Args))
 	}
 	calls.Unlock()
 	var wg sync.WaitGroup
@@ -343,21 +348,19 @@ func stopCalls() {
 		wg.Go(c.stop)
 	}
 	wg.Wait()
+	slices.Sort(names)
+	return names
 }
 
 // stopCallsOnTerm has crew stop the calls in flight when it gets SIGTERM, then
 // take the signal as it would have without this: crew dies by it, unless
-// something else catches it too (the live view of crew status does). The calls
-// it stops never return to their callers.
+// something else catches it too (the live view of crew status does).
 func stopCallsOnTerm() {
 	terms := make(chan os.Signal, 1)
 	signal.Notify(terms, syscall.SIGTERM)
 	go func() {
 		<-terms
-		calls.Lock()
-		calls.terminating = true
-		calls.Unlock()
-		stopCalls()
+		endCalls()
 		signal.Stop(terms)
 		syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	}()
