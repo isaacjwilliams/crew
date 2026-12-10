@@ -172,11 +172,11 @@ func TestOnlyASendBackRecordsARound(t *testing.T) {
 		{"a design point beside the user's comments", []fakeComment{userComment(100, "Rename `f`.")}, nil, false,
 			[]string{"send-back", testTask, "Keep the cutover dates."}, []string{"1: comment 100, note 1"}},
 		{"the user takes in a finding left for later", nil, nil, false,
-			[]string{"send-back", testTask, "The user decided automated review 1's finding 2: take the fix. Act on it, record it on the finding, and hand over again."}, []string{"1: note 1"}},
+			[]string{"send-back", testTask, "The user decided automated review 1's finding 2 (The flag's name says nothing): take the fix. Act on it, record it on the finding, and hand over again."}, []string{"1: note 1"}},
 		{"the user takes in a finding already on main", nil, nil, false,
-			[]string{"send-back", testTask, "The user decided automated review 1's finding 3: fix it in this PR. Act on it, record it on the finding, and hand over again."}, []string{"1: note 1"}},
+			[]string{"send-back", testTask, "The user decided automated review 1's finding 3 (The parser drops a trailing newline): fix it in this PR. Act on it, record it on the finding, and hand over again."}, []string{"1: note 1"}},
 		{"the user keeps the worker's call on a finding left for them", nil, nil, false,
-			[]string{"send-back", testTask, "The user decided automated review 1's finding 1: keep the worker's call. Act on it, record it on the finding, and hand over again."}, []string{"1: note 1"}},
+			[]string{"send-back", testTask, "The user decided automated review 1's finding 1 (Retries never back off): keep the worker's call. Act on it, record it on the finding, and hand over again."}, []string{"1: note 1"}},
 		{"an answer to the worker's question", nil, nil, false,
 			[]string{"followup", testTask, "--note", "Use the v2 endpoint."}, nil},
 		{"word to run the security review", nil, nil, false,
@@ -271,12 +271,12 @@ func takeInsHistory(t *testing.T) *roundsHistory {
 
 	time.Sleep(time.Minute)
 	gh.Comments = append(gh.Comments, userComment(102, "Fix the trailing newline here too."))
-	h.round(t, "send-back", testTask, "The user decided automated review 1's finding 2: take the fix. Act on it, record it on the finding, and hand over again.")
+	h.round(t, "send-back", testTask, "The user decided automated review 1's finding 2 (The flag's name says nothing): take the fix. Act on it, record it on the finding, and hand over again.")
 	decided(2, "take the fix, fixed in ddddddd")
 	decided(3, "fix it in this PR, fixed in ddddddd")
 
 	time.Sleep(time.Minute)
-	h.round(t, "send-back", testTask, "The user decided automated review 1's finding 4: fix it in this PR. Act on it, record it on the finding, and hand over again.")
+	h.round(t, "send-back", testTask, "The user decided automated review 1's finding 4 (A 404 is retried): fix it in this PR. Act on it, record it on the finding, and hand over again.")
 	decided(4, "fix it in this PR, fixed in eeeeeee")
 
 	if got, want := roundComments(t, h.task), []string{"1: comment 100", "2: comment 101", "3: comment 102, note 1", "4: note 2"}; !slices.Equal(got, want) {
@@ -383,8 +383,8 @@ func TestReviewEvalTakesASendBackAsACase(t *testing.T) {
 		want := []string{
 			"001-task/round-2/comment-101, review 1: Please do back off on retries in this PR after all.",
 			"001-task/round-3/comment-102, review 1: Fix the trailing newline here too.",
-			"001-task/round-3/note-1, review 1: The user decided automated review 1's finding 2: take the fix. Act on it, record it on the finding, and hand over again.",
-			"001-task/round-4/note-2, review 1: The user decided automated review 1's finding 4: fix it in this PR. Act on it, record it on the finding, and hand over again.",
+			"001-task/round-3/note-1, review 1: The user decided automated review 1's finding 2 (The flag's name says nothing): take the fix. Act on it, record it on the finding, and hand over again.",
+			"001-task/round-4/note-2, review 1: The user decided automated review 1's finding 4 (A 404 is retried): fix it in this PR. Act on it, record it on the finding, and hand over again.",
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("crew review-eval's cases are\n%q\nwant\n%q", got, want)
