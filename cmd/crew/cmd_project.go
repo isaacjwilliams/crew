@@ -216,7 +216,7 @@ func (p *Project) pruneWorktrees() { gitOK(p.Repo(), "worktree", "prune") }
 func gitDo(dir string, args ...string) error {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	return quietly(cmd.Run())
+	return quietly(runWithin(cmd, gitLimitOf(cmd.Args)))
 }
 
 // quietly turns a command's failure into crew exiting with its code.

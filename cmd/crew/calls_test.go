@@ -210,3 +210,18 @@ func psOf(pids []int) string {
 	out, _ := exec.Command("ps", "-o", "pid,ppid,stat,etime,args", "-p", strings.Join(list, ",")).CombinedOutput()
 	return string(out)
 }
+
+func TestGitLimitOfGoesByTheSubcommand(t *testing.T) {
+	for args, want := range map[string]limit{
+		"git -C /repo clone --quiet url dir":   gitCloneLimit,
+		"git -C /repo fetch --quiet origin":    gitReadLimit,
+		"git -c a=b pull -q --ff-only":         gitReadLimit,
+		"git ls-remote origin refs/heads/main": gitReadLimit,
+		"git -C /repo push -q origin HEAD":     gitLimit,
+		"git -C /repo worktree add wt branch":  gitLimit,
+	} {
+		if got := gitLimitOf(strings.Fields(args)); got != want {
+			t.Errorf("gitLimitOf(%s) = %s, want %s", args, got, want)
+		}
+	}
+}

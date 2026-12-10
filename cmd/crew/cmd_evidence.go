@@ -193,7 +193,7 @@ func publishEvidence(remote, clone, dir string, files, names []string) (string, 
 // own, so the rebase can't conflict.
 func pushEvidence(clone, branch string) error {
 	for range 5 {
-		out, err := exec.Command("git", "-C", clone, "push", "-q", "origin", "HEAD:"+branch).CombinedOutput()
+		out, err := combinedOutputWithin(exec.Command("git", "-C", clone, "push", "-q", "origin", "HEAD:"+branch), gitLimit)
 		if err == nil {
 			return nil
 		}

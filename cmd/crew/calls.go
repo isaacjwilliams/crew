@@ -78,6 +78,24 @@ var (
 	gitLimit = limit{after: 15 * time.Minute}
 )
 
+// gitLimitOf is the limit of the git call args, by its subcommand: a clone, a
+// read of a remote, or any other.
+func gitLimitOf(args []string) limit {
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "-C", "-c":
+			i++
+		case "clone":
+			return gitCloneLimit
+		case "fetch", "pull", "ls-remote":
+			return gitReadLimit
+		default:
+			return gitLimit
+		}
+	}
+	return gitLimit
+}
+
 // stopGrace is how long a stopped call has to exit after TERM, before KILL.
 const stopGrace = 5 * time.Second
 

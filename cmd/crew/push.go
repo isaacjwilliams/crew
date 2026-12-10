@@ -93,7 +93,7 @@ func (c *Crew) pushLedger(w io.Writer) bool {
 		if c.ledgerPushed() {
 			return true
 		}
-		out, err := exec.Command("git", "-C", c.Home, "push", "-q", "origin", "HEAD").CombinedOutput()
+		out, err := combinedOutputWithin(exec.Command("git", "-C", c.Home, "push", "-q", "origin", "HEAD"), gitLimit)
 		if err == nil {
 			continue
 		}
@@ -202,5 +202,5 @@ func cmdPush(c *Crew, args []string) error {
 func gitTo(w io.Writer, dir string, args ...string) bool {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Stdout, cmd.Stderr = w, w
-	return cmd.Run() == nil
+	return runWithin(cmd, gitLimitOf(cmd.Args)) == nil
 }

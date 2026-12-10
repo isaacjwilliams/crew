@@ -710,7 +710,7 @@ func (c *Crew) saveLostWork(branch string) error {
 	scratch := func(args ...string) (string, error) {
 		cmd := exec.Command("git", append([]string{"-C", c.Home}, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(dir, "index"))
-		out, err := cmd.Output()
+		out, err := outputWithin(cmd, gitLimit)
 		return strings.TrimSpace(string(out)), err
 	}
 	if _, err := scratch("read-tree", "HEAD"); err != nil {
