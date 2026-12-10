@@ -215,6 +215,25 @@ func TestLastRequestIsTheSessionsOwnLastReply(t *testing.T) {
 	}
 }
 
+// labelsOf are the labels of pieces of background work, in order.
+func labelsOf(pieces []backgroundPiece) []string {
+	var out []string
+	for _, p := range pieces {
+		out = append(out, p.label())
+	}
+	return out
+}
+
+// commandsOnly are pieces of background work started by these commands,
+// with no description.
+func commandsOnly(commands ...string) []backgroundPiece {
+	var pieces []backgroundPiece
+	for _, c := range commands {
+		pieces = append(pieces, backgroundPiece{command: c})
+	}
+	return pieces
+}
+
 // bashCall is a Bash call and its result as a transcript holds them: one run in
 // the background (more is `"run_in_background":true,`) or moved there at its
 // timeout, with the background task ID id.
@@ -287,12 +306,24 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 		{"a notice of its own with no status", server + checks + queued(`<task-id>b1</task-id>`) + turnEnd, nil},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got := readBackground(path); !slices.Equal(got.running, c.want) || got.unsure {
+		if got := readBackground(path); !slices.Equal(labelsOf(got.running), c.want) || got.unsure {
 			t.Errorf("%s: readBackground = %+v; want %q", c.name, got, c.want)
 		}
 	}
 	if got := readBackground(filepath.Join(dir, "none.jsonl")); got.waiting() {
 		t.Errorf("with no transcript: readBackground = %+v; want nothing", got)
+	}
+}
+
+// A transcript keeps each piece's description and its command apart, so the
+// live view can tell a command that came with no description.
+func TestBackgroundCommandsKeepTheDescriptionAndTheCommandApart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	os.WriteFile(path, []byte(background("b1", "Serve the app")+undescribed("b2", "npm run dev")+reviewLaunched+turnEnd), 0o644)
+	want := []backgroundPiece{{description: "Serve the app", command: "bin/b1"}, {command: "npm run dev"},
+		{description: "Pre-PR readability review"}}
+	if got := readBackground(path).running; !slices.Equal(got, want) {
+		t.Errorf("readBackground names %+v, want %+v", got, want)
 	}
 }
 
@@ -438,7 +469,7 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 		{"a notice of a subagent it didn't launch", unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil, false},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got := readBackground(path); !slices.Equal(got.running, c.want) || got.unsure != c.unsure {
+		if got := readBackground(path); !slices.Equal(labelsOf(got.running), c.want) || got.unsure != c.unsure {
 			t.Errorf("%s: readBackground = %+v; want %q, unsure %v", c.name, got, c.want, c.unsure)
 		}
 	}
@@ -492,7 +523,7 @@ func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 	if got := goalFields(goalReport{Goal: Goal{docWith(t, "---\nstatus: running\n---\n")}, Lead: *as.find("waits")})[workerField].text; got != "idle, 1 bg task" {
 		t.Errorf("a goal lead waiting on its background command shows as %q", got)
 	}
-	if got, want := texts(backgroundNotes(*as.find("agent"))), []string{"in the background: Pre-PR readability review", "in the background: npm run dev"}; !slices.Equal(got, want) {
+	if got, want := texts(backgroundNotes(as.find("agent").Background.running)), []string{"in the background: Pre-PR readability review", "in the background: npm run dev"}; !slices.Equal(got, want) {
 		t.Errorf("a job waiting on a subagent and a command has the notes %q; want %q", got, want)
 	}
 	for _, job := range []string{"gone", "done", "asks", "shell"} {

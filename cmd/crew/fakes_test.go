@@ -402,9 +402,10 @@ type fakeClaude struct {
 	// the session runs in: the test can start a process there to stand in for
 	// the session.
 	StandIn func(dir string)
-	// Prints is every `-p` run's arguments, in order. Each prints PrintSays and
-	// exits with PrintExit.
+	// Prints is every `-p` run's arguments, in order, and PrintDirs the
+	// directory each ran in. Each prints PrintSays and exits with PrintExit.
 	Prints    [][]string
+	PrintDirs []string
 	PrintSays string
 	PrintExit int
 	fresh     int // the fresh sessions launched
@@ -459,6 +460,7 @@ func (c *fakeClaude) run(args []string, dir string, stdout io.Writer) (bool, err
 	}
 	if slices.Contains(args, "-p") {
 		c.Prints = append(c.Prints, args)
+		c.PrintDirs = append(c.PrintDirs, dir)
 		fmt.Fprint(stdout, c.PrintSays)
 		if c.PrintExit != 0 {
 			return true, fakeExit(c.PrintExit)

@@ -5,7 +5,7 @@ package main
 // live view shows facts about the PR on GitHub as marks. In its notes, it
 // words only what's the user's to act on, shows where the line stands as a
 // sign, and leaves the rest to the strip under the report, which words the
-// cursor's notes in full.
+// cursor's notes in full, and each piece of background work in a line.
 
 import (
 	"fmt"
@@ -84,15 +84,19 @@ func texts(fields []wording) []string {
 }
 
 // joinNotes is a line's notes as one field: the text has every note's words,
-// and the live view each word or sign once.
+// and the live view each word or sign once. A note with no words, such as a
+// line's notes joined already when it has none, adds nothing.
 func joinNotes(notes []wording) wording {
-	var lives []string
+	var words, lives []string
 	for _, n := range notes {
+		if n.text != "" {
+			words = append(words, n.text)
+		}
 		if n.live != "" && !slices.Contains(lives, n.live) {
 			lives = append(lives, n.live)
 		}
 	}
-	return wording{strings.Join(texts(notes), "  "), strings.Join(lives, " ")}
+	return wording{strings.Join(words, "  "), strings.Join(lives, " ")}
 }
 
 // ago is how long ago something happened, as a person needs it: "just now"
