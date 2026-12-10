@@ -302,7 +302,8 @@ func cmdFeedback(c *Crew, args []string) error {
 // "": the user's become a review round, with note, their words a lead passed
 // on, if any, and collaborators' questions for the user. by is the command
 // that records them. It gives back the rounds it wrote: any a stopped run
-// recorded, then its own. It exits 3 when there was nothing new.
+// recorded, then its own. It exits 3 when there was nothing new, which never
+// happens with a note: the note is new.
 func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, error) {
 	pr := t.PR()
 	if pr == "" {
@@ -396,7 +397,8 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		return nil, fail("%v", err)
 	}
 	// A run that stopped once it had recorded its round passed the note on
-	// already, so running it again sends that round, not a second note.
+	// already, so running it again sends that round, not a second note. It
+	// knows the note by its text.
 	if note != "" && !slices.ContainsFunc(written, func(r Record) bool { return r.Round().holdsNote(note) }) {
 		round.Comments = append(round.Comments, UserComment{Kind: leadNote, ID: strconv.Itoa(notes(records) + 1), Text: note})
 	}
@@ -502,28 +504,29 @@ func cmdReview(c *Crew, args []string) error {
 	return c.sendRound(p, t, fmt.Sprintf("round %d asks for another automated review", request.Round().Number), "crew review")
 }
 
-// sendRound sends the task's worker the round it hasn't had, which round
-// names ("round 3 asks for another automated review"), now if the worker is
-// free, as the command by. Otherwise it leaves it for crew tick, saying why.
+// sendRound sends the task's worker the round it hasn't had, now if the worker
+// is free, as the command by. Otherwise it leaves it for crew tick, saying why.
+// what says what the round is for, and starts each line sendRound prints:
+// "round 3 asks for another automated review".
 // Run it once the round is written, without the ledger lock.
-func (c *Crew) sendRound(p *Project, t Task, round, by string) error {
+func (c *Crew) sendRound(p *Project, t Task, what, by string) error {
 	// followup only warns, so the news is recorded here, whether or not the round
 	// goes out now.
 	if m := c.manyRounds(p, t); m != "" {
 		c.recordNews(p.Name, m)
 	}
 	if p.Paused() {
-		fmt.Printf("%s; %s is paused, so crew tick sends it once 'crew resume --project %s' lets the work go on\n", round, p.Name, p.Name)
+		fmt.Printf("%s; %s is paused, so crew tick sends it once 'crew resume --project %s' lets the work go on\n", what, p.Name, p.Name)
 		return nil
 	}
 	as, err := c.listAgents()
 	if err != nil {
-		warn("%s; crew can't tell whether worker %s is free, so crew tick sends it once it can: %v", round, t.WorkerJob(), err)
+		warn("%s; crew can't tell whether worker %s is free, so crew tick sends it once it can: %v", what, t.WorkerJob(), err)
 		return nil
 	}
 	if job := t.WorkerJob(); as.jobBusy(job) {
 		c.warnManyRounds(p, t) // otherwise followup warns
-		fmt.Printf("%s; crew tick sends it once worker %s is free (%s)\n", round, job, as.jobState(job))
+		fmt.Printf("%s; crew tick sends it once worker %s is free (%s)\n", what, job, as.jobState(job))
 		return nil
 	}
 	_, err = c.followup(t, by, followupWith{})
