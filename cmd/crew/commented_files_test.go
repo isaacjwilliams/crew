@@ -36,7 +36,6 @@ func commented(t *testing.T, name string, sections map[string]string) string {
 
 func TestCommentedTaskReadsAsBefore(t *testing.T) {
 	f := newTestCrew(t, "git")
-	copyTemplate(t, f.Crew)
 	text := strings.Replace(commented(t, "task.md", map[string]string{
 		"## Goal":                "> \"Search is slow.\"\n\nThe search page loads in under a second.",
 		"## Context":             "Filters live in `FilterPanel`.",
@@ -85,15 +84,10 @@ func TestCommentedTaskReadsAsBefore(t *testing.T) {
 
 	// Migrate rewrites the two sections it moved items out of, and leaves the
 	// rest of the file as it was.
-	template, err := Task{Doc{f.path("templates", "task.md")}}.read()
-	if err != nil {
-		t.Fatal(err)
-	}
 	for heading, typed := range map[string]string{learnHeading: "Ask about limits.", decisionsHeading: "A note typed by hand."} {
 		_, after, _ := strings.Cut(text, "\n"+heading+"\n")
 		old, _, _ := strings.Cut(after, "\n\n## ")
-		body := strings.Join(trimBlankEnd(sectionLines(template, heading)), "\n") + "\n\n" + typed
-		text = strings.Replace(text, old, body, 1)
+		text = strings.Replace(text, old, typed, 1)
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {

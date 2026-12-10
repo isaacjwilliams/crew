@@ -92,11 +92,6 @@ func cmdMigrate(c *Crew, args []string) error {
 	// leaves its file whole, so a second run carries on from where this one
 	// stopped.
 	defer c.commit("migrate the ledger to format " + fmt.Sprint(ledgerFormat))
-	template, err := Task{Doc{c.path("templates", "task.md")}}.read()
-	if err != nil {
-		return err
-	}
-	learnComment, decisionsComment := sectionLines(template, learnHeading), sectionLines(template, decisionsHeading)
 	migrated := 0
 	var heldBack []string // the projects with a round it can't record
 	for _, p := range c.projects("") {
@@ -114,7 +109,7 @@ func cmdMigrate(c *Crew, args []string) error {
 		if have < 1 {
 			items := 0
 			for _, t := range c.tasks(p) {
-				n, err := migrateStillToLearn(t, learnComment)
+				n, err := migrateStillToLearn(t)
 				if err != nil {
 					return fail("%s: %v", t.ID(), err)
 				}
@@ -170,7 +165,7 @@ func cmdMigrate(c *Crew, args []string) error {
 		if have < 6 {
 			decisions, checks := 0, 0
 			for _, t := range c.tasks(p) {
-				d, u, err := migrateDecisions(t, decisionsComment)
+				d, u, err := migrateDecisions(t)
 				if err != nil {
 					return fail("%s: %v", t.ID(), err)
 				}
@@ -300,13 +295,13 @@ func cmdMigrate(c *Crew, args []string) error {
 }
 
 // migrateStillToLearn moves the checkboxes under the task's Still to learn into
-// records, and gives the section the template's comment, keeping any line that
-// wasn't part of an item. It says how many items it moved.
+// records, and leaves the section any line that wasn't part of an item. It says
+// how many items it moved.
 //
 // It writes the task's records in one go, and only then changes its file. A run
 // stopped in between leaves both, so a task that has records crew migrate wrote
 // has had its items moved already, and a second run only changes its file.
-func migrateStillToLearn(t Task, comment []string) (int, error) {
+func migrateStillToLearn(t Task) (int, error) {
 	ls, err := t.read()
 	if err != nil || !slices.Contains(ls, learnHeading) {
 		return 0, err
@@ -338,11 +333,7 @@ func migrateStillToLearn(t Task, comment []string) (int, error) {
 			return 0, err
 		}
 	}
-	body := trimBlankEnd(comment)
-	if len(rest) > 0 {
-		body = slices.Concat(body, []string{""}, rest)
-	}
-	return len(items), t.ReplaceSection(learnHeading, strings.Join(body, "\n"))
+	return len(items), t.ReplaceSection(learnHeading, strings.Join(rest, "\n"))
 }
 
 // A checkbox is a still-to-learn item as a task file kept it before records.
@@ -1201,9 +1192,8 @@ func withMarkers(ls []string, olds []oldQuestion) []string {
 }
 
 // migrateDecisions moves the items under the task's Decisions into decided
-// records, and its user checks into user_check records. It gives the section
-// the template's comment, keeping any line that wasn't part of an item, and
-// leaves the criteria as they are. It says how many decisions and user checks
+// records, and its user checks into user_check records. It leaves the section
+// any line that wasn't part of an item, and leaves the criteria as they are. It says how many decisions and user checks
 // it moved. It refuses a task with a user check on a criterion whose first line
 // another criterion shares, and writes nothing for it (tellApart).
 //
@@ -1211,7 +1201,7 @@ func withMarkers(ls []string, olds []oldQuestion) []string {
 // stopped in between is safe to run again: when crew migrate has written
 // either kind of record for the task already, it writes none and only
 // rewrites the file, and says it moved none.
-func migrateDecisions(t Task, comment []string) (decisions, checks int, err error) {
+func migrateDecisions(t Task) (decisions, checks int, err error) {
 	ls, err := t.read()
 	if err != nil {
 		return 0, 0, err
@@ -1274,11 +1264,7 @@ func migrateDecisions(t Task, comment []string) (decisions, checks int, err erro
 	if !slices.Contains(ls, decisionsHeading) {
 		return decisions, checks, nil
 	}
-	body := trimBlankEnd(comment)
-	if len(rest) > 0 {
-		body = slices.Concat(body, []string{""}, rest)
-	}
-	return decisions, checks, t.ReplaceSection(decisionsHeading, strings.Join(body, "\n"))
+	return decisions, checks, t.ReplaceSection(decisionsHeading, strings.Join(rest, "\n"))
 }
 
 // An oldDecision is a decision as a task's Decisions section kept it before
