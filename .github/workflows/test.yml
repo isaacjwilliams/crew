@@ -46,8 +46,8 @@ jobs:
     if: github.repository == 'isaacjwilliams/crew'
     runs-on: macos-latest
     # A hung test turns the check red within 20 minutes. go test's own limit
-    # below fires first, so the log says which test hung; this one catches
-    # anything else.
+    # below fires first while checkout, setup and compiling take under 2
+    # minutes, so the log says which test hung; this one catches anything else.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
