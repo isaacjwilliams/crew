@@ -653,22 +653,43 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		}
 		return refuseIfPaused(p)
 	}
-	if err := stillPlanned(); err != nil {
-		return err
-	}
 	// A busy worker would be working in the same worktree.
-	as, err := c.listAgents()
-	if err != nil {
-		return fail("not restacking %s, since crew can't tell whether its worker is busy: %v", t.ID(), err)
+	idle := func() (Agents, error) {
+		if err := stillPlanned(); err != nil {
+			return nil, err
+		}
+		as, err := c.listAgents()
+		if err != nil {
+			return nil, fail("not restacking %s, since crew can't tell whether its worker is busy: %v", t.ID(), err)
+		}
+		if job := t.WorkerJob(); as.jobBusy(job) {
+			return nil, fail("worker %s is busy (%s). crew tick restacks %s once it's free", job, as.jobState(job), t.ID())
+		}
+		return as, nil
 	}
-	if job := t.WorkerJob(); as.jobBusy(job) {
-		return fail("worker %s is busy (%s). crew tick restacks %s once it's free", job, as.jobState(job), t.ID())
+	as, err := idle()
+	if err != nil {
+		return err
 	}
 	// An idle worker's process stays open for a while after its turn, and could
 	// take a prompt while crew rewrites its worktree: close it, as a resume
 	// would. The session stays the one on record, for the next round to resume.
-	if job := c.closeSession(as, t.Get("worker_session")); job != "" {
-		return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
+	// A process can take seconds to close, so crew waits without the lock, then
+	// checks again that nothing has resumed the worker meanwhile.
+	if session := t.Get("worker_session"); as.sessionOpen(session) != "" {
+		c.unlock()
+		if job := c.closeSession(as, session); job != "" {
+			return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
+		}
+		if err := c.lock(); err != nil {
+			return err
+		}
+		if as, err = idle(); err != nil {
+			return err
+		}
+		if as.sessionOpen(t.Get("worker_session")) != "" {
+			return changed
+		}
 	}
 	then, retargetTo := r.afterPush(t, retarget)
 	wt := t.Worktree()

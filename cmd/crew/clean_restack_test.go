@@ -385,6 +385,80 @@ func TestRestackClosesAnIdleWorkersOpenProcess(t *testing.T) {
 	}
 }
 
+// While crew restack waits for an idle worker's process to close, another
+// crew command takes the ledger lock at once, and what it writes stays.
+func TestNoCrewCommandWaitsOnTheWorkerARestackCloses(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", true)
+	parentMoves[0].move(t, f)
+	var landed func()
+	f.whileRuns([]string{"claude", "stop", "w1"}, func() { landed = f.logMeanwhile(t, task) })
+
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if landed == nil {
+		t.Fatal("restack never closed the worker's process")
+	}
+	landed()
+	if why := f.branches("p").restackReason(task, f.repo); why != "" {
+		t.Errorf("crew still says %q after the restack", why)
+	}
+}
+
+// crew restack checks again once the worker's process has closed: a worker
+// resumed meanwhile would work beside the rebase, and a task set back to its
+// worker is no longer the restack's. Either way crew leaves the worker and the
+// branch alone, and sends no rebase.
+func TestRestackChecksAgainOnceTheWorkersProcessCloses(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		meanwhile func(t *testing.T, f testCrew, task Task)
+		refused   string
+	}{
+		{"its worker resumed", func(t *testing.T, f testCrew, task Task) {
+			// As a resume from agent view would: a new job of the same session.
+			f.fakes.change(func() {
+				f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "w2", State: "working", Status: "busy", SessionID: "w1-session", Open: true})
+			})
+			if err := task.Set("worker_job", "w2"); err != nil {
+				t.Error(err)
+			}
+		}, "worker w2 is busy (working). crew tick restacks 001-task once it's free"},
+		{"set back to its worker", func(t *testing.T, f testCrew, task Task) {
+			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
+				t.Error(err)
+			}
+		}, "001-task is addressing-feedback now; not restacking it"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.workers("done", true)
+			parentMoves[0].move(t, f)
+			f.whileRuns([]string{"claude", "stop", "w1"}, func() {
+				other := f.another()
+				defer other.unlock()
+				if err := other.lock(); err != nil {
+					t.Error(err)
+					return
+				}
+				c.meanwhile(t, f, task)
+			})
+			before := f.branchState(t)
+
+			if err := f.restack(); err == nil || err.Error() != c.refused {
+				t.Errorf("restack = %v, want %q", err, c.refused)
+			}
+			if after := f.branchState(t); after != before {
+				t.Errorf("the restack changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+			}
+			if slices.Contains(f.fakes.ran, "claude stop w2") || len(f.fakes.claude.Launches) != 0 {
+				t.Errorf("the restack ran %q; want it to leave the resumed worker alone and start no session", f.fakes.ran)
+			}
+		})
+	}
+}
+
 // Uncommitted changes in the worktree are a session's to carry on from: crew
 // leaves them as they are, and the restack session's prompt says so.
 func TestRestackWithUncommittedChangesStartsASession(t *testing.T) {
