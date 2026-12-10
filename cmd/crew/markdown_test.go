@@ -20,6 +20,7 @@ func TestUncommentedLeavesCodeAsWritten(t *testing.T) {
 		"an indented code block":       "a\n\n    <!-- b -->\n\t<!-- c -->",
 		"a fence that never closes":    "```\n<!-- a -->",
 		"a comment that never closes":  "a <!-- b\n## Log\nc -->",
+		"one that starts its line":     "<!-- a\n## Log\nb -->",
 		"a stray opener in a line":     "a <!-- b\n\n```\nc --> d\n```",
 	} {
 		lines := splitLines(text)
