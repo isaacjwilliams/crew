@@ -1,0 +1,253 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+func init() {
+	addCommand("split", cmdSplit)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   25,
+		usage:   `crew split TASK PIECE PIECE...`,
+		text: `Record that the task is split into the pieces,
+named in the order they build on each other, and
+put the pieces where it was, in every project: each
+piece needs what the task needed; a task that
+needed it needs every piece; one on it is on the
+last piece; a go-ahead on it waits for every
+piece. A task not yet dispatched can be its own
+first piece`,
+	})
+}
+
+// crew split TASK PIECE PIECE...: records that the task is split into the
+// pieces, which are open already, and puts the pieces where the task was in
+// every other task's waits (splitMoves), so nobody re-points a link by hand.
+func cmdSplit(c *Crew, args []string) error {
+	if len(args) < 3 {
+		return usage("crew split TASK PIECE PIECE...")
+	}
+	t, err := c.resolveTask(args[0])
+	if err != nil {
+		return err
+	}
+	if err := c.lock(); err != nil {
+		return err
+	}
+	// Every refusal comes before the first write, so a refused split changes
+	// nothing.
+	pieces, err := c.splitPieces(t, args[1:])
+	if err != nil {
+		return err
+	}
+	moves, err := c.splitMoves(t, pieces)
+	if err != nil {
+		return err
+	}
+	records, err := t.Records()
+	if err != nil {
+		return fail("%v", err)
+	}
+	r := newRecord("crew split", records)
+	split := &Split{}
+	for _, p := range pieces {
+		split.Pieces = append(split.Pieces, p.ID())
+	}
+	r.Payload = split
+	if err := t.AddRecords(r); err != nil {
+		return err
+	}
+	if err := t.Log("split into " + strings.Join(split.Pieces, ", ")); err != nil {
+		return err
+	}
+	for _, m := range moves {
+		if err := m.apply(t); err != nil {
+			return err
+		}
+		fmt.Printf("%s %s\n", namedFrom(t, m.task, m.task.ID()), m)
+	}
+	c.commit("split " + taskProjectDir(t) + "/" + t.ID())
+	return nil
+}
+
+// splitPieces are the tasks args name, in t's project, as the pieces t splits
+// into: each named once, and each still to do. t itself can only be the first,
+// and only before it's dispatched: a dispatched task's brief is its worker's
+// agreement, so every piece is new. An abandoned task can still be split, since
+// what waits on it still needs moving; a merged or done one can't.
+func (c *Crew) splitPieces(t Task, args []string) ([]Task, error) {
+	if st := t.Status(); st.Delivered() {
+		return nil, fail("%s is %s already, so there's nothing left to split", t.ID(), st)
+	}
+	proj := taskProjectDir(t)
+	var pieces []Task
+	for i, arg := range args {
+		f, matches := resolveIn(arg, c.files("tasks", proj))
+		if f == "" {
+			return nil, ambiguousFail(arg, matches, "'%s' doesn't match exactly one task in %s", arg, proj)
+		}
+		p := Task{Doc{f}}
+		switch st := p.Status(); {
+		case among(pieces, f):
+			return nil, fail("%s is named twice", p.ID())
+		case f == t.Path && i > 0:
+			return nil, fail("%s can only be its own first piece", t.ID())
+		case f == t.Path && st != Draft && st != Ready:
+			return nil, fail("%s is '%s': only a task not yet dispatched stays as its own first piece", t.ID(), st)
+		case f != t.Path && st.Finished():
+			return nil, fail("%s is '%s'; a piece is a task still to do", p.ID(), st)
+		}
+		pieces = append(pieces, p)
+	}
+	return pieces, nil
+}
+
+func among(tasks []Task, path string) bool {
+	return slices.ContainsFunc(tasks, func(t Task) bool { return t.Path == path })
+}
+
+// A move is a change crew split makes to one of a task's waits: its key goes
+// from one value to another.
+type move struct {
+	task          Task
+	key, from, to string
+}
+
+func (m move) String() string {
+	from := m.from
+	if from == "" {
+		from = "nothing"
+	}
+	return fmt.Sprintf("%s: %s → %s", m.key, from, m.to)
+}
+
+// apply writes the move, and says in its task's Log that split was split.
+func (m move) apply(split Task) error {
+	if err := m.task.Set(m.key, m.to); err != nil {
+		return err
+	}
+	if err := m.task.Touch(); err != nil {
+		return err
+	}
+	return m.task.Log(fmt.Sprintf("%s (%s was split)", m, namedFrom(m.task, split, split.ID())))
+}
+
+// splitMoves put t's pieces where t was: the pieces need what t needed
+// (pieceMoves), and what needed t needs the pieces (waiterMoves).
+func (c *Crew) splitMoves(t Task, pieces []Task) ([]move, error) {
+	idx := c.branches("")
+	moves, err := c.pieceMoves(idx, t, pieces)
+	if err != nil {
+		return nil, err
+	}
+	waiters, err := c.waiterMoves(idx, t, pieces)
+	return append(moves, waiters...), err
+}
+
+// pieceMoves have each piece need what t needed (needs), but for the pieces
+// themselves, whose links to each other are the lead's, and what's delivered
+// already. A piece t's needs are added to after its dispatch isn't held back
+// by them, as with crew set.
+func (c *Crew) pieceMoves(idx Branches, t Task, pieces []Task) ([]move, error) {
+	needs, err := c.needs(idx, t)
+	if err != nil {
+		return nil, err
+	}
+	var moves []move
+	for _, p := range pieces {
+		if p.Path == t.Path {
+			continue
+		}
+		entries := dependencyNames(p.Get("depends_on"))
+		for _, d := range needs {
+			if !among(pieces, d.Path) && !d.Status().Delivered() {
+				entries = append(entries, namedFrom(p, d, d.ID()))
+			}
+		}
+		if m, ok := c.dependsOnMove(p, entries); ok {
+			moves = append(moves, m)
+		}
+	}
+	return moves, nil
+}
+
+// waiterMoves have each other task that needed t, in any project, need every
+// piece instead, and one on t be on the last piece, which builds on all of t's
+// work. A go-ahead waiting for t waits for every piece. A finished task is
+// left as it is, since it waits on nothing.
+func (c *Crew) waiterMoves(idx Branches, t Task, pieces []Task) ([]move, error) {
+	last := pieces[len(pieces)-1]
+	var moves []move
+	for _, w := range c.tasks("") {
+		if w.Path == t.Path || among(pieces, w.Path) || w.Status().Finished() {
+			continue
+		}
+		parent, stacked := idx.parentOf(w)
+		onT := stacked && parent.Path == t.Path
+		pieceNames := namesFrom(w, pieces, Task.ID)
+		var entries []string
+		named := false
+		for _, e := range dependencyNames(w.Get("depends_on")) {
+			if f, _, _ := c.waitedOn(w, e); f == t.Path {
+				named = true
+				entries = append(entries, pieceNames...)
+			} else {
+				entries = append(entries, e)
+			}
+		}
+		if onT && !named {
+			entries = append(entries, pieceNames...)
+		}
+		if named || onT {
+			if m, ok := c.dependsOnMove(w, entries); ok {
+				moves = append(moves, m)
+			}
+		}
+		if onT {
+			if err := c.checkStacks(w, "base", last.Branch()); err != nil {
+				return nil, err
+			}
+			moves = append(moves, move{w, "base", w.Base(), last.Branch()})
+		}
+		if g, _ := w.GoAhead(); g != nil && among(g.After, t.Path) {
+			after := slices.DeleteFunc(slices.Clone(g.After), func(a Task) bool { return a.Path == t.Path })
+			for _, p := range pieces {
+				if !among(after, p.Path) {
+					after = append(after, p)
+				}
+			}
+			moved, err := newGoAhead(w, after, g.Status)
+			if err != nil {
+				return nil, fail("%s's go-ahead can't wait for %s's pieces: %v", namedFrom(t, w, w.ID()), t.ID(), err)
+			}
+			moves = append(moves, move{w, "go_ahead", w.Get("go_ahead"), moved.String()})
+		}
+	}
+	return moves, nil
+}
+
+// dependsOnMove is the move that gives t's depends_on these entries, each task
+// named once, and false when that leaves its entries as they were. An entry
+// that names no task stays as it's written, for crew dispatch to refuse.
+func (c *Crew) dependsOnMove(t Task, entries []string) (move, bool) {
+	var kept []string
+	named := map[string]bool{}
+	for _, e := range entries {
+		f, _, _ := c.waitedOn(t, e)
+		if named[f] {
+			continue
+		}
+		if f != "" {
+			named[f] = true
+		}
+		kept = append(kept, e)
+	}
+	from := t.Get("depends_on")
+	if slices.Equal(kept, dependencyNames(from)) {
+		return move{}, false
+	}
+	return move{t, "depends_on", from, strings.Join(kept, " ")}, true
+}
