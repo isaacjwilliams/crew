@@ -72,7 +72,8 @@ func shortHeader(ls []string) (header, body []string) {
 }
 
 // withoutComments is the lines with their HTML comments taken out, as
-// uncommented finds them, and with them any line that held nothing else. As in
+// uncommented finds them, and with them any line that held nothing else, though
+// a blank line inside a comment stays. As in
 // the rest of crew's reads, a <!-- inside code is a comment too, and one that's
 // never closed hides all that follows. The file keeps it all.
 func withoutComments(ls []string) []string {
