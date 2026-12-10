@@ -34,7 +34,7 @@ runs it`,
 // Format 1 moves still-to-learn items from checkboxes in the task file into
 // records: each item becomes a to_learn record and, once ticked, a learned
 // record with its answer. The section keeps any line that wasn't part of an
-// item, under the template's comment.
+// item.
 //
 // Format 2 moves memory suggestions from checkboxes in memory-suggestions.md
 // into records: each becomes a suggested record and, once ticked, a kept or

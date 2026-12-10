@@ -70,8 +70,8 @@ func TestDesignInBrief(t *testing.T) {
 	}
 }
 
-// The task template has every section a kind's brief needs, and of those a
-// kind leaves empty only the Plan, which a spike's brief needs.
+// The task template has every section any kind's brief needs. It has none that
+// a kind must leave empty, except Plan, which a spike's brief needs.
 func TestTemplateHasTheBriefSections(t *testing.T) {
 	b, err := os.ReadFile("../../templates/task.md")
 	if err != nil {

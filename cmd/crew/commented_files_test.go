@@ -18,16 +18,26 @@ func commented(t *testing.T, name string, sections map[string]string) string {
 	t.Helper()
 	text := filled(t, "testdata/commented-templates/"+name)
 	for heading, body := range sections {
-		before, after, found := strings.Cut(text, "\n"+heading+"\n")
-		comment, rest, _ := strings.Cut(after, "\n\n## ")
-		if !found {
-			t.Fatalf("%s has no %s", name, heading)
-		}
-		text = before + "\n" + heading + "\n" + comment + "\n" + body + "\n\n## " + rest
+		before, comment, after := cutSection(t, text, heading)
+		text = before + comment + "\n" + body + after
 	}
 	return text
 }
 
+// cutSection cuts a commented file's text around what the section under heading
+// holds, which ends at the blank line before the next heading.
+func cutSection(t *testing.T, text, heading string) (before, body, after string) {
+	t.Helper()
+	before, rest, found := strings.Cut(text, "\n"+heading+"\n")
+	body, after, followed := strings.Cut(rest, "\n\n## ")
+	if !found || !followed {
+		t.Fatalf("no %s with a section after it in\n%s", heading, text)
+	}
+	return before + "\n" + heading + "\n", body, "\n\n## " + after
+}
+
+// A task made with the comments migrates, shows and readies as it did while the
+// template held them, though migrate leaves what it rewrites without one.
 func TestCommentedTaskReadsAsBefore(t *testing.T) {
 	f := newTestCrew(t, "git")
 	text := strings.Replace(commented(t, "task.md", map[string]string{
@@ -73,9 +83,8 @@ func TestCommentedTaskReadsAsBefore(t *testing.T) {
 	// Migrate rewrites the two sections it moved items out of, and leaves the
 	// rest of the file as it was.
 	for heading, typed := range map[string]string{learnHeading: "Ask about limits.", decisionsHeading: "A note typed by hand."} {
-		_, after, _ := strings.Cut(text, "\n"+heading+"\n")
-		old, _, _ := strings.Cut(after, "\n\n## ")
-		text = strings.Replace(text, old, typed, 1)
+		before, _, after := cutSection(t, text, heading)
+		text = before + typed + after
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -149,6 +158,7 @@ Typed into the file, so not decisions crew counts (crew decide records one):
 A note typed by hand.
 `
 
+// A goal or proposal made with the comments shows without them, as it did.
 func TestCommentedGoalAndProposalShowAsBefore(t *testing.T) {
 	for template, c := range map[string]struct {
 		sections map[string]string
