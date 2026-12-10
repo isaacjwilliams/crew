@@ -579,7 +579,11 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 		// Before the PR check: a worker whose parent merged can't open its PR on
 		// the parent's branch once GitHub has deleted it.
 		if first {
-			if err := c.refuseOffBase(p, t, onGitHub, parentOnGitHub, "crew hand-over", "hand over again"); err != nil {
+			err := c.refuseOffBase(p, t, onGitHub, parentOnGitHub, "crew hand-over", "hand over again")
+			// The PRs read before the first check are recorded once: by a
+			// check made again, crew sync may have recorded newer ones.
+			onGitHub, parentOnGitHub = nil, nil
+			if err != nil {
 				return err
 			}
 		}

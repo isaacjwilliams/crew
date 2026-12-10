@@ -293,6 +293,31 @@ func TestHandOverChecksAgainOnceThePRBodyIsWritten(t *testing.T) {
 	}
 }
 
+// What crew sync records while crew hand-over writes the PR body stays: the
+// check made again doesn't record the PR as GitHub had it before.
+func TestHandOverKeepsWhatSyncRecordedWhileItWroteThePRBody(t *testing.T) {
+	f, task := handOverReady(t)
+	const newer = "2099-01-01T00:00:00Z"
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--body-file"}, func() {
+		other := f.another()
+		defer other.unlock()
+		if err := other.lock(); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := task.Set("pr_updated", newer); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over: %v", err)
+	}
+	f.unlock()
+	if got := task.Get("pr_updated"); got != newer {
+		t.Errorf("pr_updated = %q after the hand-over, want %q, which crew sync recorded while it wrote the PR body", got, newer)
+	}
+}
+
 // One crew hand-over of a task runs at a time: a second one while the first
 // writes the PR body waits, so no older body lands on the PR after a newer one.
 func TestOneHandOverAtATimeWritesThePRBody(t *testing.T) {
