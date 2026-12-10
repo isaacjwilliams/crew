@@ -120,15 +120,15 @@ func (m move) String() string {
 	return fmt.Sprintf("%s: %s → %s", m.key, from, m.to)
 }
 
-// apply writes the move, and says in its task's Log that split was split.
-func (m move) apply(split Task) error {
+// apply writes the move, and says in its task's Log that t was split.
+func (m move) apply(t Task) error {
 	if err := m.task.Set(m.key, m.to); err != nil {
 		return err
 	}
 	if err := m.task.Touch(); err != nil {
 		return err
 	}
-	return m.task.Log(fmt.Sprintf("%s (%s was split)", m, namedFrom(m.task, split, split.ID())))
+	return m.task.Log(fmt.Sprintf("%s (%s was split)", m, namedFrom(m.task, t, t.ID())))
 }
 
 // splitMoves put t's pieces where t was: the pieces need what t needed
