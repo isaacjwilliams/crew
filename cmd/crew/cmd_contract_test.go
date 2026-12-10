@@ -111,17 +111,19 @@ func TestContractListsEachObligationWithItsTests(t *testing.T) {
 	repo := contractRepo(t, map[string]string{
 		"contract/guard/README.md":  guardReadme,
 		"contract/ledger/README.md": "# Ledger\n\n- **L1** Front matter is flat key: value lines.  \n",
-		"guard/guard_test.go":       "package guard\n\n// Contract: guard/G1\n// Contract: guard/G2\nfunc TestGuard(t *testing.T) {}\n",
-		"tests/guard.sh":            "# Contract: guard/G2\ncheck 'an edit outside the worktree is blocked'\n",
+		"guard/guard_test.go":       "package guard\n\n// Contract: guard/G1\n// Contract: guard/G2\nfunc TestGuard(t *testing.T) {}\n\nfunc TestGuardCases(t *testing.T) {\n\t// Contract: guard/G1\n\t_ = \"a.md\"\n}\n",
+		"tests/guard.sh":            "# Contract: guard/G2\ncheck 'an edit outside the worktree is blocked'\n\n# Contract: guard/G2\ncheck 'an unknown role is blocked'\n",
 		"ledger/ledger_test.go":     "package ledger\n\n\t// Contract: ledger/L1\nfunc TestFrontMatter(t *testing.T) {}\n",
 	})
 	code, out := runContract(t, repo)
 	t.Logf("crew contract:\n%s", out)
 	want := "guard/G1 Exit 0 allows the edit.\n" +
 		"  guard/guard_test.go:3 TestGuard\n" +
+		"  guard/guard_test.go:8 in TestGuardCases\n" +
 		"guard/G2 Exit 2 blocks it.\n" +
 		"  guard/guard_test.go:4 TestGuard\n" +
 		"  tests/guard.sh:1\n" +
+		"  tests/guard.sh:4\n" +
 		"ledger/L1 Front matter is flat key: value lines.\n" +
 		"  ledger/ledger_test.go:3 TestFrontMatter\n" +
 		"3 of 3 obligations have a test.\n"
