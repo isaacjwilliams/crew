@@ -219,6 +219,19 @@ func (f testCrew) task(t *testing.T, fields ...string) Task {
 	return task
 }
 
+// whileRuns runs do once, the first time crew runs the command args begin,
+// before the command answers: as if it were slow to.
+func (f testCrew) whileRuns(args []string, do func()) {
+	var once sync.Once
+	f.fakes.change(func() {
+		f.fakes.onRun = func(ran []string) {
+			if len(ran) >= len(args) && slices.Equal(ran[:len(args)], args) {
+				once.Do(do)
+			}
+		}
+	})
+}
+
 // fakes stands in for claude, gh, wt and codex. crew reads GitHub from several
 // goroutines at once (readPRs), so each command is answered under a lock.
 type fakes struct {

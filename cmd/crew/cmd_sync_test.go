@@ -2,9 +2,7 @@ package main
 
 import (
 	"os"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -218,19 +216,6 @@ func TestSyncRaiseBeforeMigrateSaysItCantTellWhetherThePrePRPassesAreBehind(t *t
 	}
 }
 
-// whileGHRuns runs do once, the first time crew runs gh with args, before gh
-// answers: as if GitHub were slow to.
-func (f testCrew) whileGHRuns(args []string, do func()) {
-	var once sync.Once
-	f.fakes.change(func() {
-		f.fakes.onRun = func(ran []string) {
-			if len(ran) > len(args) && slices.Equal(ran[1:len(args)+1], args) {
-				once.Do(do)
-			}
-		}
-	})
-}
-
 // While crew sync waits on GitHub, another crew command takes the ledger lock
 // at once, and what it writes stays.
 func TestNoCrewCommandWaitsOnSyncsCallsToGitHub(t *testing.T) {
@@ -249,7 +234,7 @@ func TestNoCrewCommandWaitsOnSyncsCallsToGitHub(t *testing.T) {
 			merged.State = "MERGED"
 			f.fakes.gh.PRs = []fakePR{merged}
 			var landed func()
-			f.whileGHRuns(c.while, func() { landed = f.logMeanwhile(t, task) })
+			f.whileRuns(append([]string{"gh"}, c.while...), func() { landed = f.logMeanwhile(t, task) })
 			f.sync(t)
 			if landed == nil {
 				t.Fatalf("sync never ran gh %s", strings.Join(c.while, " "))
@@ -317,7 +302,7 @@ func TestSyncRecordsWhatGitHubSaidOnlyIfTheTaskIsAsItAsked(t *testing.T) {
 			merged := prOpen()
 			merged.State = "MERGED"
 			f.fakes.gh.PRs = []fakePR{merged}
-			f.whileGHRuns(c.while, func() {
+			f.whileRuns(append([]string{"gh"}, c.while...), func() {
 				for _, field := range c.meanwhile {
 					k, v, _ := strings.Cut(field, ": ")
 					if err := task.Set(k, v); err != nil {

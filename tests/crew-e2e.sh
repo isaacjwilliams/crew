@@ -3780,9 +3780,12 @@ stays_case() {  # task-file label reason: tick twice; what the output, the news 
 SC1=$(crew new "Stays dirty" --branch stays-dirty --project "$PJ"); fill "$SC1"; crew ready "$SC1" >/dev/null; setstate "done" null; crew dispatch "$SC1" >/dev/null
 SW1=$(crew get "$SC1" worktree); echo x >"$SW1/uncommitted.txt"; crew set "$SC1" status merged >/dev/null
 stays_case "$SC1" "a merged task with uncommitted changes" "$SW1 has uncommitted changes (crew cleanup --force removes it)"
-# A failing ledger commit warns too; the reason must still be cleanup's last line
+# A failing ledger commit warns too; the reason must still be cleanup's last line.
+# A task cleaned up beside the one that stays makes the commit.
+SC2=$(crew new "Cleans up" --branch cleans-up --project "$PJ"); fill "$SC2"; crew ready "$SC2" >/dev/null; setstate "done" null; crew dispatch "$SC2" >/dev/null
+crew set "$SC2" status merged >/dev/null
 touch "$L/.git/index.lock"
-out=$(crew cleanup "$SC1" 2>&1 >/dev/null); rc=$?; rm -f "$L/.git/index.lock"
+out=$(crew cleanup --merged --project "$PJ" 2>&1 >/dev/null); rc=$?; rm -f "$L/.git/index.lock"
 check "cleanup's reason is its last line of stderr even when the ledger commit warns" \
   '[[ $rc == 4 && $out == *"ledger commit failed"*"worktree stays"* && ${out##*$NL} == *"$(basename "$SC1" .md): worktree stays: $SW1 has uncommitted changes"* ]]'
 rm "$SW1/uncommitted.txt"; setstate "done" null; prompt stays-fixed SessionStart >/dev/null

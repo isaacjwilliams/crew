@@ -66,108 +66,143 @@ func cmdCleanup(c *Crew, args []string) error {
 		}
 		tasks = []Task{t}
 	}
-	if err := c.lock(); err != nil {
-		return err
-	}
 	var stays []string
-	stay := func(t Task, why string) {
-		stays = append(stays, fmt.Sprintf("%s: worktree stays: %s", t.ID(), why))
-	}
-	// Warned of after the ledger commit, so these are the last lines of stderr;
+	// Warned of after the ledger commits, so these are the last lines of stderr;
 	// deferred, so an error on a later task doesn't hide them.
 	defer func() {
 		for _, line := range stays {
 			warn("%s", line)
 		}
 	}()
-tasks:
 	for _, t := range tasks {
 		p, err := c.loadProject(t.Project())
 		if err != nil {
 			return err
 		}
-		st, wt, job := t.Status(), t.Worktree(), t.WorkerJob()
-		// A dispatch that failed while setting up its worktree left one at the
-		// task's own path without recording it, and a task moved from another
-		// machine records that machine's path.
-		var dirs []string
-		for _, dir := range []string{wt, p.taskWorktree(t)} {
-			if isDir(dir) && !slices.Contains(dirs, dir) {
-				dirs = append(dirs, dir)
-			}
-		}
-		if !st.Finished() && !force {
-			stay(t, fmt.Sprintf("it is '%s' (crew cleanup --force removes it)", st))
-			continue
-		}
-		if !force {
-			if dir := firstDirty(dirs); dir != "" {
-				stay(t, fmt.Sprintf("%s has uncommitted changes (crew cleanup --force removes it)", dir))
-				continue
-			}
-		}
-		// A clean restack works in the worktree without the ledger lock. Its
-		// lock is held until the worktree is gone, so none starts meanwhile.
-		held, err := c.restackLock(p, t)
+		why, err := c.cleanUp(p, t, force)
 		if err != nil {
-			stay(t, err.Error())
-			continue
+			return err
 		}
-		defer held.Close()
-		// The worker goes first, so it doesn't carry on in a deleted directory, and
-		// the worktree tool's remove hooks run without it or the processes it left.
-		if job != "" {
-			as, err := c.listAgents()
-			if err != nil {
-				stay(t, fmt.Sprintf("crew can't tell whether worker %s is still running: %v", job, err))
-				continue
-			}
-			if !c.removeSession(as, job) {
-				stay(t, fmt.Sprintf("worker %s is still running (stop it in claude agents)", job))
-				continue
-			}
+		if why != "" {
+			stays = append(stays, fmt.Sprintf("%s: worktree stays: %s", t.ID(), why))
 		}
-		for _, dir := range dirs {
-			// Gone already when two spellings of one path were both found.
-			if !isDir(dir) {
-				continue
-			}
-			stopProcessesIn(dir)
-			removed, err := p.worktreeRemove(dir, force, p.worktreeLog(t))
-			if err != nil {
-				return err
-			}
-			if !removed {
-				stay(t, fmt.Sprintf("the worktree tool couldn't remove %s", dir))
-				continue tasks
-			}
-		}
-		if st.Delivered() && t.Branch() != "" {
-			gitOK(p.Repo(), "branch", "-D", t.Branch())
-		}
-		// No recorded worktree: either a dispatch failed while making one, or the task
-		// has none to clean up (never dispatched, or cleaned up before).
-		if wt == "" {
-			if len(dirs) == 0 {
-				fmt.Println(t.ID() + " has no worktree to clean up")
-				continue
-			}
-			p.dropBranchWithoutCommits(t)
-		}
-		t.Set("worktree", "")
-		t.Touch()
-		if st != "" {
-			t.Log("cleaned up worktree (" + string(st) + ")")
-		} else {
-			t.Log("cleaned up worktree")
-		}
-		fmt.Println("cleaned up " + t.ID())
 	}
-	c.commit("cleanup")
 	if len(stays) > 0 {
 		return exitQuietly(exitNotYet)
 	}
 	return nil
+}
+
+// cleanUp stops a task's worker, ends what it left running in its worktree,
+// removes the worktree, and deletes the branch of a task that delivered. It
+// says why when it leaves the worktree. Each of those can wait a long time, on
+// the session, the processes or the worktree tool's hooks, so they run without
+// the ledger lock, and the task is read again before each step that acts on
+// what it says.
+func (c *Crew) cleanUp(p *Project, t Task, force bool) (stays string, err error) {
+	if why := cleanupBlocked(p, t, force); why != "" {
+		return why, nil
+	}
+	// A clean restack works in the worktree without the ledger lock. Its lock is
+	// held until the worktree is gone, so none starts meanwhile.
+	held, err := c.restackLock(p, t)
+	if err != nil {
+		return err.Error(), nil
+	}
+	defer held.Close()
+	// The worker goes first, so it doesn't carry on in a deleted directory, and
+	// the worktree tool's remove hooks run without it or the processes it left.
+	if job := t.WorkerJob(); job != "" {
+		as, err := c.listAgents()
+		if err != nil {
+			return fmt.Sprintf("crew can't tell whether worker %s is still running: %v", job, err), nil
+		}
+		if !c.removeSession(as, job) {
+			return fmt.Sprintf("worker %s is still running (stop it in claude agents)", job), nil
+		}
+		// The task, or its worktree, may have changed before the worker stopped.
+		if why := cleanupBlocked(p, t, force); why != "" {
+			return why, nil
+		}
+	}
+	dirs := worktreeDirs(p, t)
+	for _, dir := range dirs {
+		// Gone already when two spellings of one path were both found.
+		if !isDir(dir) {
+			continue
+		}
+		stopProcessesIn(dir)
+		removed, err := p.worktreeRemove(dir, force, p.worktreeLog(t))
+		if err != nil {
+			return "", err
+		}
+		if !removed {
+			return fmt.Sprintf("the worktree tool couldn't remove %s", dir), nil
+		}
+	}
+	if err := c.lock(); err != nil {
+		return "", err
+	}
+	defer c.unlock()
+	// A session started meanwhile makes the worktree again, and records it.
+	if wt := p.taskWorktree(t); isDir(wt) {
+		return fmt.Sprintf("%s was made again while crew removed it", wt), nil
+	}
+	// The status as it is now: a task set back while crew removed its worktree
+	// keeps its branch, which its next session's worktree is made from.
+	st := t.Status()
+	if st.Delivered() && t.Branch() != "" {
+		gitOK(p.Repo(), "branch", "-D", t.Branch())
+	}
+	// No recorded worktree: either a dispatch failed while making one, or the task
+	// has none to clean up (never dispatched, or cleaned up before).
+	if t.Worktree() == "" {
+		if len(dirs) == 0 {
+			fmt.Println(t.ID() + " has no worktree to clean up")
+			return "", nil
+		}
+		p.dropBranchWithoutCommits(t)
+	}
+	t.Set("worktree", "")
+	t.Touch()
+	if st != "" {
+		t.Log("cleaned up worktree (" + string(st) + ")")
+	} else {
+		t.Log("cleaned up worktree")
+	}
+	c.commit("cleanup")
+	fmt.Println("cleaned up " + t.ID())
+	return "", nil
+}
+
+// cleanupBlocked says why crew cleanup leaves a task's worktree as it is now:
+// the task isn't finished, or a worktree has uncommitted changes. --force
+// removes it all the same.
+func cleanupBlocked(p *Project, t Task, force bool) string {
+	if force {
+		return ""
+	}
+	if st := t.Status(); !st.Finished() {
+		return fmt.Sprintf("it is '%s' (crew cleanup --force removes it)", st)
+	}
+	if dir := firstDirty(worktreeDirs(p, t)); dir != "" {
+		return fmt.Sprintf("%s has uncommitted changes (crew cleanup --force removes it)", dir)
+	}
+	return ""
+}
+
+// worktreeDirs are the task's worktrees on this machine: the one its file
+// records, and the one at its own path. A dispatch that failed while setting up
+// its worktree left one at the task's own path without recording it, and a
+// task moved from another machine records that machine's path.
+func worktreeDirs(p *Project, t Task) []string {
+	var dirs []string
+	for _, dir := range []string{t.Worktree(), p.taskWorktree(t)} {
+		if isDir(dir) && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
 }
 
 // dropBranchWithoutCommits deletes the branch a failed dispatch's setup created.
