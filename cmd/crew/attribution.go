@@ -1,7 +1,7 @@
 package main
 
 // What crew posts goes up under the user's own account, so each comment and PR
-// body ends with a line that tells their collaborators an agent wrote it.
+// body begins with a line that tells their collaborators an agent posted it.
 
 import (
 	"regexp"
@@ -12,7 +12,7 @@ import (
 // only from an absolute URL.
 const logoURL = "https://raw.githubusercontent.com/isaacjwilliams/crew/main/assets/crew-logo.png"
 
-const attribution = `<img src="` + logoURL + `" height="16" alt=""> Written by Claude through [crew](https://github.com/isaacjwilliams/crew)`
+const attribution = `<img src="` + logoURL + `" height="16" alt=""> Posted by Claude through [crew](https://github.com/isaacjwilliams/crew)`
 
 // claudeCodeLine is the line Claude Code asks a session to end a PR body with.
 // crew's line replaces it.
@@ -23,14 +23,17 @@ func withoutClaudeCodeLine(body string) string {
 	return claudeCodeLine.ReplaceAllString(body, "")
 }
 
-// attributed is text ending with the attribution line, once.
+// attributionLine matches the attribution line wherever it is on its own.
+var attributionLine = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(attribution) + `[ \t\r]*$`)
+
+// attributed is text beginning with the attribution line, once.
 func attributed(text string) string {
-	return unattributed(text) + "\n\n" + attribution + "\n"
+	return attribution + "\n\n" + unattributed(text) + "\n"
 }
 
-// unattributed is text with its trailing whitespace trimmed, and without the
-// attribution line if it ended with one.
+// unattributed is text without the attribution line, and without the blank
+// lines around what's left.
 func unattributed(text string) string {
-	text = strings.TrimRight(text, " \t\r\n")
-	return strings.TrimRight(strings.TrimSuffix(text, attribution), "\r\n")
+	text = attributionLine.ReplaceAllString(text, "")
+	return strings.TrimRight(strings.TrimLeft(text, "\r\n"), " \t\r\n")
 }

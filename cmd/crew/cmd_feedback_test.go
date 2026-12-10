@@ -39,7 +39,7 @@ func TestReviewSummaryPostsThenEditsItsComment(t *testing.T) {
 	if len(comments) != 1 || !strings.Contains(comments[0].Body, "Second summary.") || strings.Contains(comments[0].Body, "First summary.") {
 		t.Errorf("after the second call, comments are %+v; want the one comment edited to the new text", comments)
 	}
-	if want := "Second summary.\n\n" + attribution + "\n\n" + summaryMarker(1) + "\n" + replyMarker; comments[0].Body != want {
+	if want := attribution + "\n\nSecond summary.\n\n" + summaryMarker(1) + "\n" + replyMarker; comments[0].Body != want {
 		t.Errorf("edited summary = %q, want %q", comments[0].Body, want)
 	}
 }
@@ -146,7 +146,7 @@ func TestReplyTakesProjectOutOfTheReply(t *testing.T) {
 	f.fakes.gh.Comments = []fakeComment{{ID: 5, Body: "Why?", Issue: 7}}
 	crewPrints(t, f.Crew, "reply", "1", "5", "--force", "was", "needed", "--project", "q")
 	got := f.fakes.gh.Comments[len(f.fakes.gh.Comments)-1].Body
-	if want := "> [Comment](u5): Why?\n\n--force was needed\n\n" + attribution + "\n\n" + replyMarker; got != want {
+	if want := attribution + "\n\n> [Comment](u5): Why?\n\n--force was needed\n\n" + replyMarker; got != want {
 		t.Errorf("reply: %q, want %q", got, want)
 	}
 }

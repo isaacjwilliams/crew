@@ -577,7 +577,7 @@ rm "$HOME/gh-pr-body-12"   # so the check below sees only what this hand-over wr
 check "hand-over sets pr-open from any status in flight, and logs it, once every acceptance criterion has evidence, and leaves the tier of a branch that touches no sensitive path" \
   'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(crew get 1 risk) == low && $(section "$F1" "## Log" | tail -1) == *" — handed over" ]]'
 check "hand-over writes the PR body through gh: the worker's part, then the Evidence list" \
-  '[[ $(head -1 "$HOME/gh-pr-body-12") == "The objective." && $(grep -c "^## Evidence$" "$HOME/gh-pr-body-12") == 1 ]]'
+  '[[ $(head -1 "$HOME/gh-pr-body-12") == *"Posted by Claude through"* && $(sed -n 3p "$HOME/gh-pr-body-12") == "The objective." && $(grep -c "^## Evidence$" "$HOME/gh-pr-body-12") == 1 ]]'
 check "hand-over refuses a task handed over already, and so does crew set" \
   '[[ $(crew hand-over 1 2>&1) == *"task is '"'"'pr-open'"'"': only a task in flight, and not in pr-open, can be handed over"* && $(crew set 1 status pr-open 2>&1) == *"use crew hand-over"* ]]'
 check "status shows a pr-open task's look" '[[ $(crew status | grep "^  001-saved-search-filters ") == *"  low: approve from the evidence"* ]]'
@@ -905,14 +905,14 @@ crew set 1 model ""; crew set 1 auto_review ""; crew set 1 risk high
 check "running workers are counted by recorded job, whatever their name" '[[ $(crew status) == *"workers running: 1/"* ]]'
 setstate blocked null
 check "a worker that ended its turn on a question doesn't count as running" '[[ $(crew status) == *"workers running: 0/"* ]]'
-line='<img src="https://raw.githubusercontent.com/isaacjwilliams/crew/main/assets/crew-logo.png" height="16" alt=""> Written by Claude through [crew](https://github.com/isaacjwilliams/crew)'
+line='<img src="https://raw.githubusercontent.com/isaacjwilliams/crew/main/assets/crew-logo.png" height="16" alt=""> Posted by Claude through [crew](https://github.com/isaacjwilliams/crew)'
 check "reply goes to the thread root" 'crew reply 1 113 "done" >/dev/null && grep -q "pulls/12/comments/111/replies" "$HOME/gh-calls.log"'
-check "a thread reply ends with the attribution line and carries the crew marker" '[[ $(cat "$HOME/gh-last-body") == $'"'"'done\n\n'"'"'"$line"$'"'"'\n\n<!-- crew -->'"'"' ]]'
+check "a thread reply begins with the attribution line and carries the crew marker" '[[ $(cat "$HOME/gh-last-body") == "$line"$'"'"'\n\ndone\n\n<!-- crew -->'"'"' ]]'
 out=$(crew reply 1 115 "Done in 969c9c9." 2>&1); body=$(cat "$HOME/gh-last-body")
-want=$'> [Comment](u115): Also keep the cutover dates as they are.\n\nDone in 969c9c9.\n\n'"$line"$'\n\n<!-- crew -->'
+want="$line"$'\n\n> [Comment](u115): Also keep the cutover dates as they are.\n\nDone in 969c9c9.\n\n<!-- crew -->'
 check "reply to a conversation comment posts a PR comment that quotes it" '[[ $out == *"replied to comment 115"* && $body == "$want" ]] && grep -q "issues/12/comments -f body=" "$HOME/gh-calls.log"'
 out=$(crew reply 1 900 "All addressed." 2>&1); body=$(cat "$HOME/gh-last-body")
-check "reply to a review summary posts a PR comment that quotes it" '[[ $out == *"replied to review 900"* && $body == "> [Review](r900): See inline."* && $body == *"All addressed."* ]]'
+check "reply to a review summary posts a PR comment that quotes it" '[[ $out == *"replied to review 900"* && $body == "$line"*"> [Review](r900): See inline."* && $body == *"All addressed."* ]]'
 rm -f "$HOME/gh-last-body"
 check "reply refuses a comment on another PR" '! crew reply 1 116 x 2>/dev/null && [[ ! -e $HOME/gh-last-body ]]'
 check "reply refuses an ID that is no comment or review on the PR" '! crew reply 1 999 x 2>/dev/null && [[ ! -e $HOME/gh-last-body ]]'
@@ -933,11 +933,11 @@ printf 'Automated review\n\nNothing found.\n' >"$HOME/summary.md"
 check "review-summary refuses a task that records no automated review" '[[ $(crew review-summary 1 "$HOME/summary.md" 2>&1) == *"has no automated review recorded"* && ! -e $HOME/gh-last-body ]]'
 review 1 1
 out=$(crew review-summary 1 "$HOME/summary.md" 2>&1); body=$(cat "$HOME/gh-last-body")
-want=$'Automated review\n\nNothing found.\n\n'"$line"$'\n\n<!-- crew review-summary: review 1 -->\n<!-- crew -->'
-check "review-summary posts the file on the task's PR, tagged as crew's and as the summary up to the newest review" '[[ $out == "posted the automated-review summary on PR #12" && $body == "$want" ]] && grep -q "issues/12/comments -f body=Automated review" "$HOME/gh-calls.log"'
+want="$line"$'\n\nAutomated review\n\nNothing found.\n\n<!-- crew review-summary: review 1 -->\n<!-- crew -->'
+check "review-summary posts the file on the task's PR, tagged as crew's and as the summary up to the newest review" '[[ $out == "posted the automated-review summary on PR #12" && $body == "$want" ]] && grep -q "issues/12/comments -f body=<img src=" "$HOME/gh-calls.log"'
 printf 'Automated review\n\nOne fixed.\n' >"$HOME/summary.md"; posts=$(grep -c "issues/12/comments -f body=" "$HOME/gh-calls.log")
 out=$(crew review-summary 1 "$HOME/summary.md" 2>&1)
-check "a second summary for the same newest review edits the first instead of posting another" '[[ $out == "updated the automated-review summary on PR #12" && $(cat "$HOME/gh-summaries/120") == "Automated review"*"One fixed."* && $(grep -c "issues/12/comments -f body=" "$HOME/gh-calls.log") == "$posts" ]] && grep -q "PATCH repos/{owner}/{repo}/issues/comments/120 " "$HOME/gh-calls.log"'
+check "a second summary for the same newest review edits the first instead of posting another" '[[ $out == "updated the automated-review summary on PR #12" && $(cat "$HOME/gh-summaries/120") == "$line"*"Automated review"*"One fixed."* && $(grep -c "issues/12/comments -f body=" "$HOME/gh-calls.log") == "$posts" ]] && grep -q "PATCH repos/{owner}/{repo}/issues/comments/120 " "$HOME/gh-calls.log"'
 review 1 2; review 1 3
 printf 'Automated review\n\nTwo more ran.\n' >"$HOME/summary.md"
 out=$(crew review-summary 1 "$HOME/summary.md" 2>&1)
@@ -1460,10 +1460,10 @@ check "crew ci-fix by hand says why it does nothing, and exits 3" '[[ $out == *"
 # The worker's comment on why CI was red: one for each commit the task file reports.
 printf 'CI was red\n\nA flaky test.\n' >"$HOME/ci.md"
 out=$(crew ci-summary 13 bbbb222 "$HOME/ci.md" 2>&1)
-check "ci-summary posts the file for the commit it names, tagged as crew's" '[[ $out == "posted the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == $'"'"'CI was red\n\nA flaky test.\n\n'"'"'"$line"$'"'"'\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' ]]'
+check "ci-summary posts the file for the commit it names, tagged as crew's" '[[ $out == "posted the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == "$line"$'"'"'\n\nCI was red\n\nA flaky test.\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' ]]'
 printf 'CI was red\n\nA flaky test; the rerun passed.\n' >"$HOME/ci.md"
 out=$(crew ci-summary 13 bbbb2222ffff "$HOME/ci.md" 2>&1)
-check "a second ci-summary for the same commit edits the first, given its full SHA too" '[[ $out == "updated the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == *"the rerun passed."*"$line"$'"'"'\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' && ! -e $HOME/gh-summaries/121 ]]'
+check "a second ci-summary for the same commit edits the first, given its full SHA too" '[[ $out == "updated the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == "$line"*"the rerun passed."$'"'"'\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' && ! -e $HOME/gh-summaries/121 ]]'
 printf 'CI was red\n\nStill red.\n' >"$HOME/ci.md"
 out=$(crew ci-summary 13 cccc333 "$HOME/ci.md" 2>&1)
 check "the commit the open question past MAX_CI_FIXES names gets a comment of its own, and the earlier one is left alone" '[[ $out == "posted the CI summary for cccc333 on PR #12" && $(cat "$HOME/gh-summaries/121") == *"<!-- crew ci-summary: cccc333 -->"* && $(cat "$HOME/gh-summaries/120") == *"the rerun passed."* ]]'

@@ -9,7 +9,8 @@ import (
 // PRBody, a pr_body record, is the PR body its worker wrote: all of it but what
 // crew adds each time it writes the body to the PR, which is the Evidence list
 // from the evidence records (unless the project follows its repo's own PR
-// conventions) and the attribution line. crew pr-body writes it. A later record replaces it.
+// conventions) and the attribution line. crew pr-body writes it. A later record
+// replaces it.
 type PRBody struct {
 	Text string `json:"text"`
 }
@@ -30,9 +31,9 @@ func prBodyRecord(records []Record) (Record, bool) {
 	return newest(records, func(r Record) bool { return r.PRBody() != nil })
 }
 
-// prBody is the task's whole PR body, as crew hand-over writes it: the body
-// recorded with crew pr-body, then the Evidence list from the evidence records,
-// then the attribution line. A project that follows its repo's own PR
+// prBody is the task's whole PR body, as crew hand-over writes it: the
+// attribution line, then the body recorded with crew pr-body, then the Evidence
+// list from the evidence records. A project that follows its repo's own PR
 // conventions gets no list, which would look foreign there. It's false when no
 // body is recorded.
 func prBody(p *Project, t Task, records []Record) (string, bool) {
@@ -40,8 +41,8 @@ func prBody(p *Project, t Task, records []Record) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	// The worker may record the same file again, which then ends with the line
-	// already. Take it off, so it doesn't sit above the Evidence list.
+	// The worker may record the same file again, which then has the line
+	// already. unattributed takes it off, so attributed adds the only one.
 	body := unattributed(withoutClaudeCodeLine(r.PRBody().Text))
 	if !p.FollowsRepoPRConventions() {
 		body += "\n\n" + prEvidenceList(t, records)

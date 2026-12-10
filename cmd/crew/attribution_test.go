@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-func TestAttributedEndsTextWithTheLineOnce(t *testing.T) {
-	want := "Done.\n\n" + attribution + "\n"
-	for _, text := range []string{"Done.", "Done.\n\n", want, "Done.\r\n\r\n" + attribution + "\r\n"} {
+func TestAttributedBeginsTextWithTheLineOnce(t *testing.T) {
+	want := attribution + "\n\nDone.\n"
+	for _, text := range []string{"Done.", "\nDone.\n\n", want, attribution + "\r\n\r\nDone.\r\n"} {
 		if got := attributed(text); got != want {
 			t.Errorf("attributed(%q) = %q, want %q", text, got, want)
 		}

@@ -74,7 +74,7 @@ func TestPRBodyTakesAnEvidenceSectionUnderRepoConventions(t *testing.T) {
 	said := watchTerminal(t)
 	path := bodyFile(t, body)
 	err := cmdPRBody(f.Crew, []string{testTask, path})
-	want := "ended " + path + " with the attribution line\nrecorded 001-task's PR body: crew hand-over writes it to the PR\n"
+	want := "began " + path + " with the attribution line\nrecorded 001-task's PR body: crew hand-over writes it to the PR\n"
 	if out := said(); err != nil || out != want {
 		t.Errorf("pr-body with an Evidence section of its own = %v, and said %q; want it recorded", err, out)
 	}
@@ -87,10 +87,10 @@ func TestPRBodyTakesAnEvidenceSectionUnderRepoConventions(t *testing.T) {
 	}
 }
 
-// The worker opens its PR with the file it recorded, so crew pr-body ends the
-// file with the attribution line, once however often it's recorded, in place
-// of Claude Code's.
-func TestPRBodyEndsTheFileWithTheAttributionLine(t *testing.T) {
+// The worker opens its PR with the file it recorded, so crew pr-body begins the
+// file with the attribution line, once however often it's recorded, and takes
+// out Claude Code's.
+func TestPRBodyBeginsTheFileWithTheAttributionLine(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.task(t)
 	path := bodyFile(t, "Adds paging.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n")
@@ -103,7 +103,7 @@ func TestPRBodyEndsTheFileWithTheAttributionLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "Adds paging.\n\n" + attribution + "\n"; string(file) != want {
+	if want := attribution + "\n\nAdds paging.\n"; string(file) != want {
 		t.Errorf("the body file = %q, want %q", file, want)
 	}
 }

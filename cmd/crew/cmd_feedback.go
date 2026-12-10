@@ -626,7 +626,6 @@ func cmdReply(c *Crew, args []string) error {
 		return fail("task has no PR")
 	}
 	num := t.PRNumber()
-	body := commentBody(text)
 	cm, kind, err := p.prComment(num, cid)
 	if err != nil {
 		return err
@@ -637,7 +636,7 @@ func cmdReply(c *Crew, args []string) error {
 		if cm.InReplyTo != nil {
 			root = *cm.InReplyTo
 		}
-		if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/pulls/"+num+"/comments/"+root.String()+"/replies", "-f", "body="+body); err != nil {
+		if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/pulls/"+num+"/comments/"+root.String()+"/replies", "-f", "body="+commentBody(text)); err != nil {
 			return quietly(err)
 		}
 		fmt.Printf("replied to comment %s in its thread\n", cid)
@@ -658,7 +657,7 @@ func cmdReply(c *Crew, args []string) error {
 		label = "Review"
 	}
 	quote := fmt.Sprintf("> [%s](%s): %s", label, cm.HTMLURL, first)
-	if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+quote+"\n\n"+body); err != nil {
+	if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+commentBody(quote+"\n\n"+text)); err != nil {
 		return quietly(err)
 	}
 	fmt.Printf("replied to %s %s on PR #%s\n", kind, cid, num)
@@ -828,8 +827,9 @@ func textForGitHub(path string) (string, error) {
 	return string(text), nil
 }
 
-// commentBody is text as crew posts it in a comment: ending with the
-// attribution line, then any markers and replyMarker, which are hidden.
+// commentBody is text as crew posts it in a comment: beginning with the
+// attribution line, and ending with any markers and replyMarker, which are
+// hidden.
 func commentBody(text string, markers ...string) string {
 	return attributed(text) + "\n" + strings.Join(append(markers, replyMarker), "\n")
 }
