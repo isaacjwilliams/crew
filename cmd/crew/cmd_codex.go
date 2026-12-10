@@ -254,11 +254,11 @@ func (t tools) codexSignedIn() bool {
 // merges its config layers and `-c` can't empty a table, so crew leaves the
 // servers out of the config it hands Codex. It also leaves out the `projects`
 // trust entries, so a repo's own `.codex/config.toml` isn't loaded, and
-// everything else in the user's home (plugins, skills, AGENTS.md, memories),
-// since a plugin can declare servers too. The sign-in and the rest of the
-// config, the model provider's among it, are the user's. A system-wide or
-// admin-managed Codex config (/etc/codex, MDM) isn't covered: Codex loads it
-// whatever the home.
+// everything else in the user's home (plugins, skills, memories), since a
+// plugin can declare servers too. The sign-in, the global instructions and the
+// rest of the config, the model provider's among it, are the user's. A
+// system-wide or admin-managed Codex config (/etc/codex, MDM) isn't covered:
+// Codex loads it whatever the home.
 type reviewCodexHome struct {
 	dir, real string
 }
@@ -284,8 +284,8 @@ func newReviewCodexHome() (reviewCodexHome, error) {
 	return home, nil
 }
 
-// fill writes the filtered config, and links the sign-in when there is one. A
-// user with no config.toml gets an empty one.
+// fill writes the filtered config, and links the sign-in and the global
+// instructions the user has. A user with no config.toml gets an empty one.
 func (h reviewCodexHome) fill() error {
 	config, err := os.ReadFile(filepath.Join(h.real, "config.toml"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -294,10 +294,17 @@ func (h reviewCodexHome) fill() error {
 	if err := os.WriteFile(filepath.Join(h.dir, "config.toml"), withoutMCPServers(string(config)), 0o600); err != nil {
 		return err
 	}
-	if !isFile(filepath.Join(h.real, "auth.json")) {
-		return nil
+	// Both instruction files go in under their own names, so Codex chooses
+	// between them as it does in the user's home.
+	for _, name := range []string{"auth.json", "AGENTS.override.md", "AGENTS.md"} {
+		if !isFile(filepath.Join(h.real, name)) {
+			continue
+		}
+		if err := os.Symlink(filepath.Join(h.real, name), filepath.Join(h.dir, name)); err != nil {
+			return err
+		}
 	}
-	return os.Symlink(filepath.Join(h.real, "auth.json"), filepath.Join(h.dir, "auth.json"))
+	return nil
 }
 
 // environ is crew's environment, without the named variables, with this home

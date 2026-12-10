@@ -386,7 +386,7 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 As of `codex-cli` 0.167.0:
 
 - `codex exec` takes `-c key=<TOML>`, `-m`, `--skip-git-repo-check`, `--json`, `-o <file>` for its last message, `-C <dir>`, and `-` to read the prompt on stdin. With `--json` it prints one event a line, each `{"type": …}`, and a turn's usage (`input_tokens`, which includes `cached_input_tokens`, and `output_tokens`) comes only in its `turn.completed` event.
-- `codex login status` fails when signed out. `CODEX_HOME` is where Codex finds its `config.toml` and `auth.json`, and a repo's `.codex/config.toml` loads only for a project the user's config trusts.
+- `codex login status` fails when signed out. `CODEX_HOME` is where Codex finds its `config.toml`, `auth.json` and global instructions (`AGENTS.override.md`, else `AGENTS.md`, through a symlink too), and a repo's `.codex/config.toml` loads only for a project the user's config trusts.
 
 ### Worktrunk
 

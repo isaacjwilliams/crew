@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +109,74 @@ theme = "dark"
 func TestWithoutMCPServersSurvivesAConfigThatIsNotClosed(t *testing.T) {
 	if got := withoutMCPServers("\"\n"); string(got) != "\"\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// A review's Codex home holds the user's global instructions, from CODEX_HOME
+// or ~/.codex, and nothing else of theirs that could start a server.
+func TestReviewCodexHomeHoldsTheUsersGlobalInstructions(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		codexHomeSet bool
+		instructions []string
+	}{
+		{"from CODEX_HOME", true, []string{"AGENTS.md"}},
+		{"from ~/.codex when CODEX_HOME isn't set", false, []string{"AGENTS.md"}},
+		{"an override beside the file it overrides", true, []string{"AGENTS.override.md", "AGENTS.md"}},
+		{"none to hold", true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := t.TempDir()
+			t.Setenv("HOME", user)
+			real := filepath.Join(user, ".codex")
+			t.Setenv("CODEX_HOME", "")
+			if tc.codexHomeSet {
+				real = t.TempDir()
+				t.Setenv("CODEX_HOME", real)
+			}
+			files := map[string]string{
+				"config.toml":                     "model = \"m\"\n[mcp_servers.sentry]\ncommand = \"sentry\"\n[projects.\"/a\"]\ntrust_level = \"trusted\"\n",
+				"plugins/cache/p/p/1/plugin.json": "{}",
+			}
+			for _, name := range tc.instructions {
+				files[name] = "instructions in " + name + "\n"
+			}
+			for name, text := range files {
+				path := filepath.Join(real, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			home, err := newReviewCodexHome()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer home.remove()
+
+			entries, err := os.ReadDir(home.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]string{}
+			for _, e := range entries {
+				b, err := os.ReadFile(filepath.Join(home.dir, e.Name()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got[e.Name()] = string(b)
+			}
+			want := map[string]string{"config.toml": `model = "m"`}
+			for _, name := range tc.instructions {
+				want[name] = files[name]
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("the review's home holds %q; want %q", got, want)
+			}
+		})
 	}
 }
 
