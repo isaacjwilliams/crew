@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -632,7 +635,7 @@ func variedReport(t *testing.T) statusReport {
 	if inFlight.Task.ID() != "001-in-flight" {
 		t.Fatalf("the goal's first row is %s, want 001-in-flight", inFlight.Task.ID())
 	}
-	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: []string{"bin/rails server"}}}
+	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: commandsOnly("bin/rails server")}}
 	return r
 }
 
@@ -667,7 +670,7 @@ func crowdedReport(t *testing.T) statusReport {
 		feedback.Notes = append(feedback.Notes, forUser(fmt.Sprintf("question %d on the plan", i), fmt.Sprintf("q%d", i)))
 	}
 	inFlight := &p.Goals[0].Groups[0].Rows[0]
-	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: []string{"bin/rails server"}}}
+	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: commandsOnly("bin/rails server")}}
 	return r
 }
 
@@ -1438,17 +1441,13 @@ func readsAs(cell, value string) bool {
 // A worker or goal lead waiting on background work takes one line in the
 // worker column, at every width the report is in columns, however long the
 // work's labels: the column says how many, as the plain text does, and the
-// strip names each in full when the cursor is on its row.
+// strip names each on a line of its own when the cursor is on its row.
 func TestLiveStatusKeepsABackgroundWaitOnOneLine(t *testing.T) {
 	for _, commands := range [][]string{{longCommand}, {longCommand, longCommand + " --verbose", "bin/rails server"}} {
 		r := waitingReport(t, commands...)
 		m := liveOn(r)
 		openAll(m)
 		worker := plural(len(commands), "bg task")
-		var named []string
-		for _, c := range commands {
-			named = append(named, "in the background: "+c)
-		}
 		inColumns := 0
 		for width := 60; width <= 240; width += 5 {
 			m.Update(tea.WindowSizeMsg{Width: width, Height: 400})
@@ -1465,9 +1464,11 @@ func TestLiveStatusKeepsABackgroundWaitOnOneLine(t *testing.T) {
 				if got := cellsOf(m.table, l.drawn)[workerField+1]; got != "idle, "+worker {
 					t.Errorf("at width %d, %s's worker column reads %q over its lines, want %q", width, id, got, "idle, "+worker)
 				}
-				// The strip cuts a word wider than the screen, so compare without spaces.
-				if strip := stripSays(m); !strings.HasSuffix(squeezed(strip), squeezed(strings.Join(named, ""))) {
-					t.Errorf("at width %d, on %s the strip says %q, want it to end naming %q", width, id, strip, named)
+				strip := stripOn(m)
+				for i, c := range commands {
+					if got := words(strip[len(strip)-len(commands)+i]); !readsAs(got, backgroundNote(c)) {
+						t.Errorf("at width %d, on %s the strip's line for %.30q says %q", width, id, c, got)
+					}
 				}
 			}
 		}
@@ -1477,6 +1478,235 @@ func TestLiveStatusKeepsABackgroundWaitOnOneLine(t *testing.T) {
 		if text := plainText(r); !strings.Contains(text, " idle, "+worker+" ") {
 			t.Errorf("the plain text doesn't say %q:\n%s", "idle, "+worker, text)
 		}
+	}
+}
+
+// heredocCommand is a background command as a worker might run one to write a
+// file: about 1,100 characters over many lines, with no description.
+var heredocCommand = "cat > tmp/notes.md <<'EOF'\n" + strings.Repeat("A line of the notes the worker writes, long enough to wrap twice.\n", 16) + "EOF"
+
+// Each piece of background work takes one line of the strip, however long its
+// words and however many lines they span, so the report shows the same rows as
+// it does for a short piece, and the strip differs only on the piece's line.
+func TestLiveStatusGivesEachPieceOfBackgroundWorkOneLineOfTheStrip(t *testing.T) {
+	short := backgroundPiece{command: "bin/rails server"}
+	longSummary := strings.Repeat("writes the notes the worker took to a file ", 5)
+	for _, c := range []struct {
+		name    string
+		piece   backgroundPiece
+		summary string // Haiku's, for the piece's command
+		reads   string
+	}{
+		{"a command over many lines", backgroundPiece{command: heredocCommand}, "", "cat > tmp/notes.md <<'EOF' …"},
+		{"a long command", backgroundPiece{command: longCommand}, "", longCommand},
+		{"a long description", backgroundPiece{description: strings.Repeat("Run every suite again, slowly ", 12), command: "bin/test"},
+			"", strings.Repeat("Run every suite again, slowly ", 12)},
+		{"a summary over several long lines", backgroundPiece{command: "bin/notes"}, longSummary + "\n\n" + longSummary,
+			strings.TrimSpace(longSummary) + " …"},
+	} {
+		for _, width := range []int{60, 100, 160} {
+			on := func(p backgroundPiece) []string {
+				m := liveOn(waitingOn(t, p))
+				m.Update(summarized{c.piece.command, c.summary})
+				openAll(m)
+				m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
+				goTo(t, m, "001-in-flight")
+				return screen(m)
+			}
+			got, want := on(c.piece), on(short)
+			if len(got) != len(want) {
+				t.Fatalf("%s, at width %d: the screen has %d lines, want %d as for a short piece", c.name, width, len(got), len(want))
+			}
+			var differ []int
+			for i := range got {
+				if got[i] != want[i] {
+					differ = append(differ, i)
+				}
+			}
+			if len(differ) != 1 || !readsAs(words(got[differ[0]]), backgroundNote(c.reads)) {
+				t.Errorf("%s, at width %d: the screen differs from a short piece's on lines %v, want only the piece's, reading %.60q:\n%s",
+					c.name, width, differ, backgroundNote(c.reads), strings.Join(got, "\n"))
+			}
+		}
+	}
+}
+
+// until gives the view the messages its commands send, and starts each command
+// it gives back, until it's had one that done says it waits for.
+func until(t *testing.T, m *liveStatus, msgs chan tea.Msg, done func(tea.Msg) bool) {
+	t.Helper()
+	for {
+		msg := next(t, msgs)
+		_, cmd := m.Update(msg)
+		inBackground(cmd, msgs)
+		if done(msg) {
+			return
+		}
+	}
+}
+
+// backgroundLines are the strip's last n lines, on the background work of the
+// cursor's line, in words.
+func backgroundLines(m *liveStatus, n int) []string {
+	strip := stripOn(m)
+	var out []string
+	for _, l := range strip[len(strip)-n:] {
+		out = append(out, words(l))
+	}
+	return out
+}
+
+// A background command that came with no description is named in the strip by
+// its first line until Haiku's summary is in, and for good when none comes,
+// while a command with a description keeps it.
+func TestLiveStatusNamesAnUndescribedCommandByItsSummaryOnceItsIn(t *testing.T) {
+	firstLine := backgroundNote("cat > tmp/notes.md <<'EOF' …")
+	for _, tc := range []struct {
+		name      string
+		says      string
+		answers   bool
+		summarize string // what the strip names the command by once claude is done
+	}{
+		{"claude answers", "writes the worker's notes to a file\n", true, backgroundNote("writes the worker's notes to a file")},
+		{"claude answers nothing", "\n", true, firstLine},
+		{"claude never answers", "", false, firstLine},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := statusLedger(t)
+			waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+background("b2", "Serve the app")+turnEnd)
+			f := fakesOf(c)
+			f.claude.PrintSays = tc.says
+			held := make(chan struct{})
+			answer := sync.OnceFunc(func() { close(held) })
+			t.Cleanup(answer)
+			f.onRun = func(args []string) {
+				if slices.Contains(args, "-p") {
+					<-held
+				}
+			}
+			m, msgs := openOnTheWork(t, c)
+			strip := len(stripOn(m))
+			described := backgroundNote("Serve the app")
+			if got := backgroundLines(m, 2); !readsAs(got[0], firstLine) || got[1] != described {
+				t.Errorf("before the summary is in, the strip names the work %q, want %q and %q", got, firstLine, described)
+			}
+
+			if tc.answers {
+				answer()
+				until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(summarized); return ok })
+			}
+			if got := backgroundLines(m, 2); !readsAs(got[0], tc.summarize) || got[1] != described {
+				t.Errorf("once claude is done, the strip names the work %q, want %q and %q", got, tc.summarize, described)
+			}
+			if got := len(stripOn(m)); got != strip {
+				t.Errorf("once claude is done, the strip has %d lines, want %d as before", got, strip)
+			}
+		})
+	}
+}
+
+// workersOnlyFeed is the live view's feed for c's project, with its reads
+// other than the workers' left hanging, so only the report's builds and the
+// summaries come in.
+func workersOnlyFeed(t *testing.T, c *Crew) statusFeed {
+	t.Helper()
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	feed := feedOf(c, "p", othersInFull, false)
+	feed.pullLedger = func() { <-hang }
+	feed.readBranches = func() branchReads { <-hang; return nil }
+	feed.readPRs = func() prReads { <-hang; return nil }
+	feed.readTick = func() (tickTimer, error) { <-hang; return tickTimer{}, nil }
+	return feed
+}
+
+// openOnTheWork opens the live view on c's report, fed only the workers' reads,
+// with the cursor on the task whose worker waits on background work.
+func openOnTheWork(t *testing.T, c *Crew) (*liveStatus, chan tea.Msg) {
+	t.Helper()
+	feed := workersOnlyFeed(t, c)
+	m := newLiveStatus(feed)
+	m.now = func() time.Time { return tenOClock }
+	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	msgs := make(chan tea.Msg, 16)
+	inBackground(m.Init(), msgs)
+	until(t, m, msgs, func(tea.Msg) bool {
+		i := lineOf(m, "001-in-flight")
+		return i >= 0 && len(m.shown[i].background) > 0
+	})
+	openAll(m)
+	goTo(t, m, "001-in-flight")
+	return m, msgs
+}
+
+// A summary call that never ends doesn't hold back the report: it still
+// refreshes.
+func TestLiveStatusRefreshesWhileASummaryCallHangs(t *testing.T) {
+	c := statusLedger(t)
+	waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+turnEnd)
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	fakesOf(c).onRun = func(args []string) {
+		if slices.Contains(args, "-p") {
+			<-hang
+		}
+	}
+	m, msgs := openOnTheWork(t, c)
+	reportTask(t, c, "p", "010-parent", false, "status: needs-input", "base: main", "branch: agent/parent")
+	m.now = func() time.Time { return tenOClock.Add(buildEvery) }
+	_, cmd := m.Update(beat{})
+	inBackground(cmd, msgs)
+	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok })
+	if i := lineOf(m, "010-parent"); i < 0 || m.shown[i].fields[statusField].text != "needs-input" {
+		t.Error("the report doesn't show a task's change while a summary call hangs")
+	}
+}
+
+// Quitting the view ends a summary call that hangs: crew status returns only
+// once the call has ended, so no claude process outlives the view.
+func TestQuittingTheLiveViewEndsItsSummaryCalls(t *testing.T) {
+	c := statusLedger(t)
+	waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+turnEnd)
+	feed := workersOnlyFeed(t, c)
+	asked := make(chan struct{})
+	ended := false
+	feed.summarize = func(ctx context.Context, command string) string {
+		close(asked)
+		<-ctx.Done()
+		ended = true
+		return ""
+	}
+	keys, typed := io.Pipe()
+	t.Cleanup(func() { keys.Close(); typed.Close() })
+	go func() {
+		<-asked
+		io.WriteString(typed, "q")
+	}()
+	if err := watchStatus(feed, tea.WithInput(keys), tea.WithOutput(io.Discard), tea.WithWindowSize(160, 40)); err != nil {
+		t.Fatal(err)
+	}
+	if !ended {
+		t.Error("the live view returned with its summary call still running")
+	}
+}
+
+// The view asks for each undescribed command's summary once, however many
+// reports have it, even when none comes, and never for a described one.
+func TestLiveStatusAsksForEachUndescribedCommandsSummaryOnce(t *testing.T) {
+	c := statusLedger(t)
+	waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+background("b2", "Serve the app")+turnEnd)
+	feed := feedOf(c, "p", othersInFull, false)
+	var asked []string
+	feed.summarize = func(_ context.Context, command string) string {
+		asked = append(asked, command)
+		return ""
+	}
+	r := newLiveRun(feed)
+	for r.open() < 5*buildEvery {
+		r.second()
+	}
+	if !slices.Equal(asked, []string{heredocCommand}) {
+		t.Errorf("over 6 reports, the view asked for summaries of %.40q, want one, of the undescribed command", asked)
 	}
 }
 
@@ -1684,11 +1914,11 @@ func TestLiveStatusHighlightsTheCursorsRowAcrossTheScreen(t *testing.T) {
 // stripSays is what the strip says, its lines joined.
 func stripSays(m *liveStatus) string { return words(strings.Join(stripOn(m), " ")) }
 
-// notesOf is what the cursor's line's notes say in the plain text, or nothing
-// for a line without notes.
+// notesOf is what the cursor's line's notes say in the plain text, its
+// background work included, or nothing for a line without notes.
 func notesOf(m *liveStatus) string {
 	if l := m.shown[m.cursor]; l.hasFields() {
-		return words(l.fields[notesField].text)
+		return words(asPrinted([]statusLine{l.statusLine})[0].fields[notesField].text)
 	}
 	return ""
 }

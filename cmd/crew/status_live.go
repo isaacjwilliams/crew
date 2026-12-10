@@ -6,10 +6,13 @@ package main
 // goal lines are a table with its headings pinned at the top, or cards on a
 // screen too narrow for it (status_table.go). Their notes are short there
 // (status_wording.go), so a strip at the bottom words in full the cursor's
-// line's notes and whatever its line cut.
+// line's notes and whatever its line cut, then gives a line to each piece of
+// background work it waits on, named by a summary when it came with no
+// description (background_summary.go).
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -44,7 +47,9 @@ const (
 // workers, reading the tasks' branches, reading GitHub for the open PRs, and
 // building a report from those reads. The live view runs each in the
 // background, on its own, so one that hangs holds back none of the others. It
-// also reads crew tick's timer, for its bar, and opens a PR, for the o key.
+// also reads crew tick's timer, for its bar, summarizes the background
+// commands that came with no description, for its strip, and opens a PR, for
+// the o key.
 type statusFeed struct {
 	pullLedger   func()
 	listWorkers  func() *workerList
@@ -54,6 +59,9 @@ type statusFeed struct {
 	// build's error says the shared settings couldn't be read again, so the
 	// report went by the ones crew started with.
 	build func(statusReads) (statusReport, error)
+	// summarize is a few words on what a command does, or "" when none can
+	// be had or ctx stops the call.
+	summarize func(ctx context.Context, command string) string
 	// openPR opens a PR in the browser, or says why it couldn't.
 	openPR func(url string) error
 }
@@ -76,6 +84,7 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		readBranches: func() branchReads { return c.readBranches(readFor()) },
 		readPRs:      func() prReads { return c.readPRs(readFor()) },
 		readTick:     readTickTimer,
+		summarize:    c.commandSummary,
 		build: func(reads statusReads) (statusReport, error) {
 			// The shared settings are read again for each report, so a change
 			// to crew.env shows while the view is open.
@@ -110,11 +119,15 @@ func runOffScreen(t tools, cmd *exec.Cmd) error {
 	return errors.New(cmp.Or(strings.TrimSpace(stderr.String()), err.Error()))
 }
 
-// watchStatus runs the live view until the user quits. Its beat comes from
-// outside the view, so a beat with nothing due gives no command, and tests can
-// beat it on their own clock without waiting a real second.
-func watchStatus(feed statusFeed) error {
-	p := tea.NewProgram(newLiveStatus(feed))
+// watchStatus runs the live view until the user quits, and returns once any
+// summary call still running has ended. Its beat comes from outside the view,
+// so a beat with nothing due gives no command, and tests can beat it on their
+// own clock without waiting a real second. Tests also give it options, for a
+// program with no terminal.
+func watchStatus(feed statusFeed, opts ...tea.ProgramOption) error {
+	m := newLiveStatus(feed)
+	defer m.summarizer.stop()
+	p := tea.NewProgram(m, opts...)
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
@@ -185,6 +198,13 @@ type liveStatus struct {
 	// settingsErr is why the latest report went by the settings crew started
 	// with: the shared settings couldn't be read again.
 	settingsErr error
+	// summaries are the summaries of the background commands that came with
+	// no description, by the command. Each is asked for once, the first time
+	// a report has its command, and is "" until it's in, and for good when
+	// none could be had.
+	summaries map[string]string
+	// summarizer asks for them, in calls that end when the view does.
+	summarizer *summarizer
 	// open is whether the user left a line open, by its key. A line the user
 	// hasn't opened or closed is open unless the plain text folds it.
 	open   map[string]bool
@@ -240,6 +260,7 @@ type (
 		report      statusReport
 		settingsErr error
 	}
+	summarized struct{ command, summary string }
 	// pagerEnded: the user quit the pager showing a task, or the pager
 	// failed, as err says.
 	pagerEnded struct {
@@ -260,7 +281,8 @@ func newLiveStatus(feed statusFeed) *liveStatus {
 		building: job{every: buildEvery}, listingWorkers: job{every: listWorkersEvery},
 		readingBranches: job{every: readBranchesEvery}, readingGitHub: job{every: readGitHubEvery},
 		readingTick: job{every: readTickEvery}, pulling: job{every: pullLedgerEvery},
-		open: map[string]bool{}, width: 80, height: 24,
+		open: map[string]bool{}, summaries: map[string]string{}, summarizer: newSummarizer(feed.summarize),
+		width: 80, height: 24,
 	}
 }
 
@@ -294,6 +316,28 @@ func (m *liveStatus) startDue() tea.Cmd {
 			r, err := feed.build(reads)
 			return reportBuilt{r, err}
 		})
+	}
+	return tea.Batch(cmds...)
+}
+
+// summarizeNew asks, each on its own, for a summary of every background
+// command on lines that came with no description and hasn't been asked about,
+// so one that hangs holds back nothing else.
+func (m *liveStatus) summarizeNew(lines []statusLine) tea.Cmd {
+	var cmds []tea.Cmd
+	for _, l := range lines {
+		for _, p := range l.background {
+			if p.description != "" || p.command == "" {
+				continue // its call named it already, or there's nothing to summarize
+			}
+			if _, asked := m.summaries[p.command]; asked {
+				continue
+			}
+			m.summaries[p.command] = ""
+			summarizer, command := m.summarizer, p.command
+			cmds = append(cmds, func() tea.Msg { return summarized{command, summarizer.commandSummary(command)} })
+		}
+		cmds = append(cmds, m.summarizeNew(l.kids))
 	}
 	return tea.Batch(cmds...)
 }
@@ -339,7 +383,9 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.building.running = false
 		m.settingsErr = msg.settingsErr
 		m.show(msg.report, m.building.last)
-		return m, m.startDue()
+		return m, tea.Batch(m.startDue(), m.summarizeNew(m.lines))
+	case summarized:
+		m.summaries[msg.command] = msg.summary
 	case pagerEnded:
 		// Back from the pager, the view carries on as it was, and says why
 		// if the pager failed.
@@ -700,18 +746,55 @@ func firstRows(lines []string, room int) []string {
 func (m *liveStatus) stripRoom() int { return m.spareRows() - len(m.saying()) }
 
 // stripWords are the strip's lines for the cursor's line: each value the line
-// cuts short, in full, then the line's notes as the plain text has them.
-// They're wrapped a cell short of the screen, so … fits after any of them. A
-// line with neither gets one empty line.
+// cuts short, in full, then the line's notes, wrapped together; then a line
+// for each piece of background work it waits on, cut short however long its
+// words. They fit a cell short of the screen, so … fits after any of them. A
+// line with none of these gets one empty line.
 func (m *liveStatus) stripWords() []string {
 	var words []string
+	var background []backgroundPiece
 	if l, ok := m.current(); ok {
 		words = m.cuts(l)
 		if l.hasFields() && l.fields[notesField].text != "" {
 			words = append(words, l.fields[notesField].text)
 		}
+		background = l.background
 	}
-	return strings.Split(lipgloss.Wrap(strings.Join(words, "  "), max(1, m.width-1), ""), "\n")
+	width := max(1, m.width-1)
+	var lines []string
+	if len(words) > 0 {
+		lines = strings.Split(lipgloss.Wrap(strings.Join(words, "  "), width, ""), "\n")
+	}
+	for _, p := range background {
+		lines = append(lines, cutWithEllipsis(backgroundNote(headline(m.wordsFor(p))), width))
+	}
+	if len(lines) == 0 {
+		return []string{""}
+	}
+	return lines
+}
+
+// wordsFor are the words the strip names a piece of background work by: its
+// description, or else its command's summary once it's in, or else its
+// command.
+func (m *liveStatus) wordsFor(p backgroundPiece) string {
+	return cmp.Or(p.description, m.summaries[p.command], p.command)
+}
+
+// headline is the first line of s that has words on it, as oneLine words it,
+// and … after it when more lines with words follow.
+func headline(s string) string {
+	var first string
+	for l := range strings.Lines(s) {
+		switch l = oneLine(l); {
+		case l == "":
+		case first == "":
+			first = l
+		default:
+			return first + " …"
+		}
+	}
+	return first
 }
 
 // wordsTop is how many lines of the strip's words are above the strip: as many
