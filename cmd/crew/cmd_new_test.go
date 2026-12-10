@@ -250,8 +250,9 @@ func TestNoCrewCommandWaitsOnTheHandOversPRBody(t *testing.T) {
 }
 
 // crew hand-over checks the task again once GitHub has taken the PR body: a
-// task abandoned meanwhile isn't handed over, nor one whose PR or body changed
-// since crew wrote it, which the next hand-over writes again.
+// task abandoned or set to another status meanwhile isn't handed over, nor one
+// whose PR or body changed since crew wrote it, which the next hand-over writes
+// again.
 func TestHandOverChecksAgainOnceThePRBodyIsWritten(t *testing.T) {
 	for _, c := range []struct {
 		name      string
@@ -264,6 +265,11 @@ func TestHandOverChecksAgainOnceThePRBodyIsWritten(t *testing.T) {
 				t.Error(err)
 			}
 		}, "task is 'abandoned': only a task in flight, and not in pr-open, can be handed over", Abandoned},
+		{"set to needs-input", func(t *testing.T, f testCrew, task Task) {
+			if err := task.SetStatus(NeedsInput, "test"); err != nil {
+				t.Error(err)
+			}
+		}, "the task became 'needs-input' while crew hand-over wrote its PR body, so it wasn't handed over", NeedsInput},
 		{"its body recorded again", func(t *testing.T, f testCrew, task Task) {
 			other := f.another()
 			defer other.unlock()

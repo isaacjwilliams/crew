@@ -421,6 +421,7 @@ func cmdHandOver(c *Crew, args []string) error {
 	// GitHub can be slow to take a PR body, so crew writes it without the lock,
 	// then checks again: the task or its records may have changed meanwhile.
 	if edit.url != "" {
+		status := t.Status()
 		c.unlock()
 		if err := edit.write(); err != nil {
 			return err
@@ -431,6 +432,11 @@ func cmdHandOver(c *Crew, args []string) error {
 		again, err := checkHandOver(c, t, rules, check)
 		if err != nil {
 			return err
+		}
+		// A task set to needs-input, say, waits on an answer, whatever its PR
+		// has.
+		if t.Status() != status {
+			return fail("the task became '%s' while crew hand-over wrote its PR body, so it wasn't handed over", t.Status())
 		}
 		// The body is built from the task's records, so the same body means
 		// the PR has what the records say now.
