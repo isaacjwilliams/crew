@@ -63,12 +63,7 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 	}
 
 	origin, repo := t.TempDir(), filepath.Join(t.TempDir(), "repo")
-	runIn(t, origin, "git", "init", "-q", "--bare", "-b", "main")
-	runIn(t, origin, "git", "clone", "-q", origin, repo)
-	g := gitRepo{t, repo}
-	g.git("commit", "-q", "--allow-empty", "-m", "init")
-	g.git("push", "-q", "origin", "HEAD:main", "HEAD:"+testBranch)
-	g.git("fetch", "-q", "origin")
+	copyStartingRepos(t, origin, repo)
 
 	f := testCrew{Crew: c, origin: origin, repo: repo, work: t.TempDir(), fakes: fakes}
 	writeFile(t, c, "REPO="+repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
@@ -76,6 +71,43 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 	runIn(t, c.Home, "git", "add", "-A")
 	runIn(t, c.Home, "git", "commit", "-qm", "home")
 	return f
+}
+
+// startingRepos holds the origin and the clone of it that every testCrew starts
+// with, made by the first test that needs them. TestMain removes it.
+var startingRepos struct {
+	once sync.Once
+	dir  string
+}
+
+// copyStartingRepos fills origin and repo with copies of startingRepos. Copying
+// takes one git process where making them takes several, a push and a fetch
+// among them, and starting processes is what's slow on a Mac.
+func copyStartingRepos(t *testing.T, origin, repo string) {
+	t.Helper()
+	startingRepos.once.Do(func() {
+		dir, err := os.MkdirTemp("", "crew-starting-repos")
+		if err != nil {
+			t.Fatal(err)
+		}
+		from, clone := filepath.Join(dir, "origin"), filepath.Join(dir, "repo")
+		runIn(t, dir, "git", "init", "-q", "--bare", "-b", "main", from)
+		runIn(t, dir, "git", "clone", "-q", from, clone)
+		g := gitRepo{t, clone}
+		g.git("commit", "-q", "--allow-empty", "-m", "init")
+		g.git("push", "-q", "origin", "HEAD:main", "HEAD:"+testBranch)
+		g.git("fetch", "-q", "origin")
+		startingRepos.dir = dir
+	})
+	if startingRepos.dir == "" {
+		t.Fatal("the starting repos weren't made")
+	}
+	for from, to := range map[string]string{"origin": origin, "repo": repo} {
+		if err := os.CopyFS(to, os.DirFS(filepath.Join(startingRepos.dir, from))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runIn(t, repo, "git", "remote", "set-url", "origin", origin)
 }
 
 // goTestPath is the PATH go test ran with.

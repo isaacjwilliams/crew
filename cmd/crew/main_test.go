@@ -28,7 +28,9 @@ func TestMain(m *testing.M) {
 		os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), setting[1])
 	}
 	os.Setenv("GIT_CONFIG_COUNT", "3")
-	os.Exit(m.Run())
+	code := m.Run()
+	os.RemoveAll(startingRepos.dir)
+	os.Exit(code)
 }
 
 // runAsStep is what this binary does when crew runs it as a step of crew tick
