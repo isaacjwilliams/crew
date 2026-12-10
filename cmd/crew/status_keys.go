@@ -146,22 +146,24 @@ func (m *liveStatus) legendRows() int { return max(1, m.height-1) }
 
 // legend is the screen while the legend is open: a line for each key the view
 // takes, from legendTop, then a bar that says how to close it and, when the
-// legend is taller than the screen, which of its lines show.
+// legend is taller than the screen, which of its lines show. A screen that
+// grew since the legend scrolled shows it from higher up, to fill the room.
 func (m *liveStatus) legend() []string {
 	width := 0
 	for _, b := range bindings {
 		width = max(width, lipgloss.Width(b.names()))
 	}
 	rows := m.legendRows()
+	top := min(m.legendTop, max(0, len(bindings)-rows))
 	var screen []string
-	for _, b := range bindings[m.legendTop:min(len(bindings), m.legendTop+rows)] {
+	for _, b := range bindings[top:min(len(bindings), top+rows)] {
 		names := b.names()
 		pad := strings.Repeat(" ", width-lipgloss.Width(names))
 		screen = append(screen, fit("  "+names+pad+"  "+b.does, m.width))
 	}
 	bar := "? close"
 	if len(bindings) > rows {
-		bar = fmt.Sprintf("↑↓ scroll  ? close   keys %d–%d of %d", m.legendTop+1, m.legendTop+len(screen), len(bindings))
+		bar = fmt.Sprintf("↑↓ scroll  ? close   keys %d–%d of %d", top+1, top+len(screen), len(bindings))
 	}
 	for len(screen) < rows {
 		screen = append(screen, "")

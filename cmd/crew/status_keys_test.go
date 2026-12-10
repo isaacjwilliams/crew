@@ -206,3 +206,18 @@ func TestLiveStatusLegendReadsWholeOnAShortScreen(t *testing.T) {
 		}
 	}
 }
+
+// A legend scrolled down on a short screen shows all of itself once the screen
+// grows tall enough for it.
+func TestLiveStatusLegendShowsWholeOnceTheScreenGrows(t *testing.T) {
+	m, _ := actionsView(t)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 4})
+	press(m, "?")
+	for range bindings {
+		press(m, "down")
+	}
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if shows := m.View().Content; !strings.Contains(shows, bindings[0].does) {
+		t.Errorf("after the screen grew, the legend doesn't show its first line:\n%s", shows)
+	}
+}
