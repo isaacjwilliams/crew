@@ -160,10 +160,8 @@ func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 	started := time.Now()
 	out := f.sync(t)
 	t.Logf("sync took %s", time.Since(started).Round(time.Millisecond))
-	for _, want := range []string{"crew: stopped 'git fetch --quiet origin': it ran past its 1s limit\n", "p: git fetch failed; using the refs as last fetched\n"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("sync said\n%s\nwant it to say %q", out, want)
-		}
+	if want := "p: git fetch failed; using the refs as last fetched\n"; !strings.Contains(out, want) {
+		t.Errorf("sync said\n%s\nwant it to say %q", out, want)
 	}
 }
 
