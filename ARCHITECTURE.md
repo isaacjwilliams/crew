@@ -314,6 +314,7 @@ crew leans on tools it doesn't control. Each entry below is something crew assum
 - `--settings` given a JSON string applies just as a file would, hooks and `env` included.
 - `haiku` names a model that supports auto mode from Claude Code 2.1.293 on, which is why crew needs at least that version; before it, a Haiku worker would start in manual mode.
 - `claude -p --agent reviewer` prints the reviewer's final message on stdout, and `--tools ""` leaves a session no tools, as the review eval's judge needs.
+- In `claude -p`, `--model haiku` runs Haiku, `--disallowedTools "mcp__*"` removes every MCP tool, `--strict-mcp-config` with no `--mcp-config` starts no MCP server (none from `.mcp.json`, `~/.claude.json` or a plugin), and `--no-session-persistence` saves no session. With `--tools ""`, the live view's summary of a background command can only answer in words.
 - `--permission-mode auto` works for background sessions and for `claude -p`, on a plan that has auto mode. It can't come from a project's settings file, so crew passes it on the command line.
 - `--autocompact` takes `auto` or a token count from 100k to 1M, overrides the user's own auto-compact window, and holds across resumes. crew sets it because a worker on a 1M model otherwise compacts at about 967k.
 - `--add-dir` takes every path that follows it, up to the next flag.
