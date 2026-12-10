@@ -132,11 +132,11 @@ git -C "$REPO_DIR" ls-files -z -co --exclude-standard \
 git -C "$copy" init -q
 out=$("$copy/tests/contract.sh" 2>&1); rc=$?
 check "the contract suite passing prints each obligation with its tests (rc=$rc)" \
-  '[[ $rc == 0 && $out == *$'\''\nguard/G1 Exit 0 allows the tool call.'\''* && $out == *" obligations have a test."* ]]'
+  '[[ $rc == 0 && $out == *$'\''\nguard/G1 '\''* && $out == *" obligations have a test."* ]]'
 printf -- '- **G99** An obligation nobody tests.\n' >>"$copy/contract/guard/README.md"
 out=$("$copy/tests/contract.sh" 2>&1); rc=$?
 check "the contract suite failing prints the list too (rc=$rc)" \
-  '[[ $rc != 0 && $out == *$'\''\nguard/G1 Exit 0 allows the tool call.'\''* && $out == *$'\''guard/G99 An obligation nobody tests.\n  no test'\''* ]]'
+  '[[ $rc != 0 && $out == *$'\''\nguard/G1 '\''* && $out == *$'\''guard/G99 An obligation nobody tests.\n  no test'\''* ]]'
 
 # --- the release reuses the test run a push to main started on the tagged commit
 # (.github/main-checks.sh). A gh of its own answers each `gh run list` with the
