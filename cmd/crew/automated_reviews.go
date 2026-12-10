@@ -291,10 +291,18 @@ func outcomeKind(text string) (kind Outcome, stillOpenFrom int) {
 // review left for the user, before that review's number.
 const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from review"
 
+// fixedInDescription is the outcome of a fix to the PR's description, which no
+// commit holds, as implementer.md's "Workflow: automated review" step 2 words it.
+const fixedInDescription = string(OutcomeFixed) + " in the PR description"
+
+// inDescription: the fix was to the PR's description.
+func (o FindingOutcome) inDescription() bool { return strings.HasPrefix(o.Text, fixedInDescription) }
+
 // Clean is the rule for a review that ends a pass, as implementer.md's
 // "Workflow: automated review" step 3 states it: the worker fixed nothing at
 // must fix or should fix for it, and the Claude reviewer reported. A fix to the
-// PR's description alone doesn't count.
+// PR's description alone doesn't count: the next review couldn't read it before
+// the hand-over writes it.
 func (r AutomatedReview) Clean() bool { return !r.fixedMustOrShouldFix() && r.ClaudeReported() }
 
 // fixedMustOrShouldFix: the worker fixed a finding held at must fix or should

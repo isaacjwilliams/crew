@@ -193,7 +193,7 @@ func (p reviewPass) ending() string {
 func (p reviewPass) improvements() string {
 	n := 0
 	for _, f := range p.last().Findings {
-		if f.Outcome.Kind == OutcomeFixed {
+		if f.Outcome.Kind == OutcomeFixed && !f.Outcome.inDescription() {
 			n++
 		}
 	}
@@ -294,11 +294,6 @@ func (o FindingOutcome) fixedIn() string {
 	return strings.TrimSuffix(sha, ";")
 }
 
-// inDescription: the fix was to the PR's description, so no commit holds it.
-func (o FindingOutcome) inDescription() bool {
-	return strings.HasPrefix(o.words(), "in the PR description")
-}
-
 // whyLeft is why the finding was left for the user, in a few words.
 func (f Finding) whyLeft() string {
 	words := f.Outcome.words()
@@ -315,12 +310,12 @@ func (f Finding) whyLeft() string {
 	return words
 }
 
-// words are what the outcome says after its kind. crew outcome takes an outcome in the forms
-// implementer.md's "Workflow: automated review" step 2 gives it, such as
-// "fixed in <sha> (<n> instances); proposal <file>: its fix would <why it's large>",
-// "fixed in the PR description", "proposal <file>: its fix would <why it's large>",
-// "not a defect: <evidence>" or "left for the user: <why>". Of
-// "left for the user: reviews disagree", they're "reviews disagree".
+// words are what the outcome says after its kind. crew outcome takes an outcome
+// in the forms implementer.md's "Workflow: automated review" step 2 gives it,
+// such as "fixed in <sha> (<n> instances); proposal <file>: its fix would
+// <why it's large>", "fixed in the PR description", "proposal <file>: its fix
+// would <why it's large>", "not a defect: <evidence>" or "left for the user:
+// <why>". Of "left for the user: reviews disagree", they're "reviews disagree".
 func (o FindingOutcome) words() string {
 	return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(o.Text, string(o.Kind)), ":"))
 }

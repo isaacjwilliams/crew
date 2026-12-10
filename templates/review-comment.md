@@ -10,7 +10,8 @@
      A fixed finding goes under "Fixed", whatever its severity and wherever its code is. One whose
      outcome is "proposal …" was left for later, and its line says why its fix is large, as the
      outcome does: under "Already on <base branch>" when its severity is pre-existing, and under
-     "Left for later" otherwise.
+     "Left for later" otherwise. Old instances a fixed finding's outcome also proposes aren't
+     listed.
 
      crew's passSummary (cmd/crew/pass_summary.go) makes the same summary from the same records,
      though nothing calls it yet: change it with these rules.
@@ -41,7 +42,7 @@
      - some of each: "Reviews 1 and 3 read the whole PR, and the others only the commits since the
        last finished review." (name the reviews that read the whole PR)
      The line after that says how the last review ended. When more than one fits, the first wins:
-     - clean, with fix-later or nitpick fixes made for it: "The last came back clean; the <n> small
+     - clean, with fix-later or nitpick fixes committed for it: "The last came back clean; the <n> small
        improvements made after it haven't been reviewed again." ("It came back clean; …" after a
        single review; "the small improvement made after it hasn't …" for one)
      - clean: "The last came back clean." ("It came back clean." after a single review)

@@ -150,7 +150,7 @@ A pass is the reviews recorded after the last `Summary posted` or `Pass ended` l
    - To **propose** a finding is to leave it for a task of its own. Write a proposal (first-run step 8) whose why gives the size of the fix and what it touches, or, for a repeat whose earlier finding's outcome already names one, use that one. The outcome says what makes the fix large: `proposal <its file name>: its fix would <take the PR past MAX_PR_LINES | change <file>, a sensitive file | cross <the bound>>`.
 
    By severity:
-   - **must fix, should fix**: fix it in the PR, one commit per finding or coherent group: `fixed in <short sha>`. In that commit, fix every instance of the finding's class that fails because of this change: the ones the reviewer listed, and any others you find (`git grep`, read the callers), in lines the change adds or in old code it newly reaches. When there's more than one, say how many: `fixed in <short sha> (<n> instances)`. If the fix would cross a bound, don't change the code: `left for the user: its fix would cross <the bound>`.
+   - **must fix, should fix**: fix it in the PR, whatever the fix's size, one commit per finding or coherent group: `fixed in <short sha>`. In that commit, fix every instance of the finding's class that fails because of this change: the ones the reviewer listed, and any others you find (`git grep`, read the callers), in lines the change adds or in old code it newly reaches. When there's more than one, say how many: `fixed in <short sha> (<n> instances)`. If the fix would cross a bound, don't change the code: `left for the user: its fix would cross <the bound>`.
 
      An instance that already failed the same way at the fork point isn't this change's doing. Unless a pre-existing finding covers it, handle it as the pre-existing bullet says, in the same commit when you fix it. When you propose it instead, put the proposal after the fix: `fixed in <short sha> (<n> instances); proposal <its file name>: its fix would …`.
 
@@ -159,7 +159,7 @@ A pass is the reviews recorded after the last `Summary posted` or `Pass ended` l
      - A small fix: fix it in the PR, every instance of its class as for should fix: `fixed in <short sha>`.
      - A large one, in lines this PR changed: don't change the code, so the user can weigh it: `left for the user: <the fix's cost: its size and what it touches>`.
      - A large one, outside them: propose it.
-   - **nitpick**: fix it when it's in lines this PR changed or its fix is small (`fixed in <short sha>`); otherwise propose it.
+   - **nitpick**: fix it when its fix is small, or when it's in lines this PR changed and crosses no bound: `fixed in <short sha>`. Otherwise propose it.
    - **pre-existing** (`pre-existing: <severity>`): the failure already happens at the fork point, so this change didn't cause it. At any severity, fix it in the PR when its fix is small, every instance of its class: `fixed in <short sha>`. Propose it when its fix is large.
    - **withdrawn**: its raiser withdrew it in a round and no reviewer holds it; don't change the code: `withdrawn in round <n>`.
    - **split**: one reviewer holds it and the other refutes it, and you settle it. With cited evidence that sides with the refuter (a `file:line`, a passing test, a fact about the code), don't change the code: `not a defect: <the evidence>`. Otherwise act on it as above, at the severity it's held at.

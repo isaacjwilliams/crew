@@ -37,6 +37,10 @@ func fixed(severity Severity, title string) testFinding {
 	return testFinding{Finding{Severity: severity, Title: title}, "fixed in abc1234", ""}
 }
 
+func description(severity Severity, title string) testFinding {
+	return testFinding{Finding{Severity: severity, Title: title}, "fixed in the PR description", ""}
+}
+
 const claude, codex = reviewerClaude, reviewerCodex
 
 // The summary of a pass says what templates/review-comment.md asks for, in
@@ -67,6 +71,10 @@ func TestPassSummary(t *testing.T) {
 			b.review(wholePR(1, claude), fixed(SeverityNitpick, "a name"))
 		}, top + "1 automated review ran before this PR was ready for you. It was by a Claude reviewer. It read the whole PR. It came back clean; the small improvement made after it hasn't been reviewed again.\n\n" +
 			"**Fixed**\n- [nitpick] a name (abc1234)\n"},
+		{"clean, with only a fix to the PR description", 1, func(b *summaryRecords) {
+			b.review(wholePR(1, claude), description(SeverityShouldFix, "a stale claim"))
+		}, top + "1 automated review ran before this PR was ready for you. It was by a Claude reviewer. It read the whole PR. It came back clean.\n\n" +
+			"**Fixed**\n- [should fix] a stale claim (PR description)\n"},
 		{"clean, with small improvements made after the last", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude), fixed(SeverityMustFix, "a nil map"))
 			b.review(sinceLast(2, claude), fixed(SeverityNitpick, "a name"), fixed(SeverityFixLater, "a long function"))
