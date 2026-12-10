@@ -905,10 +905,11 @@ crew set 1 model ""; crew set 1 auto_review ""; crew set 1 risk high
 check "running workers are counted by recorded job, whatever their name" '[[ $(crew status) == *"workers running: 1/"* ]]'
 setstate blocked null
 check "a worker that ended its turn on a question doesn't count as running" '[[ $(crew status) == *"workers running: 0/"* ]]'
+line='<img src="https://raw.githubusercontent.com/isaacjwilliams/crew/main/assets/crew-logo.png" height="16" alt=""> Written by Claude through [crew](https://github.com/isaacjwilliams/crew)'
 check "reply goes to the thread root" 'crew reply 1 113 "done" >/dev/null && grep -q "pulls/12/comments/111/replies" "$HOME/gh-calls.log"'
-check "a thread reply carries the crew marker" '[[ $(cat "$HOME/gh-last-body") == *"<!-- crew -->" ]]'
+check "a thread reply ends with the attribution line and carries the crew marker" '[[ $(cat "$HOME/gh-last-body") == $'"'"'done\n\n'"'"'"$line"$'"'"'\n\n<!-- crew -->'"'"' ]]'
 out=$(crew reply 1 115 "Done in 969c9c9." 2>&1); body=$(cat "$HOME/gh-last-body")
-want=$'> [Comment](u115): Also keep the cutover dates as they are.\n\nDone in 969c9c9.\n\n<!-- crew -->'
+want=$'> [Comment](u115): Also keep the cutover dates as they are.\n\nDone in 969c9c9.\n\n'"$line"$'\n\n<!-- crew -->'
 check "reply to a conversation comment posts a PR comment that quotes it" '[[ $out == *"replied to comment 115"* && $body == "$want" ]] && grep -q "issues/12/comments -f body=" "$HOME/gh-calls.log"'
 out=$(crew reply 1 900 "All addressed." 2>&1); body=$(cat "$HOME/gh-last-body")
 check "reply to a review summary posts a PR comment that quotes it" '[[ $out == *"replied to review 900"* && $body == "> [Review](r900): See inline."* && $body == *"All addressed."* ]]'
@@ -932,7 +933,7 @@ printf 'Automated review\n\nNothing found.\n' >"$HOME/summary.md"
 check "review-summary refuses a task that records no automated review" '[[ $(crew review-summary 1 "$HOME/summary.md" 2>&1) == *"has no automated review recorded"* && ! -e $HOME/gh-last-body ]]'
 review 1 1
 out=$(crew review-summary 1 "$HOME/summary.md" 2>&1); body=$(cat "$HOME/gh-last-body")
-want=$'Automated review\n\nNothing found.\n\n<!-- crew review-summary: review 1 -->\n<!-- crew -->'
+want=$'Automated review\n\nNothing found.\n\n'"$line"$'\n\n<!-- crew review-summary: review 1 -->\n<!-- crew -->'
 check "review-summary posts the file on the task's PR, tagged as crew's and as the summary up to the newest review" '[[ $out == "posted the automated-review summary on PR #12" && $body == "$want" ]] && grep -q "issues/12/comments -f body=Automated review" "$HOME/gh-calls.log"'
 printf 'Automated review\n\nOne fixed.\n' >"$HOME/summary.md"; posts=$(grep -c "issues/12/comments -f body=" "$HOME/gh-calls.log")
 out=$(crew review-summary 1 "$HOME/summary.md" 2>&1)
@@ -1459,10 +1460,10 @@ check "crew ci-fix by hand says why it does nothing, and exits 3" '[[ $out == *"
 # The worker's comment on why CI was red: one for each commit the task file reports.
 printf 'CI was red\n\nA flaky test.\n' >"$HOME/ci.md"
 out=$(crew ci-summary 13 bbbb222 "$HOME/ci.md" 2>&1)
-check "ci-summary posts the file for the commit it names, tagged as crew's" '[[ $out == "posted the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == $'"'"'CI was red\n\nA flaky test.\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' ]]'
+check "ci-summary posts the file for the commit it names, tagged as crew's" '[[ $out == "posted the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == $'"'"'CI was red\n\nA flaky test.\n\n'"'"'"$line"$'"'"'\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' ]]'
 printf 'CI was red\n\nA flaky test; the rerun passed.\n' >"$HOME/ci.md"
 out=$(crew ci-summary 13 bbbb2222ffff "$HOME/ci.md" 2>&1)
-check "a second ci-summary for the same commit edits the first, given its full SHA too" '[[ $out == "updated the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == *"the rerun passed."* && ! -e $HOME/gh-summaries/121 ]]'
+check "a second ci-summary for the same commit edits the first, given its full SHA too" '[[ $out == "updated the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == *"the rerun passed."*"$line"$'"'"'\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' && $(grep -c "Written by Claude" "$HOME/gh-summaries/120") == 1 && ! -e $HOME/gh-summaries/121 ]]'
 printf 'CI was red\n\nStill red.\n' >"$HOME/ci.md"
 out=$(crew ci-summary 13 cccc333 "$HOME/ci.md" 2>&1)
 check "the commit the open question past MAX_CI_FIXES names gets a comment of its own, and the earlier one is left alone" '[[ $out == "posted the CI summary for cccc333 on PR #12" && $(cat "$HOME/gh-summaries/121") == *"<!-- crew ci-summary: cccc333 -->"* && $(cat "$HOME/gh-summaries/120") == *"the rerun passed."* ]]'

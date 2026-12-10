@@ -2,6 +2,7 @@
      `crew pr-body`, and record it again to keep it true as the branch changes: `crew hand-over`
      writes it to the PR. Leave out this comment and the <…> placeholders.
      It's for the user's collaborators too, so it never mentions the ledger, tasks, agents or crew.
+     crew adds the one line that does, saying Claude wrote this: don't write it yourself.
      From this alone, a reader should be able to tell whether to merge the PR outright, glance at
      the evidence, or read the code closely. Keep it short: the diff shows what changed.
 

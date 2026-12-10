@@ -626,7 +626,7 @@ func cmdReply(c *Crew, args []string) error {
 		return fail("task has no PR")
 	}
 	num := t.PRNumber()
-	body := text + "\n\n" + replyMarker
+	body := attributed(text) + "\n" + replyMarker
 	cm, kind, err := p.prComment(num, cid)
 	if err != nil {
 		return err
@@ -828,12 +828,12 @@ func textForGitHub(path string) (string, error) {
 	return string(text), nil
 }
 
-// postOrEditComment posts text on PR #num, tagged with marker, which finds it
-// again, and with replyMarker, which keeps crew feedback from reading it back as
+// postOrEditComment posts text on PR #num, attributed and tagged with marker,
+// which finds it again, and with replyMarker, which keeps crew feedback from reading it back as
 // the user's feedback. When this GitHub account (me) has a comment with that
 // marker there already, it edits that one to text instead, and says so.
 func (p *Project) postOrEditComment(num, me, marker, text string) (edited bool, err error) {
-	body := strings.TrimRight(text, "\n") + "\n\n" + marker + "\n" + replyMarker
+	body := attributed(text) + "\n" + marker + "\n" + replyMarker
 	comments, err := p.ghList("repos/{owner}/{repo}/issues/" + num + "/comments")
 	if err != nil {
 		return false, err
