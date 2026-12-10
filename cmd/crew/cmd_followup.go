@@ -656,19 +656,20 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	// would. The session stays the one on record, for the next round to resume.
 	// A process can take seconds to close, so crew waits without the lock, then
 	// checks again that nothing has resumed the worker meanwhile.
-	session := t.Get("worker_session")
-	c.unlock()
-	if job := c.closeSession(as, session); job != "" {
-		return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
-	}
-	if err := c.lock(); err != nil {
-		return err
-	}
-	if as, err = idle(); err != nil {
-		return err
-	}
-	if as.sessionOpen(session) != "" || t.Get("worker_session") != session {
-		return changed
+	if session := t.Get("worker_session"); as.sessionOpen(session) != "" {
+		c.unlock()
+		if job := c.closeSession(as, session); job != "" {
+			return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
+		}
+		if err := c.lock(); err != nil {
+			return err
+		}
+		if as, err = idle(); err != nil {
+			return err
+		}
+		if as.sessionOpen(t.Get("worker_session")) != "" {
+			return changed
+		}
 	}
 	then, retargetTo := r.afterPush(t, retarget)
 	wt := t.Worktree()
@@ -943,10 +944,10 @@ func cmdNudge(c *Crew, args []string) error {
 		fmt.Printf("%s: %s; recorded under Open questions\n", t.ID(), log)
 		return nil
 	}
-	// Making the worktree again can take minutes of a repo's hooks, and isn't
-	// a tick's to do: it's left to the lead. So is moving it to where this
-	// machine keeps it, which followup would do under the lock.
-	if wt := p.taskWorktree(t); t.Worktree() != wt || !isDir(wt) {
+	// Making the worktree again, or moving it to where this machine keeps it,
+	// can take minutes of a repo's hooks, and isn't a tick's to do: it's left
+	// to the lead.
+	if wt := p.taskWorktree(t); !p.worktreeHere(t) {
 		return ask(Nudged{}, fmt.Sprintf("Its worker's turn ended mid-task, but its worktree, %s, isn't on this machine, so crew didn't nudge it. To have a fresh worker carry on here, run `crew followup %s --fresh --note \"Carry on from where your Log says you stopped.\"`: it makes the worktree again.", wt, c.taskArg(t)),
 			nudgeWorktreeMissing+nudgeForLead)
 	}

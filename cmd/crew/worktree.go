@@ -205,11 +205,18 @@ func (p *Project) worktreeLog(t Task) string {
 	return filepath.Join(p.Home, "logs", "worktree-"+p.Name+"-"+t.ID()+".log")
 }
 
+// worktreeHere says whether the task's worktree is where this machine keeps
+// it, and recorded there, so ensureWorktree has nothing to make or move.
+func (p *Project) worktreeHere(t Task) bool {
+	wt := p.taskWorktree(t)
+	return t.Worktree() == wt && isDir(wt)
+}
+
 // makeMissingWorktree makes the task's worktree when it isn't on this
 // machine, the task having moved here, say (ensureWorktree). A worktree that's
 // here already is left as it is, since a worker may be busy in it.
 func (c *Crew) makeMissingWorktree(p *Project, t Task) error {
-	if wt := p.taskWorktree(t); t.Worktree() == wt && isDir(wt) {
+	if p.worktreeHere(t) {
 		return nil
 	}
 	_, err := c.ensureWorktree(p, t)
