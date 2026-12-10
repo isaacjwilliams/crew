@@ -12,11 +12,12 @@ func TestPRBodyRefusals(t *testing.T) {
 	})
 }
 
-// The PR body is the worker's recorded part as written, its trailing blank
-// lines aside, then a blank line and the Evidence list.
+// The PR body is the attribution line, the worker's recorded part, its trailing
+// blank lines aside, then a blank line and the Evidence list. A part that has
+// the line already doesn't get a second, and Claude Code's line is left out.
 func TestPRBodyIsTheRecordedPartThenTheEvidenceList(t *testing.T) {
 	task := learnTask(t, "## Acceptance criteria\n- It pages.\n\n## Log\n")
-	part := "Adds paging.\n\n## Risk\n\nLow.\n\n"
+	part := attribution + "\n\nAdds paging.\n\n## Risk\n\nLow.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"
 	var records []Record
 	for _, p := range []Payload{
 		&PRBody{Text: part},
@@ -26,7 +27,7 @@ func TestPRBodyIsTheRecordedPartThenTheEvidenceList(t *testing.T) {
 		r.Payload = p
 		records = append(records, r)
 	}
-	want := "Adds paging.\n\n## Risk\n\nLow.\n\n" + prEvidenceList(task, records)
+	want := attribution + "\n\nAdds paging.\n\n## Risk\n\nLow.\n\n" + strings.TrimRight(prEvidenceList(task, records), "\n") + "\n"
 	crewShaped := &Project{Settings: Settings{"PR_CONVENTIONS": "crew"}}
 	if got, ok := prBody(crewShaped, task, records); !ok || got != want {
 		t.Errorf("prBody = %q, %v; want %q", got, ok, want)
@@ -37,9 +38,9 @@ func TestPRBodyIsTheRecordedPartThenTheEvidenceList(t *testing.T) {
 }
 
 // Where a project follows its repo's own PR conventions, the PR body is the
-// worker's recorded body byte for byte, trailing blank lines included, with
-// no Evidence list.
-func TestPRBodyIsTheRecordedBodyAloneUnderRepoConventions(t *testing.T) {
+// attribution line, then the worker's recorded body, its trailing blank lines
+// aside, with no Evidence list.
+func TestPRBodyHasNoEvidenceListUnderRepoConventions(t *testing.T) {
 	task := learnTask(t, "## Acceptance criteria\n- It pages.\n\n## Log\n")
 	body := "## Summary\n\nAdds paging.\n\n## Evidence\n\n- `go test ./...` passes.\n\n"
 	var records []Record
@@ -52,8 +53,9 @@ func TestPRBodyIsTheRecordedBodyAloneUnderRepoConventions(t *testing.T) {
 		records = append(records, r)
 	}
 	repoShaped := &Project{Settings: Settings{"PR_CONVENTIONS": "repo"}}
-	if got, ok := prBody(repoShaped, task, records); !ok || got != body {
-		t.Errorf("prBody = %q, %v; want the recorded body, %q", got, ok, body)
+	want := attribution + "\n\n" + strings.TrimRight(body, "\n") + "\n"
+	if got, ok := prBody(repoShaped, task, records); !ok || got != want {
+		t.Errorf("prBody = %q, %v; want %q", got, ok, want)
 	}
 }
 
