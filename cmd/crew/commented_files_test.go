@@ -16,13 +16,7 @@ import (
 // with body written under each heading of sections, below its comment.
 func commented(t *testing.T, name string, sections map[string]string) string {
 	t.Helper()
-	b, err := os.ReadFile("testdata/commented-templates/" + name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := strings.NewReplacer("{{ID}}", "001-a", "{{TITLE}}", "A", "{{PROJECT}}", "p", "{{KIND}}", "build",
-		"{{BASE}}", "main", "{{BRANCH}}", "agent/a", "{{PRE_PR_REVIEW}}", "yes", "{{PR_MODE}}", "draft",
-		"{{SOURCE}}", "lead", "{{NOW}}", "2026-12-10T10:00:00-05:00").Replace(string(b))
+	text := filled(t, "testdata/commented-templates/"+name)
 	for heading, body := range sections {
 		before, after, found := strings.Cut(text, "\n"+heading+"\n")
 		comment, rest, _ := strings.Cut(after, "\n\n## ")
@@ -49,13 +43,7 @@ func TestCommentedTaskReadsAsBefore(t *testing.T) {
 	writeFile(t, f.Crew, text, "projects", "p", "tasks", "001-a.md")
 	task := Task{Doc{path}}
 
-	done := watchTerminal(t)
-	err := cmdMigrate(f.Crew, nil)
-	done()
-	if err != nil {
-		t.Fatal(err)
-	}
-
+	crewPrints(t, f.Crew, "migrate")
 	records, err := task.readRecords()
 	if err != nil {
 		t.Fatal(err)
@@ -101,16 +89,13 @@ func TestCommentedTaskReadsAsBefore(t *testing.T) {
 		t.Errorf("the criteria are %q, want %q", got, want)
 	}
 	// Show before ready, whose log line holds the time.
-	done = watchTerminal(t)
-	err = cmdShow(f.Crew, []string{"001-a"})
-	if shown := migratedNow.ReplaceAllString(done(), "<now>"); err != nil || shown != commentedTaskShown {
+	shown, err := runCrew(t, f.Crew, "show", "001-a")
+	if shown = migratedNow.ReplaceAllString(shown, "<now>"); err != nil || shown != commentedTaskShown {
 		t.Errorf("crew show = %v,\n%s\nwant\n%s", err, shown, commentedTaskShown)
 	}
-	done = watchTerminal(t)
-	err = cmdReady(f.Crew, []string{"001-a"})
-	done()
-	if err != nil || task.Status() != Ready {
-		t.Errorf("crew ready = %v, leaving the task %s; want it ready", err, task.Status())
+	crewPrints(t, f.Crew, "ready", "001-a")
+	if task.Status() != Ready {
+		t.Errorf("crew ready left the task %s, want it ready", task.Status())
 	}
 }
 

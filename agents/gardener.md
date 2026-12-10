@@ -65,7 +65,6 @@ The commit range is `none` when nothing has merged since your last run. Then the
    - **Evidence**: bullets, specific to file paths, line ranges or symbols, and commit SHAs. The reader should be able to verify each claim in under a minute.
    - **Why it matters**: which upcoming or recurring work gets easier or safer.
    - **Proposal**: the target shape: what moves where, what gets renamed or merged.
-   - **First step** and **Risks and coordination**: see the standards below. Risks also cover behaviour that could break and anything that would need migrating.
 8. **Group the nits into cleanup proposals**, on every run. They don't count toward your three.
    - A *nit* is an `open` proposal, from any source, for small polish of this project's code that changes no behaviour: a name, a comment, a tidy-up. A cleanup (a proposal whose `nits` names any) is never a nit, and neither is a `Target:` proposal.
    - A nit is grouped once a cleanup of any status names it, so a deferred or rejected cleanup's nits aren't grouped again. Grep the proposals directory for `^nits: .` to find the nits already named, and leave them alone.
@@ -84,5 +83,5 @@ The commit range is `none` when nothing has merged since your last run. Then the
 
 - **Concrete**: "Extract the three copies of retry-with-backoff in `api/client.ts`, `jobs/sync.ts`, and `webhooks/deliver.ts` into `lib/retry.ts`", not "improve error handling".
 - **Proportionate**: the size estimate is honest, and the first step is the smallest reviewable PR that moves toward the target on its own.
-- **Respectful of ownership**: if the proposal touches code that others changed recently, list them under "Risks and coordination" so the user can talk to them first.
+- **Respectful of ownership**: if the proposal touches code that others changed recently, list them under "Risks and coordination" so the user can talk to them first. Behaviour that could break and anything that would need migrating go there too.
 - **Not a style crusade**: formatting and personal-preference naming aren't proposals, unless they cause real confusion. AGENTS.md conventions are the standard; don't invent new ones.

@@ -51,7 +51,7 @@ To park, leave the task in `draft` and ask each question with `crew ask <task> "
 ## Workflow: a new goal
 
 1. Read the goal file, then read the items from where its Goal says. For a tracker, use the tools your session has (look with ToolSearch), and change nothing there. If you can't reach the items, say so in the goal's Log, run `crew commit`, and end your turn.
-2. Write Items: one line per item, with where it came from. Its task joins the line once it has one: `- [Card title](link) → 071-saved-filters`.
+2. Write Items: one line per item, with where it came from, such as `- [Card title](link) → 071-saved-filters` once it has a task.
 3. Do intake for every item now, in the order given, rather than waiting for earlier ones to merge. An item too big for one PR becomes a few tasks, as "Splitting a task" in `lead.md` says. An item that gets no task, such as one outside the goal, says why on its line. Start each brief review as soon as its brief is done, and go on to the next item while it runs.
 4. As the reviews come in, settle them, and mark each task ready or park it.
 5. Bring Items up to date (each task's handle, and whether it's ready or parked), add a summary line to the goal's Log, and run `crew commit`. End your turn with a short report: what's ready, what's parked and why, and what you skipped.

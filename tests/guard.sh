@@ -615,10 +615,10 @@ check "fix-later and nitpick fixes don't make a review unclean, and the summary 
   "grep -q 'Fix-later and nitpick fixes don.t count: they.re improvements, not defects' $A/implementer.md && grep -q 'improvements made after it haven.t been reviewed again' $C/../templates/review-comment.md && awk '/^     - clean, with fix-later or nitpick fixes made for it:/ && !f {f=NR} /^     - clean: / && !c {c=NR} END {exit !(f && c && f < c)}' $C/../templates/review-comment.md"
 for f in $A/lead.md $A/goal-lead.md $A/implementer.md; do
   check "$(basename "$f") records each decision with crew decide, saying whose call it was" \
-    "grep -q '^- Record each decision.* with .crew decide <task> user|lead.*.user. when it records the user.s own words or answer' $f"
+    "grep -q '^- Record each decision.* with .crew decide <task> user|lead.*.user. when it records the user.s own words or answer' $f && grep -q 'A line typed under Decisions is no decision crew counts' $f"
 done
-check "the leads and LEDGER.md say a line typed under Decisions isn't a decision" \
-  "grep -q 'A line typed under Decisions is no decision crew counts' $A/lead.md && grep -q 'A line typed under Decisions is no decision crew counts' $A/goal-lead.md && grep -q 'A line typed under Decisions is no decision of yours' $REPO_DIR/LEDGER.md"
+check "LEDGER.md says a line typed under Decisions isn't a decision" \
+  "grep -q 'A line typed under Decisions is no decision of yours' $REPO_DIR/LEDGER.md"
 check "pr-review takes only the decisions crew user-decisions prints as the user's, and never sorts them into hard constraints" \
   "grep -q 'every line .crew user-decisions <task>. prints, and no other' $SK/SKILL.md && grep -q '^Write .None recorded.. The user.s decisions all go under stated intent' $SK/SKILL.md"
 check "pr-review turns the PR body's and commit messages' headings into #### ones, so stated intent stays the last section" \

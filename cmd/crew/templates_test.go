@@ -22,24 +22,15 @@ func TestNewFilesHoldNoComments(t *testing.T) {
 		}
 		writeFile(t, f.Crew, string(b), "templates", name)
 	}
-	run := func(cmd func(*Crew, []string) error, args ...string) {
-		t.Helper()
-		done := watchTerminal(t)
-		err := cmd(f.Crew, args)
-		done()
-		if err != nil {
-			t.Fatalf("%q: %v", args, err)
-		}
-	}
 	idea := proposal(t, f, "2026-12-10-an-idea", "status: open")
 
-	run(cmdNew, "A build", "--project", "p")
-	run(cmdNew, "A fix", "--project", "p", "--kind", "fix")
-	run(cmdNew, "A refine", "--project", "p", "--kind", "refine")
-	run(cmdNew, "A spike", "--project", "p", "--kind", "spike")
-	run(cmdPromote, idea.Path)
-	run(cmdGoal, "new", "A goal", "--project", "p")
-	run(cmdPropose, "Another idea", "--project", "p", "--why", "It's worth it.")
+	crewPrints(t, f.Crew, "new", "A build", "--project", "p")
+	crewPrints(t, f.Crew, "new", "A fix", "--project", "p", "--kind", "fix")
+	crewPrints(t, f.Crew, "new", "A refine", "--project", "p", "--kind", "refine")
+	crewPrints(t, f.Crew, "new", "A spike", "--project", "p", "--kind", "spike")
+	crewPrints(t, f.Crew, "promote", idea.Path)
+	crewPrints(t, f.Crew, "goal", "new", "A goal", "--project", "p")
+	crewPrints(t, f.Crew, "propose", "Another idea", "--project", "p", "--why", "It's worth it.")
 
 	for dir, want := range map[string]int{"tasks": 5, "goals": 1, "proposals": 2} {
 		files, err := filepath.Glob(f.path("projects", "p", dir, "*.md"))
