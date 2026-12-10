@@ -27,7 +27,7 @@ func TestRoundRecordRefusals(t *testing.T) {
 // CI it gives the worker's words on that head, and whether the round counts
 // toward MAX_CI_FIXES: on abc1234 the worker reversed its word, and on cccc333
 // it said nothing yet.
-func TestShownTaskRounds(t *testing.T) {
+func TestTaskWithRecordsRounds(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	rounds := []Round{
 		{Number: 1, PR: "12", Comments: []PRComment{
@@ -69,27 +69,27 @@ func TestShownTaskRounds(t *testing.T) {
 		"  - a request for another automated review (crew review)\n" +
 		"- Round 5, 2026-11-25 14:00: only crew's report\n  - red CI on cccc333: e2e (counts toward MAX_CI_FIXES)\n\n" +
 		text + "## Log\n- x\n"
-	if got, err := shownTask(task.Path); err != nil || got != want {
-		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+	if got, err := taskWithRecords(task.Path); err != nil || got != want {
+		t.Errorf("taskWithRecords =\n%s\nwant\n%s", got, want)
 	}
 }
 
 // When crew can't read a task's records, before crew migrate too, crew show
 // still prints the whole task, and says so under Review rounds, above the
 // rounds' text. With no rounds recorded, the section is as it's written.
-func TestShownTaskUnreadableRounds(t *testing.T) {
+func TestTaskWithRecordsUnreadableRounds(t *testing.T) {
 	const rounds = "## Review rounds\n<!-- Rounds. -->\n"
 	const text = "\n### Round 1 — 2026-11-25 10:00 (PR #12)\n\n- [ ] Automated review requested (crew review)\n\n"
 	task := learnTask(t, "# A\n\n"+rounds+text+"## Log\n- x\n")
-	if got, _ := shownTask(task.Path); got != "# A\n\n"+rounds+text+"## Log\n- x\n" {
-		t.Errorf("shownTask of a task with no round records =\n%s\nwant the file as it is", got)
+	if got, _ := taskWithRecords(task.Path); got != "# A\n\n"+rounds+text+"## Log\n- x\n" {
+		t.Errorf("taskWithRecords of a task with no round records =\n%s\nwant the file as it is", got)
 	}
 	shows := func(why string) {
 		t.Helper()
 		want := rounds + "crew can't read the review rounds it recorded: " + why
-		got, err := shownTask(task.Path)
+		got, err := taskWithRecords(task.Path)
 		if err != nil || !strings.Contains(got, want) || !strings.Contains(got, text+"## ") || !strings.HasSuffix(got, "## Log\n- x\n") {
-			t.Errorf("shownTask =\n%s\nwant the whole task, saying under Review rounds, above its text\n%s", got, want)
+			t.Errorf("taskWithRecords =\n%s\nwant the whole task, saying under Review rounds, above its text\n%s", got, want)
 		}
 	}
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
@@ -110,7 +110,7 @@ func TestShownTaskUnreadableRounds(t *testing.T) {
 // line marked ciNotTheBranch gave the worker's word, so only that red CI lists
 // one: an unmarked line meant either that the branch caused it or that the
 // worker hadn't said yet, and crew show claims neither.
-func TestShownTaskMigratedReports(t *testing.T) {
+func TestTaskWithRecordsMigratedReports(t *testing.T) {
 	const text = "### Round 1 — 2026-10-02 11:40 (PR #7)\n\n- [x] CI failed on aaa1111: test, lint" + ciNotTheBranch + "\n\n" +
 		"### Round 2 — 2026-10-03 08:05 (PR #7)\n\n- [x] CI failed on bbb2222: test\n\n" +
 		"### Round 3 — 2026-10-03 09:00 (PR #7)\n\n- [ ] Conflicts with main at ccc3333\n\n"
@@ -129,7 +129,7 @@ func TestShownTaskMigratedReports(t *testing.T) {
 		"  - red CI on bbb2222: test (counts toward MAX_CI_FIXES)\n" +
 		"- Round 3, 2026-10-03 09:00: only crew's report\n" +
 		"  - a conflict with main at ccc3333\n\n" + text + "## Log\n"
-	if got, err := shownTask(task.Path); err != nil || !strings.Contains(got, want) {
-		t.Errorf("shownTask =\n%s\nwant it to hold\n%s", got, want)
+	if got, err := taskWithRecords(task.Path); err != nil || !strings.Contains(got, want) {
+		t.Errorf("taskWithRecords =\n%s\nwant it to hold\n%s", got, want)
 	}
 }

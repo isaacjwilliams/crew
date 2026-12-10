@@ -63,7 +63,7 @@ const (
 // crew show gives the evidence typed under ## Evidence as it's written, and
 // above it the evidence and security review recorded through crew: each
 // criterion's newest record, and the newest review.
-func TestShownTaskEvidence(t *testing.T) {
+func TestTaskWithRecordsEvidence(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	sha := strings.Repeat("abc1234", 5) + "abcde"
 	criteria := "## Acceptance criteria\n- It pages.\n  Check: go test.\n- User check: it looks right.\n\n"
@@ -86,8 +86,8 @@ func TestShownTaskEvidence(t *testing.T) {
 	}
 	shows := func(t *testing.T, task Task, want string) {
 		t.Helper()
-		if got, _ := shownTask(task.Path); got != want {
-			t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+		if got, _ := taskWithRecords(task.Path); got != want {
+			t.Errorf("taskWithRecords =\n%s\nwant\n%s", got, want)
 		}
 	}
 
@@ -126,8 +126,8 @@ func TestShownTaskEvidence(t *testing.T) {
 		if err := os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := shownTask(task.Path); !strings.Contains(got, "## Evidence\ncrew can't read the evidence recorded through crew: 001-a.records.jsonl:1: not a record crew can read") {
-			t.Errorf("shownTask = %q; want the Evidence section to say it can't read the records", got)
+		if got, _ := taskWithRecords(task.Path); !strings.Contains(got, "## Evidence\ncrew can't read the evidence recorded through crew: 001-a.records.jsonl:1: not a record crew can read") {
+			t.Errorf("taskWithRecords = %q; want the Evidence section to say it can't read the records", got)
 		}
 	})
 	t.Run("before crew migrate: as written", func(t *testing.T) {
@@ -137,12 +137,12 @@ func TestShownTaskEvidence(t *testing.T) {
 		}
 		// The other sections say they can't read the records: only this one's
 		// view is under test.
-		got, _ := shownTask(task.Path)
+		got, _ := taskWithRecords(task.Path)
 		evidenceOf := func(task string) string {
 			return strings.Join(sectionLines(strings.Split(task, "\n"), evidenceHeading), "\n")
 		}
 		if got, want := evidenceOf(got), evidenceOf(typedEvidence); got != want {
-			t.Errorf("shownTask's Evidence =\n%s\nwant it as written:\n%s", got, want)
+			t.Errorf("taskWithRecords's Evidence =\n%s\nwant it as written:\n%s", got, want)
 		}
 	})
 }

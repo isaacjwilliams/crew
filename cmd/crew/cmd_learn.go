@@ -178,9 +178,9 @@ const (
 	statusHistoryHeading = "## Status history"
 )
 
-// shownTask is a task as crew show prints it: its file, with what its records
-// say put in the sections they belong to, by the views kinds register.
-func shownTask(path string) (string, error) {
+// taskWithRecords is a task's file, with what its records say put in the
+// sections they belong to, by the views kinds register.
+func taskWithRecords(path string) (string, error) {
 	t := Task{Doc{path}}
 	ls, err := t.read()
 	if err != nil {

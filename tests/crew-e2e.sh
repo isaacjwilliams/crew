@@ -3169,10 +3169,14 @@ rm "$L/projects/$P2/memory.md"
 check "the hook exits 0 whatever it's given: hook JSON, an unknown project, no crew home" \
   'echo "{\"agent_type\":\"casual-observer\"}" | CREW_PROJECT=$PJ crew memory --hook >/dev/null && echo "{not json" | CREW_PROJECT=nope crew memory --hook && CREW_HOME=$SB crew memory --hook'
 
-# crew show prints a ledger file as it is on disk (a task with what its records add), and crew path prints its path.
+# crew show prints memory and a file as it is on disk, and a task, goal or proposal focused; crew path prints the path.
 shows() {  # file arg...: crew show arg... prints file, and crew path arg... its path
   local f=$1; shift
   [[ $(crew path "$@") == "$f" ]] && cmp -s <(crew show "$@") "$f"
+}
+finds() {  # file type arg: crew path finds the file, and crew show shows it as for its path
+  local f=$1; shift
+  [[ $(crew path "$@") == "$f" ]] && cmp -s <(crew show "$@") <(crew show "$1" "$f")
 }
 shows_task() {  # file arg: crew path finds the task's file, and crew show shows it as for its path, with its type word or without
   local w
@@ -3182,22 +3186,22 @@ shows_task() {  # file arg: crew path finds the task's file, and crew show shows
 }
 TM=$(crew new "Project memory"); TMI=$(basename "$TM" .md); crew set "$TM" pr https://github.com/isaac/webapp/pull/9104
 check "show and path find a task by number, ID, unique substring, #<pr> and path, in the default project first, with or without its type word" \
-  'shows_task "$F1" 1 && shows "$TM" "$TMI" && shows_task "$TM" "$TMI" && shows_task "$TM" project-mem && shows_task "$TM" "#9104" && shows_task "$TM" "$TM"'
+  'shows_task "$F1" 1 && shows_task "$TM" "$TMI" && shows_task "$TM" project-mem && shows_task "$TM" "#9104" && shows_task "$TM" "$TM"'
 check "help says that a bare argument is a task" '[[ $(crew help | grep -c "with no type word, the argument is a task") == 1 ]]'
 MM=$L/projects/$PJ/memory.md
 check "show memory prints the project's memory.md as it is on disk, and path finds it and memory-suggestions.md, in the default project or --project's" \
   'shows "$MM" memory && [[ $(crew path memory-suggestions) == "$MS" ]] && (cd "$HOME" && shows "$MM" memory --project "$PJ" && [[ $(crew path memory-suggestions --project "$PJ") == "$MS" ]])'
 check "a type word wins over a task whose ID holds it, which its number, its ID or task still reach" \
-  'shows "$MM" memory && shows_task "$TM" "${TMI%%-*}" && shows_task "$TM" "$TMI" && shows "$TM" task memory'
+  'shows "$MM" memory && shows_task "$TM" "${TMI%%-*}" && shows_task "$TM" "$TMI" && finds "$TM" task memory'
 out=$(crew show memory --project "$P2" 2>&1); st=$?
 check "show and path say when a project has no memory file, and fail" \
   '((st == 1)) && [[ $out == "crew: $P2 has no memory.md yet" ]] && ! crew path memory-suggestions --project "$P2" 2>/dev/null && ! crew show memory-suggestions --project "$P2" 2>/dev/null'
 check "show memory asks which project outside one" '! (cd "$HOME" && crew show memory 2>/dev/null)'
 check "show proposal finds a proposal by ID, unique substring or path, from any directory" \
-  '(cd "$HOME" && shows "$SP" proposal "$(basename "$SP" .md)" && shows "$SP" proposal jurisdiction-a-pricing && shows "$PP" proposal ship-to-canada && shows "$SP" proposal "$SP")'
+  '(cd "$HOME" && finds "$SP" proposal "$(basename "$SP" .md)" && finds "$SP" proposal jurisdiction-a-pricing && finds "$PP" proposal ship-to-canada && finds "$SP" proposal "$SP")'
 check "show goal finds a goal from anything goal path takes, though a task shares its number" \
-  'shows "$(crew goal path 1)" goal 1 && shows "$(crew goal path "$G")" goal "$G" && shows "$(crew goal path season-page)" goal season-page &&
-   shows "$(crew goal path "$GF")" goal "$GF" && shows "$GF" goal 1 && shows_task "$F1" 1'
+  'finds "$(crew goal path 1)" goal 1 && finds "$(crew goal path "$G")" goal "$G" && finds "$(crew goal path season-page)" goal season-page &&
+   finds "$(crew goal path "$GF")" goal "$GF" && finds "$GF" goal 1 && shows_task "$F1" 1'
 out=$(crew show proposal "$(date +%F)" 2>&1 >/dev/null); st=$?
 check "an argument that matches more than one of its kind lists them, shows none and fails" \
   '((st == 1)) && [[ $out == *"ambiguous:"*"$(basename "$SP") ($PJ)"* && -z $(crew show proposal "$(date +%F)" 2>/dev/null) ]]'

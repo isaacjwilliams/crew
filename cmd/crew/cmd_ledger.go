@@ -160,8 +160,8 @@ type showKind struct {
 // over a task whose ID is that word: crew show task goal reaches the task.
 var showKinds = []showKind{
 	{word: "task", arg: "TASK", find: ledgerKind("tasks"), show: shownTask},
-	{word: "proposal", arg: "PROPOSAL", find: ledgerKind("proposals")},
-	{word: "goal", arg: "GOAL", find: ledgerKind("goals")},
+	{word: "proposal", arg: "PROPOSAL", find: ledgerKind("proposals"), show: shownDoc},
+	{word: "goal", arg: "GOAL", find: ledgerKind("goals"), show: shownDoc},
 	{word: "memory", project: true, find: projectFile("memory.md")},
 	{word: "memory-suggestions", project: true, find: projectFile(suggestionsFile), show: shownSuggestions},
 	{word: "file", arg: "NAME", project: true, find: (*Crew).resolveFile},
@@ -206,22 +206,21 @@ func init() {
 		section: helpReading,
 		order:   10,
 		usage:   `crew show [task] TASK`,
-		text: `Print a task file, with its items still to
-learn and their answers, what crew recorded
-of each question it opened, and its status
-history`,
+		text: `Print a task: a short header, then what it
+says and what crew recorded of it, without
+template comments or empty sections`,
 	})
 	addHelp(helpEntry{
 		section: helpReading,
 		order:   20,
 		usage:   `crew show proposal PROPOSAL`,
-		text:    `Print a proposal`,
+		text:    `Print a proposal, the same way`,
 	})
 	addHelp(helpEntry{
 		section: helpReading,
 		order:   30,
 		usage:   `crew show goal GOAL`,
-		text:    `Print a goal`,
+		text:    `Print a goal, the same way`,
 	})
 	addHelp(helpEntry{
 		section: helpReading,
@@ -246,8 +245,8 @@ report, by its name or a unique part of it`,
 	})
 }
 
-// crew show [TYPE] ARG: a ledger file as it is on disk, or a task with its
-// records (shownTask).
+// crew show [TYPE] ARG: a task, goal or proposal without what only its file
+// needs (shown.go), or another ledger file as it is on disk.
 func cmdShow(c *Crew, args []string) error {
 	k, path, err := c.ledgerFile("show", args)
 	if err != nil {
@@ -273,11 +272,11 @@ func init() {
 		section: helpReading,
 		order:   70,
 		usage:   `crew path ...`,
-		text:    `Print the path of the file crew show would print`,
+		text:    `Print the path of the file crew show reads`,
 	})
 }
 
-// crew path [TYPE] ARG: the path of the file crew show prints.
+// crew path [TYPE] ARG: the path of the file crew show reads.
 func cmdPath(c *Crew, args []string) error {
 	_, path, err := c.ledgerFile("path", args)
 	if err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -410,5 +411,21 @@ func TestCrewCommitTakesProjectOutOfTheMessage(t *testing.T) {
 	crewPrints(t, f.Crew, "commit", "--force", "was", "needed", "--project", "p")
 	if got := gitOut(t, f.Home, "log", "-1", "--format=%s"); strings.TrimSpace(got) != "--force was needed" {
 		t.Errorf("commit message: %q", got)
+	}
+}
+
+func TestShowPrintsTheFocusedView(t *testing.T) {
+	c := newTestCrew(t, "git")
+	if err := writeLedgerFormat(filepath.Join(c.Home, "projects", "p")); err != nil {
+		t.Fatal(err)
+	}
+	const text = "---\nid: 001-a\nworker_job: 12ab\n---\n# A\n<!-- Guidance. -->\n"
+	for kind, dir := range map[string]string{"task": "tasks", "goal": "goals", "proposal": "proposals"} {
+		writeFile(t, c.Crew, text, "projects", "p", dir, "001-a.md")
+		printed := watchTerminal(t)
+		err := cmdShow(c.Crew, []string{kind, "001-a"})
+		if got := printed(); err != nil || got != "---\nid: 001-a\n---\n# A\n" {
+			t.Errorf("show %s = %q, %v", kind, got, err)
+		}
 	}
 }

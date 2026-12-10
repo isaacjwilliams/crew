@@ -47,7 +47,7 @@ const textReview = "### Automated review 1 — 2026-11-20 09:00\n" +
 // crew show lists the reviews recorded through crew at the top of Automated
 // reviews, and keeps every review's text below as it's written: one from
 // before crew recorded reviews, and the reasoning of one it recorded.
-func TestShownTaskReviews(t *testing.T) {
+func TestTaskWithRecordsReviews(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	fork, from, head := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
 	recordedText := "### Automated review 2 — 2026-11-25 10:00\n" +
@@ -59,8 +59,8 @@ func TestShownTaskReviews(t *testing.T) {
 		"- Outcome: fixed in abc1234\n"
 	file := "# A\n\n## Automated reviews\n<!-- Reviews. -->\n\n" + textReview + "\n" + recordedText + "\n## Log\n- x\n"
 	task := learnTask(t, file)
-	if got, _ := shownTask(task.Path); got != file {
-		t.Errorf("shownTask of a task with no review records =\n%s\nwant the file as it is", got)
+	if got, _ := taskWithRecords(task.Path); got != file {
+		t.Errorf("taskWithRecords of a task with no review records =\n%s\nwant the file as it is", got)
 	}
 	if err := task.AddRecords(
 		Record{ID: "r2", At: at, By: "crew automated-review", Payload: &AutomatedReview{Number: 2, From: from, Fork: fork, Head: head, Reviewers: []string{"claude", "codex"}, Failed: []string{"codex"}, FindingCount: 4}},
@@ -84,20 +84,20 @@ func TestShownTaskReviews(t *testing.T) {
 		"- Review 3, 2026-11-25 11:00: `cccccccccccc..cccccccccccc` (fork point `aaaaaaaaaaaa`), by claude\n" +
 		"  - no findings\n\n" +
 		textReview + "\n" + recordedText + "\n## Log\n- x\n"
-	if got, err := shownTask(task.Path); err != nil || got != want {
-		t.Errorf("shownTask =\n%s\nwant\n%s", got, want)
+	if got, err := taskWithRecords(task.Path); err != nil || got != want {
+		t.Errorf("taskWithRecords =\n%s\nwant\n%s", got, want)
 	}
 }
 
 // When crew can't read a task's records, crew show still prints the whole task,
 // and says so under Automated reviews.
-func TestShownTaskUnreadableReviews(t *testing.T) {
+func TestTaskWithRecordsUnreadableReviews(t *testing.T) {
 	task := learnTask(t, "# A\n\n## Automated reviews\n\n"+textReview+"\n## Log\n- x\n")
 	os.WriteFile(task.RecordsPath(), []byte("oops\n"), 0o644)
-	got, err := shownTask(task.Path)
+	got, err := taskWithRecords(task.Path)
 	want := "## Automated reviews\ncrew can't read the automated reviews recorded through crew: 001-a.records.jsonl:1: not a record crew can read"
 	if err != nil || !strings.Contains(got, want) || !strings.Contains(got, textReview) || !strings.HasSuffix(got, "## Log\n- x\n") {
-		t.Errorf("shownTask with an unreadable records file =\n%s\nwant the whole task, saying under Automated reviews\n%s", got, want)
+		t.Errorf("taskWithRecords with an unreadable records file =\n%s\nwant the whole task, saying under Automated reviews\n%s", got, want)
 	}
 }
 
