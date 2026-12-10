@@ -574,7 +574,8 @@ func recordRetarget(t Task, pr, base, reason string) bool {
 // retargetDue says whether the task's PR is still to be retargeted to base, as
 // the ledger has it now. The task may have moved on since crew restack looked
 // at it, another crew restack may have retargeted its PR since, and the
-// project may have paused. Call it with the ledger lock held.
+// project may have paused. When the PR targets base already, it says so and
+// gives false. Call it with the ledger lock held.
 func retargetDue(p *Project, t Task, base string, again bool) (bool, error) {
 	if st := t.Status(); st != PROpen {
 		return false, fail("%s is %s now; not retargeting its PR", t.ID(), st)
@@ -682,7 +683,7 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	// would. The session stays the one on record, for the next round to resume.
 	// A process can take seconds to close, so crew waits without the lock, then
 	// checks again that nothing has resumed the worker meanwhile.
-	if session := t.Get("worker_session"); as.sessionOpen(session) != "" {
+	if session := t.Get("worker_session"); as.sessionOpen(session) {
 		c.unlock()
 		if job := c.closeSession(as, session); job != "" {
 			return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
@@ -693,7 +694,8 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		if as, err = idle(); err != nil {
 			return err
 		}
-		if as.sessionOpen(t.Get("worker_session")) != "" {
+		// Something resumed the worker while its process closed.
+		if as.sessionOpen(t.Get("worker_session")) {
 			return changed
 		}
 	}
@@ -965,6 +967,8 @@ func cmdNudge(c *Crew, args []string) error {
 			return err
 		}
 	}
+	// The ledger lock is held from the last decision until this command exits,
+	// through the resume (followup takes it again at no cost) and the record.
 	if _, err := c.followupInWorktree(p, t, "crew nudge", followupWith{stalled: true}); err != nil {
 		return err
 	}

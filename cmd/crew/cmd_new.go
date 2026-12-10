@@ -432,6 +432,8 @@ func cmdHandOver(c *Crew, args []string) error {
 		if err != nil {
 			return err
 		}
+		// The body is built from the task's records, so the same body means
+		// the PR has what the records say now.
 		if again.url != edit.url || again.body != edit.body {
 			return fail("the task's PR or its body changed while crew hand-over wrote it: hand over again")
 		}

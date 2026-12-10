@@ -640,15 +640,9 @@ func (as Agents) jobOpen(job string) bool {
 	return a != nil && a.open()
 }
 
-// sessionOpen is a job of the session whose process is running, or "" when
-// there's none.
-func (as Agents) sessionOpen(session string) string {
-	for _, a := range as {
-		if a.SessionID == session && a.open() {
-			return a.ID
-		}
-	}
-	return ""
+// sessionOpen: a job of the session is listed, and its process is running.
+func (as Agents) sessionOpen(session string) bool {
+	return slices.ContainsFunc(as, func(a Agent) bool { return a.SessionID == session && a.open() })
 }
 
 // jobListed: claude agents on this machine knows the job.
