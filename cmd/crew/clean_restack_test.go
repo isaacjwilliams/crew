@@ -1287,9 +1287,9 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 	}
 }
 
-// finishRestackCutShort runs crew restack --tick on the task, and gives back
-// the ledger lock it may have kept.
-func (f testCrew) finishRestackCutShort() error {
+// restackTick runs crew restack --tick on the task, and gives back the ledger
+// lock it may have kept.
+func (f testCrew) restackTick() error {
 	err := cmdRestack(f.Crew, []string{testTask, "--tick"})
 	f.unlock()
 	return err
@@ -1320,7 +1320,7 @@ func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
 			pushed := (gitRepo{t, f.origin}).git("rev-parse", testBranch)
 			pushes := countPushes(t, f)
 
-			if err := f.finishRestackCutShort(); err != nil {
+			if err := f.restackTick(); err != nil {
 				t.Fatalf("restack --tick: %v", err)
 			}
 			if n := pushes(); n != 0 {
@@ -1347,7 +1347,7 @@ func TestACutShortRestackWaitsForTheMachineThatRunsTheCrew(t *testing.T) {
 	f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
 	writeFile(t, f.Crew, "laptop\n", "host")
 
-	err := f.finishRestackCutShort()
+	err := f.restackTick()
 	if want := "crew runs on laptop; this machine can only read (crew host up --take moves it here)"; err == nil || err.Error() != want {
 		t.Errorf("restack --tick = %v, want %q", err, want)
 	}
@@ -1368,7 +1368,7 @@ func TestACutShortRestackStaysInTheTasksWorktree(t *testing.T) {
 	gitRepo{t, f.repo}.git("worktree", "add", "-q", "-b", "elsewhere", elsewhere)
 	started, release := holdFetch(t, f)
 	finished := make(chan error, 1)
-	go func() { finished <- f.finishRestackCutShort() }()
+	go func() { finished <- f.restackTick() }()
 	started()
 	other := f.another()
 	if err := other.lock(); err != nil {

@@ -90,10 +90,9 @@ func TestARestackWhosePushIsAlwaysRefusedGoesToASessionOnTheTenthTick(t *testing
 func (f testCrew) countRefusedTicks(t *testing.T, task Task, n int) {
 	t.Helper()
 	for range n {
-		if err := cmdRestack(f.Crew, []string{testTask, "--tick"}); err != nil {
+		if err := f.restackTick(); err != nil {
 			t.Fatalf("counting a refused tick: %v", err)
 		}
-		f.unlock()
 	}
 	if run, _ := refusedRestack(task, f.repo); run.ticks != n {
 		t.Fatalf("crew counted %d refused ticks, want %d", run.ticks, n)
@@ -176,7 +175,7 @@ func TestARefusedPushsTicksCountOnWhenTheParentMoves(t *testing.T) {
 // finds it free.
 func TestARefusedPushsSessionWaitsForABusyWorker(t *testing.T) {
 	f, task := refusedOnEveryPush(t)
-	f.countRefusedTicks(t, task, 9)
+	f.countRefusedTicks(t, task, refusedPushTicks-1)
 	f.workers("working", true)
 	for range 5 {
 		f.tick(t)
@@ -266,7 +265,7 @@ func TestARefusedPushStartsNoSessionForWhatChangedDuringThePush(t *testing.T) {
 // takes it on the 10th tick, crew makes the restack itself.
 func TestARefusedPushThatGoesThroughOnTheTenthTickNeedsNoSession(t *testing.T) {
 	f, task := refusedOnEveryPush(t)
-	f.countRefusedTicks(t, task, 9)
+	f.countRefusedTicks(t, task, refusedPushTicks-1)
 	gitHook(t, f.repo, "pre-push", "exit 0")
 	f.tick(t)
 	f.wantSessions(t, "on the 10th tick", 0)

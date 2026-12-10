@@ -62,8 +62,10 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 		t.Fatal(err)
 	}
 
-	origin, repo := t.TempDir(), filepath.Join(t.TempDir(), "repo")
-	copyStartingRepos(t, origin, repo)
+	root := t.TempDir()
+	copyStartingRepos(t, root)
+	origin, repo := filepath.Join(root, "origin"), filepath.Join(root, "repo")
+	runIn(t, repo, "git", "remote", "set-url", "origin", origin)
 
 	f := testCrew{Crew: c, origin: origin, repo: repo, work: t.TempDir(), fakes: fakes}
 	writeFile(t, c, "REPO="+repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
@@ -80,10 +82,11 @@ var startingRepos struct {
 	dir  string
 }
 
-// copyStartingRepos fills origin and repo with copies of startingRepos. Copying
-// takes one git process where making them takes several, a push and a fetch
-// among them, and starting processes is what's slow on a Mac.
-func copyStartingRepos(t *testing.T, origin, repo string) {
+// copyStartingRepos copies startingRepos into root, as root/origin and
+// root/repo, whose remote still names the copy's source. Copying and pointing
+// the remote takes one git process where making the repos takes several, a push
+// and a fetch among them, and starting processes is what's slow on a Mac.
+func copyStartingRepos(t *testing.T, root string) {
 	t.Helper()
 	startingRepos.once.Do(func() {
 		dir, err := os.MkdirTemp("", "crew-starting-repos")
@@ -102,12 +105,9 @@ func copyStartingRepos(t *testing.T, origin, repo string) {
 	if startingRepos.dir == "" {
 		t.Fatal("the starting repos weren't made")
 	}
-	for from, to := range map[string]string{"origin": origin, "repo": repo} {
-		if err := os.CopyFS(to, os.DirFS(filepath.Join(startingRepos.dir, from))); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.CopyFS(root, os.DirFS(startingRepos.dir)); err != nil {
+		t.Fatal(err)
 	}
-	runIn(t, repo, "git", "remote", "set-url", "origin", origin)
 }
 
 // goTestPath is the PATH go test ran with.
