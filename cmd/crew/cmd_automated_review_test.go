@@ -291,7 +291,7 @@ func TestSkillRecordsAReview(t *testing.T) {
 	}}, -1)
 	recordAsSkill(t, f.Crew, skillReview{2, c[2], c[3], c[0], nil}, -1)
 	// A round after the reviews, and a rewrite of the branch's last commit.
-	recordRounds(t, task, testRound{"2099-01-01 10:00", Round{Number: 1, PR: "1", Comments: []PRComment{convo("5", "Why?")}}})
+	recordRounds(t, task, testRound{"2099-01-01 10:00", Round{Number: 1, PR: "1", Comments: []UserComment{convo("5", "Why?")}}})
 	gitRepo{t, f.worktree()}.git("reset", "-q", "--hard", c[2])
 
 	reviews := recordedOf(t, task)

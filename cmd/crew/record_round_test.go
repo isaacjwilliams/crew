@@ -30,7 +30,7 @@ func TestRoundRecordRefusals(t *testing.T) {
 func TestTaskWithRecordsRounds(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	rounds := []Round{
-		{Number: 1, PR: "12", Comments: []PRComment{
+		{Number: 1, PR: "12", Comments: []UserComment{
 			{Kind: reviewSummary, ID: "7", State: "changes_requested", Text: "Two things.\n\n- [ ] not an item"},
 			{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, Thread: "8", URL: "u9", Text: "why?"},
 			{Kind: convoComment, ID: "10", URL: "u10", Text: "ok"},

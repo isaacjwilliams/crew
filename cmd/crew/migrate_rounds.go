@@ -79,8 +79,8 @@ var (
 // line that looks like a comment (isComment) but whose ID it can't read: a
 // record needs both.
 func oldRounds(section string) (rounds []oldRound, unread []string) {
-	var r *oldRound   // the round the line is in; nil under a heading crew can't read
-	var cm *PRComment // the comment whose quote the line may continue
+	var r *oldRound     // the round the line is in; nil under a heading crew can't read
+	var cm *UserComment // the comment whose quote the line may continue
 	for _, l := range strings.Split(section, "\n") {
 		if strings.HasPrefix(l, "### Round ") {
 			r, cm = nil, nil
@@ -172,16 +172,16 @@ func unrecordable(rounds []oldRound, written int) (why []string) {
 // (changes_requested)", "`a.go:3` — comment 9 (in thread 8) — [link](u9)" or
 // "comment 10 — [link](u10)", each perhaps followed by its author, which the
 // record leaves out: crew read every comment in a round as the user's.
-func oldComment(item string) (PRComment, error) {
+func oldComment(item string) (UserComment, error) {
 	named := oldAuthor.ReplaceAllString(item, "")
 	if m := oldReviewItem.FindStringSubmatch(named); m != nil {
-		return PRComment{Kind: reviewSummary, ID: m[1], State: m[2]}, nil
+		return UserComment{Kind: reviewSummary, ID: m[1], State: m[2]}, nil
 	}
 	if m := oldConvoItem.FindStringSubmatch(named); m != nil {
-		return PRComment{Kind: convoComment, ID: m[1], URL: m[2]}, nil
+		return UserComment{Kind: convoComment, ID: m[1], URL: m[2]}, nil
 	}
 	if m := oldInlineItem.FindStringSubmatch(named); m != nil {
-		return PRComment{Kind: inlineComment, ID: m[3], Path: m[1], Line: atoiOr0(m[2]), Thread: m[4], URL: m[5]}, nil
+		return UserComment{Kind: inlineComment, ID: m[3], Path: m[1], Line: atoiOr0(m[2]), Thread: m[4], URL: m[5]}, nil
 	}
-	return PRComment{}, fmt.Errorf("can't read the comment %q", item)
+	return UserComment{}, fmt.Errorf("can't read the comment %q", item)
 }

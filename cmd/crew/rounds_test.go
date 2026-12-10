@@ -108,7 +108,7 @@ var roundWriters = []roundWriter{
 		h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(id, fmt.Sprintf("Note %d.", i)))
 		h.synced(t, "pr_updated", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
 		return func(r *Round) bool {
-			return slices.ContainsFunc(r.Comments, func(cm PRComment) bool { return cm.ID == strconv.Itoa(id) })
+			return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.ID == strconv.Itoa(id) })
 		}
 	}},
 	{"review", func(*testing.T, *roundsHistory, int) func(*Round) bool {
@@ -332,7 +332,7 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 // that made it, or by "crew review".
 func TestARoundLeavesOutWhatEarlierRoundsHold(t *testing.T) {
 	earlier := []Record{{Payload: &Round{Number: 1, PR: "7",
-		Comments: []PRComment{
+		Comments: []UserComment{
 			{Kind: reviewSummary, ID: "7", Text: "T"},
 			{Kind: inlineComment, ID: "8", Path: "a.go", Text: "T"},
 			{Kind: convoComment, ID: "9", Text: "T"},
@@ -340,7 +340,7 @@ func TestARoundLeavesOutWhatEarlierRoundsHold(t *testing.T) {
 		ReviewRequests: []string{"comment 10", "crew review"},
 	}}}
 	round := Round{Number: 2, PR: "7",
-		Comments: []PRComment{
+		Comments: []UserComment{
 			{Kind: reviewSummary, ID: "7", Text: "T"},
 			{Kind: inlineComment, ID: "7", Path: "a.go", Text: "T"},
 			{Kind: convoComment, ID: "8", Text: "T"},

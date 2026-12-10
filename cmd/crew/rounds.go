@@ -31,7 +31,7 @@ func (r *Round) text(at time.Time) string {
 		kind  commentKind
 		title string
 	}{{reviewSummary, "Review summaries"}, {inlineComment, "Inline comments"}, {convoComment, "Conversation comments"}} {
-		comments := slices.DeleteFunc(slices.Clone(r.Comments), func(cm PRComment) bool { return cm.Kind != group.kind })
+		comments := slices.DeleteFunc(slices.Clone(r.Comments), func(cm UserComment) bool { return cm.Kind != group.kind })
 		if len(comments) == 0 {
 			continue
 		}
@@ -53,7 +53,7 @@ func (r *Round) text(at time.Time) string {
 // item is the comment's checklist item in its round: "review 7
 // (changes_requested)", "`a.go:3` — comment 9 (in thread 8) — [link](u9)" or
 // "comment 10 — [link](u10)".
-func (cm PRComment) item() string {
+func (cm UserComment) item() string {
 	switch cm.Kind {
 	case reviewSummary:
 		return fmt.Sprintf("review %s (%s)", cm.ID, cm.State)
@@ -69,7 +69,7 @@ func (cm PRComment) item() string {
 
 // name is how the comment's item in its round names it: "review 7" for a
 // review summary, and "comment 9" for an inline or a conversation comment.
-func (cm PRComment) name() string {
+func (cm UserComment) name() string {
 	if cm.Kind == reviewSummary {
 		return "review " + cm.ID
 	}
@@ -212,11 +212,11 @@ func (t Task) hasUnwrittenRounds() bool {
 
 // key names the comment among all the PR's: "review 7", "inline comment 9" or
 // "comment 10". Each kind has IDs of its own.
-func (cm PRComment) key() string { return string(cm.Kind) + " " + cm.ID }
+func (cm UserComment) key() string { return string(cm.Kind) + " " + cm.ID }
 
 // without is the round without the comments and requests in held.
 func (r Round) without(held map[string]bool) Round {
-	r.Comments = slices.DeleteFunc(slices.Clone(r.Comments), func(cm PRComment) bool { return held[cm.key()] })
+	r.Comments = slices.DeleteFunc(slices.Clone(r.Comments), func(cm UserComment) bool { return held[cm.key()] })
 	r.ReviewRequests = slices.DeleteFunc(slices.Clone(r.ReviewRequests), func(source string) bool { return held[source] })
 	return r
 }

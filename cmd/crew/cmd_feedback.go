@@ -116,8 +116,8 @@ func (cm ghComment) line() int {
 }
 
 // roundComment is the comment as a review round holds it.
-func (cm ghComment) roundComment(kind commentKind) PRComment {
-	rc := PRComment{Kind: kind, ID: cm.ID.String(), Text: strings.Trim(strings.ReplaceAll(cm.Body, "\r", ""), "\n")}
+func (cm ghComment) roundComment(kind commentKind) UserComment {
+	rc := UserComment{Kind: kind, ID: cm.ID.String(), Text: strings.Trim(strings.ReplaceAll(cm.Body, "\r", ""), "\n")}
 	switch kind {
 	case reviewSummary:
 		rc.State = strings.ToLower(cm.State)

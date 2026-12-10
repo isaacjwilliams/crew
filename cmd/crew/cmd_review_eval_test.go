@@ -27,13 +27,13 @@ const evalTask = "---\nstatus: merged\npr: https://github.com/o/r/pull/12\n---\n
 
 // evalRounds are evalTask's rounds.
 var evalRounds = []testRound{
-	{"2026-11-10 09:00", Round{Number: 1, Comments: []PRComment{convo("4", "too early")}}},
+	{"2026-11-10 09:00", Round{Number: 1, Comments: []UserComment{convo("4", "too early")}}},
 	{"2026-11-10 10:30", Round{Number: 2, RedCI: RedCI{Head: "h1", Checks: []string{"test"}}}},
-	{"2026-11-10 11:00", Round{Number: 3, Comments: []PRComment{
+	{"2026-11-10 11:00", Round{Number: 3, Comments: []UserComment{
 		{Kind: reviewSummary, ID: "7", State: "changes_requested", Text: "Two things."},
 		{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, Thread: "2", URL: "u9", Text: "why a second reader?"},
 	}}},
-	{"2026-11-10 13:00", Round{Number: 4, Comments: []PRComment{convo("12", "name it for the domain")}}},
+	{"2026-11-10 13:00", Round{Number: 4, Comments: []UserComment{convo("12", "name it for the domain")}}},
 }
 
 // evalReviews are evalTask's two reviews.
@@ -110,8 +110,8 @@ func TestEvalBriefing(t *testing.T) {
 		"- 2026-11-08 — Criterion 1 is a user check (user)\n\n"+
 		"## Review rounds\n\n## Log\n")
 	recordRounds(t, task,
-		testRound{"2026-11-10 11:00", Round{Number: 1, Comments: []PRComment{convo("5", "an earlier point\non two lines")}}},
-		testRound{"2026-11-10 13:00", Round{Number: 2, Comments: []PRComment{convo("6", "the miss itself")}}})
+		testRound{"2026-11-10 11:00", Round{Number: 1, Comments: []UserComment{convo("5", "an earlier point\non two lines")}}},
+		testRound{"2026-11-10 13:00", Round{Number: 2, Comments: []UserComment{convo("6", "the miss itself")}}})
 	day := func(d int) time.Time { return time.Date(2026, 11, d, 18, 0, 0, 0, time.Local) }
 	if err := task.AddRecords(
 		Record{ID: "aaaaaaaa", At: day(9), By: "crew decide", Payload: &Decided{"Cache per user", "user"}},
