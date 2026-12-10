@@ -55,8 +55,8 @@ func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findin
 		id := rs.add(t, at, &f)
 		ids = append(ids, id)
 		if tf.outcome != "" {
-			o := FindingOutcome{Finding: id, Text: tf.outcome}
-			o.Kind, o.StillOpenFrom = outcomeKind(tf.outcome)
+			o := readOutcomeWords(tf.outcome)
+			o.Finding = id
 			rs.add(t, at, &o)
 		}
 		if tf.decision != "" {
@@ -99,8 +99,8 @@ func TestReviewRecordsReadBack(t *testing.T) {
 		return Record{ID: id, At: at, By: "crew finding", Payload: &Finding{Review: review, Number: n, Title: id, Severity: severity}}
 	}
 	outcome := func(id, finding string, made time.Time, text string) Record {
-		o := FindingOutcome{Finding: finding, Text: text}
-		o.Kind, o.StillOpenFrom = outcomeKind(text)
+		o := readOutcomeWords(text)
+		o.Finding = finding
 		return Record{ID: id, At: made, By: "crew outcome", Payload: &o}
 	}
 	// An empty decision is an undo.
@@ -256,27 +256,26 @@ func TestCleanReadsTheSeverityHeld(t *testing.T) {
 // A fix to the PR's description leaves the review clean: the next review
 // couldn't read it before the hand-over writes it.
 func TestCleanAfterDescriptionFix(t *testing.T) {
-	f := Finding{Severity: SeverityShouldFix, Outcome: FindingOutcome{Kind: OutcomeFixed, Text: "fixed in the PR description"}}
+	f := Finding{Severity: SeverityShouldFix, Outcome: FindingOutcome{Kind: OutcomeFixed, InDescription: true}}
 	if r := (AutomatedReview{FindingCount: 1, Findings: []Finding{f}}); !r.Clean() {
 		t.Error("a should fix fixed in the PR description: Clean = false, want true")
 	}
 }
 
-// An outcome's kind is its first words, and a repeat's names the review it's
-// still open from.
-func TestOutcomeKind(t *testing.T) {
-	for text, want := range map[string]struct {
-		kind Outcome
-		from int
-	}{
-		"left for the user: still open from review 2":        {OutcomeLeftForUser, 2},
-		"left for the user: pre-existing, proposal 013-h.md": {OutcomeLeftForUser, 0},
-		"fixed in abc1234":                      {OutcomeFixed, 0},
-		"acted on at nitpick: fixed in abc1234": {OutcomeOther, 0},
-		"":                                      {OutcomeOpen, 0},
+// An outcome's kind is its first words, a repeat's names the review it's still
+// open from, and a fix to the PR's description says so.
+func TestReadOutcomeWords(t *testing.T) {
+	for text, want := range map[string]FindingOutcome{
+		"left for the user: still open from review 2":        {Kind: OutcomeLeftForUser, StillOpenFrom: 2},
+		"left for the user: pre-existing, proposal 013-h.md": {Kind: OutcomeLeftForUser},
+		"fixed in abc1234":                      {Kind: OutcomeFixed},
+		"fixed in the PR description":           {Kind: OutcomeFixed, InDescription: true},
+		"acted on at nitpick: fixed in abc1234": {Kind: OutcomeOther},
+		"":                                      {Kind: OutcomeOpen},
 	} {
-		if kind, from := outcomeKind(text); kind != want.kind || from != want.from {
-			t.Errorf("outcomeKind(%q) = %q, %d; want %q, %d", text, kind, from, want.kind, want.from)
+		want.Text = text
+		if got := readOutcomeWords(text); got != want {
+			t.Errorf("readOutcomeWords(%q) = %+v, want %+v", text, got, want)
 		}
 	}
 }

@@ -9,14 +9,16 @@ import (
 
 // FindingOutcome, an outcome record, is what the worker did about a finding, in
 // the words it writes on the finding's Outcome line (Text). crew outcome writes
-// it, and a later one for the same finding stands in its place. Kind and
-// StillOpenFrom are what crew decides from: the kind the words start with and,
-// for a repeat of one an earlier review left for the user, that review, read
-// once by outcomeKind when crew outcome records them.
+// it, and a later one for the same finding stands in its place. Kind,
+// StillOpenFrom and InDescription are what crew decides from: the kind the words
+// start with; for a repeat of one an earlier review left for the user, that
+// review; and whether a fix was to the PR's description, which no commit holds.
+// readOutcomeWords reads them once, when crew outcome records the words.
 type FindingOutcome struct {
 	Finding       string  `json:"finding"` // the finding record's ID
 	Kind          Outcome `json:"kind"`
 	StillOpenFrom int     `json:"still_open_from,omitempty"`
+	InDescription bool    `json:"in_description,omitempty"`
 	Text          string  `json:"text"`
 }
 
@@ -39,6 +41,8 @@ func (o *FindingOutcome) check() error {
 		return errors.New("an outcome record can't be still open from before the first review")
 	case o.StillOpenFrom > 0 && o.Kind != OutcomeLeftForUser:
 		return errors.New("only a finding left for the user is still open from an earlier review")
+	case o.InDescription && o.Kind != OutcomeFixed:
+		return errors.New("only a fixed finding is fixed in the PR description")
 	}
 	return nil
 }

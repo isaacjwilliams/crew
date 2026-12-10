@@ -193,7 +193,7 @@ func (p reviewPass) ending() string {
 func (p reviewPass) improvements() string {
 	n := 0
 	for _, f := range p.last().Findings {
-		if f.Outcome.Kind == OutcomeFixed && !f.Outcome.inDescription() {
+		if f.Outcome.Kind == OutcomeFixed && !f.Outcome.InDescription {
 			n++
 		}
 	}
@@ -287,7 +287,7 @@ func (f Finding) summaryLine(base string) (heading, line string) {
 // fixedIn is what a fixed outcome was fixed in: the commit, or the PR
 // description, whose fix has none.
 func (o FindingOutcome) fixedIn() string {
-	if o.inDescription() {
+	if o.InDescription {
 		return "PR description"
 	}
 	sha, _, _ := strings.Cut(strings.TrimPrefix(o.words(), "in "), " ")
