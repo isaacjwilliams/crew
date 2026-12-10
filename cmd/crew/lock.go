@@ -14,6 +14,14 @@ package main
 //
 // A lock is held by its open file. Go opens files close-on-exec, so the sessions
 // and processes crew starts never hold one.
+//
+// Every other crew command waits for .crew.lock, so it's held only while crew
+// reads and writes the ledger: never while crew waits on GitHub, on a git call
+// that reaches a remote, on a session or process to stop, or on a worktree's
+// hooks. A command makes such a call without it, then takes it and checks the
+// ledger again before it records what it decided. crew upgrade, crew host,
+// crew pause and crew project add hold it across them on purpose, and so does
+// launchSession, to close the process of a session it resumes or replaces.
 
 import (
 	"errors"
