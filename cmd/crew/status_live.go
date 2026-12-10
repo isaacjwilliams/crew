@@ -352,7 +352,11 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.say("opened " + msg.taskID + "'s PR in your browser: " + msg.url)
 		}
 	case tea.KeyPressMsg:
-		m.clearSaid()
+		// What the view says lasts until the next key, but the keys pressed
+		// over the legend leave it to be read once the legend closes.
+		if !m.legendOpen {
+			m.clearSaid()
+		}
 		return m, m.press(msg.String())
 	case tea.MouseWheelMsg:
 		switch msg.Button {

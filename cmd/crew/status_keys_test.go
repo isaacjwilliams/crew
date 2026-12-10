@@ -241,3 +241,18 @@ func TestLiveStatusLegendTakesTheMouse(t *testing.T) {
 		t.Errorf("after the mouse over the legend, the view is\n%s\nwant it as it was:\n%s", got, before)
 	}
 }
+
+// What an action says while the legend covers the view shows once the legend
+// closes: the keys pressed over the legend don't take it away.
+func TestLiveStatusSaysWhatHappenedUnderTheLegendOnceItCloses(t *testing.T) {
+	m, _ := actionsView(t)
+	goTo(t, m, "013-risky")
+	opening := press(m, "o")
+	press(m, "?")
+	settle(m, opening)
+	press(m, "down")
+	press(m, "esc")
+	if want := "opened 013-risky's PR in your browser: " + m.shown[m.cursor].task.PR(); m.said != want {
+		t.Errorf("after the legend closed, the view says %q, want %q", m.said, want)
+	}
+}
