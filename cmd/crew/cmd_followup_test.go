@@ -541,6 +541,28 @@ func TestFollowupRebuildsAWorktreeThatIsntHere(t *testing.T) {
 	}
 }
 
+// Followup in-process, rebuilding a worktree while origin never answers: its
+// fetch is stopped at its limit, and the operation says so in its warnings,
+// not on the terminal, then makes the worktree from the refs it has.
+func TestFollowupInProcessSaysItsFetchTimedOut(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.workers("done", false)
+	task := f.task(t, "worktree: /elsewhere/"+testTask)
+	runIn(t, f.repo, "git", "worktree", "remove", f.worktree())
+	runIn(t, f.repo, "git", "remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
+	shorten(t, &gitReadLimit, 300*time.Millisecond)
+	sent, warnings, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
+	if err != nil {
+		t.Fatalf("followup refused: %v", err)
+	}
+	if want := "git fetch origin timed out after 300ms; using local refs"; !slices.Contains(warnings, want) {
+		t.Errorf("followup warned %q, want %q among them", warnings, want)
+	}
+	if !isDir(f.worktree()) || sent.worktree == "" {
+		t.Errorf("the worktree wasn't made (followup says %q)", sent.worktree)
+	}
+}
+
 // A task whose worktree isn't here and can't be made: git finds its branch
 // checked out elsewhere, and wt has hooks that need approval.
 func TestFollowupWhenTheWorktreeCantBeMade(t *testing.T) {

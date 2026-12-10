@@ -41,7 +41,11 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 			args = []string{"worktree", "add", "--quiet", "--no-track", "-b", branch, wt, startRef}
 		}
 		if said, err := combinedOutputWithin(exec.Command("git", append([]string{"-C", p.Repo()}, args...)...), gitLimit); err != nil {
-			return fail("git couldn't create the worktree: %s", strings.TrimSpace(string(said)))
+			why := strings.TrimSpace(string(said))
+			if errors.As(err, new(timedOut)) {
+				why = err.Error() // what its hooks said so far is no reason
+			}
+			return fail("git couldn't create the worktree: %s", why)
 		}
 		return nil
 	case "worktrunk":
@@ -254,8 +258,14 @@ func (c *Crew) ensureWorktree(p *Project, t Task) (string, error) {
 	if base == "" {
 		base = p.DefaultBranch()
 	}
-	if !isDir(wt) && !gitOK(p.Repo(), "fetch", "--quiet", "origin") {
-		c.warn("git fetch origin failed; using local refs")
+	if !isDir(wt) {
+		// Said here, not only by the call runner, which is quiet in-process.
+		switch _, err := git(p.Repo(), "fetch", "--quiet", "origin"); {
+		case errors.As(err, new(timedOut)):
+			c.warn("git fetch origin %v; using local refs", err)
+		case err != nil:
+			c.warn("git fetch origin failed; using local refs")
+		}
 	}
 	from, startSHA, err := p.setupWorktree(t, wt, t.Branch(), base, c.out())
 	if err != nil {

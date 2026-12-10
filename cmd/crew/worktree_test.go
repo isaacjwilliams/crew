@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // With Worktrunk, crew removes a task's worktree through wt, and reports
@@ -30,5 +31,28 @@ func TestWorktreeRemoveThroughWorktrunk(t *testing.T) {
 	}
 	if isDir(f.worktree()) {
 		t.Error("the worktree is still there after wt removed it")
+	}
+}
+
+// A git worktree add whose hook runs past git's limit fails saying it timed
+// out: what the hook said before it was stopped is no reason.
+func TestWorktreeCreateSaysAHookTimedOut(t *testing.T) {
+	f := newTestCrew(t, "git")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := t.TempDir()
+	writeScript(t, filepath.Join(hooks, "post-checkout"), "echo setting up; /bin/sleep 600")
+	// Over TestMain's setting, which turns hooks off.
+	t.Setenv("GIT_CONFIG_KEY_3", "core.hooksPath")
+	t.Setenv("GIT_CONFIG_VALUE_3", hooks)
+	t.Setenv("GIT_CONFIG_COUNT", "4")
+	shorten(t, &gitLimit, 300*time.Millisecond)
+	t.Cleanup(quietStops())
+	wt := filepath.Join(t.TempDir(), "wt")
+	err = p.worktreeCreate(wt, "agent/new", "main", filepath.Join(t.TempDir(), "wt.log"), nil)
+	if want := "git couldn't create the worktree: timed out after 300ms"; err == nil || err.Error() != want {
+		t.Errorf("worktreeCreate = %v, want %q", err, want)
 	}
 }
