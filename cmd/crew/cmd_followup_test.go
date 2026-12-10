@@ -960,6 +960,47 @@ func (f testCrew) newCommit(t *testing.T) string {
 	return shortSHA(gitRepo{t, f.worktree()}.commit("more work"))
 }
 
+// crew nudge resumes a worker only in a worktree on this machine. One the task
+// records at a path that isn't here gets the lead's question, and crew makes
+// no worktree for it. One here at another path, as another machine's layout
+// would leave it, is made at this machine's path, where the worker is resumed.
+func TestNudgeMakesTheWorktreeOnlyFromOneThatsHere(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		recorded func(t *testing.T) string // the worktree the task records
+		did      string                    // "resumed" or "asked"
+	}{
+		{"missing here", func(t *testing.T) string { return filepath.Join(t.TempDir(), "gone") }, "asked"},
+		{"here at another path", func(t *testing.T) string { return t.TempDir() }, "resumed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			f.resumable(t, task)
+			runIn(t, f.repo, "git", "worktree", "remove", f.worktree())
+			recorded := c.recorded(t)
+			if err := task.Set("worktree", recorded); err != nil {
+				t.Fatal(err)
+			}
+			var resumedIn string
+			f.fakes.claude.StandIn = func(dir string) { resumedIn = dir }
+
+			if got := f.nudge(t, task); got != c.did {
+				t.Fatalf("nudge did %q, want %q", got, c.did)
+			}
+			if c.did == "asked" {
+				if task.Worktree() != recorded || isDir(f.worktree()) {
+					t.Errorf("the task records the worktree %s, and %s is there: %v; want %s recorded and no worktree made", task.Worktree(), f.worktree(), isDir(f.worktree()), recorded)
+				}
+				return
+			}
+			if task.Worktree() != f.worktree() || resumedIn != f.worktree() || !gitOK(f.worktree(), "rev-parse", "--is-inside-work-tree") {
+				t.Errorf("the task records the worktree %s, and the worker resumed in %s; want both %s, a worktree", task.Worktree(), resumedIn, f.worktree())
+			}
+		})
+	}
+}
+
 // A new commit or a change of status since the last nudge is progress, so a
 // worker that stalls after either is resumed again.
 func TestNudgeResumesAgainAfterProgress(t *testing.T) {
