@@ -74,7 +74,9 @@ A person reads your reports and PR replies, and apart from the crew they work al
    - Double stable public interfaces, never private methods. Assert the subject's output, state change or side effect, not its internal call sequence; expect a message to be sent only where sending it is the behaviour.
    - Don't assert incidental exact copy, layout geometry, CSS values or visual design, unless they're a stable behavioural contract.
 
-   Then implement in logical commits, with tests that cover the behaviour in the acceptance criteria. Push after every commit, `git push -u origin HEAD` the first time and `git push` after that, so your work never exists only on this machine: if it fails, the task carries on elsewhere from your branch. Run the project's tests, linters, and type checks as AGENTS.md describes. Everything must pass before you continue.
+   Which tests your change keeps comes from the project's testing rules and its reviewers, not from the acceptance criteria. You prove each criterion with evidence (step 6), which needn't be a test the suite keeps.
+
+   Then implement in logical commits, with the tests those rules call for. Push after every commit, `git push -u origin HEAD` the first time and `git push` after that, so your work never exists only on this machine: if it fails, the task carries on elsewhere from your branch. Run the project's tests, linters, and type checks as AGENTS.md describes. Everything must pass before you continue.
 
    Once they pass, **check your base**: `crew check-base <task>`. From here on, each step reads your branch, and some cost a lot, so each should read the branch you'll hand over: check before the exhale, before the pre-PR review (step 5), before you record the evidence (step 6), and before each automated review. It's the check `crew hand-over` makes at your first hand-over. When it says your branch or your PR has to move (your parent got new commits or merged, or the lead moved your task), commit your work, run the commands it gives as "Workflow: restack" says, and check again. When it says `nothing to move`, carry on.
 
