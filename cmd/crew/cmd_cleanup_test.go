@@ -44,6 +44,26 @@ func TestCleanupLeavesTheWorktreeWhileClaudeCantListTheSessions(t *testing.T) {
 	}
 }
 
+// On a machine that doesn't run the crew, cleanup refuses before it stops the
+// worker or removes the worktree.
+func TestCleanupChangesNothingOnAMachineThatDoesntRunTheCrew(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t, "status: merged")
+	f.workers("working", true)
+	writeFile(t, f.Crew, "laptop\n", "host")
+
+	err := cmdCleanup(f.Crew, []string{testTask})
+	if want := "crew runs on laptop; this machine can only read (crew host up --take moves it here)"; err == nil || err.Error() != want {
+		t.Errorf("cleanup = %v, want %q", err, want)
+	}
+	if !isDir(f.worktree()) {
+		t.Error("cleanup removed the worktree")
+	}
+	if j := f.fakes.claude.job("w1"); j == nil || !j.Open {
+		t.Error("cleanup stopped the worker")
+	}
+}
+
 // While another crew command works in the task's worktree, a restack say,
 // cleanup leaves the worktree, saying why.
 func TestCleanupLeavesTheWorktreeWhileAnotherCrewCommandWorksInIt(t *testing.T) {

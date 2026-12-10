@@ -28,6 +28,11 @@ func cmdCleanup(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
 	}
+	// It stops workers and removes worktrees before it takes the ledger lock,
+	// which checks the host too late for that.
+	if err := c.requireHost(); err != nil {
+		return err
+	}
 	arg, proj, force, merged := "", "", false, false
 	for len(args) > 0 {
 		switch {
