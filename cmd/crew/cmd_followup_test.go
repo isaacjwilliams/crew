@@ -1313,6 +1313,24 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 	}
 }
 
+// While crew restack retargets a PR, another crew command takes the ledger
+// lock at once, and what it writes stays.
+func TestNoCrewCommandWaitsOnARetarget(t *testing.T) {
+	f, task, _ := handedOverForRetarget(t, "agent/old")
+	var landed func()
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--base"}, func() { landed = f.logMeanwhile(t, task) })
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if landed == nil {
+		t.Fatal("restack never retargeted the PR")
+	}
+	landed()
+	if task.Get("pr_base") != "main" {
+		t.Errorf("pr_base %q after the retarget, want main", task.Get("pr_base"))
+	}
+}
+
 // A retarget leaves what the task recorded for its PR, so the next hand-over,
 // against the PR's new base, writes the same body.
 func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {

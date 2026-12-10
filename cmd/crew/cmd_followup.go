@@ -514,40 +514,59 @@ func cmdRestack(c *Crew, args []string) error {
 // it records nothing, so the retarget is still due and crew tick tries again.
 // retarget_sent is the task's base, not the PR's: moving the task to yet
 // another branch is a new retarget.
+//
+// It asks GitHub without the ledger lock. crew restack holds the task's
+// restack lock, so no other retarget of the PR runs meanwhile.
 func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	base := t.Base()
 	if err := c.lock(); err != nil {
 		return err
 	}
-	// Under the lock: the task may have moved on since crew restack looked at
-	// it, another crew restack may have retargeted its PR since, and the
-	// project may have paused.
-	if st := t.Status(); st != PROpen {
-		return fail("%s is %s now; not retargeting its PR", t.ID(), st)
-	}
-	if t.Get("pr_base") == base {
-		fmt.Printf("%s's PR targets %s already\n", t.ID(), base)
-		return nil
-	}
-	// crew has retargeted the PR to this base before, or asked a rebase's
-	// worker to (startRestack), yet it targets another branch: someone or
-	// GitHub moved it back, or the worker didn't make it.
-	if !again && t.Get("retarget_sent") == base {
-		return fail("crew has already retargeted %s's PR to %s, or asked its worker to, yet it targets %s; retarget it again with --again", t.ID(), base, t.Get("pr_base"))
-	}
-	if err := refuseIfPaused(p); err != nil {
+	due, err := retargetDue(p, t, base, again)
+	c.unlock()
+	if err != nil || !due {
 		return err
 	}
 	if err := p.retargetPR(t.PR(), base); err != nil {
 		return fail("couldn't retarget %s's PR to %s: %v", t.ID(), base, err)
+	}
+	// What GitHub did stands whatever changed meanwhile: a task moved to
+	// another base since has a new retarget due.
+	if err := c.lock(); err != nil {
+		return err
 	}
 	t.Set("retarget_sent", base)
 	t.Set("pr_base", base)
 	t.Touch()
 	t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
 	c.commit("retarget " + p.Name + "/" + t.ID())
+	c.unlock()
 	fmt.Printf("%s's PR targets %s now\n", t.ID(), base)
 	return nil
+}
+
+// retargetDue says whether the task's PR is still to be retargeted to base, as
+// the ledger has it now. The task may have moved on since crew restack looked
+// at it, another crew restack may have retargeted its PR since, and the
+// project may have paused. Call it with the ledger lock held.
+func retargetDue(p *Project, t Task, base string, again bool) (bool, error) {
+	if st := t.Status(); st != PROpen {
+		return false, fail("%s is %s now; not retargeting its PR", t.ID(), st)
+	}
+	if t.Get("pr_base") == base {
+		fmt.Printf("%s's PR targets %s already\n", t.ID(), base)
+		return false, nil
+	}
+	// crew has retargeted the PR to this base before, or asked a rebase's
+	// worker to (startRestack), yet it targets another branch: someone or
+	// GitHub moved it back, or the worker didn't make it.
+	if !again && t.Get("retarget_sent") == base {
+		return false, fail("crew has already retargeted %s's PR to %s, or asked its worker to, yet it targets %s; retarget it again with --again", t.ID(), base, t.Get("pr_base"))
+	}
+	if err := refuseIfPaused(p); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // sendRebase rebases a stacked task's branch onto its parent's latest commit,
