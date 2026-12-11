@@ -247,3 +247,11 @@ func TestCodexExitStatus(t *testing.T) {
 		})
 	}
 }
+
+// A Codex stopped at its limit has no status of its own, so it exits 1, like
+// one ended by a signal.
+func TestExitStatusOfACodexStoppedAtItsLimit(t *testing.T) {
+	if got, err := exitStatus(timedOut{limit{after: time.Hour}}); got != 1 || err != nil {
+		t.Errorf("exitStatus = %d, %v; want 1 and no error", got, err)
+	}
+}
