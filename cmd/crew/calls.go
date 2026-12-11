@@ -10,7 +10,9 @@ package main
 // no terminal. At its limit that group is ended: TERM, then KILL after a grace
 // to what's left. What leaves the group on purpose (git's gc --auto, an ssh
 // master connection) starts a session of its own, sends its output elsewhere
-// and is meant to outlive the call.
+// and is meant to outlive the call. A call that may start what must outlive it
+// in its group, the background-session daemon or a browser, is stopped alone:
+// only its own process is ended (stopAlone).
 //
 // With no terminal and no program to ask with, a call never stops to ask for
 // a password, a passphrase or a new host key: it fails at once, with its own
@@ -32,18 +34,23 @@ import (
 	"time"
 )
 
-// limit is how long a call may run.
-type limit time.Duration
+// limit is how long a call may run, and how it's stopped.
+type limit struct {
+	after time.Duration
+	// stopAlone: a stop ends only the call's own process, and leaves what it
+	// started.
+	stopAlone bool
+}
 
 // git's limits, by what the call does (gitLimitOf).
 var (
 	// git clone, a repo in full.
-	gitCloneLimit = limit(30 * time.Minute)
+	gitCloneLimit = limit{after: 30 * time.Minute}
 	// git fetch, pull and ls-remote, which read a remote.
-	gitReadLimit = limit(5 * time.Minute)
+	gitReadLimit = limit{after: 5 * time.Minute}
 	// Any other git: local work, and push. Hooks run in both (a worktree's
 	// post-checkout, a pre-push).
-	gitLimit = limit(15 * time.Minute)
+	gitLimit = limit{after: 15 * time.Minute}
 )
 
 // gitLimitOf is the limit of a git call by its subcommand: a clone, a read of
@@ -63,7 +70,7 @@ func gitLimitOf(subcommand string) limit {
 var stopGrace = 5 * time.Second
 
 func (l limit) String() string {
-	switch d := time.Duration(l); {
+	switch d := l.after; {
 	case d < time.Second:
 		return d.String()
 	case d < time.Minute:
@@ -134,10 +141,11 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 
 // call is a call in flight, started with its limit.
 type call struct {
-	cmd   *exec.Cmd
-	limit limit
-	out   *output
-	timer *time.Timer
+	cmd    *exec.Cmd
+	limit  limit
+	out    *output
+	timer  *time.Timer
+	exited chan struct{} // closed once wait has reaped cmd
 	// The first of cmd's exit, its limit and a kill claims decided, and
 	// decides the call: a stop never begins once cmd has exited.
 	decided atomic.Bool
@@ -164,14 +172,14 @@ func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &call{cmd: cmd, limit: l, out: out, stopped: make(chan struct{})}
+	c := &call{cmd: cmd, limit: l, out: out, exited: make(chan struct{}), stopped: make(chan struct{})}
 	err = calls.start(c)
 	out.closeWriteEnds()
 	if err != nil {
 		out.wait()
 		return nil, err
 	}
-	c.timer = time.AfterFunc(time.Duration(l), func() { c.stop(true) })
+	c.timer = time.AfterFunc(l.after, func() { c.stop(true) })
 	return c, nil
 }
 
@@ -179,6 +187,7 @@ func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
 // cmd exits, even while something it started still holds its output.
 func (c *call) wait() error {
 	err := c.cmd.Wait()
+	close(c.exited)
 	c.timer.Stop()
 	stoppedFirst := !c.decided.CompareAndSwap(false, true)
 	if stoppedFirst {
@@ -207,9 +216,29 @@ func (c *call) stop(atLimit bool) {
 	c.end()
 }
 
-// end ends the call's process group. startWithin starts each call in a session
-// of its own, so its pid is its group's number too.
-func (c *call) end() { endGroup(c.cmd.Process.Pid) }
+// end ends the call's process group, or its own process when it's stopped
+// alone. startWithin starts each call in a session of its own, so its pid is
+// its group's number too.
+func (c *call) end() {
+	if c.limit.stopAlone {
+		c.endAlone()
+		return
+	}
+	endGroup(c.cmd.Process.Pid)
+}
+
+// endAlone ends the call's own process: TERM, then KILL if it hasn't exited
+// after stopGrace. What it started, in its group or not, is left running. Its
+// os.Process signals it only until wait reaps it, so no signal reaches a
+// process that took its pid since.
+func (c *call) endAlone() {
+	c.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-c.exited:
+	case <-time.After(stopGrace):
+		c.cmd.Process.Kill()
+	}
+}
 
 // endGroup ends the process group pgid, a call's: TERM, then KILL if anything
 // is still in it after stopGrace. No process takes a group's number while any

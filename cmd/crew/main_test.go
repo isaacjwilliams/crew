@@ -22,6 +22,9 @@ func TestMain(m *testing.M) {
 	if pids := os.Getenv("CREW_TEST_CALL"); pids != "" {
 		callUntilEnded(pids)
 	}
+	if pids := os.Getenv("CREW_TEST_ALONE_CALL"); pids != "" {
+		aloneCallUntilEnded(pids, os.Getenv("CREW_TEST_ENDS_BY"))
+	}
 	if pids := os.Getenv("CREW_TEST_LIVE_VIEW_CALL"); pids != "" {
 		liveViewWithACall(pids)
 	}
