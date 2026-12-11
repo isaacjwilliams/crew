@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"testing"
@@ -46,5 +47,36 @@ func TestToolsKillStopsAStartedCommand(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the command still runs 10s after it was killed")
+	}
+}
+
+// Each way the seam runs a real command hands the runner its limit, so a
+// command that never answers is stopped there.
+func TestToolsStopARealCommandAtItsLimit(t *testing.T) {
+	defer quietStops()()
+	l := limit{after: 50 * time.Millisecond}
+	for name, run := range map[string]func(*exec.Cmd) error{
+		"run":    func(cmd *exec.Cmd) error { return tools{}.run(cmd, l) },
+		"output": func(cmd *exec.Cmd) error { _, err := tools{}.output(cmd, l); return err },
+		"combinedOutput": func(cmd *exec.Cmd) error {
+			_, err := tools{}.combinedOutput(cmd, l)
+			return err
+		},
+		"start": func(cmd *exec.Cmd) error {
+			proc, err := tools{}.start(cmd, l)
+			if err != nil {
+				return err
+			}
+			return proc.wait()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			began := time.Now()
+			err := run(exec.Command(sleepPath, "10")) // past finishedNear's margin
+			finishedNear(t, time.Since(began), l)
+			if !errors.As(err, new(timedOut)) {
+				t.Errorf("%s returned %v, want it timed out", name, err)
+			}
+		})
 	}
 }
