@@ -173,6 +173,11 @@ func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
 		return nil, err
 	}
 	c := &call{cmd: cmd, limit: l, out: out, exited: make(chan struct{}), stopped: make(chan struct{})}
+	if cmd.Cancel != nil {
+		// A call made with a context (exec.CommandContext) is stopped as a
+		// kill stops it once the context is done.
+		cmd.Cancel = func() error { c.kill(); return nil }
+	}
 	err = calls.start(c)
 	out.closeWriteEnds()
 	if err != nil {
