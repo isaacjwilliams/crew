@@ -7,7 +7,9 @@ package main
 // user things only through its Crew: c.warn for what doesn't stop it, c.printf
 // for what it did. For a command run from a shell, those go to the terminal. A
 // function on its path that has no Crew (a Project method, say) takes the
-// writer c.out() gives.
+// writer c.out() gives. In-process, the call runner doesn't say which call it
+// stopped at its limit (quietStops), so the operation says it, in a warning or
+// its error, wherever the user needs to know.
 //
 // runInProcess runs an operation on a Crew of its own, which writes nothing to
 // the terminal, keeps its warnings for the caller, and reads the shared settings
@@ -39,6 +41,8 @@ func runInProcess[R any](c *Crew, op func(*Crew) (R, error)) (R, []string, error
 	}
 	in := &Crew{Home: c.Home, Settings: settings, Host: c.Host, tools: c.tools, login: c.login, inProcess: true}
 	defer in.unlock()
+	// A call op makes that runs past its limit is op's to report, through in.
+	defer quietStops()()
 	r, err := op(in)
 	return r, in.warnings, err
 }

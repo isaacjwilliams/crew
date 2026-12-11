@@ -40,8 +40,13 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 		if startRef != "" {
 			args = []string{"worktree", "add", "--quiet", "--no-track", "-b", branch, wt, startRef}
 		}
-		if said, err := exec.Command("git", append([]string{"-C", p.Repo()}, args...)...).CombinedOutput(); err != nil {
-			return fail("git couldn't create the worktree: %s", strings.TrimSpace(string(said)))
+		if said, err := combinedOutputWithin(exec.Command("git", append([]string{"-C", p.Repo()}, args...)...), gitLimit); err != nil {
+			why := strings.TrimSpace(string(said))
+			if errors.As(err, new(timedOut)) {
+				// The hooks' output, cut off by the stop, would mislead.
+				why = err.Error()
+			}
+			return fail("git couldn't create the worktree: %s", why)
 		}
 		return nil
 	case "worktrunk":
@@ -254,8 +259,15 @@ func (c *Crew) ensureWorktree(p *Project, t Task) (string, error) {
 	if base == "" {
 		base = p.DefaultBranch()
 	}
-	if !isDir(wt) && !gitOK(p.Repo(), "fetch", "--quiet", "origin") {
-		c.warn("git fetch origin failed; using local refs")
+	if !isDir(wt) {
+		// In-process the call runner says nothing of a stop (quietStops), so
+		// the timeout is said here.
+		switch _, err := git(p.Repo(), "fetch", "--quiet", "origin"); {
+		case errors.As(err, new(timedOut)):
+			c.warn("git fetch origin %v; using local refs", err)
+		case err != nil:
+			c.warn("git fetch origin failed; using local refs")
+		}
 	}
 	from, startSHA, err := p.setupWorktree(t, wt, t.Branch(), base, c.out())
 	if err != nil {

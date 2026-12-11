@@ -1690,6 +1690,44 @@ func TestQuittingTheLiveViewEndsItsSummaryCalls(t *testing.T) {
 	}
 }
 
+// A git call the live view runs that times out writes nothing over the view:
+// here the ledger pull, from an origin that never answers.
+func TestLiveStatusKeepsATimedOutGitCallOffTheScreen(t *testing.T) {
+	c := statusLedger(t)
+	writeFile(t, c, "elsewhere\n", "host") // so the view pulls the ledger
+	runIn(t, c.Home, "git", "init", "-q", "-b", "main")
+	runIn(t, c.Home, "git", "remote", "add", "origin", "http://"+silentServer(t)+"/ledger.git")
+	runIn(t, c.Home, "git", "config", "branch.main.remote", "origin")
+	runIn(t, c.Home, "git", "config", "branch.main.merge", "refs/heads/main")
+	shorten(t, &gitReadLimit, 300*time.Millisecond)
+	feed := workersOnlyFeed(t, c)
+	pulled := make(chan time.Duration)
+	feed.pullLedger = func() {
+		started := time.Now()
+		c.catchUpLedger()
+		pulled <- time.Since(started)
+	}
+	keys, typed := io.Pipe()
+	t.Cleanup(func() { keys.Close(); typed.Close() })
+	var took time.Duration
+	go func() {
+		took = <-pulled
+		io.WriteString(typed, "q")
+	}()
+	terminal := watchTerminal(t)
+	err := watchStatus(feed, tea.WithInput(keys), tea.WithOutput(io.Discard), tea.WithWindowSize(160, 40))
+	said := terminal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took < 300*time.Millisecond {
+		t.Fatalf("the pull took %s, want it stopped at its 300ms limit", took)
+	}
+	if said != "" {
+		t.Errorf("the live view's timed-out pull wrote over it:\n%s", said)
+	}
+}
+
 // The view asks for each undescribed command's summary once, however many
 // reports have it, even when none comes, and never for a described one.
 func TestLiveStatusAsksForEachUndescribedCommandsSummaryOnce(t *testing.T) {

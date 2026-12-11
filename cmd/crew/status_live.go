@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -127,6 +128,13 @@ func runOffScreen(t tools, cmd *exec.Cmd) error {
 func watchStatus(feed statusFeed, opts ...tea.ProgramOption) error {
 	m := newLiveStatus(feed)
 	defer m.summarizer.stop()
+	// The view has the terminal: a read it runs that times out shows only as
+	// that read failing.
+	defer quietStops()()
+	// bubbletea takes Ctrl-C and TERM to quit the view, and restores the
+	// terminal. crew status then returns, and crew ends the view's calls as it
+	// exits after any command.
+	defer lendSignals(syscall.SIGINT, syscall.SIGTERM)()
 	p := tea.NewProgram(m, opts...)
 	stop := make(chan struct{})
 	defer close(stop)

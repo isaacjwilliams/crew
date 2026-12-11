@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The URL of the task's PR on the fake GitHub.
@@ -145,6 +146,22 @@ func TestSyncSaysWhenGitHubCantBeRead(t *testing.T) {
 	}
 	if task.Status() != PROpen || task.Get("pr_state") != "" {
 		t.Errorf("the task is %s with its PR %q, want pr-open and nothing recorded", task.Status(), task.Get("pr_state"))
+	}
+}
+
+// A git fetch from a remote that never answers is stopped at its limit, and
+// sync goes on from the refs as last fetched.
+func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t)
+	runIn(t, f.repo, "git", "remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
+	shorten(t, &gitReadLimit, time.Second)
+
+	started := time.Now()
+	out := f.sync(t)
+	t.Logf("sync took %s", time.Since(started).Round(time.Millisecond))
+	if want := "p: git fetch failed; using the refs as last fetched\n"; !strings.Contains(out, want) {
+		t.Errorf("sync said\n%s\nwant it to say %q", out, want)
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -112,13 +111,10 @@ func (c *Crew) trustWorkRoot() {
 	note("Claude Code will ask whether you trust this folder. Accept, then type /exit.")
 	cmd := c.claude()
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = root, os.Stdin, os.Stdout, os.Stderr
-	// Ctrl+C and a closed terminal signal crew as well as claude. Catching them while
-	// claude runs, as git does around an editor, lets them end only claude. Ignoring
-	// them instead would make claude ignore them too. Nothing reads caught: having it
-	// registered is what keeps crew from exiting.
-	caught := make(chan os.Signal, 1)
-	signal.Notify(caught, os.Interrupt, syscall.SIGHUP)
-	defer signal.Stop(caught)
+	// Ctrl+C and a closed terminal signal crew as well as claude. While claude runs
+	// they're claude's: crew lends them, so they end only claude, as git does around
+	// an editor. Ignoring them instead would make claude ignore them too.
+	defer lendSignals(os.Interrupt, syscall.SIGHUP)()
 	c.tools.run(cmd)
 }
 
