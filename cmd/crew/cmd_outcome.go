@@ -67,13 +67,12 @@ func cmdOutcome(c *Crew, args []string) error {
 	return nil
 }
 
-// parseOutcome reads an outcome as the worker words it (outcomeKind), refusing
+// parseOutcome reads an outcome as the worker words it (readOutcomeWords), refusing
 // one that doesn't start with a kind crew knows, a repeat that doesn't number
 // the review it's still open from, and the user's decision, written after the
 // outcome as older task files have it: crew user-decided records it.
 func parseOutcome(text string) (FindingOutcome, error) {
-	o := FindingOutcome{Text: text}
-	o.Kind, o.StillOpenFrom = outcomeKind(text)
+	o := readOutcomeWords(text)
 	switch {
 	case o.Kind == OutcomeOpen || o.Kind == OutcomeOther: // empty, or words crew doesn't know
 		kinds := make([]string, len(outcomes))

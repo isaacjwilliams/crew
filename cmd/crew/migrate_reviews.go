@@ -250,8 +250,7 @@ func (f *proseFinding) readSeverity(line string) {
 func (f *proseFinding) readOutcome(line string) {
 	text, decision, _ := strings.Cut(line, decidedByTheUser)
 	f.decision = strings.TrimSpace(strings.TrimPrefix(decision, ":"))
-	f.outcome = FindingOutcome{Text: strings.TrimSpace(text)}
-	f.outcome.Kind, f.outcome.StillOpenFrom = outcomeKind(f.outcome.Text)
+	f.outcome = readOutcomeWords(strings.TrimSpace(text))
 }
 
 // decidedByTheUser follows a finding's outcome on its Outcome line, before

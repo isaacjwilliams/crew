@@ -337,7 +337,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Where.**
 
-- The inflow is the implementer's rule that a finding outside the PR's lines becomes `proposal <its file name>`, and that follow-ups worth keeping are filed with `crew propose` (`implementer.md`, first-run step 8 and "Workflow: automated review" step 2).
+- The inflow is the implementer's rule that a large finding the change didn't cause becomes `proposal <its file name>: its fix would <why it's large>`, and that follow-ups worth keeping are filed with `crew propose` (`implementer.md`, first-run step 8 and "Workflow: automated review" step 2).
 - `cmdProposals` (`cmd_proposal.go`) prints a flat list with `--any-status`, `--all` and `--project` and no filter by source, age or size. `crew status` shows a count.
 - The lead reads the list at every intake, and the gardener and misses agent are told to read every existing proposal first.
 - Not measured here: how many are open now, how fast they are filed, and how few are settled. The review gave figures from the ledger, and the ledger is private.
