@@ -23,16 +23,13 @@ import (
 //
 //   - Command(name, args...) is an *exec.Cmd that runs name in the group,
 //     working in Dir.
-//   - Contain(cmd) makes an *exec.Cmd, not yet started, run in the group,
-//     keeping its own directory, and crew's terminal and process group.
-//   - CheckGroups() says why commands can't run in groups here, if they can't.
 //   - members() is a function that lists the group's processes, other than this
 //     process and the processes that started it, each time it's called. On a
 //     Mac each call builds on what the earlier ones found (inGroup), so Running
 //     looks once with a new one, and End keeps one for all its looks.
 type Group struct {
 	Name string // unique on this machine, such as crew-call-<task>-<call>
-	Dir  string // the directory its command works in: the task's worktree, or "" for none of its own
+	Dir  string // the directory its command works in: the task's worktree
 }
 
 // Running lists the group's processes still running. This process and the
@@ -55,37 +52,18 @@ func (g Group) End(grace time.Duration) ([]int, error) {
 // running is asked afresh each time, so a process started after the TERM gets
 // the KILL. When running fails, end returns its error.
 func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int, error) {
-	// The group is listed afresh, not narrowed to what the last look found.
-	relist := func([]int) ([]int, error) { return running() }
-	left, err := m.signalGroup(running, syscall.SIGTERM)
+	left, err := running()
 	if err != nil || len(left) == 0 {
 		return left, err
 	}
+	// The group is listed afresh, not narrowed to what the last look found.
+	relist := func([]int) ([]int, error) { return running() }
+	m.signal(left, syscall.SIGTERM)
 	if left, err = waitFor(relist, left, grace); err != nil || len(left) == 0 {
 		return left, err
 	}
-	if left, err = m.signalGroup(running, syscall.SIGKILL); err != nil || len(left) == 0 {
-		return left, err
-	}
+	m.signal(left, syscall.SIGKILL)
 	return waitFor(relist, left, time.Second)
-}
-
-// signalGroup sends sig to the processes running lists, and returns them. A
-// member that exits after it's listed may have its number taken by a process
-// outside the group, so each is held first, the group is listed again, and
-// only those it still lists get sig, through what holds them. On Linux that
-// reaches the very process the group lists, or none.
-func (m machine) signalGroup(running func() ([]int, error), sig syscall.Signal) ([]int, error) {
-	listed, err := running()
-	if err != nil || len(listed) == 0 {
-		return listed, err
-	}
-	h := m.hold(listed)
-	defer h.release()
-	if listed, err = running(); err == nil {
-		h.signal(listed, sig)
-	}
-	return listed, err
 }
 
 // The Mac's choices are here, not in group_darwin.go, so the tests run on Linux
@@ -105,18 +83,12 @@ const marker = "CREW_CALL"
 // The group's process groups are those of its marked processes, and those of
 // earlier, the ones the last look returned, that a process in procs is still
 // in. So a process group stays the group's until its last process has exited.
-// A process found only in dir never brings its process group in. Nor does a
-// call Contain started in crew's own process group: that one is the call's only
-// when crew runs inside the call. inGroup returns the group's process groups,
-// for the next look.
+// A process found only in dir never brings its process group in. inGroup
+// returns the group's process groups, for the next look.
 func inGroup(procs map[int]process, self int, name, dir string, earlier map[int]bool) ([]int, map[int]bool) {
-	mine := procs[self]
-	// A call Contain started stays in crew's process group, which holds crew
-	// and whatever runs beside it (the rest of a shell pipeline, say).
-	crewsOwn := func(pgid int) bool { return pgid == mine.pgid && mine.call != name }
 	pgids := map[int]bool{}
 	for _, p := range procs {
-		if p.pgid > 0 && (p.call == name || earlier[p.pgid]) && !crewsOwn(p.pgid) {
+		if p.pgid > 0 && (p.call == name || earlier[p.pgid]) {
 			pgids[p.pgid] = true
 		}
 	}
@@ -127,11 +99,8 @@ func inGroup(procs map[int]process, self int, name, dir string, earlier map[int]
 
 // realDir is Dir with its links resolved, as ps and lsof give a directory on a
 // Mac: /private/var, not /var. It's "" once Dir has gone, since nothing works in
-// a directory that has gone, and for a group with no directory of its own.
+// a directory that has gone.
 func (g Group) realDir() string {
-	if g.Dir == "" {
-		return ""
-	}
 	dir, err := filepath.EvalSymlinks(g.Dir)
 	if err != nil {
 		return ""

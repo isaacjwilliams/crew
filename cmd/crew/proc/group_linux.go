@@ -2,12 +2,10 @@ package proc
 
 import (
 	"bytes"
-	"crypto/rand"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 )
 
 // On Linux a group is a systemd scope of the user's, named for the group. A
@@ -26,50 +24,11 @@ import (
 // or a scope of that name is still there), the command still starts, but
 // never runs name: it exits 1, with systemd-run's reason on its stderr.
 func (g Group) Command(name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
+	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--", name}
+	cmd := exec.Command("systemd-run", append(flags, args...)...)
 	cmd.Dir = g.Dir
-	g.Contain(cmd)
 	return cmd
 }
-
-// Contain makes cmd, not yet started, run in the group's scope, as Command
-// does. It keeps cmd's terminal and process group: Ctrl-C reaches it as it
-// reaches crew. systemd-run looks cmd's tool up itself.
-func (g Group) Contain(cmd *exec.Cmd) {
-	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--"}
-	args := append([]string{"systemd-run"}, append(flags, cmd.Args...)...)
-	path, err := systemdRun()
-	cmd.Path, cmd.Args, cmd.Err = path, args, err
-}
-
-// systemdRun and systemctl are where those tools are, each found on the first
-// PATH crew looks in, so a later change to PATH doesn't take them away from
-// groups CheckGroups said can be made.
-var (
-	systemdRun = foundOnce("systemd-run")
-	systemctl  = foundOnce("systemctl")
-)
-
-func foundOnce(tool string) func() (string, error) {
-	return sync.OnceValues(func() (string, error) { return exec.LookPath(tool) })
-}
-
-// CheckGroups says why commands can't run in groups here, or nil when they
-// can: whether systemd-run can make a scope, and systemctl is there to find
-// what's in it. It checks once.
-func CheckGroups() error { return makesScopes() }
-
-var makesScopes = sync.OnceValue(func() error {
-	if _, err := systemctl(); err != nil {
-		return fmt.Errorf("a group's processes can't be listed: %w", err)
-	}
-	cmd := exec.Command("true")
-	Group{Name: "crew-check-" + rand.Text()}.Contain(cmd)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("systemd-run can't make a scope: %w: %s", err, bytes.TrimSpace(out))
-	}
-	return nil
-})
 
 // members lists which of the processes in the group's scope are the group's
 // (inScope): none once the scope has gone. A scope keeps every process it
@@ -93,7 +52,6 @@ func (g Group) members() func() ([]int, error) {
 func (g Group) controlGroup() (string, error) {
 	var stderr bytes.Buffer
 	cmd := exec.Command("systemctl", "--user", "show", "--property", "ControlGroup", "--value", g.unit())
-	cmd.Path, cmd.Err = systemctl()
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {

@@ -16,8 +16,6 @@ import (
 //     that carries the marker is left in its process group as Running or End
 //     begins: a look learns of a process group only from a marked process in
 //     it, and only an End keeps what its looks learned;
-//   - for a command Contain started, a process that clears its environment
-//     and stays in crew's process group, which is never the group's;
 //   - work handed to a daemon.
 //
 // The directory look also finds what the command didn't start: every
@@ -26,30 +24,15 @@ import (
 
 // Command runs name in the group: in a session and process group of its own,
 // working in Dir, with the group's name in its environment as CREW_CALL, which
-// every process it starts inherits (Contain). A caller that adds to the
-// environment appends to cmd.Env, so the marker stays.
+// every process it starts inherits. A caller that adds to the environment
+// appends to cmd.Env, so the marker stays.
 func (g Group) Command(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = g.Dir
-	g.Contain(cmd)
+	cmd.Env = append(os.Environ(), marker+"="+g.Name)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd
 }
-
-// Contain makes cmd, not yet started, run in the group: it adds the group's
-// name to cmd's environment as CREW_CALL. It keeps cmd's terminal and process
-// group, which is crew's: Ctrl-C reaches it as it reaches crew, and the group
-// is then what carries the marker.
-func (g Group) Contain(cmd *exec.Cmd) {
-	if cmd.Env == nil {
-		cmd.Env = os.Environ()
-	}
-	cmd.Env = append(cmd.Env, marker+"="+g.Name)
-}
-
-// CheckGroups says why commands can't run in groups here, or nil when they
-// can: on a Mac they always can.
-func CheckGroups() error { return nil }
 
 // members lists what the three looks find (inGroup), carrying the group's
 // process groups from each look to the next.

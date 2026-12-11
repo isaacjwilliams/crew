@@ -6,18 +6,17 @@ package main
 // caller then gets an error, timedOut, and goes on as it does when that call
 // fails.
 //
-// A call runs in a group of its own (proc.Group.Contain): a systemd scope on
-// Linux, which holds every process the call starts, and on a Mac the marker
-// those processes inherit. At its limit the group is ended: TERM, then KILL
-// after a grace. The call keeps crew's terminal and process group, so Ctrl-C,
-// SIGHUP and a terminal prompt (an ssh passphrase) reach it as they reach crew.
+// A call runs in a session of its own, so in a process group of its own, with
+// no terminal. At its limit that group is ended: TERM, then KILL after a grace
+// to what's left. What leaves the group on purpose (git's gc --auto, an ssh
+// master connection) starts a session of its own, sends its output elsewhere
+// and is meant to outlive the call.
 //
-// Where groups can't be made (no user systemd, as on a CI runner), a call runs
-// in no group, and a stop reaches the call alone.
+// With no terminal, a call never stops to ask for a password or passphrase:
+// it fails at once, with its own error.
 
 import (
 	"bytes"
-	"crypto/rand"
 	"fmt"
 	"io"
 	"os"
@@ -28,8 +27,6 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-
-	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // limit is how long a call may run.
@@ -126,12 +123,12 @@ func callName(args []string) string {
 // is stopped with what it started, and gives timedOut. The limit ends when cmd
 // exits, even while something it started still holds its output.
 func runWithin(cmd *exec.Cmd, l limit) error {
-	args := cmd.Args // Contain changes them on Linux
-	group := proc.Group{Name: "crew-limit-" + rand.Text()}
-	contained := checkGroups() == nil
-	if contained {
-		group.Contain(cmd)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
 	}
+	// git says so plainly, rather than that it can't find a terminal.
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 	out, err := copyOutput(cmd)
 	if err != nil {
 		return err
@@ -145,30 +142,38 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 	// Whichever comes first, cmd's exit or its limit, decides the call: a stop
 	// never begins once cmd has exited.
 	var decided atomic.Bool
-	waited, stopping := make(chan struct{}), make(chan struct{})
+	stopping := make(chan struct{})
 	timer := time.AfterFunc(time.Duration(l), func() {
 		defer close(stopping)
-		if !decided.CompareAndSwap(false, true) {
-			return
+		if decided.CompareAndSwap(false, true) {
+			endGroup(cmd.Process.Pid)
 		}
-		if contained {
-			group.End(stopGrace)
-		}
-		// cmd itself is stopped alone too, in case End didn't reach it: in a
-		// scope systemd-run hasn't yet made, say.
-		stopAlone(cmd.Process, waited)
 	})
 	err = cmd.Wait()
 	exitedFirst := decided.CompareAndSwap(false, true)
-	close(waited)
 	if !timer.Stop() {
 		<-stopping // no stop outlives its call
 	}
 	out.wait()
 	if !exitedFirst && err != nil {
-		return stopped(args, l)
+		return stopped(cmd.Args, l)
 	}
 	return err
+}
+
+// endGroup ends the process group pgid, a call's: TERM, then KILL if anything
+// is still in it after stopGrace. No process takes a group's number while any
+// process is in it, so the signals reach only what the call started.
+func endGroup(pgid int) {
+	syscall.Kill(-pgid, syscall.SIGTERM)
+	deadline := time.Now().Add(stopGrace)
+	for syscall.Kill(-pgid, 0) == nil {
+		if time.Now().After(deadline) {
+			syscall.Kill(-pgid, syscall.SIGKILL)
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // output is the output of a call that crew copies itself, through pipes of
@@ -231,22 +236,6 @@ func (o *output) wait() {
 		r.Close()
 	}
 	<-copied
-}
-
-// checkGroups is proc.CheckGroups. Tests stand in for a machine where groups
-// can't be made.
-var checkGroups = proc.CheckGroups
-
-// stopAlone stops a call in no group: TERM, then KILL if it hasn't exited
-// after stopGrace. waited closes once Wait has seen it exit. Go's own handle
-// on the process never signals another process that took its number.
-func stopAlone(p *os.Process, waited <-chan struct{}) {
-	p.Signal(syscall.SIGTERM)
-	select {
-	case <-waited:
-	case <-time.After(stopGrace):
-		p.Kill()
-	}
 }
 
 // outputWithin is cmd's stdout, as exec.Cmd.Output gives it, run with limit l.

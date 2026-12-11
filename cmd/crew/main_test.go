@@ -28,10 +28,6 @@ func TestMain(m *testing.M) {
 		os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), setting[1])
 	}
 	os.Setenv("GIT_CONFIG_COUNT", "3")
-	// Whether calls run in groups is decided once, here, on the PATH go test
-	// ran with: a test that leaves only fakes on PATH would otherwise decide it
-	// for every test after it.
-	checkGroups()
 	code := m.Run()
 	os.RemoveAll(startingRepos.dir)
 	os.Exit(code)

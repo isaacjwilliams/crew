@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +21,6 @@ import (
 // A call past its limit is stopped with what it started: here a git commit
 // whose hook leaves a sleep behind, its parent gone, as a daemon would.
 func TestACallPastItsLimitIsStoppedWithWhatItStarted(t *testing.T) {
-	requireCallGroups(t)
 	repo := t.TempDir()
 	gitOut(t, repo, "init", "-q")
 	hooks := filepath.Join(repo, "hooks")
@@ -61,7 +62,6 @@ exec sleep 600`)
 // What a stopped call starts as it's stopped, from a TERM handler say, is
 // stopped too, when what started it outlasts the grace.
 func TestWhatAStoppedCallStartsAfterTERMIsStoppedToo(t *testing.T) {
-	requireCallGroups(t)
 	was := stopGrace
 	stopGrace = 500 * time.Millisecond
 	t.Cleanup(func() { stopGrace = was })
@@ -88,7 +88,6 @@ wait`)
 // A fetch from a remote that never answers is stopped with the helper git
 // started to read the remote.
 func TestAFetchPastItsLimitIsStoppedWithItsRemoteHelper(t *testing.T) {
-	requireCallGroups(t)
 	repo := t.TempDir()
 	gitOut(t, repo, "init", "-q")
 	url := "http://" + silentServer(t) + "/r.git"
@@ -146,37 +145,33 @@ func TestACallsLimitEndsWhenItExits(t *testing.T) {
 	}
 }
 
-// Where groups can't be made, a call past its limit is stopped alone: TERM,
-// then KILL once the grace has passed, here to a call that ignores TERM.
-func TestACallInNoGroupIsStoppedAlone(t *testing.T) {
-	was := checkGroups
-	checkGroups = func() error { return errors.New("no user systemd") }
-	t.Cleanup(func() { checkGroups = was })
-	grace := stopGrace
-	stopGrace = 300 * time.Millisecond
-	t.Cleanup(func() { stopGrace = grace })
-	t.Cleanup(quietStops())
+// A git call that needs a password fails at once, with git's own error, rather
+// than waiting out its limit for an answer.
+func TestAGitCallThatNeedsAPasswordFailsAtOnce(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="r"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	// Nothing on this machine answers for git: no credential helper, nor a
+	// program that asks.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, program := range []string{"GIT_ASKPASS", "SSH_ASKPASS"} {
+		t.Setenv(program, "")
+		os.Unsetenv(program)
+	}
 
 	started := time.Now()
-	err := runWithin(exec.Command("sh", "-c", `trap '' TERM; exec sleep 600`), limit(300*time.Millisecond))
+	_, err := outputWithin(exec.Command("git", "ls-remote", server.URL+"/r.git"), limit(time.Minute))
 	took := time.Since(started)
 
-	if !errors.As(err, new(timedOut)) {
-		t.Errorf("the call gave %v, want it timed out", err)
+	var x *exec.ExitError
+	if !errors.As(err, &x) || !strings.Contains(string(x.Stderr), "terminal prompts disabled") {
+		t.Errorf("the call gave %v (%s), want git's own error that it can't ask", err, x.Stderr)
 	}
-	if took < 600*time.Millisecond || took > 3*time.Second {
-		t.Errorf("the call took %s to stop, want its limit and the grace, 600ms", took)
-	}
-}
-
-// requireCallGroups skips a test of what a call starts where calls can't run
-// in groups, as on a CI runner with no user session. Where they should run in
-// groups and a bug stops them, proc's TestCheckGroupsFindsTheScopesSystemdRunMakes
-// fails.
-func requireCallGroups(t *testing.T) {
-	t.Helper()
-	if err := checkGroups(); err != nil {
-		t.Skip(err)
+	if took > 10*time.Second {
+		t.Errorf("the call took %s, want it to fail at once", took)
 	}
 }
 

@@ -190,9 +190,6 @@ func (l *callLog) next(t *testing.T) []string {
 		// A git that git runs (git pull's fetch, say) traces as its child: its
 		// SID is its parent's, a "/", and its own. Only crew's own count.
 		if json.Unmarshal([]byte(line), &e) == nil && e.Event == "start" && !strings.Contains(e.SID, "/") {
-			// git is named as it was run: by its full path when systemd-run
-			// started it in a scope (runWithin), so the name is cut to "git".
-			e.Argv[0] = filepath.Base(e.Argv[0])
 			calls = append(calls, strings.Join(e.Argv, " "))
 		}
 	}

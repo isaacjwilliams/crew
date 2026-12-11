@@ -209,29 +209,6 @@ func TestInGroup(t *testing.T) {
 	}
 }
 
-// A call Contain started runs in crew's own process group, and that process
-// group isn't the call's: crew isn't in the call. A process group the call
-// starts is the call's, as ever.
-func TestInGroupLeavesCrewsProcessGroupOutOfACallItContains(t *testing.T) {
-	const call = "crew-limit-1"
-	procs := map[int]process{
-		900: {ppid: 1, pgid: 900, cwd: "/repo"},               // crew
-		901: {ppid: 1, pgid: 900, cwd: "/repo"},               // crew's pipe into less
-		902: {ppid: 900, pgid: 900, cwd: "/repo", call: call}, // the call
-		903: {ppid: 902, pgid: 903, cwd: "/", call: call},     // in a session of its own
-		904: {ppid: 1, pgid: 903, cwd: "/"},                   // in that session, its environment cleared
-	}
-	if got, want := inGroupOf(procs, call), []int{902, 903, 904}; !slices.Equal(got, want) {
-		t.Errorf("the call's processes are %v, want %v", got, want)
-	}
-}
-
-// inGroupOf is inGroup's first look for crew, 900, with no directory.
-func inGroupOf(procs map[int]process, call string) []int {
-	got, _ := inGroup(procs, 900, call, "", nil)
-	return got
-}
-
 // Looks one after another during an end, as End makes them. A process group
 // stays the group's once its marked processes have exited, until nothing is
 // left in it, whichever of its processes come and go. A process found only in
@@ -346,35 +323,20 @@ type fakeMachine struct {
 }
 
 func (f *fakeMachine) machine() machine {
-	signal := func(pids []int, sig syscall.Signal) {
-		f.sent = append(f.sent, fmt.Sprint(sig, pids))
-		for _, pid := range pids {
-			if sig == syscall.SIGKILL || !f.ignoresTERM[pid] {
-				delete(f.live, pid)
-			}
-		}
-	}
 	return machine{
-		signal: signal,
-		hold:   func(pids []int) held { return heldPids{pids, signal} },
+		signal: func(pids []int, sig syscall.Signal) {
+			f.sent = append(f.sent, fmt.Sprint(sig, pids))
+			for _, pid := range pids {
+				if sig == syscall.SIGKILL || !f.ignoresTERM[pid] {
+					delete(f.live, pid)
+				}
+			}
+		},
 		alive: func(pids []int) []int {
 			return slices.DeleteFunc(slices.Clone(pids), func(pid int) bool { return !f.live[pid] })
 		},
 	}
 }
-
-// heldPids stands in for held processes: it passes on to send a signal for
-// those of its pids it's asked to signal.
-type heldPids struct {
-	pids []int
-	send func(pids []int, sig syscall.Signal)
-}
-
-func (h heldPids) signal(pids []int, sig syscall.Signal) {
-	h.send(slices.DeleteFunc(slices.Clone(pids), func(pid int) bool { return !slices.Contains(h.pids, pid) }), sig)
-}
-
-func (heldPids) release() {}
 
 // 1 exits on TERM, and at the second look another process has taken its pid.
 // The wait has seen 1 exit, so it doesn't look at it again, and it's over once

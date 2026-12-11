@@ -142,41 +142,6 @@ func TestGroupCommandWorksInTheGroupsDirectory(t *testing.T) {
 	}
 }
 
-// A command Contain puts in a group stays in this process's process group, so
-// Ctrl-C reaches it as it reaches crew. The group still holds it and what it
-// starts, and End stops them, with no directory to look in.
-func TestContainedCommandKeepsThisProcesssGroupAndEndsWithTheGroup(t *testing.T) {
-	requireGroups(t)
-	g := Group{Name: groupName("contained")}
-	pidDir := t.TempDir()
-	cmd := exec.Command("sh", "-c", `echo $$ > "$1"; sleep 300 & echo $! > "$2"; wait`, "sh",
-		filepath.Join(pidDir, "sh"), filepath.Join(pidDir, "sleep"))
-	g.Contain(cmd)
-	if out, err := startLogged(cmd); err != nil {
-		t.Fatalf("starting the contained command: %v: %s", err, out)
-	}
-	t.Cleanup(func() {
-		g.End(0)
-		cmd.Wait()
-	})
-	sh, sleep := readPid(t, filepath.Join(pidDir, "sh")), readPid(t, filepath.Join(pidDir, "sleep"))
-	killAtCleanup(t, sleep)
-
-	if pgid, err := syscall.Getpgid(sh); err != nil || pgid != syscall.Getpgrp() {
-		t.Errorf("the contained command's process group is %d (%v), want this process's, %d", pgid, err, syscall.Getpgrp())
-	}
-	running, err := g.Running()
-	if err != nil || !slices.Contains(running, sh) || !slices.Contains(running, sleep) {
-		t.Errorf("the group's processes are %v (%v), want %d and %d among them", running, err, sh, sleep)
-	}
-	if left, err := g.End(time.Second); err != nil || len(left) > 0 {
-		t.Errorf("End left %v running: %v", left, err)
-	}
-	if !gone(sleep) {
-		t.Errorf("%d is still running after End: %s", sleep, psLine(sleep))
-	}
-}
-
 func TestGroupEndedByAnotherProcess(t *testing.T) {
 	requireGroups(t)
 	name, dir := groupName("another"), t.TempDir()
@@ -342,8 +307,7 @@ until [ -s "$2" ]; do sleep 0.1; done
 
 func TestEndNamesWhatOutlivesIt(t *testing.T) {
 	var sent []syscall.Signal
-	record := func(_ []int, sig syscall.Signal) { sent = append(sent, sig) }
-	stubborn := machine{hold: func(pids []int) held { return heldPids{pids, record} }}
+	stubborn := machine{signal: func(_ []int, sig syscall.Signal) { sent = append(sent, sig) }}
 	running := func() ([]int, error) { return []int{42}, nil }
 	left, err := stubborn.end(running, 0)
 	if !slices.Equal(left, []int{42}) || err != nil {
@@ -370,25 +334,6 @@ func TestEndKillsWhatStartedAfterTheTerm(t *testing.T) {
 		t.Errorf("end = %v, %v; want nothing left", left, err)
 	}
 	if want := []string{"terminated [1]", "killed [3]"}; !slices.Equal(f.sent, want) {
-		t.Errorf("end sent %q, want %q", f.sent, want)
-	}
-}
-
-// 1 is listed, then exits, and before the TERM a process outside the group
-// takes its pid: the group no longer lists 1, so it gets no signal.
-func TestEndSignalsNoPidTheGroupNoLongerLists(t *testing.T) {
-	f := &fakeMachine{live: map[int]bool{1: true, 2: true}}
-	listings := 0
-	running := func() ([]int, error) {
-		if listings++; listings == 1 {
-			return []int{1, 2}, nil
-		}
-		return f.machine().alive([]int{2}), nil
-	}
-	if left, err := f.machine().end(running, 0); len(left) > 0 || err != nil {
-		t.Errorf("end = %v, %v; want nothing left", left, err)
-	}
-	if want := []string{"terminated [2]"}; !slices.Equal(f.sent, want) {
 		t.Errorf("end sent %q, want %q", f.sent, want)
 	}
 }
@@ -484,9 +429,6 @@ func TestRealDir(t *testing.T) {
 	}
 	if got := (Group{Dir: filepath.Join(real, "gone")}).realDir(); got != "" {
 		t.Errorf("realDir of a directory that has gone = %q, want none", got)
-	}
-	if got := (Group{}).realDir(); got != "" {
-		t.Errorf("realDir of a group with no directory = %q, want none", got)
 	}
 }
 

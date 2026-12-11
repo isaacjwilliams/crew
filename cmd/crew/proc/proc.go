@@ -69,25 +69,14 @@ func Kill(pids []int) []int {
 }
 
 // machine is what ending processes needs of the system: to send them a
-// signal, to hold them so that, where the system allows, a signal can't reach
-// another process that takes the number of one that exits, and to say which of
-// them still run. Tests stand in for it.
+// signal, and to say which of them still run. Tests stand in for it.
 type machine struct {
 	signal func(pids []int, sig syscall.Signal)
-	hold   func(pids []int) held
 	alive  func(pids []int) []int
 }
 
-// held is processes held so that a signal sent through it reaches only them,
-// where the system allows: on Linux, not a process that has since taken one's
-// number.
-type held interface {
-	signal(pids []int, sig syscall.Signal) // to those of pids it holds
-	release()
-}
-
 // thisMachine signals and looks at the real processes.
-var thisMachine = machine{signal: signalEach, hold: holdEach, alive: stillRunning}
+var thisMachine = machine{signal: signalEach, alive: stillRunning}
 
 // signalAndWait sends pids sig, waits up to d for them to exit, and returns
 // those still running.
@@ -121,35 +110,6 @@ func waitFor(list func(last []int) ([]int, error), from []int, d time.Duration) 
 func signalEach(pids []int, sig syscall.Signal) {
 	for _, pid := range pids {
 		syscall.Kill(pid, sig)
-	}
-}
-
-// handles holds processes by Go's handle on them: a pidfd on Linux, which
-// keeps reaching the process it was opened for and fails once that has exited.
-// On a Mac the handle is only the number.
-type handles map[int]*os.Process
-
-func holdEach(pids []int) held {
-	h := handles{}
-	for _, pid := range pids {
-		if p, err := os.FindProcess(pid); err == nil {
-			h[pid] = p
-		}
-	}
-	return h
-}
-
-func (h handles) signal(pids []int, sig syscall.Signal) {
-	for _, pid := range pids {
-		if p := h[pid]; p != nil {
-			p.Signal(sig)
-		}
-	}
-}
-
-func (h handles) release() {
-	for _, p := range h {
-		p.Release()
 	}
 }
 
