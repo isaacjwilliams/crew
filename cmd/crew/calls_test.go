@@ -196,14 +196,14 @@ func callUntilEnded(pidsFile string) {
 
 // Ctrl-C and TERM are the live view's while it runs: either quits it, and crew
 // exits as after any command, ending the view's calls in flight on the way.
+// That neither reaches crew's own handler is
+// TestTheLiveViewKeepsCtrlCAndTERMFromCrew's to show.
 func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
 			pidsFile := filepath.Join(t.TempDir(), "pids")
 			crew := exec.Command(os.Args[0])
 			crew.Env = append(os.Environ(), "CREW_TEST_LIVE_VIEW_CALL="+pidsFile)
-			var stderr strings.Builder
-			crew.Stderr = &stderr
 			if err := crew.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -217,9 +217,6 @@ func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
 			crew.Process.Signal(sig)
 			crew.Wait()
 
-			if status := crew.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() {
-				t.Errorf("crew died of %s, want the view to quit and crew to exit: %s", status.Signal(), stderr.String())
-			}
 			for _, pid := range pids {
 				if processRuns(pid) {
 					t.Errorf("process %d (of the view's call, the sleep it started) still runs", pid)
