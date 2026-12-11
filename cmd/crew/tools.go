@@ -10,8 +10,8 @@ import (
 )
 
 // tools runs the claude, gh, wt and codex commands crew builds, each with its
-// limit (calls.go), and looks the tools up. crew waits through it too: between looks at what the tools report,
-// and for the ledger lock (takeLock). The zero value runs the real tools. A
+// limit (calls.go), and looks the tools up. crew waits through it too: between
+// looks at what the tools report, and for the ledger lock (takeLock). The zero value runs the real tools. A
 // test gives it a fake, which answers each command line in memory as the tool
 // would and only counts the time crew waits, so crew's own reading of what the
 // tools print stays under test.

@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -302,15 +301,15 @@ func (f *fakes) hang(words ...string) {
 // record records that crew ran cmd, and says whether cmd hangs. f.mu is held.
 func (f *fakes) record(cmd *exec.Cmd) (hangs bool) {
 	f.ran = append(f.ran, strings.Join(cmd.Args, " "))
-	return slices.ContainsFunc(f.hung, func(words []string) bool {
-		var args []string // cmd's, a -C and its directory aside
-		for i := 0; i < len(cmd.Args); i++ {
-			if cmd.Args[i] == "-C" {
-				i++
-				continue
-			}
-			args = append(args, cmd.Args[i])
+	var args []string // cmd's, a -C and its directory aside
+	for i := 0; i < len(cmd.Args); i++ {
+		if cmd.Args[i] == "-C" {
+			i++
+			continue
 		}
+		args = append(args, cmd.Args[i])
+	}
+	return slices.ContainsFunc(f.hung, func(words []string) bool {
 		return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 	})
 }
@@ -371,9 +370,7 @@ func newFakes(t *testing.T) *fakes {
 	f := &fakes{standIns: filepath.Join(t.TempDir(), "stand-ins")}
 	t.Cleanup(func() {
 		for _, pids := range f.standInPids() {
-			for _, pid := range pids {
-				syscall.Kill(pid, syscall.SIGKILL)
-			}
+			killAll(pids)
 		}
 		for _, m := range f.misses {
 			t.Errorf("no fake answers %s", m)

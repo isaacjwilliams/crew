@@ -220,7 +220,7 @@ func TestACallEndsWithItsContext(t *testing.T) {
 // it, which writes its pid and its sleep's to pidsFile.
 func callUntilEnded(pidsFile string) {
 	endOnSignals()
-	err := runWithin(exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile), limit{after: time.Hour})
+	err := runWithin(startsASleep(pidsFile), limit{after: time.Hour})
 	fmt.Fprintf(os.Stderr, "the call returned %v, and crew went on\n", err)
 	os.Exit(1)
 }
@@ -315,11 +315,14 @@ func leftAlone(t *testing.T, pids []int) {
 
 // killAtCleanup kills pids once t ends.
 func killAtCleanup(t *testing.T, pids ...int) {
-	t.Cleanup(func() {
-		for _, pid := range pids {
-			syscall.Kill(pid, syscall.SIGKILL)
-		}
-	})
+	t.Cleanup(func() { killAll(pids) })
+}
+
+// killAll kills pids.
+func killAll(pids []int) {
+	for _, pid := range pids {
+		syscall.Kill(pid, syscall.SIGKILL)
+	}
 }
 
 // Ctrl-C and TERM are the live view's while it runs: either quits it, and crew
@@ -364,7 +367,7 @@ func liveViewWithACall(pidsFile string) {
 	hang := make(chan struct{})
 	feed := statusFeed{
 		pullLedger: func() {
-			runWithin(exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile), limit{after: time.Hour})
+			runWithin(startsASleep(pidsFile), limit{after: time.Hour})
 		},
 		listWorkers:  func() *workerList { <-hang; return nil },
 		readBranches: func() branchReads { <-hang; return nil },
@@ -459,7 +462,7 @@ func signalAndWait(sig syscall.Signal) {
 func TestEndEndsTheCallsInFlight(t *testing.T) {
 	f := newInFlight()
 	pidsFile := filepath.Join(t.TempDir(), "pids")
-	cmd := exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile)
+	cmd := startsASleep(pidsFile)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := f.start(&call{cmd: cmd}); err != nil {
 		t.Fatal(err)
