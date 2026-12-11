@@ -121,7 +121,9 @@ func lendSignals(sigs ...os.Signal) (giveBack func()) {
 	// lentTo takes the lent signals, unread. Stopping it is how giveBack waits
 	// until every signal that came while they were lent has been handled,
 	// before crew catches them again: signal.Stop returns only once every
-	// signal Go has received has gone to the channels that caught it.
+	// signal Go has received has gone to the channels that caught it. No test
+	// covers this wait: none can hold a signal between Go receiving it and
+	// handing it out.
 	lentTo := make(chan os.Signal, 1)
 	signal.Notify(lentTo, lent...)
 	for _, sig := range lent {

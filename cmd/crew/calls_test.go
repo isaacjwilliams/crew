@@ -284,8 +284,9 @@ func TestTheLiveViewKeepsCtrlCAndTERMFromCrew(t *testing.T) {
 	}
 }
 
-// A signal that comes while it's lent never reaches crew's handler, even once
-// it's given back, and one that comes after giveBack does.
+// A signal handled while it's lent never reaches crew's handler, and one that
+// comes after giveBack does. giveBack's wait for a lent signal still on its way
+// has no test (see lendSignals).
 func TestALentSignalReachesCrewOnlyOnceGivenBack(t *testing.T) {
 	crewCatches := catchOnItsEndingChannel(t, syscall.SIGHUP)
 	giveBack := lendSignals(syscall.SIGHUP)
