@@ -14,8 +14,8 @@ package main
 //
 // With no terminal, a call never stops to ask for a password or passphrase:
 // it fails at once, with its own error. Nor does it get Ctrl-C or a hangup:
-// crew does, and ends its calls in flight before it dies of that signal, or of
-// TERM.
+// while calls are in flight, crew does, and ends them before it dies of that
+// signal, or of TERM. crew ends any call still in flight when it exits.
 
 import (
 	"bytes"
@@ -188,23 +188,32 @@ func endGroup(pgid int) {
 }
 
 // inFlight is the calls running, each by its process group. A call has no
-// terminal, so Ctrl-C and a hangup reach crew and not its calls: crew catches
-// them, and TERM, ends its calls in flight, then takes the signal as it would
-// have without catching it.
+// terminal, so Ctrl-C and a hangup reach crew and not its calls. While a call
+// is in flight, crew catches them, and TERM, ends its calls in flight, then
+// takes the signal as it would have without catching it. While none is, the
+// signals go where they would without crew's calls: to crew's other handlers,
+// or to Go, which ends crew.
 type inFlight struct {
 	mu      sync.Mutex
 	pgids   map[int]bool
-	ending  bool // a signal is ending crew's calls
+	ending  bool // a signal is ending the calls
+	exiting bool // crew is on its way out (endAll)
 	resumed *sync.Cond
 	caught  chan os.Signal
-	catch   sync.Once
 }
 
-var calls = func() *inFlight {
+var calls = newInFlight()
+
+func newInFlight() *inFlight {
 	f := &inFlight{pgids: map[int]bool{}, caught: make(chan os.Signal, 1)}
 	f.resumed = sync.NewCond(&f.mu)
+	go func() {
+		for sig := range f.caught {
+			f.end(sig.(syscall.Signal))
+		}
+	}()
 	return f
-}()
+}
 
 // signalTaken is how long end gives the signal it sends crew to end it. The
 // signal can reach another of crew's threads after Kill returns; a second is
@@ -216,43 +225,50 @@ const signalTaken = time.Second
 // goes on ignoring it.
 var endingSignals = []os.Signal{syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM}
 
-// start starts cmd as a call in flight. While a signal ends the calls, it
-// waits, so that no call starts that the signal would miss.
+// start starts cmd as a call in flight. While the calls are held (hold), it
+// waits, so that no call starts that a stop would miss.
 func (f *inFlight) start(cmd *exec.Cmd) error {
-	f.catch.Do(f.catchSignals)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for f.ending {
-		f.resumed.Wait()
-	}
+	f.hold()
+	// From before cmd starts, so no signal falls between.
+	f.catch(true)
 	if err := cmd.Start(); err != nil {
+		f.catch(len(f.pgids) > 0)
 		return err
 	}
 	f.pgids[cmd.Process.Pid] = true
 	return nil
 }
 
-// done takes cmd out of the calls in flight. While a signal ends the calls, it
-// waits, so no caller goes on from a call the signal stopped: crew dies first.
+// done takes cmd out of the calls in flight. While the calls are held, it
+// waits, so no caller goes on from a call a signal stopped: crew dies first.
 func (f *inFlight) done(cmd *exec.Cmd) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.pgids, cmd.Process.Pid)
-	for f.ending {
+	// While a signal ends the calls, end decides what crew catches.
+	if !f.ending {
+		f.catch(len(f.pgids) > 0)
+	}
+	f.hold()
+}
+
+// hold waits while a signal ends the calls, and for good once crew is on its
+// way out. Call it with f.mu held.
+func (f *inFlight) hold() {
+	for f.ending || f.exiting {
 		f.resumed.Wait()
 	}
 }
 
-func (f *inFlight) catchSignals() {
-	f.notify()
-	go func() {
-		for sig := range f.caught {
-			f.end(sig.(syscall.Signal))
-		}
-	}()
-}
-
-func (f *inFlight) notify() {
+// catch has crew catch the ending signals, or stop catching them. Call it with
+// f.mu held.
+func (f *inFlight) catch(on bool) {
+	if !on {
+		signal.Stop(f.caught)
+		return
+	}
 	for _, sig := range endingSignals {
 		if !signal.Ignored(sig) {
 			signal.Notify(f.caught, sig)
@@ -266,12 +282,40 @@ func (f *inFlight) notify() {
 //  2. stops catching the signals and sends crew sig again, so Go takes it as
 //     it does a signal nothing catches: crew dies of it, as it would have;
 //  3. if crew is still running after a while, something else catches sig too,
-//     as crew status's live view and crew host up do. Then end catches the
-//     signals again and lets calls go on: the ones it ended fail as any call
-//     can, and new ones start.
+//     as crew status's live view does. Then end lets calls go on: the ones it
+//     ended fail as any call can, and new ones start.
 func (f *inFlight) end(sig syscall.Signal) {
 	f.mu.Lock()
 	f.ending = true
+	f.mu.Unlock()
+	f.endGroups()
+
+	f.mu.Lock()
+	f.catch(false)
+	f.mu.Unlock()
+	syscall.Kill(os.Getpid(), sig)
+	time.Sleep(signalTaken)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.catch(len(f.pgids) > 0)
+	f.ending = false
+	f.resumed.Broadcast()
+}
+
+// endAll ends the calls in flight, for crew on its way out, and holds back
+// every call after them, and the callers of the ended ones, for good. A call
+// still running when crew exits would run on with no limit: one started by a
+// job of crew status's live view, say, which doesn't wait for its jobs.
+func (f *inFlight) endAll() {
+	f.mu.Lock()
+	f.exiting = true
+	f.mu.Unlock()
+	f.endGroups()
+}
+
+// endGroups ends the calls in flight, and returns once all of them are over.
+func (f *inFlight) endGroups() {
+	f.mu.Lock()
 	pgids := slices.Collect(maps.Keys(f.pgids))
 	f.mu.Unlock()
 	var ended sync.WaitGroup
@@ -279,15 +323,6 @@ func (f *inFlight) end(sig syscall.Signal) {
 		ended.Go(func() { endGroup(pgid) })
 	}
 	ended.Wait()
-
-	signal.Stop(f.caught)
-	syscall.Kill(os.Getpid(), sig)
-	time.Sleep(signalTaken)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.notify()
-	f.ending = false
-	f.resumed.Broadcast()
 }
 
 // output is the output of a call that crew copies itself, through pipes of

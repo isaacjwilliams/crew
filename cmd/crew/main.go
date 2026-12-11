@@ -44,7 +44,9 @@ func addCommand(name string, cmd func(*Crew, []string) error) {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:]))
+	code := run(os.Args[1:])
+	calls.endAll()
+	os.Exit(code)
 }
 
 func run(args []string) int {

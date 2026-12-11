@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -188,6 +189,64 @@ func callUntilEnded(pidsFile string) {
 	err := runWithin(exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile), limit(time.Hour))
 	fmt.Fprintf(os.Stderr, "the call returned %v, and crew went on\n", err)
 	os.Exit(1)
+}
+
+// signalAfterACall, run as crew by its test, makes a call, then catches a
+// hangup of its own once the call is done, as crew host up does while claude
+// runs. It exits 1 if crew caught the hangup too and sent it again: then crew
+// would die of it once the other catcher let go.
+func signalAfterACall() {
+	if err := runWithin(exec.Command("true"), limit(time.Minute)); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	hangups := make(chan os.Signal, 2)
+	signal.Notify(hangups, syscall.SIGHUP)
+	syscall.Kill(os.Getpid(), syscall.SIGHUP)
+	<-hangups
+	time.Sleep(500 * time.Millisecond)
+	select {
+	case <-hangups:
+		fmt.Fprintln(os.Stderr, "crew caught the hangup too, and sent it again")
+		os.Exit(1)
+	default:
+		os.Exit(0)
+	}
+}
+
+func TestASignalWithNoCallInFlightIsLeftToWhatElseCatchesIt(t *testing.T) {
+	crew := exec.Command(os.Args[0])
+	crew.Env = append(os.Environ(), "CREW_TEST_SIGNAL_AFTER_CALL=1")
+	if out, err := crew.CombinedOutput(); err != nil {
+		t.Errorf("crew ended with %v: %s", err, out)
+	}
+}
+
+func TestEndAllEndsTheCallsInFlight(t *testing.T) {
+	f := newInFlight()
+	t.Cleanup(func() { signal.Stop(f.caught) })
+	pidsFile := filepath.Join(t.TempDir(), "pids")
+	call := exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile)
+	call.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := f.start(call); err != nil {
+		t.Fatal(err)
+	}
+	// Reap the call as runWithin does: till then, its group outlives it.
+	go call.Wait()
+	pids := waitForPids(t, pidsFile) // the call, and the sleep it started
+	t.Cleanup(func() {
+		for _, pid := range pids {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+
+	f.endAll()
+
+	for _, pid := range pids {
+		if processRuns(pid) {
+			t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
+		}
+	}
 }
 
 // A git call that needs a password fails at once, with git's own error, rather

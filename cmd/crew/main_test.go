@@ -22,6 +22,9 @@ func TestMain(m *testing.M) {
 	if pids := os.Getenv("CREW_TEST_CALL"); pids != "" {
 		callUntilEnded(pids)
 	}
+	if os.Getenv("CREW_TEST_SIGNAL_AFTER_CALL") != "" {
+		signalAfterACall()
+	}
 	for i, setting := range [][2]string{
 		{"maintenance.auto", "false"},
 		{"gc.auto", "0"},
