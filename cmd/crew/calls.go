@@ -200,7 +200,8 @@ var calls = newInFlight()
 
 func newInFlight() *inFlight { return &inFlight{pgids: map[int]bool{}} }
 
-// start starts cmd as a call in flight.
+// start starts cmd as a call in flight. runWithin starts each call in a session
+// of its own, so its pid is its process group's number too.
 func (f *inFlight) start(cmd *exec.Cmd) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -219,9 +220,9 @@ func (f *inFlight) done(cmd *exec.Cmd) {
 }
 
 // end ends the calls in flight, for crew on its way out, and returns once all
-// of them are over. It keeps hold of the calls for good, so crew exits before
-// anything else happens to them: no call starts, no caller goes on from a call
-// end ended, and a second end never returns.
+// of them are over. It never unlocks f, on purpose: from then on start and done
+// block until crew exits, so no call starts, no caller goes on from a call end
+// ended, and a second end blocks too.
 func (f *inFlight) end() {
 	f.mu.Lock() // never unlocked
 	var ended sync.WaitGroup

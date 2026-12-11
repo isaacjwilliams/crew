@@ -86,8 +86,8 @@ func endOnSignals() {
 
 // dieOf ends crew's calls in flight, then has crew die of sig, as it would
 // with nothing catching sig, so whatever waits on crew sees which signal ended
-// it. A command that's done can't exit first: its own calls.end never returns
-// once this one has begun.
+// it. Whichever of dieOf and exit reaches calls.end first is how crew ends: the
+// other blocks there for good.
 func dieOf(sig syscall.Signal) {
 	calls.end()
 	signal.Reset(sig)
@@ -101,8 +101,9 @@ var lentSignals = struct {
 	set map[os.Signal]bool
 }{set: map[os.Signal]bool{}}
 
-// lendSignals leaves sigs to what the caller runs until giveBack: until then
-// they don't end crew.
+// lendSignals leaves sigs to what the caller runs, which catches them itself,
+// until giveBack. Until then crew still gets them, and lets them pass: they
+// don't end it. The ending signals not lent still do.
 func lendSignals(sigs ...os.Signal) (giveBack func()) {
 	lentSignals.Lock()
 	defer lentSignals.Unlock()
@@ -118,6 +119,7 @@ func lendSignals(sigs ...os.Signal) (giveBack func()) {
 	}
 }
 
+// lent says whether sig is lent now (lendSignals).
 func lent(sig os.Signal) bool {
 	lentSignals.Lock()
 	defer lentSignals.Unlock()
