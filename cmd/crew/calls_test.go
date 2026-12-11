@@ -9,15 +9,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
-	"testing/synctest"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // A call past its limit is stopped with what it started: here a git commit
@@ -183,60 +183,78 @@ func TestASignalThatEndsCrewEndsItsCallsInFlight(t *testing.T) {
 }
 
 // callUntilEnded is what this binary does when
-// TestASignalThatEndsCrewEndsItsCallsInFlight runs it as crew: it makes a call
-// that runs until something ends it, which writes its pid and its sleep's to
-// pidsFile.
+// TestASignalThatEndsCrewEndsItsCallsInFlight runs it as crew: with crew's
+// handler on, as main has it, it makes a call that runs until something ends
+// it, which writes its pid and its sleep's to pidsFile.
 func callUntilEnded(pidsFile string) {
+	endOnSignals()
 	err := runWithin(exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile), limit(time.Hour))
 	fmt.Fprintf(os.Stderr, "the call returned %v, and crew went on\n", err)
 	os.Exit(1)
 }
 
-// signalAfterACall, run as crew by its test, makes a call, then catches a
-// hangup of its own once the call is done, as crew host up does while claude
-// runs. It exits 1 if crew caught the hangup too: then crew would send it
-// again, and die of it once the other catcher let go.
-func signalAfterACall() {
-	// Calls of their own, so nothing takes what they catch.
-	f := &inFlight{pgids: map[int]bool{}, caught: make(chan os.Signal, 1)}
-	f.changed = sync.NewCond(&f.mu)
-	call := exec.Command("true")
-	if err := f.start(call); err != nil {
+// Ctrl-C and TERM are the live view's while it runs: either quits it, and crew
+// exits as after any command, ending the view's calls in flight on the way.
+func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			pidsFile := filepath.Join(t.TempDir(), "pids")
+			crew := exec.Command(os.Args[0])
+			crew.Env = append(os.Environ(), "CREW_TEST_LIVE_VIEW_CALL="+pidsFile)
+			var stderr strings.Builder
+			crew.Stderr = &stderr
+			if err := crew.Start(); err != nil {
+				t.Fatal(err)
+			}
+			pids := waitForPids(t, pidsFile) // the view's call, and the sleep it started
+			t.Cleanup(func() {
+				for _, pid := range append(pids, crew.Process.Pid) {
+					syscall.Kill(pid, syscall.SIGKILL)
+				}
+			})
+
+			crew.Process.Signal(sig)
+			crew.Wait()
+
+			if status := crew.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() {
+				t.Errorf("crew died of %s, want the view to quit and crew to exit: %s", status.Signal(), stderr.String())
+			}
+			for _, pid := range pids {
+				if processRuns(pid) {
+					t.Errorf("process %d (of the view's call, the sleep it started) still runs", pid)
+				}
+			}
+		})
+	}
+}
+
+// liveViewWithACall is what this binary does when
+// TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls runs it as crew: with
+// crew's handler on, as main has it, it runs the live view, whose ledger pull
+// is a call that runs until something ends it, and writes its pid and its
+// sleep's to pidsFile. Then it exits as main does.
+func liveViewWithACall(pidsFile string) {
+	endOnSignals()
+	hang := make(chan struct{})
+	feed := statusFeed{
+		pullLedger: func() {
+			runWithin(exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile), limit(time.Hour))
+		},
+		listWorkers:  func() *workerList { <-hang; return nil },
+		readBranches: func() branchReads { <-hang; return nil },
+		readPRs:      func() prReads { <-hang; return nil },
+		readTick:     func() (tickTimer, error) { <-hang; return tickTimer{}, nil },
+		build:        func(statusReads) (statusReport, error) { <-hang; return statusReport{}, nil },
+	}
+	err := watchStatus(feed, tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithWindowSize(160, 40))
+	if err != nil && !errors.Is(err, tea.ErrInterrupted) {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
 	}
-	call.Wait()
-	f.done(call)
-
-	hangups := make(chan os.Signal, 1)
-	signal.Notify(hangups, syscall.SIGHUP)
-	// Go hands a signal to every channel that catches it before it hands on
-	// the next. So once the second hangup is here, the first has reached
-	// every channel it was going to.
-	for range 2 {
-		syscall.Kill(os.Getpid(), syscall.SIGHUP)
-		<-hangups
-	}
-	select {
-	case <-f.caught:
-		fmt.Fprintln(os.Stderr, "crew caught the hangup too")
-		os.Exit(1)
-	default:
-		os.Exit(0)
-	}
+	exit(0)
 }
 
-func TestASignalWithNoCallInFlightIsLeftToWhatElseCatchesIt(t *testing.T) {
-	crew := exec.Command(os.Args[0])
-	crew.Env = append(os.Environ(), "CREW_TEST_SIGNAL_AFTER_CALL=1")
-	if out, err := crew.CombinedOutput(); err != nil {
-		t.Errorf("crew ended with %v: %s", err, out)
-	}
-}
-
-func TestEndAllEndsTheCallsInFlight(t *testing.T) {
+func TestEndEndsTheCallsInFlight(t *testing.T) {
 	f := newInFlight()
-	t.Cleanup(func() { signal.Stop(f.caught) })
 	pidsFile := filepath.Join(t.TempDir(), "pids")
 	call := exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile)
 	call.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -252,66 +270,13 @@ func TestEndAllEndsTheCallsInFlight(t *testing.T) {
 		}
 	})
 
-	f.endAll()
+	f.end()
 
 	for _, pid := range pids {
 		if processRuns(pid) {
 			t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
 		}
 	}
-}
-
-// A call a signal ended is out of the calls in flight once it exits, while
-// what it started may hold out till KILL. Crew on its way out waits for that.
-func TestEndAllWaitsForAnEndUnderWay(t *testing.T) {
-	// In the bubble, time moves only while every goroutine in it waits, so the
-	// end's grace can't run out before endAll has returned or waits.
-	synctest.Test(t, func(t *testing.T) {
-		// No f.start: it would catch signals, which can't reach a channel the
-		// bubble made.
-		f := &inFlight{pgids: map[int]bool{}, caught: make(chan os.Signal, 1)}
-		f.changed = sync.NewCond(&f.mu)
-		// The call dies of TERM; the sleep it starts ignores it.
-		call := exec.Command("sh", "-c", `trap '' TERM; sleep 600 >/dev/null & trap - TERM; echo $!; wait`)
-		call.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		stdout, err := call.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := call.Start(); err != nil {
-			t.Fatal(err)
-		}
-		f.pgids[call.Process.Pid] = true
-		var sleep int
-		if _, err := fmt.Fscan(stdout, &sleep); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { syscall.Kill(sleep, syscall.SIGKILL) })
-
-		ended := make(chan struct{})
-		go func() { // as a signal's end does
-			f.endGroups()
-			close(ended)
-		}()
-		call.Wait()
-		f.done(call)
-		exited := make(chan struct{})
-		go func() {
-			f.endAll()
-			close(exited)
-		}()
-		synctest.Wait()
-		select {
-		case <-exited:
-			t.Error("endAll returned while an end was under way")
-		default:
-		}
-		<-exited
-		if processRuns(sleep) {
-			t.Error("the sleep the call started still runs")
-		}
-		<-ended // the bubble can't end with a goroutine in it
-	})
 }
 
 // A git call that needs a password fails at once, with git's own error, rather

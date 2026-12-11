@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 )
 
 // version is stamped in at build time: -ldflags "-X main.version=X.Y.Z".
@@ -44,9 +47,81 @@ func addCommand(name string, cmd func(*Crew, []string) error) {
 }
 
 func main() {
-	code := run(os.Args[1:])
-	calls.endAll()
+	endOnSignals()
+	exit(run(os.Args[1:]))
+}
+
+// exit ends crew's calls in flight, then crew, with code. A call still running
+// would run on with no limit: one a job of crew status's live view started,
+// say, as the view doesn't wait for its jobs.
+func exit(code int) {
+	calls.end()
 	os.Exit(code)
+}
+
+// endingSignals are the signals that end crew: Ctrl-C, a closed terminal, and
+// TERM, as systemd and kill send.
+var endingSignals = []os.Signal{syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM}
+
+// endOnSignals has an ending signal end crew's calls in flight, then crew, for
+// the rest of crew's life, unless the signal is lent (lendSignals). A call runs
+// in a session of its own, which a signal to crew's process group doesn't
+// reach. A signal crew was started ignoring (under nohup, say) it goes on
+// ignoring.
+func endOnSignals() {
+	caught := make(chan os.Signal, 1)
+	for _, sig := range endingSignals {
+		if !signal.Ignored(sig) {
+			signal.Notify(caught, sig)
+		}
+	}
+	go func() {
+		for sig := range caught {
+			if !lent(sig) {
+				dieOf(sig.(syscall.Signal))
+			}
+		}
+	}()
+}
+
+// dieOf ends crew's calls in flight, then has crew die of sig, as it would
+// with nothing catching sig, so whatever waits on crew sees which signal ended
+// it. A command that's done can't exit first: its own calls.end never returns
+// once this one has begun.
+func dieOf(sig syscall.Signal) {
+	calls.end()
+	signal.Reset(sig)
+	syscall.Kill(os.Getpid(), sig)
+}
+
+// lentSignals are the ending signals something crew runs takes itself, for now
+// (lendSignals).
+var lentSignals = struct {
+	sync.Mutex
+	set map[os.Signal]bool
+}{set: map[os.Signal]bool{}}
+
+// lendSignals leaves sigs to what the caller runs until giveBack: until then
+// they don't end crew.
+func lendSignals(sigs ...os.Signal) (giveBack func()) {
+	lentSignals.Lock()
+	defer lentSignals.Unlock()
+	for _, sig := range sigs {
+		lentSignals.set[sig] = true
+	}
+	return func() {
+		lentSignals.Lock()
+		defer lentSignals.Unlock()
+		for _, sig := range sigs {
+			delete(lentSignals.set, sig)
+		}
+	}
+}
+
+func lent(sig os.Signal) bool {
+	lentSignals.Lock()
+	defer lentSignals.Unlock()
+	return lentSignals.set[sig]
 }
 
 func run(args []string) int {
