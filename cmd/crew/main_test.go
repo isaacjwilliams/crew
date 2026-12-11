@@ -19,6 +19,12 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		runAsStep(os.Args[1:])
 	}
+	if pids := os.Getenv("CREW_TEST_CALL"); pids != "" {
+		callUntilEnded(pids)
+	}
+	if pids := os.Getenv("CREW_TEST_CALL"); pids != "" {
+		callUntilEnded(pids)
+	}
 	for i, setting := range [][2]string{
 		{"maintenance.auto", "false"},
 		{"gc.auto", "0"},

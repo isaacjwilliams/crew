@@ -145,6 +145,51 @@ func TestACallsLimitEndsWhenItExits(t *testing.T) {
 	}
 }
 
+// Ctrl-C, a hangup or TERM ends crew's calls in flight, with what they started,
+// and crew still dies of it. A terminal sends Ctrl-C and a hangup to crew's
+// process group, which a call isn't in.
+func TestASignalThatEndsCrewEndsItsCallsInFlight(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			pidsFile := filepath.Join(t.TempDir(), "pids")
+			crew := exec.Command(os.Args[0])
+			crew.Env = append(os.Environ(), "CREW_TEST_CALL="+pidsFile)
+			crew.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := crew.Start(); err != nil {
+				t.Fatal(err)
+			}
+			pids := waitForPids(t, pidsFile) // the call, and the sleep it started
+			t.Cleanup(func() {
+				for _, pid := range append(pids, crew.Process.Pid) {
+					syscall.Kill(pid, syscall.SIGKILL)
+				}
+			})
+
+			syscall.Kill(-crew.Process.Pid, sig)
+			err := crew.Wait()
+
+			if status := crew.ProcessState.Sys().(syscall.WaitStatus); !status.Signaled() || status.Signal() != sig {
+				t.Errorf("crew ended with %v, want it to die of %s", err, sig)
+			}
+			for _, pid := range pids {
+				if processRuns(pid) {
+					t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
+				}
+			}
+		})
+	}
+}
+
+// callUntilEnded is what this binary does when
+// TestASignalThatEndsCrewEndsItsCallsInFlight runs it as crew: it makes a call
+// that runs until something ends it, which writes its pid and its sleep's to
+// pidsFile.
+func callUntilEnded(pidsFile string) {
+	err := runWithin(exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile), limit(time.Hour))
+	fmt.Fprintf(os.Stderr, "the call returned %v, and crew went on\n", err)
+	os.Exit(1)
+}
+
 // A git call that needs a password fails at once, with git's own error, rather
 // than waiting out its limit for an answer.
 func TestAGitCallThatNeedsAPasswordFailsAtOnce(t *testing.T) {
