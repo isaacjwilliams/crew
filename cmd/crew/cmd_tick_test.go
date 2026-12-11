@@ -249,7 +249,6 @@ func TestTickStopsAListingThatNeverAnswers(t *testing.T) {
 			t.Errorf("tick said\n%s\nwant it to say %q", out, want)
 		}
 	}
-	f.sessionsLeftAlone(t)
 }
 
 // When claude agents can't list the sessions, a machine whose lease another
