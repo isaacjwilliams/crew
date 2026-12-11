@@ -47,7 +47,8 @@ type limit struct {
 // (tools.runAtTerminal, tools.execClaude).
 var (
 	// claude agents, stop and rm, which ask the background-session daemon.
-	// claude starts the daemon when it isn't running, in the call's group, so
+	// claude starts the daemon when it isn't running, in the call's group, and
+	// ending the group would end the daemon and every session under it, so
 	// these and a launch are stopped alone.
 	daemonLimit = limit{after: 30 * time.Second, stopAlone: true}
 	// claude --bg, which starts a session, and the daemon if it isn't running.
@@ -171,16 +172,19 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 
 // call is a call in flight, started with its limit.
 type call struct {
-	cmd    *exec.Cmd
-	limit  limit
-	out    *output
-	timer  *time.Timer
-	exited chan struct{} // closed once wait has reaped cmd
+	cmd   *exec.Cmd
+	limit limit
+	out   *output
+	timer *time.Timer
+	// exited is closed once wait has reaped cmd, so a stop alone stops
+	// waiting for it to exit (endAlone).
+	exited chan struct{}
 	// The first of cmd's exit, its limit and a kill claims decided, and
 	// decides the call: a stop never begins once cmd has exited.
 	decided atomic.Bool
 	// stopped is closed once a stop that claimed the call has finished, and
-	// atLimit says whether the limit made it.
+	// atLimit says whether the limit made it. The stop sets atLimit before it
+	// closes stopped, so wait reads it only after stopped is closed.
 	stopped chan struct{}
 	atLimit bool
 }
@@ -205,7 +209,8 @@ func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
 	c := &call{cmd: cmd, limit: l, out: out, exited: make(chan struct{}), stopped: make(chan struct{})}
 	if cmd.Cancel != nil {
 		// A call made with a context (exec.CommandContext) is stopped as a
-		// kill stops it once the context is done.
+		// kill stops it once the context is done. exec's own Cancel would kill
+		// cmd's process alone, and leave what it started running.
 		cmd.Cancel = func() error { c.kill(); return nil }
 	}
 	err = calls.start(c)
