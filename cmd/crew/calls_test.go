@@ -198,7 +198,7 @@ func callUntilEnded(pidsFile string) {
 func signalAfterACall() {
 	// Calls of their own, so nothing takes what they catch.
 	f := &inFlight{pgids: map[int]bool{}, caught: make(chan os.Signal, 1)}
-	f.resumed = sync.NewCond(&f.mu)
+	f.changed = sync.NewCond(&f.mu)
 	call := exec.Command("true")
 	if err := f.start(call); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -257,6 +257,43 @@ func TestEndAllEndsTheCallsInFlight(t *testing.T) {
 		if processRuns(pid) {
 			t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
 		}
+	}
+}
+
+// A call a signal ended is out of the calls in flight once it exits, while
+// what it started may hold out till KILL. Crew on its way out waits for that.
+func TestEndAllWaitsForAnEndUnderWay(t *testing.T) {
+	grace := stopGrace
+	stopGrace = time.Second
+	t.Cleanup(func() { stopGrace = grace })
+	f := newInFlight()
+	t.Cleanup(func() { signal.Stop(f.caught) })
+	pidsFile := filepath.Join(t.TempDir(), "pids")
+	// The call dies of TERM; the sleep it starts ignores it.
+	call := exec.Command("sh", "-c", `trap '' TERM; sleep 600 & echo $$ $! > "$1"; trap - TERM; wait`, "sh", pidsFile)
+	call.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := f.start(call); err != nil {
+		t.Fatal(err)
+	}
+	out := make(chan struct{})
+	go func() {
+		call.Wait()
+		f.done(call)
+		close(out)
+	}()
+	pids := waitForPids(t, pidsFile)
+	t.Cleanup(func() {
+		for _, pid := range pids {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+
+	go f.endGroups() // as a signal's end does
+	<-out
+	f.endAll()
+
+	if processRuns(pids[1]) {
+		t.Error("the sleep the call started still runs")
 	}
 }
 

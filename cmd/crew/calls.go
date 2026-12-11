@@ -203,7 +203,8 @@ type inFlight struct {
 	pgids   map[int]bool
 	ending  bool // a signal is ending the calls
 	exiting bool // crew is on its way out (endAll)
-	resumed *sync.Cond
+	ends    int  // endGroups under way
+	changed *sync.Cond
 	caught  chan os.Signal
 }
 
@@ -211,7 +212,7 @@ var calls = newInFlight()
 
 func newInFlight() *inFlight {
 	f := &inFlight{pgids: map[int]bool{}, caught: make(chan os.Signal, 1)}
-	f.resumed = sync.NewCond(&f.mu)
+	f.changed = sync.NewCond(&f.mu)
 	go func() {
 		for sig := range f.caught {
 			f.end(sig.(syscall.Signal))
@@ -263,7 +264,7 @@ func (f *inFlight) done(cmd *exec.Cmd) {
 // way out. Call it with f.mu held.
 func (f *inFlight) hold() {
 	for f.ending || f.exiting {
-		f.resumed.Wait()
+		f.changed.Wait()
 	}
 }
 
@@ -304,30 +305,41 @@ func (f *inFlight) end(sig syscall.Signal) {
 	defer f.mu.Unlock()
 	f.catch(len(f.pgids) > 0)
 	f.ending = false
-	f.resumed.Broadcast()
+	f.changed.Broadcast()
 }
 
-// endAll ends the calls in flight, for crew on its way out, and holds back
-// every call after them, and the callers of the ended ones, for good. A call
-// still running when crew exits would run on with no limit: one started by a
-// job of crew status's live view, say, which doesn't wait for its jobs.
+// endAll ends the calls in flight, for crew on its way out, and waits for
+// every end under way, a signal's included. A call still running when crew
+// exits would run on with no limit: one started by a job of crew status's live
+// view, say, which doesn't wait for its jobs. endAll holds back every call
+// after them, and the callers of the ended ones, for good.
 func (f *inFlight) endAll() {
 	f.mu.Lock()
 	f.exiting = true
 	f.mu.Unlock()
 	f.endGroups()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for f.ends > 0 {
+		f.changed.Wait()
+	}
 }
 
 // endGroups ends the calls in flight, and returns once all of them are over.
 func (f *inFlight) endGroups() {
 	f.mu.Lock()
 	pgids := slices.Collect(maps.Keys(f.pgids))
+	f.ends++
 	f.mu.Unlock()
 	var ended sync.WaitGroup
 	for _, pgid := range pgids {
 		ended.Go(func() { endGroup(pgid) })
 	}
 	ended.Wait()
+	f.mu.Lock()
+	f.ends--
+	f.changed.Broadcast()
+	f.mu.Unlock()
 }
 
 // output is the output of a call that crew copies itself, through pipes of
