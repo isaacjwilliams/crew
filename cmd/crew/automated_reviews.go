@@ -268,38 +268,48 @@ func (f Finding) agreed() string {
 	return s
 }
 
-// outcomeKind reads an outcome as the worker words it. Its kind is the first
-// words ("left for the user: pre-existing, …" is OutcomeLeftForUser, say), and
-// a repeat names the review it's still open from ("left for the user: still
-// open from review <N>"); stillOpenFrom is 0 for any other.
-func outcomeKind(text string) (kind Outcome, stillOpenFrom int) {
-	if from, ok := strings.CutPrefix(text, stillOpenFromReview+" "); ok {
-		stillOpenFrom = atoiOr0(from)
-	}
+// readOutcomeWords reads an outcome as the worker words it. Its kind is the
+// first words ("left for the user: its fix would cross …" is
+// OutcomeLeftForUser, say), a repeat names the review it's still open from
+// ("left for the user: still open from review <N>"), and a fix to the PR's
+// description says so.
+func readOutcomeWords(text string) FindingOutcome {
+	o := FindingOutcome{Kind: OutcomeOther, Text: text}
 	if text == "" {
-		return OutcomeOpen, 0
+		o.Kind = OutcomeOpen
+		return o
 	}
-	for _, o := range outcomes {
-		if strings.HasPrefix(text, string(o)) {
-			return o, stillOpenFrom
-		}
+	if from, ok := strings.CutPrefix(text, stillOpenFromReview+" "); ok {
+		o.StillOpenFrom = atoiOr0(from)
 	}
-	return OutcomeOther, stillOpenFrom
+	o.InDescription = strings.HasPrefix(text, fixedInDescription)
+	if i := slices.IndexFunc(outcomes, func(k Outcome) bool { return strings.HasPrefix(text, string(k)) }); i >= 0 {
+		o.Kind = outcomes[i]
+	}
+	return o
 }
 
 // stillOpenFromReview starts the outcome of a repeat of a finding an earlier
 // review left for the user, before that review's number.
 const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from review"
 
+// fixedInDescription starts the outcome of a fix to the PR's description, as
+// implementer.md's "Workflow: automated review" step 2 words it.
+const fixedInDescription = string(OutcomeFixed) + " in the PR description"
+
 // Clean is the rule for a review that ends a pass, as implementer.md's
 // "Workflow: automated review" step 3 states it: the worker fixed nothing at
-// must fix or should fix for it, and the Claude reviewer reported.
+// must fix or should fix for it, and the Claude reviewer reported. A fix to the
+// PR's description alone doesn't count: the next review couldn't read it before
+// the hand-over writes it.
 func (r AutomatedReview) Clean() bool { return !r.fixedMustOrShouldFix() && r.ClaudeReported() }
 
 // fixedMustOrShouldFix: the worker fixed a finding held at must fix or should
-// fix for the review.
+// fix for the review, in a commit.
 func (r AutomatedReview) fixedMustOrShouldFix() bool {
-	return slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Outcome.Kind == OutcomeFixed && f.mustOrShouldFix() })
+	return slices.ContainsFunc(r.Findings, func(f Finding) bool {
+		return f.Outcome.Kind == OutcomeFixed && !f.Outcome.InDescription && f.mustOrShouldFix()
+	})
 }
 
 // AwaitingUser counts the review's findings left for the user that the user
@@ -327,7 +337,7 @@ type Outcome string
 const (
 	OutcomeFixed       Outcome = "fixed"             // fixed in <sha>
 	OutcomeProposal    Outcome = "proposal"          // proposal <file>
-	OutcomeRecorded    Outcome = "recorded"          // a nitpick outside the PR's lines
+	OutcomeRecorded    Outcome = "recorded"          // a nitpick about a commit message or the history
 	OutcomeWithdrawn   Outcome = "withdrawn"         // withdrawn in round <n>
 	OutcomeNotADefect  Outcome = "not a defect"      // not a defect: <evidence>
 	OutcomeLeftForUser Outcome = "left for the user" // left for the user[: <reason>]

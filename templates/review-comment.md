@@ -4,13 +4,14 @@
      section that would be empty. One line per finding: a reader should take it in at a glance.
      It's for the user's collaborators too, so it never mentions the ledger, tasks, proposals or
      agents. Each finding is listed by its outcome. One whose outcome is "withdrawn in round <n>"
-     isn't listed. A finding repeated in this pass is one line, from the latest outcome that settled
-     it: a repeat that was withdrawn, or is still open from a review of this pass, settled nothing.
-     A fix-later finding fixed in the PR goes under "Fixed", like any other, and
-     one whose fix is too big for this PR goes under "Left for you";
-     "Left for later" holds only work outside the lines this PR changed. A finding left for the
-     user because it already failed at the fork point goes under "Already on <base branch>", not
-     "Left for you".
+     or "recorded" isn't listed. A finding repeated in this pass is one line, from the latest
+     outcome that settled it: a repeat that was withdrawn, or is still open from a review of this
+     pass, settled nothing.
+     A fixed finding goes under "Fixed", whatever its severity and wherever its code is. One whose
+     outcome is "proposal …" was left for later, and its line says why its fix is large, as the
+     outcome does: under "Already on <base branch>" when its severity is pre-existing, and under
+     "Left for later" otherwise. Old instances a fixed finding's outcome also proposes aren't
+     listed.
 
      crew's passSummary (cmd/crew/pass_summary.go) makes the same summary from the same records,
      though nothing calls it yet: change it with these rules.
@@ -41,7 +42,7 @@
      - some of each: "Reviews 1 and 3 read the whole PR, and the others only the commits since the
        last finished review." (name the reviews that read the whole PR)
      The line after that says how the last review ended. When more than one fits, the first wins:
-     - clean, with fix-later or nitpick fixes made for it: "The last came back clean; the <n> small
+     - clean, with fix-later or nitpick fixes committed for it: "The last came back clean; the <n> small
        improvements made after it haven't been reviewed again." ("It came back clean; …" after a
        single review; "the small improvement made after it hasn't …" for one)
      - clean: "The last came back clean." ("It came back clean." after a single review)
@@ -60,16 +61,16 @@
 - <only after "Proposed instead:", one line per smaller PR: what it would cover>
 
 **Fixed**
-- [<severity>] <what was wrong, in a line> (<short sha>)
+- [<severity>] <what was wrong, in a line> (<short sha>, or "PR description")
 
 **Set aside**
 - <the finding, in a line> — <one reviewer raised it, the other refuted it, and the evidence sided with the refuter, in a few words>
 
 **Left for later**
-- <what could be better, in a line>
+- <what could be better, in a line> — <why its fix is large, in a few words>
 
 **Already on <base branch>**
-- [<severity>] <the finding, in a line> — <the size of its fix, in a few words>
+- [<severity>] <the finding, in a line> — <why its fix is large, in a few words>
 
 **Left for you**
 - <the finding, in a line> — <why it's left: disputed, with the evidence in a few words / couldn't be settled / its fix would break an acceptance criterion or a project rule, or go out of scope, and which / only a deploy window would close it, and what that costs in a few words / too big a fix for this PR, and its size in a few words / reviews disagreed about it / still open from an earlier review>

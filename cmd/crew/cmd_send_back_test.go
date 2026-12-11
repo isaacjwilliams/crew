@@ -186,8 +186,8 @@ func takeInsHistory(t *testing.T) *roundsHistory {
 		{"A 404 is retried", SeverityShouldFix, true, "left for the user: pre-existing, a few lines in the client; proposal 2026-12-10-404.md"},
 	} {
 		finding := add(t, h.task, Record{Payload: &Finding{Review: review.ID, Number: i + 1, Title: f.title, Severity: f.severity, PreExisting: f.preExisting}})
-		o := FindingOutcome{Finding: finding.ID, Text: f.outcome}
-		o.Kind, o.StillOpenFrom = outcomeKind(f.outcome)
+		o := readOutcomeWords(f.outcome)
+		o.Finding = finding.ID
 		add(t, h.task, Record{Payload: &o})
 		findings = append(findings, finding.ID)
 	}
