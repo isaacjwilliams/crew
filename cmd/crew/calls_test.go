@@ -331,13 +331,13 @@ func signalAndWait(sig syscall.Signal) {
 func TestEndEndsTheCallsInFlight(t *testing.T) {
 	f := newInFlight()
 	pidsFile := filepath.Join(t.TempDir(), "pids")
-	call := exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile)
-	call.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := f.start(call); err != nil {
+	cmd := exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := f.start(&call{cmd: cmd}); err != nil {
 		t.Fatal(err)
 	}
-	// Reap the call as runWithin does: till then, its group outlives it.
-	go call.Wait()
+	// Reap the call as wait does: till then, its group outlives it.
+	go cmd.Wait()
 	pids := waitForPids(t, pidsFile) // the call, and the sleep it started
 	t.Cleanup(func() {
 		for _, pid := range pids {
