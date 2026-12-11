@@ -43,7 +43,8 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 		if said, err := combinedOutputWithin(exec.Command("git", append([]string{"-C", p.Repo()}, args...)...), gitLimit); err != nil {
 			why := strings.TrimSpace(string(said))
 			if errors.As(err, new(timedOut)) {
-				why = err.Error() // what its hooks said so far is no reason
+				// The hooks' output, cut off by the stop, would mislead.
+				why = err.Error()
 			}
 			return fail("git couldn't create the worktree: %s", why)
 		}

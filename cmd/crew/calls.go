@@ -139,13 +139,13 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 		return err
 	}
 	err = calls.start(cmd)
-	out.started()
+	out.closeWriteEnds()
 	if err != nil {
 		out.wait()
 		return err
 	}
-	// Whichever comes first, cmd's exit or its limit, decides the call: a stop
-	// never begins once cmd has exited.
+	// Whichever comes first, cmd's exit or its limit, claims decided, and
+	// decides the call: a stop never begins once cmd has exited.
 	var decided atomic.Bool
 	stopping := make(chan struct{})
 	timer := time.AfterFunc(time.Duration(l), func() {
@@ -156,11 +156,14 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 	})
 	err = cmd.Wait()
 	exitedFirst := decided.CompareAndSwap(false, true)
+	// When the timer has fired, wait for its stop to finish, so none outlives
+	// the call.
 	if !timer.Stop() {
-		<-stopping // no stop outlives its call
+		<-stopping
 	}
 	out.wait()
 	calls.done(cmd)
+	// The limit claimed the call first, and cmd ended from its stop.
 	if !exitedFirst && err != nil {
 		return stopped(cmd.Args, l)
 	}
@@ -169,7 +172,9 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 
 // endGroup ends the process group pgid, a call's: TERM, then KILL if anything
 // is still in it after stopGrace. No process takes a group's number while any
-// process is in it, so the signals reach only what the call started.
+// process is in it, so the signals reach only what the call started. A group
+// can't be waited on, so endGroup checks every 50ms whether any process is
+// left in it (signal 0 sends nothing, and fails once the group is empty).
 func endGroup(pgid int) {
 	syscall.Kill(-pgid, syscall.SIGTERM)
 	deadline := time.Now().Add(stopGrace)
@@ -201,13 +206,18 @@ var calls = func() *inFlight {
 	return f
 }()
 
+// signalTaken is how long end gives the signal it sends crew to end it. The
+// signal can reach another of crew's threads after Kill returns; a second is
+// long past that, and short beside a person waiting on Ctrl-C.
+const signalTaken = time.Second
+
 // endingSignals are the signals a person or the system sends to end crew. crew
 // catches each, unless it was started ignoring it (under nohup, say): then it
 // goes on ignoring it.
 var endingSignals = []os.Signal{syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM}
 
-// start starts cmd as a call in flight. While a signal ends the calls, none
-// starts.
+// start starts cmd as a call in flight. While a signal ends the calls, it
+// waits, so that no call starts that the signal would miss.
 func (f *inFlight) start(cmd *exec.Cmd) error {
 	f.catch.Do(f.catchSignals)
 	f.mu.Lock()
@@ -250,11 +260,15 @@ func (f *inFlight) notify() {
 	}
 }
 
-// end ends the calls in flight, then sends crew sig again with nothing of
-// crew's catching it, so crew dies of it as it would have. Only something else
-// that catches sig too, as crew status's live view and crew host up do, keeps
-// crew running: then the calls it ended fail as any call can, and new calls
-// start again.
+// end, for a signal crew caught:
+//  1. ends the calls in flight, holding back new calls and the callers of the
+//     ended ones (start, done);
+//  2. stops catching the signals and sends crew sig again, so Go takes it as
+//     it does a signal nothing catches: crew dies of it, as it would have;
+//  3. if crew is still running after a while, something else catches sig too,
+//     as crew status's live view and crew host up do. Then end catches the
+//     signals again and lets calls go on: the ones it ended fail as any call
+//     can, and new ones start.
 func (f *inFlight) end(sig syscall.Signal) {
 	f.mu.Lock()
 	f.ending = true
@@ -268,8 +282,7 @@ func (f *inFlight) end(sig syscall.Signal) {
 
 	signal.Stop(f.caught)
 	syscall.Kill(os.Getpid(), sig)
-	// Another of crew's threads can take the signal after Kill returns.
-	time.Sleep(time.Second)
+	time.Sleep(signalTaken)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.notify()
@@ -281,8 +294,8 @@ func (f *inFlight) end(sig syscall.Signal) {
 // its own. exec's Wait waits for the output it copies, which something the
 // call started can hold open long after the call has exited.
 type output struct {
-	ends, reads []*os.File
-	copied      sync.WaitGroup
+	writeEnds, readEnds []*os.File
+	copied              sync.WaitGroup
 }
 
 // copyOutput gives cmd's stdout and stderr a pipe each, or one pipe when both
@@ -295,7 +308,7 @@ func copyOutput(cmd *exec.Cmd) (*output, error) {
 		stderr, err = o.pipe(cmd.Stderr)
 	}
 	if err != nil {
-		o.started()
+		o.closeWriteEnds()
 		o.wait()
 		return nil, err
 	}
@@ -311,15 +324,16 @@ func (o *output) pipe(w io.Writer) (io.Writer, error) {
 	if err != nil {
 		return nil, err
 	}
-	o.ends, o.reads = append(o.ends, end), append(o.reads, r)
+	o.writeEnds, o.readEnds = append(o.writeEnds, end), append(o.readEnds, r)
 	o.copied.Go(func() { io.Copy(w, r) })
 	return end, nil
 }
 
-// started closes crew's copies of the ends the call writes to, once it has
-// its own.
-func (o *output) started() {
-	for _, end := range o.ends {
+// closeWriteEnds closes crew's copies of the ends the call writes to, once it
+// has its own, so a read ends when the call and what it started have closed
+// theirs.
+func (o *output) closeWriteEnds() {
+	for _, end := range o.writeEnds {
 		end.Close()
 	}
 }
@@ -333,10 +347,10 @@ func (o *output) wait() {
 	case <-copied:
 	case <-time.After(stopGrace):
 	}
-	for _, r := range o.reads {
+	for _, r := range o.readEnds {
 		r.Close()
 	}
-	<-copied
+	<-copied // a closed read end ends its copy at once
 }
 
 // outputWithin is cmd's stdout, as exec.Cmd.Output gives it, run with limit l.
