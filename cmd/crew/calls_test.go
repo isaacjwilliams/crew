@@ -259,7 +259,7 @@ func liveViewWithACall(pidsFile string) {
 func TestTheLiveViewKeepsCtrlCAndTERMFromCrew(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
-			crewCatches := catchOnEndingChannels(t, sig)[sig]
+			crewCatches := catchOnItsEndingChannel(t, sig)
 			keys, typed := io.Pipe()
 			t.Cleanup(func() { keys.Close(); typed.Close() })
 			hang := make(chan struct{})
@@ -290,7 +290,7 @@ func TestTheLiveViewKeepsCtrlCAndTERMFromCrew(t *testing.T) {
 // A signal that comes while it's lent never reaches crew's handler, even once
 // it's given back, and one that comes after giveBack does.
 func TestALentSignalReachesCrewOnlyOnceGivenBack(t *testing.T) {
-	crewCatches := catchOnEndingChannels(t, syscall.SIGHUP)[syscall.SIGHUP]
+	crewCatches := catchOnItsEndingChannel(t, syscall.SIGHUP)
 	giveBack := lendSignals(syscall.SIGHUP)
 
 	signalAndWait(syscall.SIGHUP)
@@ -304,22 +304,17 @@ func TestALentSignalReachesCrewOnlyOnceGivenBack(t *testing.T) {
 	}
 }
 
-// catchOnEndingChannels has crew catch sigs on their ending channels, as
-// endOnSignals does, but with nothing reading them, so a test can see which
-// signals reached crew's handler.
-func catchOnEndingChannels(t *testing.T, sigs ...os.Signal) map[os.Signal]chan os.Signal {
+// catchOnItsEndingChannel has crew catch sig on its ending channel, as
+// endOnSignals does, but with nothing reading it, so a test can see whether sig
+// reached crew's handler.
+func catchOnItsEndingChannel(t *testing.T, sig os.Signal) chan os.Signal {
 	t.Helper()
 	saved := ending
-	ending = map[os.Signal]chan os.Signal{}
-	for _, sig := range sigs {
-		ending[sig] = make(chan os.Signal, 1)
-		signal.Notify(ending[sig], sig)
-	}
-	caught := ending
+	caught := make(chan os.Signal, 1)
+	ending = map[os.Signal]chan os.Signal{sig: caught}
+	signal.Notify(caught, sig)
 	t.Cleanup(func() {
-		for _, c := range caught {
-			signal.Stop(c)
-		}
+		signal.Stop(caught)
 		ending = saved
 	})
 	return caught
