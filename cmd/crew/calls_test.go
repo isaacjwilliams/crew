@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -197,8 +196,6 @@ func callUntilEnded(pidsFile string) {
 
 // Ctrl-C and TERM are the live view's while it runs: either quits it, and crew
 // exits as after any command, ending the view's calls in flight on the way.
-// crew exits only once the test has seen the view quit, so a signal that went
-// to crew's own handler too has had its time to end crew first.
 func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
@@ -207,14 +204,6 @@ func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
 			crew.Env = append(os.Environ(), "CREW_TEST_LIVE_VIEW_CALL="+pidsFile)
 			var stderr strings.Builder
 			crew.Stderr = &stderr
-			goOn, err := crew.StdinPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			said, err := crew.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
 			if err := crew.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -226,9 +215,6 @@ func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
 			})
 
 			crew.Process.Signal(sig)
-			if quit, _ := bufio.NewReader(said).ReadString('\n'); quit == "the view quit\n" {
-				goOn.Close()
-			}
 			crew.Wait()
 
 			if status := crew.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() {
@@ -247,8 +233,7 @@ func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
 // TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls runs it as crew: with
 // crew's handler on, as main has it, it runs the live view, whose ledger pull
 // is a call that runs until something ends it, and writes its pid and its
-// sleep's to pidsFile. Once the view has quit, it says so, and exits as main
-// does when its stdin closes.
+// sleep's to pidsFile. Then it exits as main does.
 func liveViewWithACall(pidsFile string) {
 	endOnSignals()
 	hang := make(chan struct{})
@@ -266,51 +251,88 @@ func liveViewWithACall(pidsFile string) {
 	if err != nil && !errors.Is(err, tea.ErrInterrupted) {
 		fmt.Fprintln(os.Stderr, err)
 	}
-	fmt.Println("the view quit")
-	io.Copy(io.Discard, os.Stdin)
 	exit(0)
 }
 
-// A signal that comes while it's lent doesn't end crew, even once it's given
-// back, and one that comes after does. Go handles the lent signal before
-// giveBack, as it does when what crew lent it to quits of it.
-func TestALentSignalEndsCrewOnlyOnceGivenBack(t *testing.T) {
-	crew := exec.Command(os.Args[0])
-	crew.Env = append(os.Environ(), "CREW_TEST_LEND=1")
-	said, err := crew.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := crew.Start(); err != nil {
-		t.Fatal(err)
-	}
-	stuck := time.AfterFunc(time.Minute, func() { crew.Process.Kill() })
-	defer stuck.Stop()
+// While the live view runs, Ctrl-C and TERM are bubbletea's, which quits the
+// view on them: neither reaches crew's handler.
+func TestTheLiveViewKeepsCtrlCAndTERMFromCrew(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			crewCatches := catchOnEndingChannels(t, sig)[sig]
+			keys, typed := io.Pipe()
+			t.Cleanup(func() { keys.Close(); typed.Close() })
+			hang := make(chan struct{})
+			t.Cleanup(func() { close(hang) })
+			reached := make(chan int, 1)
+			feed := statusFeed{
+				pullLedger: func() {
+					signalAndWait(sig)
+					reached <- len(crewCatches)
+					io.WriteString(typed, "q") // the view quits on sig, or on this
+				},
+				listWorkers:  func() *workerList { <-hang; return nil },
+				readBranches: func() branchReads { <-hang; return nil },
+				readPRs:      func() prReads { <-hang; return nil },
+				readTick:     func() (tickTimer, error) { <-hang; return tickTimer{}, nil },
+				build:        func(statusReads) (statusReport, error) { <-hang; return statusReport{}, nil },
+			}
 
-	if given, _ := bufio.NewReader(said).ReadString('\n'); given == "given back\n" {
-		crew.Process.Signal(syscall.SIGINT)
-	}
-	err = crew.Wait()
+			watchStatus(feed, tea.WithInput(keys), tea.WithOutput(io.Discard), tea.WithWindowSize(160, 40))
 
-	if status := crew.ProcessState.Sys().(syscall.WaitStatus); !status.Signaled() || status.Signal() != syscall.SIGINT {
-		t.Errorf("crew ended with %v, want it to die of the interrupt sent after giveBack", err)
+			if <-reached != 0 {
+				t.Errorf("crew's handler got the %s sent while the live view ran", sig)
+			}
+		})
 	}
 }
 
-// lendAndGiveBack is what this binary does when
-// TestALentSignalEndsCrewOnlyOnceGivenBack runs it as crew: with crew's
-// handler on, it lends a hangup and Ctrl-C, sends itself a hangup and waits
-// until Go has handled it, then gives them back, says so, and waits.
-func lendAndGiveBack() {
-	endOnSignals()
-	giveBack := lendSignals(syscall.SIGHUP, syscall.SIGINT)
-	handled := make(chan os.Signal, 1)
-	signal.Notify(handled, syscall.SIGHUP)
-	syscall.Kill(os.Getpid(), syscall.SIGHUP)
-	<-handled
+// A signal that comes while it's lent never reaches crew's handler, even once
+// it's given back, and one that comes after giveBack does.
+func TestALentSignalReachesCrewOnlyOnceGivenBack(t *testing.T) {
+	crewCatches := catchOnEndingChannels(t, syscall.SIGHUP)[syscall.SIGHUP]
+	giveBack := lendSignals(syscall.SIGHUP)
+
+	signalAndWait(syscall.SIGHUP)
 	giveBack()
-	fmt.Println("given back")
-	time.Sleep(time.Hour)
+	if len(crewCatches) != 0 {
+		t.Fatal("crew's handler got a hangup that came while it was lent")
+	}
+	signalAndWait(syscall.SIGHUP)
+	if len(crewCatches) != 1 {
+		t.Error("crew's handler didn't get a hangup that came after giveBack")
+	}
+}
+
+// catchOnEndingChannels has crew catch sigs on their ending channels, as
+// endOnSignals does, but with nothing reading them, so a test can see which
+// signals reached crew's handler.
+func catchOnEndingChannels(t *testing.T, sigs ...os.Signal) map[os.Signal]chan os.Signal {
+	t.Helper()
+	saved := ending
+	ending = map[os.Signal]chan os.Signal{}
+	for _, sig := range sigs {
+		ending[sig] = make(chan os.Signal, 1)
+		signal.Notify(ending[sig], sig)
+	}
+	caught := ending
+	t.Cleanup(func() {
+		for _, c := range caught {
+			signal.Stop(c)
+		}
+		ending = saved
+	})
+	return caught
+}
+
+// signalAndWait sends this process sig, and returns once Go has handed it to
+// every channel that catches it: signal.Stop returns only then.
+func signalAndWait(sig syscall.Signal) {
+	handled := make(chan os.Signal, 1)
+	signal.Notify(handled, sig)
+	syscall.Kill(os.Getpid(), sig)
+	<-handled
+	signal.Stop(handled)
 }
 
 func TestEndEndsTheCallsInFlight(t *testing.T) {
