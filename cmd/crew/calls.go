@@ -308,11 +308,11 @@ func (f *inFlight) end(sig syscall.Signal) {
 	f.changed.Broadcast()
 }
 
-// endAll ends the calls in flight, for crew on its way out, and waits for
-// every end under way, a signal's included. A call still running when crew
+// endAll ends the calls in flight, for crew on its way out, and holds back
+// every call after them, and the callers of the ended ones, for good. It waits
+// for every end under way, a signal's included. A call still running when crew
 // exits would run on with no limit: one started by a job of crew status's live
-// view, say, which doesn't wait for its jobs. endAll holds back every call
-// after them, and the callers of the ended ones, for good.
+// view, say, which doesn't wait for its jobs.
 func (f *inFlight) endAll() {
 	f.mu.Lock()
 	f.exiting = true
