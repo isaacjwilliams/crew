@@ -134,10 +134,7 @@ func (t tools) runCodex(argv []string, home reviewCodexHome, root, prompt, event
 	// Codex isn't part of the Claude Code session that runs crew: a claude that
 	// Codex ran would otherwise take itself for a nested session and refuse.
 	cmd.Env = home.environ("CLAUDECODE")
-	// Once Codex has exited, don't wait long for a process it started that still
-	// holds its output open.
-	cmd.WaitDelay = 5 * time.Second
-	proc, err := t.start(cmd)
+	proc, err := t.start(cmd, codexLimit)
 	if err != nil {
 		return 0, false, fail("can't run codex: %v", err)
 	}
@@ -206,12 +203,15 @@ func codexTokens(events string) tokenUsage {
 type exitCoder interface{ ExitCode() int }
 
 // exitStatus is the status a finished command exited with, given what Wait
-// returned: 1 for one ended by a signal, which has no status of its own.
+// returned: 1 for one ended by a signal, which has no status of its own, at its
+// limit or not.
 func exitStatus(err error) (int, error) {
 	var exit exitCoder
 	switch {
-	case err == nil || errors.Is(err, exec.ErrWaitDelay):
+	case err == nil:
 		return 0, nil
+	case errors.As(err, new(timedOut)):
+		return 1, nil
 	case !errors.As(err, &exit):
 		return 0, err
 	case exit.ExitCode() < 0:
@@ -246,7 +246,7 @@ func (t tools) codexSignedIn() bool {
 	defer home.remove()
 	cmd := exec.Command("codex", "login", "status")
 	cmd.Env = home.environ()
-	return t.run(cmd) == nil
+	return t.run(cmd, askLimit) == nil
 }
 
 // reviewCodexHome is the Codex home a review runs in: the user's own with no

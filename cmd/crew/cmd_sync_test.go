@@ -165,6 +165,26 @@ func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 	}
 }
 
+// A gh that never answers is stopped at its limit, and sync goes on as when gh
+// fails, saying which call it stopped.
+func TestSyncStopsAGitHubReadThatNeverAnswers(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "status: pr-open", "pr: "+testPR)
+	shorten(t, &ghLimit, 50*time.Millisecond)
+	f.fakes.hang("gh", "pr", "view")
+	began := time.Now()
+	out := f.sync(t)
+	finishedNear(t, time.Since(began), ghLimit)
+	for _, want := range []string{"crew: stopped 'gh pr view " + testPR, "it ran past its 50ms limit\n", "001-task: couldn't read " + testPR} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sync said %q, want %q", out, want)
+		}
+	}
+	if task.Status() != PROpen || task.Get("pr_state") != "" {
+		t.Errorf("the task is %s with its PR %q, want pr-open and nothing recorded", task.Status(), task.Get("pr_state"))
+	}
+}
+
 // A child stacked on the task needs a restack once the task's branch moves on
 // origin. Sync says so, and leaves the child's branch and base_sha as they are.
 func TestSyncReportsAStackedChildWhoseParentMoved(t *testing.T) {

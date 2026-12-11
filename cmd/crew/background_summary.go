@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 )
 
 // summaryCommandLimit is how many characters of a command the summary call
@@ -27,10 +26,7 @@ func (c *Crew) commandSummary(ctx context.Context, command string) string {
 	cmd := c.claudeContext(ctx, "-p", "--model", "haiku", "--safe-mode", "--tools", "", "--disallowedTools", "mcp__*",
 		"--strict-mcp-config", "--no-session-persistence", summaryPrompt(command))
 	cmd.Dir = os.TempDir()
-	// Once the call is stopped, its output is waited for only briefly, in
-	// case something it started still holds it open.
-	cmd.WaitDelay = time.Second
-	out, err := c.tools.output(cmd)
+	out, err := c.tools.output(cmd, summaryLimit)
 	if err != nil {
 		return ""
 	}

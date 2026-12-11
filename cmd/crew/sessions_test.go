@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -653,6 +654,80 @@ func TestRelaunchStartsNothingWhileClaudeCantListTheSessions(t *testing.T) {
 				f.sessionsLeftAlone(t)
 			})
 		}
+	}
+}
+
+// A claude --bg that never returns is stopped at its limit, alone, so the
+// daemon it may have started lives on. It may have started the session too, so
+// relaunch starts no fresh one in its place: one launch in all.
+func TestRelaunchStartsNoOtherSessionAfterALaunchThatNeverReturns(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.workers("done", false)
+	task := f.task(t)
+	f.resumable(t, task)
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := f.launchWorker(p, task.Model(), task.Effort())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shorten(t, &launchLimit, 50*time.Millisecond)
+	f.fakes.hang("claude", "--resume")
+
+	said := watchTerminal(t)
+	began := time.Now()
+	_, err = f.relaunch(start, task.Doc, f.worktree(), "carry on", "start over", false)
+	finishedNear(t, time.Since(began), launchLimit)
+	out := said()
+	want := "claude --bg timed out after 50ms, so it may have started a session that crew couldn't record; look for it in 'claude agents' before starting another, and record it with 'crew set'"
+	if !errors.As(err, new(unrecordedSession)) || err.Error() != want {
+		t.Errorf("relaunch said %v, want %q", err, want)
+	}
+	if !strings.Contains(out, "crew: stopped 'claude --resume w1-session --bg") {
+		t.Errorf("relaunch said\n%s\nwant it to name the launch it stopped", out)
+	}
+	launches := 0
+	for _, cmd := range f.fakes.ran {
+		if strings.Contains(cmd, " --bg ") {
+			launches++
+		}
+	}
+	if launches != 1 {
+		t.Errorf("crew ran claude --bg %d times, want once: %q", launches, f.fakes.ran)
+	}
+	f.fakes.leftWhatTheyStarted(t)
+}
+
+// The calls to the background-session daemon, and a launch, are stopped alone:
+// claude may start the daemon in the call's group, and it must outlive the
+// call. A fresh session in place of an idle one makes each of them: it lists
+// the sessions, stops the idle one, launches, and removes the one it replaced.
+func TestTheDaemonsCallsAreStoppedAlone(t *testing.T) {
+	for _, call := range [][]string{{"claude", "agents"}, {"claude", "stop"}, {"claude", "--name"}, {"claude", "rm"}} {
+		t.Run(strings.Join(call, " "), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "idle", SessionID: "w1-session", Open: true}}
+			task := f.task(t)
+			f.resumable(t, task)
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			start, err := f.launchWorker(p, task.Model(), task.Effort())
+			if err != nil {
+				t.Fatal(err)
+			}
+			shorten(t, &daemonLimit, 50*time.Millisecond)
+			shorten(t, &launchLimit, 50*time.Millisecond)
+			f.fakes.hang(call...)
+
+			runInProcess(f.Crew, func(op *Crew) (launch, error) {
+				return op.relaunch(start, task.Doc, f.worktree(), "carry on", "start over", true)
+			})
+			f.fakes.leftWhatTheyStarted(t)
+		})
 	}
 }
 

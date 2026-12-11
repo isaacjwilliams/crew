@@ -42,6 +42,36 @@ type limit struct {
 	stopAlone bool
 }
 
+// The limits of crew's calls to claude, gh, wt and codex, by what each does.
+// A call with no limit has the terminal, for a person to answer
+// (tools.runAtTerminal, tools.execClaude).
+var (
+	// claude agents, stop and rm, which ask the background-session daemon.
+	// claude starts the daemon when it isn't running, in the call's group, so
+	// these and a launch are stopped alone.
+	daemonLimit = limit{after: 30 * time.Second, stopAlone: true}
+	// claude --bg, which starts a session, and the daemon if it isn't running.
+	launchLimit = limit{after: time.Minute, stopAlone: true}
+	// A headless claude -p that does a whole job: the gardener's, an eval's.
+	sessionLimit = limit{after: time.Hour}
+	// A few words from Haiku on what a command does, for crew status.
+	summaryLimit = limit{after: 30 * time.Second}
+	// gh: one request, or a few.
+	ghLimit = limit{after: time.Minute}
+	// gh api --paginate: a request a page, on a PR with hundreds of comments.
+	ghPagesLimit = limit{after: 5 * time.Minute}
+	// gh pr view --web, which opens a PR in the browser. It may start the
+	// browser, in the call's group.
+	browseLimit = limit{after: 30 * time.Second, stopAlone: true}
+	// Worktrunk making or removing a worktree, with the repo's hooks.
+	wtLimit = limit{after: 15 * time.Minute}
+	// A Codex review. It's also stopped when it goes quiet (codexStallLimit).
+	codexLimit = limit{after: time.Hour}
+	// A question a tool answers from what it has: its version, whether it's
+	// signed in.
+	askLimit = limit{after: 30 * time.Second}
+)
+
 // git's limits, by what the call does (gitLimitOf).
 var (
 	// git clone, a repo in full.

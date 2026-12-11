@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -284,14 +285,96 @@ type fakes struct {
 	// the fakes unlocked: a test can hold a command there, as a slow network
 	// would, while crew and other commands go on.
 	onRun func(args []string)
+	// hung is the commands that never answer, each by the words it begins
+	// with (hang).
+	hung [][]string
+	// standIns is the file where each hung command's stand-in writes its pid
+	// and its sleep's, a line each (standIn).
+	standIns string
+}
+
+// hang has the commands that begin with words never answer from now on, a
+// -C and its directory aside: crew waits out each one's limit, then stops it.
+func (f *fakes) hang(words ...string) {
+	f.change(func() { f.hung = append(f.hung, words) })
+}
+
+// record records that crew ran cmd, and says whether cmd hangs. f.mu is held.
+func (f *fakes) record(cmd *exec.Cmd) (hangs bool) {
+	f.ran = append(f.ran, strings.Join(cmd.Args, " "))
+	return slices.ContainsFunc(f.hung, func(words []string) bool {
+		var args []string // cmd's, a -C and its directory aside
+		for i := 0; i < len(cmd.Args); i++ {
+			if cmd.Args[i] == "-C" {
+				i++
+				continue
+			}
+			args = append(args, cmd.Args[i])
+		}
+		return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
+	})
+}
+
+// waitOut runs cmd, a command that never answers, through crew's own runner
+// with limit l, as crew runs a real tool, so the runner stops it as it would
+// the tool. A stand-in runs in the tool's place: this binary, under cmd's own
+// name and arguments, which starts a sleep in its group and waits (standIn).
+func (f *fakes) waitOut(cmd *exec.Cmd, l limit) error {
+	cmd.Path, cmd.Err = os.Args[0], nil // Err: the tool isn't installed
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "CREW_TEST_STAND_IN="+f.standIns, "CREW_TEST_SLEEP="+sleepPath)
+	return runWithin(cmd, l)
+}
+
+// leftWhatTheyStarted fails t unless crew ran a hung command, and each one has
+// ended while the sleep its stand-in started runs on.
+func (f *fakes) leftWhatTheyStarted(t *testing.T) {
+	t.Helper()
+	standIns := f.standInPids()
+	if len(standIns) == 0 {
+		t.Error("crew ran no hung command")
+	}
+	for _, pids := range standIns {
+		t.Logf("once crew stopped the call:\n%s", psOf(pids))
+		leftAlone(t, pids)
+	}
+}
+
+// standInPids is the pid of each hung command's stand-in, with its sleep's.
+func (f *fakes) standInPids() [][]int {
+	b, _ := os.ReadFile(f.standIns)
+	var standIns [][]int
+	for _, line := range splitLines(string(b)) {
+		pids := make([]int, 2)
+		fmt.Sscan(line, &pids[0], &pids[1])
+		standIns = append(standIns, pids)
+	}
+	return standIns
+}
+
+// finishedNear fails t unless a command that waited out limit l took no more
+// than a few seconds past it: not the limit crew sets outside the test.
+func finishedNear(t *testing.T, took time.Duration, l limit) {
+	t.Helper()
+	t.Logf("finished %s after it began, with a %s limit", took.Round(time.Millisecond), l)
+	if took > l.after+5*time.Second {
+		t.Errorf("it took %s, long past its %s limit", took, l)
+	}
 }
 
 // newFakes are fakes that fail t, once it ends, if crew ran a command line
 // none of them knows.
 func newFakes(t *testing.T) *fakes {
 	t.Helper()
-	f := &fakes{}
+	f := &fakes{standIns: filepath.Join(t.TempDir(), "stand-ins")}
 	t.Cleanup(func() {
+		for _, pids := range f.standInPids() {
+			for _, pid := range pids {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
 		for _, m := range f.misses {
 			t.Errorf("no fake answers %s", m)
 		}
@@ -299,7 +382,7 @@ func newFakes(t *testing.T) *fakes {
 	return f
 }
 
-func (f *fakes) run(cmd *exec.Cmd) error {
+func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	f.mu.Lock()
 	onRun := f.onRun
 	f.mu.Unlock()
@@ -308,7 +391,12 @@ func (f *fakes) run(cmd *exec.Cmd) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.ran = append(f.ran, strings.Join(cmd.Args, " "))
+	if f.record(cmd) {
+		// Unlocked while it waits, so other commands answer meanwhile.
+		f.mu.Unlock()
+		defer f.mu.Lock()
+		return f.waitOut(cmd, l)
+	}
 	stdout, stderr := writerOr(cmd.Stdout), writerOr(cmd.Stderr)
 	var known bool
 	var err error
@@ -888,10 +976,10 @@ func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
 	return r, nil
 }
 
-func (f *fakes) start(cmd *exec.Cmd) (running, error) {
+func (f *fakes) start(cmd *exec.Cmd, l limit) (running, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.ran = append(f.ran, strings.Join(cmd.Args, " "))
+	f.record(cmd)
 	if cmd.Args[0] == "codex" && len(cmd.Args) > 1 && cmd.Args[1] == "exec" {
 		return f.codex.start(cmd)
 	}

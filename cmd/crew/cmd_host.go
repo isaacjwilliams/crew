@@ -115,7 +115,7 @@ func (c *Crew) trustWorkRoot() {
 	// they're claude's: crew lends them, so they end only claude, as git does around
 	// an editor. Ignoring them instead would make claude ignore them too.
 	defer lendSignals(os.Interrupt, syscall.SIGHUP)()
-	c.tools.run(cmd)
+	c.tools.runAtTerminal(cmd)
 }
 
 // runSelf runs another crew command in a process of its own, with its output to w.
@@ -310,7 +310,7 @@ func cmdSetup(c *Crew, args []string) error {
 	gitOK(c.Home, "remote", "set-url", "--push", "upstream", "DISABLED")
 	create := exec.Command("gh", "repo", "create", login+"/"+name, "--private", "--source", ".", "--remote", "origin")
 	create.Dir, create.Stderr = c.Home, os.Stderr
-	if c.tools.run(create) != nil {
+	if c.tools.run(create, ghLimit) != nil {
 		gitOK(c.Home, "remote", "rename", "upstream", "origin")
 		gitOK(c.Home, "config", "--unset", "remote.origin.pushurl")
 		return fail("couldn't create %s/%s; if you have a repo by that name, pick another with crew setup --name NAME", login, name)

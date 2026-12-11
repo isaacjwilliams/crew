@@ -102,22 +102,28 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 
 // browsePR opens a PR in the browser with gh.
 func (c *Crew) browsePR(url string) error {
-	return runOffScreen(c.tools, exec.Command("gh", "pr", "view", url, "--web"))
+	return runOffScreen(c.tools, exec.Command("gh", "pr", "view", url, "--web"), browseLimit)
 }
 
-// runOffScreen runs cmd with nothing it writes reaching the terminal, which the
-// live view draws on. When cmd fails, what it wrote on stderr says why. gh may
-// start a browser that keeps gh's output open after gh ends, so runOffScreen
-// waits for the output only a second after cmd ends.
-func runOffScreen(t tools, cmd *exec.Cmd) error {
-	var stderr strings.Builder
-	cmd.Stdout, cmd.Stderr = nil, &stderr // nil is /dev/null
-	cmd.WaitDelay = time.Second
-	err := t.run(cmd)
-	if err == nil || errors.Is(err, exec.ErrWaitDelay) { // ErrWaitDelay: cmd succeeded, and something it started still held its output
-		return nil
+// runOffScreen runs cmd with limit l and nothing it writes reaching the
+// terminal, which the live view draws on. When cmd fails, what it wrote on
+// stderr says why; when it's stopped at its limit, timedOut does. Its stderr is
+// a file, which crew doesn't copy: gh may start a browser that keeps it open
+// long after gh ends, and nothing waits for that.
+func runOffScreen(t tools, cmd *exec.Cmd, l limit) error {
+	stderr, err := os.CreateTemp("", "crew-stderr-")
+	if err != nil {
+		return err
 	}
-	return errors.New(cmp.Or(strings.TrimSpace(stderr.String()), err.Error()))
+	defer os.Remove(stderr.Name())
+	defer stderr.Close()
+	cmd.Stdout, cmd.Stderr = nil, stderr // nil is /dev/null
+	err = t.run(cmd, l)
+	if err == nil || errors.As(err, new(timedOut)) {
+		return err
+	}
+	said, _ := os.ReadFile(stderr.Name())
+	return errors.New(cmp.Or(strings.TrimSpace(string(said)), err.Error()))
 }
 
 // watchStatus runs the live view until the user quits, and returns once any
@@ -401,9 +407,13 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.say("couldn't show " + msg.taskID + ": " + pagerFailure(msg.pager, msg.err))
 		}
 	case prOpened:
-		if msg.err != nil {
+		switch {
+		case errors.As(msg.err, new(timedOut)):
+			// gh may have opened the browser before it stopped answering.
+			m.say("gh " + msg.err.Error() + " opening " + msg.taskID + "'s PR, which your browser may show: " + msg.url)
+		case msg.err != nil:
 			m.say("couldn't open " + msg.taskID + "'s PR: " + msg.err.Error())
-		} else {
+		default:
 			m.say("opened " + msg.taskID + "'s PR in your browser: " + msg.url)
 		}
 	case tea.KeyPressMsg:

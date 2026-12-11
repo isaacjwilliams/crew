@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Before crew migrate, crew can't record that a task is working, so dispatch
@@ -30,6 +31,33 @@ func TestDispatchRefusesAChangeItCantRecord(t *testing.T) {
 	}
 	if after := contents(t, task.Doc); after != before {
 		t.Errorf("dispatch changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+}
+
+// A wt that never answers is stopped at its limit, with its hooks, and dispatch
+// fails as when wt does: it starts no worker.
+func TestDispatchStopsAWorktrunkThatNeverAnswers(t *testing.T) {
+	f := newTestCrew(t, "worktrunk")
+	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: ready", "base: main", "branch: "+testBranch)
+	shorten(t, &wtLimit, 50*time.Millisecond)
+	f.fakes.hang("wt", "switch")
+
+	said := watchTerminal(t)
+	began := time.Now()
+	err := cmdDispatch(f.Crew, []string{testTask})
+	finishedNear(t, time.Since(began), wtLimit)
+	out := said()
+	if err == nil || !strings.HasPrefix(err.Error(), "wt couldn't create the worktree") {
+		t.Errorf("dispatch = %v, want it to say wt couldn't create the worktree", err)
+	}
+	if want := "crew: stopped 'wt switch --no-cd --format json"; !strings.Contains(out, want) {
+		t.Errorf("dispatch said\n%s\nwant it to say %q", out, want)
+	}
+	if launches := len(f.fakes.claude.Launches); launches != 0 {
+		t.Errorf("dispatch started %d worker(s), want none", launches)
+	}
+	if task.Status() != Ready {
+		t.Errorf("the task is %s, want it left ready", task.Status())
 	}
 }
 

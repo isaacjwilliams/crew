@@ -684,14 +684,17 @@ func printSession(t tools, cmd *exec.Cmd, out, who string) (string, error) {
 	}
 	var said bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &said, log
-	runErr := t.run(cmd)
+	runErr := t.run(cmd, sessionLimit)
 	log.Close()
 	if err := os.WriteFile(out, said.Bytes(), 0o644); err != nil {
 		return "", err
 	}
 	if runErr != nil {
 		var x exitCoder
-		if errors.As(runErr, &x) {
+		switch {
+		case errors.As(runErr, new(timedOut)):
+			return "", fmt.Errorf("%s %v; see %s", who, runErr, filepath.Base(logf))
+		case errors.As(runErr, &x):
 			return "", fmt.Errorf("%s exited with %d; see %s", who, x.ExitCode(), filepath.Base(logf))
 		}
 		return "", fmt.Errorf("%s didn't start: %v", who, runErr)

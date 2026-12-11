@@ -507,7 +507,7 @@ func TestFollowupWhenClaudeStartsASessionCrewCantRecord(t *testing.T) {
 	task := f.task(t)
 	_, _, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 	var unrecorded unrecordedSession
-	if !errors.As(err, &unrecorded) || unrecorded.output != "backgrounded · not/a/job · stub" {
+	if !errors.As(err, &unrecorded) || !strings.HasSuffix(unrecorded.why, "can't read its job ID from this output; find it in 'claude agents' and record it with 'crew set':\nbackgrounded · not/a/job · stub") {
 		t.Errorf("followup said %v, want that claude started a session crew couldn't record", err)
 	}
 	if task.WorkerJob() != "w1" {

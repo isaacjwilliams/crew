@@ -31,7 +31,7 @@ func TestToolsKillStopsAStartedCommand(t *testing.T) {
 	defer held.Close()
 	cmd := exec.Command("git", "cat-file", "--batch") // reads stdin until it closes
 	cmd.Stdin = stdin
-	proc, err := tools{}.start(cmd)
+	proc, err := tools{}.start(cmd, limit{after: time.Minute})
 	stdin.Close()
 	if err != nil {
 		t.Fatal(err)

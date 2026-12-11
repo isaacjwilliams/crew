@@ -62,7 +62,7 @@ func cmdDoctor(c *Crew, args []string) error {
 	if v, ok := c.tools.version("claude"); ok {
 		d.check(fmt.Sprintf("claude %s >= %s", v, minClaude), versionAtLeast(v, minClaude), "run 'claude update'")
 	}
-	d.check("gh authenticated", c.tools.run(exec.Command("gh", "auth", "status")) == nil, "run 'gh auth login'")
+	d.check("gh authenticated", c.tools.run(exec.Command("gh", "auth", "status"), ghLimit) == nil, "run 'gh auth login'")
 	d.check(fmt.Sprintf("crew's binary is version %s, as VERSION says", version), version == c.crewVersion(), "run crew install, or remove bin/release/ so bin/crew fetches the right one")
 	fmt.Println("Agents")
 	// The agents this home ships, found as crew install finds them.

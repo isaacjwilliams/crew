@@ -628,10 +628,17 @@ func processesNaming(t *testing.T, word string, n int) []int {
 
 // processRuns: pid is a process that hasn't exited.
 func processRuns(pid int) bool {
-	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	out, err := exec.Command(psPath, "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 	stat := strings.TrimSpace(string(out))
 	return err == nil && stat != "" && !strings.HasPrefix(stat, "Z")
 }
+
+// Where ps and sleep are, found on the PATH go test ran with: a test's crew
+// may run with a PATH of its own (onlyOnPath).
+var (
+	psPath, _    = exec.LookPath("ps")
+	sleepPath, _ = exec.LookPath("sleep")
+)
 
 // psOf is ps's listing of pids, for a test's log.
 func psOf(pids []int) string {
@@ -639,7 +646,7 @@ func psOf(pids []int) string {
 	for i, pid := range pids {
 		list[i] = strconv.Itoa(pid)
 	}
-	out, _ := exec.Command("ps", "-o", "pid,ppid,stat,etime,args", "-p", strings.Join(list, ",")).CombinedOutput()
+	out, _ := exec.Command(psPath, "-o", "pid,ppid,stat,etime,args", "-p", strings.Join(list, ",")).CombinedOutput()
 	return string(out)
 }
 

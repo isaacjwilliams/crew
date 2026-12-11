@@ -278,10 +278,13 @@ func (c *Crew) runAgent(p *Project, wt, agent, doing, prompt string) error {
 		"--permission-prompts", "none", "--max-turns", p.Settings["GARDENER_MAX_TURNS"],
 		"--settings", c.sessionSettings(settings, p), prompt)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = wt, log, log
-	runErr := c.tools.run(cmd)
+	runErr := c.tools.run(cmd, sessionLimit)
 	log.Close()
 	tailTo(os.Stdout, logf, 15)
-	if runErr != nil {
+	if errors.As(runErr, new(timedOut)) {
+		warn("%s: %s %v; see %s", p.Name, agent, runErr, logf)
+		return exitQuietly(1)
+	} else if runErr != nil {
 		rc := 127 // claude didn't start
 		var x exitCoder
 		if errors.As(runErr, &x) {
