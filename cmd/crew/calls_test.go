@@ -193,21 +193,32 @@ func callUntilEnded(pidsFile string) {
 
 // signalAfterACall, run as crew by its test, makes a call, then catches a
 // hangup of its own once the call is done, as crew host up does while claude
-// runs. It exits 1 if crew caught the hangup too and sent it again: then crew
-// would die of it once the other catcher let go.
+// runs. It exits 1 if crew caught the hangup too: then crew would send it
+// again, and die of it once the other catcher let go.
 func signalAfterACall() {
-	if err := runWithin(exec.Command("true"), limit(time.Minute)); err != nil {
+	// Calls of their own, so nothing takes what they catch.
+	f := &inFlight{pgids: map[int]bool{}, caught: make(chan os.Signal, 1)}
+	f.resumed = sync.NewCond(&f.mu)
+	call := exec.Command("true")
+	if err := f.start(call); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	hangups := make(chan os.Signal, 2)
+	call.Wait()
+	f.done(call)
+
+	hangups := make(chan os.Signal, 1)
 	signal.Notify(hangups, syscall.SIGHUP)
-	syscall.Kill(os.Getpid(), syscall.SIGHUP)
-	<-hangups
-	time.Sleep(500 * time.Millisecond)
+	// Go hands a signal to every channel that catches it before it hands on
+	// the next. So once the second hangup is here, the first has reached
+	// every channel it was going to.
+	for range 2 {
+		syscall.Kill(os.Getpid(), syscall.SIGHUP)
+		<-hangups
+	}
 	select {
-	case <-hangups:
-		fmt.Fprintln(os.Stderr, "crew caught the hangup too, and sent it again")
+	case <-f.caught:
+		fmt.Fprintln(os.Stderr, "crew caught the hangup too")
 		os.Exit(1)
 	default:
 		os.Exit(0)
