@@ -47,6 +47,7 @@ func TestDispatchStopsAWorktrunkThatNeverAnswers(t *testing.T) {
 	err := cmdDispatch(f.Crew, []string{testTask})
 	finishedNear(t, time.Since(began), wtLimit)
 	out := said()
+	t.Logf("dispatch said:\n%s%v", out, err)
 	if err == nil || !strings.HasPrefix(err.Error(), "wt couldn't create the worktree") {
 		t.Errorf("dispatch = %v, want it to say wt couldn't create the worktree", err)
 	}

@@ -240,6 +240,7 @@ func TestTickStopsAListingThatNeverAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tick: %v\n%s", err, out)
 	}
+	t.Logf("tick said:\n%s", out)
 	if got, want := steps(), []string{"sync --quiet --all", "mcp sync"}; !slices.Equal(got, want) {
 		t.Errorf("tick ran the steps %q, want %q", got, want)
 	}

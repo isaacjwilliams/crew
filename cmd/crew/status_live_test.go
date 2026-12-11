@@ -3606,6 +3606,7 @@ func TestLiveStatusLeavesTheBrowserToAGhThatNeverAnswers(t *testing.T) {
 	goTo(t, m, "013-risky")
 	pr := m.shown[m.cursor].task.PR()
 	settle(m, press(m, "o"))
+	t.Logf("the view says: %s", m.said)
 	if want := "gh timed out after 50ms opening 013-risky's PR, which your browser may show: " + pr; m.said != want {
 		t.Errorf("when gh never answers, the view says %q, want %q", m.said, want)
 	}

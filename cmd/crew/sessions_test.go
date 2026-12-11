@@ -681,6 +681,7 @@ func TestRelaunchStartsNoOtherSessionAfterALaunchThatNeverReturns(t *testing.T) 
 	_, err = f.relaunch(start, task.Doc, f.worktree(), "carry on", "start over", false)
 	finishedNear(t, time.Since(began), launchLimit)
 	out := said()
+	t.Logf("relaunch said:\n%s%v", out, err)
 	want := "claude --bg timed out after 50ms, so it may have started a session that crew couldn't record; look for it in 'claude agents' before starting another, and record it with 'crew set'"
 	if !errors.As(err, new(unrecordedSession)) || err.Error() != want {
 		t.Errorf("relaunch said %v, want %q", err, want)

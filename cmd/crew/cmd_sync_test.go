@@ -175,6 +175,7 @@ func TestSyncStopsAGitHubReadThatNeverAnswers(t *testing.T) {
 	began := time.Now()
 	out := f.sync(t)
 	finishedNear(t, time.Since(began), ghLimit)
+	t.Logf("sync said:\n%s", out)
 	for _, want := range []string{"crew: stopped 'gh pr view " + testPR, "it ran past its 50ms limit\n", "001-task: couldn't read " + testPR} {
 		if !strings.Contains(out, want) {
 			t.Errorf("sync said %q, want %q", out, want)
