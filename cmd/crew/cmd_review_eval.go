@@ -203,7 +203,7 @@ func evalCases(tasks []Task) ([]evalCase, error) {
 // commentMiss is a comment as the judge reads it: its text, after the place
 // it's about for an inline comment ("On `a.go:3`: why?"), since a short inline
 // comment means little without it.
-func commentMiss(cm PRComment) string {
+func commentMiss(cm UserComment) string {
 	if cm.Kind == inlineComment {
 		return "On " + place(cm.Path, cm.Line) + ": " + cm.Text
 	}

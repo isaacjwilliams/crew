@@ -146,7 +146,7 @@ func TestStatsOfReview(t *testing.T) {
 	// third, and a fifth that repeats two findings still left for the user, one
 	// of them disputed, with one review round of two comments.
 	roundTask := func() Task {
-		return recordRounds(t, learnTask(t, "## Log\n"), testRound{"2026-11-10 16:00", Round{Number: 1, Comments: []PRComment{
+		return recordRounds(t, learnTask(t, "## Log\n"), testRound{"2026-11-10 16:00", Round{Number: 1, Comments: []UserComment{
 			{Kind: reviewSummary, ID: "7", State: "commented", Text: "see inline"},
 			{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, URL: "u9", Text: "why?"},
 		}}})

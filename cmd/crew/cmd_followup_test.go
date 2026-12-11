@@ -222,7 +222,7 @@ func TestFollowupRefusesWithNothingNew(t *testing.T) {
 // whether to reply on the PR, as the project's REPLY_TO_THREADS says.
 func TestFollowupResumesOnANewRound(t *testing.T) {
 	for _, tc := range []struct{ replies, says string }{
-		{"yes", "Reply to each comment in those rounds with `crew reply`."},
+		{"yes", "Reply to each GitHub comment in those rounds with `crew reply`."},
 		{"no", "Don't reply to the comments on the PR: this project has REPLY_TO_THREADS off."},
 	} {
 		t.Run("REPLY_TO_THREADS="+tc.replies, func(t *testing.T) {

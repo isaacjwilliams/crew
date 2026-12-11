@@ -44,8 +44,8 @@ func recordRounds(t *testing.T, task Task, rounds ...testRound) Task {
 }
 
 // convo is a conversation comment, with its ID and text.
-func convo(id, text string) PRComment {
-	return PRComment{Kind: convoComment, ID: id, URL: "u" + id, Text: text}
+func convo(id, text string) UserComment {
+	return UserComment{Kind: convoComment, ID: id, URL: "u" + id, Text: text}
 }
 
 func TestReviewRounds(t *testing.T) {
@@ -84,9 +84,9 @@ func TestReviewRounds(t *testing.T) {
 // round order, as the briefings quote them and review-eval takes its cases.
 func TestReviewRoundsInRoundOrderAfterCrewMigrate(t *testing.T) {
 	task := learnTask(t, "## Review rounds\n\n## Log\n")
-	recordedRound(t, task, "crew feedback", "2026-11-12 10:00", Round{Number: 3, PR: "12", Comments: []PRComment{convo("9", "third")}})
-	recordedRound(t, task, "crew migrate", "2026-11-10 10:00", Round{Number: 1, PR: "12", Comments: []PRComment{convo("5", "first")}})
-	recordedRound(t, task, "crew migrate", "2026-11-11 10:00", Round{Number: 2, PR: "12", Comments: []PRComment{convo("7", "second")}})
+	recordedRound(t, task, "crew feedback", "2026-11-12 10:00", Round{Number: 3, PR: "12", Comments: []UserComment{convo("9", "third")}})
+	recordedRound(t, task, "crew migrate", "2026-11-10 10:00", Round{Number: 1, PR: "12", Comments: []UserComment{convo("5", "first")}})
+	recordedRound(t, task, "crew migrate", "2026-11-11 10:00", Round{Number: 2, PR: "12", Comments: []UserComment{convo("7", "second")}})
 	rounds, err := task.ReviewRounds()
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +119,7 @@ func TestRoundsPlacedAgainstAReview(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			task := learnTask(t, "## Review rounds\n\n## Log\n")
-			recordedRound(t, task, c.by, c.at, Round{Number: 1, PR: "12", Comments: []PRComment{convo("5", "the point")}})
+			recordedRound(t, task, c.by, c.at, Round{Number: 1, PR: "12", Comments: []UserComment{convo("5", "the point")}})
 			recordReviews(t, task,
 				testReview{"2026-11-10 10:00:00", nil, nil},
 				testReview{"2026-11-10 12:00:30", nil, nil})

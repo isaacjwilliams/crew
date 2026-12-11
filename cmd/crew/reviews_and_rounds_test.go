@@ -88,13 +88,13 @@ func TestAutomatedReviews(t *testing.T) {
 func commentedTask(t *testing.T) Task {
 	t.Helper()
 	task := recordRounds(t, learnTask(t, "## Review rounds\n\n## Log\n"),
-		testRound{"2026-11-10 10:00", Round{Number: 1, Comments: []PRComment{convo("5", "too early")}}},
+		testRound{"2026-11-10 10:00", Round{Number: 1, Comments: []UserComment{convo("5", "too early")}}},
 		testRound{"2026-11-10 13:00", Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}},
-		testRound{"2026-11-10 14:00", Round{Number: 3, Comments: []PRComment{
+		testRound{"2026-11-10 14:00", Round{Number: 3, Comments: []UserComment{
 			{Kind: reviewSummary, ID: "7", State: "changes_requested", Text: "Two things.\n- [ ] not an item"},
 			{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, URL: "u9", Text: "why?"},
 		}}},
-		testRound{"2026-11-11 10:00", Round{Number: 4, Comments: []PRComment{convo("12", "ok")}}},
+		testRound{"2026-11-11 10:00", Round{Number: 4, Comments: []UserComment{convo("12", "ok")}}},
 		testRound{"2026-11-11 11:00", Round{Number: 5, ReviewRequests: []string{"crew review"}}},
 	)
 	return recordReviews(t, task,

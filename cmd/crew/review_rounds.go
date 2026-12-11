@@ -79,6 +79,6 @@ func feedbackRounds(rounds []ReviewRound) int {
 // that round.
 type CommentAfterReview struct {
 	Round   int
-	Comment PRComment
+	Comment UserComment
 	Review  AutomatedReview
 }

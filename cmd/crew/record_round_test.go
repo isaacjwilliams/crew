@@ -15,9 +15,10 @@ func TestRoundRecordRefusals(t *testing.T) {
 		`"round":{"number":1,"pr":"7","red_ci":{"head":"abc1234","checks":[]}}`:                    "a round's red CI needs its head and its checks",
 		`"round":{"number":1,"pr":"7","red_ci":{"head":"","checks":["test"]}}`:                     "a round's red CI needs its head and its checks",
 		`"round":{"number":1,"pr":"7","conflict":{"base":"main","at":""}}`:                         "a round's conflict needs its base and its commit",
-		`"round":{"number":1,"pr":"7","comments":[{"kind":"reply","id":"9","text":"T"}]}`:          `a round's comment is one of ["review" "inline comment" "comment"], not "reply"`,
+		`"round":{"number":1,"pr":"7","comments":[{"kind":"reply","id":"9","text":"T"}]}`:          `a round's comment is one of ["review" "inline comment" "comment" "note"], not "reply"`,
 		`"round":{"number":1,"pr":"7","comments":[{"kind":"comment","id":"","text":"T"}]}`:         "a round's comment needs its id",
 		`"round":{"number":1,"pr":"7","comments":[{"kind":"inline comment","id":"9","text":"T"}]}`: "a round's inline comment needs its path",
+		`"round":{"number":1,"pr":"7","comments":[{"kind":"note","id":"1","text":""}]}`:            "a round's note needs its text",
 	})
 }
 
@@ -30,10 +31,11 @@ func TestRoundRecordRefusals(t *testing.T) {
 func TestTaskWithRecordsRounds(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	rounds := []Round{
-		{Number: 1, PR: "12", Comments: []PRComment{
+		{Number: 1, PR: "12", Comments: []UserComment{
 			{Kind: reviewSummary, ID: "7", State: "changes_requested", Text: "Two things.\n\n- [ ] not an item"},
 			{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, Thread: "8", URL: "u9", Text: "why?"},
 			{Kind: convoComment, ID: "10", URL: "u10", Text: "ok"},
+			{Kind: leadNote, ID: "1", Text: "Keep the dates."},
 		}},
 		{Number: 2, PR: "12", RedCI: RedCI{Head: "abc1234", Checks: []string{"lint", "test"}}},
 		{Number: 3, PR: "12", Conflict: BaseConflict{Base: "main", At: "def5678"}},
@@ -61,6 +63,7 @@ func TestTaskWithRecordsRounds(t *testing.T) {
 		"  - review 7 (changes requested)\n    > Two things.\n    >\n    > - [ ] not an item\n" +
 		"  - inline comment 9 on `a.go:3`\n    > why?\n" +
 		"  - conversation comment 10\n    > ok\n" +
+		"  - note 1, passed on by the lead\n    > Keep the dates.\n" +
 		"- Round 2, 2026-11-25 11:00: only crew's report\n  - red CI on abc1234: lint, test (doesn't count toward MAX_CI_FIXES)\n" +
 		"    - the worker said its branch caused it\n    - then said its branch didn't cause it\n" +
 		"- Round 3, 2026-11-25 12:00: only crew's report\n  - a conflict with main at def5678\n" +

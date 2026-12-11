@@ -28,7 +28,7 @@ func TestTasksToSort(t *testing.T) {
 		recordStatus(t, task, Merged, merged)
 		return task
 	}
-	comment := Round{Comments: []PRComment{convo("5", "rename it")}}
+	comment := Round{Comments: []UserComment{convo("5", "rename it")}}
 	tasks := []Task{
 		task(Merged, comment, at("2026-11-06 12:00").Add(37*time.Second)),                                    // recorded to the second
 		task(Merged, comment, at("2026-11-06 16:00")),                                                        // merged in now's minute
@@ -107,7 +107,7 @@ func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 	}
 	task := f.task(t, "status: "+string(Merged))
 	recordReviews(t, task, testReview{"2026-11-06 10:00", nil, nil})
-	recordRounds(t, task, testRound{"2026-11-06 11:00", Round{Number: 1, Comments: []PRComment{convo("5", "rename it")}}})
+	recordRounds(t, task, testRound{"2026-11-06 11:00", Round{Number: 1, Comments: []UserComment{convo("5", "rename it")}}})
 	recordStatus(t, task, Merged, time.Date(2026, 11, 6, 12, 0, 0, 0, time.Local))
 	p, err := f.loadProject("p")
 	if err != nil {

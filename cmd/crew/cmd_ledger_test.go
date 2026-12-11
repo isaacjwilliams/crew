@@ -49,7 +49,7 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: draft")
 	recordReviews(t, task, testReview{"2026-11-06 10:00", nil, nil})
-	recordRounds(t, task, testRound{"2026-11-06 11:00", Round{Number: 1, Comments: []PRComment{convo("5", "rename it")}}})
+	recordRounds(t, task, testRound{"2026-11-06 11:00", Round{Number: 1, Comments: []UserComment{convo("5", "rename it")}}})
 	set := func(s Status) {
 		t.Helper()
 		if err := cmdSet(f.Crew, []string{task.Path, "status", string(s)}); err != nil {

@@ -81,7 +81,7 @@ func roundFacts(t *testing.T, task Task) []string {
 // wrote them, and the task file, as they are.
 func TestMigrateRoundsOfEveryKind(t *testing.T) {
 	task := learnTask(t, "---\nreview_rounds: 6\n---\n# A\n\n## Review rounds\n"+roundsBeforeRecords+"## Log\n- x\n")
-	recordedRound(t, task, "crew feedback", "2026-11-20 10:00", Round{Number: 7, PR: "7", Comments: []PRComment{
+	recordedRound(t, task, "crew feedback", "2026-11-20 10:00", Round{Number: 7, PR: "7", Comments: []UserComment{
 		{Kind: inlineComment, ID: "508", Path: "cmd/a.go", Line: 14, Thread: "502", URL: "u508", Text: "Better.\n\nThanks."},
 	}})
 	recordedRound(t, task, "crew ci-fix", "2026-11-20 11:00", Round{Number: 8, PR: "7", RedCI: RedCI{Head: "ccc3333", Checks: []string{"e2e"}}})
@@ -215,7 +215,7 @@ func TestMigrateRoundsAfterARunCutShort(t *testing.T) {
 		}
 		add(t, tasks[1], Record{Payload: &ToLearn{Text: "Which API?"}})
 		add(t, tasks[1], Record{Payload: &Concluded{Conclusion: "yes, it pages by cursor"}})
-		recordedRound(t, tasks[1], "crew feedback", "2026-11-20 10:00", Round{Number: 7, PR: "7", Comments: []PRComment{{Kind: convoComment, ID: "508", URL: "u508", Text: "Thanks."}}})
+		recordedRound(t, tasks[1], "crew feedback", "2026-11-20 10:00", Round{Number: 7, PR: "7", Comments: []UserComment{{Kind: convoComment, ID: "508", URL: "u508", Text: "Thanks."}}})
 		var before [][]Record
 		for _, task := range tasks {
 			records, err := task.readRecords()

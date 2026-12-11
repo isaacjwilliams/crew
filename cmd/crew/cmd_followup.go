@@ -125,7 +125,7 @@ func (c *Crew) followupInWorktree(p *Project, t Task, by string, with followupWi
 	if newRound {
 		prompt += fmt.Sprintf(" New review feedback is in %s under '## Review rounds'; follow your review-round workflow.", unsentRounds(t))
 		if p.Settings["REPLY_TO_THREADS"] == "yes" {
-			prompt += " Reply to each comment in those rounds with `crew reply`."
+			prompt += " Reply to each GitHub comment in those rounds with `crew reply`."
 		} else {
 			prompt += " Don't reply to the comments on the PR: this project has REPLY_TO_THREADS off."
 		}

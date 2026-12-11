@@ -318,7 +318,7 @@ const typedReviews = "## Automated reviews\n" +
 
 // A comment in a round after the typed review 6, which crew places after the
 // newest recorded review.
-var roundAfterTypedReview = testRound{"2026-11-12 11:00", Round{Number: 1, Comments: []PRComment{convo("5", "rename it")}}}
+var roundAfterTypedReview = testRound{"2026-11-12 11:00", Round{Number: 1, Comments: []UserComment{convo("5", "rename it")}}}
 
 // Typed text under ## Automated reviews changes nothing crew decides from the
 // reviews: which there are and what each found, whether hand-over waits for

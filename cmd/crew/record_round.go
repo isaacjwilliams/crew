@@ -9,18 +9,19 @@ import (
 )
 
 // A Round, a round record, is a review round crew wrote for the task's worker,
-// with all it holds: the user's comments and requests for another automated
-// review (crew feedback, crew review), or crew's own report of red CI (crew
-// ci-fix) or of a conflict with the base (crew catch-up). Its record's at is
-// the round's time. Each of those commands records the round first, then
-// writes its text under ## Review rounds from the record (rounds.go).
+// with all it holds: the user's comments, their words a lead passed on, and
+// requests for another automated review (crew feedback, crew send-back, crew
+// review), or crew's own report of red CI (crew ci-fix) or of a conflict with
+// the base (crew catch-up). Its record's at is the round's time. Each of those
+// commands records the round first, then writes its text under ## Review rounds
+// from the record (rounds.go).
 type Round struct {
-	Number         int          `json:"number"`
-	PR             string       `json:"pr"` // the PR's number
-	RedCI          RedCI        `json:"red_ci,omitzero"`
-	Conflict       BaseConflict `json:"conflict,omitzero"`
-	Comments       []PRComment  `json:"comments,omitempty"`
-	ReviewRequests []string     `json:"review_requests,omitempty"` // where each came from: "comment <id>" or "crew review"
+	Number         int           `json:"number"`
+	PR             string        `json:"pr"` // the PR's number
+	RedCI          RedCI         `json:"red_ci,omitzero"`
+	Conflict       BaseConflict  `json:"conflict,omitzero"`
+	Comments       []UserComment `json:"comments,omitempty"`
+	ReviewRequests []string      `json:"review_requests,omitempty"` // where each came from: "comment <id>" or "crew review"
 }
 
 // RedCI is a head commit whose checks failed.
@@ -41,8 +42,9 @@ type BaseConflict struct {
 // IsZero: the round reports no conflict.
 func (c BaseConflict) IsZero() bool { return c == BaseConflict{} }
 
-// A PRComment is one of the user's comments on the PR, as a round holds it.
-type PRComment struct {
+// A UserComment is one of the user's comments, as a round holds it: one they
+// made on the PR, or their words a lead passed on (leadNote).
+type UserComment struct {
 	Kind  commentKind `json:"kind"`
 	ID    string      `json:"id"`
 	State string      `json:"state,omitempty"` // a review's, in lower case: changes_requested, …
@@ -57,7 +59,7 @@ type PRComment struct {
 	Text string `json:"text"`
 }
 
-var commentKinds = []commentKind{reviewSummary, inlineComment, convoComment}
+var commentKinds = []commentKind{reviewSummary, inlineComment, convoComment, leadNote}
 
 func init() {
 	registerPayload("round", &Round{})
@@ -85,6 +87,8 @@ func (r *Round) check() error {
 			return errors.New("a round's comment needs its id")
 		case cm.Kind == inlineComment && cm.Path == "":
 			return errors.New("a round's inline comment needs its path")
+		case cm.Kind == leadNote && cm.Text == "":
+			return errors.New("a round's note needs its text")
 		}
 	}
 	return nil
@@ -165,13 +169,16 @@ func (r *Round) shownLines(at time.Time, words CIWords) []string {
 }
 
 // shownName is the comment as crew show names it: "review 7 (changes
-// requested)", "inline comment 9 on `a.go:3`" or "conversation comment 10".
-func (cm PRComment) shownName() string {
+// requested)", "inline comment 9 on `a.go:3`", "conversation comment 10" or
+// "note 1, passed on by the lead".
+func (cm UserComment) shownName() string {
 	switch cm.Kind {
 	case reviewSummary:
 		return fmt.Sprintf("review %s (%s)", cm.ID, strings.ReplaceAll(cm.State, "_", " "))
 	case inlineComment:
 		return fmt.Sprintf("inline comment %s on %s", cm.ID, place(cm.Path, cm.Line))
+	case leadNote:
+		return "note " + cm.ID + ", passed on by the lead"
 	}
 	return "conversation comment " + cm.ID
 }

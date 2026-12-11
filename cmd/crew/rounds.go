@@ -1,13 +1,14 @@
 package main
 
-// Writing review rounds: what crew feedback, crew review, crew ci-fix and crew
-// catch-up send a task's worker once its PR is handed over. Each round is
-// recorded first (a Round record), then written into the task file from the
-// record: its text, the review_rounds count and its Log line, in one write. A
-// run that stops between the two writes leaves a recorded round whose number
-// is past review_rounds. Each of those commands writes such rounds before it
-// records one of its own (finishRounds), crew tick runs crew feedback for a
-// task that has one, and a task that finishes has them written first.
+// Writing review rounds: what crew feedback, crew send-back, crew review, crew
+// ci-fix and crew catch-up send a task's worker once its PR is handed over.
+// Each round is recorded first (a Round record), then written into the task
+// file from the record: its text, the review_rounds count and its Log line, in
+// one write. A run that stops between the two writes leaves a recorded round
+// whose number is past review_rounds. Each of those commands writes such
+// rounds before it records one of its own (finishRounds), crew tick runs crew
+// feedback for a task that has one, and a task that finishes has them written
+// first.
 
 import (
 	"fmt"
@@ -30,8 +31,8 @@ func (r *Round) text(at time.Time) string {
 	for _, group := range []struct {
 		kind  commentKind
 		title string
-	}{{reviewSummary, "Review summaries"}, {inlineComment, "Inline comments"}, {convoComment, "Conversation comments"}} {
-		comments := slices.DeleteFunc(slices.Clone(r.Comments), func(cm PRComment) bool { return cm.Kind != group.kind })
+	}{{reviewSummary, "Review summaries"}, {inlineComment, "Inline comments"}, {convoComment, "Conversation comments"}, {leadNote, "Passed on by the lead"}} {
+		comments := slices.DeleteFunc(slices.Clone(r.Comments), func(cm UserComment) bool { return cm.Kind != group.kind })
 		if len(comments) == 0 {
 			continue
 		}
@@ -51,9 +52,10 @@ func (r *Round) text(at time.Time) string {
 }
 
 // item is the comment's checklist item in its round: "review 7
-// (changes_requested)", "`a.go:3` — comment 9 (in thread 8) — [link](u9)" or
-// "comment 10 — [link](u10)".
-func (cm PRComment) item() string {
+// (changes_requested)", "`a.go:3` — comment 9 (in thread 8) — [link](u9)",
+// "comment 10 — [link](u10)" or "note 1 — not on GitHub, …" for the user's
+// words a lead passed on, which the worker has nothing to react or reply to.
+func (cm UserComment) item() string {
 	switch cm.Kind {
 	case reviewSummary:
 		return fmt.Sprintf("review %s (%s)", cm.ID, cm.State)
@@ -63,15 +65,21 @@ func (cm PRComment) item() string {
 			thread = " (in thread " + cm.Thread + ")"
 		}
 		return fmt.Sprintf("%s — comment %s%s — [link](%s)", place(cm.Path, cm.Line), cm.ID, thread, cm.URL)
+	case leadNote:
+		return "note " + cm.ID + " — not on GitHub, so there's nothing to react or reply to"
 	}
 	return fmt.Sprintf("comment %s — [link](%s)", cm.ID, cm.URL)
 }
 
 // name is how the comment's item in its round names it: "review 7" for a
-// review summary, and "comment 9" for an inline or a conversation comment.
-func (cm PRComment) name() string {
-	if cm.Kind == reviewSummary {
+// review summary, "note 1" for a note the lead passed on, and "comment 9" for
+// an inline or a conversation comment.
+func (cm UserComment) name() string {
+	switch cm.Kind {
+	case reviewSummary:
 		return "review " + cm.ID
+	case leadNote:
+		return "note " + cm.ID
 	}
 	return "comment " + cm.ID
 }
@@ -101,6 +109,9 @@ func (r *Round) logMessage() string {
 		count[cm.Kind]++
 	}
 	msg := fmt.Sprintf("review round %d recorded (%d reviews, %d inline, %d conversation)", r.Number, count[reviewSummary], count[inlineComment], count[convoComment])
+	if count[leadNote] > 0 {
+		msg += ", with a note passed on by the lead"
+	}
 	if len(r.ReviewRequests) > 0 {
 		msg += ", with a request for another automated review"
 	}
@@ -210,15 +221,35 @@ func (t Task) hasUnwrittenRounds() bool {
 	return err == nil && len(t.unwrittenRounds(records)) > 0
 }
 
-// key names the comment among all the PR's: "review 7", "inline comment 9" or
-// "comment 10". Each kind has IDs of its own.
-func (cm PRComment) key() string { return string(cm.Kind) + " " + cm.ID }
+// key names the comment among all the task's: "review 7", "inline comment 9",
+// "comment 10" or "note 1". Each kind has IDs of its own.
+func (cm UserComment) key() string { return string(cm.Kind) + " " + cm.ID }
 
 // without is the round without the comments and requests in held.
 func (r Round) without(held map[string]bool) Round {
-	r.Comments = slices.DeleteFunc(slices.Clone(r.Comments), func(cm PRComment) bool { return held[cm.key()] })
+	r.Comments = slices.DeleteFunc(slices.Clone(r.Comments), func(cm UserComment) bool { return held[cm.key()] })
 	r.ReviewRequests = slices.DeleteFunc(slices.Clone(r.ReviewRequests), func(source string) bool { return held[source] })
 	return r
+}
+
+// holdsNote: the round holds a note the lead passed on with this text.
+func (r *Round) holdsNote(text string) bool {
+	return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.Kind == leadNote && cm.Text == text })
+}
+
+// notes counts the notes the lead passed on in the task's rounds.
+func notes(records []Record) int {
+	n := 0
+	for _, r := range records {
+		if round := r.Round(); round != nil {
+			for _, cm := range round.Comments {
+				if cm.Kind == leadNote {
+					n++
+				}
+			}
+		}
+	}
+	return n
 }
 
 // heldComments are the user's comments and review requests the task's rounds

@@ -48,6 +48,28 @@ func recordsMatchTheText(t *testing.T, task Task) {
 	}
 }
 
+// A round's text sets the user's words a lead passed on apart from their
+// comments on the PR: under a heading of their own, as a note that has no
+// link and nothing on GitHub to react or reply to. The note's item names it
+// "note 1".
+func TestARoundsTextSetsTheLeadsNotesApart(t *testing.T) {
+	round := Round{Number: 1, PR: "7", Comments: []UserComment{
+		{Kind: convoComment, ID: "100", URL: "u100", Text: "Rename `f`."},
+		{Kind: leadNote, ID: "1", Text: "Keep the cutover dates.\nThe old ones still apply."},
+	}}
+	at := time.Date(2026, 12, 10, 9, 15, 0, 0, time.Local)
+	want := "### Round 1 — 2026-12-10 09:15 (PR #7)\n\n" +
+		"**Conversation comments**\n- [ ] comment 100 — [link](u100)\n  > Rename `f`.\n\n" +
+		"**Passed on by the lead**\n- [ ] note 1 — not on GitHub, so there's nothing to react or reply to\n" +
+		"  > Keep the cutover dates.\n  > The old ones still apply.\n\n"
+	if got := round.text(at); got != want {
+		t.Errorf("the round reads\n%s\nwant\n%s", got, want)
+	}
+	if got := round.Comments[1].name(); got != "note 1" {
+		t.Errorf("the note's item is named %q, want note 1", got)
+	}
+}
+
 // A review round's record comes first, then its text, its count and its Log
 // line in one write. When a write fails, or the run stops between them, the
 // next finishRounds writes what's missing, so the task ends up with the round
@@ -92,8 +114,10 @@ func TestReviewRoundLandsWithItsRecord(t *testing.T) {
 	}
 }
 
-// A roundWriter is one of the four commands that write rounds, and what makes
-// it write one.
+// A roundWriter is one of the four commands that write rounds from what crew
+// reads on GitHub, and what makes it write one. crew send-back writes rounds
+// too, but from the words it's given, so running it again is news of its own:
+// TestAStoppedSendBackPassesTheWordsOnOnce covers it stopping.
 type roundWriter struct {
 	command string
 	// news gives the task's PR what makes the command's i-th round, and
@@ -108,7 +132,7 @@ var roundWriters = []roundWriter{
 		h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(id, fmt.Sprintf("Note %d.", i)))
 		h.synced(t, "pr_updated", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
 		return func(r *Round) bool {
-			return slices.ContainsFunc(r.Comments, func(cm PRComment) bool { return cm.ID == strconv.Itoa(id) })
+			return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.ID == strconv.Itoa(id) })
 		}
 	}},
 	{"review", func(*testing.T, *roundsHistory, int) func(*Round) bool {
@@ -332,7 +356,7 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 // that made it, or by "crew review".
 func TestARoundLeavesOutWhatEarlierRoundsHold(t *testing.T) {
 	earlier := []Record{{Payload: &Round{Number: 1, PR: "7",
-		Comments: []PRComment{
+		Comments: []UserComment{
 			{Kind: reviewSummary, ID: "7", Text: "T"},
 			{Kind: inlineComment, ID: "8", Path: "a.go", Text: "T"},
 			{Kind: convoComment, ID: "9", Text: "T"},
@@ -340,7 +364,7 @@ func TestARoundLeavesOutWhatEarlierRoundsHold(t *testing.T) {
 		ReviewRequests: []string{"comment 10", "crew review"},
 	}}}
 	round := Round{Number: 2, PR: "7",
-		Comments: []PRComment{
+		Comments: []UserComment{
 			{Kind: reviewSummary, ID: "7", Text: "T"},
 			{Kind: inlineComment, ID: "7", Path: "a.go", Text: "T"},
 			{Kind: convoComment, ID: "8", Text: "T"},
