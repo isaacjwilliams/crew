@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -195,6 +196,8 @@ func callUntilEnded(pidsFile string) {
 
 // Ctrl-C and TERM are the live view's while it runs: either quits it, and crew
 // exits as after any command, ending the view's calls in flight on the way.
+// crew exits only once the test has seen the view quit, so a signal that went
+// to crew's own handler too has had its time to end crew first.
 func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
@@ -203,6 +206,14 @@ func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
 			crew.Env = append(os.Environ(), "CREW_TEST_LIVE_VIEW_CALL="+pidsFile)
 			var stderr strings.Builder
 			crew.Stderr = &stderr
+			goOn, err := crew.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			said, err := crew.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := crew.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -214,6 +225,9 @@ func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
 			})
 
 			crew.Process.Signal(sig)
+			if quit, _ := bufio.NewReader(said).ReadString('\n'); quit == "the view quit\n" {
+				goOn.Close()
+			}
 			crew.Wait()
 
 			if status := crew.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() {
@@ -232,7 +246,8 @@ func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
 // TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls runs it as crew: with
 // crew's handler on, as main has it, it runs the live view, whose ledger pull
 // is a call that runs until something ends it, and writes its pid and its
-// sleep's to pidsFile. Then it exits as main does.
+// sleep's to pidsFile. Once the view has quit, it says so, and exits as main
+// does when its stdin closes.
 func liveViewWithACall(pidsFile string) {
 	endOnSignals()
 	hang := make(chan struct{})
@@ -250,6 +265,8 @@ func liveViewWithACall(pidsFile string) {
 	if err != nil && !errors.Is(err, tea.ErrInterrupted) {
 		fmt.Fprintln(os.Stderr, err)
 	}
+	fmt.Println("the view quit")
+	io.Copy(io.Discard, os.Stdin)
 	exit(0)
 }
 
