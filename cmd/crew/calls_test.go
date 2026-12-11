@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -268,6 +269,48 @@ func liveViewWithACall(pidsFile string) {
 	fmt.Println("the view quit")
 	io.Copy(io.Discard, os.Stdin)
 	exit(0)
+}
+
+// A signal that comes while it's lent doesn't end crew, even once it's given
+// back, and one that comes after does. Go handles the lent signal before
+// giveBack, as it does when what crew lent it to quits of it.
+func TestALentSignalEndsCrewOnlyOnceGivenBack(t *testing.T) {
+	crew := exec.Command(os.Args[0])
+	crew.Env = append(os.Environ(), "CREW_TEST_LEND=1")
+	said, err := crew.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := crew.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stuck := time.AfterFunc(time.Minute, func() { crew.Process.Kill() })
+	defer stuck.Stop()
+
+	if given, _ := bufio.NewReader(said).ReadString('\n'); given == "given back\n" {
+		crew.Process.Signal(syscall.SIGINT)
+	}
+	err = crew.Wait()
+
+	if status := crew.ProcessState.Sys().(syscall.WaitStatus); !status.Signaled() || status.Signal() != syscall.SIGINT {
+		t.Errorf("crew ended with %v, want it to die of the interrupt sent after giveBack", err)
+	}
+}
+
+// lendAndGiveBack is what this binary does when
+// TestALentSignalEndsCrewOnlyOnceGivenBack runs it as crew: with crew's
+// handler on, it lends a hangup and Ctrl-C, sends itself a hangup and waits
+// until Go has handled it, then gives them back, says so, and waits.
+func lendAndGiveBack() {
+	endOnSignals()
+	giveBack := lendSignals(syscall.SIGHUP, syscall.SIGINT)
+	handled := make(chan os.Signal, 1)
+	signal.Notify(handled, syscall.SIGHUP)
+	syscall.Kill(os.Getpid(), syscall.SIGHUP)
+	<-handled
+	giveBack()
+	fmt.Println("given back")
+	time.Sleep(time.Hour)
 }
 
 func TestEndEndsTheCallsInFlight(t *testing.T) {

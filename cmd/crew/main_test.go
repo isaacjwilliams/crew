@@ -25,6 +25,9 @@ func TestMain(m *testing.M) {
 	if pids := os.Getenv("CREW_TEST_LIVE_VIEW_CALL"); pids != "" {
 		liveViewWithACall(pids)
 	}
+	if os.Getenv("CREW_TEST_LEND") != "" {
+		lendAndGiveBack()
+	}
 	for i, setting := range [][2]string{
 		{"maintenance.auto", "false"},
 		{"gc.auto", "0"},

@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 )
 
@@ -63,25 +62,36 @@ func exit(code int) {
 // TERM, as systemd and kill send.
 var endingSignals = []os.Signal{syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM}
 
+// ending is the channel crew catches each ending signal on: one for each, so
+// lendSignals can stop crew catching one and not the others.
+var ending = map[os.Signal]chan os.Signal{}
+
 // endOnSignals has an ending signal end crew's calls in flight, then crew, for
-// the rest of crew's life, unless the signal is lent (lendSignals). A call runs
-// in a session of its own, which a signal to crew's process group doesn't
-// reach. A signal crew was started ignoring (under nohup, say) it goes on
-// ignoring.
+// the rest of crew's life, except while it's lent (lendSignals). A call runs in
+// a session of its own, which a signal to crew's process group doesn't reach.
+// A signal crew was started ignoring (under nohup, say) it goes on ignoring.
 func endOnSignals() {
-	caught := make(chan os.Signal, 1)
+	var caught []os.Signal
 	for _, sig := range endingSignals {
-		if !signal.Ignored(sig) {
-			signal.Notify(caught, sig)
+		if signal.Ignored(sig) {
+			continue
 		}
-	}
-	go func() {
-		for sig := range caught {
-			if !lent(sig) {
+		c := make(chan os.Signal, 1)
+		ending[sig] = c
+		signal.Notify(c, sig)
+		go func() {
+			for range c {
 				dieOf(sig.(syscall.Signal))
 			}
-		}
-	}()
+		}()
+		caught = append(caught, sig)
+	}
+	// A signal no channel catches takes Go's default action, which ends crew
+	// without ending its calls. This channel, never read, keeps each one caught
+	// while lendSignals moves it from one channel to another.
+	if len(caught) > 0 {
+		signal.Notify(make(chan os.Signal, 1), caught...)
+	}
 }
 
 // dieOf ends crew's calls in flight, then has crew die of sig, as it would
@@ -94,36 +104,35 @@ func dieOf(sig syscall.Signal) {
 	syscall.Kill(os.Getpid(), sig)
 }
 
-// lentSignals are the ending signals something crew runs takes itself, for now
-// (lendSignals).
-var lentSignals = struct {
-	sync.Mutex
-	set map[os.Signal]bool
-}{set: map[os.Signal]bool{}}
-
 // lendSignals leaves sigs to what the caller runs, which catches them itself,
-// until giveBack. Until then crew still gets them, and lets them pass: they
-// don't end it. The ending signals not lent still do.
+// until giveBack: crew stops catching them on their ending channels, so a sig
+// that comes before giveBack doesn't end crew. The ending signals not lent
+// still do.
 func lendSignals(sigs ...os.Signal) (giveBack func()) {
-	lentSignals.Lock()
-	defer lentSignals.Unlock()
+	var lent []os.Signal
 	for _, sig := range sigs {
-		lentSignals.set[sig] = true
-	}
-	return func() {
-		lentSignals.Lock()
-		defer lentSignals.Unlock()
-		for _, sig := range sigs {
-			delete(lentSignals.set, sig)
+		if ending[sig] != nil {
+			lent = append(lent, sig)
 		}
 	}
-}
-
-// lent says whether sig is lent now (lendSignals).
-func lent(sig os.Signal) bool {
-	lentSignals.Lock()
-	defer lentSignals.Unlock()
-	return lentSignals.set[sig]
+	if len(lent) == 0 {
+		return func() {}
+	}
+	// lentTo takes the lent signals, unread. Stopping it is how giveBack waits
+	// until every signal that came while they were lent has been handled,
+	// before crew catches them again: signal.Stop returns only once every
+	// signal Go has received has gone to the channels that caught it.
+	lentTo := make(chan os.Signal, 1)
+	signal.Notify(lentTo, lent...)
+	for _, sig := range lent {
+		signal.Stop(ending[sig])
+	}
+	return func() {
+		signal.Stop(lentTo)
+		for _, sig := range lent {
+			signal.Notify(ending[sig], sig)
+		}
+	}
 }
 
 func run(args []string) int {
