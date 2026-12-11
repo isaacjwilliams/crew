@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -263,38 +264,54 @@ func TestEndAllEndsTheCallsInFlight(t *testing.T) {
 // A call a signal ended is out of the calls in flight once it exits, while
 // what it started may hold out till KILL. Crew on its way out waits for that.
 func TestEndAllWaitsForAnEndUnderWay(t *testing.T) {
-	grace := stopGrace
-	stopGrace = time.Second
-	t.Cleanup(func() { stopGrace = grace })
-	f := newInFlight()
-	t.Cleanup(func() { signal.Stop(f.caught) })
-	pidsFile := filepath.Join(t.TempDir(), "pids")
-	// The call dies of TERM; the sleep it starts ignores it.
-	call := exec.Command("sh", "-c", `trap '' TERM; sleep 600 & echo $$ $! > "$1"; trap - TERM; wait`, "sh", pidsFile)
-	call.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := f.start(call); err != nil {
-		t.Fatal(err)
-	}
-	out := make(chan struct{})
-	go func() {
+	// In the bubble, time moves only while every goroutine in it waits, so the
+	// end's grace can't run out before endAll has returned or waits.
+	synctest.Test(t, func(t *testing.T) {
+		// No f.start: it would catch signals, which can't reach a channel the
+		// bubble made.
+		f := &inFlight{pgids: map[int]bool{}, caught: make(chan os.Signal, 1)}
+		f.changed = sync.NewCond(&f.mu)
+		// The call dies of TERM; the sleep it starts ignores it.
+		call := exec.Command("sh", "-c", `trap '' TERM; sleep 600 >/dev/null & trap - TERM; echo $!; wait`)
+		call.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		stdout, err := call.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := call.Start(); err != nil {
+			t.Fatal(err)
+		}
+		f.pgids[call.Process.Pid] = true
+		var sleep int
+		if _, err := fmt.Fscan(stdout, &sleep); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { syscall.Kill(sleep, syscall.SIGKILL) })
+
+		ended := make(chan struct{})
+		go func() { // as a signal's end does
+			f.endGroups()
+			close(ended)
+		}()
 		call.Wait()
 		f.done(call)
-		close(out)
-	}()
-	pids := waitForPids(t, pidsFile)
-	t.Cleanup(func() {
-		for _, pid := range pids {
-			syscall.Kill(pid, syscall.SIGKILL)
+		exited := make(chan struct{})
+		go func() {
+			f.endAll()
+			close(exited)
+		}()
+		synctest.Wait()
+		select {
+		case <-exited:
+			t.Error("endAll returned while an end was under way")
+		default:
 		}
+		<-exited
+		if processRuns(sleep) {
+			t.Error("the sleep the call started still runs")
+		}
+		<-ended // the bubble can't end with a goroutine in it
 	})
-
-	go f.endGroups() // as a signal's end does
-	<-out
-	f.endAll()
-
-	if processRuns(pids[1]) {
-		t.Error("the sleep the call started still runs")
-	}
 }
 
 // A git call that needs a password fails at once, with git's own error, rather
