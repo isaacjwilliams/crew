@@ -12,10 +12,11 @@ package main
 // master connection) starts a session of its own, sends its output elsewhere
 // and is meant to outlive the call.
 //
-// With no terminal, a call never stops to ask for a password or passphrase:
-// it fails at once, with its own error. Nor does it get Ctrl-C or a hangup:
-// while calls are in flight, crew does, and ends them before it dies of that
-// signal, or of TERM. crew ends any call still in flight when it exits.
+// With no terminal and no program to ask with, a call never stops to ask for
+// a password, a passphrase or a new host key: it fails at once, with its own
+// error. Nor does it get Ctrl-C or a hangup: while calls are in flight, crew
+// does, and ends them before it dies of that signal, or of TERM. crew ends any
+// call still in flight when it exits.
 
 import (
 	"bytes"
@@ -132,8 +133,12 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}
-	// git says so plainly, rather than that it can't find a terminal.
-	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
+	// No terminal, and no program that asks either: credentials come from a
+	// credential helper or an ssh-agent, or the call fails at once. With
+	// GIT_TERMINAL_PROMPT=0, git says so plainly, rather than that it can't
+	// find a terminal. An empty GIT_ASKPASS overrides core.askPass and
+	// SSH_ASKPASS for git; SSH_ASKPASS_REQUIRE=never is ssh's own.
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never")
 	out, err := copyOutput(cmd)
 	if err != nil {
 		return err

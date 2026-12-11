@@ -257,25 +257,54 @@ func TestAGitCallThatNeedsAPasswordFailsAtOnce(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	t.Cleanup(server.Close)
-	// Nothing on this machine answers for git: no credential helper, nor a
-	// program that asks.
+	// No credential helper answers for git, but a program that asks is set, as
+	// a desktop session sets one.
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	for _, program := range []string{"GIT_ASKPASS", "SSH_ASKPASS"} {
-		t.Setenv(program, "")
-		os.Unsetenv(program)
+	dir := t.TempDir()
+	asked := filepath.Join(dir, "asked")
+	askpass := filepath.Join(dir, "askpass")
+	if err := os.WriteFile(askpass, []byte("#!/bin/sh\ntouch '"+asked+"'\necho secret\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
+	t.Setenv("GIT_ASKPASS", askpass)
+	t.Setenv("SSH_ASKPASS", askpass)
 
 	started := time.Now()
 	_, err := outputWithin(exec.Command("git", "ls-remote", server.URL+"/r.git"), limit(time.Minute))
 	took := time.Since(started)
 
 	var x *exec.ExitError
-	if !errors.As(err, &x) || !strings.Contains(string(x.Stderr), "terminal prompts disabled") {
-		t.Errorf("the call gave %v (%s), want git's own error that it can't ask", err, x.Stderr)
+	if !errors.As(err, &x) {
+		t.Fatalf("the call gave %v, want git's own error that it can't ask", err)
+	}
+	if !strings.Contains(string(x.Stderr), "terminal prompts disabled") {
+		t.Errorf("git said %q, want its own error that it can't ask", x.Stderr)
+	}
+	if exists(asked) {
+		t.Error("git ran the program that asks")
 	}
 	if took > 10*time.Second {
 		t.Errorf("the call took %s, want it to fail at once", took)
+	}
+}
+
+// ssh with no terminal asks through an askpass program where a desktop session
+// has set one up. A call tells it never to.
+func TestAGitCallOverSshTellsSshNeverToAsk(t *testing.T) {
+	seen := filepath.Join(t.TempDir(), "seen")
+	t.Setenv("SSH_ASKPASS_REQUIRE", "prefer")
+	// git runs this in place of ssh, with ssh's arguments after the colon.
+	t.Setenv("GIT_SSH_COMMAND", `echo "$SSH_ASKPASS_REQUIRE" > '`+seen+`'; exit 255; :`)
+
+	outputWithin(exec.Command("git", "ls-remote", "ssh://example.com/r.git"), limit(time.Minute))
+
+	got, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(got)) != "never" {
+		t.Errorf("ssh got SSH_ASKPASS_REQUIRE=%q, want never", strings.TrimSpace(string(got)))
 	}
 }
 
