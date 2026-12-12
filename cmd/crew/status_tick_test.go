@@ -3,7 +3,9 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,18 +32,18 @@ func tickHome(t *testing.T) *Crew {
 	return c
 }
 
-// The tick t runs is the home's bin/crew tick, the timer's command, for every
+// On a Mac, t runs the home's bin/crew tick, the timer's command, for every
 // project, so a view opened before crew upgrade, which removes the binary the
-// view runs, runs the new version's tick. What
-// it prints, warnings included, goes to the home's logs/crew-tick.log, under a
-// line naming the run, and none of it to crew's own stdout or stderr, which
-// the view's terminal shows.
-func TestRunTickRunsTheTimersTickOffTheScreen(t *testing.T) {
+// view runs, runs the new version's tick. It runs in a session of its own, which
+// a closed terminal's HUP doesn't reach. What it prints, warnings included, goes
+// to the home's logs/crew-tick.log, under a line naming the run, and none of it
+// to crew's own stdout or stderr, which the view's terminal shows.
+func TestRunTickToLogRunsTheTimersTickOffTheScreen(t *testing.T) {
 	c := tickHome(t)
 	steps := recordSteps(t)
-	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2`)
+	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2; ps -o sid= -p $$ >`+c.path("session"))
 	said := watchTerminal(t)
-	err := c.runTick()
+	err := c.runTickToLog()
 	if out := said(); out != "" {
 		t.Errorf("the tick wrote over the view:\n%s", out)
 	}
@@ -53,6 +55,11 @@ func TestRunTickRunsTheTimersTickOffTheScreen(t *testing.T) {
 	}
 	if _, err := os.Stat(c.path("bin/ran")); err != nil {
 		t.Errorf("t didn't run the home's bin/crew: %v", err)
+	}
+	session, _ := os.ReadFile(c.path("session"))
+	ours, _ := exec.Command("ps", "-o", "sid=", "-p", strconv.Itoa(os.Getpid())).Output()
+	if s := strings.TrimSpace(string(session)); s == "" || s == strings.TrimSpace(string(ours)) {
+		t.Errorf("the tick ran in session %q, want one of its own, not crew's %q", session, ours)
 	}
 	log, _ := os.ReadFile(c.path(tickLog))
 	want := "crew tick, run from crew status at "
@@ -66,7 +73,7 @@ func TestRunTickRunsTheTimersTickOffTheScreen(t *testing.T) {
 // is when crew passes git's failure on. Only the run's own lines count, not an
 // earlier run's or a later one's. A tick that was killed, said nothing or
 // panicked gives how it ended.
-func TestRunTickSaysWhyTheTickFailed(t *testing.T) {
+func TestRunTickToLogSaysWhyTheTickFailed(t *testing.T) {
 	c := tickHome(t)
 	recordSteps(t)
 	why := "crew runs on tower; this machine can only read"
@@ -79,7 +86,7 @@ func TestRunTickSaysWhyTheTickFailed(t *testing.T) {
 		{"panicked", `printf 'panic: boom\n\ngoroutine 1 [running]:\nmain.main()\n\t/crew/cmd_tick.go:2 +0x25\n' >&2; exit 2`, "exit status 2"},
 	} {
 		stepDoes(t, tc.does)
-		if err := c.runTick(); err == nil || err.Error() != tc.want {
+		if err := c.runTickToLog(); err == nil || err.Error() != tc.want {
 			t.Errorf("a tick that failed and %s gave %v, want %q", tc.name, err, tc.want)
 		}
 	}

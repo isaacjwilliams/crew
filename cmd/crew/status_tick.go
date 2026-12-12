@@ -30,16 +30,9 @@ var errTickRunning = errors.New("another crew tick is running")
 // tickRan: the tick t started has ended, with err nil when it succeeded.
 type tickRan struct{ err error }
 
-// runTick runs crew tick and returns once it ends: nil when it succeeded,
-// errTickRunning when another tick held the lock, or why it failed, in the
-// tick's own words.
-//
-// It runs the home's bin/crew, as the timer does, so a view opened before crew
-// upgrade runs the new version's tick: the upgrade removes the binary the view
-// runs. It doesn't go through the call runner (calls.go), which ends every call
-// when crew exits, and it runs in a session of its own, so a closed terminal's HUP
-// doesn't reach it either. Its output is a file, not a pipe, so the tick never
-// writes to a reader that's gone once the view has.
+// runTick runs the timer's tick now and returns once it ends: nil when it
+// succeeded, errTickRunning when another tick held the lock, or why it failed,
+// in the tick's own words.
 func (c *Crew) runTick() error {
 	// Only so the view can say another tick is running: crew tick takes this
 	// lock itself, and when another tick holds it, it does nothing and exits 0.
@@ -50,6 +43,20 @@ func (c *Crew) runTick() error {
 	} else if err == nil {
 		lock.Close()
 	}
+	return c.runTickToLog()
+}
+
+// runTickToLog runs the home's bin/crew tick, the command the timer runs, with
+// its output appended to logs/crew-tick.log, and returns once it ends: nil when
+// it succeeded, or why it failed.
+//
+// It runs the home's bin/crew, as the timer does, so a view opened before crew
+// upgrade runs the new version's tick: the upgrade removes the binary the view
+// runs. It doesn't go through the call runner (calls.go), which ends every call
+// when crew exits, and it runs in a session of its own, so a closed terminal's HUP
+// doesn't reach it either. Its output is a file, not a pipe, so the tick never
+// writes to a reader that's gone once the view has.
+func (c *Crew) runTickToLog() error {
 	if err := os.MkdirAll(c.path("logs"), 0o755); err != nil {
 		return err
 	}
@@ -67,19 +74,12 @@ func (c *Crew) runTick() error {
 	tick := exec.Command(c.path("bin/crew"), "tick")
 	tick.Stdout, tick.Stderr = log, log
 	tick.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := tick.Run(); err != nil {
-		return tickFailure(log, runStart, err)
+	err = tick.Run()
+	if err == nil {
+		return nil
 	}
-	return nil
-}
-
-// tickFailure says why the tick whose lines in log start at runStart failed.
-// A tick that exits with an error says why in its last line: crew's own
-// "crew: <why>", or the message of a tool it ran, such as git's. It gives err
-// when the tick was killed, when it said nothing, and when it panicked, whose
-// last line is an indented line of its stack trace.
-func tickFailure(log *os.File, runStart int64, err error) error {
-	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || !exit.Exited() {
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
 		return err
 	}
 	// The tick wrote through log's own offset, so that's where its lines end,
@@ -92,9 +92,21 @@ func tickFailure(log *os.File, runStart int64, err error) error {
 	if _, readErr := log.ReadAt(lines, runStart); readErr != nil {
 		return err
 	}
-	_, why := splitRefusal(string(lines))
+	return whyTickFailed(string(lines), err, exit.Exited())
+}
+
+// whyTickFailed says why a tick that failed did, from the lines it printed and
+// how it ended. A tick that exits with an error says why in its last line:
+// crew's own "crew: <why>", or the message of a tool it ran, such as git's.
+// When it didn't exit (it was killed), said nothing, or panicked, whose last line
+// is an indented line of its stack trace, the why is how it ended.
+func whyTickFailed(lines string, ended error, exited bool) error {
+	if !exited {
+		return ended
+	}
+	_, why := splitRefusal(lines)
 	if strings.TrimSpace(why) == "" || strings.TrimLeft(why, " \t") != why {
-		return err
+		return ended
 	}
 	return errors.New(why)
 }
