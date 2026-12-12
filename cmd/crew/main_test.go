@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -75,7 +76,7 @@ func standIn(pidsFile string) {
 // (Crew.step), which under go test runs this binary in place of crew. It
 // records the step's arguments, a line each, in the file CREW_TEST_STEPS
 // names, runs the shell line CREW_TEST_STEP_DOES gives (stepDoes), and exits,
-// rather than run every test again.
+// with the line's exit code, rather than run every test again.
 func runAsStep(args []string) {
 	steps := os.Getenv("CREW_TEST_STEPS")
 	if steps == "" {
@@ -95,6 +96,11 @@ func runAsStep(args []string) {
 		cmd := exec.Command("/bin/sh", "-c", does)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
+			// A line that fails says why itself, as crew does, and the step
+			// exits with its code.
+			if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+				os.Exit(exit.ExitCode())
+			}
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
