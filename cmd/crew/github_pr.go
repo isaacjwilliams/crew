@@ -33,9 +33,9 @@ const (
 	mergeableUnknown = "unknown"
 )
 
-// readPR asks GitHub for the PR at url.
-func (p *Project) readPR(url string) (gitHubPR, error) {
-	out, err := p.tools.output(p.gh("pr", "view", url, "--json", "state,isDraft,reviewDecision,updatedAt,baseRefName,statusCheckRollup,mergeable,mergeStateStatus"), ghLimit)
+// readPR asks GitHub for the PR at url, within limit l.
+func (p *Project) readPR(url string, l limit) (gitHubPR, error) {
+	out, err := p.tools.output(p.gh("pr", "view", url, "--json", "state,isDraft,reviewDecision,updatedAt,baseRefName,statusCheckRollup,mergeable,mergeStateStatus"), l)
 	if err != nil {
 		return gitHubPR{}, err
 	}

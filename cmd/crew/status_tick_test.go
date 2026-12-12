@@ -41,7 +41,7 @@ func tickHome(t *testing.T) *Crew {
 func TestRunTickToLogRunsTheTimersTickOffTheScreen(t *testing.T) {
 	c := tickHome(t)
 	steps := recordSteps(t)
-	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2; ps -o sid= -p $$ >`+c.path("session"))
+	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2; ps -o sid= -p $PPID >`+c.path("session"))
 	said := watchTerminal(t)
 	err := c.runTickToLog()
 	if out := said(); out != "" {

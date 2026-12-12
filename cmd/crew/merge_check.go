@@ -177,7 +177,8 @@ type prRead struct {
 type prReads map[string]map[string]prRead
 
 // readPRs asks GitHub for the PR of every pr-open task in the projects, all at
-// once.
+// once, for crew status. Each read has status's limit: a PR GitHub is slow to
+// answer for shows as of the last sync.
 func (c *Crew) readPRs(projects []string) prReads {
 	prs := prReads{}
 	var mu sync.Mutex
@@ -205,7 +206,7 @@ func (c *Crew) readPRs(projects []string) prReads {
 				keep(gitHubPR{}, projectErr)
 				continue
 			}
-			wg.Go(func() { keep(p.readPR(ref)) })
+			wg.Go(func() { keep(p.readPR(ref, statusReadLimit)) })
 		}
 	}
 	wg.Wait()

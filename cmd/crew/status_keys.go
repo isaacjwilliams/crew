@@ -2,7 +2,9 @@ package main
 
 // The keys the live view takes. One table says what each key does: press runs
 // it, the legend lists it, and the bar offers the ones it names. While the
-// legend is open, its own keys, to scroll it and close it, are pressInLegend's.
+// legend is open, its own keys, to scroll it and close it, are pressInLegend's,
+// and while the user types a query to jump to a task, every key is the
+// query's (status_jump.go).
 
 import (
 	"cmp"
@@ -57,6 +59,9 @@ var bindings = []binding{
 			}
 			return ""
 		}},
+	{keys: []string{"/"}, does: "jump to a task by its number, part of its ID, or #PR",
+		act: func(m *liveStatus) tea.Cmd { m.typing, m.typed = true, ""; return nil }},
+	{keys: []string{"n"}, does: "go to the next task the jump matches", act: func(m *liveStatus) tea.Cmd { m.jumpAgain(); return nil }},
 	{keys: []string{"r"}, does: "read the workers, branches, GitHub and the tick again now", act: (*liveStatus).refresh},
 	{keys: []string{"t"}, does: "run crew tick now, as the timer does", act: (*liveStatus).tickNow},
 	{keys: []string{"?"}, does: "show these keys", bar: "? keys", act: func(m *liveStatus) tea.Cmd { m.legendOpen, m.legendTop = true, 0; return nil }},
@@ -85,9 +90,13 @@ var arrows = map[string]string{"up": "↑", "down": "↓", "left": "←", "right
 
 // press runs what key does, on the line the cursor is on. An action the line
 // doesn't take does nothing, and the view says why. While the legend is open,
-// the keys are the legend's.
-func (m *liveStatus) press(key string) tea.Cmd {
-	if m.legendOpen {
+// the keys are the legend's, and while the user types a query, the query's.
+func (m *liveStatus) press(msg tea.KeyPressMsg) tea.Cmd {
+	key := msg.String()
+	switch {
+	case m.typing:
+		return m.typeQuery(msg)
+	case m.legendOpen:
 		return m.pressInLegend(key)
 	}
 	i := slices.IndexFunc(bindings, func(b binding) bool { return slices.Contains(b.keys, key) })

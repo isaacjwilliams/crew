@@ -26,7 +26,9 @@ func TestResolveIn(t *testing.T) {
 		"10":                "010-other",
 		"other":             "010-other",
 		"#12":               "010-other",
+		"#012":              "010-other",
 		"big":               "100-big",
+		"BiG":               "100-big",
 	} {
 		f, _ := resolveIn(arg, files)
 		if (Doc{f}).ID() != want {
@@ -44,8 +46,12 @@ func TestResolveIn(t *testing.T) {
 	if f, m := resolveIn("saved", files); f != "" || len(m) != 2 {
 		t.Errorf("an ambiguous substring: %q, %v", f, m)
 	}
-	if f, m := resolveIn("nothing", files); f != "" || len(m) != 0 {
-		t.Errorf("no match: %q, %v", f, m)
+	// Digits alone are a number, never a PR's or part of an ID, and # takes only
+	// a number.
+	for _, arg := range []string{"nothing", "12", "00", "#10", "#other"} {
+		if f, m := resolveIn(arg, files); f != "" || len(m) != 0 {
+			t.Errorf("resolveIn(%q), which names no file: %q, %v", arg, f, m)
+		}
 	}
 	twin := filepath.Join(t.TempDir(), "001-saved-filters.md")
 	os.WriteFile(twin, nil, 0o644)

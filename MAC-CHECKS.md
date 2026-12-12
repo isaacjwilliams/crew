@@ -154,6 +154,16 @@ launchd never rereads a plist, so `crew install` boots out a loaded job whose pl
 
 The tick may do something in between: run only at its next 3-minute mark. Apple's `man launchd.plist` says a `StartInterval` run missed during sleep is skipped. Ticks work then, but what [On a Mac](SETUP.md#on-a-mac) and the comment in `launchd/crew-tick.plist` say is wrong: tell your lead.
 
+### A tick that runs long
+
+crew stops a tick itself after 30 minutes, with its steps, so the next one starts on time. It assumes launchd skips a 3-minute run while the last one is still going, rather than starting a second beside it or queueing one. Apple's `man launchd.plist` says so for `StartInterval`. This takes about 20 minutes, and starts no session.
+
+1. In `~/crew/launchd/crew-tick.plist`, replace the two `<string>`s under `ProgramArguments` with three: `/bin/sh`, `-c` and `date >> /tmp/crew-tick-check.log; sleep 400`. Then `git -C ~/crew commit -m "Check a long tick" launchd/crew-tick.plist && ~/crew/bin/crew install`.
+2. Wait 20 minutes, then `cat /tmp/crew-tick-check.log`.
+3. Undo it: `git -C ~/crew revert --no-edit "$(git -C ~/crew log -1 --format=%H -- launchd/crew-tick.plist)" && ~/crew/bin/crew install`, then `rm /tmp/crew-tick-check.log`.
+
+**Pass:** the times are about 9 minutes apart: each run of almost 7 minutes holds back the next two. **Fail:** they're 3 minutes apart, so runs overlap, or about 7, so launchd queued a run and started it as the last one ended. Ticks still work either way: a second tick finds the first's lock and says `another crew tick is running`. But what `launchd/crew-tick.plist` says is wrong: tell your lead.
+
 ### A logout, a restart, and what a tick starts
 
 This checks that the jobs run only while you're logged in and come back at login, and that a paused gardener stays paused. It also checks what outlives a tick: both jobs end when their command does, and crew assumes `AbandonProcessGroup` in `crew-tick`'s plist then leaves running the Claude Code daemon a tick started, and the workers it resumed. It runs a worker.

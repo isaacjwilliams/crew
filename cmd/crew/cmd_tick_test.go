@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -249,6 +251,100 @@ func TestTickStopsAListingThatNeverAnswers(t *testing.T) {
 			t.Errorf("tick said\n%s\nwant it to say %q", out, want)
 		}
 	}
+}
+
+// A tick past its limit is stopped with its steps, and each step with its
+// calls and what they started, so the next tick starts on schedule. A launch's
+// call is stopped alone: the daemon it started runs on, and so does the
+// daemon's worker.
+func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
+	f := newTestCrew(t, "git")
+	steps := recordSteps(t)
+	dir := t.TempDir()
+	stepPids, launchPids := filepath.Join(dir, "step"), filepath.Join(dir, "launch")
+	// The sync step's call starts a child that ignores TERM, and never ends.
+	stepDoes(t, "(trap '' TERM; exec "+sleepPath+" 600) & echo $PPID $$ $! > "+stepPids+"; wait")
+	// Meanwhile a launch's call starts the daemon, which starts a worker.
+	t.Setenv("CREW_TEST_STEP_LAUNCHES", "/bin/sh -c '"+sleepPath+" 600 & echo $PPID $$ $! > "+launchPids+"; wait' & wait")
+
+	tick := exec.Command(os.Args[0])
+	// The step waits out its grace on the child that ignores TERM.
+	tick.Env = append(os.Environ(), "CREW_TEST_TICK="+f.Home, "CREW_TEST_TICK_LIMIT=3s", "CREW_TEST_STOP_GRACE=500ms")
+	// A file, not a pipe: the daemon left running holds what it inherited,
+	// and Wait would wait for it to close a pipe.
+	said, err := os.Create(filepath.Join(dir, "said"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer said.Close()
+	tick.Stdout, tick.Stderr = said, said
+	started := time.Now()
+	if err := tick.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- tick.Wait() }()
+	// The step, its call and the call's child; the launch, the daemon and the
+	// worker.
+	step, launch := waitForPids(t, stepPids), waitForPids(t, launchPids)
+	all := slices.Concat(step, launch)
+	killAtCleanup(t, all...)
+	t.Logf("running, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(all))
+	select {
+	case <-exited:
+	case <-time.After(30 * time.Second):
+		tick.Process.Kill()
+		t.Fatalf("the tick still runs 30s after its start, past its 3s limit; it said:\n%s", contents(t, Doc{said.Name()}))
+	}
+	t.Logf("stopped, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(all))
+
+	if code := tick.ProcessState.ExitCode(); code != 1 {
+		t.Errorf("the stopped tick exited %d, want 1", code)
+	}
+	if out, want := contents(t, Doc{said.Name()}), "crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew sync --quiet --all'\n"; !strings.Contains(out, want) {
+		t.Errorf("the stopped tick said\n%s\nwant it to say %q", out, want)
+	}
+	for _, pid := range []int{step[0], step[1], step[2], launch[0]} {
+		if processRuns(pid) {
+			t.Errorf("process %d still runs after the tick was stopped", pid)
+		}
+	}
+	for _, pid := range launch[1:] {
+		if !processRuns(pid) {
+			t.Errorf("the launch's process %d was stopped with the tick", pid)
+		}
+	}
+
+	t.Setenv("CREW_TEST_STEP_DOES", "")
+	t.Setenv("CREW_TEST_STEP_LAUNCHES", "")
+	f.fakes.gh.Login = "me"
+	out, err := runCrew(t, f.Crew, "tick")
+	if err != nil || strings.Contains(out, "another crew tick is running") {
+		t.Fatalf("the next tick: %v\n%s", err, out)
+	}
+	if got := steps(); len(got) < 2 || got[0] != "sync --quiet --all" || !slices.Contains(got[1:], "sync --quiet --all") {
+		t.Errorf("the ticks ran the steps %q, want the stopped one's sync and the next one's", got)
+	}
+}
+
+// tickAsCrew is what this binary does as a crew tick that a test runs as a
+// process of its own, so it can be stopped as crew is: it ticks the crew home
+// with tickLimit set to limit, on fakes, and exits.
+func tickAsCrew(home, limit string) {
+	endOnSignals()
+	d, err := time.ParseDuration(limit)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	tickLimit.after = d
+	s, err := sharedSettings(home)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	c := &Crew{Home: home, Host: "here", Settings: s, tools: tools{fake: &fakes{gh: fakeGH{Login: "me"}}}}
+	exit(exitCode(cmdTick(c, nil)))
 }
 
 // When claude agents can't list the sessions, a machine whose lease another

@@ -82,7 +82,9 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		return c.projects(scope)
 	}
 	return statusFeed{
-		pullLedger:   c.catchUpLedger,
+		// No one waits on the live view's pull, so it has git's own limit: a
+		// pull slower than plain crew status allows still lands.
+		pullLedger:   func() { c.catchUpLedger(gitReadLimit) },
 		listWorkers:  c.listWorkers,
 		readBranches: func() branchReads { return c.readBranches(readFor()) },
 		readPRs:      func() prReads { return c.readPRs(readFor()) },
@@ -243,6 +245,12 @@ type liveStatus struct {
 	// and legendTop how many of its lines are scrolled above it.
 	legendOpen bool
 	legendTop  int
+	// typing is whether the user is typing a query after /, and typed what
+	// they've typed of it. lastQuery is the last one they ran, which n runs
+	// again (status_jump.go).
+	typing    bool
+	typed     string
+	lastQuery string
 	// table is the report's columns fitted to the screen, and inColumns whether
 	// they fit; when they don't, each task and goal is a card. headings are
 	// the table's, pinned at the top of the screen: none for cards.
@@ -429,7 +437,9 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.legendOpen {
 			m.clearSaid()
 		}
-		return m, m.press(msg.String())
+		return m, m.press(msg)
+	case tea.PasteMsg:
+		m.pasteIntoQuery(msg.Content)
 	case tea.MouseWheelMsg:
 		switch msg.Button {
 		case tea.MouseWheelUp:
@@ -571,11 +581,17 @@ func pagerFailure(command string, err error) string {
 	return command + ": " + err.Error()
 }
 
-// say puts words in the lines above the bar, and keeps the cursor's line on
-// the screen.
+// say puts words in the lines above the bar. A cursor's line on the screen
+// stays on it, though the words take room; one the wheel took off the screen
+// stays off it, so the screen stays where the user put it.
 func (m *liveStatus) say(words string) {
+	onScreen := m.shows(m.cursorSpan())
 	m.said = words
-	m.scroll()
+	if onScreen {
+		m.scroll()
+	} else {
+		m.top = min(m.top, m.lastTop())
+	}
 }
 
 // clearSaid takes the words above the bar away. The screen stays where it is,
@@ -1076,9 +1092,12 @@ func (l shownLine) marker() string {
 func indentWidth(depth int) int { return 2*depth + 2 }
 
 // bar is the line at the bottom: how fresh the report is, when crew tick runs
-// next, and the keys the cursor's line takes. The keys show whole: what comes
-// before them is cut short to leave them room.
+// next, and the keys the cursor's line takes. While the user types a query,
+// it's what they've typed so far, and the keys that end it.
 func (m *liveStatus) bar() string {
+	if m.typing {
+		return m.barOf("jump to: "+m.typed, "enter jump  esc cancel")
+	}
 	state := "loading…"
 	if m.lines != nil {
 		state = "updated " + m.builtAt.Format("15:04:05")
@@ -1092,8 +1111,14 @@ func (m *liveStatus) bar() string {
 	if m.settingsErr != nil {
 		state += ", on the settings crew started with: " + m.settingsErr.Error()
 	}
-	keys := "   " + m.barKeys()
-	return cutWithEllipsis(state, max(0, m.width-lipgloss.Width(keys))) + keys
+	return m.barOf(state, m.barKeys())
+}
+
+// barOf lays out the bar: what it says, then its keys at the end. The keys show
+// whole: what comes before them is cut short to leave them room.
+func (m *liveStatus) barOf(says, keys string) string {
+	keys = "   " + keys
+	return cutWithEllipsis(says, max(0, m.width-lipgloss.Width(keys))) + keys
 }
 
 // tickWords is what the bar says of crew tick: that the tick t started is
