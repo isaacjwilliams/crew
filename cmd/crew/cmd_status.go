@@ -68,10 +68,9 @@ func cmdStatus(c *Crew, args []string) error {
 		// runs them, and the pull has 4 seconds, as the PRs' reads do: status
 		// answers within 5 seconds when GitHub doesn't. A PR the pull brings in
 		// shows as not read yet.
-		feed.pullLedger = func() { c.catchUpLedger(statusReadLimit) }
 		var reads statusReads
 		var wg sync.WaitGroup
-		wg.Go(feed.pullLedger)
+		wg.Go(func() { c.catchUpLedger(statusReadLimit) })
 		wg.Go(func() { reads.prs = feed.readPRs() })
 		wg.Go(func() { reads.workers = feed.listWorkers() })
 		wg.Go(func() { reads.branches = feed.readBranches() })
