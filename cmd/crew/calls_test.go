@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -38,7 +39,7 @@ exec sleep 600`)
 		"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
 	started := time.Now()
 	ran := make(chan error)
-	go func() { ran <- runWithin(cmd, limit(time.Second)) }()
+	go func() { ran <- runWithin(cmd, limit{after: time.Second}) }()
 	pids := waitForPids(t, pidsFile) // git, its hook, the sleep it left
 	t.Logf("running, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(pids))
 	err := <-ran
@@ -74,7 +75,7 @@ func TestWhatAStoppedCallStartsAfterTERMIsStoppedToo(t *testing.T) {
 wait`)
 	t.Cleanup(quietStops())
 
-	err := runWithin(cmd, limit(300*time.Millisecond))
+	err := runWithin(cmd, limit{after: 300 * time.Millisecond})
 	pids, readErr := readPids(pidsFile)
 	if readErr != nil {
 		t.Fatalf("the TERM handler started nothing: %v", readErr)
@@ -97,7 +98,9 @@ func TestAFetchPastItsLimitIsStoppedWithItsRemoteHelper(t *testing.T) {
 	t.Cleanup(quietStops())
 
 	ran := make(chan error)
-	go func() { ran <- runWithin(exec.Command("git", "-C", repo, "fetch", "--quiet", url), limit(time.Second)) }()
+	go func() {
+		ran <- runWithin(exec.Command("git", "-C", repo, "fetch", "--quiet", url), limit{after: time.Second})
+	}()
 	pids := processesNaming(t, url, 2) // git fetch, and git remote-http
 	err := <-ran
 
@@ -112,7 +115,7 @@ func TestAFetchPastItsLimitIsStoppedWithItsRemoteHelper(t *testing.T) {
 }
 
 func TestOutputWithinKeepsAFailuresStderr(t *testing.T) {
-	out, err := outputWithin(exec.Command("sh", "-c", "echo said; echo oops >&2; exit 3"), limit(time.Minute))
+	out, err := outputWithin(exec.Command("sh", "-c", "echo said; echo oops >&2; exit 3"), limit{after: time.Minute})
 	var x *exec.ExitError
 	if !errors.As(err, &x) || x.ExitCode() != 3 || string(x.Stderr) != "oops\n" || string(out) != "said\n" {
 		t.Errorf("got %q, %v; want stdout %q and an exit 3 holding stderr %q", out, err, "said\n", "oops\n")
@@ -135,7 +138,7 @@ func TestACallsLimitEndsWhenItExits(t *testing.T) {
 			}
 		})
 		terminal := watchTerminal(t)
-		_, err := outputWithin(cmd, limit(300*time.Millisecond))
+		_, err := outputWithin(cmd, limit{after: 300 * time.Millisecond})
 		if x, ok := err.(*exec.ExitError); code == 0 && err != nil || code != 0 && (!ok || x.ExitCode() != code) {
 			t.Errorf("a call that exited %d gave %v, want its own result", code, err)
 		}
@@ -183,15 +186,143 @@ func TestASignalThatEndsCrewEndsItsCallsInFlight(t *testing.T) {
 	}
 }
 
+// A call made with a context ends, with what it started, once the context is
+// done, as a kill ends it: crew status's summary calls end so as the view
+// quits.
+func TestACallEndsWithItsContext(t *testing.T) {
+	pidsFile := filepath.Join(t.TempDir(), "pids")
+	ctx, cancel := context.WithCancel(context.Background())
+	ran := make(chan error)
+	go func() {
+		ran <- runWithin(exec.CommandContext(ctx, "sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile), limit{after: time.Hour})
+	}()
+	pids := waitForPids(t, pidsFile)
+	killAtCleanup(t, pids...)
+	cancel()
+	select {
+	case err := <-ran:
+		if err == nil || errors.As(err, new(timedOut)) {
+			t.Errorf("the call gave %v, want it ended", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call still runs 10s after its context was done")
+	}
+	for _, pid := range pids {
+		if processRuns(pid) {
+			t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
+		}
+	}
+}
+
 // callUntilEnded is what this binary does when
 // TestASignalThatEndsCrewEndsItsCallsInFlight runs it as crew: with crew's
 // handler on, as main has it, it makes a call that runs until something ends
 // it, which writes its pid and its sleep's to pidsFile.
 func callUntilEnded(pidsFile string) {
 	endOnSignals()
-	err := runWithin(exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile), limit(time.Hour))
+	err := runWithin(startsASleep(pidsFile), limit{after: time.Hour})
 	fmt.Fprintf(os.Stderr, "the call returned %v, and crew went on\n", err)
 	os.Exit(1)
+}
+
+// A call stopped alone ends, and what it started runs on, whichever way crew
+// ends it: at its limit, on a signal that ends crew, or as crew exits. So the
+// background-session daemon a claude --bg launch starts in its group outlives
+// the launch.
+func TestACallStoppedAloneLeavesWhatItStarted(t *testing.T) {
+	t.Run("at its limit", func(t *testing.T) {
+		pidsFile := filepath.Join(t.TempDir(), "pids")
+		terminal := watchTerminal(t)
+		started := time.Now()
+		ran := make(chan error)
+		go func() { ran <- runWithin(startsASleep(pidsFile), limit{after: time.Second, stopAlone: true}) }()
+		pids := waitForPids(t, pidsFile) // the call, and the sleep it started
+		killAtCleanup(t, pids...)
+		t.Logf("running, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(pids))
+		err := <-ran
+		t.Logf("stopped, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(pids))
+
+		if !errors.As(err, new(timedOut)) {
+			t.Errorf("the call gave %v, want it timed out", err)
+		}
+		if said, want := terminal(), "crew: stopped 'sh -c sleep 600 &"; !strings.HasPrefix(said, want) {
+			t.Errorf("crew said %q, want it to say it stopped the call", said)
+		}
+		leftAlone(t, pids)
+	})
+	signals := map[string]syscall.Signal{"SIGINT": syscall.SIGINT, "SIGHUP": syscall.SIGHUP, "SIGTERM": syscall.SIGTERM}
+	for _, ending := range []string{"SIGINT", "SIGHUP", "SIGTERM", "exit"} {
+		t.Run("on "+ending, func(t *testing.T) {
+			pidsFile := filepath.Join(t.TempDir(), "pids")
+			crew := exec.Command(os.Args[0])
+			crew.Env = append(os.Environ(), "CREW_TEST_ALONE_CALL="+pidsFile, "CREW_TEST_ENDS_BY="+ending)
+			crew.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			started := time.Now()
+			if err := crew.Start(); err != nil {
+				t.Fatal(err)
+			}
+			pids := waitForPids(t, pidsFile)
+			killAtCleanup(t, append(pids, crew.Process.Pid)...)
+			t.Logf("running, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(pids))
+
+			if ending != "exit" {
+				syscall.Kill(-crew.Process.Pid, signals[ending])
+			}
+			crew.Wait()
+			t.Logf("crew ended (%s), %s after the start:\n%s", crew.ProcessState, time.Since(started).Round(time.Millisecond), psOf(pids))
+			leftAlone(t, pids)
+		})
+	}
+}
+
+// aloneCallUntilEnded is what this binary does when
+// TestACallStoppedAloneLeavesWhatItStarted runs it as crew: with crew's handler
+// on, as main has it, it makes a call stopped alone that runs until something
+// ends it, which writes its pid and its sleep's to pidsFile. Ended by exit, it
+// exits as main does once the call has started; otherwise it waits for a
+// signal.
+func aloneCallUntilEnded(pidsFile, endedBy string) {
+	endOnSignals()
+	go runWithin(startsASleep(pidsFile), limit{after: time.Hour, stopAlone: true})
+	if endedBy != "exit" {
+		select {}
+	}
+	for {
+		if _, err := readPids(pidsFile); err == nil {
+			exit(0)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// startsASleep is a call that starts a sleep in its group, writes its pid and
+// the sleep's to pidsFile, and runs until something ends it.
+func startsASleep(pidsFile string) *exec.Cmd {
+	return exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile)
+}
+
+// leftAlone fails t unless the call in pids[0] has ended and the sleep it
+// started in pids[1] still runs.
+func leftAlone(t *testing.T, pids []int) {
+	t.Helper()
+	if processRuns(pids[0]) {
+		t.Errorf("the call, process %d, still runs", pids[0])
+	}
+	if !processRuns(pids[1]) {
+		t.Errorf("the sleep the call started, process %d, was stopped with it", pids[1])
+	}
+}
+
+// killAtCleanup kills pids once t ends.
+func killAtCleanup(t *testing.T, pids ...int) {
+	t.Cleanup(func() { killAll(pids) })
+}
+
+// killAll kills pids.
+func killAll(pids []int) {
+	for _, pid := range pids {
+		syscall.Kill(pid, syscall.SIGKILL)
+	}
 }
 
 // Ctrl-C and TERM are the live view's while it runs: either quits it, and crew
@@ -236,7 +367,7 @@ func liveViewWithACall(pidsFile string) {
 	hang := make(chan struct{})
 	feed := statusFeed{
 		pullLedger: func() {
-			runWithin(exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile), limit(time.Hour))
+			runWithin(startsASleep(pidsFile), limit{after: time.Hour})
 		},
 		listWorkers:  func() *workerList { <-hang; return nil },
 		readBranches: func() branchReads { <-hang; return nil },
@@ -331,13 +462,13 @@ func signalAndWait(sig syscall.Signal) {
 func TestEndEndsTheCallsInFlight(t *testing.T) {
 	f := newInFlight()
 	pidsFile := filepath.Join(t.TempDir(), "pids")
-	call := exec.Command("sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile)
-	call.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := f.start(call); err != nil {
+	cmd := startsASleep(pidsFile)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := f.start(&call{cmd: cmd}); err != nil {
 		t.Fatal(err)
 	}
-	// Reap the call as runWithin does: till then, its group outlives it.
-	go call.Wait()
+	// Reap the call as wait does: till then, its group outlives it.
+	go cmd.Wait()
 	pids := waitForPids(t, pidsFile) // the call, and the sleep it started
 	t.Cleanup(func() {
 		for _, pid := range pids {
@@ -376,7 +507,7 @@ func TestAGitCallThatNeedsAPasswordFailsAtOnce(t *testing.T) {
 	t.Setenv("SSH_ASKPASS", askpass)
 
 	started := time.Now()
-	_, err := outputWithin(exec.Command("git", "ls-remote", server.URL+"/r.git"), limit(time.Minute))
+	_, err := outputWithin(exec.Command("git", "ls-remote", server.URL+"/r.git"), limit{after: time.Minute})
 	took := time.Since(started)
 
 	var x *exec.ExitError
@@ -402,7 +533,7 @@ func TestAGitCallOverSshTellsSshNeverToAsk(t *testing.T) {
 	// git runs this in place of ssh, with ssh's arguments after the colon.
 	t.Setenv("GIT_SSH_COMMAND", `echo "$SSH_ASKPASS_REQUIRE" > '`+seen+`'; exit 255; :`)
 
-	outputWithin(exec.Command("git", "ls-remote", "ssh://example.com/r.git"), limit(time.Minute))
+	outputWithin(exec.Command("git", "ls-remote", "ssh://example.com/r.git"), limit{after: time.Minute})
 
 	got, err := os.ReadFile(seen)
 	if err != nil {
@@ -500,10 +631,17 @@ func processesNaming(t *testing.T, word string, n int) []int {
 
 // processRuns: pid is a process that hasn't exited.
 func processRuns(pid int) bool {
-	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	out, err := exec.Command(psPath, "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 	stat := strings.TrimSpace(string(out))
 	return err == nil && stat != "" && !strings.HasPrefix(stat, "Z")
 }
+
+// Where ps and sleep are, found on the PATH go test ran with: a test's crew
+// may run with a PATH of its own (onlyOnPath).
+var (
+	psPath, _    = exec.LookPath("ps")
+	sleepPath, _ = exec.LookPath("sleep")
+)
 
 // psOf is ps's listing of pids, for a test's log.
 func psOf(pids []int) string {
@@ -511,7 +649,7 @@ func psOf(pids []int) string {
 	for i, pid := range pids {
 		list[i] = strconv.Itoa(pid)
 	}
-	out, _ := exec.Command("ps", "-o", "pid,ppid,stat,etime,args", "-p", strings.Join(list, ",")).CombinedOutput()
+	out, _ := exec.Command(psPath, "-o", "pid,ppid,stat,etime,args", "-p", strings.Join(list, ",")).CombinedOutput()
 	return string(out)
 }
 
@@ -564,7 +702,7 @@ func TestGitsHelpersStopACallAtItsLimit(t *testing.T) {
 // stopped without waiting the real limit.
 func shorten(t *testing.T, l *limit, d time.Duration) {
 	was := *l
-	*l = limit(d)
+	l.after = d
 	t.Cleanup(func() { *l = was })
 }
 

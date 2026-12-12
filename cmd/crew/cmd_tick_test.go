@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTickHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
@@ -218,6 +219,35 @@ func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T)
 				t.Errorf("tick recorded as held back %+v, want only %q for p", got, held)
 			}
 		})
+	}
+}
+
+// A claude agents that never answers is stopped at its limit, and the tick
+// says why it holds back what goes by the sessions.
+func TestTickStopsAListingThatNeverAnswers(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.fakes.gh.Login = "me"
+	recordSteps(t)
+	reportTask(t, f.Crew, "p", "003-ready", false, "project: p", "status: ready")
+	shorten(t, &daemonLimit, 50*time.Millisecond)
+	f.fakes.hang("claude", "agents")
+
+	said := watchTerminal(t)
+	began := time.Now()
+	err := cmdTick(f.Crew, nil)
+	finishedNear(t, time.Since(began), daemonLimit)
+	out := said()
+	if err != nil {
+		t.Fatalf("tick: %v\n%s", err, out)
+	}
+	t.Logf("tick said:\n%s", out)
+	for _, want := range []string{
+		"crew: stopped 'claude agents --json --all': it ran past its 50ms limit\n",
+		"dispatched nothing, since crew couldn't list the sessions with claude agents: timed out after 50ms\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("tick said\n%s\nwant it to say %q", out, want)
+		}
 	}
 }
 

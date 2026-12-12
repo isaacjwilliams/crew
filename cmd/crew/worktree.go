@@ -66,7 +66,7 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 		fmt.Fprintf(out, "Creating %s with Worktrunk (hook output: %s)\n", wt, logf)
 		cmd := exec.Command("wt", append(append([]string{"-C", p.Repo()}, args...), branch)...)
 		cmd.Stderr = log
-		said, err := p.tools.output(cmd)
+		said, err := p.tools.output(cmd, wtLimit)
 		if err != nil {
 			return fail("wt couldn't create the worktree (full output in %s). If its hooks need approval, run 'wt config approvals add' in %s. It ended:\n%s", logf, p.Repo(), strings.Join(lastLines(logf, 15), "\n"))
 		}
@@ -112,7 +112,7 @@ func (p *Project) worktreeRemove(wt string, force bool, logf string) (bool, erro
 		fmt.Fprintf(log, "== %s wt remove %s\n", now(), wt)
 		cmd := exec.Command("wt", append(append([]string{"-C", p.Repo(), "remove", "--no-delete-branch", "--foreground"}, flags...), wt)...)
 		cmd.Stdout, cmd.Stderr = log, log
-		if p.tools.run(cmd) != nil {
+		if p.tools.run(cmd, wtLimit) != nil {
 			tailTo(os.Stderr, logf, 15)
 			warn("full output in %s", logf)
 			return false, nil

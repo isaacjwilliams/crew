@@ -345,3 +345,17 @@ func TestPrintSessionNamesTheExitOfAFailedSession(t *testing.T) {
 		t.Errorf("error = %v; want %q", err, want)
 	}
 }
+
+// A review-eval session that runs past its limit is reported as timed out, not
+// as a session that didn't start.
+func TestPrintSessionSaysASessionTimedOut(t *testing.T) {
+	f := newTestCrew(t, "git")
+	shorten(t, &sessionLimit, 50*time.Millisecond)
+	f.fakes.hang("claude", "-p")
+	defer quietStops()()
+	out := filepath.Join(t.TempDir(), "reviewer.md")
+	_, err := printSession(f.tools, exec.Command("claude", "-p", "Review."), out, "the reviewer")
+	if want := "the reviewer timed out after 50ms; see reviewer.log"; err == nil || err.Error() != want {
+		t.Errorf("error = %v; want %q", err, want)
+	}
+}

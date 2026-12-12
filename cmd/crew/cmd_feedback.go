@@ -26,7 +26,7 @@ const replyMarker = "<!-- crew -->"
 // ghLogin is the GitHub login crew acts for.
 func (c *Crew) ghLogin() (string, error) {
 	if c.login == "" {
-		out, err := c.tools.output(exec.Command("gh", "api", "user", "--jq", ".login"))
+		out, err := c.tools.output(exec.Command("gh", "api", "user", "--jq", ".login"), ghLimit)
 		if err != nil || strings.TrimSpace(string(out)) == "" {
 			return "", fail("gh is not authenticated (run 'gh auth login')")
 		}
@@ -46,12 +46,21 @@ func (p *Project) gh(args ...string) *exec.Cmd {
 func (p *Project) ghOutput(args ...string) ([]byte, error) {
 	cmd := p.gh(args...)
 	cmd.Stderr = os.Stderr
-	return p.tools.output(cmd)
+	return p.tools.output(cmd, ghLimitOf(args))
 }
 
 // ghQuiet is ghOutput with its errors left out, for lookups that may fail.
 func (p *Project) ghQuiet(args ...string) ([]byte, error) {
-	return p.tools.output(p.gh(args...))
+	return p.tools.output(p.gh(args...), ghLimitOf(args))
+}
+
+// ghLimitOf is the limit of a gh call: longer for one that reads page after
+// page.
+func ghLimitOf(args []string) limit {
+	if slices.Contains(args, "--paginate") {
+		return ghPagesLimit
+	}
+	return ghLimit
 }
 
 // prOfBranch finds the URL of the PR whose head is branch, or nothing.

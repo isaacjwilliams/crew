@@ -172,3 +172,14 @@ func TestReviewSummaryPostsNothingWhenTurnedOff(t *testing.T) {
 		t.Errorf("review-summary with REVIEW_SUMMARY=no posted %+v", comments)
 	}
 }
+
+// gh gets longer for a read that pages through everything than for one
+// request.
+func TestGhLimitOfAPagedRead(t *testing.T) {
+	if got := ghLimitOf([]string{"api", "--paginate", "repos/o/r/issues/9/comments"}); got != ghPagesLimit {
+		t.Errorf("a paged read gets %s, want %s", got, ghPagesLimit)
+	}
+	if got := ghLimitOf([]string{"api", "repos/o/r/issues/9/comments"}); got != ghLimit {
+		t.Errorf("one request gets %s, want %s", got, ghLimit)
+	}
+}

@@ -261,8 +261,8 @@ func missesSince(p *Project, wt, lastFile string) (time.Time, error) {
 }
 
 // runAgent runs agent once in wt, with config/gardener-settings.json, and
-// writes its output to a log of its own. doing says what the run is for. It
-// warns with the agent's exit code when the run fails.
+// writes its output to a log of its own. doing says what the run is for. When
+// the run fails, it warns with the agent's exit code, or that the run timed out.
 func (c *Crew) runAgent(p *Project, wt, agent, doing, prompt string) error {
 	settings, err := readSettings(c.path("config/gardener-settings.json"))
 	if err != nil {
@@ -278,10 +278,13 @@ func (c *Crew) runAgent(p *Project, wt, agent, doing, prompt string) error {
 		"--permission-prompts", "none", "--max-turns", p.Settings["GARDENER_MAX_TURNS"],
 		"--settings", c.sessionSettings(settings, p), prompt)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = wt, log, log
-	runErr := c.tools.run(cmd)
+	runErr := c.tools.run(cmd, sessionLimit)
 	log.Close()
 	tailTo(os.Stdout, logf, 15)
-	if runErr != nil {
+	if errors.As(runErr, new(timedOut)) {
+		warn("%s: %s %v; see %s", p.Name, agent, runErr, logf)
+		return exitQuietly(1)
+	} else if runErr != nil {
 		rc := 127 // claude didn't start
 		var x exitCoder
 		if errors.As(runErr, &x) {

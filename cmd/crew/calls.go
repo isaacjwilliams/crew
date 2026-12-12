@@ -10,7 +10,9 @@ package main
 // no terminal. At its limit that group is ended: TERM, then KILL after a grace
 // to what's left. What leaves the group on purpose (git's gc --auto, an ssh
 // master connection) starts a session of its own, sends its output elsewhere
-// and is meant to outlive the call.
+// and is meant to outlive the call. A call that may start what must outlive it
+// in its group, the background-session daemon or a browser, is stopped alone:
+// only its own process is ended (stopAlone).
 //
 // With no terminal and no program to ask with, a call never stops to ask for
 // a password, a passphrase or a new host key: it fails at once, with its own
@@ -32,18 +34,54 @@ import (
 	"time"
 )
 
-// limit is how long a call may run.
-type limit time.Duration
+// limit is how long a call may run, and how it's stopped.
+type limit struct {
+	after time.Duration
+	// stopAlone: a stop ends only the call's own process, and leaves what it
+	// started.
+	stopAlone bool
+}
+
+// The limits of crew's calls to claude, gh, wt and codex, by what each does.
+// A call with no limit has the terminal, for a person to answer
+// (tools.runAtTerminal, tools.execClaude).
+var (
+	// claude agents, stop and rm, which ask the background-session daemon.
+	// claude starts the daemon when it isn't running, in the call's group, and
+	// ending the group would end the daemon and every session under it, so
+	// these and a launch are stopped alone.
+	daemonLimit = limit{after: 30 * time.Second, stopAlone: true}
+	// claude --bg, which starts a session, and the daemon if it isn't running.
+	launchLimit = limit{after: time.Minute, stopAlone: true}
+	// A headless claude -p that does a whole job: the gardener's, an eval's.
+	sessionLimit = limit{after: time.Hour}
+	// A few words from Haiku on what a command does, for crew status.
+	summaryLimit = limit{after: 30 * time.Second}
+	// gh: one request, or a few.
+	ghLimit = limit{after: time.Minute}
+	// gh api --paginate: a request a page, on a PR with hundreds of comments.
+	ghPagesLimit = limit{after: 5 * time.Minute}
+	// gh pr view --web, which opens a PR in the browser. It may start the
+	// browser, in the call's group.
+	browseLimit = limit{after: 30 * time.Second, stopAlone: true}
+	// Worktrunk making or removing a worktree, with the repo's hooks.
+	wtLimit = limit{after: 15 * time.Minute}
+	// A Codex review. It's also stopped when it goes quiet (codexStallLimit).
+	codexLimit = limit{after: time.Hour}
+	// A question a tool answers from what it has: its version, whether it's
+	// signed in.
+	askLimit = limit{after: 30 * time.Second}
+)
 
 // git's limits, by what the call does (gitLimitOf).
 var (
 	// git clone, a repo in full.
-	gitCloneLimit = limit(30 * time.Minute)
+	gitCloneLimit = limit{after: 30 * time.Minute}
 	// git fetch, pull and ls-remote, which read a remote.
-	gitReadLimit = limit(5 * time.Minute)
+	gitReadLimit = limit{after: 5 * time.Minute}
 	// Any other git: local work, and push. Hooks run in both (a worktree's
 	// post-checkout, a pre-push).
-	gitLimit = limit(15 * time.Minute)
+	gitLimit = limit{after: 15 * time.Minute}
 )
 
 // gitLimitOf is the limit of a git call by its subcommand: a clone, a read of
@@ -63,7 +101,7 @@ func gitLimitOf(subcommand string) limit {
 var stopGrace = 5 * time.Second
 
 func (l limit) String() string {
-	switch d := time.Duration(l); {
+	switch d := l.after; {
 	case d < time.Second:
 		return d.String()
 	case d < time.Minute:
@@ -123,9 +161,37 @@ func callName(args []string) string {
 }
 
 // runWithin runs cmd with limit l, as exec.Cmd.Run does. Past its limit, cmd
-// is stopped with what it started, and gives timedOut. The limit ends when cmd
-// exits, even while something it started still holds its output.
+// is stopped with what it started, and gives timedOut.
 func runWithin(cmd *exec.Cmd, l limit) error {
+	c, err := startWithin(cmd, l)
+	if err != nil {
+		return err
+	}
+	return c.wait()
+}
+
+// call is a call in flight, started with its limit.
+type call struct {
+	cmd   *exec.Cmd
+	limit limit
+	out   *output
+	timer *time.Timer
+	// exited is closed once wait has reaped cmd, so a stop alone stops
+	// waiting for it to exit (endAlone).
+	exited chan struct{}
+	// The first of cmd's exit, its limit and a kill claims decided, and
+	// decides the call: a stop never begins once cmd has exited.
+	decided atomic.Bool
+	// stopped is closed once a stop that claimed the call has finished, and
+	// atLimit says whether the limit made it. The stop sets atLimit before it
+	// closes stopped, so wait reads it only after stopped is closed.
+	stopped chan struct{}
+	atLimit bool
+}
+
+// startWithin starts cmd with limit l, and returns at once, for a call crew
+// watches while it runs.
+func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
@@ -138,38 +204,80 @@ func runWithin(cmd *exec.Cmd, l limit) error {
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never")
 	out, err := copyOutput(cmd)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	err = calls.start(cmd)
+	c := &call{cmd: cmd, limit: l, out: out, exited: make(chan struct{}), stopped: make(chan struct{})}
+	if cmd.Cancel != nil {
+		// A call made with a context (exec.CommandContext) is stopped as a
+		// kill stops it once the context is done. exec's own Cancel would kill
+		// cmd's process alone, and leave what it started running.
+		cmd.Cancel = func() error { c.kill(); return nil }
+	}
+	err = calls.start(c)
 	out.closeWriteEnds()
 	if err != nil {
 		out.wait()
-		return err
+		return nil, err
 	}
-	// Whichever comes first, cmd's exit or its limit, claims decided, and
-	// decides the call: a stop never begins once cmd has exited.
-	var decided atomic.Bool
-	stopping := make(chan struct{})
-	timer := time.AfterFunc(time.Duration(l), func() {
-		defer close(stopping)
-		if decided.CompareAndSwap(false, true) {
-			endGroup(cmd.Process.Pid)
-		}
-	})
-	err = cmd.Wait()
-	exitedFirst := decided.CompareAndSwap(false, true)
-	// When the timer has fired, wait for its stop to finish, so none outlives
-	// the call.
-	if !timer.Stop() {
-		<-stopping
+	c.timer = time.AfterFunc(l.after, func() { c.stop(true) })
+	return c, nil
+}
+
+// wait waits for the call to exit, as exec.Cmd.Wait does. The limit ends when
+// cmd exits, even while something it started still holds its output.
+func (c *call) wait() error {
+	err := c.cmd.Wait()
+	close(c.exited)
+	c.timer.Stop()
+	stoppedFirst := !c.decided.CompareAndSwap(false, true)
+	if stoppedFirst {
+		<-c.stopped // so no stop outlives the call
 	}
-	out.wait()
-	calls.done(cmd)
+	c.out.wait()
+	calls.done(c)
 	// The limit claimed the call first, and cmd ended from its stop.
-	if !exitedFirst && err != nil {
-		return stopped(cmd.Args, l)
+	if stoppedFirst && c.atLimit && err != nil {
+		return stopped(c.cmd.Args, c.limit)
 	}
 	return err
+}
+
+// kill stops the call now, unless it has exited, as crew codex stops a Codex
+// that has stalled. wait then gives what cmd exited with.
+func (c *call) kill() { c.stop(false) }
+
+// stop ends the call, unless it has exited or another stop has claimed it.
+func (c *call) stop(atLimit bool) {
+	if !c.decided.CompareAndSwap(false, true) {
+		return
+	}
+	defer close(c.stopped)
+	c.atLimit = atLimit
+	c.end()
+}
+
+// end ends the call's process group, or its own process when it's stopped
+// alone. startWithin starts each call in a session of its own, so its pid is
+// its group's number too.
+func (c *call) end() {
+	if c.limit.stopAlone {
+		c.endAlone()
+		return
+	}
+	endGroup(c.cmd.Process.Pid)
+}
+
+// endAlone ends the call's own process: TERM, then KILL if it hasn't exited
+// after stopGrace. What it started, in its group or not, is left running. Its
+// os.Process signals it only until wait reaps it, so no signal reaches a
+// process that took its pid since.
+func (c *call) endAlone() {
+	c.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-c.exited:
+	case <-time.After(stopGrace):
+		c.cmd.Process.Kill()
+	}
 }
 
 // endGroup ends the process group pgid, a call's: TERM, then KILL if anything
@@ -189,34 +297,32 @@ func endGroup(pgid int) {
 	}
 }
 
-// inFlight is the calls running, each by its process group, so crew can end
-// them on its way out (end).
+// inFlight is the calls running, so crew can end them on its way out (end).
 type inFlight struct {
 	mu    sync.Mutex
-	pgids map[int]bool
+	calls map[*call]bool
 }
 
 var calls = newInFlight()
 
-func newInFlight() *inFlight { return &inFlight{pgids: map[int]bool{}} }
+func newInFlight() *inFlight { return &inFlight{calls: map[*call]bool{}} }
 
-// start starts cmd as a call in flight. runWithin starts each call in a session
-// of its own, so its pid is its process group's number too.
-func (f *inFlight) start(cmd *exec.Cmd) error {
+// start starts c's command as a call in flight.
+func (f *inFlight) start(c *call) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := cmd.Start(); err != nil {
+	if err := c.cmd.Start(); err != nil {
 		return err
 	}
-	f.pgids[cmd.Process.Pid] = true
+	f.calls[c] = true
 	return nil
 }
 
-// done takes cmd out of the calls in flight.
-func (f *inFlight) done(cmd *exec.Cmd) {
+// done takes c out of the calls in flight.
+func (f *inFlight) done(c *call) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	delete(f.pgids, cmd.Process.Pid)
+	delete(f.calls, c)
 }
 
 // end ends the calls in flight, for crew on its way out, and returns once all
@@ -226,8 +332,8 @@ func (f *inFlight) done(cmd *exec.Cmd) {
 func (f *inFlight) end() {
 	f.mu.Lock() // never unlocked
 	var ended sync.WaitGroup
-	for pgid := range f.pgids {
-		ended.Go(func() { endGroup(pgid) })
+	for c := range f.calls {
+		ended.Go(c.end)
 	}
 	ended.Wait()
 }

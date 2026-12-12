@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -157,6 +158,32 @@ func TestRunAgentKeepsTheSessionsOutputInItsLog(t *testing.T) {
 	f.fakes.claude.PrintExit = 3
 	if err := f.runAgent(p, f.repo, "gardener", "tidying", "Tend the repo."); err == nil {
 		t.Error("a session that exited 3 didn't fail the run")
+	}
+}
+
+// A gardener session that runs past its limit fails the run, saying it timed
+// out rather than that claude didn't start.
+func TestRunAgentSaysASessionTimedOut(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+	if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shorten(t, &sessionLimit, 50*time.Millisecond)
+	f.fakes.hang("claude", "-p")
+	said := watchTerminal(t)
+	err = f.runAgent(p, f.repo, "gardener", "tidying", "Tend the repo.")
+	out := said()
+	var exit *exitError
+	if !errors.As(err, &exit) || exit.code != 1 {
+		t.Errorf("runAgent = %v, want exit 1", err)
+	}
+	if want := "p: gardener timed out after 50ms; see "; !strings.Contains(out, want) {
+		t.Errorf("runAgent said\n%s\nwant it to say %q", out, want)
 	}
 }
 

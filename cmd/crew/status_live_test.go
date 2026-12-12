@@ -3596,13 +3596,30 @@ func TestLiveStatusSaysWhyGhCouldntOpenThePR(t *testing.T) {
 	}
 }
 
+// gh pr view --web is stopped alone, so the browser it may start lives on.
+// Stopped at its limit, gh may have opened the PR all the same, so the view
+// doesn't say it couldn't.
+func TestLiveStatusLeavesTheBrowserToAGhThatNeverAnswers(t *testing.T) {
+	m, c := actionsView(t)
+	shorten(t, &browseLimit, 50*time.Millisecond)
+	fakesOf(c).hang("gh", "pr", "view")
+	goTo(t, m, "013-risky")
+	pr := m.shown[m.cursor].task.PR()
+	settle(m, press(m, "o"))
+	t.Logf("the view says: %s", m.said)
+	if want := "gh timed out after 50ms opening 013-risky's PR, which your browser may show: " + pr; m.said != want {
+		t.Errorf("when gh never answers, the view says %q, want %q", m.said, want)
+	}
+	fakesOf(c).leftWhatTheyStarted(t)
+}
+
 // runOffScreen keeps what a program writes off the terminal, and doesn't wait
 // for a process it leaves behind holding its output, as a browser gh starts
 // may. When the program fails, what it wrote on stderr is the error, whole.
 func TestRunOffScreenKeepsAProgramOffTheScreen(t *testing.T) {
 	said := watchTerminal(t)
 	start := time.Now()
-	err := runOffScreen(tools{}, exec.Command("sh", "-c", "echo Opening the PR; echo in your browser >&2; sleep 5 &"))
+	err := runOffScreen(tools{}, exec.Command("sh", "-c", "echo Opening the PR; echo in your browser >&2; sleep 5 &"), limit{after: time.Minute})
 	took := time.Since(start)
 	if out := said(); out != "" {
 		t.Errorf("the program wrote over the view:\n%s", out)
@@ -3614,11 +3631,11 @@ func TestRunOffScreenKeepsAProgramOffTheScreen(t *testing.T) {
 		t.Errorf("runOffScreen waited %v for what the program left behind", took)
 	}
 
-	err = runOffScreen(tools{}, exec.Command("sh", "-c", "echo Opening the PR; echo no pull requests found >&2; echo for that URL >&2; exit 1"))
+	err = runOffScreen(tools{}, exec.Command("sh", "-c", "echo Opening the PR; echo no pull requests found >&2; echo for that URL >&2; exit 1"), limit{after: time.Minute})
 	if want := "no pull requests found\nfor that URL"; err == nil || err.Error() != want {
 		t.Errorf("a program that failed gave %v, want %q", err, want)
 	}
-	err = runOffScreen(tools{}, exec.Command("sh", "-c", "exit 3"))
+	err = runOffScreen(tools{}, exec.Command("sh", "-c", "exit 3"), limit{after: time.Minute})
 	if want := "exit status 3"; err == nil || err.Error() != want {
 		t.Errorf("a program that failed silently gave %v, want %q", err, want)
 	}

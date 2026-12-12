@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMain keeps git from starting work in the background that outlives a test.
@@ -16,11 +17,19 @@ import (
 // temp dir, which fails the test. The settings reach every git process the tests
 // start, including crew's own ledger commits.
 func TestMain(m *testing.M) {
+	// A stand-in runs under a tool's own arguments, which runAsStep would take
+	// for a step's.
+	if pids := os.Getenv("CREW_TEST_STAND_IN"); pids != "" {
+		standIn(pids)
+	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		runAsStep(os.Args[1:])
 	}
 	if pids := os.Getenv("CREW_TEST_CALL"); pids != "" {
 		callUntilEnded(pids)
+	}
+	if pids := os.Getenv("CREW_TEST_ALONE_CALL"); pids != "" {
+		aloneCallUntilEnded(pids, os.Getenv("CREW_TEST_ENDS_BY"))
 	}
 	if pids := os.Getenv("CREW_TEST_LIVE_VIEW_CALL"); pids != "" {
 		liveViewWithACall(pids)
@@ -37,6 +46,29 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(startingRepos.dir)
 	os.Exit(code)
+}
+
+// standIn is what this binary does in place of a claude, gh or wt that never
+// answers (fakes.waitOut). It starts a sleep in its group, with no output, as
+// claude may start the background-session daemon or gh a browser, adds its pid
+// and the sleep's as a line of pidsFile, and waits until something ends it.
+func standIn(pidsFile string) {
+	sleep := exec.Command(os.Getenv("CREW_TEST_SLEEP"), "600")
+	sleep.Args[0] = "sleep"
+	err := sleep.Start()
+	if err == nil {
+		var f *os.File
+		if f, err = os.OpenFile(pidsFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			_, err = fmt.Fprintln(f, os.Getpid(), sleep.Process.Pid)
+			f.Close()
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	time.Sleep(time.Hour)
+	os.Exit(1)
 }
 
 // runAsStep is what this binary does when crew runs it as a step of crew tick

@@ -306,5 +306,5 @@ func cmdObserve(c *Crew, args []string) error {
 	cmd := c.claude("-p", "--agent", "casual-observer", "--permission-mode", "default", "--permission-prompts", "none",
 		"--settings", c.path("config/readonly-settings.json"), "Review the change "+base+"...HEAD in this repository.")
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
-	return quietly(c.tools.run(cmd))
+	return quietly(c.tools.runAtTerminal(cmd))
 }
