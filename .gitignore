@@ -4,7 +4,7 @@ logs/
 news/
 .crew*.lock
 .crew-lease-lost
-.crew-tick-service
+.crew-tick-service*
 projects/*/local.env
 lead/.claude/settings.local.json
 # MCP servers crew writes from each project's mcp.json, with its secrets, and
