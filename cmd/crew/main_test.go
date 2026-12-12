@@ -82,9 +82,13 @@ func standIn(pidsFile string) {
 // names, and exits, rather than run every test again. Meanwhile it runs, as
 // calls, the shell line CREW_TEST_STEP_DOES gives (stepDoes) with git's limit,
 // and the one CREW_TEST_STEP_LAUNCHES gives with a launch's. It ends them as
-// crew does when a signal ends it.
+// crew does when a signal ends it, with the stopGrace CREW_TEST_STOP_GRACE
+// gives, if any.
 func runAsStep(args []string) {
 	endOnSignals()
+	if grace, err := time.ParseDuration(os.Getenv("CREW_TEST_STOP_GRACE")); err == nil {
+		stopGrace = grace
+	}
 	steps := os.Getenv("CREW_TEST_STEPS")
 	if steps == "" {
 		fmt.Fprintf(os.Stderr, "a test ran crew %s as a step without recordSteps\n", strings.Join(args, " "))
@@ -100,17 +104,20 @@ func runAsStep(args []string) {
 		os.Exit(1)
 	}
 	var ran sync.WaitGroup
-	for script, l := range map[string]limit{
-		os.Getenv("CREW_TEST_STEP_DOES"):     gitLimit,
-		os.Getenv("CREW_TEST_STEP_LAUNCHES"): launchLimit,
+	for _, call := range []struct {
+		script string
+		limit  limit
+	}{
+		{os.Getenv("CREW_TEST_STEP_DOES"), gitLimit},
+		{os.Getenv("CREW_TEST_STEP_LAUNCHES"), launchLimit},
 	} {
-		if script == "" {
+		if call.script == "" {
 			continue
 		}
 		ran.Go(func() {
-			cmd := exec.Command("/bin/sh", "-c", script)
+			cmd := exec.Command("/bin/sh", "-c", call.script)
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-			if err := runWithin(cmd, l); err != nil {
+			if err := runWithin(cmd, call.limit); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				exit(1)
 			}

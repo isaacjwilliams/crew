@@ -1731,28 +1731,29 @@ func TestLiveStatusKeepsATimedOutGitCallOffTheScreen(t *testing.T) {
 // On a machine that doesn't run the crew, the live view's own pull brings in
 // a ledger that takes longer to come than plain crew status waits for.
 func TestLiveStatusPullsALedgerSlowerThanPlainStatusWaitsFor(t *testing.T) {
+	was := statusReadLimit
+	statusReadLimit.after = 200 * time.Millisecond
+	t.Cleanup(func() { statusReadLimit = was })
 	c := statusLedger(t)
-	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
-		t.Setenv(k, "t")
-	}
 	writeFile(t, c, "elsewhere\n", "host")
-	runIn(t, c.Home, "git", "init", "-q", "-b", "main")
-	runIn(t, c.Home, "git", "add", "-A")
-	runIn(t, c.Home, "git", "commit", "-qm", "ledger")
+	home := gitRepo{t, c.Home}
+	home.git("init", "-q", "-b", "main")
+	home.git("add", "-A")
+	home.git("commit", "-qm", "ledger")
 	origin := filepath.Join(t.TempDir(), "ledger.git")
-	runIn(t, c.Home, "git", "clone", "-q", "--bare", c.Home, origin)
-	runIn(t, c.Home, "git", "remote", "add", "origin", origin)
-	runIn(t, c.Home, "git", "fetch", "-q", "origin")
-	runIn(t, c.Home, "git", "branch", "-q", "-u", "origin/main")
+	home.git("clone", "-q", "--bare", c.Home, origin)
+	home.git("remote", "add", "origin", origin)
+	home.git("fetch", "-q", "origin")
+	home.git("branch", "-q", "-u", "origin/main")
 	// The machine that runs the crew adds a task, and pushes the ledger.
 	elsewhere := &Crew{Home: filepath.Join(t.TempDir(), "home")}
-	runIn(t, c.Home, "git", "clone", "-q", origin, elsewhere.Home)
+	home.git("clone", "-q", origin, elsewhere.Home)
 	reportTask(t, elsewhere, "p", "016-pulled", false, "status: ready")
-	runIn(t, elsewhere.Home, "git", "add", "-A")
-	runIn(t, elsewhere.Home, "git", "commit", "-qm", "016-pulled")
-	runIn(t, elsewhere.Home, "git", "push", "-q", "origin", "main")
-	// Its origin answers after 5 seconds.
-	runIn(t, c.Home, "git", "config", "remote.origin.uploadpack", sleepPath+" 5; git-upload-pack")
+	other := gitRepo{t, elsewhere.Home}
+	other.git("add", "-A")
+	other.git("commit", "-qm", "016-pulled")
+	other.git("push", "-q", "origin", "main")
+	fetchStarted, release := holdEachFetch(t, c.Home)
 
 	feed := workersOnlyFeed(t, c)
 	feed.pullLedger = feedOf(c, "p", othersInFull, false).pullLedger // the view's own
@@ -1762,14 +1763,16 @@ func TestLiveStatusPullsALedgerSlowerThanPlainStatusWaitsFor(t *testing.T) {
 	msgs := make(chan tea.Msg, 16)
 	started := time.Now()
 	inBackground(m.Init(), msgs)
-	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(ledgerPulled); return ok })
-	took := time.Since(started)
-	t.Logf("the pull took %s", took.Round(time.Millisecond))
-	if took <= statusReadLimit.after {
-		t.Fatalf("the pull took %s, want it longer than plain status's %s", took, statusReadLimit)
-	}
+	// Origin answers only once plain status would have given up on it.
+	fetchStarted(1, nil)
+	time.Sleep(2 * statusReadLimit.after)
 	if lineOf(m, "016-pulled") >= 0 {
 		t.Fatal("the view showed the pulled task before the pull ended")
+	}
+	release(1)
+	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(ledgerPulled); return ok })
+	if took := time.Since(started); took <= statusReadLimit.after {
+		t.Fatalf("the pull took %s, want it longer than plain status's %s", took, statusReadLimit)
 	}
 	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok })
 	if lineOf(m, "016-pulled") < 0 {

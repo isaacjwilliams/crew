@@ -268,7 +268,8 @@ func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	t.Setenv("CREW_TEST_STEP_LAUNCHES", "/bin/sh -c '"+sleepPath+" 600 & echo $PPID $$ $! > "+launchPids+"; wait' & wait")
 
 	tick := exec.Command(os.Args[0])
-	tick.Env = append(os.Environ(), "CREW_TEST_TICK="+f.Home, "CREW_TEST_TICK_LIMIT=3s")
+	// The step waits out its grace on the child that ignores TERM.
+	tick.Env = append(os.Environ(), "CREW_TEST_TICK="+f.Home, "CREW_TEST_TICK_LIMIT=3s", "CREW_TEST_STOP_GRACE=500ms")
 	// A file, not a pipe: the daemon left running holds what it inherited,
 	// and Wait would wait for it to close a pipe.
 	said, err := os.Create(filepath.Join(dir, "said"))
