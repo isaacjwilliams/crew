@@ -2,7 +2,7 @@ package main
 
 // What both systems' services share, so it's tested on Linux: how crew install
 // renders a unit or a plist for a home, reading a plist, and what systemd says
-// of the tick's timer, and when the machine last booted or woke.
+// of the tick's timer, and sysctl of when a Mac last booted or woke.
 
 import (
 	"bytes"
@@ -51,20 +51,6 @@ func tickTimerOf(listTimers []byte, unit string) (tickTimer, error) {
 		return tickTimer{on: true, next: time.UnixMicro(*t.Next)}, nil
 	}
 	return tickTimer{}, nil
-}
-
-// latestUnitTimestamp is the latest of the times in systemctl show
-// --timestamp=unix's output, its KEY=@SECONDS lines, or zero when it has none.
-// A unit that never changed state gives an empty value.
-func latestUnitTimestamp(show []byte) time.Time {
-	var latest time.Time
-	for _, l := range strings.Split(string(show), "\n") {
-		_, v, _ := strings.Cut(l, "=@")
-		if sec, err := strconv.ParseInt(v, 10, 64); err == nil && time.Unix(sec, 0).After(latest) {
-			latest = time.Unix(sec, 0)
-		}
-	}
-	return latest
 }
 
 // latestKernTime is the latest of the times in sysctl -n's output for the

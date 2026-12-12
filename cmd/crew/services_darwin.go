@@ -65,10 +65,14 @@ func readTickTimer() (tickTimer, error) {
 
 // lastWoke is when this Mac last booted or woke from sleep, or zero when the
 // kernel won't say in time.
-func lastWoke() time.Time {
+func lastWoke(serviceTicks) time.Time {
 	out, _ := outputWithin(exec.Command("sysctl", "-n", "kern.boottime", "kern.waketime"), statusReadLimit)
 	return latestKernTime(out)
 }
+
+// asleepSinceBoot says nothing on a Mac: its kernel says when it last woke
+// (lastWoke), so the service's record needn't keep its sleep.
+func asleepSinceBoot() (booted time.Time, asleep time.Duration) { return time.Time{}, 0 }
 
 // servicePath is the PATH a loaded job runs crew with, read from its installed
 // plist, and how to add a directory to it.

@@ -159,15 +159,46 @@ func TestTheRecordsWritersTakeTurns(t *testing.T) {
 	}
 }
 
-func TestLatestUnitTimestamp(t *testing.T) {
-	// systemctl show --timestamp=unix for sleep.target, which never ran, then
-	// sysinit.target.
-	out := "ActiveEnterTimestamp=\nInactiveEnterTimestamp=\n\nActiveEnterTimestamp=@1796784693\nInactiveEnterTimestamp=@1796784691\n"
-	if got, want := latestUnitTimestamp([]byte(out)), time.Unix(1796784693, 0); !got.Equal(want) {
-		t.Errorf("latestUnitTimestamp = %v, want %v", got, want)
+// On a system that keeps no time of its last wake, status works it out from
+// how long the machine has slept since it booted, now and when the record was
+// written.
+func TestWokeAfter(t *testing.T) {
+	now := time.Now()
+	booted := now.Add(-48 * time.Hour)
+	written := now.Add(-9 * time.Hour)
+	for _, tc := range []struct {
+		name   string
+		record serviceTicks
+		asleep time.Duration
+		want   time.Time
+	}{
+		{name: "no record", asleep: 8 * time.Hour, want: booted},
+		{name: "a record from before the machine booted", record: serviceTicks{Written: now.Add(-50 * time.Hour), Asleep: 2 * time.Hour}, asleep: 8 * time.Hour, want: booted},
+		{name: "no sleep since the record", record: serviceTicks{Written: written, Asleep: 3 * time.Hour}, asleep: 3 * time.Hour, want: booted},
+		{name: "a sleep since the record", record: serviceTicks{Written: written, Asleep: 3 * time.Hour}, asleep: 11 * time.Hour, want: written.Add(8 * time.Hour)},
+		{name: "under a second between reading the clocks", record: serviceTicks{Written: written, Asleep: 3 * time.Hour}, asleep: 3*time.Hour + time.Millisecond, want: booted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := wokeAfter(tc.record, booted, tc.asleep); !got.Equal(tc.want) {
+				t.Errorf("wokeAfter = %v, want %v", got, tc.want)
+			}
+		})
 	}
-	if got := latestUnitTimestamp(nil); !got.IsZero() {
-		t.Errorf("latestUnitTimestamp of nothing = %v, want zero", got)
+}
+
+// So that status can work out the last wake (wokeAfter), every change to the
+// record says when it was written and how long the machine had slept by then.
+func TestTheRecordSaysHowLongTheMachineHadSlept(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".crew-tick-service")
+	before := time.Now()
+	tickRecord{file}.started()
+	_, asleep := asleepSinceBoot()
+	got, err := readServiceTicks(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Written.Before(before) || asleep-got.Asleep >= time.Second {
+		t.Errorf("the record was written at %v with the machine asleep %v since boot, want after %v and %v", got.Written, got.Asleep, before, asleep)
 	}
 }
 

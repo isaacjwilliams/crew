@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
+	"unsafe"
 )
 
 // crewServices are the units crew host up enables and handing over disables.
@@ -46,12 +48,35 @@ func readTickTimer() (tickTimer, error) {
 	return tickTimerOf(out, unit)
 }
 
-// lastWoke is when this machine last booted or woke from sleep, or zero when
-// systemd won't say in time. sysinit.target starts at boot; sleep.target starts as the
-// machine goes to sleep, and stops as it wakes.
-func lastWoke() time.Time {
-	out, _ := outputWithin(exec.Command("systemctl", "show", "--timestamp=unix", "-p", "ActiveEnterTimestamp", "-p", "InactiveEnterTimestamp", "sleep.target", "sysinit.target"), statusReadLimit)
-	return latestUnitTimestamp(out)
+// lastWoke is when this machine last booted or woke from sleep, as far as
+// status needs to know. Linux keeps no time of the last wake, only how long
+// the machine has slept since it booted, so the service's record keeps that
+// too, and wokeAfter works the wake out from the two.
+func lastWoke(ticks serviceTicks) time.Time {
+	booted, asleep := asleepSinceBoot()
+	return wokeAfter(ticks, booted, asleep)
+}
+
+// asleepSinceBoot is when this machine booted, and how long it has slept
+// since: the kernel's CLOCK_BOOTTIME counts time asleep, and its
+// CLOCK_MONOTONIC doesn't. Both are zero if the kernel won't say.
+func asleepSinceBoot() (booted time.Time, asleep time.Duration) {
+	now := time.Now()
+	awake, sinceBoot := clock(1), clock(7) // CLOCK_MONOTONIC, CLOCK_BOOTTIME
+	if awake == 0 || sinceBoot == 0 {
+		return time.Time{}, 0
+	}
+	return now.Add(-sinceBoot), sinceBoot - awake
+}
+
+// clock reads the kernel's clock id, or 0 if it can't. Go's own time keeps
+// CLOCK_MONOTONIC from its callers, and has no CLOCK_BOOTTIME.
+func clock(id uintptr) time.Duration {
+	var ts syscall.Timespec
+	if _, _, errno := syscall.Syscall(syscall.SYS_CLOCK_GETTIME, id, uintptr(unsafe.Pointer(&ts)), 0); errno != 0 {
+		return 0
+	}
+	return time.Duration(ts.Nano())
 }
 
 // servicePath is the PATH an enabled unit runs crew with: service is what runs

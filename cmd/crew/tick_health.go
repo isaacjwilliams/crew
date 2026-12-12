@@ -35,6 +35,10 @@ type serviceTicks struct {
 	Stopped time.Time `json:"stopped"`
 	// TurnedOn is when crew host up last turned the service on here.
 	TurnedOn time.Time `json:"turned_on"`
+	// Written is when the record was last written, and Asleep how long the
+	// machine had slept since it booted at that time, on Linux (wokeAfter).
+	Written time.Time     `json:"written"`
+	Asleep  time.Duration `json:"asleep"`
 }
 
 func (c *Crew) serviceTicksFile() string { return c.path(".crew-tick-service") }
@@ -91,7 +95,9 @@ func (r tickRecord) note(change func(t *serviceTicks, now time.Time)) {
 	}
 	defer lock.Close()
 	t, _ := readServiceTicks(r.file)
-	change(&t, time.Now())
+	t.Written = time.Now()
+	_, t.Asleep = asleepSinceBoot()
+	change(&t, t.Written)
 	b, _ := json.Marshal(t)
 	if err := replaceFile(r.file, append(b, '\n')); err != nil {
 		warn("couldn't record the tick for crew status: %v", err)
@@ -121,7 +127,21 @@ func (c *Crew) readTick() (tickState, error) {
 		return tickState{}, err
 	}
 	ticks, _ := readServiceTicks(c.serviceTicksFile())
-	return tickState{timer: timer, runsCrew: c.holder() == c.Host, ticks: ticks, woke: lastWoke()}, nil
+	return tickState{timer: timer, runsCrew: c.holder() == c.Host, ticks: ticks, woke: lastWoke(ticks)}, nil
+}
+
+// wokeAfter is when the machine woke, as far as status needs to know, from
+// when it booted and how long it has slept since (asleep), on a system that
+// keeps no time of its last wake. It's when it booted, unless it has slept
+// since the record t was written: then it's as though it slept straight after,
+// so status counts only the time it has been awake since. Under a second of
+// sleep is the gap between reading the two clocks.
+func wokeAfter(t serviceTicks, booted time.Time, asleep time.Duration) time.Time {
+	slept := asleep - t.Asleep
+	if t.Written.Before(booted) || slept < time.Second {
+		return booted
+	}
+	return t.Written.Add(slept)
 }
 
 // trouble is what's wrong with the service's ticks at now, or "" when nothing
