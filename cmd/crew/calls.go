@@ -90,9 +90,9 @@ var (
 )
 
 // statusReadLimit is crew status's limit on what it reads from GitHub while
-// someone waits: the PRs, and the ledger another machine pushes. So status
-// answers within 5 seconds when GitHub doesn't, from what the last sync
-// recorded.
+// someone waits: the PRs, and the ledger another machine pushes. It leaves a
+// second for the rest, so status answers within 5 seconds when GitHub doesn't,
+// from what the last sync recorded.
 var statusReadLimit = limit{after: 4 * time.Second}
 
 // gitLimitOf is the limit of a git call by its subcommand: a clone, a read of

@@ -65,8 +65,8 @@ func cmdStatus(c *Crew, args []string) error {
 	if plain || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
 		feed := feedOf(c, scope, othersWaiting, doneToo)
 		// Someone waits on these reads, so they run at once, as the live view
-		// runs them, and within statusReadLimit. A PR the pull brings in shows
-		// as not read yet.
+		// runs them, and within statusReadLimit. So the PRs are read without
+		// waiting for the pull, and a PR it brings in shows as not read yet.
 		var reads statusReads
 		var wg sync.WaitGroup
 		wg.Go(func() { c.catchUpLedger(statusReadLimit) })
