@@ -7,6 +7,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // tools runs the claude, gh, wt and codex commands crew builds, each with its
@@ -24,7 +26,7 @@ type fakeTools interface {
 	// call at the terminal has the zero limit.
 	run(cmd *exec.Cmd, l limit) error
 	// start begins cmd with limit l, which runs on while crew watches it, as a
-	// Codex review does.
+	// Codex review does, or a call in a group (startInGroup).
 	start(cmd *exec.Cmd, l limit) (running, error)
 	sleep(d time.Duration)
 }
@@ -123,6 +125,22 @@ func (t tools) start(cmd *exec.Cmd, l limit) (running, error) {
 		return t.fake.start(cmd, l)
 	}
 	c, err := startWithin(cmd, l)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// startInGroup begins cmd, which g.Command made, with limit l, or none when l
+// is the zero limit, and returns at once. A stop ends everything in g, and the
+// call outlives crew (calls.go's startInGroup). It's the runner for Claude
+// Code's calls, for main to give the agent's implementation; nothing calls it
+// yet.
+func (t tools) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, error) {
+	if t.fake != nil {
+		return t.fake.start(cmd, l)
+	}
+	c, err := startInGroup(cmd, g, l)
 	if err != nil {
 		return nil, err
 	}

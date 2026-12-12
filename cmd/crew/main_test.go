@@ -25,6 +25,13 @@ func TestMain(m *testing.M) {
 	if pids := os.Getenv("CREW_TEST_STAND_IN"); pids != "" {
 		standIn(pids)
 	}
+	// Before the starter: the call it starts inherits its environment.
+	if pids := os.Getenv("CREW_TEST_GROUP_CALL"); pids != "" {
+		standInForClaude(pids)
+	}
+	if pids := os.Getenv("CREW_TEST_GROUP_CALL_STARTER"); pids != "" {
+		startsACallInAGroup(pids, os.Getenv("CREW_TEST_GROUP"), os.Getenv("CREW_TEST_GROUP_DIR"), os.Getenv("CREW_TEST_ENDS_BY"))
+	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		runAsStep(os.Args[1:])
 	}

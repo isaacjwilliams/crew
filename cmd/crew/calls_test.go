@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // A call past its limit is stopped with what it started: here a git commit
@@ -345,6 +348,266 @@ func killAtCleanup(t *testing.T, pids ...int) {
 func killAll(pids []int) {
 	for _, pid := range pids {
 		syscall.Kill(pid, syscall.SIGKILL)
+	}
+}
+
+// A call in a group past its limit is stopped with everything it started, a
+// process that left the call's process group and directory included, and crew
+// names the claude call, not the systemd-run that puts it in its group. All
+// this with neither of the variables systemd-run finds the user's systemd by
+// in crew's environment, as under cron.
+func TestACallInAGroupPastItsLimitIsStoppedWithAllItStarted(t *testing.T) {
+	requireGroups(t)
+	for _, name := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	g := testGroup(t, "limit")
+	cmd, pidsFile := claudeInGroup(t, g, "-p", "--input-format", "stream-json")
+	input, err := cmd.StdinPipe() // held open, so only the limit ends the call
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	terminal := watchTerminal(t)
+
+	c, err := tools{}.startInGroup(cmd, g, limit{after: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := waitForPids(t, pidsFile) // the call, and the sleep that left its process group
+	killAtCleanup(t, pids...)
+	running, err := g.Running()
+	t.Logf("running, in the group %v (%v):\n%s", running, err, psOf(pids))
+	err = c.wait()
+	left, errLeft := g.Running()
+	t.Logf("stopped, in the group %v (%v):\n%s", left, errLeft, psOf(pids))
+	said := terminal()
+
+	for _, pid := range pids {
+		if !slices.Contains(running, pid) {
+			t.Errorf("process %d (of the call, the sleep it started) wasn't in its group %v", pid, running)
+		}
+		if processRuns(pid) {
+			t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
+		}
+	}
+	if errLeft != nil || len(left) > 0 {
+		t.Errorf("the group holds %v after the stop (%v), want nothing", left, errLeft)
+	}
+	if !errors.As(err, new(timedOut)) || err.Error() != "timed out after 1s" {
+		t.Errorf("the call gave %v, want it timed out after 1s", err)
+	}
+	if want := "crew: stopped 'claude -p --input-format stream-json': it ran past its 1s limit\n"; said != want {
+		t.Errorf("crew said %q, want %q", said, want)
+	}
+}
+
+// A call in a group with no limit runs until it ends, however long that is:
+// here until its input closes, well past the second the call above was
+// stopped at.
+func TestACallInAGroupWithNoLimitRunsUntilItEnds(t *testing.T) {
+	requireGroups(t)
+	g := testGroup(t, "no-limit")
+	cmd, pidsFile := claudeInGroup(t, g, "-p")
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := tools{}.startInGroup(cmd, g, limit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := waitForPids(t, pidsFile)
+	killAtCleanup(t, pids...)
+
+	time.Sleep(3 * time.Second)
+	if !processRuns(pids[0]) {
+		t.Errorf("the call stopped within 3 seconds, with no limit")
+	}
+	input.Close()
+	if err := c.wait(); err != nil {
+		t.Errorf("the call gave %v once its input closed, want it to end of its own accord", err)
+	}
+}
+
+// A call in a group reads what its starter writes to it after it starts, and
+// what it writes reaches its starter as it goes, not once it exits.
+func TestACallInAGroupTakesInputAndGivesOutputAsItRuns(t *testing.T) {
+	requireGroups(t)
+	g := testGroup(t, "input")
+	cmd, pidsFile := claudeInGroup(t, g, "-p")
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, written := io.Pipe()
+	cmd.Stdout = written
+	c, err := tools{}.startInGroup(cmd, g, limit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := waitForPids(t, pidsFile)
+	killAtCleanup(t, pids...)
+
+	lines := bufio.NewReader(output)
+	for _, line := range []string{"first\n", "second\n"} {
+		if _, err := io.WriteString(input, line); err != nil {
+			t.Fatal(err)
+		}
+		got := make(chan string)
+		go func() { s, _ := lines.ReadString('\n'); got <- s }()
+		select {
+		case s := <-got:
+			if s != line {
+				t.Errorf("the call wrote %q, want %q", s, line)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the call wrote nothing in 10 seconds after %q", line)
+		}
+	}
+	if !processRuns(pids[0]) {
+		t.Errorf("the call had ended by the time its output came")
+	}
+	input.Close()
+	if err := c.wait(); err != nil {
+		t.Errorf("the call gave %v, want it to end of its own accord", err)
+	}
+}
+
+// A call in a group outlives the crew process that started it, whether crew
+// exits or dies of TERM, and then ends when its input closes. crew ends its
+// calls in flight on both ways out, and a call in a group isn't one.
+func TestACallInAGroupOutlivesTheCrewThatStartedIt(t *testing.T) {
+	requireGroups(t)
+	for _, ending := range []string{"exit", "SIGTERM"} {
+		t.Run("on "+ending, func(t *testing.T) {
+			g := testGroup(t, "outlives-"+ending)
+			pidsFile := filepath.Join(t.TempDir(), "pids")
+			input, inputEnd, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer inputEnd.Close()
+			crew := exec.Command(os.Args[0])
+			crew.Env = append(os.Environ(), "CREW_TEST_GROUP_CALL_STARTER="+pidsFile,
+				"CREW_TEST_GROUP="+g.Name, "CREW_TEST_GROUP_DIR="+g.Dir, "CREW_TEST_ENDS_BY="+ending, "CREW_TEST_SLEEP="+sleepPath)
+			crew.Stdin = input // the call's input, which the test holds open
+			crew.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := crew.Start(); err != nil {
+				t.Fatal(err)
+			}
+			input.Close()
+			pids := waitForPids(t, pidsFile)
+			killAtCleanup(t, append(pids, crew.Process.Pid)...)
+
+			if ending == "SIGTERM" {
+				syscall.Kill(-crew.Process.Pid, syscall.SIGTERM)
+			}
+			crew.Wait()
+			t.Logf("crew ended (%s):\n%s", crew.ProcessState, psOf(pids))
+			if status := crew.ProcessState.Sys().(syscall.WaitStatus); ending == "SIGTERM" && (!status.Signaled() || status.Signal() != syscall.SIGTERM) {
+				t.Errorf("crew ended with %s, want it to die of TERM", crew.ProcessState)
+			}
+			if !processRuns(pids[0]) {
+				t.Fatalf("the call, process %d, ended with crew", pids[0])
+			}
+
+			inputEnd.Close()
+			for deadline := time.Now().Add(10 * time.Second); processRuns(pids[0]); time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("the call, process %d, still runs 10 seconds after its input closed", pids[0])
+				}
+			}
+		})
+	}
+}
+
+// startsACallInAGroup is what this binary does when
+// TestACallInAGroupOutlivesTheCrewThatStartedIt runs it as crew: with crew's
+// handler on, as main has it, it starts a call in the group named, with no
+// limit, whose input is its own. Ended by exit, it exits as main does once the
+// call has written its pids to pidsFile; otherwise it waits for a signal.
+func startsACallInAGroup(pidsFile, group, dir, endedBy string) {
+	endOnSignals()
+	g := proc.Group{Name: group, Dir: dir}
+	cmd := g.Command(os.Args[0], "-p")
+	cmd.Env = append(cmd.Env, "CREW_TEST_GROUP_CALL="+pidsFile, "CREW_TEST_SLEEP="+os.Getenv("CREW_TEST_SLEEP"))
+	cmd.Stdin = os.Stdin
+	if _, err := (tools{}).startInGroup(cmd, g, limit{}); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if endedBy != "exit" {
+		select {}
+	}
+	for {
+		if _, err := readPids(pidsFile); err == nil {
+			exit(0)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// standInForClaude is what this binary does in place of claude in a call in
+// a group (claudeInGroup). It starts a sleep in a session of its own, working
+// in /, as claude's Bash commands run, adds its pid and the sleep's as a line
+// of pidsFile, then writes back what it reads, as it comes, until its input
+// closes.
+func standInForClaude(pidsFile string) {
+	sleep := exec.Command(os.Getenv("CREW_TEST_SLEEP"), "600")
+	sleep.Args[0] = "sleep"
+	sleep.Dir = "/"
+	sleep.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	err := sleep.Start()
+	if err == nil {
+		var f *os.File
+		if f, err = os.OpenFile(pidsFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			_, err = fmt.Fprintln(f, os.Getpid(), sleep.Process.Pid)
+			f.Close()
+		}
+	}
+	if err == nil {
+		_, err = io.Copy(os.Stdout, os.Stdin)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// claudeInGroup is a call in g, under claude's name and with args, that this
+// binary stands in for (standInForClaude), and the file it writes its pids to.
+func claudeInGroup(t *testing.T, g proc.Group, args ...string) (*exec.Cmd, string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude := filepath.Join(t.TempDir(), "claude")
+	if err := os.Symlink(self, claude); err != nil {
+		t.Fatal(err)
+	}
+	pidsFile := filepath.Join(t.TempDir(), "pids")
+	cmd := g.Command(claude, args...)
+	cmd.Env = append(cmd.Env, "CREW_TEST_GROUP_CALL="+pidsFile, "CREW_TEST_SLEEP="+sleepPath)
+	return cmd, pidsFile
+}
+
+// testGroup is a group for t, which is ended once t ends.
+func testGroup(t *testing.T, what string) proc.Group {
+	g := proc.Group{Name: fmt.Sprintf("crew-test-%d-%s", os.Getpid(), what), Dir: t.TempDir()}
+	t.Cleanup(func() { g.End(0) })
+	return g
+}
+
+// requireGroups skips a test on real groups where none can be made, as on a
+// CI runner whose user has no systemd of their own.
+func requireGroups(t *testing.T) {
+	t.Helper()
+	if out, err := testGroup(t, "probe").Command("true").CombinedOutput(); err != nil {
+		t.Skipf("no group can be made here: %v: %s", err, out)
 	}
 }
 
