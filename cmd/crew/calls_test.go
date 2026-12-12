@@ -510,8 +510,8 @@ func TestEndEndsTheCallsInFlight(t *testing.T) {
 
 func TestEndNamesTheCallsItEnded(t *testing.T) {
 	f := newInFlight()
-	// Five, so that names left in the order end finds them come out sorted
-	// only once in 120 runs.
+	// Started in reverse order, so the names come out sorted only if end
+	// sorts them.
 	for _, n := range []string{"604", "603", "602", "601", "600"} {
 		cmd := exec.Command("sleep", n)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
