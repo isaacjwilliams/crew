@@ -217,28 +217,29 @@ type call struct {
 // startWithin starts cmd with limit l, and returns at once, for a call crew
 // watches while it runs.
 func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
-	return begin(&call{cmd: cmd, limit: l})
+	return begin(cmd, l, nil)
 }
 
-// startInGroup starts cmd, which g.Command made, with limit l, or none when l
-// is the zero limit, and returns at once. A stop at the limit, or a kill, ends
-// every process in g, what left the call's process group included.
+// startInGroup starts cmd, which g.Command made, with limit l, and returns at
+// once. The zero limit is none. A stop, at the limit or by a kill, ends every
+// process in g.
 //
-// The call isn't a call in flight, so it runs on when crew exits or dies of a
-// signal: only its input closing, g ending or its limit ends it. The limit is
-// kept by the crew process that started the call, and goes with it. A starter
-// that writes to the call as it runs takes cmd.StdinPipe() before this, and
-// its pipe closes when that crew process exits; a call meant to outlive it
-// writes its output to a file, not to a writer crew copies it to.
+// The call isn't a call in flight, so it outlives crew's exit and signals.
+// Three things end it: its input closing, g ending, or its limit. The crew
+// process that started it keeps the limit, so if that process exits first,
+// the call has no limit.
+//
+// To write to the call as it runs, take cmd.StdinPipe() before this: the pipe
+// closes when this crew process exits. For output that must outlive this
+// process, point cmd.Stdout at a file rather than at a writer crew copies to.
 func startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (*call, error) {
-	return begin(&call{cmd: cmd, limit: l, group: &g})
+	return begin(cmd, l, &g)
 }
 
-// begin starts c's command in a session of its own with no terminal and its
-// output copied, and arms its limit. A call in a group isn't made a call in
-// flight, so it outlives crew (startInGroup).
-func begin(c *call) (*call, error) {
-	cmd := c.cmd
+// begin starts cmd with limit l, in a session of its own with no terminal and
+// its output copied, and arms its limit. group is the call's group, or nil.
+func begin(cmd *exec.Cmd, l limit, group *proc.Group) (*call, error) {
+	c := &call{cmd: cmd, limit: l, group: group}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
@@ -261,6 +262,7 @@ func begin(c *call) (*call, error) {
 		cmd.Cancel = func() error { c.kill(); return nil }
 	}
 	if c.group != nil {
+		// Not a call in flight: crew's exit doesn't end it (startInGroup).
 		err = cmd.Start()
 	} else {
 		err = calls.start(c)

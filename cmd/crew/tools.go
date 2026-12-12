@@ -138,6 +138,8 @@ func (t tools) start(cmd *exec.Cmd, l limit) (running, error) {
 // yet.
 func (t tools) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, error) {
 	if t.fake != nil {
+		// The fake answers by cmd's command line, as for start; g makes no
+		// difference to its answer.
 		return t.fake.start(cmd, l)
 	}
 	c, err := startInGroup(cmd, g, l)
