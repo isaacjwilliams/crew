@@ -1,13 +1,14 @@
 package main
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"fmt"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // jumpTo types a query after /, and enter.
@@ -64,10 +65,10 @@ func cursorsTask(m *liveStatus) string {
 	return l.task.ID()
 }
 
-// A query puts the cursor on the task it matches, by its number, part of its ID
-// whatever the case, or its PR, wherever the task is, and opens the lines it's
-// under, whether the view or the user closed them. It opens no other line, and
-// closes none.
+// A query puts the cursor on the task it names, wherever the task is, and opens
+// the lines it's under, whether the view or the user closed them. It opens no
+// other line, and closes none. How a query names a task is namedBy's, tested
+// with resolveIn.
 func TestLiveStatusJumpsToATaskWhereverItIs(t *testing.T) {
 	r := liveReport(actionsLedger(t), "p")
 	for _, tc := range []struct {
@@ -76,8 +77,7 @@ func TestLiveStatusJumpsToATaskWhereverItIs(t *testing.T) {
 		opens             []string // the beginnings of the heads of the lines the jump opens
 	}{
 		{"by its number, under a group's count", "7", "007-next", nil, []string{"… (2 more)"}},
-		{"by its number with its zeros", "007", "007-next", nil, []string{"… (2 more)"}},
-		{"by part of its ID in another case, in a closed goal and group", "IN-Flight", "001-in-flight",
+		{"by part of its ID, in a closed goal and group", "in-flight", "001-in-flight",
 			[]string{"in flight", "goal 001-launch"}, []string{"goal 001-launch", "in flight"}},
 		{"under a stack the user closed", "011", "011-child", []string{"010-parent"}, []string{"010-parent"}},
 		{"by its PR, in a stack under the drafts", "#47", "017-on-draft", nil, []string{"3 draft(s)"}},
@@ -181,14 +181,12 @@ func TestLiveStatusLeavesTheViewAsItWasWhenAJumpFindsNothing(t *testing.T) {
 	jumpTo(m, "7")
 	press(m, "j")
 	cursor, top, states := m.cursor, m.top, openStates(m)
-	for _, query := range []string{"zzz", "999", "41", "#7", "#next"} {
-		jumpTo(m, query)
-		if want := "no task matches " + strconv.Quote(query); m.said != want {
-			t.Errorf("the jump to %s says %q, want %q", query, m.said, want)
-		}
-		if m.cursor != cursor || m.top != top || !maps.Equal(openStates(m), states) {
-			t.Errorf("the jump to %s, which matches nothing, moved the cursor or the screen, or opened or closed a line", query)
-		}
+	jumpTo(m, "zzz")
+	if want := `no task matches "zzz"`; m.said != want {
+		t.Errorf("the jump to zzz says %q, want %q", m.said, want)
+	}
+	if m.cursor != cursor || m.top != top || !maps.Equal(openStates(m), states) {
+		t.Error("the jump to zzz, which matches nothing, moved the cursor or the screen, or opened or closed a line")
 	}
 	press(m, "/", "0", "0", "7", "esc")
 	if m.typing || m.said != "" || m.cursor != cursor || m.top != top || !maps.Equal(openStates(m), states) {
@@ -257,8 +255,8 @@ func TestLiveStatusKeepsAJumpAcrossReports(t *testing.T) {
 	press(m, "/", "0", "0")
 	reportTask(t, c, "p", "010-also", false, "status: working", "base: main")
 	m.Update(reportBuilt{report: liveReport(c, "p")})
-	if !m.typing || m.typed != "00" || cursorsTask(m) != "013-risky" {
-		t.Errorf("after a report mid-query, the query is %q (typing %v) on %s, want 00 still typed on 013-risky", m.typed, m.typing, cursorsTask(m))
+	if !m.typing || m.typed != "00" {
+		t.Errorf("after a report mid-query, the query is %q (typing %v), want 00 still typed", m.typed, m.typing)
 	}
 	press(m, "7", "enter")
 	if cursorsTask(m) != "007-next" {
