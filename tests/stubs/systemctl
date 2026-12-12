@@ -9,6 +9,12 @@ case "$1 $2" in
     shift 2; [[ $1 == --now ]] && shift
     for u; do grep -vxF "$u" "$enabled" >"$enabled.tmp" 2>/dev/null; mv -f "$enabled.tmp" "$enabled"; done ;;
   "--user is-enabled") grep -qxF "${*: -1}" "$enabled" 2>/dev/null ;;
+  "--user list-timers")
+    # Only `list-timers --state=active UNIT --output=json`: the timer while it's
+    # enabled, due in 90 seconds.
+    if grep -qxF "$4" "$enabled" 2>/dev/null; then
+      printf '[{"next":%d,"unit":"%s"}]\n' "$((($(date +%s) + 90) * 1000000))" "$4"
+    else echo '[]'; fi ;;
   "--user show")
     # Only `show UNIT -p Environment --value`: the unit's Environment= settings,
     # then its drop-ins', a later value for a variable replacing an earlier one.

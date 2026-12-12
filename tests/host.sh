@@ -504,4 +504,35 @@ out=$(in_suite "$COPY" 'make_home "$HOME/crew"; PATH="$HOME/crew/bin:$PATH" crew
 check "a suite run from a copy of the repo with no .git refuses to start, saying why, and reaches no crew home" \
   '((rc == 2)) && [[ $out == *"isn'"'"'t a git checkout"* && $out != *"$CH"* ]]'
 
+# 14. crew status counts the ticks the service runs: the command the unit and the
+#     plist give, with their environment and nothing else, on a home that holds
+#     the lease. Each starts from a machine whose service never ticked.
+SB=$(new_sandbox service)
+isolate_home "$SB/home"
+H=$HOME/crew; make_home "$H"
+git init -q --bare "$SB/crew.git"; git -C "$H" remote add origin "$SB/crew.git"; git -C "$H" push -q -u origin main
+"$H/bin/crew" host up </dev/null >/dev/null 2>&1
+# The services' PATH reaches ~/.local/bin before the system's: the stubs go
+# there, so no tick reaches the real gh or claude. jq keeps the suite's own.
+for t in claude codex curl gh systemctl wt; do ln -s "$TESTS_DIR/stubs/$t" "$HOME/.local/bin/$t"; done
+printf '#!/bin/sh\nPATH=%q exec jq "$@"\n' "$PATH" >"$HOME/.local/bin/jq"; chmod +x "$HOME/.local/bin/jq"
+plain_status() { PATH="$H/bin:$PATH" crew status --plain 2>&1 | head -1; }
+check "status gives a service host up just turned on time for its first tick" '[[ $(plain_status) != tick* ]]'
+# as_service 'what' ARGV ENV: runs ARGV with only ENV and the HOME the service
+# manager gives every service, then checks status before and after.
+as_service() {
+  local what=$1 argv env; mapfile -t argv <<<"${2//%h/$HOME}"; mapfile -t env <<<"${3//%h/$HOME}"
+  rm -f "$H/.crew-tick-service"
+  check "status says the tick is dead before $what runs" '[[ $(plain_status) == "tick: none finished here yet" ]]'
+  out=$(env -i HOME="$HOME" "${env[@]}" "${argv[@]}" 2>&1)
+  check "and counts the tick $what runs ($out)" '[[ $(plain_status) != tick* && -s $H/.crew-tick-service ]]'
+}
+unit=$REPO_DIR/systemd/crew-tick.service
+as_service "the unit" "$(sed -n 's/^ExecStart=//p' "$unit" | tr ' ' '\n')" "$(sed -n 's/^Environment=//p' "$unit")"
+plist=$REPO_DIR/launchd/crew-tick.plist
+# The plist's values, a <string> a line; its EnvironmentVariables, a <key> line then a <string> line each.
+as_service "the plist" \
+  "$(sed -n '/<key>ProgramArguments<\/key>/,/<\/array>/s/.*<string>\(.*\)<\/string>/\1/p' "$plist")" \
+  "$(sed -n '/<key>EnvironmentVariables<\/key>/,/<\/dict>/{/EnvironmentVariables/d; s/.*<\(key\|string\)>\(.*\)<\/\(key\|string\)>/\2/p}' "$plist" | paste -d= - -)"
+
 summary host
