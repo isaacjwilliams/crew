@@ -34,8 +34,10 @@ type tickRan struct{ err error }
 // errTickRunning when another tick held the lock, or why it failed, in the
 // tick's own words.
 //
-// It doesn't go through the call runner (calls.go), which ends every call when
-// crew exits, and it runs in a session of its own, so a closed terminal's HUP
+// It runs the home's bin/crew, as the timer does, so a view opened before crew
+// upgrade runs the new version's tick: the upgrade removes the binary the view
+// runs. It doesn't go through the call runner (calls.go), which ends every call
+// when crew exits, and it runs in a session of its own, so a closed terminal's HUP
 // doesn't reach it either. Its output is a file, not a pipe, so the tick never
 // writes to a reader that's gone once the view has.
 func (c *Crew) runTick() error {
@@ -47,10 +49,6 @@ func (c *Crew) runTick() error {
 		return errTickRunning
 	} else if err == nil {
 		lock.Close()
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
 	}
 	if err := os.MkdirAll(c.path("logs"), 0o755); err != nil {
 		return err
@@ -66,7 +64,7 @@ func (c *Crew) runTick() error {
 	if err != nil {
 		return err
 	}
-	tick := exec.Command(exe, "tick")
+	tick := exec.Command(c.path("bin/crew"), "tick")
 	tick.Stdout, tick.Stderr = log, log
 	tick.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := tick.Run(); err != nil {

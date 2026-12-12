@@ -12,12 +12,30 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
+// tickHome is a home whose bin/crew is this test binary, which runs crew's
+// steps as runAsStep says.
+func tickHome(t *testing.T) *Crew {
+	t.Helper()
+	c := &Crew{Home: t.TempDir()}
+	exe, err := os.Executable()
+	if err == nil {
+		err = os.Mkdir(c.path("bin"), 0o755)
+	}
+	if err == nil {
+		err = os.Symlink(exe, c.path("bin/crew"))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 // The tick t runs is crew tick, the timer's command, for every project. What
 // it prints, warnings included, goes to the home's logs/crew-tick.log, under a
 // line naming the run, and none of it to crew's own stdout or stderr, which
 // the view's terminal shows.
 func TestRunTickRunsTheTimersTickOffTheScreen(t *testing.T) {
-	c := &Crew{Home: t.TempDir()}
+	c := tickHome(t)
 	steps := recordSteps(t)
 	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2`)
 	said := watchTerminal(t)
@@ -43,7 +61,7 @@ func TestRunTickRunsTheTimersTickOffTheScreen(t *testing.T) {
 // own lines count, not an earlier run's or a later one's, and only a last line
 // of crew's: a tick that ends without one gives its exit status.
 func TestRunTickSaysWhyTheTickFailed(t *testing.T) {
-	c := &Crew{Home: t.TempDir()}
+	c := tickHome(t)
 	recordSteps(t)
 	why := "crew runs on tower; this machine can only read"
 	for _, tc := range []struct{ name, does, want string }{
@@ -60,7 +78,7 @@ func TestRunTickSaysWhyTheTickFailed(t *testing.T) {
 
 // While another tick holds crew tick's lock, t starts none and says so.
 func TestRunTickStartsNoTickWhileAnotherHoldsItsLock(t *testing.T) {
-	c := &Crew{Home: t.TempDir()}
+	c := tickHome(t)
 	steps := recordSteps(t)
 	lock, err := flock(c.path(".crew-tick.lock"), 0, time.Sleep)
 	if err != nil {
