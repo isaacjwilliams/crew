@@ -21,7 +21,7 @@ func TestTickNowRunsTheTimersTickOffTheScreen(t *testing.T) {
 	steps := recordSteps(t)
 	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2`)
 	said := watchTerminal(t)
-	err := c.tickNow()
+	err := c.runTick()
 	if out := said(); out != "" {
 		t.Errorf("the tick wrote over the view:\n%s", out)
 	}
@@ -46,11 +46,11 @@ func TestTickNowSaysWhyTheTickFailed(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	recordSteps(t)
 	stepDoes(t, `echo synced; echo "crew: crew runs on tower; this machine can only read" >&2; exit 1`)
-	if err := c.tickNow(); err == nil || err.Error() != "crew runs on tower; this machine can only read" {
+	if err := c.runTick(); err == nil || err.Error() != "crew runs on tower; this machine can only read" {
 		t.Errorf("a tick that failed gave %v, want its last line without crew's prefix", err)
 	}
 	stepDoes(t, "exit 3")
-	if err := c.tickNow(); err == nil || err.Error() != "exit status 3" {
+	if err := c.runTick(); err == nil || err.Error() != "exit status 3" {
 		t.Errorf("a tick that failed silently gave %v, want its exit status", err)
 	}
 }
@@ -64,8 +64,8 @@ func TestTickNowStartsNoTickWhileAnotherHoldsItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := c.tickNow(); !errors.Is(err, errTickRunning) {
-		t.Errorf("with the lock held, tickNow gave %v, want errTickRunning", err)
+	if err := c.runTick(); !errors.Is(err, errTickRunning) {
+		t.Errorf("with the lock held, runTick gave %v, want errTickRunning", err)
 	}
 	if got := steps(); got != nil {
 		t.Errorf("with the lock held, t ran crew %q", got)

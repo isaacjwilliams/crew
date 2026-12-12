@@ -99,7 +99,7 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 			return buildReport(&now, c.projects(scope), o, doneToo, reads), err
 		},
 		openPR: c.browsePR,
-		tick:   c.tickNow,
+		tick:   c.runTick,
 	}
 }
 
