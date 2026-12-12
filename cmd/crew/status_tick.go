@@ -75,9 +75,9 @@ func (c *Crew) runTick() error {
 
 // tickFailure says why the tick whose lines in log start at runStart failed.
 // A tick that exits with an error says why in its last line: crew's own
-// "crew: <why>", or the message of a tool it ran, such as git's. A killed
-// tick's last line is only what it printed last, so it gives err, as does a
-// tick that said nothing.
+// "crew: <why>", or the message of a tool it ran, such as git's. It gives err
+// when the tick was killed, when it said nothing, and when it panicked, whose
+// last line is an indented line of its stack trace.
 func tickFailure(log *os.File, runStart int64, err error) error {
 	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || !exit.Exited() {
 		return err
@@ -93,7 +93,7 @@ func tickFailure(log *os.File, runStart int64, err error) error {
 		return err
 	}
 	_, why := splitRefusal(string(lines))
-	if why = strings.TrimSpace(why); why == "" {
+	if strings.TrimSpace(why) == "" || strings.TrimLeft(why, " \t") != why {
 		return err
 	}
 	return errors.New(why)
