@@ -111,11 +111,11 @@ The tick's plist runs `crew tick --service`, and each tick it runs keeps the rec
 
 ```sh
 sysctl -n kern.boottime kern.waketime
-cat ~/crew/.crew-tick-service; date -u
+cat ~/crew/.crew-tick-service; date
 ~/crew/bin/crew status --plain | head -1
 ```
 
-**Pass:** `sysctl` prints two lines, each starting `{ sec = `: when the Mac booted, then when it last woke, if it has slept since. The record's `finished` is within 3 minutes of `date`'s time (it's in UTC too). Status's first line doesn't start with `tick:`.
+**Pass:** `sysctl` prints two lines, each starting `{ sec = `: when the Mac booted, then when it last woke, if it has slept since. The record's `finished` has an `at` within 3 minutes of `date`'s time, with the Mac's own offset from UTC, and an `asleep` of 0. Status's first line doesn't start with `tick:`.
 
 ### Ledger pushes in the background
 
