@@ -174,7 +174,7 @@ func TestLiveStatusSaysWhenAnotherTickIsRunning(t *testing.T) {
 	if n.reads() != before {
 		t.Errorf("with another tick running, t read %v times, want %v", n.reads(), before)
 	}
-	if m.ticking {
+	if m.runningTick {
 		t.Error("with another tick running, the view still says its own is")
 	}
 }

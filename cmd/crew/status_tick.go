@@ -28,8 +28,8 @@ const tickLog = "logs/crew-tick.log"
 // errTickRunning: another tick held crew tick's lock, so none started.
 var errTickRunning = errors.New("another crew tick is running")
 
-// tickEnded: the tick t started has ended, with err nil when it succeeded.
-type tickEnded struct{ err error }
+// tickRan: the tick t started has ended, with err nil when it succeeded.
+type tickRan struct{ err error }
 
 // runTick runs crew tick and returns once it ends: nil when it succeeded,
 // errTickRunning when another tick held the lock, or why it failed, in the
@@ -40,8 +40,10 @@ type tickEnded struct{ err error }
 // doesn't reach it either. Its output is a file, not a pipe, so the tick never
 // writes to a reader that's gone once the view has.
 func (c *Crew) runTick() error {
-	// crew tick takes this lock too, and when another tick holds it, it does
-	// nothing and exits 0, which would leave the view nothing to say.
+	// Only so the view can say another tick is running: crew tick takes this
+	// lock itself, and when another tick holds it, it does nothing and exits 0.
+	// A tick that starts between this look and ours still runs alone. Any other
+	// error is left to crew tick, which says why it couldn't take the lock.
 	if lock, err := flock(c.path(".crew-tick.lock"), 0, time.Sleep); errors.Is(err, errLocked) {
 		return errTickRunning
 	} else if err == nil {
@@ -60,7 +62,8 @@ func (c *Crew) runTick() error {
 	}
 	defer log.Close()
 	fmt.Fprintf(log, "crew tick, run from crew status at %s\n", time.Now().Format(time.DateTime))
-	from, err := log.Seek(0, io.SeekCurrent)
+	// Where this run's lines start: the log is only appended to.
+	runStart, err := log.Seek(0, io.SeekCurrent)
 	if err != nil {
 		return err
 	}
@@ -68,39 +71,40 @@ func (c *Crew) runTick() error {
 	tick.Stdout, tick.Stderr = log, log
 	tick.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := tick.Run(); err != nil {
-		return c.tickFailure(from, err)
+		return c.tickFailure(runStart, err)
 	}
 	return nil
 }
 
-// tickFailure says why the tick that wrote tickLog from offset from failed:
-// its last line, which is crew's error, or err when it wrote nothing.
-func (c *Crew) tickFailure(from int64, err error) error {
+// tickFailure says why the tick whose lines in tickLog start at runStart
+// failed: its last line, where crew puts "crew: <why>" as it exits, or err when
+// it wrote nothing.
+func (c *Crew) tickFailure(runStart int64, err error) error {
 	log, readErr := os.ReadFile(c.path(tickLog))
-	if readErr != nil || int64(len(log)) < from {
+	if readErr != nil || int64(len(log)) < runStart {
 		return err
 	}
-	_, why := splitRefusal(string(log[from:]))
+	_, why := splitRefusal(string(log[runStart:]))
 	return errors.New(cmp.Or(strings.TrimSpace(why), err.Error()))
 }
 
 // tickNow runs crew tick in the background, unless the tick t started last is
 // still running.
 func (m *liveStatus) tickNow() tea.Cmd {
-	if m.ticking {
+	if m.runningTick {
 		m.say("the tick t started is still running")
 		return nil
 	}
-	m.ticking = true
+	m.runningTick = true
 	tick := m.feed.tick
-	return func() tea.Msg { return tickEnded{tick()} }
+	return func() tea.Msg { return tickRan{tick()} }
 }
 
-// tickEnded reads everything again once the tick has ended, so the view shows
+// afterTick reads everything again once the tick has ended, so the view shows
 // what it changed, and says why when it failed. A tick that never started,
 // since another was running, changed nothing to read.
-func (m *liveStatus) tickEnded(err error) tea.Cmd {
-	m.ticking = false
+func (m *liveStatus) afterTick(err error) tea.Cmd {
+	m.runningTick = false
 	switch {
 	case errors.Is(err, errTickRunning):
 		m.say("another crew tick is running, so t started none")

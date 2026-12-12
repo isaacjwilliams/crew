@@ -212,8 +212,8 @@ type liveStatus struct {
 	// tick is what crew tick's timer last said: nil before its first read
 	// ends, and after one that failed.
 	tick *tickTimer
-	// ticking: the tick t started is running.
-	ticking bool
+	// runningTick: the tick t started is running.
+	runningTick bool
 	// settingsErr is why the latest report went by the settings crew started
 	// with: the shared settings couldn't be read again.
 	settingsErr error
@@ -411,8 +411,8 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.say("couldn't show " + msg.taskID + ": " + pagerFailure(msg.pager, msg.err))
 		}
-	case tickEnded:
-		return m, m.tickEnded(msg.err)
+	case tickRan:
+		return m, m.afterTick(msg.err)
 	case prOpened:
 		switch {
 		case errors.As(msg.err, new(timedOut)):
@@ -1105,7 +1105,7 @@ func (m *liveStatus) bar() string {
 func (m *liveStatus) tickWords() string {
 	t := m.tick
 	switch {
-	case m.ticking:
+	case m.runningTick:
 		return "tick running"
 	case t == nil, m.readingTick.overdue(m.now()):
 		return ""
