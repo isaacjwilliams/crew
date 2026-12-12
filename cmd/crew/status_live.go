@@ -429,6 +429,8 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.clearSaid()
 		}
 		return m, m.press(msg)
+	case tea.PasteMsg:
+		m.pasteIntoQuery(msg.Content)
 	case tea.MouseWheelMsg:
 		switch msg.Button {
 		case tea.MouseWheelUp:

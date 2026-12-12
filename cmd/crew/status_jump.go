@@ -109,3 +109,11 @@ func (m *liveStatus) typeQuery(key tea.KeyPressMsg) tea.Cmd {
 	}
 	return nil
 }
+
+// pasteIntoQuery adds pasted text to the query being typed, on one line, as if
+// the user had typed it. The view takes a paste only into a query.
+func (m *liveStatus) pasteIntoQuery(text string) {
+	if m.typing {
+		m.typed += strings.Join(strings.Fields(text), " ")
+	}
+}

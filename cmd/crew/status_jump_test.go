@@ -1,6 +1,7 @@
 package main
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"fmt"
 	"maps"
 	"slices"
@@ -241,6 +242,21 @@ func TestLiveStatusLegendListsTheJumpsKeys(t *testing.T) {
 		if !strings.Contains(legend, entry) {
 			t.Errorf("the legend doesn't list %q: %s", entry, legend)
 		}
+	}
+}
+
+// Text pasted into a query goes into it, on one line, as if typed.
+func TestLiveStatusTakesAPasteIntoAQuery(t *testing.T) {
+	m, _ := actionsView(t)
+	goTo(t, m, "013-risky")
+	press(m, "/")
+	m.Update(tea.PasteMsg{Content: "007-next\n"})
+	if m.typed != "007-next" {
+		t.Errorf("after the paste, the query is %q, want 007-next on one line", m.typed)
+	}
+	press(m, "enter")
+	if got := cursorsTask(m); got != "007-next" {
+		t.Errorf("the pasted query went to %s, want 007-next", got)
 	}
 }
 
