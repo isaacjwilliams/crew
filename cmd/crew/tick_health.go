@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"sync"
 	"time"
 )
 
@@ -60,10 +59,6 @@ func readServiceTicks(file string) (serviceTicks, error) {
 // names, or any other, whose file is "" and which keeps nothing.
 type tickRecord struct{ file string }
 
-// tickRecording keeps the tick's end and its watch's stop from writing the
-// record at once.
-var tickRecording sync.Mutex
-
 func (r tickRecord) started() { r.note(func(t *serviceTicks, now time.Time) { t.Started = now }) }
 func (r tickRecord) ended()   { r.note(func(t *serviceTicks, now time.Time) { t.Ended = now }) }
 
@@ -80,15 +75,21 @@ func (r tickRecord) stopped() {
 	r.note(func(t *serviceTicks, now time.Time) { t.Stopped, t.Ended = now, now })
 }
 
-// note changes the record. A record crew can't read is started afresh; one it
-// can't write is said on stderr, which the service's log keeps, since status
-// will take the service for dead.
+// note changes the record. It holds the record's lock while it does, so that
+// crew host up, the tick and the tick's watch never write over each other's
+// change. A record crew can't read is started afresh; one it can't write is
+// said on stderr, which the service's log keeps, since status will take the
+// service for dead.
 func (r tickRecord) note(change func(t *serviceTicks, now time.Time)) {
 	if r.file == "" {
 		return
 	}
-	tickRecording.Lock()
-	defer tickRecording.Unlock()
+	lock, err := flock(r.file+".lock", 5*time.Second, time.Sleep)
+	if err != nil {
+		warn("couldn't record the tick for crew status: %v", err)
+		return
+	}
+	defer lock.Close()
 	t, _ := readServiceTicks(r.file)
 	change(&t, time.Now())
 	b, _ := json.Marshal(t)

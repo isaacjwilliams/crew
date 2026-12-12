@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -115,6 +117,45 @@ func TestTheTickIsMissedOnlyAfterSeveralOfItsRuns(t *testing.T) {
 		if d <= 0 || tickMissedAfter < 4*d {
 			t.Errorf("tickMissedAfter is %v, want at least 4 of %s %v runs", tickMissedAfter, what, d)
 		}
+	}
+}
+
+// The record's writers are separate processes: crew host up, and the tick
+// with its watch. One that finds another writing waits for it, and then
+// changes the record as that one left it.
+func TestTheRecordsWritersTakeTurns(t *testing.T) {
+	file := filepath.Join(t.TempDir(), ".crew-tick-service")
+	other, err := flock(file+".lock", 0, time.Sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		tickRecord{file}.turnedOn()
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("crew host up changed the record while a tick held its lock")
+	case <-time.After(300 * time.Millisecond):
+	}
+	started := time.Now().Truncate(time.Second)
+	b, err := json.Marshal(serviceTicks{Started: started})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other.Close()
+	<-done
+
+	got, err := readServiceTicks(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Started.Equal(started) || got.TurnedOn.Before(started) {
+		t.Errorf("the record says the tick started at %v and the service was turned on at %v, want %v and after it", got.Started, got.TurnedOn, started)
 	}
 }
 
