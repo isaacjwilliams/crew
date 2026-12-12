@@ -26,7 +26,10 @@
 		<key>CREW_HOME</key>
 		<string>%h/crew</string>
 	</dict>
-	<!-- Every 3 minutes. Runs missed while the Mac slept become one when it wakes. -->
+	<!-- Every 3 minutes. Runs missed while the Mac slept become one when it
+	     wakes, and so do those missed while a run still went on. launchd sets
+	     a job no time limit (crew-tick.service's TimeoutStartSec): crew stops
+	     a tick itself after 30 minutes, with its steps. -->
 	<key>StartInterval</key>
 	<integer>180</integer>
 	<!-- A tick can start the daemon that runs claude's background sessions.
