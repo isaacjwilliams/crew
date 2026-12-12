@@ -17,7 +17,8 @@ import (
 
 // matches is whether the query q matches task t: #N its PR's number, a bare
 // number its own number (7 and 007 are both 007-…), and anything else a part
-// of its ID, whatever the case.
+// of its ID, whatever the case. Digits alone are always a number, never part
+// of an ID.
 func matches(q string, t *Task) bool {
 	if pr, ok := strings.CutPrefix(q, "#"); ok {
 		return t.PR() != "" && sameNumber(pr, t.PRNumber())
@@ -60,7 +61,8 @@ func inTreeOrder(lines []statusLine) []placedLine {
 
 // jump puts the cursor on the first task after it that q matches, round to
 // the first when none after it does, and opens every line above that task.
-// It says which of the tasks that match it's on, or that none does, and then
+// "After" is in the order of the whole report, closed lines included. It says
+// which of the tasks that match it's on. When none does, it says so and
 // changes nothing.
 func (m *liveStatus) jump(q string) {
 	all := inTreeOrder(m.lines)
@@ -97,11 +99,11 @@ func (m *liveStatus) jump(q string) {
 
 // jumpAgain runs the last query again, from the cursor: n.
 func (m *liveStatus) jumpAgain() {
-	if m.query == "" {
-		m.say("n goes to the next task a jump matches, and there's been no jump: / starts one")
+	if m.lastQuery == "" {
+		m.say("no jump to go on from: / starts one")
 		return
 	}
-	m.jump(m.query)
+	m.jump(m.lastQuery)
 }
 
 // While the user types a query, every key they type goes into it: enter jumps,
@@ -118,14 +120,14 @@ func (m *liveStatus) typeQuery(key tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		m.typing = false
 		if q := strings.TrimSpace(m.typed); q != "" {
-			m.query = q
+			m.lastQuery = q
 			m.jump(q)
 		}
 	case "backspace":
 		typed := []rune(m.typed)
 		m.typed = string(typed[:max(0, len(typed)-1)])
 	default:
-		m.typed += key.Text
+		m.typed += key.Text // empty for a key that types nothing, such as an arrow
 	}
 	return nil
 }

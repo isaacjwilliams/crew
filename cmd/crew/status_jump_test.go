@@ -161,6 +161,16 @@ func TestLiveStatusStepsThroughTheTasksAJumpMatches(t *testing.T) {
 	}
 }
 
+// n before any jump says there's nothing to go on from, and stays put.
+func TestLiveStatusSaysNHasNothingToGoOnBeforeAJump(t *testing.T) {
+	m, _ := actionsView(t)
+	goTo(t, m, "005-next")
+	press(m, "n")
+	if got, want := where(m), (onAfter{"005-next", "no jump to go on from: / starts one"}); got != want {
+		t.Errorf("n before a jump leaves the view on %v, want %v", got, want)
+	}
+}
+
 // A query nothing matches says so, and moves nothing and opens nothing, nor
 // does a jump the user cancels. Lines a jump opened stay open after it. A bare
 // number is never a PR's (011-child's is #41), and #N never a task's number.

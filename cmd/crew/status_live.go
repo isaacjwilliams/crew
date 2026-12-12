@@ -239,11 +239,11 @@ type liveStatus struct {
 	legendOpen bool
 	legendTop  int
 	// typing is whether the user is typing a query after /, and typed what
-	// they've typed of it. query is the last one they ran, which n runs again
-	// (status_jump.go).
-	typing bool
-	typed  string
-	query  string
+	// they've typed of it. lastQuery is the last one they ran, which n runs
+	// again (status_jump.go).
+	typing    bool
+	typed     string
+	lastQuery string
 	// table is the report's columns fitted to the screen, and inColumns whether
 	// they fit; when they don't, each task and goal is a card. headings are
 	// the table's, pinned at the top of the screen: none for cards.
