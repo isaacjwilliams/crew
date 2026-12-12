@@ -89,3 +89,60 @@ func (r tickRecord) note(change func(t *serviceTicks, now time.Time)) {
 		warn("couldn't record the tick for crew status: %v", err)
 	}
 }
+
+// tickState is what crew status knows of crew tick on this machine.
+type tickState struct {
+	timer tickTimer
+	// runsCrew: this machine holds the lease, so its service should tick.
+	runsCrew bool
+	ticks    serviceTicks
+	// woke is when the machine last booted or woke from sleep, or zero when
+	// the system wouldn't say. The service can't tick while it sleeps.
+	woke time.Time
+}
+
+// readTick reads the tick's timer, the lease and the service's record. Only a
+// failed read of the timer is an error: without the record, status takes the
+// service as never having ticked, and without the wake, it goes by the record.
+func (c *Crew) readTick() (tickState, error) {
+	timer, err := readTickTimer()
+	if err != nil {
+		return tickState{}, err
+	}
+	ticks, _ := readServiceTicks(c.serviceTicksFile())
+	return tickState{timer: timer, runsCrew: c.holder() == c.Host, ticks: ticks, woke: lastWoke()}, nil
+}
+
+// trouble is what's wrong with the service's ticks at now, with when its last
+// tick finished, or "" when nothing is. That's always so when the tick is off
+// on purpose: its timer is off, or another machine runs the crew. Time asleep
+// doesn't count: each wait is measured from the later of its start and the
+// last wake.
+func (s tickState) trouble(now time.Time) string {
+	if !s.timer.on || !s.runsCrew {
+		return ""
+	}
+	t := s.ticks
+	awakeSince := func(at time.Time) time.Duration {
+		if s.woke.After(at) {
+			at = s.woke
+		}
+		return now.Sub(at)
+	}
+	last := "none finished here yet"
+	if !t.Finished.IsZero() {
+		last = "last finished " + ago(now.Sub(t.Finished))
+	}
+	running := t.Ended.Before(t.Started)
+	switch {
+	case t.Stopped.After(t.Finished):
+		return fmt.Sprintf("tick: one ran past its %s limit, %s", tickLimit, last)
+	case running && awakeSince(t.Started) > tickLimit.after:
+		return fmt.Sprintf("tick: one is past its %s limit, %s", tickLimit, last)
+	case running, awakeSince(t.Finished) <= tickMissedAfter:
+		return ""
+	case t.Finished.IsZero():
+		return "tick: " + last
+	}
+	return "tick: none finished for " + roughly(now.Sub(t.Finished))
+}

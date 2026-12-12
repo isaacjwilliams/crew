@@ -51,14 +51,14 @@ func TestLiveStatusBarOffersTheKeysTheCursorsLineTakes(t *testing.T) {
 		{"with nothing more to say", func(m *liveStatus) {}},
 		{"while reading GitHub", func(m *liveStatus) { m.readingGitHub.running = true }},
 		{"with the tick a day off, its words at their longest", func(m *liveStatus) {
-			m.tick = &tickTimer{on: true, next: tenOClock.Add(24 * time.Hour)}
+			m.tick = &tickState{timer: tickTimer{on: true, next: tenOClock.Add(24 * time.Hour)}}
 		}},
 		{"with the settings error", func(m *liveStatus) {
 			m.settingsErr = errors.New(`crew.env:1: want KEY=value, got "MAX_WORKERS = 6"`)
 		}},
 		{"with all of them", func(m *liveStatus) {
 			m.readingGitHub.running = true
-			m.tick = &tickTimer{on: true, next: tenOClock.Add(24 * time.Hour)}
+			m.tick = &tickState{timer: tickTimer{on: true, next: tenOClock.Add(24 * time.Hour)}}
 			m.settingsErr = errors.New(`crew.env:1: want KEY=value, got "MAX_WORKERS = 6"`)
 		}},
 	}

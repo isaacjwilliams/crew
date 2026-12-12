@@ -56,6 +56,13 @@ func serviceEnabled(job string) bool { return launchctl("print", target(job)) ==
 // It doesn't say when the job runs next.
 func readTickTimer() (tickTimer, error) { return tickTimer{on: serviceEnabled("crew-tick")}, nil }
 
+// lastWoke is when this Mac last booted or woke from sleep, or zero when the
+// kernel won't say.
+func lastWoke() time.Time {
+	out, _ := exec.Command("sysctl", "-n", "kern.boottime", "kern.waketime").Output()
+	return latestKernTime(out)
+}
+
 // servicePath is the PATH a loaded job runs crew with, read from its installed
 // plist, and how to add a directory to it.
 func (c *Crew) servicePath(job string) (service, path, fix string) {

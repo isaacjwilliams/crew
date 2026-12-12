@@ -2,7 +2,7 @@ package main
 
 // What both systems' services share, so it's tested on Linux: how crew install
 // renders a unit or a plist for a home, reading a plist, and what systemd says
-// of the tick's timer.
+// of the tick's timer, and when the machine last booted or woke.
 
 import (
 	"bytes"
@@ -51,6 +51,34 @@ func tickTimerOf(listTimers []byte, unit string) (tickTimer, error) {
 		return tickTimer{on: true, next: time.UnixMicro(*t.Next)}, nil
 	}
 	return tickTimer{}, nil
+}
+
+// latestUnitTimestamp is the latest of the times in systemctl show
+// --timestamp=unix's output, its KEY=@SECONDS lines, or zero when it has none.
+// A unit that never changed state gives an empty value.
+func latestUnitTimestamp(show []byte) time.Time {
+	var latest time.Time
+	for _, l := range strings.Split(string(show), "\n") {
+		_, v, _ := strings.Cut(l, "=@")
+		if sec, err := strconv.ParseInt(v, 10, 64); err == nil && time.Unix(sec, 0).After(latest) {
+			latest = time.Unix(sec, 0)
+		}
+	}
+	return latest
+}
+
+// latestKernTime is the latest of the times in sysctl -n's output for the
+// kernel's timevals, a line each, like "{ sec = 1796784693, usec = 52001 } Mon
+// Dec  7 09:31:33 2026", or zero when it has none.
+func latestKernTime(sysctl []byte) time.Time {
+	var latest time.Time
+	for _, l := range strings.Split(string(sysctl), "\n") {
+		var sec, usec int64
+		if _, err := fmt.Sscanf(l, "{ sec = %d, usec = %d }", &sec, &usec); err == nil && time.Unix(sec, usec*1000).After(latest) {
+			latest = time.Unix(sec, usec*1000)
+		}
+	}
+	return latest
 }
 
 // renderUnit is a systemd unit as installed for a crew home other than ~/crew:

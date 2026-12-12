@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // crewServices are the units crew host up enables and handing over disables.
@@ -43,6 +44,14 @@ func readTickTimer() (tickTimer, error) {
 		return tickTimer{}, fmt.Errorf("systemctl --user list-timers: %w", err)
 	}
 	return tickTimerOf(out, unit)
+}
+
+// lastWoke is when this machine last booted or woke from sleep, or zero when
+// systemd won't say. sysinit.target starts at boot; sleep.target starts as the
+// machine goes to sleep, and stops as it wakes.
+func lastWoke() time.Time {
+	out, _ := exec.Command("systemctl", "show", "--timestamp=unix", "-p", "ActiveEnterTimestamp", "-p", "InactiveEnterTimestamp", "sleep.target", "sysinit.target").Output()
+	return latestUnitTimestamp(out)
 }
 
 // servicePath is the PATH an enabled unit runs crew with: service is what runs

@@ -56,7 +56,7 @@ type statusFeed struct {
 	listWorkers  func() *workerList
 	readBranches func() branchReads
 	readPRs      func() prReads
-	readTick     func() (tickTimer, error)
+	readTick     func() (tickState, error)
 	// build's error says the shared settings couldn't be read again, so the
 	// report went by the ones crew started with.
 	build func(statusReads) (statusReport, error)
@@ -86,7 +86,7 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		listWorkers:  c.listWorkers,
 		readBranches: func() branchReads { return c.readBranches(readFor()) },
 		readPRs:      func() prReads { return c.readPRs(readFor()) },
-		readTick:     readTickTimer,
+		readTick:     c.readTick,
 		summarize:    c.commandSummary,
 		build: func(reads statusReads) (statusReport, error) {
 			// The shared settings are read again for each report, so a change
@@ -208,9 +208,9 @@ type liveStatus struct {
 	builtAt time.Time
 	// allPaused: every project in the latest report is paused. show sets it.
 	allPaused bool
-	// tick is what crew tick's timer last said: nil before its first read
-	// ends, and after one that failed.
-	tick *tickTimer
+	// tick is what the view last read of crew tick: nil before its first
+	// read ends, and after one that failed.
+	tick *tickState
 	// settingsErr is why the latest report went by the settings crew started
 	// with: the shared settings couldn't be read again.
 	settingsErr error
@@ -275,7 +275,7 @@ type (
 	branchesRead  struct{ branches branchReads }
 	prsRead       struct{ reads prReads }
 	tickRead      struct {
-		timer tickTimer
+		state tickState
 		err   error
 	}
 	reportBuilt struct {
@@ -399,7 +399,7 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.readingTick.running = false
 		m.tick = nil
 		if msg.err == nil {
-			m.tick = &msg.timer
+			m.tick = &msg.state
 		}
 	case reportBuilt:
 		m.building.running = false
@@ -1114,18 +1114,23 @@ func (m *liveStatus) barOf(says, keys string) string {
 	return cutWithEllipsis(says, max(0, m.width-lipgloss.Width(keys))) + keys
 }
 
-// tickWords is what the bar says of crew tick: how long until its timer runs
-// it, counted in whole seconds rounded up, or why there's no time to count
-// down to. Nothing before the view has read the timer, when it couldn't, or
-// while a read hangs, since what the timer last said may no longer hold. Each
-// case below wins over the ones after it.
+// tickWords is what the bar says of crew tick: what's wrong with the
+// service's ticks, or how long until its timer runs it, counted in whole
+// seconds rounded up, or why there's no time to count down to. Nothing before
+// the view has read the timer, when it couldn't, or while a read hangs, since
+// what the timer last said may no longer hold. Each case below wins over the
+// ones after it.
 func (m *liveStatus) tickWords() string {
-	t := m.tick
-	switch {
-	case t == nil, m.readingTick.overdue(m.now()):
+	if m.tick == nil || m.readingTick.overdue(m.now()) {
 		return ""
+	}
+	t := m.tick.timer
+	trouble := m.tick.trouble(m.now())
+	switch {
 	case !t.on:
 		return "tick disabled"
+	case trouble != "":
+		return trouble
 	case m.allPaused:
 		return "tick paused"
 	case t.ticking:
@@ -1145,8 +1150,10 @@ func (m *liveStatus) tickWords() string {
 // readDueTickEvery from the time it last gave until it gives the next, which it
 // does once the run has ended, and every readTickEvery otherwise.
 func (m *liveStatus) tickReadEvery() time.Duration {
-	t := m.tick
-	if t != nil && (t.ticking || (!t.next.IsZero() && !m.now().Before(t.next))) {
+	if m.tick == nil {
+		return readTickEvery
+	}
+	if t := m.tick.timer; t.ticking || (!t.next.IsZero() && !m.now().Before(t.next)) {
 		return readDueTickEvery
 	}
 	return readTickEvery

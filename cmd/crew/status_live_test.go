@@ -456,7 +456,7 @@ func TestLiveStatusStaysUsableWhileItsFeedHangs(t *testing.T) {
 	feed.listWorkers = func() *workerList { listings.Add(1); <-hang; return nil }
 	feed.readBranches = func() branchReads { branchesRead.Add(1); <-hang; return nil }
 	feed.readPRs = func() prReads { reads.Add(1); <-hang; return nil }
-	feed.readTick = func() (tickTimer, error) { tickReads.Add(1); <-hang; return tickTimer{on: true}, nil }
+	feed.readTick = func() (tickState, error) { tickReads.Add(1); <-hang; return tickState{timer: tickTimer{on: true}}, nil }
 	feed.build = func(r statusReads) (statusReport, error) { <-letBuild; return build(r) }
 	clock := tenOClock
 	m := newLiveStatus(feed)
@@ -528,7 +528,7 @@ func TestLiveStatusKeepsBuildingWhileItsReadsHang(t *testing.T) {
 	feed.listWorkers = func() *workerList { <-hang; return nil }
 	feed.readBranches = func() branchReads { <-hang; return nil }
 	feed.readPRs = func() prReads { <-hang; return nil }
-	feed.readTick = func() (tickTimer, error) { <-hang; return tickTimer{}, nil }
+	feed.readTick = func() (tickState, error) { <-hang; return tickState{}, nil }
 	clock := tenOClock
 	m := newLiveStatus(feed)
 	m.now = func() time.Time { return clock }
@@ -1619,7 +1619,7 @@ func workersOnlyFeed(t *testing.T, c *Crew) statusFeed {
 	feed.pullLedger = func() { <-hang }
 	feed.readBranches = func() branchReads { <-hang; return nil }
 	feed.readPRs = func() prReads { <-hang; return nil }
-	feed.readTick = func() (tickTimer, error) { <-hang; return tickTimer{}, nil }
+	feed.readTick = func() (tickState, error) { <-hang; return tickState{}, nil }
 	return feed
 }
 
@@ -3228,8 +3228,17 @@ func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
 }
 
 // tickFeed is a feed whose builds give r and whose reads bring in nothing but
-// crew tick's timer, which readTick reads.
-func tickFeed(r statusReport, readTick func() (tickTimer, error)) statusFeed {
+// crew tick's timer, which readTimer reads.
+func tickFeed(r statusReport, readTimer func() (tickTimer, error)) statusFeed {
+	return tickStateFeed(r, func() (tickState, error) {
+		timer, err := readTimer()
+		return tickState{timer: timer}, err
+	})
+}
+
+// tickStateFeed is tickFeed for a test that gives all of what the view reads
+// of the tick, the service's ticks too.
+func tickStateFeed(r statusReport, readTick func() (tickState, error)) statusFeed {
 	return statusFeed{
 		pullLedger:   func() {},
 		listWorkers:  func() *workerList { return nil },

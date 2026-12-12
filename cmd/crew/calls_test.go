@@ -395,7 +395,7 @@ func liveViewWithACall(pidsFile string) {
 		listWorkers:  func() *workerList { <-hang; return nil },
 		readBranches: func() branchReads { <-hang; return nil },
 		readPRs:      func() prReads { <-hang; return nil },
-		readTick:     func() (tickTimer, error) { <-hang; return tickTimer{}, nil },
+		readTick:     func() (tickState, error) { <-hang; return tickState{}, nil },
 		build:        func(statusReads) (statusReport, error) { <-hang; return statusReport{}, nil },
 	}
 	err := watchStatus(feed, tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithWindowSize(160, 40))
@@ -425,7 +425,7 @@ func TestTheLiveViewKeepsCtrlCAndTERMFromCrew(t *testing.T) {
 				listWorkers:  func() *workerList { <-hang; return nil },
 				readBranches: func() branchReads { <-hang; return nil },
 				readPRs:      func() prReads { <-hang; return nil },
-				readTick:     func() (tickTimer, error) { <-hang; return tickTimer{}, nil },
+				readTick:     func() (tickState, error) { <-hang; return tickState{}, nil },
 				build:        func(statusReads) (statusReport, error) { <-hang; return statusReport{}, nil },
 			}
 

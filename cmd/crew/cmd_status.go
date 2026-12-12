@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 func init() {
@@ -64,24 +65,38 @@ func cmdStatus(c *Crew, args []string) error {
 	}
 	if plain || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
 		feed := feedOf(c, scope, othersWaiting, doneToo)
-		// Someone waits on these reads, so they run at once, as the live view
-		// runs them, and within statusReadLimit. So the PRs are read without
-		// waiting for the pull, and a PR it brings in shows as not read yet.
-		var reads statusReads
-		var wg sync.WaitGroup
-		wg.Go(func() { c.catchUpLedger(statusReadLimit) })
-		wg.Go(func() { reads.prs = feed.readPRs() })
-		wg.Go(func() { reads.workers = feed.listWorkers() })
-		wg.Go(func() { reads.branches = feed.readBranches() })
-		wg.Wait()
-		r, err := feed.build(reads)
-		if err != nil {
-			warn("went by the settings crew started with: %v", err)
-		}
-		printReport(os.Stdout, r)
+		// Someone waits on the pull, so it has statusReadLimit.
+		feed.pullLedger = func() { c.catchUpLedger(statusReadLimit) }
+		printStatus(os.Stdout, feed)
 		return nil
 	}
 	return watchStatus(feedOf(c, scope, othersInFull, doneToo))
+}
+
+// printStatus is plain crew status: what's wrong with the service's ticks, if
+// anything, then the report. Someone waits on its reads, so they run at once,
+// as the live view runs them. So the PRs are read without waiting for the
+// pull, and a PR it brings in shows as not read yet.
+func printStatus(w io.Writer, feed statusFeed) {
+	var reads statusReads
+	var tick tickState
+	var tickErr error
+	var wg sync.WaitGroup
+	wg.Go(feed.pullLedger)
+	wg.Go(func() { reads.prs = feed.readPRs() })
+	wg.Go(func() { reads.workers = feed.listWorkers() })
+	wg.Go(func() { reads.branches = feed.readBranches() })
+	wg.Go(func() { tick, tickErr = feed.readTick() })
+	wg.Wait()
+	r, err := feed.build(reads)
+	if err != nil {
+		warn("went by the settings crew started with: %v", err)
+	}
+	// Like the live view's bar, it says nothing of a tick it couldn't read.
+	if trouble := tick.trouble(time.Now()); tickErr == nil && trouble != "" {
+		fmt.Fprintln(w, trouble)
+	}
+	printReport(w, r)
 }
 
 // catchUpLedger pulls the ledger, within limit l, when another machine runs
