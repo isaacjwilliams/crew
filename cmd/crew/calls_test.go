@@ -429,6 +429,35 @@ func TestACallStoppedBeforeItIsInItsGroupStopsAllTheSame(t *testing.T) {
 	}
 }
 
+// A call in a group has one grace after TERM before KILL, everything it
+// started included. Here nothing it started heeds TERM, so the stop takes the
+// grace and no more.
+func TestACallInAGroupHasOneGraceForAllItStarted(t *testing.T) {
+	requireGroups(t)
+	g := testGroup(t, "grace")
+	cmd, pidsFile := claudeInGroup(t, g, "-p")
+	cmd.Env = append(cmd.Env, "CREW_TEST_IGNORE_TERM=1")
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	defer watchTerminal(t)()
+
+	l := limit{after: time.Second, grace: 3 * time.Second}
+	started := time.Now()
+	c, err := tools{}.startInGroup(cmd, g, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	killAtCleanup(t, waitForPids(t, pidsFile)...)
+	c.wait()
+	// One grace is 4s from the start; a second would make it 7.
+	if took := time.Since(started); took > 6*time.Second {
+		t.Errorf("the stop took %v from the start, want the 1s limit and one 3s grace", took.Round(100*time.Millisecond))
+	}
+}
+
 // A call in a group with no limit runs until it ends, however long that is:
 // here until its input closes, well past the second the call above was
 // stopped at.
@@ -579,8 +608,11 @@ func startsACallInAGroup(pidsFile, group, dir, endedBy string) {
 // a group (claudeInGroup). It starts a sleep in a session of its own, working
 // in /, as claude's Bash commands run, adds its pid and the sleep's as a line
 // of pidsFile, then writes back what it reads, as it comes, until its input
-// closes.
+// closes. With CREW_TEST_IGNORE_TERM set, it and its sleep ignore TERM.
 func standInForClaude(pidsFile string) {
+	if os.Getenv("CREW_TEST_IGNORE_TERM") != "" {
+		signal.Ignore(syscall.SIGTERM) // the sleep keeps it through exec
+	}
 	sleep := exec.Command(os.Getenv("CREW_TEST_SLEEP"), "600")
 	sleep.Args[0] = "sleep"
 	sleep.Dir = "/"
