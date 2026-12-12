@@ -1318,9 +1318,10 @@ rm -f "$HOME/gh-pr-state"
 
 # crew tick, starting from a ledger with nothing in flight.
 for f in "$PD"/tasks/*.md; do has=$(crew get "$f" status); [[ $has == merged ]] || crew set "$f" status abandoned; done
-# The live view's t runs a tick of its own, which the view's end doesn't stop. claude agents holds
-# its answer until the view has ended, so the tick can't end before then, and then fails, so the
-# tick only records and holds the rest back: its news says so.
+# The live view's t starts the tick's unit, as crew install puts it here, and the view's end doesn't
+# stop the tick. claude agents holds its answer until the view has ended, so the tick can't end
+# before then, and then fails, so the tick only records and holds the rest back: its news says so.
+mkdir -p "$HOME/.config/systemd/user"; cp "$REPO_DIR/systemd/crew-tick.service" "$HOME/.config/systemd/user/"
 touch "$HOME/agents-fail"
 for ending in q HUP; do
   rm -f "$L/news/held-back"
@@ -1336,7 +1337,7 @@ for ending in q HUP; do
   check "the tick t started runs to its end after $ending ends the view: its news written, its lock freed" \
     '[[ $ticking == yes ]] && grep -q "crew tick sent workers and goal leads nothing" "$L/news/held-back" && flock -n "$L/.crew-tick.lock" true'
 done
-rm "$HOME/agents-fail"
+rm "$HOME/agents-fail" "$HOME/.config/systemd/user/crew-tick.service"
 prompt every SessionStart >/dev/null; prompt held >/dev/null   # leads that hear what the ticks below do, and hold back
 # The lead for every project hears the news after each crew command that adds some, and keeps it in
 # $HOME/news-heard, so the news a prompt carries never nears the hook's cap however much the ticks record.

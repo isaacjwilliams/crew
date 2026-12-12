@@ -1,11 +1,12 @@
 package main
 
-// The live view's t key runs crew tick now: the command the timer runs, for
-// every project. The tick is a process of its own, in a session of its own, so
-// it runs to its end whatever happens to the view: q, Ctrl-C, or its terminal
-// closing. What it prints goes to logs/crew-tick.log, never to the terminal the
-// view draws on. While it runs, the bar says so; once it ends, the view reads
-// everything again, as r does, and says why if the tick failed.
+// The live view's t key runs crew tick now: the tick the timer runs, for every
+// project. Each system runs it as it runs the timer's (runTimersTick, in
+// services_linux.go and services_darwin.go): systemd on Linux, crew itself on a
+// Mac. Either way it runs to its end whatever happens to the view: q, Ctrl-C, or
+// its terminal closing. What it prints goes where the timer's tick writes, never
+// to the terminal the view draws on. While it runs, the bar says so; once it ends, the view reads everything
+// again, as r does, and says why if the tick failed.
 
 import (
 	"errors"
@@ -20,8 +21,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// tickLog is where a tick run from the live view writes what it prints, in the
-// home. On a Mac, the timer's tick writes there too (launchd/crew-tick.plist).
+// tickLog is where a Mac's tick writes what it prints, in the home: the timer's
+// (launchd/crew-tick.plist) and the one t runs (runTickToLog).
 const tickLog = "logs/crew-tick.log"
 
 // errTickRunning: another tick held crew tick's lock, so none started.
@@ -43,12 +44,12 @@ func (c *Crew) runTick() error {
 	} else if err == nil {
 		lock.Close()
 	}
-	return c.runTickToLog()
+	return c.runTimersTick()
 }
 
-// runTickToLog runs the home's bin/crew tick, the command the timer runs, with
-// its output appended to logs/crew-tick.log, and returns once it ends: nil when
-// it succeeded, or why it failed.
+// runTickToLog runs the home's bin/crew tick, the command a Mac's timer runs,
+// with its output appended to logs/crew-tick.log, where the timer's goes, and
+// returns once it ends: nil when it succeeded, or why it failed.
 //
 // It runs the home's bin/crew, as the timer does, so a view opened before crew
 // upgrade runs the new version's tick: the upgrade removes the binary the view

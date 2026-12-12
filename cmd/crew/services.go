@@ -2,7 +2,7 @@ package main
 
 // What both systems' services share, so it's tested on Linux: how crew install
 // renders a unit or a plist for a home, reading a plist, and what systemd says
-// of the tick's timer.
+// of the tick's timer and of its service's last run.
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -51,6 +52,43 @@ func tickTimerOf(listTimers []byte, unit string) (tickTimer, error) {
 		return tickTimer{on: true, next: time.UnixMicro(*t.Next)}, nil
 	}
 	return tickTimer{}, nil
+}
+
+// tickRun is what systemd says of crew-tick.service's last run.
+type tickRun struct {
+	// failed: the run failed, so systemd keeps the unit failed until the next.
+	failed bool
+	// invocation is the run's ID, which its lines carry in the journal.
+	invocation string
+	// ended is how it ended, and exited whether that was an exit with a status
+	// (whyTickFailed).
+	ended  error
+	exited bool
+}
+
+// tickRunOf reads systemctl show -p ActiveState,Result,ExecMainStatus,InvocationID
+// for the tick's service. Result says how the run ended: exit-code when crew
+// exited with a status, which ExecMainStatus holds; signal or core-dump when a
+// signal killed it, which ExecMainStatus numbers; else systemd's own reason,
+// such as timeout.
+func tickRunOf(show []byte) tickRun {
+	p := map[string]string{}
+	for _, line := range strings.Split(string(show), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			p[k] = v
+		}
+	}
+	run := tickRun{failed: p["ActiveState"] == "failed", invocation: p["InvocationID"]}
+	status, _ := strconv.Atoi(p["ExecMainStatus"])
+	switch p["Result"] {
+	case "exit-code":
+		run.ended, run.exited = fmt.Errorf("exit status %d", status), true
+	case "signal", "core-dump":
+		run.ended = fmt.Errorf("signal: %v", syscall.Signal(status))
+	default:
+		run.ended = errors.New(p["Result"])
+	}
+	return run
 }
 
 // renderUnit is a systemd unit as installed for a crew home other than ~/crew:
