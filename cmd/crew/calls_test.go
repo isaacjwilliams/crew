@@ -628,15 +628,6 @@ func testGroup(t *testing.T, what string) proc.Group {
 	return g
 }
 
-// requireGroups skips a test on real groups where none can be made, as on a
-// CI runner whose user has no systemd of their own.
-func requireGroups(t *testing.T) {
-	t.Helper()
-	if out, err := testGroup(t, "probe").Command("true").CombinedOutput(); err != nil {
-		t.Skipf("no group can be made here: %v: %s", err, out)
-	}
-}
-
 // Ctrl-C and TERM are the live view's while it runs: either quits it, and crew
 // exits as after any command, ending the view's calls in flight on the way.
 // That neither reaches crew's own handler is
