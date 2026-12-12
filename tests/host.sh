@@ -246,6 +246,11 @@ out=$(laptop "$LH/bin/crew" status 2>&1)
 check "a machine that doesn't run the crew reads it" '[[ $out == *"read-only: crew runs on tower"* && $out == *"1 draft(s)"* ]]'
 out=$(laptop "$LH/bin/crew" log 1 "from the laptop" 2>&1)
 check "and is refused a change, told which machine runs the crew" '[[ $out == *"crew runs on tower; this machine can only read (crew host up --take moves it here)"* && $(git -C "$LH" status --porcelain) == "" ]] && ! grep -q "from the laptop" "$LH"/projects/*/tasks/001-*.md'
+# Before crew install there's no unit for t to start, and the view says so in systemctl's words.
+live_view "$SB/laptop/live.out" "$LH/bin/crew" laptop
+keys t
+wait_for 'grep -q "crew tick failed" "$SB/laptop/live.out"'; keys q; live_view_ends
+check "t where the tick's unit isn't installed says why, as systemctl does" '[[ $(<"$SB/laptop/live.out") == *"crew tick failed: Failed to start crew-tick.service: Unit crew-tick.service not found."* ]]'
 # crew install puts the units on every machine, so t starts the tick's here too, and the tick refuses.
 # Only reads may follow t: no session started or stopped, no unit turned on or off, the ledger as it was.
 laptop "$LH/bin/crew" install --yes >/dev/null 2>&1
