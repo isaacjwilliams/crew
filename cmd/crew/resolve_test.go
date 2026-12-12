@@ -26,7 +26,9 @@ func TestResolveIn(t *testing.T) {
 		"10":                "010-other",
 		"other":             "010-other",
 		"#12":               "010-other",
+		"#012":              "010-other",
 		"big":               "100-big",
+		"BiG":               "100-big",
 	} {
 		f, _ := resolveIn(arg, files)
 		if (Doc{f}).ID() != want {

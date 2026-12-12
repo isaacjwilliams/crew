@@ -1,41 +1,19 @@
 package main
 
 // Jumping to a task in the live view. / starts a query, typed on the bar;
-// enter puts the cursor on the first task after it that the query matches,
-// and opens every line above that task, so it's on show. n goes to the next
+// enter puts the cursor on the first task after it that the query names, as a
+// command's argument does (namedBy), and opens every line above that task, so
+// it's on show. n goes to the next
 // one, round to the first after the last. A query matches across the whole
 // report, closed lines and other projects included.
 
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 )
-
-// matches is whether the query q matches task t: #N its PR's number, a bare
-// number its own number (7 and 007 are both 007-…), and anything else a part
-// of its ID, whatever the case. Digits alone are always a number, never part
-// of an ID.
-func matches(q string, t *Task) bool {
-	if pr, ok := strings.CutPrefix(q, "#"); ok {
-		return t.PR() != "" && sameNumber(pr, t.PRNumber())
-	}
-	if allDigits.MatchString(q) {
-		n, ok := fileNumber(t.Path)
-		return ok && sameNumber(q, strconv.Itoa(n))
-	}
-	return strings.Contains(strings.ToLower(t.ID()), strings.ToLower(q))
-}
-
-// sameNumber is whether a and b are the same whole number, so 007 is 7.
-func sameNumber(a, b string) bool {
-	x, errA := strconv.Atoi(a)
-	y, errB := strconv.Atoi(b)
-	return errA == nil && errB == nil && x == y
-}
 
 // placedLine is a line of the report with the keys of the lines it's under,
 // the outermost first.
@@ -72,7 +50,7 @@ func (m *liveStatus) jump(q string) {
 	}
 	var found []int
 	for i, l := range all {
-		if l.task != nil && matches(q, l.task) {
+		if l.task != nil && l.task.namedBy(q) {
 			found = append(found, i)
 		}
 	}
