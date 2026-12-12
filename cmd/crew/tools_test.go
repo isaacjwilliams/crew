@@ -4,8 +4,12 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // Under a fake, claude is the fake's to answer, and git is still the real one.
@@ -19,6 +23,21 @@ func TestToolsLookUpGitForRealUnderAFake(t *testing.T) {
 	}
 	if err := f.tools.need("curl"); err == nil {
 		t.Error("need(curl) found curl, but only git is on PATH")
+	}
+}
+
+// Under a fake, a call in a group is known by the command line its group was
+// given, not by what the group runs to put it there.
+func TestToolsGiveTheFakeAGroupCallAsItsGroupWasGivenIt(t *testing.T) {
+	f := newFakes(t)
+	g := proc.Group{Name: "crew-test-fake", Dir: t.TempDir()}
+	cmd := g.Command("codex", "exec")
+	cmd.Stdin = strings.NewReader("")
+	if _, err := (tools{fake: f}).startInGroup(cmd, g, limit{}); err != nil {
+		t.Errorf("the fake gave %v, want its codex answer", err)
+	}
+	if want := []string{"codex exec"}; !slices.Equal(f.ran, want) {
+		t.Errorf("the fake saw %q, want %q", f.ran, want)
 	}
 }
 
