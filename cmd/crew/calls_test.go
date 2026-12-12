@@ -91,23 +91,24 @@ wait`)
 }
 
 // A call whose limit gives it a grace of its own gets the KILL that long after
-// the TERM, not stopGrace.
+// the TERM, neither sooner nor at stopGrace.
 func TestACallsOwnGraceIsHowLongItHasAfterTERM(t *testing.T) {
 	was := stopGrace
-	stopGrace = time.Minute
+	stopGrace = 50 * time.Millisecond
 	t.Cleanup(func() { stopGrace = was })
 	t.Cleanup(quietStops())
 	cmd := exec.Command("sh", "-c", `trap '' TERM; sleep 600`)
+	l := limit{after: 100 * time.Millisecond, grace: time.Second}
 
 	started := time.Now()
-	err := runWithin(cmd, limit{after: 100 * time.Millisecond, grace: 200 * time.Millisecond})
+	err := runWithin(cmd, l)
 	took := time.Since(started)
 
 	if !errors.As(err, new(timedOut)) {
 		t.Errorf("the call gave %v, want it timed out", err)
 	}
-	if took > 10*time.Second {
-		t.Errorf("the call took %s to stop, want about 300ms", took)
+	if want := l.after + l.grace; took < want || took > want+2*time.Second {
+		t.Errorf("the call took %s to stop, want about %s", took, want)
 	}
 }
 
@@ -509,7 +510,10 @@ func TestEndEndsTheCallsInFlight(t *testing.T) {
 
 func TestEndNamesTheCallsItEnded(t *testing.T) {
 	f := newInFlight()
-	for _, cmd := range []*exec.Cmd{exec.Command("sleep", "601"), exec.Command("sleep", "600")} {
+	// Five, so that names left in the order end finds them come out sorted
+	// only once in 120 runs.
+	for _, n := range []string{"604", "603", "602", "601", "600"} {
+		cmd := exec.Command("sleep", n)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		if err := f.start(&call{cmd: cmd}); err != nil {
 			t.Fatal(err)
@@ -519,7 +523,7 @@ func TestEndNamesTheCallsItEnded(t *testing.T) {
 
 	names := f.end()
 
-	if want := []string{"'sleep 600'", "'sleep 601'"}; !slices.Equal(names, want) {
+	if want := []string{"'sleep 600'", "'sleep 601'", "'sleep 602'", "'sleep 603'", "'sleep 604'"}; !slices.Equal(names, want) {
 		t.Errorf("end named %q, want %q", names, want)
 	}
 }
