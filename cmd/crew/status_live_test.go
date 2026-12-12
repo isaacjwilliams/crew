@@ -53,7 +53,8 @@ func liveOn(r statusReport) *liveStatus {
 
 // keyCodes are the keys press takes by name.
 var keyCodes = map[string]rune{"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight,
-	"enter": tea.KeyEnter, "end": tea.KeyEnd, "home": tea.KeyHome, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown}
+	"enter": tea.KeyEnter, "end": tea.KeyEnd, "home": tea.KeyHome, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown,
+	"esc": tea.KeyEscape, "backspace": tea.KeyBackspace}
 
 // press sends keys to the view, as a person types them, and returns the last
 // key's command.
@@ -1189,6 +1190,8 @@ func terminal(t *testing.T, out string, width, height int) []string {
 			x = arg(0, 1) - 1
 		case cmd.Final() == 'd':
 			y = arg(0, 1) - 1
+		case cmd.Final() == 'B':
+			y += arg(0, 1)
 		case cmd.Final() == 'C':
 			x += arg(0, 1)
 		case cmd.Final() == 'X':
@@ -3489,6 +3492,21 @@ func TestLiveStatusSaysWhyItShowedNoTaskAboveTheBar(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// What the view says leaves the screen where the wheel put it when that took
+// the cursor's line off the screen.
+func TestLiveStatusSaysWithoutMovingTheScreenTheWheelMoved(t *testing.T) {
+	m := mouseOn(t, tea.WindowSizeMsg{Width: 80, Height: 12})
+	wheeled(m, tea.MouseWheelDown, 10)
+	if onScreen(m) {
+		t.Fatal("ten turns of the wheel left the cursor's line on the screen")
+	}
+	top := m.top
+	m.say("something happened")
+	if m.top != top || onScreen(m) {
+		t.Errorf("saying something moved the screen from line %d to %d", top, m.top)
 	}
 }
 

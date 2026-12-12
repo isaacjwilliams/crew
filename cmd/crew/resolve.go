@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,9 +57,8 @@ func (c *Crew) goals(project string) []Goal {
 
 var allDigits = regexp.MustCompile(`^[0-9]+$`)
 
-// resolveIn picks the file arg names: a path to it, "#<pr>" (the number of the
-// file's pr), its exact ID, a number (7 is 007-…), or a unique substring of its
-// ID. When more than one matches, it returns them all and no file.
+// resolveIn picks the file arg names: a path to it, its exact ID, or what
+// namedBy takes. When more than one matches, it returns them all and no file.
 func resolveIn(arg string, files []string) (string, []string) {
 	if fi, err := os.Stat(arg); err == nil {
 		for _, f := range files {
@@ -78,29 +76,40 @@ func resolveIn(arg string, files []string) (string, []string) {
 		}
 	}
 	isID := func(f string) bool { return (Doc{f}).ID() == arg }
-	prNumber, isPR := strings.CutPrefix(arg, "#")
-	n, err := strconv.Atoi(arg)
-	isNumber := err == nil && allDigits.MatchString(arg)
-	switch {
-	case isPR:
-		add(func(f string) bool {
-			pr := (Doc{f}).Get("pr")
-			_, num := splitLast(pr)
-			return pr != "" && num == prNumber
-		})
-	case slices.ContainsFunc(files, isID):
+	if slices.ContainsFunc(files, isID) {
 		// Every project numbers its own tasks, so two projects can share an ID.
 		add(isID)
-	case isNumber:
-		prefix := fmt.Sprintf("%03d-", n)
-		add(func(f string) bool { return strings.HasPrefix((Doc{f}).ID(), prefix) })
-	default:
-		add(func(f string) bool { return strings.Contains((Doc{f}).ID(), arg) })
+	} else {
+		add(func(f string) bool { return (Doc{f}).namedBy(arg) })
 	}
 	if len(matches) == 1 {
 		return matches[0], nil
 	}
 	return "", matches
+}
+
+// namedBy is whether arg names the file, on the command line or in a jump in
+// crew status's live view: "#<pr>" the number of its pr, a number its own (7
+// and 007 are both 007-…), and anything else a part of its ID, whatever the
+// case. Digits alone are always a number, never part of an ID.
+func (d Doc) namedBy(arg string) bool {
+	if want, ok := strings.CutPrefix(arg, "#"); ok {
+		pr := d.Get("pr")
+		_, num := splitLast(pr)
+		return pr != "" && sameNumber(want, num)
+	}
+	if allDigits.MatchString(arg) {
+		n, ok := fileNumber(d.Path)
+		return ok && sameNumber(arg, strconv.Itoa(n))
+	}
+	return strings.Contains(strings.ToLower(d.ID()), strings.ToLower(arg))
+}
+
+// sameNumber is whether a and b are the same whole number, so 007 is 7.
+func sameNumber(a, b string) bool {
+	x, errA := strconv.Atoi(a)
+	y, errB := strconv.Atoi(b)
+	return errA == nil && errB == nil && x == y
 }
 
 // splitEntry is the project an entry of t's depends_on or go_ahead looks in, and
