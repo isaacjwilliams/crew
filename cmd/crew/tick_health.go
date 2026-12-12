@@ -137,13 +137,17 @@ type tickState struct {
 // readTick reads the tick's timer, the lease and the service's record. Only a
 // failed read of the timer is an error: without the record, status takes the
 // service as never having ticked, and without the wake, it goes by the record.
+// It reads the wake while it reads the timer, so the two take no longer than
+// one read.
 func (c *Crew) readTick() (tickState, error) {
+	woke := make(chan time.Time, 1)
+	go func() { woke <- lastWoke() }()
 	timer, err := readTickTimer()
 	if err != nil {
 		return tickState{}, err
 	}
 	ticks, _ := readServiceTicks(c.serviceTicksFile())
-	return tickState{timer: timer, runsCrew: c.holder() == c.Host, ticks: ticks, woke: lastWoke(), asleep: sleptSinceWoke()}, nil
+	return tickState{timer: timer, runsCrew: c.holder() == c.Host, ticks: ticks, woke: <-woke, asleep: sleptSinceWoke()}, nil
 }
 
 // trouble is what's wrong with the service's ticks at now, or "" when nothing
