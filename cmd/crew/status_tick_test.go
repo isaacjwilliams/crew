@@ -32,12 +32,12 @@ func tickHome(t *testing.T) *Crew {
 
 // On a Mac, t runs the home's bin/crew tick, the timer's command, for every
 // project, so a view opened before crew upgrade, which removes the binary the
-// view runs, runs the new version's tick. It runs in a session of its own, so it
-// leads a process group of its own, which a closed terminal's HUP to the view's
-// group doesn't reach. (The test checks the group: a Mac's ps can't show a
-// session.) What it prints, warnings included, goes
-// to the home's logs/crew-tick.log, under a line naming the run, and none of it
-// to crew's own stdout or stderr, which the view's terminal shows.
+// view runs, runs the new version's tick. It runs in a session of its own, so
+// it leads a process group of its own, which a closed terminal's HUP to the
+// view's group doesn't reach. (The test checks the group: a Mac's ps can't show
+// a session.) What it prints, warnings included, goes to the home's
+// logs/crew-tick.log, under a line naming the run, and none of it to crew's own
+// stdout or stderr, which the view's terminal shows.
 func TestRunTickToLogRunsTheTimersTickOffTheScreen(t *testing.T) {
 	c := tickHome(t)
 	steps := recordSteps(t)

@@ -3,10 +3,11 @@ package main
 // The live view's t key runs crew tick now: the tick the timer runs, for every
 // project. Each system runs it as it runs the timer's (runTimersTick, in
 // services_linux.go and services_darwin.go): systemd on Linux, crew itself on a
-// Mac. Either way it runs to its end whatever happens to the view: q, Ctrl-C, or
-// its terminal closing. What it prints goes where the timer's tick writes, never
-// to the terminal the view draws on. While it runs, the bar says so; once it ends, the view reads everything
-// again, as r does, and says why if the tick failed.
+// Mac. Either way it runs to its end whatever happens to the view: q, Ctrl-C,
+// or its terminal closing. What it prints goes where the timer's tick writes,
+// never to the terminal the view draws on. While it runs, the bar says so; once
+// it ends, the view reads everything again, as r does, and says why if the tick
+// failed.
 
 import (
 	"errors"
