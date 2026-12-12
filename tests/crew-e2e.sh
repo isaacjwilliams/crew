@@ -1318,23 +1318,23 @@ rm -f "$HOME/gh-pr-state"
 
 # crew tick, starting from a ledger with nothing in flight.
 for f in "$PD"/tasks/*.md; do has=$(crew get "$f" status); [[ $has == merged ]] || crew set "$f" status abandoned; done
-# The live view's t runs a tick of its own, which the view's end doesn't stop. claude agents is
-# slow, so the view ends while the tick waits on it, and then fails, so the tick only records and
-# holds the rest back: its news says so.
+# The live view's t runs a tick of its own, which the view's end doesn't stop. claude agents holds
+# its answer until the view has ended, so the tick can't end before then, and then fails, so the
+# tick only records and holds the rest back: its news says so.
 touch "$HOME/agents-fail"
 for ending in q HUP; do
   rm -f "$L/news/held-back"
   live_view "$HOME/live-tick.out" crew
-  echo 3 >"$HOME/agents-slow"
+  touch "$HOME/agents-hold"
   keys t
   wait_for '! flock -n "$L/.crew-tick.lock" true'
   if [[ $ending == q ]]; then keys q; else live_view_hangs_up; fi
   live_view_ends
   ticking=$(flock -n "$L/.crew-tick.lock" true || echo yes)
+  rm "$HOME/agents-hold"
   timeout 20 flock "$L/.crew-tick.lock" true
   check "the tick t started runs to its end after $ending ends the view: its news written, its lock freed" \
     '[[ $ticking == yes ]] && grep -q "crew tick sent workers and goal leads nothing" "$L/news/held-back" && flock -n "$L/.crew-tick.lock" true'
-  rm "$HOME/agents-slow"
 done
 rm "$HOME/agents-fail"
 prompt every SessionStart >/dev/null; prompt held >/dev/null   # leads that hear what the ticks below do, and hold back
