@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,6 +65,19 @@ func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int,
 	}
 	m.signal(left, syscall.SIGKILL)
 	return waitFor(relist, left, time.Second)
+}
+
+// Unwrap is the command line Command was given, name and args, from the
+// arguments of the command it made: on Linux, what follows systemd-run's own.
+// A command line Command didn't make comes back as it is. It's here, not in
+// group_linux.go, so the tests run on a Mac too.
+func Unwrap(args []string) []string {
+	if len(args) > 0 && filepath.Base(args[0]) == "systemd-run" {
+		if i := slices.Index(args, "--"); i >= 0 {
+			return args[i+1:]
+		}
+	}
+	return args
 }
 
 // The Mac's choices are here, not in group_darwin.go, so the tests run on Linux
