@@ -12,8 +12,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// tickHome is a home whose bin/crew is this test binary, which runs crew's
-// steps as runAsStep says.
+// tickHome is a home whose bin/crew marks that it ran, in bin/ran, and then
+// runs this test binary, which runs crew's steps as runAsStep says.
 func tickHome(t *testing.T) *Crew {
 	t.Helper()
 	c := &Crew{Home: t.TempDir()}
@@ -22,7 +22,7 @@ func tickHome(t *testing.T) *Crew {
 		err = os.Mkdir(c.path("bin"), 0o755)
 	}
 	if err == nil {
-		err = os.Symlink(exe, c.path("bin/crew"))
+		err = os.WriteFile(c.path("bin/crew"), []byte("#!/bin/sh\ntouch \"${0%/*}/ran\"\nexec '"+exe+"' \"$@\"\n"), 0o755)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +30,9 @@ func tickHome(t *testing.T) *Crew {
 	return c
 }
 
-// The tick t runs is crew tick, the timer's command, for every project. What
+// The tick t runs is the home's bin/crew tick, the timer's command, for every
+// project, so a view opened before crew upgrade, which removes the binary the
+// view runs, runs the new version's tick. What
 // it prints, warnings included, goes to the home's logs/crew-tick.log, under a
 // line naming the run, and none of it to crew's own stdout or stderr, which
 // the view's terminal shows.
@@ -48,6 +50,9 @@ func TestRunTickRunsTheTimersTickOffTheScreen(t *testing.T) {
 	}
 	if got := steps(); !slices.Equal(got, []string{"tick"}) {
 		t.Errorf("t ran crew %q, want the timer's crew tick, once", got)
+	}
+	if _, err := os.Stat(c.path("bin/ran")); err != nil {
+		t.Errorf("t didn't run the home's bin/crew: %v", err)
 	}
 	log, _ := os.ReadFile(c.path(tickLog))
 	want := "crew tick, run from crew status at "
