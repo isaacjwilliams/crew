@@ -86,7 +86,7 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		listWorkers:  c.listWorkers,
 		readBranches: func() branchReads { return c.readBranches(readFor()) },
 		readPRs:      func() prReads { return c.readPRs(readFor()) },
-		readTick:     c.readTick,
+		readTick:     func() (tickState, error) { return c.readTick(thisSystem) },
 		summarize:    c.commandSummary,
 		build: func(reads statusReads) (statusReport, error) {
 			// The shared settings are read again for each report, so a change

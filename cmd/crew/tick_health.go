@@ -38,8 +38,8 @@ type serviceTicks struct {
 }
 
 // moment is a time in the record, with how long the machine had slept by then
-// since it last booted or woke (sleptSinceWoke). Status leaves the sleep since
-// a moment out of the time since it (tickState.awakeFor).
+// (tickSystem.slept). Status leaves the sleep since a moment out of the time
+// since it (tickState.awakeFor).
 type moment struct {
 	At     time.Time     `json:"at"`
 	Asleep time.Duration `json:"asleep"`
@@ -69,13 +69,14 @@ type tickRecord struct {
 	file string
 	// tools waits for another writer to let go of the record (note).
 	tools tools
-	// sleptSinceWoke reads how long the machine has slept, for each moment.
-	sleptSinceWoke func() time.Duration
+	// slept reads how long the machine has slept, for each moment
+	// (tickSystem.slept).
+	slept func() time.Duration
 }
 
 // tickRecord keeps the record of the service's ticks.
 func (c *Crew) tickRecord() tickRecord {
-	return tickRecord{file: c.serviceTicksFile(), tools: c.tools, sleptSinceWoke: sleptSinceWoke}
+	return tickRecord{file: c.serviceTicksFile(), tools: c.tools, slept: thisSystem.slept}
 }
 
 func (r tickRecord) started() { r.note(func(t *serviceTicks, now moment) { t.Started = now }) }
@@ -110,7 +111,7 @@ func (r tickRecord) note(change func(t *serviceTicks, now moment)) {
 	}
 	defer lock.Close()
 	t, _ := readServiceTicks(r.file)
-	change(&t, moment{At: time.Now(), Asleep: r.sleptSinceWoke()})
+	change(&t, moment{At: time.Now(), Asleep: r.slept()})
 	b, _ := json.Marshal(t)
 	if err := replaceFile(r.file, append(b, '\n')); err != nil {
 		warn("couldn't record the tick for crew status: %v", err)
@@ -126,28 +127,37 @@ type tickState struct {
 	// runsCrew: this machine holds the lease, so its service should tick.
 	runsCrew bool
 	ticks    serviceTicks
-	// woke is when the machine last booted or woke from sleep, as far as the
-	// system says (lastWoke), or zero when it wouldn't say; asleep is how long
-	// it has slept since then (sleptSinceWoke). The service can't tick while
-	// it sleeps.
-	woke   time.Time
-	asleep time.Duration
+	// sleepCountedFrom and slept are what the system said of the machine's
+	// sleep (tickSystem). The service can't tick while it sleeps.
+	sleepCountedFrom time.Time
+	slept            time.Duration
+}
+
+// tickSystem is what this machine's system says of the tick: the service's
+// timer, and the machine's sleep. Each system has its own (thisSystem), and a
+// test makes its own.
+type tickSystem struct {
+	timer func() (tickTimer, error)
+	// sleepCountedFrom is when the system started counting the machine's sleep,
+	// or zero when it won't say, and slept how long the machine has slept since.
+	sleepCountedFrom func() time.Time
+	slept            func() time.Duration
 }
 
 // readTick reads the tick's timer, the lease and the service's record. Only a
 // failed read of the timer is an error: without the record, status takes the
-// service as never having ticked, and without the wake, it goes by the record.
-// It reads the wake while it reads the timer, so the two take no longer than
-// one read.
-func (c *Crew) readTick() (tickState, error) {
-	woke := make(chan time.Time, 1)
-	go func() { woke <- lastWoke() }()
-	timer, err := readTickTimer()
+// service as never having ticked, and without the sleep, it goes by the
+// record. It reads the sleep while it reads the timer, so the two take no
+// longer than one read.
+func (c *Crew) readTick(system tickSystem) (tickState, error) {
+	counted := make(chan time.Time, 1)
+	go func() { counted <- system.sleepCountedFrom() }()
+	timer, err := system.timer()
 	if err != nil {
 		return tickState{}, err
 	}
 	ticks, _ := readServiceTicks(c.serviceTicksFile())
-	return tickState{timer: timer, runsCrew: c.holder() == c.Host, ticks: ticks, woke: <-woke, asleep: sleptSinceWoke()}, nil
+	return tickState{timer: timer, runsCrew: c.holder() == c.Host, ticks: ticks, sleepCountedFrom: <-counted, slept: system.slept()}, nil
 }
 
 // trouble is what's wrong with the service's ticks at now, or "" when nothing
@@ -184,11 +194,11 @@ func (s tickState) trouble(now time.Time) string {
 }
 
 // awakeFor is how long the machine has been awake from m to now: time asleep
-// doesn't count against the service. A moment before the last boot or wake
-// counts from then, when the machine had slept none of the time since.
+// doesn't count against the service. A moment from before the system started
+// counting the sleep counts from then, when the machine had slept none of it.
 func (s tickState) awakeFor(m moment, now time.Time) time.Duration {
-	if m.At.Before(s.woke) {
-		m = moment{At: s.woke}
+	if m.At.Before(s.sleepCountedFrom) {
+		m = moment{At: s.sleepCountedFrom}
 	}
-	return now.Sub(m.At) - (s.asleep - m.Asleep)
+	return now.Sub(m.At) - (s.slept - m.Asleep)
 }

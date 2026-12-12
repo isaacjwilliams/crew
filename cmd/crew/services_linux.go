@@ -48,10 +48,12 @@ func readTickTimer() (tickTimer, error) {
 	return tickTimerOf(out, unit)
 }
 
-// lastWoke is when this machine booted, or zero if the kernel won't say.
-// Linux keeps no time of its last wake, only how long the machine has slept
-// since it booted (sleptSinceWoke).
-func lastWoke() time.Time {
+// thisSystem: Linux keeps no time of the machine's last wake, only how long it
+// has slept since it booted.
+var thisSystem = tickSystem{timer: readTickTimer, sleepCountedFrom: bootTime, slept: sleptSinceBoot}
+
+// bootTime is when this machine booted, or zero if the kernel won't say.
+func bootTime() time.Time {
 	sinceBoot := clock(7) // CLOCK_BOOTTIME
 	if sinceBoot == 0 {
 		return time.Time{}
@@ -59,10 +61,10 @@ func lastWoke() time.Time {
 	return time.Now().Add(-sinceBoot)
 }
 
-// sleptSinceWoke is how long this machine has slept since it booted: the
+// sleptSinceBoot is how long this machine has slept since it booted: the
 // kernel's CLOCK_BOOTTIME counts time asleep, and its CLOCK_MONOTONIC doesn't.
 // It's zero if the kernel won't say.
-func sleptSinceWoke() time.Duration {
+func sleptSinceBoot() time.Duration {
 	awake, sinceBoot := clock(1), clock(7) // CLOCK_MONOTONIC, CLOCK_BOOTTIME
 	if awake == 0 || sinceBoot == 0 {
 		return 0
