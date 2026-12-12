@@ -16,7 +16,7 @@ import (
 // it prints, warnings included, goes to the home's logs/crew-tick.log, under a
 // line naming the run, and none of it to crew's own stdout or stderr, which
 // the view's terminal shows.
-func TestTickNowRunsTheTimersTickOffTheScreen(t *testing.T) {
+func TestRunTickRunsTheTimersTickOffTheScreen(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	steps := recordSteps(t)
 	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2`)
@@ -42,7 +42,7 @@ func TestTickNowRunsTheTimersTickOffTheScreen(t *testing.T) {
 // A tick that fails says why in its last line, as crew does. Only the run's
 // own lines count: a tick that fails without a word gives its exit status, not
 // an earlier run's why.
-func TestTickNowSaysWhyTheTickFailed(t *testing.T) {
+func TestRunTickSaysWhyTheTickFailed(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	recordSteps(t)
 	stepDoes(t, `echo synced; echo "crew: crew runs on tower; this machine can only read" >&2; exit 1`)
@@ -56,7 +56,7 @@ func TestTickNowSaysWhyTheTickFailed(t *testing.T) {
 }
 
 // While another tick holds crew tick's lock, t starts none and says so.
-func TestTickNowStartsNoTickWhileAnotherHoldsItsLock(t *testing.T) {
+func TestRunTickStartsNoTickWhileAnotherHoldsItsLock(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	steps := recordSteps(t)
 	lock, err := flock(c.path(".crew-tick.lock"), 0, time.Sleep)
