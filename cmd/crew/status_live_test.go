@@ -53,7 +53,8 @@ func liveOn(r statusReport) *liveStatus {
 
 // keyCodes are the keys press takes by name.
 var keyCodes = map[string]rune{"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight,
-	"enter": tea.KeyEnter, "end": tea.KeyEnd, "home": tea.KeyHome, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown}
+	"enter": tea.KeyEnter, "end": tea.KeyEnd, "home": tea.KeyHome, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown,
+	"esc": tea.KeyEscape, "backspace": tea.KeyBackspace}
 
 // press sends keys to the view, as a person types them, and returns the last
 // key's command.
@@ -1189,6 +1190,8 @@ func terminal(t *testing.T, out string, width, height int) []string {
 			x = arg(0, 1) - 1
 		case cmd.Final() == 'd':
 			y = arg(0, 1) - 1
+		case cmd.Final() == 'B':
+			y += arg(0, 1)
 		case cmd.Final() == 'C':
 			x += arg(0, 1)
 		case cmd.Final() == 'X':

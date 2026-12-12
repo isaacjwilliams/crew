@@ -238,6 +238,12 @@ type liveStatus struct {
 	// and legendTop how many of its lines are scrolled above it.
 	legendOpen bool
 	legendTop  int
+	// typing is whether the user is typing a query after /, and typed what
+	// they've typed of it. query is the last one they ran, which n runs again
+	// (status_jump.go).
+	typing bool
+	typed  string
+	query  string
 	// table is the report's columns fitted to the screen, and inColumns whether
 	// they fit; when they don't, each task and goal is a card. headings are
 	// the table's, pinned at the top of the screen: none for cards.
@@ -422,7 +428,7 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.legendOpen {
 			m.clearSaid()
 		}
-		return m, m.press(msg.String())
+		return m, m.press(msg)
 	case tea.MouseWheelMsg:
 		switch msg.Button {
 		case tea.MouseWheelUp:
@@ -1070,8 +1076,12 @@ func indentWidth(depth int) int { return 2*depth + 2 }
 
 // bar is the line at the bottom: how fresh the report is, when crew tick runs
 // next, and the keys the cursor's line takes. The keys show whole: what comes
-// before them is cut short to leave them room.
+// before them is cut short to leave them room. While the user types a query,
+// it's the query's prompt instead.
 func (m *liveStatus) bar() string {
+	if m.typing {
+		return m.prompt()
+	}
 	state := "loading…"
 	if m.lines != nil {
 		state = "updated " + m.builtAt.Format("15:04:05")
