@@ -280,13 +280,17 @@ git -C "$TH" branch lost   # a branch named lost leaves no room for lost/…, so
 out=$(tower "$TH/bin/crew" tick 2>&1)
 check "a stand-down that fails on the way leaves the tick on to try again" '[[ $out == *"standing down"* && $out != *"stood down"* ]] && grep -qx crew-tick.timer "$SB/tower/systemctl-enabled" && [[ -e $TH/.crew-lease-lost ]]'
 git -C "$TH" branch -q -D lost
-# t runs the timer's tick, so it stands down as that would.
+out=$(tower "$TH/bin/crew" tick 2>&1)
+lost=$(git -C "$TH" branch --list "lost/tower-*" --format="%(refname:short)")
+check "the old host's next tick stands down: units off, crew sessions stopped" '[[ $out == *"standing down"* ]] && grep -q "disable --now crew-tick.timer crew-gardener.timer" "$SB/tower/systemctl-calls.log" && ! grep -qx crew-tick.timer "$SB/tower/systemctl-enabled" && grep -qx "claude stop job1" "$SB/tower/claude-calls.log"'
+check "it keeps the ledger commit origin never got on a lost/ branch, and resets to origin" '[[ -n $lost ]] && git -C "$TH" log -1 --format=%s "$lost" | grep -q "log 001-lease-test" && [[ $(git -C "$TH" rev-parse @) == "$(git --git-dir="$SB/crew.git" rev-parse main)" && $(cat "$TH/host") == laptop && ! -e $TH/.crew-lease-lost ]]'
+# Put the tower back as it was before it heard, so t's tick has the same lease to stand down from.
+git -C "$TH" reset -q --hard "$lost" && git -C "$TH" branch -q -D "$lost"
+tower systemctl --user enable crew-tick.timer crew-gardener.timer
 live_view "$SB/tower/live.out" "$TH/bin/crew" tower
 keys t
 wait_for 'tower journalctl --user -u crew-tick | grep -q "stood down"'; keys q; live_view_ends; timeout 20 flock "$TH/.crew-tick.lock" true
-lost=$(git -C "$TH" branch --list "lost/tower-*" --format="%(refname:short)")
-check "the old host's next tick, from t in the live view, stands down: units off, crew sessions stopped, its lines in the journal and not on the view" '[[ $(tower journalctl --user -u crew-tick) == *"standing down"* && $(<"$SB/tower/live.out") != *"standing down"* && ! -e $TH/logs/crew-tick.log ]] && grep -q "disable --now crew-tick.timer crew-gardener.timer" "$SB/tower/systemctl-calls.log" && ! grep -qx crew-tick.timer "$SB/tower/systemctl-enabled" && grep -qx "claude stop job1" "$SB/tower/claude-calls.log"'
-check "it keeps the ledger commit origin never got on a lost/ branch, and resets to origin" '[[ -n $lost ]] && git -C "$TH" log -1 --format=%s "$lost" | grep -q "log 001-lease-test" && [[ $(git -C "$TH" rev-parse @) == "$(git --git-dir="$SB/crew.git" rev-parse main)" && $(cat "$TH/host") == laptop && ! -e $TH/.crew-lease-lost ]]'
+check "t runs the timer's tick, so it stands down as that would, its lines in the journal and not on the view" '[[ $(tower journalctl --user -u crew-tick) == *"standing down"* && $(<"$SB/tower/live.out") != *"standing down"* && ! -e $TH/logs/crew-tick.log ]] && ! grep -qx crew-tick.timer "$SB/tower/systemctl-enabled" && [[ $(cat "$TH/host") == laptop ]]'
 out=$(tower "$TH/bin/crew" log 1 "from a worker still on the tower" 2>&1)
 check "a worker's crew log on the stood-down machine fails with the new holder's name" '[[ $out == *"crew runs on laptop; this machine can only read"* ]]'
 
