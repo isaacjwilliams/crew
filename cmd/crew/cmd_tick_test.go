@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -178,8 +179,8 @@ func TestTickRefusesAProjectCrewDoesntKnow(t *testing.T) {
 
 func TestTickRefusesArgumentsItDoesntTake(t *testing.T) {
 	c := newTestCrew(t, "git")
-	for _, args := range [][]string{{"p"}, {"--project"}, {"--project", "p", "x"}} {
-		if err := cmdTick(c.Crew, args); err == nil || !strings.Contains(err.Error(), "usage: crew tick [--project P]") {
+	for _, args := range [][]string{{"p"}, {"--project"}, {"--project", "p", "x"}, {"--service", "x"}, {"--project", "p", "--service"}} {
+		if err := cmdTick(c.Crew, args); err == nil || !strings.Contains(err.Error(), "usage: crew tick [--project P | --service]") {
 			t.Errorf("crew tick %v = %v, want its usage", args, err)
 		}
 	}
@@ -304,6 +305,9 @@ func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	if out, want := contents(t, Doc{said.Name()}), "crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew sync --quiet --all'\n"; !strings.Contains(out, want) {
 		t.Errorf("the stopped tick said\n%s\nwant it to say %q", out, want)
 	}
+	if ticks, err := readServiceTicks(f.serviceTicksFile()); err != nil || ticks.Stopped.Before(started) || !ticks.Finished.IsZero() {
+		t.Errorf("after the stop, the service's record is %+v (%v), want it stopped since the tick started at %v, and none finished", ticks, err, started)
+	}
 	for _, pid := range []int{step[0], step[1], step[2], launch[0]} {
 		if processRuns(pid) {
 			t.Errorf("process %d still runs after the tick was stopped", pid)
@@ -329,7 +333,8 @@ func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 
 // tickAsCrew is what this binary does as a crew tick that a test runs as a
 // process of its own, so it can be stopped as crew is: it ticks the crew home
-// with tickLimit set to limit, on fakes, and exits.
+// with tickLimit set to limit, on fakes, and exits. It ticks as the service
+// does, so it keeps the service's record.
 func tickAsCrew(home, limit string) {
 	endOnSignals()
 	d, err := time.ParseDuration(limit)
@@ -344,7 +349,7 @@ func tickAsCrew(home, limit string) {
 		os.Exit(1)
 	}
 	c := &Crew{Home: home, Host: "here", Settings: s, tools: tools{fake: &fakes{gh: fakeGH{Login: "me"}}}}
-	exit(exitCode(cmdTick(c, nil)))
+	exit(exitCode(cmdTick(c, []string{"--service"})))
 }
 
 // When claude agents can't list the sessions, a machine whose lease another
@@ -453,5 +458,91 @@ func TestTickTellsTheLeadOfARoundPastTheLimit(t *testing.T) {
 	want := testTask + " has had 1 rounds of review (MAX_REVIEW_ROUNDS=0)"
 	if msg := f.leadNews("lead", "p", false, 10000); !strings.Contains(msg, want) {
 		t.Errorf("the lead's note says %q, want %q in it", msg, want)
+	}
+}
+
+// staleServiceTicks gives the test crew a record of the service's ticks whose
+// last tick finished 2 hours ago, kept out of git as a home's .gitignore keeps
+// it, and returns it.
+func staleServiceTicks(t *testing.T, f testCrew) serviceTicks {
+	t.Helper()
+	old := time.Now().Add(-2 * time.Hour).Round(time.Second)
+	ticks := serviceTicks{Started: old.Add(-time.Minute), Ended: old, Finished: old}
+	b, err := json.Marshal(ticks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.Crew, string(b), ".crew-tick-service")
+	writeFile(t, f.Crew, ".crew-tick-service\n", ".git", "info", "exclude")
+	return ticks
+}
+
+// Only a service tick that makes its whole pass counts as the service's tick
+// having run. One that bounces off the lock, or stops at an early exit, or a
+// tick that isn't the service's, leaves the last finished tick where it was.
+func TestOnlyAWholeServiceTickCountsAsTheServicesTick(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		// before readies the crew for the tick.
+		before func(t *testing.T, f testCrew)
+		said   string // what the tick says, or its error
+		counts bool
+	}{
+		{name: "the service's tick", args: []string{"--service"}, counts: true},
+		{name: "a tick by hand", args: nil},
+		{name: "a tick for one project", args: []string{"--project", "p"}},
+		{name: "a service tick that bounces off the lock", args: []string{"--service"}, said: "another crew tick is running",
+			before: func(t *testing.T, f testCrew) {
+				held, err := flock(f.path(".crew-tick.lock"), 0, time.Sleep)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { held.Close() })
+			}},
+		{name: "a service tick on a machine whose lease is lost", args: []string{"--service"}, said: "crew has moved to another machine",
+			before: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "", ".crew-lease-lost") }},
+		{name: "a service tick whose gh login has expired", args: []string{"--service"}, said: "gh is not authenticated",
+			before: func(t *testing.T, f testCrew) { f.fakes.gh.Login = "" }},
+		{name: "a service tick that finds another machine has the lease", args: []string{"--service"}, said: "crew now runs on laptop; standing down here",
+			before: func(t *testing.T, f testCrew) {
+				origin := t.TempDir()
+				runIn(t, origin, "git", "init", "-q", "--bare")
+				runIn(t, f.Home, "git", "remote", "add", "origin", origin)
+				writeFile(t, f.Crew, "laptop\n", "host")
+				runIn(t, f.Home, "git", "commit", "-qam", "laptop takes the lease")
+				runIn(t, f.Home, "git", "push", "-q", "-u", "origin", "HEAD")
+				runIn(t, f.Home, "git", "reset", "-q", "--hard", "@~")
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.fakes.gh.Login = "me"
+			recordSteps(t)
+			was := staleServiceTicks(t, f)
+			if tc.before != nil {
+				tc.before(t, f)
+			}
+
+			began := time.Now()
+			out, err := runCrew(t, f.Crew, append([]string{"tick"}, tc.args...)...)
+			if err != nil {
+				out += err.Error()
+			}
+			if !strings.Contains(out, tc.said) {
+				t.Errorf("the tick said\n%s\nwant it to say %q", out, tc.said)
+			}
+			got, err := readServiceTicks(f.serviceTicksFile())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.counts {
+				if got.Finished.Before(began) {
+					t.Errorf("after the tick, the service's last tick finished at %v, want after %v when the tick began", got.Finished, began)
+				}
+			} else if !got.Finished.Equal(was.Finished) {
+				t.Errorf("after the tick, the service's last tick finished at %v, want it still %v", got.Finished, was.Finished)
+			}
+		})
 	}
 }

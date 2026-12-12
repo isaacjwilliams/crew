@@ -10,7 +10,8 @@ Environment=PATH=%h/crew/bin:%h/.local/bin:%h/.local/share/mise/shims:/usr/local
 # When your crew home isn't ~/crew, crew install writes it into this unit: the
 # %h/crew paths above and below, and this line, uncommented:
 # Environment=CREW_HOME=/path/to/crew
-ExecStart=%h/crew/bin/crew tick
+# --service: crew status watches these ticks, and says when they stop.
+ExecStart=%h/crew/bin/crew tick --service
 # A tick can start the background-session daemon (`claude --bg`). Stop only crew
 # itself when the run ends, so the workers it resumed keep running.
 KillMode=process

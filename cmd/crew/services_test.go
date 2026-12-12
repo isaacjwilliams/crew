@@ -108,7 +108,7 @@ func TestRenderPlist(t *testing.T) {
 
 func TestRenderUnit(t *testing.T) {
 	out := string(renderUnit("../../systemd/crew-tick.service", "/srv/crew"))
-	for _, want := range []string{"\nExecStart=/srv/crew/bin/crew tick\n", "\nEnvironment=CREW_HOME=/srv/crew\n", "Environment=PATH=/srv/crew/bin:%h/.local/bin:"} {
+	for _, want := range []string{"\nExecStart=/srv/crew/bin/crew tick --service\n", "\nEnvironment=CREW_HOME=/srv/crew\n", "Environment=PATH=/srv/crew/bin:%h/.local/bin:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered unit lacks %q:\n%s", want, out)
 		}

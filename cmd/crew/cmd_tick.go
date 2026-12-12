@@ -8,7 +8,9 @@ package main
 // (merged, or a spike done), pass goal leads their input and close finished
 // goals. Last, it dispatches the ready tasks of running goals, highest
 // priority first, and those outside a goal whose go-ahead is met.
-// The crew-tick service runs it every few minutes; the lead runs it too. It
+// The crew-tick service runs it every few minutes, with --service, so it keeps
+// the record crew status reads to tell that the service still ticks
+// (tick_health.go); the lead runs it too. It
 // prints one line per thing it did, and one per thing it held back and why, and
 // keeps them as news for the leads (news.go).
 //
@@ -34,7 +36,7 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   340,
-		usage:   `crew tick [--project P]`,
+		usage:   `crew tick [--project P | --service]`,
 		text: `Do what needs no decision, across all projects
 (or one): sync, record new PR comments, red CI and
 conflicts, send review rounds to idle workers,
@@ -42,8 +44,9 @@ restack stacked tasks once their workers are
 idle, nudge workers whose turn ended mid-task,
 mark tasks waiting on you, clean up merged
 tasks and done spikes, dispatch running goals'
-ready tasks and those whose go-ahead is met
-(run by a timer)`,
+ready tasks and those whose go-ahead is met.
+The crew-tick service runs it with --service,
+and crew status says when those ticks stop`,
 	})
 }
 
@@ -56,15 +59,17 @@ func cmdTick(c *Crew, args []string) error {
 	// Every project unless --project says one ("all" is every project, as in
 	// crew sync). A bare tick never takes the default project (c.scope would), or a
 	// one-project lead's tick would leave the rest idle.
-	scope := ""
-	if len(args) > 0 {
-		if len(args) != 2 || args[0] != "--project" {
-			return usage("crew tick [--project P]")
-		}
+	scope, record := "", tickRecord{}
+	switch {
+	case len(args) == 2 && args[0] == "--project":
 		var err error
 		if scope, err = c.scope(args[1], false); err != nil {
 			return err
 		}
+	case len(args) == 1 && args[0] == "--service":
+		record.file = c.serviceTicksFile()
+	case len(args) > 0:
+		return usage("crew tick [--project P | --service]")
 	}
 	lock, err := flock(c.path(".crew-tick.lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {
@@ -74,7 +79,9 @@ func cmdTick(c *Crew, args []string) error {
 		return err
 	}
 	defer lock.Close()
-	defer watchTick()()
+	record.started()
+	defer record.ended()
+	defer watchTick(record.stopped)()
 	news := &tickNews{c: c, scope: scope}
 	// A machine that ran the crew, and finds on origin that another one does now,
 	// steps back and does nothing else.
@@ -107,6 +114,7 @@ func cmdTick(c *Crew, args []string) error {
 	if gitOK(c.Home, "remote", "get-url", "origin") && !c.pushNow(os.Stderr) {
 		warn("couldn't push the ledger to origin; the next tick tries again")
 	}
+	record.finished()
 	return nil
 }
 
@@ -188,10 +196,11 @@ var runStep = func(errs *strings.Builder, args ...string) int {
 var tickLimit = limit{after: 30 * time.Minute, grace: 2 * stopGrace}
 
 // watchTick stops crew tick once it has run for tickLimit, so the next tick
-// starts on schedule: it ends the steps and calls in flight, says which, and
-// exits 1. stop ends the watch.
-func watchTick() (stop func()) {
+// starts on schedule: it calls stopped, ends the steps and calls in flight,
+// says which, and exits 1. stop ends the watch.
+func watchTick(stopped func()) (stop func()) {
 	t := time.AfterFunc(tickLimit.after, func() {
+		stopped()
 		with := ""
 		if names := calls.end(); len(names) > 0 {
 			with = ", with " + strings.Join(names, ", ")

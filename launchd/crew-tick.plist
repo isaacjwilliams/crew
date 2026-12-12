@@ -11,10 +11,12 @@
 	<!-- Off until crew host up turns it on, so it doesn't start at the next login. -->
 	<key>Disabled</key>
 	<true/>
+	<!-- Run as the service, so crew status watches these ticks, and says when they stop. -->
 	<key>ProgramArguments</key>
 	<array>
 		<string>%h/crew/bin/crew</string>
 		<string>tick</string>
+		<string>--service</string>
 	</array>
 	<!-- A job never reads your shell config, so PATH lists the usual places for
 	     crew's tools, mise's shims and Homebrew's among them. To add one, edit
