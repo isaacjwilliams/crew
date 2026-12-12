@@ -105,6 +105,18 @@ git -C ~/crew status -sb
 
 **Pass:** `runs` is 3 or more (one every 3 minutes), the last exit code is 0, no Keychain dialog appeared, the log has no authentication errors, and `git status` doesn't say `ahead`. A tick with nothing to do writes nothing to the log.
 
+### crew status watches the job's ticks
+
+The tick's plist runs `crew tick --service`, and each tick it runs keeps the record crew status reads, `~/crew/.crew-tick-service`. So that time asleep doesn't count as ticks missed, crew asks the kernel when the Mac last booted and woke. With the jobs on:
+
+```sh
+sysctl -n kern.boottime kern.waketime
+cat ~/crew/.crew-tick-service; date -u
+~/crew/bin/crew status --plain | head -1
+```
+
+**Pass:** `sysctl` prints two lines, each starting `{ sec = `: when the Mac booted, then when it last woke, if it has slept since. The record's `finished` is within 3 minutes of `date`'s time (it's in UTC too). Status's first line doesn't start with `tick:`.
+
 ### Ledger pushes in the background
 
 A command that changes the ledger pushes it from a process of its own (`setsid`). Each tick pushes too, so take the tick out while you check. Wait until `launchctl print gui/$(id -u)/crew-tick | grep 'state ='` says `not running`, then, with a project you can pause for a moment:
@@ -147,10 +159,10 @@ launchd never rereads a plist, so `crew install` boots out a loaded job whose pl
 
 1. In `~/crew/launchd/crew-gardener.plist`, set `Weekday` (1 is Monday), `Hour` and `Minute` to a few minutes from now. Then `git -C ~/crew commit -m "Check a missed run" launchd/crew-gardener.plist && ~/crew/bin/crew install`.
 2. Note `runs =` from `launchctl print gui/$(id -u)/crew-tick` and `.../crew-gardener`.
-3. Put the Mac to sleep for 15 minutes or more, past the gardener's time. Wake it, and look again at once and after 3 minutes.
+3. Put the Mac to sleep for 15 minutes or more, past the gardener's time. Wake it, run `~/crew/bin/crew status --plain | head -1` at once, and look at `runs =` again at once and after 3 minutes.
 4. Undo it: `git -C ~/crew revert --no-edit "$(git -C ~/crew log -1 --format=%H -- launchd/crew-gardener.plist)" && ~/crew/bin/crew install`.
 
-**Pass:** at once after waking, each job's `runs` has gone up by one. **Fail:** a job doesn't run again, even after 3 minutes.
+**Pass:** at once after waking, each job's `runs` has gone up by one, and status's first line doesn't start with `tick:`, since time asleep doesn't count. **Fail:** a job doesn't run again, even after 3 minutes, or status says `tick: none finished for` the time the Mac slept.
 
 The tick may do something in between: run only at its next 3-minute mark. Apple's `man launchd.plist` says a `StartInterval` run missed during sleep is skipped. Ticks work then, but what [On a Mac](SETUP.md#on-a-mac) and the comment in `launchd/crew-tick.plist` say is wrong: tell your lead.
 
