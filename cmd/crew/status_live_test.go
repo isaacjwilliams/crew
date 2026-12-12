@@ -1190,6 +1190,8 @@ func terminal(t *testing.T, out string, width, height int) []string {
 			x = arg(0, 1) - 1
 		case cmd.Final() == 'd':
 			y = arg(0, 1) - 1
+		case cmd.Final() == 'A':
+			y -= arg(0, 1)
 		case cmd.Final() == 'B':
 			y += arg(0, 1)
 		case cmd.Final() == 'C':

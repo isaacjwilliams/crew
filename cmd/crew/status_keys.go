@@ -63,6 +63,7 @@ var bindings = []binding{
 		act: func(m *liveStatus) tea.Cmd { m.typing, m.typed = true, ""; return nil }},
 	{keys: []string{"n"}, does: "go to the next task the jump matches", act: func(m *liveStatus) tea.Cmd { m.jumpAgain(); return nil }},
 	{keys: []string{"r"}, does: "read the workers, branches, GitHub and the tick again now", act: (*liveStatus).refresh},
+	{keys: []string{"t"}, does: "run crew tick now, as the timer does", act: (*liveStatus).tickNow},
 	{keys: []string{"?"}, does: "show these keys", bar: "? keys", act: func(m *liveStatus) tea.Cmd { m.legendOpen, m.legendTop = true, 0; return nil }},
 	{keys: []string{"q", "ctrl+c"}, does: "quit", bar: "q quit", act: func(*liveStatus) tea.Cmd { return tea.Quit }},
 }

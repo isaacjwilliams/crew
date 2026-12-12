@@ -217,3 +217,31 @@ func TestTickTimerOfReadsWhatSystemdSaid(t *testing.T) {
 		t.Errorf("on a table where JSON should be, tickTimerOf's error is %v, want one naming systemctl list-timers", err)
 	}
 }
+
+// What systemctl show says of the tick's service after its run failed, as
+// systemd 262 says it, gives how the run ended and the ID its journal lines
+// carry. Once a run succeeded, or none ran, the service isn't failed.
+func TestTickRunOfReadsHowTheLastRunEnded(t *testing.T) {
+	cases := []struct {
+		name, show string
+		want       tickRun
+		ended      string
+	}{
+		{"exited with a status", "ActiveState=failed\nInvocationID=85c2d8ac8bcb4d1cb3688d3ecacaf3df\nResult=exit-code\nExecMainStatus=1\n",
+			tickRun{failed: true, invocation: "85c2d8ac8bcb4d1cb3688d3ecacaf3df", exited: true}, "exit status 1"},
+		{"killed", "ActiveState=failed\nInvocationID=1ab3ed2040e24291ad0c69f7f1abfcaa\nResult=signal\nExecMainStatus=9\n",
+			tickRun{failed: true, invocation: "1ab3ed2040e24291ad0c69f7f1abfcaa"}, "signal: killed"},
+		{"dumped core", "ActiveState=failed\nInvocationID=1ab3ed2040e24291ad0c69f7f1abfcaa\nResult=core-dump\nExecMainStatus=11\n",
+			tickRun{failed: true, invocation: "1ab3ed2040e24291ad0c69f7f1abfcaa"}, "signal: segmentation fault"},
+		{"timed out", "ActiveState=failed\nInvocationID=1ab3ed2040e24291ad0c69f7f1abfcaa\nResult=timeout\nExecMainStatus=15\n",
+			tickRun{failed: true, invocation: "1ab3ed2040e24291ad0c69f7f1abfcaa"}, "timeout"},
+		{"succeeded", "ActiveState=inactive\nInvocationID=\nResult=success\nExecMainStatus=0\n",
+			tickRun{}, "success"},
+	}
+	for _, tc := range cases {
+		got := tickRunOf([]byte(tc.show))
+		if got.failed != tc.want.failed || got.invocation != tc.want.invocation || got.exited != tc.want.exited || got.ended.Error() != tc.ended {
+			t.Errorf("%s: tickRunOf gives %+v, want %+v ending %q", tc.name, got, tc.want, tc.ended)
+		}
+	}
+}
