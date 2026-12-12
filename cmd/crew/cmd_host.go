@@ -89,6 +89,7 @@ func (c *Crew) hostUp(take bool) error {
 	note("crew runs on %s", c.Host)
 	c.cloneMissingProjects()
 	c.trustWorkRoot()
+	tickRecord{c.serviceTicksFile()}.turnedOn()
 	enableServices()
 	note("enabled %s", strings.Join(crewServices, " "))
 	c.runSelf(os.Stdout, "doctor")

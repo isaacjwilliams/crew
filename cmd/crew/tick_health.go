@@ -34,6 +34,8 @@ type serviceTicks struct {
 	Finished time.Time `json:"finished"`
 	// Stopped is when crew last stopped a tick at its limit (watchTick).
 	Stopped time.Time `json:"stopped"`
+	// TurnedOn is when crew host up last turned the service on here.
+	TurnedOn time.Time `json:"turned_on"`
 }
 
 func (c *Crew) serviceTicksFile() string { return c.path(".crew-tick-service") }
@@ -67,6 +69,10 @@ func (r tickRecord) ended()   { r.note(func(t *serviceTicks, now time.Time) { t.
 
 // finished: the tick made its whole pass.
 func (r tickRecord) finished() { r.note(func(t *serviceTicks, now time.Time) { t.Finished = now }) }
+
+// turnedOn: crew host up turns the service on, so its first tick is yet to
+// come.
+func (r tickRecord) turnedOn() { r.note(func(t *serviceTicks, now time.Time) { t.TurnedOn = now }) }
 
 // stopped: crew stopped the tick at its limit, which ends it.
 func (r tickRecord) stopped() {
@@ -117,7 +123,8 @@ func (c *Crew) readTick() (tickState, error) {
 // tick finished, or "" when nothing is. That's always so when the tick is off
 // on purpose: its timer is off, or another machine runs the crew. Time asleep
 // doesn't count: each wait is measured from the later of its start and the
-// last wake.
+// last wake. The wait for a tick to finish starts at the last one that did, or
+// when the service was turned on, if that's later.
 func (s tickState) trouble(now time.Time) string {
 	if !s.timer.on || !s.runsCrew {
 		return ""
@@ -134,12 +141,16 @@ func (s tickState) trouble(now time.Time) string {
 		last = "last finished " + ago(now.Sub(t.Finished))
 	}
 	running := t.Ended.Before(t.Started)
+	waiting := t.Finished
+	if t.TurnedOn.After(waiting) {
+		waiting = t.TurnedOn
+	}
 	switch {
 	case t.Stopped.After(t.Finished):
 		return fmt.Sprintf("tick: one ran past its %s limit, %s", tickLimit, last)
 	case running && awakeSince(t.Started) > tickLimit.after:
 		return fmt.Sprintf("tick: one is past its %s limit, %s", tickLimit, last)
-	case running, awakeSince(t.Finished) <= tickMissedAfter:
+	case running, awakeSince(waiting) <= tickMissedAfter:
 		return ""
 	case t.Finished.IsZero():
 		return "tick: " + last
