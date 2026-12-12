@@ -39,7 +39,7 @@ func serviceEnabled(unit string) bool {
 // and when it starts the tick next.
 func readTickTimer() (tickTimer, error) {
 	const unit = "crew-tick.timer"
-	out, err := exec.Command("systemctl", "--user", "list-timers", "--state=active", unit, "--output=json").Output()
+	out, err := outputWithin(exec.Command("systemctl", "--user", "list-timers", "--state=active", unit, "--output=json"), statusReadLimit)
 	if err != nil {
 		return tickTimer{}, fmt.Errorf("systemctl --user list-timers: %w", err)
 	}
@@ -47,10 +47,10 @@ func readTickTimer() (tickTimer, error) {
 }
 
 // lastWoke is when this machine last booted or woke from sleep, or zero when
-// systemd won't say. sysinit.target starts at boot; sleep.target starts as the
+// systemd won't say in time. sysinit.target starts at boot; sleep.target starts as the
 // machine goes to sleep, and stops as it wakes.
 func lastWoke() time.Time {
-	out, _ := exec.Command("systemctl", "show", "--timestamp=unix", "-p", "ActiveEnterTimestamp", "-p", "InactiveEnterTimestamp", "sleep.target", "sysinit.target").Output()
+	out, _ := outputWithin(exec.Command("systemctl", "show", "--timestamp=unix", "-p", "ActiveEnterTimestamp", "-p", "InactiveEnterTimestamp", "sleep.target", "sysinit.target"), statusReadLimit)
 	return latestUnitTimestamp(out)
 }
 

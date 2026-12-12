@@ -11,7 +11,8 @@ case "$1 $2" in
   "--user is-enabled") grep -qxF "${*: -1}" "$enabled" 2>/dev/null ;;
   "--user list-timers")
     # Only `list-timers --state=active UNIT --output=json`: the timer while it's
-    # enabled, due in 90 seconds.
+    # enabled, due in 90 seconds. It hangs while ~/systemctl-hangs is there.
+    [[ -e $HOME/systemctl-hangs ]] && sleep 60
     if grep -qxF "$4" "$enabled" 2>/dev/null; then
       printf '[{"next":%d,"unit":"%s"}]\n' "$((($(date +%s) + 90) * 1000000))" "$4"
     else echo '[]'; fi ;;

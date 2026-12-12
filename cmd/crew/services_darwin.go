@@ -18,6 +18,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -52,14 +53,20 @@ func disableServices() {
 // means it's loaded (launchctl print).
 func serviceEnabled(job string) bool { return launchctl("print", target(job)) == nil }
 
-// readTickTimer is what launchd says of crew tick's job: whether it's loaded.
-// It doesn't say when the job runs next.
-func readTickTimer() (tickTimer, error) { return tickTimer{on: serviceEnabled("crew-tick")}, nil }
+// readTickTimer is what launchd says of crew tick's job: whether it's loaded,
+// as serviceEnabled asks. It doesn't say when the job runs next.
+func readTickTimer() (tickTimer, error) {
+	err := runWithin(exec.Command("/bin/launchctl", "print", target("crew-tick")), statusReadLimit)
+	if errors.As(err, new(timedOut)) {
+		return tickTimer{}, fmt.Errorf("launchctl print: %w", err)
+	}
+	return tickTimer{on: err == nil}, nil
+}
 
 // lastWoke is when this Mac last booted or woke from sleep, or zero when the
-// kernel won't say.
+// kernel won't say in time.
 func lastWoke() time.Time {
-	out, _ := exec.Command("sysctl", "-n", "kern.boottime", "kern.waketime").Output()
+	out, _ := outputWithin(exec.Command("sysctl", "-n", "kern.boottime", "kern.waketime"), statusReadLimit)
 	return latestKernTime(out)
 }
 
