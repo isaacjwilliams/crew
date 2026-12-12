@@ -217,7 +217,7 @@ type call struct {
 // startWithin starts cmd with limit l, and returns at once, for a call crew
 // watches while it runs.
 func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
-	return begin(&call{cmd: cmd, limit: l}, calls.start)
+	return begin(&call{cmd: cmd, limit: l})
 }
 
 // startInGroup starts cmd, which g.Command made, with limit l, or none when l
@@ -231,12 +231,13 @@ func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
 // its pipe closes when that crew process exits; a call meant to outlive it
 // writes its output to a file, not to a writer crew copies it to.
 func startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (*call, error) {
-	return begin(&call{cmd: cmd, limit: l, group: &g}, func(c *call) error { return c.cmd.Start() })
+	return begin(&call{cmd: cmd, limit: l, group: &g})
 }
 
-// begin starts c's command with start, in a session of its own with no
-// terminal and its output copied, and arms its limit.
-func begin(c *call, start func(*call) error) (*call, error) {
+// begin starts c's command in a session of its own with no terminal and its
+// output copied, and arms its limit. A call in a group isn't made a call in
+// flight, so it outlives crew (startInGroup).
+func begin(c *call) (*call, error) {
 	cmd := c.cmd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if cmd.Env == nil {
@@ -259,7 +260,11 @@ func begin(c *call, start func(*call) error) (*call, error) {
 		// cmd's process alone, and leave what it started running.
 		cmd.Cancel = func() error { c.kill(); return nil }
 	}
-	err = start(c)
+	if c.group != nil {
+		err = cmd.Start()
+	} else {
+		err = calls.start(c)
+	}
 	out.closeWriteEnds()
 	if err != nil {
 		out.wait()
