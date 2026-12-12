@@ -480,6 +480,8 @@ func staleServiceTicks(t *testing.T, f testCrew) serviceTicks {
 // Only a service tick that makes its whole pass counts as the service's tick
 // having run. One that bounces off the lock, or stops at an early exit, or a
 // tick that isn't the service's, leaves the last finished tick where it was.
+// A service tick that takes the lock records that it started and ended,
+// however it ends, so status never takes it for one still running.
 func TestOnlyAWholeServiceTickCountsAsTheServicesTick(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -487,9 +489,10 @@ func TestOnlyAWholeServiceTickCountsAsTheServicesTick(t *testing.T) {
 		// before readies the crew for the tick.
 		before func(t *testing.T, f testCrew)
 		said   string // what the tick says, or its error
+		ran    bool   // the service's tick took the lock
 		counts bool
 	}{
-		{name: "the service's tick", args: []string{"--service"}, counts: true},
+		{name: "the service's tick", args: []string{"--service"}, ran: true, counts: true},
 		{name: "a tick by hand", args: nil},
 		{name: "a tick for one project", args: []string{"--project", "p"}},
 		{name: "a service tick that bounces off the lock", args: []string{"--service"}, said: "another crew tick is running",
@@ -500,11 +503,11 @@ func TestOnlyAWholeServiceTickCountsAsTheServicesTick(t *testing.T) {
 				}
 				t.Cleanup(func() { held.Close() })
 			}},
-		{name: "a service tick on a machine whose lease is lost", args: []string{"--service"}, said: "crew has moved to another machine",
+		{name: "a service tick on a machine whose lease is lost", args: []string{"--service"}, said: "crew has moved to another machine", ran: true,
 			before: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "", ".crew-lease-lost") }},
-		{name: "a service tick whose gh login has expired", args: []string{"--service"}, said: "gh is not authenticated",
+		{name: "a service tick whose gh login has expired", args: []string{"--service"}, said: "gh is not authenticated", ran: true,
 			before: func(t *testing.T, f testCrew) { f.fakes.gh.Login = "" }},
-		{name: "a service tick that finds another machine has the lease", args: []string{"--service"}, said: "crew now runs on laptop; standing down here",
+		{name: "a service tick that finds another machine has the lease", args: []string{"--service"}, said: "crew now runs on laptop; standing down here", ran: true,
 			before: func(t *testing.T, f testCrew) {
 				origin := t.TempDir()
 				runIn(t, origin, "git", "init", "-q", "--bare")
@@ -542,6 +545,13 @@ func TestOnlyAWholeServiceTickCountsAsTheServicesTick(t *testing.T) {
 				}
 			} else if !got.Finished.Equal(was.Finished) {
 				t.Errorf("after the tick, the service's last tick finished at %v, want it still %v", got.Finished, was.Finished)
+			}
+			if tc.ran {
+				if got.Started.Before(began) || got.running() {
+					t.Errorf("after the tick, the record says the newest started at %v and ended at %v, want both after %v when the tick began", got.Started, got.Ended, began)
+				}
+			} else if !got.Started.Equal(was.Started) || !got.Ended.Equal(was.Ended) {
+				t.Errorf("after the tick, the record says the newest started at %v and ended at %v, want them still %v and %v", got.Started, got.Ended, was.Started, was.Ended)
 			}
 		})
 	}
