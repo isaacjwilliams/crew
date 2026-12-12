@@ -7,6 +7,8 @@ package main
 // Callers use the names in crewServices only to pass back to these functions.
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -43,6 +45,35 @@ func readTickTimer() (tickTimer, error) {
 		return tickTimer{}, fmt.Errorf("systemctl --user list-timers: %w", err)
 	}
 	return tickTimerOf(out, unit)
+}
+
+// runTimersTick starts crew-tick.service, the unit the timer starts, and returns
+// once its run ends: nil when it succeeded, or why it failed. systemd runs the
+// tick, with the timer's PATH and limits, and what it prints goes to the journal
+// with the timer's ticks' (journalctl --user -u crew-tick). It does so even when
+// the timer is off, as on a machine that doesn't run the crew, where the tick
+// refuses. When a run is already under way, systemd waits on it rather than
+// start another.
+func (c *Crew) runTimersTick() error {
+	const unit = "crew-tick.service"
+	var said bytes.Buffer
+	start := exec.Command("systemctl", "--user", "start", unit)
+	start.Stderr = &said
+	err := start.Run()
+	if err == nil {
+		return nil
+	}
+	show, _ := exec.Command("systemctl", "--user", "show", unit, "-p", "ActiveState,Result,ExecMainStatus,InvocationID").Output()
+	run := tickRunOf(show)
+	if !run.failed {
+		// No run failed, so systemctl couldn't start one: say why, as it did.
+		if _, why := splitRefusal(said.String()); why != "" {
+			return errors.New(why)
+		}
+		return err
+	}
+	lines, _ := exec.Command("journalctl", "--user", "_SYSTEMD_INVOCATION_ID="+run.invocation, "--output=cat", "--no-pager").Output()
+	return whyTickFailed(string(lines), run.ended, run.exited)
 }
 
 // servicePath is the PATH an enabled unit runs crew with: service is what runs

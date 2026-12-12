@@ -101,6 +101,26 @@ wait_for() {  # 'bash expression' — waits up to 5 seconds for it to hold
   return 1
 }
 
+# live_view screen-file crew [run…] — opens crew status's live view on a terminal of 200 by 50,
+# run through run… (a wrapper such as tower), drawing to screen-file, and waits for its bar.
+# keys types into it, live_view_hangs_up sends its process group the HUP of a closed terminal,
+# and live_view_ends waits up to 30 seconds from its start for it to end.
+live_view() {
+  LIVE_KEYS_FIFO=$(mktemp -u); mkfifo "$LIVE_KEYS_FIFO"
+  # The shell script starts leads the view's session and group, and execs crew.
+  "${@:3}" timeout 30 script -qec "stty cols 200 rows 50; echo \$\$ >$LIVE_KEYS_FIFO.pid; exec $2 status" /dev/null \
+    <"$LIVE_KEYS_FIFO" >"$1" 2>&1 & LIVE_VIEW=$!
+  exec {LIVE_KEYS}>"$LIVE_KEYS_FIFO"
+  wait_for "grep -q 'q quit' '$1'"
+}
+keys() { printf %s "$1" >&"$LIVE_KEYS"; }
+live_view_hangs_up() { kill -HUP -- "-$(<"$LIVE_KEYS_FIFO.pid")"; }
+live_view_ends() {
+  exec {LIVE_KEYS}>&-
+  wait "$LIVE_VIEW"
+  rm -f "$LIVE_KEYS_FIFO" "$LIVE_KEYS_FIFO.pid"
+}
+
 check() {  # description 'bash expression'
   if eval "$2"; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); printf '  FAIL: %s\n' "$1"; fi
 }

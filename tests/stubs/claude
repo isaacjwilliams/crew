@@ -10,6 +10,7 @@
 #                            before it has loaded the session
 #   $HOME/stop-noop          if present, `claude stop` leaves the process open
 #   $HOME/agents-fail        if present, `claude agents` fails
+#   $HOME/agents-hold        while present, `claude agents` waits (30 s at most) before it answers
 #   $HOME/agents-next        if present, the next `claude agents` lists agents.json and then
 #                            makes this file agents.json: a change between two looks
 #   $HOME/rm-fail            if present, `claude rm` fails and keeps the job
@@ -95,6 +96,7 @@ starting() {
 case ${1:-} in
   --version) echo "2.1.296 (Claude Code)" ;;
   agents)
+    for _ in {1..300}; do [[ -f $HOME/agents-hold ]] && sleep 0.1 || break; done
     if [[ -f $HOME/agents-fail ]]; then
       echo "Error: couldn't reach the supervisor" >&2; exit 1
     fi

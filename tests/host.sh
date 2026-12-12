@@ -246,6 +246,21 @@ out=$(laptop "$LH/bin/crew" status 2>&1)
 check "a machine that doesn't run the crew reads it" '[[ $out == *"read-only: crew runs on tower"* && $out == *"1 draft(s)"* ]]'
 out=$(laptop "$LH/bin/crew" log 1 "from the laptop" 2>&1)
 check "and is refused a change, told which machine runs the crew" '[[ $out == *"crew runs on tower; this machine can only read (crew host up --take moves it here)"* && $(git -C "$LH" status --porcelain) == "" ]] && ! grep -q "from the laptop" "$LH"/projects/*/tasks/001-*.md'
+# Before crew install there's no unit for t to start, and the view says so in systemctl's words.
+live_view "$SB/laptop/live.out" "$LH/bin/crew" laptop
+keys t
+wait_for 'grep -q "crew tick failed" "$SB/laptop/live.out"'; keys q; live_view_ends
+check "t where the tick's unit isn't installed says why, as systemctl does" '[[ $(<"$SB/laptop/live.out") == *"crew tick failed: Failed to start crew-tick.service: Unit crew-tick.service not found."* ]]'
+# crew install puts the units on every machine, so t starts the tick's here too, and the tick refuses.
+# Only reads may follow t: no session started or stopped, no unit turned on or off, the ledger as it was.
+laptop "$LH/bin/crew" install --yes >/dev/null 2>&1
+changes() { grep -sv "^claude agents " "$SB/laptop/claude-calls.log"; grep -sE " (enable|disable) " "$SB/laptop/systemctl-calls.log"; git -C "$LH" rev-parse @; git -C "$LH" status --porcelain; }
+before=$(changes)
+live_view "$SB/laptop/live.out" "$LH/bin/crew" laptop
+keys t
+wait_for 'grep -q "crew tick failed" "$SB/laptop/live.out"'; keys q; live_view_ends
+check "t on a machine that never ran the crew changes nothing there, and the view says why" \
+  '[[ $(changes) == "$before" && $(<"$SB/laptop/live.out") == *"crew tick failed: crew runs on tower; this machine can only read (crew host up --take moves it here)"* ]]'
 out=$(laptop "$LH/bin/crew" host 2>&1)
 check "crew host says who runs the crew, since when, and this machine's name" '[[ $out == *"crew runs on tower (since "*"ago)"* && $out == *"this machine: laptop"* ]]'
 out=$(laptop "$LH/bin/crew" host up </dev/null 2>&1)
@@ -274,6 +289,13 @@ out=$(tower "$TH/bin/crew" tick 2>&1)
 lost=$(git -C "$TH" branch --list "lost/tower-*" --format="%(refname:short)")
 check "the old host's next tick stands down: units off, crew sessions stopped" '[[ $out == *"standing down"* ]] && grep -q "disable --now crew-tick.timer crew-gardener.timer" "$SB/tower/systemctl-calls.log" && ! grep -qx crew-tick.timer "$SB/tower/systemctl-enabled" && grep -qx "claude stop job1" "$SB/tower/claude-calls.log"'
 check "it keeps the ledger commit origin never got on a lost/ branch, and resets to origin" '[[ -n $lost ]] && git -C "$TH" log -1 --format=%s "$lost" | grep -q "log 001-lease-test" && [[ $(git -C "$TH" rev-parse @) == "$(git --git-dir="$SB/crew.git" rev-parse main)" && $(cat "$TH/host") == laptop && ! -e $TH/.crew-lease-lost ]]'
+# Put the tower back as it was before it heard, so t's tick has the same lease to stand down from.
+git -C "$TH" reset -q --hard "$lost" && git -C "$TH" branch -q -D "$lost"
+tower systemctl --user enable crew-tick.timer crew-gardener.timer
+live_view "$SB/tower/live.out" "$TH/bin/crew" tower
+keys t
+wait_for 'tower journalctl --user -u crew-tick | grep -q "stood down"'; keys q; live_view_ends; timeout 20 flock "$TH/.crew-tick.lock" true
+check "t runs the timer's tick, so it stands down as that would, its lines in the journal and not on the view" '[[ $(tower journalctl --user -u crew-tick) == *"standing down"* && $(<"$SB/tower/live.out") != *"standing down"* && ! -e $TH/logs/crew-tick.log ]] && ! grep -qx crew-tick.timer "$SB/tower/systemctl-enabled" && [[ $(cat "$TH/host") == laptop ]]'
 out=$(tower "$TH/bin/crew" log 1 "from a worker still on the tower" 2>&1)
 check "a worker's crew log on the stood-down machine fails with the new holder's name" '[[ $out == *"crew runs on laptop; this machine can only read"* ]]'
 

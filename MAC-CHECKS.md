@@ -201,8 +201,9 @@ crew tells a terminal from a pipe by asking for its settings (`TIOCGETA` on a Ma
 1. In a terminal, with the jobs on, run `~/crew/bin/crew status`.
 2. With the mouse on, hold Option and drag over the view, in iTerm2.
 3. Quit, and run `~/crew/bin/crew status | cat`.
+4. Open the live view in a new terminal window, press `t`, and close the window while the bar says `tick running`. In another window, run `lsof ~/crew/.crew-tick.lock` at once, and again once it has had a minute or two. Then `tail ~/crew/logs/crew-tick.log`.
 
-**Pass:** in the terminal the live view opens, and its bottom bar says `tick on` (no countdown, since launchd doesn't say when a job runs next). Option-drag selects text. Piped, it prints plain text and exits. Note which key selects in Terminal.app, if you use that.
+**Pass:** in the terminal the live view opens, and its bottom bar says `tick on` (no countdown, since launchd doesn't say when a job runs next). Option-drag selects text. Piped, it prints plain text and exits. Note which key selects in Terminal.app, if you use that. On a Mac crew runs `t`'s tick itself, in a session of its own, so the closed window doesn't stop it: the first `lsof` lists a `crew` process, the second lists none, and the log has a line `crew tick, run from crew status at <the time>`, with whatever the tick printed after it.
 
 ### The write guard on a Mac's disk
 
