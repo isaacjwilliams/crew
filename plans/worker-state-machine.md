@@ -80,10 +80,10 @@ The rule is about agent calls. crew's own steps (`CheckingSize`, `MergingBase`, 
 | `FixingEvidence` | changes code | | | |
 | `Reviewing` | judges (the reviewers, as side calls) | `HandingOver`, the pass ending clean | `AddressingReview` | the return's findings: none, or some. With no findings and the Claude reviewer not reporting, `HandingOver` as the pass's third ending |
 | `AddressingReview` | changes code, or settles a finding without a change | | | |
-| `FixingCI` | changes code (diagnoses red CI, which is the input's judgment, and fixes when the branch caused it) | | | |
+| `FixingCI` | changes code. Red CI is its input, and like any fixing step it may find the input mistaken (a flaky job the branch didn't cause) and settle it with a rerun and no change | | | |
 | `Answering` | changes code, or settles a comment without a change | | | |
 | `Resolving`, `ResolvingRestack` | changes code | | | |
-| `ProposingSplit` | judges (it returns a plan, and no code changes) | `SizeQuestion` | `SizeQuestion` | the return always decodes to a plan: both ways lead to the question |
+| `ProposingSplit` | changes no code, and judges nothing: it returns a plan (so no return picks a move) | `SizeQuestion` | `SizeQuestion` | the return always decodes to a plan: both ways lead to the question |
 | `OpeningPR` | writes the PR's text; changes no code | | | |
 | `Trying` | changes code, thrown away; its conclusion is a report, not a judgment of the branch | | | |
 
