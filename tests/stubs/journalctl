@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Stub journalctl: reads the journal the stub systemctl writes, one file a run.
+# `_SYSTEMD_INVOCATION_ID=<id>` prints that run's lines; `-u UNIT` prints every
+# run's of the unit, oldest first. Other options are ignored.
+echo "journalctl $*" >>"$HOME/journalctl-calls.log"
+journal=$HOME/journal
+for arg; do
+  case $prev,$arg in
+    *,_SYSTEMD_INVOCATION_ID=*) cat "$journal/${arg#*=}" 2>/dev/null ;;
+    -u,*) unit=$arg; [[ $unit == *.* ]] || unit+=.service
+          [[ -f $journal/$unit.runs ]] && while read -r id; do cat "$journal/$id"; done <"$journal/$unit.runs" ;;
+  esac
+  prev=$arg
+done
+exit 0
