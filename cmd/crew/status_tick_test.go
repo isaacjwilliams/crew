@@ -93,7 +93,8 @@ func TestWhyTickFailed(t *testing.T) {
 
 // On a Mac, why a tick failed comes from its own lines in crew-tick.log, not
 // an earlier run's or a line another writer appends later, and from how it
-// ended: its exit, or the signal that killed it.
+// ended: its exit, or the signal that killed it. When someone empties the log
+// while the tick runs, how it ended is all there is to give.
 func TestRunTickToLogSaysWhyTheTickFailed(t *testing.T) {
 	c := tickHome(t)
 	recordSteps(t)
@@ -102,6 +103,7 @@ func TestRunTickToLogSaysWhyTheTickFailed(t *testing.T) {
 		{"said why, then another tick wrote", `echo "crew: ` + why + `" >&2; echo "another crew tick is running" >>` + c.path(tickLog) + `; exit 1`, why},
 		{"said nothing", "exit 3", "exit status 3"},
 		{"was killed", "echo 001-task: dispatched; kill -9 $PPID", "signal: killed"},
+		{"said why in a log someone emptied as it ran", `: >` + c.path(tickLog) + `; echo "crew: ` + why + `"; exit 1`, "exit status 1"},
 	} {
 		stepDoes(t, tc.does)
 		if err := c.runTickToLog(); err == nil || err.Error() != tc.want {

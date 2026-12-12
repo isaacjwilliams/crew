@@ -85,9 +85,11 @@ func (c *Crew) runTickToLog() error {
 		return err
 	}
 	// The tick wrote through log's own offset, so that's where its lines end,
-	// whatever another tick has appended to the file since.
+	// whatever another tick has appended to the file since. An offset before
+	// the run's start means someone emptied the log while the tick ran, so
+	// where its lines start is lost.
 	runEnd, seekErr := log.Seek(0, io.SeekCurrent)
-	if seekErr != nil {
+	if seekErr != nil || runEnd < runStart {
 		return err
 	}
 	lines := make([]byte, runEnd-runStart)
