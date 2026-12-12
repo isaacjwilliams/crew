@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // testCrew is a home that runs the crew, with a git repo of its own, and
@@ -301,15 +303,15 @@ func (f *fakes) hang(words ...string) {
 }
 
 // record records that crew ran cmd, and says whether cmd hangs. f.mu is held.
-func (f *fakes) record(cmd *exec.Cmd) (hangs bool) {
-	f.ran = append(f.ran, strings.Join(cmd.Args, " "))
-	var args []string // cmd's, a -C and its directory aside
-	for i := 0; i < len(cmd.Args); i++ {
-		if cmd.Args[i] == "-C" {
+func (f *fakes) record(line []string) (hangs bool) {
+	f.ran = append(f.ran, strings.Join(line, " "))
+	var args []string // line's, a -C and its directory aside
+	for i := 0; i < len(line); i++ {
+		if line[i] == "-C" {
 			i++
 			continue
 		}
-		args = append(args, cmd.Args[i])
+		args = append(args, line[i])
 	}
 	return slices.ContainsFunc(f.hung, func(words []string) bool {
 		return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
@@ -394,7 +396,7 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.record(cmd) {
+	if f.record(cmd.Args) {
 		pastTERM := f.hungPastTERM
 		// Unlocked while it waits, so other commands answer meanwhile.
 		f.mu.Unlock()
@@ -983,11 +985,12 @@ func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
 func (f *fakes) start(cmd *exec.Cmd, l limit) (running, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record(cmd)
-	if cmd.Args[0] == "codex" && len(cmd.Args) > 1 && cmd.Args[1] == "exec" {
+	line := proc.Unwrap(cmd.Args) // a group's call, as its group was given it
+	f.record(line)
+	if line[0] == "codex" && len(line) > 1 && line[1] == "exec" {
 		return f.codex.start(cmd)
 	}
-	f.misses = append(f.misses, fmt.Sprintf("%q", cmd.Args))
+	f.misses = append(f.misses, fmt.Sprintf("%q", line))
 	return nil, fakeExit(127)
 }
 

@@ -138,8 +138,9 @@ func (t tools) start(cmd *exec.Cmd, l limit) (running, error) {
 // yet.
 func (t tools) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, error) {
 	if t.fake != nil {
-		// The fake answers by cmd's command line, as for start; g makes no
-		// difference to its answer.
+		// The fake answers by the command line g was given, past the
+		// systemd-run g puts in front of it on Linux, so it answers alike on a
+		// Mac.
 		return t.fake.start(cmd, l)
 	}
 	c, err := startInGroup(cmd, g, l)
