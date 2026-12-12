@@ -1119,7 +1119,8 @@ func (m *liveStatus) barOf(says, keys string) string {
 // seconds rounded up, or why there's no time to count down to. Nothing before
 // the view has read the timer, when it couldn't, or while a read hangs, since
 // what the timer last said may no longer hold. Each case below wins over the
-// ones after it.
+// ones after it. A stopped service is said even when every project is paused,
+// since the timer still runs the tick then.
 func (m *liveStatus) tickWords() string {
 	if m.tick == nil || m.readingTick.overdue(m.now()) {
 		return ""

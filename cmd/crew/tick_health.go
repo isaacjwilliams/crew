@@ -74,7 +74,8 @@ func (r tickRecord) finished() { r.note(func(t *serviceTicks, now time.Time) { t
 // come.
 func (r tickRecord) turnedOn() { r.note(func(t *serviceTicks, now time.Time) { t.TurnedOn = now }) }
 
-// stopped: crew stopped the tick at its limit, which ends it.
+// stopped: crew stopped the tick at its limit. It ends the tick too, since
+// the tick exits at once, without running its deferred ended.
 func (r tickRecord) stopped() {
 	r.note(func(t *serviceTicks, now time.Time) { t.Stopped, t.Ended = now, now })
 }
@@ -95,6 +96,9 @@ func (r tickRecord) note(change func(t *serviceTicks, now time.Time)) {
 		warn("couldn't record the tick for crew status: %v", err)
 	}
 }
+
+// running: a tick has taken the lock and hasn't ended yet.
+func (t serviceTicks) running() bool { return t.Ended.Before(t.Started) }
 
 // tickState is what crew status knows of crew tick on this machine.
 type tickState struct {
@@ -119,41 +123,43 @@ func (c *Crew) readTick() (tickState, error) {
 	return tickState{timer: timer, runsCrew: c.holder() == c.Host, ticks: ticks, woke: lastWoke()}, nil
 }
 
-// trouble is what's wrong with the service's ticks at now, with when its last
-// tick finished, or "" when nothing is. That's always so when the tick is off
-// on purpose: its timer is off, or another machine runs the crew. Time asleep
-// doesn't count: each wait is measured from the later of its start and the
-// last wake. The wait for a tick to finish starts at the last one that did, or
-// when the service was turned on, if that's later.
+// trouble is what's wrong with the service's ticks at now, or "" when nothing
+// is. It's always "" when the tick is off on purpose: its timer is off, or
+// another machine runs the crew.
 func (s tickState) trouble(now time.Time) string {
 	if !s.timer.on || !s.runsCrew {
 		return ""
 	}
 	t := s.ticks
-	awakeSince := func(at time.Time) time.Duration {
+	// awakeFor is how long the machine has been awake since at: time asleep
+	// doesn't count against the service.
+	awakeFor := func(at time.Time) time.Duration {
 		if s.woke.After(at) {
 			at = s.woke
 		}
 		return now.Sub(at)
 	}
+	// The wait for the next tick to finish starts when the last one did, or
+	// when the service was turned on, if that's later.
+	waitingSince := t.Finished
+	if t.TurnedOn.After(waitingSince) {
+		waitingSince = t.TurnedOn
+	}
 	last := "none finished here yet"
 	if !t.Finished.IsZero() {
 		last = "last finished " + ago(now.Sub(t.Finished))
 	}
-	running := t.Ended.Before(t.Started)
-	waiting := t.Finished
-	if t.TurnedOn.After(waiting) {
-		waiting = t.TurnedOn
-	}
 	switch {
 	case t.Stopped.After(t.Finished):
 		return fmt.Sprintf("tick: one ran past its %s limit, %s", tickLimit, last)
-	case running && awakeSince(t.Started) > tickLimit.after:
+	case t.running() && awakeFor(t.Started) > tickLimit.after:
 		return fmt.Sprintf("tick: one is past its %s limit, %s", tickLimit, last)
-	case running, awakeSince(waiting) <= tickMissedAfter:
+	case t.running(): // under its limit
+		return ""
+	case awakeFor(waitingSince) <= tickMissedAfter:
 		return ""
 	case t.Finished.IsZero():
-		return "tick: " + last
+		return "tick: none finished here yet"
 	}
 	return "tick: none finished for " + roughly(now.Sub(t.Finished))
 }

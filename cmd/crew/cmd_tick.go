@@ -8,11 +8,12 @@ package main
 // (merged, or a spike done), pass goal leads their input and close finished
 // goals. Last, it dispatches the ready tasks of running goals, highest
 // priority first, and those outside a goal whose go-ahead is met.
+//
 // The crew-tick service runs it every few minutes, with --service, so it keeps
 // the record crew status reads to tell that the service still ticks
-// (tick_health.go); the lead runs it too. It
-// prints one line per thing it did, and one per thing it held back and why, and
-// keeps them as news for the leads (news.go).
+// (tick_health.go); the lead runs it too. It prints one line per thing it did,
+// and one per thing it held back and why, and keeps them as news for the leads
+// (news.go).
 //
 // Every step is a crew command run as a process of its own, so one that refuses
 // skips that step and not the rest. The stand-down and the lease check are gates,
@@ -59,6 +60,7 @@ func cmdTick(c *Crew, args []string) error {
 	// Every project unless --project says one ("all" is every project, as in
 	// crew sync). A bare tick never takes the default project (c.scope would), or a
 	// one-project lead's tick would leave the rest idle.
+	// record keeps nothing unless this is the service's tick (--service).
 	scope, record := "", tickRecord{}
 	switch {
 	case len(args) == 2 && args[0] == "--project":
