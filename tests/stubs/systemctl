@@ -9,8 +9,31 @@ case "$1 $2" in
     shift 2; [[ $1 == --now ]] && shift
     for u; do grep -vxF "$u" "$enabled" >"$enabled.tmp" 2>/dev/null; mv -f "$enabled.tmp" "$enabled"; done ;;
   "--user is-enabled") grep -qxF "${*: -1}" "$enabled" 2>/dev/null ;;
+  "--user start")
+    # Runs the installed unit's ExecStart and waits for it, as systemctl start does
+    # for a oneshot unit. The run is systemd's, not the caller's: it goes on in a
+    # session of its own when the caller ends. Its output goes to the journal,
+    # $HOME/journal/<invocation ID>, and how it ended to the state show reads.
+    unit=$3
+    [[ -f $units/$unit ]] || { echo "Failed to start $unit: Unit $unit not found." >&2; exit 5; }
+    id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    mkdir -p "$HOME/journal" "$HOME/systemctl-runs"
+    echo "$id" >>"$HOME/journal/$unit.runs"
+    setsid -w bash -c '
+      eval "$(sed -n "s/^ExecStart=//p" "$1" | sed "s|%h|$HOME|g")" >"$HOME/journal/$3" 2>&1; status=$?
+      if ((status == 0)); then printf "ActiveState=inactive\nResult=success\nExecMainStatus=0\nInvocationID=%s\n" "$3"
+      elif ((status > 128)); then printf "ActiveState=failed\nResult=signal\nExecMainStatus=%s\nInvocationID=%s\n" $((status - 128)) "$3"
+      else printf "ActiveState=failed\nResult=exit-code\nExecMainStatus=%s\nInvocationID=%s\n" "$status" "$3"; fi >"$HOME/systemctl-runs/$2"
+      exit $((status != 0))' _ "$units/$unit" "$unit" "$id" ||
+      { echo "Job for $unit failed because the control process exited with error code." >&2; exit 1; } ;;
   "--user show")
-    # Only `show UNIT -p Environment --value`: the unit's Environment= settings,
+    # `show UNIT -p <properties>` prints how the unit's last run ended, all of it
+    # whatever properties were asked for.
+    if [[ $5 != Environment ]]; then
+      cat "$HOME/systemctl-runs/$3" 2>/dev/null || printf 'ActiveState=inactive\nResult=success\nExecMainStatus=0\nInvocationID=\n'
+      exit
+    fi
+    # `show UNIT -p Environment --value`: the unit's Environment= settings,
     # then its drop-ins', a later value for a variable replacing an earlier one.
     cat "$units/$3" "$units/$3.d"/*.conf 2>/dev/null | sed -n "s/^Environment=//p" | sed "s|%h|$HOME|g" |
       awk -F= '!($1 in v) { keys[++n] = $1 } { v[$1] = $0 }

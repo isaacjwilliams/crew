@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -87,9 +88,10 @@ func standIn(pidsFile string) {
 // records the step's arguments, a line each, in the file CREW_TEST_STEPS
 // names, and exits, rather than run every test again. Meanwhile it runs, as
 // calls, the shell line CREW_TEST_STEP_DOES gives (stepDoes) with git's limit,
-// and the one CREW_TEST_STEP_LAUNCHES gives with a launch's. It ends them as
-// crew does when a signal ends it, with the stopGrace CREW_TEST_STOP_GRACE
-// gives, if any.
+// and the one CREW_TEST_STEP_LAUNCHES gives with a launch's. A line that fails
+// says why itself, as crew does, and the step exits with the line's code. It
+// ends them as crew does when a signal ends it, with the stopGrace
+// CREW_TEST_STOP_GRACE gives, if any.
 func runAsStep(args []string) {
 	endOnSignals()
 	if grace, err := time.ParseDuration(os.Getenv("CREW_TEST_STOP_GRACE")); err == nil {
@@ -124,6 +126,9 @@ func runAsStep(args []string) {
 			cmd := exec.Command("/bin/sh", "-c", call.script)
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 			if err := runWithin(cmd, call.limit); err != nil {
+				if failed, ok := errors.AsType[*exec.ExitError](err); ok && failed.Exited() {
+					exit(failed.ExitCode())
+				}
 				fmt.Fprintln(os.Stderr, err)
 				exit(1)
 			}

@@ -56,6 +56,12 @@ func serviceEnabled(job string) bool { return launchctl("print", target(job)) ==
 // It doesn't say when the job runs next.
 func readTickTimer() (tickTimer, error) { return tickTimer{on: serviceEnabled("crew-tick")}, nil }
 
+// runTimersTick runs the command crew-tick's job runs, and returns once it
+// ends: nil when it succeeded, or why it failed. launchctl kickstart doesn't wait
+// for the run to end, so crew runs it itself, writing where the job writes
+// (runTickToLog).
+func (c *Crew) runTimersTick() error { return c.runTickToLog() }
+
 // servicePath is the PATH a loaded job runs crew with, read from its installed
 // plist, and how to add a directory to it.
 func (c *Crew) servicePath(job string) (service, path, fix string) {

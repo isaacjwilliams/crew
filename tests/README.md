@@ -33,7 +33,8 @@ The suites run only on Linux: they use GNU and util-linux tools (`sed -i`, `stat
   - `stubs/codex` fakes `codex login status` (touch `$HOME/codex-signed-out` to make it fail) and `codex exec`: it logs each call's arguments and directory to `$HOME/codex-calls.log`, its stdin to `$HOME/codex-stdin.last` prints a few events and writes `stub review` to its `-o` file. Touch `$HOME/codex-fail` to make `exec` exit 3. It records `LEAK CLAUDECODE` if `crew` left that variable set.
   - `stubs/curl` serves the release downloads `bin/crew` asks for from `$CREW_TEST_RELEASES`, and fails like a 404 for anything else. It logs every call to `$HOME/curl-calls.log`.
   - `stubs/crew` refuses every call. A suite puts the `bin/` of a home it made in front of it, so the only `crew` that runs is that home's, never the one in `~/.local/bin` or a worker's session.
-  - `stubs/systemctl` logs every call to `$HOME/systemctl-calls.log`, so the tests never touch your real user systemd. `enable` adds units to `$HOME/systemctl-enabled`, which `is-enabled` reads, and `show UNIT -p Environment --value` prints the `Environment=` settings of the installed unit and its drop-ins.
+  - `stubs/systemctl` logs every call to `$HOME/systemctl-calls.log`, so the tests never touch your real user systemd. `enable` adds units to `$HOME/systemctl-enabled`, which `is-enabled` reads, and `show UNIT -p Environment --value` prints the `Environment=` settings of the installed unit and its drop-ins. `start UNIT` runs the installed unit's `ExecStart` in a session of its own and waits for it, as systemd runs a oneshot unit, and fails like systemctl for a unit that isn't installed. The run's output goes to `$HOME/journal/<invocation ID>`, and how it ended to what any other `show UNIT -p …` prints.
+  - `stubs/journalctl` reads that journal: `_SYSTEMD_INVOCATION_ID=<id>` prints one run's lines, and `-u UNIT` every run's, oldest first.
 
 ## Adding tests
 
