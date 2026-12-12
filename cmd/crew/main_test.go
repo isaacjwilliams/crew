@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -24,6 +25,10 @@ func TestMain(m *testing.M) {
 	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		runAsStep(os.Args[1:])
+	}
+	// After runAsStep: the tick's steps run with its environment.
+	if home := os.Getenv("CREW_TEST_TICK"); home != "" {
+		tickAsCrew(home, os.Getenv("CREW_TEST_TICK_LIMIT"))
 	}
 	if pids := os.Getenv("CREW_TEST_CALL"); pids != "" {
 		callUntilEnded(pids)
@@ -74,9 +79,12 @@ func standIn(pidsFile string) {
 // runAsStep is what this binary does when crew runs it as a step of crew tick
 // (Crew.step), which under go test runs this binary in place of crew. It
 // records the step's arguments, a line each, in the file CREW_TEST_STEPS
-// names, runs the shell line CREW_TEST_STEP_DOES gives (stepDoes), and exits,
-// rather than run every test again.
+// names, and exits, rather than run every test again. Meanwhile it runs, as
+// calls, the shell line CREW_TEST_STEP_DOES gives (stepDoes) with git's limit,
+// and the one CREW_TEST_STEP_LAUNCHES gives with a launch's. It ends them as
+// crew does when a signal ends it.
 func runAsStep(args []string) {
+	endOnSignals()
 	steps := os.Getenv("CREW_TEST_STEPS")
 	if steps == "" {
 		fmt.Fprintf(os.Stderr, "a test ran crew %s as a step without recordSteps\n", strings.Join(args, " "))
@@ -91,15 +99,25 @@ func runAsStep(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if does := os.Getenv("CREW_TEST_STEP_DOES"); does != "" {
-		cmd := exec.Command("/bin/sh", "-c", does)
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+	var ran sync.WaitGroup
+	for script, l := range map[string]limit{
+		os.Getenv("CREW_TEST_STEP_DOES"):     gitLimit,
+		os.Getenv("CREW_TEST_STEP_LAUNCHES"): launchLimit,
+	} {
+		if script == "" {
+			continue
 		}
+		ran.Go(func() {
+			cmd := exec.Command("/bin/sh", "-c", script)
+			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+			if err := runWithin(cmd, l); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				exit(1)
+			}
+		})
 	}
-	os.Exit(0)
+	ran.Wait()
+	exit(0)
 }
 
 // stepDoes has each recorded step run script too, standing in for what the

@@ -22,11 +22,13 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,6 +42,9 @@ type limit struct {
 	// stopAlone: a stop ends only the call's own process, and leaves what it
 	// started.
 	stopAlone bool
+	// grace is how long the call has after TERM, before KILL: stopGrace
+	// unless it says otherwise.
+	grace time.Duration
 }
 
 // The limits of crew's calls to claude, gh, wt and codex, by what each does.
@@ -266,34 +271,35 @@ func (c *call) stop(atLimit bool) {
 // alone. startWithin starts each call in a session of its own, so its pid is
 // its group's number too.
 func (c *call) end() {
+	grace := cmp.Or(c.limit.grace, stopGrace)
 	if c.limit.stopAlone {
-		c.endAlone()
+		c.endAlone(grace)
 		return
 	}
-	endGroup(c.cmd.Process.Pid)
+	endGroup(c.cmd.Process.Pid, grace)
 }
 
 // endAlone ends the call's own process: TERM, then KILL if it hasn't exited
-// after stopGrace. What it started, in its group or not, is left running. Its
+// after grace. What it started, in its group or not, is left running. Its
 // os.Process signals it only until wait reaps it, so no signal reaches a
 // process that took its pid since.
-func (c *call) endAlone() {
+func (c *call) endAlone(grace time.Duration) {
 	c.cmd.Process.Signal(syscall.SIGTERM)
 	select {
 	case <-c.exited:
-	case <-time.After(stopGrace):
+	case <-time.After(grace):
 		c.cmd.Process.Kill()
 	}
 }
 
 // endGroup ends the process group pgid, a call's: TERM, then KILL if anything
-// is still in it after stopGrace. No process takes a group's number while any
+// is still in it after grace. No process takes a group's number while any
 // process is in it, so the signals reach only what the call started. A group
 // can't be waited on, so endGroup checks every 50ms whether any process is
 // left in it (signal 0 sends nothing, and fails once the group is empty).
-func endGroup(pgid int) {
+func endGroup(pgid int, grace time.Duration) {
 	syscall.Kill(-pgid, syscall.SIGTERM)
-	deadline := time.Now().Add(stopGrace)
+	deadline := time.Now().Add(grace)
 	for syscall.Kill(-pgid, 0) == nil {
 		if time.Now().After(deadline) {
 			syscall.Kill(-pgid, syscall.SIGKILL)
@@ -332,16 +338,19 @@ func (f *inFlight) done(c *call) {
 }
 
 // end ends the calls in flight, for crew on its way out, and returns once all
-// of them are over. It never unlocks f, on purpose: from then on start and done
-// block until crew exits, so no call starts, no caller goes on from a call end
-// ended, and a second end blocks too.
-func (f *inFlight) end() {
+// of them are over, with their names, sorted. It never unlocks f, on purpose:
+// from then on start and done block until crew exits, so no call starts, no
+// caller goes on from a call end ended, and a second end blocks too.
+func (f *inFlight) end() (names []string) {
 	f.mu.Lock() // never unlocked
 	var ended sync.WaitGroup
 	for c := range f.calls {
+		names = append(names, callName(c.cmd.Args))
 		ended.Go(c.end)
 	}
 	ended.Wait()
+	slices.Sort(names)
+	return names
 }
 
 // output is the output of a call that crew copies itself, through pipes of
