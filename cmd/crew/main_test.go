@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -57,7 +59,11 @@ func TestMain(m *testing.M) {
 // answers (fakes.waitOut). It starts a sleep in its group, with no output, as
 // claude may start the background-session daemon or gh a browser, adds its pid
 // and the sleep's as a line of pidsFile, and waits until something ends it.
+// With CREW_TEST_IGNORE_TERM set, only KILL ends it.
 func standIn(pidsFile string) {
+	if os.Getenv("CREW_TEST_IGNORE_TERM") != "" {
+		signal.Ignore(syscall.SIGTERM)
+	}
 	sleep := exec.Command(os.Getenv("CREW_TEST_SLEEP"), "600")
 	sleep.Args[0] = "sleep"
 	err := sleep.Start()

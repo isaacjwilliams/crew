@@ -159,11 +159,12 @@ memory suggestions in q: 1  (crew show memory-suggestions --project q)`
 
 // When GitHub doesn't answer, crew status stops its reads at 4 seconds and
 // answers within 5, showing the PRs as of the last sync: the reads of the PRs,
-// and, on a machine that doesn't run the crew, the pull of the ledger.
+// and, on a machine that doesn't run the crew, the pull of the ledger. A read
+// that ignores TERM is ended by the KILL in time too.
 func TestStatusAnswersWithin5sWhenGitHubDoesntAnswer(t *testing.T) {
 	c := statusLedger(t)
 	fakes := fakesOf(c)
-	fakes.change(func() { fakes.gh.Down = false })
+	fakes.change(func() { fakes.gh.Down, fakes.hungPastTERM = false, true })
 	fakes.hang("gh", "pr", "view")
 	writeFile(t, c, "REPO="+t.TempDir()+"\n", "projects", "p", "project.env")
 	writeFile(t, c, "laptop\n", "host")
