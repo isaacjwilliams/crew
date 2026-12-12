@@ -287,6 +287,8 @@ type fakes struct {
 	// hung is the commands that never answer, each by the words it begins
 	// with (hang).
 	hung [][]string
+	// hungPastTERM: the hung commands ignore TERM, so only KILL ends them.
+	hungPastTERM bool
 	// standIns is the file where each hung command's stand-in writes its pid
 	// and its sleep's, a line each (standIn).
 	standIns string
@@ -318,12 +320,16 @@ func (f *fakes) record(cmd *exec.Cmd) (hangs bool) {
 // with limit l, as crew runs a real tool, so the runner stops it as it would
 // the tool. A stand-in runs in the tool's place: this binary, under cmd's own
 // name and arguments, which starts a sleep in its group and waits (standIn).
-func (f *fakes) waitOut(cmd *exec.Cmd, l limit) error {
+// With pastTERM, the stand-in ignores TERM.
+func (f *fakes) waitOut(cmd *exec.Cmd, l limit, pastTERM bool) error {
 	cmd.Path, cmd.Err = os.Args[0], nil // Err: the tool isn't installed
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = append(cmd.Env, "CREW_TEST_STAND_IN="+f.standIns, "CREW_TEST_SLEEP="+sleepPath)
+	if pastTERM {
+		cmd.Env = append(cmd.Env, "CREW_TEST_IGNORE_TERM=1")
+	}
 	return runWithin(cmd, l)
 }
 
@@ -389,10 +395,11 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.record(cmd) {
+		pastTERM := f.hungPastTERM
 		// Unlocked while it waits, so other commands answer meanwhile.
 		f.mu.Unlock()
 		defer f.mu.Lock()
-		return f.waitOut(cmd, l)
+		return f.waitOut(cmd, l, pastTERM)
 	}
 	stdout, stderr := writerOr(cmd.Stdout), writerOr(cmd.Stderr)
 	var known bool

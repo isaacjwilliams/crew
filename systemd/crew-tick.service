@@ -14,4 +14,9 @@ ExecStart=%h/crew/bin/crew tick
 # A tick can start the background-session daemon (`claude --bg`). Stop only crew
 # itself when the run ends, so the workers it resumed keep running.
 KillMode=process
+# crew stops a tick itself after 30 minutes, with its steps, so the next one
+# starts on time. In case crew can't, systemd stops it 5 minutes later: crew
+# takes the TERM to stop its steps. A oneshot has no time limit unless it sets
+# one.
+TimeoutStartSec=35min
 Nice=10

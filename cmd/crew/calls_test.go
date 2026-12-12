@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -86,6 +87,28 @@ wait`)
 	if processRuns(pids[0]) {
 		syscall.Kill(pids[0], syscall.SIGKILL)
 		t.Errorf("the sleep the TERM handler started still runs")
+	}
+}
+
+// A call whose limit gives it a grace of its own gets the KILL that long after
+// the TERM, neither sooner nor at stopGrace.
+func TestACallsOwnGraceIsHowLongItHasAfterTERM(t *testing.T) {
+	was := stopGrace
+	stopGrace = 50 * time.Millisecond
+	t.Cleanup(func() { stopGrace = was })
+	t.Cleanup(quietStops())
+	cmd := exec.Command("sh", "-c", `trap '' TERM; sleep 600`)
+	l := limit{after: 100 * time.Millisecond, grace: time.Second}
+
+	started := time.Now()
+	err := runWithin(cmd, l)
+	took := time.Since(started)
+
+	if !errors.As(err, new(timedOut)) {
+		t.Errorf("the call gave %v, want it timed out", err)
+	}
+	if want := l.after + l.grace; took < want || took > want+2*time.Second {
+		t.Errorf("the call took %s to stop, want about %s", took, want)
 	}
 }
 
@@ -482,6 +505,26 @@ func TestEndEndsTheCallsInFlight(t *testing.T) {
 		if processRuns(pid) {
 			t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
 		}
+	}
+}
+
+func TestEndNamesTheCallsItEnded(t *testing.T) {
+	f := newInFlight()
+	// Started in reverse order, so the names come out sorted only if end
+	// sorts them.
+	for _, n := range []string{"604", "603", "602", "601", "600"} {
+		cmd := exec.Command("sleep", n)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := f.start(&call{cmd: cmd}); err != nil {
+			t.Fatal(err)
+		}
+		go cmd.Wait()
+	}
+
+	names := f.end()
+
+	if want := []string{"'sleep 600'", "'sleep 601'", "'sleep 602'", "'sleep 603'", "'sleep 604'"}; !slices.Equal(names, want) {
+		t.Errorf("end named %q, want %q", names, want)
 	}
 }
 

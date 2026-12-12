@@ -74,6 +74,7 @@ func cmdTick(c *Crew, args []string) error {
 		return err
 	}
 	defer lock.Close()
+	defer watchTick()()
 	news := &tickNews{c: c, scope: scope}
 	// A machine that ran the crew, and finds on origin that another one does now,
 	// steps back and does nothing else.
@@ -153,20 +154,22 @@ func (c *Crew) step(errs *strings.Builder, args ...string) int {
 	return runStep(errs, args...)
 }
 
-// runStep is step's run of the crew binary. A test that runs crew tick as it
-// runs, its steps and all, swaps it for one that runs each step in the test's
-// own process (testCrew.tick), since a Go test has no crew binary to run.
+// runStep is step's run of the crew binary, as a call with the tick's limit. A
+// test that runs crew tick as it runs, its steps and all, swaps it for one that
+// runs each step in the test's own process (testCrew.tick), since a Go test has
+// no crew binary to run.
 var runStep = func(errs *strings.Builder, args ...string) int {
 	exe, err := os.Executable()
 	if err != nil {
 		return 1
 	}
 	cmd := exec.Command(exe, args...)
+	cmd.Args[0] = "crew" // callName names a stopped step 'crew sync …', whatever the binary's file
 	cmd.Stdout, cmd.Stderr = io.Discard, os.Stderr
 	if errs != nil {
 		cmd.Stderr = errs
 	}
-	if err := cmd.Run(); err != nil {
+	if err := runWithin(cmd, tickLimit); err != nil {
 		var x *exec.ExitError
 		if errors.As(err, &x) {
 			return x.ExitCode()
@@ -174,6 +177,31 @@ var runStep = func(errs *strings.Builder, args ...string) int {
 		return 1
 	}
 	return 0
+}
+
+// tickLimit is how long a tick may run (watchTick). A step starts after its
+// tick, so the tick's limit comes first and watchTick stops the step: what the
+// step's limit adds is how. The step takes the TERM to end its own calls, each
+// by its own limit's rules. They run in sessions of their own, so a launch's
+// daemon outlives the step, as does a worker. Ending them takes a step up to
+// stopGrace, so it has twice that before KILL.
+var tickLimit = limit{after: 30 * time.Minute, grace: 2 * stopGrace}
+
+// watchTick stops crew tick once it has run for tickLimit, so the next tick
+// starts on schedule: it ends the steps and calls in flight, says which, and
+// exits 1. stop ends the watch.
+func watchTick() (stop func()) {
+	t := time.AfterFunc(tickLimit.after, func() {
+		with := ""
+		if names := calls.end(); len(names) > 0 {
+			with = ", with " + strings.Join(names, ", ")
+		}
+		warn("crew tick ran past its %s limit, so crew stopped it%s", tickLimit, with)
+		// os.Exit, not exit: exit would call calls.end again, and a second
+		// call to it blocks for good.
+		os.Exit(1)
+	})
+	return func() { t.Stop() }
 }
 
 // tickCleanup cleans up a delivered task's worktree. When cleanup leaves it

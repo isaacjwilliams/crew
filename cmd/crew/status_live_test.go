@@ -1707,7 +1707,7 @@ func TestLiveStatusKeepsATimedOutGitCallOffTheScreen(t *testing.T) {
 	pulled := make(chan time.Duration)
 	feed.pullLedger = func() {
 		started := time.Now()
-		c.catchUpLedger()
+		c.catchUpLedger(gitReadLimit)
 		pulled <- time.Since(started)
 	}
 	keys, typed := io.Pipe()
@@ -1728,6 +1728,58 @@ func TestLiveStatusKeepsATimedOutGitCallOffTheScreen(t *testing.T) {
 	}
 	if said != "" {
 		t.Errorf("the live view's timed-out pull wrote over it:\n%s", said)
+	}
+}
+
+// On a machine that doesn't run the crew, the live view's own pull brings in
+// a ledger that takes longer to come than plain crew status waits for.
+func TestLiveStatusPullsALedgerSlowerThanPlainStatusWaitsFor(t *testing.T) {
+	was := statusReadLimit
+	statusReadLimit.after = 200 * time.Millisecond
+	t.Cleanup(func() { statusReadLimit = was })
+	c := statusLedger(t)
+	writeFile(t, c, "elsewhere\n", "host")
+	home := gitRepo{t, c.Home}
+	home.git("init", "-q", "-b", "main")
+	home.git("add", "-A")
+	home.git("commit", "-qm", "ledger")
+	origin := filepath.Join(t.TempDir(), "ledger.git")
+	home.git("clone", "-q", "--bare", c.Home, origin)
+	home.git("remote", "add", "origin", origin)
+	home.git("fetch", "-q", "origin")
+	home.git("branch", "-q", "-u", "origin/main")
+	// The machine that runs the crew adds a task, and pushes the ledger.
+	elsewhere := &Crew{Home: filepath.Join(t.TempDir(), "home")}
+	home.git("clone", "-q", origin, elsewhere.Home)
+	reportTask(t, elsewhere, "p", "016-pulled", false, "status: ready")
+	other := gitRepo{t, elsewhere.Home}
+	other.git("add", "-A")
+	other.git("commit", "-qm", "016-pulled")
+	other.git("push", "-q", "origin", "main")
+	fetchStarted, release := holdEachFetch(t, c.Home)
+
+	feed := workersOnlyFeed(t, c)
+	feed.pullLedger = feedOf(c, "p", othersInFull, false).pullLedger // the view's own
+	m := newLiveStatus(feed)
+	m.now = func() time.Time { return tenOClock }
+	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	msgs := make(chan tea.Msg, 16)
+	started := time.Now()
+	inBackground(m.Init(), msgs)
+	// Origin answers only once plain status would have given up on it.
+	fetchStarted(1, nil)
+	time.Sleep(2 * statusReadLimit.after)
+	if lineOf(m, "016-pulled") >= 0 {
+		t.Fatal("the view showed the pulled task before the pull ended")
+	}
+	release(1)
+	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(ledgerPulled); return ok })
+	if took := time.Since(started); took <= statusReadLimit.after {
+		t.Fatalf("the pull took %s, want it longer than plain status's %s", took, statusReadLimit)
+	}
+	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok })
+	if lineOf(m, "016-pulled") < 0 {
+		t.Error("once the pull is in, the view doesn't show the task it brought")
 	}
 }
 
