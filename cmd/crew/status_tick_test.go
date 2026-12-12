@@ -68,21 +68,40 @@ func TestRunTickToLogRunsTheTimersTickOffTheScreen(t *testing.T) {
 	}
 }
 
-// A tick that fails says why in its last line, crew's or a tool's, as git's
-// is when crew passes git's failure on. Only the run's own lines count, not an
-// earlier run's or a later one's. A tick that was killed, said nothing or
-// panicked gives how it ended.
+// A tick that exits with an error says why in its last line, crew's or a
+// tool's, as git's is when crew passes git's failure on. A tick that was
+// killed, said nothing or panicked gives how it ended.
+func TestWhyTickFailed(t *testing.T) {
+	why := "crew runs on tower; this machine can only read"
+	for _, tc := range []struct {
+		name, lines, ended string
+		exited             bool
+		want               string
+	}{
+		{"said why", "synced\ncrew: " + why + "\n", "exit status 1", true, why},
+		{"git said why", "synced\nfatal: a branch named 'lost/tower' already exists\n", "exit status 128", true, "fatal: a branch named 'lost/tower' already exists"},
+		{"said nothing", "", "exit status 3", true, "exit status 3"},
+		{"said only a blank line", "\n", "exit status 3", true, "exit status 3"},
+		{"was killed", "001-task: dispatched\n", "signal: killed", false, "signal: killed"},
+		{"panicked", "panic: boom\n\ngoroutine 1 [running]:\nmain.main()\n\t/crew/cmd_tick.go:2 +0x25\n", "exit status 2", true, "exit status 2"},
+	} {
+		if err := whyTickFailed(tc.lines, errors.New(tc.ended), tc.exited); err == nil || err.Error() != tc.want {
+			t.Errorf("a tick that failed and %s gave %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// On a Mac, why a tick failed comes from its own lines in crew-tick.log, not
+// an earlier run's or a line another writer appends later, and from how it
+// ended: its exit, or the signal that killed it.
 func TestRunTickToLogSaysWhyTheTickFailed(t *testing.T) {
 	c := tickHome(t)
 	recordSteps(t)
 	why := "crew runs on tower; this machine can only read"
 	for _, tc := range []struct{ name, does, want string }{
-		{"said why", `echo synced; echo "crew: ` + why + `" >&2; exit 1`, why},
 		{"said why, then another tick wrote", `echo "crew: ` + why + `" >&2; echo "another crew tick is running" >>` + c.path(tickLog) + `; exit 1`, why},
-		{"git said why", `echo synced; echo "fatal: a branch named 'lost/tower' already exists" >&2; exit 128`, "fatal: a branch named 'lost/tower' already exists"},
 		{"said nothing", "exit 3", "exit status 3"},
 		{"was killed", "echo 001-task: dispatched; kill -9 $PPID", "signal: killed"},
-		{"panicked", `printf 'panic: boom\n\ngoroutine 1 [running]:\nmain.main()\n\t/crew/cmd_tick.go:2 +0x25\n' >&2; exit 2`, "exit status 2"},
 	} {
 		stepDoes(t, tc.does)
 		if err := c.runTickToLog(); err == nil || err.Error() != tc.want {
