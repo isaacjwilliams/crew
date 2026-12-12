@@ -148,6 +148,20 @@ func TestTheLegendListsEveryKeyTheViewTakes(t *testing.T) {
 	}
 }
 
+// Each key does one thing: press runs the first binding that holds a key, so
+// one bound twice would never run its second binding.
+func TestNoKeyIsBoundTwice(t *testing.T) {
+	boundTo := map[string]string{}
+	for _, b := range bindings {
+		for _, k := range b.keys {
+			if does, ok := boundTo[k]; ok {
+				t.Errorf("%s is bound to %q and to %q", k, does, b.does)
+			}
+			boundTo[k] = b.does
+		}
+	}
+}
+
 // ? opens the legend over the view, and ?, q or esc close it, leaving the view
 // as it was: the keys pressed while it's open go to the legend, not the view.
 func TestLiveStatusLegendLeavesTheViewAsItWas(t *testing.T) {
