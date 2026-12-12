@@ -3,9 +3,9 @@ package main
 // Jumping to a task in the live view. / starts a query, typed on the bar;
 // enter puts the cursor on the first task after it that the query names, as a
 // command's argument does (namedBy), and opens every line above that task, so
-// it's on show. n goes to the next
-// one, round to the first after the last. A query matches across the whole
-// report, closed lines and other projects included.
+// it's on show. n goes to the next one, round to the first after the last. A
+// query matches across the whole report, closed lines and other projects
+// included.
 
 import (
 	"fmt"
