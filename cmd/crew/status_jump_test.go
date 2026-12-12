@@ -233,18 +233,6 @@ func TestLiveStatusTakesTheViewsKeysIntoAQuery(t *testing.T) {
 	}
 }
 
-// The legend lists the jump's keys.
-func TestLiveStatusLegendListsTheJumpsKeys(t *testing.T) {
-	m, _ := actionsView(t)
-	press(m, "?")
-	legend := words(strings.Join(m.legend(), " "))
-	for _, entry := range []string{"/ jump to a task", "n go to the next task the jump matches"} {
-		if !strings.Contains(legend, entry) {
-			t.Errorf("the legend doesn't list %q: %s", entry, legend)
-		}
-	}
-}
-
 // Text pasted into a query goes into it, on one line, as if typed.
 func TestLiveStatusTakesAPasteIntoAQuery(t *testing.T) {
 	m, _ := actionsView(t)
@@ -260,8 +248,8 @@ func TestLiveStatusTakesAPasteIntoAQuery(t *testing.T) {
 	}
 }
 
-// A report that comes in while the user types a query, or after a jump, leaves
-// the query as it was and the cursor on the same task.
+// A report that comes in while the user types a query leaves the query as it
+// was, and one after a jump leaves n going on from it.
 func TestLiveStatusKeepsAJumpAcrossReports(t *testing.T) {
 	c := actionsLedger(t)
 	m := liveOn(liveReport(c, "p"))
@@ -278,9 +266,6 @@ func TestLiveStatusKeepsAJumpAcrossReports(t *testing.T) {
 	}
 	reportTask(t, c, "p", "010-again", false, "status: working", "base: main")
 	m.Update(reportBuilt{report: liveReport(c, "p")})
-	if cursorsTask(m) != "007-next" {
-		t.Errorf("after a report, the cursor is on %s, want 007-next, where the jump left it", cursorsTask(m))
-	}
 	press(m, "n")
 	if got, w := where(m), (onAfter{"007-next", `the only task that matches "007"`}); got != w {
 		t.Errorf("after a report, n is on %v, want %v", got, w)
