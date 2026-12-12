@@ -572,11 +572,17 @@ func pagerFailure(command string, err error) string {
 	return command + ": " + err.Error()
 }
 
-// say puts words in the lines above the bar, and keeps the cursor's line on
-// the screen.
+// say puts words in the lines above the bar. A cursor's line on the screen
+// stays on it, though the words take room; one the wheel took off the screen
+// stays off it, so the screen stays where the user put it.
 func (m *liveStatus) say(words string) {
+	onScreen := m.shows(m.cursorSpan())
 	m.said = words
-	m.scroll()
+	if onScreen {
+		m.scroll()
+	} else {
+		m.top = min(m.top, m.lastTop())
+	}
 }
 
 // clearSaid takes the words above the bar away. The screen stays where it is,

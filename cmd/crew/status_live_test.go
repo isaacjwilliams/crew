@@ -3495,6 +3495,21 @@ func TestLiveStatusSaysWhyItShowedNoTaskAboveTheBar(t *testing.T) {
 	}
 }
 
+// What the view says leaves the screen where the wheel put it when that took
+// the cursor's line off the screen.
+func TestLiveStatusSaysWithoutMovingTheScreenTheWheelMoved(t *testing.T) {
+	m := mouseOn(t, tea.WindowSizeMsg{Width: 80, Height: 12})
+	wheeled(m, tea.MouseWheelDown, 10)
+	if onScreen(m) {
+		t.Fatal("ten turns of the wheel left the cursor's line on the screen")
+	}
+	top := m.top
+	m.say("something happened")
+	if m.top != top || onScreen(m) {
+		t.Errorf("saying something moved the screen from line %d to %d", top, m.top)
+	}
+}
+
 // What the view says of an action, however long, leaves the cursor's line and
 // the bar on the screen, and at 4 rows its first line still shows; on a taller
 // screen it shows as much as there's room for above the bar.
