@@ -48,7 +48,7 @@ func TestResolveIn(t *testing.T) {
 	}
 	// Digits alone are a number, never a PR's or part of an ID, and # takes only
 	// a number.
-	for _, arg := range []string{"nothing", "12", "#10", "#other"} {
+	for _, arg := range []string{"nothing", "12", "00", "#10", "#other"} {
 		if f, m := resolveIn(arg, files); f != "" || len(m) != 0 {
 			t.Errorf("resolveIn(%q), which names no file: %q, %v", arg, f, m)
 		}
