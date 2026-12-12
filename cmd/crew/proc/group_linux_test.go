@@ -1,7 +1,10 @@
 package proc
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,6 +27,37 @@ func withTerminal(name string, args ...string) *exec.Cmd {
 		words = append(words, quote(arg))
 	}
 	return exec.Command("script", "-qfec", strings.Join(words, " "), "/dev/null")
+}
+
+// A group gives systemd-run and systemctl XDG_RUNTIME_DIR where a login puts
+// it only when crew's environment has neither of the ways they find the
+// user's systemd by. With either, it leaves the environment as it is.
+func TestUserSystemdGivesARuntimeDirOnlyWithNoWayToTheUsersSystemd(t *testing.T) {
+	runtimeDir := fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", os.Getuid())
+	for _, c := range []struct {
+		name, xdg, dbus string
+		gives           bool
+	}{
+		{"neither", "", "", true},
+		{"XDG_RUNTIME_DIR alone", "/run/elsewhere", "", false},
+		{"DBUS_SESSION_BUS_ADDRESS alone", "", "unix:path=/run/elsewhere/bus", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for name, value := range map[string]string{"XDG_RUNTIME_DIR": c.xdg, "DBUS_SESSION_BUS_ADDRESS": c.dbus} {
+				t.Setenv(name, value)
+				if value == "" {
+					os.Unsetenv(name)
+				}
+			}
+			env := userSystemd()
+			if gives := slices.Contains(env, runtimeDir); gives != c.gives {
+				t.Errorf("userSystemd gives %s: %v, want %v", runtimeDir, gives, c.gives)
+			}
+			if added := len(env) - len(os.Environ()); added != 0 && !c.gives {
+				t.Errorf("userSystemd added %d variables, want none", added)
+			}
+		})
+	}
 }
 
 // With the user's systemd out of reach, a group can't be listed, and Running

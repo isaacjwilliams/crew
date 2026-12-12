@@ -882,6 +882,7 @@ func TestCallNameIsTheToolAndItsFirstWordsOnOneLine(t *testing.T) {
 		"git -c user.name=t commit -m x":         "'git commit -m x'",
 		"claude -c --resume abc":                 "'claude -c --resume abc'",
 		"/usr/bin/git status --short":            "'git status --short'",
+		"systemd-run --user --scope --unit crew-call-x.scope --collect --quiet --expand-environment=no -- claude -p": "'claude -p'",
 	} {
 		if got := callName(strings.Fields(args)); got != want {
 			t.Errorf("callName(%s) = %s, want %s", args, got, want)
