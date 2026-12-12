@@ -329,14 +329,13 @@ func (c *call) end() {
 	}
 }
 
-// endEverything ends every process in the call's group, whatever it did to
-// leave the call's process group. When the group can't be listed, it ends the
-// call's process group instead, and says so.
+// endEverything ends the call's process group, then every process in its
+// group, whatever it did to leave the process group. The process group comes
+// first because, until systemd-run has put the call in its group's scope, the
+// call is only there. When the group can't be listed, it says so.
 func (c *call) endEverything(grace time.Duration) {
+	endGroup(c.cmd.Process.Pid, grace)
 	left, err := c.group.End(grace)
-	if err != nil {
-		endGroup(c.cmd.Process.Pid, grace)
-	}
 	if quietReports.Load() > 0 {
 		return
 	}

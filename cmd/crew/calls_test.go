@@ -403,6 +403,32 @@ func TestACallInAGroupPastItsLimitIsStoppedWithAllItStarted(t *testing.T) {
 	}
 }
 
+// A stop that comes before systemd-run has put the call in its group's scope
+// still ends the call. A call that isn't in its group stands in for that
+// moment: the group lists nothing, and the call runs on.
+func TestACallStoppedBeforeItIsInItsGroupStopsAllTheSame(t *testing.T) {
+	requireGroups(t)
+	g := testGroup(t, "not-yet")
+	c, err := tools{}.startInGroup(exec.Command(sleepPath, "600"), g, limit{after: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.(*call)
+	killAtCleanup(t, r.cmd.Process.Pid)
+	defer watchTerminal(t)()
+
+	waited := make(chan error, 1)
+	go func() { waited <- c.wait() }()
+	select {
+	case err := <-waited:
+		if !errors.As(err, new(timedOut)) {
+			t.Errorf("the call gave %v, want it timed out", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call still runs 9 seconds past its limit")
+	}
+}
+
 // A call in a group with no limit runs until it ends, however long that is:
 // here until its input closes, well past the second the call above was
 // stopped at.
