@@ -506,7 +506,9 @@ check "a suite run from a copy of the repo with no .git refuses to start, saying
 
 # 14. crew status counts the ticks the service runs: the command the unit and the
 #     plist give, with their environment and nothing else, on a home that holds
-#     the lease. Each starts from a machine whose service never ticked.
+#     the lease. Each starts from a machine whose service never ticked. Whether
+#     status calls that dead depends on how long the machine has been up, so
+#     it's tested in Go.
 SB=$(new_sandbox service)
 isolate_home "$SB/home"
 H=$HOME/crew; make_home "$H"
@@ -519,13 +521,13 @@ printf '#!/bin/sh\nPATH=%q exec jq "$@"\n' "$PATH" >"$HOME/.local/bin/jq"; chmod
 plain_status() { PATH="$H/bin:$PATH" crew status --plain 2>&1 | head -1; }
 check "status gives a service host up just turned on time for its first tick" '[[ $(plain_status) != tick* ]]'
 # as_service 'what' ARGV ENV: runs ARGV with only ENV and the HOME the service
-# manager gives every service, then checks status before and after.
+# manager gives every service, then checks the record and status.
 as_service() {
   local what=$1 argv env; mapfile -t argv <<<"${2//%h/$HOME}"; mapfile -t env <<<"${3//%h/$HOME}"
   rm -f "$H/.crew-tick-service"
-  check "status says the tick is dead before $what runs" '[[ $(plain_status) == "tick: none finished here yet" ]]'
   out=$(env -i HOME="$HOME" "${env[@]}" "${argv[@]}" 2>&1)
-  check "and counts the tick $what runs ($out)" '[[ $(plain_status) != tick* && -s $H/.crew-tick-service ]]'
+  check "the tick $what runs counts: the record has it finished, and status says nothing of it ($out)" \
+    '[[ $(jq -r .finished.at "$H/.crew-tick-service" 2>&1) == 2* && $(plain_status) != tick* ]]'
 }
 unit=$REPO_DIR/systemd/crew-tick.service
 as_service "the unit" "$(sed -n 's/^ExecStart=//p' "$unit" | tr ' ' '\n')" "$(sed -n 's/^Environment=//p' "$unit")"
@@ -533,7 +535,7 @@ plist=$REPO_DIR/launchd/crew-tick.plist
 # The plist's values, a <string> a line; its EnvironmentVariables, a <key> line then a <string> line each.
 as_service "the plist" \
   "$(sed -n '/<key>ProgramArguments<\/key>/,/<\/array>/s/.*<string>\(.*\)<\/string>/\1/p' "$plist")" \
-  "$(sed -n '/<key>EnvironmentVariables<\/key>/,/<\/dict>/{/EnvironmentVariables/d; s/.*<\(key\|string\)>\(.*\)<\/\(key\|string\)>/\2/p}' "$plist" | paste -d= - -)"
+  "$(sed -n '/<key>EnvironmentVariables<\/key>/,/<\/dict>/{/EnvironmentVariables/d; s/.*<\(key\|string\)>\(.*\)<\/\(key\|string\)>/\2/p}' "$plist" | sed 'N; s/\n/=/')"
 # A systemctl that hangs holds plain status up only as long as status's limit
 # on its reads.
 touch "$HOME/systemctl-hangs"
