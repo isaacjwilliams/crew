@@ -3,9 +3,7 @@ package main
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,14 +32,16 @@ func tickHome(t *testing.T) *Crew {
 
 // On a Mac, t runs the home's bin/crew tick, the timer's command, for every
 // project, so a view opened before crew upgrade, which removes the binary the
-// view runs, runs the new version's tick. It runs in a session of its own, which
-// a closed terminal's HUP doesn't reach. What it prints, warnings included, goes
+// view runs, runs the new version's tick. It runs in a session of its own, so it
+// leads a process group of its own, which a closed terminal's HUP to the view's
+// group doesn't reach. (The test checks the group: a Mac's ps can't show a
+// session.) What it prints, warnings included, goes
 // to the home's logs/crew-tick.log, under a line naming the run, and none of it
 // to crew's own stdout or stderr, which the view's terminal shows.
 func TestRunTickToLogRunsTheTimersTickOffTheScreen(t *testing.T) {
 	c := tickHome(t)
 	steps := recordSteps(t)
-	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2; ps -o sid= -p $PPID >`+c.path("session"))
+	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2; ps -o pid= -o pgid= -p $PPID >`+c.path("group"))
 	said := watchTerminal(t)
 	err := c.runTickToLog()
 	if out := said(); out != "" {
@@ -56,10 +56,9 @@ func TestRunTickToLogRunsTheTimersTickOffTheScreen(t *testing.T) {
 	if _, err := os.Stat(c.path("bin/ran")); err != nil {
 		t.Errorf("t didn't run the home's bin/crew: %v", err)
 	}
-	session, _ := os.ReadFile(c.path("session"))
-	ours, _ := exec.Command("ps", "-o", "sid=", "-p", strconv.Itoa(os.Getpid())).Output()
-	if s := strings.TrimSpace(string(session)); s == "" || s == strings.TrimSpace(string(ours)) {
-		t.Errorf("the tick ran in session %q, want one of its own, not crew's %q", session, ours)
+	group, _ := os.ReadFile(c.path("group"))
+	if ids := strings.Fields(string(group)); len(ids) != 2 || ids[0] != ids[1] {
+		t.Errorf("the tick's pid and process group are %q, want a group it leads", group)
 	}
 	log, _ := os.ReadFile(c.path(tickLog))
 	want := "crew tick, run from crew status at "
