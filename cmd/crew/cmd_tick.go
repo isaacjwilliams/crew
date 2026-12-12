@@ -181,11 +181,11 @@ var runStep = func(errs *strings.Builder, args ...string) int {
 
 // tickLimit is how long a tick may run (watchTick). A step starts after its
 // tick, so the tick's limit comes first and watchTick stops the step: what the
-// step's limit adds is how. It's stopped alone: it takes the TERM to end its
-// own calls, each by its own limit's rules, so a launch's daemon outlives it,
-// as does a worker. Ending them takes a step up to stopGrace, so it has twice
-// that before KILL.
-var tickLimit = limit{after: 30 * time.Minute, stopAlone: true, grace: 2 * stopGrace}
+// step's limit adds is how. The step takes the TERM to end its own calls, each
+// by its own limit's rules. They run in sessions of their own, so a launch's
+// daemon outlives the step, as does a worker. Ending them takes a step up to
+// stopGrace, so it has twice that before KILL.
+var tickLimit = limit{after: 30 * time.Minute, grace: 2 * stopGrace}
 
 // watchTick stops crew tick once it has run for tickLimit, so the next tick
 // starts on schedule: it ends the steps and calls in flight, says which, and
