@@ -10,7 +10,7 @@ import (
 
 // The kernel's own count of the time since boot, asleep included, is
 // /proc/uptime's first number.
-func TestAsleepSinceBoot(t *testing.T) {
+func TestTheKernelsClocksSayWhenTheMachineBootedAndHowLongItSlept(t *testing.T) {
 	b, err := os.ReadFile("/proc/uptime")
 	if err != nil {
 		t.Fatal(err)
@@ -20,11 +20,11 @@ func TestAsleepSinceBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantBooted := time.Now().Add(-time.Duration(up * float64(time.Second)))
-	booted, asleep := asleepSinceBoot()
+	booted, slept := lastWoke(), sleptSinceWoke()
 	if d := booted.Sub(wantBooted).Abs(); d > time.Second {
-		t.Errorf("asleepSinceBoot says the machine booted at %v, %v from /proc/uptime's %v", booted, d, wantBooted)
+		t.Errorf("lastWoke says the machine booted at %v, %v from /proc/uptime's %v", booted, d, wantBooted)
 	}
-	if asleep < 0 || asleep > time.Since(booted) {
-		t.Errorf("asleepSinceBoot says the machine has slept %v of the %v since it booted", asleep, time.Since(booted))
+	if slept < 0 || slept > time.Since(booted) {
+		t.Errorf("sleptSinceWoke says the machine has slept %v of the %v since it booted", slept, time.Since(booted))
 	}
 }

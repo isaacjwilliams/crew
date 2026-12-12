@@ -69,7 +69,7 @@ func cmdTick(c *Crew, args []string) error {
 			return err
 		}
 	case len(args) == 1 && args[0] == "--service":
-		record.file = c.serviceTicksFile()
+		record = c.tickRecord()
 	case len(args) > 0:
 		return usage("crew tick [--project P | --service]")
 	}

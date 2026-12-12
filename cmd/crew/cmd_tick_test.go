@@ -305,7 +305,7 @@ func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	if out, want := contents(t, Doc{said.Name()}), "crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew sync --quiet --all'\n"; !strings.Contains(out, want) {
 		t.Errorf("the stopped tick said\n%s\nwant it to say %q", out, want)
 	}
-	if ticks, err := readServiceTicks(f.serviceTicksFile()); err != nil || ticks.Stopped.Before(started) || !ticks.Finished.IsZero() {
+	if ticks, err := readServiceTicks(f.serviceTicksFile()); err != nil || ticks.Stopped.At.Before(started) || !ticks.Finished.At.IsZero() {
 		t.Errorf("after the stop, the service's record is %+v (%v), want it stopped since the tick started at %v, and none finished", ticks, err, started)
 	}
 	for _, pid := range []int{step[0], step[1], step[2], launch[0]} {
@@ -467,7 +467,7 @@ func TestTickTellsTheLeadOfARoundPastTheLimit(t *testing.T) {
 func staleServiceTicks(t *testing.T, f testCrew) serviceTicks {
 	t.Helper()
 	old := time.Now().Add(-2 * time.Hour).Round(time.Second)
-	ticks := serviceTicks{Started: old.Add(-time.Minute), Ended: old, Finished: old}
+	ticks := serviceTicks{Started: moment{At: old.Add(-time.Minute)}, Ended: moment{At: old}, Finished: moment{At: old}}
 	b, err := json.Marshal(ticks)
 	if err != nil {
 		t.Fatal(err)
@@ -540,18 +540,18 @@ func TestOnlyAWholeServiceTickCountsAsTheServicesTick(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.counts {
-				if got.Finished.Before(began) {
-					t.Errorf("after the tick, the service's last tick finished at %v, want after %v when the tick began", got.Finished, began)
+				if got.Finished.At.Before(began) {
+					t.Errorf("after the tick, the service's last tick finished at %v, want after %v when the tick began", got.Finished.At, began)
 				}
-			} else if !got.Finished.Equal(was.Finished) {
-				t.Errorf("after the tick, the service's last tick finished at %v, want it still %v", got.Finished, was.Finished)
+			} else if !got.Finished.At.Equal(was.Finished.At) {
+				t.Errorf("after the tick, the service's last tick finished at %v, want it still %v", got.Finished.At, was.Finished.At)
 			}
 			if tc.ran {
-				if got.Started.Before(began) || got.running() {
-					t.Errorf("after the tick, the record says the newest started at %v and ended at %v, want both after %v when the tick began", got.Started, got.Ended, began)
+				if got.Started.At.Before(began) || got.running() {
+					t.Errorf("after the tick, the record says the newest started at %v and ended at %v, want both after %v when the tick began", got.Started.At, got.Ended.At, began)
 				}
-			} else if !got.Started.Equal(was.Started) || !got.Ended.Equal(was.Ended) {
-				t.Errorf("after the tick, the record says the newest started at %v and ended at %v, want them still %v and %v", got.Started, got.Ended, was.Started, was.Ended)
+			} else if !got.Started.At.Equal(was.Started.At) || !got.Ended.At.Equal(was.Ended.At) {
+				t.Errorf("after the tick, the record says the newest started at %v and ended at %v, want them still %v and %v", got.Started.At, got.Ended.At, was.Started.At, was.Ended.At)
 			}
 		})
 	}

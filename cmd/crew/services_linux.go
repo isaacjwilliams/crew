@@ -48,25 +48,26 @@ func readTickTimer() (tickTimer, error) {
 	return tickTimerOf(out, unit)
 }
 
-// lastWoke is when this machine last booted or woke from sleep, as far as
-// status needs to know. Linux keeps no time of the last wake, only how long
-// the machine has slept since it booted, so the service's record keeps that
-// too, and wokeAfter works the wake out from the two.
-func lastWoke(ticks serviceTicks) time.Time {
-	booted, asleep := asleepSinceBoot()
-	return wokeAfter(ticks, booted, asleep)
+// lastWoke is when this machine booted, or zero if the kernel won't say.
+// Linux keeps no time of its last wake, only how long the machine has slept
+// since it booted (sleptSinceWoke).
+func lastWoke() time.Time {
+	sinceBoot := clock(7) // CLOCK_BOOTTIME
+	if sinceBoot == 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(-sinceBoot)
 }
 
-// asleepSinceBoot is when this machine booted, and how long it has slept
-// since: the kernel's CLOCK_BOOTTIME counts time asleep, and its
-// CLOCK_MONOTONIC doesn't. Both are zero if the kernel won't say.
-func asleepSinceBoot() (booted time.Time, asleep time.Duration) {
-	now := time.Now()
+// sleptSinceWoke is how long this machine has slept since it booted: the
+// kernel's CLOCK_BOOTTIME counts time asleep, and its CLOCK_MONOTONIC doesn't.
+// It's zero if the kernel won't say.
+func sleptSinceWoke() time.Duration {
 	awake, sinceBoot := clock(1), clock(7) // CLOCK_MONOTONIC, CLOCK_BOOTTIME
 	if awake == 0 || sinceBoot == 0 {
-		return time.Time{}, 0
+		return 0
 	}
-	return now.Add(-sinceBoot), sinceBoot - awake
+	return sinceBoot - awake
 }
 
 // clock reads the kernel's clock id, or 0 if it can't. Go's own time keeps

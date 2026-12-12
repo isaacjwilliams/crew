@@ -16,19 +16,26 @@ import (
 func TestStatusSaysWhenTheServiceStopsTicking(t *testing.T) {
 	now := time.Now()
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	at := func(d time.Duration) moment { return moment{At: ago(d)} }
 	on := tickTimer{on: true, next: now.Add(90 * time.Second)}
 	ticking := tickTimer{on: true, ticking: true}
 	// finished is a record whose last tick finished d ago, and nothing since.
 	finished := func(d time.Duration) serviceTicks {
-		return serviceTicks{Started: ago(d + time.Minute), Ended: ago(d), Finished: ago(d)}
+		return serviceTicks{Started: at(d + time.Minute), Ended: at(d), Finished: at(d)}
 	}
 	running := func(since, finishedAgo time.Duration) serviceTicks {
 		ticks := finished(finishedAgo)
-		ticks.Started = ago(since)
+		ticks.Started = at(since)
 		return ticks
 	}
-	stopped := serviceTicks{Started: ago(35 * time.Minute), Ended: ago(5 * time.Minute), Stopped: ago(5 * time.Minute), Finished: ago(40 * time.Minute)}
+	stopped := serviceTicks{Started: at(35 * time.Minute), Ended: at(5 * time.Minute), Stopped: at(5 * time.Minute), Finished: at(40 * time.Minute)}
 	awake := ago(24 * time.Hour)
+	// Linux keeps no time of its last wake, only the boot and how long the
+	// machine has slept since, which the record keeps at each moment.
+	asleep := func(d, slept time.Duration) moment { return moment{At: ago(d), Asleep: slept} }
+	stoppedAtAGate := func(d, slept time.Duration) serviceTicks {
+		return serviceTicks{Started: asleep(d, slept), Ended: asleep(d, slept), Finished: asleep(10*time.Hour, 0)}
+	}
 	p := projectReport{Name: "p", InScope: true}
 	paused := p
 	paused.Paused = true
@@ -47,9 +54,9 @@ func TestStatusSaysWhenTheServiceStopsTicking(t *testing.T) {
 			plain: "tick: none finished for 2h", bar: "tick: none finished for 2h"},
 		{name: "none ever", tick: tickState{timer: on, runsCrew: true, woke: awake},
 			plain: "tick: none finished here yet", bar: "tick: none finished here yet"},
-		{name: "none yet, the service just turned on", tick: tickState{timer: on, runsCrew: true, ticks: serviceTicks{TurnedOn: ago(time.Minute)}, woke: awake},
+		{name: "none yet, the service just turned on", tick: tickState{timer: on, runsCrew: true, ticks: serviceTicks{TurnedOn: at(time.Minute)}, woke: awake},
 			bar: "tick in 1:30"},
-		{name: "none since the service was turned on again", tick: tickState{timer: on, runsCrew: true, ticks: serviceTicks{Finished: ago(48 * time.Hour), TurnedOn: ago(20 * time.Minute)}, woke: awake},
+		{name: "none since the service was turned on again", tick: tickState{timer: on, runsCrew: true, ticks: serviceTicks{Finished: at(48 * time.Hour), TurnedOn: at(20 * time.Minute)}, woke: awake},
 			plain: "tick: none finished for 2d", bar: "tick: none finished for 2d"},
 		{name: "one stopped at its limit", tick: tickState{timer: on, runsCrew: true, ticks: stopped, woke: awake},
 			plain: "tick: one ran past its 30m limit, last finished 40m ago", bar: "tick: one ran past its 30m limit, last finished 40m ago"},
@@ -61,6 +68,14 @@ func TestStatusSaysWhenTheServiceStopsTicking(t *testing.T) {
 			bar: "tick in 1:30"},
 		{name: "one that started before a long sleep", tick: tickState{timer: ticking, runsCrew: true, ticks: running(3*time.Hour, 3*time.Hour), woke: ago(time.Minute)},
 			bar: "tick running"},
+		{name: "on Linux, a tick that stops at a gate just after a long sleep", tick: tickState{timer: on, runsCrew: true, ticks: stoppedAtAGate(time.Minute, 9*time.Hour+55*time.Minute), woke: awake, asleep: 9*time.Hour + 55*time.Minute},
+			bar: "tick in 1:30"},
+		{name: "on Linux, ticks that stopped at a gate before a long sleep", tick: tickState{timer: on, runsCrew: true, ticks: stoppedAtAGate(8*time.Hour, 0), woke: awake, asleep: 7 * time.Hour},
+			plain: "tick: none finished for 10h", bar: "tick: none finished for 10h"},
+		{name: "on Linux, a sleep before the last tick finished", tick: tickState{timer: on, runsCrew: true, ticks: serviceTicks{Finished: asleep(time.Hour, 3*time.Hour)}, woke: awake, asleep: 3 * time.Hour},
+			plain: "tick: none finished for 1h", bar: "tick: none finished for 1h"},
+		{name: "on Linux, the first status after a reboot", tick: tickState{timer: on, runsCrew: true, ticks: serviceTicks{Finished: asleep(10*time.Hour, 5*time.Hour)}, woke: ago(time.Minute)},
+			bar: "tick in 1:30"},
 		{name: "the timer off", tick: tickState{timer: tickTimer{}, runsCrew: true, ticks: finished(2 * time.Hour), woke: awake},
 			bar: "tick disabled"},
 		{name: "another machine running the crew", tick: tickState{timer: on, ticks: finished(2 * time.Hour), woke: awake},
@@ -129,76 +144,43 @@ func TestTheRecordsWritersTakeTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan struct{})
-	go func() {
-		tickRecord{file}.turnedOn()
-		close(done)
-	}()
-	select {
-	case <-done:
-		t.Fatal("crew host up changed the record while a tick held its lock")
-	case <-time.After(300 * time.Millisecond):
-	}
+	// The tick writes its start, and lets go, while host up waits.
 	started := time.Now().Truncate(time.Second)
-	b, err := json.Marshal(serviceTicks{Started: started})
-	if err != nil {
-		t.Fatal(err)
+	fakes := newFakes(t)
+	fakes.onSleep = func(time.Duration) {
+		b, err := json.Marshal(serviceTicks{Started: moment{At: started}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		other.Close()
 	}
-	if err := os.WriteFile(file, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	other.Close()
-	<-done
+	tickRecord{file: file, tools: tools{fake: fakes}, sleptSinceWoke: func() time.Duration { return 0 }}.turnedOn()
 
 	got, err := readServiceTicks(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Started.Equal(started) || got.TurnedOn.Before(started) {
-		t.Errorf("the record says the tick started at %v and the service was turned on at %v, want %v and after it", got.Started, got.TurnedOn, started)
+	if fakes.slept == 0 || !got.Started.At.Equal(started) || got.TurnedOn.At.Before(started) {
+		t.Errorf("after waiting %v, the record says the tick started at %v and the service was turned on at %v, want a wait, %v and after it", fakes.slept, got.Started.At, got.TurnedOn.At, started)
 	}
 }
 
-// On a system that keeps no time of its last wake, status works it out from
-// how long the machine has slept since it booted, now and when the record was
-// written.
-func TestWokeAfter(t *testing.T) {
-	now := time.Now()
-	booted := now.Add(-48 * time.Hour)
-	written := now.Add(-9 * time.Hour)
-	for _, tc := range []struct {
-		name   string
-		record serviceTicks
-		asleep time.Duration
-		want   time.Time
-	}{
-		{name: "no record", asleep: 8 * time.Hour, want: booted},
-		{name: "a record from before the machine booted", record: serviceTicks{Written: now.Add(-50 * time.Hour), Asleep: 2 * time.Hour}, asleep: 8 * time.Hour, want: booted},
-		{name: "no sleep since the record", record: serviceTicks{Written: written, Asleep: 3 * time.Hour}, asleep: 3 * time.Hour, want: booted},
-		{name: "a sleep since the record", record: serviceTicks{Written: written, Asleep: 3 * time.Hour}, asleep: 11 * time.Hour, want: written.Add(8 * time.Hour)},
-		{name: "under a second between reading the clocks", record: serviceTicks{Written: written, Asleep: 3 * time.Hour}, asleep: 3*time.Hour + time.Millisecond, want: booted},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := wokeAfter(tc.record, booted, tc.asleep); !got.Equal(tc.want) {
-				t.Errorf("wokeAfter = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-// So that status can work out the last wake (wokeAfter), every change to the
-// record says when it was written and how long the machine had slept by then.
-func TestTheRecordSaysHowLongTheMachineHadSlept(t *testing.T) {
+// Each moment in the record keeps how long the machine had slept by then, so
+// status can leave the sleep since out of the time since.
+func TestTheRecordKeepsHowLongTheMachineHadSlept(t *testing.T) {
 	file := filepath.Join(t.TempDir(), ".crew-tick-service")
 	before := time.Now()
-	tickRecord{file}.started()
-	_, asleep := asleepSinceBoot()
+	record := tickRecord{file: file, sleptSinceWoke: func() time.Duration { return 3 * time.Hour }}
+	record.started()
 	got, err := readServiceTicks(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Written.Before(before) || asleep-got.Asleep >= time.Second {
-		t.Errorf("the record was written at %v with the machine asleep %v since boot, want after %v and %v", got.Written, got.Asleep, before, asleep)
+	if got.Started.At.Before(before) || got.Started.Asleep != 3*time.Hour {
+		t.Errorf("the record says the tick started at %v with the machine asleep %v, want after %v and 3h", got.Started.At, got.Started.Asleep, before)
 	}
 }
 
