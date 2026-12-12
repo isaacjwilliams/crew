@@ -91,10 +91,13 @@ func TestRunTickToLogSaysWhyTheTickFailed(t *testing.T) {
 	}
 }
 
-// While another tick holds crew tick's lock, t starts none and says so.
+// While another tick holds crew tick's lock, t starts none and says so. PATH
+// holds nothing, so a tick t tried to start through systemctl fails rather than
+// start the real unit; steps sees a tick only a Mac starts, through bin/crew.
 func TestRunTickStartsNoTickWhileAnotherHoldsItsLock(t *testing.T) {
 	c := tickHome(t)
 	steps := recordSteps(t)
+	onlyOnPath(t)
 	lock, err := flock(c.path(".crew-tick.lock"), 0, time.Sleep)
 	if err != nil {
 		t.Fatal(err)
