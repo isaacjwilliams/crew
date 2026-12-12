@@ -1704,7 +1704,7 @@ func TestLiveStatusKeepsATimedOutGitCallOffTheScreen(t *testing.T) {
 	pulled := make(chan time.Duration)
 	feed.pullLedger = func() {
 		started := time.Now()
-		c.catchUpLedger()
+		c.catchUpLedger(gitReadLimit)
 		pulled <- time.Since(started)
 	}
 	keys, typed := io.Pipe()
@@ -1725,6 +1725,55 @@ func TestLiveStatusKeepsATimedOutGitCallOffTheScreen(t *testing.T) {
 	}
 	if said != "" {
 		t.Errorf("the live view's timed-out pull wrote over it:\n%s", said)
+	}
+}
+
+// On a machine that doesn't run the crew, the live view's own pull brings in
+// a ledger that takes longer to come than plain crew status waits for.
+func TestLiveStatusPullsALedgerSlowerThanPlainStatusWaitsFor(t *testing.T) {
+	c := statusLedger(t)
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(k, "t")
+	}
+	writeFile(t, c, "elsewhere\n", "host")
+	runIn(t, c.Home, "git", "init", "-q", "-b", "main")
+	runIn(t, c.Home, "git", "add", "-A")
+	runIn(t, c.Home, "git", "commit", "-qm", "ledger")
+	origin := filepath.Join(t.TempDir(), "ledger.git")
+	runIn(t, c.Home, "git", "clone", "-q", "--bare", c.Home, origin)
+	runIn(t, c.Home, "git", "remote", "add", "origin", origin)
+	runIn(t, c.Home, "git", "fetch", "-q", "origin")
+	runIn(t, c.Home, "git", "branch", "-q", "-u", "origin/main")
+	// The machine that runs the crew adds a task, and pushes the ledger.
+	elsewhere := &Crew{Home: filepath.Join(t.TempDir(), "home")}
+	runIn(t, c.Home, "git", "clone", "-q", origin, elsewhere.Home)
+	reportTask(t, elsewhere, "p", "016-pulled", false, "status: ready")
+	runIn(t, elsewhere.Home, "git", "add", "-A")
+	runIn(t, elsewhere.Home, "git", "commit", "-qm", "016-pulled")
+	runIn(t, elsewhere.Home, "git", "push", "-q", "origin", "main")
+	// Its origin answers after 5 seconds.
+	runIn(t, c.Home, "git", "config", "remote.origin.uploadpack", sleepPath+" 5; git-upload-pack")
+
+	feed := workersOnlyFeed(t, c)
+	feed.pullLedger = feedOf(c, "p", othersInFull, false).pullLedger // the view's own
+	m := newLiveStatus(feed)
+	m.now = func() time.Time { return tenOClock }
+	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	msgs := make(chan tea.Msg, 16)
+	started := time.Now()
+	inBackground(m.Init(), msgs)
+	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(ledgerPulled); return ok })
+	took := time.Since(started)
+	t.Logf("the pull took %s", took.Round(time.Millisecond))
+	if took <= statusReadLimit.after {
+		t.Fatalf("the pull took %s, want it longer than plain status's %s", took, statusReadLimit)
+	}
+	if lineOf(m, "016-pulled") >= 0 {
+		t.Fatal("the view showed the pulled task before the pull ended")
+	}
+	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok })
+	if lineOf(m, "016-pulled") < 0 {
+		t.Error("once the pull is in, the view doesn't show the task it brought")
 	}
 }
 

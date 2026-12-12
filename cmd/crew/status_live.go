@@ -80,7 +80,9 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		return c.projects(scope)
 	}
 	return statusFeed{
-		pullLedger:   c.catchUpLedger,
+		// No one waits on the live view's pull, so it has git's own limit: a
+		// pull slower than plain crew status allows still lands.
+		pullLedger:   func() { c.catchUpLedger(gitReadLimit) },
 		listWorkers:  c.listWorkers,
 		readBranches: func() branchReads { return c.readBranches(readFor()) },
 		readPRs:      func() prReads { return c.readPRs(readFor()) },

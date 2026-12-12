@@ -136,7 +136,7 @@ func readTaskPRs(p *Project, tasks []Task) []taskPR {
 		if r.url == "" {
 			continue
 		}
-		r.pr, r.err = p.readPR(r.url)
+		r.pr, r.err = p.readPR(r.url, ghLimit)
 		reads = append(reads, r)
 	}
 	return reads
