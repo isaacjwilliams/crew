@@ -222,7 +222,7 @@ func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
 
 // startInGroup starts cmd, which g.Command made, with limit l, and returns at
 // once. The zero limit is none. A stop, at the limit or by a kill, ends every
-// process in g.
+// process in g, so l's stopAlone makes no difference.
 //
 // The call isn't a call in flight, so it outlives crew's exit and signals.
 // Three things end it: its input closing, g ending, or its limit. The crew
