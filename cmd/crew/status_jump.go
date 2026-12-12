@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 )
 
 // matches is whether the query q matches task t: #N its PR's number, a bare
@@ -52,7 +51,7 @@ func inTreeOrder(lines []statusLine) []placedLine {
 	add = func(lines []statusLine, under []string) {
 		for _, l := range lines {
 			all = append(all, placedLine{l, under})
-			add(l.kids, append(under[:len(under):len(under)], l.key))
+			add(l.kids, append(slices.Clone(under), l.key))
 		}
 	}
 	add(lines, nil)
@@ -79,7 +78,10 @@ func (m *liveStatus) jump(q string) {
 		m.say(fmt.Sprintf("no task matches %q", q))
 		return
 	}
-	nth := max(0, slices.IndexFunc(found, func(i int) bool { return i > from }))
+	nth := slices.IndexFunc(found, func(i int) bool { return i > from })
+	if nth < 0 {
+		nth = 0 // none after the cursor: round to the first
+	}
 	to := all[found[nth]]
 	for _, key := range to.under {
 		m.open[key] = true
@@ -126,11 +128,4 @@ func (m *liveStatus) typeQuery(key tea.KeyPressMsg) tea.Cmd {
 		m.typed += key.Text
 	}
 	return nil
-}
-
-// prompt is the bar while the user types a query: what they've typed so far,
-// and the keys that end it.
-func (m *liveStatus) prompt() string {
-	keys := "   enter jump  esc cancel"
-	return cutWithEllipsis("jump to: "+m.typed, max(0, m.width-lipgloss.Width(keys))) + keys
 }

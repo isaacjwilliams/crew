@@ -115,6 +115,21 @@ func (o onAfter) String() string { return o.task + ", saying " + strconv.Quote(o
 // where is the task the cursor is on, and what the view says.
 func where(m *liveStatus) onAfter { return onAfter{cursorsTask(m), m.said} }
 
+// stepsThrough jumps to query, then presses n, and fails the test unless the
+// view is where want says after the jump and after each n.
+func stepsThrough(t *testing.T, m *liveStatus, query string, want []onAfter) {
+	t.Helper()
+	jumpTo(m, query)
+	for i, w := range want {
+		if i > 0 {
+			press(m, "n")
+		}
+		if got := where(m); got != w {
+			t.Errorf("after the jump to %s and %d n, the view is on %v, want %v", query, i, got, w)
+		}
+	}
+}
+
 // Where several tasks match, the cursor goes to the first after it, n to the
 // next one and round to the first after the last, and the view says which of
 // how many it's on. Task numbers repeat across projects, and both match.
@@ -124,17 +139,8 @@ func TestLiveStatusStepsThroughTheTasksAJumpMatches(t *testing.T) {
 	m := liveOn(liveReport(c, "p"))
 	ofNext := func(n int) string { return fmt.Sprintf(`%d of 7 tasks that match "next": n goes to the next`, n) }
 
-	jumpTo(m, "next")
-	want := []onAfter{{"002-next", ofNext(1)}, {"003-next", ofNext(2)}, {"004-next", ofNext(3)}, {"005-next", ofNext(4)},
-		{"006-next", ofNext(5)}, {"007-next", ofNext(6)}, {"008-next", ofNext(7)}, {"002-next", ofNext(1)}}
-	for i, w := range want {
-		if i > 0 {
-			press(m, "n")
-		}
-		if got := where(m); got != w {
-			t.Errorf("after the jump and %d n, the view is on %v, want %v", i, got, w)
-		}
-	}
+	stepsThrough(t, m, "next", []onAfter{{"002-next", ofNext(1)}, {"003-next", ofNext(2)}, {"004-next", ofNext(3)},
+		{"005-next", ofNext(4)}, {"006-next", ofNext(5)}, {"007-next", ofNext(6)}, {"008-next", ofNext(7)}, {"002-next", ofNext(1)}})
 
 	goTo(t, m, "005-next")
 	jumpTo(m, "next")
@@ -143,19 +149,11 @@ func TestLiveStatusStepsThroughTheTasksAJumpMatches(t *testing.T) {
 	}
 
 	m.moveTo(0)
-	jumpTo(m, "012")
-	for i, w := range []onAfter{
+	stepsThrough(t, m, "012", []onAfter{
 		{"012-idea", `1 of 2 tasks that match "012": n goes to the next`},
 		{"012-elsewhere", `2 of 2 tasks that match "012": n goes to the next`},
 		{"012-idea", `1 of 2 tasks that match "012": n goes to the next`},
-	} {
-		if i > 0 {
-			press(m, "n")
-		}
-		if got := where(m); got != w {
-			t.Errorf("after the jump to 012 and %d n, the view is on %v, want %v", i, got, w)
-		}
-	}
+	})
 
 	jumpTo(m, "13")
 	if got, w := where(m), (onAfter{"013-risky", `the only task that matches "13"`}); got != w {
@@ -192,7 +190,7 @@ func TestLiveStatusLeavesTheViewAsItWasWhenAJumpFindsNothing(t *testing.T) {
 
 // While the user types a query, the keys they type go into it, and none does
 // what it does in the view: q doesn't quit, o opens nothing, ? shows no legend.
-// Once the jump ends, each key does what it did, and the legend lists / and n.
+// Once the jump ends, each key does what it did.
 func TestLiveStatusTakesTheViewsKeysIntoAQuery(t *testing.T) {
 	m, c := actionsView(t)
 	goTo(t, m, "013-risky")
@@ -215,20 +213,24 @@ func TestLiveStatusTakesTheViewsKeysIntoAQuery(t *testing.T) {
 	if m.cursor != cursor+1 {
 		t.Errorf("after the jump, j moved the cursor from line %d to %d, want %d", cursor, m.cursor, cursor+1)
 	}
-	press(m, "?")
-	legend := strings.Join(m.legend(), "\n")
-	for _, entry := range []string{"/  jump to a task", "n  go to the next task the jump matches"} {
-		if !strings.Contains(words(legend), words(entry)) {
-			t.Errorf("the legend doesn't list %q:\n%s", entry, legend)
-		}
-	}
-	press(m, "?")
 	if !quits(press(m, "q")) {
 		t.Error("after the jump, q doesn't quit")
 	}
 	press(m, "/", "a")
 	if !quits(press(m, "ctrl+c")) {
 		t.Error("ctrl+c doesn't quit while the user types a query")
+	}
+}
+
+// The legend lists the jump's keys.
+func TestLiveStatusLegendListsTheJumpsKeys(t *testing.T) {
+	m, _ := actionsView(t)
+	press(m, "?")
+	legend := words(strings.Join(m.legend(), " "))
+	for _, entry := range []string{"/ jump to a task", "n go to the next task the jump matches"} {
+		if !strings.Contains(legend, entry) {
+			t.Errorf("the legend doesn't list %q: %s", entry, legend)
+		}
 	}
 }
 

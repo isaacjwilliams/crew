@@ -1075,12 +1075,11 @@ func (l shownLine) marker() string {
 func indentWidth(depth int) int { return 2*depth + 2 }
 
 // bar is the line at the bottom: how fresh the report is, when crew tick runs
-// next, and the keys the cursor's line takes. The keys show whole: what comes
-// before them is cut short to leave them room. While the user types a query,
-// it's the query's prompt instead.
+// next, and the keys the cursor's line takes. While the user types a query,
+// it's what they've typed so far, and the keys that end it.
 func (m *liveStatus) bar() string {
 	if m.typing {
-		return m.prompt()
+		return m.barOf("jump to: "+m.typed, "enter jump  esc cancel")
 	}
 	state := "loading…"
 	if m.lines != nil {
@@ -1095,8 +1094,14 @@ func (m *liveStatus) bar() string {
 	if m.settingsErr != nil {
 		state += ", on the settings crew started with: " + m.settingsErr.Error()
 	}
-	keys := "   " + m.barKeys()
-	return cutWithEllipsis(state, max(0, m.width-lipgloss.Width(keys))) + keys
+	return m.barOf(state, m.barKeys())
+}
+
+// barOf lays out the bar: what it says, then its keys at the end. The keys show
+// whole: what comes before them is cut short to leave them room.
+func (m *liveStatus) barOf(says, keys string) string {
+	keys = "   " + keys
+	return cutWithEllipsis(says, max(0, m.width-lipgloss.Width(keys))) + keys
 }
 
 // tickWords is what the bar says of crew tick: how long until its timer runs
