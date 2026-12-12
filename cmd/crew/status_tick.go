@@ -8,7 +8,6 @@ package main
 // everything again, as r does, and says why if the tick failed.
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -56,7 +55,7 @@ func (c *Crew) runTick() error {
 	if err := os.MkdirAll(c.path("logs"), 0o755); err != nil {
 		return err
 	}
-	log, err := os.OpenFile(c.path(tickLog), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	log, err := os.OpenFile(c.path(tickLog), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}
@@ -71,21 +70,31 @@ func (c *Crew) runTick() error {
 	tick.Stdout, tick.Stderr = log, log
 	tick.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := tick.Run(); err != nil {
-		return c.tickFailure(runStart, err)
+		return tickFailure(log, runStart, err)
 	}
 	return nil
 }
 
-// tickFailure says why the tick whose lines in tickLog start at runStart
-// failed: its last line, where crew puts "crew: <why>" as it exits, or err when
-// it wrote nothing.
-func (c *Crew) tickFailure(runStart int64, err error) error {
-	log, readErr := os.ReadFile(c.path(tickLog))
-	if readErr != nil || int64(len(log)) < runStart {
+// tickFailure says why the tick whose lines in log start at runStart failed:
+// its last line, where crew puts "crew: <why>" as it exits, or err when its last
+// line is something else, as when it was killed.
+func tickFailure(log *os.File, runStart int64, err error) error {
+	// The tick wrote through log's own offset, so that's where its lines end,
+	// whatever another tick has appended to the file since.
+	runEnd, seekErr := log.Seek(0, io.SeekCurrent)
+	if seekErr != nil || runEnd <= runStart {
 		return err
 	}
-	_, why := splitRefusal(string(log[runStart:]))
-	return errors.New(cmp.Or(strings.TrimSpace(why), err.Error()))
+	lines := make([]byte, runEnd-runStart)
+	if _, readErr := log.ReadAt(lines, runStart); readErr != nil {
+		return err
+	}
+	last := strings.TrimRight(string(lines), "\n")
+	last = last[strings.LastIndex(last, "\n")+1:]
+	if why, ok := strings.CutPrefix(last, "crew: "); ok {
+		return errors.New(why)
+	}
+	return err
 }
 
 // tickNow runs crew tick in the background, unless the tick t started last is

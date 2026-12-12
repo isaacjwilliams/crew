@@ -40,18 +40,21 @@ func TestRunTickRunsTheTimersTickOffTheScreen(t *testing.T) {
 }
 
 // A tick that fails says why in its last line, as crew does. Only the run's
-// own lines count: a tick that fails without a word gives its exit status, not
-// an earlier run's why.
+// own lines count, not an earlier run's or a later one's, and only a last line
+// of crew's: a tick that ends without one gives its exit status.
 func TestRunTickSaysWhyTheTickFailed(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	recordSteps(t)
-	stepDoes(t, `echo synced; echo "crew: crew runs on tower; this machine can only read" >&2; exit 1`)
-	if err := c.runTick(); err == nil || err.Error() != "crew runs on tower; this machine can only read" {
-		t.Errorf("a tick that failed gave %v, want its last line without crew's prefix", err)
-	}
-	stepDoes(t, "exit 3")
-	if err := c.runTick(); err == nil || err.Error() != "exit status 3" {
-		t.Errorf("a tick that failed silently gave %v, want its exit status", err)
+	why := "crew runs on tower; this machine can only read"
+	for _, tc := range []struct{ name, does, want string }{
+		{"said why", `echo synced; echo "crew: ` + why + `" >&2; exit 1`, why},
+		{"said why, then another tick wrote", `echo "crew: ` + why + `" >&2; echo "another crew tick is running" >>` + c.path(tickLog) + `; exit 1`, why},
+		{"said nothing of crew's", "echo 001-task: dispatched; exit 3", "exit status 3"},
+	} {
+		stepDoes(t, tc.does)
+		if err := c.runTick(); err == nil || err.Error() != tc.want {
+			t.Errorf("a tick that failed and %s gave %v, want %q", tc.name, err, tc.want)
+		}
 	}
 }
 
