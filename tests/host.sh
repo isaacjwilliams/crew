@@ -247,7 +247,7 @@ check "a machine that doesn't run the crew reads it" '[[ $out == *"read-only: cr
 out=$(laptop "$LH/bin/crew" log 1 "from the laptop" 2>&1)
 check "and is refused a change, told which machine runs the crew" '[[ $out == *"crew runs on tower; this machine can only read (crew host up --take moves it here)"* && $(git -C "$LH" status --porcelain) == "" ]] && ! grep -q "from the laptop" "$LH"/projects/*/tasks/001-*.md'
 # Only reads may follow t here: the view's own list of workers and look at the timer.
-changes() { grep -v "^claude agents " "$SB/laptop/claude-calls.log"; grep -v " list-timers " "$SB/laptop/systemctl-calls.log"; git -C "$LH" rev-parse @; git -C "$LH" status --porcelain; }
+changes() { grep -sv "^claude agents " "$SB/laptop/claude-calls.log"; grep -sv " list-timers " "$SB/laptop/systemctl-calls.log"; git -C "$LH" rev-parse @; git -C "$LH" status --porcelain; }
 before=$(changes)
 live_view "$SB/laptop/live.out" "$LH/bin/crew" laptop
 keys t
