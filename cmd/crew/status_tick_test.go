@@ -1,0 +1,180 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// The tick t runs is crew tick, the timer's command, for every project. What
+// it prints, warnings included, goes to the home's logs/crew-tick.log, under a
+// line naming the run, and none of it to crew's own stdout or stderr, which
+// the view's terminal shows.
+func TestTickNowRunsTheTimersTickOffTheScreen(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	steps := recordSteps(t)
+	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2`)
+	said := watchTerminal(t)
+	err := c.tickNow()
+	if out := said(); out != "" {
+		t.Errorf("the tick wrote over the view:\n%s", out)
+	}
+	if err != nil {
+		t.Errorf("a tick that succeeded gave %v", err)
+	}
+	if got := steps(); !slices.Equal(got, []string{"tick"}) {
+		t.Errorf("t ran crew %q, want the timer's crew tick, once", got)
+	}
+	log, _ := os.ReadFile(c.path(tickLog))
+	want := "crew tick, run from crew status at "
+	if lines := strings.Split(strings.TrimSpace(string(log)), "\n"); len(lines) != 3 || !strings.HasPrefix(lines[0], want) ||
+		lines[1] != "001-task: dispatched" || lines[2] != "crew: couldn't push the ledger to origin; the next tick tries again" {
+		t.Errorf("%s holds\n%s\nwant a line naming the run, then what the tick printed", tickLog, log)
+	}
+}
+
+// A tick that fails says why in its last line, as crew does. Only the run's
+// own lines count: a tick that fails without a word gives its exit status, not
+// an earlier run's why.
+func TestTickNowSaysWhyTheTickFailed(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	recordSteps(t)
+	stepDoes(t, `echo synced; echo "crew: crew runs on tower; this machine can only read" >&2; exit 1`)
+	if err := c.tickNow(); err == nil || err.Error() != "crew runs on tower; this machine can only read" {
+		t.Errorf("a tick that failed gave %v, want its last line without crew's prefix", err)
+	}
+	stepDoes(t, "exit 3")
+	if err := c.tickNow(); err == nil || err.Error() != "exit status 3" {
+		t.Errorf("a tick that failed silently gave %v, want its exit status", err)
+	}
+}
+
+// While another tick holds crew tick's lock, t starts none and says so.
+func TestTickNowStartsNoTickWhileAnotherHoldsItsLock(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	steps := recordSteps(t)
+	lock, err := flock(c.path(".crew-tick.lock"), 0, time.Sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := c.tickNow(); !errors.Is(err, errTickRunning) {
+		t.Errorf("with the lock held, tickNow gave %v, want errTickRunning", err)
+	}
+	if got := steps(); got != nil {
+		t.Errorf("with the lock held, t ran crew %q", got)
+	}
+}
+
+// readCounts counts the reads a view's feed makes, and its ticks.
+type readCounts struct {
+	pulls, workers, branches, prs, timer, builds, ticks atomic.Int32
+}
+
+// reads are the counts of the pull and the reads that r asks for.
+func (n *readCounts) reads() [5]int32 {
+	return [5]int32{n.pulls.Load(), n.workers.Load(), n.branches.Load(), n.prs.Load(), n.timer.Load()}
+}
+
+// countingView is the live view of p in statusLedger, with a feed that counts
+// what it reads and runs its tick with tick. Its clock stands still, so it
+// reads again only when asked to.
+func countingView(t *testing.T, tick func() error) (*liveStatus, *readCounts) {
+	t.Helper()
+	r := readReport(statusLedger(t), "p")
+	n := &readCounts{}
+	m := newLiveStatus(statusFeed{
+		pullLedger:   func() { n.pulls.Add(1) },
+		listWorkers:  func() *workerList { n.workers.Add(1); return nil },
+		readBranches: func() branchReads { n.branches.Add(1); return nil },
+		readPRs:      func() prReads { n.prs.Add(1); return nil },
+		readTick:     func() (tickTimer, error) { n.timer.Add(1); return tickTimer{on: true}, nil },
+		build:        func(statusReads) (statusReport, error) { n.builds.Add(1); return r, nil },
+		tick:         func() error { n.ticks.Add(1); return tick() },
+	})
+	m.now = func() time.Time { return tenOClock }
+	settle(m, m.Init())
+	return m, n
+}
+
+// While the tick t started runs, the bar says so and the other keys work. t
+// again starts no second tick, and says why.
+func TestLiveStatusSaysATickIsRunningAndKeepsTakingKeys(t *testing.T) {
+	end := make(chan error)
+	m, n := countingView(t, func() error { return <-end })
+	msgs := make(chan tea.Msg)
+	inBackground(press(m, "t"), msgs)
+	if bar := m.bar(); !strings.Contains(bar, ", tick running") {
+		t.Errorf("while the tick runs, the bar says %q", bar)
+	}
+	cursor := m.cursor
+	if press(m, "down"); m.cursor != cursor+1 {
+		t.Errorf("while the tick runs, down left the cursor on line %d", m.cursor)
+	}
+	if cmd := press(m, "t"); cmd != nil {
+		t.Error("t again, while the tick runs, gave the view something to run")
+	}
+	if want := "the tick t started is still running"; m.said != want {
+		t.Errorf("t again, while the tick runs, says %q, want %q", m.said, want)
+	}
+	end <- nil
+	settle(m, func() tea.Msg { return next(t, msgs) })
+	if ticks := n.ticks.Load(); ticks != 1 {
+		t.Errorf("t ran %d ticks, want 1", ticks)
+	}
+	if bar := m.bar(); strings.Contains(bar, "tick running") {
+		t.Errorf("once the tick has ended, the bar still says %q", bar)
+	}
+}
+
+// Once the tick ends, the view reads everything again, as r does, and builds
+// what it read, with no key pressed. A tick that succeeded adds nothing to
+// say; one that failed says why.
+func TestLiveStatusReadsEverythingAgainOnceTheTickEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		says string
+	}{
+		{"succeeded", nil, ""},
+		{"failed", errors.New("crew runs on tower; this machine can only read"), "crew tick failed: crew runs on tower; this machine can only read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, n := countingView(t, func() error { return tc.err })
+			before, builds := n.reads(), n.builds.Load()
+			settle(m, press(m, "t"))
+			if want := [5]int32{before[0] + 1, before[1] + 1, before[2] + 1, before[3] + 1, before[4] + 1}; n.reads() != want {
+				t.Errorf("after the tick, the view pulled and read %v times, want %v: each once more", n.reads(), want)
+			}
+			if n.builds.Load() <= builds {
+				t.Error("after the tick, the view built no report from what it read")
+			}
+			if m.said != tc.says {
+				t.Errorf("after a tick that %s, the view says %q, want %q", tc.name, m.said, tc.says)
+			}
+		})
+	}
+}
+
+// When another tick holds the lock, the view says so, and reads nothing
+// again: no tick ran to change anything.
+func TestLiveStatusSaysWhenAnotherTickIsRunning(t *testing.T) {
+	m, n := countingView(t, func() error { return errTickRunning })
+	before := n.reads()
+	settle(m, press(m, "t"))
+	if want := "another crew tick is running, so t started none"; m.said != want {
+		t.Errorf("with another tick running, t says %q, want %q", m.said, want)
+	}
+	if n.reads() != before {
+		t.Errorf("with another tick running, t read %v times, want %v", n.reads(), before)
+	}
+	if m.ticking {
+		t.Error("with another tick running, the view still says its own is")
+	}
+}

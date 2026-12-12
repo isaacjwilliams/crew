@@ -58,6 +58,7 @@ var bindings = []binding{
 			return ""
 		}},
 	{keys: []string{"r"}, does: "read the workers, branches, GitHub and the tick again now", act: (*liveStatus).refresh},
+	{keys: []string{"t"}, does: "run crew tick now, as the timer does", act: (*liveStatus).tickNow},
 	{keys: []string{"?"}, does: "show these keys", bar: "? keys", act: func(m *liveStatus) tea.Cmd { m.legendOpen, m.legendTop = true, 0; return nil }},
 	{keys: []string{"q", "ctrl+c"}, does: "quit", bar: "q quit", act: func(*liveStatus) tea.Cmd { return tea.Quit }},
 }

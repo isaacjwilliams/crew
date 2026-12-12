@@ -49,8 +49,8 @@ const (
 // building a report from those reads. The live view runs each in the
 // background, on its own, so one that hangs holds back none of the others. It
 // also reads crew tick's timer, for its bar, summarizes the background
-// commands that came with no description, for its strip, and opens a PR, for
-// the o key.
+// commands that came with no description, for its strip, opens a PR, for the o
+// key, and runs crew tick, for the t key.
 type statusFeed struct {
 	pullLedger   func()
 	listWorkers  func() *workerList
@@ -65,6 +65,8 @@ type statusFeed struct {
 	summarize func(ctx context.Context, command string) string
 	// openPR opens a PR in the browser, or says why it couldn't.
 	openPR func(url string) error
+	// tick runs crew tick and returns once it ends (status_tick.go).
+	tick func() error
 }
 
 // feedOf is crew status's feed for the scope it takes, one project or "" for
@@ -97,6 +99,7 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 			return buildReport(&now, c.projects(scope), o, doneToo, reads), err
 		},
 		openPR: c.browsePR,
+		tick:   c.tickNow,
 	}
 }
 
@@ -209,6 +212,8 @@ type liveStatus struct {
 	// tick is what crew tick's timer last said: nil before its first read
 	// ends, and after one that failed.
 	tick *tickTimer
+	// ticking: the tick t started is running.
+	ticking bool
 	// settingsErr is why the latest report went by the settings crew started
 	// with: the shared settings couldn't be read again.
 	settingsErr error
@@ -406,6 +411,8 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.say("couldn't show " + msg.taskID + ": " + pagerFailure(msg.pager, msg.err))
 		}
+	case tickEnded:
+		return m, m.tickEnded(msg.err)
 	case prOpened:
 		switch {
 		case errors.As(msg.err, new(timedOut)):
@@ -1089,14 +1096,17 @@ func (m *liveStatus) bar() string {
 	return cutWithEllipsis(state, max(0, m.width-lipgloss.Width(keys))) + keys
 }
 
-// tickWords is what the bar says of crew tick: how long until its timer runs
-// it, counted in whole seconds rounded up, or why there's no time to count
-// down to. Nothing before the view has read the timer, when it couldn't, or
-// while a read hangs, since what the timer last said may no longer hold. Each
-// case below wins over the ones after it.
+// tickWords is what the bar says of crew tick: that the tick t started is
+// running, or how long until its timer runs it, counted in whole seconds
+// rounded up, or why there's no time to count down to. Nothing of the timer
+// before the view has read it, when it couldn't, or while a read hangs, since
+// what the timer last said may no longer hold. Each case below wins over the
+// ones after it.
 func (m *liveStatus) tickWords() string {
 	t := m.tick
 	switch {
+	case m.ticking:
+		return "tick running"
 	case t == nil, m.readingTick.overdue(m.now()):
 		return ""
 	case !t.on:
