@@ -73,10 +73,15 @@ func (c *Crew) runTick() error {
 	return nil
 }
 
-// tickFailure says why the tick whose lines in log start at runStart failed:
-// its last line, where crew puts "crew: <why>" as it exits, or err when its last
-// line is something else, as when it was killed.
+// tickFailure says why the tick whose lines in log start at runStart failed.
+// A tick that exits with an error says why in its last line: crew's own
+// "crew: <why>", or the message of a tool it ran, such as git's. A killed
+// tick's last line is only what it printed last, so it gives err, as does a
+// tick that said nothing.
 func tickFailure(log *os.File, runStart int64, err error) error {
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || !exit.Exited() {
+		return err
+	}
 	// The tick wrote through log's own offset, so that's where its lines end,
 	// whatever another tick has appended to the file since.
 	runEnd, seekErr := log.Seek(0, io.SeekCurrent)
@@ -87,12 +92,11 @@ func tickFailure(log *os.File, runStart int64, err error) error {
 	if _, readErr := log.ReadAt(lines, runStart); readErr != nil {
 		return err
 	}
-	last := strings.TrimRight(string(lines), "\n")
-	last = last[strings.LastIndex(last, "\n")+1:]
-	if why, ok := strings.CutPrefix(last, "crew: "); ok {
-		return errors.New(why)
+	_, why := splitRefusal(string(lines))
+	if why = strings.TrimSpace(why); why == "" {
+		return err
 	}
-	return err
+	return errors.New(why)
 }
 
 // tickNow runs crew tick in the background, unless the tick t started last is

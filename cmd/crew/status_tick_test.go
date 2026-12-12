@@ -57,9 +57,10 @@ func TestRunTickRunsTheTimersTickOffTheScreen(t *testing.T) {
 	}
 }
 
-// A tick that fails says why in its last line, as crew does. Only the run's
-// own lines count, not an earlier run's or a later one's, and only a last line
-// of crew's: a tick that ends without one gives its exit status.
+// A tick that fails says why in its last line, crew's or a tool's, as git's
+// is when crew passes git's failure on. Only the run's own lines count, not an
+// earlier run's or a later one's. A tick that was killed, or said nothing,
+// gives how it ended.
 func TestRunTickSaysWhyTheTickFailed(t *testing.T) {
 	c := tickHome(t)
 	recordSteps(t)
@@ -67,7 +68,9 @@ func TestRunTickSaysWhyTheTickFailed(t *testing.T) {
 	for _, tc := range []struct{ name, does, want string }{
 		{"said why", `echo synced; echo "crew: ` + why + `" >&2; exit 1`, why},
 		{"said why, then another tick wrote", `echo "crew: ` + why + `" >&2; echo "another crew tick is running" >>` + c.path(tickLog) + `; exit 1`, why},
-		{"said nothing of crew's", "echo 001-task: dispatched; exit 3", "exit status 3"},
+		{"git said why", `echo synced; echo "fatal: a branch named 'lost/tower' already exists" >&2; exit 128`, "fatal: a branch named 'lost/tower' already exists"},
+		{"said nothing", "exit 3", "exit status 3"},
+		{"was killed", "echo 001-task: dispatched; kill -9 $PPID", "signal: killed"},
 	} {
 		stepDoes(t, tc.does)
 		if err := c.runTick(); err == nil || err.Error() != tc.want {
