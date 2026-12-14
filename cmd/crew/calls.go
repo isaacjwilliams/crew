@@ -113,13 +113,13 @@ func gitLimitOf(subcommand string) limit {
 // stopGrace is how long a stopped call has to exit after TERM, before KILL.
 var stopGrace = 5 * time.Second
 
-// String is the limit as a person reads it, with seconds rounded:
-// readTickService gives each of its calls the time left of statusReadLimit,
-// which is a whisker short of a whole second.
+// String is the limit as a person reads it, rounded: readTickService gives
+// each of its calls the time left of statusReadLimit, which is rarely a round
+// number.
 func (l limit) String() string {
 	switch d := l.after; {
 	case d < time.Second:
-		return d.String()
+		return d.Round(time.Millisecond).String()
 	case d < time.Minute:
 		return fmt.Sprintf("%ds", d.Round(time.Second)/time.Second)
 	case d < time.Hour:

@@ -23,6 +23,20 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
+// A limit reads as a person would say it: what's left of a shared limit,
+// such as statusReadLimit, reads rounded.
+func TestALimitReadsRounded(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		712345678 * time.Nanosecond: "712ms",
+		3999999 * time.Microsecond:  "4s",
+		30 * time.Minute:            "30m",
+	} {
+		if got := (limit{after: d}).String(); got != want {
+			t.Errorf("a limit of %v reads %q, want %q", d, got, want)
+		}
+	}
+}
+
 // A call past its limit is stopped with what it started: here a git commit
 // whose hook leaves a sleep behind, its parent gone, as a daemon would.
 func TestACallPastItsLimitIsStoppedWithWhatItStarted(t *testing.T) {
