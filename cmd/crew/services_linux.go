@@ -128,17 +128,19 @@ func (c *Crew) servicePath(unit string) (service, path, fix string) {
 	return service, path, "add its directory to PATH: systemctl --user edit " + service
 }
 
-// unitFile is where crew install puts the unit of the crew's named unit.
-func unitFile(unit string) string {
+// userUnits is where crew install puts the crew's units.
+func userUnits() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config/systemd/user", unit)
+	return filepath.Join(home, ".config/systemd/user")
 }
+
+func unitFile(unit string) string { return filepath.Join(userUnits(), unit) }
 
 // installServices installs the home's systemd/ units, and removes the ones it no
 // longer ships, disabling them first.
 func (in *installer) installServices() error {
 	say("Installing the crew's systemd units → ~/.config/systemd/user/")
-	dir := filepath.Join(in.home, ".config/systemd/user")
+	dir := userUnits()
 	// The units name ~/crew, the usual home. Only a home elsewhere needs its path
 	// written into them.
 	custom := in.Home != filepath.Join(in.home, "crew")
