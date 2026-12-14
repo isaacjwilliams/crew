@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -201,25 +203,89 @@ func TestLiveStatusShowsThePRUnderTmux(t *testing.T) {
 	}
 }
 
-// answeredView is the live view in a program on a terminal the test answers
-// for: it starts none of the view's jobs, and tells the test, after each
-// message it has handled, what the view says.
-type answeredView struct {
-	*liveStatus
-	said chan<- handled
+// askedToCopy is longURLView over SSH once o has asked the terminal whether it
+// can copy to the clipboard: it waits on the answer.
+func askedToCopy(t *testing.T) *liveStatus {
+	t.Helper()
+	m, _ := longURLView(t, overSSH...)
+	m.Update(press(m, "o")())
+	if m.copying == nil {
+		t.Fatal("o over SSH waits on no answer from the terminal")
+	}
+	return m
 }
 
-// handled is a message the view has handled, and what it says after it.
-type handled struct {
-	msg       tea.Msg
-	said, url string
+// What a terminal's answers to o's questions decode to: DA1 listing 52 among
+// others, and XTGETTCAP's Ms, as kitty's terminfo has it.
+var (
+	da1Lists52 = uv.PrimaryDeviceAttributesEvent{62, 4, 22, 52}
+	msHeard    = tea.CapabilityMsg{Content: "Ms=\x1b]52;%p1%s;%p2%s\x1b\\"}
+)
+
+// Over SSH, o copies the PR's URL when the terminal says it can copy to the
+// clipboard, in its DA1 or in an XTGETTCAP answer for Ms, and says it copied it.
+func TestLiveStatusCopiesThePRWhenTheTerminalSaysItCan(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer tea.Msg
+	}{
+		{"DA1 lists 52", da1Lists52},
+		{"XTGETTCAP has Ms", msHeard},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := askedToCopy(t)
+			_, cmd := m.Update(tc.answer)
+			if cmd == nil || !reflect.DeepEqual(cmd(), tea.SetClipboard(realPR)()) {
+				t.Errorf("o copies nothing, want %s", realPR)
+			}
+			if want := "can't open 020-long-url's PR in a browser over SSH. Copied its URL to your clipboard instead:"; m.said != want || m.saidURL != realPR {
+				t.Errorf("the view says %q then %q, want %q then %s", m.said, m.saidURL, want, realPR)
+			}
+		})
+	}
+}
+
+// Over SSH, o shows the PR's URL when the terminal doesn't say it can copy to
+// the clipboard: its DA1 doesn't list 52, or it doesn't answer in time. An
+// answer that comes later changes nothing.
+func TestLiveStatusShowsThePRWhenTheTerminalDoesntSay(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers func(waitingOn *prCopy) []tea.Msg
+	}{
+		{"DA1 without 52", func(*prCopy) []tea.Msg { return []tea.Msg{uv.PrimaryDeviceAttributesEvent{62, 4, 22}} }},
+		{"no answer in time", func(c *prCopy) []tea.Msg { return []tea.Msg{terminalSilent{c}} }},
+		{"DA1 with 52, too late", func(c *prCopy) []tea.Msg { return []tea.Msg{terminalSilent{c}, da1Lists52} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := askedToCopy(t)
+			for _, answer := range tc.answers(m.copying) {
+				if _, cmd := m.Update(answer); cmd != nil {
+					t.Errorf("o does something after %T, want it to copy nothing", answer)
+				}
+			}
+			if want := "can't open 020-long-url's PR in a browser over SSH. Your terminal didn't say it can copy to the clipboard, so here's its URL:"; m.said != want || m.saidURL != realPR {
+				t.Errorf("the view says %q then %q, want %q then %s", m.said, m.saidURL, want, realPR)
+			}
+		})
+	}
+}
+
+// answeredView is the live view in a program on a terminal the test answers
+// for: it starts none of the view's jobs, and tells the test once it has o's
+// PR to copy or show.
+type answeredView struct {
+	*liveStatus
+	opened chan<- struct{}
 }
 
 func (a answeredView) Init() tea.Cmd { return nil }
 
 func (a answeredView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	_, cmd := a.liveStatus.Update(msg)
-	a.said <- handled{msg, a.liveStatus.said, a.liveStatus.saidURL}
+	if _, ok := msg.(prOpened); ok {
+		close(a.opened)
+	}
 	return a, cmd
 }
 
@@ -254,107 +320,36 @@ func (s *screenOut) waitFor(t *testing.T, seqs ...string) {
 	t.Fatalf("the program never wrote each of %q:\n%q", seqs, s.String())
 }
 
-// oOverSSH is how o went over SSH: what the view said of the PR, how long
-// after the key it said it, and what the program wrote to the terminal.
-type oOverSSH struct {
-	said, url string
-	took      time.Duration
-	wrote     string
-}
-
-// pressOverSSH presses o on longURLView over SSH, in a program whose terminal
-// answers o's questions with answer, unless it's "". It quits once the
-// program has written each of seqs.
-func pressOverSSH(t *testing.T, answer string, seqs ...string) oOverSSH {
-	t.Helper()
-	m, _ := longURLView(t, overSSH...)
-	handledMsgs := make(chan handled, 100)
-	keys, typed := io.Pipe()
-	t.Cleanup(func() { keys.Close(); typed.Close() })
-	var out screenOut
-	p := tea.NewProgram(answeredView{m, handledMsgs}, tea.WithInput(keys), tea.WithOutput(&out), tea.WithWindowSize(80, 24),
-		tea.WithEnvironment([]string{"TERM=xterm-256color"}))
-	ran := make(chan error)
-	go func() { _, err := p.Run(); ran <- err }()
-
-	var o oOverSSH
-	pressed := time.Now()
-	io.WriteString(typed, "o")
-	for o.said == "" {
-		select {
-		case h := <-handledMsgs:
-			if _, ok := h.msg.(prOpened); ok && answer != "" {
-				io.WriteString(typed, answer)
-			}
-			if _, ok := h.msg.(tea.KeyPressMsg); !ok && h.said != "" {
-				o.said, o.url, o.took = h.said, h.url, time.Since(pressed)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("o said nothing")
-		}
-	}
-	go func() {
-		for range handledMsgs {
-		}
-	}()
-	out.waitFor(t, seqs...)
-	io.WriteString(typed, "q")
-	if err := <-ran; err != nil {
-		t.Fatal(err)
-	}
-	close(handledMsgs)
-	o.wrote = out.String()
-	return o
-}
-
-// What terminals answer o's questions with: DA1 listing 52 among others, and
-// listing none of it; XTGETTCAP's Ms, as kitty's terminfo has it.
-const (
-	da1With52    = "\x1b[?62;4;22;52c"
-	da1Without52 = "\x1b[?62;4;22c"
-	msAnswer     = "\x1bP1+r4d73=1b5d35323b25703125733b25703225731b5c\x1b\\" // Ms=\E]52;%p1%s;%p2%s\E\
-)
-
-// Over SSH, o copies the PR's URL with OSC 52 when the terminal says it can,
-// in its DA1 or in an XTGETTCAP answer for Ms, and says why it copied it.
+// Over SSH, in a program, o asks the terminal whether it can copy to the
+// clipboard, and copies the PR's URL with OSC 52 when the terminal's answer,
+// as it sends it, says so.
 func TestLiveStatusCopiesThePROverSSHWhenTheTerminalSaysItCan(t *testing.T) {
 	for _, tc := range []struct{ name, answer string }{
-		{"DA1 lists 52", da1With52},
-		{"XTGETTCAP has Ms", msAnswer},
+		{"DA1 lists 52", "\x1b[?62;4;22;52c"},
+		{"XTGETTCAP has Ms", "\x1bP1+r4d73=1b5d35323b25703125733b25703225731b5c\x1b\\"}, // Ms=\E]52;%p1%s;%p2%s\E\
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// The program writes the copy at a frame of its own, once
-			// the view says it copied.
-			o := pressOverSSH(t, tc.answer, ansi.SetSystemClipboard(realPR))
-			if want := "can't open 020-long-url's PR in a browser over SSH. Copied its URL to your clipboard instead:"; o.said != want || o.url != realPR {
-				t.Errorf("the view says %q then %q, want %q then %s", o.said, o.url, want, realPR)
-			}
-		})
-	}
-}
+			m, _ := longURLView(t, overSSH...)
+			opened := make(chan struct{})
+			keys, typed := io.Pipe()
+			t.Cleanup(func() { keys.Close(); typed.Close() })
+			var out screenOut
+			p := tea.NewProgram(answeredView{m, opened}, tea.WithInput(keys), tea.WithOutput(&out), tea.WithWindowSize(80, 24),
+				tea.WithEnvironment([]string{"TERM=xterm-256color"}))
+			ran := make(chan error)
+			go func() { _, err := p.Run(); ran <- err }()
 
-// Over SSH, o asks the terminal whether it can copy, and shows the URL when it
-// doesn't say it can, whether it answers or not. With no answer, the URL shows
-// within a second of the key.
-func TestLiveStatusShowsThePROverSSHWhenTheTerminalDoesntSay(t *testing.T) {
-	for _, tc := range []struct{ name, answer string }{
-		{"DA1 without 52", da1Without52},
-		{"no answer", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// It quits once the URL is on the screen, past the frame that
-			// would have copied it.
-			asked := ansi.RequestTermcap("Ms") + ansi.RequestPrimaryDeviceAttributes
-			o := pressOverSSH(t, tc.answer, asked, realPR)
-			if want := "can't open 020-long-url's PR in a browser over SSH. Your terminal didn't say it can copy to the clipboard, so here's its URL:"; o.said != want || o.url != realPR {
-				t.Errorf("the view says %q then %q, want %q then %s", o.said, o.url, want, realPR)
+			io.WriteString(typed, "o")
+			select {
+			case <-opened:
+			case <-time.After(10 * time.Second):
+				t.Fatal("o never had the PR to copy")
 			}
-			if strings.Contains(o.wrote, "\x1b]52;") {
-				t.Errorf("crew copied to the clipboard, though the terminal didn't say it can:\n%q", o.wrote)
-			}
-			t.Logf("the URL showed %s after the key", o.took.Round(time.Millisecond))
-			if o.took > time.Second {
-				t.Errorf("the URL showed %s after the key, want it within a second", o.took)
+			io.WriteString(typed, tc.answer)
+			out.waitFor(t, ansi.RequestTermcap("Ms")+ansi.RequestPrimaryDeviceAttributes, ansi.SetSystemClipboard(realPR))
+			io.WriteString(typed, "q")
+			if err := <-ran; err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
