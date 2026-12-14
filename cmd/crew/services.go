@@ -83,19 +83,33 @@ const tickRunProperties = "ActiveState,Result,ExecMainStatus,InvocationID"
 
 // tickShow is what readTickService asks systemctl show of the tick's units:
 // each unit's Id, then whether the timer is on, and how the service's last run
-// went and when it ended (tickServiceOf).
+// went and when it ended (tickServiceOf). systemctl takes one list of
+// properties for both units, so each gives them all, and tickServiceOf reads
+// from each only what it needs.
 var tickShow = []string{"show", tickServiceUnit, tickTimerUnit, "--timestamp=utc",
 	"-p", "Id,UnitFileState,ExecMainExitTimestamp," + tickRunProperties}
 
 // systemdTimestamp is the layout of a time systemctl show --timestamp=utc gives.
 const systemdTimestamp = "Mon 2006-01-02 15:04:05 UTC"
 
+// tickRun is what systemd says of crew-tick.service's last run.
+type tickRun struct {
+	// failed: the run failed, so systemd keeps the unit failed until the next.
+	failed bool
+	// invocation is the run's ID, which its lines carry in the journal.
+	invocation string
+	// ended is how it ended, and exited whether that was an exit with a status
+	// (whyTickFailed).
+	ended  error
+	exited bool
+}
+
 // tickServiceOf reads what systemctl show says of the tick's units (tickShow),
 // a block of Key=value lines for each. The timer is on when it's enabled and
 // active. The service's ActiveState is activating while a run is under way,
 // and failed from a failed run until the next starts. Each run's start clears
-// how the last one ended. run is the service's last run: s doesn't say whether
-// it failed, for the caller to say why from the journal (whyTickFailed).
+// how the last one ended. It leaves s.failed nil: when run.failed, the caller
+// reads why from the run's journal lines (whyTickFailed) and sets it.
 func tickServiceOf(show []byte) (s tickService, run tickRun, err error) {
 	units := map[string]map[string]string{}
 	for _, block := range strings.Split(string(show), "\n\n") {
@@ -126,18 +140,6 @@ func unitProperties(show string) map[string]string {
 		}
 	}
 	return p
-}
-
-// tickRun is what systemd says of crew-tick.service's last run.
-type tickRun struct {
-	// failed: the run failed, so systemd keeps the unit failed until the next.
-	failed bool
-	// invocation is the run's ID, which its lines carry in the journal.
-	invocation string
-	// ended is how it ended, and exited whether that was an exit with a status
-	// (whyTickFailed).
-	ended  error
-	exited bool
 }
 
 // tickRunOf reads the service's ActiveState, Result, ExecMainStatus and

@@ -77,9 +77,9 @@ func cmdSync(c *Crew, args []string) error {
 }
 
 // syncProject syncs one project's tasks, and reports false when it couldn't
-// fetch origin's branches, so it went by them as last fetched instead. It asks GitHub
-// and origin without the ledger lock, so a slow network holds up no other crew
-// command, and takes the lock only to record what they said.
+// fetch origin's branches, so it went by them as last fetched instead. It asks
+// GitHub and origin without the ledger lock, so a slow network holds up no
+// other crew command, and takes the lock only to record what they said.
 func (c *Crew) syncProject(p *Project, say func(string, ...any)) (fetched bool, err error) {
 	reads := readTaskPRs(p, c.tasks(p.Name))
 	if err := c.lock(); err != nil {
@@ -153,11 +153,11 @@ func syncsPR(t Task) bool {
 }
 
 // notePRs records what GitHub said of each PR, and says whether that changed
-// the ledger. The ledger may have
-// changed while crew asked: what GitHub said goes only into a task that sync
-// still asks about, and whose PR, with all crew recorded of it, is as it was
-// when crew asked. Anything else, a retarget or a newer sync's answer say, is
-// left as it is for the next sync. Call it with the lock held.
+// the ledger. The ledger may have changed while crew asked: what GitHub said
+// goes only into a task that sync still asks about, and whose PR, with all
+// crew recorded of it, is as it was when crew asked. Anything else, a retarget
+// or a newer sync's answer say, is left as it is for the next sync. Call it
+// with the lock held.
 func notePRs(reads []taskPR, say func(string, ...any)) (changed bool) {
 	for _, r := range reads {
 		t := r.task

@@ -91,8 +91,9 @@ func cmdTick(c *Crew, args []string) error {
 	}
 	// A sync that fails, on a project it can't load or fetch, holds back none of
 	// the rest: the tick goes by the ledger as sync left it. Then the tick fails
-	// with sync's last line, which names those projects, so the service that ran
-	// it shows the tick as failing (tickService).
+	// with sync's refusal, its last line, which names those projects
+	// (splitRefusal), so the service that ran it shows the tick as failing, and
+	// why (tickService).
 	syncScope := []string{"--all"}
 	if scope != "" { // sync takes --all or --project, not --project ""
 		syncScope = []string{"--project", scope}

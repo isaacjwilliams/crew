@@ -70,9 +70,11 @@ func (t tools) runAtTerminal(cmd *exec.Cmd) error {
 	return t.fake.run(cmd, limit{})
 }
 
-// seamed: a fake stands in for tool. It does for claude, gh, wt and codex and
-// for nothing else: git and the system tools are real, even in tests, but for
-// the reads of the tick's service, which go through tools.
+// seamed: a fake stands in for tool when crew looks it up (need, version). It
+// does for claude, gh, wt and codex and for nothing else: git is real, even in
+// tests. crew never looks up systemctl, journalctl or launchctl, but it runs
+// its reads of the tick's service through tools, so a test's fake answers
+// those too (fakeServices).
 func (t tools) seamed(tool string) bool {
 	return t.fake != nil && slices.Contains([]string{"claude", "gh", "wt", "codex"}, tool)
 }
