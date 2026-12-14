@@ -131,7 +131,7 @@ func statusLedger(t *testing.T) *Crew {
 	fakes := newFakes(t)
 	fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "working", Open: true}}
 	fakes.gh.Down = true
-	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "3", "GOAL_MAX_IN_FLIGHT": "2"}, tools: tools{fakes}}
+	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "3", "GOAL_MAX_IN_FLIGHT": "2"}, tools: tools{toolset: fakes}}
 	writeFile(t, c, "here\n", "host")
 	for _, p := range []string{"p", "q"} {
 		writeFile(t, c, "", "projects", p, "project.env")
@@ -158,7 +158,7 @@ func statusLedger(t *testing.T) *Crew {
 }
 
 // fakesOf is the fakes that stand in for the tools of a crew statusLedger made.
-func fakesOf(c *Crew) *fakes { return c.tools.set.(*fakes) }
+func fakesOf(c *Crew) *fakes { return c.tools.toolset.(*fakes) }
 
 // readReport is the report crew status builds for the projects in scope, after
 // asking GitHub for their PRs, listing the workers and reading the branches.

@@ -33,7 +33,7 @@ func TestToolsGiveTheFakeAGroupCallAsItsGroupWasGivenIt(t *testing.T) {
 	g := proc.Group{Name: "crew-test-fake", Dir: t.TempDir()}
 	cmd := g.Command("codex", "exec")
 	cmd.Stdin = strings.NewReader("")
-	if _, err := (tools{f}).startInGroup(cmd, g, limit{}); err != nil {
+	if _, err := (tools{toolset: f}).startInGroup(cmd, g, limit{}); err != nil {
 		t.Errorf("the fake gave %v, want its codex answer", err)
 	}
 	if want := []string{"codex exec"}; !slices.Equal(f.ran, want) {

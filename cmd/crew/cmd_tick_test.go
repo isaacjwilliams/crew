@@ -343,7 +343,7 @@ func tickAsCrew(home, limit string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	c := &Crew{Home: home, Host: "here", Settings: s, tools: tools{&fakes{gh: fakeGH{Login: "me"}}}}
+	c := &Crew{Home: home, Host: "here", Settings: s, tools: tools{toolset: &fakes{gh: fakeGH{Login: "me"}}}}
 	exit(exitCode(cmdTick(c, nil)))
 }
 

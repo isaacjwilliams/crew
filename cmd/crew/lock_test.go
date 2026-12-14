@@ -10,7 +10,7 @@ import (
 // then gives up.
 func TestTakeLockGivesUpAfterThirtySeconds(t *testing.T) {
 	fakes := newFakes(t)
-	c := &Crew{Home: t.TempDir(), tools: tools{fakes}}
+	c := &Crew{Home: t.TempDir(), tools: tools{toolset: fakes}}
 	held, err := flock(c.path(".crew.lock"), 0, time.Sleep)
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestTakeLockGivesUpAfterThirtySeconds(t *testing.T) {
 func (f testCrew) logMeanwhile(t *testing.T, task Task) (landed func()) {
 	t.Helper()
 	fakes := newFakes(t)
-	other := &Crew{Home: f.Home, Settings: f.Settings, Host: f.Host, tools: tools{fakes}}
+	other := &Crew{Home: f.Home, Settings: f.Settings, Host: f.Host, tools: tools{toolset: fakes}}
 	const line = "logged while crew waited"
 	err := cmdLog(other, []string{task.ID(), line})
 	other.unlock()

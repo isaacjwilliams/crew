@@ -16,7 +16,7 @@ import (
 // which answer each command line in memory as the tool would and only count
 // the time crew waits, so crew's own reading of what the tools print stays
 // under test. The zero value runs the real tools.
-type tools struct{ set toolset }
+type tools struct{ toolset toolset }
 
 // toolset is the ways crew runs a tool, looks one up and waits: all that
 // differs between the real tools (realTools) and a test's fakes.
@@ -41,10 +41,10 @@ type toolset interface {
 
 // use is the toolset t was given, or the real tools when it was given none.
 func (t tools) use() toolset {
-	if t.set == nil {
+	if t.toolset == nil {
 		return realTools{}
 	}
-	return t.set
+	return t.toolset
 }
 
 // run runs cmd with limit l, as exec.Cmd.Run does.
@@ -112,7 +112,7 @@ func (t tools) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, erro
 func (t tools) execClaude(cmd *exec.Cmd) error { return t.use().execClaude(cmd) }
 
 // realTools are the tools installed on this machine, run with crew's limits
-// (calls.go).
+// (calls.go). Each method does what toolset says of it.
 type realTools struct{}
 
 func (realTools) run(cmd *exec.Cmd, l limit) error { return runWithin(cmd, l) }
