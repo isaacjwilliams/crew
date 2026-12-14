@@ -1221,7 +1221,7 @@ type Stepped struct {
 }
 
 // Called: crew is about to start a call. Written and committed before the
-// process starts, so a session is on record before there is one.
+// process starts.
 type Called struct {
 	Call        string `json:"call"` // its ID; also the run file's name
 	Step        string `json:"step"` // the stepped record's ID
@@ -1378,7 +1378,7 @@ Per kind of move:
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
 
-**A fixing call that dies partway loses no finding and reviews nothing twice.** A judging step's move is made, with its records (the review, its findings, the `security_review`, the evidence that held), before the fixing step's call starts. If `AddressingReview`, `AddressingObserver`, `AddressingSecurity` or `FixingEvidence` is cut short, crashes or hits a usage limit, the findings or failed criteria are on record, and the same step's call runs again with them in its prompt and "your last call was cut short": it carries on from the branch (a commit it pushed is a "fixed in" it can see). The reviewers don't run again, and no review is recorded twice. Only a review cut short itself, before its move, starts again: its reviewers run again, as for any side call. A finding crew has recorded and an outcome not yet recorded is the normal state of a task in `AddressingReview`.
+**A fixing call that dies partway loses no finding and reviews nothing twice.** A judging step's move is made, with its records (the review, its findings, the `security_review`, the evidence that held), before the fixing step's call starts. If `AddressingReview`, `AddressingObserver`, `AddressingSecurity` or `FixingEvidence` is cut short, crashes or hits a usage limit, the findings or failed criteria are on record, and the step's call runs again as for any cut-short call above, with them in its prompt: it carries on from the branch (a commit it pushed is a "fixed in" it can see). The reviewers don't run again, and no review is recorded twice. Only a review cut short itself, before its move, starts again: its reviewers run again, as for any side call. A finding crew has recorded and an outcome not yet recorded is the normal state of a task in `AddressingReview`.
 
 A merge or abandon while a call runs: the driver, which reads the ledger while it waits, ends the call (`cut_short`) and makes the move; if the driver had died, the next one does. An abandoned task's call isn't resumed. A merge or abandon of a `Stopped` task runs no call, so it only makes the move.
 
@@ -1579,7 +1579,7 @@ Read from this machine's worker transcripts (goal leads left out) and its ledger
 | `crew doctor`'s live checks | (none today) | about ten short calls on Haiku, run at once, each sending about 20k tokens of system prompt and tools. Measured with a trivial call held to a schema on 2026-12-03 (list prices): one took 3.1 s and $0.0014 with the prompt cached; ten at once took 5 s and $0.0041; with nothing cached, $0.003 to $0.004 a call. The checks that wait on a running command take as long as it runs, so a run is expected to take 20 to 30 s |
 | total worker spend in the window | 1,599M weighted: dispatched sessions 1,435M (90%), picking up 158M (10%), restacks 5.2M (0.3%) | |
 
-So, from the rows above, the design's call boundaries cost about what it saves in deterministic work, fresh sessions after restacks (26k a task: 9M over 343 tasks) and clean restacks (11k a task: 3.76M). Against today the net is close to even, within a few percent of a task's cost either way. Against goal 002 as it stands, where workers record evidence and reviews with commands, it also saves what those commands would cost: 5% to 23% of the median task. What it buys is that crew knows where every task is, and checks each step's result before it moves on.
+So, from the rows above, the design's call boundaries cost about what it saves in deterministic work, fresh sessions after restacks (26k a task) and clean restacks (11k a task). Against today the net is close to even, within a few percent of a task's cost either way. Against goal 002 as it stands, where workers record evidence and reviews with commands, it also saves what those commands would cost: 5% to 23% of the median task. What it buys is that crew knows where every task is, and checks each step's result before it moves on.
 
 ## Open choices
 
