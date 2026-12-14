@@ -49,7 +49,7 @@ var bindings = []binding{
 			}
 			return ""
 		}},
-	{keys: []string{"o"}, does: "open the task's PR in your browser", bar: "o open PR", act: (*liveStatus).openPR,
+	{keys: []string{"o"}, does: "open the task's PR, or copy or show its URL where no browser can", bar: "o open PR", act: (*liveStatus).openPR,
 		refuses: func(l shownLine) string {
 			switch {
 			case l.task == nil:
