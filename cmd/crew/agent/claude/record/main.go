@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,17 +39,21 @@ const testdata = "cmd/crew/agent/claude/record/testdata"
 const callLimit = 3 * time.Minute
 
 func main() {
-	err := errors.New("run it from the repo's root")
-	if _, statErr := os.Stat("go.mod"); statErr == nil {
-		var todo []recordedCase
-		if todo, err = named(os.Args[1:]); err == nil {
-			err = run(todo, start)
-		}
-	}
-	if err != nil {
+	if err := mainErr(); err != nil {
 		fmt.Fprintln(os.Stderr, "record:", err)
 		os.Exit(1)
 	}
+}
+
+func mainErr() error {
+	if _, err := os.Stat("go.mod"); err != nil {
+		return errors.New("run it from the repo's root")
+	}
+	todo, err := named(os.Args[1:])
+	if err != nil {
+		return err
+	}
+	return run(todo, start)
 }
 
 // named is the cases names names, or every case when it names none.
@@ -129,7 +132,11 @@ func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
 		return err
 	}
 
-	files := map[string][]byte{}
+	type file struct {
+		name string
+		data []byte
+	}
+	var files []file
 	session := agent.NewUUID()
 	for i, c := range rc.calls {
 		spec := rc.spec(i, session, scratch)
@@ -146,7 +153,7 @@ func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
 			return err
 		}
 		n := fmt.Sprint(i + 1)
-		files[n+".json"], files[n+".stdin"], files[n+".output"] = append(recorded, '\n'), run.stdin.Bytes(), output
+		files = append(files, file{n + ".json", append(recorded, '\n')}, file{n + ".output", output}, file{n + ".stdin", run.stdin.Bytes()})
 	}
 
 	dir := filepath.Join(testdata, rc.name)
@@ -156,12 +163,13 @@ func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, files[name], 0o644); err != nil {
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
+		if err := os.WriteFile(path, f.data, 0o644); err != nil {
 			return err
 		}
-		fmt.Printf("%x  %s\n", sha1.Sum(append([]byte(fmt.Sprintf("blob %d\x00", len(files[name]))), files[name]...)), path)
+		// git's blob hash, so a run can be checked against what's committed
+		fmt.Printf("%x  %s\n", sha1.Sum(append(fmt.Appendf(nil, "blob %d\x00", len(f.data)), f.data...)), path)
 	}
 	return nil
 }
@@ -174,14 +182,14 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step) error {
 	if err != nil {
 		return err
 	}
+	// Claude Code exits 1 once an interrupted call's input closes.
+	interrupted := slices.ContainsFunc(steps, func(s step) bool { return s.do == interrupt })
 	var offset int64
-	interrupted := false
 	follow := func() error {
 		lines, next, err := claude.ReadLines(spec.Output, offset)
 		offset = next
 		for _, l := range lines {
 			if len(steps) > 0 && steps[0].when.shows(l) {
-				interrupted = interrupted || steps[0].do == interrupt
 				if err := steps[0].take(c); err != nil {
 					return err
 				}
@@ -199,7 +207,6 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step) error {
 			if followErr := follow(); followErr != nil { // what it wrote before it exited
 				return followErr
 			}
-			// Claude Code exits 1 once an interrupted call's input closes.
 			var exit *exec.ExitError
 			if interrupted && errors.As(err, &exit) && exit.ExitCode() == 1 {
 				err = nil

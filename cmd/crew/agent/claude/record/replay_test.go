@@ -253,7 +253,7 @@ func TestInterruptEndsTheTurnAbortingItsTool(t *testing.T) {
 	}
 	answered, ended := false, false
 	for _, l := range r.lines(t) {
-		if l.Type == "control_response" && l.Response.RequestID == sent.RequestID {
+		if l.Type == "control_response" && l.Response != nil && l.Response.RequestID == sent.RequestID {
 			answered = l.Response.Subtype == "success"
 		}
 		if l.Type == "result" && l.Subtype == "error_during_execution" && l.TerminalReason == "aborted_tools" {
@@ -272,7 +272,7 @@ func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 		for i, r := range recordings(t, rc) {
 			for _, l := range r.lines(t) {
 				var models []string
-				if l.Type == "assistant" {
+				if l.Type == "assistant" && l.Message != nil {
 					models = append(models, l.Message.Model)
 				}
 				for m := range l.ModelUsage {
