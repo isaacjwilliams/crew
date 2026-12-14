@@ -47,8 +47,8 @@ type limit struct {
 	grace time.Duration
 }
 
-// The limits of crew's calls to claude, gh, wt and codex, by what each does.
-// A call with no limit has the terminal, for a person to answer
+// The limits of crew's calls to claude, gh, wt, codex, rex and tmux, by what
+// each does. A call with no limit has the terminal, for a person to answer
 // (tools.runAtTerminal, tools.execClaude).
 var (
 	// claude agents, stop and rm, which ask the background-session daemon.
@@ -69,12 +69,15 @@ var (
 	// gh pr view --web, which opens a PR in the browser. It may start the
 	// browser, in the call's group.
 	browseLimit = limit{after: 30 * time.Second, stopAlone: true}
+	// rex open, which asks the Rex server to open a URL on its client's
+	// computer. Rex gives each connection 10 seconds.
+	rexOpenLimit = limit{after: 15 * time.Second}
 	// Worktrunk making or removing a worktree, with the repo's hooks.
 	wtLimit = limit{after: 15 * time.Minute}
 	// A Codex review. It's also stopped when it goes quiet (codexStallLimit).
 	codexLimit = limit{after: time.Hour}
 	// A question a tool answers from what it has: its version, whether it's
-	// signed in.
+	// signed in, a setting.
 	askLimit = limit{after: 30 * time.Second}
 )
 

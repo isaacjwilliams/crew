@@ -24,6 +24,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 )
 
 // How often the live view builds its report from the ledger and what it last
@@ -63,8 +64,9 @@ type statusFeed struct {
 	// summarize is a few words on what a command does, or "" when none can
 	// be had or ctx stops the call.
 	summarize func(ctx context.Context, command string) string
-	// openPR opens a PR in the browser, or says why it couldn't.
-	openPR func(url string) error
+	// openPR gets a PR to the computer the user is at, as far as a command
+	// can, and says how it went (status_open_pr.go).
+	openPR func(url string) prOpening
 	// tick runs crew tick and returns once it ends (status_tick.go).
 	tick func() error
 }
@@ -100,14 +102,9 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 			}
 			return buildReport(&now, c.projects(scope), o, doneToo, reads), err
 		},
-		openPR: c.browsePR,
+		openPR: c.openPR,
 		tick:   c.runTick,
 	}
-}
-
-// browsePR opens a PR in the browser with gh.
-func (c *Crew) browsePR(url string) error {
-	return runOffScreen(c.tools, exec.Command("gh", "pr", "view", url, "--web"), browseLimit)
 }
 
 // runOffScreen runs cmd with limit l and nothing it writes reaching the
@@ -241,6 +238,9 @@ type liveStatus struct {
 	// why it did nothing, or what went wrong. The next key the view takes
 	// clears it; keys pressed over the legend leave it.
 	said string
+	// copying is the PR o waits to copy or show, while the terminal says
+	// whether it can copy to the clipboard: nil when o waits on nothing.
+	copying *prCopy
 	// legendOpen is whether the legend of the view's keys covers the screen,
 	// and legendTop how many of its lines are scrolled above it.
 	legendOpen bool
@@ -295,10 +295,10 @@ type (
 		pager  string
 		err    error
 	}
-	// prOpened: the browser opened the PR at url, or err says why it couldn't.
+	// prOpened: how o went with the PR at url.
 	prOpened struct {
 		taskID, url string
-		err         error
+		prOpening
 	}
 )
 
@@ -422,15 +422,9 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickRan:
 		return m, m.afterTick(msg.err)
 	case prOpened:
-		switch {
-		case errors.As(msg.err, new(timedOut)):
-			// gh may have opened the browser before it stopped answering.
-			m.say("gh " + msg.err.Error() + " opening " + msg.taskID + "'s PR, which your browser may show: " + msg.url)
-		case msg.err != nil:
-			m.say("couldn't open " + msg.taskID + "'s PR: " + msg.err.Error())
-		default:
-			m.say("opened " + msg.taskID + "'s PR in your browser: " + msg.url)
-		}
+		return m, m.opened(msg)
+	case tea.CapabilityMsg, uv.PrimaryDeviceAttributesEvent, terminalSilent:
+		return m, m.heard(msg)
 	case tea.KeyPressMsg:
 		// What the view says lasts until the next key, but the keys pressed
 		// over the legend leave it to be read once the legend closes.
@@ -563,9 +557,9 @@ func (m *liveStatus) showTask() tea.Cmd {
 	return m.handOver(pager, func(err error) tea.Msg { return pagerEnded{id, command, err} })
 }
 
-// openPR opens the cursor's task's PR in the browser, in the background, and
-// the view says which PR it opened, or why it couldn't. press runs it only on
-// the line of a task with a PR.
+// openPR gets the cursor's task's PR to the computer the user is at, in the
+// background, and the view says how. press runs it only on the line of a task
+// with a PR.
 func (m *liveStatus) openPR() tea.Cmd {
 	l, _ := m.current()
 	id, url, open := l.task.ID(), l.task.PR(), m.feed.openPR

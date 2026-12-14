@@ -16,12 +16,13 @@ import (
 // projects.
 func everyKindOfLine(t *testing.T) []*liveStatus {
 	t.Helper()
+	atDesk(t)
 	c := actionsLedger(t)
 	r := liveReport(c, "p")
 	r.ReadOnlyOn = "laptop"
 	views := []*liveStatus{liveOn(r), liveOn(readReport(c, "p")), liveOn(statusReport{})}
 	for _, v := range views {
-		v.feed.openPR = c.browsePR
+		v.feed.openPR = c.openPR
 		openAll(v)
 	}
 	return views
@@ -88,7 +89,7 @@ func TestLiveStatusBarOffersTheKeysTheCursorsLineTakes(t *testing.T) {
 func TestLiveStatusSaysWhyALineDoesntTakeAnAction(t *testing.T) {
 	for _, m := range everyKindOfLine(t) {
 		opened := 0
-		m.feed.openPR = func(string) error { opened++; return nil }
+		m.feed.openPR = func(string) prOpening { opened++; return prOpening{} }
 		for i, l := range m.shown {
 			if l.task != nil && l.task.PR() != "" {
 				continue
