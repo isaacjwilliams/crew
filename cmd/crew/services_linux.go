@@ -41,12 +41,16 @@ func serviceEnabled(unit string) bool {
 // timer is on, how the service's last run went, and, when the timer will start
 // it, when. A failed run's why is in its own words, from its journal lines.
 // Someone waits on it, so its calls together take no longer than
-// statusReadLimit: each has the time left of it.
+// statusReadLimit: each has the time left of it, and none starts once that's
+// spent.
 func (c *Crew) readTickService() (tickService, error) {
 	by := time.Now().Add(statusReadLimit.after)
 	read := func(args ...string) ([]byte, error) {
 		l := statusReadLimit
-		l.after = time.Until(by)
+		if l.after = time.Until(by); l.after <= 0 {
+			// The zero limit would be none at all.
+			return nil, timedOut{statusReadLimit}
+		}
 		return c.tools.output(exec.Command(args[0], args[1:]...), l)
 	}
 	show, err := read(append([]string{"systemctl", "--user"}, tickShow...)...)

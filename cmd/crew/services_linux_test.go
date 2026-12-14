@@ -106,3 +106,36 @@ func TestPlainStatusAnswersWithin5sWhenSystemdDoesntAnswer(t *testing.T) {
 		}
 	}
 }
+
+// The tick's reads share statusReadLimit, so once one has spent it, the next
+// isn't started: with no time left, its limit would be none at all. Here the
+// journal of a failed run never answers, and ignores TERM, so it runs past the
+// 4 seconds before its KILL; list-timers, which would never answer either, is
+// left unread.
+func TestTheTicksReadsStartNoneOnceTheirTimeIsSpent(t *testing.T) {
+	c := statusLedger(t)
+	f := fakesOf(c)
+	f.change(func() {
+		f.hungPastTERM = true
+		f.services.service = failedTickRun("exit-code", 1)
+	})
+	f.hang("journalctl")
+	f.hang("systemctl", "--user", "list-timers")
+
+	var err error
+	read := make(chan struct{})
+	started := time.Now()
+	go func() {
+		defer close(read)
+		_, err = c.readTickService()
+	}()
+	select {
+	case <-read:
+	case <-time.After(6 * time.Second):
+		t.Fatalf("the tick's read was still running after 6s, want it done within 5s")
+	}
+	t.Logf("the read took %s", time.Since(started).Round(time.Millisecond))
+	if want := "systemctl --user list-timers: timed out after 4s"; err == nil || err.Error() != want {
+		t.Errorf("the read failed with %v, want %q", err, want)
+	}
+}
