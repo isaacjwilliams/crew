@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -208,6 +209,32 @@ func TestSyncReportsAStackedChildWhoseParentMoved(t *testing.T) {
 	}
 	if child.Get("base_sha") != parentTip || g.git("rev-parse", "agent/child") != childTip {
 		t.Errorf("the child's base_sha is %s and its tip %s, want %s and %s as they were", child.Get("base_sha"), g.git("rev-parse", "agent/child"), parentTip, childTip)
+	}
+}
+
+// A child's base_sha sync can't record fails nothing: sync warns, and the
+// next one tries again.
+func TestSyncWarnsOfABaseSHAItCantRecord(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes wherever it likes")
+	}
+	f := newTestCrew(t, "git")
+	f.task(t)
+	g := gitRepo{t, f.repo}
+	g.git("checkout", "-q", "-b", "agent/child", "origin/"+testBranch)
+	g.commit("child's work", "child.txt", "child\n")
+	child := reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: working", "base: "+testBranch, "branch: agent/child")
+	tasks := filepath.Dir(child.Path)
+	if err := os.Chmod(tasks, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(tasks, 0o755) })
+
+	if out := f.sync(t); !strings.Contains(out, "002-child: can't record base_sha: ") {
+		t.Errorf("sync said %q; want it to warn that it can't record 002-child's base_sha", out)
+	}
+	if got := child.Get("base_sha"); got != "" {
+		t.Errorf("the child's base_sha is %q, want it left unrecorded", got)
 	}
 }
 
