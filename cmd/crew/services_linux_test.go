@@ -126,14 +126,20 @@ func TestPlainStatusAnswersWithin5sWhenSystemdDoesntAnswer(t *testing.T) {
 }
 
 // Where crew install didn't install the tick's units, the tick is off on
-// purpose, so status says nothing of it, and doesn't ask systemd: a machine
-// with no user manager, whose systemctl never answers, is quiet too.
-func TestStatusSaysNothingOfATickWhoseUnitsArentInstalled(t *testing.T) {
+// purpose, and systemd isn't asked: a machine with no user manager, whose
+// systemctl never answers, is quiet too.
+func TestTheTicksUnitsArentInstalledWithoutTheTimersFile(t *testing.T) {
 	c := statusLedger(t)
-	fakesOf(c).hang("systemctl")
-	plain, live, bar := tickHealth(t, c)
-	if plain != "" || live != "" || bar != "tick disabled" {
-		t.Errorf("plain status says %q, the live view %q and the bar %q; want nothing, and the bar to say tick disabled", plain, live, bar)
+	f := fakesOf(c)
+	f.hang("systemctl")
+	calls := logCalls(t, f)
+
+	s, err := readTickServiceWithin(t, c, time.Second)
+	if err != nil || !s.uninstalled {
+		t.Errorf("the read gave uninstalled %v and the error %v, want the units uninstalled and no error", s.uninstalled, err)
+	}
+	if ran := calls.next(t); len(ran) > 0 {
+		t.Errorf("the read ran %q, want systemd left unasked", ran)
 	}
 }
 
