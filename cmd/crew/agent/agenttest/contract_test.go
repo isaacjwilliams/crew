@@ -3,8 +3,6 @@ package agenttest_test
 import (
 	"context"
 	"errors"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -12,7 +10,6 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
-	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 func TestFakeKeepsTheContract(t *testing.T) {
@@ -268,23 +265,4 @@ func (f *forgetful) Read(output string, offset int64) ([]agent.Event, int64, err
 		return nil, offset, nil
 	}
 	return f.Fake.Read(output, offset)
-}
-
-var groups struct {
-	once sync.Once
-	err  error
-	out  []byte
-}
-
-// requireGroups skips the test where proc can't make a group: on Linux, where
-// the user's systemd can't be reached.
-func requireGroups(t *testing.T) {
-	t.Helper()
-	groups.once.Do(func() {
-		probe := proc.Group{Name: "crew-agenttest-probe-" + strconv.Itoa(os.Getpid()), Dir: os.TempDir()}
-		groups.out, groups.err = probe.Command("true").CombinedOutput()
-	})
-	if groups.err != nil {
-		t.Skipf("this machine can't make a process group: %v: %s", groups.err, groups.out)
-	}
 }
