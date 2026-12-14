@@ -55,7 +55,7 @@ func listingCrew(t *testing.T, jobs []fakeJob, transcripts map[string]string) *C
 	}
 	fakes := newFakes(t)
 	fakes.claude.Jobs = jobs
-	return &Crew{Home: t.TempDir(), tools: tools{fake: fakes}}
+	return &Crew{Home: t.TempDir(), tools: tools{toolset: fakes}}
 }
 
 // listed is what claude agents lists to c, failing the test if it can't list.
@@ -94,7 +94,7 @@ func TestStopJobsGivesUpAfterTenSeconds(t *testing.T) {
 		{ID: "stops", State: "done", Status: "idle", SessionID: "stops-s", Open: true},
 		{ID: "stuck", State: "done", Status: "idle", SessionID: "stuck-s", Open: true, Stuck: true},
 	}
-	c := &Crew{Home: t.TempDir(), tools: tools{fake: fakes}}
+	c := &Crew{Home: t.TempDir(), tools: tools{toolset: fakes}}
 	if open := c.stopJobs([]string{"stops", "stuck"}); !slices.Equal(open, []string{"stuck"}) {
 		t.Errorf("stopJobs left %q open, want stuck alone", open)
 	}

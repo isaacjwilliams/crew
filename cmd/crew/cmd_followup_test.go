@@ -610,7 +610,7 @@ func seededAgents(t *testing.T, jobs []fakeJob, transcripts map[string]string) A
 	}
 	fakes := newFakes(t)
 	fakes.claude.Jobs = jobs
-	return listed(t, &Crew{Home: t.TempDir(), tools: tools{fake: fakes}})
+	return listed(t, &Crew{Home: t.TempDir(), tools: tools{toolset: fakes}})
 }
 
 // A worker isn't stalled while a background subagent it started runs, from its

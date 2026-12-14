@@ -51,7 +51,7 @@ func openingCrew(t *testing.T) *Crew {
 	t.Helper()
 	f := newFakes(t)
 	f.gh.PRs = []fakePR{{URL: realPR, State: "OPEN"}}
-	return &Crew{tools: tools{fake: f}}
+	return &Crew{tools: tools{toolset: f}}
 }
 
 // o gets the PR to the computer the user is at: gh at a desk, Rex in a Rex

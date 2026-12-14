@@ -166,7 +166,7 @@ func TestALedgerCommitTriedWhileThePushRebasesLandsAfterIt(t *testing.T) {
 		release()
 		time.Sleep(d)
 	}
-	other := &Crew{Home: f.Home, Settings: f.Settings, Host: f.Host, tools: tools{fake: fakes}}
+	other := &Crew{Home: f.Home, Settings: f.Settings, Host: f.Host, tools: tools{toolset: fakes}}
 	const line = "logged while the push rebased"
 	err := cmdLog(other, []string{task.ID(), line})
 	other.unlock()
