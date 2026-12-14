@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -442,7 +441,7 @@ func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) 
 		Group:    proc.Group{Name: name, Dir: dir},
 	}
 	if !spec.Resume {
-		spec.Session = newSession()
+		spec.Session = NewUUID()
 	}
 	call, err := a.Start(spec)
 	if err != nil {
@@ -649,14 +648,4 @@ func check(name string, run func(ctx context.Context, newAgent func() Agent, dir
 		}
 		return run(ctx, newAgent, dir)
 	}}
-}
-
-// newSession is a new session's ID: a random UUID.
-func newSession() string {
-	b := make([]byte, 16)
-	rand.Read(b)
-	b[6] = b[6]&0x0f | 0x40 // version 4
-	b[8] = b[8]&0x3f | 0x80 // the variant RFC 9562 defines
-	h := hex.EncodeToString(b)
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
