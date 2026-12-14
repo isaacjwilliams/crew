@@ -60,6 +60,25 @@ func TestACallTakesNoMessageOnceItsInputIsClosed(t *testing.T) {
 	}
 }
 
+// A call whose prompt can't be written is no call: Start closes its input and
+// waits for claude to exit, so nothing is left running.
+func TestStartWaitsForClaudeWhenThePromptCantBeWritten(t *testing.T) {
+	waited := false
+	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
+		return failingWriter{}, func() error { waited = true; return nil }, nil
+	}
+	dir := t.TempDir()
+	_, err := New(Config{Run: run}).Start(agent.Spec{Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
+	if err == nil || !waited {
+		t.Errorf("got %v, waited for claude: %v", err, waited)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (failingWriter) Close() error              { return nil }
+
 type nopCloser struct{ io.Writer }
 
 func (nopCloser) Close() error { return nil }

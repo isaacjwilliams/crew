@@ -62,7 +62,8 @@ func (a *Agent) Start(spec agent.Spec) (agent.Call, error) {
 	}
 	c := &call{stdin: stdin, wait: wait}
 	if err := c.write(userMessage{Type: "user", Message: content{Role: "user", Content: spec.Prompt}}); err != nil {
-		c.CloseInput()
+		c.CloseInput() // with no input, claude exits
+		wait()
 		return nil, err
 	}
 	return c, nil
@@ -80,10 +81,12 @@ func (a *Agent) args(spec agent.Spec) []string {
 	if spec.Role != "" {
 		args = append(args, "--agent", string(spec.Role))
 	}
-	if spec.Model == agent.Light {
-		args = append(args, "--model", lightModel)
-	} else if spec.Model != "" {
-		args = append(args, "--model", spec.Model)
+	model := spec.Model
+	if model == agent.Light {
+		model = lightModel
+	}
+	if model != "" {
+		args = append(args, "--model", model)
 	}
 	if spec.Effort != "" {
 		args = append(args, "--effort", spec.Effort)
