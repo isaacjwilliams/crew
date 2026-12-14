@@ -205,6 +205,16 @@ crew tells a terminal from a pipe by asking for its settings (`TIOCGETA` on a Ma
 
 **Pass:** in the terminal the live view opens, and its bottom bar says `tick on` (no countdown, since launchd doesn't say when a job runs next). Option-drag selects text. Piped, it prints plain text and exits. Note which key selects in Terminal.app, if you use that. On a Mac crew runs `t`'s tick itself, in a session of its own, so the closed window doesn't stop it: the first `lsof` lists a `crew` process, the second lists none, and the log has a line `crew tick, run from crew status at <the time>`, with whatever the tick printed after it.
 
+### `o` over SSH from Terminal.app
+
+Over SSH, outside tmux, `o` in the live view asks the terminal whether it can copy to the clipboard: an XTGETTCAP question for `Ms`, then DA1. crew assumes a terminal that doesn't know XTGETTCAP ignores it. bubbletea's docs warn that Terminal.app answers it wrongly, in a way that breaks a program's output.
+
+1. Open Terminal.app and SSH into a machine that runs crew, outside tmux. The Mac itself will do: turn on Remote Login (System Settings, General, Sharing) and run `ssh localhost`.
+2. Run `crew status`, move to a task with a PR, and press `o`.
+3. Press ↓, then ↑.
+
+**Pass:** no stray characters appear, and the view's lines stay where they were. Above the bar, the view says it can't open the PR in a browser over SSH, and either that it copied the URL (⌘V pastes it) or that your terminal didn't say it can copy, with the URL whole on a line of its own. The arrow keys move as before.
+
 ### The write guard on a Mac's disk
 
 crew assumes the usual APFS volume ignores case, so the guard blocks a path to the home spelled in other case, and matches `Memory.md` as `memory.md`. Its scratch directories (`/tmp`, and `$TMPDIR` under `/private/var/folders/`) are links on a Mac, which it follows. Exit 0 allows an edit and 2 blocks it. The paths needn't exist:

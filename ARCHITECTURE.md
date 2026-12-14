@@ -419,7 +419,7 @@ As of `wt` 0.78:
 
 ### The user's terminal
 
-- OSC 52 (`ESC ] 52 ; c ; <base64> BEL`) asks the terminal to put text on the user's clipboard. A terminal that takes it may say so by listing 52 in its Primary Device Attributes (DA1, `ESC [ c`), or by answering XTGETTCAP for `Ms` with the sequence; one that says neither may still take it, and `o` then shows the URL instead. Every terminal answers DA1, and answers questions in the order it got them, so an answer to `Ms` comes before DA1's or not at all. Over SSH the answers take a round trip; `o` waits half a second for them. A terminal that answers neither in time gets the URL shown, and an answer that comes later is dropped.
+- OSC 52 (`ESC ] 52 ; c ; <base64> BEL`) asks the terminal to put text on the user's clipboard. A terminal that takes it may say so by listing 52 in its Primary Device Attributes (DA1, `ESC [ c`), or by answering XTGETTCAP for `Ms` with the sequence; one that says neither may still take it, and `o` then shows the URL instead. Every terminal answers DA1, and answers questions in the order it got them, so an answer to `Ms` comes before DA1's or not at all. A terminal that doesn't know XTGETTCAP ignores it; bubbletea's docs warn that Terminal.app answers it wrongly, which would break the live view's output after `o` over SSH (a check in `MAC-CHECKS.md`). Over SSH the answers take a round trip; `o` waits half a second for them. A terminal that answers neither in time gets the URL shown, and an answer that comes later is dropped.
 - tmux passes OSC 52 on to the terminal only when its `set-clipboard` option and the terminal's terminfo allow it, and answers DA1 itself, so `o` can't tell from inside tmux whether a copy would reach the clipboard.
 
 ### systemd and launchd
