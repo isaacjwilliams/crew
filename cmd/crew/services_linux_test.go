@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -136,12 +137,11 @@ func TestStatusSaysNothingOfATickWhoseUnitsArentInstalled(t *testing.T) {
 	}
 }
 
-// The tick's reads share statusReadLimit, so once one has spent it, the next
-// isn't started: with no time left, its limit would be none at all. Here the
-// journal of a failed run never answers, and ignores TERM, so it runs past the
-// 4 seconds before its KILL; list-timers, which would never answer either, is
-// left unread.
-func TestTheTicksReadsStartNoneOnceTheirTimeIsSpent(t *testing.T) {
+// After a failed run, status says the tick is failing even when the journal
+// never answers: how the run ended says why. The journal here ignores TERM,
+// so it runs past the 4 seconds before its KILL, and a failing tick has no
+// countdown to show, so list-timers isn't asked.
+func TestAFailedRunsHealthOutlivesAJournalThatNeverAnswers(t *testing.T) {
 	c := statusLedger(t)
 	installTickTimer(t)
 	f := fakesOf(c)
@@ -150,22 +150,57 @@ func TestTheTicksReadsStartNoneOnceTheirTimeIsSpent(t *testing.T) {
 		f.services.service = failedTickRun("exit-code", 1)
 	})
 	f.hang("journalctl")
-	f.hang("systemctl", "--user", "list-timers")
+	calls := logCalls(t, f)
 
-	var err error
+	s, err := readTickServiceWithin(t, c, 6*time.Second)
+	if err != nil || s.failed == nil {
+		t.Fatalf("the read gave the failure %v and the error %v, want a failure and no error", s.failed, err)
+	}
+	if s.failed.Error() != "exit status 1" {
+		t.Errorf("the read says the run failed with %q, want how it ended: exit status 1", s.failed)
+	}
+	for _, call := range calls.next(t) {
+		if strings.Contains(call, "list-timers") {
+			t.Errorf("the read ran %q, want no countdown read for a failing tick", call)
+		}
+	}
+}
+
+// The tick's reads share statusReadLimit, so none starts once it's spent:
+// with no time left, its limit would be none at all.
+func TestTheTicksReadsStartNoneOnceTheirTimeIsSpent(t *testing.T) {
+	was := statusReadLimit
+	statusReadLimit.after = time.Nanosecond
+	t.Cleanup(func() { statusReadLimit = was })
+	c := statusLedger(t)
+	installTickTimer(t)
+	f := fakesOf(c)
+	f.hang("systemctl")
+	calls := logCalls(t, f)
+
+	_, err := readTickServiceWithin(t, c, time.Second)
+	if !errors.As(err, new(timedOut)) {
+		t.Errorf("the read failed with %v, want it to have timed out", err)
+	}
+	if ran := calls.next(t); len(ran) > 0 {
+		t.Errorf("the read ran %q, want nothing started once its time was spent", ran)
+	}
+}
+
+// readTickServiceWithin is c.readTickService(), which must answer within d.
+func readTickServiceWithin(t *testing.T, c *Crew, d time.Duration) (s tickService, err error) {
+	t.Helper()
 	read := make(chan struct{})
 	started := time.Now()
 	go func() {
 		defer close(read)
-		_, err = c.readTickService()
+		s, err = c.readTickService()
 	}()
 	select {
 	case <-read:
-	case <-time.After(6 * time.Second):
-		t.Fatalf("the tick's read was still running after 6s, want it done within 5s")
+	case <-time.After(d):
+		t.Fatalf("the tick's read was still running after %s", d)
 	}
 	t.Logf("the read took %s", time.Since(started).Round(time.Millisecond))
-	if want := "systemctl --user list-timers: timed out after 4s"; err == nil || err.Error() != want {
-		t.Errorf("the read failed with %v, want %q", err, want)
-	}
+	return s, err
 }

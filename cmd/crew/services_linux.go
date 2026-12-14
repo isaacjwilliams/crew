@@ -72,9 +72,9 @@ func (c *Crew) readTickService() (tickService, error) {
 		lines, _ := read("journalctl", "--user", "_SYSTEMD_INVOCATION_ID="+run.invocation, "--output=cat", "--no-pager")
 		s.failed = whyTickFailed(string(lines), run.ended, run.exited)
 	}
-	// Only a timer that's on and waiting has a next run to count down to:
-	// show doesn't say when, so list-timers does.
-	if s.off == "" && !s.ticking {
+	// Only a well tick, its timer on and waiting, has a next run to count down
+	// to: show doesn't say when, so list-timers does.
+	if s.off == "" && !s.ticking && s.failed == nil {
 		timers, err := read("systemctl", "--user", "list-timers", tickTimerUnit, "--output=json")
 		if err != nil {
 			return s, fmt.Errorf("systemctl --user list-timers: %w", err)
