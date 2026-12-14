@@ -205,6 +205,18 @@ crew tells a terminal from a pipe by asking for its settings (`TIOCGETA` on a Ma
 
 **Pass:** in the terminal the live view opens, and its bottom bar says `tick on` (no countdown, since launchd doesn't say when a job runs next). Option-drag selects text. Piped, it prints plain text and exits. Note which key selects in Terminal.app, if you use that. On a Mac crew runs `t`'s tick itself, in a session of its own, so the closed window doesn't stop it: the first `lsof` lists a `crew` process, the second lists none, and the log has a line `crew tick, run from crew status at <the time>`, with whatever the tick printed after it.
 
+### `crew status` says how the tick's job is doing
+
+`crew status` reads the tick's job from `launchctl list`, whose columns its man page documents. crew assumes it prints a header line, then a line for each loaded job: its PID while it runs or else `-`, its last exit status, and its label, apart by tabs. It assumes a negative status is the signal that ended the run, and that a job that isn't loaded isn't listed. This takes about 10 minutes, with the jobs on, and starts no session.
+
+1. Run `launchctl list | head -1; launchctl list | grep crew-tick`.
+2. In `~/crew/launchd/crew-tick.plist`, replace the two `<string>`s under `ProgramArguments` with three: `/bin/sh`, `-c` and `exit 3`. Then `git -C ~/crew commit -m "Check a failing tick" launchd/crew-tick.plist && ~/crew/bin/crew install`. Run `launchctl kickstart gui/$(id -u)/crew-tick`, wait a few seconds, then run `launchctl list | grep crew-tick` and `~/crew/bin/crew status --plain | grep '^tick'`.
+3. Make the third `<string>` `kill -9 $$`, commit and install as in step 2, then kickstart and read both again.
+4. Undo both, naming their commits, since crew commits to the home too: `git -C ~/crew revert --no-edit $(git -C ~/crew log -2 --format=%H -- launchd/crew-tick.plist) && ~/crew/bin/crew install`. Then `launchctl bootout gui/$(id -u)/crew-tick`, and read both again.
+5. Run `~/crew/bin/crew host up` to put the job back.
+
+**Pass:** step 1 prints `PID	Status	Label`, then `-	0	crew-tick` (a number in place of `-` while a tick runs). Step 2 prints `-	3	crew-tick`, then `tick failing: its last run failed: exit status 3`. Step 3 prints `-	-9	crew-tick`, then `tick failing: its last run failed: signal: killed`. Step 4 prints no `crew-tick` line from `launchctl list`, then `tick stopped: launchd hasn't loaded crew-tick (crew host up turns it on)`. **Fail:** anything else: status calls a working tick broken, or misses a broken one. Tell your lead what `launchctl list` printed.
+
 ### The write guard on a Mac's disk
 
 crew assumes the usual APFS volume ignores case, so the guard blocks a path to the home spelled in other case, and matches `Memory.md` as `memory.md`. Its scratch directories (`/tmp`, and `$TMPDIR` under `/private/var/folders/`) are links on a Mac, which it follows. Exit 0 allows an edit and 2 blocks it. The paths needn't exist:
