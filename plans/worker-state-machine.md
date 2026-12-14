@@ -754,8 +754,7 @@ type withPR struct{ once }
 
 func (withPR) Merged() Delivered { return Delivered{} }
 
-// The first run. Each step either judges or changes code (the rule): Observing,
-// SecurityReviewing and GatheringEvidence judge, and their fixing steps follow.
+// The first run. The steps table says what kind each step is.
 type (
 	Implementing   struct{ once }
 	Exhaling       struct{ once }
@@ -765,18 +764,18 @@ type (
 		once
 		Plan SplitPlan
 	}
-	Observing          struct{ once } // judges
+	Observing          struct{ once }
 	AddressingObserver struct{ once }
-	SecurityReviewing  struct{ once } // judges
+	SecurityReviewing  struct{ once }
 	AddressingSecurity struct{ once }
-	GatheringEvidence  struct{ once } // judges; never commits
+	GatheringEvidence  struct{ once }
 	FixingEvidence     struct{ once } // after a failed gate; a PR may be open
 	OpeningPR          struct{ once }
 )
 
 // From the PR on.
 type (
-	Reviewing struct { // judges
+	Reviewing struct {
 		withPR
 		Review int // in this pass, from 1
 	}
@@ -874,9 +873,7 @@ func (ProposingSplit) Proposed(p SplitPlan) SizeQuestion { return SizeQuestion{P
 func (SizeQuestion) Split() SplitChosen                  { return SplitChosen{} } // outside: the answer is "split as proposed"
 func (SizeQuestion) ReviewAnyway() Observing             { return Observing{} }   // outside: either other answer
 
-// A judging step has two moves, picked from its return alone: one for nothing
-// wrong, one for something wrong. A fixing step's moves rest on recorded
-// facts or on what its input asked for, never on how good the code is.
+// The rule (a step judges or changes code) says what picks these.
 func (s Observing) Found(Observed) AddressingObserver  { return AddressingObserver{} } // the return holds findings
 func (s Observing) Nothing(Observed) SecurityReviewing { return SecurityReviewing{} }  // it holds none
 func (s Observing) Skipped() SecurityReviewing         { return SecurityReviewing{} }  // PRE_PR_REVIEW is no
