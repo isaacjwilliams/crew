@@ -1,0 +1,297 @@
+// Command record makes the recordings of real Claude Code that agent/claude's
+// tests replay. Run it by hand, from the repo's root:
+//
+//	go run ./cmd/crew/agent/claude/record [case...]
+//
+// With no case named, it records every case. It's the one way crew's
+// development runs real Claude Code, and it runs only Haiku (CLAUDE.md). Each
+// case runs in a scratch directory with the role's profile from agents/ and
+// nothing else of this machine's Claude Code setup (flags), and each of its
+// calls is written to testdata/<case>/: the command line (n.json), what crew
+// wrote to stdin (n.stdin) and the call's output file (n.output), with
+// Claude Code's stderr in it as crew gets it, less what tells of the account
+// (public). It prints each file's git blob hash.
+package main
+
+import (
+	"bytes"
+	"crypto/sha1"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+)
+
+// testdata is where the recordings go, from the repo's root.
+const testdata = "cmd/crew/agent/claude/record/testdata"
+
+// callLimit is how long a call may take before the command gives up on it.
+const callLimit = 3 * time.Minute
+
+func main() {
+	if err := mainErr(); err != nil {
+		fmt.Fprintln(os.Stderr, "record:", err)
+		os.Exit(1)
+	}
+}
+
+func mainErr() error {
+	if _, err := os.Stat("go.mod"); err != nil {
+		return errors.New("run it from the repo's root")
+	}
+	todo, err := named(os.Args[1:])
+	if err != nil {
+		return err
+	}
+	return run(todo, start)
+}
+
+// named is the cases names names, or every case when it names none.
+func named(names []string) ([]recordedCase, error) {
+	if len(names) == 0 {
+		return cases, nil
+	}
+	var todo []recordedCase
+	for _, name := range names {
+		i := slices.IndexFunc(cases, func(rc recordedCase) bool { return rc.name == name })
+		if i < 0 {
+			return nil, fmt.Errorf("no case %q", name)
+		}
+		todo = append(todo, cases[i])
+	}
+	return todo, nil
+}
+
+// run records each case in todo, starting claude with startClaude. It checks
+// every case before it starts any.
+func run(todo []recordedCase, startClaude func(*exec.Cmd) error) error {
+	for _, rc := range todo {
+		if err := rc.check("."); err != nil {
+			return err
+		}
+	}
+	// Start claude as crew's tick would, not as part of the Claude Code
+	// session this may run in.
+	for _, e := range os.Environ() {
+		if name, _, _ := strings.Cut(e, "="); strings.HasPrefix(name, "CLAUDE") {
+			os.Unsetenv(name)
+		}
+	}
+	for _, rc := range todo {
+		if err := record(rc, startClaude); err != nil {
+			return fmt.Errorf("%s: %w", rc.name, err)
+		}
+	}
+	return nil
+}
+
+func start(cmd *exec.Cmd) error { return cmd.Start() }
+
+// A call is what a recording holds of one call, besides its stdin and output.
+type call struct {
+	Session string   `json:"session"`
+	Scratch string   `json:"scratch"` // the directory the case ran in
+	Args    []string `json:"args"`    // the command line, as the call's group was given it
+}
+
+// record runs rc's calls in a scratch directory and writes them to testdata.
+// It writes nothing unless every call ran to the end of its turn and nothing
+// it would write names this machine's home directory.
+func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
+	scratch, err := os.MkdirTemp("", "crew-record-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	agents := filepath.Join(scratch, "work", ".claude", "agents")
+	if err := os.MkdirAll(agents, 0o755); err != nil {
+		return err
+	}
+	if err := os.Mkdir(filepath.Join(scratch, "home"), 0o755); err != nil {
+		return err
+	}
+	profile, err := os.ReadFile(filepath.Join("agents", string(rc.role)+".md"))
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(agents, string(rc.role)+".md"), profile, 0o644); err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+
+	type file struct {
+		name string
+		data []byte
+	}
+	var files []file
+	session := agent.NewUUID()
+	for i := range rc.calls {
+		spec := rc.spec(i, session, scratch)
+		run := &capture{start: startClaude}
+		if err := steer(claude.New(claude.Config{Run: run.run, Flags: flags}), spec); err != nil {
+			return err
+		}
+		recorded, err := json.MarshalIndent(call{Session: session, Scratch: scratch, Args: run.args}, "", "  ")
+		if err != nil {
+			return err
+		}
+		output, err := os.ReadFile(spec.Output)
+		if err != nil {
+			return err
+		}
+		if output, err = public(output); err != nil {
+			return err
+		}
+		n := fmt.Sprint(i + 1)
+		files = append(files, file{n + ".json", append(recorded, '\n')}, file{n + ".output", output}, file{n + ".stdin", run.stdin.Bytes()})
+	}
+	for _, f := range files {
+		if bytes.Contains(f.data, []byte(home)) {
+			return fmt.Errorf("%s names the home directory, %s", f.name, home)
+		}
+	}
+
+	dir := filepath.Join(testdata, rc.name)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
+		if err := os.WriteFile(path, f.data, 0o644); err != nil {
+			return err
+		}
+		// git's blob hash, so a run can be checked against what's committed
+		fmt.Printf("%x  %s\n", sha1.Sum(append(fmt.Appendf(nil, "blob %d\x00", len(f.data)), f.data...)), path)
+	}
+	return nil
+}
+
+// accountFields are what Claude Code puts on a line about the account or the
+// machine, not the call: when the login expires, on each result line, and a
+// socket under /run/user/<uid>, on each init line.
+var accountFields = regexp.MustCompile(`,"(credential_expires_at|messaging_socket_path)":"(?:[^"\\]|\\.)*"`)
+
+// public is a call's output without what tells of the account or the machine
+// that made it: rate_limit_event lines, which report the account's usage, and
+// accountFields. It refuses output still naming either once they're taken
+// out, as it would if Claude Code wrote them some other way.
+func public(output []byte) ([]byte, error) {
+	var kept []byte
+	for _, line := range bytes.SplitAfter(output, []byte("\n")) {
+		var l claude.Line
+		if json.Unmarshal(line, &l) == nil && l.Type == "rate_limit_event" {
+			continue
+		}
+		kept = append(kept, accountFields.ReplaceAll(line, nil)...)
+	}
+	for _, s := range []string{"rate_limit_event", "credential_expires_at", "messaging_socket_path"} {
+		if bytes.Contains(kept, []byte(s)) {
+			return nil, fmt.Errorf("the output still names %s once it's taken out", s)
+		}
+	}
+	return kept, nil
+}
+
+// steer starts spec's call, closes its input once its turn has ended, as a
+// step of crew's would, and waits for the call to exit. A call that takes
+// longer than callLimit has its group ended.
+func steer(a *claude.Agent, spec agent.Spec) error {
+	c, err := a.Start(spec)
+	if err != nil {
+		return err
+	}
+	var offset int64
+	turnEnded := false
+	follow := func() error {
+		lines, next, err := claude.ReadLines(spec.Output, offset)
+		offset = next
+		for _, l := range lines {
+			// An empty result, with no terminal_reason, ends no turn.
+			if !turnEnded && l.Type == "result" && l.TerminalReason != "" {
+				turnEnded = true
+				if err := c.CloseInput(); err != nil {
+					return err
+				}
+			}
+		}
+		return err
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- c.Wait() }()
+	giveUp := time.After(callLimit)
+	for {
+		select {
+		case err := <-exited:
+			if followErr := follow(); followErr != nil { // what it wrote before it exited
+				return followErr
+			}
+			if err == nil && !turnEnded {
+				err = errors.New("it exited before its turn ended")
+			}
+			if err != nil {
+				return fmt.Errorf("%w; its output ends:\n%s", err, tail(spec.Output))
+			}
+			return nil
+		case <-giveUp:
+			spec.Group.End(5 * time.Second)
+			return fmt.Errorf("it took longer than %s; its output ends:\n%s", callLimit, tail(spec.Output))
+		case <-time.After(200 * time.Millisecond):
+			if err := follow(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// capture starts claude, keeping its command line and what's written to its
+// stdin.
+type capture struct {
+	start func(*exec.Cmd) error
+	args  []string
+	stdin bytes.Buffer
+}
+
+func (c *capture) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+	c.args = proc.Unwrap(cmd.Args)
+	pipe, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := c.start(cmd); err != nil {
+		return nil, nil, err
+	}
+	return tee{pipe, &c.stdin}, cmd.Wait, nil
+}
+
+// tee writes to the call's stdin, and keeps what it wrote.
+type tee struct {
+	io.WriteCloser
+	kept *bytes.Buffer
+}
+
+func (t tee) Write(b []byte) (int, error) {
+	t.kept.Write(b)
+	return t.WriteCloser.Write(b)
+}
+
+func tail(output string) string {
+	b, _ := os.ReadFile(output)
+	return string(b[max(0, len(b)-2000):])
+}
