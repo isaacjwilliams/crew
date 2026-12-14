@@ -31,9 +31,9 @@ Some of this doc binds whoever builds the goal's items, and the rest shows one w
   - **With the budget spent, `Reviewing` is skipped** and the PR tells the user which fixes no automated review read. A review beyond the limit is the user's to authorize: "it's expensive". This replaces the pass question: the PR carries the worker's diagnosis of why review didn't settle ("I always ask the lead 'Why didn't review settle?' That question should be answered before I get to the PR, and probably by the worker."). The user decides on the PR.
 - **Isaac's decisions of 2026-12-14:**
   - No matcher, no referee and no rebuttal rounds: `Reviewing` runs the configured reviewers in parallel, and crew records each report as it is. The rounds have been off in both projects since 2026-11-22 with no quality drop Isaac noticed. They're dropped for good at cutover, and `AUTO_REVIEW_REBUTTALS` goes.
-  - The review budget alone decides whether a fix for a failed gate goes to `Reviewing`, even after a pass ended clean.
+  - No new record kind, and no state of being open: a clean review only hands over, and the review budget alone decides whether a fix for a failed gate goes to `Reviewing`, even after a pass ended clean.
   - With the repo's PR conventions and no summary comment, the PR is left alone, and the fixes no review read are in the hand-over's notice ([Where the PR tells the user](#a-review-pass)).
-- **The decided moves.** The rule fixes the judging steps' moves: `Observing.Found` and `Nothing`, `SecurityReviewing.Found` and `Nothing`, `GatheringEvidence.AllHeld`, `AllHeldNoPR` and `SomeFailed`, and `Reviewing.Found` and `Clean`. The decisions of 2026-12-12 and 2026-12-14 fix `FixingEvidence.Fixed` and `FixedForReview`, `AddressingReview.ReviewAgain` and `OutOfBudget`, `FixingCI.Explained` and `Answering.Answered`. [Move methods](#move-methods) states each.
+- **The decided moves.** The rule fixes the judging steps' moves: `Observing.Found` and `Nothing`, `SecurityReviewing.Found` and `Nothing`, `GatheringEvidence.AllHeld`, `AllHeldNoPR` and `SomeFailed`, and `Reviewing.Found` and `Clean`. The decisions of 2026-12-12 and 2026-12-14 fix `FixingEvidence.Fixed` and `FixedForReview`, `AddressingReview.Clean`, `ReviewAgain` and `OutOfBudget`, `FixingCI.Explained` and `Answering.Answered`. [Move methods](#move-methods) states each.
 - **The invariants:**
   - A task has one call at a time.
   - A move is one commit.
@@ -46,7 +46,6 @@ Some of this doc binds whoever builds the goal's items, and the rest shows one w
 **A sketch.** The builder of each item may change these:
 
 - the Go code's exact types, fields and JSON tags, and how the types encode the rules (`once` and `withPR`, `BaseChecked`, the generic helpers);
-- every move the decided list above doesn't name;
 - the driver's mechanics: the socket, paths, timeouts, the lock file's contents and the reply format;
 - the `claude -p` flag lines and environment variables, which rest on the live checks;
 - the Mac's ways of finding a call's processes;
@@ -150,7 +149,7 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 
 ### A review pass
 
-**The review budget.** A pass is the reviews counted from a start: `OpeningPR.Opened`, `WithUser.ReviewAsked` or `HandingOver.RefusedNoReview`. The budget is `AUTO_REVIEWS` less the reviews run since the newest start, which crew counts from the `automated_review` and `stepped` records. No new record kind, and no state of being open: no move asks whether a pass is open, only what budget it has left ([decided](#whats-decided-and-whats-a-sketch), 2026-12-14).
+**The review budget.** A pass is the reviews counted from a start: `OpeningPR.Opened`, `WithUser.ReviewAsked` or `HandingOver.RefusedNoReview`. The budget is `AUTO_REVIEWS` less the reviews run since the newest start, which crew counts from the `automated_review` and `stepped` records. No move asks whether a pass is open, only what budget it has left ([decided](#whats-decided-and-whats-a-sketch), 2026-12-14).
 
 **A pass ends three ways.** Each ending is a move; crew posts the pass's summary as it makes it when `REVIEW_SUMMARY` is yes, and logs the pass as the Log line says today.
 
