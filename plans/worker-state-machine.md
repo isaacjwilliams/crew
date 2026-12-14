@@ -64,7 +64,7 @@ crew's own steps merge, rebase and check without judgment, and the waits neither
 
 ## The steps
 
-Every step, what kind it is, how it runs, and what crew checks of its result before it moves on. "Session" is the worker's session, `WorkerSession` ([Steps, calls and returns](#steps-calls-and-returns)): resumed, or started afresh by `sessionFor` ([How a call runs](#how-a-call-runs)). "Side" is a `SideSession`. "crew" is crew's own code, with no model. A call runs on the task's `model` unless its row names another ([Measurements](#measurements) has which models run worker requests today). A step is entered by the moves in [Move methods](#move-methods), and the list is a sketch: an item may merge or split steps when it writes their prompts, with the reason.
+Every step, what kind it is, how it runs, and what crew checks of its result before it moves on. "Session" is the worker's session, `WorkerSession` ([Steps, calls and returns](#steps-calls-and-returns)): resumed, or started afresh by `sessionFor` ([How a call runs](#how-a-call-runs)). "Side" is a `SideSession`. "crew" is crew's own code, with no model. A call runs on the task's `model` unless its row names another ([Measurements](#measurements) has which models run worker requests today). A step is entered by the moves in [Move methods](#move-methods), and the list is a sketch ([What's decided](#whats-decided-and-whats-a-sketch)).
 
 For every call, crew checks that the return decodes into its result type (a worker call's into a `Return`, with exactly one of a result and a question), that the worktree is clean, and that every commit it names is on origin. The table adds what each step's call is checked for beyond that. "On the agent's word" is what crew can't see for itself, and why.
 
@@ -154,8 +154,8 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 
 **A pass ends three ways.** Each ending is a move; crew posts the pass's summary as it makes it when `REVIEW_SUMMARY` is yes, and logs the pass as the Log line says today.
 
-1. **Clean**: `Reviewing.Clean` or `AddressingReview.Clean`. `AutomatedReview.Clean()` says whether a review is clean, from the findings' and outcomes' records: the Claude reviewer reported, and nothing was fixed at must fix or should fix.
-2. **Out of budget while still fixing**: `AddressingReview.OutOfBudget`. The call that ended the pass wrote its diagnosis, as the next passage says. The PR names the fixes no review read.
+1. **Clean**: `Reviewing.Clean` or `AddressingReview.Clean`. `AutomatedReview.Clean()`, which `AddressingReview.Clean` takes, says whether a review is clean, from the findings' and outcomes' records: the Claude reviewer reported, and nothing was fixed at must fix or should fix.
+2. **Out of budget while still fixing**: `AddressingReview.OutOfBudget`, with the diagnosis below.
 3. **Incomplete**: `Reviewing.Incomplete` or `AddressingReview.Incomplete`. A review that Claude didn't report is never clean. The PR says no complete review read the branch.
 
 A pass goes on through `AddressingReview.ReviewAgain`. The other move into `Reviewing` that follows a fix is `FixingEvidence.FixedForReview`.
@@ -176,9 +176,9 @@ A pass goes on through `AddressingReview.ReviewAgain`. The other move into `Revi
 
 **Whether the fixing steps check their base.** None of `FixingEvidence`, `AddressingReview` and `AddressingSecurity` is a `BaseChecked` step. Each follows a step that checked its base as it started, and works on the head that step read: a rebase inside it would move the head under the findings or the failed criteria it was given. The next `BaseChecked` step checks it (`Reviewing`, `GatheringEvidence`, `HandingOver` always), and a conflict found there is `Conflicted`, as for any other.
 
-**The bound on a check that keeps failing.** `GatheringEvidence` and `FixingEvidence` can send a task round and round. crew counts the `stepped` records into `FixingEvidence` since the last hand-over or answered question (three, a sketch). At the third it makes the move, then asks the lead before the call: `Asked(FixingEvidence{}, q)`, with the criteria that failed each time. The answer resumes the step with the answer in its prompt, and the count starts again. An `AddressingReview` loop is bounded by the pass's budget. A fix that goes through `FixingEvidence.FixedForReview` is reviewed before the evidence is gathered again, so a fix made after a clean pass costs one review more.
+**The bound on a check that keeps failing.** `GatheringEvidence` and `FixingEvidence` can send a task round and round. crew bounds that loop as it does refused hand-overs ([What crew checks](#what-crew-checks-of-a-result)), counting the `stepped` records into `FixingEvidence`. An `AddressingReview` loop is bounded by the pass's budget. A fix that goes through `FixingEvidence.FixedForReview` is reviewed before the evidence is gathered again, so a fix made after a clean pass costs one review more.
 
-**How a split asked for on the PR runs.** With the pass question gone, a split is the user's comment. It's an ordinary round: the comment goes to `Answering`, which has a `Split` in its return, a `SplitPlan` it proposes (the same plan `ProposingSplit` returns), and crew posts it as the reply. The user's next comment, "split as proposed", is another round, whose return says so, and crew makes the move `Answering.SplitChosen`, as for the size check's split. The pieces are proposed from the branch and its reviews, as `implementer.md`'s "Workflow: split proposal" says. No step is added, and the user's other answers ("review it anyway", "take it as it is") are a `crew review` and a comment that says nothing needs doing.
+**How a split asked for on the PR runs.** With the pass question gone, a split is the user's comment. It's an ordinary round: the comment goes to `Answering`, which has a `Split` in its return, a `SplitPlan` it proposes (the same plan `ProposingSplit` returns), and crew posts it as the reply. The user's next comment, "split as proposed", is another round, which ends in `Answering.SplitChosen`, as the size check's split ends in `SplitChosen`. The pieces are proposed from the branch and its reviews, as `implementer.md`'s "Workflow: split proposal" says. No step is added, and the user's other answers ("review it anyway", "take it as it is") are a `crew review` and a comment that says nothing needs doing.
 
 ## The call
 
@@ -308,7 +308,6 @@ A driver runs only while its task has a move to make, so an idle crew runs no pr
 - **Typing into the call.** A call has no terminal to type in. You send it a note through crew. Isaac doesn't expect to work in a worker's session himself, so crew offers no take-over ([decided](#whats-decided-and-whats-a-sketch)); `claude --resume` in the worktree still opens a session crew isn't running.
 - **SendMessage.** A lead can't reach a `-p` call with SendMessage, and no longer needs to: a note goes through `crew followup`, so crew sees every note.
 
-The live checks named L1 to L17 are listed in [Claude Code behaviour it relies on](#claude-code-behaviour-it-relies-on).
 
 ### Watching and steering a call
 
@@ -318,18 +317,18 @@ The live checks named L1 to L17 are listed in [Claude Code behaviour it relies o
 
 **Stop** (`crew stop TASK`, or `s`). The call's turn is interrupted as Ctrl-C interrupts one, so the transcript ends cleanly, and then the call ends with everything it started. The driver:
 
-1. commits the move `Stop` to `Stopped`, whose `Then` is the step the call is in;
+1. commits the move `Stop`;
 2. interrupts the turn (`Call.Interrupt`: Claude Code's interrupt request on stdin, `{"type":"control_request","request_id":"<id>","request":{"subtype":"interrupt"}}`, L14), and waits up to 10 seconds for the turn to end with `ErrInterrupted` (L14). Claude Code answers with a `control_response` holding that `request_id`, and ends the turn with an `error_during_execution` result whose `terminal_reason` is `aborted_tools`; the process stays up until stdin closes. The session's context stays as it was ([streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode));
 3. ends the call's group (`Group.End`, TERM then KILL after 10 seconds): the `claude` process, its subagents and MCP servers, and every command it left running;
 4. records `call_ended` `stopped`, with what was left for the reply, and exits.
 
 If the turn doesn't end in time, crew ends the group anyway: SIGTERM leaves the session resumable (L9). No process is held for a stopped task: one wouldn't survive a reboot, and every table would need a case for it. Nothing restarts a `Stopped` task on its own: only a release changes it. A stop that comes while crew runs a step of its own holds the task at its next call: crew makes the step's move (it takes seconds), then enters `Stopped` instead of starting the call. If the task reaches a wait first (`WithUser`, a question), there's nothing to stop, and the reply says so.
 
-**Release** (`crew release TASK [NOTE]`, or `r`). `Stopped.Released` moves back to the step, and the step's call runs again in a new call, resuming the session, with "the user stopped your last call" and the note at the top of its prompt.
+**Release** (`crew release TASK [NOTE]`, or `r`). `Stopped.Released`, with "the user stopped your last call" and the note at the top of the call's prompt.
 
 **Notes** (`crew followup TASK --note TEXT`, or `n`). `crew followup` hands the note to the driver ([decided](#whats-decided-and-whats-a-sketch)). If a call runs and its input is open, the driver sends the note into the call (`Call.Send`), and Claude Code takes it in (L13). The note counts as delivered when the call takes it in (a `Taken` event, L13), and the `followed_up` record names the call it reached. Otherwise the note waits, at the top of the step's next call's prompt, and `followed_up` says so. A task in `WithUser` takes a note as a round from the lead (`WithUser.Comments`), as `crew review` is.
 
-`crew followup --now TASK --note TEXT` (or `N`) is a stop and then a release with the note: two moves, `Stop` and `Stopped.Released`, so the step's call runs again, resuming the session, with the note on top.
+`crew followup --now TASK --note TEXT` (or `N`) is two moves: `Stop`, then `Stopped.Released` with the note.
 
 ### How commands reach the driver
 
@@ -678,7 +677,7 @@ type (
 	// the outcome of each finding.
 	ReviewAddressed struct {
 		Outcomes  []Outcome `json:"outcomes"`
-		Diagnosis string    `json:"diagnosis,omitempty"` // required of the call that follows the pass's last review, when it fixed at must fix or should fix
+		Diagnosis string    `json:"diagnosis,omitempty"` // see the review pass: when crew requires it
 	}
 	Outcome struct {
 		Finding  int    `json:"finding"`  // its number in the review, from 1
@@ -724,9 +723,9 @@ type (
 
 ### Results that crew records
 
-`GatheringEvidence`, `SecurityReviewing`, `Reviewing` and `AddressingReview` return what goal 002's records hold, and crew writes the records from the return, in the same commit as the move: [The steps](#the-steps) names the records each step's return gives, and `Answering`'s gives a `user_decided` for each of the user's decisions on findings left for them. The `outcome` record gains the author's `Verdict` and `Severity`; the `finding` keeps the reviewers' own severity, so both judgments stay on record, and every reader takes one effective severity, the outcome's when there is one and the finding's otherwise (`Finding.agreed()` becomes that rule, and `Clean()`, `crew show`'s lines, the pass summary and the statistics will all call it: today it renders the finding's own severity, and only `reviewLines` calls it), with the reviewers' own severity kept beside it, so a should fix the author lowers with evidence doesn't spend another review. The record kinds are goal 002's, with two changes below: what crew writes into the `security_review` record, and the fields of an `outcome`. What changes is who writes them. Goal 002 has the worker write them as it goes, with `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`. I looked for a reason to keep that, and none holds:
+`GatheringEvidence`, `SecurityReviewing`, `Reviewing` and `AddressingReview` return what goal 002's records hold, and crew writes the records from the return, in the same commit as the move: [The steps](#the-steps) names the records each step's return gives, and `Answering`'s gives a `user_decided` for each of the user's decisions on findings left for them. The `outcome` record gains the author's `Verdict` and `Severity`; the `finding` keeps the reviewers' own severity, so both judgments stay on record, and every reader takes one effective severity, the outcome's when there is one and the finding's otherwise (`Finding.agreed()` becomes that rule, and `Clean()`, `crew show`'s lines, the pass summary and the statistics will all call it: today it renders the finding's own severity, and only `reviewLines` calls it), with the reviewers' own severity kept beside it, so a should fix the author lowers with evidence doesn't spend another review. The record kinds are goal 002's, with the `outcome`'s new fields above and the `security_review`'s text [below](#results-that-crew-records). The bigger change is who writes them. Goal 002 has the worker write them as it goes, with `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`. I looked for a reason to keep that, and none holds:
 
-- **"A call that's stopped or cut short keeps what it recorded."** It keeps it anyway. A stopped call is released, and a cut-short one runs again, each resuming the same session, whose transcript holds what the call had done (L9, L14). The work is lost only when `sessionFor` starts the next call afresh: on another host, with another model, or cold. That's rare ([Measurements](#measurements): work lost when a call stops partway). The costly loss would be a review, whose reviewers would run again. This plan once weighed keeping a review safe with a step boundary between the review and its outcomes, and found it cost more than it saved. Isaac's rule for steps settled that the other way ([decided](#whats-decided-and-whats-a-sketch), 2026-12-12): `Reviewing` ends, and crew records the review's findings, before `AddressingReview` fixes any. A fixing call that dies partway loses no finding and reviews nothing twice (see [Stops partway](#stops-partway)), and because the reviewers are side calls, the boundary isn't the worker's.
+- **"A call that's stopped or cut short keeps what it recorded."** It keeps it anyway. A stopped call is released, and a cut-short one runs again, each resuming the same session, whose transcript holds what the call had done (L9, L14). The work is lost only when `sessionFor` starts the next call afresh: on another host, with another model, or cold. That's rare ([Measurements](#measurements): work lost when a call stops partway). The costly loss would be a review, whose reviewers would run again. This plan once judged a step boundary between a review and its outcomes not worth its cost; Isaac's rule for steps settled it the other way ([decided](#whats-decided-and-whats-a-sketch), 2026-12-12), so crew records a review's findings before any fix ([Stops partway](#stops-partway)). Because the reviewers are side calls, the boundary isn't the worker's.
 - **"Evidence builds up criterion by criterion over a long call."** crew decides from the evidence only once it's whole, at the move. Until then it's the call's work in progress, and the transcript holds it.
 - **"A finding's outcome is recorded as it's settled."** crew decides `AddressingReview`'s move from all the outcomes together, so recording each one early gains only what the first point gains. The findings themselves are on record before the first outcome.
 
@@ -736,7 +735,7 @@ What returning them gains:
 - **One refusal names everything wrong.** crew runs the checks the commands run today (each record's `check`, and `readOutcomeWords` for an outcome's words) on the whole return. If any fail, the call runs again with all of the reasons ([What crew checks](#what-crew-checks-of-a-result)).
 - **No requests spent recording.** The commands would cost a request each, or one for each step when the worker batches them ([Measurements](#measurements): recording evidence and reviews). The return holds the same text, so only the requests are saved.
 
-The crew commands a worker still runs, `crew evidence` among them, are listed under [Move methods](#move-methods).
+A worker still runs a crew command for what isn't its step's result: `crew evidence` publishes a file and prints the line the worker places in what a criterion shows; `crew react` 🚀 marks when work on a comment starts; `crew propose`, `crew decide` and `crew set` on its own proposals keep ideas and choices for later. crew decides no move from them. `crew ask` is gone, replaced by the return's question.
 
 **Evidence is gathered in one step, and never commits.** A step that moves the head (`AddressingReview`, `FixingEvidence`, `FixingCI` or `Answering`) doesn't rerun the evidence. `HandingOver.RefusedEvidence` sends the task to `GatheringEvidence`, which comes back through `AllHeldNoPR`. So a pass whose two reviews each fix something gathers the evidence once, where implementer.md has it rerun after each review. It costs one more call boundary for each hand-over whose head moved. The fix moves the head, so every criterion's check runs again.
 
@@ -902,8 +901,7 @@ func (s GatheringEvidence) AllHeldNoPR(Gathered) HandingOver { return HandingOve
 func (s GatheringEvidence) SomeFailed(Gathered) FixingEvidence { return FixingEvidence{} }
 
 // The fix moved nothing, and the return says what was done instead; or it
-// moved the head and the review budget is spent (the PR names the fixes no
-// review read).
+// moved the head and the review budget is spent.
 func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{} }
 
 // The fix moved the head and pushed it, and the review budget has room, even
@@ -1013,13 +1011,13 @@ func Stop[S Caller](s S) Stopped { return Stopped{Then: s} }
 //   withPR.Merged  → Delivered: GitHub says merged (pr_state, from crew sync)
 ```
 
-Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments), git (a parent that moved) or the driver's socket (a stop, a release). A pause makes no move at all: it ends calls, and the step stays as it was. Nor does a note. `crew followup --now` is two moves, `Stop` and `Stopped.Released`, so the step starts again with the note on top.
+Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments), git (a parent that moved) or the driver's socket (a stop, a release). A pause makes no move at all: it ends calls, and the step stays as it was. Nor does a note.
 
-No move is started by the worker or by a hook. A worker runs a crew command only for what isn't its step's result: `crew evidence` publishes a file and prints the line the worker places in what a criterion shows; `crew react` 🚀 marks when work on a comment starts; `crew propose`, `crew decide` and `crew set` on its own proposals keep ideas and choices for later. crew decides no move from them. `crew ask` is gone, replaced by the return's question.
+No move is started by the worker or by a hook, nor by the crew commands a worker still runs ([Results that crew records](#results-that-crew-records)).
 
 **A step that's turned off is still entered.** `Exhaling.Skipped`, `Observing.Skipped` and `SecurityReviewing.Skipped` make no call. The `stepped` record still shows the step was passed, which is what 081 and 083 want to count.
 
-**With `pr_mode` none there's no PR.** `GatheringEvidence.AllHeldNoPR` skips `OpeningPR` and its call, and the task waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead moves it on. Its `withPR` moves never fire, since GitHub has no PR to report on.
+**With `pr_mode` none there's no PR.** The task goes through `GatheringEvidence.AllHeldNoPR`, and waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead moves it on. Its `withPR` moves never fire, since GitHub has no PR to report on.
 
 ### What the compiler rejects
 
@@ -1058,8 +1056,8 @@ exit 1
 - **Reading a step back from its record.** A `stepped` record stores the step's name and its fields; `load` turns the name into a type with a `switch` and unmarshals the fields into it. A name it doesn't know (a newer crew wrote it, say) is refused, as records are today. Types don't survive a file.
 - **Which of a step's moves to make.** The choice rests on values, as each move's comment says ([Move methods](#move-methods)). The driver's `switch` on the result picks the method; the method fixes the target.
 - **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked` and `Stopped` come before and after the PR, so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
-- **Which call a stop holds.** A stop can come while crew runs a step of its own; it then holds the next step that makes a call. Which step that is depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`. A stop that reaches a wait first lapses.
-- **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that doesn't decode, or holds both a result and a question, is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
+- **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
+- **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
 - **The rules around dispatch:** paused, `MAX_WORKERS`, a goal's slots, dependencies and go-aheads stay where they are, in `dispatchChecks`. They decide whether `Implementing` starts at all, from values.
 - **Status changes by hand.** `crew set TASK status` stays for the lead's own statuses (draft, ready, abandoned). For a task the machine holds, it's refused with the move to use instead.
 
@@ -1200,7 +1198,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | it waits on background work (`readBackground`) | the transcript's task notifications | the newest `Background` event read from the run file (Claude Code's `background_tasks_changed`, L15), which [the end of a call](#how-a-call-runs) waits on |
 | a task the user stopped | (nothing today) | `Stopped`, with a `call_ended` `stopped`; `crew status` shows "stopped by you" |
 | quiet for `stallAfter` | the transcript | goes with the nudge. A call past its step's deadline is ended and run again once |
-| resume or fresh (`coldResume`) | `claude agents` and the transcript | `Agent.Cold`, given the time since the last `call_ended` and its `Usage.Context`: the last request's, which Claude Code's implementation reads from the last result's `usage.iterations[-1]` (L1) |
+| resume or fresh (`coldResume`) | `claude agents` and the transcript | `Agent.Cold`, given the time since the last `call_ended` and its `Usage.Context` ([How a call runs](#how-a-call-runs)) |
 | workers running, for `MAX_WORKERS` | `runningWorkers(c.agents())` | tasks with a call running, from the records ([Rules the design changes](#rules-the-design-changes)) |
 
 ## Where a task is
@@ -1252,7 +1250,7 @@ type CallEnded struct {
 What each gives:
 
 - **The step a task is in:** its newest `stepped` record. **Since when:** that record's `at`. `crew status` shows both, with the call running if there is one ("reviewing, review 2, call running 6 min") — 220's objective.
-- **Every session and call each step made:** the `called` records whose `step` is that step's `stepped` ID. A session is on record before it starts (item 13). Subagents a call runs (`/simplify`'s agents) have their transcripts under the session's `subagents` folder; the `call_ended`'s usage includes theirs, since Claude Code's `modelUsage` and `total_cost_usd` count them, though its `usage` field doesn't (L8).
+- **Every session and call each step made:** the `called` records whose `step` is that step's `stepped` ID. A session is on record before it starts (item 13). Subagents a call runs (`/simplify`'s agents) have their transcripts under the session's `subagents` folder; the `call_ended`'s usage includes theirs ([How a call runs](#how-a-call-runs)).
 - **Costs per step:** the `Usage.Dollars` of the step's `call_ended` records, added up. They come from Claude Code's `total_cost_usd` ([How a call runs](#how-a-call-runs)) — 076's objective, and what 075 compares against value.
 - **What a step yielded:** the records its work wrote (findings, outcomes, evidence), and the return kept in its `call_ended`. The exhale's and the observer's raised and taken come from `Exhaled` and `Addressed` there, after crew's checks have held them to the commits: 083's objective.
 
@@ -1335,7 +1333,7 @@ From these records alone:
 
 [The steps](#the-steps) says what crew checks of each step's result. This is what happens when a check fails.
 
-A return that fails a check isn't a move, and crew records nothing from it: not the evidence, nor the review or any of its findings. crew records `call_ended` with `refused` and the reasons, all of them at once, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." After three refused returns in a step (`called` records since its `stepped`; the counts here are a sketch), crew asks the lead instead, and the task is `Blocked` with the step as its `Then`. Each refused hand-over enters a new step and so restarts that count, so crew counts them apart: the `stepped` records out of `HandingOver` with a `Refused…` move since the last `HandedOver` or answered question. At the third, crew makes the refusal's move as usual, then asks the lead from the step it leads to, before that step's call: `Asked(GatheringEvidence{}, q)` for an evidence refusal. The answer resumes that step, with the refusal and the answer in its prompt, and starts the count again. 078 found background workers act well on a refusal ([Claude Code behaviour it relies on](#claude-code-behaviour-it-relies-on)).
+A return that fails a check isn't a move, and crew records nothing from it: not the evidence, nor the review or any of its findings. crew records `call_ended` with `refused` and the reasons, all of them at once, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." After three refused returns in a step (`called` records since its `stepped`; the counts here are a sketch), crew asks the lead instead, and the task is `Blocked` with the step as its `Then`. A loop between steps enters a new step each time round, which restarts that count, so crew counts the loop's moves apart, since the last `HandedOver` or answered question: the `stepped` records out of `HandingOver` with a `Refused…` move, and the `stepped` records into `FixingEvidence` ([A review pass](#a-review-pass)). At the third, crew makes the move as usual, then asks the lead from the step it leads to, before that step's call: `Asked(GatheringEvidence{}, q)` for an evidence refusal, `Asked(FixingEvidence{}, q)` with the criteria that failed each time. The answer resumes that step, with what went wrong and the answer in its prompt, and starts the count again. 078 found background workers act well on a refusal ([Claude Code behaviour it relies on](#claude-code-behaviour-it-relies-on)).
 
 ## Stops partway
 
@@ -1376,7 +1374,7 @@ Per kind of move:
 | Moves | Pause | Crash of the call | Crash of crew | Usage limit |
 |---|---|---|---|---|
 | a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `AddressingSecurity`, `GatheringEvidence`, `FixingEvidence`, `OpeningPR`, `AddressingReview`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the driver asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
-| a side call (`Observing`, `SecurityReviewing`, `Reviewing`, `ResolvingRestack`) | the same, but a cut-short side call simply runs again fresh: the observer is cheap, a restack's conflict starts again from origin, and a review's reviewers run again before anything is recorded ([Measurements](#measurements) has both costs) | the same | the same | the same |
+| a side call (`Observing`, `SecurityReviewing`, `Reviewing`, `ResolvingRestack`) | the same, but a cut-short side call simply runs again fresh: the observer is cheap, a restack's conflict starts again from origin, and a review's reviewers run again before anything is recorded ([Measurements](#measurements): the casual observer, and work lost when a call stops partway) | the same | the same | the same |
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
 
@@ -1418,7 +1416,7 @@ One release cuts over ([decided](#whats-decided-and-whats-a-sketch)). The driver
 
 **What Isaac's four decisions of 2026-12-02 change here.** Not the plan's shape: the same items in the same order, one cutover, one migration. Item 3 splits in three, because the agent connection, the process groups and Claude Code's implementation each stand on their own and together pass `MAX_PR_LINES`; the record kinds move to item 4, beside the types they store. Item 8 shrinks by about 300 lines with no take-over, kill or held call. Item 12 is new. In all, the goal grows from about 9,200 lines in 14 PRs to about 10,800 in 17, 17% more. Most of the growth is the interface's own weight: its contract, its fake and the mapping between crew's types and Claude Code's.
 
-Having crew record the results (Isaac's decision of the same day) adds about 350 lines to 6b and 7a, and item 10b, which deletes the six commands goal 002 gave workers for recording: about 1,900 lines, all deletion. So the goal writes about 11,150 lines and deletes 1,900, in 18 PRs.
+Having crew record the results (Isaac's decision of the same day) adds about 350 lines to 6b and 7a, and item 10b, which deletes the six commands goal 002 gave workers for recording. So the goal writes about 11,150 lines and deletes 1,900, in 18 PRs.
 
 Each item adds the moves it makes, with their rows in the moves' table test, so no type waits unused for a later PR. Each item's docs for what it adds go in its own PR, as CLAUDE.md asks; 9b sweeps what the cutover changes.
 
@@ -1431,7 +1429,7 @@ Each item adds the moves it makes, with their rows in the moves' table test, so 
 | R2, the cutover | 9a, 9b, 10a, 10b, and any of 3a to 8 not yet released | M1 |
 | any release after | 11, and 12 if it comes later | none |
 
-No release comes between 9a and 10b, and R2 has one migration. Before R2 is tagged, its version bump's worker runs R2's `crew migrate` twice on a copy of `~/crew`: the second run finds nothing to do (project memory).
+No release comes between 9a and 10b, and R2 has one migration. Before R2 is tagged, its version bump's worker runs R2's `crew migrate` twice on a copy of `~/crew`, as project memory asks, and the second run must find nothing to do ([What M1 does](#the-upgrade)).
 
 ### The upgrade
 
@@ -1454,7 +1452,7 @@ R2 is the one upgrade that changes how a task in flight runs. Isaac plans it, an
 | working, PR open, before the first hand-over | `handing-over` | crew's hand-over checks send it to the step it's missing (`GatheringEvidence` or `Reviewing`), or hand it over |
 | needs-input | `blocked`, on its open question. Its `Then` is the step a working row gives it before its first hand-over, or its round's step after | the answer resumes that step |
 
-M1 writes no `called` or `call_ended` for a task's old `--bg` session, so the task's next call starts a fresh one, with the picking-up prompt, from its task file and its branch. For a session that wasn't cold, that costs a fresh pick-up ([Measurements](#measurements): fresh sessions after a restack). Resuming it instead would charge the call the spend Claude Code restores with it (L3's reported a `total_cost_usd` of $0.0146, $0.0043 of it saved under `--bg`), and would keep its old system prompt, the whole of today's `implementer.md`.
+M1 writes no `called` or `call_ended` for a task's old `--bg` session, so the task's next call starts a fresh one, with the picking-up prompt, from its task file and its branch. For a session that wasn't cold, that costs one fresh pick-up, which [Measurements](#measurements) prices under fresh sessions after a restack. Resuming it instead would charge the call the spend Claude Code restores with it (L3), and would keep its old system prompt, the whole of today's `implementer.md`.
 
 A restack session cut short by the pause needs nothing: `restackReason` is worked out from git, so the driver restacks again. Goal leads keep `--bg` and carry on as they are.
 
@@ -1542,9 +1540,9 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 | a process a tick started outlives the tick | checked: Assumptions, "systemd and launchd" |
 | L1: a `result` line gives `structured_output`, `session_id`, `is_error`, `subtype`, `num_turns`, `usage` and `total_cost_usd`; is `usage` the last request's or the run's total? | holds. It also gives `modelUsage`, `result_index` and `terminal_reason`. `usage` is the last turn's main thread; `modelUsage` and `total_cost_usd` run over the whole session, resumes included |
 | L2: `--json-schema` holds the final result to the schema; what comes back when the agent can't meet it? | holds in part. A `$schema` of draft 2020-12 or 2019-09 is refused before the call starts; none, or draft-07, works. A schema the agent can't meet gives `subtype: success`, `is_error: false` and `structured_output: null` |
-| L3: `claude -p --resume <id>` continues that session in place (no fork), keeps its agent and system prompt, and works on a session started with `--bg` | holds, `--bg` included, once its job is stopped: while it runs, the resume is refused, not forked. The agent is kept even without `--agent`. `--settings` isn't kept, so every call passes them |
+| L3: `claude -p --resume <id>` continues that session in place (no fork), keeps its agent and system prompt, and works on a session started with `--bg` | holds, `--bg` included, once its job is stopped: while it runs, the resume is refused, not forked. The agent is kept even without `--agent`. `--settings` isn't kept, so every call passes them. The resume reported a `total_cost_usd` of $0.0146, $0.0043 of it saved under `--bg` |
 | L4: `--session-id <uuid>` starts a fresh session with that ID | holds. An ID already in use is refused before any model call: `Session ID … is already in use` |
-| L5: a `-p` call exits only once its subagents and background commands are done | holds: a real call stayed up 41 s past its closed stdin and took a turn as each task finished. The docs ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)) say: once the turn ends and stdin closes, `-p` waits for background commands the main conversation started until each exits or hits its time limit, for background subagents and workflows until each finishes or a 10-minute idle cap passes (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`; crew sets it to the step's deadline), and for Monitor watches; background work that starts another turn ends with that turn's result. Two gaps the docs name: a subagent's command that went to the background at its timeout can let `-p` exit first, and `-p` doesn't wait for MCP servers' background work |
+| L5: a `-p` call exits only once its subagents and background commands are done | holds: a real call stayed up 41 s past its closed stdin and took a turn as each task finished. The docs ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)) say: once the turn ends and stdin closes, `-p` waits for background commands the main conversation started until each exits or hits its time limit, for background subagents and workflows until each finishes or a 10-minute idle cap passes (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), and for Monitor watches; background work that starts another turn ends with that turn's result. Two gaps the docs name: a subagent's command that went to the background at its timeout can let `-p` exit first, and `-p` doesn't wait for MCP servers' background work |
 | L6: whether `claude agents` lists `-p` sessions | not needed: `crew attach` takes agent view's place for workers, and agent view refuses `--bg` with `-p` |
 | L7: PostToolUse hooks fire in `-p` (`crew commit --hook`) | to check live |
 | L8: skills (`/pr-review`, `/simplify`, `/security-review`) run in `-p`; do `-p`'s `usage` and `total_cost_usd` include subagents? | skills: to check live. Usage: `usage` doesn't include subagents; `total_cost_usd` and `modelUsage` do |
@@ -1585,6 +1583,6 @@ So, from the rows above, the design's call boundaries cost about what it saves i
 
 ## Open choices
 
-Isaac settled eight on 2026-12-02, and they're in [What's decided](#whats-decided-and-whats-a-sketch). One is left:
+Isaac settled eight on 2026-12-02; [What's decided](#whats-decided-and-whats-a-sketch) holds them among his decisions of that day. One is left:
 
 1. **Rounds of mixed kinds.** The design takes one kind of round at a time, each ending in a hand-over, so a task with a conflict and comments goes to `WithUser` and straight out again. 078's brief counted 1 round in 127 that mixed kinds, so I'd keep it simple.
