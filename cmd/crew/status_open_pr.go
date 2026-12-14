@@ -24,21 +24,22 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// prOpener is what opened a PR for o: gh, in a browser on this machine; Rex,
+// prOpener is what o opened a PR with: gh, in a browser on this machine; Rex,
 // on the computer its client runs on; or nothing, over SSH, where crew starts
-// no browser.
+// no browser and the view copies or shows the URL.
 type prOpener int
 
 const (
 	openedByGh prOpener = iota
 	openedByRex
-	openedByNothing
+	notOpened
 )
 
 // prOpening is how the feed's openPR went: what it opened the PR with, and
 // why that couldn't, if it couldn't. underTmux says the view runs in tmux,
 // which passes a copy to the clipboard on to the user's terminal only when it's
-// set to, so the view can't tell whether a copy would reach it.
+// set to, so the view can't tell whether a copy would reach it. It's set only
+// where the view may copy: when gh didn't open the PR.
 type prOpening struct {
 	by        prOpener
 	err       error
@@ -51,13 +52,16 @@ type prOpening struct {
 // shows the URL.
 func (c *Crew) openPR(url string) prOpening {
 	inRex, underTmux := os.Getenv("REX_BLOCK") != "", os.Getenv("TMUX") != ""
-	if !inRex && !c.overSSH(underTmux) || c.browserChosen() {
+	// At a desk gh opens the PR as it always has, with no question asked of
+	// gh's settings first.
+	atDesk := !inRex && !c.overSSH(underTmux)
+	if atDesk || c.browserChosen() {
 		return prOpening{by: openedByGh, err: c.browsePR(url)}
 	}
 	if inRex {
 		return prOpening{by: openedByRex, err: c.rexOpen(url), underTmux: underTmux}
 	}
-	return prOpening{by: openedByNothing, underTmux: underTmux}
+	return prOpening{by: notOpened, underTmux: underTmux}
 }
 
 // overSSH: the view runs in a shell OpenSSH started, or in a tmux session last
@@ -124,6 +128,7 @@ func (m *liveStatus) opened(msg prOpened) tea.Cmd {
 		m.say("opened " + id + "'s PR through Rex: " + url)
 		return nil
 	}
+	// Nothing opened the PR: the view runs over SSH, or Rex failed.
 	cantOpen := "can't open " + id + "'s PR in a browser over SSH"
 	if msg.err != nil {
 		// rex says why on its first line, after "Error: ", and then the detail.
@@ -164,21 +169,24 @@ func (m *liveStatus) askToCopy(c *prCopy) tea.Cmd {
 }
 
 // heard handles the terminal's answers to askToCopy: an XTGETTCAP answer for
-// Ms, DA1, or none in time.
+// Ms, DA1, or none in time. The first that settles it copies or shows the URL;
+// m.copying is nil from then on, so the rest change nothing.
 func (m *liveStatus) heard(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.CapabilityMsg:
 		if name, _, _ := strings.Cut(msg.Content, "="); name == "Ms" {
 			return m.answered(true)
 		}
+		// Another capability: DA1 still follows.
 	case uv.PrimaryDeviceAttributesEvent:
 		return m.answered(slices.Contains(msg, 52))
 	case terminalSilent:
 		if msg.copy == m.copying {
 			return m.answered(false)
 		}
+		// The wait for an earlier o, whose question is settled.
 	}
-	return nil // DA1 follows, or o's question was settled already
+	return nil
 }
 
 // answered copies the URL o waits on to the clipboard when the terminal can

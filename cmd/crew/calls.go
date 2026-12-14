@@ -70,7 +70,7 @@ var (
 	// browser, in the call's group.
 	browseLimit = limit{after: 30 * time.Second, stopAlone: true}
 	// rex open, which asks the Rex server to open a URL on its client's
-	// computer. Rex gives each connection 10 seconds.
+	// computer: 5 seconds more than the 10 Rex gives each connection.
 	rexOpenLimit = limit{after: 15 * time.Second}
 	// Worktrunk making or removing a worktree, with the repo's hooks.
 	wtLimit = limit{after: 15 * time.Minute}
