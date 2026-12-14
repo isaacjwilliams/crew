@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -456,47 +458,25 @@ func TestTickTellsTheLeadOfARoundPastTheLimit(t *testing.T) {
 	}
 }
 
-// A tick fails when sync couldn't sync a whole project, which it can't load or
-// fetch, once it has done the rest, with sync's last line as its own. One task
-// whose merge sync can't record, one PR it can't read, or one task's step that
-// fails, fails nothing. The tick's last line is what crew status shows of a
-// failing tick (tickService).
-func TestTickFailsOnlyWhenAWholeProjectCantBeSynced(t *testing.T) {
+// A tick fails when its sync does, and only then: one task's step that fails,
+// a cleanup say, fails nothing. Which projects sync fails on is sync's to say
+// (TestSyncStopsAFetchThatNeverAnswers, and crew-e2e.sh's tick beside a
+// project with no clone).
+func TestTickFailsOnlyWhenItsSyncDoes(t *testing.T) {
 	cases := []struct {
 		name  string
 		setUp func(t *testing.T, f testCrew)
-		fails string
 	}{
-		{"one PR it reads", func(t *testing.T, f testCrew) {
+		{"its sync reads the one PR", func(t *testing.T, f testCrew) {
 			f.task(t, "status: pr-open", "pr: "+testPR)
 			f.fakes.gh.PRs = []fakePR{prOpen()}
-		}, ""},
-		{"a project it can't load", func(t *testing.T, f testCrew) {
-			writeFile(t, f.Crew, "REPO="+filepath.Join(t.TempDir(), "gone")+"\n", "projects", "p", "project.env")
-		}, "couldn't sync p: no clone of p on this machine (crew host up makes one, or run 'crew project add' in your clone of it)"},
-		{"a project it can't fetch", func(t *testing.T, f testCrew) {
-			f.task(t, "status: pr-open", "pr: "+testPR)
-			f.fakes.gh.PRs = []fakePR{prOpen()}
-			runIn(t, f.repo, "git", "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
-		}, "couldn't sync p: git fetch failed"},
-		{"one task whose merge it can't record", func(t *testing.T, f testCrew) {
-			task := f.task(t, "status: pr-open", "pr: "+testPR)
-			merged := prOpen()
-			merged.State = "MERGED"
-			f.fakes.gh.PRs = []fakePR{merged}
-			if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
-				t.Fatal(err)
-			}
-		}, ""},
-		{"one PR it can't read", func(t *testing.T, f testCrew) {
-			f.task(t, "status: pr-open", "pr: "+testPR)
-		}, ""},
-		{"one task whose cleanup fails", func(t *testing.T, f testCrew) {
+		}},
+		{"one task's cleanup fails", func(t *testing.T, f testCrew) {
 			f.task(t, "status: merged", "pr: "+testPR)
 			if err := os.WriteFile(filepath.Join(f.worktree(), "wip.txt"), []byte("work in progress\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-		}, ""},
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -505,12 +485,32 @@ func TestTickFailsOnlyWhenAWholeProjectCantBeSynced(t *testing.T) {
 			tc.setUp(t, f)
 			failed, err := f.tickEnded(t)
 			t.Logf("the steps that failed:\n%s", failed)
-			if tc.fails == "" && err != nil {
+			if err != nil {
 				t.Errorf("tick = %v, want it to succeed", err)
 			}
-			if tc.fails != "" && (err == nil || err.Error() != tc.fails) {
-				t.Errorf("tick = %v, want %q", err, tc.fails)
-			}
 		})
+	}
+}
+
+// A tick whose sync fails holds back none of its other work: when sync can't
+// fetch a project for its task in flight, the tick still cleans up the
+// project's merged task, then fails with sync's last line, which the
+// service's journal keeps as why (tickService).
+func TestTickDoesItsOtherWorkBeforeItFailsWithSyncsLastLine(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.workers("done", false)
+	f.task(t, "status: pr-open", "pr: "+testPR)
+	merged := filepath.Join(f.work, "p", "002-merged")
+	runIn(t, f.repo, "git", "worktree", "add", "-q", "-b", "agent/merged", merged)
+	reportTask(t, f.Crew, "p", "002-merged", false, "project: p", "status: merged", "base: main",
+		"branch: agent/merged", "worktree: "+merged, "worker_job: w1", "pr: "+testPR)
+	runIn(t, f.repo, "git", "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+	failed, err := f.tickEnded(t)
+	t.Logf("the steps that failed:\n%s", failed)
+	if want := "couldn't sync p: git fetch failed"; err == nil || err.Error() != want {
+		t.Errorf("tick = %v, want %q", err, want)
+	}
+	if _, err := os.Stat(merged); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the merged task's worktree is still there (%v), want the tick to have cleaned it up", err)
 	}
 }
