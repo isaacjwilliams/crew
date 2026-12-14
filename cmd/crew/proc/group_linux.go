@@ -16,9 +16,9 @@ import (
 // Command runs name in the group's scope, working in Dir. systemd-run makes
 // the scope and then becomes name, so the command's pid and pipes are name's
 // own, and it passes args on as they are, with no $ expanded: that takes
-// systemd 254 or later, which knows --expand-environment. systemd-run needs
-// XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS from the environment, to reach
-// the user's systemd. The scope goes once its last process exits.
+// systemd 254 or later, which knows --expand-environment. It reaches the
+// user's systemd as systemctl does (userSystemd). The scope goes once its last
+// process exits.
 //
 // When systemd-run can't make the scope (the user's systemd is out of reach,
 // or a scope of that name is still there), the command still starts, but
@@ -27,6 +27,7 @@ func (g Group) Command(name string, args ...string) *exec.Cmd {
 	flags := []string{"--user", "--scope", "--unit", g.unit(), "--collect", "--quiet", "--expand-environment=no", "--", name}
 	cmd := exec.Command("systemd-run", append(flags, args...)...)
 	cmd.Dir = g.Dir
+	cmd.Env = userSystemd()
 	return cmd
 }
 
@@ -52,12 +53,25 @@ func (g Group) members() func() ([]int, error) {
 func (g Group) controlGroup() (string, error) {
 	var stderr bytes.Buffer
 	cmd := exec.Command("systemctl", "--user", "show", "--property", "ControlGroup", "--value", g.unit())
+	cmd.Env = userSystemd()
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("%s: %w: %s", strings.Join(cmd.Args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// userSystemd is this process's environment, with what systemd-run and
+// systemctl need to reach the user's systemd when it lacks both of the ways
+// they look for it, XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS, as it may
+// under cron or a service: XDG_RUNTIME_DIR as a login sets it, /run/user/<uid>.
+func userSystemd() []string {
+	env := os.Environ()
+	if os.Getenv("XDG_RUNTIME_DIR") == "" && os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+		env = append(env, fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", os.Getuid()))
+	}
+	return env
 }
 
 // unit is systemd's name for the group's scope.

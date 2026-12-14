@@ -1,7 +1,10 @@
 package proc
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -10,9 +13,15 @@ import (
 // reached, as on a CI runner with no user session, or is older than 254, which
 // Command needs for --expand-environment. It runs systemd-run itself rather
 // than Command, so a broken Command fails the tests instead of skipping them.
+// Where a login would have said where the user's systemd is and nothing has,
+// it looks where a login puts it.
 func requireGroups(t *testing.T) {
 	t.Helper()
-	if out, err := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--", "true").CombinedOutput(); err != nil {
+	probe := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--", "true")
+	if os.Getenv("XDG_RUNTIME_DIR") == "" && os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+		probe.Env = append(os.Environ(), fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", os.Getuid()))
+	}
+	if out, err := probe.CombinedOutput(); err != nil {
 		t.Skipf("the user's systemd can't be reached, or is older than 254: %v: %s", err, out)
 	}
 }
@@ -24,6 +33,37 @@ func withTerminal(name string, args ...string) *exec.Cmd {
 		words = append(words, quote(arg))
 	}
 	return exec.Command("script", "-qfec", strings.Join(words, " "), "/dev/null")
+}
+
+// A group gives systemd-run and systemctl XDG_RUNTIME_DIR where a login puts
+// it only when crew's environment has neither of the ways they find the
+// user's systemd by. With either, it leaves the environment as it is.
+func TestUserSystemdGivesARuntimeDirOnlyWithNoWayToTheUsersSystemd(t *testing.T) {
+	runtimeDir := fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", os.Getuid())
+	for _, c := range []struct {
+		name, xdg, dbus string
+		gives           bool
+	}{
+		{"neither", "", "", true},
+		{"XDG_RUNTIME_DIR alone", "/run/elsewhere", "", false},
+		{"DBUS_SESSION_BUS_ADDRESS alone", "", "unix:path=/run/elsewhere/bus", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for name, value := range map[string]string{"XDG_RUNTIME_DIR": c.xdg, "DBUS_SESSION_BUS_ADDRESS": c.dbus} {
+				t.Setenv(name, value)
+				if value == "" {
+					os.Unsetenv(name)
+				}
+			}
+			env := userSystemd()
+			if gives := slices.Contains(env, runtimeDir); gives != c.gives {
+				t.Errorf("userSystemd gives %s: %v, want %v", runtimeDir, gives, c.gives)
+			}
+			if added := len(env) - len(os.Environ()); added != 0 && !c.gives {
+				t.Errorf("userSystemd added %d variables, want none", added)
+			}
+		})
+	}
 }
 
 // With the user's systemd out of reach, a group can't be listed, and Running

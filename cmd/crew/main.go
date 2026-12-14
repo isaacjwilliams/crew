@@ -52,7 +52,8 @@ func main() {
 
 // exit ends crew's calls in flight, then crew, with code. A call still running
 // would run on with no limit: one a job of crew status's live view started,
-// say, as the view doesn't wait for its jobs.
+// say, as the view doesn't wait for its jobs. A call in a group isn't in
+// flight, and runs on (startInGroup).
 func exit(code int) {
 	calls.end()
 	os.Exit(code)
