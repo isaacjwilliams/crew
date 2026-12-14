@@ -142,6 +142,17 @@ func TestGroupCommandWorksInTheGroupsDirectory(t *testing.T) {
 	}
 }
 
+func TestUnwrapGivesTheCommandLineCommandWasGiven(t *testing.T) {
+	g := Group{Name: groupName("unwrap"), Dir: t.TempDir()}
+	want := []string{"claude", "-p", "--", "say -- hello"}
+	if got := Unwrap(g.Command(want[0], want[1:]...).Args); !slices.Equal(got, want) {
+		t.Errorf("Unwrap(Command(%q)) = %q", want, got)
+	}
+	if got := Unwrap([]string{"git", "status"}); !slices.Equal(got, []string{"git", "status"}) {
+		t.Errorf("Unwrap(git status) = %q, want it as it is", got)
+	}
+}
+
 func TestGroupEndedByAnotherProcess(t *testing.T) {
 	requireGroups(t)
 	name, dir := groupName("another"), t.TempDir()
