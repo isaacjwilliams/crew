@@ -77,18 +77,25 @@ const (
 	tickTimerUnit   = "crew-tick.timer"
 )
 
+// tickRunProperties are the service's properties systemctl show gives for how
+// its last run went (tickRunOf).
+const tickRunProperties = "ActiveState,Result,ExecMainStatus,InvocationID"
+
 // tickShow is what readTickService asks systemctl show of the tick's units:
 // each unit's Id, then whether the timer is on, and how the service's last run
-// went (tickServiceOf).
+// went and when it ended (tickServiceOf).
 var tickShow = []string{"show", tickServiceUnit, tickTimerUnit, "--timestamp=utc",
-	"-p", "Id,UnitFileState,ActiveState,Result,ExecMainStatus,ExecMainExitTimestamp,InvocationID"}
+	"-p", "Id,UnitFileState,ExecMainExitTimestamp," + tickRunProperties}
+
+// systemdTimestamp is the layout of a time systemctl show --timestamp=utc gives.
+const systemdTimestamp = "Mon 2006-01-02 15:04:05 UTC"
 
 // tickServiceOf reads what systemctl show says of the tick's units (tickShow),
 // a block of Key=value lines for each. The timer is on when it's enabled and
 // active. The service's ActiveState is activating while a run is under way,
 // and failed from a failed run until the next starts. Each run's start clears
-// how the last one ended. run is the service's last run, for the caller to read
-// why it failed from the journal (whyTickFailed): s says only how it ended.
+// how the last one ended. run is the service's last run: s doesn't say whether
+// it failed, for the caller to say why from the journal (whyTickFailed).
 func tickServiceOf(show []byte) (s tickService, run tickRun, err error) {
 	units := map[string]map[string]string{}
 	for _, block := range strings.Split(string(show), "\n\n") {
@@ -106,12 +113,8 @@ func tickServiceOf(show []byte) (s tickService, run tickRun, err error) {
 		s.off = tickTimerUnit + " isn't active"
 	}
 	s.ticking = slices.Contains([]string{"activating", "active", "deactivating"}, service["ActiveState"])
-	s.ended, _ = time.Parse("Mon 2006-01-02 15:04:05 UTC", service["ExecMainExitTimestamp"])
-	run = tickRunOf(service)
-	if run.failed {
-		s.failed = run.ended
-	}
-	return s, run, nil
+	s.ended, _ = time.Parse(systemdTimestamp, service["ExecMainExitTimestamp"])
+	return s, tickRunOf(service), nil
 }
 
 // unitProperties are the Key=value lines systemctl show gives for a unit.

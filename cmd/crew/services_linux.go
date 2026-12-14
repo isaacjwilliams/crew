@@ -89,7 +89,7 @@ func (c *Crew) runTimersTick() error {
 	if err == nil {
 		return nil
 	}
-	show, _ := exec.Command("systemctl", "--user", "show", tickServiceUnit, "-p", "ActiveState,Result,ExecMainStatus,InvocationID").Output()
+	show, _ := exec.Command("systemctl", "--user", "show", tickServiceUnit, "-p", tickRunProperties).Output()
 	run := tickRunOf(unitProperties(string(show)))
 	if !run.failed {
 		// No run failed, so systemctl couldn't start one: say why, as it did.

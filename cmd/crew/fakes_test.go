@@ -830,7 +830,7 @@ func wellTickService() fakeServices {
 
 // systemdTime is the time ago as systemctl show --timestamp=utc gives it.
 func systemdTime(ago time.Duration) string {
-	return time.Now().Add(-ago).UTC().Format("Mon 2006-01-02 15:04:05 UTC")
+	return time.Now().Add(-ago).UTC().Format(systemdTimestamp)
 }
 
 func (s fakeServices) run(args []string, stdout io.Writer) (known bool) {
