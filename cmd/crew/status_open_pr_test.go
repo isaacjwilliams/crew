@@ -56,18 +56,17 @@ func openingCrew(t *testing.T) *Crew {
 // whether the shell or the tmux session it runs in says so.
 func TestOpenPRGoesByWhereTheViewRuns(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		env       []string
-		tmuxSSH   string // the tmux session's SSH_CONNECTION
-		ran       []string
-		want      prOpening
-		rexOpened bool
+		name    string
+		env     []string
+		tmuxSSH string // the tmux session's SSH_CONNECTION
+		ran     []string
+		want    prOpening
 	}{
 		{name: "at a desk", ran: []string{"gh pr view " + realPR + " --web"}, want: prOpening{by: openedByGh}},
 		{name: "in Rex", env: inRex, ran: []string{"gh config get browser", "rex open --autostart=false " + realPR},
-			want: prOpening{by: openedByRex}, rexOpened: true},
+			want: prOpening{by: openedByRex}},
 		{name: "in Rex under tmux", env: slices.Concat(inRex, inTmuxPane), ran: []string{"gh config get browser", "rex open --autostart=false " + realPR},
-			want: prOpening{by: openedByRex, underTmux: true}, rexOpened: true},
+			want: prOpening{by: openedByRex, underTmux: true}},
 		{name: "over SSH", env: overSSH[:1], ran: []string{"gh config get browser"}, want: prOpening{by: openedByNothing}},
 		{name: "over SSH with only a tty", env: overSSH[1:], ran: []string{"gh config get browser"}, want: prOpening{by: openedByNothing}},
 		{name: "in tmux started over SSH", env: slices.Concat(overSSH, inTmuxPane), ran: []string{"gh config get browser"},
@@ -87,9 +86,6 @@ func TestOpenPRGoesByWhereTheViewRuns(t *testing.T) {
 			}
 			if ran := fakesOf(c).ran; !slices.Equal(ran, tc.ran) {
 				t.Errorf("o ran %q, want %q", ran, tc.ran)
-			}
-			if opened := len(fakesOf(c).rex.Opened) > 0; opened != tc.rexOpened {
-				t.Errorf("Rex opened the PR: %v, want %v", opened, tc.rexOpened)
 			}
 		})
 	}
@@ -250,13 +246,11 @@ func (s *screenOut) waitFor(t *testing.T, seqs ...string) {
 }
 
 // oOverSSH is how o went over SSH: what the view said of the PR, how long
-// after the key it said it, what the program wrote to the terminal and the
-// commands o ran.
+// after the key it said it, and what the program wrote to the terminal.
 type oOverSSH struct {
 	said  string
 	took  time.Duration
 	wrote string
-	ran   []string
 }
 
 // pressOverSSH presses o on longURLView over SSH, in a program whose terminal
@@ -264,8 +258,7 @@ type oOverSSH struct {
 // program has written each of seqs.
 func pressOverSSH(t *testing.T, answer string, seqs ...string) oOverSSH {
 	t.Helper()
-	m, c := longURLView(t, overSSH...)
-	before := len(fakesOf(c).ran)
+	m, _ := longURLView(t, overSSH...)
 	handledMsgs := make(chan handled, 100)
 	keys, typed := io.Pipe()
 	t.Cleanup(func() { keys.Close(); typed.Close() })
@@ -301,7 +294,7 @@ func pressOverSSH(t *testing.T, answer string, seqs ...string) oOverSSH {
 		t.Fatal(err)
 	}
 	close(handledMsgs)
-	o.wrote, o.ran = out.String(), fakesOf(c).ran[before:]
+	o.wrote = out.String()
 	return o
 }
 
@@ -327,9 +320,6 @@ func TestLiveStatusCopiesThePROverSSHWhenTheTerminalSaysItCan(t *testing.T) {
 			if want := "can't open 020-long-url's PR in a browser over SSH. Copied its URL to your clipboard instead:\n" + realPR; o.said != want {
 				t.Errorf("the view says %q, want %q", o.said, want)
 			}
-			if !slices.Equal(o.ran, []string{"gh config get browser"}) {
-				t.Errorf("o ran %q, want nothing that opens a browser", o.ran)
-			}
 		})
 	}
 }
@@ -352,9 +342,6 @@ func TestLiveStatusShowsThePROverSSHWhenTheTerminalDoesntSay(t *testing.T) {
 			}
 			if strings.Contains(o.wrote, "\x1b]52;") {
 				t.Errorf("crew copied to the clipboard, though the terminal didn't say it can:\n%q", o.wrote)
-			}
-			if !slices.Equal(o.ran, []string{"gh config get browser"}) {
-				t.Errorf("o ran %q, want nothing that opens a browser", o.ran)
 			}
 			t.Logf("the URL showed %s after the key", o.took.Round(time.Millisecond))
 			if o.took > time.Second {

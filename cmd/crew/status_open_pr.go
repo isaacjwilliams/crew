@@ -50,11 +50,10 @@ type prOpening struct {
 // with Rex in a Rex pane. Otherwise it opens nothing, and the view copies or
 // shows the URL.
 func (c *Crew) openPR(url string) prOpening {
-	inRex := os.Getenv("REX_BLOCK") != ""
-	if !inRex && !c.overSSH() || c.browserChosen() {
+	inRex, underTmux := os.Getenv("REX_BLOCK") != "", os.Getenv("TMUX") != ""
+	if !inRex && !c.overSSH(underTmux) || c.browserChosen() {
 		return prOpening{by: openedByGh, err: c.browsePR(url)}
 	}
-	underTmux := os.Getenv("TMUX") != ""
 	if inRex {
 		return prOpening{by: openedByRex, err: c.rexOpen(url), underTmux: underTmux}
 	}
@@ -66,11 +65,11 @@ func (c *Crew) openPR(url string) prOpening {
 // started its session, so a session started at the machine and attached over
 // SSH since has none; tmux keeps the attaching client's SSH_CONNECTION in the
 // session's environment instead.
-func (c *Crew) overSSH() bool {
+func (c *Crew) overSSH(underTmux bool) bool {
 	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
 		return true
 	}
-	if os.Getenv("TMUX") == "" {
+	if !underTmux {
 		return false
 	}
 	// It prints SSH_CONNECTION=<value>, or -SSH_CONNECTION when the client

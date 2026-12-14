@@ -266,8 +266,9 @@ func (f testCrew) whileRuns(args []string, do func()) {
 	})
 }
 
-// fakes stands in for claude, gh, wt, codex, rex and tmux. crew reads GitHub from several
-// goroutines at once (readPRs), so each command is answered under a lock.
+// fakes stands in for claude, gh, wt, codex, rex and tmux. crew reads GitHub
+// from several goroutines at once (readPRs), so each command is answered under
+// a lock.
 type fakes struct {
 	mu     sync.Mutex
 	claude fakeClaude
@@ -960,11 +961,11 @@ func (x *fakeTmux) run(args []string, stdout io.Writer) (bool, error) {
 	if _, ok := match(args, "show-environment", "SSH_CONNECTION"); !ok {
 		return false, nil
 	}
-	if x.SSHConnection == "" {
-		fmt.Fprintln(stdout, "-SSH_CONNECTION")
-	} else {
-		fmt.Fprintln(stdout, "SSH_CONNECTION="+x.SSHConnection)
+	shown := "-SSH_CONNECTION"
+	if x.SSHConnection != "" {
+		shown = "SSH_CONNECTION=" + x.SSHConnection
 	}
+	fmt.Fprintln(stdout, shown)
 	return true, nil
 }
 
