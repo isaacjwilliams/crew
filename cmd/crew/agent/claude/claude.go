@@ -1,0 +1,184 @@
+// Package claude is Claude Code's implementation of the agent interface. A
+// call is one `claude -p` run, and crew speaks its stream-json protocol
+// itself: messages and the interrupt go in on stdin, a line each, and
+// everything the call does comes out on stdout, a line each, into the call's
+// output file.
+package claude
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+)
+
+// Config is what every call an Agent starts shares.
+type Config struct {
+	// Run starts claude. crew gives its tools seam's runner, with no limit:
+	// whoever starts a call that needs one ends its group.
+	Run Runner
+	// Flags go on every call's command line, after the call's own: crew's
+	// settings and permission mode, say.
+	Flags []string
+}
+
+// A Runner starts cmd, which g.Command made, and returns at once: with a pipe
+// to its stdin, and a way to wait for it to exit. The runner makes the pipe,
+// so what stands in for claude can take what crew writes as it likes.
+type Runner func(cmd *exec.Cmd, g proc.Group) (stdin io.WriteCloser, wait func() error, err error)
+
+// Agent starts calls of Claude Code.
+type Agent struct{ config Config }
+
+func New(config Config) *Agent { return &Agent{config: config} }
+
+// lightModel is the model a call runs on when its spec asks for agent.Light.
+const lightModel = "sonnet"
+
+// Start starts claude in spec's group, with its stdout and stderr going to
+// spec.Output, and sends it spec.Prompt as its first message. stderr goes
+// there too, since what Claude Code refuses before the call begins (a session
+// ID already in use, say) it says only there.
+func (a *Agent) Start(spec agent.Spec) (agent.Call, error) {
+	cmd := spec.Group.Command("claude", a.args(spec)...)
+	cmd.Env = env(cmd.Env, spec)
+	output, err := os.Create(spec.Output)
+	if err != nil {
+		return nil, err
+	}
+	defer output.Close() // claude has its own copy once it runs
+	cmd.Stdout, cmd.Stderr = output, output
+	stdin, wait, err := a.config.Run(cmd, spec.Group)
+	if err != nil {
+		return nil, err
+	}
+	c := &call{stdin: stdin, wait: wait}
+	if err := c.write(userMessage{Type: "user", Message: content{Role: "user", Content: spec.Prompt}}); err != nil {
+		c.CloseInput()
+		return nil, err
+	}
+	return c, nil
+}
+
+// args is claude's command line for spec, after the command's name.
+func (a *Agent) args(spec agent.Spec) []string {
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+		"--replay-user-messages", "--forward-subagent-text", "--json-schema", string(spec.Schema)}
+	if spec.Resume {
+		args = append(args, "--resume", spec.Session)
+	} else {
+		args = append(args, "--session-id", spec.Session)
+	}
+	if spec.Role != "" {
+		args = append(args, "--agent", string(spec.Role))
+	}
+	if spec.Model == agent.Light {
+		args = append(args, "--model", lightModel)
+	} else if spec.Model != "" {
+		args = append(args, "--model", spec.Model)
+	}
+	if spec.Effort != "" {
+		args = append(args, "--effort", spec.Effort)
+	}
+	if len(spec.Dirs) > 0 {
+		args = append(append(args, "--add-dir"), spec.Dirs...) // variadic, so never just before a lone value
+	}
+	return append(args, a.config.Flags...)
+}
+
+// env is the call's environment: base, without CLAUDECODE, which a Claude Code
+// session sets for what it runs and which keeps claude from starting inside
+// one, and with how long background work may run on once the call's input has
+// closed. With no deadline, Claude Code's own ceiling holds: setting it to 0
+// would have it wait forever.
+func env(base []string, spec agent.Spec) []string {
+	var env []string
+	for _, e := range base {
+		if !strings.HasPrefix(e, "CLAUDECODE=") {
+			env = append(env, e)
+		}
+	}
+	if spec.Deadline > 0 {
+		env = append(env, "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="+strconv.FormatInt(spec.Deadline.Milliseconds(), 10))
+	}
+	return env
+}
+
+// A call is a running claude -p, and the pipe to its stdin.
+type call struct {
+	mu     sync.Mutex // one line at a time on stdin, and closed once
+	stdin  io.WriteCloser
+	closed bool
+	wait   func() error
+}
+
+// The lines crew writes to stdin, in Claude Code's stream-json.
+type (
+	// userMessage is a message to the agent. Claude Code tells of one sent with
+	// a UUID by that UUID: its replay, and how it's taken in.
+	userMessage struct {
+		Type    string  `json:"type"` // "user"
+		UUID    string  `json:"uuid,omitempty"`
+		Message content `json:"message"`
+	}
+	content struct {
+		Role    string `json:"role"` // "user"
+		Content string `json:"content"`
+	}
+	// controlRequest asks Claude Code to do something besides take a message:
+	// here, only to interrupt the turn.
+	controlRequest struct {
+		Type      string  `json:"type"` // "control_request"
+		RequestID string  `json:"request_id"`
+		Request   subtype `json:"request"`
+	}
+	subtype struct {
+		Subtype string `json:"subtype"`
+	}
+)
+
+func (c *call) Send(text string) (string, error) {
+	id := agent.NewUUID()
+	return id, c.write(userMessage{Type: "user", UUID: id, Message: content{Role: "user", Content: text}})
+}
+
+func (c *call) Interrupt() error {
+	return c.write(controlRequest{Type: "control_request", RequestID: agent.NewUUID(), Request: subtype{Subtype: "interrupt"}})
+}
+
+func (c *call) CloseInput() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	c.closed = true
+	return c.stdin.Close()
+}
+
+func (c *call) Wait() error { return c.wait() }
+
+// write writes line to the call's stdin, as a line of JSON.
+func (c *call) write(line any) error {
+	b, err := json.Marshal(line)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return errors.New("the call's input is closed")
+	}
+	if _, err := c.stdin.Write(append(b, '\n')); err != nil {
+		return fmt.Errorf("couldn't write to the call: %w", err)
+	}
+	return nil
+}
