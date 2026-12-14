@@ -158,7 +158,7 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 2. **Out of budget while still fixing**: `AddressingReview.OutOfBudget`, with the diagnosis below.
 3. **Incomplete**: `Reviewing.Incomplete` or `AddressingReview.Incomplete`. The PR says no complete review read the branch.
 
-A pass goes on through `AddressingReview.ReviewAgain`. The other move into `Reviewing` that follows a fix is `FixingEvidence.FixedForReview`.
+A pass goes on through `AddressingReview.ReviewAgain` and `FixingEvidence.FixedForReview`.
 
 **The diagnosis.** It's written by the `AddressingReview` call that follows the pass's last review: crew's prompt tells it "review N of N, the last this pass may run", and its return has a `Diagnosis` that crew requires when a must or should fix was fixed. It has the findings of every review of the pass in its context. It says what the findings have in common, whether a line of the brief or the design steered into it, and a way out. crew passes it on in the PR without deciding from it, and keeps it in the call's `Result`.
 
@@ -178,7 +178,7 @@ A pass goes on through `AddressingReview.ReviewAgain`. The other move into `Revi
 
 **The bound on a check that keeps failing.** `GatheringEvidence` and `FixingEvidence` can send a task round and round. crew bounds that loop as it does refused hand-overs ([What crew checks](#what-crew-checks-of-a-result)), counting the `stepped` records into `FixingEvidence`. An `AddressingReview` loop is bounded by the pass's budget. Through `FixingEvidence.FixedForReview`, a fix made after a clean pass costs one review more.
 
-**How a split asked for on the PR runs.** With the pass question gone, a split is the user's comment. It's an ordinary round: the comment goes to `Answering`, which has a `Split` in its return, a `SplitPlan` it proposes (the same plan `ProposingSplit` returns), and crew posts it as the reply. The user's next comment, "split as proposed", is another round, which ends in `Answering.SplitChosen`, as the size check's split ends in `SplitChosen`. The pieces are proposed from the branch and its reviews, as `implementer.md`'s "Workflow: split proposal" says. No step is added, and the user's other answers ("review it anyway", "take it as it is") are a `crew review` and a comment that says nothing needs doing.
+**How a split asked for on the PR runs.** With the pass question gone, a split is the user's comment. It's an ordinary round: the comment goes to `Answering`, which has a `Split` in its return, a `SplitPlan` it proposes (the same plan `ProposingSplit` returns), and crew posts it as the reply. The user's next comment, "split as proposed", is another round, which ends in `Answering.SplitChosen`, as the size check's ends in `SizeQuestion.Split`. The pieces are proposed from the branch and its reviews, as `implementer.md`'s "Workflow: split proposal" says. No step is added, and the user's other answers ("review it anyway", "take it as it is") are a `crew review` and a comment that says nothing needs doing.
 
 ## The call
 
@@ -737,7 +737,7 @@ What returning them gains:
 
 A worker still runs a crew command for what isn't its step's result: `crew evidence` publishes a file and prints the line the worker places in what a criterion shows; `crew react` 🚀 marks when work on a comment starts; `crew propose`, `crew decide` and `crew set` on its own proposals keep ideas and choices for later. crew decides no move from them. `crew ask` is gone, replaced by the return's question.
 
-**Evidence is gathered in one step, and never commits.** A step that moves the head (`AddressingReview`, `FixingEvidence`, `FixingCI` or `Answering`) doesn't rerun the evidence. `HandingOver.RefusedEvidence` sends the task to `GatheringEvidence`, which comes back through `AllHeldNoPR`. So a pass whose two reviews each fix something gathers the evidence once, where implementer.md has it rerun after each review. It costs one more call boundary for each hand-over whose head moved. The fix moves the head, so every criterion's check runs again.
+**Evidence is gathered in one step, and never commits.** A step that moves the head (`AddressingReview`, `FixingEvidence`, `FixingCI` or `Answering`) doesn't rerun the evidence. After a refused hand-over the evidence is gathered again (`HandingOver.RefusedEvidence`, then `GatheringEvidence.AllHeldNoPR`). So a pass whose two reviews each fix something gathers the evidence once, where implementer.md has it rerun after each review. It costs one more call boundary for each hand-over whose head moved. The fix moves the head, so every criterion's check runs again.
 
 **A result and its record are declared once.** Where a result holds just what a record stores (`Concluded`), the record's payload embeds the result type. Its fields are declared once, and its JSON is unchanged. `Evidence` isn't one: it carries `Held`, which no record stores, so crew fills the `evidence` record from it, and the record is unchanged. `SecurityReviewed` isn't one either: the `security_review` record keeps its one text field, which crew writes as the findings, one to a line, or "none found" when there are none, so the record's `check` still has a text to accept. After `AddressingSecurity`, crew writes the record again with what was done about each finding under it; a later record replaces the earlier, as today. No migration is needed. Where crew adds to the result (a finding's number and review, an outcome's kind), the record keeps its own type, and crew fills it from the result.
 
@@ -1092,11 +1092,11 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | followup with a note from the lead | `followup` → `relaunch`; refused while the worker is busy, which tells the lead to SendMessage it instead | not a move. `crew followup` hands the note to the driver over its socket ([Watching and steering a call](#watching-and-steering-a-call)). The `followed_up` record crew writes today gains the note's text. When the task is `Blocked`, an answer comes through `crew answer`, not a note |
 | attaching to a worker | `crew attach` → `claude attach <job>` (`syscall.Exec`); agent view | crew's own live view of the call, from its run file and `drive.log`, with keys that send the driver commands: stop, release, a note, a note now (see [Watching and steering a call](#watching-and-steering-a-call)). No take-over |
 | stopping a worker by hand | Ctrl-C or stop in agent view, or `claude stop`; crew doesn't know | `crew stop`: the move `Stop`, undone by `crew release` |
-| a review round: comments | `forWorker` → `crew followup` | `WithUser.Comments` → `Answering` |
-| a review round: red CI | `crew ci-fix`, then followup | `WithUser.CIRed` → `FixingCI` |
-| a review round: a conflict | `crew catch-up`, then followup | `WithUser.Conflict` → `MergingBase`; a session only on a real conflict |
+| a review round: comments | `forWorker` → `crew followup` | `WithUser.Comments` |
+| a review round: red CI | `crew ci-fix`, then followup | `WithUser.CIRed` |
+| a review round: a conflict | `crew catch-up`, then followup | `WithUser.Conflict`; a session only on a real conflict |
 | a review round from `crew review` | the lead, then followup | `WithUser.Comments`, the comments being the lead's |
-| automated review requested | a round line, then followup | `WithUser.ReviewAsked` → `Reviewing` |
+| automated review requested | a round line, then followup | `WithUser.ReviewAsked` |
 | a nudge: turn ended mid-task | `forWorker`'s `stalled` → `crew nudge` → `followup` | goes. A call always ends with a return; one that fails crew's checks is called again, in the same step, with what was missing (see [What crew checks](#what-crew-checks-of-a-result)) |
 | a carry-on after a pause | `interrupted` → followup with `carryOn` | not a move: the step's call ran short, its `call_ended` says so, and the same step's call runs again once the pause ends |
 | a task moved here | `movedHere` → `followup --fresh` with a note | not a move: `sessionFor`, by the host ([How a call runs](#how-a-call-runs)) |
@@ -1104,8 +1104,8 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | a fresh session after a cold resume | `coldResume` | not a move: `sessionFor`, through `Agent.Cold` |
 | a resume that fails, started again fresh; a resume that started a copy | `relaunch` (sessions.go) | not a move: a same-session call that can't resume runs fresh with the picking-up prompt, and its `called` record says so. A copy shouldn't happen with `-p --resume` (L3) |
 | a fresh session after a restack session | `followup`'s `afterRestack` | goes: `ResolvingRestack` runs in a side session, so the next worker call resumes the worker's own |
-| a restack | `crew restack` → `startRestack` → `relaunch`, fresh, Sonnet | `WithUser.ParentMoved` → `Restacking`, crew's; a session only for `Restacking.Conflicted`, a side one |
-| a retarget | the same, with the retarget in the note | `WithUser.BaseChanged` → `Retargeting`, crew's alone |
+| a restack | `crew restack` → `startRestack` → `relaunch`, fresh, Sonnet | `WithUser.ParentMoved`, crew's; a session only for `Restacking.Conflicted`, a side one |
+| a retarget | the same, with the retarget in the note | `WithUser.BaseChanged`, crew's alone |
 | a split answer | the answer, then followup | `SizeQuestion`'s moves; at the end of a pass there is no question, and the user's comment on the PR is a round for `Answering` ([A review pass](#a-review-pass)) |
 | a pause | `pause` → `markPaused` (busy sessions `interrupted`), `waitForTurnsToEnd`, then `stopSessions` → `stopJobs`; with `--force`, no wait, and `endBackgroundWork` | drivers start no call while the mark is there. `crew pause` tells each driver over its socket, so it doesn't wait for its next read of the ledger. The driver sends its running call a message to wrap up (L13), gives it `WRAP_UP_SECONDS` (none with `--force`), then interrupts it and ends it as a stop does, background work included. A call whose driver died is ended by the next driver, which a pause doesn't stop from doing that (see [Stops partway](#stops-partway)). Its `call_ended` says `cut_short`. |
 | the pause hook | `pauseHook`, a PostToolUse hook in worker settings | goes ([Other hooks](#other-hooks)) |
