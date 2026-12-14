@@ -28,8 +28,9 @@ type tickService struct {
 	// uninstalled: it's off because its units aren't installed, as crew
 	// install --no-services leaves them, so it's off on purpose.
 	uninstalled bool
-	// next is when it starts the tick next, or zero when the system doesn't
-	// say: launchd never does, nor systemd while a run is under way.
+	// next is when it starts the tick next, or zero when crew doesn't know:
+	// launchd never says, nor systemd while a run is under way, and crew
+	// doesn't ask after a failed run, which has no countdown to show.
 	next time.Time
 	// ticking: a run it started is under way.
 	ticking bool

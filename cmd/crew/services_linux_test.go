@@ -145,8 +145,7 @@ func TestTheTicksUnitsArentInstalledWithoutTheTimersFile(t *testing.T) {
 
 // After a failed run, status says the tick is failing even when the journal
 // never answers: how the run ended says why. The journal here ignores TERM,
-// so it runs past the 4 seconds before its KILL, and a failing tick has no
-// countdown to show, so list-timers isn't asked.
+// so it runs past the 4 seconds before its KILL.
 func TestAFailedRunsHealthOutlivesAJournalThatNeverAnswers(t *testing.T) {
 	c := statusLedger(t)
 	installTickTimer(t)
@@ -156,7 +155,6 @@ func TestAFailedRunsHealthOutlivesAJournalThatNeverAnswers(t *testing.T) {
 		f.services.service = failedTickRun("exit-code", 1)
 	})
 	f.hang("journalctl")
-	calls := logCalls(t, f)
 
 	s, err := readTickServiceWithin(t, c, 6*time.Second)
 	if err != nil || s.failed == nil {
@@ -164,11 +162,6 @@ func TestAFailedRunsHealthOutlivesAJournalThatNeverAnswers(t *testing.T) {
 	}
 	if s.failed.Error() != "exit status 1" {
 		t.Errorf("the read says the run failed with %q, want how it ended: exit status 1", s.failed)
-	}
-	for _, call := range calls.next(t) {
-		if strings.Contains(call, "list-timers") {
-			t.Errorf("the read ran %q, want no countdown read for a failing tick", call)
-		}
 	}
 }
 

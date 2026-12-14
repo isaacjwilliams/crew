@@ -1148,7 +1148,7 @@ func (m *liveStatus) tickWords() string {
 		return "tick paused"
 	case t.ticking:
 		return "tick running"
-	case t.next.IsZero(): // launchd never says when a job runs next
+	case t.next.IsZero(): // launchd never says when a job runs next, and crew doesn't ask after a failed run
 		return "tick on"
 	}
 	left := t.next.Sub(m.now())
@@ -1161,7 +1161,9 @@ func (m *liveStatus) tickWords() string {
 
 // tickReadEvery is how often the view reads the tick's service now: every
 // readDueTickEvery from the time it last gave until it gives the next, which it
-// does once the run has ended, and every readTickEvery otherwise.
+// does once the run has ended, and every readTickEvery otherwise. A failing
+// tick gives no time, so the view learns how its next run went within
+// readTickEvery of its end.
 func (m *liveStatus) tickReadEvery() time.Duration {
 	if read := m.reads.tick; read != nil && read.err == nil {
 		t := read.service
