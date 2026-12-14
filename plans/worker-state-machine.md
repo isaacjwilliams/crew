@@ -156,7 +156,7 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 
 1. **Clean**: `Reviewing.Clean` or `AddressingReview.Clean`. `AutomatedReview.Clean()`, which `AddressingReview.Clean` takes, says whether a review is clean, from the findings' and outcomes' records: the Claude reviewer reported, and nothing was fixed at must fix or should fix.
 2. **Out of budget while still fixing**: `AddressingReview.OutOfBudget`, with the diagnosis below.
-3. **Incomplete**: `Reviewing.Incomplete` or `AddressingReview.Incomplete`. A review that Claude didn't report is never clean. The PR says no complete review read the branch.
+3. **Incomplete**: `Reviewing.Incomplete` or `AddressingReview.Incomplete`. The PR says no complete review read the branch.
 
 A pass goes on through `AddressingReview.ReviewAgain`. The other move into `Reviewing` that follows a fix is `FixingEvidence.FixedForReview`.
 
@@ -176,7 +176,7 @@ A pass goes on through `AddressingReview.ReviewAgain`. The other move into `Revi
 
 **Whether the fixing steps check their base.** None of `FixingEvidence`, `AddressingReview` and `AddressingSecurity` is a `BaseChecked` step. Each follows a step that checked its base as it started, and works on the head that step read: a rebase inside it would move the head under the findings or the failed criteria it was given. The next `BaseChecked` step checks it (`Reviewing`, `GatheringEvidence`, `HandingOver` always), and a conflict found there is `Conflicted`, as for any other.
 
-**The bound on a check that keeps failing.** `GatheringEvidence` and `FixingEvidence` can send a task round and round. crew bounds that loop as it does refused hand-overs ([What crew checks](#what-crew-checks-of-a-result)), counting the `stepped` records into `FixingEvidence`. An `AddressingReview` loop is bounded by the pass's budget. A fix that goes through `FixingEvidence.FixedForReview` is reviewed before the evidence is gathered again, so a fix made after a clean pass costs one review more.
+**The bound on a check that keeps failing.** `GatheringEvidence` and `FixingEvidence` can send a task round and round. crew bounds that loop as it does refused hand-overs ([What crew checks](#what-crew-checks-of-a-result)), counting the `stepped` records into `FixingEvidence`. An `AddressingReview` loop is bounded by the pass's budget. Through `FixingEvidence.FixedForReview`, a fix made after a clean pass costs one review more.
 
 **How a split asked for on the PR runs.** With the pass question gone, a split is the user's comment. It's an ordinary round: the comment goes to `Answering`, which has a `Split` in its return, a `SplitPlan` it proposes (the same plan `ProposingSplit` returns), and crew posts it as the reply. The user's next comment, "split as proposed", is another round, which ends in `Answering.SplitChosen`, as the size check's split ends in `SplitChosen`. The pieces are proposed from the branch and its reviews, as `implementer.md`'s "Workflow: split proposal" says. No step is added, and the user's other answers ("review it anyway", "take it as it is") are a `crew review` and a comment that says nothing needs doing.
 
@@ -849,7 +849,7 @@ func (HandingOver) baseChecked()       {}
 
 ### Move methods
 
-This is the one statement of every move: the step it leaves, the step it enters, and, in its comment, what picks it over the step's other moves. Elsewhere a move is named, never restated.
+Elsewhere in this plan a move is named, never restated.
 
 ```go
 // Each move returns the one step it enters. Where a result can lead two ways
@@ -1534,7 +1534,7 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 | `--permission-mode auto` works for `claude -p` | checked: Assumptions, "launch options and settings" |
 | SessionStart hooks fire in `claude -p` | checked: Assumptions, "hooks" |
 | a `-p` reply is written to the transcript with `entrypoint` `sdk-cli`; subagents' transcripts sit under `subagents/` with their `toolUseId` | checked: Assumptions, "transcripts" |
-| a resume within an hour reads the cache, so a same-session call costs about 18k weighted | checked by 077 (146 resumes within an hour, 145 read the cache), and measured again below |
+| a resume within an hour reads the cache | checked by 077 (146 resumes within an hour, 145 read the cache); what it costs is under [Measurements](#measurements) |
 | a session keeps its system prompt across resumes | checked: Assumptions, "background sessions" (for `--bg`; L3 for `-p`) |
 | a background worker acts on a refusal rather than retrying blindly | checked by 078 (about 100 refusals in worker transcripts: none retried as it was, none ended the turn) |
 | a process a tick started outlives the tick | checked: Assumptions, "systemd and launchd" |
@@ -1554,7 +1554,7 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 | L14: the interrupt control request ends the turn with an `error_during_execution` result, and a later `claude -p --resume` of the session carries on from the interrupted turn | holds: the turn ended within 0.1 s and the running command with it, and a resume carried on knowing the turn was cut |
 | L15: forwarded subagent text, `task_started`, `task_notification` and `background_tasks_changed` come in the CLI's stream-json output, not only the SDK's | holds. A subagent's closing words come in its `SubagentHandback` call; `task_started` fires for foreground commands too |
 | L16, on a Mac: processes a call starts (Bash commands, background ones, MCP servers) inherit `CREW_CALL` in their environment, and stay in the call's process group unless they make their own | still unchecked: it needs a Mac. Linux predicts that the marker holds: every process carried it. Bash commands leave the process group: Claude Code starts each in a session and process group of its own ([Ending a call](#ending-a-call-and-everything-it-started)) |
-| L17: what a `-p` run does when its stdin closes mid-turn | holds: it finishes the turn, waits for its background work, then exits. A dead driver usually leads to the first row of [Stops partway](#stops-partway) |
+| L17: what a `-p` run does when its stdin closes mid-turn | holds: it finishes the turn, waits for its background work, then exits. So a dead driver usually leaves a return in the run file, which the next tick reads ([Stops partway](#stops-partway)) |
 
 The goal's item 2, a spike, ran the checks answered above on real Haiku calls on Linux (Claude Code 2.1.333, 2026-12-03): every result here is that run's, unless its row names another source. The one decided part changed since is M1, which doesn't resume the old `--bg` sessions ([The upgrade](#the-upgrade)). `crew doctor` will run [the contract's checks](#the-contract-and-crew-doctor) on every run, so a Claude Code upgrade that breaks one is found there.
 
@@ -1583,6 +1583,4 @@ So, from the rows above, the design's call boundaries cost about what it saves i
 
 ## Open choices
 
-Isaac settled eight on 2026-12-02; [What's decided](#whats-decided-and-whats-a-sketch) holds them among his decisions of that day. One is left:
-
-1. **Rounds of mixed kinds.** The design takes one kind of round at a time, each ending in a hand-over, so a task with a conflict and comments goes to `WithUser` and straight out again. 078's brief counted 1 round in 127 that mixed kinds, so I'd keep it simple.
+Isaac settled eight on 2026-12-02; [What's decided](#whats-decided-and-whats-a-sketch) holds them among his decisions of that day. One is left: **rounds of mixed kinds.** The design takes one kind of round at a time, each ending in a hand-over, so a task with a conflict and comments goes to `WithUser` and straight out again. 078's brief counted 1 round in 127 that mixed kinds, so I'd keep it simple.
