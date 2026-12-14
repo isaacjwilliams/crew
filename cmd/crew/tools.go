@@ -9,8 +9,9 @@ import (
 	"time"
 )
 
-// tools runs the claude, gh, wt and codex commands crew builds, each with its
-// limit (calls.go), and looks the tools up. crew waits through it too:
+// tools runs the claude, gh, wt and codex commands crew builds, and the reads
+// of the service that runs crew tick, each with its limit (calls.go), and
+// looks the tools up. crew waits through it too:
 // between looks at what the tools report, and for the ledger lock (takeLock).
 // The zero value runs the real tools. A test gives it a fake, which answers
 // each command line in memory as the tool would and only counts the time crew
@@ -70,7 +71,8 @@ func (t tools) runAtTerminal(cmd *exec.Cmd) error {
 }
 
 // seamed: a fake stands in for tool. It does for claude, gh, wt and codex and
-// for nothing else: git and the system tools are real, even in tests.
+// for nothing else: git and the system tools are real, even in tests, but for
+// the reads of the tick's service, which go through tools.
 func (t tools) seamed(tool string) bool {
 	return t.fake != nil && slices.Contains([]string{"claude", "gh", "wt", "codex"}, tool)
 }

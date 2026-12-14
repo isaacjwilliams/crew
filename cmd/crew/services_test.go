@@ -191,30 +191,29 @@ func TestTickTimerRunsOnTime(t *testing.T) {
 	}
 }
 
-func TestTickTimerOfReadsWhatSystemdSaid(t *testing.T) {
+func TestNextTickOfReadsWhatSystemdSaid(t *testing.T) {
 	reports := tickTimerReports(t)
 	waiting, running, after := reports[0], reports[5], reports[12]
 	cases := []struct {
 		name       string
 		listTimers []byte
-		want       tickTimer
+		want       time.Time
 	}{
-		{"before its run", waiting.listTimers, tickTimer{on: true, next: time.UnixMicro(1796244478892578)}},
-		{"while its service runs", running.listTimers, tickTimer{on: true, ticking: true}},
-		{"once its service has run", after.listTimers, tickTimer{on: true, next: time.UnixMicro(1796244659655468)}},
-		// With --state=active, systemctl lists a timer only while it's on.
-		{"off", []byte("[]\n"), tickTimer{}},
-		{"only another timer on", []byte(`[{"next":1796244478892578,"unit":"crew-gardener.timer"}]`), tickTimer{}},
+		{"before its run", waiting.listTimers, time.UnixMicro(1796244478892578)},
+		{"while its service runs", running.listTimers, time.Time{}},
+		{"once its service has run", after.listTimers, time.UnixMicro(1796244659655468)},
+		{"not listed", []byte("[]\n"), time.Time{}},
+		{"only another timer listed", []byte(`[{"next":1796244478892578,"unit":"crew-gardener.timer"}]`), time.Time{}},
 	}
 	for _, tc := range cases {
-		got, err := tickTimerOf(tc.listTimers, "crew-tick.timer")
-		if err != nil || !got.next.Equal(tc.want.next) || got.on != tc.want.on || got.ticking != tc.want.ticking {
-			t.Errorf("%s: tickTimerOf gives %+v, %v; want %+v", tc.name, got, err, tc.want)
+		got, err := nextTickOf(tc.listTimers)
+		if err != nil || !got.Equal(tc.want) {
+			t.Errorf("%s: nextTickOf gives %v, %v; want %v", tc.name, got, err, tc.want)
 		}
 	}
-	if _, err := tickTimerOf([]byte("NEXT LEFT LAST PASSED UNIT ACTIVATES\n"), "crew-tick.timer"); err == nil ||
+	if _, err := nextTickOf([]byte("NEXT LEFT LAST PASSED UNIT ACTIVATES\n")); err == nil ||
 		!strings.HasPrefix(err.Error(), "systemctl list-timers: ") {
-		t.Errorf("on a table where JSON should be, tickTimerOf's error is %v, want one naming systemctl list-timers", err)
+		t.Errorf("on a table where JSON should be, nextTickOf's error is %v, want one naming systemctl list-timers", err)
 	}
 }
 
@@ -234,14 +233,84 @@ func TestTickRunOfReadsHowTheLastRunEnded(t *testing.T) {
 		{"dumped core", "ActiveState=failed\nInvocationID=1ab3ed2040e24291ad0c69f7f1abfcaa\nResult=core-dump\nExecMainStatus=11\n",
 			tickRun{failed: true, invocation: "1ab3ed2040e24291ad0c69f7f1abfcaa"}, "signal: segmentation fault"},
 		{"timed out", "ActiveState=failed\nInvocationID=1ab3ed2040e24291ad0c69f7f1abfcaa\nResult=timeout\nExecMainStatus=15\n",
-			tickRun{failed: true, invocation: "1ab3ed2040e24291ad0c69f7f1abfcaa"}, "timeout"},
+			tickRun{failed: true, invocation: "1ab3ed2040e24291ad0c69f7f1abfcaa"}, "systemd stopped it at its time limit"},
 		{"succeeded", "ActiveState=inactive\nInvocationID=\nResult=success\nExecMainStatus=0\n",
 			tickRun{}, "success"},
 	}
 	for _, tc := range cases {
-		got := tickRunOf([]byte(tc.show))
+		got := tickRunOf(unitProperties(tc.show))
 		if got.failed != tc.want.failed || got.invocation != tc.want.invocation || got.exited != tc.want.exited || got.ended.Error() != tc.ended {
 			t.Errorf("%s: tickRunOf gives %+v, want %+v ending %q", tc.name, got, tc.want, tc.ended)
 		}
+	}
+}
+
+// When systemctl show leaves out one of the tick's units, as it would if a unit
+// went missing between its lines, crew says so rather than judge the tick on
+// half of what it needs.
+func TestTickServiceOfNeedsBothUnits(t *testing.T) {
+	_, _, err := tickServiceOf([]byte("Id=crew-tick.service\nActiveState=inactive\nResult=success\n"))
+	if want := "systemctl show said nothing of crew-tick.service or crew-tick.timer"; err == nil || err.Error() != want {
+		t.Errorf("tickServiceOf = %v, want %q", err, want)
+	}
+}
+
+// tickHealthOf is what crew status says of the tick, given what the service
+// manager says of it: the line plain status prints, and the live view's bar.
+func tickHealthOf(t *testing.T, c *Crew, s tickService) (plain, bar string) {
+	t.Helper()
+	r := buildReport(c, []string{"p"}, othersWaiting, false, statusReads{tick: &tickRead{service: s}})
+	for _, line := range strings.Split(plainText(r), "\n") {
+		if strings.HasPrefix(line, "tick ") {
+			plain = line
+		}
+	}
+	m := newLiveStatus(tickFeed(r, func() (tickService, error) { return s, nil }))
+	settle(m, m.Init())
+	return plain, m.tickWords()
+}
+
+// What crew status says on a Mac of the tick's job, for each thing launchctl
+// list says of it. launchd knows less than systemd: how the last run ended, by
+// its status, but not when, nor why in the tick's own words. It says the tick's
+// stopped when this machine runs the crew but launchd hasn't loaded the job,
+// and failing when its last run did. Otherwise it's quiet, as on Linux.
+func TestStatusSaysWhenTheTickJobIsStoppedOrFailing(t *testing.T) {
+	others := "PID\tStatus\tLabel\n-\t0\tcrew-gardener\n"
+	cases := []struct {
+		name, list string
+		setUp      func(t *testing.T, c *Crew)
+		plain, bar string
+	}{
+		{"runs succeeding", others + "-\t0\tcrew-tick\n", nil, "", "tick on"},
+		{"a run under way", others + "4312\t0\tcrew-tick\n", nil, "", "tick running"},
+		{"a run under way, after one that failed", others + "4312\t1\tcrew-tick\n", nil, "", "tick running"},
+		{"the last run failed with an exit status", others + "-\t1\tcrew-tick\n", nil,
+			"tick failing: its last run failed: exit status 1", "tick failing"},
+		{"ended by a signal", others + "-\t-9\tcrew-tick\n", nil,
+			"tick failing: its last run failed: signal: killed", "tick failing"},
+		{"the lease here, the job not loaded", others, nil,
+			"tick stopped: launchd hasn't loaded crew-tick (crew host up turns it on)", "tick stopped"},
+		{"off on purpose, the lease elsewhere", others, func(t *testing.T, c *Crew) {
+			writeFile(t, c, "laptop\n", "host")
+		}, "", "tick disabled"},
+		{"every project paused, after a failed run", others + "-\t1\tcrew-tick\n", func(t *testing.T, c *Crew) {
+			for _, p := range []string{"p", "q"} {
+				writeFile(t, c, "by: crew pause\n", "projects", p, "paused")
+			}
+		}, "tick failing: its last run failed: exit status 1", "tick failing"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := statusLedger(t)
+			if tc.setUp != nil {
+				tc.setUp(t, c)
+			}
+			plain, bar := tickHealthOf(t, c, tickServiceOfLaunchd([]byte(tc.list)))
+			t.Logf("plain status: %q\nthe bar: %q", plain, bar)
+			if plain != tc.plain || bar != tc.bar {
+				t.Errorf("plain status says %q and the bar %q, want %q and %q", plain, bar, tc.plain, tc.bar)
+			}
+		})
 	}
 }

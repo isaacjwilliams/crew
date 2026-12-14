@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // crewServices are the units crew host up enables and handing over disables.
@@ -36,15 +37,41 @@ func serviceEnabled(unit string) bool {
 	return exec.Command("systemctl", "--user", "is-enabled", "--quiet", unit).Run() == nil
 }
 
-// readTickTimer is what systemd says of crew tick's timer: whether it's on,
-// and when it starts the tick next.
-func readTickTimer() (tickTimer, error) {
-	const unit = "crew-tick.timer"
-	out, err := exec.Command("systemctl", "--user", "list-timers", "--state=active", unit, "--output=json").Output()
-	if err != nil {
-		return tickTimer{}, fmt.Errorf("systemctl --user list-timers: %w", err)
+// readTickService is what systemd says of crew tick's units: whether the
+// timer is on, how the service's last run went, and, when the timer will start
+// it, when. A failed run's why is in its own words, from its journal lines.
+// Someone waits on it, so its calls together take no longer than
+// statusReadLimit: each has the time left of it.
+func (c *Crew) readTickService() (tickService, error) {
+	by := time.Now().Add(statusReadLimit.after)
+	read := func(args ...string) ([]byte, error) {
+		l := statusReadLimit
+		l.after = time.Until(by)
+		return c.tools.output(exec.Command(args[0], args[1:]...), l)
 	}
-	return tickTimerOf(out, unit)
+	show, err := read(append([]string{"systemctl", "--user"}, tickShow...)...)
+	if err != nil {
+		return tickService{}, fmt.Errorf("systemctl --user show: %w", err)
+	}
+	s, run, err := tickServiceOf(show)
+	if err != nil {
+		return s, err
+	}
+	if run.failed {
+		// Without its lines, how it ended says why.
+		lines, _ := read("journalctl", "--user", "_SYSTEMD_INVOCATION_ID="+run.invocation, "--output=cat", "--no-pager")
+		s.failed = whyTickFailed(string(lines), run.ended, run.exited)
+	}
+	if s.off == "" && !s.ticking {
+		timers, err := read("systemctl", "--user", "list-timers", tickTimerUnit, "--output=json")
+		if err != nil {
+			return s, fmt.Errorf("systemctl --user list-timers: %w", err)
+		}
+		if s.next, err = nextTickOf(timers); err != nil {
+			return s, err
+		}
+	}
+	return s, nil
 }
 
 // runTimersTick starts crew-tick.service, the unit the timer starts, and returns
@@ -55,16 +82,15 @@ func readTickTimer() (tickTimer, error) {
 // refuses. When a run is already under way, systemd waits on it rather than
 // start another.
 func (c *Crew) runTimersTick() error {
-	const unit = "crew-tick.service"
 	var said bytes.Buffer
-	start := exec.Command("systemctl", "--user", "start", unit)
+	start := exec.Command("systemctl", "--user", "start", tickServiceUnit)
 	start.Stderr = &said
 	err := start.Run()
 	if err == nil {
 		return nil
 	}
-	show, _ := exec.Command("systemctl", "--user", "show", unit, "-p", "ActiveState,Result,ExecMainStatus,InvocationID").Output()
-	run := tickRunOf(show)
+	show, _ := exec.Command("systemctl", "--user", "show", tickServiceUnit, "-p", "ActiveState,Result,ExecMainStatus,InvocationID").Output()
+	run := tickRunOf(unitProperties(string(show)))
 	if !run.failed {
 		// No run failed, so systemctl couldn't start one: say why, as it did.
 		if _, why := splitRefusal(said.String()); why != "" {

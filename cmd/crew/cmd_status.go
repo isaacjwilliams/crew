@@ -73,6 +73,7 @@ func cmdStatus(c *Crew, args []string) error {
 		wg.Go(func() { reads.prs = feed.readPRs() })
 		wg.Go(func() { reads.workers = feed.listWorkers() })
 		wg.Go(func() { reads.branches = feed.readBranches() })
+		wg.Go(func() { reads.tick = feed.readTick() })
 		wg.Wait()
 		r, err := feed.build(reads)
 		if err != nil {
@@ -210,6 +211,9 @@ func reportLines(r statusReport) []statusLine {
 	var lines []statusLine
 	if r.ReadOnlyOn != "" {
 		lines = append(lines, leafLine("read-only", "read-only: crew runs on "+r.ReadOnlyOn, lineWarning))
+	}
+	if r.Tick.text != "" {
+		lines = append(lines, leafLine("tick", r.Tick.text, lineWarning))
 	}
 	if len(r.Projects) == 0 {
 		return append(lines, leafLine("no projects", "No projects registered. Run 'crew project add' in a repo.", lineWarning))

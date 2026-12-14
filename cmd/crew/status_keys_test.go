@@ -51,14 +51,14 @@ func TestLiveStatusBarOffersTheKeysTheCursorsLineTakes(t *testing.T) {
 		{"with nothing more to say", func(m *liveStatus) {}},
 		{"while reading GitHub", func(m *liveStatus) { m.readingGitHub.running = true }},
 		{"with the tick a day off, its words at their longest", func(m *liveStatus) {
-			m.tick = &tickTimer{on: true, next: tenOClock.Add(24 * time.Hour)}
+			m.reads.tick = &tickRead{service: tickService{next: tenOClock.Add(24 * time.Hour)}}
 		}},
 		{"with the settings error", func(m *liveStatus) {
 			m.settingsErr = errors.New(`crew.env:1: want KEY=value, got "MAX_WORKERS = 6"`)
 		}},
 		{"with all of them", func(m *liveStatus) {
 			m.readingGitHub.running = true
-			m.tick = &tickTimer{on: true, next: tenOClock.Add(24 * time.Hour)}
+			m.reads.tick = &tickRead{service: tickService{next: tenOClock.Add(24 * time.Hour)}}
 			m.settingsErr = errors.New(`crew.env:1: want KEY=value, got "MAX_WORKERS = 6"`)
 		}},
 	}
@@ -74,7 +74,7 @@ func TestLiveStatusBarOffersTheKeysTheCursorsLineTakes(t *testing.T) {
 				if bar, want := shows[len(shows)-1], offeredOn(l); !strings.HasSuffix(bar, "   "+want) {
 					t.Errorf("on %q %s, the bar at 80 columns is %q, want it to end with %q", l.head, state.name, bar, want)
 				}
-				m.readingGitHub.running, m.tick, m.settingsErr = false, nil, nil
+				m.readingGitHub.running, m.reads.tick, m.settingsErr = false, nil, nil
 			}
 		}
 	}

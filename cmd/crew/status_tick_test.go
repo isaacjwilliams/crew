@@ -154,7 +154,7 @@ func countingView(t *testing.T, tick func() error) (*liveStatus, *readCounts) {
 		listWorkers:  func() *workerList { n.workers.Add(1); return nil },
 		readBranches: func() branchReads { n.branches.Add(1); return nil },
 		readPRs:      func() prReads { n.prs.Add(1); return nil },
-		readTick:     func() (tickTimer, error) { n.timer.Add(1); return tickTimer{on: true}, nil },
+		readTick:     func() *tickRead { n.timer.Add(1); return &tickRead{} },
 		build:        func(statusReads) (statusReport, error) { n.builds.Add(1); return r, nil },
 		tick:         func() error { n.ticks.Add(1); return tick() },
 	})
