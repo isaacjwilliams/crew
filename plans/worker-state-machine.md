@@ -142,7 +142,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | Restack 1, 4 and 5: rebase, force-push, retarget and record the base | `Restacking`, or `Retargeting` when there's nothing to rebase |
 | Restack 2 and 3: resolve conflicts, run the project's checks | `ResolvingRestack`. A clean rebase by crew runs no checks: CI on the PR runs them, which is a change from today |
 | Restack 6: log, hand over | `HandingOver` |
-| When you're blocked 1: ask with `crew ask` | the move `Asked`: the call returns a question |
+| When you're blocked 1: ask with `crew ask` | the move `Asked` |
 | 2: set needs-input | `Blocked` |
 | 3: the answer comes back | `Blocked.Answered` |
 
