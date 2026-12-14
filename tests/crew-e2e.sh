@@ -3339,8 +3339,8 @@ check "sync --all syncs the other projects when one can't be loaded, then exits 
   '((st == 1)) && [[ $(crew get "$FS" status) == merged && $(tail -n1 <<<"$out") == "crew: couldn'\''t sync 0-no-clone: no clone of 0-no-clone on this machine"* ]]'
 FT=$(merged_task "Merged beside a broken project, by a tick")
 err=$(crew tick 2>&1 >/dev/null); st=$?
-check "a tick records another project's merge while one can't be loaded, then fails, naming the one sync couldn't sync once, in its last line" \
-  '((st == 1)) && [[ $(crew get "$FT" status) == merged && $(grep -c "couldn'\''t sync 0-no-clone" <<<"$err") == 1 && $(tail -n1 <<<"$err") == "crew: couldn'\''t sync 0-no-clone: "* ]]'
+check "a tick records another project's merge while one can't be loaded, then fails, naming the one sync couldn't sync as sync said it and again in its last line" \
+  '((st == 1)) && [[ $(crew get "$FT" status) == merged && $(grep -c "couldn'\''t sync 0-no-clone" <<<"$err") == 2 && $(tail -n1 <<<"$err") == "crew: couldn'\''t sync 0-no-clone: "* ]]'
 rm -r "$NC"; crew cleanup --merged --project "$PJ" >/dev/null 2>&1
 
 

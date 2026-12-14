@@ -258,14 +258,17 @@ func TestTickStopsAListingThatNeverAnswers(t *testing.T) {
 // A tick past its limit is stopped with its steps, and each step with its
 // calls and what they started, so the next tick starts on schedule. A launch's
 // call is stopped alone: the daemon it started runs on, and so does the
-// daemon's worker.
+// daemon's worker. What the sync it stopped had said, its last line included,
+// is in what the tick said, which the service's journal keeps.
 func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	f := newTestCrew(t, "git")
 	steps := recordSteps(t)
 	dir := t.TempDir()
 	stepPids, launchPids := filepath.Join(dir, "step"), filepath.Join(dir, "launch")
-	// The sync step's call starts a child that ignores TERM, and never ends.
-	stepDoes(t, "(trap '' TERM; exec "+sleepPath+" 600) & echo $PPID $$ $! > "+stepPids+"; wait")
+	// The sync step's call says two lines, then starts a child that ignores
+	// TERM, and never ends.
+	syncSaid := "crew: p: 001-task merged\ncrew: q: fetching origin\n"
+	stepDoes(t, "printf '"+syncSaid+"' >&2; (trap '' TERM; exec "+sleepPath+" 600) & echo $PPID $$ $! > "+stepPids+"; wait")
 	// Meanwhile a launch's call starts the daemon, which starts a worker.
 	t.Setenv("CREW_TEST_STEP_LAUNCHES", "/bin/sh -c '"+sleepPath+" 600 & echo $PPID $$ $! > "+launchPids+"; wait' & wait")
 
@@ -303,8 +306,12 @@ func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	if code := tick.ProcessState.ExitCode(); code != 1 {
 		t.Errorf("the stopped tick exited %d, want 1", code)
 	}
-	if out, want := contents(t, Doc{said.Name()}), "crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew sync --quiet --all'\n"; !strings.Contains(out, want) {
-		t.Errorf("the stopped tick said\n%s\nwant it to say %q", out, want)
+	stopped := contents(t, Doc{said.Name()})
+	t.Logf("the stopped tick said:\n%s", stopped)
+	for _, want := range []string{syncSaid, "crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew sync --quiet --all'\n"} {
+		if !strings.Contains(stopped, want) {
+			t.Errorf("the stopped tick said\n%s\nwant it to say %q", stopped, want)
+		}
 	}
 	for _, pid := range []int{step[0], step[1], step[2], launch[0]} {
 		if processRuns(pid) {

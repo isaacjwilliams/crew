@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1238,7 +1239,7 @@ func (f testCrew) tickEnded(t *testing.T) (string, error) {
 	var failed strings.Builder
 	was := runStep
 	t.Cleanup(func() { runStep = was })
-	runStep = func(errs *strings.Builder, args ...string) int {
+	runStep = func(errs io.Writer, args ...string) int {
 		step := f.another()
 		err := commands[args[0]](step, args[1:])
 		step.unlock()

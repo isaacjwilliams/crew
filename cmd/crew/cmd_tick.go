@@ -93,18 +93,18 @@ func cmdTick(c *Crew, args []string) error {
 	// the rest: the tick goes by the ledger as sync left it. Then the tick fails
 	// with sync's refusal, its last line, which names those projects
 	// (splitRefusal), so the service that ran it shows the tick as failing, and
-	// why (tickService).
+	// why (tickService). Sync's lines are shown as they come, that one too, so
+	// a tick stopped at its limit mid-sync still shows them.
 	syncScope := []string{"--all"}
 	if scope != "" { // sync takes --all or --project, not --project ""
 		syncScope = []string{"--project", scope}
 	}
 	var syncSaid strings.Builder
-	synced := c.step(&syncSaid, append([]string{"sync", "--quiet"}, syncScope...)...) == 0
-	rest, syncFailed := syncSaid.String(), ""
+	synced := c.step(io.MultiWriter(os.Stderr, &syncSaid), append([]string{"sync", "--quiet"}, syncScope...)...) == 0
+	syncFailed := ""
 	if !synced {
-		rest, syncFailed = splitRefusal(rest)
+		_, syncFailed = splitRefusal(syncSaid.String())
 	}
-	fmt.Fprint(os.Stderr, rest)
 	// So an edit to a project's mcp.json reaches the leads within a tick. It reports
 	// its own problems, which stop nothing else. It stays for every project on a
 	// scoped tick: it only rebuilds the home's own mcp files.
@@ -161,8 +161,8 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 }
 
 // step runs a crew command in a process of its own and returns its exit code. Its
-// output is thrown away; its errors are shown, or collected in errs when it's set.
-func (c *Crew) step(errs *strings.Builder, args ...string) int {
+// output is thrown away; its errors are shown, or go to errs when it's set.
+func (c *Crew) step(errs io.Writer, args ...string) int {
 	return runStep(errs, args...)
 }
 
@@ -170,7 +170,7 @@ func (c *Crew) step(errs *strings.Builder, args ...string) int {
 // test that runs crew tick as it runs, its steps and all, swaps it for one that
 // runs each step in the test's own process (testCrew.tick), since a Go test has
 // no crew binary to run.
-var runStep = func(errs *strings.Builder, args ...string) int {
+var runStep = func(errs io.Writer, args ...string) int {
 	exe, err := os.Executable()
 	if err != nil {
 		return 1
