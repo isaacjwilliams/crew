@@ -52,7 +52,7 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 	}
 
 	fakes := newFakes(t)
-	c := &Crew{Home: t.TempDir(), Host: "here", tools: tools{fake: fakes}}
+	c := &Crew{Home: t.TempDir(), Host: "here", tools: tools{fakes}}
 	defaults, err := os.ReadFile("../../config/defaults.env")
 	if err != nil {
 		t.Fatal(err)
@@ -268,8 +268,9 @@ func (f testCrew) whileRuns(args []string, do func()) {
 	})
 }
 
-// fakes stands in for claude, gh, wt and codex. crew reads GitHub from several
-// goroutines at once (readPRs), so each command is answered under a lock.
+// fakes stands in for claude, gh, wt and codex: the toolset a test gives
+// crew's tools. crew reads GitHub from several goroutines at once (readPRs),
+// so each command is answered under a lock.
 type fakes struct {
 	mu     sync.Mutex
 	claude fakeClaude
@@ -387,7 +388,22 @@ func newFakes(t *testing.T) *fakes {
 	return f
 }
 
+// fakedTools are the tools the fakes stand in for. Every other tool is the
+// real one, even in tests: the fakes look it up for real, and run it for real,
+// so crew doctor reads the installed git's version.
+var fakedTools = []string{"claude", "gh", "wt", "codex"}
+
+func (f *fakes) need(tool string) error {
+	if !slices.Contains(fakedTools, tool) {
+		return realTools{}.need(tool)
+	}
+	return nil
+}
+
 func (f *fakes) run(cmd *exec.Cmd, l limit) error {
+	if !slices.Contains(fakedTools, cmd.Args[0]) {
+		return realTools{}.run(cmd, l)
+	}
 	f.mu.Lock()
 	onRun := f.onRun
 	f.mu.Unlock()
@@ -422,6 +438,12 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	}
 	return err
 }
+
+// runAtTerminal answers cmd as run does, with no limit.
+func (f *fakes) runAtTerminal(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }
+
+// execClaude answers cmd as run does, with no limit, and crew carries on.
+func (f *fakes) execClaude(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }
 
 // change runs fn with the fakes locked, for a test that changes their answers
 // while crew may be asking them.
@@ -980,6 +1002,13 @@ func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
 		r.exit = fakeExit(x.Exit)
 	}
 	return r, nil
+}
+
+// startInGroup answers cmd as start does, by the command line g was given:
+// past the systemd-run g puts in front of it on Linux, so it answers alike on
+// a Mac.
+func (f *fakes) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, error) {
+	return f.start(cmd, l)
 }
 
 func (f *fakes) start(cmd *exec.Cmd, l limit) (running, error) {
