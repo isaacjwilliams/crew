@@ -11,10 +11,10 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// tools runs the claude, gh, wt and codex commands crew builds, and the reads
-// of the service that runs crew tick, each with its limit (calls.go), and
-// looks the tools up. crew waits through it too:
-// between looks at what the tools report, and for the ledger lock (takeLock).
+// tools runs the claude, gh, wt, codex, rex and tmux commands crew builds, and
+// the reads of the service that runs crew tick, each with its limit
+// (calls.go), and looks the tools up. crew waits through it too: between looks
+// at what the tools report, and for the ledger lock (takeLock).
 // The zero value runs the real tools. A test gives it a fake, which answers
 // each command line in memory as the tool would and only counts the time crew
 // waits, so crew's own reading of what the tools print stays under test.
@@ -73,12 +73,12 @@ func (t tools) runAtTerminal(cmd *exec.Cmd) error {
 }
 
 // seamed: a fake stands in for tool when crew looks it up (need, version). It
-// does for claude, gh, wt and codex and for nothing else: git is real, even in
-// tests. crew never looks up systemctl, journalctl or launchctl, but it runs
-// its reads of the tick's service through tools, so a test's fake answers
-// those too (fakeServices).
+// does for claude, gh, wt, codex, rex and tmux and for nothing else: git is
+// real, even in tests. crew never looks up systemctl, journalctl or launchctl,
+// but it runs its reads of the tick's service through tools, so a test's fake
+// answers those too (fakeServices).
 func (t tools) seamed(tool string) bool {
-	return t.fake != nil && slices.Contains([]string{"claude", "gh", "wt", "codex"}, tool)
+	return t.fake != nil && slices.Contains([]string{"claude", "gh", "wt", "codex", "rex", "tmux"}, tool)
 }
 
 // need fails unless tool is installed. A fake stands in for it when tool is seamed.

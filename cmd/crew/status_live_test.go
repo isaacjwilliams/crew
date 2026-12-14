@@ -3625,12 +3625,13 @@ func actionsLedger(t *testing.T) *Crew {
 }
 
 // actionsView is the live view of actionsLedger's p, with every other project
-// folded and every line opened, opening PRs through gh.
+// folded and every line opened, opening PRs as o does at a desk: through gh.
 func actionsView(t *testing.T) (*liveStatus, *Crew) {
 	t.Helper()
+	atDesk(t)
 	c := actionsLedger(t)
 	m := liveOn(liveReport(c, "p"))
-	m.feed.openPR = c.browsePR
+	m.feed.openPR = c.openPR
 	openAll(m)
 	return m, c
 }

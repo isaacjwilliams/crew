@@ -217,6 +217,16 @@ crew tells a terminal from a pipe by asking for its settings (`TIOCGETA` on a Ma
 
 **Pass:** step 1 prints `PID	Status	Label`, then `-	0	crew-tick` (a number in place of `-` while a tick runs). Step 2 prints `-	3	crew-tick`, then `tick failing: its last run failed: exit status 3`. Step 3 prints `-	-9	crew-tick`, then `tick failing: its last run failed: signal: killed`. Step 4 prints no `crew-tick` line from `launchctl list`, then `tick stopped: launchd hasn't loaded crew-tick (crew host up turns it on)`. **Fail:** anything else: status calls a working tick broken, or misses a broken one. Tell your lead what `launchctl list` printed.
 
+### `o` over SSH from Terminal.app
+
+Over SSH, outside tmux, `o` in the live view asks the terminal whether it can copy to the clipboard: an XTGETTCAP question for `Ms`, then DA1. crew assumes a terminal that doesn't know XTGETTCAP ignores it. bubbletea's docs warn that Terminal.app answers it wrongly, in a way that breaks a program's output.
+
+1. Open Terminal.app and SSH into a machine that runs crew, outside tmux. The Mac itself will do: turn on Remote Login (System Settings, General, Sharing) and run `ssh localhost`.
+2. Run `crew status`, move to a task with a PR, and press `o`.
+3. Press ↓, then ↑.
+
+**Pass:** no stray characters appear, and the view's lines stay where they were. Above the bar, the view says it can't open the PR in a browser over SSH, and either that it copied the URL (⌘V pastes it) or that your terminal didn't say it can copy, with the URL whole on a line of its own. The arrow keys move as before.
+
 ### The write guard on a Mac's disk
 
 crew assumes the usual APFS volume ignores case, so the guard blocks a path to the home spelled in other case, and matches `Memory.md` as `memory.md`. Its scratch directories (`/tmp`, and `$TMPDIR` under `/private/var/folders/`) are links on a Mac, which it follows. Exit 0 allows an edit and 2 blocks it. The paths needn't exist:
