@@ -497,27 +497,38 @@ func (o *output) wait() {
 }
 
 // outputWithin is cmd's stdout, as exec.Cmd.Output gives it, run with limit l.
+func outputWithin(cmd *exec.Cmd, l limit) ([]byte, error) {
+	return outputOf(cmd, func() error { return runWithin(cmd, l) })
+}
+
+// combinedOutputWithin is cmd's stdout and stderr, as exec.Cmd.CombinedOutput
+// gives them, run with limit l.
+func combinedOutputWithin(cmd *exec.Cmd, l limit) ([]byte, error) {
+	return combinedOutputOf(cmd, func() error { return runWithin(cmd, l) })
+}
+
+// outputOf is cmd's stdout, as exec.Cmd.Output gives it, once run has run it.
 // A failure's *exec.ExitError holds its stderr, unless cmd sends that
 // elsewhere.
-func outputWithin(cmd *exec.Cmd, l limit) ([]byte, error) {
+func outputOf(cmd *exec.Cmd, run func() error) ([]byte, error) {
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	captured := cmd.Stderr == nil
 	if captured {
 		cmd.Stderr = &stderr
 	}
-	err := runWithin(cmd, l)
+	err := run()
 	if x, ok := err.(*exec.ExitError); ok && captured {
 		x.Stderr = stderr.Bytes()
 	}
 	return out.Bytes(), err
 }
 
-// combinedOutputWithin is cmd's stdout and stderr, as exec.Cmd.CombinedOutput
-// gives them, run with limit l.
-func combinedOutputWithin(cmd *exec.Cmd, l limit) ([]byte, error) {
+// combinedOutputOf is cmd's stdout and stderr, as exec.Cmd.CombinedOutput
+// gives them, once run has run it.
+func combinedOutputOf(cmd *exec.Cmd, run func() error) ([]byte, error) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	err := runWithin(cmd, l)
+	err := run()
 	return out.Bytes(), err
 }

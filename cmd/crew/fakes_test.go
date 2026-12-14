@@ -52,7 +52,7 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 	}
 
 	fakes := newFakes(t)
-	c := &Crew{Home: t.TempDir(), Host: "here", tools: tools{fake: fakes}}
+	c := &Crew{Home: t.TempDir(), Host: "here", tools: tools{toolset: fakes}}
 	defaults, err := os.ReadFile("../../config/defaults.env")
 	if err != nil {
 		t.Fatal(err)
@@ -269,8 +269,9 @@ func (f testCrew) whileRuns(args []string, do func()) {
 }
 
 // fakes stands in for claude, gh, wt, codex, rex and tmux, and for the tools
-// that read the service that runs crew tick. crew reads GitHub from several
-// goroutines at once (readPRs), so each command is answered under a lock.
+// that read the service that runs crew tick: the toolset a test gives
+// crew's tools. crew reads GitHub from several goroutines at once
+// (readPRs), so each command is answered under a lock.
 type fakes struct {
 	mu       sync.Mutex
 	claude   fakeClaude
@@ -391,7 +392,24 @@ func newFakes(t *testing.T) *fakes {
 	return f
 }
 
+// fakedTools are the tools the fakes stand in for, the reads of the tick's
+// service among them (fakeServices). Every other tool is the real one, even in
+// tests: need looks it up for real, and run runs it for real, so crew doctor
+// reads the installed git's version. crew starts only codex, so start answers
+// only codex exec, and any other command it's given is a miss.
+var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux", "systemctl", "journalctl", "/bin/launchctl"}
+
+func (f *fakes) need(tool string) error {
+	if !slices.Contains(fakedTools, tool) {
+		return realTools{}.need(tool)
+	}
+	return nil
+}
+
 func (f *fakes) run(cmd *exec.Cmd, l limit) error {
+	if !slices.Contains(fakedTools, cmd.Args[0]) {
+		return realTools{}.run(cmd, l)
+	}
 	f.mu.Lock()
 	onRun := f.onRun
 	f.mu.Unlock()
@@ -431,6 +449,32 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 		return fakeExit(127)
 	}
 	return err
+}
+
+// runAtTerminal answers cmd as run does, with no limit.
+func (f *fakes) runAtTerminal(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }
+
+// execClaude answers cmd as run does, with no limit, and crew carries on.
+func (f *fakes) execClaude(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }
+
+// startInGroup answers cmd as start does, by the command line g was given:
+// past the systemd-run g puts in front of it on Linux, so it answers alike on
+// a Mac.
+func (f *fakes) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, error) {
+	return f.start(cmd, l)
+}
+
+// start answers cmd, begun with limit l: a Codex review.
+func (f *fakes) start(cmd *exec.Cmd, l limit) (running, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	line := proc.Unwrap(cmd.Args) // a group's call, as its group was given it
+	f.record(line)
+	if line[0] == "codex" && len(line) > 1 && line[1] == "exec" {
+		return f.codex.start(cmd)
+	}
+	f.misses = append(f.misses, fmt.Sprintf("%q", line))
+	return nil, fakeExit(127)
 }
 
 // change runs fn with the fakes locked, for a test that changes their answers
@@ -1091,18 +1135,6 @@ func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
 		r.exit = fakeExit(x.Exit)
 	}
 	return r, nil
-}
-
-func (f *fakes) start(cmd *exec.Cmd, l limit) (running, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	line := proc.Unwrap(cmd.Args) // a group's call, as its group was given it
-	f.record(line)
-	if line[0] == "codex" && len(line) > 1 && line[1] == "exec" {
-		return f.codex.start(cmd)
-	}
-	f.misses = append(f.misses, fmt.Sprintf("%q", line))
-	return nil, fakeExit(127)
 }
 
 // brokenListing is a way `claude agents` can leave crew without a listing,
