@@ -89,13 +89,21 @@ func cmdTick(c *Crew, args []string) error {
 	if _, err := c.ghLogin(); err != nil {
 		return err
 	}
-	// Sync reports its own problems, a project it can't load among them, so its exit
-	// code is left unread: the rest of the tick goes by the ledger as sync left it.
-	if scope == "" { // sync takes --all or --project, not --project ""
-		c.step(nil, "sync", "--quiet", "--all")
-	} else {
-		c.step(nil, "sync", "--quiet", "--project", scope)
+	// A sync that fails, on a project it can't load or fetch, holds back none of
+	// the rest: the tick goes by the ledger as sync left it. Then the tick fails
+	// with sync's last line, which names those projects, so the service that ran
+	// it shows the tick as failing (tickService).
+	syncScope := []string{"--all"}
+	if scope != "" { // sync takes --all or --project, not --project ""
+		syncScope = []string{"--project", scope}
 	}
+	var syncSaid strings.Builder
+	synced := c.step(&syncSaid, append([]string{"sync", "--quiet"}, syncScope...)...) == 0
+	rest, syncFailed := syncSaid.String(), ""
+	if !synced {
+		rest, syncFailed = splitRefusal(rest)
+	}
+	fmt.Fprint(os.Stderr, rest)
 	// So an edit to a project's mcp.json reaches the leads within a tick. It reports
 	// its own problems, which stop nothing else. It stays for every project on a
 	// scoped tick: it only rebuilds the home's own mcp files.
@@ -106,6 +114,9 @@ func cmdTick(c *Crew, args []string) error {
 	// A catch-all for background pushes that failed, or that a crash cut short.
 	if gitOK(c.Home, "remote", "get-url", "origin") && !c.pushNow(os.Stderr) {
 		warn("couldn't push the ledger to origin; the next tick tries again")
+	}
+	if !synced {
+		return fail("%s", cmp.Or(syncFailed, "crew sync failed"))
 	}
 	return nil
 }
@@ -119,7 +130,7 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 	for _, name := range c.projects(scope) {
 		p, err := c.loadProject(name)
 		if err != nil {
-			continue // sync has said why, and that it skipped it
+			continue // sync has said why it couldn't sync it
 		}
 		idx, tasks := c.branches(name), c.tasks(name)
 		// What only records goes first, and goes on whatever the listing says.
@@ -522,7 +533,7 @@ func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *work
 func (c *Crew) dispatchReady(scope string, news *tickNews) {
 	var ready []Task
 	for _, name := range c.projects(scope) {
-		// No clone here, say: sync named it, and the tick skipped it above.
+		// No clone here, say: sync named it, and the tick goes on without it.
 		p, err := c.loadProject(name)
 		if err != nil {
 			continue

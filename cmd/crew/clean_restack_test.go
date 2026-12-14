@@ -1222,6 +1222,18 @@ func TestACleanRestackThatCantTakeTheLockBackLeavesItOpen(t *testing.T) {
 // a crew process would. It gives back what the steps said when they failed.
 func (f testCrew) tick(t *testing.T) string {
 	t.Helper()
+	failed, err := f.tickEnded(t)
+	if err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	return failed
+}
+
+// tickEnded is tick for a tick that may fail: it gives back what the steps
+// said when they failed, and the tick's own error. A step's error reaches the
+// tick as the last line of its stderr, as a crew process prints it.
+func (f testCrew) tickEnded(t *testing.T) (string, error) {
+	t.Helper()
 	f.fakes.gh.Login = "me"
 	var failed strings.Builder
 	was := runStep
@@ -1232,14 +1244,15 @@ func (f testCrew) tick(t *testing.T) string {
 		step.unlock()
 		if err != nil && err.Error() != "" {
 			fmt.Fprintf(&failed, "crew %s: %v\n", strings.Join(args, " "), err)
+			if errs != nil {
+				fmt.Fprintf(errs, "crew: %v\n", err)
+			}
 		}
 		return exitCode(err)
 	}
-	if err := cmdTick(f.Crew, []string{"--project", "p"}); err != nil {
-		t.Fatalf("tick: %v", err)
-	}
+	err := cmdTick(f.Crew, []string{"--project", "p"})
 	f.unlock()
-	return failed.String()
+	return failed.String(), err
 }
 
 // The points a clean restack can be stopped at, crew killed say, and how

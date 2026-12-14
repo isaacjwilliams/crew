@@ -455,3 +455,62 @@ func TestTickTellsTheLeadOfARoundPastTheLimit(t *testing.T) {
 		t.Errorf("the lead's note says %q, want %q in it", msg, want)
 	}
 }
+
+// A tick fails when sync couldn't sync a whole project, which it can't load or
+// fetch, once it has done the rest, with sync's last line as its own. One task
+// whose merge sync can't record, one PR it can't read, or one task's step that
+// fails, fails nothing. The tick's last line is what crew status shows of a
+// failing tick (tickService).
+func TestTickFailsOnlyWhenAWholeProjectCantBeSynced(t *testing.T) {
+	cases := []struct {
+		name  string
+		setUp func(t *testing.T, f testCrew)
+		fails string
+	}{
+		{"one PR it reads", func(t *testing.T, f testCrew) {
+			f.task(t, "status: pr-open", "pr: "+testPR)
+			f.fakes.gh.PRs = []fakePR{prOpen()}
+		}, ""},
+		{"a project it can't load", func(t *testing.T, f testCrew) {
+			writeFile(t, f.Crew, "REPO="+filepath.Join(t.TempDir(), "gone")+"\n", "projects", "p", "project.env")
+		}, "couldn't sync p: no clone of p on this machine (crew host up makes one, or run 'crew project add' in your clone of it)"},
+		{"a project it can't fetch", func(t *testing.T, f testCrew) {
+			f.task(t, "status: pr-open", "pr: "+testPR)
+			f.fakes.gh.PRs = []fakePR{prOpen()}
+			runIn(t, f.repo, "git", "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+		}, "couldn't sync p: git fetch failed"},
+		{"one task whose merge it can't record", func(t *testing.T, f testCrew) {
+			task := f.task(t, "status: pr-open", "pr: "+testPR)
+			merged := prOpen()
+			merged.State = "MERGED"
+			f.fakes.gh.PRs = []fakePR{merged}
+			if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		{"one PR it can't read", func(t *testing.T, f testCrew) {
+			f.task(t, "status: pr-open", "pr: "+testPR)
+		}, ""},
+		{"one task whose cleanup fails", func(t *testing.T, f testCrew) {
+			f.task(t, "status: merged", "pr: "+testPR)
+			if err := os.WriteFile(filepath.Join(f.worktree(), "wip.txt"), []byte("work in progress\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.workers("done", false)
+			tc.setUp(t, f)
+			failed, err := f.tickEnded(t)
+			t.Logf("the steps that failed:\n%s", failed)
+			if tc.fails == "" && err != nil {
+				t.Errorf("tick = %v, want it to succeed", err)
+			}
+			if tc.fails != "" && (err == nil || err.Error() != tc.fails) {
+				t.Errorf("tick = %v, want %q", err, tc.fails)
+			}
+		})
+	}
+}

@@ -1541,7 +1541,7 @@ check "a second tick doesn't run while one is running" '[[ $out == "another crew
 check "launched sessions never inherit crew's lock fds" '! grep -q "LEAK LOCK FD" "$HOME/claude-calls.log"'
 mkdir -p "$L/projects/zz-other"; printf 'REMOTE="%s"\nDEFAULT_BRANCH="main"\n' "$SB/other.git" >"$L/projects/zz-other/project.env"
 out=$(crew tick 2>&1 >/dev/null)
-check "tick skips a project with no clone here, rather than using the previous project's" '[[ $out == *"zz-other: skipped"* && $out == *"no clone of zz-other on this machine"* ]]'
+check "tick skips a project with no clone here, rather than using the previous project's" '[[ $out == *"couldn't sync zz-other: no clone of zz-other on this machine"* ]]'
 rm -r "$L/projects/zz-other"
 # Two followups back to back: the second comes while the worker's resume from the first
 # is under way, its process up but its prompt not taken yet (see the stub).
@@ -3334,12 +3334,12 @@ merged_task() {  # title: a dispatched task with a PR, which GitHub reads as mer
   crew set "$f" pr https://github.com/isaac/webapp/pull/12; echo "$f"; }
 FS=$(merged_task "Merged beside a broken project")
 out=$(crew sync --all 2>&1); st=$?
-check "sync --all syncs the other projects when one can't be loaded, names the one it skipped and why, and exits 1" \
-  '((st == 1)) && [[ $(crew get "$FS" status) == merged && $out == *"crew: no clone of 0-no-clone on this machine"* && $out == *"crew: 0-no-clone: skipped"* ]]'
+check "sync --all syncs the other projects when one can't be loaded, then exits 1, naming the one it couldn't sync and why" \
+  '((st == 1)) && [[ $(crew get "$FS" status) == merged && $(tail -n1 <<<"$out") == "crew: couldn't sync 0-no-clone: no clone of 0-no-clone on this machine"* ]]'
 FT=$(merged_task "Merged beside a broken project, by a tick")
-err=$(crew tick 2>&1 >/dev/null)
-check "a tick records another project's merge while one can't be loaded, naming the one it skipped once, and not as a failed sync" \
-  '[[ $(crew get "$FT" status) == merged && $(grep -c "0-no-clone: skipped" <<<"$err") == 1 && $err != *"sync failed"* ]]'
+err=$(crew tick 2>&1 >/dev/null); st=$?
+check "a tick records another project's merge while one can't be loaded, then fails, naming the one sync couldn't sync once, in its last line" \
+  '((st == 1)) && [[ $(crew get "$FT" status) == merged && $(grep -c "couldn't sync 0-no-clone" <<<"$err") == 1 && $(tail -n1 <<<"$err") == "crew: couldn't sync 0-no-clone: "* ]]'
 rm -r "$NC"; crew cleanup --merged --project "$PJ" >/dev/null 2>&1
 
 

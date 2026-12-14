@@ -71,11 +71,10 @@ func TestSyncLeavesAMergeItCantRecordUntilTheMigration(t *testing.T) {
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
 		t.Fatal(err)
 	}
-	said := watchTerminal(t)
-	err := cmdSync(f.Crew, []string{"--project", "p"})
-	f.unlock()
-	if out := said(); err == nil || !strings.Contains(out, "001-task: merged, but crew can't record it: ") || !strings.Contains(out, "run crew migrate") {
-		t.Errorf("sync before crew migrate = %v, saying %q; want it to fail, naming crew migrate", err, out)
+	// One task's merge it can't record fails nothing: sync warns, and the next
+	// one tries again.
+	if out := f.sync(t); !strings.Contains(out, "001-task: merged, but crew can't record it: ") || !strings.Contains(out, "run crew migrate") {
+		t.Errorf("sync before crew migrate said %q; want it to warn, naming crew migrate", out)
 	}
 	if task.Status() != PROpen || lastLog(task) == "PR merged" {
 		t.Errorf("the task is %s, its Log ending %q; want it left pr-open", task.Status(), lastLog(task))
@@ -150,7 +149,7 @@ func TestSyncSaysWhenGitHubCantBeRead(t *testing.T) {
 }
 
 // A git fetch from a remote that never answers is stopped at its limit, and
-// sync goes on from the refs as last fetched.
+// sync fails, naming the project it couldn't fetch.
 func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.task(t)
@@ -158,10 +157,13 @@ func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 	shorten(t, &gitReadLimit, time.Second)
 
 	started := time.Now()
-	out := f.sync(t)
-	t.Logf("sync took %s", time.Since(started).Round(time.Millisecond))
-	if want := "p: git fetch failed; using the refs as last fetched\n"; !strings.Contains(out, want) {
-		t.Errorf("sync said\n%s\nwant it to say %q", out, want)
+	said := watchTerminal(t)
+	err := cmdSync(f.Crew, []string{"--project", "p"})
+	out := said()
+	f.unlock()
+	t.Logf("sync took %s, and said:\n%s", time.Since(started).Round(time.Millisecond), out)
+	if want := "couldn't sync p: git fetch failed"; err == nil || err.Error() != want {
+		t.Errorf("sync = %v, want %q", err, want)
 	}
 }
 
