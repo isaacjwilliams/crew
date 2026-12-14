@@ -466,17 +466,18 @@ func TestTickFailsOnlyWhenItsSyncDoes(t *testing.T) {
 	cases := []struct {
 		name  string
 		setUp func(t *testing.T, f testCrew)
+		// failing is the step that fails, or "" for none.
+		failing string
 	}{
 		{"its sync reads the one PR", func(t *testing.T, f testCrew) {
 			f.task(t, "status: pr-open", "pr: "+testPR)
 			f.fakes.gh.PRs = []fakePR{prOpen()}
-		}},
+		}, ""},
 		{"one task's cleanup fails", func(t *testing.T, f testCrew) {
 			f.task(t, "status: merged", "pr: "+testPR)
-			if err := os.WriteFile(filepath.Join(f.worktree(), "wip.txt"), []byte("work in progress\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}},
+			// Only removing a worktree reads the tool, so sync works and cleanup fails.
+			writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL=neither\n", "projects", "p", "project.env")
+		}, "crew cleanup "},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -485,6 +486,9 @@ func TestTickFailsOnlyWhenItsSyncDoes(t *testing.T) {
 			tc.setUp(t, f)
 			failed, err := f.tickEnded(t)
 			t.Logf("the steps that failed:\n%s", failed)
+			if tc.failing != "" && !strings.Contains(failed, tc.failing) {
+				t.Errorf("no step %q failed, want it to have", tc.failing)
+			}
 			if err != nil {
 				t.Errorf("tick = %v, want it to succeed", err)
 			}
