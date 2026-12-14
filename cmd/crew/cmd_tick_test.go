@@ -475,8 +475,9 @@ func TestTickFailsOnlyWhenItsSyncDoes(t *testing.T) {
 		}, ""},
 		{"one task's cleanup fails", func(t *testing.T, f testCrew) {
 			f.task(t, "status: merged", "pr: "+testPR)
-			// Only removing a worktree reads the tool, so sync works and cleanup fails.
-			writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL=neither\n", "projects", "p", "project.env")
+			// Of this tick's steps, only cleanup reads the worktree tool, so
+			// sync works and cleanup fails.
+			f.setting(t, "WORKTREE_TOOL=neither")
 		}, "crew cleanup "},
 	}
 	for _, tc := range cases {
