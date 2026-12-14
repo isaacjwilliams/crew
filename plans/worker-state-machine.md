@@ -921,8 +921,8 @@ func (s AddressingReview) ReviewAgain(ReviewAddressed) Reviewing {
 	return Reviewing{Review: s.Review + 1}
 }
 
-// Ending 2: not clean, and the pass has no reviews left. Its return holds the
-// diagnosis.
+// Ending 2: not clean, because something was fixed at must or should fix, and
+// the pass has no reviews left. Its return holds the diagnosis.
 func (s AddressingReview) OutOfBudget(ReviewAddressed) HandingOver { return HandingOver{} }
 
 // Ending 3: the Claude reviewer failed and nothing was fixed at must or should
