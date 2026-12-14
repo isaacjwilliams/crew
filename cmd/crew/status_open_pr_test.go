@@ -156,7 +156,7 @@ func TestLiveStatusSaysRexOpenedThePR(t *testing.T) {
 // Where Rex can't open the PR, the view says why in a line, then shows the URL
 // as it does over SSH when the terminal says nothing.
 func TestLiveStatusSaysWhyRexCouldntOpenThePR(t *testing.T) {
-	shortenAnswerWait(t)
+	waitForAnswers(t, 10*time.Millisecond)
 	for _, tc := range []struct {
 		name   string
 		rex    fakeRex
@@ -180,11 +180,12 @@ func TestLiveStatusSaysWhyRexCouldntOpenThePR(t *testing.T) {
 	}
 }
 
-// shortenAnswerWait has o wait a moment for the terminal's answers, for a test
-// whose terminal never answers.
-func shortenAnswerWait(t *testing.T) {
+// waitForAnswers has o wait as long as d for the terminal's answers: a moment
+// for a test whose terminal never answers, and longer than the test can take
+// for one whose answer must settle the question.
+func waitForAnswers(t *testing.T, d time.Duration) {
 	was := answerWait
-	answerWait = 10 * time.Millisecond
+	answerWait = d
 	t.Cleanup(func() { answerWait = was })
 }
 
@@ -324,6 +325,7 @@ func (s *screenOut) waitFor(t *testing.T, seqs ...string) {
 // clipboard, and copies the PR's URL with OSC 52 when the terminal's answer,
 // as it sends it, says so.
 func TestLiveStatusCopiesThePROverSSHWhenTheTerminalSaysItCan(t *testing.T) {
+	waitForAnswers(t, time.Minute)
 	for _, tc := range []struct{ name, answer string }{
 		{"DA1 lists 52", "\x1b[?62;4;22;52c"},
 		{"XTGETTCAP has Ms", "\x1bP1+r4d73=1b5d35323b25703125733b25703225731b5c\x1b\\"}, // Ms=\E]52;%p1%s;%p2%s\E\
@@ -358,7 +360,7 @@ func TestLiveStatusCopiesThePROverSSHWhenTheTerminalSaysItCan(t *testing.T) {
 // The URL o shows takes a line of its own, whole, on a screen 80 columns wide,
 // however few rows it has: the words before it are cut short instead.
 func TestLiveStatusShowsThePRsURLWhole(t *testing.T) {
-	shortenAnswerWait(t)
+	waitForAnswers(t, 10*time.Millisecond)
 	const width = 80
 	for _, height := range []int{24, 4} {
 		t.Run(fmt.Sprint(height, " rows"), func(t *testing.T) {
