@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"This message tests how Claude Code runs, and isn't a task: there's no task file, ledger or branch. Read no file and run no command unless it asks you to. Return the reply \"first\"."}}
+{"type":"user","uuid":"5c36cd14-f800-4c1c-b3f9-e8878bf3a0e1","message":{"role":"user","content":"This message tests how Claude Code runs, and isn't a task: there's no task file, ledger or branch. Read no file and run no command unless it asks you to. Return the reply \"second\"."}}
