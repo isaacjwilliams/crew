@@ -9,13 +9,13 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// tools runs the claude, gh, wt and codex commands crew builds, each with its
-// limit (calls.go), and looks the tools up. crew waits through it too:
-// between looks at what the tools report, and for the ledger lock (takeLock).
-// What it does, it does through a toolset: the real tools, or a test's fakes,
-// which answer each command line in memory as the tool would and only count
-// the time crew waits, so crew's own reading of what the tools print stays
-// under test. The zero value runs the real tools.
+// tools runs the claude, gh, wt, codex, rex and tmux commands crew builds,
+// each with its limit (calls.go), and looks the tools up. crew waits through
+// it too: between looks at what the tools report, and for the ledger lock
+// (takeLock). What it does, it does through a toolset: the real tools, or a
+// test's fakes, which answer each command line in memory as the tool would
+// and only count the time crew waits, so crew's own reading of what the tools
+// print stays under test. The zero value runs the real tools.
 type tools struct{ toolset toolset }
 
 // toolset is the ways crew runs a tool, looks one up and waits: all that

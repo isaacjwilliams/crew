@@ -1,9 +1,9 @@
 package main
 
-// Go fakes for the claude, gh, wt and codex commands crew runs through tools
-// (tools.go). Each answers the command lines crew builds, and prints what the
-// real tool would, so a test runs crew's own reading of that output. Git stays
-// real: the fakes run it on the test's repos.
+// Go fakes for the claude, gh, wt, codex, rex and tmux commands crew runs
+// through tools (tools.go). Each answers the command lines crew builds, and
+// prints what the real tool would, so a test runs crew's own reading of that
+// output. Git stays real: the fakes run it on the test's repos.
 
 import (
 	"encoding/json"
@@ -268,15 +268,17 @@ func (f testCrew) whileRuns(args []string, do func()) {
 	})
 }
 
-// fakes stands in for claude, gh, wt and codex: the toolset a test gives
-// crew's tools. crew reads GitHub from several goroutines at once (readPRs),
-// so each command is answered under a lock.
+// fakes stands in for claude, gh, wt, codex, rex and tmux: the toolset a test
+// gives crew's tools. crew reads GitHub from several goroutines at once
+// (readPRs), so each command is answered under a lock.
 type fakes struct {
 	mu     sync.Mutex
 	claude fakeClaude
 	gh     fakeGH
 	wt     fakeWT
 	codex  fakeCodex
+	rex    fakeRex
+	tmux   fakeTmux
 	slept  time.Duration // the time crew waited on the tools and for the ledger lock
 	ran    []string      // every command line crew ran, its words joined by spaces
 	misses []string      // command lines no fake knows
@@ -392,7 +394,7 @@ func newFakes(t *testing.T) *fakes {
 // real one, even in tests: need looks it up for real, and run runs it for real,
 // so crew doctor reads the installed git's version. crew starts only codex, so
 // start answers only codex exec, and any other command it's given is a miss.
-var fakedTools = []string{"claude", "gh", "wt", "codex"}
+var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux"}
 
 func (f *fakes) need(tool string) error {
 	if !slices.Contains(fakedTools, tool) {
@@ -432,6 +434,10 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 		known, err = f.codex.run(cmd.Args[1:])
 	case "wt":
 		known, err = f.wt.run(cmd.Args[1:], stdout, stderr)
+	case "rex":
+		known, err = f.rex.run(cmd.Args[1:], stderr)
+	case "tmux":
+		known, err = f.tmux.run(cmd.Args[1:], stdout)
 	}
 	if !known {
 		f.misses = append(f.misses, fmt.Sprintf("%q", cmd.Args))
@@ -711,6 +717,7 @@ type fakeGH struct {
 	Down     bool          // GitHub can't be reached
 	NoEdits  bool          // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
 	Opened   []string      // the PRs gh pr view --web opened in the browser
+	Browser  string        // the browser gh's config names, which gh config get browser prints
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -775,6 +782,10 @@ type fakePR struct {
 func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
 	if known, err := g.runAPI(args, stdout); known {
 		return true, err
+	}
+	if _, ok := match(args, "config", "get", "browser"); ok {
+		fmt.Fprintln(stdout, g.Browser)
+		return true, nil
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
@@ -959,6 +970,53 @@ func (w *fakeWT) remove(repo string, args []string, stderr io.Writer) error {
 		return fakeExit(1)
 	}
 	return nil
+}
+
+// fakeRex is `rex open` with a URL, as the live view runs it in a Rex pane.
+type fakeRex struct {
+	Missing bool     // rex isn't installed
+	Fails   string   // what rex open says on stderr as it exits non-zero, when it can't open the URL
+	Opened  []string // the URLs rex open opened on the Rex client's computer
+}
+
+func (r *fakeRex) run(args []string, stderr io.Writer) (bool, error) {
+	url, ok := match(args, "open", "--autostart=false", "*")
+	switch {
+	case !ok:
+		return false, nil
+	case r.Missing:
+		return true, &exec.Error{Name: "rex", Err: exec.ErrNotFound}
+	case r.Fails != "":
+		fmt.Fprint(stderr, r.Fails)
+		return true, fakeExit(1)
+	}
+	r.Opened = append(r.Opened, url[0])
+	return true, nil
+}
+
+// fakeTmux is the tmux session the live view runs in.
+type fakeTmux struct {
+	// SSHConnection is the session's SSH_CONNECTION, which tmux takes from
+	// the client that attached last: "" when that client had none.
+	SSHConnection string
+	// KeepsNone: the session keeps no SSH_CONNECTION, as when its
+	// update-environment leaves it out, so show-environment fails.
+	KeepsNone bool
+}
+
+func (x *fakeTmux) run(args []string, stdout io.Writer) (bool, error) {
+	if _, ok := match(args, "show-environment", "SSH_CONNECTION"); !ok {
+		return false, nil
+	}
+	if x.KeepsNone {
+		return true, fakeExit(1)
+	}
+	shown := "-SSH_CONNECTION"
+	if x.SSHConnection != "" {
+		shown = "SSH_CONNECTION=" + x.SSHConnection
+	}
+	fmt.Fprintln(stdout, shown)
+	return true, nil
 }
 
 // fakeCodex is `codex exec` as a review runs it, and `codex login status`.
