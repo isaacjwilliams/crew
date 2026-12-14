@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -169,9 +170,9 @@ func TestLiveStatusSaysWhyRexCouldntOpenThePR(t *testing.T) {
 			fakesOf(c).rex = tc.rex
 			settle(m, press(m, "o"))
 			want := "Rex couldn't open 020-long-url's PR: " + tc.reason +
-				". Your terminal didn't say it can copy to the clipboard, so here's its URL:\n" + realPR
-			if m.said != want {
-				t.Errorf("the view says %q, want %q", m.said, want)
+				". Your terminal didn't say it can copy to the clipboard, so here's its URL:"
+			if m.said != want || m.saidURL != realPR {
+				t.Errorf("the view says %q then %q, want %q then %s", m.said, m.saidURL, want, realPR)
 			}
 		})
 	}
@@ -191,9 +192,9 @@ func TestLiveStatusShowsThePRUnderTmux(t *testing.T) {
 	m, c := longURLView(t, inTmuxPane...)
 	fakesOf(c).tmux.SSHConnection = "100.64.0.2 50000 100.64.0.1 22"
 	settle(m, press(m, "o"))
-	want := "can't open 020-long-url's PR in a browser over SSH. Under tmux, crew can't tell whether a copy would reach your clipboard, so here's its URL:\n" + realPR
-	if m.said != want {
-		t.Errorf("o under tmux says %q, want %q", m.said, want)
+	want := "can't open 020-long-url's PR in a browser over SSH. Under tmux, crew can't tell whether a copy would reach your clipboard, so here's its URL:"
+	if m.said != want || m.saidURL != realPR {
+		t.Errorf("o under tmux says %q then %q, want %q then %s", m.said, m.saidURL, want, realPR)
 	}
 	if m.copying != nil {
 		t.Error("o under tmux waits on the terminal to copy")
@@ -210,15 +211,15 @@ type answeredView struct {
 
 // handled is a message the view has handled, and what it says after it.
 type handled struct {
-	msg  tea.Msg
-	said string
+	msg       tea.Msg
+	said, url string
 }
 
 func (a answeredView) Init() tea.Cmd { return nil }
 
 func (a answeredView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	_, cmd := a.liveStatus.Update(msg)
-	a.said <- handled{msg, a.liveStatus.said}
+	a.said <- handled{msg, a.liveStatus.said, a.liveStatus.saidURL}
 	return a, cmd
 }
 
@@ -256,9 +257,9 @@ func (s *screenOut) waitFor(t *testing.T, seqs ...string) {
 // oOverSSH is how o went over SSH: what the view said of the PR, how long
 // after the key it said it, and what the program wrote to the terminal.
 type oOverSSH struct {
-	said  string
-	took  time.Duration
-	wrote string
+	said, url string
+	took      time.Duration
+	wrote     string
 }
 
 // pressOverSSH presses o on longURLView over SSH, in a program whose terminal
@@ -286,7 +287,7 @@ func pressOverSSH(t *testing.T, answer string, seqs ...string) oOverSSH {
 				io.WriteString(typed, answer)
 			}
 			if _, ok := h.msg.(tea.KeyPressMsg); !ok && h.said != "" {
-				o.said, o.took = h.said, time.Since(pressed)
+				o.said, o.url, o.took = h.said, h.url, time.Since(pressed)
 			}
 		case <-time.After(10 * time.Second):
 			t.Fatal("o said nothing")
@@ -325,8 +326,8 @@ func TestLiveStatusCopiesThePROverSSHWhenTheTerminalSaysItCan(t *testing.T) {
 			// The program writes the copy at a frame of its own, once
 			// the view says it copied.
 			o := pressOverSSH(t, tc.answer, ansi.SetSystemClipboard(realPR))
-			if want := "can't open 020-long-url's PR in a browser over SSH. Copied its URL to your clipboard instead:\n" + realPR; o.said != want {
-				t.Errorf("the view says %q, want %q", o.said, want)
+			if want := "can't open 020-long-url's PR in a browser over SSH. Copied its URL to your clipboard instead:"; o.said != want || o.url != realPR {
+				t.Errorf("the view says %q then %q, want %q then %s", o.said, o.url, want, realPR)
 			}
 		})
 	}
@@ -345,8 +346,8 @@ func TestLiveStatusShowsThePROverSSHWhenTheTerminalDoesntSay(t *testing.T) {
 			// would have copied it.
 			asked := ansi.RequestTermcap("Ms") + ansi.RequestPrimaryDeviceAttributes
 			o := pressOverSSH(t, tc.answer, asked, realPR)
-			if want := "can't open 020-long-url's PR in a browser over SSH. Your terminal didn't say it can copy to the clipboard, so here's its URL:\n" + realPR; o.said != want {
-				t.Errorf("the view says %q, want %q", o.said, want)
+			if want := "can't open 020-long-url's PR in a browser over SSH. Your terminal didn't say it can copy to the clipboard, so here's its URL:"; o.said != want || o.url != realPR {
+				t.Errorf("the view says %q then %q, want %q then %s", o.said, o.url, want, realPR)
 			}
 			if strings.Contains(o.wrote, "\x1b]52;") {
 				t.Errorf("crew copied to the clipboard, though the terminal didn't say it can:\n%q", o.wrote)
@@ -359,14 +360,20 @@ func TestLiveStatusShowsThePROverSSHWhenTheTerminalDoesntSay(t *testing.T) {
 	}
 }
 
-// The URL o shows takes a line of its own, whole, on a screen 80 columns wide.
+// The URL o shows takes a line of its own, whole, on a screen 80 columns wide,
+// however few rows it has: the words before it are cut short instead.
 func TestLiveStatusShowsThePRsURLWhole(t *testing.T) {
 	shortenAnswerWait(t)
-	m, _ := longURLView(t, overSSH...)
-	settle(m, press(m, "o"))
-	const width, height = 80, 24
-	shows := terminal(t, drawnWithoutColour(t, m, width, height), width, height)
-	if !slices.Contains(shows, realPR) {
-		t.Errorf("no line of the screen is the URL, %s, whole:\n%s", realPR, strings.Join(shows, "\n"))
+	const width = 80
+	for _, height := range []int{24, 4} {
+		t.Run(fmt.Sprint(height, " rows"), func(t *testing.T) {
+			m, _ := longURLView(t, overSSH...)
+			m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+			settle(m, press(m, "o"))
+			shows := terminal(t, drawnWithoutColour(t, m, width, height), width, height)
+			if !slices.Contains(shows, realPR) {
+				t.Errorf("no line of the screen is the URL, %s, whole:\n%s", realPR, strings.Join(shows, "\n"))
+			}
+		})
 	}
 }

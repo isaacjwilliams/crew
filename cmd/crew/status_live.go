@@ -238,6 +238,9 @@ type liveStatus struct {
 	// why it did nothing, or what went wrong. The next key the view takes
 	// clears it; keys pressed over the legend leave it.
 	said string
+	// saidURL is a URL the view shows after said, on a line of its own, for
+	// the user to select. When room is short, said is cut and the URL isn't.
+	saidURL string
 	// copying is the PR o waits to copy or show, while the terminal says
 	// whether it can copy to the clipboard: nil when o waits on nothing.
 	copying *prCopy
@@ -578,9 +581,12 @@ func pagerFailure(command string, err error) string {
 // say puts words in the lines above the bar. A cursor's line on the screen
 // stays on it, though the words take room; one the wheel took off the screen
 // stays off it, so the screen stays where the user put it.
-func (m *liveStatus) say(words string) {
+func (m *liveStatus) say(words string) { m.sayWithURL(words, "") }
+
+// sayWithURL says words, then shows url after them, on lines of its own.
+func (m *liveStatus) sayWithURL(words, url string) {
 	onScreen := m.shows(m.cursorSpan())
-	m.said = words
+	m.said, m.saidURL = words, url
 	if onScreen {
 		m.scroll()
 	} else {
@@ -591,7 +597,7 @@ func (m *liveStatus) say(words string) {
 // clearSaid takes the words above the bar away. The screen stays where it is,
 // unless that would leave room empty under the report's last line.
 func (m *liveStatus) clearSaid() {
-	m.said = ""
+	m.said, m.saidURL = "", ""
 	m.top = min(m.top, m.lastTop())
 }
 
@@ -743,15 +749,24 @@ func (m *liveStatus) bodyHeight() int {
 func (m *liveStatus) spareRows() int { return m.height - len(m.headings) - 2 }
 
 // saying is the lines above the bar that say what the view said, wrapped to
-// the screen: none when it has nothing to say. They take no more than the spare
-// rows, the last cut short with … when more follow, so the cursor's line and
-// the bar stay on the screen.
+// the screen, then its URL: none when it has nothing to say. They take no more
+// than the spare rows, so the cursor's line and the bar stay on the screen.
+// The words give way first, their last line cut short with … when more
+// follow, so the URL stays whole.
 func (m *liveStatus) saying() []string {
 	room := m.spareRows()
 	if m.said == "" || room < 1 {
 		return nil
 	}
-	return firstRows(strings.Split(lipgloss.Wrap(m.said, max(1, m.width-1), ""), "\n"), room)
+	wrapped := func(s string) []string { return strings.Split(lipgloss.Wrap(s, max(1, m.width-1), ""), "\n") }
+	if m.saidURL == "" {
+		return firstRows(wrapped(m.said), room)
+	}
+	url := wrapped(m.saidURL)
+	if room <= len(url) {
+		return firstRows(url, room)
+	}
+	return append(firstRows(wrapped(m.said), room-len(url)), url...)
 }
 
 // strip is what it words of the cursor's line, between the report's lines and

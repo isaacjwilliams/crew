@@ -136,7 +136,7 @@ func (m *liveStatus) opened(msg prOpened) tea.Cmd {
 		cantOpen = "Rex couldn't open " + id + "'s PR: " + strings.TrimPrefix(why, "Error: ")
 	}
 	if msg.underTmux {
-		m.say(cantOpen + ". Under tmux, crew can't tell whether a copy would reach your clipboard, so here's its URL:\n" + url)
+		m.sayWithURL(cantOpen+". Under tmux, crew can't tell whether a copy would reach your clipboard, so here's its URL:", url)
 		return nil
 	}
 	return m.askToCopy(&prCopy{id, url, cantOpen})
@@ -199,9 +199,9 @@ func (m *liveStatus) answered(canCopy bool) tea.Cmd {
 	}
 	m.copying = nil
 	if canCopy {
-		m.say(c.cantOpen + ". Copied its URL to your clipboard instead:\n" + c.url)
+		m.sayWithURL(c.cantOpen+". Copied its URL to your clipboard instead:", c.url)
 		return tea.SetClipboard(c.url)
 	}
-	m.say(c.cantOpen + ". Your terminal didn't say it can copy to the clipboard, so here's its URL:\n" + c.url)
+	m.sayWithURL(c.cantOpen+". Your terminal didn't say it can copy to the clipboard, so here's its URL:", c.url)
 	return nil
 }
