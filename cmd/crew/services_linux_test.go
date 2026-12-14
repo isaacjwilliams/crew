@@ -89,11 +89,6 @@ func TestStatusSaysWhenTheTickServiceIsStoppedOrFailing(t *testing.T) {
 		{"the lease here, the timer disabled", func(s *fakeServices) {
 			s.timer = disabled
 		}, nil, "tick stopped: crew-tick.timer isn't enabled (crew host up turns it on); its last run ended 2m ago", `^tick stopped$`},
-		{"the lease here, the timer disabled after a failed run", func(s *fakeServices) {
-			s.timer = disabled
-			s.service = failedTickRun("exit-code", 1)
-			s.journal = "crew: couldn't sync p: git fetch failed\n"
-		}, nil, "tick stopped: crew-tick.timer isn't enabled (crew host up turns it on); its last run failed 3m ago: couldn't sync p: git fetch failed", `^tick stopped$`},
 		{"off on purpose, after crew host down", func(s *fakeServices) {
 			s.timer = disabled
 			s.service = failedTickRun("exit-code", 1)
