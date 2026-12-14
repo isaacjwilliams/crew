@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,11 @@ func serviceEnabled(unit string) bool {
 // statusReadLimit: each has the time left of it, and none starts once that's
 // spent.
 func (c *Crew) readTickService() (tickService, error) {
+	// Units crew install didn't install are off on purpose, so systemd isn't
+	// asked: a machine with no user manager to ask says nothing either.
+	if _, err := os.Stat(unitFile(tickTimerUnit)); err != nil {
+		return tickService{off: tickTimerUnit + " isn't installed", uninstalled: true}, nil
+	}
 	by := time.Now().Add(statusReadLimit.after)
 	read := func(args ...string) ([]byte, error) {
 		l := statusReadLimit
@@ -120,6 +126,12 @@ func (c *Crew) servicePath(unit string) (service, path, fix string) {
 		}
 	}
 	return service, path, "add its directory to PATH: systemctl --user edit " + service
+}
+
+// unitFile is where crew install puts the unit of the crew's named unit.
+func unitFile(unit string) string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config/systemd/user", unit)
 }
 
 // installServices installs the home's systemd/ units, and removes the ones it no

@@ -87,12 +87,12 @@ const (
 const tickRunProperties = "ActiveState,Result,ExecMainStatus,InvocationID"
 
 // tickShow is what readTickService asks systemctl show of the tick's units:
-// each unit's Id, then whether the timer is installed and on, and how the service's last run
+// each unit's Id, then whether the timer is on, and how the service's last run
 // went and when it ended (tickServiceOf). systemctl takes one list of
 // properties for both units, so each gives them all, and tickServiceOf reads
 // from each only what it needs.
 var tickShow = []string{"show", tickServiceUnit, tickTimerUnit, "--timestamp=utc",
-	"-p", "Id,LoadState,ExecMainExitTimestamp," + tickRunProperties}
+	"-p", "Id,ExecMainExitTimestamp," + tickRunProperties}
 
 // systemdTimestamp is the layout of a time systemctl show --timestamp=utc gives.
 const systemdTimestamp = "Mon 2006-01-02 15:04:05 UTC"
@@ -112,8 +112,7 @@ type tickRun struct {
 // tickServiceOf reads what systemctl show says of the tick's units (tickShow),
 // a block of Key=value lines for each. The timer ticks while it's active,
 // whether or not it's enabled for the next boot: systemctl disable without
-// --now leaves it active. Its LoadState is not-found when it isn't installed,
-// which turns the tick off on purpose. The service's ActiveState is
+// --now leaves it active. The service's ActiveState is
 // activating while a run is under way, and failed from a failed run until the
 // next starts. Each run's start clears how the last one ended. It leaves
 // s.failed nil: when run.failed, the caller reads why from the run's journal
@@ -128,10 +127,7 @@ func tickServiceOf(show []byte) (s tickService, run tickRun, err error) {
 	if timer == nil || service == nil {
 		return s, run, fmt.Errorf("systemctl show said nothing of %s or %s", tickServiceUnit, tickTimerUnit)
 	}
-	switch {
-	case timer["LoadState"] == "not-found":
-		s.off, s.uninstalled = tickTimerUnit+" isn't installed", true
-	case timer["ActiveState"] != "active":
+	if timer["ActiveState"] != "active" {
 		s.off = tickTimerUnit + " isn't active"
 	}
 	s.ticking = slices.Contains([]string{"activating", "active", "deactivating"}, service["ActiveState"])

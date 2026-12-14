@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -14,6 +16,19 @@ import (
 func failedTickRun(result string, status int) string {
 	return fmt.Sprintf("ActiveState=failed\nResult=%s\nExecMainStatus=%d\nInvocationID=4d1c8f\nExecMainExitTimestamp=%s",
 		result, status, systemdTime(3*time.Minute))
+}
+
+// installTickTimer puts the tick's timer where crew install does, in the
+// test's HOME, so status asks systemd of it.
+func installTickTimer(t *testing.T) {
+	t.Helper()
+	timer := unitFile(tickTimerUnit)
+	if err := os.MkdirAll(filepath.Dir(timer), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(timer, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // tickHealth is what crew status says of the tick's service on c, from what
@@ -62,6 +77,7 @@ func TestStatusReadsTheTicksHealthFromSystemd(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c := statusLedger(t)
+			installTickTimer(t)
 			f := fakesOf(c)
 			f.change(func() { tc.systemd(&f.services) })
 			plain, live, bar := tickHealth(t, c)
@@ -81,6 +97,7 @@ func TestStatusReadsTheTicksHealthFromSystemd(t *testing.T) {
 // A read that ignores TERM is ended by the KILL in time too.
 func TestPlainStatusAnswersWithin5sWhenSystemdDoesntAnswer(t *testing.T) {
 	c := statusLedger(t)
+	installTickTimer(t)
 	f := fakesOf(c)
 	f.change(func() { f.hungPastTERM = true })
 	f.hang("systemctl")
@@ -107,6 +124,18 @@ func TestPlainStatusAnswersWithin5sWhenSystemdDoesntAnswer(t *testing.T) {
 	}
 }
 
+// Where crew install didn't install the tick's units, the tick is off on
+// purpose, so status says nothing of it, and doesn't ask systemd: a machine
+// with no user manager, whose systemctl never answers, is quiet too.
+func TestStatusSaysNothingOfATickWhoseUnitsArentInstalled(t *testing.T) {
+	c := statusLedger(t)
+	fakesOf(c).hang("systemctl")
+	plain, live, bar := tickHealth(t, c)
+	if plain != "" || live != "" || bar != "tick disabled" {
+		t.Errorf("plain status says %q, the live view %q and the bar %q; want nothing, and the bar to say tick disabled", plain, live, bar)
+	}
+}
+
 // The tick's reads share statusReadLimit, so once one has spent it, the next
 // isn't started: with no time left, its limit would be none at all. Here the
 // journal of a failed run never answers, and ignores TERM, so it runs past the
@@ -114,6 +143,7 @@ func TestPlainStatusAnswersWithin5sWhenSystemdDoesntAnswer(t *testing.T) {
 // left unread.
 func TestTheTicksReadsStartNoneOnceTheirTimeIsSpent(t *testing.T) {
 	c := statusLedger(t)
+	installTickTimer(t)
 	f := fakesOf(c)
 	f.change(func() {
 		f.hungPastTERM = true

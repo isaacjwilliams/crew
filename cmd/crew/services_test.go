@@ -259,21 +259,18 @@ func TestTickServiceOfNeedsBothUnits(t *testing.T) {
 
 // What systemctl show says of the tick's units gives whether the timer is on,
 // whether a run is under way, and when the last one ended. The timer's on
-// while it's active, whether or not it's enabled for the next boot, and off on
-// purpose when it isn't installed.
+// while it's active, whether or not it's enabled for the next boot.
 func TestTickServiceOfReadsTheTimerAndTheLastRun(t *testing.T) {
 	ended := time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC)
 	after := "ActiveState=inactive\nResult=success\nExecMainExitTimestamp=Mon 2026-12-14 13:00:00 UTC"
-	on := "LoadState=loaded\nActiveState=active"
+	on := "ActiveState=active"
 	cases := []struct {
 		name, timer, service string
 		want                 tickService
 	}{
 		{"on, after a run", on, after, tickService{ended: ended}},
-		{"not active", "LoadState=loaded\nActiveState=inactive", after,
+		{"not active", "ActiveState=inactive", after,
 			tickService{off: "crew-tick.timer isn't active", ended: ended}},
-		{"not installed", "LoadState=not-found\nActiveState=inactive", "ActiveState=inactive\nResult=success\nExecMainExitTimestamp=",
-			tickService{off: "crew-tick.timer isn't installed", uninstalled: true}},
 		{"a run under way", on, "ActiveState=activating\nResult=success\nExecMainExitTimestamp=",
 			tickService{ticking: true}},
 		{"a run ending", on, "ActiveState=deactivating\nResult=success\nExecMainExitTimestamp=",

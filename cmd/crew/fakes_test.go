@@ -878,7 +878,7 @@ type fakeServices struct {
 // the next in a minute.
 func wellTickService() fakeServices {
 	return fakeServices{
-		timer:         "LoadState=loaded\nActiveState=active",
+		timer:         "ActiveState=active",
 		service:       "ActiveState=inactive\nResult=success\nExecMainStatus=0\nExecMainExitTimestamp=" + systemdTime(2*time.Minute),
 		listTimers:    fmt.Sprintf(`[{"next":%d,"unit":"crew-tick.timer"}]`, time.Now().Add(time.Minute).UnixMicro()),
 		launchctlList: "PID\tStatus\tLabel\n-\t0\tcrew-gardener\n-\t0\tcrew-tick\n",
