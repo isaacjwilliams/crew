@@ -29,7 +29,7 @@ import (
 
 // How often the live view builds its report from the ledger and what it last
 // read, and how often it reads again: the workers claude agents lists, the
-// tasks' branches in git, the PRs on GitHub, crew tick's timer and, on a
+// tasks' branches in git, the PRs on GitHub, the tick's service and, on a
 // machine that doesn't run the crew, the ledger. A build starts no process, so
 // it's cheap to run often. A beat every second starts whichever is due.
 const (
@@ -40,18 +40,18 @@ const (
 	readTickEvery     = 15 * time.Second
 	pullLedgerEvery   = time.Minute
 	beatEvery         = time.Second
-	// Once the tick's time has come, its timer is read more often, so the bar
-	// soon shows the run, then the next one's time.
+	// Once the tick's time has come, its service is read more often, so the
+	// bar soon shows the run, then the next one's time.
 	readDueTickEvery = 2 * time.Second
 )
 
 // statusFeed is what crew status runs: pulling the ledger, listing the
-// workers, reading the tasks' branches, reading GitHub for the open PRs, and
-// building a report from those reads. The live view runs each in the
-// background, on its own, so one that hangs holds back none of the others. It
-// also reads crew tick's timer, for its bar, summarizes the background
-// commands that came with no description, for its strip, opens a PR, for the o
-// key, and runs crew tick, for the t key.
+// workers, reading the tasks' branches, reading GitHub for the open PRs,
+// reading the tick's service, and building a report from those reads. The
+// live view runs each in the background, on its own, so one that hangs holds
+// back none of the others. It also summarizes the background commands that
+// came with no description, for its strip, opens a PR, for the o key, and runs
+// crew tick, for the t key.
 type statusFeed struct {
 	pullLedger   func()
 	listWorkers  func() *workerList
@@ -520,7 +520,7 @@ func (m *liveStatus) toggle() {
 	}
 }
 
-// refresh lists the workers, reads the branches, GitHub and the tick's timer,
+// refresh lists the workers, reads the branches, GitHub and the tick's service,
 // and pulls the ledger, now. A read or pull under way may have started before
 // what the user wants to see, so another follows it. Each builds when it ends.
 func (m *liveStatus) refresh() tea.Cmd {
