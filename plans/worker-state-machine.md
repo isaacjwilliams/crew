@@ -1347,7 +1347,7 @@ The driver commits twice for each call: `called`, before the process starts; the
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 | the task `Stopped`, its newest `called` with no `call_ended`, the lock free | the driver died after it committed the stop, before the call was ended | a new driver, as for one that died: it ends the call's group and records `call_ended` `stopped`. It makes no move, so the task stays `Stopped` |
 
-A driver that dies mid-call closes the call's stdin with it. The call finishes its turn, waits for its background work and then exits (L17), so its return usually reaches the run file and the first row applies; if it exits without one, the third does. A note the driver sent counts as delivered only if the run file holds its `Taken`; otherwise the next driver puts it in the next call's prompt, so a note is never lost and never sent twice.
+A driver that dies mid-call closes the call's stdin with it, which ends the call as L17 found, so its return usually reaches the run file and the first row applies; if it exits without one, the third does. A note the driver sent counts as delivered only if the run file holds its `Taken`; otherwise the next driver puts it in the next call's prompt, so a note is never lost and never sent twice.
 
 So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none.
 
@@ -1551,7 +1551,7 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 | L14: the interrupt control request ends the turn with an `error_during_execution` result, and a later `claude -p --resume` of the session carries on from the interrupted turn | holds: the turn ended within 0.1 s and the running command with it, and a resume carried on knowing the turn was cut |
 | L15: forwarded subagent text, `task_started`, `task_notification` and `background_tasks_changed` come in the CLI's stream-json output, not only the SDK's | holds. A subagent's closing words come in its `SubagentHandback` call; `task_started` fires for foreground commands too |
 | L16, on a Mac: processes a call starts (Bash commands, background ones, MCP servers) inherit `CREW_CALL` in their environment, and stay in the call's process group unless they make their own | still unchecked: it needs a Mac. Linux predicts that the marker holds: every process carried it. Bash commands leave the process group: Claude Code starts each in a session and process group of its own ([Ending a call](#ending-a-call-and-everything-it-started)) |
-| L17: what a `-p` run does when its stdin closes mid-turn | holds: it finishes the turn, waits for its background work, then exits. So a dead driver usually leaves a return in the run file, which the next tick reads ([Stops partway](#stops-partway)) |
+| L17: what a `-p` run does when its stdin closes mid-turn | holds: it finishes the turn, waits for its background work, then exits |
 
 The goal's item 2, a spike, ran the checks answered above on real Haiku calls on Linux (Claude Code 2.1.333, 2026-12-03): every result here is that run's, unless its row names another source. The one decided part changed since is M1, which doesn't resume the old `--bg` sessions ([The upgrade](#the-upgrade)). `crew doctor` will run [the contract's checks](#the-contract-and-crew-doctor) on every run, so a Claude Code upgrade that breaks one is found there.
 
