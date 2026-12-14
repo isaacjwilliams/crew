@@ -105,11 +105,12 @@ type tickRun struct {
 }
 
 // tickServiceOf reads what systemctl show says of the tick's units (tickShow),
-// a block of Key=value lines for each. The timer is on when it's enabled and
-// active. The service's ActiveState is activating while a run is under way,
-// and failed from a failed run until the next starts. Each run's start clears
-// how the last one ended. It leaves s.failed nil: when run.failed, the caller
-// reads why from the run's journal lines (whyTickFailed) and sets it.
+// a block of Key=value lines for each. The timer is on when it's enabled, for
+// good or until the next boot, and active. The service's ActiveState is
+// activating while a run is under way, and failed from a failed run until the
+// next starts. Each run's start clears how the last one ended. It leaves
+// s.failed nil: when run.failed, the caller reads why from the run's journal
+// lines (whyTickFailed) and sets it.
 func tickServiceOf(show []byte) (s tickService, run tickRun, err error) {
 	units := map[string]map[string]string{}
 	for _, block := range strings.Split(string(show), "\n\n") {
@@ -121,7 +122,7 @@ func tickServiceOf(show []byte) (s tickService, run tickRun, err error) {
 		return s, run, fmt.Errorf("systemctl show said nothing of %s or %s", tickServiceUnit, tickTimerUnit)
 	}
 	switch {
-	case timer["UnitFileState"] != "enabled":
+	case !slices.Contains([]string{"enabled", "enabled-runtime"}, timer["UnitFileState"]):
 		s.off = tickTimerUnit + " isn't enabled"
 	case timer["ActiveState"] != "active":
 		s.off = tickTimerUnit + " isn't active"

@@ -268,6 +268,8 @@ func TestTickServiceOfReadsTheTimerAndTheLastRun(t *testing.T) {
 	}{
 		{"on, after a run", "UnitFileState=enabled\nActiveState=active", after,
 			tickService{ended: ended}},
+		{"on until the next boot", "UnitFileState=enabled-runtime\nActiveState=active", after,
+			tickService{ended: ended}},
 		{"disabled", "UnitFileState=disabled\nActiveState=inactive", after,
 			tickService{off: "crew-tick.timer isn't enabled", ended: ended}},
 		{"enabled, but not active", "UnitFileState=enabled\nActiveState=inactive", after,
