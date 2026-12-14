@@ -127,7 +127,8 @@ func (m *liveStatus) opened(msg prOpened) tea.Cmd {
 	}
 	cantOpen := "can't open " + id + "'s PR in a browser over SSH"
 	if msg.err != nil {
-		cantOpen = "Rex couldn't open " + id + "'s PR: " + lastLine(msg.err.Error())
+		// rex says why on its first line, after "Error: ", and then the detail.
+		cantOpen = "Rex couldn't open " + id + "'s PR: " + strings.TrimPrefix(headline(msg.err.Error()), "Error: ")
 	}
 	if msg.underTmux {
 		m.say(cantOpen + ". Under tmux, crew can't tell whether a copy would reach your clipboard, so here's its URL:\n" + url)

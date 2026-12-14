@@ -156,8 +156,9 @@ func TestLiveStatusSaysWhyRexCouldntOpenThePR(t *testing.T) {
 		reason string
 	}{
 		{"no rex here", fakeRex{Missing: true}, `exec: "rex": executable file not found in $PATH`},
-		{"no client to choose", fakeRex{Fails: "connecting to the Rex server\nlooking for a client\nseveral apps are connected: name one with --client\n"},
-			"several apps are connected: name one with --client"},
+		{"no server", fakeRex{Fails: "Error: connecting to Rex server: probing https://127.0.0.1:1: connection refused\n" +
+			"probing http://127.0.0.1:1: connection refused\n"},
+			"connecting to Rex server: probing https://127.0.0.1:1: connection refused …"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, c := longURLView(t, inRex...)
