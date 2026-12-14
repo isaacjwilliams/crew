@@ -25,6 +25,9 @@ import (
 type tickService struct {
 	// off says how it's off, so it won't run the tick, or is "" when it's on.
 	off string
+	// uninstalled: it's off because its units aren't installed, as crew
+	// install --no-services leaves them, so it's off on purpose.
+	uninstalled bool
 	// next is when it starts the tick next, or zero when the system doesn't
 	// say: launchd never does, nor systemd while a run is under way.
 	next time.Time
@@ -38,12 +41,14 @@ type tickService struct {
 }
 
 // health is what crew status says of the tick's service on the machine that
-// runs the crew: nothing while it's on and its runs succeed, or while a run is
-// under way; else that it's stopped or failing, and how its last run ended.
-// Its live words are the live view's bar's.
+// runs the crew: nothing while it's on and its runs succeed, while a run is
+// under way, or while its units aren't installed; else that it's stopped or
+// failing, and how its last run ended. Its live words are the live view's bar's.
 func (s tickService) health() wording {
 	last := s.lastRun()
 	switch {
+	case s.uninstalled:
+		return wording{}
 	case s.off != "":
 		text := "tick stopped: " + s.off + " (crew host up turns it on)"
 		if last != "" {
@@ -82,12 +87,12 @@ const (
 const tickRunProperties = "ActiveState,Result,ExecMainStatus,InvocationID"
 
 // tickShow is what readTickService asks systemctl show of the tick's units:
-// each unit's Id, then whether the timer is on, and how the service's last run
+// each unit's Id, then whether the timer is installed and on, and how the service's last run
 // went and when it ended (tickServiceOf). systemctl takes one list of
 // properties for both units, so each gives them all, and tickServiceOf reads
 // from each only what it needs.
 var tickShow = []string{"show", tickServiceUnit, tickTimerUnit, "--timestamp=utc",
-	"-p", "Id,UnitFileState,ExecMainExitTimestamp," + tickRunProperties}
+	"-p", "Id,LoadState,ExecMainExitTimestamp," + tickRunProperties}
 
 // systemdTimestamp is the layout of a time systemctl show --timestamp=utc gives.
 const systemdTimestamp = "Mon 2006-01-02 15:04:05 UTC"
@@ -105,8 +110,10 @@ type tickRun struct {
 }
 
 // tickServiceOf reads what systemctl show says of the tick's units (tickShow),
-// a block of Key=value lines for each. The timer is on when it's enabled, for
-// good or until the next boot, and active. The service's ActiveState is
+// a block of Key=value lines for each. The timer ticks while it's active,
+// whether or not it's enabled for the next boot: systemctl disable without
+// --now leaves it active. Its LoadState is not-found when it isn't installed,
+// which turns the tick off on purpose. The service's ActiveState is
 // activating while a run is under way, and failed from a failed run until the
 // next starts. Each run's start clears how the last one ended. It leaves
 // s.failed nil: when run.failed, the caller reads why from the run's journal
@@ -122,8 +129,8 @@ func tickServiceOf(show []byte) (s tickService, run tickRun, err error) {
 		return s, run, fmt.Errorf("systemctl show said nothing of %s or %s", tickServiceUnit, tickTimerUnit)
 	}
 	switch {
-	case !slices.Contains([]string{"enabled", "enabled-runtime"}, timer["UnitFileState"]):
-		s.off = tickTimerUnit + " isn't enabled"
+	case timer["LoadState"] == "not-found":
+		s.off, s.uninstalled = tickTimerUnit+" isn't installed", true
 	case timer["ActiveState"] != "active":
 		s.off = tickTimerUnit + " isn't active"
 	}
@@ -190,8 +197,9 @@ const launchdTickJob = "crew-tick"
 // line for each job loaded in the user's domain, with its pid while it runs or
 // else -, its last exit status, and its label. A status below zero is the
 // signal that ended the run. launchd says nothing of when the run ended, or
-// why beyond its status.
-func tickServiceOfLaunchd(list []byte) tickService {
+// why beyond its status. installed: the job's plist is in place for launchd
+// to load; without it, the tick is off on purpose.
+func tickServiceOfLaunchd(list []byte, installed bool) tickService {
 	for _, line := range strings.Split(string(list), "\n") {
 		f := strings.Fields(line)
 		if len(f) != 3 || f[2] != launchdTickJob {
@@ -205,6 +213,9 @@ func tickServiceOfLaunchd(list []byte) tickService {
 			s.failed = fmt.Errorf("exit status %d", status)
 		}
 		return s
+	}
+	if !installed {
+		return tickService{off: launchdTickJob + " isn't installed", uninstalled: true}
 	}
 	return tickService{off: "launchd hasn't loaded " + launchdTickJob}
 }

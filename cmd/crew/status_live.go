@@ -1142,7 +1142,7 @@ func (m *liveStatus) tickWords() string {
 	switch {
 	case m.tickHealth != "": // stopped or failing, where this machine runs the crew
 		return m.tickHealth
-	case t.off != "": // so another machine runs the crew, or none does
+	case t.off != "": // another machine runs the crew, none does, or its units aren't installed
 		return "tick disabled"
 	case m.allPaused:
 		return "tick paused"

@@ -3292,7 +3292,7 @@ func TestLiveStatusCountsDownToTheTickSystemdReports(t *testing.T) {
 
 func TestLiveStatusSaysWhenTickWontRun(t *testing.T) {
 	inNinety := tickService{next: tenOClock.Add(90 * time.Second)}
-	off := tickService{off: "crew-tick.timer isn't enabled"}
+	off := tickService{off: "crew-tick.timer isn't active"}
 	p, q := projectReport{Name: "p", InScope: true}, projectReport{Name: "q", Folded: true}
 	pausedP, pausedQ := p, q
 	pausedP.Paused, pausedQ.Paused = true, true
@@ -3326,7 +3326,7 @@ func TestLiveStatusSeesTheTickTimerTurnOff(t *testing.T) {
 	m := newLiveStatus(tickFeed(statusReport{}, func() (tickService, error) { return timer, nil }))
 	m.now = func() time.Time { return clock }
 	settle(m, m.Init())
-	timer = tickService{off: "crew-tick.timer isn't enabled"}
+	timer = tickService{off: "crew-tick.timer isn't active"}
 	for clock.Sub(tenOClock) < readTickEvery {
 		if got := m.tickWords(); got == "tick disabled" {
 			t.Fatalf("%v after the timer turned off, before the view read it again, the bar says %q", clock.Sub(tenOClock), got)

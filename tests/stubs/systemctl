@@ -33,14 +33,16 @@ case "$1 $2" in
       { echo "Job for $unit failed because the control process exited with error code." >&2; exit 1; } ;;
   "--user show")
     # `show crew-tick.service crew-tick.timer ...`, crew status's read: a block
-    # for each unit, its Id first. The timer is on once enable has turned it on;
-    # the service's block is how its last run ended.
+    # for each unit, its Id first. The timer is not-found until it's installed,
+    # and active once enable has turned it on; the service's block is how its
+    # last run ended.
     if [[ $4 == *.timer ]]; then
       for unit in "$3" "$4"; do
         echo "Id=$unit"
         if [[ $unit == *.timer ]]; then
-          if grep -qxF "$unit" "$enabled" 2>/dev/null; then printf 'UnitFileState=enabled\nActiveState=active\n'
-          else printf 'UnitFileState=disabled\nActiveState=inactive\n'; fi
+          if [[ ! -f $units/$unit ]]; then printf 'LoadState=not-found\nActiveState=inactive\n'
+          elif grep -qxF "$unit" "$enabled" 2>/dev/null; then printf 'LoadState=loaded\nActiveState=active\n'
+          else printf 'LoadState=loaded\nActiveState=inactive\n'; fi
         else
           cat "$HOME/systemctl-runs/$unit" 2>/dev/null || printf 'ActiveState=inactive\nResult=success\nExecMainStatus=0\nInvocationID=\n'
         fi

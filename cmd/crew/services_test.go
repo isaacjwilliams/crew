@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -257,26 +258,25 @@ func TestTickServiceOfNeedsBothUnits(t *testing.T) {
 }
 
 // What systemctl show says of the tick's units gives whether the timer is on,
-// whether a run is under way, and when the last one ended: the timer's on only
-// while it's both enabled and active.
+// whether a run is under way, and when the last one ended. The timer's on
+// while it's active, whether or not it's enabled for the next boot, and off on
+// purpose when it isn't installed.
 func TestTickServiceOfReadsTheTimerAndTheLastRun(t *testing.T) {
 	ended := time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC)
 	after := "ActiveState=inactive\nResult=success\nExecMainExitTimestamp=Mon 2026-12-14 13:00:00 UTC"
+	on := "LoadState=loaded\nActiveState=active"
 	cases := []struct {
 		name, timer, service string
 		want                 tickService
 	}{
-		{"on, after a run", "UnitFileState=enabled\nActiveState=active", after,
-			tickService{ended: ended}},
-		{"on until the next boot", "UnitFileState=enabled-runtime\nActiveState=active", after,
-			tickService{ended: ended}},
-		{"disabled", "UnitFileState=disabled\nActiveState=inactive", after,
-			tickService{off: "crew-tick.timer isn't enabled", ended: ended}},
-		{"enabled, but not active", "UnitFileState=enabled\nActiveState=inactive", after,
+		{"on, after a run", on, after, tickService{ended: ended}},
+		{"not active", "LoadState=loaded\nActiveState=inactive", after,
 			tickService{off: "crew-tick.timer isn't active", ended: ended}},
-		{"a run under way", "UnitFileState=enabled\nActiveState=active", "ActiveState=activating\nResult=success\nExecMainExitTimestamp=",
+		{"not installed", "LoadState=not-found\nActiveState=inactive", "ActiveState=inactive\nResult=success\nExecMainExitTimestamp=",
+			tickService{off: "crew-tick.timer isn't installed", uninstalled: true}},
+		{"a run under way", on, "ActiveState=activating\nResult=success\nExecMainExitTimestamp=",
 			tickService{ticking: true}},
-		{"a run ending", "UnitFileState=enabled\nActiveState=active", "ActiveState=deactivating\nResult=success\nExecMainExitTimestamp=",
+		{"a run ending", on, "ActiveState=deactivating\nResult=success\nExecMainExitTimestamp=",
 			tickService{ticking: true}},
 	}
 	for _, tc := range cases {
@@ -288,9 +288,9 @@ func TestTickServiceOfReadsTheTimerAndTheLastRun(t *testing.T) {
 }
 
 // What crew status says of the tick's service: nothing while it's on and its
-// runs succeed, or while a run is under way, even after one that failed;
-// stopped, whatever its last run did, while it's off; else failing, when its
-// last run failed. Each says how long ago the last run ended, when the system
+// runs succeed, while a run is under way, even after one that failed, or while
+// its units aren't installed; stopped, whatever its last run did, while it's
+// off; else failing, when its last run failed. Each says how long ago the last run ended, when the system
 // says.
 func TestTickHealthSaysWhetherTheServiceIsStoppedOrFailing(t *testing.T) {
 	failed, ago := errors.New("couldn't sync p: git fetch failed"), time.Now().Add(-3*time.Minute)
@@ -307,10 +307,11 @@ func TestTickHealthSaysWhetherTheServiceIsStoppedOrFailing(t *testing.T) {
 			wording{"tick failing: its last run failed: couldn't sync p: git fetch failed", "tick failing"}},
 		{"off, after a run that succeeded", tickService{off: "crew-tick.timer isn't active", ended: ago},
 			wording{"tick stopped: crew-tick.timer isn't active (crew host up turns it on); its last run ended 3m ago", "tick stopped"}},
-		{"off, after a run that failed", tickService{off: "crew-tick.timer isn't enabled", failed: failed, ended: ago},
-			wording{"tick stopped: crew-tick.timer isn't enabled (crew host up turns it on); its last run failed 3m ago: couldn't sync p: git fetch failed", "tick stopped"}},
+		{"off, after a run that failed", tickService{off: "crew-tick.timer isn't active", failed: failed, ended: ago},
+			wording{"tick stopped: crew-tick.timer isn't active (crew host up turns it on); its last run failed 3m ago: couldn't sync p: git fetch failed", "tick stopped"}},
 		{"off, with no run the system knows of", tickService{off: "launchd hasn't loaded crew-tick"},
 			wording{"tick stopped: launchd hasn't loaded crew-tick (crew host up turns it on)", "tick stopped"}},
+		{"not installed", tickService{off: "crew-tick.timer isn't installed", uninstalled: true}, wording{}},
 	}
 	for _, tc := range cases {
 		if got := tc.service.health(); got != tc.want {
@@ -319,50 +320,88 @@ func TestTickHealthSaysWhetherTheServiceIsStoppedOrFailing(t *testing.T) {
 	}
 }
 
-// tickHealthOf is what crew status says of the tick, given what the service
-// manager says of it: the line plain status prints, and the live view's bar.
-func tickHealthOf(t *testing.T, c *Crew, s tickService) (plain, bar string) {
-	t.Helper()
-	r := buildReport(c, []string{"p"}, othersWaiting, false, statusReads{tick: &tickRead{service: s}})
-	for _, line := range strings.Split(plainText(r), "\n") {
-		if strings.HasPrefix(line, "tick ") {
-			plain = line
-		}
-	}
-	m := newLiveStatus(tickFeed(r, func() (tickService, error) { return s, nil }))
-	settle(m, m.Init())
-	return plain, m.tickWords()
-}
-
-// What crew status says on a Mac of the tick's job, for each thing launchctl
-// list says of it. launchd knows less than systemd: how the last run ended, by
-// its status, but not when, nor why in the tick's own words. It says the tick's
-// stopped when this machine runs the crew but launchd hasn't loaded the job,
-// and failing when its last run did. Otherwise it's quiet. Where it's off on
-// purpose, and with every project paused, it says what it says on Linux
-// (TestStatusSaysWhenTheTickServiceIsStoppedOrFailing).
-func TestStatusSaysWhenTheTickJobIsStoppedOrFailing(t *testing.T) {
-	others := "PID\tStatus\tLabel\n-\t0\tcrew-gardener\n"
+// What status says of the tick's service is for the machine that runs the
+// crew: elsewhere, and on that machine once crew host down has let the lease
+// go, the service is off on purpose, so status says nothing of it and the bar
+// says it's disabled. Every project paused hides neither stopped nor failing.
+// health says which the service is.
+func TestStatusSaysOfTheTickOnlyWhereThisMachineRunsTheCrew(t *testing.T) {
+	failing := tickService{failed: errors.New("exit status 1")}
+	off := tickService{off: "crew-tick.timer isn't active"}
 	cases := []struct {
-		name, list, plain, bar string
+		name    string
+		host    string // the lease's holder; statusLedger's machine is "here"
+		paused  bool
+		service tickService
+		plain   string
+		bar     string
 	}{
-		{"runs succeeding", others + "-\t0\tcrew-tick\n", "", "tick on"},
-		{"a run under way", others + "4312\t0\tcrew-tick\n", "", "tick running"},
-		{"a run under way, after one that failed", others + "4312\t1\tcrew-tick\n", "", "tick running"},
-		{"the last run failed with an exit status", others + "-\t1\tcrew-tick\n",
-			"tick failing: its last run failed: exit status 1", "tick failing"},
-		{"ended by a signal", others + "-\t-9\tcrew-tick\n",
-			"tick failing: its last run failed: signal: killed", "tick failing"},
-		{"the lease here, the job not loaded", others,
-			"tick stopped: launchd hasn't loaded crew-tick (crew host up turns it on)", "tick stopped"},
+		{"failing here", "here\n", false, failing, "tick failing: its last run failed: exit status 1", "tick failing"},
+		{"stopped here", "here\n", false, off, "tick stopped: crew-tick.timer isn't active (crew host up turns it on)", "tick stopped"},
+		{"its units not installed here", "here\n", false, tickService{off: "crew-tick.timer isn't installed", uninstalled: true}, "", "tick disabled"},
+		{"after crew host down", "", false, off, "", "tick disabled"},
+		{"the lease elsewhere", "laptop\n", false, off, "", "tick disabled"},
+		{"the lease elsewhere, after a failed run", "laptop\n", false, failing, "", "tick on"},
+		{"every project paused, failing here", "here\n", true, failing, "tick failing: its last run failed: exit status 1", "tick failing"},
+		{"every project paused, stopped here", "here\n", true, off, "tick stopped: crew-tick.timer isn't active (crew host up turns it on)", "tick stopped"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			plain, bar := tickHealthOf(t, statusLedger(t), tickServiceOfLaunchd([]byte(tc.list)))
+			c := statusLedger(t)
+			writeFile(t, c, tc.host, "host")
+			if tc.paused {
+				for _, p := range []string{"p", "q"} {
+					writeFile(t, c, "by: crew pause\n", "projects", p, "paused")
+				}
+			}
+			r := buildReport(c, []string{"p"}, othersWaiting, false, statusReads{tick: &tickRead{service: tc.service}})
+			plain := ""
+			for _, line := range strings.Split(plainText(r), "\n") {
+				if strings.HasPrefix(line, "tick ") {
+					plain = line
+				}
+			}
+			m := newLiveStatus(tickFeed(r, func() (tickService, error) { return tc.service, nil }))
+			settle(m, m.Init())
+			bar := m.tickWords()
 			t.Logf("plain status: %q\nthe bar: %q", plain, bar)
 			if plain != tc.plain || bar != tc.bar {
 				t.Errorf("plain status says %q and the bar %q, want %q and %q", plain, bar, tc.plain, tc.bar)
 			}
 		})
+	}
+}
+
+// What launchctl list says of the tick's job gives whether it's loaded,
+// whether a run is under way, and how the last one ended: its status, or the
+// signal that ended it as a status below zero. A job that isn't listed is off,
+// on purpose when its plist isn't installed.
+func TestTickServiceOfLaunchdReadsTheJob(t *testing.T) {
+	others := "PID\tStatus\tLabel\n-\t0\tcrew-gardener\n"
+	cases := []struct {
+		name, list string
+		installed  bool
+		want       tickService
+	}{
+		{"runs succeeding", others + "-\t0\tcrew-tick\n", true, tickService{}},
+		{"a run under way", others + "4312\t0\tcrew-tick\n", true, tickService{ticking: true}},
+		{"a run under way, after one that failed", others + "4312\t1\tcrew-tick\n", true,
+			tickService{ticking: true, failed: errors.New("exit status 1")}},
+		{"the last run failed with an exit status", others + "-\t1\tcrew-tick\n", true,
+			tickService{failed: errors.New("exit status 1")}},
+		{"ended by a signal", others + "-\t-9\tcrew-tick\n", true,
+			tickService{failed: errors.New("signal: killed")}},
+		{"installed, not loaded", others, true, tickService{off: "launchd hasn't loaded crew-tick"}},
+		{"not installed", others, false, tickService{off: "crew-tick isn't installed", uninstalled: true}},
+	}
+	// Two errors with the same words are the same failure.
+	show := func(s tickService) string {
+		return fmt.Sprintf("off %q, uninstalled %v, ticking %v, failed %v", s.off, s.uninstalled, s.ticking, s.failed)
+	}
+	for _, tc := range cases {
+		got := tickServiceOfLaunchd([]byte(tc.list), tc.installed)
+		if show(got) != show(tc.want) {
+			t.Errorf("%s: tickServiceOfLaunchd gives %s, want %s", tc.name, show(got), show(tc.want))
+		}
 	}
 }
