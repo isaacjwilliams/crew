@@ -955,11 +955,17 @@ type fakeTmux struct {
 	// SSHConnection is the session's SSH_CONNECTION, which tmux takes from
 	// the client that attached last: "" when that client had none.
 	SSHConnection string
+	// KeepsNone: the session keeps no SSH_CONNECTION, as when its
+	// update-environment leaves it out, so show-environment fails.
+	KeepsNone bool
 }
 
 func (x *fakeTmux) run(args []string, stdout io.Writer) (bool, error) {
 	if _, ok := match(args, "show-environment", "SSH_CONNECTION"); !ok {
 		return false, nil
+	}
+	if x.KeepsNone {
+		return true, fakeExit(1)
 	}
 	shown := "-SSH_CONNECTION"
 	if x.SSHConnection != "" {

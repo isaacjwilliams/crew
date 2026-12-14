@@ -65,21 +65,21 @@ func (c *Crew) openPR(url string) prOpening {
 }
 
 // overSSH: the view runs in a shell OpenSSH started, or in a tmux session last
-// attached from one. A pane's own variables are those of the shell that
-// started its session, so a session started at the machine and attached over
-// SSH since has none; tmux keeps the attaching client's SSH_CONNECTION in the
-// session's environment instead.
+// attached from one. Under tmux, the session's environment says: tmux keeps
+// the SSH_CONNECTION of the client that attached last there. A pane's own
+// variables are those of the shell that started the session, however it's
+// been attached since, so they decide only when tmux keeps none.
 func (c *Crew) overSSH(underTmux bool) bool {
-	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
-		return true
+	if underTmux {
+		// It prints SSH_CONNECTION=<value>, or -SSH_CONNECTION when the
+		// client that attached last had none, and fails when the session
+		// keeps no SSH_CONNECTION at all.
+		out, err := c.tools.output(exec.Command("tmux", "show-environment", "SSH_CONNECTION"), askLimit)
+		if err == nil {
+			return strings.HasPrefix(string(out), "SSH_CONNECTION=")
+		}
 	}
-	if !underTmux {
-		return false
-	}
-	// It prints SSH_CONNECTION=<value>, or -SSH_CONNECTION when the client
-	// that attached last had none.
-	out, _ := c.tools.output(exec.Command("tmux", "show-environment", "SSH_CONNECTION"), askLimit)
-	return strings.HasPrefix(string(out), "SSH_CONNECTION=")
+	return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != ""
 }
 
 // browserChosen: the user named the browser gh opens, in any of the places gh

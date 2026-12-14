@@ -52,15 +52,17 @@ func openingCrew(t *testing.T) *Crew {
 }
 
 // o gets the PR to the computer the user is at: gh at a desk, Rex in a Rex
-// pane, and over SSH nothing that could start a browser on this machine,
-// whether the shell or the tmux session it runs in says so.
+// pane, and over SSH nothing that could start a browser on this machine.
+// Under tmux, the session says whether it was last attached over SSH, and the
+// pane's own variables say only when it keeps no SSH_CONNECTION.
 func TestOpenPRGoesByWhereTheViewRuns(t *testing.T) {
+	const client = "100.64.0.2 50000 100.64.0.1 22"
 	for _, tc := range []struct {
-		name    string
-		env     []string
-		tmuxSSH string // the tmux session's SSH_CONNECTION
-		ran     []string
-		want    prOpening
+		name string
+		env  []string
+		tmux fakeTmux
+		ran  []string
+		want prOpening
 	}{
 		{name: "at a desk", ran: []string{"gh pr view " + realPR + " --web"}, want: prOpening{by: openedByGh}},
 		{name: "in Rex", env: inRex, ran: []string{"gh config get browser", "rex open --autostart=false " + realPR},
@@ -69,17 +71,23 @@ func TestOpenPRGoesByWhereTheViewRuns(t *testing.T) {
 			want: prOpening{by: openedByRex, underTmux: true}},
 		{name: "over SSH", env: overSSH[:1], ran: []string{"gh config get browser"}, want: prOpening{by: notOpened}},
 		{name: "over SSH with only a tty", env: overSSH[1:], ran: []string{"gh config get browser"}, want: prOpening{by: notOpened}},
-		{name: "in tmux started over SSH", env: slices.Concat(overSSH, inTmuxPane), ran: []string{"gh config get browser"},
-			want: prOpening{by: notOpened, underTmux: true}},
-		{name: "in tmux started here, attached over SSH", env: inTmuxPane, tmuxSSH: "100.64.0.2 50000 100.64.0.1 22",
+		{name: "in tmux started over SSH", env: slices.Concat(overSSH, inTmuxPane), tmux: fakeTmux{SSHConnection: client},
+			ran: []string{"tmux show-environment SSH_CONNECTION", "gh config get browser"}, want: prOpening{by: notOpened, underTmux: true}},
+		{name: "in tmux started here, attached over SSH", env: inTmuxPane, tmux: fakeTmux{SSHConnection: client},
 			ran: []string{"tmux show-environment SSH_CONNECTION", "gh config get browser"}, want: prOpening{by: notOpened, underTmux: true}},
 		{name: "in tmux at a desk", env: inTmuxPane,
+			ran: []string{"tmux show-environment SSH_CONNECTION", "gh pr view " + realPR + " --web"}, want: prOpening{by: openedByGh}},
+		{name: "in tmux started over SSH, attached here since", env: slices.Concat(overSSH, inTmuxPane),
+			ran: []string{"tmux show-environment SSH_CONNECTION", "gh pr view " + realPR + " --web"}, want: prOpening{by: openedByGh}},
+		{name: "in tmux started over SSH, keeping no SSH_CONNECTION", env: slices.Concat(overSSH, inTmuxPane), tmux: fakeTmux{KeepsNone: true},
+			ran: []string{"tmux show-environment SSH_CONNECTION", "gh config get browser"}, want: prOpening{by: notOpened, underTmux: true}},
+		{name: "in tmux started here, keeping no SSH_CONNECTION", env: inTmuxPane, tmux: fakeTmux{KeepsNone: true},
 			ran: []string{"tmux show-environment SSH_CONNECTION", "gh pr view " + realPR + " --web"}, want: prOpening{by: openedByGh}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wherever(t, tc.env...)
 			c := openingCrew(t)
-			fakesOf(c).tmux.SSHConnection = tc.tmuxSSH
+			fakesOf(c).tmux = tc.tmux
 			got := c.openPR(realPR)
 			if got != tc.want {
 				t.Errorf("o went %+v, want %+v", got, tc.want)

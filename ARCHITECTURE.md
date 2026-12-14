@@ -415,7 +415,7 @@ As of `wt` 0.78:
 
 ### tmux
 
-- A pane's shell has the environment of the shell that started the tmux session, and `TMUX` set. tmux copies the attaching client's `SSH_CONNECTION` into the session's environment, as its default `update-environment` says, and `tmux show-environment SSH_CONNECTION` prints `SSH_CONNECTION=<value>`, or `-SSH_CONNECTION` when the client that attached last had none. If it stops, a session started at the machine and attached over SSH looks like a desk to `o`, which runs `gh pr view --web` there.
+- A pane's shell has the environment of the shell that started the tmux session, and `TMUX` set. tmux copies the attaching client's `SSH_CONNECTION` into the session's environment, as its default `update-environment` says, and `tmux show-environment SSH_CONNECTION` prints `SSH_CONNECTION=<value>`, or `-SSH_CONNECTION` when the client that attached last had none. It fails when the session keeps no `SSH_CONNECTION` at all, and `o` then goes by the pane's own variables. If tmux stopped keeping it, a session started at the machine and attached over SSH would look like a desk to `o`, which would run `gh pr view --web` there.
 
 ### The user's terminal
 
