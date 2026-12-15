@@ -43,8 +43,7 @@ type callCase struct {
 	// replySchema.
 	schema string
 	steps  []step // taken in order, each once its trigger shows after the step before it
-	// refused says Claude Code refuses the call: it exits failed, having run
-	// no turn.
+	// refused says Claude Code refuses the call: it runs no turn.
 	refused bool
 }
 

@@ -281,9 +281,8 @@ func sameReturn(e agent.Event, want agent.TurnEnded) bool {
 }
 
 // A Fake holds only the sessions it started, so it can't resume another. The
-// Contract's A13 holds it to how a refused resume ends; this is what the Fake
-// says of it besides: its exit names the session, and its turn's end does
-// too, with no turns run.
+// Contract's A13 holds it to how that call ends; this is what the Fake says
+// of it besides: its turn's end names the session, with no turns run.
 func TestAFakeCantResumeASessionItDoesntHave(t *testing.T) {
 	f := agenttest.New()
 	f.Then(agenttest.Returns(`{"answer":"yes"}`))
@@ -297,10 +296,7 @@ func TestAFakeCantResumeASessionItDoesntHave(t *testing.T) {
 	if err := call.CloseInput(); err != nil {
 		t.Fatal(err)
 	}
-	exitErr, events := finish(t, f, spec, call)
-	if want := "there's no session a-session to resume"; exitErr == nil || exitErr.Error() != want {
-		t.Errorf("Wait returned %v, want %q", exitErr, want)
-	}
+	_, events := finish(t, f, spec, call)
 	if len(events) == 0 {
 		t.Fatal("the call wrote nothing")
 	}

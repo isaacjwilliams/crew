@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -79,8 +80,7 @@ type (
 //
 // Claude Code refuses before it reads its stdin, so it may have exited by the
 // time the prompt is written. The call is started all the same: the output
-// says what it refused, and Wait how it exited, as for a refusal that comes
-// after the prompt.
+// says what it refused, as for a refusal that comes after the prompt.
 func (a *Agent) Start(spec agent.Spec) (*Call, error) {
 	cmd := spec.Group.Command("claude", a.args(spec)...)
 	cmd.Env = env(cmd.Env, spec)
@@ -95,6 +95,9 @@ func (a *Agent) Start(spec agent.Spec) (*Call, error) {
 		return nil, err
 	}
 	c := &Call{stdin: stdin, wait: wait}
+	if spec.Resume {
+		c.resumeOutput = spec.Output
+	}
 	if c.write(userMessage{Type: "user", Message: content{Role: "user", Content: spec.Prompt}}) != nil {
 		c.CloseInput() // the pipe's reader has gone: claude has exited
 	}
@@ -156,6 +159,9 @@ type Call struct {
 	closed      bool
 	interrupted bool
 	wait        func() error
+	// resumeOutput is a resume's output, where Claude Code says it can't
+	// resume the session: "" for a new session.
+	resumeOutput string
 }
 
 // Send writes text to claude as a message with a UUID of its own, which it
@@ -194,9 +200,9 @@ func (c *Call) CloseInput() error {
 }
 
 // Wait waits for claude to exit, and says why when it didn't exit of its own
-// accord. Claude Code exits 1 once an interrupted call's input closes, so
-// once a call has been interrupted, Wait takes exit 1 as its own, whatever
-// the call did after the interrupt. It can't tell that exit from a failure
+// accord. Claude Code exits 1 once an interrupted call's input closes, and
+// once it has refused a resume, so Wait takes exit 1 as the call's own in
+// those two cases. After an interrupt it can't tell that exit from a failure
 // that also exits 1.
 func (c *Call) Wait() error {
 	err := c.wait()
@@ -204,10 +210,19 @@ func (c *Call) Wait() error {
 	interrupted := c.interrupted
 	c.mu.Unlock()
 	var exit interface{ ExitCode() int } // as *exec.ExitError has
-	if interrupted && errors.As(err, &exit) && exit.ExitCode() == 1 {
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && (interrupted || c.cannotResume()) {
 		return nil
 	}
 	return err
+}
+
+// cannotResume says whether Claude Code refused to resume the call's session.
+func (c *Call) cannotResume() bool {
+	if c.resumeOutput == "" {
+		return false
+	}
+	lines, _, _ := ReadLines(c.resumeOutput, 0)
+	return slices.ContainsFunc(lines, Line.cannotResume)
 }
 
 // write writes line to claude's stdin, as a line of JSON.

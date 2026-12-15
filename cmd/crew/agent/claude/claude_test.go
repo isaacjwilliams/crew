@@ -207,6 +207,47 @@ func TestWaitTakesOnlyAnInterruptedCallsExit1AsItsOwn(t *testing.T) {
 	}
 }
 
+// Claude Code exits 1 once it has refused a resume, so Wait takes that exit as
+// the call's own. A resume that exits 1 for another reason has failed.
+func TestWaitTakesARefusedResumesExit1AsItsOwn(t *testing.T) {
+	refusal, err := os.ReadFile("testdata/resume-unknown/1.output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := `{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,` +
+		`"session_id":"03a75248-ba2f-42c6-8fca-4a0dd7ee492f","errors":["Session is locked"]}` + "\n"
+	for _, tc := range []struct {
+		name   string
+		output string
+		exit   exitStatus
+		own    bool
+	}{
+		{"exit 1 once it refused", string(refusal), 1, true},
+		{"exit 2 once it refused", string(refusal), 2, false},
+		{"exit 1 for another reason", locked, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+				_, err := io.WriteString(cmd.Stdout, tc.output)
+				return &keeper{}, func() error { return tc.exit }, err
+			}
+			dir := t.TempDir()
+			c, err := New(Config{Run: run}).Start(agent.Spec{Session: "03a75248-ba2f-42c6-8fca-4a0dd7ee492f", Resume: true,
+				Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := error(tc.exit)
+			if tc.own {
+				want = nil
+			}
+			if err := c.Wait(); err != want {
+				t.Errorf("got %v, want %v", err, want)
+			}
+		})
+	}
+}
+
 // exitStatus is an error that reports an exit status, as *exec.ExitError does.
 type exitStatus int
 

@@ -5,7 +5,6 @@ package agenttest
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -118,13 +117,13 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	return c, nil
 }
 
-// refuse ends a call that resumes a session the Fake doesn't have, as Claude
-// Code's refusal does: its one turn ends at once with agent.ErrCannotResume,
-// having run nothing, and it exits failed.
+// refuse ends a call that resumes a session the Fake doesn't have, which it
+// can't resume: its one turn ends at once with agent.ErrCannotResume, having
+// run nothing, and it exits.
 func (c *call) refuse() {
 	c.write(agent.TurnEnded{Return: agent.Return{Session: c.spec.Session, Err: agent.ErrCannotResume}})
 	// As in run, an output that couldn't be written is the call's error.
-	c.err = cmp.Or(c.writeErr, fmt.Errorf("there's no session %s to resume", c.spec.Session))
+	c.err = c.writeErr
 	c.out.Close()
 	close(c.exited)
 }

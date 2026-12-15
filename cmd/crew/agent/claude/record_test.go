@@ -217,8 +217,9 @@ func public(output []byte) ([]byte, error) {
 // call's output, then closes its input once the next turn has ended, and
 // waits for the call to exit. A step that cuts the call ends its group with
 // end. A call that takes longer than callLimit has its group ended. A call
-// Claude Code refuses must exit failed having run no turn, and one it doesn't
-// refuse of its own accord once its input closes.
+// Claude Code refuses must run no turn, and one it doesn't refuse must exit
+// of its own accord once its input closes. A refusal's test says how it
+// exits.
 func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end func(proc.Group) error) error {
 	c, err := a.Start(spec)
 	if err != nil {
@@ -275,8 +276,6 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end fun
 			case cut: // it exits as its group ends, not of its own accord
 				return nil
 			// A refusal may write a result line, but it runs no turn.
-			case refused && err == nil:
-				err = errors.New("it wasn't refused: it exited 0")
 			case refused && ran:
 				err = errors.New("it wasn't refused: it ran a turn")
 			case refused:

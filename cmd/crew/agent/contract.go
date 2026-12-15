@@ -50,7 +50,7 @@ var Contract = []Check{
 	check("reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
 	check("a call's events can be read before its turn ends", checkBeforeTurnEnds),
 	check("a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
-	check("a resume of a session the agent doesn't have ends its turn with ErrCannotResume", checkNoSession),
+	check("a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else", checkCannotResume),
 }
 
 // Contract: agent/A1
@@ -413,7 +413,9 @@ func readsInPieces(ctx context.Context, a, reader Agent, dir string) error {
 }
 
 // Contract: agent/A13
-func checkNoSession(ctx context.Context, newAgent func() Agent, dir string) error {
+//
+// No call has started the session it resumes, so no agent can resume it.
+func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) error {
 	r, err := begin(newAgent(), dir, NewUUID(), answerSchema, returns(`{"answer":"ok"}`))
 	if err != nil {
 		return err
@@ -424,27 +426,13 @@ func checkNoSession(ctx context.Context, newAgent func() Agent, dir string) erro
 		return err
 	}
 	if !errors.Is(ret.Err, ErrCannotResume) {
-		return fmt.Errorf("a resume of a session the agent doesn't have ended its turn with %v, not ErrCannotResume", ret.Err)
+		return fmt.Errorf("a resume the agent can't make ended its turn with %v, not ErrCannotResume", ret.Err)
 	}
-	if err := r.call.CloseInput(); err != nil {
-		return fmt.Errorf("closing its input: %w", err)
-	}
-	if err := wait(ctx, r.call); err == nil {
-		return errors.New("a call with no session to resume exited 0")
-	} else if ctx.Err() != nil {
+	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	if err := r.read(); err != nil {
-		return err
-	}
-	ended := 0
-	for _, e := range r.events {
-		if _, ok := e.(TurnEnded); ok {
-			ended++
-		}
-	}
-	if ended != 1 {
-		return fmt.Errorf("a call with no session to resume ended %d turns, with %s", ended, describe(r.events))
+	if len(r.events) != 1 {
+		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", describe(r.events))
 	}
 	return nil
 }
