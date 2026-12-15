@@ -31,8 +31,9 @@ type recordedCase struct {
 	subagent agent.Role
 	calls    []callCase
 	// schema is the result each call's turns are held to: "" for
-	// replySchema.
-	schema string
+	// replySchema, unless noSchema says they have none.
+	schema   string
+	noSchema bool
 	// hooks is the hooks setting every call starts with, as JSON: "" for
 	// none.
 	hooks string
@@ -97,7 +98,8 @@ const replySchema = `{"type":"object","properties":{"reply":{"type":"string"}},"
 // CLAUDE.md, plugins, skills, agents or hooks, and no MCP server; and with no
 // auto memory, the output names no memory directory in the user's home. The
 // one command the cases run is allowed: in -p, a tool that would ask is
-// refused.
+// refused. A case run with the summary's options needs them too: safe mode
+// alone still has the init line list the user's plugins, by their paths.
 func (rc recordedCase) flags() ([]string, error) {
 	settings := map[string]any{"autoMemoryEnabled": false}
 	if rc.hooks != "" {
@@ -121,12 +123,16 @@ func (rc recordedCase) roleOptions() claude.Options {
 
 // spec is the case's call i, in session, with what it makes under scratch.
 func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
+	var schema []byte
+	if !rc.noSchema {
+		schema = []byte(cmp.Or(rc.schema, replySchema))
+	}
 	return agent.Spec{
 		Role:     rc.role,
 		Session:  session,
 		Resume:   rc.calls[i].resume,
 		Prompt:   rc.calls[i].prompt,
-		Schema:   []byte(cmp.Or(rc.schema, replySchema)),
+		Schema:   schema,
 		Model:    rc.model,
 		Dirs:     []string{filepath.Join(scratch, "home")},
 		Deadline: time.Minute,

@@ -169,6 +169,7 @@ type turn struct {
 	steps  []step
 	result json.RawMessage
 	err    error
+	said   string // the agent's last words, its Message when the turn has no result
 }
 
 var errExited = errors.New("the call has exited")
@@ -303,6 +304,7 @@ func (c *call) take(s step) error {
 	switch s.kind {
 	case sayStep:
 		c.write(agent.Said{Text: s.arg})
+		c.turn.said = s.arg
 	case foregroundStep:
 		id, err := c.runCommand(s.arg)
 		c.foreground = id
@@ -384,8 +386,11 @@ func (c *call) endTurn() {
 		err = meetsSchema(c.spec.Schema, c.turn.result)
 	}
 	ret := agent.Return{Session: c.spec.Session, Err: err}
-	if err == nil {
+	switch {
+	case err == nil:
 		ret.Result = c.turn.result
+	case errors.Is(err, agent.ErrNoResult):
+		ret.Message = c.turn.said
 	}
 	c.update(func(s *session) {
 		s.turns++

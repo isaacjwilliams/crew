@@ -82,9 +82,12 @@ type Spec struct {
 	Session string // the session's ID: one crew chose for a new session, or one to resume
 	Resume  bool
 	Prompt  string // the call's first message
-	Schema  []byte // the JSON Schema each turn's result is held to
-	Model   string // the task's model, Light, or "" for the agent's default
-	Effort  string // "" for the agent's default
+	// Schema is the JSON Schema each turn's result is held to. A call with
+	// none returns no result: a turn that ends of its own accord ends with
+	// ErrNoResult, and the agent's answer is its Message.
+	Schema []byte
+	Model  string // the task's model, Light, or "" for the agent's default
+	Effort string // "" for the agent's default
 	// Dirs are the directories the call may use besides its group's Dir, where
 	// it works: crew's home, say.
 	Dirs []string
@@ -134,6 +137,9 @@ type Return struct {
 	Turns   int
 	Usage   Usage
 	Err     error // nil, ErrInterrupted, ErrNoResult, a UsageLimit or a Failed
+	// Message is the agent's last words when Err is ErrNoResult: why it
+	// couldn't meet the schema, or, for a call with no schema, its answer.
+	Message string
 }
 
 // Usage is tokens, and what the agent says they cost, kept apart by the model
@@ -172,7 +178,10 @@ func (s Spend) Plus(o Spend) Spend {
 
 var (
 	ErrInterrupted = errors.New("the turn was interrupted")
-	ErrNoResult    = errors.New("the turn ended without a result that meets the schema")
+	// ErrNoResult: the turn ended of its own accord with no result, as one
+	// that couldn't meet its schema does, and as every turn of a call with no
+	// schema does. Return.Message holds what the agent said instead.
+	ErrNoResult = errors.New("the turn ended without a result")
 )
 
 // UsageLimit: the account behind the agent reached a limit. No call can start

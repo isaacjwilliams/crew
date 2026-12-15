@@ -64,7 +64,7 @@ func TestEachCallRunsWithItsOwnRolesOptionsAndNoOthers(t *testing.T) {
 		agent.Implementer: {Profile: "implementer", PermissionMode: "auto", Settings: worker},
 	}}
 	base := []string{"claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-		"--replay-user-messages", "--forward-subagent-text", "--json-schema", "", "--session-id", "s"}
+		"--replay-user-messages", "--forward-subagent-text", "--session-id", "s"}
 	for _, tc := range []struct {
 		role agent.Role
 		dirs []string

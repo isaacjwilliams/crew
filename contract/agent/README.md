@@ -18,6 +18,7 @@ Each obligation is a check in `agent.Contract` that runs against any implementat
 - **A10** Reading a running call's output a piece at a time, each read starting where the last ended, gives the same events as one read of the whole output after the call exits: none twice, none half-read.
 - **A11** A call's events can be read as it runs, before its turn ends.
 - **A12** A reader that didn't start a call reads the same events from its output as the one that did.
+- **A13** A call with no schema ends a turn that ends of its own accord with `ErrNoResult`, no result, and the agent's answer as its `Message`.
 
 The Go code these obligations speak for is below.
 

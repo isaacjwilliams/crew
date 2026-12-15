@@ -155,7 +155,10 @@ func (a *Agent) Start(spec agent.Spec) (*Call, error) {
 // command's name.
 func args(spec agent.Spec, options Options) []string {
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-		"--replay-user-messages", "--forward-subagent-text", "--json-schema", string(spec.Schema)}
+		"--replay-user-messages", "--forward-subagent-text"}
+	if len(spec.Schema) > 0 {
+		args = append(args, "--json-schema", string(spec.Schema))
+	}
 	if spec.Resume {
 		args = append(args, "--resume", spec.Session)
 	} else {

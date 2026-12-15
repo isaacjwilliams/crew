@@ -28,6 +28,7 @@ type turnEnded struct {
 	Turns   int             `json:"turns"`
 	Usage   agent.Usage     `json:"usage"`
 	Error   *failure        `json:"error,omitempty"`
+	Message string          `json:"message,omitempty"`
 }
 
 // failure is a turn's error, by its kind.
@@ -51,7 +52,7 @@ func encode(e agent.Event) line {
 		return line{Background: &e}
 	case agent.TurnEnded:
 		r := e.Return
-		return line{TurnEnded: &turnEnded{Result: r.Result, Session: r.Session, Turns: r.Turns, Usage: r.Usage, Error: encodeErr(r.Err)}}
+		return line{TurnEnded: &turnEnded{Result: r.Result, Session: r.Session, Turns: r.Turns, Usage: r.Usage, Error: encodeErr(r.Err), Message: r.Message}}
 	}
 	panic(fmt.Sprintf("agenttest can't write the event %T", e))
 }
@@ -86,7 +87,7 @@ func decode(l line) (agent.Event, error) {
 	case l.TurnEnded != nil:
 		t := l.TurnEnded
 		err, decodeErr := t.Error.decode()
-		return agent.TurnEnded{Return: agent.Return{Result: t.Result, Session: t.Session, Turns: t.Turns, Usage: t.Usage, Err: err}}, decodeErr
+		return agent.TurnEnded{Return: agent.Return{Result: t.Result, Session: t.Session, Turns: t.Turns, Usage: t.Usage, Err: err, Message: t.Message}}, decodeErr
 	}
 	return nil, errors.New("the line holds no event")
 }
