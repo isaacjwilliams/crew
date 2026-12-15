@@ -45,22 +45,18 @@ func TestANewSessionTakesItsIDAndAResumeNamesIt(t *testing.T) {
 	}
 }
 
-// --add-dir takes every value up to the next flag, so the config's flags come
-// after the call's directories, never before them.
-func TestTheConfigsFlagsComeAfterTheDirs(t *testing.T) {
+// The config's flags come after the call's own, as Config says.
+func TestTheConfigsFlagsComeAfterTheCallsOwn(t *testing.T) {
 	args := New(Config{Flags: []string{"--strict-mcp-config"}}).args(agent.Spec{Dirs: []string{"/a", "/b"}})
 	if want := []string{"--add-dir", "/a", "/b", "--strict-mcp-config"}; !slices.Equal(args[len(args)-len(want):], want) {
 		t.Errorf("got %q, want it to end %q", args, want)
 	}
 }
 
-// claude's stdout and stderr go to the output file, and the prompt is the first
-// line of its stdin, as a stream-json user message.
+// The prompt is the first line of claude's stdin, as a stream-json user message.
 func TestStartSendsThePromptAsTheFirstLine(t *testing.T) {
 	stdin := &keeper{}
-	run := func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
-		io.WriteString(cmd.Stdout, "out\n")
-		io.WriteString(cmd.Stderr, "err\n")
+	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
 		return stdin, func() error { return nil }, nil
 	}
 	output := filepath.Join(t.TempDir(), "output")
@@ -68,10 +64,22 @@ func TestStartSendsThePromptAsTheFirstLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := `{"type":"user","message":{"role":"user","content":"Say \"hi\"."}}` + "\n"; stdin.String() != want {
-		t.Errorf("stdin got %q, want %q", stdin.String(), want)
+		t.Errorf("got %q, want %q", stdin.String(), want)
+	}
+}
+
+func TestStartWritesClaudesStdoutAndStderrToTheOutput(t *testing.T) {
+	run := func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+		io.WriteString(cmd.Stdout, "out\n")
+		io.WriteString(cmd.Stderr, "err\n")
+		return &keeper{}, func() error { return nil }, nil
+	}
+	output := filepath.Join(t.TempDir(), "output")
+	if _, err := New(Config{Run: run}).Start(agent.Spec{Output: output, Group: proc.Group{Name: "g"}}); err != nil {
+		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(output); string(b) != "out\nerr\n" {
-		t.Errorf("output got %q", b)
+		t.Errorf("got %q", b)
 	}
 }
 
