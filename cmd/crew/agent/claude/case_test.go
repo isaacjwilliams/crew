@@ -25,9 +25,6 @@ type recordedCase struct {
 	role  agent.Role
 	model string // Haiku: check refuses any other
 	calls []callCase
-	// schema is the result each call's turns are held to: "" for
-	// replySchema.
-	schema string
 	// hooks is the hooks setting every call starts with, as JSON: "" for
 	// none.
 	hooks string
@@ -39,6 +36,9 @@ type recordedCase struct {
 type callCase struct {
 	resume bool // carries on the session the case's calls run in
 	prompt string
+	// schema is the result the call's turns are held to: "" for
+	// replySchema.
+	schema string
 	steps  []step // taken in order, each once its trigger shows after the step before it
 }
 
@@ -112,7 +112,7 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 		Session:  session,
 		Resume:   rc.calls[i].resume,
 		Prompt:   rc.calls[i].prompt,
-		Schema:   []byte(cmp.Or(rc.schema, replySchema)),
+		Schema:   []byte(cmp.Or(rc.calls[i].schema, replySchema)),
 		Model:    rc.model,
 		Dirs:     []string{filepath.Join(scratch, "home")},
 		Deadline: time.Minute,

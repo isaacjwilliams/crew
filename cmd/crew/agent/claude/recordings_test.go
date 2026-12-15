@@ -385,10 +385,10 @@ func TestAnInterruptedCall(t *testing.T) {
 // null: terminal_reason "completed", and in result the agent's reason, that
 // the schema's minimum and maximum can't both hold.
 func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
-	r := recorded(t, recordedCase{dir: "testdata/no-result", role: agent.Implementer, model: "haiku",
+	r := recorded(t, recordedCase{dir: "testdata/no-result", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Return a result that meets the schema.",
 		schema: `{"type":"object","properties":{"n":{"type":"integer","minimum":5,"maximum":3}},"required":["n"],"additionalProperties":false}`,
-		calls:  []callCase{{prompt: task + "Return a result that meets the schema."}},
-	})[0]
+	}}})[0]
 	t.Run("returns no result", func(t *testing.T) {
 		if ret := r.last(t); !errors.Is(ret.Err, agent.ErrNoResult) || ret.Result != nil {
 			t.Errorf("got %+v, want no result", ret)
