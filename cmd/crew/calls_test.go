@@ -1023,17 +1023,54 @@ func psOf(pids []int) string {
 	return string(out)
 }
 
-func TestGitLimitOfGoesByTheSubcommand(t *testing.T) {
-	for subcommand, want := range map[string]limit{
-		"clone":     gitCloneLimit,
-		"fetch":     gitReadLimit,
-		"pull":      gitReadLimit,
-		"ls-remote": gitReadLimit,
-		"push":      gitLimit,
-		"worktree":  gitLimit,
+// Every kind of git call crew makes, by the arguments it passes after -C. A
+// call runs a hook when githooks(5) says git runs one for it, reference-
+// transaction aside.
+func TestGitLimitOfGoesByWhatTheCallDoes(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want limit
+	}{
+		{[]string{"clone", "-q", "url", "dir"}, gitCloneLimit},
+		{[]string{"fetch", "-q", "origin"}, gitFetchLimit},
+		{[]string{"ls-remote", "origin", "refs/heads/main"}, gitLsRemoteLimit},
+		{[]string{"remote", "set-head", "origin", "--auto"}, gitLsRemoteLimit},
+		// Hooks: pre-commit and the like, pre-push, post-merge, pre-rebase,
+		// post-checkout.
+		{[]string{"commit", "-qm", "msg"}, gitHookLimit},
+		{[]string{"push", "-q", "origin", "HEAD"}, gitHookLimit},
+		{[]string{"pull", "-q", "--ff-only"}, gitHookLimit},
+		{[]string{"merge", "-q", "--no-edit", "refs/tags/v1"}, gitHookLimit},
+		{[]string{"rebase", "-q", "--autostash"}, gitHookLimit},
+		// Runs no hook, but rebase is one subcommand to gitLimitOf.
+		{[]string{"rebase", "--abort"}, gitHookLimit},
+		{[]string{"checkout", "--quiet", "--detach", "origin/main"}, gitHookLimit},
+		{[]string{"switch", "--quiet", "branch"}, gitHookLimit},
+		{[]string{"worktree", "add", "--quiet", "path", "branch"}, gitHookLimit},
+		// The file system monitor, which status, diff, ls-files, clean and
+		// worktree remove run, and post-index-change, which a call that
+		// writes the index runs.
+		{[]string{"worktree", "remove", "path"}, gitHookLimit},
+		{[]string{"status", "--porcelain"}, gitHookLimit},
+		{[]string{"diff", "--cached", "--quiet"}, gitHookLimit},
+		{[]string{"ls-files", "--others"}, gitHookLimit},
+		{[]string{"add", "-A"}, gitHookLimit},
+		{[]string{"read-tree", "HEAD"}, gitHookLimit},
+		{[]string{"write-tree"}, gitHookLimit},
+		{[]string{"reset", "-q", "--hard", "@{u}"}, gitHookLimit},
+		{[]string{"clean", "-qfdx"}, gitHookLimit},
+		// Local work that runs no hook.
+		{[]string{"worktree", "prune"}, gitLocalLimit},
+		{[]string{"remote", "get-url", "origin"}, gitLocalLimit},
+		{[]string{"rev-parse", "HEAD"}, gitLocalLimit},
+		{[]string{"log", "-1"}, gitLocalLimit},
+		{[]string{"commit-tree", "tree"}, gitLocalLimit},
+		{[]string{"branch", "-D", "b"}, gitLocalLimit},
+		{[]string{"merge-base", "--is-ancestor", "a", "b"}, gitLocalLimit},
+		{[]string{"merge-tree", "--write-tree", "a", "b"}, gitLocalLimit},
 	} {
-		if got := gitLimitOf(subcommand); got != want {
-			t.Errorf("gitLimitOf(%s) = %s, want %s", subcommand, got, want)
+		if got := gitLimitOf(c.args); got != c.want {
+			t.Errorf("gitLimitOf(%v) = %s, want %s", c.args, got, c.want)
 		}
 	}
 }
@@ -1044,7 +1081,7 @@ func TestGitsHelpersStopACallAtItsLimit(t *testing.T) {
 	repo := t.TempDir()
 	gitOut(t, repo, "init", "-q")
 	fetch := []string{"fetch", "--quiet", "http://" + silentServer(t) + "/r.git"}
-	shorten(t, &gitReadLimit, 300*time.Millisecond)
+	shorten(t, &gitFetchLimit, 300*time.Millisecond)
 	t.Cleanup(quietStops())
 
 	for name, failed := range map[string]func() bool{

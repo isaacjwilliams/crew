@@ -719,8 +719,16 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 		return err
 	}
 	defer c.unlock()
-	dirty, _ := git(c.Home, "status", "--porcelain")
-	unpushed, _ := git(c.Home, "rev-list", "@{u}..@")
+	// A check that failed, a stopped one included, says nothing about what
+	// the reset would discard.
+	dirty, err := git(c.Home, "status", "--porcelain")
+	if err != nil {
+		return fail("couldn't tell whether %s has uncommitted changes, so it isn't reset: %v", c.Home, err)
+	}
+	unpushed, err := git(c.Home, "rev-list", "@{u}..@")
+	if err != nil {
+		return fail("couldn't tell whether %s has commits origin lacks, so it isn't reset: %v", c.Home, err)
+	}
 	if dirty != "" || unpushed != "" {
 		lost := "lost/" + c.Host + "-" + time.Now().Format("20060102-150405")
 		if err := c.saveLostWork(lost); err != nil {
@@ -750,7 +758,7 @@ func (c *Crew) saveLostWork(branch string) error {
 	scratch := func(args ...string) (string, error) {
 		cmd := exec.Command("git", append([]string{"-C", c.Home}, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(dir, "index"))
-		out, err := outputWithin(cmd, gitLimit)
+		out, err := outputWithin(cmd, gitLimitOf(args))
 		return strings.TrimSpace(string(out)), err
 	}
 	if _, err := scratch("read-tree", "HEAD"); err != nil {

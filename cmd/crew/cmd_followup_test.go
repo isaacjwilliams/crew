@@ -550,7 +550,7 @@ func TestFollowupInProcessSaysItsFetchTimedOut(t *testing.T) {
 	task := f.task(t, "worktree: /elsewhere/"+testTask)
 	runIn(t, f.repo, "git", "worktree", "remove", f.worktree())
 	runIn(t, f.repo, "git", "remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
-	shorten(t, &gitReadLimit, 300*time.Millisecond)
+	shorten(t, &gitFetchLimit, 300*time.Millisecond)
 	sent, warnings, err := f.followupInProcess(t, task, followupWith{note: "carry on"})
 	if err != nil {
 		t.Fatalf("followup refused: %v", err)

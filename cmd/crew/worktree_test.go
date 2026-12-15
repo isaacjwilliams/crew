@@ -48,7 +48,7 @@ func TestWorktreeCreateSaysAHookTimedOut(t *testing.T) {
 	t.Setenv("GIT_CONFIG_KEY_3", "core.hooksPath")
 	t.Setenv("GIT_CONFIG_VALUE_3", hooks)
 	t.Setenv("GIT_CONFIG_COUNT", "4")
-	shorten(t, &gitLimit, 300*time.Millisecond)
+	shorten(t, &gitHookLimit, 300*time.Millisecond)
 	t.Cleanup(quietStops())
 	wt := filepath.Join(t.TempDir(), "wt")
 	err = p.worktreeCreate(wt, "agent/new", "main", filepath.Join(t.TempDir(), "wt.log"), nil)

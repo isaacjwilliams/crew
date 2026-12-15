@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -193,7 +192,7 @@ func publishEvidence(remote, clone, dir string, files, names []string) (string, 
 // own, so the rebase can't conflict.
 func pushEvidence(clone, branch string) error {
 	for range 5 {
-		out, err := combinedOutputWithin(exec.Command("git", "-C", clone, "push", "-q", "origin", "HEAD:"+branch), gitLimit)
+		out, err := gitCombined(clone, "push", "-q", "origin", "HEAD:"+branch)
 		if err == nil {
 			return nil
 		}

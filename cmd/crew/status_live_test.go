@@ -1704,12 +1704,16 @@ func TestLiveStatusKeepsATimedOutGitCallOffTheScreen(t *testing.T) {
 	runIn(t, c.Home, "git", "remote", "add", "origin", "http://"+silentServer(t)+"/ledger.git")
 	runIn(t, c.Home, "git", "config", "branch.main.remote", "origin")
 	runIn(t, c.Home, "git", "config", "branch.main.merge", "refs/heads/main")
-	shorten(t, &gitReadLimit, 300*time.Millisecond)
+	// The view's pull is a pull, which may run hooks: it has the hook limit, so
+	// a fetch's limit, shorter here, would stop it too soon.
+	shorten(t, &gitHookLimit, 300*time.Millisecond)
+	shorten(t, &gitFetchLimit, 50*time.Millisecond)
 	feed := workersOnlyFeed(t, c)
+	pull := feedOf(c, "p", othersInFull, false).pullLedger // the view's own
 	pulled := make(chan time.Duration)
 	feed.pullLedger = func() {
 		started := time.Now()
-		c.catchUpLedger(gitReadLimit)
+		pull()
 		pulled <- time.Since(started)
 	}
 	keys, typed := io.Pipe()

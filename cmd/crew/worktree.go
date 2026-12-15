@@ -40,7 +40,7 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 		if startRef != "" {
 			args = []string{"worktree", "add", "--quiet", "--no-track", "-b", branch, wt, startRef}
 		}
-		if said, err := combinedOutputWithin(exec.Command("git", append([]string{"-C", p.Repo()}, args...)...), gitLimit); err != nil {
+		if said, err := gitCombined(p.Repo(), args...); err != nil {
 			why := strings.TrimSpace(string(said))
 			if errors.As(err, new(timedOut)) {
 				// The hooks' output, cut off by the stop, would mislead.

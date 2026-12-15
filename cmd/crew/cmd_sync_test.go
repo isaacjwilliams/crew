@@ -155,7 +155,7 @@ func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.task(t)
 	runIn(t, f.repo, "git", "remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
-	shorten(t, &gitReadLimit, time.Second)
+	shorten(t, &gitFetchLimit, time.Second)
 
 	started := time.Now()
 	said := watchTerminal(t)

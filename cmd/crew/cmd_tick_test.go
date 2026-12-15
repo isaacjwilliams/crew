@@ -386,6 +386,65 @@ func TestStandDownStopsNoSessionWhileClaudeCantListThem(t *testing.T) {
 	}
 }
 
+// A check of what the reset would discard that fails, here a status that
+// runs past its limit, stops the stand-down, with the home as it was.
+func TestStandDownKeepsTheHomeWhenItCantTellWhatItHolds(t *testing.T) {
+	f := newTestCrew(t, "git")
+	origin := t.TempDir()
+	runIn(t, origin, "git", "init", "-q", "--bare")
+	runIn(t, f.Home, "git", "remote", "add", "origin", origin)
+	runIn(t, f.Home, "git", "push", "-q", "-u", "origin", "HEAD")
+	mine := filepath.Join(f.Home, "mine.txt")
+	writeFile(t, f.Crew, "kept\n", "mine.txt")
+	runIn(t, f.Home, "git", "add", "mine.txt")
+	runIn(t, f.Home, "git", "commit", "-qm", "mine")
+	runIn(t, f.Home, "git", "push", "-q")
+	writeFile(t, f.Crew, "changed\n", "mine.txt")
+	// A file system monitor that never answers, the first time it's asked,
+	// keeps status waiting. The reset, if it went ahead, would find it quiet.
+	dir := t.TempDir()
+	monitor := filepath.Join(dir, "monitor")
+	writeScript(t, monitor, "[ -e "+filepath.Join(dir, "asked")+" ] && exit 0\n: > "+filepath.Join(dir, "asked")+"\n/bin/sleep 600")
+	runIn(t, f.Home, "git", "config", "core.fsmonitor", monitor)
+	shorten(t, &gitHookLimit, 300*time.Millisecond)
+	t.Cleanup(quietStops())
+
+	err := f.standDown("laptop", &tickNews{c: f.Crew})
+	if err == nil || !strings.Contains(err.Error(), "so it isn't reset") {
+		t.Errorf("stand-down = %v, want it to refuse to reset", err)
+	}
+	if got, _ := os.ReadFile(mine); string(got) != "changed\n" {
+		t.Errorf("mine.txt holds %q after the stand-down, want its uncommitted change", got)
+	}
+}
+
+func TestStandDownKeepsTheHomeWhenItCantListWhatOriginLacks(t *testing.T) {
+	f := newTestCrew(t, "git")
+	// No upstream, so there's no telling which commits origin lacks.
+	t.Cleanup(quietStops())
+
+	err := f.standDown("laptop", &tickNews{c: f.Crew})
+	if err == nil || !strings.Contains(err.Error(), "commits origin lacks, so it isn't reset") {
+		t.Errorf("stand-down = %v, want it to refuse to reset", err)
+	}
+}
+
+// The scratch index saveLostWork writes runs the repo's post-index-change
+// hook, which has the hook limit, not the local one.
+func TestSaveLostWorkLetsAHookTakeAsLongAsAHookMay(t *testing.T) {
+	f := newTestCrew(t, "git")
+	gitHook(t, f.Home, "post-index-change", "/bin/sleep 0.6")
+	writeFile(t, f.Crew, "mine\n", "mine.txt")
+	shorten(t, &gitLocalLimit, 300*time.Millisecond)
+
+	if err := f.saveLostWork("lost/laptop"); err != nil {
+		t.Fatalf("saveLostWork = %v, want the work saved", err)
+	}
+	if got, _ := git(f.Home, "show", "lost/laptop:mine.txt"); got != "mine" {
+		t.Errorf("lost/laptop:mine.txt = %q, want the uncommitted file", got)
+	}
+}
+
 // tick has crew restack retarget a pr-open task's PR. It holds one back,
 // saying why, while the task isn't pr-open or the project is paused, and
 // leaves alone one crew has already made or asked a worker for.

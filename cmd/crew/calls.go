@@ -93,11 +93,18 @@ var (
 var (
 	// git clone, a repo in full.
 	gitCloneLimit = limit{after: 30 * time.Minute}
-	// git fetch, pull and ls-remote, which read a remote.
-	gitReadLimit = limit{after: 5 * time.Minute}
-	// Any other git: local work, and push. Hooks run in both (a worktree's
-	// post-checkout, a pre-push).
-	gitLimit = limit{after: 15 * time.Minute}
+	// git fetch, which a lot to bring can keep busy for a while. A fetch that
+	// is stopped while it makes progress drops what it has, so one that always
+	// needs longer would never finish.
+	gitFetchLimit = limit{after: 5 * time.Minute}
+	// git ls-remote, which reads a remote's refs and nothing more.
+	gitLsRemoteLimit = limit{after: 2 * time.Minute}
+	// A git call that can run one of the repo's hooks (githooks(5)) or the
+	// file system monitor: gitLimitOf lists them. A hook is the user's own
+	// code and may take long.
+	gitHookLimit = limit{after: 15 * time.Minute}
+	// Any other git: local work that runs no hook, which takes moments.
+	gitLocalLimit = limit{after: time.Minute}
 )
 
 // statusReadLimit is crew status's limit on what it reads while someone waits:
@@ -108,17 +115,47 @@ var (
 // service manager doesn't, from what the last sync recorded.
 var statusReadLimit = limit{after: 4 * time.Second, grace: 500 * time.Millisecond}
 
-// gitLimitOf is the limit of a git call by its subcommand: a clone, a read of
-// a remote, or any other. crew's git helpers take it from their first argument:
-// none passes git an option before the subcommand.
-func gitLimitOf(subcommand string) limit {
-	switch subcommand {
+// gitLimitOf is the limit of a git call by what it does: a clone, a read of a
+// remote, a call that can run a hook, or local work that runs none. crew's git helpers take it
+// from their arguments, which start with the subcommand: none passes git an
+// option before it. The reference-transaction hook runs on every ref update, a
+// fetch's included, and doesn't count here: no repo crew serves uses it.
+func gitLimitOf(args []string) limit {
+	var second string
+	if len(args) > 1 {
+		second = args[1]
+	}
+	switch args[0] {
 	case "clone":
 		return gitCloneLimit
-	case "fetch", "pull", "ls-remote":
-		return gitReadLimit
+	case "fetch":
+		return gitFetchLimit
+	case "ls-remote":
+		return gitLsRemoteLimit
+	// A call that may run a hook, judged by its subcommand alone: rebase
+	// --abort runs none, and counts all the same. status, diff, ls-files and
+	// clean may run the filesystem monitor, and add, reset and read-tree
+	// write the index, which runs post-index-change; write-tree may too, as it
+	// updates the index's cache of trees.
+	case "commit", "push", "pull", "merge", "rebase", "checkout", "switch",
+		"status", "diff", "ls-files", "clean", "add", "reset", "read-tree",
+		"write-tree":
+		return gitHookLimit
+	case "worktree":
+		// add checks out, which runs post-checkout, and remove asks the file
+		// system monitor whether the worktree is clean.
+		if second == "add" || second == "remove" {
+			return gitHookLimit
+		}
+		return gitLocalLimit
+	case "remote":
+		// set-head --auto asks the remote which branch it has as its HEAD.
+		if second == "set-head" {
+			return gitLsRemoteLimit
+		}
+		return gitLocalLimit
 	}
-	return gitLimit
+	return gitLocalLimit
 }
 
 // stopGrace is how long a stopped call has to exit after TERM, before KILL.
