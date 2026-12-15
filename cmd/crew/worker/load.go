@@ -15,8 +15,16 @@ import (
 // name and its own Data.
 func Data(s Step) (json.RawMessage, error) {
 	b, err := json.Marshal(s)
-	if err != nil || string(b) == "{}" {
-		return nil, err
+	if err != nil {
+		// Give the step's own refusal, not json's wrapping of it, whose
+		// wording changes between Go releases.
+		if m, ok := errors.AsType[*json.MarshalerError](err); ok {
+			err = m.Unwrap()
+		}
+		return nil, fmt.Errorf("step %s: %w", s.Name(), err)
+	}
+	if string(b) == "{}" {
+		return nil, nil
 	}
 	return b, nil
 }

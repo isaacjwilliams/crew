@@ -78,7 +78,7 @@ func TestLoadRefusesWhatIsntAStep(t *testing.T) {
 
 func TestDataRefusesAStepWithNothingToGoBackTo(t *testing.T) {
 	_, err := Data(Stopped{})
-	if want := "json: error calling MarshalJSON for type *worker.Stopped: it has no step to go back to"; err == nil || err.Error() != want {
+	if want := "step stopped: it has no step to go back to"; err == nil || err.Error() != want {
 		t.Errorf("Data(Stopped{}) = %v, want %s", err, want)
 	}
 }
