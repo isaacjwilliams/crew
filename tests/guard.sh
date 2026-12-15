@@ -748,6 +748,11 @@ check "nothing describes the brief reviewer as a review of the brief's structure
   "! grep -q \"review of a finished brief's structure\\|structural questions\\|structural problems\\|adds no new structure\" $A/brief-reviewer.md $A/lead.md $A/goal-lead.md $REPO_DIR/ARCHITECTURE.md $REPO_DIR/SETUP.md $REPO_DIR/README.md"
 check "the goal lead settles a Size finding by splitting, or by a re-estimate it logs with evidence, and parks when unsure" \
   "grep -q '^  - Settle a Size finding by splitting the task, as .Splitting a task. in .lead.md. says, unless the code the objective touches shows it.s one concern under .MAX_PR_LINES.: then correct the brief.s .Size:. line and log that evidence under .Brief review:.\\. When you can.t tell, park it (see .Park what isn.t yours to decide.)' $A/goal-lead.md"
+# The rule for splits is stated word for word in these three files (the rubric wraps its lines, and its first
+# word is capitalised): fold newlines to spaces, then look for the rule's start and its closing sentence.
+RULE='state that more than one of them owns, an answer worked out in more than one of them, a protocol between them (a hold and release, a rule about which starts first, an event that passes on another piece'
+check "the rule for splits, with both halves, reads the same in the lead's intake, the brief reviewer and the review rubric, and the goal lead follows the lead's" \
+  "(for f in $A/lead.md $A/brief-reviewer.md $REPO_DIR/.claude/skills/pr-review/rubric.md; do [[ \$(tr '\\n' ' ' <\$f | tr -s ' ') == *'plit a unit that does two jobs; a split is wrong when its pieces need, to work, $RULE'*'or links that run both ways. Pieces that need any of these are one job'* ]] || exit 1; done) && grep -q 'The rule for splits in step 6' $A/goal-lead.md"
 check "workers may spawn reviewer" "jq -e >/dev/null '.permissions.deny | index(\"Agent(reviewer)\") | not' $C/worker-settings.json"
 
 # --- the goal lead follows the lead's intake by reading those sections of the installed lead.md
