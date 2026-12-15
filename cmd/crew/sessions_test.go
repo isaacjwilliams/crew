@@ -574,9 +574,10 @@ func TestClaudeCodesFingerprintOfAnImplementerIsAWorkersLaunchers(t *testing.T) 
 		os.WriteFile(c.path("agents", a+".md"), []byte(a), 0o644)
 		os.WriteFile(filepath.Join(installedAgents(), a+".md"), []byte("You are the "+a+"."), 0o644)
 	}
-	flags := []string{"--permission-mode", "auto", "--settings", `{"a":1}`}
-	launcher := c.newLauncher(nil, "worker_", "implementer", flags...)
-	claudeCode := claudecode.New(claudecode.Config{Flags: flags, Profiles: installedAgents(), Subagents: c.subagents()})
+	launcher := c.newLauncher(nil, "worker_", "implementer", "--permission-mode", "auto", "--settings", `{"a":1}`)
+	implementer := claudecode.Options{Profile: "implementer", PermissionMode: "auto", Settings: `{"a":1}`}
+	claudeCode := claudecode.New(claudecode.Config{Roles: map[agent.Role]claudecode.Options{agent.Implementer: implementer},
+		Profiles: installedAgents(), Subagents: c.subagents()})
 	if got := claudeCode.Fingerprint(agent.Implementer); got != launcher.fingerprint {
 		t.Errorf("Claude Code's fingerprint of an implementer = %s, a worker's launcher's = %s", got, launcher.fingerprint)
 	}

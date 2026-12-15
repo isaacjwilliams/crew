@@ -53,13 +53,23 @@ type Call interface {
 	Wait() error
 }
 
-// A Role is who runs a call, by crew's name for it. The implementation loads
-// the role's standing instructions. "" is none.
+// A Role is who runs a call, by crew's name for it. The implementation
+// chooses what a role's calls load, such as standing instructions, and what
+// they may do. "" is none.
 type Role string
 
 const (
 	Implementer Role = "implementer"
 	Observer    Role = "casual-observer"
+	Gardener    Role = "gardener"
+	Misses      Role = "misses"
+	// Reviewer reviews a PR again for the review eval, and Judge says whether
+	// that review found what a person found.
+	Reviewer Role = "reviewer"
+	Judge    Role = "judge"
+	// Summarizer says in a few words what a background command does, for the
+	// live view.
+	Summarizer Role = "summarizer"
 )
 
 // Light is the model a call runs on when its step asks for a lighter one than

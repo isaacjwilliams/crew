@@ -21,9 +21,11 @@ import (
 // session. Each is declared in the test that checks what its recording shows,
 // which gets the recording with recorded.
 type recordedCase struct {
-	dir   string // where its recording is, from this package's directory
-	role  agent.Role
-	model string // Haiku: check refuses any other
+	dir  string // where its recording is, from this package's directory
+	role agent.Role
+	// options are role's, as crew gives them: nil for role's profile alone.
+	options *claude.Options
+	model   string // the calls' model, or "" for options'. Haiku: check refuses any other
 	// subagent is a profile, besides role's, the calls may start as a
 	// subagent: "" for none.
 	subagent agent.Role
@@ -89,12 +91,13 @@ const task = "This message tests how Claude Code runs, and isn't a task: there's
 // replySchema is the result a case's turns return, unless it says otherwise.
 const replySchema = `{"type":"object","properties":{"reply":{"type":"string"}},"required":["reply"],"additionalProperties":false}`
 
-// flags go on each of the case's calls. They keep this machine's Claude Code
-// setup out of the recordings: only the scratch directory's settings and
-// agents load, so none of the user's CLAUDE.md, plugins, skills, agents or
-// hooks, and no MCP server; and with no auto memory, the output names no
-// memory directory in the user's home. The one command the cases run is
-// allowed: in -p, a tool that would ask is refused.
+// flags go on the end of each of the case's calls, after its options. They
+// keep this machine's Claude Code setup out of the recordings: only the
+// scratch directory's settings and agents load, so none of the user's
+// CLAUDE.md, plugins, skills, agents or hooks, and no MCP server; and with no
+// auto memory, the output names no memory directory in the user's home. The
+// one command the cases run is allowed: in -p, a tool that would ask is
+// refused.
 func (rc recordedCase) flags() ([]string, error) {
 	settings := map[string]any{"autoMemoryEnabled": false}
 	if rc.hooks != "" {
@@ -106,6 +109,14 @@ func (rc recordedCase) flags() ([]string, error) {
 	}
 	return []string{"--setting-sources", "project", "--strict-mcp-config", "--settings", string(b),
 		"--allowedTools", "Bash(timeout *)"}, nil
+}
+
+// roleOptions are the options the case's role runs with.
+func (rc recordedCase) roleOptions() claude.Options {
+	if rc.options != nil {
+		return *rc.options
+	}
+	return claude.Options{Profile: string(rc.role)}
 }
 
 // spec is the case's call i, in session, with what it makes under scratch.
@@ -130,14 +141,17 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 const subagentOnSonnet = "testdata/subagent"
 
 // check refuses a case that would run on a model other than Haiku: the case's
-// own, or one that its role's or its subagent's profile, in root's agents/,
+// own, or one that its role's profile or its subagent's, in root's agents/,
 // pins. Only subagentOnSonnet's subagent may run on Sonnet.
 func (rc recordedCase) check(root string) error {
-	if !haiku(rc.model) {
-		return fmt.Errorf("%s runs on %q: recordings run on Haiku only", rc.dir, rc.model)
+	options := rc.roleOptions()
+	if model := cmp.Or(rc.model, options.Model); !haiku(model) {
+		return fmt.Errorf("%s runs on %q: recordings run on Haiku only", rc.dir, model)
 	}
-	if err := rc.checkProfile(root, "role", rc.role, haiku); err != nil {
-		return err
+	if options.Profile != "" {
+		if err := rc.checkProfile(root, "role", agent.Role(options.Profile), haiku); err != nil {
+			return err
+		}
 	}
 	if rc.subagent == "" {
 		return nil

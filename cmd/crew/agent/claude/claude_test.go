@@ -41,18 +41,88 @@ func TestANewSessionTakesItsIDAndAResumeNamesIt(t *testing.T) {
 		{false, []string{"--session-id", "s"}},
 		{true, []string{"--resume", "s"}},
 	} {
-		args := New(Config{}).args(agent.Spec{Session: "s", Resume: tc.resume})
+		args := args(agent.Spec{Session: "s", Resume: tc.resume}, Options{})
 		if !containsRun(args, tc.want) || slices.Contains(args, "--session-id") && slices.Contains(args, "--resume") {
 			t.Errorf("resume %v: got %q, want %q in it", tc.resume, args, tc.want)
 		}
 	}
 }
 
-// The config's flags come after the call's own, as Config says.
-func TestTheConfigsFlagsComeAfterTheCallsOwn(t *testing.T) {
-	args := New(Config{Flags: []string{"--strict-mcp-config"}}).args(agent.Spec{Dirs: []string{"/a", "/b"}})
-	if want := []string{"--add-dir", "/a", "/b", "--strict-mcp-config"}; !slices.Equal(args[len(args)-len(want):], want) {
-		t.Errorf("got %q, want it to end %q", args, want)
+// Each kind of call crew makes runs with its own role's options, and with no
+// other role's: a worker's settings, say, never reach the judge. The values
+// are main's for each kind (the summary's, crew observe's, the gardener's and
+// the misses agent's, the review eval's, a worker's), with placeholder paths.
+func TestEachCallRunsWithItsOwnRolesOptionsAndNoOthers(t *testing.T) {
+	const readonly, gardening, worker = "/crew/config/readonly-settings.json", `{"gardener":1}`, `{"worker":1}`
+	config := Config{Roles: map[agent.Role]Options{
+		agent.Summarizer:  {Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true},
+		agent.Observer:    {Profile: "casual-observer", PermissionMode: "default", DenyPrompts: true, Settings: readonly},
+		agent.Gardener:    {Profile: "gardener", PermissionMode: "acceptEdits", DenyPrompts: true, Settings: gardening, MaxTurns: 400},
+		agent.Misses:      {Profile: "misses", PermissionMode: "acceptEdits", DenyPrompts: true, Settings: gardening, MaxTurns: 400},
+		agent.Reviewer:    {Profile: "reviewer", PermissionMode: "auto", DenyPrompts: true, Settings: readonly},
+		agent.Judge:       {NoTools: true, DenyPrompts: true},
+		agent.Implementer: {Profile: "implementer", PermissionMode: "auto", Settings: worker},
+	}}
+	base := []string{"claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+		"--replay-user-messages", "--forward-subagent-text", "--json-schema", "", "--session-id", "s"}
+	for _, tc := range []struct {
+		role agent.Role
+		dirs []string
+		want []string
+	}{
+		{agent.Summarizer, nil, []string{"--model", "haiku",
+			"--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--safe-mode", "--no-session-persistence"}},
+		{agent.Observer, nil, []string{"--agent", "casual-observer",
+			"--permission-mode", "default", "--permission-prompts", "none", "--settings", readonly}},
+		{agent.Gardener, []string{"/crew"}, []string{"--agent", "gardener", "--add-dir", "/crew",
+			"--permission-mode", "acceptEdits", "--permission-prompts", "none", "--settings", gardening, "--max-turns", "400"}},
+		{agent.Misses, []string{"/crew"}, []string{"--agent", "misses", "--add-dir", "/crew",
+			"--permission-mode", "acceptEdits", "--permission-prompts", "none", "--settings", gardening, "--max-turns", "400"}},
+		{agent.Reviewer, []string{"/logs", "/rubrics"}, []string{"--agent", "reviewer", "--add-dir", "/logs", "/rubrics",
+			"--permission-mode", "auto", "--permission-prompts", "none", "--settings", readonly}},
+		{agent.Judge, nil, []string{"--permission-prompts", "none", "--tools", ""}},
+		{agent.Implementer, nil, []string{"--agent", "implementer", "--permission-mode", "auto", "--settings", worker}},
+	} {
+		var ran []string
+		config.Run = func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+			ran = proc.Unwrap(cmd.Args)
+			return &keeper{}, func() error { return nil }, nil
+		}
+		spec := agent.Spec{Role: tc.role, Session: "s", Dirs: tc.dirs, Output: filepath.Join(t.TempDir(), "output"), Group: proc.Group{Name: "g"}}
+		if _, err := New(config).Start(spec); err != nil {
+			t.Fatal(err)
+		}
+		if want := append(slices.Clone(base), tc.want...); !slices.Equal(ran, want) {
+			t.Errorf("a call of %s ran\n%q\nwant\n%q", tc.role, ran, want)
+		}
+	}
+}
+
+// A role crew gave no options would run with Claude Code's defaults in place
+// of what crew meant it to have, so it doesn't run.
+func TestStartRefusesARoleWithNoOptions(t *testing.T) {
+	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
+		t.Fatal("claude ran")
+		return nil, nil, nil
+	}
+	config := Config{Run: run, Roles: map[agent.Role]Options{agent.Implementer: {Profile: "implementer"}}}
+	_, err := New(config).Start(agent.Spec{Role: agent.Judge, Output: filepath.Join(t.TempDir(), "output"), Group: proc.Group{Name: "g"}})
+	if want := "claude has no options for the role judge"; err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+}
+
+// A role's model is only its calls' default: a spec that names one wins.
+func TestASpecsModelOutranksItsRoles(t *testing.T) {
+	for _, tc := range []struct{ spec, role, want string }{
+		{"", "haiku", "haiku"},
+		{"opus", "haiku", "opus"},
+		{agent.Light, "haiku", "sonnet"},
+	} {
+		got := args(agent.Spec{Model: tc.spec}, Options{Model: tc.role})
+		if i := slices.Index(got, "--model"); i < 0 || got[i+1] != tc.want {
+			t.Errorf("a spec's %q over a role's %q: got %q, want --model %s", tc.spec, tc.role, got, tc.want)
+		}
 	}
 }
 
@@ -94,13 +164,6 @@ func containsRun(args, want []string) bool {
 		}
 	}
 	return false
-}
-
-func TestLightRunsOnSonnet(t *testing.T) {
-	args := New(Config{}).args(agent.Spec{Model: agent.Light})
-	if i := slices.Index(args, "--model"); i < 0 || args[i+1] != "sonnet" {
-		t.Errorf("got %q", args)
-	}
 }
 
 func TestClosingACallsInputAgainDoesNothing(t *testing.T) {
