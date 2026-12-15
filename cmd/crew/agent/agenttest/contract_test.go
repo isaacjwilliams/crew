@@ -175,6 +175,16 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 			"closing its input": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
 				return brokenCall{Call: c, closeInput: func() error { return errors.New("the call has exited") }}
 			}}),
+			"its only turn": breaking(broken{read: func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
+				events, next, err := f.Read(output, offset)
+				for _, e := range events {
+					if _, ok := e.(agent.TurnEnded); ok {
+						events = append(events, e) // a second turn, after the refused one
+						break
+					}
+				}
+				return events, next, err
+			}}),
 		},
 	}
 }
