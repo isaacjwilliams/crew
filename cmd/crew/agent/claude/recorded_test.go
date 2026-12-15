@@ -18,9 +18,10 @@ import (
 )
 
 // record has the tests make each recording that's missing or out of date with
-// real Claude Code, on Haiku. No test or suite passes it (CLAUDE.md): a test
-// whose recording needs making fails, and says how.
-var record = flag.Bool("record", false, "record, with real Claude Code on Haiku, each case whose recording is missing or out of date")
+// real Claude Code, on Haiku, but for subagentOnSonnet's subagent. No test or
+// suite passes it (CLAUDE.md): a test whose recording needs making fails, and
+// says how.
+var record = flag.Bool("record", false, "record, with real Claude Code on Haiku (and one subagent on Sonnet), each case whose recording is missing or out of date")
 
 // pkg is this package, from the repo's root, for the command that records a
 // case.

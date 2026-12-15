@@ -142,15 +142,17 @@ func (rc recordedCase) check(root string) error {
 	if rc.subagent == "" {
 		return nil
 	}
-	allowed := haiku
-	if rc.dir == subagentOnSonnet {
-		allowed = func(model string) bool { return haiku(model) || model == "sonnet" }
-	}
-	return rc.checkProfile(root, "subagent", rc.subagent, allowed)
+	return rc.checkProfile(root, "subagent", rc.subagent, func(model string) bool { return subagentModel(rc.dir, model) })
+}
+
+// subagentModel says whether a subagent in the recording in dir may run on
+// model: on Haiku, or on Sonnet in subagentOnSonnet alone.
+func subagentModel(dir, model string) bool {
+	return haiku(model) || dir == subagentOnSonnet && sonnet(model)
 }
 
 // checkProfile refuses the profile of name, rc's role or subagent as what says,
-// when it pins a model allowed refuses.
+// when it pins a model that allowed refuses.
 func (rc recordedCase) checkProfile(root, what string, name agent.Role, allowed func(model string) bool) error {
 	profile := filepath.Join("agents", string(name)+".md")
 	pinned, err := pinnedModel(filepath.Join(root, profile))
@@ -164,8 +166,14 @@ func (rc recordedCase) checkProfile(root, what string, name agent.Role, allowed 
 	return nil
 }
 
+// haiku and sonnet say whether a model is that one, by its alias or its full
+// name.
 func haiku(model string) bool {
 	return model == "haiku" || strings.HasPrefix(model, "claude-haiku-")
+}
+
+func sonnet(model string) bool {
+	return model == "sonnet" || strings.HasPrefix(model, "claude-sonnet-")
 }
 
 // pinnedModel is the model a profile's front matter pins, or "".
