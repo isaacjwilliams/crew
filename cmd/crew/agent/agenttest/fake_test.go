@@ -79,7 +79,6 @@ func TestEndsWithEachKindOfError(t *testing.T) {
 		agent.Failed{Why: "the agent's server went away"},
 		agent.ErrInterrupted,
 		agent.ErrNoResult,
-		agent.ErrNoSession,
 	} {
 		t.Run(err.Error(), func(t *testing.T) {
 			f := agenttest.New()

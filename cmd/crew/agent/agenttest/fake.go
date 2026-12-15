@@ -60,8 +60,9 @@ type Outcome struct{ step step }
 func Returns(result string) Outcome { return Outcome{step{kind: returnStep, arg: result}} }
 
 // EndsWith ends the turn with err: agent.ErrInterrupted, agent.ErrNoResult,
-// agent.ErrNoSession, an agent.UsageLimit, or an agent.Failed, which any other
-// error is read back as.
+// an agent.UsageLimit, or an agent.Failed, which any other error is read back
+// as. A turn it ends has run, so it's no way to end one with
+// agent.ErrNoSession: a resume of a session the Fake doesn't have is.
 func EndsWith(err error) Outcome { return Outcome{step{kind: endStep, err: err}} }
 
 // Exits makes the call exit without ending its turn, as an agent that crashes
