@@ -14,9 +14,22 @@ type Line struct {
 	Type      string `json:"type"`
 	Subtype   string `json:"subtype"`
 	SessionID string `json:"session_id"`
+	UUID      string `json:"uuid"`
+	IsReplay  bool   `json:"isReplay"` // a message from stdin, echoed
 	Message   *struct {
 		Model string `json:"model"`
 	} `json:"message"`
+
+	// A command_lifecycle line tells how a message sent with a UUID is taken
+	// in.
+	CommandUUID string `json:"command_uuid"`
+	State       string `json:"state"`
+
+	// A control_response answers a control request.
+	Response *struct {
+		Subtype   string `json:"subtype"`
+		RequestID string `json:"request_id"`
+	} `json:"response"`
 
 	// A result line ends a turn.
 	TerminalReason   string                     `json:"terminal_reason"`
