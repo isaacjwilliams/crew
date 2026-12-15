@@ -38,10 +38,10 @@ func (nopCloser) Close() error { return nil }
 // replay runs rc's calls as the recording command runs them, from the same
 // case table, in a new session and scratch directory, with each call's
 // recorded output in claude's place. It returns what crew sent each call.
-func replay(t *testing.T, rc recordedCase) []recording {
+func replay(t *testing.T, rc recordedCase) []sent {
 	t.Helper()
 	session, scratch := agent.NewUUID(), t.TempDir()
-	var sent []recording
+	var replayed []sent
 	for i, r := range recordings(t, rc) {
 		output, err := os.ReadFile(r.output)
 		if err != nil {
@@ -51,16 +51,17 @@ func replay(t *testing.T, rc recordedCase) []recording {
 		if err := steer(claude.New(claude.Config{Run: run.run, Flags: flags}), rc.spec(i, session, scratch)); err != nil {
 			t.Fatalf("call %d: %v", i+1, err)
 		}
-		sent = append(sent, recording{call: call{Session: session, Scratch: scratch, Args: run.args}, stdin: run.stdin.Bytes()})
+		replayed = append(replayed, sent{call: call{Session: session, Scratch: scratch, Args: run.args}, stdin: run.stdin.Bytes()})
 	}
-	return sent
+	return replayed
 }
 
-// differs says how what crew sent differs from what a recording holds,
-// setting aside only what differs on every run: the session ID and the
-// scratch directory. (The group name never reaches claude's command line.)
-func differs(recorded, sent recording) string {
-	args := func(r recording) []string {
+// differs says how what crew sent a call differs from what it sent the
+// recorded one, setting aside only what differs on every run: the session ID
+// and the scratch directory. (The group name never reaches claude's command
+// line.)
+func differs(recorded, now sent) string {
+	args := func(r sent) []string {
 		var out []string
 		for _, a := range r.Args {
 			a = strings.ReplaceAll(a, r.Session, "<session>")
@@ -68,10 +69,10 @@ func differs(recorded, sent recording) string {
 		}
 		return out
 	}
-	if want, got := args(recorded), args(sent); !slices.Equal(got, want) {
+	if want, got := args(recorded), args(now); !slices.Equal(got, want) {
 		return fmt.Sprintf("command line\n got: %q\nwant: %q", got, want)
 	}
-	if want, got := recorded.stdin, sent.stdin; !bytes.Equal(got, want) {
+	if want, got := recorded.stdin, now.stdin; !bytes.Equal(got, want) {
 		return fmt.Sprintf("stdin\n got: %s\nwant: %s", got, want)
 	}
 	return ""
@@ -81,8 +82,8 @@ func TestCallsSendWhatTheRecordingsHold(t *testing.T) {
 	for _, rc := range cases {
 		t.Run(rc.name, func(t *testing.T) {
 			recorded := recordings(t, rc)
-			for i, sent := range replay(t, rc) {
-				if d := differs(recorded[i], sent); d != "" {
+			for i, now := range replay(t, rc) {
+				if d := differs(recorded[i].sent, now); d != "" {
 					t.Errorf("call %d: %s", i+1, d)
 				}
 			}
@@ -97,13 +98,13 @@ func TestDiffersSeesAChangeToAnyArgument(t *testing.T) {
 	for _, rc := range cases {
 		replayed := replay(t, rc)
 		for i, recorded := range recordings(t, rc) {
-			sent := replayed[i]
-			for j := range sent.Args {
-				changed := sent
-				changed.Args = slices.Clone(sent.Args)
+			now := replayed[i]
+			for j := range now.Args {
+				changed := now
+				changed.Args = slices.Clone(now.Args)
 				changed.Args[j] += "x"
-				if differs(recorded, changed) == "" {
-					t.Errorf("%s call %d: a change to argument %d (%q) went unseen", rc.name, i+1, j, sent.Args[j])
+				if differs(recorded.sent, changed) == "" {
+					t.Errorf("%s call %d: a change to argument %d (%q) went unseen", rc.name, i+1, j, now.Args[j])
 				}
 			}
 		}

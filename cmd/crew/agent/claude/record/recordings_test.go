@@ -12,11 +12,17 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
-// A recording is one recorded call, as the recording command wrote it.
+// A recording is one recorded call, as the recording command wrote it: what
+// crew sent it, and its output.
 type recording struct {
-	call
-	stdin  []byte
+	sent
 	output string // the path of its output file
+}
+
+// sent is what crew sent a call: its command line and its stdin.
+type sent struct {
+	call
+	stdin []byte
 }
 
 func recordings(t *testing.T, rc recordedCase) []recording {
