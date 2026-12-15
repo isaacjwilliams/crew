@@ -60,9 +60,9 @@ type (
 	controlRequest struct {
 		Type      string  `json:"type"` // "control_request"
 		RequestID string  `json:"request_id"`
-		Request   subtype `json:"request"`
+		Request   request `json:"request"`
 	}
-	subtype struct {
+	request struct {
 		Subtype string `json:"subtype"`
 	}
 )
@@ -159,7 +159,7 @@ func (c *Call) Send(text string) (string, error) {
 
 // Interrupt asks claude to end its turn, and whatever the turn is running.
 func (c *Call) Interrupt() error {
-	err := c.write(controlRequest{Type: "control_request", RequestID: agent.NewUUID(), Request: subtype{Subtype: "interrupt"}})
+	err := c.write(controlRequest{Type: "control_request", RequestID: agent.NewUUID(), Request: request{Subtype: "interrupt"}})
 	if err == nil {
 		c.mu.Lock()
 		c.interrupted = true
@@ -182,7 +182,8 @@ func (c *Call) CloseInput() error {
 
 // Wait waits for claude to exit, and says why when it didn't exit of its own
 // accord. Claude Code exits 1 once an interrupted call's input closes, so
-// after an interrupt that's an exit of its own accord too.
+// after an interrupt that's an exit of its own accord too. Wait can't tell it
+// from a failure that also exits 1 after an interrupt.
 func (c *Call) Wait() error {
 	err := c.wait()
 	c.mu.Lock()

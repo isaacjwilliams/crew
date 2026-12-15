@@ -128,6 +128,8 @@ func TestAMessageWhileAToolRunsIsTakenInOnceItEnds(t *testing.T) {
 			seen = append(seen, "replay")
 		}
 	}
+	// It waits in the queue while the tool runs, and its turn starts once the
+	// tool has ended.
 	if want := []string{"tool runs", "queued", "tool ends", "replay", "started", "completed"}; !slices.Equal(seen, want) {
 		t.Errorf("got %q, want %q", seen, want)
 	}
@@ -149,6 +151,9 @@ func TestAMessageToAnIdleCallIsTakenInAtOnce(t *testing.T) {
 			seen = append(seen, "result")
 		}
 	}
+	// The first result ends the prompt's turn, and the second the message's.
+	// Here completed comes just after that result; in message-during-tool it
+	// comes just before.
 	if want := []string{"result", "queued", "started", "replay", "result", "completed"}; !slices.Equal(seen, want) {
 		t.Errorf("got %q, want %q", seen, want)
 	}

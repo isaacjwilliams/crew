@@ -264,6 +264,8 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step) error {
 					return err
 				}
 				steps = steps[1:]
+			// A step taken at a turn's end starts another turn, so the input
+			// closes at the end of the turn after the last step's.
 			case len(steps) == 0 && !closed && turnEnds.shows(l):
 				closed = true
 				if err := c.CloseInput(); err != nil {
