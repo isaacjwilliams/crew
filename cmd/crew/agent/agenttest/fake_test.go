@@ -3,7 +3,6 @@ package agenttest_test
 import (
 	"bytes"
 	"crypto/rand"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -281,9 +280,10 @@ func sameReturn(e agent.Event, want agent.TurnEnded) bool {
 	return reflect.DeepEqual(g, w)
 }
 
-// A Fake holds only the sessions it started, so it can't resume another. As
-// Claude Code does, it refuses the resume after the call has started: the
-// call's one turn ends with agent.ErrNoSession, and it exits failed.
+// A Fake holds only the sessions it started, so it can't resume another. The
+// Contract's A13 holds it to how a refused resume ends; this is what the Fake
+// says of it besides: its exit names the session, and its turn's end does
+// too, with no turns run.
 func TestAResumeOfASessionItDoesntHaveHasNoSession(t *testing.T) {
 	f := agenttest.New()
 	f.Then(agenttest.Returns(`{"answer":"yes"}`))
@@ -294,18 +294,18 @@ func TestAResumeOfASessionItDoesntHaveHasNoSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Its input closes all the same, as a pipe's does once its reader has
-	// gone, so a caller can end it as it ends any call.
 	if err := call.CloseInput(); err != nil {
-		t.Errorf("closing its input: %v", err)
+		t.Fatal(err)
 	}
 	exitErr, events := finish(t, f, spec, call)
 	if want := "there's no session a-session to resume"; exitErr == nil || exitErr.Error() != want {
 		t.Errorf("Wait returned %v, want %q", exitErr, want)
 	}
-	ended, _ := events[0].(agent.TurnEnded)
-	if len(events) != 1 || !errors.Is(ended.Return.Err, agent.ErrNoSession) || ended.Return.Session != "a-session" || ended.Return.Turns != 0 {
-		t.Errorf("the call wrote %+v, not just a turn's end with no session", events)
+	if len(events) == 0 {
+		t.Fatal("the call wrote nothing")
+	}
+	if ended, ok := events[0].(agent.TurnEnded); !ok || ended.Return.Session != "a-session" || ended.Return.Turns != 0 {
+		t.Errorf("the call wrote %+v, not a turn's end in session a-session with no turns", events)
 	}
 
 	t.Run("and takes no outcome", func(t *testing.T) {
