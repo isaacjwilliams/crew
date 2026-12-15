@@ -32,7 +32,7 @@ type turnEnded struct {
 
 // failure is a turn's error, by its kind.
 type failure struct {
-	Kind  string    `json:"kind"` // interrupted, no result, no session, usage limit or failed
+	Kind  string    `json:"kind"` // interrupted, no result, cannot resume, usage limit or failed
 	Until time.Time `json:"until,omitzero"`
 	Why   string    `json:"why,omitempty"`
 }
