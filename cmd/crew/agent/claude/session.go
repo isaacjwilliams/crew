@@ -5,7 +5,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
 // A session's prompt cache lasts an hour after its last request (cacheLife).
@@ -46,4 +49,28 @@ func Fingerprint(args []string, files ...string) string {
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
+// Cold is Claude Code's cache rule, as the agent interface asks for it.
+func (a *Agent) Cold(idle time.Duration, contextTokens int) bool { return Cold(idle, contextTokens) }
+
+// Fingerprint changes when what a call of role loads changes: the flags every
+// call starts with, which carry its settings, and the profiles of role and of
+// each subagent. A call's model and effort are its spec's, not the agent's, so
+// they stay out: crew compares them on their own.
+func (a *Agent) Fingerprint(role agent.Role) string {
+	var args, files []string
+	if role != "" {
+		args = []string{"--agent", string(role)}
+		files = []string{a.profile(string(role))}
+	}
+	for _, s := range a.config.Subagents {
+		files = append(files, a.profile(s))
+	}
+	return Fingerprint(append(args, a.config.Flags...), files...)
+}
+
+// profile is the file Claude Code loads the agent profile name from.
+func (a *Agent) profile(name string) string {
+	return filepath.Join(a.config.Profiles, name+".md")
 }

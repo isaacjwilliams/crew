@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
 // A session idle past an hour, with a context of 100k tokens or more, costs
@@ -67,6 +69,43 @@ func TestFingerprintKeepsItsAnswerAndChangesWithEachInput(t *testing.T) {
 	for change, after := range changed {
 		if after == before {
 			t.Errorf("%s left the fingerprint at %s", change, before)
+		}
+	}
+}
+
+// An agent's fingerprint for a role changes when the role's profile, a
+// subagent's profile or the flags every call starts with (its settings, say)
+// change. A call's model and effort aren't the agent's to hash: they come in
+// each call's spec.
+func TestAnAgentsFingerprintChangesWithEachProfileAndItsFlags(t *testing.T) {
+	for _, role := range []agent.Role{agent.Implementer, agent.Observer} {
+		profiles := t.TempDir()
+		write := func(name, text string) {
+			if err := os.WriteFile(filepath.Join(profiles, name+".md"), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range []string{"implementer", "casual-observer", "reviewer"} {
+			write(name, "You are the "+name+".")
+		}
+		config := Config{Flags: []string{"--settings", `{"a":1}`}, Profiles: profiles, Subagents: []string{"casual-observer", "reviewer"}}
+		changes := []struct {
+			what  string
+			apply func()
+		}{
+			{"its own profile", func() { write(string(role), "You are the "+string(role)+", and careful.") }},
+			{"the casual observer's profile", func() { write("casual-observer", "You are the casual observer, and curious.") }},
+			{"the reviewer's profile", func() { write("reviewer", "You are the reviewer, and thorough.") }},
+			{"its settings", func() { config.Flags = []string{"--settings", `{"a":2}`} }},
+		}
+		before := New(config).Fingerprint(role)
+		for _, change := range changes {
+			change.apply()
+			after := New(config).Fingerprint(role)
+			if after == before {
+				t.Errorf("%s: a change to %s left the fingerprint at %s", role, change.what, before)
+			}
+			before = after
 		}
 	}
 }

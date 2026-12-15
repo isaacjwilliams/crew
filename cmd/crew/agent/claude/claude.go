@@ -26,6 +26,12 @@ type Config struct {
 	// Flags go on every call's command line, after the call's own: crew's
 	// settings and permission mode, say.
 	Flags []string
+	// Profiles is the directory Claude Code loads agent profiles from, and
+	// Subagents names the ones in it that a call may run as subagents. A call
+	// loads its role's profile and every subagent's, so Fingerprint hashes
+	// them all.
+	Profiles  string
+	Subagents []string
 }
 
 // A Runner starts cmd, which g.Command made, and returns at once: with a pipe
