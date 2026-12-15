@@ -186,7 +186,9 @@ func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
 // accountFields are what Claude Code puts on a line about the account or the
 // machine, not the call: when the login expires, on each result line, and a
 // socket under /run/user/<uid>, on each init line.
-var accountFields = regexp.MustCompile(`,"(credential_expires_at|messaging_socket_path)":"(?:[^"\\]|\\.)*"`)
+var accountFields = []string{"credential_expires_at", "messaging_socket_path"}
+
+var accountField = regexp.MustCompile(`,"(` + strings.Join(accountFields, "|") + `)":"(?:[^"\\]|\\.)*"`)
 
 // public is a call's output without what tells of the account or the machine
 // that made it: rate_limit_event lines, which report the account's usage, and
@@ -199,9 +201,9 @@ func public(output []byte) ([]byte, error) {
 		if json.Unmarshal(line, &l) == nil && l.Type == "rate_limit_event" {
 			continue
 		}
-		kept = append(kept, accountFields.ReplaceAll(line, nil)...)
+		kept = append(kept, accountField.ReplaceAll(line, nil)...)
 	}
-	for _, s := range []string{"rate_limit_event", "credential_expires_at", "messaging_socket_path"} {
+	for _, s := range append([]string{"rate_limit_event"}, accountFields...) {
 		if bytes.Contains(kept, []byte(s)) {
 			return nil, fmt.Errorf("the output still names %s once it's taken out", s)
 		}
@@ -236,6 +238,8 @@ func steer(a *claude.Agent, spec agent.Spec) error {
 	exited := make(chan error, 1)
 	go func() { exited <- c.Wait() }()
 	giveUp := time.After(callLimit)
+	poll := time.NewTicker(200 * time.Millisecond)
+	defer poll.Stop()
 	for {
 		select {
 		case err := <-exited:
@@ -252,7 +256,7 @@ func steer(a *claude.Agent, spec agent.Spec) error {
 		case <-giveUp:
 			spec.Group.End(5 * time.Second)
 			return fmt.Errorf("it took longer than %s; its output ends:\n%s", callLimit, tail(spec.Output))
-		case <-time.After(200 * time.Millisecond):
+		case <-poll.C:
 			if err := follow(); err != nil {
 				return err
 			}
