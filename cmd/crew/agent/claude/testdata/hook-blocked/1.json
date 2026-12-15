@@ -1,0 +1,33 @@
+{
+  "session": "4aa23e4c-95fe-4e6d-9f97-e1bd789c7176",
+  "scratch": "/tmp/crew-record-1021600382",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--json-schema",
+    "{\"type\":\"object\",\"properties\":{\"reply\":{\"type\":\"string\"}},\"required\":[\"reply\"],\"additionalProperties\":false}",
+    "--session-id",
+    "4aa23e4c-95fe-4e6d-9f97-e1bd789c7176",
+    "--agent",
+    "implementer",
+    "--model",
+    "haiku",
+    "--add-dir",
+    "/tmp/crew-record-1021600382/home",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--settings",
+    "{\"autoMemoryEnabled\":false,\"hooks\":{\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo 'This prompt is blocked by the test hook.' \\u003e\\u00262; exit 2\"}]}]}}",
+    "--allowedTools",
+    "Bash(timeout *)"
+  ],
+  "exit": 0
+}

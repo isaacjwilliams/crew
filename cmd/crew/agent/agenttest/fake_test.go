@@ -221,6 +221,40 @@ func TestReadStopsBeforeAHalfWrittenLine(t *testing.T) {
 	}
 }
 
+// A session resumed on another model keeps what each model spent apart, and
+// what the first spent stays as it was.
+func TestAResumeOnAnotherModelKeepsEachModelsSpendApart(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.Returns(`{"answer":"yes"}`))
+	spec, call := start(t, f)
+	_, events := finish(t, f, spec, call)
+	first := lastUsage(t, events).Models[""]
+
+	f.Then(agenttest.Returns(`{"answer":"yes"}`))
+	spec.Resume, spec.Model, spec.Output = true, agent.Light, filepath.Join(t.TempDir(), "resume.out")
+	call, err := f.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, events = finish(t, f, spec, call)
+	models := lastUsage(t, events).Models
+	if len(models) != 2 || models[""] != first || models[agent.Light].Input == 0 {
+		t.Errorf("the resume's usage holds %+v, want the first call's %+v under \"\" and the resume's own under %q", models, first, agent.Light)
+	}
+}
+
+// lastUsage is the usage of the last turn's end among events.
+func lastUsage(t *testing.T, events []agent.Event) agent.Usage {
+	t.Helper()
+	for _, e := range slices.Backward(events) {
+		if ended, ok := e.(agent.TurnEnded); ok {
+			return ended.Return.Usage
+		}
+	}
+	t.Fatalf("no turn ended in %+v", events)
+	return agent.Usage{}
+}
+
 // showsACommand says whether the output shows a command the call ran.
 func showsACommand(t *testing.T, f *agenttest.Fake, output string) bool {
 	t.Helper()

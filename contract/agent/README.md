@@ -6,9 +6,9 @@ Each obligation is a check in `agent.Contract` that runs against any implementat
 
 ## Obligations
 
-- **A1** A call returns a result that meets its schema, in the session crew chose for it, with the usage and cost of the whole session so far: a later turn's are the totals of every turn.
+- **A1** A call returns a result that meets its schema, in the session crew chose for it, with the usage and cost of the whole session so far, kept apart by model: a later turn's are the totals of every turn, for each model.
 - **A2** A call that can't meet its schema ends its turn with `ErrNoResult`, and no result.
-- **A3** A call that resumes a session carries it on, in the same session, and its usage counts the earlier calls'.
+- **A3** A call that resumes a session carries it on, in the same session, and its usage counts the earlier calls', for each model.
 - **A4** A call's events show its text, its tool calls and their ends, a subagent's text under the tool call that started it, and background work starting and ending.
 - **A5** A message sent into a call while a tool runs is taken in, with the ID `Send` gave it, before the turn ends.
 - **A6** An interrupt ends the turn, and what it was running, with `ErrInterrupted`. A call resuming the session carries on from what the interrupted turn did.

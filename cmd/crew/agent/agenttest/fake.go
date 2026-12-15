@@ -31,7 +31,8 @@ import (
 // A call runs its commands in its group, through one process it starts there
 // before it reports its first command. So it learns that its group ended only
 // through that process: a call that has reported no command never learns it.
-// Fake ignores a Spec's Role, Model, Effort, Dirs and Deadline.
+// A call's usage is kept under the model its Spec names, whatever that is.
+// Fake ignores a Spec's Role, Effort, Dirs and Deadline.
 type Fake struct {
 	mu       sync.Mutex // guards sessions, what's in them, and next
 	sessions map[string]*session
@@ -284,7 +285,7 @@ func (c *call) advance() error {
 
 func (c *call) begin(steps []step, size int) {
 	c.turn = &turn{steps: steps}
-	c.update(func(s *session) { s.usage.Input += size })
+	c.spend(agent.Spend{Input: size})
 }
 
 // takeIn takes in the first message waiting, and returns its steps.
@@ -292,13 +293,13 @@ func (c *call) takeIn() []step {
 	m := c.inbox[0]
 	c.inbox = c.inbox[1:]
 	c.write(agent.Taken{ID: m.id})
-	c.update(func(s *session) { s.usage.Input += m.size })
+	c.spend(agent.Spend{Input: m.size})
 	return m.steps
 }
 
 // take takes one step of the turn.
 func (c *call) take(s step) error {
-	c.update(func(ss *session) { ss.usage.Output += len(s.arg) })
+	c.spend(agent.Spend{Output: len(s.arg)})
 	switch s.kind {
 	case sayStep:
 		c.write(agent.Said{Text: s.arg})
@@ -388,12 +389,24 @@ func (c *call) endTurn() {
 	}
 	c.update(func(s *session) {
 		s.turns++
-		s.usage.Context = s.usage.Input + s.usage.Output
-		s.usage.Dollars = float64(3*s.usage.Input+15*s.usage.Output) / 1e6
-		ret.Turns, ret.Usage = s.turns, s.usage
+		total := s.usage.Total()
+		s.usage.Context = total.Input + total.Output
+		ret.Turns, ret.Usage = s.turns, agent.Usage{Models: maps.Clone(s.usage.Models), Context: s.usage.Context}
 	})
 	c.write(agent.TurnEnded{Return: ret})
 	c.turn = nil
+}
+
+// spend adds tokens to what the call's model has spent in its session, at
+// $3 a million input tokens and $15 a million output tokens.
+func (c *call) spend(tokens agent.Spend) {
+	tokens.Dollars = float64(3*tokens.Input+15*tokens.Output) / 1e6
+	c.update(func(s *session) {
+		if s.usage.Models == nil {
+			s.usage.Models = map[string]agent.Spend{}
+		}
+		s.usage.Models[c.spec.Model] = s.usage.Models[c.spec.Model].Plus(tokens)
+	})
 }
 
 // update changes the call's session.

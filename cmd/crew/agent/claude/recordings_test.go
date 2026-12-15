@@ -99,6 +99,38 @@ func (r recording) lines(t *testing.T) []claude.Line {
 	return lines
 }
 
+// events is what Read makes of a recorded call's output.
+func (r recording) events(t *testing.T) []agent.Event {
+	t.Helper()
+	events, _, err := claude.New(claude.Config{}).Read(r.output, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return events
+}
+
+// returns is what Read makes of each turn's end in a recorded call, in order.
+func (r recording) returns(t *testing.T) []agent.Return {
+	t.Helper()
+	var returns []agent.Return
+	for _, e := range r.events(t) {
+		if ended, ok := e.(agent.TurnEnded); ok {
+			returns = append(returns, ended.Return)
+		}
+	}
+	return returns
+}
+
+// last is the return of a recorded call's last turn.
+func (r recording) last(t *testing.T) agent.Return {
+	t.Helper()
+	returns := r.returns(t)
+	if len(returns) == 0 {
+		t.Fatalf("%s ends no turn", r.output)
+	}
+	return returns[len(returns)-1]
+}
+
 // Every model a recording names is Haiku, whichever case it records: the
 // init line's, each assistant message's, and each in a result's usage, which
 // counts subagents' models too.
@@ -131,6 +163,13 @@ func TestNewSessionRunsUnderTheIDCrewChose(t *testing.T) {
 		t.Fatalf("not started as a new session under %s: %q", r.Session, r.Args)
 	}
 	assertSession(t, r, r.Session)
+
+	t.Run("returns its result", func(t *testing.T) {
+		ret := r.last(t)
+		if string(ret.Result) != `{"reply":"ready"}` || ret.Err != nil || ret.Session != r.Session || ret.Turns != 3 {
+			t.Errorf("got %+v, want the reply \"ready\" in session %s after 3 turns", ret, r.Session)
+		}
+	})
 }
 
 // A resume carries on its first call's conversation: it returns the word only
@@ -157,6 +196,30 @@ func TestResumeCarriesOnTheConversationOfTheSessionItNamed(t *testing.T) {
 	if err := json.Unmarshal(result.StructuredOutput, &returned); err != nil || returned.Reply != word {
 		t.Errorf("the resume returned %s, want the reply %q", result.StructuredOutput, word)
 	}
+
+	// The result line's top-level usage is its turn's main thread: input 6,
+	// cache write 9964 and cache read 55525. Its last request sent less.
+	t.Run("the first call's context is its last request's", func(t *testing.T) {
+		if got, want := first.last(t).Usage.Context, 4+4739+28027; got != want {
+			t.Errorf("got a context of %d, want the last iteration's %d", got, want)
+		}
+	})
+
+	// The resume's result line reports the session's spend in modelUsage and
+	// total_cost_usd, the first call's included; its top-level usage has only
+	// the resume's turn: input 2, cache write 263, cache read 32766, output 135.
+	t.Run("the resume's usage is the session's", func(t *testing.T) {
+		before, after := first.last(t).Usage, resumed.last(t).Usage
+		want := map[string]agent.Spend{"claude-haiku-5-5": {Input: 8, CacheWrite: 10227, CacheRead: 88291, Output: 287, Dollars: 0.00307261}}
+		if !maps.Equal(after.Models, want) {
+			t.Errorf("got %+v, want %+v", after.Models, want)
+		}
+		for model, b := range before.Models {
+			if a := after.Models[model]; a.Input < b.Input || a.CacheWrite < b.CacheWrite || a.CacheRead < b.CacheRead || a.Output < b.Output || a.Dollars < b.Dollars {
+				t.Errorf("%s spent %+v by the resume's end, less than the first call's %+v", model, a, b)
+			}
+		}
+	})
 }
 
 // A message sent while a tool runs is replayed and queued at once, and taken
@@ -186,6 +249,33 @@ func TestAMessageWhileAToolRunsIsTakenInOnceItEnds(t *testing.T) {
 	if want := []string{"tool runs", "queued", "tool ends", "replay", "started", "completed"}; !slices.Equal(seen, want) {
 		t.Errorf("got %q, want %q", seen, want)
 	}
+
+	t.Run("is taken in once the tool ends", func(t *testing.T) {
+		var seen []string
+		var tool string
+		for _, e := range r.events(t) {
+			switch e := e.(type) {
+			case agent.ToolCall:
+				if e.Tool == "Bash" {
+					tool = e.ID
+					seen = append(seen, "tool runs")
+				}
+			case agent.ToolDone:
+				if e.ID == tool {
+					seen = append(seen, "tool ends")
+				}
+			case agent.Taken:
+				if e.ID == id {
+					seen = append(seen, "taken")
+				}
+			case agent.TurnEnded:
+				seen = append(seen, "turn ends")
+			}
+		}
+		if want := []string{"tool runs", "tool ends", "taken", "turn ends"}; !slices.Equal(seen, want) {
+			t.Errorf("got %q, want %q", seen, want)
+		}
+	})
 }
 
 // A message sent to an idle call is taken in at once, before its replay, and
@@ -213,6 +303,37 @@ func TestAMessageToAnIdleCallIsTakenInAtOnce(t *testing.T) {
 	if want := []string{"result", "queued", "started", "replay", "result", "completed"}; !slices.Equal(seen, want) {
 		t.Errorf("got %q, want %q", seen, want)
 	}
+
+	t.Run("is taken in at once", func(t *testing.T) {
+		var seen []string
+		for _, e := range r.events(t) {
+			switch e := e.(type) {
+			case agent.Taken:
+				if e.ID == id {
+					seen = append(seen, "taken")
+				}
+			case agent.TurnEnded:
+				seen = append(seen, "turn ends")
+			}
+		}
+		if want := []string{"turn ends", "taken", "turn ends"}; !slices.Equal(seen, want) {
+			t.Errorf("got %q, want %q", seen, want)
+		}
+	})
+
+	// The second result line's top-level usage is its turn's main thread:
+	// input 2, cache write 152, cache read 32754, output 115. modelUsage and
+	// total_cost_usd have both turns.
+	t.Run("the second turn's usage is both turns'", func(t *testing.T) {
+		got := r.last(t).Usage
+		want := agent.Usage{
+			Models:  map[string]agent.Spend{"claude-haiku-5-5": {Input: 8, CacheWrite: 10104, CacheRead: 88268, Output: 170, Dollars: 0.0029892800000000004}},
+			Context: 2 + 152 + 32754,
+		}
+		if !maps.Equal(got.Models, want.Models) || got.Context != want.Context {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	})
 }
 
 func TestAnInterruptedCall(t *testing.T) {
@@ -245,6 +366,12 @@ func TestAnInterruptedCall(t *testing.T) {
 		}
 	})
 
+	t.Run("returns interrupted", func(t *testing.T) {
+		if ret := r.last(t); !errors.Is(ret.Err, agent.ErrInterrupted) || ret.Result != nil {
+			t.Errorf("got %+v, want it interrupted, with no result", ret)
+		}
+	})
+
 	// Claude Code exits 1 once an interrupted call's input closes, which Wait
 	// takes as an exit of the call's own accord.
 	t.Run("exits 1", func(t *testing.T) {
@@ -252,6 +379,77 @@ func TestAnInterruptedCall(t *testing.T) {
 			t.Errorf("claude exited %d, not 1", r.Exit)
 		}
 	})
+}
+
+// The result line says success, with no error, but its structured_output is
+// null: terminal_reason "completed", and in result the agent's reason, that
+// the schema's minimum and maximum can't both hold.
+func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/no-result", role: agent.Implementer, model: "haiku",
+		schema: `{"type":"object","properties":{"n":{"type":"integer","minimum":5,"maximum":3}},"required":["n"],"additionalProperties":false}`,
+		calls:  []callCase{{prompt: task + "Return a result that meets the schema."}},
+	})[0]
+	t.Run("returns no result", func(t *testing.T) {
+		if ret := r.last(t); !errors.Is(ret.Err, agent.ErrNoResult) || ret.Result != nil {
+			t.Errorf("got %+v, want no result", ret)
+		}
+	})
+	// The first output it tried broke the schema's minimum: the tool's end is
+	// failed, with the schema's complaint as its output.
+	t.Run("ends a refused tool call failed, with why", func(t *testing.T) {
+		want := agent.ToolDone{ID: "toolu_016wd78hPpiTCTMwaK3snywz", Output: "Output does not match required schema: /n: must be >= 5", Failed: true}
+		for _, e := range r.events(t) {
+			if done, ok := e.(agent.ToolDone); ok && done.ID == want.ID {
+				if done != want {
+					t.Errorf("got %+v, want %+v", done, want)
+				}
+				return
+			}
+		}
+		t.Errorf("no end of the tool call %s", want.ID)
+	})
+}
+
+// A call cut while a background command runs leaves the command in its
+// session. The resume reports it stopped, then writes an empty result: 0
+// turns, no terminal_reason, a null structured_output and no result text.
+// Only the resume's own turn ends after that.
+func TestAnEmptyResultEndsNoTurn(t *testing.T) {
+	rs := recorded(t, recordedCase{dir: "testdata/empty-result", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Start this command with Bash, with run_in_background set to true: timeout 120 tail -f wait.log\n" +
+			`Don't wait for it: return the reply "started".`,
+		steps: []step{{when: turnEnds, cut: true}},
+	}, {
+		resume: true,
+		prompt: task + `Return the reply "resumed".`,
+	}}})
+	resumed := rs[1]
+	var results int
+	for _, l := range resumed.lines(t) {
+		if l.Type == "result" {
+			results++
+		}
+	}
+	returns := resumed.returns(t)
+	if results != 2 || len(returns) != 1 || string(returns[0].Result) != `{"reply":"resumed"}` {
+		t.Errorf("got %+v from %d result lines, want only the reply \"resumed\" from 2", returns, results)
+	}
+}
+
+// The hook's exit status 2 blocks the prompt before any turn: the result line
+// has 0 turns, no terminal_reason and a null structured_output, and in result
+// the hook's message.
+func TestAPromptAHookBlocksFailsWithTheHooksMessage(t *testing.T) {
+	const hook = `echo 'This prompt is blocked by the test hook.' >&2; exit 2`
+	prompt := task + `Return the reply "ready".`
+	r := recorded(t, recordedCase{dir: "testdata/hook-blocked", role: agent.Implementer, model: "haiku",
+		hooks: `{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"` + hook + `"}]}]}`,
+		calls: []callCase{{prompt: prompt}},
+	})[0]
+	why := "UserPromptSubmit operation blocked by hook:\n[" + hook + "]: This prompt is blocked by the test hook.\n\n\nOriginal prompt: " + prompt
+	if ret := r.last(t); ret.Err != (agent.Failed{Why: why}) || ret.Result != nil || ret.Turns != 0 {
+		t.Errorf("got %+v, want it failed, with the hook's message", ret)
+	}
 }
 
 // sentID is the value of field on the last line crew wrote to r's stdin.

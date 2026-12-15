@@ -2,7 +2,9 @@ package claude_test
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,6 +25,12 @@ type recordedCase struct {
 	role  agent.Role
 	model string // Haiku: check refuses any other
 	calls []callCase
+	// schema is the result each call's turns are held to: "" for
+	// replySchema.
+	schema string
+	// hooks is the hooks setting every call starts with, as JSON: "" for
+	// none.
+	hooks string
 }
 
 // A callCase is one of a case's calls. Once its steps are all taken, its
@@ -38,6 +46,10 @@ type callCase struct {
 type step struct {
 	when trigger
 	do   func(*claude.Call) error
+	// cut ends the call in do's place, as crew ends a call it gives up on: it
+	// closes the call's input and ends its group. The call exits then, with no
+	// turn after it, and takes no later step.
+	cut bool
 }
 
 type trigger int
@@ -54,7 +66,7 @@ func (t trigger) shows(l claude.Line) bool {
 	if t == commandRuns {
 		return l.Type == "system" && l.Subtype == "task_started"
 	}
-	return l.Type == "result" && l.TerminalReason != "" // an empty result, with none, ends no turn
+	return l.EndsTurn()
 }
 
 func send(text string) func(*claude.Call) error {
@@ -71,17 +83,27 @@ func interrupt(c *claude.Call) error { return c.Interrupt() }
 const task = "This message tests how Claude Code runs, and isn't a task: there's no task file, ledger or branch. " +
 	"Read no file and run no command unless it asks you to. "
 
-// schema is the result each call's turns return.
-const schema = `{"type":"object","properties":{"reply":{"type":"string"}},"required":["reply"],"additionalProperties":false}`
+// replySchema is the result a case's turns return, unless it says otherwise.
+const replySchema = `{"type":"object","properties":{"reply":{"type":"string"}},"required":["reply"],"additionalProperties":false}`
 
-// flags go on every recorded call. They keep this machine's Claude Code setup
-// out of the recordings: only the scratch directory's settings and agents
-// load, so none of the user's CLAUDE.md, plugins, skills, agents or hooks, and
-// no MCP server; and with no auto memory, the output names no memory
-// directory in the user's home. The one command the cases run is allowed: in
-// -p, a tool that would ask is refused.
-var flags = []string{"--setting-sources", "project", "--strict-mcp-config", "--settings", `{"autoMemoryEnabled":false}`,
-	"--allowedTools", "Bash(timeout *)"}
+// flags go on each of the case's calls. They keep this machine's Claude Code
+// setup out of the recordings: only the scratch directory's settings and
+// agents load, so none of the user's CLAUDE.md, plugins, skills, agents or
+// hooks, and no MCP server; and with no auto memory, the output names no
+// memory directory in the user's home. The one command the cases run is
+// allowed: in -p, a tool that would ask is refused.
+func (rc recordedCase) flags() ([]string, error) {
+	settings := map[string]any{"autoMemoryEnabled": false}
+	if rc.hooks != "" {
+		settings["hooks"] = json.RawMessage(rc.hooks)
+	}
+	b, err := json.Marshal(settings)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"--setting-sources", "project", "--strict-mcp-config", "--settings", string(b),
+		"--allowedTools", "Bash(timeout *)"}, nil
+}
 
 // spec is the case's call i, in session, with what it makes under scratch.
 func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
@@ -90,7 +112,7 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 		Session:  session,
 		Resume:   rc.calls[i].resume,
 		Prompt:   rc.calls[i].prompt,
-		Schema:   []byte(schema),
+		Schema:   []byte(cmp.Or(rc.schema, replySchema)),
 		Model:    rc.model,
 		Dirs:     []string{filepath.Join(scratch, "home")},
 		Deadline: time.Minute,

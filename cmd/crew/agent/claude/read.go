@@ -1,0 +1,157 @@
+package claude
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+)
+
+// Read decodes a call's output from offset on into crew's events. Each line
+// stands on its own, so it reads the same whoever started the call, and
+// wherever a read starts.
+func (a *Agent) Read(output string, offset int64) ([]agent.Event, int64, error) {
+	lines, next, err := ReadLines(output, offset)
+	var events []agent.Event
+	for _, l := range lines {
+		events = append(events, l.events()...)
+	}
+	return events, next, err
+}
+
+// events is what l tells crew of the call. Most lines tell it nothing: the
+// echo of a message crew sent, say, whose command_lifecycle "started" line
+// gives its Taken.
+func (l Line) events() []agent.Event {
+	switch {
+	case l.Type == "assistant":
+		return l.said()
+	case l.Type == "user" && !l.IsReplay:
+		return l.toolsDone()
+	case l.Type == "command_lifecycle" && l.State == "started":
+		return []agent.Event{agent.Taken{ID: l.CommandUUID}}
+	case l.Type == "system" && l.Subtype == "background_tasks_changed":
+		var running []string
+		for _, t := range l.Tasks {
+			running = append(running, t.Description)
+		}
+		return []agent.Event{agent.Background{Running: running}}
+	case l.EndsTurn():
+		return []agent.Event{agent.TurnEnded{Return: l.returned()}}
+	}
+	return nil
+}
+
+// said is an agent's text and tool calls. Its thinking comes through empty.
+func (l Line) said() []agent.Event {
+	var events []agent.Event
+	for _, b := range l.blocks() {
+		switch b.Type {
+		case "text":
+			events = append(events, agent.Said{Agent: l.ParentToolUseID, Text: b.Text})
+		case "tool_use":
+			events = append(events, agent.ToolCall{Agent: l.ParentToolUseID, ID: b.ID, Tool: b.Name, Input: string(b.Input)})
+		}
+	}
+	return events
+}
+
+// toolsDone is the end of each tool call whose result l holds.
+func (l Line) toolsDone() []agent.Event {
+	var events []agent.Event
+	for _, b := range l.blocks() {
+		if b.Type == "tool_result" {
+			events = append(events, agent.ToolDone{Agent: l.ParentToolUseID, ID: b.ToolUseID, Output: text(b.Content), Failed: b.IsError})
+		}
+	}
+	return events
+}
+
+// blocks are the pieces of l's message: none when it's a plain string, as a
+// message crew sent is.
+func (l Line) blocks() []block {
+	var blocks []block
+	if l.Message != nil {
+		json.Unmarshal(l.Message.Content, &blocks)
+	}
+	return blocks
+}
+
+// text is a tool's result as text: the string it is, or its text blocks'
+// text, a line each. Content of any other shape reads as no text.
+func text(content json.RawMessage) string {
+	var s string
+	if json.Unmarshal(content, &s) == nil {
+		return s
+	}
+	var blocks []block
+	json.Unmarshal(content, &blocks)
+	var texts []string
+	for _, b := range blocks {
+		if b.Type == "text" {
+			texts = append(texts, b.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+// EndsTurn says whether l is the result of a turn: a result line with
+// anything in it. A prompt a hook blocked runs no turn, but its result line
+// holds the hook's message, so it ends one too, failed.
+//
+// An empty result line ends no turn, so it can't replace a real turn's
+// return. Claude Code writes one after a background notification that needs
+// no turn, and first in a resume after the call's group was ended.
+func (l Line) EndsTurn() bool {
+	return l.Type == "result" && (l.NumTurns > 0 || l.TerminalReason != "" || l.hasResult() || l.Result != "")
+}
+
+func (l Line) hasResult() bool {
+	return len(l.StructuredOutput) > 0 && !bytes.Equal(l.StructuredOutput, []byte("null"))
+}
+
+// returned is what a result line says the turn gave back.
+func (l Line) returned() agent.Return {
+	r := agent.Return{Session: l.SessionID, Turns: l.NumTurns, Usage: l.usage()}
+	switch {
+	case l.TerminalReason == "aborted_tools" || l.TerminalReason == "aborted_streaming":
+		r.Err = agent.ErrInterrupted
+	case l.hasResult():
+		r.Result = l.StructuredOutput
+	case l.TerminalReason == "completed":
+		// The turn ended of its own accord with no result, so it couldn't
+		// meet the schema, though the line's subtype says success. Its result
+		// text is the agent's reason.
+		r.Err = agent.ErrNoResult
+	default:
+		r.Err = agent.Failed{Why: l.why()}
+	}
+	return r
+}
+
+// why is what stopped a turn that failed, in Claude Code's words.
+func (l Line) why() string {
+	switch {
+	case l.Result != "":
+		return l.Result
+	case len(l.Errors) > 0:
+		return strings.Join(l.Errors, "; ")
+	}
+	return fmt.Sprintf("the turn ended %s (%s)", l.Subtype, l.TerminalReason)
+}
+
+// usage is the session's spend so far, by model, and the size of the last
+// request: what it sent, in fresh input and in the cache written and read.
+func (l Line) usage() agent.Usage {
+	u := agent.Usage{Models: map[string]agent.Spend{}}
+	for model, m := range l.ModelUsage {
+		u.Models[model] = agent.Spend(m)
+	}
+	if its := l.Usage.Iterations; len(its) > 0 {
+		last := its[len(its)-1]
+		u.Context = last.Input + last.CacheWrite + last.CacheRead
+	}
+	return u
+}
