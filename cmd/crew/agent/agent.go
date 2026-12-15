@@ -17,7 +17,8 @@ import (
 type Agent interface {
 	// Start starts a call and sends it spec.Prompt. The call runs on after
 	// whatever started it has gone: only its input closing, or its group
-	// ending, ends it.
+	// ending, ends it. A resume of a session the agent doesn't have starts a
+	// call all the same: its turn ends with ErrNoSession.
 	Start(spec Spec) (Call, error)
 	// Read decodes a call's output from offset on into events, and says where
 	// the next read starts. It reads only the file, so it works whoever
@@ -50,7 +51,7 @@ type Call interface {
 	CloseInput() error
 	// Wait waits for the call to exit. It returns an error when the call
 	// didn't exit of its own accord: it crashed, its group was ended, or it
-	// had no session to resume (ErrNoSession).
+	// had no session to resume, which its turn's end says with ErrNoSession.
 	Wait() error
 }
 
