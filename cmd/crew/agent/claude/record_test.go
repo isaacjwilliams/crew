@@ -55,15 +55,15 @@ func recorded(t *testing.T, rc recordedCase) []recording {
 }
 
 // current is rc's recordings, made again with run in claude's place when
-// record is set and they're missing or out of date (stale). It refuses a case
+// remake is set and they're missing or out of date (stale). It refuses a case
 // that check refuses before it looks at the recordings. Its error names the
 // command that records rc: t's test, with -record.
-func (rc recordedCase) current(t *testing.T, record bool, run claude.Runner) ([]recording, error) {
+func (rc recordedCase) current(t *testing.T, remake bool, run claude.Runner) ([]recording, error) {
 	if err := rc.check(root); err != nil {
 		return nil, err
 	}
 	if why := rc.stale(t); why != "" {
-		if !record {
+		if !remake {
 			return nil, fmt.Errorf("%s %s\nRecord it, from the repo's root, with:\n\tgo test %s -run '^%s$' -record", rc.dir, why, pkg, t.Name())
 		}
 		if err := rc.record(run); err != nil {
@@ -283,6 +283,9 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step) error {
 		}
 		return err
 	}
+	if err := follow(); err != nil { // a replayer writes its whole output at once
+		return err
+	}
 	exited := make(chan error, 1)
 	go func() { exited <- c.Wait() }()
 	giveUp := time.After(callLimit)
@@ -359,7 +362,8 @@ func tail(output string) string {
 // A case that would run on another model is refused before anything starts
 // or is written.
 func TestCurrentRefusesAModelOtherThanHaiku(t *testing.T) {
-	rc := recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "sonnet", calls: []callCase{{}}}
+	rc := aCase(t)
+	rc.model = "sonnet"
 	_, err := rc.current(t, true, notStarted(t))
 	if want := rc.dir + ` runs on "sonnet": recordings run on Haiku only`; err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
@@ -370,7 +374,7 @@ func TestCurrentRefusesAModelOtherThanHaiku(t *testing.T) {
 }
 
 func TestAMissingRecordingFailsWithTheCommandThatRecordsIt(t *testing.T) {
-	rc := recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
+	rc := aCase(t)
 	_, err := rc.current(t, false, notStarted(t))
 	want := rc.dir + " has no recording\nRecord it, from the repo's root, with:\n" +
 		"\tgo test ./cmd/crew/agent/claude -run '^TestAMissingRecordingFailsWithTheCommandThatRecordsIt$' -record"
@@ -381,7 +385,7 @@ func TestAMissingRecordingFailsWithTheCommandThatRecordsIt(t *testing.T) {
 
 // The message is what crew sends the call now and what the recording holds.
 func TestAnOutOfDateRecordingFailsWithWhatCrewNowSends(t *testing.T) {
-	rc := recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
+	rc := aCase(t)
 	if err := rc.record(endsItsTurn(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +402,7 @@ func TestAnOutOfDateRecordingFailsWithWhatCrewNowSends(t *testing.T) {
 }
 
 func TestRecordMakesAMissingRecording(t *testing.T) {
-	rc := recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
+	rc := aCase(t)
 	if _, err := rc.current(t, true, endsItsTurn(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +412,7 @@ func TestRecordMakesAMissingRecording(t *testing.T) {
 }
 
 func TestRecordLeavesACurrentRecordingAlone(t *testing.T) {
-	rc := recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
+	rc := aCase(t)
 	if err := rc.record(endsItsTurn(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -437,6 +441,11 @@ func TestClaudeStartsWithTheAccountAndNotTheSession(t *testing.T) {
 	if slices.Contains(env, "CLAUDE_CODE_SESSION_ID=session") {
 		t.Error("claude's environment has the session's CLAUDE_CODE_SESSION_ID")
 	}
+}
+
+// aCase is a case of one call, with nothing recorded yet.
+func aCase(t *testing.T) recordedCase {
+	return recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
 }
 
 // notStarted stands in for a claude that mustn't start.

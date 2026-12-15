@@ -36,7 +36,7 @@ func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 	return stdin, func() error {
 		<-stdin.closed
 		if r.exit != 0 {
-			return exitStatus(r.exit)
+			return claude.ExitStatus(r.exit)
 		}
 		return nil
 	}, nil
@@ -48,13 +48,6 @@ type closer struct{ closed chan struct{} }
 
 func (closer) Write(b []byte) (int, error) { return len(b), nil }
 func (c closer) Close() error              { close(c.closed); return nil }
-
-// exitStatus is the error a runner's wait returns for a call that exited with
-// a status other than 0: it reports the status as *exec.ExitError does.
-type exitStatus int
-
-func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
-func (e exitStatus) ExitCode() int { return int(e) }
 
 // stale says why rc's recording isn't current: it's missing, or what crew
 // sends one of rc's calls today isn't what the recording holds. It replays rc's
