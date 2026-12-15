@@ -1,0 +1,109 @@
+package worker
+
+// Results: one type for each step that makes a call, held to its schema.
+type (
+	Implemented struct {
+		Head    string `json:"head"`    // the commit the worker says it pushed
+		Summary string `json:"summary"` // for the Log
+	}
+	Exhaled struct {
+		Raised int    `json:"raised"`
+		Taken  int    `json:"taken"`
+		Kept   string `json:"kept"`
+	}
+	Observed struct {
+		Findings []string `json:"findings"` // none: nothing wrong
+	}
+	Addressed struct { // the observer's findings, or the security review's
+		Taken    []int      `json:"taken"`
+		Declined []Declined `json:"declined"`
+	}
+	Declined struct {
+		Finding int    `json:"finding"`
+		Why     string `json:"why"`
+	}
+	SecurityReviewed struct {
+		Findings []string `json:"findings"` // none: nothing wrong
+	}
+	Gathered struct {
+		Evidence []Evidence `json:"evidence"` // one for each acceptance criterion
+	}
+	Evidence struct {
+		Criterion int    `json:"criterion"` // its number, from 1
+		Commit    string `json:"commit"`    // the commit its check ran on, in full
+		Held      bool   `json:"held"`      // its check held; true for a user check that a user_check record allows (Ran false)
+		Ran       bool   `json:"ran"`       // false only for a user check
+		Shows     string `json:"shows"`     // what ran and what it showed; or why it can't run, and what to try
+	}
+	Fixed struct { // what FixingEvidence returns
+		Head    string `json:"head"`
+		Summary string `json:"summary"`
+	}
+	PRText struct {
+		Title     string `json:"title"`
+		Objective string `json:"objective"`
+		Risk      string `json:"risk"`
+		Revert    string `json:"revert"`
+		Notes     string `json:"notes"`
+	}
+	Reviewed struct { // what Reviewing returns, which crew records before any fix
+		From      string    `json:"from"` // the commits the reviewers read, in full
+		Head      string    `json:"head"`
+		Fork      string    `json:"fork"`
+		Reviewers []string  `json:"reviewers"`        // claude, and codex when it ran
+		Failed    []string  `json:"failed,omitempty"` // those that didn't report
+		Findings  []Finding `json:"findings"`         // in the order the review numbers them; none: nothing wrong
+	}
+	Finding struct {
+		Reviewer    string `json:"reviewer"` // claude or codex: each report is recorded as it is
+		Severity    string `json:"severity"` // the severity its reviewer gave, in the rubric's words
+		Title       string `json:"title"`
+		Flipped     bool   `json:"flipped,omitempty"`
+		PreExisting bool   `json:"pre_existing,omitempty"`
+	}
+	// ReviewAddressed is what AddressingReview returns: the author's verdict and
+	// the outcome of each finding.
+	ReviewAddressed struct {
+		Outcomes  []Outcome `json:"outcomes"`
+		Diagnosis string    `json:"diagnosis,omitempty"` // when the pass ends out of budget
+	}
+	Outcome struct {
+		Finding  int    `json:"finding"`  // its number in the review, from 1
+		Verdict  string `json:"verdict"`  // agree, disagree or uncertain
+		Severity string `json:"severity"` // the severity the author holds it at, once it has judged it
+		Outcome  string `json:"outcome"`  // in implementer.md's words: "fixed in <sha>", "left for the user: …"
+	}
+	Answered struct {
+		Replies     []Reply    `json:"replies"`
+		Decided     []Decided  `json:"decided,omitempty"`      // findings left for the user that a comment decides
+		Split       *SplitPlan `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
+		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
+	}
+	Reply struct {
+		Comment string `json:"comment"` // the comment's ID
+		Text    string `json:"text"`
+	}
+	Decided struct {
+		Finding  string `json:"finding"` // N.k
+		Decision string `json:"decision"`
+	}
+	CIExplained struct {
+		BranchCaused bool   `json:"branch_caused"`
+		Why          string `json:"why"`
+		Done         string `json:"done"`
+	}
+	Resolved struct {
+		Head string `json:"head"`
+	}
+	SplitPlan struct {
+		Pieces []Piece `json:"pieces"`
+	}
+	Piece struct {
+		Title   string   `json:"title"`
+		Commits []string `json:"commits"`
+		Builds  string   `json:"builds_on"`
+	}
+	Concluded struct {
+		Conclusion string `json:"conclusion"`
+	}
+)

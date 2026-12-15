@@ -1,0 +1,143 @@
+package worker
+
+// Each move returns the one step it enters. Where a result can lead two ways
+// there are two moves, and the driver picks one from the result and the
+// records. A move out of a step that makes a call takes the call's result, and
+// is made only on a result that passes crew's checks for that step: a comment
+// says what else picks it.
+//
+// Two outside moves enter the machine from ready, when crew dispatch's checks
+// pass: dispatch starts Implementing, or Trying for a spike, each in a new
+// worker session.
+
+// Abandon: the lead abandons the task.
+func (once) Abandon() Abandoned { return Abandoned{} }
+
+// Merged: GitHub says the PR merged.
+func (withPR) Merged() Delivered { return Delivered{} }
+
+func (Implementing) Implemented(Implemented) Exhaling { return Exhaling{} }
+
+func (Exhaling) Exhaled(Exhaled) CheckingSize { return CheckingSize{} }
+func (Exhaling) Skipped() CheckingSize        { return CheckingSize{} } // PRE_PR_REVIEW is no
+
+func (CheckingSize) Under() Observing     { return Observing{} }      // the size is within MAX_PR_LINES, or a split question is answered already
+func (CheckingSize) Over() ProposingSplit { return ProposingSplit{} } // the size is past MAX_PR_LINES
+func (CheckingSize) Skipped() Observing   { return Observing{} }      // MAX_PR_LINES is 0
+
+func (ProposingSplit) Proposed(p SplitPlan) SizeQuestion { return SizeQuestion{Plan: p} }
+func (SizeQuestion) Split() SplitChosen                  { return SplitChosen{} } // the answer is "split as proposed"
+func (SizeQuestion) ReviewAnyway() Observing             { return Observing{} }   // either other answer
+
+func (Observing) Found(Observed) AddressingObserver  { return AddressingObserver{} } // the return holds findings
+func (Observing) Nothing(Observed) SecurityReviewing { return SecurityReviewing{} }  // it holds none
+func (Observing) Skipped() SecurityReviewing         { return SecurityReviewing{} }  // PRE_PR_REVIEW is no
+
+func (AddressingObserver) Addressed(Addressed) SecurityReviewing { return SecurityReviewing{} }
+
+func (SecurityReviewing) Found(SecurityReviewed) AddressingSecurity  { return AddressingSecurity{} } // the return holds findings
+func (SecurityReviewing) Nothing(SecurityReviewed) GatheringEvidence { return GatheringEvidence{} }  // it holds none
+func (SecurityReviewing) Skipped() GatheringEvidence                 { return GatheringEvidence{} }  // the risk isn't high
+
+func (AddressingSecurity) Addressed(Addressed) GatheringEvidence { return GatheringEvidence{} }
+
+// Every criterion's check held, there's no PR yet, and pr_mode isn't none.
+func (GatheringEvidence) AllHeld(Gathered) OpeningPR { return OpeningPR{} }
+
+// Every check held, and there's a PR already, or pr_mode is none.
+func (GatheringEvidence) AllHeldNoPR(Gathered) HandingOver { return HandingOver{} }
+
+// Some criterion's check didn't hold.
+func (GatheringEvidence) SomeFailed(Gathered) FixingEvidence { return FixingEvidence{} }
+
+// The fix moved nothing, and the return says what was done instead; or it
+// moved the head and the review budget is spent.
+func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{} }
+
+// The fix moved the head and the review budget has room, even after a pass
+// ended clean. The budget goes on being counted from the pass's start.
+func (FixingEvidence) FixedForReview(_ Fixed, review int) Reviewing { return Reviewing{Review: review} }
+
+func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} } // AUTO_REVIEWS is above 0: a pass starts
+func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} }        // AUTO_REVIEWS is 0
+
+// A pass's three endings are the moves into HandingOver that name them.
+func (s Reviewing) Found(Reviewed) AddressingReview { return AddressingReview{Review: s.Review} } // the review holds findings
+func (Reviewing) Clean(Reviewed) HandingOver        { return HandingOver{} }                      // no findings, and the Claude reviewer reported
+func (Reviewing) Incomplete(Reviewed) HandingOver   { return HandingOver{} }                      // no findings, and the Claude reviewer failed after its rerun
+
+// The review is clean: nothing was fixed at must or should fix.
+func (AddressingReview) Clean(ReviewAddressed) HandingOver { return HandingOver{} }
+
+// Something was fixed at must or should fix, and the pass has reviews left.
+func (s AddressingReview) ReviewAgain(ReviewAddressed) Reviewing {
+	return Reviewing{Review: s.Review + 1}
+}
+
+// Something was fixed at must or should fix, and the pass has no reviews left.
+// The return holds the diagnosis.
+func (AddressingReview) OutOfBudget(ReviewAddressed) HandingOver { return HandingOver{} }
+
+// The Claude reviewer failed, and nothing was fixed at must or should fix:
+// another review would run the same reviewer on the same head.
+func (AddressingReview) Incomplete(ReviewAddressed) HandingOver { return HandingOver{} }
+
+// crew hand-over's checks pass.
+func (HandingOver) HandedOver() WithUser { return WithUser{} }
+
+// crew hand-over's refusals, by what settles them: the evidence is missing or
+// older than the branch's own work; no automated review is recorded while
+// AUTO_REVIEWS is above 0; the hand-over raised the risk to high.
+func (HandingOver) RefusedEvidence(why string) GatheringEvidence { return GatheringEvidence{} }
+func (HandingOver) RefusedNoReview(why string) Reviewing         { return Reviewing{Review: 1} }
+func (HandingOver) RefusedSecurity(why string) SecurityReviewing { return SecurityReviewing{} }
+
+// WithUser's moves are all outside moves, from GitHub, git or the ledger.
+func (WithUser) Conflict() MergingBase                { return MergingBase{} }              // the PR conflicts with its base, and the task isn't stacked
+func (WithUser) CIRed() FixingCI                      { return FixingCI{} }                 // the PR's checks are red
+func (WithUser) Comments() Answering                  { return Answering{} }                // a review round
+func (WithUser) ReviewAsked() Reviewing               { return Reviewing{Review: 1} }       // the user asks for a review: a pass starts
+func (WithUser) ParentMoved(target string) Restacking { return Restacking{Target: target} } // the parent's branch moved or merged
+func (WithUser) BaseChanged(base string) Retargeting  { return Retargeting{Base: base} }    // the task's base differs from the PR's
+
+func (MergingBase) Clean() HandingOver { return HandingOver{} } // the merge has no conflict
+
+// The merge has a conflict. A resolved merge changes the branch's own work, so
+// the evidence is gathered again.
+func (MergingBase) Conflicted() Resolving { return Resolving{Then: GatheringEvidence{}} }
+
+func (FixingCI) Explained(CIExplained) HandingOver { return HandingOver{} }
+func (Answering) Answered(Answered) HandingOver    { return HandingOver{} }
+func (Answering) SplitChosen(Answered) SplitChosen { return SplitChosen{} } // a comment chose the pieces proposed on the PR
+
+func (Restacking) Clean() HandingOver           { return HandingOver{} }      // the rebase applied
+func (Restacking) Conflicted() ResolvingRestack { return ResolvingRestack{} } // it didn't
+func (Retargeting) Retargeted() HandingOver     { return HandingOver{} }
+
+func (r Resolving) Resolved(Resolved) BaseChecked      { return r.Then }
+func (ResolvingRestack) Resolved(Resolved) HandingOver { return HandingOver{} }
+
+// The question is answered: the step it was asked from runs its call again,
+// with the question and the answer in its prompt.
+func (b Blocked) Answered(answer string) Caller { return b.Then }
+
+// The user releases the task: the step's call runs again, resuming its
+// session, with the user's note on top.
+func (s Stopped) Released(note string) Caller { return s.Then }
+
+func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the return has a conclusion, and nothing is pushed
+
+// Asked stops a step on a question: one its call returned in place of a
+// result, or crew's own to the lead at a retry limit, before the step's call.
+// The answer resumes that same step. Only a step that makes a call can ask.
+// question is the ID of the question's record.
+func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: question, Then: s} }
+
+// Conflicted sends a step whose base check, as it starts, found a conflict to
+// Resolving, which comes back to it once the head is on the base. Only a step
+// that checks its base can find one.
+func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
+
+// Stop holds a step at its call, the one running or the next it would start,
+// until the user releases it. Only a step that makes a call can be stopped.
+func Stop[S Caller](s S) Stopped { return Stopped{Then: s} }

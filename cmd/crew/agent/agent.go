@@ -60,6 +60,7 @@ type Role string
 const (
 	Implementer Role = "implementer"
 	Observer    Role = "casual-observer"
+	Reviewer    Role = "reviewer" // the Claude reviewer of an automated review
 )
 
 // Light is the model a call runs on when its step asks for a lighter one than
