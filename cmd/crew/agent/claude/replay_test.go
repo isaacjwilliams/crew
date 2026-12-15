@@ -99,7 +99,16 @@ func differs(recorded, now sent) string {
 	}
 	stdin := func(r sent) string { return ids.ReplaceAllString(string(r.stdin), `"$1":"<id>"`) }
 	if was, is := stdin(recorded), stdin(now); is != was {
-		return fmt.Sprintf("stdin\n     now: %s\nrecorded: %s", strings.TrimSuffix(is, "\n"), strings.TrimSuffix(was, "\n"))
+		is, ended := strings.CutSuffix(is, "\n")
+		was, _ = strings.CutSuffix(was, "\n")
+		switch {
+		case is != was:
+			return fmt.Sprintf("stdin\n     now: %s\nrecorded: %s", is, was)
+		case ended:
+			return "stdin: it now ends in a newline"
+		default:
+			return "stdin: it no longer ends in a newline"
+		}
 	}
 	return ""
 }
@@ -129,8 +138,8 @@ func TestDiffersSeesAChangeToAnyStdinLine(t *testing.T) {
 		for i, r := range recorded {
 			unended := r.sent
 			unended.stdin = bytes.TrimSuffix(r.stdin, []byte("\n"))
-			if differs(r.sent, unended) == "" {
-				t.Errorf("%s call %d: a dropped final newline went unseen", dir, i+1)
+			if d := differs(r.sent, unended); d != "stdin: it no longer ends in a newline" {
+				t.Errorf("%s call %d: a dropped final newline was reported as %q", dir, i+1, d)
 			}
 			lines := bytes.SplitAfter(r.stdin, []byte("\n"))
 			for j := range lines {
