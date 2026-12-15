@@ -83,9 +83,10 @@ func run(todo []recordedCase, startClaude func(*exec.Cmd) error) error {
 	}
 	// Start claude as crew's tick would, not as part of the Claude Code
 	// session this may run in: that session's CLAUDE* variables would carry
-	// its settings into the calls, and so into the recordings.
+	// its settings into the calls, and so into the recordings. The ones that
+	// choose the account stay.
 	for _, e := range os.Environ() {
-		if name, _, _ := strings.Cut(e, "="); strings.HasPrefix(name, "CLAUDE") {
+		if name, _, _ := strings.Cut(e, "="); strings.HasPrefix(name, "CLAUDE") && !slices.Contains(account, name) {
 			os.Unsetenv(name)
 		}
 	}
@@ -96,6 +97,10 @@ func run(todo []recordedCase, startClaude func(*exec.Cmd) error) error {
 	}
 	return nil
 }
+
+// account are the CLAUDE* variables that choose the account Claude Code runs
+// as: its config directory and a login token.
+var account = []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}
 
 func start(cmd *exec.Cmd) error { return cmd.Start() }
 

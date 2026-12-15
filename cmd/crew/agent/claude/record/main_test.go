@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"os/exec"
+	"slices"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -30,6 +32,28 @@ func TestRunRefusesAModelOtherThanHaikuBeforeStartingAnything(t *testing.T) {
 				t.Errorf("got %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// claude starts with the account the command runs as, and without what the
+// Claude Code session it may run in set.
+func TestRunKeepsTheAccountAndDropsTheSession(t *testing.T) {
+	t.Chdir("../../../../..")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/config")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "token")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "session")
+	var env []string
+	run([]recordedCase{caseNamed(t, "new-session")}, func(cmd *exec.Cmd) error {
+		env = cmd.Env
+		return errors.New("not started")
+	})
+	for _, e := range []string{"CLAUDE_CONFIG_DIR=/config", "CLAUDE_CODE_OAUTH_TOKEN=token"} {
+		if !slices.Contains(env, e) {
+			t.Errorf("claude's environment lacks %s", e)
+		}
+	}
+	if slices.Contains(env, "CLAUDE_CODE_SESSION_ID=session") {
+		t.Error("claude's environment has the session's CLAUDE_CODE_SESSION_ID")
 	}
 }
 
