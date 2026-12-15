@@ -159,13 +159,13 @@ func (c *Call) Send(text string) (string, error) {
 
 // Interrupt asks claude to end its turn, and whatever the turn is running.
 func (c *Call) Interrupt() error {
-	err := c.write(controlRequest{Type: "control_request", RequestID: agent.NewUUID(), Request: request{Subtype: "interrupt"}})
-	if err == nil {
-		c.mu.Lock()
-		c.interrupted = true
-		c.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.writeLocked(controlRequest{Type: "control_request", RequestID: agent.NewUUID(), Request: request{Subtype: "interrupt"}}); err != nil {
+		return err
 	}
-	return err
+	c.interrupted = true
+	return nil
 }
 
 // CloseInput says no more messages come: claude finishes its turn, and exits
@@ -182,8 +182,9 @@ func (c *Call) CloseInput() error {
 
 // Wait waits for claude to exit, and says why when it didn't exit of its own
 // accord. Claude Code exits 1 once an interrupted call's input closes, so
-// after an interrupt that's an exit of its own accord too. Wait can't tell it
-// from a failure that also exits 1 after an interrupt.
+// once a call has been interrupted, Wait takes exit 1 as its own, whatever
+// the call did after the interrupt. It can't tell that exit from a failure
+// that also exits 1.
 func (c *Call) Wait() error {
 	err := c.wait()
 	c.mu.Lock()
@@ -198,12 +199,17 @@ func (c *Call) Wait() error {
 
 // write writes line to claude's stdin, as a line of JSON.
 func (c *Call) write(line any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writeLocked(line)
+}
+
+// writeLocked is write for a caller that holds c.mu.
+func (c *Call) writeLocked(line any) error {
 	b, err := json.Marshal(line)
 	if err != nil {
 		return err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed {
 		return errors.New("the call's input is closed")
 	}
