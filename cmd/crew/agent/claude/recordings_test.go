@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -80,24 +81,32 @@ func (r recording) lines(t *testing.T) []claude.Line {
 	return lines
 }
 
+// modelField is a model a line names in a "model" field: the init line's, and
+// each assistant message's.
+var modelField = regexp.MustCompile(`"model":"([^"]*)"`)
+
 // Every model a recording names is Haiku, whichever case it records: each
-// assistant message's, and each result's usage, which counts subagents'
-// models too.
+// "model" field's, on any line, and each result's usage, which counts
+// subagents' models too.
 func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 	for dir, recorded := range everyRecording(t) {
 		for i, r := range recorded {
+			output, err := os.ReadFile(r.output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var models []string
+			for _, m := range modelField.FindAllSubmatch(output, -1) {
+				models = append(models, string(m[1]))
+			}
 			for _, l := range r.lines(t) {
-				var models []string
-				if l.Type == "assistant" && l.Message != nil {
-					models = append(models, l.Message.Model)
-				}
 				for m := range l.ModelUsage {
 					models = append(models, m)
 				}
-				for _, m := range models {
-					if !haiku(m) {
-						t.Errorf("%s call %d names the model %q", dir, i+1, m)
-					}
+			}
+			for _, m := range models {
+				if !haiku(m) {
+					t.Errorf("%s call %d names the model %q", dir, i+1, m)
 				}
 			}
 		}
