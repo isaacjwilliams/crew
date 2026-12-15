@@ -305,12 +305,6 @@ func begin(cmd *exec.Cmd, l limit, group *proc.Group) (*call, error) {
 		return nil, err
 	}
 	c.out, c.exited, c.stopped = out, make(chan struct{}), make(chan struct{})
-	if cmd.Cancel != nil {
-		// A call made with a context (exec.CommandContext) is stopped as a
-		// kill stops it once the context is done. exec's own Cancel would kill
-		// cmd's process alone, and leave what it started running.
-		cmd.Cancel = func() error { c.kill(); return nil }
-	}
 	if c.group != nil && !l.endsWithCrew {
 		// Not a call in flight: crew's exit doesn't end it (startInGroup).
 		err = cmd.Start()
