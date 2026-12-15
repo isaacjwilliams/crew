@@ -54,8 +54,8 @@ type BaseChecked interface {
 // Abandon.
 type ongoing struct{}
 
-// withPR is embedded in every step after the PR is open, and gives each
-// Merged: only those can merge.
+// withPR is embedded in every step that comes only after the PR is open, and
+// gives each Merged: only those can merge.
 type withPR struct{ ongoing }
 
 // The first run.
@@ -70,10 +70,6 @@ type (
 	}
 	Observing          struct{ ongoing }
 	AddressingObserver struct{ ongoing }
-	SecurityReviewing  struct{ ongoing }
-	AddressingSecurity struct{ ongoing }
-	GatheringEvidence  struct{ ongoing }
-	FixingEvidence     struct{ ongoing } // after a failed gate; a PR may be open
 	OpeningPR          struct{ ongoing }
 )
 
@@ -107,6 +103,12 @@ type (
 // Steps that come both before the PR and after it. They have no Merged: the
 // driver sees a merge while a task is in one of them at run time.
 type (
+	// A refused hand-over sends a task back to one of these four with its PR
+	// open.
+	SecurityReviewing  struct{ ongoing }
+	AddressingSecurity struct{ ongoing }
+	GatheringEvidence  struct{ ongoing }
+	FixingEvidence     struct{ ongoing } // after a failed gate
 	// Resolving settles a conflict in a call, then goes back to the step that
 	// found it.
 	Resolving struct {
