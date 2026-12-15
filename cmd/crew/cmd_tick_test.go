@@ -400,9 +400,11 @@ func TestStandDownKeepsTheHomeWhenItCantTellWhatItHolds(t *testing.T) {
 	runIn(t, f.Home, "git", "commit", "-qm", "mine")
 	runIn(t, f.Home, "git", "push", "-q")
 	writeFile(t, f.Crew, "changed\n", "mine.txt")
-	// A file system monitor that never answers keeps status waiting.
-	monitor := filepath.Join(t.TempDir(), "monitor")
-	writeScript(t, monitor, "/bin/sleep 600")
+	// A file system monitor that never answers, the first time it's asked,
+	// keeps status waiting. The reset, if it went ahead, would find it quiet.
+	dir := t.TempDir()
+	monitor := filepath.Join(dir, "monitor")
+	writeScript(t, monitor, "[ -e "+filepath.Join(dir, "asked")+" ] && exit 0\n: > "+filepath.Join(dir, "asked")+"\n/bin/sleep 600")
 	runIn(t, f.Home, "git", "config", "core.fsmonitor", monitor)
 	shorten(t, &gitHookLimit, 300*time.Millisecond)
 	t.Cleanup(quietStops())
@@ -413,6 +415,37 @@ func TestStandDownKeepsTheHomeWhenItCantTellWhatItHolds(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(mine); string(got) != "changed\n" {
 		t.Errorf("mine.txt holds %q after the stand-down, want its uncommitted change", got)
+	}
+}
+
+func TestStandDownKeepsTheHomeWhenItCantListWhatOriginLacks(t *testing.T) {
+	f := newTestCrew(t, "git")
+	// No upstream, so there's no telling which commits origin lacks.
+	head, _ := git(f.Home, "rev-parse", "HEAD")
+	t.Cleanup(quietStops())
+
+	err := f.standDown("laptop", &tickNews{c: f.Crew})
+	if err == nil || !strings.Contains(err.Error(), "commits origin lacks, so it isn't reset") {
+		t.Errorf("stand-down = %v, want it to refuse to reset", err)
+	}
+	if got, _ := git(f.Home, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD = %s after the stand-down, want %s", got, head)
+	}
+}
+
+// The scratch index saveLostWork writes runs the repo's post-index-change
+// hook, which has the hook limit, not the local one.
+func TestSaveLostWorkLetsAHookTakeAsLongAsAHookMay(t *testing.T) {
+	f := newTestCrew(t, "git")
+	gitHook(t, f.Home, "post-index-change", "/bin/sleep 0.6")
+	writeFile(t, f.Crew, "mine\n", "mine.txt")
+	shorten(t, &gitLocalLimit, 300*time.Millisecond)
+
+	if err := f.saveLostWork("lost/laptop"); err != nil {
+		t.Fatalf("saveLostWork = %v, want the work saved", err)
+	}
+	if got, _ := git(f.Home, "show", "lost/laptop:mine.txt"); got != "mine" {
+		t.Errorf("lost/laptop:mine.txt = %q, want the uncommitted file", got)
 	}
 }
 
