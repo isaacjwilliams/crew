@@ -28,14 +28,10 @@ const pkg = "./cmd/crew/agent/claude"
 
 // recorded is rc's recordings, once they hold what crew sends rc's calls
 // today. With -record, any that's missing or out of date is made with real
-// Claude Code, which starts with none of the environment's CLAUDE* variables
-// but the account's (withoutSession); without it, such a recording fails t,
-// with the command that records it.
+// Claude Code; without it, such a recording fails t, with the command that
+// records it.
 func recorded(t *testing.T, rc recordedCase) []recording {
 	t.Helper()
-	if *record {
-		withoutSession(t)
-	}
 	rs, err := rc.current(t, *record, startClaude)
 	if err != nil {
 		t.Fatal(err)
@@ -44,9 +40,11 @@ func recorded(t *testing.T, rc recordedCase) []recording {
 }
 
 // current is rc's recordings, made again with run in claude's place when
-// remake is set and they're missing or out of date (stale). It refuses a case
-// that check refuses before it looks at the recordings. Its error names the
-// command that records rc: t's test, with -record.
+// remake is set and they're missing or out of date (stale). run starts with
+// none of the environment's CLAUDE* variables but the account's
+// (withoutSession). current refuses a case that check refuses before it looks
+// at the recordings. Its error names the command that records rc: t's test,
+// with -record.
 func (rc recordedCase) current(t *testing.T, remake bool, run claude.Runner) ([]recording, error) {
 	if err := rc.check(root); err != nil {
 		return nil, err
@@ -55,6 +53,7 @@ func (rc recordedCase) current(t *testing.T, remake bool, run claude.Runner) ([]
 		if !remake {
 			return nil, fmt.Errorf("%s %s\nRecord it, from the repo's root, with:\n\tgo test %s -run '^%s$' -record", rc.dir, why, pkg, t.Name())
 		}
+		withoutSession(t)
 		if err := rc.record(run); err != nil {
 			return nil, fmt.Errorf("recording %s: %w", rc.dir, err)
 		}
@@ -160,12 +159,11 @@ func TestClaudeStartsWithTheAccountAndNotTheSession(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "/config")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "token")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "session")
-	withoutSession(t)
 	var env []string
-	claude.New(claude.Config{Run: func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+	aCase(t).current(t, true, func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
 		env = cmd.Env
 		return nil, nil, errors.New("not started")
-	}}).Start(agent.Spec{Output: filepath.Join(t.TempDir(), "output")})
+	})
 	for _, e := range []string{"CLAUDE_CONFIG_DIR=/config", "CLAUDE_CODE_OAUTH_TOKEN=token"} {
 		if !slices.Contains(env, e) {
 			t.Errorf("claude's environment lacks %s", e)
