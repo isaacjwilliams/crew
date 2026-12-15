@@ -11,14 +11,17 @@ import (
 // so far: what the recording command steers by, and what the recordings'
 // tests check.
 type Line struct {
-	Type    string `json:"type"`
-	Message *struct {
+	Type      string `json:"type"`
+	Subtype   string `json:"subtype"`
+	SessionID string `json:"session_id"`
+	Message   *struct {
 		Model string `json:"model"`
 	} `json:"message"`
 
 	// A result line ends a turn.
-	TerminalReason string                     `json:"terminal_reason"`
-	ModelUsage     map[string]json.RawMessage `json:"modelUsage"`
+	TerminalReason   string                     `json:"terminal_reason"`
+	StructuredOutput json.RawMessage            `json:"structured_output"`
+	ModelUsage       map[string]json.RawMessage `json:"modelUsage"`
 }
 
 // ReadLines decodes the whole lines of output from offset on, and returns the
