@@ -228,7 +228,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
   - Background work can start another turn after a result (headless.md), so a later result replaces an earlier one.
   - Some `result` lines are empty: 0 turns, no `terminal_reason`, `structured_output: null` and no `result` text. They come after a background notification that needs no turn, and first in a resume after the group was ended. `Read` skips them, so one never replaces a real return. A hook that blocks a prompt answers with 0 turns too, but with its message in `result`; that one isn't skipped, and is a `Failed` with the message as its `Why`.
   - A turn with `terminal_reason: completed` and a null `structured_output` is `ErrNoResult`, whatever `is_error` says, since that's what a schema the agent can't meet gives (L2). The agent's reason is in the line's `result` text.
-  - Usage comes from that same line: the token counts from `modelUsage`, summed over its models, and the dollars from `total_cost_usd` (L1 and L8 say what each field covers). A resumed call starts from what Claude Code saved of the earlier calls' spend, and it saves that only when a process exits normally ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking), 2.1.277). So `Return.Usage` holds the session's totals, and the driver records the call's share in `call_ended`: those totals less what the session's earlier calls that exited normally recorded. `usage`'s `iterations[-1]` is the last request, whose input, cache write and cache read are `Usage.Context`.
+  - Usage comes from that same line's `modelUsage`: each model's tokens and its `costUSD`, kept apart by model, which add up to `total_cost_usd` (L1 and L8 say what each field covers). A resumed call starts from what Claude Code saved of the earlier calls' spend, and it saves that only when a process exits normally ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking), 2.1.277). So `Return.Usage` holds the session's totals, and the driver records the call's share in `call_ended`: those totals less what the session's earlier calls that exited normally recorded. `usage`'s `iterations[-1]` is the last request, whose input, cache write and cache read are `Usage.Context`.
     - A call cut short records no usage, so any of its spend that Claude Code saved falls to the next call. What a resume restores after `Group.End` isn't checked.
     - A result whose totals are all zero, as a crash's may be (the same page), says nothing. The driver keeps the totals of the `TurnEnded` before it, and with none the call records no usage.
 - **The group.** Every process the call starts runs in the call's group, `crew-call-<task>-<call>`, so crew can end them all ([below](#ending-a-call-and-everything-it-started)).
@@ -458,15 +458,21 @@ type Return struct {
 	Err     error // nil, ErrInterrupted, ErrNoResult, a UsageLimit or a Failed
 }
 
-// Usage is tokens, and what the agent says they cost. A Return's are the
-// session's totals so far; a call_ended's are that call's share, which crew
-// costs adds up. Context is the last request's size in both, never a total.
+// Usage is tokens, and what the agent says they cost, kept apart by the model
+// that spent them. A Return's are the session's totals so far; a call_ended's
+// are that call's share, which crew costs adds up. Context is the last
+// request's size in both, never a total.
 type Usage struct {
+	Models  map[string]Spend `json:"models"`
+	Context int              `json:"context"` // tokens the last request sent
+}
+
+// Spend is the tokens one model used, and what they cost.
+type Spend struct {
 	Input      int     `json:"input"`
 	CacheWrite int     `json:"cache_write"`
 	CacheRead  int     `json:"cache_read"`
 	Output     int     `json:"output"`
-	Context    int     `json:"context"` // tokens the last request sent
 	Dollars    float64 `json:"dollars"`
 }
 
@@ -504,7 +510,7 @@ The records hold only crew's words: `called` holds the role, model and effort cr
 | `coldResume`'s cache rule (idle past an hour, with 100k tokens of context) | `claude.Cold` | `sessionFor` passes the idle time from `call_ended`'s time and the context from its `Usage.Context`, so it no longer reads a transcript |
 | the session fingerprint (`fingerprint`, of the launch flags and the agent file) | `claude.Fingerprint` | the `called` record keeps it as a string crew only compares |
 | the result line's fields, `is_error` and `subtype`, which result lines are empty, and what a usage limit looks like (L10) | `claude.Read`, into `Return` and the four error kinds | `call_ended`'s outcome is crew's word for the error's kind |
-| the prices: `apiRates` and the cache-write multipliers | package `claude`, which fills `Usage.Dollars` from `total_cost_usd`, Claude Code's own figure at list price; `crew costs` reads the table from there for the sessions it still prices from transcripts | costs per step add `Dollars` from `call_ended` |
+| the prices: `apiRates` and the cache-write multipliers | package `claude`, which fills each model's `Dollars` from its `modelUsage` `costUSD`, Claude Code's own figure at list price; `crew costs` reads the table from there for the sessions it still prices from transcripts | costs per step add `Dollars` from `call_ended` |
 | the settings, the MCP config, the permission mode and the lean settings (`lean.go`) | `claude.Config`, built once in `c.agent()` | `Spec` has no field for them |
 | agent profiles: `--agent implementer`, `--agent casual-observer`, and the files under `agents/` | `claude.Start` maps `agent.Role` to the profile's name | steps name a role; the profiles stay Claude Code files, which `crew install` installs. Claude-only for now |
 | model and effort names (`opus`, `sonnet`, `high`), and which model is light | `claude.Start` maps `agent.Light` to `sonnet`; the task's `model` and `effort` and the ledger's lists of them pass through as strings | steps say "the task's" or `Light`, never a model's name. The lists stay Claude's for now |
@@ -1248,7 +1254,7 @@ What each gives:
 
 - **The step a task is in:** its newest `stepped` record. **Since when:** that record's `at`. `crew status` shows both, with the call running if there is one ("reviewing, review 2, call running 6 min") — 220's objective.
 - **Every session and call each step made:** the `called` records whose `step` is that step's `stepped` ID. A session is on record before it starts (item 13). Subagents a call runs (`/simplify`'s agents) have their transcripts under the session's `subagents` folder; the `call_ended`'s usage includes theirs (L8, and [How a call runs](#how-a-call-runs) for how crew takes the call's share).
-- **Costs per step:** the `Usage.Dollars` of the step's `call_ended` records, added up. They come from Claude Code's `total_cost_usd` ([How a call runs](#how-a-call-runs)) — 076's objective, and what 075 compares against value.
+- **Costs per step:** the `Dollars` of the step's `call_ended` records, added up for each model. They come from Claude Code's `modelUsage`, which adds up to its `total_cost_usd` ([How a call runs](#how-a-call-runs)) — 076's objective, and what 075 compares against value.
 - **What a step yielded:** the records its work wrote (findings, outcomes, evidence), and the return kept in its `call_ended`. The exhale's and the observer's raised and taken come from `Exhaled` and `Addressed` there, after crew's checks have held them to the commits: 083's objective.
 
 ### A worked example
