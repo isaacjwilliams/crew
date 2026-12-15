@@ -89,6 +89,22 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				return e
 			})}),
 		},
+		"a call with no schema returns no result, and its answer as its message": {
+			"no result": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if e, ok := e.(agent.TurnEnded); ok && errors.Is(e.Return.Err, agent.ErrNoResult) {
+					e.Return.Err, e.Return.Result = nil, []byte(`"otter"`)
+					return e
+				}
+				return e
+			})}),
+			"its answer": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if e, ok := e.(agent.TurnEnded); ok {
+					e.Return.Message = ""
+					return e
+				}
+				return e
+			})}),
+		},
 		"a resumed call carries on its session": {
 			"the session": breaking(broken{start: func(spec agent.Spec) agent.Spec {
 				if spec.Resume {

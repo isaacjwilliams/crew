@@ -70,6 +70,27 @@ func TestReturnsAGivenResult(t *testing.T) {
 	}
 }
 
+// A scripted call never reads its prompt, so a prompt with lines the fake
+// can't take as steps still starts one.
+func TestAnswersWithItsTextAsTheMessageWhateverItsPromptSays(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.Answers("an answer"))
+	dir := t.TempDir()
+	spec := agent.Spec{Session: "a-session", Prompt: "Read these:\n- a.go\n- b.go\n", Output: filepath.Join(dir, "call.out"), Group: group(dir)}
+	call, err := f.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err, events := finish(t, f, spec, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := agent.TurnEnded{Return: agent.Return{Session: "a-session", Turns: 1, Err: agent.ErrNoResult, Message: "an answer"}}
+	if len(events) != 2 || events[0] != (agent.Said{Text: "an answer"}) || !sameReturn(events[1], ended) {
+		t.Errorf("the call wrote %+v, not what it said and its turn's end with it as the message", events)
+	}
+}
+
 func TestEndsWithEachKindOfError(t *testing.T) {
 	until := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
 	for _, err := range []error{

@@ -1,0 +1,29 @@
+{
+  "session": "fb2decb0-1d21-4be0-ab4d-c1209126ea13",
+  "scratch": "/tmp/crew-record-4266515668",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--session-id",
+    "fb2decb0-1d21-4be0-ab4d-c1209126ea13",
+    "--model",
+    "haiku",
+    "--add-dir",
+    "/tmp/crew-record-4266515668/home",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--settings",
+    "{\"autoMemoryEnabled\":false}",
+    "--allowedTools",
+    "Bash(timeout *)"
+  ],
+  "exit": 0
+}

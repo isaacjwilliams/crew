@@ -121,10 +121,10 @@ func (l Line) returned() agent.Return {
 	case l.hasResult():
 		r.Result = l.StructuredOutput
 	case l.TerminalReason == "completed":
-		// The turn ended of its own accord with no result, so it couldn't
-		// meet the schema, though the line's subtype says success. Its result
-		// text is the agent's reason.
-		r.Err = agent.ErrNoResult
+		// The turn ended of its own accord with no result: it couldn't meet
+		// the schema, or it had none, though the line's subtype says success.
+		// Its result text is the agent's last words.
+		r.Err, r.Message = agent.ErrNoResult, l.Result
 	default:
 		r.Err = agent.Failed{Why: l.why()}
 	}

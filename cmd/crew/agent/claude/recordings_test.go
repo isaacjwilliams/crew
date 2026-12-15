@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -381,6 +382,19 @@ func TestAnInterruptedCall(t *testing.T) {
 	})
 }
 
+// With no schema, a turn that ends of its own accord has no
+// structured_output either: terminal_reason "completed", and in result the
+// agent's answer. The call has no role, as the eval's judge and the live
+// view's summary have none.
+func TestATurnWithNoSchemaReturnsItsAnswerAsTheMessage(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/no-schema", model: "haiku", noSchema: true,
+		calls: []callCase{{prompt: "Reply with exactly one word, in lower case, and nothing else: otter"}},
+	})[0]
+	if ret := r.last(t); !errors.Is(ret.Err, agent.ErrNoResult) || ret.Result != nil || ret.Message != "otter" {
+		t.Errorf("got %+v, want no result, and the message otter", ret)
+	}
+}
+
 // The result line says success, with no error, but its structured_output is
 // null: terminal_reason "completed", and in result the agent's reason, that
 // the schema's minimum and maximum can't both hold.
@@ -392,6 +406,11 @@ func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
 	t.Run("returns no result", func(t *testing.T) {
 		if ret := r.last(t); !errors.Is(ret.Err, agent.ErrNoResult) || ret.Result != nil {
 			t.Errorf("got %+v, want no result", ret)
+		}
+	})
+	t.Run("says why", func(t *testing.T) {
+		if ret := r.last(t); !strings.Contains(ret.Message, "schema") {
+			t.Errorf("got the message %q, want the agent's reason, which names the schema", ret.Message)
 		}
 	})
 	// The first output it tried broke the schema's minimum: the tool's end is

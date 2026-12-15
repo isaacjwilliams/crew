@@ -83,8 +83,8 @@ func (rc recordedCase) record(run claude.Runner) error {
 }
 
 // prepare makes the scratch directory a case runs in: a work directory that
-// holds role's profile, copied from agents/, and wait.log, and a directory to
-// add to the call's. wait.log is for the cases that run a long command:
+// holds role's profile, copied from agents/, if it has a role, and wait.log,
+// and a directory to add to the call's. wait.log is for the cases that run a long command:
 // Claude Code refuses a foreground sleep, so they tail it.
 func prepare(scratch string, role agent.Role) error {
 	agents := filepath.Join(scratch, "work", ".claude", "agents")
@@ -96,6 +96,9 @@ func prepare(scratch string, role agent.Role) error {
 	}
 	if err := os.WriteFile(filepath.Join(scratch, "work", "wait.log"), nil, 0o644); err != nil {
 		return err
+	}
+	if role == "" {
+		return nil
 	}
 	profile, err := os.ReadFile(filepath.Join(root, "agents", string(role)+".md"))
 	if err != nil {

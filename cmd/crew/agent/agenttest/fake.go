@@ -50,26 +50,31 @@ type session struct {
 	usage      agent.Usage
 }
 
-// An Outcome is how a call's first turn goes: its one step, in place of the
-// steps its prompt lists. The functions below make one.
-type Outcome struct{ step step }
+// An Outcome is how a call's first turn goes: its steps, in place of those
+// its prompt lists, which the call then doesn't read. The functions below make
+// one.
+type Outcome struct{ steps []step }
 
 // Returns ends the turn with result, which is held to the call's schema as any
 // result is.
-func Returns(result string) Outcome { return Outcome{step{kind: returnStep, arg: result}} }
+func Returns(result string) Outcome { return Outcome{[]step{{kind: returnStep, arg: result}}} }
+
+// Answers says text and ends the turn with no result: for a call with no
+// schema, text is its answer.
+func Answers(text string) Outcome { return Outcome{[]step{{kind: sayStep, arg: text}}} }
 
 // EndsWith ends the turn with err: agent.ErrInterrupted, agent.ErrNoResult, an
 // agent.UsageLimit, or an agent.Failed, which any other error is read back as.
-func EndsWith(err error) Outcome { return Outcome{step{kind: endStep, err: err}} }
+func EndsWith(err error) Outcome { return Outcome{[]step{{kind: endStep, err: err}}} }
 
 // Exits makes the call exit without ending its turn, as an agent that crashes
 // would.
-func Exits() Outcome { return Outcome{step{kind: exitStep}} }
+func Exits() Outcome { return Outcome{[]step{{kind: exitStep}}} }
 
 // Holds runs a command in the foreground that never ends, so the call keeps
 // running until its group ends.
 func Holds() Outcome {
-	return Outcome{step{kind: foregroundStep, arg: "while :; do sleep 60; done"}}
+	return Outcome{[]step{{kind: foregroundStep, arg: "while :; do sleep 60; done"}}}
 }
 
 // Then makes the next call the Fake starts take outcome in its first turn.
@@ -84,12 +89,17 @@ func (f *Fake) Cold(time.Duration, int) bool       { return false }
 func (f *Fake) Fingerprint(role agent.Role) string { return string(role) }
 
 func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
-	steps, err := parse(spec.Prompt)
-	if err != nil {
-		return nil, err
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	var steps []step
+	if len(f.next) > 0 {
+		steps = f.next[0].steps
+	} else {
+		var err error
+		if steps, err = parse(spec.Prompt); err != nil {
+			return nil, err
+		}
+	}
 	s, ok := f.sessions[spec.Session]
 	switch {
 	case spec.Resume && !ok:
@@ -106,7 +116,7 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 		f.sessions[spec.Session] = s
 	}
 	if len(f.next) > 0 {
-		steps, f.next = []step{f.next[0].step}, f.next[1:]
+		f.next = f.next[1:]
 	}
 	c := &call{f: f, spec: spec, session: s, out: out, happenings: make(chan any), exited: make(chan struct{})}
 	go c.run(steps, len(spec.Prompt))
@@ -169,6 +179,7 @@ type turn struct {
 	steps  []step
 	result json.RawMessage
 	err    error
+	said   string // the agent's last words, which it returns as its Message
 }
 
 var errExited = errors.New("the call has exited")
@@ -303,6 +314,7 @@ func (c *call) take(s step) error {
 	switch s.kind {
 	case sayStep:
 		c.write(agent.Said{Text: s.arg})
+		c.turn.said = s.arg
 	case foregroundStep:
 		id, err := c.runCommand(s.arg)
 		c.foreground = id
@@ -384,8 +396,11 @@ func (c *call) endTurn() {
 		err = meetsSchema(c.spec.Schema, c.turn.result)
 	}
 	ret := agent.Return{Session: c.spec.Session, Err: err}
-	if err == nil {
+	switch {
+	case err == nil:
 		ret.Result = c.turn.result
+	case errors.Is(err, agent.ErrNoResult):
+		ret.Message = c.turn.said
 	}
 	c.update(func(s *session) {
 		s.turns++

@@ -26,8 +26,9 @@ type recordedCase struct {
 	model string // Haiku: check refuses any other
 	calls []callCase
 	// schema is the result each call's turns are held to: "" for
-	// replySchema.
-	schema string
+	// replySchema, unless noSchema holds them to none.
+	schema   string
+	noSchema bool
 	// hooks is the hooks setting every call starts with, as JSON: "" for
 	// none.
 	hooks string
@@ -112,7 +113,7 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 		Session:  session,
 		Resume:   rc.calls[i].resume,
 		Prompt:   rc.calls[i].prompt,
-		Schema:   []byte(cmp.Or(rc.schema, replySchema)),
+		Schema:   rc.schemaBytes(),
 		Model:    rc.model,
 		Dirs:     []string{filepath.Join(scratch, "home")},
 		Deadline: time.Minute,
@@ -121,11 +122,22 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 	}
 }
 
+// schemaBytes is the schema the case's calls are held to, or nil for none.
+func (rc recordedCase) schemaBytes() []byte {
+	if rc.noSchema {
+		return nil
+	}
+	return []byte(cmp.Or(rc.schema, replySchema))
+}
+
 // check refuses a case that would run on a model other than Haiku: the case's
 // own, or one its role's profile, in root's agents/, pins.
 func (rc recordedCase) check(root string) error {
 	if !haiku(rc.model) {
 		return fmt.Errorf("%s runs on %q: recordings run on Haiku only", rc.dir, rc.model)
+	}
+	if rc.role == "" {
+		return nil // no profile loads
 	}
 	profile := filepath.Join(root, "agents", string(rc.role)+".md")
 	pinned, err := pinnedModel(profile)
