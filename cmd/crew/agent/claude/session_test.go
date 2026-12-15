@@ -85,18 +85,26 @@ func TestAnAgentsFingerprintChangesWithEachProfileAndItsFlags(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// The implementer never runs as a subagent, and a role isn't its own, so
+		// each change below has a file of its own.
+		var subagents []string
 		for _, name := range []string{"implementer", "casual-observer", "reviewer"} {
 			write(name, "You are the "+name+".")
+			if name != "implementer" && name != string(role) {
+				subagents = append(subagents, name)
+			}
 		}
-		config := Config{Flags: []string{"--settings", `{"a":1}`}, Profiles: profiles, Subagents: []string{"casual-observer", "reviewer"}}
-		changes := []struct {
+		config := Config{Flags: []string{"--settings", `{"a":1}`}, Profiles: profiles, Subagents: subagents}
+		type change struct {
 			what  string
 			apply func()
-		}{
+		}
+		changes := []change{
 			{"its own profile", func() { write(string(role), "You are the "+string(role)+", and careful.") }},
-			{"the casual observer's profile", func() { write("casual-observer", "You are the casual observer, and curious.") }},
-			{"the reviewer's profile", func() { write("reviewer", "You are the reviewer, and thorough.") }},
 			{"its settings", func() { config.Flags = []string{"--settings", `{"a":2}`} }},
+		}
+		for _, s := range subagents {
+			changes = append(changes, change{s + "'s profile", func() { write(s, "You are the "+s+", and thorough.") }})
 		}
 		before := New(config).Fingerprint(role)
 		for _, change := range changes {
