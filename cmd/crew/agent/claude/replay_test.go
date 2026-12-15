@@ -63,9 +63,11 @@ func (rc recordedCase) stale(t *testing.T) string {
 	case len(recorded) != len(rc.calls):
 		return fmt.Sprintf("is out of date: it holds %d calls, and the case makes %d", len(recorded), len(rc.calls))
 	}
+	// A replayer runs no process: closing its input, as a cut does first, is
+	// all that ends it.
 	now, err := rc.run(t.TempDir(), func(i int) claude.Runner {
 		return replayer{output: recorded[i].output, exit: recorded[i].Exit}.run
-	})
+	}, func(proc.Group) error { return nil })
 	if err != nil {
 		return fmt.Sprintf("is out of date: replaying it, %v", err)
 	}

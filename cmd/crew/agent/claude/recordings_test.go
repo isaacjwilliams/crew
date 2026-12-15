@@ -381,6 +381,61 @@ func TestAnInterruptedCall(t *testing.T) {
 	})
 }
 
+// The result line says success, with no error, but its structured_output is
+// null: terminal_reason "completed", and in result the agent's reason, that
+// the schema's minimum and maximum can't both hold.
+func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/no-result", role: agent.Implementer, model: "haiku",
+		schema: `{"type":"object","properties":{"n":{"type":"integer","minimum":5,"maximum":3}},"required":["n"],"additionalProperties":false}`,
+		calls:  []callCase{{prompt: task + "Return a result that meets the schema."}},
+	})[0]
+	if ret := r.last(t); !errors.Is(ret.Err, agent.ErrNoResult) || ret.Result != nil {
+		t.Errorf("got %+v, want no result", ret)
+	}
+}
+
+// A call cut while a background command runs leaves the command in its
+// session. The resume reports it stopped, then writes an empty result: 0
+// turns, no terminal_reason, a null structured_output and no result text.
+// Only the resume's own turn ends after that.
+func TestAnEmptyResultEndsNoTurn(t *testing.T) {
+	rs := recorded(t, recordedCase{dir: "testdata/empty-result", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Start this command with Bash, with run_in_background set to true: timeout 120 tail -f wait.log\n" +
+			`Don't wait for it: return the reply "started".`,
+		steps: []step{{when: turnEnds, cut: true}},
+	}, {
+		resume: true,
+		prompt: task + `Return the reply "resumed".`,
+	}}})
+	resumed := rs[1]
+	var results int
+	for _, l := range resumed.lines(t) {
+		if l.Type == "result" {
+			results++
+		}
+	}
+	returns := resumed.returns(t)
+	if results != 2 || len(returns) != 1 || string(returns[0].Result) != `{"reply":"resumed"}` {
+		t.Errorf("got %+v from %d result lines, want only the reply \"resumed\" from 2", returns, results)
+	}
+}
+
+// The hook's exit status 2 blocks the prompt before any turn: the result line
+// has 0 turns, no terminal_reason and a null structured_output, and in result
+// the hook's message.
+func TestAPromptAHookBlocksFailsWithTheHooksMessage(t *testing.T) {
+	const hook = `echo 'This prompt is blocked by the test hook.' >&2; exit 2`
+	prompt := task + `Return the reply "ready".`
+	r := recorded(t, recordedCase{dir: "testdata/hook-blocked", role: agent.Implementer, model: "haiku",
+		hooks: `{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"` + hook + `"}]}]}`,
+		calls: []callCase{{prompt: prompt}},
+	})[0]
+	why := "UserPromptSubmit operation blocked by hook:\n[" + hook + "]: This prompt is blocked by the test hook.\n\n\nOriginal prompt: " + prompt
+	if ret := r.last(t); ret.Err != (agent.Failed{Why: why}) || ret.Result != nil || ret.Turns != 0 {
+		t.Errorf("got %+v, want it failed, with the hook's message", ret)
+	}
+}
+
 // sentID is the value of field on the last line crew wrote to r's stdin.
 func sentID(t *testing.T, r recording, field string) string {
 	t.Helper()

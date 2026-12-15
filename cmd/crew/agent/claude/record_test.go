@@ -50,7 +50,7 @@ func (rc recordedCase) record(run claude.Runner) error {
 	if err := prepare(scratch, rc.role); err != nil {
 		return err
 	}
-	calls, err := rc.run(scratch, func(int) claude.Runner { return run })
+	calls, err := rc.run(scratch, func(int) claude.Runner { return run }, endGroup)
 	if err != nil {
 		return err
 	}
@@ -104,17 +104,28 @@ func prepare(scratch string, role agent.Role) error {
 	return os.WriteFile(filepath.Join(agents, string(role)+".md"), profile, 0o644)
 }
 
+// endGroup ends a call's group, and every process in it.
+func endGroup(g proc.Group) error {
+	_, err := g.End(5 * time.Second)
+	return err
+}
+
 // run runs rc's calls, in one session, in scratch, each with the runner
-// claudeFor gives it in claude's place, and returns what crew sent each and
-// where its output went. Only real Claude Code reads what prepare puts in
-// scratch: a replayer reads nothing there, so stale replays in an empty one.
-func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runner) ([]recording, error) {
+// claudeFor gives it in claude's place, and with end to end its group when a
+// step cuts it. It returns what crew sent each call and where its output went.
+// Only real Claude Code reads what prepare puts in scratch: a replayer reads
+// nothing there, so stale replays in an empty one.
+func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runner, end func(proc.Group) error) ([]recording, error) {
+	flags, err := rc.flags()
+	if err != nil {
+		return nil, err
+	}
 	session := agent.NewUUID()
 	var calls []recording
 	for i := range rc.calls {
 		spec := rc.spec(i, session, scratch)
 		c := &capture{run: claudeFor(i)}
-		if err := steer(claude.New(claude.Config{Run: c.start, Flags: flags}), spec, rc.calls[i].steps); err != nil {
+		if err := steer(claude.New(claude.Config{Run: c.start, Flags: flags}), spec, rc.calls[i].steps, end); err != nil {
 			return nil, fmt.Errorf("call %d: %w", i+1, err)
 		}
 		calls = append(calls, recording{
@@ -177,20 +188,29 @@ func public(output []byte) ([]byte, error) {
 
 // steer starts spec's call, takes each of steps as its trigger shows in the
 // call's output, then closes its input once the next turn has ended, and
-// waits for the call to exit. A call that takes longer than callLimit has its
-// group ended.
-func steer(a *claude.Agent, spec agent.Spec, steps []step) error {
+// waits for the call to exit. A step that cuts the call ends its group with
+// end. A call that takes longer than callLimit has its group ended.
+func steer(a *claude.Agent, spec agent.Spec, steps []step, end func(proc.Group) error) error {
 	c, err := a.Start(spec)
 	if err != nil {
 		return err
 	}
 	var offset int64
-	closed := false
+	closed, cut := false, false
 	follow := func() error {
 		lines, next, err := claude.ReadLines(spec.Output, offset)
 		offset = next
 		for _, l := range lines {
 			switch {
+			case cut:
+			case len(steps) > 0 && steps[0].when.shows(l) && steps[0].cut:
+				cut, steps = true, nil
+				if err := c.CloseInput(); err != nil {
+					return err
+				}
+				if err := end(spec.Group); err != nil {
+					return err
+				}
 			case len(steps) > 0 && steps[0].when.shows(l):
 				if err := steps[0].do(c); err != nil {
 					return err
@@ -220,6 +240,9 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step) error {
 		case err := <-exited:
 			if followErr := follow(); followErr != nil { // what it wrote before it exited
 				return followErr
+			}
+			if cut { // it exits as its group ends, not of its own accord
+				return nil
 			}
 			if err == nil && len(steps) > 0 {
 				err = fmt.Errorf("it exited with %d of its steps not taken", len(steps))
