@@ -265,6 +265,7 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end fun
 			switch {
 			case cut: // it exits as its group ends, not of its own accord
 				return nil
+			// A refusal may write a result line, but it runs no turn.
 			case refused && err == nil:
 				err = errors.New("it wasn't refused: it exited 0")
 			case refused && ran:

@@ -122,6 +122,7 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 // having run nothing, and it exits failed.
 func (c *call) refuse() {
 	c.write(agent.TurnEnded{Return: agent.Return{Session: c.spec.Session, Err: agent.ErrNoSession}})
+	// As in run, an output that couldn't be written is the call's error.
 	c.err = cmp.Or(c.writeErr, fmt.Errorf("there's no session %s to resume", c.spec.Session))
 	c.out.Close()
 	close(c.exited)
@@ -211,7 +212,7 @@ func (c *call) CloseInput() error {
 		return nil
 	}
 	c.inputClosed = true
-	if err := c.tell(inputClosed{}); err != errExited {
+	if err := c.tell(inputClosed{}); err != errExited { // an exited call's input is closed already
 		return err
 	}
 	return nil

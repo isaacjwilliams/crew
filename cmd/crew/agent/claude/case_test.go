@@ -54,7 +54,8 @@ type step struct {
 	// turn after it, and takes no later step.
 	cut bool
 	// next starts the case's next call in do's place, and steers it until it
-	// exits, while this call runs on.
+	// exits, while this call runs on. run sets do for it, and doesn't run
+	// that call again in its turn.
 	next bool
 }
 

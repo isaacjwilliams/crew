@@ -505,7 +505,7 @@ func TestAResumeOfASessionAnotherCallIsRunningInCarriesItOn(t *testing.T) {
 	}
 }
 
-// Claude Code refuses a new session under an ID that's in use (L4) on stderr
+// Claude Code refuses a new session under an ID that's in use on stderr
 // alone, and exits 1: the call ends no turn, so it's no failed resume.
 func TestANewSessionUnderAnIDInUseEndsNoTurn(t *testing.T) {
 	refused := recorded(t, recordedCase{dir: "testdata/session-id-in-use", role: agent.Implementer, model: "haiku", calls: []callCase{{
@@ -516,7 +516,7 @@ func TestANewSessionUnderAnIDInUseEndsNoTurn(t *testing.T) {
 	assertRefusedWithNoTurn(t, refused, "Error: Session ID "+refused.Session+" is already in use.\n")
 }
 
-// Claude Code refuses a schema that names draft 2020-12 (L2), in a resume as
+// Claude Code refuses a schema that names draft 2020-12, in a resume as
 // in a new session, on stderr alone, and exits 1: the call ends no turn, so
 // it's no failed resume.
 func TestAResumeRefusedForItsSchemaEndsNoTurn(t *testing.T) {
