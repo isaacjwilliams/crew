@@ -8,6 +8,9 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // summaryCommandLimit is how many characters of a command the summary call
@@ -21,16 +24,21 @@ const summaryCommandLimit = 4000
 // of the user's or a project's customizations (CLAUDE.md, plugins, hooks, MCP
 // servers) reaches it.
 func (c *Crew) commandSummary(ctx context.Context, command string) string {
-	// --tools and --disallowedTools take lists, so each is followed by
-	// another flag, never by the prompt.
-	cmd := c.claudeContext(ctx, "-p", "--model", "haiku", "--safe-mode", "--tools", "", "--disallowedTools", "mcp__*",
-		"--strict-mcp-config", "--no-session-persistence", summaryPrompt(command))
-	cmd.Dir = os.TempDir()
-	out, err := c.tools.output(cmd, summaryLimit)
+	// Nobody reads why a summary failed, so its output goes once it's done.
+	output, err := os.CreateTemp("", "crew-summary-*.jsonl")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	output.Close()
+	defer os.Remove(output.Name())
+	haiku := c.claudeAgent(summaryLimit, "--safe-mode", "--tools", "", "--disallowedTools", "mcp__*",
+		"--strict-mcp-config", "--no-session-persistence")
+	answer, err := c.answer(ctx, haiku, agent.Spec{Prompt: summaryPrompt(command), Model: "haiku",
+		Output: output.Name(), Group: proc.Group{Dir: os.TempDir()}})
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(answer)
 }
 
 // summaryPrompt asks for a few words on what command does.

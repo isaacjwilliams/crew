@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 )
 
 // The summary call gives Haiku the command to word and nothing to act on it
@@ -14,45 +18,52 @@ import (
 // customizations, and no repo around it.
 func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 	c := statusLedger(t)
-	f := fakesOf(c)
-	f.claude.PrintSays = "  runs the Rails server\n"
+	inALeadsSession(t)
+	c.commandSummary(context.Background(), "bin/rails server") // the tools' fake claude answers nothing
+	call := theCall(t, c)
+	want := []string{"--model", "haiku", "--safe-mode", "--tools", "", "--disallowedTools", "mcp__*",
+		"--strict-mcp-config", "--no-session-persistence"}
+	if !slices.Equal(call.Args, want) {
+		t.Errorf("the summary ran claude with %q, want %q", call.Args, want)
+	}
+	if call.Dir != os.TempDir() || call.Prompt != summaryPrompt("bin/rails server") {
+		t.Errorf("the summary ran in %q, asked %q; want %q, away from any repo, asked to word the command", call.Dir, call.Prompt, os.TempDir())
+	}
+}
+
+// The summary is Haiku's answer, trimmed.
+func TestTheSummaryIsHaikusAnswer(t *testing.T) {
+	c := statusLedger(t)
+	agentAnswering(c, "  runs the Rails server\n")
 	if got := c.commandSummary(context.Background(), "bin/rails server"); got != "runs the Rails server" {
 		t.Errorf("summary = %q, want %q", got, "runs the Rails server")
-	}
-	want := []string{"-p", "--model", "haiku", "--safe-mode", "--tools", "", "--disallowedTools", "mcp__*",
-		"--strict-mcp-config", "--no-session-persistence", summaryPrompt("bin/rails server")}
-	if len(f.claude.Prints) != 1 || !slices.Equal(f.claude.Prints[0], want) {
-		t.Fatalf("the summary ran claude %q, want once with %q", f.claude.Prints, want)
-	}
-	if dir := f.claude.PrintDirs[0]; dir != os.TempDir() {
-		t.Errorf("the summary ran in %q, want %q, away from any repo", dir, os.TempDir())
-	}
-	if !strings.Contains(want[len(want)-1], "<command>\nbin/rails server\n</command>") {
-		t.Errorf("the prompt doesn't hold the command: %q", want[len(want)-1])
 	}
 }
 
 // The summary is nothing when claude fails, answers nothing or isn't
-// installed, so the strip goes by the command.
+// installed, so the strip goes by the command. No summary leaves its output
+// behind.
 func TestTheSummaryIsNothingWhenNoneCanBeHad(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		says string
-		exit int
-	}{
-		{"claude fails", "API Error: 529 Overloaded", 1},
-		{"claude answers nothing", " \n", 0},
+	t.Setenv("TMPDIR", t.TempDir())
+	for name, outcome := range map[string]agenttest.Outcome{
+		"claude fails":           agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}),
+		"claude answers nothing": agenttest.Answers(" \n"),
 	} {
 		c := statusLedger(t)
-		fakesOf(c).claude.PrintSays, fakesOf(c).claude.PrintExit = tc.says, tc.exit
+		a := agenttest.New()
+		a.Then(outcome)
+		c.agent = a
 		if got := c.commandSummary(context.Background(), "bin/rails server"); got != "" {
-			t.Errorf("when %s, summary = %q, want nothing", tc.name, got)
+			t.Errorf("when %s, summary = %q, want nothing", name, got)
 		}
 	}
 	onlyOnPath(t, "git")
 	c := &Crew{Home: t.TempDir()}
 	if got := c.commandSummary(context.Background(), "bin/rails server"); got != "" {
 		t.Errorf("without claude installed, summary = %q, want nothing", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "crew-*")); len(left) > 0 {
+		t.Errorf("the summaries left %q behind", left)
 	}
 }
 

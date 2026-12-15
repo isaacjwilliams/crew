@@ -1570,26 +1570,22 @@ func TestLiveStatusNamesAnUndescribedCommandByItsSummaryOnceItsIn(t *testing.T) 
 		name      string
 		says      string
 		answers   bool
-		summarize string // what the strip names the command by once claude is done
+		summarize string // what the strip names the command by once the summary call is done
 	}{
-		{"claude answers", "writes the worker's notes to a file\n", true, backgroundNote("writes the worker's notes to a file")},
-		{"claude answers nothing", "\n", true, firstLine},
-		{"claude never answers", "", false, firstLine},
+		{"a summary comes", "writes the worker's notes to a file", true, backgroundNote("writes the worker's notes to a file")},
+		{"none can be had", "", true, firstLine},
+		{"the summary never comes", "", false, firstLine},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := statusLedger(t)
 			waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+background("b2", "Serve the app")+turnEnd)
-			f := fakesOf(c)
-			f.claude.PrintSays = tc.says
 			held := make(chan struct{})
 			answer := sync.OnceFunc(func() { close(held) })
 			t.Cleanup(answer)
-			f.onRun = func(args []string) {
-				if slices.Contains(args, "-p") {
-					<-held
-				}
-			}
-			m, msgs := openOnTheWork(t, c)
+			m, msgs := openOnTheWork(t, c, func(context.Context, string) string {
+				<-held
+				return tc.says
+			})
 			strip := len(stripOn(m))
 			described := backgroundNote("Serve the app")
 			if got := backgroundLines(m, 2); !readsAs(got[0], firstLine) || got[1] != described {
@@ -1601,10 +1597,10 @@ func TestLiveStatusNamesAnUndescribedCommandByItsSummaryOnceItsIn(t *testing.T) 
 				until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(summarized); return ok })
 			}
 			if got := backgroundLines(m, 2); !readsAs(got[0], tc.summarize) || got[1] != described {
-				t.Errorf("once claude is done, the strip names the work %q, want %q and %q", got, tc.summarize, described)
+				t.Errorf("once the summary call is done, the strip names the work %q, want %q and %q", got, tc.summarize, described)
 			}
 			if got := len(stripOn(m)); got != strip {
-				t.Errorf("once claude is done, the strip has %d lines, want %d as before", got, strip)
+				t.Errorf("once the summary call is done, the strip has %d lines, want %d as before", got, strip)
 			}
 		})
 	}
@@ -1625,11 +1621,13 @@ func workersOnlyFeed(t *testing.T, c *Crew) statusFeed {
 	return feed
 }
 
-// openOnTheWork opens the live view on c's report, fed only the workers' reads,
-// with the cursor on the task whose worker waits on background work.
-func openOnTheWork(t *testing.T, c *Crew) (*liveStatus, chan tea.Msg) {
+// openOnTheWork opens the live view on c's report, fed only the workers' reads
+// and summaries from summarize, with the cursor on the task whose worker waits
+// on background work.
+func openOnTheWork(t *testing.T, c *Crew, summarize func(ctx context.Context, command string) string) (*liveStatus, chan tea.Msg) {
 	t.Helper()
 	feed := workersOnlyFeed(t, c)
+	feed.summarize = summarize
 	m := newLiveStatus(feed)
 	m.now = func() time.Time { return tenOClock }
 	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
@@ -1651,12 +1649,7 @@ func TestLiveStatusRefreshesWhileASummaryCallHangs(t *testing.T) {
 	waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+turnEnd)
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
-	fakesOf(c).onRun = func(args []string) {
-		if slices.Contains(args, "-p") {
-			<-hang
-		}
-	}
-	m, msgs := openOnTheWork(t, c)
+	m, msgs := openOnTheWork(t, c, func(context.Context, string) string { <-hang; return "" })
 	reportTask(t, c, "p", "010-parent", false, "status: needs-input", "base: main", "branch: agent/parent")
 	m.now = func() time.Time { return tenOClock.Add(buildEvery) }
 	_, cmd := m.Update(beat{})

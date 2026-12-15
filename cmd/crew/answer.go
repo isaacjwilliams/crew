@@ -69,6 +69,9 @@ func (c *Crew) answer(ctx context.Context, a agent.Agent, spec agent.Spec) (stri
 	}
 	call, err := a.Start(spec)
 	if err != nil {
+		if temporary {
+			os.Remove(spec.Output) // nothing was written to it
+		}
 		return "", err
 	}
 	exited := make(chan error, 1)
