@@ -18,10 +18,11 @@ import (
 type recordedCase struct {
 	name  string
 	role  agent.Role
-	model string
+	model string // Haiku: check refuses any other
 	calls []callCase
 }
 
+// A callCase is one of a case's calls.
 type callCase struct {
 	resume bool // carries on the session the case's calls run in
 	prompt string

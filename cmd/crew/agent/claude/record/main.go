@@ -82,7 +82,8 @@ func run(todo []recordedCase, startClaude func(*exec.Cmd) error) error {
 		}
 	}
 	// Start claude as crew's tick would, not as part of the Claude Code
-	// session this may run in.
+	// session this may run in: that session's CLAUDE* variables would carry
+	// its settings into the calls, and so into the recordings.
 	for _, e := range os.Environ() {
 		if name, _, _ := strings.Cut(e, "="); strings.HasPrefix(name, "CLAUDE") {
 			os.Unsetenv(name)
@@ -114,6 +115,29 @@ func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
 		return err
 	}
 	defer os.RemoveAll(scratch)
+	if err := prepare(scratch, rc.role); err != nil {
+		return err
+	}
+	files, err := recordCalls(rc, scratch, startClaude)
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if bytes.Contains(f.data, []byte(home)) {
+			return fmt.Errorf("%s names the home directory, %s", f.name, home)
+		}
+	}
+	return write(filepath.Join(testdata, rc.name), files)
+}
+
+// prepare makes the scratch directory a case runs in: a work directory that
+// holds role's profile, copied from agents/, and a directory to add to the
+// call's.
+func prepare(scratch string, role agent.Role) error {
 	agents := filepath.Join(scratch, "work", ".claude", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		return err
@@ -121,51 +145,50 @@ func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
 	if err := os.Mkdir(filepath.Join(scratch, "home"), 0o755); err != nil {
 		return err
 	}
-	profile, err := os.ReadFile(filepath.Join("agents", string(rc.role)+".md"))
+	profile, err := os.ReadFile(filepath.Join("agents", string(role)+".md"))
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(agents, string(rc.role)+".md"), profile, 0o644); err != nil {
-		return err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
+	return os.WriteFile(filepath.Join(agents, string(role)+".md"), profile, 0o644)
+}
 
-	type file struct {
-		name string
-		data []byte
-	}
+// A file is one file of a recording.
+type file struct {
+	name string
+	data []byte
+}
+
+// recordCalls runs rc's calls, in one session, and returns the files that
+// record them.
+func recordCalls(rc recordedCase, scratch string, startClaude func(*exec.Cmd) error) ([]file, error) {
 	var files []file
 	session := agent.NewUUID()
 	for i := range rc.calls {
 		spec := rc.spec(i, session, scratch)
 		run := &capture{start: startClaude}
 		if err := steer(claude.New(claude.Config{Run: run.run, Flags: flags}), spec); err != nil {
-			return err
+			return nil, err
 		}
 		recorded, err := json.MarshalIndent(call{Session: session, Scratch: scratch, Args: run.args}, "", "  ")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		output, err := os.ReadFile(spec.Output)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if output, err = public(output); err != nil {
-			return err
+			return nil, err
 		}
 		n := fmt.Sprint(i + 1)
 		files = append(files, file{n + ".json", append(recorded, '\n')}, file{n + ".output", output}, file{n + ".stdin", run.stdin.Bytes()})
 	}
-	for _, f := range files {
-		if bytes.Contains(f.data, []byte(home)) {
-			return fmt.Errorf("%s names the home directory, %s", f.name, home)
-		}
-	}
+	return files, nil
+}
 
-	dir := filepath.Join(testdata, rc.name)
+// write puts files in dir, in place of what it held, and prints each one's
+// git blob hash, so a run can be checked against what's committed.
+func write(dir string, files []file) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
@@ -177,7 +200,6 @@ func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
 		if err := os.WriteFile(path, f.data, 0o644); err != nil {
 			return err
 		}
-		// git's blob hash, so a run can be checked against what's committed
 		fmt.Printf("%x  %s\n", sha1.Sum(append(fmt.Appendf(nil, "blob %d\x00", len(f.data)), f.data...)), path)
 	}
 	return nil
@@ -205,7 +227,7 @@ func public(output []byte) ([]byte, error) {
 	}
 	for _, s := range append([]string{"rate_limit_event"}, accountFields...) {
 		if bytes.Contains(kept, []byte(s)) {
-			return nil, fmt.Errorf("the output still names %s once it's taken out", s)
+			return nil, fmt.Errorf("the output still names %s once it's taken out: Claude Code must write it some other way now", s)
 		}
 	}
 	return kept, nil
@@ -295,6 +317,7 @@ func (t tee) Write(b []byte) (int, error) {
 	return t.WriteCloser.Write(b)
 }
 
+// tail is the end of a call's output, for an error to show.
 func tail(output string) string {
 	b, _ := os.ReadFile(output)
 	return string(b[max(0, len(b)-2000):])

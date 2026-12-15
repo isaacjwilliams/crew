@@ -45,7 +45,7 @@ func ReadLines(output string, offset int64) ([]Line, int64, error) {
 			return lines, offset, nil
 		}
 		var l Line
-		json.Unmarshal(b[:end], &l)
+		json.Unmarshal(b[:end], &l) // stderr's lines aren't JSON: they stay a Line with no Type
 		lines = append(lines, l)
 		b, offset = b[end+1:], offset+int64(end)+1
 	}

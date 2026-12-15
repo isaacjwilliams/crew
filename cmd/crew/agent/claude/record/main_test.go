@@ -53,7 +53,7 @@ Error: a line of stderr
 // written at all.
 func TestPublicRefusesWhatItCantTakeOut(t *testing.T) {
 	_, err := public([]byte(`{"type":"result","credential_expires_at":null}` + "\n"))
-	if want := "the output still names credential_expires_at once it's taken out"; err == nil || err.Error() != want {
+	if want := "the output still names credential_expires_at once it's taken out: Claude Code must write it some other way now"; err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}
 }
