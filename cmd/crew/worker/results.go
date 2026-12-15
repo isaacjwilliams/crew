@@ -99,9 +99,9 @@ type (
 		Pieces []Piece `json:"pieces"`
 	}
 	Piece struct {
-		Title   string   `json:"title"`
-		Commits []string `json:"commits"`
-		Builds  string   `json:"builds_on"`
+		Title    string   `json:"title"`
+		Commits  []string `json:"commits"`
+		BuildsOn string   `json:"builds_on"`
 	}
 	Concluded struct {
 		Conclusion string `json:"conclusion"`
