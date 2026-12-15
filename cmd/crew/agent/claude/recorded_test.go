@@ -18,9 +18,10 @@ import (
 )
 
 // record has the tests make each recording that's missing or out of date with
-// real Claude Code, on Haiku. No test or suite passes it (CLAUDE.md): a test
-// whose recording needs making fails, and says how.
-var record = flag.Bool("record", false, "record, with real Claude Code on Haiku, each case whose recording is missing or out of date")
+// real Claude Code, on Haiku, but for subagentOnSonnet's subagent. No test or
+// suite passes it (CLAUDE.md): a test whose recording needs making fails, and
+// says how.
+var record = flag.Bool("record", false, "record, with real Claude Code on Haiku (and one subagent on Sonnet), each case whose recording is missing or out of date")
 
 // pkg is this package, from the repo's root, for the command that records a
 // case.
@@ -154,6 +155,30 @@ func TestRecordRemakesAnOutOfDateRecording(t *testing.T) {
 	}
 	if _, err := rc.current(t, false, notStarted(t)); err != nil {
 		t.Errorf("not recorded again: %v", err)
+	}
+}
+
+// Claude Code loads the profiles a call runs as from its directory's
+// .claude/agents, so the role's and the subagent's are there as agents/ has
+// them.
+func TestRecordGivesTheCallItsRoleAndSubagentProfiles(t *testing.T) {
+	rc := aCase(t)
+	rc.subagent = agent.Observer
+	ends := endsItsTurn(t)
+	err := rc.record(func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+		for _, name := range []agent.Role{rc.role, rc.subagent} {
+			want, err := os.ReadFile(filepath.Join(root, "agents", string(name)+".md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(filepath.Join(cmd.Dir, ".claude", "agents", string(name)+".md")); err != nil || string(got) != string(want) {
+				t.Errorf("the call's %s profile: %v, %d bytes, want agents/%s.md's %d", name, err, len(got), name, len(want))
+			}
+		}
+		return ends(cmd, g)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
