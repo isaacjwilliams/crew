@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
 // The ledger: what crew and the agents write in the home. The rest of the home is
@@ -44,6 +46,9 @@ type Crew struct {
 	Settings Settings // config/defaults.env, then the person's config/crew.env
 	Host     string   // this machine's name: CREW_HOST, else machineName()
 	tools    tools    // runs claude, gh and wt
+	// agent, when a test sets it, answers the calls crew starts through
+	// claudeAgent, in Claude Code's place.
+	agent agent.Agent
 
 	ledgerLock *os.File // held from lock until unlock or the end of the process
 	login      string   // the GitHub login crew acts for, once looked up

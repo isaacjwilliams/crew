@@ -21,8 +21,8 @@ import (
 
 // Config is what every call an Agent starts shares.
 type Config struct {
-	// Run starts claude, with no time limit: whoever starts a call that has
-	// one ends its group.
+	// Run starts claude. crew's runner starts it through crew's tools, with
+	// the time limit of the calls the Agent is for.
 	Run Runner
 	// Flags go on every call's command line, after the call's own: crew's
 	// settings and permission mode, say.
@@ -39,6 +39,8 @@ type Config struct {
 // to its stdin, and a way to wait for it to exit. The runner makes the pipe,
 // so what stands in for claude can take what crew writes as it likes.
 type Runner func(cmd *exec.Cmd, g proc.Group) (stdin io.WriteCloser, wait func() error, err error)
+
+var _ agent.Agent = (*Agent)(nil)
 
 // Agent starts calls of Claude Code.
 type Agent struct{ config Config }
@@ -77,7 +79,7 @@ type (
 // spec.Output, and sends it spec.Prompt as its first message. stderr goes
 // there too, since what Claude Code refuses before the call begins (a session
 // ID already in use, say) it says only there.
-func (a *Agent) Start(spec agent.Spec) (*Call, error) {
+func (a *Agent) Start(spec agent.Spec) (agent.Call, error) {
 	cmd := spec.Group.Command("claude", a.args(spec)...)
 	cmd.Env = env(cmd.Env, spec)
 	output, err := os.Create(spec.Output)
