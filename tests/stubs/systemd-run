@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Stub systemd-run so tests never touch your real user systemd: it runs the
+# command after `--` in its place, as `systemd-run --user --scope` does once it
+# has put the command in a scope of its own.
+while (($#)) && [[ $1 != -- ]]; do shift; done
+shift
+exec "$@"

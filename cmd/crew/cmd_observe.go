@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 func init() {
@@ -74,8 +79,20 @@ func cmdObserve(c *Crew, args []string) error {
 			base = "origin/" + p.DefaultBranch()
 		}
 	}
-	cmd := c.claude("-p", "--agent", "casual-observer", "--permission-mode", "default", "--permission-prompts", "none",
-		"--settings", c.path("config/readonly-settings.json"), "Review the change "+base+"...HEAD in this repository.")
-	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
-	return quietly(c.tools.runAtTerminal(cmd))
+	observer := c.claudeAgent(observeLimit, "--permission-mode", "default", "--permission-prompts", "none",
+		"--settings", c.path("config/readonly-settings.json"))
+	report, err := c.answer(context.Background(), observer, agent.Spec{Role: agent.Observer,
+		Prompt: "Review the change " + base + "...HEAD in this repository.", Group: proc.Group{Dir: dir}})
+	if report != "" {
+		fmt.Println(report)
+	}
+	if err != nil {
+		warn("the observer didn't finish: %v", err)
+		var x exitCoder
+		if errors.As(err, &x) {
+			return exitQuietly(x.ExitCode())
+		}
+		return exitQuietly(1)
+	}
+	return nil
 }

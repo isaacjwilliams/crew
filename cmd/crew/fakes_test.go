@@ -6,6 +6,7 @@ package main
 // output. Git stays real: the fakes run it on the test's repos.
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -464,14 +465,18 @@ func (f *fakes) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, err
 	return f.start(cmd, l)
 }
 
-// start answers cmd, begun with limit l: a Codex review.
+// start answers cmd, begun with limit l: a Codex review, or a call of
+// Claude Code's.
 func (f *fakes) start(cmd *exec.Cmd, l limit) (running, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	line := proc.Unwrap(cmd.Args) // a group's call, as its group was given it
-	f.record(line)
+	hangs := f.record(line)
 	if line[0] == "codex" && len(line) > 1 && line[1] == "exec" {
 		return f.codex.start(cmd)
+	}
+	if line[0] == "claude" && slices.Contains(line, "-p") {
+		return f.startClaude(cmd, line[1:], l, hangs), nil
 	}
 	f.misses = append(f.misses, fmt.Sprintf("%q", line))
 	return nil, fakeExit(127)
@@ -501,6 +506,58 @@ func writerOr(w io.Writer) io.Writer {
 	}
 	return w
 }
+
+// startClaude begins a call of Claude Code's: it records the call, takes the
+// prompt crew writes to its stdin, and exits with CallExit, having said
+// nothing. One that hangs runs until its limit stops it, or crew kills it.
+// What an agent answers is the fake agent's to say (agenttest), never this
+// fake's. f.mu is held.
+func (f *fakes) startClaude(cmd *exec.Cmd, args []string, l limit, hangs bool) running {
+	n := len(f.claude.Calls)
+	f.claude.Calls = append(f.claude.Calls, fakeCall{Args: args, Dir: cmd.Dir, Env: cmd.Env})
+	c := &fakeClaudeCall{exited: make(chan struct{}), stopped: make(chan struct{})}
+	if f.claude.CallExit != 0 {
+		c.exit = fakeExit(f.claude.CallExit)
+	}
+	go func() {
+		defer close(c.exited)
+		line, _ := bufio.NewReader(cmd.Stdin).ReadString('\n')
+		if stdin, ok := cmd.Stdin.(io.Closer); ok {
+			stdin.Close()
+		}
+		var m struct{ Message struct{ Content string } }
+		json.Unmarshal([]byte(line), &m)
+		f.change(func() { f.claude.Calls[n].Prompt = m.Message.Content })
+		if !hangs {
+			return
+		}
+		var limit <-chan time.Time
+		if l.after > 0 {
+			limit = time.After(l.after)
+		}
+		select {
+		case <-limit:
+			c.exit = timedOut{l}
+		case <-c.stopped:
+			c.exit = fakeExit(143)
+		}
+	}()
+	return c
+}
+
+// fakeClaudeCall is a running call of Claude Code's.
+type fakeClaudeCall struct {
+	exited, stopped chan struct{}
+	stop            sync.Once
+	exit            error
+}
+
+func (c *fakeClaudeCall) wait() error {
+	<-c.exited
+	return c.exit
+}
+
+func (c *fakeClaudeCall) kill() { c.stop.Do(func() { close(c.stopped) }) }
 
 // fakeExit is a tool's non-zero exit.
 type fakeExit int
@@ -556,7 +613,20 @@ type fakeClaude struct {
 	PrintDirs []string
 	PrintSays string
 	PrintExit int
-	fresh     int // the fresh sessions launched
+	// Calls is every `-p` call crew started in a group (startClaude), in
+	// order. Each exits with CallExit.
+	Calls    []fakeCall
+	CallExit int
+	fresh    int // the fresh sessions launched
+}
+
+// fakeCall is a `-p` call crew started in a group: its command line after
+// "claude", the directory it ran in, its environment, and the prompt crew
+// wrote to its stdin.
+type fakeCall struct {
+	Args        []string
+	Dir, Prompt string
+	Env         []string
 }
 
 // fakeJob is a background session.

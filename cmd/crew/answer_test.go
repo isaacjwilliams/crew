@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,4 +62,40 @@ func TestEndingTheContextEndsTheCall(t *testing.T) {
 	case <-time.After(time.Minute):
 		t.Fatal("answer didn't return after its context ended")
 	}
+}
+
+// inALeadsSession sets the variables a lead's session has, which a call crew
+// starts there mustn't inherit (theCall).
+func inALeadsSession(t *testing.T) {
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("CREW_PROJECT", "p")
+	t.Setenv("CREW_LEAD_FINGERPRINT", "abc")
+}
+
+// theCall is the one call of Claude Code's that a test's crew started, with
+// its arguments after those every such call starts with. Each runs, as
+// claude always has under crew, with crew's bin first on its PATH, and none
+// of the variables of the session crew ran in (inALeadsSession).
+func theCall(t *testing.T, f testCrew) fakeCall {
+	t.Helper()
+	if len(f.fakes.claude.Calls) != 1 {
+		t.Fatalf("crew started %d calls of claude's, want 1: %v", len(f.fakes.claude.Calls), f.fakes.claude.Calls)
+	}
+	call := f.fakes.claude.Calls[0]
+	every := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+		"--replay-user-messages", "--forward-subagent-text", "--session-id", "*"}
+	if _, ok := match(call.Args[:min(len(call.Args), len(every))], every...); !ok {
+		t.Fatalf("claude ran with %q, want it to start with %q", call.Args, every)
+	}
+	call.Args = call.Args[len(every):]
+	bin := "PATH=" + f.path("bin") + string(os.PathListSeparator)
+	if !slices.ContainsFunc(call.Env, func(e string) bool { return strings.HasPrefix(e, bin) }) {
+		t.Errorf("claude's PATH doesn't start with crew's bin: %q", call.Env)
+	}
+	for _, name := range []string{"CLAUDECODE", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT"} {
+		if slices.ContainsFunc(call.Env, func(e string) bool { return strings.HasPrefix(e, name+"=") }) {
+			t.Errorf("claude's environment has %s", name)
+		}
+	}
+	return call
 }

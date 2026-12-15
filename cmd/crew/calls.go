@@ -70,6 +70,8 @@ var (
 	daemonLimit = limit{after: 30 * time.Second, stopAlone: true}
 	// claude --bg, which starts a session, and the daemon if it isn't running.
 	launchLimit = limit{after: time.Minute, stopAlone: true}
+	// crew observe's call, which a person waits on: they stop it with Ctrl-C.
+	observeLimit = limit{endsWithCrew: true}
 	// A headless claude -p that does a whole job: the gardener's, an eval's.
 	sessionLimit = limit{after: time.Hour}
 	// A few words from Haiku on what a command does, for crew status.
