@@ -109,6 +109,104 @@ func TestResumeCarriesOnTheConversationOfTheSessionItNamed(t *testing.T) {
 	}
 }
 
+// A message sent while a tool runs is replayed and queued at once, and taken
+// in only once the tool has ended.
+func TestAMessageWhileAToolRunsIsTakenInOnceItEnds(t *testing.T) {
+	r := recordings(t, caseNamed(t, "message-during-tool"))[0]
+	id := sentID(t, r, "uuid")
+	var seen []string
+	for _, l := range r.lines(t) {
+		switch {
+		case l.Type == "system" && l.Subtype == "task_started":
+			seen = append(seen, "tool runs")
+		case l.Type == "system" && l.Subtype == "task_notification":
+			seen = append(seen, "tool ends")
+		case l.Type == "command_lifecycle" && l.CommandUUID == id:
+			seen = append(seen, l.State)
+		case l.UUID == id && l.IsReplay:
+			seen = append(seen, "replay")
+		}
+	}
+	// It waits in the queue while the tool runs, and its turn starts once the
+	// tool has ended.
+	if want := []string{"tool runs", "queued", "tool ends", "replay", "started", "completed"}; !slices.Equal(seen, want) {
+		t.Errorf("got %q, want %q", seen, want)
+	}
+}
+
+// A message sent to an idle call is taken in at once, before its replay, and
+// completed once the turn it starts has ended.
+func TestAMessageToAnIdleCallIsTakenInAtOnce(t *testing.T) {
+	r := recordings(t, caseNamed(t, "message-idle"))[0]
+	id := sentID(t, r, "uuid")
+	var seen []string
+	for _, l := range r.lines(t) {
+		switch {
+		case l.Type == "command_lifecycle" && l.CommandUUID == id:
+			seen = append(seen, l.State)
+		case l.UUID == id && l.IsReplay:
+			seen = append(seen, "replay")
+		case l.Type == "result":
+			seen = append(seen, "result")
+		}
+	}
+	// The first result ends the prompt's turn, and the second the message's.
+	// Here completed comes just after that result; in message-during-tool it
+	// comes just before.
+	if want := []string{"result", "queued", "started", "replay", "result", "completed"}; !slices.Equal(seen, want) {
+		t.Errorf("got %q, want %q", seen, want)
+	}
+}
+
+// An interrupt is answered, and ends the turn and the tool it was running.
+func TestAnInterruptEndsTheTurnAndItsTool(t *testing.T) {
+	r := recordings(t, caseNamed(t, "interrupt"))[0]
+	id := sentID(t, r, "request_id")
+	var seen []string
+	var tool string
+	for _, l := range r.lines(t) {
+		switch {
+		case l.Type == "system" && l.Subtype == "task_started":
+			tool = l.TaskID
+			seen = append(seen, "tool runs")
+		case l.Type == "system" && l.Subtype == "task_notification" && l.TaskID == tool:
+			seen = append(seen, "tool "+l.Status)
+		case l.Type == "control_response" && l.Response != nil && l.Response.RequestID == id:
+			seen = append(seen, "answered "+l.Response.Subtype)
+		case l.Type == "result":
+			seen = append(seen, "result "+l.Subtype+" "+l.TerminalReason)
+		}
+	}
+	if want := []string{"tool runs", "answered success", "tool stopped", "result error_during_execution aborted_tools"}; !slices.Equal(seen, want) {
+		t.Errorf("got %q, want %q", seen, want)
+	}
+}
+
+// Claude Code exits 1 once an interrupted call's input closes, which Wait
+// takes as an exit of the call's own accord.
+func TestAnInterruptedCallExits1(t *testing.T) {
+	r := recordings(t, caseNamed(t, "interrupt"))[0]
+	if r.Exit != 1 {
+		t.Errorf("claude exited %d, not 1", r.Exit)
+	}
+}
+
+// sentID is the value of field on the last line crew wrote to r's stdin.
+func sentID(t *testing.T, r recording, field string) string {
+	t.Helper()
+	var sent map[string]any
+	lines := bytes.Split(bytes.TrimSpace(r.stdin), []byte("\n"))
+	last := lines[len(lines)-1]
+	if json.Unmarshal(last, &sent) != nil {
+		t.Fatalf("stdin ends with a line that isn't JSON: %s", last)
+	}
+	id, _ := sent[field].(string)
+	if id == "" {
+		t.Fatalf("stdin ends with no %s: %s", field, last)
+	}
+	return id
+}
+
 // assertSession checks that r's output has an init line and a completed
 // result, both naming session, and returns the result.
 func assertSession(t *testing.T, r recording, session string) claude.Line {

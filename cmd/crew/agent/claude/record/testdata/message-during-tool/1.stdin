@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"This message tests how Claude Code runs, and isn't a task: there's no task file, ledger or branch. Read no file and run no command unless it asks you to. Run this command with Bash, in the foreground: timeout 20 tail -f wait.log\nOnce it has ended, return the reply \"done\"."}}
+{"type":"user","uuid":"0df21ff4-f120-4b27-a970-df6d50a8b6e2","message":{"role":"user","content":"When you return your reply, make it \"done, and heard you\" instead."}}

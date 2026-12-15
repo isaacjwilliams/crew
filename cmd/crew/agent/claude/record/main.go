@@ -109,6 +109,7 @@ type call struct {
 	Session string   `json:"session"`
 	Scratch string   `json:"scratch"` // the directory the case ran in
 	Args    []string `json:"args"`    // the command line, as the call's group was given it
+	Exit    int      `json:"exit"`    // claude's exit status
 }
 
 // record runs rc's calls in a scratch directory and writes them to testdata.
@@ -140,14 +141,18 @@ func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
 }
 
 // prepare makes the scratch directory a case runs in: a work directory that
-// holds role's profile, copied from agents/, and a directory to add to the
-// call's.
+// holds role's profile, copied from agents/, and wait.log, and a directory to
+// add to the call's. wait.log is for the cases that run a long command:
+// Claude Code refuses a foreground sleep, so they tail it.
 func prepare(scratch string, role agent.Role) error {
 	agents := filepath.Join(scratch, "work", ".claude", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		return err
 	}
 	if err := os.Mkdir(filepath.Join(scratch, "home"), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "work", "wait.log"), nil, 0o644); err != nil {
 		return err
 	}
 	profile, err := os.ReadFile(filepath.Join("agents", string(role)+".md"))
@@ -171,10 +176,10 @@ func recordCalls(rc recordedCase, scratch string, startClaude func(*exec.Cmd) er
 	for i := range rc.calls {
 		spec := rc.spec(i, session, scratch)
 		run := &capture{start: startClaude}
-		if err := steer(claude.New(claude.Config{Run: run.run, Flags: flags}), spec); err != nil {
+		if err := steer(claude.New(claude.Config{Run: run.run, Flags: flags}), spec, rc.calls[i].steps); err != nil {
 			return nil, err
 		}
-		recorded, err := json.MarshalIndent(call{Session: session, Scratch: scratch, Args: run.args}, "", "  ")
+		recorded, err := json.MarshalIndent(call{Session: session, Scratch: scratch, Args: run.args, Exit: run.exit}, "", "  ")
 		if err != nil {
 			return nil, err
 		}
@@ -238,23 +243,31 @@ func public(output []byte) ([]byte, error) {
 	return kept, nil
 }
 
-// steer starts spec's call, closes its input once its turn has ended, as a
-// step of crew's would, and waits for the call to exit. A call that takes
-// longer than callLimit has its group ended.
-func steer(a *claude.Agent, spec agent.Spec) error {
+// steer starts spec's call, takes each of steps as its trigger shows in the
+// call's output, then closes its input once the next turn has ended, and
+// waits for the call to exit. A call that takes longer than callLimit has its
+// group ended.
+func steer(a *claude.Agent, spec agent.Spec, steps []step) error {
 	c, err := a.Start(spec)
 	if err != nil {
 		return err
 	}
 	var offset int64
-	turnEnded := false
+	closed := false
 	follow := func() error {
 		lines, next, err := claude.ReadLines(spec.Output, offset)
 		offset = next
 		for _, l := range lines {
-			// An empty result, with no terminal_reason, ends no turn.
-			if !turnEnded && l.Type == "result" && l.TerminalReason != "" {
-				turnEnded = true
+			switch {
+			case len(steps) > 0 && steps[0].when.shows(l):
+				if err := steps[0].do(c); err != nil {
+					return err
+				}
+				steps = steps[1:]
+			// A step taken at a turn's end starts another turn, so the input
+			// closes at the end of the turn after the last step's.
+			case len(steps) == 0 && !closed && turnEnds.shows(l):
+				closed = true
 				if err := c.CloseInput(); err != nil {
 					return err
 				}
@@ -273,7 +286,9 @@ func steer(a *claude.Agent, spec agent.Spec) error {
 			if followErr := follow(); followErr != nil { // what it wrote before it exited
 				return followErr
 			}
-			if err == nil && !turnEnded {
+			if err == nil && len(steps) > 0 {
+				err = fmt.Errorf("it exited with %d of its steps not taken", len(steps))
+			} else if err == nil && !closed {
 				err = errors.New("it exited before its turn ended")
 			}
 			if err != nil {
@@ -291,12 +306,13 @@ func steer(a *claude.Agent, spec agent.Spec) error {
 	}
 }
 
-// capture starts claude, keeping its command line and what's written to its
-// stdin.
+// capture starts claude, keeping its command line, what's written to its
+// stdin and its exit status.
 type capture struct {
 	start func(*exec.Cmd) error
 	args  []string
 	stdin bytes.Buffer
+	exit  int
 }
 
 func (c *capture) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
@@ -308,7 +324,12 @@ func (c *capture) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 	if err := c.start(cmd); err != nil {
 		return nil, nil, err
 	}
-	return tee{pipe, &c.stdin}, cmd.Wait, nil
+	wait := func() error {
+		err := cmd.Wait()
+		c.exit = cmd.ProcessState.ExitCode()
+		return err
+	}
+	return tee{pipe, &c.stdin}, wait, nil
 }
 
 // tee writes to the call's stdin, and keeps what it wrote.
