@@ -177,7 +177,8 @@ func (c *Call) Interrupt() error {
 }
 
 // CloseInput says no more messages come: claude finishes its turn, and exits
-// once its background work is done. Closing it again does nothing.
+// once its background work is done. Closing it again, or once claude has
+// exited, does nothing.
 func (c *Call) CloseInput() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -185,7 +186,11 @@ func (c *Call) CloseInput() error {
 		return nil
 	}
 	c.closed = true
-	return c.stdin.Close()
+	// exec closes claude's stdin once Wait sees claude exit.
+	if err := c.stdin.Close(); !errors.Is(err, os.ErrClosed) {
+		return err
+	}
+	return nil
 }
 
 // Wait waits for claude to exit, and says why when it didn't exit of its own

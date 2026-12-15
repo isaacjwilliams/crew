@@ -116,6 +116,23 @@ func TestClosingACallsInputAgainDoesNothing(t *testing.T) {
 	}
 }
 
+// Wait closes claude's stdin once claude exits, as exec's does, so closing the
+// input of a call that has exited finds it closed already.
+func TestClosingTheInputOfACallThatHasExitedDoesNothing(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	c := start(t, w, w.Close)
+	if err := c.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CloseInput(); err != nil {
+		t.Errorf("closing the input of a call that has exited: %v", err)
+	}
+}
+
 // start starts a call whose claude takes its stdin into stdin, and exits with
 // what wait returns.
 func start(t *testing.T, stdin io.WriteCloser, wait func() error) *Call {
