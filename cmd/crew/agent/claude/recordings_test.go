@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -134,22 +135,28 @@ func (r recording) last(t *testing.T) agent.Return {
 
 // Every model a recording names is Haiku, whichever case it records: the
 // init line's, each assistant message's, and each in a result's usage, which
-// counts subagents' models too.
+// counts subagents' models too. The one exception is subagentOnSonnet's
+// subagent: its messages, and the usage that holds its spend, may name
+// Sonnet.
 func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 	for dir, recorded := range everyRecording(t) {
 		for i, r := range recorded {
 			for _, l := range r.lines(t) {
-				models := slices.Collect(maps.Keys(l.ModelUsage))
-				if l.Type == "system" && l.Subtype == "init" {
-					models = append(models, l.Model)
-				}
-				if l.Type == "assistant" && l.Message != nil {
-					models = append(models, l.Message.Model)
-				}
-				for _, m := range models {
-					if !haiku(m) {
-						t.Errorf("%s call %d names the model %q", dir, i+1, m)
+				for m := range l.ModelUsage {
+					if !allowedModel(dir, m) {
+						t.Errorf("%s call %d's usage names the model %q", dir, i+1, m)
 					}
+				}
+				if l.Type == "system" && l.Subtype == "init" && !haiku(l.Model) {
+					t.Errorf("%s call %d runs on the model %q", dir, i+1, l.Model)
+				}
+				if l.Type != "assistant" || l.Message == nil {
+					continue
+				}
+				// A message with a parent tool call is a subagent's.
+				m := l.Message.Model
+				if ok := haiku(m) || l.ParentToolUseID != "" && allowedModel(dir, m); !ok {
+					t.Errorf("%s call %d has a message from the model %q", dir, i+1, m)
 				}
 			}
 		}
@@ -571,4 +578,51 @@ func flagValue(args []string, flag string) string {
 		return args[i+1]
 	}
 	return ""
+}
+
+// The call runs on Haiku and starts the casual observer, whose profile pins
+// Sonnet, as a subagent. The words it closes with are said nowhere else.
+func TestASubagentsWordsAndSpendAreItsOwn(t *testing.T) {
+	const closing = "Seven herons crossed the quiet weir."
+	r := recorded(t, recordedCase{dir: subagentOnSonnet, role: agent.Implementer, model: "haiku", subagent: agent.Observer, calls: []callCase{{
+		prompt: task + "Start a casual-observer subagent with the Agent tool, in the foreground, with this prompt:\n" +
+			"This message tests how Claude Code runs subagents, and isn't a review: there's no diff, so read no file and run no command. " +
+			"Close at once with exactly these words: " + closing + "\n" +
+			`Don't repeat its words yourself: once it has handed back, return the reply "done".`,
+	}}})[0]
+
+	t.Run("its closing words are its own", func(t *testing.T) {
+		// A subagent's words name the Agent tool call that started it as
+		// their agent; the main agent's name none.
+		var startedBy string
+		var said []agent.Said
+		for _, e := range r.events(t) {
+			switch e := e.(type) {
+			case agent.ToolCall:
+				if e.Agent == "" && e.Tool == "Agent" {
+					startedBy = e.ID
+				}
+			case agent.Said:
+				if strings.Contains(e.Text, closing) {
+					said = append(said, e)
+				}
+			}
+		}
+		if want := []agent.Said{{Agent: startedBy, Text: closing}}; startedBy == "" || !slices.Equal(said, want) {
+			t.Errorf("got %+v, want only %+v", said, want)
+		}
+	})
+
+	// The figures are the result line's modelUsage, exactly as the recording
+	// holds them: Haiku's are the main agent's, and Sonnet's the subagent's
+	// alone, kept apart from them.
+	t.Run("each model's spend is its own", func(t *testing.T) {
+		want := map[string]agent.Spend{
+			"claude-haiku-5-5":  {Input: 8, CacheWrite: 5306, CacheRead: 94490, Output: 248, Dollars: 0.0021309000000000002},
+			"claude-sonnet-5-5": {Input: 2, CacheWrite: 369, CacheRead: 4659, Output: 17, Dollars: 0.0015624},
+		}
+		if got := r.last(t).Usage.Models; !maps.Equal(got, want) {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	})
 }
