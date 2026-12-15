@@ -31,7 +31,8 @@ func TestMain(m *testing.M) {
 		standInForClaude(pids)
 	}
 	if pids := os.Getenv("CREW_TEST_GROUP_CALL_STARTER"); pids != "" {
-		startsACallInAGroup(pids, os.Getenv("CREW_TEST_GROUP"), os.Getenv("CREW_TEST_GROUP_DIR"), os.Getenv("CREW_TEST_ENDS_BY"))
+		startsACallInAGroup(pids, os.Getenv("CREW_TEST_GROUP"), os.Getenv("CREW_TEST_GROUP_DIR"), os.Getenv("CREW_TEST_ENDS_BY"),
+			os.Getenv("CREW_TEST_ENDS_WITH_CREW") == "true")
 	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		runAsStep(os.Args[1:])

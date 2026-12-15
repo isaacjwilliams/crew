@@ -551,38 +551,11 @@ func TestACallInAGroupOutlivesTheCrewThatStartedIt(t *testing.T) {
 	requireGroups(t)
 	for _, ending := range []string{"exit", "SIGTERM"} {
 		t.Run("on "+ending, func(t *testing.T) {
-			g := testGroup(t, "outlives-"+ending)
-			pidsFile := filepath.Join(t.TempDir(), "pids")
-			input, inputEnd, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer inputEnd.Close()
-			crew := exec.Command(os.Args[0])
-			crew.Env = append(os.Environ(), "CREW_TEST_GROUP_CALL_STARTER="+pidsFile,
-				"CREW_TEST_GROUP="+g.Name, "CREW_TEST_GROUP_DIR="+g.Dir, "CREW_TEST_ENDS_BY="+ending, "CREW_TEST_SLEEP="+sleepPath)
-			crew.Stdin = input // the call's input, which the test holds open
-			crew.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			if err := crew.Start(); err != nil {
-				t.Fatal(err)
+			crew, pids, input := crewWithACallInAGroup(t, "outlives-"+ending, ending, false)
+			if !processRuns(pids[0]) {
+				t.Fatalf("the call, process %d, ended with crew (%s)", pids[0], crew.ProcessState)
 			}
 			input.Close()
-			pids := waitForPids(t, pidsFile)
-			killAtCleanup(t, append(pids, crew.Process.Pid)...)
-
-			if ending == "SIGTERM" {
-				syscall.Kill(-crew.Process.Pid, syscall.SIGTERM)
-			}
-			crew.Wait()
-			t.Logf("crew ended (%s):\n%s", crew.ProcessState, psOf(pids))
-			if status := crew.ProcessState.Sys().(syscall.WaitStatus); ending == "SIGTERM" && (!status.Signaled() || status.Signal() != syscall.SIGTERM) {
-				t.Errorf("crew ended with %s, want it to die of TERM", crew.ProcessState)
-			}
-			if !processRuns(pids[0]) {
-				t.Fatalf("the call, process %d, ended with crew", pids[0])
-			}
-
-			inputEnd.Close()
 			for deadline := time.Now().Add(10 * time.Second); processRuns(pids[0]); time.Sleep(50 * time.Millisecond) {
 				if time.Now().After(deadline) {
 					t.Fatalf("the call, process %d, still runs 10 seconds after its input closed", pids[0])
@@ -592,21 +565,76 @@ func TestACallInAGroupOutlivesTheCrewThatStartedIt(t *testing.T) {
 	}
 }
 
-// startsACallInAGroup is what this binary does when
-// TestACallInAGroupOutlivesTheCrewThatStartedIt runs it as crew: with crew's
-// handler on, as main has it, it starts a call in the group named, with no
-// limit, whose input is its own. Ended by exit, it exits as main does once the
-// call has written its pids to pidsFile; otherwise it waits for a signal.
-func startsACallInAGroup(pidsFile, group, dir, endedBy string) {
+// A call in a group whose limit ends it with crew is a call in flight: crew
+// ends it, with all it started, whether crew exits or dies of TERM.
+func TestACallInAGroupThatEndsWithCrewEndsWhenCrewDoes(t *testing.T) {
+	requireGroups(t)
+	for _, ending := range []string{"exit", "SIGTERM"} {
+		t.Run("on "+ending, func(t *testing.T) {
+			crew, pids, _ := crewWithACallInAGroup(t, "ends-with-crew-"+ending, ending, true)
+			for _, pid := range pids {
+				if processRuns(pid) {
+					t.Errorf("process %d (of the call, the sleep it started) still runs after crew ended (%s)", pid, crew.ProcessState)
+				}
+			}
+		})
+	}
+}
+
+// crewWithACallInAGroup runs this binary as crew, which starts a call in a
+// group whose input the test holds open (startsACallInAGroup), and ends it by
+// ending: "exit" or "SIGTERM". It returns that crew, once it has ended, the
+// pids of the call and the sleep it started, and the call's input.
+func crewWithACallInAGroup(t *testing.T, name, ending string, endsWithCrew bool) (*exec.Cmd, []int, io.Closer) {
+	t.Helper()
+	g := testGroup(t, name)
+	pidsFile := filepath.Join(t.TempDir(), "pids")
+	input, inputEnd, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { inputEnd.Close() })
+	crew := exec.Command(os.Args[0])
+	crew.Env = append(os.Environ(), "CREW_TEST_GROUP_CALL_STARTER="+pidsFile, "CREW_TEST_GROUP="+g.Name, "CREW_TEST_GROUP_DIR="+g.Dir,
+		"CREW_TEST_ENDS_BY="+ending, "CREW_TEST_ENDS_WITH_CREW="+strconv.FormatBool(endsWithCrew), "CREW_TEST_SLEEP="+sleepPath)
+	crew.Stdin = input // the call's input, which the test holds open
+	crew.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := crew.Start(); err != nil {
+		t.Fatal(err)
+	}
+	input.Close()
+	pids := waitForPids(t, pidsFile)
+	killAtCleanup(t, append(pids, crew.Process.Pid)...)
+
+	if ending == "SIGTERM" {
+		syscall.Kill(-crew.Process.Pid, syscall.SIGTERM)
+	}
+	crew.Wait()
+	t.Logf("crew ended (%s):\n%s", crew.ProcessState, psOf(pids))
+	if status := crew.ProcessState.Sys().(syscall.WaitStatus); ending == "SIGTERM" && (!status.Signaled() || status.Signal() != syscall.SIGTERM) {
+		t.Errorf("crew ended with %s, want it to die of TERM", crew.ProcessState)
+	}
+	return crew, pids, inputEnd
+}
+
+// startsACallInAGroup is what this binary does when crewWithACallInAGroup
+// runs it as crew: with crew's handler on, as main has it, it starts a call in
+// the group named, with no time limit, whose input is its own, and which ends
+// with crew when endsWithCrew is set. Ended by exit, it exits as main does
+// once the call has written its pids to pidsFile; otherwise it waits for a
+// signal.
+func startsACallInAGroup(pidsFile, group, dir, endedBy string, endsWithCrew bool) {
 	endOnSignals()
 	g := proc.Group{Name: group, Dir: dir}
 	cmd := g.Command(os.Args[0], "-p")
 	cmd.Env = append(cmd.Env, "CREW_TEST_GROUP_CALL="+pidsFile, "CREW_TEST_SLEEP="+os.Getenv("CREW_TEST_SLEEP"))
 	cmd.Stdin = os.Stdin
-	if _, err := (tools{}).startInGroup(cmd, g, limit{}); err != nil {
+	c, err := (tools{}).startInGroup(cmd, g, limit{endsWithCrew: endsWithCrew})
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	go c.wait() // reaps the call as its caller would, so an end doesn't wait out its grace for a zombie
 	if endedBy != "exit" {
 		select {}
 	}

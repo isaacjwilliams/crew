@@ -21,8 +21,9 @@ package main
 // a password, a passphrase or a new host key: it fails at once, with its own
 // error. Nor does it get Ctrl-C or a hangup from the terminal: crew ends its
 // calls in flight as it exits, whether its command is done or a signal ends it
-// (main). A call in a group isn't one of them: it runs on after crew, until
-// its input closes, its group ends or its limit stops it.
+// (main). A call in a group is one of them only when its limit says it ends
+// with crew. Otherwise it runs on after crew, until its input closes, its
+// group ends or its limit stops it.
 
 import (
 	"bytes"
@@ -52,6 +53,9 @@ type limit struct {
 	// grace is how long the call has after TERM, before KILL: stopGrace
 	// unless it says otherwise.
 	grace time.Duration
+	// endsWithCrew puts a call in a group among the calls in flight, which
+	// crew ends as it exits, as it ends every call outside a group.
+	endsWithCrew bool
 }
 
 // The limits of crew's calls to claude, gh, wt, codex, rex and tmux, by what
@@ -268,10 +272,10 @@ func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
 // once. The zero limit is none. A stop, at the limit or by a kill, ends every
 // process in g, so l's stopAlone makes no difference.
 //
-// The call isn't a call in flight, so it outlives crew's exit and signals.
-// Three things end it: its input closing, g ending, or its limit. The crew
-// process that started it keeps the limit, so if that process exits first,
-// the call has no limit.
+// Unless l ends with crew, the call isn't a call in flight, so it outlives
+// crew's exit and signals. Three things end it: its input closing, g ending,
+// or its limit. The crew process that started it keeps the limit, so if that
+// process exits first, the call has no limit.
 //
 // To write to the call as it runs, take cmd.StdinPipe() before this: the pipe
 // closes when this crew process exits. For output that must outlive this
@@ -305,7 +309,7 @@ func begin(cmd *exec.Cmd, l limit, group *proc.Group) (*call, error) {
 		// cmd's process alone, and leave what it started running.
 		cmd.Cancel = func() error { c.kill(); return nil }
 	}
-	if c.group != nil {
+	if c.group != nil && !l.endsWithCrew {
 		// Not a call in flight: crew's exit doesn't end it (startInGroup).
 		err = cmd.Start()
 	} else {
@@ -426,7 +430,8 @@ func endGroup(pgid int, grace time.Duration) {
 }
 
 // inFlight is the calls running, so crew can end them on its way out (end):
-// all but those in a group, which outlive crew (startInGroup).
+// all but those in a group whose limit doesn't end them with crew
+// (startInGroup).
 type inFlight struct {
 	mu    sync.Mutex
 	calls map[*call]bool
