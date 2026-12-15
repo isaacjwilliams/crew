@@ -116,7 +116,7 @@ var (
 var statusReadLimit = limit{after: 4 * time.Second, grace: 500 * time.Millisecond}
 
 // gitLimitOf is the limit of a git call by what it does: a clone, a read of a
-// remote, a call that can run a hook, or local work. crew's git helpers take it
+// remote, a call that can run a hook, or local work that runs none. crew's git helpers take it
 // from their arguments, which start with the subcommand: none passes git an
 // option before it. The reference-transaction hook runs on every ref update, a
 // fetch's included, and doesn't count here: no repo crew serves uses it.
@@ -133,8 +133,11 @@ func gitLimitOf(args []string) limit {
 	case "ls-remote":
 		return gitLsRemoteLimit
 	// A call that may run a hook, judged by its subcommand alone: rebase
-	// --abort runs none, and counts all the same.
-	case "commit", "push", "pull", "merge", "rebase", "checkout", "switch", "cherry-pick", "revert", "am":
+	// --abort runs none, and counts all the same. status, diff, ls-files and
+	// clean may run the filesystem monitor, and add, reset and read-tree
+	// write the index, which runs post-index-change.
+	case "commit", "push", "pull", "merge", "rebase", "checkout", "switch",
+		"status", "diff", "ls-files", "clean", "add", "reset", "read-tree":
 		return gitHookLimit
 	case "worktree":
 		// Only add checks out, so only it runs post-checkout.
