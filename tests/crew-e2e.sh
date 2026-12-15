@@ -3690,13 +3690,13 @@ round_at "$ET" "2026-11-10 13:00" 2 '{"comments": [{"kind": "comment", "id": "5"
 sed -e 's/^status: .*/status: merged/' -e "s/^project: .*/project: $PJ/" -e 's/^kind: .*/kind: fix/' -e 's/^fixes:.*/fixes: 095-eval-one/' -e 's/^title: .*/title: Fix the b race/' "$L/templates/task.md" >"$EX"
 crew commit "review eval fixtures" >/dev/null
 EW=$(crew config WORK_ROOT --project "$PJ")/$PJ/_eval
-judged() { grep -c -- '^claude -p --tools  --permission-prompts none ' <<<"$1"; }
+judged() { grep -c -- '^claude -p .* --tools  --permission-prompts none$' <<<"$1"; }
 echo "b.go has no test" >"$HOME/judge-finds"
 n=$(calls)
 out=$(crew review-eval --project "$PJ" 2>&1); st=$?
 call=$(since "$n"); EV=$(ls "$PD"/review-eval/*.md); EB=$(ls "$L"/logs/review-eval-"$PJ"-*/095-eval-one-review-1.briefing.md)
 check "crew review-eval reruns the reviewer once for the review's three cases, on its range, in its own checkout of the PR's head fetched from origin" \
-  '((st == 0)) && [[ $(grep -c -- "--agent reviewer " <<<"$call") == 1 && $call == *"Review \`$EF..HEAD\` in \`$EW\`"* && $call == *"--settings $L/config/readonly-settings.json "* && $(git -C "$EW" rev-parse HEAD) == "$EH" ]]'
+  '((st == 0)) && [[ $(grep -c -- "--agent reviewer " <<<"$call") == 1 && $call == *"Review \`$EF..HEAD\` in \`$EW\`"* && $call == *"--settings $L/config/readonly-settings.json"* && $(git -C "$EW" rev-parse HEAD) == "$EH" ]]'
 check "the briefing has the skill's headings and the user's words from before the review, and none of the misses" \
   '[[ $(head -1 "$EB") == "Code review" && $(grep "^## " "$EB" | tr "\n" ,) == "## Scope,## How to verify,## Hard constraints,## Stated intent," ]] &&
    grep -qx "> Make it fast" "$EB" && grep -qx "> an earlier wish" "$EB" && grep -qx "#### Why" "$EB" && ! grep -q "b.go has no test\|why is a.go here\|b race" "$EB"'

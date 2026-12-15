@@ -149,7 +149,7 @@ func TestRunAgentStartsTheGardener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := theCall(t, f)
+	call := theCall(t, f.Crew)
 	want := []string{"--agent", "gardener", "--add-dir", f.Home, "--permission-mode", "acceptEdits",
 		"--permission-prompts", "none", "--max-turns", p.Settings["GARDENER_MAX_TURNS"],
 		"--settings", f.sessionSettings(settings, p)}

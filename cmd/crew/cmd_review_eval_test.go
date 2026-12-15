@@ -2,12 +2,14 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // taskIn writes a task file named id in dir.
@@ -94,8 +96,8 @@ func TestReviewEvalRefusesBeforeCrewMigrate(t *testing.T) {
 	if want := testTask + ": p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
 		t.Errorf("crew review-eval before crew migrate = %v, want %q", err, want)
 	}
-	if len(f.fakes.claude.Prints) != 0 {
-		t.Errorf("claude ran %q; want no review", f.fakes.claude.Prints)
+	if len(f.fakes.claude.Calls) != 0 {
+		t.Errorf("claude ran %v; want no review", f.fakes.claude.Calls)
 	}
 }
 
@@ -334,27 +336,26 @@ func TestJudgePromptHasTheObjectiveAndGates(t *testing.T) {
 	}
 }
 
-// A review-eval session that exits non-zero is reported with its exit status
-// and log, not as a session that didn't start.
-func TestPrintSessionNamesTheExitOfAFailedSession(t *testing.T) {
+// A review-eval call that exits non-zero is reported with its exit status and
+// log.
+func TestKeptAnswerNamesTheExitOfAFailedCall(t *testing.T) {
 	f := newTestCrew(t, "git")
-	f.fakes.claude.PrintExit = 3
+	f.fakes.claude.CallExit = 3
 	out := filepath.Join(t.TempDir(), "reviewer.md")
-	_, err := printSession(f.tools, exec.Command("claude", "-p", "Review."), out, "the reviewer")
+	_, err := f.keptAnswer(f.claudeAgent(sessionLimit), agent.Spec{Prompt: "Review.", Group: proc.Group{Dir: t.TempDir()}}, out, "the reviewer")
 	if want := "the reviewer exited with 3; see reviewer.log"; err == nil || err.Error() != want {
 		t.Errorf("error = %v; want %q", err, want)
 	}
 }
 
-// A review-eval session that runs past its limit is reported as timed out, not
-// as a session that didn't start.
-func TestPrintSessionSaysASessionTimedOut(t *testing.T) {
+// A review-eval call that runs past its limit is reported as timed out.
+func TestKeptAnswerSaysACallTimedOut(t *testing.T) {
 	f := newTestCrew(t, "git")
 	shorten(t, &sessionLimit, 50*time.Millisecond)
 	f.fakes.hang("claude", "-p")
 	defer quietStops()()
 	out := filepath.Join(t.TempDir(), "reviewer.md")
-	_, err := printSession(f.tools, exec.Command("claude", "-p", "Review."), out, "the reviewer")
+	_, err := f.keptAnswer(f.claudeAgent(sessionLimit), agent.Spec{Prompt: "Review.", Group: proc.Group{Dir: t.TempDir()}}, out, "the reviewer")
 	if want := "the reviewer timed out after 50ms; see reviewer.log"; err == nil || err.Error() != want {
 		t.Errorf("error = %v; want %q", err, want)
 	}
@@ -377,53 +378,74 @@ func testEvalRun(t *testing.T, f testCrew) *evalRun {
 }
 
 // A case's review runs the reviewer, read-only, in the checkout at the
-// review's head, with the logs and the rubric's directory to read, and keeps
-// its report.
-func TestRerunRunsTheReviewerInTheCheckoutAndKeepsItsReport(t *testing.T) {
+// review's head, with the logs and the rubric's directory to read.
+func TestRerunRunsTheReviewerInTheCheckout(t *testing.T) {
 	f := newTestCrew(t, "git")
 	e := testEvalRun(t, f)
 	head := gitOut(t, f.repo, "rev-parse", "HEAD")
 	task := learnTask(t, "---\nbase: main\n---\n## Goal\n\n## Review rounds\n\n## Log\n")
-	f.fakes.claude.PrintSays = "#### 1. [should fix] A finding\n"
+	inALeadsSession(t)
+	e.rerun(task, AutomatedReview{Number: 1, At: time.Now(), Fork: head, Head: head}, filepath.Join(e.logs, "case")) // the tools' fake claude answers nothing: the fake agent answers
+
+	call := theCall(t, f.Crew)
+	want := []string{"--agent", "reviewer", "--add-dir", e.logs, filepath.Dir(e.tested.rubric),
+		"--permission-mode", "auto", "--permission-prompts", "none", "--settings", f.path("config/readonly-settings.json")}
+	if !slices.Equal(call.Args, want) {
+		t.Errorf("claude ran with %q, want %q", call.Args, want)
+	}
+	if call.Dir != f.repo || !strings.HasPrefix(call.Prompt, "Review `"+head+"..HEAD`") {
+		t.Errorf("the reviewer ran in %q, asked %q; want the checkout, %q, asked to review from %s", call.Dir, call.Prompt, f.repo, head)
+	}
+}
+
+// A case's review keeps the reviewer's report, and gives it back.
+func TestRerunKeepsTheReviewersReport(t *testing.T) {
+	f := newTestCrew(t, "git")
+	e := testEvalRun(t, f)
+	head := gitOut(t, f.repo, "rev-parse", "HEAD")
+	task := learnTask(t, "---\nbase: main\n---\n## Goal\n\n## Review rounds\n\n## Log\n")
+	agentAnswering(f.Crew, "#### 1. [should fix] A finding")
 	base := filepath.Join(e.logs, "case")
 	report, err := e.rerun(task, AutomatedReview{Number: 1, At: time.Now(), Fork: head, Head: head}, base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept, _ := os.ReadFile(base + ".report.md"); report != "#### 1. [should fix] A finding\n" || string(kept) != report {
+	if kept, _ := os.ReadFile(base + ".report.md"); report != "#### 1. [should fix] A finding" || string(kept) != report {
 		t.Errorf("rerun returned %q and kept %q, want the reviewer's report in both", report, kept)
-	}
-	run := f.fakes.claude.Prints
-	want := []string{"-p", "--agent", "reviewer", "--add-dir", e.logs, "--add-dir", filepath.Dir(e.tested.rubric),
-		"--permission-mode", "auto", "--permission-prompts", "none", "--settings", f.path("config/readonly-settings.json")}
-	if len(run) != 1 || !slices.Equal(run[0][:len(run[0])-1], want) || !strings.HasPrefix(run[0][len(run[0])-1], "Review `"+head+"..HEAD`") {
-		t.Fatalf("claude ran %q, want once with %q and the review's prompt", run, want)
-	}
-	if got := f.fakes.claude.PrintDirs[0]; got != f.repo {
-		t.Errorf("the reviewer ran in %q, want the checkout, %q", got, f.repo)
 	}
 }
 
-// The judge runs with no tools, away from any repo, and its answer is kept
-// beside the case's other files.
-func TestJudgeRunsWithNoToolsAndKeepsItsAnswer(t *testing.T) {
+// The judge runs with no tools, away from any repo.
+func TestJudgeRunsWithNoToolsAwayFromAnyRepo(t *testing.T) {
 	f := newTestCrew(t, "git")
 	e := testEvalRun(t, f)
 	task := learnTask(t, "---\nbase: main\n---\n## Goal\n\n## Review rounds\n\n## Log\n")
 	ec := evalCase{id: "1/round-1/comment-5", task: task, review: AutomatedReview{Number: 1, At: time.Now()}, miss: "b.go has no test"}
-	f.fakes.claude.PrintSays = "found\n#### 1. [should fix] b.go has no test\n"
+	inALeadsSession(t)
+	e.judge(ec, "#### 1. [should fix] b.go has no test\n") // the tools' fake claude answers nothing: the fake agent answers
+
+	call := theCall(t, f.Crew)
+	if want := []string{"--tools", "", "--permission-prompts", "none"}; !slices.Equal(call.Args, want) {
+		t.Errorf("claude ran with %q, want %q", call.Args, want)
+	}
+	if call.Dir != os.TempDir() || call.Prompt != judgePrompt(ec.miss, nil, "#### 1. [should fix] b.go has no test\n") {
+		t.Errorf("the judge ran in %q, asked %q; want %q, away from any repo, asked to judge the case", call.Dir, call.Prompt, os.TempDir())
+	}
+}
+
+// The judge's answer is kept beside the case's other files, and read for its
+// verdict and the finding it quotes.
+func TestJudgeKeepsItsAnswer(t *testing.T) {
+	f := newTestCrew(t, "git")
+	e := testEvalRun(t, f)
+	task := learnTask(t, "---\nbase: main\n---\n## Goal\n\n## Review rounds\n\n## Log\n")
+	ec := evalCase{id: "1/round-1/comment-5", task: task, review: AutomatedReview{Number: 1, At: time.Now()}, miss: "b.go has no test"}
+	agentAnswering(f.Crew, "found\n#### 1. [should fix] b.go has no test")
 	v, finding, err := e.judge(ec, "#### 1. [should fix] b.go has no test\n")
 	if err != nil || v != verdictFound || finding != "#### 1. [should fix] b.go has no test" {
 		t.Fatalf("judge = %q, %q, %v; want found, with the finding", v, finding, err)
 	}
-	if kept, _ := os.ReadFile(filepath.Join(e.logs, "1-round-1-comment-5.judge.md")); string(kept) != f.fakes.claude.PrintSays {
+	if kept, _ := os.ReadFile(filepath.Join(e.logs, "1-round-1-comment-5.judge.md")); string(kept) != "found\n#### 1. [should fix] b.go has no test" {
 		t.Errorf("the judgement kept is %q, want the judge's answer", kept)
-	}
-	run := f.fakes.claude.Prints
-	if want := []string{"-p", "--tools", "", "--permission-prompts", "none"}; len(run) != 1 || !slices.Equal(run[0][:len(run[0])-1], want) {
-		t.Fatalf("claude ran %q, want once with %q and the judge's prompt", run, want)
-	}
-	if got := f.fakes.claude.PrintDirs[0]; got != os.TempDir() {
-		t.Errorf("the judge ran in %q, want %q, away from any repo", got, os.TempDir())
 	}
 }

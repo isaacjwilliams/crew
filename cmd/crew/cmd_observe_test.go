@@ -17,7 +17,7 @@ func TestObserveRunsTheObserverOnTheChange(t *testing.T) {
 	}
 	inALeadsSession(t)
 	runCrew(t, f.Crew, "observe", dir, "--base", "origin/main")
-	call := theCall(t, f)
+	call := theCall(t, f.Crew)
 	want := []string{"--agent", "casual-observer", "--permission-mode", "default", "--permission-prompts", "none",
 		"--settings", f.path("config/readonly-settings.json")}
 	if !slices.Equal(call.Args, want) {

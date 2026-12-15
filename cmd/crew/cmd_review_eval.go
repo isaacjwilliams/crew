@@ -6,14 +6,13 @@ package main
 // changing the rubric, the reviewer's prompt or its model.
 
 import (
-	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -21,6 +20,9 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 const reviewEvalUsage = "crew review-eval [--project P] [--task T] [--limit N] [--rubric PATH]"
@@ -522,13 +524,13 @@ func (e *evalRun) goOn() bool {
 	return e.stopped == ""
 }
 
-// session runs cmd, one of the run's claude -p sessions, as printSession does,
-// unless the run has stopped.
-func (e *evalRun) session(cmd *exec.Cmd, out, who string) (string, error) {
+// session runs one of the run's calls, as keptAnswer does, unless the run has
+// stopped.
+func (e *evalRun) session(a agent.Agent, spec agent.Spec, out, who string) (string, error) {
 	if !e.goOn() {
 		return "", errors.New(e.stopped)
 	}
-	return printSession(e.c.tools, cmd, out, who)
+	return e.c.keptAnswer(a, spec, out, who)
 }
 
 // rerun reviews r's range again, from a checkout of its head, and returns the
@@ -556,10 +558,10 @@ func (e *evalRun) rerun(t Task, r AutomatedReview, base string) (string, error) 
 	// tests/guard.sh checks they match.
 	prompt := fmt.Sprintf("Review `%s..HEAD` in `%s`. Use the scope exactly as given; don't widen it or reconstruct it. Follow the rubric at `%s` and the briefing at `%s`.",
 		r.Fork, e.checkout, e.tested.rubric, briefing)
-	cmd := e.c.claude("-p", "--agent", "reviewer", "--add-dir", e.logs, "--add-dir", filepath.Dir(e.tested.rubric),
-		"--permission-mode", "auto", "--permission-prompts", "none", "--settings", e.c.path("config/readonly-settings.json"), prompt)
-	cmd.Dir = e.checkout
-	return e.session(cmd, base+".report.md", "the reviewer")
+	reviewer := e.c.claudeAgent(sessionLimit, "--permission-mode", "auto", "--permission-prompts", "none",
+		"--settings", e.c.path("config/readonly-settings.json"))
+	return e.session(reviewer, agent.Spec{Role: agent.Reviewer, Prompt: prompt, Dirs: []string{e.logs, filepath.Dir(e.tested.rubric)},
+		Group: proc.Group{Dir: e.checkout}}, base+".report.md", "the reviewer")
 }
 
 // checkOut puts the eval's checkout at head. When the clone doesn't have it,
@@ -616,15 +618,13 @@ func judgePrompt(miss string, brief []string, report string) string {
 // judge asks a fresh session whether the report raised the case's miss.
 func (e *evalRun) judge(ec evalCase, report string) (verdict, string, error) {
 	out := filepath.Join(e.logs, strings.ReplaceAll(ec.id, "/", "-")+".judge.md")
-	// --tools takes a list: the flag after it ends the list, so the prompt
-	// isn't taken for a tool.
 	brief, err := briefBefore(ec.task, ec.review)
 	if err != nil {
 		return "", "", err
 	}
-	cmd := e.c.claude("-p", "--tools", "", "--permission-prompts", "none", judgePrompt(ec.miss, brief, report))
-	cmd.Dir = os.TempDir() // away from any repo's CLAUDE.md
-	answer, err := e.session(cmd, out, "the judge")
+	judge := e.c.claudeAgent(sessionLimit, "--tools", "", "--permission-prompts", "none")
+	answer, err := e.session(judge, agent.Spec{Prompt: judgePrompt(ec.miss, brief, report),
+		Group: proc.Group{Dir: os.TempDir()}}, out, "the judge") // away from any repo's CLAUDE.md
 	if err != nil {
 		return "", "", err
 	}
@@ -672,34 +672,29 @@ func leadingVerdict(line string) (verdict, string, bool) {
 	return "", "", false
 }
 
-// printSession runs cmd, a claude -p session, and returns its final message, which
-// it also writes to out; what it logs goes beside it, in a .log file. who names
-// the session in an error, which names the log by its file alone: the report
-// gives their directory.
-func printSession(t tools, cmd *exec.Cmd, out, who string) (string, error) {
+// keptAnswer runs a call of a that does one job (answer), and returns the
+// agent's answer, which it also writes to out; the call's output goes beside
+// it, in a .log file. who names the call in an error, which names the log by
+// its file alone: the report gives their directory.
+func (c *Crew) keptAnswer(a agent.Agent, spec agent.Spec, out, who string) (string, error) {
 	logf := strings.TrimSuffix(out, ".md") + ".log"
-	log, err := os.Create(logf)
+	spec.Output = logf
+	answer, err := c.answer(context.Background(), a, spec)
+	if werr := os.WriteFile(out, []byte(answer), 0o644); werr != nil {
+		return "", werr
+	}
 	if err != nil {
-		return "", err
-	}
-	var said bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &said, log
-	runErr := t.run(cmd, sessionLimit)
-	log.Close()
-	if err := os.WriteFile(out, said.Bytes(), 0o644); err != nil {
-		return "", err
-	}
-	if runErr != nil {
+		var timeout timedOut
 		var x exitCoder
 		switch {
-		case errors.As(runErr, new(timedOut)):
-			return "", fmt.Errorf("%s %v; see %s", who, runErr, filepath.Base(logf))
-		case errors.As(runErr, &x):
+		case errors.As(err, &timeout):
+			return "", fmt.Errorf("%s %v; see %s", who, timeout, filepath.Base(logf))
+		case errors.As(err, &x):
 			return "", fmt.Errorf("%s exited with %d; see %s", who, x.ExitCode(), filepath.Base(logf))
 		}
-		return "", fmt.Errorf("%s didn't start: %v", who, runErr)
+		return "", fmt.Errorf("%s didn't finish: %v; see %s", who, err, filepath.Base(logf))
 	}
-	return said.String(), nil
+	return answer, nil
 }
 
 // evalReport is the report of a run: what it tested with, the totals, how it

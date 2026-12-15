@@ -62,6 +62,7 @@ const (
 	Observer    Role = "casual-observer"
 	Gardener    Role = "gardener"
 	Misses      Role = "misses"
+	Reviewer    Role = "reviewer"
 )
 
 // Light is the model a call runs on when its step asks for a lighter one than
