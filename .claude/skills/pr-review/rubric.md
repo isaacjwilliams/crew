@@ -22,6 +22,13 @@ Review for:
 - Logic errors, regressions, race conditions, and stale-state behavior.
 - Authorization and ownership boundaries.
 - Object-oriented design, and the project's own conventions in its `AGENTS.md` (or `CLAUDE.md`).
+- Simple design, XP's standard (the tests pass, the code reveals its intention, no duplication, fewest elements, in
+  that order), for every unit the change adds or splits. Split a unit that does two jobs; a split is wrong when its
+  pieces need, to work, state that more than one of them owns, an answer worked out in more than one of them, a
+  protocol between them (a hold and release, a rule about which starts first, an event that passes on another piece's
+  news), or links that run both ways. Pieces that need any of these are one job, kept together. Report each such need
+  as `should fix`, naming the pieces and the state, answer or protocol they share. Never call a split wrong when its
+  pieces share none of them.
 - Mechanisms built by hand where the framework, a library the project already uses, or the codebase already offers one.
   Name the built-in. It's a finding when the built-in fits. It's also one, even if you can't tell whether it fits, when
   the change doesn't say why it built its own, or gives a reason that doesn't hold.
