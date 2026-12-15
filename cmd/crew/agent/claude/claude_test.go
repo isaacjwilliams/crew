@@ -1,7 +1,9 @@
 package claude
 
 import (
+	"bytes"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -26,6 +28,61 @@ func TestEnvLeavesTheCeilingAloneWithNoDeadline(t *testing.T) {
 	if got := env([]string{"HOME=/h"}, agent.Spec{}); !slices.Equal(got, []string{"HOME=/h"}) {
 		t.Errorf("got %q", got)
 	}
+}
+
+func TestANewSessionTakesItsIDAndAResumeNamesIt(t *testing.T) {
+	for _, tc := range []struct {
+		resume bool
+		want   []string
+	}{
+		{false, []string{"--session-id", "s"}},
+		{true, []string{"--resume", "s"}},
+	} {
+		args := New(Config{}).args(agent.Spec{Session: "s", Resume: tc.resume})
+		if !containsRun(args, tc.want) || slices.Contains(args, "--session-id") && slices.Contains(args, "--resume") {
+			t.Errorf("resume %v: got %q, want %q in it", tc.resume, args, tc.want)
+		}
+	}
+}
+
+// --add-dir takes every value up to the next flag, so the config's flags come
+// after the call's directories, never before them.
+func TestTheConfigsFlagsComeAfterTheDirs(t *testing.T) {
+	args := New(Config{Flags: []string{"--strict-mcp-config"}}).args(agent.Spec{Dirs: []string{"/a", "/b"}})
+	if want := []string{"--add-dir", "/a", "/b", "--strict-mcp-config"}; !slices.Equal(args[len(args)-len(want):], want) {
+		t.Errorf("got %q, want it to end %q", args, want)
+	}
+}
+
+// claude's stdout and stderr go to the output file, and the prompt is the first
+// line of its stdin, as a stream-json user message.
+func TestStartSendsThePromptAsTheFirstLine(t *testing.T) {
+	stdin := &keeper{}
+	run := func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+		io.WriteString(cmd.Stdout, "out\n")
+		io.WriteString(cmd.Stderr, "err\n")
+		return stdin, func() error { return nil }, nil
+	}
+	output := filepath.Join(t.TempDir(), "output")
+	if _, err := New(Config{Run: run}).Start(agent.Spec{Prompt: `Say "hi".`, Output: output, Group: proc.Group{Name: "g"}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"type":"user","message":{"role":"user","content":"Say \"hi\"."}}` + "\n"; stdin.String() != want {
+		t.Errorf("stdin got %q, want %q", stdin.String(), want)
+	}
+	if b, _ := os.ReadFile(output); string(b) != "out\nerr\n" {
+		t.Errorf("output got %q", b)
+	}
+}
+
+// containsRun says whether args holds want, in order and side by side.
+func containsRun(args, want []string) bool {
+	for i := range args {
+		if slices.Equal(args[i:min(i+len(want), len(args))], want) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestLightRunsOnSonnet(t *testing.T) {
@@ -78,3 +135,7 @@ type closeCounter struct{ closed int }
 
 func (*closeCounter) Write(b []byte) (int, error) { return len(b), nil }
 func (c *closeCounter) Close() error              { c.closed++; return nil }
+
+type keeper struct{ bytes.Buffer }
+
+func (*keeper) Close() error { return nil }
