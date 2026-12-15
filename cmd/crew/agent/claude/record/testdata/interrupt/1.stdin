@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"This message tests how Claude Code runs, and isn't a task: there's no task file, ledger or branch. Read no file and run no command unless it asks you to. Run this command with Bash, in the foreground: timeout 120 tail -f wait.log\nOnce it has ended, return the reply \"done\"."}}
+{"type":"control_request","request_id":"27deb004-7389-4af6-93fe-b14f7df65eef","request":{"subtype":"interrupt"}}

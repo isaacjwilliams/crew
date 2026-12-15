@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
@@ -22,11 +23,46 @@ type recordedCase struct {
 	calls []callCase
 }
 
-// A callCase is one of a case's calls.
+// A callCase is one of a case's calls. Once its steps are all taken, its
+// input closes at the end of the next turn, as a step of crew's would close
+// it.
 type callCase struct {
 	resume bool // carries on the session the case's calls run in
 	prompt string
+	steps  []step // taken in order, each once its trigger shows after the step before it
 }
+
+// A step steers a call once its trigger shows in the call's output.
+type step struct {
+	when trigger
+	do   func(*claude.Call) error
+}
+
+type trigger int
+
+const (
+	// commandRuns shows when a Bash command starts running. Claude Code says so
+	// in a task_started line, for a foreground command too; the assistant's
+	// tool_use comes before the command runs.
+	commandRuns trigger = iota
+	turnEnds
+)
+
+func (t trigger) shows(l claude.Line) bool {
+	if t == commandRuns {
+		return l.Type == "system" && l.Subtype == "task_started"
+	}
+	return l.Type == "result" && l.TerminalReason != "" // an empty result, with none, ends no turn
+}
+
+func send(text string) func(*claude.Call) error {
+	return func(c *claude.Call) error {
+		_, err := c.Send(text)
+		return err
+	}
+}
+
+func interrupt(c *claude.Call) error { return c.Interrupt() }
 
 // task tells the role this is no task of its own: the implementer's profile
 // would otherwise go looking for a task file.
@@ -46,14 +82,30 @@ var cases = []recordedCase{
 		resume: true,
 		prompt: task + "Return as the reply the word I asked you to remember.",
 	}}},
+	{name: "message-idle", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + `Return the reply "first".`,
+		steps:  []step{{when: turnEnds, do: send(task + `Return the reply "second".`)}},
+	}}},
+	{name: "message-during-tool", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Run this command with Bash, in the foreground: timeout 20 tail -f wait.log\n" +
+			`Once it has ended, return the reply "done".`,
+		steps: []step{{when: commandRuns, do: send(`When you return your reply, make it "done, and heard you" instead.`)}},
+	}}},
+	{name: "interrupt", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Run this command with Bash, in the foreground: timeout 120 tail -f wait.log\n" +
+			`Once it has ended, return the reply "done".`,
+		steps: []step{{when: commandRuns, do: interrupt}},
+	}}},
 }
 
 // flags go on every recorded call. They keep this machine's Claude Code setup
 // out of the recordings: only the scratch directory's settings and agents
 // load, so none of the user's CLAUDE.md, plugins, skills, agents or hooks, and
 // no MCP server; and with no auto memory, the output names no memory
-// directory in the user's home.
-var flags = []string{"--setting-sources", "project", "--strict-mcp-config", "--settings", `{"autoMemoryEnabled":false}`}
+// directory in the user's home. The one command the cases run is allowed: in
+// -p, a tool that would ask is refused.
+var flags = []string{"--setting-sources", "project", "--strict-mcp-config", "--settings", `{"autoMemoryEnabled":false}`,
+	"--allowedTools", "Bash(timeout *)"}
 
 // spec is the case's call i, in session, with what it makes under scratch.
 func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {

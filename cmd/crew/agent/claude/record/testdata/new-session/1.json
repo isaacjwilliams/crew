@@ -1,6 +1,6 @@
 {
-  "session": "13aba8f9-c02f-488b-99ee-42574519e47a",
-  "scratch": "/tmp/crew-record-2952732502",
+  "session": "ccfcfc33-ca9b-46dc-9c9a-7058e4e716c5",
+  "scratch": "/tmp/crew-record-3800792612",
   "args": [
     "claude",
     "-p",
@@ -14,17 +14,20 @@
     "--json-schema",
     "{\"type\":\"object\",\"properties\":{\"reply\":{\"type\":\"string\"}},\"required\":[\"reply\"],\"additionalProperties\":false}",
     "--session-id",
-    "13aba8f9-c02f-488b-99ee-42574519e47a",
+    "ccfcfc33-ca9b-46dc-9c9a-7058e4e716c5",
     "--agent",
     "implementer",
     "--model",
     "haiku",
     "--add-dir",
-    "/tmp/crew-record-2952732502/home",
+    "/tmp/crew-record-3800792612/home",
     "--setting-sources",
     "project",
     "--strict-mcp-config",
     "--settings",
-    "{\"autoMemoryEnabled\":false}"
-  ]
+    "{\"autoMemoryEnabled\":false}",
+    "--allowedTools",
+    "Bash(timeout *)"
+  ],
+  "exit": 0
 }
