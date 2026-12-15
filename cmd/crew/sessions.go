@@ -558,10 +558,10 @@ func (a Agent) turnStartedAfter(from int64) bool {
 }
 
 // coldResume says why resuming a session at now would cost more than starting
-// it fresh (claudecode.Cold): how long it has been idle, and how big its
-// context is. It's "" when resuming costs less, and when the session's
-// transcript can't say: there's none, no request in it, or a line in it that
-// doesn't read.
+// it fresh, by Claude Code's cache rule, claudecode.Cold: how long it has been
+// idle, and how big its context is. It's "" when resuming costs less, and when
+// the session's transcript can't say: there's none, no request in it, or a
+// line in it that doesn't read.
 func coldResume(session string, now time.Time) string {
 	at, tokens, ok := lastRequest(transcript(session))
 	if !ok {

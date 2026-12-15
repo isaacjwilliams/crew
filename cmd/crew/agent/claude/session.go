@@ -29,8 +29,8 @@ func Cold(idle time.Duration, contextTokens int) bool {
 	return idle > cacheLife && contextTokens >= coldContext
 }
 
-// Fingerprint is a short hash of what a session loads when it starts: args,
-// its launch flags, and files, each by its path and what it holds. Skills
+// Fingerprint is a short hash of what a session loads when it starts: the
+// launch flags in args, and files, each by its path and what it holds. Skills
 // don't count: a session loads them from crew's home each time it uses one. A
 // missing file counts as missing, so a home without it still works.
 func Fingerprint(args []string, files ...string) string {
@@ -51,13 +51,16 @@ func Fingerprint(args []string, files ...string) string {
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
-// Cold is Claude Code's cache rule, as the agent interface asks for it.
+// Cold is Claude Code's cache rule, as the agent interface asks for it. Until
+// crew starts sessions through the interface, it calls the function Cold.
 func (a *Agent) Cold(idle time.Duration, contextTokens int) bool { return Cold(idle, contextTokens) }
 
 // Fingerprint changes when what a call of role loads changes: the flags every
 // call starts with, which carry its settings, and the profiles of role and of
 // each subagent. A call's model and effort are its spec's, not the agent's, so
-// they stay out: crew compares them on their own.
+// they stay out: crew compares them on their own. Until crew starts sessions
+// through the interface, it hashes what they load with the function
+// Fingerprint, choosing the files itself.
 func (a *Agent) Fingerprint(role agent.Role) string {
 	var args, files []string
 	if role != "" {
