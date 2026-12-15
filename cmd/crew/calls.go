@@ -132,6 +132,8 @@ func gitLimitOf(args []string) limit {
 		return gitFetchLimit
 	case "ls-remote":
 		return gitLsRemoteLimit
+	// A call that may run a hook, judged by its subcommand alone: rebase
+	// --abort runs none, and counts all the same.
 	case "commit", "push", "pull", "merge", "rebase", "checkout", "switch", "cherry-pick", "revert", "am":
 		return gitHookLimit
 	case "worktree":
@@ -139,11 +141,13 @@ func gitLimitOf(args []string) limit {
 		if second == "add" {
 			return gitHookLimit
 		}
+		return gitLocalLimit
 	case "remote":
 		// set-head --auto asks the remote which branch it has as its HEAD.
 		if second == "set-head" {
 			return gitLsRemoteLimit
 		}
+		return gitLocalLimit
 	}
 	return gitLocalLimit
 }
