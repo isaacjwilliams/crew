@@ -106,7 +106,8 @@ func prepare(scratch string, role agent.Role) error {
 
 // run runs rc's calls, in one session, in scratch, each with the runner
 // claudeFor gives it in claude's place, and returns what crew sent each and
-// where its output went.
+// where its output went. Only real Claude Code reads what prepare puts in
+// scratch: a replayer reads nothing there, so stale replays in an empty one.
 func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runner) ([]recording, error) {
 	session := agent.NewUUID()
 	var calls []recording
