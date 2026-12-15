@@ -153,9 +153,10 @@ case ${1:-} in
         --arg id "$id" --arg s "$session" --arg st "$state" --argjson pid "$pid" --arg stat "$status" --arg cwd "$PWD" --arg name "${name:-untitled session}"
       if [[ -f $HOME/placeholder-session && $session == "$resume" ]]; then echo "$id" >"$HOME/placeholder-pending"; fi
       printf 'backgrounded · \e[36m%s\e[39m · stub\n' "$id"
-    else
+    elif [[ ${1:-} == -p ]]; then
       # A -p call, which takes stream-json, as crew's calls do: its prompt is
-      # the first line on stdin, and it ends its turn with a result line.
+      # the first line on stdin, and it ends its turn with a result line. Any
+      # other call (a lead's session, say) only logs itself.
       read -r first; prompt=$(jq -r .message.content <<<"$first")
       echo "prompt $prompt" >>"$HOME/claude-calls.log"
       if [[ -f $HOME/fail-agent && " $* " == *" --agent $(cat "$HOME/fail-agent") "* ]]; then
