@@ -196,24 +196,31 @@ type exitStatus int
 func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 func (e exitStatus) ExitCode() int { return int(e) }
 
-// A call whose prompt can't be written is no call: Start closes its input and
-// waits for claude to exit, so nothing is left running.
-func TestStartWaitsForClaudeWhenThePromptCantBeWritten(t *testing.T) {
-	waited := false
+// A claude that exits before crew writes its prompt has still started a call:
+// its input is closed, and Wait says how it exited.
+func TestACallWhosePromptCantBeWrittenIsStartedAllTheSame(t *testing.T) {
+	stdin := &failingWriter{}
+	exit := exitStatus(1)
 	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
-		return failingWriter{}, func() error { waited = true; return nil }, nil
+		return stdin, func() error { return exit }, nil
 	}
 	dir := t.TempDir()
-	_, err := New(Config{Run: run}).Start(agent.Spec{Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
-	if err == nil || !waited {
-		t.Errorf("got %v, waited for claude: %v", err, waited)
+	c, err := New(Config{Run: run}).Start(agent.Spec{Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stdin.closed {
+		t.Error("its input wasn't closed")
+	}
+	if err := c.Wait(); err != exit {
+		t.Errorf("Wait returned %v, want %v", err, exit)
 	}
 }
 
-type failingWriter struct{}
+type failingWriter struct{ closed bool }
 
-func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
-func (failingWriter) Close() error              { return nil }
+func (*failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (w *failingWriter) Close() error            { w.closed = true; return nil }
 
 type closeCounter struct{ closed int }
 

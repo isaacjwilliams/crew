@@ -7,7 +7,6 @@ package claude
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -77,6 +76,11 @@ type (
 // spec.Output, and sends it spec.Prompt as its first message. stderr goes
 // there too, since what Claude Code refuses before the call begins (a session
 // ID already in use, say) it says only there.
+//
+// Claude Code refuses before it reads its stdin, so it may have exited by the
+// time the prompt is written. The call is started all the same: the output
+// says what it refused, and Wait how it exited, as for a refusal that comes
+// after the prompt.
 func (a *Agent) Start(spec agent.Spec) (*Call, error) {
 	cmd := spec.Group.Command("claude", a.args(spec)...)
 	cmd.Env = env(cmd.Env, spec)
@@ -91,10 +95,8 @@ func (a *Agent) Start(spec agent.Spec) (*Call, error) {
 		return nil, err
 	}
 	c := &Call{stdin: stdin, wait: wait}
-	if err := c.write(userMessage{Type: "user", Message: content{Role: "user", Content: spec.Prompt}}); err != nil {
-		c.CloseInput() // with no input, claude exits
-		wait()
-		return nil, fmt.Errorf("couldn't send claude the prompt: %w", err)
+	if c.write(userMessage{Type: "user", Message: content{Role: "user", Content: spec.Prompt}}) != nil {
+		c.CloseInput() // the pipe's reader has gone: claude has exited
 	}
 	return c, nil
 }
