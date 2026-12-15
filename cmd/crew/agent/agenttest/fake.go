@@ -34,9 +34,10 @@ import (
 // A call's usage is kept under the model its Spec names, whatever that is.
 // Fake ignores a Spec's Role, Effort, Dirs and Deadline.
 type Fake struct {
-	mu       sync.Mutex // guards sessions, what's in them, and next
+	mu       sync.Mutex // guards sessions, what's in them, next and started
 	sessions map[string]*session
 	next     []Outcome
+	started  []agent.Spec
 }
 
 // New is a Fake with no sessions.
@@ -85,6 +86,14 @@ func (f *Fake) Then(outcome Outcome) {
 	f.next = append(f.next, outcome)
 }
 
+// Started is the Spec of each call the Fake started, in order: what the code
+// under test asked of the agent.
+func (f *Fake) Started() []agent.Spec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.started)
+}
+
 func (f *Fake) Cold(time.Duration, int) bool       { return false }
 func (f *Fake) Fingerprint(role agent.Role) string { return string(role) }
 
@@ -118,6 +127,7 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	if len(f.next) > 0 {
 		f.next = f.next[1:]
 	}
+	f.started = append(f.started, spec)
 	c := &call{f: f, spec: spec, session: s, out: out, happenings: make(chan any), exited: make(chan struct{})}
 	go c.run(steps, len(spec.Prompt))
 	return c, nil

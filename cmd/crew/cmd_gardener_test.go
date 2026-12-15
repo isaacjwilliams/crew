@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
 func TestTasksToSort(t *testing.T) {
@@ -92,8 +94,8 @@ func TestSortMissesBeforeCrewMigrateLeavesItsCursor(t *testing.T) {
 	if b, _ := os.ReadFile(cursor); string(b) != "2026-10-01T00:00:00Z\n" {
 		t.Errorf("misses.last = %q, want it left at 2026-10-01T00:00:00Z", b)
 	}
-	if len(f.fakes.claude.Prints) != 0 {
-		t.Errorf("claude ran %q; want no misses agent", f.fakes.claude.Prints)
+	if len(f.fakes.claude.Calls) != 0 {
+		t.Errorf("claude ran %v; want no misses agent", f.fakes.claude.Calls)
 	}
 }
 
@@ -116,20 +118,21 @@ func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 	}
 	writeFile(t, f.Crew, "2026-11-01T00:00:00Z\n", "projects", "p", "misses.last")
 
+	misses := agentAnswering(f.Crew, "sorted")
 	if err := f.sortMisses(p, f.repo); err != nil {
 		t.Fatal(err)
 	}
-	run := f.fakes.claude.Prints
+	run := misses.Started()
 	want := "\nCrew's worker instructions: " + f.path("agents/implementer.md") +
 		"\nCrew's brief review instructions: " + f.path("agents/brief-reviewer.md") + "\n"
-	if len(run) != 1 || !strings.Contains(run[0][len(run[0])-1], want) {
-		t.Errorf("claude ran %q; want one misses session whose prompt holds %q", run, want)
+	if len(run) != 1 || run[0].Role != agent.Misses || !strings.Contains(run[0].Prompt, want) {
+		t.Errorf("crew asked %+v; want one misses session whose prompt holds %q", run, want)
 	}
 }
 
-// The gardener's claude session writes its output to a log of its own, which
-// crew tails, and a failed session fails the run.
-func TestRunAgentKeepsTheSessionsOutputInItsLog(t *testing.T) {
+// The gardener runs as its role in the worktree, with crew's home, its
+// settings with the project's, and the project's turn limit.
+func TestRunAgentStartsTheGardener(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
 	if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
@@ -139,7 +142,39 @@ func TestRunAgentKeepsTheSessionsOutputInItsLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.fakes.claude.PrintSays = "tidied two files\n"
+	inALeadsSession(t)
+	f.runAgent(p, f.repo, "gardener", "tidying", "Tend the repo.") // the tools' fake claude answers nothing: the fake agent answers
+
+	settings, err := readSettings(f.path("config/gardener-settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := theCall(t, f)
+	want := []string{"--agent", "gardener", "--add-dir", f.Home, "--permission-mode", "acceptEdits",
+		"--permission-prompts", "none", "--max-turns", p.Settings["GARDENER_MAX_TURNS"],
+		"--settings", f.sessionSettings(settings, p)}
+	if !slices.Equal(call.Args, want) {
+		t.Errorf("claude ran with %q; want %q", call.Args, want)
+	}
+	if call.Dir != f.repo || call.Prompt != "Tend the repo." {
+		t.Errorf("the gardener ran in %q, asked %q; want %q, asked to tend the repo", call.Dir, call.Prompt, f.repo)
+	}
+}
+
+// The gardener's answer goes to a log of its own, which crew tails, and a
+// failed session fails the run.
+func TestRunAgentKeepsTheAnswerInItsLog(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+	if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentAnswering(f.Crew, "tidied two files")
+	printed := watchTerminal(t)
 	if err := f.runAgent(p, f.repo, "gardener", "tidying", "Tend the repo."); err != nil {
 		t.Fatal(err)
 	}
@@ -148,25 +183,34 @@ func TestRunAgentKeepsTheSessionsOutputInItsLog(t *testing.T) {
 		t.Fatalf("logs = %v; want one", logs)
 	}
 	if got, _ := os.ReadFile(logs[0]); string(got) != "tidied two files\n" {
-		t.Errorf("log = %q; want what the session printed", got)
+		t.Errorf("log = %q; want the gardener's answer", got)
 	}
-	settings, err := readSettings(f.path("config/gardener-settings.json"))
+	if out := printed(); !strings.HasSuffix(out, "\ntidied two files\n") {
+		t.Errorf("runAgent printed %q; want the log's tail", out)
+	}
+}
+
+// A gardener session that exits with a code fails the run, naming it.
+func TestRunAgentSaysHowASessionExited(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+	if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.loadProject("p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"-p", "--add-dir", f.Home, "--agent", "gardener", "--permission-mode", "acceptEdits",
-		"--permission-prompts", "none", "--max-turns", p.Settings["GARDENER_MAX_TURNS"],
-		"--settings", f.sessionSettings(settings, p), "Tend the repo."}
-	if run := f.fakes.claude.Prints; len(run) != 1 || !slices.Equal(run[0], want) {
-		t.Errorf("claude ran %q; want one gardener session with %q", run, want)
+	f.fakes.claude.CallExit = 3
+	said := watchTerminal(t)
+	err = f.runAgent(p, f.repo, "gardener", "tidying", "Tend the repo.")
+	out := said()
+	var exit *exitError
+	if !errors.As(err, &exit) || exit.code != 1 {
+		t.Errorf("runAgent = %v, want exit 1", err)
 	}
-	if got := f.fakes.claude.PrintDirs[0]; got != f.repo {
-		t.Errorf("the gardener ran in %q, want %q", got, f.repo)
-	}
-
-	f.fakes.claude.PrintExit = 3
-	if err := f.runAgent(p, f.repo, "gardener", "tidying", "Tend the repo."); err == nil {
-		t.Error("a session that exited 3 didn't fail the run")
+	if want := "p: gardener exited with 3; see "; !strings.Contains(out, want) {
+		t.Errorf("runAgent said\n%s\nwant it to say %q", out, want)
 	}
 }
 
@@ -212,12 +256,13 @@ func TestRunGardenerTellsItTheMostLinesAPRMayChange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		gardener := agentAnswering(f.Crew, "tidied")
 		if err := f.runGardener(p, f.repo); err != nil {
 			t.Fatal(err)
 		}
-		run := f.fakes.claude.Prints
-		if len(run) != 1 || !strings.Contains(run[0][len(run[0])-1], "\nMost lines a PR may change: "+want+"\n") {
-			t.Errorf("with %q, the gardener ran %q; want its prompt to give the most lines a PR may change as %s", setting, run, want)
+		run := gardener.Started()
+		if len(run) != 1 || !strings.Contains(run[0].Prompt, "\nMost lines a PR may change: "+want+"\n") {
+			t.Errorf("with %q, crew asked %+v; want its prompt to give the most lines a PR may change as %s", setting, run, want)
 		}
 	}
 }
@@ -261,24 +306,25 @@ func TestRunGardenerWithNoNewCommits(t *testing.T) {
 		writeFile(t, f.Crew, head+"\n", "projects", "p", "gardener.last")
 		proposal(t, f, "2026-11-20-tidy", "status: "+status)
 
+		gardener := agentAnswering(f.Crew, "tidied")
 		printed := watchTerminal(t)
 		err = f.runGardener(p, f.repo)
 		out := printed()
 		if err != nil {
 			t.Fatal(err)
 		}
-		run := f.fakes.claude.Prints
+		run := gardener.Started()
 		if status == "rejected" {
 			if want := "p: no new commits and no open proposals\n"; out != want || len(run) != 0 {
-				t.Errorf("with no proposal open, crew gardener printed %q and claude ran %q; want %q and no session", out, run, want)
+				t.Errorf("with no proposal open, crew gardener printed %q and asked %+v; want %q and no session", out, run, want)
 			}
 			continue
 		}
 		if want := "p: no new commits; reading the proposals — log: "; !strings.HasPrefix(out, want) {
 			t.Errorf("crew gardener printed %q, want it to start %q", out, want)
 		}
-		if len(run) != 1 || flagValue(run[0], "--agent") != "gardener" || !strings.Contains(run[0][len(run[0])-1], "\nCommit range to review: none: no new commits since the last run\n") {
-			t.Errorf("claude ran %q; want one gardener session, told there's no range to review", run)
+		if len(run) != 1 || run[0].Role != agent.Gardener || !strings.Contains(run[0].Prompt, "\nCommit range to review: none: no new commits since the last run\n") {
+			t.Errorf("crew asked %+v; want one gardener session, told there's no range to review", run)
 		}
 	}
 }

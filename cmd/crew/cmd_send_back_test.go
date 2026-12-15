@@ -271,20 +271,21 @@ func TestMissesRunListsATakeInThroughALeadAsItsGitHubTwin(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		misses := agentAnswering(h.Crew, "sorted")
 		if err := h.sortMisses(p, h.repo); err != nil {
 			t.Fatal(err)
 		}
 
-		run := h.fakes.claude.Prints
+		run := misses.Started()
 		if len(run) != 1 {
-			t.Fatalf("claude ran %q; want one misses session", run)
+			t.Fatalf("crew started %d calls; want one misses session", len(run))
 		}
 		want := "Tasks to read, and the comments to sort in each:\n- " + h.task.Path + "\n" +
 			"  - round 2, after automated review 1: comment 101\n" + // finding 1, left for later
 			"  - round 3, after automated review 1: comment 102\n" + // finding 3, already on main
 			"  - round 3, after automated review 1: note 1\n" + // finding 2, left for later
 			"  - round 4, after automated review 1: note 2\n" // finding 4, already on main
-		if prompt := run[0][len(run[0])-1]; !strings.Contains(prompt, want) {
+		if prompt := run[0].Prompt; !strings.Contains(prompt, want) {
 			t.Errorf("the misses agent's prompt is\n%s\nwant it to hold\n%s", prompt, want)
 		}
 		for _, item := range []struct {

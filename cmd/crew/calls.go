@@ -73,7 +73,7 @@ var (
 	// crew observe's call, which a person waits on: they stop it with Ctrl-C.
 	observeLimit = limit{endsWithCrew: true}
 	// A headless claude -p that does a whole job: the gardener's, an eval's.
-	sessionLimit = limit{after: time.Hour}
+	sessionLimit = limit{after: time.Hour, endsWithCrew: true}
 	// A few words from Haiku on what a command does, for crew status.
 	summaryLimit = limit{after: 30 * time.Second}
 	// gh: one request, or a few.

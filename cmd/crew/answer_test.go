@@ -64,6 +64,15 @@ func TestEndingTheContextEndsTheCall(t *testing.T) {
 	}
 }
 
+// agentAnswering gives c an agent whose next call answers text, and returns it, so
+// a test can read what crew asked of it (Started).
+func agentAnswering(c *Crew, text string) *agenttest.Fake {
+	a := agenttest.New()
+	a.Then(agenttest.Answers(text))
+	c.agent = a
+	return a
+}
+
 // inALeadsSession sets the variables a lead's session has, which a call crew
 // starts there mustn't inherit (theCall).
 func inALeadsSession(t *testing.T) {

@@ -91,6 +91,20 @@ func TestAnswersWithItsTextAsTheMessageWhateverItsPromptSays(t *testing.T) {
 	}
 }
 
+// Started gives back each call's Spec, the refused ones' left out.
+func TestStartedIsWhatEachCallWasAsked(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.Answers("an answer"))
+	spec, call := start(t, f)
+	finish(t, f, spec, call)
+	if _, err := f.Start(spec); err == nil {
+		t.Fatal("a second call in the same new session started")
+	}
+	if got := f.Started(); len(got) != 1 || got[0].Prompt != spec.Prompt || got[0].Session != spec.Session {
+		t.Errorf("Started = %+v, want just the first call's spec", got)
+	}
+}
+
 func TestEndsWithEachKindOfError(t *testing.T) {
 	until := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
 	for _, err := range []error{

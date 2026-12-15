@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 )
 
 // crew observe starts the casual observer, with the read-only settings, on the
@@ -33,9 +31,7 @@ func TestObserveRunsTheObserverOnTheChange(t *testing.T) {
 // crew observe prints the observer's report.
 func TestObservePrintsTheObserversReport(t *testing.T) {
 	f := newTestCrew(t, "git")
-	a := agenttest.New()
-	a.Then(agenttest.Answers("Nothing to dig into."))
-	f.Crew.agent = a
+	agentAnswering(f.Crew, "Nothing to dig into.")
 	if got := crewPrints(t, f.Crew, "observe", t.TempDir()); got != "Nothing to dig into." {
 		t.Errorf("observe printed %q, want the observer's report", got)
 	}

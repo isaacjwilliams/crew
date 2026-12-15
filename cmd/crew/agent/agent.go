@@ -60,6 +60,8 @@ type Role string
 const (
 	Implementer Role = "implementer"
 	Observer    Role = "casual-observer"
+	Gardener    Role = "gardener"
+	Misses      Role = "misses"
 )
 
 // Light is the model a call runs on when its step asks for a lighter one than
