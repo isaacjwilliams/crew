@@ -142,7 +142,7 @@ func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 		for i, r := range recorded {
 			for _, l := range r.lines(t) {
 				for m := range l.ModelUsage {
-					if !subagentModel(dir, m) {
+					if !allowedModel(dir, m) {
 						t.Errorf("%s call %d's usage names the model %q", dir, i+1, m)
 					}
 				}
@@ -152,7 +152,9 @@ func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 				if l.Type != "assistant" || l.Message == nil {
 					continue
 				}
-				if m := l.Message.Model; !haiku(m) && !(l.ParentToolUseID != "" && subagentModel(dir, m)) {
+				// A message with a parent tool call is a subagent's.
+				m := l.Message.Model
+				if ok := haiku(m) || l.ParentToolUseID != "" && allowedModel(dir, m); !ok {
 					t.Errorf("%s call %d has a message from the model %q", dir, i+1, m)
 				}
 			}
@@ -515,7 +517,9 @@ func TestASubagentsWordsAndSpendAreItsOwn(t *testing.T) {
 	}}})[0]
 
 	t.Run("its closing words are its own", func(t *testing.T) {
-		var startedBy string // the main agent's Agent call
+		// A subagent's words name the Agent tool call that started it as
+		// their agent; the main agent's name none.
+		var startedBy string
 		var said []agent.Said
 		for _, e := range r.events(t) {
 			switch e := e.(type) {
@@ -534,7 +538,9 @@ func TestASubagentsWordsAndSpendAreItsOwn(t *testing.T) {
 		}
 	})
 
-	// The result line's modelUsage, Sonnet's being the subagent's alone.
+	// The figures are the result line's modelUsage, exactly as the recording
+	// holds them: Haiku's are the main agent's, and Sonnet's the subagent's
+	// alone, kept apart from them.
 	t.Run("each model's spend is its own", func(t *testing.T) {
 		want := map[string]agent.Spend{
 			"claude-haiku-5-5":  {Input: 8, CacheWrite: 5306, CacheRead: 94490, Output: 248, Dollars: 0.0021309000000000002},

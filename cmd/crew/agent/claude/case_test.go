@@ -142,12 +142,13 @@ func (rc recordedCase) check(root string) error {
 	if rc.subagent == "" {
 		return nil
 	}
-	return rc.checkProfile(root, "subagent", rc.subagent, func(model string) bool { return subagentModel(rc.dir, model) })
+	return rc.checkProfile(root, "subagent", rc.subagent, func(model string) bool { return allowedModel(rc.dir, model) })
 }
 
-// subagentModel says whether a subagent in the recording in dir may run on
-// model: on Haiku, or on Sonnet in subagentOnSonnet alone.
-func subagentModel(dir, model string) bool {
+// allowedModel says whether the recording in dir may name model for a
+// subagent's work: Haiku, or Sonnet in subagentOnSonnet alone. A call itself
+// runs on Haiku.
+func allowedModel(dir, model string) bool {
 	return haiku(model) || dir == subagentOnSonnet && sonnet(model)
 }
 
@@ -160,7 +161,7 @@ func (rc recordedCase) checkProfile(root, what string, name agent.Role, allowed 
 		return err
 	}
 	if pinned != "" && pinned != "inherit" && !allowed(pinned) {
-		return fmt.Errorf("%s's %s %s runs on %q, as %s pins it: recordings run on Haiku only, but for %s's subagent, on Sonnet",
+		return fmt.Errorf("%s's %s %s runs on %q, as %s pins it: recordings run on Haiku; only %s's subagent may run on Sonnet",
 			rc.dir, what, name, pinned, profile, subagentOnSonnet)
 	}
 	return nil
@@ -198,13 +199,16 @@ func pinnedModel(profile string) (string, error) {
 func TestCheckRefusesAProfileThatPinsAnotherModel(t *testing.T) {
 	root := t.TempDir()
 	os.Mkdir(filepath.Join(root, "agents"), 0o755)
+	// The observer's profile pins Sonnet, as the shipped one does; the
+	// implementer's inherits the case's model; opus-pinned is made up to pin
+	// a model that's never allowed.
 	for name, model := range map[string]string{"casual-observer": "sonnet", "implementer": "inherit", "opus-pinned": "opus"} {
 		profile := "---\nname: " + name + "\nmodel: " + model + "\n---\n"
 		if err := os.WriteFile(filepath.Join(root, "agents", name+".md"), []byte(profile), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	const only = `: recordings run on Haiku only, but for testdata/subagent's subagent, on Sonnet`
+	const only = `: recordings run on Haiku; only testdata/subagent's subagent may run on Sonnet`
 	for _, tc := range []struct {
 		name string
 		rc   recordedCase
