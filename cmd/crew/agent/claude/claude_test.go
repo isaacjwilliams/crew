@@ -158,12 +158,35 @@ func TestACallTakesNoMessageOnceItsInputIsClosed(t *testing.T) {
 	}
 }
 
-// Only an interrupted call's exit 1 is of its own accord: without an
-// interrupt, Wait passes it on.
-func TestWaitReportsAnExitOf1WithNoInterrupt(t *testing.T) {
-	exit1 := exitStatus(1)
-	if err := start(t, &keeper{}, func() error { return exit1 }).Wait(); err != exit1 {
-		t.Errorf("got %v, want %v", err, exit1)
+// Claude Code exits 1 once an interrupted call's input closes, so Wait takes
+// that exit as the call's own. Any other exit it passes on.
+func TestWaitTakesOnlyAnInterruptedCallsExit1AsItsOwn(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		interrupted bool
+		exit        exitStatus
+		own         bool
+	}{
+		{"exit 1 after an interrupt", true, 1, true},
+		{"exit 1 with no interrupt", false, 1, false},
+		{"exit 2 after an interrupt", true, 2, false},
+		{"ended by a signal after an interrupt", true, -1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := start(t, &keeper{}, func() error { return tc.exit })
+			if tc.interrupted {
+				if err := c.Interrupt(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := error(tc.exit)
+			if tc.own {
+				want = nil
+			}
+			if err := c.Wait(); err != want {
+				t.Errorf("got %v, want %v", err, want)
+			}
+		})
 	}
 }
 
