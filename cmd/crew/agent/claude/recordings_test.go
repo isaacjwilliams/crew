@@ -55,9 +55,14 @@ func readRecordings(dir string) ([]recording, error) {
 }
 
 // everyRecording is each recording in testdata, by its directory, whichever
-// case it records.
+// case it records. Under -record it skips t: a case's test may be about to
+// make or remake its recording, so the recordings are read on a run that
+// records nothing.
 func everyRecording(t *testing.T) map[string][]recording {
 	t.Helper()
+	if *record {
+		t.Skip("the recordings may be about to change: run without -record to check them")
+	}
 	dirs, err := filepath.Glob("testdata/*")
 	if err != nil || len(dirs) == 0 {
 		t.Fatalf("no recordings in testdata: %v", err)
@@ -69,6 +74,19 @@ func everyRecording(t *testing.T) map[string][]recording {
 		}
 	}
 	return all
+}
+
+func TestRecordLeavesEveryRecordingUnread(t *testing.T) {
+	defer func(was bool) { *record = was }(*record)
+	*record = true
+	read := false
+	t.Run("check", func(t *testing.T) {
+		everyRecording(t)
+		read = true
+	})
+	if read {
+		t.Error("read every recording under -record")
+	}
 }
 
 // lines is every line of a recorded call's output.
