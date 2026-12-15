@@ -143,6 +143,20 @@ func TestRecordMakesAMissingRecording(t *testing.T) {
 	}
 }
 
+func TestRecordRemakesAnOutOfDateRecording(t *testing.T) {
+	rc := aCase(t)
+	if err := rc.record(endsItsTurn(t)); err != nil {
+		t.Fatal(err)
+	}
+	rc.calls[0].prompt = "q"
+	if _, err := rc.current(t, true, endsItsTurn(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rc.current(t, false, notStarted(t)); err != nil {
+		t.Errorf("not recorded again: %v", err)
+	}
+}
+
 func TestRecordLeavesACurrentRecordingAlone(t *testing.T) {
 	rc := aCase(t)
 	if err := rc.record(endsItsTurn(t)); err != nil {
