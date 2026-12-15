@@ -1,4 +1,4 @@
-package main
+package claude_test
 
 import (
 	"bufio"
@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -15,9 +16,10 @@ import (
 )
 
 // A recordedCase is calls of real Claude Code that a recording holds, in one
-// session.
+// session. Each is declared in the test that checks what its recording shows,
+// which gets the recording with recorded.
 type recordedCase struct {
-	name  string
+	dir   string // where its recording is, from this package's directory
 	role  agent.Role
 	model string // Haiku: check refuses any other
 	calls []callCase
@@ -72,32 +74,6 @@ const task = "This message tests how Claude Code runs, and isn't a task: there's
 // schema is the result each call's turns return.
 const schema = `{"type":"object","properties":{"reply":{"type":"string"}},"required":["reply"],"additionalProperties":false}`
 
-var cases = []recordedCase{
-	{name: "new-session", role: agent.Implementer, model: "haiku", calls: []callCase{{
-		prompt: task + `Return the reply "ready".`,
-	}}},
-	{name: "resume", role: agent.Implementer, model: "haiku", calls: []callCase{{
-		prompt: task + `Remember the word "lantern", and return the reply "noted".`,
-	}, {
-		resume: true,
-		prompt: task + "Return as the reply the word I asked you to remember.",
-	}}},
-	{name: "message-idle", role: agent.Implementer, model: "haiku", calls: []callCase{{
-		prompt: task + `Return the reply "first".`,
-		steps:  []step{{when: turnEnds, do: send(task + `Return the reply "second".`)}},
-	}}},
-	{name: "message-during-tool", role: agent.Implementer, model: "haiku", calls: []callCase{{
-		prompt: task + "Run this command with Bash, in the foreground: timeout 20 tail -f wait.log\n" +
-			`Once it has ended, return the reply "done".`,
-		steps: []step{{when: commandRuns, do: send(`When you return your reply, make it "done, and heard you" instead.`)}},
-	}}},
-	{name: "interrupt", role: agent.Implementer, model: "haiku", calls: []callCase{{
-		prompt: task + "Run this command with Bash, in the foreground: timeout 120 tail -f wait.log\n" +
-			`Once it has ended, return the reply "done".`,
-		steps: []step{{when: commandRuns, do: interrupt}},
-	}}},
-}
-
 // flags go on every recorded call. They keep this machine's Claude Code setup
 // out of the recordings: only the scratch directory's settings and agents
 // load, so none of the user's CLAUDE.md, plugins, skills, agents or hooks, and
@@ -127,7 +103,7 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 // own, or one its role's profile, in root's agents/, pins.
 func (rc recordedCase) check(root string) error {
 	if !haiku(rc.model) {
-		return fmt.Errorf("%s runs on %q: recordings run on Haiku only", rc.name, rc.model)
+		return fmt.Errorf("%s runs on %q: recordings run on Haiku only", rc.dir, rc.model)
 	}
 	profile := filepath.Join(root, "agents", string(rc.role)+".md")
 	pinned, err := pinnedModel(profile)
@@ -136,7 +112,7 @@ func (rc recordedCase) check(root string) error {
 	}
 	if pinned != "" && pinned != "inherit" && !haiku(pinned) {
 		return fmt.Errorf("%s's role %s runs on %q, as %s pins it: recordings run on Haiku only",
-			rc.name, rc.role, pinned, filepath.Join("agents", string(rc.role)+".md"))
+			rc.dir, rc.role, pinned, filepath.Join("agents", string(rc.role)+".md"))
 	}
 	return nil
 }
@@ -160,4 +136,40 @@ func pinnedModel(profile string) (string, error) {
 		}
 	}
 	return "", s.Err()
+}
+
+// A Haiku case still runs on another model when its role's profile pins one.
+func TestCheckRefusesARoleWhoseProfilePinsAnotherModel(t *testing.T) {
+	root := t.TempDir()
+	os.Mkdir(filepath.Join(root, "agents"), 0o755)
+	profile := "---\nname: casual-observer\nmodel: sonnet\n---\n"
+	if err := os.WriteFile(filepath.Join(root, "agents", "casual-observer.md"), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc := recordedCase{dir: "testdata/c", role: agent.Observer, model: "haiku"}
+	want := `testdata/c's role casual-observer runs on "sonnet", as agents/casual-observer.md pins it: recordings run on Haiku only`
+	if err := rc.check(root); err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+}
+
+// A step waits for the line that shows its moment: a command's task_started,
+// not the assistant's tool_use before it, and a result that ends a turn, not
+// an empty one.
+func TestATriggerShowsOnlyTheLineOfItsMoment(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		when  trigger
+		line  claude.Line
+		shows bool
+	}{
+		{"a command starting", commandRuns, claude.Line{Type: "system", Subtype: "task_started"}, true},
+		{"the assistant asking for the command", commandRuns, claude.Line{Type: "assistant"}, false},
+		{"a result that ends a turn", turnEnds, claude.Line{Type: "result", TerminalReason: "completed"}, true},
+		{"an empty result", turnEnds, claude.Line{Type: "result"}, false},
+	} {
+		if got := tc.when.shows(tc.line); got != tc.shows {
+			t.Errorf("%s: shows %v, want %v", tc.name, got, tc.shows)
+		}
+	}
 }
