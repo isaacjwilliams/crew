@@ -31,7 +31,7 @@ type (
 	Evidence struct {
 		Criterion int    `json:"criterion"` // its number, from 1
 		Commit    string `json:"commit"`    // the commit its check ran on, in full
-		Held      bool   `json:"held"`      // its check held; true for a user check that a user_check record allows (Ran false)
+		Held      bool   `json:"held"`      // its check held, or it's a user check that a user_check record allows
 		Ran       bool   `json:"ran"`       // false only for a user check
 		Shows     string `json:"shows"`     // what ran and what it showed; or why it can't run, and what to try
 	}

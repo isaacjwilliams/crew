@@ -49,30 +49,32 @@ type BaseChecked interface {
 	baseChecked()
 }
 
-// once is embedded in every step a task can still leave: what can happen to a
-// task wherever it is.
-type once struct{}
+// ongoing is embedded in every step but the two that end a task, Delivered
+// and Abandoned. It gives each the move a task can make wherever it is:
+// Abandon.
+type ongoing struct{}
 
-// withPR is embedded in every step after the PR is open: only those can merge.
-type withPR struct{ once }
+// withPR is embedded in every step after the PR is open, and gives each
+// Merged: only those can merge.
+type withPR struct{ ongoing }
 
 // The first run.
 type (
-	Implementing   struct{ once }
-	Exhaling       struct{ once }
-	CheckingSize   struct{ once }
-	ProposingSplit struct{ once }
+	Implementing   struct{ ongoing }
+	Exhaling       struct{ ongoing }
+	CheckingSize   struct{ ongoing }
+	ProposingSplit struct{ ongoing }
 	SizeQuestion   struct {
-		once
+		ongoing
 		Plan SplitPlan `json:"plan"`
 	}
-	Observing          struct{ once }
-	AddressingObserver struct{ once }
-	SecurityReviewing  struct{ once }
-	AddressingSecurity struct{ once }
-	GatheringEvidence  struct{ once }
-	FixingEvidence     struct{ once } // after a failed gate; a PR may be open
-	OpeningPR          struct{ once }
+	Observing          struct{ ongoing }
+	AddressingObserver struct{ ongoing }
+	SecurityReviewing  struct{ ongoing }
+	AddressingSecurity struct{ ongoing }
+	GatheringEvidence  struct{ ongoing }
+	FixingEvidence     struct{ ongoing } // after a failed gate; a PR may be open
+	OpeningPR          struct{ ongoing }
 )
 
 // From the PR on.
@@ -108,27 +110,27 @@ type (
 	// Resolving settles a conflict in a call, then goes back to the step that
 	// found it.
 	Resolving struct {
-		once
+		ongoing
 		Then BaseChecked
 	}
 	// Blocked waits on an answer to a question asked from a step, by its call or
 	// by crew at a retry limit, then resumes that step with the answer in its
 	// prompt.
 	Blocked struct {
-		once
+		ongoing
 		Question string // the question record's ID
 		Then     Caller
 	}
 	// SplitChosen waits on the lead to open the pieces and abandon this task.
-	SplitChosen struct{ once }
+	SplitChosen struct{ ongoing }
 	// Stopped holds a task the user stopped, until they release it. Nothing
 	// restarts it on its own.
 	Stopped struct {
-		once
+		ongoing
 		Then Caller
 	}
 	// Trying is a spike's one call.
-	Trying    struct{ once }
+	Trying    struct{ ongoing }
 	Delivered struct{} // merged, or a spike concluded
 	Abandoned struct{}
 )

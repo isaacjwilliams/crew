@@ -1,17 +1,20 @@
 package worker
 
 // Each move returns the one step it enters. Where a result can lead two ways
-// there are two moves, and the driver picks one from the result and the
-// records. A move out of a step that makes a call takes the call's result, and
-// is made only on a result that passes crew's checks for that step: a comment
-// says what else picks it.
+// there are two moves, and the driver, not this package, picks one from the
+// result and the records: the comment beside a move says when it's made. A
+// move out of a step that makes a call takes the call's result, and is made
+// only on a result that passes crew's checks for that step
+// (plans/worker-state-machine.md, "The steps"). An argument the step it
+// enters doesn't keep is for the driver: a refusal's why goes on the stepped
+// record, and an answer or a note into the next call's prompt.
 //
 // Two outside moves enter the machine from ready, when crew dispatch's checks
 // pass: dispatch starts Implementing, or Trying for a spike, each in a new
 // worker session.
 
 // Abandon: the lead abandons the task.
-func (once) Abandon() Abandoned { return Abandoned{} }
+func (ongoing) Abandon() Abandoned { return Abandoned{} }
 
 // Merged: GitHub says the PR merged.
 func (withPR) Merged() Delivered { return Delivered{} }
@@ -44,18 +47,20 @@ func (AddressingSecurity) Addressed(Addressed) GatheringEvidence { return Gather
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none.
 func (GatheringEvidence) AllHeld(Gathered) OpeningPR { return OpeningPR{} }
 
-// Every check held, and there's a PR already, or pr_mode is none.
+// Every check held, and there's no PR to open: there's one already, or
+// pr_mode is none.
 func (GatheringEvidence) AllHeldNoPR(Gathered) HandingOver { return HandingOver{} }
 
 // Some criterion's check didn't hold.
 func (GatheringEvidence) SomeFailed(Gathered) FixingEvidence { return FixingEvidence{} }
 
-// The fix moved nothing, and the return says what was done instead; or it
-// moved the head and the review budget is spent.
+// The fix goes to no review: it moved nothing, and the return says what was
+// done instead, or it moved the head with the pass's reviews spent.
 func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{} }
 
-// The fix moved the head and the review budget has room, even after a pass
-// ended clean. The budget goes on being counted from the pass's start.
+// The fix moved the head, and the pass has reviews left, even if it ended
+// clean: the budget is counted from the pass's start, so a fix after a clean
+// pass costs one review more.
 func (FixingEvidence) FixedForReview(_ Fixed, review int) Reviewing { return Reviewing{Review: review} }
 
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} } // AUTO_REVIEWS is above 0: a pass starts
