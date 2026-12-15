@@ -50,7 +50,7 @@ var Contract = []Check{
 	check("reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
 	check("a call's events can be read before its turn ends", checkBeforeTurnEnds),
 	check("a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
-	check("a resume of a session the agent doesn't have ends its turn with ErrNoSession", checkNoSession),
+	check("a resume of a session the agent doesn't have ends its turn with ErrCannotResume", checkNoSession),
 }
 
 // Contract: agent/A1
@@ -423,8 +423,8 @@ func checkNoSession(ctx context.Context, newAgent func() Agent, dir string) erro
 	if err != nil {
 		return err
 	}
-	if !errors.Is(ret.Err, ErrNoSession) {
-		return fmt.Errorf("a resume of a session the agent doesn't have ended its turn with %v, not ErrNoSession", ret.Err)
+	if !errors.Is(ret.Err, ErrCannotResume) {
+		return fmt.Errorf("a resume of a session the agent doesn't have ended its turn with %v, not ErrCannotResume", ret.Err)
 	}
 	if err := r.call.CloseInput(); err != nil {
 		return fmt.Errorf("closing its input: %w", err)

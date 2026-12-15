@@ -164,8 +164,8 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 		"a reader that didn't start a call reads the same events as the one that did": {
 			"another reader": func() agent.Agent { return &forgetful{Fake: agenttest.New(), started: map[string]bool{}} },
 		},
-		"a resume of a session the agent doesn't have ends its turn with ErrNoSession": {
-			"ErrNoSession": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+		"a resume of a session the agent doesn't have ends its turn with ErrCannotResume": {
+			"ErrCannotResume": breaking(broken{start: func(spec agent.Spec) agent.Spec {
 				spec.Resume = false // a session of that ID, started fresh
 				return spec
 			}}),

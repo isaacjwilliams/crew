@@ -62,7 +62,7 @@ func Returns(result string) Outcome { return Outcome{step{kind: returnStep, arg:
 // EndsWith ends the turn with err: agent.ErrInterrupted, agent.ErrNoResult,
 // an agent.UsageLimit, or an agent.Failed, which any other error is read back
 // as. A turn it ends has run, so it's no way to end one with
-// agent.ErrNoSession: a resume of a session the Fake doesn't have is.
+// agent.ErrCannotResume: a resume of a session the Fake doesn't have is.
 func EndsWith(err error) Outcome { return Outcome{step{kind: endStep, err: err}} }
 
 // Exits makes the call exit without ending its turn, as an agent that crashes
@@ -119,10 +119,10 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 }
 
 // refuse ends a call that resumes a session the Fake doesn't have, as Claude
-// Code's refusal does: its one turn ends at once with agent.ErrNoSession,
+// Code's refusal does: its one turn ends at once with agent.ErrCannotResume,
 // having run nothing, and it exits failed.
 func (c *call) refuse() {
-	c.write(agent.TurnEnded{Return: agent.Return{Session: c.spec.Session, Err: agent.ErrNoSession}})
+	c.write(agent.TurnEnded{Return: agent.Return{Session: c.spec.Session, Err: agent.ErrCannotResume}})
 	// As in run, an output that couldn't be written is the call's error.
 	c.err = cmp.Or(c.writeErr, fmt.Errorf("there's no session %s to resume", c.spec.Session))
 	c.out.Close()

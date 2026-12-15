@@ -284,7 +284,7 @@ func sameReturn(e agent.Event, want agent.TurnEnded) bool {
 // Contract's A13 holds it to how a refused resume ends; this is what the Fake
 // says of it besides: its exit names the session, and its turn's end does
 // too, with no turns run.
-func TestAResumeOfASessionItDoesntHaveHasNoSession(t *testing.T) {
+func TestAFakeCantResumeASessionItDoesntHave(t *testing.T) {
 	f := agenttest.New()
 	f.Then(agenttest.Returns(`{"answer":"yes"}`))
 	dir := t.TempDir()

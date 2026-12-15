@@ -27,7 +27,7 @@ func TestATurnInterruptedWhileStreamingReturnsInterrupted(t *testing.T) {
 	}
 }
 
-// A result line that ran no turn ends the turn with ErrNoSession only for
+// A result line that ran no turn ends the turn with ErrCannotResume only for
 // Claude Code's refusal of a session it can't find. Any other reason in its
 // errors is a plain failure, with that reason. No recording shows one: the
 // line is the refusal's, with another reason.

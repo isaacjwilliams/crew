@@ -462,11 +462,11 @@ func TestAPromptAHookBlocksFailsWithTheHooksMessage(t *testing.T) {
 
 // Claude Code refuses to resume a session it can't find: it says why on
 // stderr and in a result line that ran no turn, and exits 1.
-func TestAResumeOfASessionClaudeCodeCantFindHasNoSession(t *testing.T) {
+func TestClaudeCodeCantResumeASessionItCantFind(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/resume-unknown", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		resume: true, refused: true, prompt: task + `Return the reply "resumed".`,
 	}}})[0]
-	want := []agent.Event{agent.TurnEnded{Return: agent.Return{Session: r.Session, Usage: agent.Usage{Models: map[string]agent.Spend{}}, Err: agent.ErrNoSession}}}
+	want := []agent.Event{agent.TurnEnded{Return: agent.Return{Session: r.Session, Usage: agent.Usage{Models: map[string]agent.Spend{}}, Err: agent.ErrCannotResume}}}
 	if got := r.events(t); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}

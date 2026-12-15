@@ -18,7 +18,7 @@ type Agent interface {
 	// Start starts a call and sends it spec.Prompt. The call runs on after
 	// whatever started it has gone: only its input closing, or its group
 	// ending, ends it. A resume of a session the agent doesn't have starts a
-	// call all the same: its turn ends with ErrNoSession.
+	// call all the same: its turn ends with ErrCannotResume.
 	Start(spec Spec) (Call, error)
 	// Read decodes a call's output from offset on into events, and says where
 	// the next read starts. It reads only the file, so it works whoever
@@ -51,7 +51,7 @@ type Call interface {
 	CloseInput() error
 	// Wait waits for the call to exit. It returns an error when the call
 	// didn't exit of its own accord: it crashed, its group was ended, or it
-	// had no session to resume, which its turn's end says with ErrNoSession.
+	// had no session to resume, which its turn's end says with ErrCannotResume.
 	Wait() error
 }
 
@@ -125,7 +125,7 @@ type Return struct {
 	Session string
 	Turns   int
 	Usage   Usage
-	Err     error // nil, ErrInterrupted, ErrNoResult, ErrNoSession, a UsageLimit or a Failed
+	Err     error // nil, ErrInterrupted, ErrNoResult, ErrCannotResume, a UsageLimit or a Failed
 }
 
 // Usage is tokens, and what the agent says they cost, kept apart by the model
@@ -165,10 +165,11 @@ func (s Spend) Plus(o Spend) Spend {
 var (
 	ErrInterrupted = errors.New("the turn was interrupted")
 	ErrNoResult    = errors.New("the turn ended without a result that meets the schema")
-	// ErrNoSession: the call was to resume a session the agent doesn't
-	// have. It ends the call's only turn, which ran nothing, and the call
-	// exits failed.
-	ErrNoSession = errors.New("there's no such session to resume")
+	// ErrCannotResume: the agent can't resume the session the call was to
+	// resume, so resuming it again won't help: start a fresh session. An
+	// implementation returns it only when that holds. A refusal that a retry
+	// might get past is another kind.
+	ErrCannotResume = errors.New("the agent can't resume that session")
 )
 
 // UsageLimit: the account behind the agent reached a limit. No call can start
