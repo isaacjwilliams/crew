@@ -97,11 +97,9 @@ func differs(recorded, now sent) string {
 	if was, is := args(recorded), args(now); !slices.Equal(is, was) {
 		return fmt.Sprintf("command line\n     now: %q\nrecorded: %q", is, was)
 	}
-	stdin := func(r sent) string {
-		return strings.TrimSuffix(ids.ReplaceAllString(string(r.stdin), `"$1":"<id>"`), "\n")
-	}
+	stdin := func(r sent) string { return ids.ReplaceAllString(string(r.stdin), `"$1":"<id>"`) }
 	if was, is := stdin(recorded), stdin(now); is != was {
-		return fmt.Sprintf("stdin\n     now: %s\nrecorded: %s", is, was)
+		return fmt.Sprintf("stdin\n     now: %s\nrecorded: %s", strings.TrimSuffix(is, "\n"), strings.TrimSuffix(was, "\n"))
 	}
 	return ""
 }
@@ -125,10 +123,15 @@ func TestDiffersSeesAChangeToAnyArgument(t *testing.T) {
 }
 
 // What differs sets aside hides no other change to stdin: a change to any of
-// its lines is seen.
+// its lines is seen, and so is a dropped final newline.
 func TestDiffersSeesAChangeToAnyStdinLine(t *testing.T) {
 	for dir, recorded := range everyRecording(t) {
 		for i, r := range recorded {
+			unended := r.sent
+			unended.stdin = bytes.TrimSuffix(r.stdin, []byte("\n"))
+			if differs(r.sent, unended) == "" {
+				t.Errorf("%s call %d: a dropped final newline went unseen", dir, i+1)
+			}
 			lines := bytes.SplitAfter(r.stdin, []byte("\n"))
 			for j := range lines {
 				changed := r.sent
