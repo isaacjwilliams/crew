@@ -7,19 +7,20 @@ import (
 	"os"
 )
 
-// A Line is one line of a call's output, decoded only as far as crew reads it
-// so far: what the recordings' tests steer their calls by, and what they
-// check.
+// A Line is one line of a call's output, decoded as far as crew reads it.
 type Line struct {
 	Type      string `json:"type"`
 	Subtype   string `json:"subtype"`
 	SessionID string `json:"session_id"`
 	UUID      string `json:"uuid"`
-	IsReplay  bool   `json:"isReplay"` // a message from stdin, echoed
-	Model     string `json:"model"`    // on the init line, the model the call runs on
-	Message   *struct {
-		Model string `json:"model"`
-	} `json:"message"`
+	Model     string `json:"model"` // on the init line, the model the call runs on
+
+	// An assistant line is a message from an agent, and a user line one to
+	// it: a tool's result, or a message from stdin, echoed. A subagent's name
+	// the tool call that started it.
+	Message         *message `json:"message"`
+	ParentToolUseID string   `json:"parent_tool_use_id"`
+	IsReplay        bool     `json:"isReplay"` // a message from stdin, echoed
 
 	// A command_lifecycle line tells how a message sent with a UUID is taken
 	// in.
@@ -27,9 +28,13 @@ type Line struct {
 	State       string `json:"state"`
 
 	// A task_started line says a command has started running, and a
-	// task_notification what became of it.
+	// task_notification what became of it. A background_tasks_changed line
+	// lists every task running in the background.
 	TaskID string `json:"task_id"`
 	Status string `json:"status"`
+	Tasks  []struct {
+		Description string `json:"description"`
+	} `json:"tasks"`
 
 	// A control_response answers a control request.
 	Response *struct {
@@ -38,9 +43,46 @@ type Line struct {
 	} `json:"response"`
 
 	// A result line ends a turn.
-	TerminalReason   string                     `json:"terminal_reason"`
-	StructuredOutput json.RawMessage            `json:"structured_output"`
-	ModelUsage       map[string]json.RawMessage `json:"modelUsage"`
+	NumTurns         int             `json:"num_turns"`
+	TerminalReason   string          `json:"terminal_reason"`
+	StructuredOutput json.RawMessage `json:"structured_output"`
+	Result           string          `json:"result"` // the agent's last words, or what stopped it
+	Errors           []string        `json:"errors"`
+	Usage            struct {
+		Iterations []struct {
+			Input      int `json:"input_tokens"`
+			CacheWrite int `json:"cache_creation_input_tokens"`
+			CacheRead  int `json:"cache_read_input_tokens"`
+		} `json:"iterations"` // a request each, the last last
+	} `json:"usage"` // the last turn's main thread
+	ModelUsage map[string]modelUsage `json:"modelUsage"` // the session's so far, by model
+}
+
+type message struct {
+	Model   string          `json:"model"`
+	Content json.RawMessage `json:"content"` // blocks, or a string
+}
+
+// A block is a piece of a message: text, a tool call or a tool's result.
+type block struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"` // a tool call's
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"` // the call a tool's result answers
+	Content   json.RawMessage `json:"content"`     // a tool's result: blocks, or a string
+	IsError   bool            `json:"is_error"`
+}
+
+// modelUsage is one model's spend, with agent.Spend's fields under Claude
+// Code's names.
+type modelUsage struct {
+	Input      int     `json:"inputTokens"`
+	CacheWrite int     `json:"cacheCreationInputTokens"`
+	CacheRead  int     `json:"cacheReadInputTokens"`
+	Output     int     `json:"outputTokens"`
+	Dollars    float64 `json:"costUSD"`
 }
 
 // ReadLines decodes the whole lines of output from offset on, and returns the
