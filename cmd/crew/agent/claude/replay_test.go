@@ -20,7 +20,7 @@ import (
 // and, once crew closes its stdin, exits with the recorded call's exit status.
 // With the output written before run returns, steer finds each of its steps'
 // triggers already there. A refused call has exited already, as a refusal
-// can beat the prompt: its stdin takes nothing.
+// can beat the prompt.
 type replayer struct {
 	output  string // the path of the recorded call's output
 	exit    int
@@ -35,10 +35,10 @@ func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 	if _, err := cmd.Stdout.Write(output); err != nil {
 		return nil, nil, err
 	}
-	stdin := closer{make(chan struct{})}
 	if r.refused {
-		stdin.Close()
+		return exited{}, func() error { return claude.ExitStatus(r.exit) }, nil
 	}
+	stdin := closer{make(chan struct{})}
 	return stdin, func() error {
 		<-stdin.closed
 		if r.exit != 0 {
@@ -48,28 +48,19 @@ func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 	}, nil
 }
 
-// closer is a replayer's stdin: it takes what crew writes, and tells when it
-// closes. Once it's closed, as a pipe whose reader has exited, it takes
-// nothing, and closing it again does nothing.
+// closer is a replayer's stdin: it takes what crew writes, and tells when crew
+// closes it.
 type closer struct{ closed chan struct{} }
 
-func (c closer) Write(b []byte) (int, error) {
-	select {
-	case <-c.closed:
-		return 0, syscall.EPIPE
-	default:
-		return len(b), nil
-	}
-}
+func (closer) Write(b []byte) (int, error) { return len(b), nil }
+func (c closer) Close() error              { close(c.closed); return nil }
 
-func (c closer) Close() error {
-	select {
-	case <-c.closed:
-	default:
-		close(c.closed)
-	}
-	return nil
-}
+// exited is the stdin of a claude that has exited already: as a pipe whose
+// reader has gone, it takes nothing, and closes.
+type exited struct{}
+
+func (exited) Write([]byte) (int, error) { return 0, syscall.EPIPE }
+func (exited) Close() error              { return nil }
 
 // stale says why rc's recording isn't current: it's missing, or what crew
 // sends one of rc's calls today isn't what the recording holds. It replays rc's

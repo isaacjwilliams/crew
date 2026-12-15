@@ -93,15 +93,17 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, ok := f.sessions[spec.Session]
-	switch {
-	case spec.Resume && !ok:
-		return refuse(spec)
-	case !spec.Resume && ok:
+	if !spec.Resume && ok {
 		return nil, fmt.Errorf("there's a session %s already", spec.Session)
 	}
 	out, err := os.Create(spec.Output)
 	if err != nil {
 		return nil, err
+	}
+	c := &call{f: f, spec: spec, out: out, happenings: make(chan any), exited: make(chan struct{})}
+	if spec.Resume && !ok {
+		c.refuse()
+		return c, nil
 	}
 	if !ok {
 		s = &session{}
@@ -110,25 +112,19 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	if len(f.next) > 0 {
 		steps, f.next = []step{f.next[0].step}, f.next[1:]
 	}
-	c := &call{f: f, spec: spec, session: s, out: out, happenings: make(chan any), exited: make(chan struct{})}
+	c.session = s
 	go c.run(steps, len(spec.Prompt))
 	return c, nil
 }
 
-// refuse starts a call that resumes a session the Fake doesn't have. As
-// Claude Code's does, it ends its one turn at once with agent.ErrNoSession,
-// having run nothing, and exits failed.
-func refuse(spec agent.Spec) (agent.Call, error) {
-	out, err := os.Create(spec.Output)
-	if err != nil {
-		return nil, err
-	}
-	c := &call{spec: spec, out: out, happenings: make(chan any), exited: make(chan struct{})}
-	c.write(agent.TurnEnded{Return: agent.Return{Session: spec.Session, Err: agent.ErrNoSession}})
-	c.err = cmp.Or(c.writeErr, fmt.Errorf("there's no session %s to resume", spec.Session))
-	out.Close()
+// refuse ends a call that resumes a session the Fake doesn't have, as Claude
+// Code's refusal does: its one turn ends at once with agent.ErrNoSession,
+// having run nothing, and it exits failed.
+func (c *call) refuse() {
+	c.write(agent.TurnEnded{Return: agent.Return{Session: c.spec.Session, Err: agent.ErrNoSession}})
+	c.err = cmp.Or(c.writeErr, fmt.Errorf("there's no session %s to resume", c.spec.Session))
+	c.out.Close()
 	close(c.exited)
-	return c, nil
 }
 
 // A call is one Start's call. Its goroutine, run, is the agent: it alone takes
@@ -208,8 +204,6 @@ func (c *call) Send(text string) (string, error) {
 
 func (c *call) Interrupt() error { return c.tell(interrupt{}) }
 
-// CloseInput closes the input of a call that has exited too, as closing a
-// pipe whose reader has gone does.
 func (c *call) CloseInput() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

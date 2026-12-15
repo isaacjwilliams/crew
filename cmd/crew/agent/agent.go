@@ -46,7 +46,7 @@ type Call interface {
 	Interrupt() error
 	// CloseInput says no more messages come. The call finishes the turn it's
 	// in, or stops it and says so, then exits once its background work is
-	// done.
+	// done. Closing the input of a call that has exited does nothing.
 	CloseInput() error
 	// Wait waits for the call to exit. It returns an error when the call
 	// didn't exit of its own accord: it crashed, its group was ended, or it
