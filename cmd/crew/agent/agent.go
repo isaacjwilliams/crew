@@ -49,7 +49,8 @@ type Call interface {
 	// done.
 	CloseInput() error
 	// Wait waits for the call to exit. It returns an error when the call
-	// didn't exit of its own accord: it crashed, or its group was ended.
+	// didn't exit of its own accord: it crashed, its group was ended, or it
+	// had no session to resume (ErrNoSession).
 	Wait() error
 }
 
@@ -123,7 +124,7 @@ type Return struct {
 	Session string
 	Turns   int
 	Usage   Usage
-	Err     error // nil, ErrInterrupted, ErrNoResult, a UsageLimit or a Failed
+	Err     error // nil, ErrInterrupted, ErrNoResult, ErrNoSession, a UsageLimit or a Failed
 }
 
 // Usage is tokens, and what the agent says they cost, kept apart by the model
@@ -163,6 +164,10 @@ func (s Spend) Plus(o Spend) Spend {
 var (
 	ErrInterrupted = errors.New("the turn was interrupted")
 	ErrNoResult    = errors.New("the turn ended without a result that meets the schema")
+	// ErrNoSession: the call was to resume a session the agent doesn't
+	// have. It ends the call's only turn, which ran nothing, and the call
+	// exits failed.
+	ErrNoSession = errors.New("there's no such session to resume")
 )
 
 // UsageLimit: the account behind the agent reached a limit. No call can start
