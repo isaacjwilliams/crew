@@ -334,10 +334,11 @@ crew leans on tools it doesn't control. Each entry below is something crew assum
 
 ### Claude Code: a call through the agent interface
 
-What `agent/claude` assumes of `claude -p` to start a call. The recordings in `cmd/crew/agent/claude/record/testdata` show each, and remaking them checks them again.
+What `agent/claude` assumes of `claude -p` to start a call. The recordings in `cmd/crew/agent/claude/record/testdata` show the stream-json input, the sessions, the structured result, the setting sources and the replayed prompt. None of them runs background work or a subagent, or ends in an empty result, so those parts are still unrecorded.
 
 - With `--input-format stream-json --output-format stream-json --verbose`, a call takes its messages on stdin, a JSON line each (`{"type":"user","message":{"role":"user","content":…}}`), and starts on the first, with no `initialize` request. It stays up while stdin is open, and exits once it closes and background work is done, or once `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` has passed.
 - `--session-id` starts a new session under the ID crew chose, and `--resume` carries on the session it names. The lines of the call's output name it in `session_id`.
+- `--replay-user-messages` echoes each message from stdin to stdout as a `user` line marked `"isReplay":true`, and `--forward-subagent-text` passes on a subagent's text and thinking as lines of their own. Every call passes both for the code that will read its output, so a Claude Code without them would fail every call.
 - A `--json-schema` turn returns by calling a `StructuredOutput` tool. The turn's `result` line holds `structured_output` and a `terminal_reason`, which an empty result, with no turns, lacks.
 - `--setting-sources project` with `--strict-mcp-config` loads none of the user's settings, CLAUDE.md, plugins, skills, agents or MCP servers, only the project's, and `autoMemoryEnabled` false in `--settings` keeps the memory directory, under the user's home, out of the `init` line. The output still tells of the account and the machine: `rate_limit_event` lines report the account's usage, each `result` line's `credential_expires_at` says when its login expires, and each `init` line's `messaging_socket_path` is under `/run/user/<uid>`. The recording command takes these out, and refuses to write a recording that still names one.
 
