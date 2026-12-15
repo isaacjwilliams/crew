@@ -1,0 +1,186 @@
+package worker
+
+import (
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A move's row: the step it leaves, the move, and the step it enters. got is
+// the move made on from.
+type move struct {
+	from Step
+	move string
+	got  Step
+	want Step
+}
+
+// moves is a row for every move in the machine. TestEveryMoveHasARow holds it
+// to the package's methods.
+var moves = []move{
+	// A move every step embeds is made from one of them.
+	{Implementing{}, "Abandon", Implementing{}.Abandon(), Abandoned{}},
+	{WithUser{}, "Merged", WithUser{}.Merged(), Delivered{}},
+
+	{Implementing{}, "Implemented", Implementing{}.Implemented(Implemented{}), Exhaling{}},
+	{Exhaling{}, "Exhaled", Exhaling{}.Exhaled(Exhaled{}), CheckingSize{}},
+	{Exhaling{}, "Skipped", Exhaling{}.Skipped(), CheckingSize{}},
+	{CheckingSize{}, "Under", CheckingSize{}.Under(), Observing{}},
+	{CheckingSize{}, "Over", CheckingSize{}.Over(), ProposingSplit{}},
+	{CheckingSize{}, "Skipped", CheckingSize{}.Skipped(), Observing{}},
+	{ProposingSplit{}, "Proposed", ProposingSplit{}.Proposed(plan), SizeQuestion{Plan: plan}},
+	{SizeQuestion{Plan: plan}, "Split", SizeQuestion{Plan: plan}.Split(), SplitChosen{}},
+	{SizeQuestion{Plan: plan}, "ReviewAnyway", SizeQuestion{Plan: plan}.ReviewAnyway(), Observing{}},
+	{Observing{}, "Found", Observing{}.Found(Observed{}), AddressingObserver{}},
+	{Observing{}, "Nothing", Observing{}.Nothing(Observed{}), SecurityReviewing{}},
+	{Observing{}, "Skipped", Observing{}.Skipped(), SecurityReviewing{}},
+	{AddressingObserver{}, "Addressed", AddressingObserver{}.Addressed(Addressed{}), SecurityReviewing{}},
+	{SecurityReviewing{}, "Found", SecurityReviewing{}.Found(SecurityReviewed{}), AddressingSecurity{}},
+	{SecurityReviewing{}, "Nothing", SecurityReviewing{}.Nothing(SecurityReviewed{}), GatheringEvidence{}},
+	{SecurityReviewing{}, "Skipped", SecurityReviewing{}.Skipped(), GatheringEvidence{}},
+	{AddressingSecurity{}, "Addressed", AddressingSecurity{}.Addressed(Addressed{}), GatheringEvidence{}},
+	{GatheringEvidence{}, "AllHeld", GatheringEvidence{}.AllHeld(Gathered{}), OpeningPR{}},
+	{GatheringEvidence{}, "AllHeldNoPR", GatheringEvidence{}.AllHeldNoPR(Gathered{}), HandingOver{}},
+	{GatheringEvidence{}, "SomeFailed", GatheringEvidence{}.SomeFailed(Gathered{}), FixingEvidence{}},
+	{FixingEvidence{}, "Fixed", FixingEvidence{}.Fixed(Fixed{}), GatheringEvidence{}},
+	{FixingEvidence{}, "FixedForReview", FixingEvidence{}.FixedForReview(Fixed{}, 3), Reviewing{Review: 3}},
+	{OpeningPR{}, "Opened", OpeningPR{}.Opened(PRText{}), Reviewing{Review: 1}},
+	{OpeningPR{}, "NoReview", OpeningPR{}.NoReview(PRText{}), HandingOver{}},
+	{Reviewing{Review: 2}, "Found", Reviewing{Review: 2}.Found(Reviewed{}), AddressingReview{Review: 2}},
+	{Reviewing{Review: 2}, "Clean", Reviewing{Review: 2}.Clean(Reviewed{}), HandingOver{}},
+	{Reviewing{Review: 2}, "Incomplete", Reviewing{Review: 2}.Incomplete(Reviewed{}), HandingOver{}},
+	{AddressingReview{Review: 2}, "Clean", AddressingReview{Review: 2}.Clean(ReviewAddressed{}), HandingOver{}},
+	{AddressingReview{Review: 2}, "ReviewAgain", AddressingReview{Review: 2}.ReviewAgain(ReviewAddressed{}), Reviewing{Review: 3}},
+	{AddressingReview{Review: 2}, "OutOfBudget", AddressingReview{Review: 2}.OutOfBudget(ReviewAddressed{}), HandingOver{}},
+	{AddressingReview{Review: 2}, "Incomplete", AddressingReview{Review: 2}.Incomplete(ReviewAddressed{}), HandingOver{}},
+	{HandingOver{}, "HandedOver", HandingOver{}.HandedOver(), WithUser{}},
+	{HandingOver{}, "RefusedEvidence", HandingOver{}.RefusedEvidence("stale"), GatheringEvidence{}},
+	{HandingOver{}, "RefusedNoReview", HandingOver{}.RefusedNoReview("none"), Reviewing{Review: 1}},
+	{HandingOver{}, "RefusedSecurity", HandingOver{}.RefusedSecurity("high"), SecurityReviewing{}},
+	{WithUser{}, "Conflict", WithUser{}.Conflict(), MergingBase{}},
+	{WithUser{}, "CIRed", WithUser{}.CIRed(), FixingCI{}},
+	{WithUser{}, "Comments", WithUser{}.Comments(), Answering{}},
+	{WithUser{}, "ReviewAsked", WithUser{}.ReviewAsked(), Reviewing{Review: 1}},
+	{WithUser{}, "ParentMoved", WithUser{}.ParentMoved("abc123"), Restacking{Target: "abc123"}},
+	{WithUser{}, "BaseChanged", WithUser{}.BaseChanged("main"), Retargeting{Base: "main"}},
+	{MergingBase{}, "Clean", MergingBase{}.Clean(), HandingOver{}},
+	{MergingBase{}, "Conflicted", MergingBase{}.Conflicted(), Resolving{Then: GatheringEvidence{}}},
+	{FixingCI{}, "Explained", FixingCI{}.Explained(CIExplained{}), HandingOver{}},
+	{Answering{}, "Answered", Answering{}.Answered(Answered{}), HandingOver{}},
+	{Answering{}, "SplitChosen", Answering{}.SplitChosen(Answered{}), SplitChosen{}},
+	{Restacking{Target: "abc123"}, "Clean", Restacking{Target: "abc123"}.Clean(), HandingOver{}},
+	{Restacking{Target: "abc123"}, "Conflicted", Restacking{Target: "abc123"}.Conflicted(), ResolvingRestack{}},
+	{Retargeting{Base: "main"}, "Retargeted", Retargeting{Base: "main"}.Retargeted(), HandingOver{}},
+	{Resolving{Then: Reviewing{Review: 2}}, "Resolved", Resolving{Then: Reviewing{Review: 2}}.Resolved(Resolved{}), Reviewing{Review: 2}},
+	{ResolvingRestack{}, "Resolved", ResolvingRestack{}.Resolved(Resolved{}), HandingOver{}},
+	{Blocked{Question: "q1", Then: Answering{}}, "Answered", Blocked{Question: "q1", Then: Answering{}}.Answered("yes"), Answering{}},
+	{Stopped{Then: AddressingReview{Review: 2}}, "Released", Stopped{Then: AddressingReview{Review: 2}}.Released("go on"), AddressingReview{Review: 2}},
+	{Trying{}, "Concluded", Trying{}.Concluded(Concluded{}), Delivered{}},
+
+	// The moves any step of a kind can make.
+	{Exhaling{}, "Asked", Asked(Exhaling{}, "q1"), Blocked{Question: "q1", Then: Exhaling{}}},
+	{Reviewing{Review: 2}, "Conflicted", Conflicted(Reviewing{Review: 2}), Resolving{Then: Reviewing{Review: 2}}},
+	{FixingCI{}, "Stop", Stop(FixingCI{}), Stopped{Then: FixingCI{}}},
+}
+
+var plan = SplitPlan{Pieces: []Piece{{Title: "Types", Commits: []string{"abc123"}}}}
+
+func TestMoves(t *testing.T) {
+	for _, m := range moves {
+		if !reflect.DeepEqual(m.got, m.want) {
+			t.Errorf("%T.%s = %#v, want %#v", m.from, m.move, m.got, m.want)
+		}
+	}
+}
+
+// TestEveryMoveHasARow holds moves to the package's source: every method or
+// function that returns one step is a move, and has a row.
+func TestEveryMoveHasARow(t *testing.T) {
+	pkg := checkedPackage(t)
+	step := pkg.Scope().Lookup("Step").Type().Underlying().(*types.Interface)
+
+	// Each move by where it's declared: "Type.Move", or "Move" for a function.
+	declared := map[string]bool{}
+	isMove := func(f *types.Func) bool {
+		res := f.Signature().Results()
+		return res.Len() == 1 && types.AssignableTo(res.At(0).Type(), step)
+	}
+	for _, name := range pkg.Scope().Names() {
+		switch o := pkg.Scope().Lookup(name).(type) {
+		case *types.Func:
+			if isMove(o) {
+				declared[name] = true
+			}
+		case *types.TypeName:
+			for f := range o.Type().(*types.Named).Methods() {
+				if isMove(f) {
+					declared[name+"."+f.Name()] = true
+				}
+			}
+		}
+	}
+
+	covered := map[string]bool{}
+	for _, m := range moves {
+		key, ok := moveKey(pkg, m)
+		if !ok {
+			t.Errorf("a row has %T.%s, which isn't a move", m.from, m.move)
+		}
+		covered[key] = true
+	}
+	for key := range declared {
+		if !covered[key] {
+			t.Errorf("%s has no row in moves", key)
+		}
+	}
+}
+
+// moveKey is where m's move is declared: on m.from's type or a type it
+// embeds, or else as a function of the package.
+func moveKey(pkg *types.Package, m move) (string, bool) {
+	from := pkg.Scope().Lookup(reflect.TypeOf(m.from).Name())
+	if from == nil {
+		return "", false
+	}
+	if o, _, _ := types.LookupFieldOrMethod(from.Type(), false, pkg, m.move); o != nil {
+		f, ok := o.(*types.Func)
+		if !ok {
+			return "", false
+		}
+		return f.Signature().Recv().Type().(*types.Named).Obj().Name() + "." + m.move, true
+	}
+	_, ok := pkg.Scope().Lookup(m.move).(*types.Func)
+	return m.move, ok
+}
+
+// checkedPackage is this package as the type checker reads it from its
+// source, leaving out the tests.
+func checkedPackage(t *testing.T) *types.Package {
+	t.Helper()
+	fset := token.NewFileSet()
+	names, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []*ast.File
+	for _, name := range slices.DeleteFunc(names, func(n string) bool { return strings.HasSuffix(n, "_test.go") }) {
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, f)
+	}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	pkg, err := conf.Check("worker", fset, files, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pkg
+}
