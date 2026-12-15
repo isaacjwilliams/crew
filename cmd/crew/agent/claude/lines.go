@@ -8,8 +8,8 @@ import (
 )
 
 // A Line is one line of a call's output, decoded only as far as crew reads it
-// so far: what the recording command steers by, and what the recordings'
-// tests check.
+// so far: what the recordings' tests steer their calls by, and what they
+// check.
 type Line struct {
 	Type      string `json:"type"`
 	Subtype   string `json:"subtype"`
