@@ -150,9 +150,18 @@ func TestRunAgentKeepsTheSessionsOutputInItsLog(t *testing.T) {
 	if got, _ := os.ReadFile(logs[0]); string(got) != "tidied two files\n" {
 		t.Errorf("log = %q; want what the session printed", got)
 	}
-	run := f.fakes.claude.Prints
-	if len(run) != 1 || flagValue(run[0], "--agent") != "gardener" || run[0][len(run[0])-1] != "Tend the repo." {
-		t.Errorf("claude ran %q; want one gardener session given the prompt", run)
+	settings, err := readSettings(f.path("config/gardener-settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-p", "--add-dir", f.Home, "--agent", "gardener", "--permission-mode", "acceptEdits",
+		"--permission-prompts", "none", "--max-turns", p.Settings["GARDENER_MAX_TURNS"],
+		"--settings", f.sessionSettings(settings, p), "Tend the repo."}
+	if run := f.fakes.claude.Prints; len(run) != 1 || !slices.Equal(run[0], want) {
+		t.Errorf("claude ran %q; want one gardener session with %q", run, want)
+	}
+	if got := f.fakes.claude.PrintDirs[0]; got != f.repo {
+		t.Errorf("the gardener ran in %q, want %q", got, f.repo)
 	}
 
 	f.fakes.claude.PrintExit = 3
