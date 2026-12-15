@@ -103,8 +103,8 @@ type (
 // Steps that come both before the PR and after it. They have no Merged: the
 // driver sees a merge while a task is in one of them at run time.
 type (
-	// A refused hand-over sends a task back to one of these four with its PR
-	// open.
+	// A task comes back to these four with its PR open after a refused
+	// hand-over or a conflict with its base.
 	SecurityReviewing  struct{ ongoing }
 	AddressingSecurity struct{ ongoing }
 	GatheringEvidence  struct{ ongoing }
