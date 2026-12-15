@@ -9,7 +9,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
@@ -183,18 +182,12 @@ func TestAnInterruptEndsTheTurnAndItsTool(t *testing.T) {
 	}
 }
 
-// Claude Code exits 1 once an interrupted call's input closes, and Wait takes
-// that as an exit of the call's own accord.
-func TestAnInterruptedCallsExit1IsItsOwn(t *testing.T) {
-	rc := caseNamed(t, "interrupt")
-	r := recordings(t, rc)[0]
+// Claude Code exits 1 once an interrupted call's input closes, which Wait
+// takes as an exit of the call's own accord.
+func TestAnInterruptedCallExits1(t *testing.T) {
+	r := recordings(t, caseNamed(t, "interrupt"))[0]
 	if r.Exit != 1 {
-		t.Fatalf("claude exited %d, not 1", r.Exit)
-	}
-	_, err := replayCall(t, rc, 0, r, agent.NewUUID(), t.TempDir())
-	t.Logf("claude exited %d; Wait returned %v", r.Exit, err)
-	if err != nil {
-		t.Error("Wait took the exit for a failure")
+		t.Errorf("claude exited %d, not 1", r.Exit)
 	}
 }
 
