@@ -3,6 +3,7 @@ package agenttest_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -77,6 +78,7 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				return e
 			})}),
 			"the usage of every turn so far": breaking(broken{read: eachEvent(usageOfEachTurnAlone())}),
+			"each model's usage":             breaking(broken{read: eachEvent(usageUnderANewModelEachTurn())}),
 		},
 		"a call that can't meet its schema returns no result": {
 			"no result": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
@@ -95,6 +97,7 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				return spec
 			}}),
 			"the usage of the calls before": breaking(broken{read: eachEvent(usageOfEachTurnAlone())}),
+			"each model's usage":            breaking(broken{read: eachEvent(usageUnderANewModelEachTurn())}),
 		},
 		"a call's events show its text, its tool calls, a subagent's text, and background work starting and ending": {
 			"a subagent's text": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
@@ -178,9 +181,31 @@ func usageOfEachTurnAlone() func(agent.Event) agent.Event {
 		defer mu.Unlock()
 		total, last := ended.Return.Usage, before[ended.Return.Session]
 		before[ended.Return.Session] = total
-		ended.Return.Usage = agent.Usage{Input: total.Input - last.Input, CacheWrite: total.CacheWrite - last.CacheWrite,
-			CacheRead: total.CacheRead - last.CacheRead, Output: total.Output - last.Output, Context: total.Context,
-			Dollars: total.Dollars - last.Dollars}
+		alone := agent.Usage{Models: map[string]agent.Spend{}, Context: total.Context}
+		for model, t := range total.Models {
+			l := last.Models[model]
+			alone.Models[model] = agent.Spend{Input: t.Input - l.Input, CacheWrite: t.CacheWrite - l.CacheWrite,
+				CacheRead: t.CacheRead - l.CacheRead, Output: t.Output - l.Output, Dollars: t.Dollars - l.Dollars}
+		}
+		ended.Return.Usage = alone
+		return ended
+	}
+}
+
+// usageUnderANewModelEachTurn files all the usage a turn's end reports under a
+// model no earlier turn named, so its total is right but no model's is.
+func usageUnderANewModelEachTurn() func(agent.Event) agent.Event {
+	var mu sync.Mutex
+	turns := 0
+	return func(e agent.Event) agent.Event {
+		ended, ok := e.(agent.TurnEnded)
+		if !ok {
+			return e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		turns++
+		ended.Return.Usage.Models = map[string]agent.Spend{fmt.Sprint("model-", turns): ended.Return.Usage.Total()}
 		return ended
 	}
 }

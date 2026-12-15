@@ -126,17 +126,38 @@ type Return struct {
 	Err     error // nil, ErrInterrupted, ErrNoResult, a UsageLimit or a Failed
 }
 
-// Usage is tokens, and what the agent says they cost. A Return's are the
-// session's totals so far: every turn and subagent of this call, and of the
-// session's earlier calls that exited of their own accord. So a later Return's
-// are never less. Context is the last request's size, never a total.
+// Usage is tokens, and what the agent says they cost, kept apart by the model
+// that spent them, by the agent's name for it. A Return's are the session's
+// totals so far: every turn and subagent of this call, and of the session's
+// earlier calls that exited of their own accord. So a later Return's are never
+// less, for any model. Context is the last request's size, never a total.
 type Usage struct {
+	Models  map[string]Spend `json:"models"`
+	Context int              `json:"context"` // tokens the last request sent
+}
+
+// Spend is the tokens one model used, and what they cost.
+type Spend struct {
 	Input      int     `json:"input"`
 	CacheWrite int     `json:"cache_write"`
 	CacheRead  int     `json:"cache_read"`
 	Output     int     `json:"output"`
-	Context    int     `json:"context"` // tokens the last request sent
 	Dollars    float64 `json:"dollars"`
+}
+
+// Total is every model's spend together.
+func (u Usage) Total() Spend {
+	var t Spend
+	for _, s := range u.Models {
+		t = t.Plus(s)
+	}
+	return t
+}
+
+// Plus is s and o together.
+func (s Spend) Plus(o Spend) Spend {
+	return Spend{Input: s.Input + o.Input, CacheWrite: s.CacheWrite + o.CacheWrite, CacheRead: s.CacheRead + o.CacheRead,
+		Output: s.Output + o.Output, Dollars: s.Dollars + o.Dollars}
 }
 
 var (

@@ -73,7 +73,7 @@ func checkResult(ctx context.Context, newAgent func() Agent, dir string) error {
 	if first.Session != r.spec.Session {
 		return fmt.Errorf("the turn returned session %q, not %q, the one it was started with", first.Session, r.spec.Session)
 	}
-	if first.Turns < 1 || first.Usage.Output < 1 || first.Usage.Dollars <= 0 {
+	if spent := first.Usage.Total(); first.Turns < 1 || spent.Output < 1 || spent.Dollars <= 0 {
 		return fmt.Errorf("the turn returned no turns, no output tokens or no cost: %+v", first)
 	}
 	if _, err := r.call.Send(prompt("", returns(`{"answer":"again"}`))); err != nil {
@@ -86,8 +86,8 @@ func checkResult(ctx context.Context, newAgent func() Agent, dir string) error {
 	if err := wantAnswer(second, "again"); err != nil {
 		return err
 	}
-	if second.Usage.Output <= first.Usage.Output || second.Usage.Dollars <= first.Usage.Dollars {
-		return fmt.Errorf("the second turn's usage, %+v, isn't the total of both turns: the first turn's was %+v", second.Usage, first.Usage)
+	if err := countsAll(second.Usage, first.Usage); err != nil {
+		return fmt.Errorf("the second turn's usage isn't the total of both turns: %w", err)
 	}
 	return r.finish(ctx)
 }
@@ -135,8 +135,23 @@ func checkResume(ctx context.Context, newAgent func() Agent, dir string) error {
 	if err != nil {
 		return err
 	}
-	if resumed.Usage.Output < first.Usage.Output || resumed.Usage.Dollars <= first.Usage.Dollars {
-		return fmt.Errorf("the resumed call's usage, %+v, doesn't count the first call's, %+v", resumed.Usage, first.Usage)
+	if err := countsAll(resumed.Usage, first.Usage); err != nil {
+		return fmt.Errorf("the resumed call's usage doesn't count the first call's: %w", err)
+	}
+	return nil
+}
+
+// countsAll is nil when later's usage is earlier's and more: no model spent
+// less in it, and it cost more in all.
+func countsAll(later, earlier Usage) error {
+	for model, e := range earlier.Models {
+		if l := later.Models[model]; l.Input < e.Input || l.CacheWrite < e.CacheWrite || l.CacheRead < e.CacheRead ||
+			l.Output < e.Output || l.Dollars < e.Dollars {
+			return fmt.Errorf("%q spent %+v, less than its earlier %+v", model, l, e)
+		}
+	}
+	if l, e := later.Total().Dollars, earlier.Total().Dollars; l <= e {
+		return fmt.Errorf("it cost $%g in all, no more than the earlier $%g", l, e)
 	}
 	return nil
 }
