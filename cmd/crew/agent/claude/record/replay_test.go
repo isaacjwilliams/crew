@@ -16,7 +16,9 @@ import (
 )
 
 // replayer stands in for claude: it writes a recorded call's output at once,
-// and keeps the command line and stdin crew gives it.
+// and keeps the command line and stdin crew gives it. With the output written
+// before run returns, steer finds the turn already ended, and the call has
+// exited.
 type replayer struct {
 	output []byte
 	args   []string

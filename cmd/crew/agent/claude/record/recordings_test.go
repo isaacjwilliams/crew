@@ -19,7 +19,8 @@ type recording struct {
 	output string // the path of its output file
 }
 
-// sent is what crew sent a call: its command line and its stdin.
+// sent is what crew sent a call: its command line and its stdin, with the
+// session and scratch directory the run that sent them chose.
 type sent struct {
 	call
 	stdin []byte
@@ -89,7 +90,7 @@ func TestNewSessionRunsUnderTheIDCrewChose(t *testing.T) {
 
 // A resume carries on its first call's conversation: it returns the word only
 // the first call was given.
-func TestResumeCarriesOnTheSessionItNamed(t *testing.T) {
+func TestResumeCarriesOnTheConversationOfTheSessionItNamed(t *testing.T) {
 	rs := recordings(t, caseNamed(t, "resume"))
 	first, resumed := rs[0], rs[1]
 	if flagValue(resumed.Args, "--resume") != first.Session {
