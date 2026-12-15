@@ -99,9 +99,9 @@ var (
 	gitFetchLimit = limit{after: 5 * time.Minute}
 	// git ls-remote, which reads a remote's refs and nothing more.
 	gitLsRemoteLimit = limit{after: 2 * time.Minute}
-	// A git call that can run one of the repo's hooks (githooks(5)): a commit,
-	// a push, a pull or a merge, a rebase, a checkout or a worktree add. A hook
-	// is the user's own code and may take long.
+	// A git call that can run one of the repo's hooks (githooks(5)) or the
+	// file system monitor: gitLimitOf lists them. A hook is the user's own
+	// code and may take long.
 	gitHookLimit = limit{after: 15 * time.Minute}
 	// Any other git: local work that runs no hook, which takes moments.
 	gitLocalLimit = limit{after: time.Minute}
@@ -135,13 +135,16 @@ func gitLimitOf(args []string) limit {
 	// A call that may run a hook, judged by its subcommand alone: rebase
 	// --abort runs none, and counts all the same. status, diff, ls-files and
 	// clean may run the filesystem monitor, and add, reset and read-tree
-	// write the index, which runs post-index-change.
+	// write the index, which runs post-index-change; write-tree may too, as it
+	// updates the index's cache of trees.
 	case "commit", "push", "pull", "merge", "rebase", "checkout", "switch",
-		"status", "diff", "ls-files", "clean", "add", "reset", "read-tree":
+		"status", "diff", "ls-files", "clean", "add", "reset", "read-tree",
+		"write-tree":
 		return gitHookLimit
 	case "worktree":
-		// Only add checks out, so only it runs post-checkout.
-		if second == "add" {
+		// add checks out, which runs post-checkout, and remove asks the file
+		// system monitor whether the worktree is clean.
+		if second == "add" || second == "remove" {
 			return gitHookLimit
 		}
 		return gitLocalLimit

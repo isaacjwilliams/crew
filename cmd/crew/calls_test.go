@@ -1047,21 +1047,25 @@ func TestGitLimitOfGoesByWhatTheCallDoes(t *testing.T) {
 		{[]string{"checkout", "--quiet", "--detach", "origin/main"}, gitHookLimit},
 		{[]string{"switch", "--quiet", "branch"}, gitHookLimit},
 		{[]string{"worktree", "add", "--quiet", "path", "branch"}, gitHookLimit},
-		// Local work that runs no hook.
-		{[]string{"worktree", "remove", "--force", "path"}, gitLocalLimit},
-		{[]string{"worktree", "prune"}, gitLocalLimit},
-		{[]string{"remote", "get-url", "origin"}, gitLocalLimit},
+		// The file system monitor, which status, diff, ls-files, clean and
+		// worktree remove run, and post-index-change, which a call that
+		// writes the index runs.
+		{[]string{"worktree", "remove", "path"}, gitHookLimit},
 		{[]string{"status", "--porcelain"}, gitHookLimit},
-		{[]string{"rev-parse", "HEAD"}, gitLocalLimit},
-		{[]string{"log", "-1"}, gitLocalLimit},
 		{[]string{"diff", "--cached", "--quiet"}, gitHookLimit},
+		{[]string{"ls-files", "--others"}, gitHookLimit},
 		{[]string{"add", "-A"}, gitHookLimit},
 		{[]string{"read-tree", "HEAD"}, gitHookLimit},
-		{[]string{"write-tree"}, gitLocalLimit},
-		{[]string{"commit-tree", "tree"}, gitLocalLimit},
-		{[]string{"branch", "-D", "b"}, gitLocalLimit},
+		{[]string{"write-tree"}, gitHookLimit},
 		{[]string{"reset", "-q", "--hard", "@{u}"}, gitHookLimit},
 		{[]string{"clean", "-qfdx"}, gitHookLimit},
+		// Local work that runs no hook.
+		{[]string{"worktree", "prune"}, gitLocalLimit},
+		{[]string{"remote", "get-url", "origin"}, gitLocalLimit},
+		{[]string{"rev-parse", "HEAD"}, gitLocalLimit},
+		{[]string{"log", "-1"}, gitLocalLimit},
+		{[]string{"commit-tree", "tree"}, gitLocalLimit},
+		{[]string{"branch", "-D", "b"}, gitLocalLimit},
 		{[]string{"merge-base", "--is-ancestor", "a", "b"}, gitLocalLimit},
 		{[]string{"merge-tree", "--write-tree", "a", "b"}, gitLocalLimit},
 	} {
