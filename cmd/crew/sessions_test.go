@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
@@ -558,6 +559,26 @@ func TestAgentFilesAreTheAgentsOwnAndEverySubagents(t *testing.T) {
 	want = []string{installed + "/goal-lead.md", installed + "/lead.md", installed + "/casual-observer.md", installed + "/reviewer.md"}
 	if got := c.agentFiles("goal-lead"); !slices.Equal(got, want) {
 		t.Errorf("agentFiles(goal-lead) = %v, want %v: a goal lead follows the lead's intake", got, want)
+	}
+}
+
+// Claude Code's agent, given the installed profiles and the home's subagents,
+// fingerprints an implementer as a worker's launcher does, so the fingerprints
+// tasks record still match once workers start through it.
+func TestClaudeCodesFingerprintOfAnImplementerIsAWorkersLaunchers(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	t.Setenv("HOME", t.TempDir())
+	os.Mkdir(c.path("agents"), 0o755)
+	os.MkdirAll(installedAgents(), 0o755)
+	for _, a := range []string{"lead", "goal-lead", "implementer", "gardener", "reviewer", "casual-observer"} {
+		os.WriteFile(c.path("agents", a+".md"), []byte(a), 0o644)
+		os.WriteFile(filepath.Join(installedAgents(), a+".md"), []byte("You are the "+a+"."), 0o644)
+	}
+	flags := []string{"--permission-mode", "auto", "--settings", `{"a":1}`}
+	launcher := c.newLauncher(nil, "worker_", "implementer", flags...)
+	claudeCode := claudecode.New(claudecode.Config{Flags: flags, Profiles: installedAgents(), Subagents: c.subagents()})
+	if got := claudeCode.Fingerprint(agent.Implementer); got != launcher.fingerprint {
+		t.Errorf("Claude Code's fingerprint of an implementer = %s, a worker's launcher's = %s", got, launcher.fingerprint)
 	}
 }
 

@@ -777,13 +777,23 @@ func (c *Crew) agentFiles(agent string) []string {
 	if agent == "goal-lead" {
 		files = append(files, filepath.Join(installedAgents(), "lead.md"))
 	}
-	shipped, _ := filepath.Glob(c.path("agents", "*.md"))
-	for _, f := range shipped {
-		if name := strings.TrimSuffix(filepath.Base(f), ".md"); !slices.Contains(sessionRoles, name) {
-			files = append(files, filepath.Join(installedAgents(), name+".md"))
-		}
+	for _, name := range c.subagents() {
+		files = append(files, filepath.Join(installedAgents(), name+".md"))
 	}
 	return files
+}
+
+// subagents names the agents the home ships that run only as subagents: every
+// one but sessionRoles.
+func (c *Crew) subagents() []string {
+	shipped, _ := filepath.Glob(c.path("agents", "*.md"))
+	var names []string
+	for _, f := range shipped {
+		if name := strings.TrimSuffix(filepath.Base(f), ".md"); !slices.Contains(sessionRoles, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // A started (or resumed) background session.
