@@ -6,8 +6,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 // Agent is one entry of `claude agents --json --all`.
@@ -557,29 +557,18 @@ func (a Agent) turnStartedAfter(from int64) bool {
 	return false
 }
 
-// A session's prompt cache lasts an hour after its last request (cacheLife).
-// Resuming it after that writes its whole context to the cache again, which
-// costs more than a fresh session rebuilding from its task file once the
-// context reaches coldContext tokens. Both were measured on workers' rounds in
-// November 2026: past that size a fresh worker cost less in 61 of 70 rounds,
-// and below it, more.
-const (
-	cacheLife   = time.Hour
-	coldContext = 100_000
-)
-
 // coldResume says why resuming a session at now would cost more than starting
-// it fresh: how long it has been idle, past cacheLife, and how big its context
-// is, at least coldContext. It's "" when resuming costs less, and when the
-// session's transcript can't say: there's none, no request in it, or a line
-// in it that doesn't read.
+// it fresh (claudecode.Cold): how long it has been idle, and how big its
+// context is. It's "" when resuming costs less, and when the session's
+// transcript can't say: there's none, no request in it, or a line in it that
+// doesn't read.
 func coldResume(session string, now time.Time) string {
 	at, tokens, ok := lastRequest(transcript(session))
 	if !ok {
 		return ""
 	}
 	idle := now.Sub(at)
-	if idle <= cacheLife || tokens < coldContext {
+	if !claudecode.Cold(idle, tokens) {
 		return ""
 	}
 	return fmt.Sprintf("idle %s, with %dk tokens of context", roughly(idle), (tokens+500)/1000)
@@ -768,7 +757,7 @@ type launcher struct {
 // start with prefix, with these launch flags besides the agent.
 func (c *Crew) newLauncher(p *Project, prefix, agent string, flags ...string) launcher {
 	flags = append([]string{"--agent", agent}, flags...)
-	return launcher{p: p, prefix: prefix, flags: flags, fingerprint: c.fingerprint(flags, c.agentFiles(agent)...)}
+	return launcher{p: p, prefix: prefix, flags: flags, fingerprint: claudecode.Fingerprint(flags, c.agentFiles(agent)...)}
 }
 
 // sessionRoles are the agents that run as sessions of their own. Every other
@@ -795,28 +784,6 @@ func (c *Crew) agentFiles(agent string) []string {
 		}
 	}
 	return files
-}
-
-// fingerprint is a short hash of what a session loads when it starts: args, its
-// launch flags, and files, each by its path and what it holds. Skills don't
-// count: a session loads them from the home each time it uses one. A missing
-// file counts as missing, so a home without it still works.
-func (c *Crew) fingerprint(args []string, files ...string) string {
-	h := sha256.New()
-	// Each part goes in with its length, so no two lists of parts hash alike.
-	add := func(s string) { fmt.Fprintf(h, "%d:%s", len(s), s) }
-	for _, a := range args {
-		add(a)
-	}
-	for _, f := range files {
-		if b, err := os.ReadFile(f); err == nil {
-			add(f)
-			add(string(b))
-		} else {
-			add(f + " is missing")
-		}
-	}
-	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
 // A started (or resumed) background session.

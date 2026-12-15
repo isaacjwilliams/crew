@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 // A session's turn has ended when its transcript, found under
@@ -124,7 +125,7 @@ func TestAWorkerWithoutAModelOrEffortLaunchesAsBefore(t *testing.T) {
 	if slices.Contains(unset.flags, "--model") || unset.model != "" {
 		t.Errorf("a worker without a model got one: %q, model %q", unset.flags, unset.model)
 	}
-	if want := c.fingerprint(unset.flags, c.agentFiles("implementer")...); unset.fingerprint != want {
+	if want := claudecode.Fingerprint(unset.flags, c.agentFiles("implementer")...); unset.fingerprint != want {
 		t.Errorf("fingerprint = %s, want %s: only the flags and agent files count", unset.fingerprint, want)
 	}
 	// The model and effort are recorded and compared on their own, so they change neither.
@@ -141,10 +142,10 @@ func reply(at time.Time, tokens int, more string) string {
 		at.Format(time.RFC3339Nano), more, at.Unix(), tokens-1002) + "\n"
 }
 
-// A session whose last request was over an hour ago, with a context of 100k
-// tokens or more, costs more to resume than to start fresh. Below either
-// threshold, or when its transcript can't say, it resumes.
-func TestColdResumeTakesTheLastRequestPastAnHourWithABigContext(t *testing.T) {
+// coldResume asks Claude Code's cache rule about the transcript's last
+// request, and says why it's cold: how long ago it was, and how big. When the
+// transcript can't say, the session resumes.
+func TestColdResumeSaysWhyTheLastRequestIsCold(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	path := filepath.Join("projects", "-home-me-work", "s1.jsonl")
@@ -156,9 +157,6 @@ func TestColdResumeTakesTheLastRequestPastAnHourWithABigContext(t *testing.T) {
 		want   string
 	}{
 		{"cold, with a big context", 9 * time.Hour, 143_201, "idle 9h, with 143k tokens of context"},
-		{"just past the hour, at 100k", cacheLife + time.Second, coldContext, "idle 1h, with 100k tokens of context"},
-		{"cold, with a small context", 9 * time.Hour, coldContext - 1, ""},
-		{"an hour to the second, with a big context", cacheLife, 143_201, ""},
 		{"recent, with a big context", 5 * time.Minute, 143_201, ""},
 	} {
 		writeTranscript(t, dir, path, `{"type":"user"}`+"\n", reply(at, c.tokens, ""), `{"type":"user"}`+"\n")
@@ -581,49 +579,6 @@ func TestSessionRolesAreTheAgentsTheLeadMayNotRunAsSubagents(t *testing.T) {
 	roles := slices.Sorted(slices.Values(sessionRoles))
 	if !slices.Equal(denied, roles) {
 		t.Errorf("the lead's settings deny the agents %v; sessionRoles is %v", denied, roles)
-	}
-}
-
-func TestFingerprintCountsAMissingFileAsMissing(t *testing.T) {
-	c, f := &Crew{}, filepath.Join(t.TempDir(), "x.md")
-	missing := c.fingerprint([]string{"--agent", "x"}, f)
-	os.WriteFile(f, nil, 0o644)
-	empty := c.fingerprint([]string{"--agent", "x"}, f)
-	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(missing) || missing == empty {
-		t.Errorf("fingerprint with the file missing = %q, empty = %q", missing, empty)
-	}
-}
-
-// Task and goal files record fingerprints, so the same flags and files hash as
-// they always have: otherwise every worker and goal lead would start fresh
-// after an upgrade. A change to any flag, a file's contents or the list of
-// files changes it.
-func TestFingerprintKeepsItsAnswerAndChangesWithEachInput(t *testing.T) {
-	t.Chdir(t.TempDir()) // the files' paths are hashed, so they're the same on every run
-	write := func(name, text string) {
-		if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("implementer.md", "You are an implementer.")
-	write("reviewer.md", "You are a reviewer.")
-	c := &Crew{}
-	args := []string{"--agent", "implementer", "--settings", `{"a":1}`}
-	files := []string{"implementer.md", "reviewer.md"}
-	before := c.fingerprint(args, files...)
-	if want := "e8956b58ae3e"; before != want {
-		t.Errorf("fingerprint = %s, want %s, as crew has always hashed these", before, want)
-	}
-	changed := map[string]string{
-		"a flag":       c.fingerprint([]string{"--agent", "implementer", "--settings", `{"a":2}`}, files...),
-		"a file fewer": c.fingerprint(args, "implementer.md"),
-	}
-	write("reviewer.md", "You are a careful reviewer.")
-	changed["a file's contents"] = c.fingerprint(args, files...)
-	for change, after := range changed {
-		if after == before {
-			t.Errorf("%s left the fingerprint at %s", change, before)
-		}
 	}
 }
 

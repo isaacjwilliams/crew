@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 func init() {
@@ -119,11 +121,12 @@ func (c *Crew) leadFlags(proj string) ([]string, error) {
 }
 
 // leadFingerprint is the fingerprint of what a lead started with flags loads:
-// its flags, its settings file and its agent files (see fingerprint). The flags
-// list what the lead turns off of yours, so installing a plugin or skill changes
-// it too, and the hook asks for a new lead that leaves the new one off.
+// its flags, its settings file and its agent files (see claudecode.Fingerprint).
+// The flags list what the lead turns off of yours, so installing a plugin or
+// skill changes it too, and the hook asks for a new lead that leaves the new
+// one off.
 func (c *Crew) leadFingerprint(flags []string) string {
-	return c.fingerprint(flags, append([]string{c.path("lead/.claude/settings.json")}, c.agentFiles("lead")...)...)
+	return claudecode.Fingerprint(flags, append([]string{c.path("lead/.claude/settings.json")}, c.agentFiles("lead")...)...)
 }
 
 // crew lead --hook, the lead's SessionStart and UserPromptSubmit hook: Claude
