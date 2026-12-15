@@ -47,7 +47,7 @@ func (rc recordedCase) record(run claude.Runner) error {
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	if err := prepare(scratch, rc.role); err != nil {
+	if err := prepare(scratch, rc.role, rc.subagent); err != nil {
 		return err
 	}
 	calls, err := rc.run(scratch, func(int) claude.Runner { return run }, endGroup)
@@ -83,10 +83,11 @@ func (rc recordedCase) record(run claude.Runner) error {
 }
 
 // prepare makes the scratch directory a case runs in: a work directory that
-// holds role's profile, copied from agents/, and wait.log, and a directory to
-// add to the call's. wait.log is for the cases that run a long command:
-// Claude Code refuses a foreground sleep, so they tail it.
-func prepare(scratch string, role agent.Role) error {
+// holds the profiles of role and of subagent, if any, copied from agents/,
+// and wait.log, and a directory to add to the call's. wait.log is for the
+// cases that run a long command: Claude Code refuses a foreground sleep, so
+// they tail it.
+func prepare(scratch string, role, subagent agent.Role) error {
 	agents := filepath.Join(scratch, "work", ".claude", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		return err
@@ -97,11 +98,19 @@ func prepare(scratch string, role agent.Role) error {
 	if err := os.WriteFile(filepath.Join(scratch, "work", "wait.log"), nil, 0o644); err != nil {
 		return err
 	}
-	profile, err := os.ReadFile(filepath.Join(root, "agents", string(role)+".md"))
-	if err != nil {
-		return err
+	for _, name := range []agent.Role{role, subagent} {
+		if name == "" {
+			continue
+		}
+		profile, err := os.ReadFile(filepath.Join(root, "agents", string(name)+".md"))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(agents, string(name)+".md"), profile, 0o644); err != nil {
+			return err
+		}
 	}
-	return os.WriteFile(filepath.Join(agents, string(role)+".md"), profile, 0o644)
+	return nil
 }
 
 // endGroup ends a call's group, and every process in it.

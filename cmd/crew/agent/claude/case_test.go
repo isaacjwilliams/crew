@@ -24,7 +24,10 @@ type recordedCase struct {
 	dir   string // where its recording is, from this package's directory
 	role  agent.Role
 	model string // Haiku: check refuses any other
-	calls []callCase
+	// subagent is a profile, besides role's, the calls may start as a
+	// subagent: "" for none.
+	subagent agent.Role
+	calls    []callCase
 	// schema is the result each call's turns are held to: "" for
 	// replySchema.
 	schema string
@@ -121,20 +124,42 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 	}
 }
 
+// subagentOnSonnet is the one recording whose subagent may run on Sonnet
+// (CLAUDE.md), so a test can check each model's usage against it. Its call
+// still runs on Haiku.
+const subagentOnSonnet = "testdata/subagent"
+
 // check refuses a case that would run on a model other than Haiku: the case's
-// own, or one its role's profile, in root's agents/, pins.
+// own, or one that its role's or its subagent's profile, in root's agents/,
+// pins. Only subagentOnSonnet's subagent may run on Sonnet.
 func (rc recordedCase) check(root string) error {
 	if !haiku(rc.model) {
 		return fmt.Errorf("%s runs on %q: recordings run on Haiku only", rc.dir, rc.model)
 	}
-	profile := filepath.Join(root, "agents", string(rc.role)+".md")
-	pinned, err := pinnedModel(profile)
+	if err := rc.checkProfile(root, "role", rc.role, haiku); err != nil {
+		return err
+	}
+	if rc.subagent == "" {
+		return nil
+	}
+	allowed := haiku
+	if rc.dir == subagentOnSonnet {
+		allowed = func(model string) bool { return haiku(model) || model == "sonnet" }
+	}
+	return rc.checkProfile(root, "subagent", rc.subagent, allowed)
+}
+
+// checkProfile refuses the profile of name, rc's role or subagent as what says,
+// when it pins a model allowed refuses.
+func (rc recordedCase) checkProfile(root, what string, name agent.Role, allowed func(model string) bool) error {
+	profile := filepath.Join("agents", string(name)+".md")
+	pinned, err := pinnedModel(filepath.Join(root, profile))
 	if err != nil {
 		return err
 	}
-	if pinned != "" && pinned != "inherit" && !haiku(pinned) {
-		return fmt.Errorf("%s's role %s runs on %q, as %s pins it: recordings run on Haiku only",
-			rc.dir, rc.role, pinned, filepath.Join("agents", string(rc.role)+".md"))
+	if pinned != "" && pinned != "inherit" && !allowed(pinned) {
+		return fmt.Errorf("%s's %s %s runs on %q, as %s pins it: recordings run on Haiku only, but for %s's subagent, on Sonnet",
+			rc.dir, what, name, pinned, profile, subagentOnSonnet)
 	}
 	return nil
 }
@@ -160,18 +185,41 @@ func pinnedModel(profile string) (string, error) {
 	return "", s.Err()
 }
 
-// A Haiku case still runs on another model when its role's profile pins one.
-func TestCheckRefusesARoleWhoseProfilePinsAnotherModel(t *testing.T) {
+// A Haiku case still runs on another model when a profile it loads pins one.
+// Only subagentOnSonnet's subagent may run on Sonnet, and its role may not.
+func TestCheckRefusesAProfileThatPinsAnotherModel(t *testing.T) {
 	root := t.TempDir()
 	os.Mkdir(filepath.Join(root, "agents"), 0o755)
-	profile := "---\nname: casual-observer\nmodel: sonnet\n---\n"
-	if err := os.WriteFile(filepath.Join(root, "agents", "casual-observer.md"), []byte(profile), 0o644); err != nil {
-		t.Fatal(err)
+	for name, model := range map[string]string{"casual-observer": "sonnet", "implementer": "inherit", "opus-pinned": "opus"} {
+		profile := "---\nname: " + name + "\nmodel: " + model + "\n---\n"
+		if err := os.WriteFile(filepath.Join(root, "agents", name+".md"), []byte(profile), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	rc := recordedCase{dir: "testdata/c", role: agent.Observer, model: "haiku"}
-	want := `testdata/c's role casual-observer runs on "sonnet", as agents/casual-observer.md pins it: recordings run on Haiku only`
-	if err := rc.check(root); err == nil || err.Error() != want {
-		t.Errorf("got %v, want %q", err, want)
+	const only = `: recordings run on Haiku only, but for testdata/subagent's subagent, on Sonnet`
+	for _, tc := range []struct {
+		name string
+		rc   recordedCase
+		want string
+	}{
+		{"a role on Sonnet", recordedCase{dir: "testdata/c", role: agent.Observer},
+			`testdata/c's role casual-observer runs on "sonnet", as agents/casual-observer.md pins it` + only},
+		{"a subagent on Sonnet", recordedCase{dir: "testdata/c", role: agent.Implementer, subagent: agent.Observer},
+			`testdata/c's subagent casual-observer runs on "sonnet", as agents/casual-observer.md pins it` + only},
+		{"the one subagent on Sonnet", recordedCase{dir: subagentOnSonnet, role: agent.Implementer, subagent: agent.Observer}, ""},
+		{"the one case's role on Sonnet", recordedCase{dir: subagentOnSonnet, role: agent.Observer, subagent: agent.Observer},
+			`testdata/subagent's role casual-observer runs on "sonnet", as agents/casual-observer.md pins it` + only},
+		{"the one case's subagent on Opus", recordedCase{dir: subagentOnSonnet, role: agent.Implementer, subagent: "opus-pinned"},
+			`testdata/subagent's subagent opus-pinned runs on "opus", as agents/opus-pinned.md pins it` + only},
+	} {
+		tc.rc.model = "haiku"
+		got := ""
+		if err := tc.rc.check(root); err != nil {
+			got = err.Error()
+		}
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
