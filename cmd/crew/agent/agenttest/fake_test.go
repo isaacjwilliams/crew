@@ -279,3 +279,13 @@ func sameReturn(e agent.Event, want agent.TurnEnded) bool {
 	g.Usage, w.Usage = agent.Usage{}, agent.Usage{}
 	return reflect.DeepEqual(g, w)
 }
+
+// A Fake holds only the sessions it started, so it can't resume another.
+func TestAResumeOfASessionItDoesntHaveIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	spec := agent.Spec{Session: "a-session", Resume: true, Prompt: "- Say exactly: hello\n", Schema: []byte(schema),
+		Output: filepath.Join(dir, "call.out"), Group: group(dir)}
+	if _, err := agenttest.New().Start(spec); err == nil || err.Error() != "there's no session a-session to resume" {
+		t.Errorf("got %v, want the resume refused", err)
+	}
+}
