@@ -1704,12 +1704,12 @@ func TestLiveStatusKeepsATimedOutGitCallOffTheScreen(t *testing.T) {
 	runIn(t, c.Home, "git", "remote", "add", "origin", "http://"+silentServer(t)+"/ledger.git")
 	runIn(t, c.Home, "git", "config", "branch.main.remote", "origin")
 	runIn(t, c.Home, "git", "config", "branch.main.merge", "refs/heads/main")
-	shorten(t, &gitReadLimit, 300*time.Millisecond)
+	shorten(t, &gitHookLimit, 300*time.Millisecond)
 	feed := workersOnlyFeed(t, c)
 	pulled := make(chan time.Duration)
 	feed.pullLedger = func() {
 		started := time.Now()
-		c.catchUpLedger(gitReadLimit)
+		c.catchUpLedger(gitHookLimit)
 		pulled <- time.Since(started)
 	}
 	keys, typed := io.Pipe()

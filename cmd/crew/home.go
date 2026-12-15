@@ -316,8 +316,14 @@ func exists(p string) bool {
 // git runs git in dir and returns its output without trailing newlines.
 func git(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	out, err := outputWithin(cmd, gitLimitOf(args[0]))
+	out, err := outputWithin(cmd, gitLimitOf(args))
 	return strings.TrimRight(string(out), "\n"), err
+}
+
+// gitCombined runs git in dir and returns its output and errors together.
+func gitCombined(dir string, args ...string) ([]byte, error) {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	return combinedOutputWithin(cmd, gitLimitOf(args))
 }
 
 // ownRepo fails unless dir is the top of a git work tree that git can read.
@@ -344,14 +350,14 @@ func ownRepo(dir string) error {
 // gitOK runs git in dir, quietly, and reports whether it succeeded.
 func gitOK(dir string, args ...string) bool {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	return runWithin(cmd, gitLimitOf(args[0])) == nil
+	return runWithin(cmd, gitLimitOf(args)) == nil
 }
 
 // gitRun runs git in dir with its output going to crew's own.
 func gitRun(dir string, args ...string) error {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return runWithin(cmd, gitLimitOf(args[0]))
+	return runWithin(cmd, gitLimitOf(args))
 }
 
 // say and note are what crew install and the host commands report progress with.

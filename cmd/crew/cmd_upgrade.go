@@ -242,9 +242,7 @@ func (c *Crew) mergeRelease(tag string, paused []*Project) error {
 		return err
 	}
 	if gitRun(c.Home, "merge", "-q", "--no-edit", "refs/tags/"+tag) != nil {
-		status := exec.Command("git", "-C", c.Home, "status", "--short")
-		status.Stdout = os.Stderr
-		runWithin(status, gitLimit)
+		gitTo(os.Stderr, c.Home, "status", "--short")
 		var ours []string
 		for _, p := range paused {
 			if p.PausedBy() == pausedByUpgrade {

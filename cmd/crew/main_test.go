@@ -123,7 +123,7 @@ func runAsStep(args []string) {
 		script string
 		limit  limit
 	}{
-		{os.Getenv("CREW_TEST_STEP_DOES"), gitLimit},
+		{os.Getenv("CREW_TEST_STEP_DOES"), gitHookLimit},
 		{os.Getenv("CREW_TEST_STEP_LAUNCHES"), launchLimit},
 	} {
 		if call.script == "" {
