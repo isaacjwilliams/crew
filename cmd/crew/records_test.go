@@ -83,7 +83,8 @@ func TestRecordsReadAndWriteAsTheyAlwaysHave(t *testing.T) {
 }
 
 // dumpRecord is everything a record holds, in one line: its id, at and by, and
-// its payload with the value of each of its fields.
+// its payload with the value of each of its fields. json.RawMessage goes by
+// another name from Go 1.27 on, so it's always written by its older one.
 func dumpRecord(r Record) string {
 	out := r.ID + " " + r.At.Format(time.RFC3339Nano) + " " + r.By
 	v := reflect.ValueOf(r)
@@ -93,7 +94,7 @@ func dumpRecord(r Record) string {
 			out += fmt.Sprintf(" %#v", reflect.Indirect(reflect.ValueOf(f.Interface())).Interface())
 		}
 	}
-	return out
+	return strings.ReplaceAll(out, "jsontext.Value", "json.RawMessage")
 }
 
 // checkRefusals reads, for each case, a task's records whose second line is the
