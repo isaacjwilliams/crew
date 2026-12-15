@@ -1,5 +1,5 @@
-// Command record makes the recordings of real Claude Code that agent/claude's
-// tests replay. Run it by hand, from the repo's root:
+// Command record makes the recordings of real Claude Code that its own tests
+// replay through agent/claude. Run it by hand, from the repo's root:
 //
 //	go run ./cmd/crew/agent/claude/record [case...]
 //
