@@ -141,8 +141,9 @@ func checkResume(ctx context.Context, newAgent func() Agent, dir string) error {
 	return nil
 }
 
-// countsAll is nil when later's usage is earlier's and more: no model spent
-// less in it, and it cost more in all.
+// countsAll is nil when later's usage counts all of earlier's, and more:
+//   - each model's tokens and dollars are at least what they were in earlier;
+//   - the dollars in all are more than earlier's.
 func countsAll(later, earlier Usage) error {
 	for model, e := range earlier.Models {
 		if l := later.Models[model]; l.Input < e.Input || l.CacheWrite < e.CacheWrite || l.CacheRead < e.CacheRead ||

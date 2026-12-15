@@ -22,7 +22,8 @@ func (a *Agent) Read(output string, offset int64) ([]agent.Event, int64, error) 
 }
 
 // events is what l tells crew of the call. Most lines tell it nothing: the
-// echo of a message it sent, say, which a Taken stands for.
+// echo of a message crew sent, say, whose command_lifecycle "started" line
+// gives its Taken.
 func (l Line) events() []agent.Event {
 	switch {
 	case l.Type == "assistant":
@@ -32,7 +33,7 @@ func (l Line) events() []agent.Event {
 	case l.Type == "command_lifecycle" && l.State == "started":
 		return []agent.Event{agent.Taken{ID: l.CommandUUID}}
 	case l.Type == "system" && l.Subtype == "background_tasks_changed":
-		running := []string{}
+		var running []string
 		for _, t := range l.Tasks {
 			running = append(running, t.Description)
 		}
@@ -79,7 +80,7 @@ func (l Line) blocks() []block {
 }
 
 // text is a tool's result as text: the string it is, or its text blocks'
-// text, a line each.
+// text, a line each. Content of any other shape reads as no text.
 func text(content json.RawMessage) string {
 	var s string
 	if json.Unmarshal(content, &s) == nil {
@@ -96,11 +97,13 @@ func text(content json.RawMessage) string {
 	return strings.Join(texts, "\n")
 }
 
-// EndsTurn says whether l is the result of a turn. Some result lines are
-// empty, and end none: Claude Code writes one after a background notification
-// that needs no turn, and first in a resume after the call's group was ended.
-// One mustn't replace a real turn's return. A prompt a hook blocked ran no
-// turn either, but its result holds the hook's message.
+// EndsTurn says whether l is the result of a turn: a result line with
+// anything in it. A prompt a hook blocked runs no turn, but its result line
+// holds the hook's message, so it ends one too, failed.
+//
+// An empty result line ends no turn, so it can't replace a real turn's
+// return. Claude Code writes one after a background notification that needs
+// no turn, and first in a resume after the call's group was ended.
 func (l Line) EndsTurn() bool {
 	return l.Type == "result" && (l.NumTurns > 0 || l.TerminalReason != "" || l.hasResult() || l.Result != "")
 }
@@ -117,10 +120,10 @@ func (l Line) returned() agent.Return {
 		r.Err = agent.ErrInterrupted
 	case l.hasResult():
 		r.Result = l.StructuredOutput
-	// A turn that ended of its own accord with no result couldn't meet the
-	// schema, though the line says success: its result text is the agent's
-	// reason.
 	case l.TerminalReason == "completed":
+		// The turn ended of its own accord with no result, so it couldn't
+		// meet the schema, though the line's subtype says success. Its result
+		// text is the agent's reason.
 		r.Err = agent.ErrNoResult
 	default:
 		r.Err = agent.Failed{Why: l.why()}

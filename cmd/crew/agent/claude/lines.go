@@ -16,11 +16,12 @@ type Line struct {
 	Model     string `json:"model"` // on the init line, the model the call runs on
 
 	// An assistant line is a message from an agent, and a user line one to
-	// it: a tool's result, or a message from stdin, echoed. A subagent's name
-	// the tool call that started it.
-	Message         *message `json:"message"`
-	ParentToolUseID string   `json:"parent_tool_use_id"`
-	IsReplay        bool     `json:"isReplay"` // a message from stdin, echoed
+	// it: a tool's result, or a message from stdin, echoed.
+	Message *message `json:"message"`
+	// ParentToolUseID is the tool call that started the subagent the line is
+	// from, or "" for the call's own agent, as agent.Event's Agent is.
+	ParentToolUseID string `json:"parent_tool_use_id"`
+	IsReplay        bool   `json:"isReplay"` // a message from stdin, echoed
 
 	// A command_lifecycle line tells how a message sent with a UUID is taken
 	// in.
@@ -76,7 +77,8 @@ type block struct {
 }
 
 // modelUsage is one model's spend, with agent.Spend's fields under Claude
-// Code's names.
+// Code's names: the same fields in the same order, so agent.Spend(m) converts
+// one.
 type modelUsage struct {
 	Input      int     `json:"inputTokens"`
 	CacheWrite int     `json:"cacheCreationInputTokens"`
