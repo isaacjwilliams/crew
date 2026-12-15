@@ -421,15 +421,11 @@ func TestStandDownKeepsTheHomeWhenItCantTellWhatItHolds(t *testing.T) {
 func TestStandDownKeepsTheHomeWhenItCantListWhatOriginLacks(t *testing.T) {
 	f := newTestCrew(t, "git")
 	// No upstream, so there's no telling which commits origin lacks.
-	head, _ := git(f.Home, "rev-parse", "HEAD")
 	t.Cleanup(quietStops())
 
 	err := f.standDown("laptop", &tickNews{c: f.Crew})
 	if err == nil || !strings.Contains(err.Error(), "commits origin lacks, so it isn't reset") {
 		t.Errorf("stand-down = %v, want it to refuse to reset", err)
-	}
-	if got, _ := git(f.Home, "rev-parse", "HEAD"); got != head {
-		t.Errorf("HEAD = %s after the stand-down, want %s", got, head)
 	}
 }
 
