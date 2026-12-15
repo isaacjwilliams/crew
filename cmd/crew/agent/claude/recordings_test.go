@@ -152,12 +152,8 @@ func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 				if l.Type != "assistant" || l.Message == nil {
 					continue
 				}
-				allowed := haiku(l.Message.Model)
-				if l.ParentToolUseID != "" {
-					allowed = subagentModel(dir, l.Message.Model)
-				}
-				if !allowed {
-					t.Errorf("%s call %d has a message from the model %q", dir, i+1, l.Message.Model)
+				if m := l.Message.Model; !haiku(m) && !(l.ParentToolUseID != "" && subagentModel(dir, m)) {
+					t.Errorf("%s call %d has a message from the model %q", dir, i+1, m)
 				}
 			}
 		}
