@@ -1,8 +1,8 @@
 package main
 
 // What both systems' services share, so it's tested on Linux: how crew install
-// renders a unit or a plist for a home, reading a plist, and what systemd says
-// of the tick's timer and of its service's last run.
+// renders a unit or a plist for a home, reading a plist, and what systemd and
+// launchd say of the service that runs crew tick.
 
 import (
 	"bytes"
@@ -12,47 +12,91 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
-// tickTimer is what this machine's services say of the timer that runs crew
-// tick (readTickTimer).
-type tickTimer struct {
-	on bool // it's on here: crew host up turns it on, and crew host down off
-	// next is when it starts the tick next, or zero when the system doesn't
-	// say: launchd never does.
+// tickService is what this machine's service manager says of the service that
+// runs crew tick on a schedule (readTickService). crew host up turns it on, and
+// crew host down off.
+type tickService struct {
+	// off says how it's off, so it won't run the tick, or is "" when it's on.
+	off string
+	// uninstalled: it's off because its units aren't installed, as crew
+	// install --no-services leaves them, so it's off on purpose.
+	uninstalled bool
+	// next is when it starts the tick next, or zero when crew doesn't know:
+	// launchd never says, nor systemd while a run is under way, and crew
+	// doesn't ask after a failed run, which has no countdown to show.
 	next time.Time
-	// ticking: the tick it started is running, so there's no next yet.
-	// systemd gives it once the run ends.
+	// ticking: a run it started is under way.
 	ticking bool
+	// failed is why its last run failed, or nil when it succeeded or none has
+	// ended yet. ended is when that run ended, or zero when the system doesn't
+	// say: launchd never does.
+	failed error
+	ended  time.Time
 }
 
-// tickTimerOf reads systemctl list-timers --state=active --output=json for the
-// tick's timer, which it lists only while it's on. Its next is when the timer
-// starts its service next, in microseconds since 1970, and null while the
-// service runs.
-func tickTimerOf(listTimers []byte, unit string) (tickTimer, error) {
-	var timers []struct {
-		Unit string `json:"unit"`
-		Next *int64 `json:"next"`
-	}
-	if err := json.Unmarshal(listTimers, &timers); err != nil {
-		return tickTimer{}, fmt.Errorf("systemctl list-timers: %w", err)
-	}
-	for _, t := range timers {
-		if t.Unit != unit {
-			continue
+// health is what crew status says of the tick's service on the machine that
+// runs the crew: nothing while it's on and its runs succeed, while a run is
+// under way, or while its units aren't installed; else that it's stopped or
+// failing, and how its last run ended. Its live words are the live view's bar's.
+func (s tickService) health() wording {
+	last := s.lastRun()
+	switch {
+	case s.uninstalled:
+		return wording{}
+	case s.off != "":
+		text := "tick stopped: " + s.off + " (crew host up turns it on)"
+		if last != "" {
+			text += "; " + last
 		}
-		if t.Next == nil {
-			return tickTimer{on: true, ticking: true}, nil
-		}
-		return tickTimer{on: true, next: time.UnixMicro(*t.Next)}, nil
+		return wording{text, "tick stopped"}
+	case s.failed != nil && !s.ticking:
+		return wording{"tick failing: " + last, "tick failing"}
 	}
-	return tickTimer{}, nil
+	return wording{}
 }
+
+// lastRun is how the last run ended, and how long ago when the system says.
+func (s tickService) lastRun() string {
+	when := ""
+	if !s.ended.IsZero() {
+		when = " " + ago(time.Since(s.ended))
+	}
+	switch {
+	case s.failed != nil:
+		return "its last run failed" + when + ": " + s.failed.Error()
+	case when != "":
+		return "its last run ended" + when
+	}
+	return ""
+}
+
+// The units systemd runs crew tick with: the timer starts the service.
+const (
+	tickServiceUnit = "crew-tick.service"
+	tickTimerUnit   = "crew-tick.timer"
+)
+
+// tickRunProperties are the service's properties systemctl show gives for how
+// its last run went (tickRunOf).
+const tickRunProperties = "ActiveState,Result,ExecMainStatus,InvocationID"
+
+// tickShow is what readTickService asks systemctl show of the tick's units:
+// each unit's Id, then whether the timer is on, and how the service's last run
+// went and when it ended (tickServiceOf). systemctl takes one list of
+// properties for both units, so each gives them all, and tickServiceOf reads
+// from each only what it needs.
+var tickShow = []string{"show", tickServiceUnit, tickTimerUnit, "--timestamp=utc",
+	"-p", "Id,ExecMainExitTimestamp," + tickRunProperties}
+
+// systemdTimestamp is the layout of a time systemctl show --timestamp=utc gives.
+const systemdTimestamp = "Mon 2006-01-02 15:04:05 UTC"
 
 // tickRun is what systemd says of crew-tick.service's last run.
 type tickRun struct {
@@ -66,29 +110,111 @@ type tickRun struct {
 	exited bool
 }
 
-// tickRunOf reads systemctl show -p ActiveState,Result,ExecMainStatus,InvocationID
-// for the tick's service. Result says how the run ended: exit-code when crew
-// exited with a status, which ExecMainStatus holds; signal or core-dump when a
-// signal killed it, which ExecMainStatus numbers; else systemd's own reason,
-// such as timeout.
-func tickRunOf(show []byte) tickRun {
+// tickServiceOf reads what systemctl show says of the tick's units (tickShow),
+// a block of Key=value lines for each. The timer ticks while it's active,
+// whether or not it's enabled for the next boot: systemctl disable without
+// --now leaves it active. The service's ActiveState is
+// activating while a run is under way, and failed from a failed run until the
+// next starts. Each run's start clears how the last one ended. It leaves
+// s.failed nil: when run.failed, the caller reads why from the run's journal
+// lines (whyTickFailed) and sets it.
+func tickServiceOf(show []byte) (s tickService, run tickRun, err error) {
+	units := map[string]map[string]string{}
+	for _, block := range strings.Split(string(show), "\n\n") {
+		p := unitProperties(block)
+		units[p["Id"]] = p
+	}
+	timer, service := units[tickTimerUnit], units[tickServiceUnit]
+	if timer == nil || service == nil {
+		return s, run, fmt.Errorf("systemctl show said nothing of %s or %s", tickServiceUnit, tickTimerUnit)
+	}
+	if timer["ActiveState"] != "active" {
+		s.off = tickTimerUnit + " isn't active"
+	}
+	s.ticking = slices.Contains([]string{"activating", "active", "deactivating"}, service["ActiveState"])
+	s.ended, _ = time.Parse(systemdTimestamp, service["ExecMainExitTimestamp"])
+	return s, tickRunOf(service), nil
+}
+
+// unitProperties are the Key=value lines systemctl show gives for a unit.
+func unitProperties(show string) map[string]string {
 	p := map[string]string{}
-	for _, line := range strings.Split(string(show), "\n") {
+	for _, line := range strings.Split(show, "\n") {
 		if k, v, ok := strings.Cut(line, "="); ok {
 			p[k] = v
 		}
 	}
-	run := tickRun{failed: p["ActiveState"] == "failed", invocation: p["InvocationID"]}
-	status, _ := strconv.Atoi(p["ExecMainStatus"])
-	switch p["Result"] {
+	return p
+}
+
+// tickRunOf reads the service's ActiveState, Result, ExecMainStatus and
+// InvocationID, as systemctl show gives them. Result says how the run ended:
+// exit-code when crew exited with a status, which ExecMainStatus holds; signal
+// or core-dump when a signal killed it, which ExecMainStatus numbers; timeout
+// when systemd stopped it at the unit's time limit; else systemd's own reason.
+func tickRunOf(service map[string]string) tickRun {
+	run := tickRun{failed: service["ActiveState"] == "failed", invocation: service["InvocationID"]}
+	status, _ := strconv.Atoi(service["ExecMainStatus"])
+	switch service["Result"] {
 	case "exit-code":
 		run.ended, run.exited = fmt.Errorf("exit status %d", status), true
 	case "signal", "core-dump":
 		run.ended = fmt.Errorf("signal: %v", syscall.Signal(status))
+	case "timeout":
+		run.ended = errors.New("systemd stopped it at its time limit")
 	default:
-		run.ended = errors.New(p["Result"])
+		run.ended = errors.New(service["Result"])
 	}
 	return run
+}
+
+// nextTickOf reads systemctl list-timers --output=json for when the tick's
+// timer starts its service next: in microseconds since 1970, and null while
+// the service runs. It's zero when the timer isn't listed.
+func nextTickOf(listTimers []byte) (time.Time, error) {
+	var timers []struct {
+		Unit string `json:"unit"`
+		Next *int64 `json:"next"`
+	}
+	if err := json.Unmarshal(listTimers, &timers); err != nil {
+		return time.Time{}, fmt.Errorf("systemctl list-timers: %w", err)
+	}
+	for _, t := range timers {
+		if t.Unit == tickTimerUnit && t.Next != nil {
+			return time.UnixMicro(*t.Next), nil
+		}
+	}
+	return time.Time{}, nil
+}
+
+// launchdTickJob is the label of the launchd job that runs crew tick.
+const launchdTickJob = "crew-tick"
+
+// tickServiceOfLaunchd reads what launchctl list says of the tick's job: a
+// line for each job loaded in the user's domain, with its pid while it runs or
+// else -, its last exit status, and its label. A status below zero is the
+// signal that ended the run. launchd says nothing of when the run ended, or
+// why beyond its status. installed: the job's plist is in place for launchd
+// to load; without it, the tick is off on purpose.
+func tickServiceOfLaunchd(list []byte, installed bool) tickService {
+	for _, line := range strings.Split(string(list), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 || f[2] != launchdTickJob {
+			continue
+		}
+		s := tickService{ticking: f[0] != "-"}
+		switch status, _ := strconv.Atoi(f[1]); {
+		case status < 0:
+			s.failed = fmt.Errorf("signal: %v", syscall.Signal(-status))
+		case status > 0:
+			s.failed = fmt.Errorf("exit status %d", status)
+		}
+		return s
+	}
+	if !installed {
+		return tickService{off: launchdTickJob + " isn't installed", uninstalled: true}
+	}
+	return tickService{off: "launchd hasn't loaded " + launchdTickJob}
 }
 
 // renderUnit is a systemd unit as installed for a crew home other than ~/crew:

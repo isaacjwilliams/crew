@@ -69,7 +69,8 @@ func TestRunTickToLogRunsTheTimersTickOffTheScreen(t *testing.T) {
 }
 
 // A tick that exits with an error says why in its last line, crew's or a
-// tool's, as git's is when crew passes git's failure on. A tick that was
+// tool's, as git's is when crew passes git's failure on. A tick crew stopped
+// at its limit says so last, after whatever its sync had said. A tick that was
 // killed, said nothing or panicked gives how it ended.
 func TestWhyTickFailed(t *testing.T) {
 	why := "crew runs on tower; this machine can only read"
@@ -79,6 +80,8 @@ func TestWhyTickFailed(t *testing.T) {
 		want               string
 	}{
 		{"said why", "synced\ncrew: " + why + "\n", "exit status 1", true, why},
+		{"was stopped at crew's limit mid-sync", "crew: p: 001-task merged\ncrew: crew tick ran past its 30m limit, so crew stopped it, with 'crew sync --quiet --all'\n", "exit status 1", true,
+			"crew tick ran past its 30m limit, so crew stopped it, with 'crew sync --quiet --all'"},
 		{"git said why", "synced\nfatal: a branch named 'lost/tower' already exists\n", "exit status 128", true, "fatal: a branch named 'lost/tower' already exists"},
 		{"said nothing", "", "exit status 3", true, "exit status 3"},
 		{"said only a blank line", "\n", "exit status 3", true, "exit status 3"},
@@ -154,7 +157,7 @@ func countingView(t *testing.T, tick func() error) (*liveStatus, *readCounts) {
 		listWorkers:  func() *workerList { n.workers.Add(1); return nil },
 		readBranches: func() branchReads { n.branches.Add(1); return nil },
 		readPRs:      func() prReads { n.prs.Add(1); return nil },
-		readTick:     func() (tickTimer, error) { n.timer.Add(1); return tickTimer{on: true}, nil },
+		readTick:     func() *tickRead { n.timer.Add(1); return &tickRead{} },
 		build:        func(statusReads) (statusReport, error) { n.builds.Add(1); return r, nil },
 		tick:         func() error { n.ticks.Add(1); return tick() },
 	})

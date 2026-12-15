@@ -14,7 +14,10 @@ import (
 // statusReport is everything crew status shows.
 type statusReport struct {
 	ReadOnlyOn string // the machine that runs the crew, when it isn't this one
-	Workers    slots  // the workers running across the crew against MAX_WORKERS
+	// Tick is what status says of the service that runs crew tick, when this
+	// machine runs the crew: nothing while it's well (tickRead.health).
+	Tick       wording
+	Workers    slots // the workers running across the crew against MAX_WORKERS
 	WorkersErr error
 	// WorkersUnlisted: the workers haven't been listed yet, so none is counted.
 	WorkersUnlisted bool
@@ -253,6 +256,8 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 	var r statusReport
 	if holder := c.holder(); holder != c.Host {
 		r.ReadOnlyOn = cmp.Or(holder, "no machine")
+	} else if reads.tick != nil {
+		r.Tick = reads.tick.health()
 	}
 	if len(inScope) == 0 {
 		return r
@@ -301,6 +306,24 @@ type statusReads struct {
 	prs      prReads     // every project's PRs as GitHub answered (readPRs)
 	workers  *workerList // the sessions claude agents listed (listWorkers)
 	branches branchReads // what git said of the tasks' branches (readBranches)
+	tick     *tickRead   // what the tick's service said (readTickService)
+}
+
+// tickRead is what the service that runs crew tick said, or why it couldn't
+// be read.
+type tickRead struct {
+	service tickService
+	err     error
+}
+
+// health is what status says of the tick's service: nothing while it's well,
+// else that it's stopped or failing, or that it couldn't be read. The live
+// view's bar says nothing of a read that failed, as of one that hangs.
+func (t tickRead) health() wording {
+	if t.err != nil {
+		return stripOnly("couldn't read the tick: " + t.err.Error())
+	}
+	return t.service.health()
 }
 
 // branchRead is what git said of a task's branches: why it needs a restack, and

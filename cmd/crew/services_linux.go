@@ -10,9 +10,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // crewServices are the units crew host up enables and handing over disables.
@@ -36,15 +38,52 @@ func serviceEnabled(unit string) bool {
 	return exec.Command("systemctl", "--user", "is-enabled", "--quiet", unit).Run() == nil
 }
 
-// readTickTimer is what systemd says of crew tick's timer: whether it's on,
-// and when it starts the tick next.
-func readTickTimer() (tickTimer, error) {
-	const unit = "crew-tick.timer"
-	out, err := exec.Command("systemctl", "--user", "list-timers", "--state=active", unit, "--output=json").Output()
-	if err != nil {
-		return tickTimer{}, fmt.Errorf("systemctl --user list-timers: %w", err)
+// readTickService is what systemd says of crew tick's units: whether the
+// timer is on, how the service's last run went, and, when the timer will start
+// it, when. A failed run's why is in its own words, from its journal lines.
+// Someone waits on it, so its calls together take no longer than
+// statusReadLimit: each has the time left of it, and none starts once that's
+// spent.
+func (c *Crew) readTickService() (tickService, error) {
+	// Units crew install didn't install are off on purpose, so systemd isn't
+	// asked: a machine with no user manager to ask says nothing either.
+	if _, err := os.Stat(unitFile(tickTimerUnit)); err != nil {
+		return tickService{off: tickTimerUnit + " isn't installed", uninstalled: true}, nil
 	}
-	return tickTimerOf(out, unit)
+	by := time.Now().Add(statusReadLimit.after)
+	read := func(args ...string) ([]byte, error) {
+		l := statusReadLimit
+		if l.after = time.Until(by); l.after <= 0 {
+			// The zero limit would be none at all.
+			return nil, timedOut{statusReadLimit}
+		}
+		return c.tools.output(exec.Command(args[0], args[1:]...), l)
+	}
+	show, err := read(append([]string{"systemctl", "--user"}, tickShow...)...)
+	if err != nil {
+		return tickService{}, fmt.Errorf("systemctl --user show: %w", err)
+	}
+	s, run, err := tickServiceOf(show)
+	if err != nil {
+		return s, err
+	}
+	if run.failed {
+		// Without its lines, how it ended says why.
+		lines, _ := read("journalctl", "--user", "_SYSTEMD_INVOCATION_ID="+run.invocation, "--output=cat", "--no-pager")
+		s.failed = whyTickFailed(string(lines), run.ended, run.exited)
+	}
+	// Only a well tick, its timer on and waiting, has a next run to count down
+	// to: show doesn't say when, so list-timers does.
+	if s.off == "" && !s.ticking && s.failed == nil {
+		timers, err := read("systemctl", "--user", "list-timers", tickTimerUnit, "--output=json")
+		if err != nil {
+			return s, fmt.Errorf("systemctl --user list-timers: %w", err)
+		}
+		if s.next, err = nextTickOf(timers); err != nil {
+			return s, err
+		}
+	}
+	return s, nil
 }
 
 // runTimersTick starts crew-tick.service, the unit the timer starts, and returns
@@ -55,16 +94,15 @@ func readTickTimer() (tickTimer, error) {
 // refuses. When a run is already under way, systemd waits on it rather than
 // start another.
 func (c *Crew) runTimersTick() error {
-	const unit = "crew-tick.service"
 	var said bytes.Buffer
-	start := exec.Command("systemctl", "--user", "start", unit)
+	start := exec.Command("systemctl", "--user", "start", tickServiceUnit)
 	start.Stderr = &said
 	err := start.Run()
 	if err == nil {
 		return nil
 	}
-	show, _ := exec.Command("systemctl", "--user", "show", unit, "-p", "ActiveState,Result,ExecMainStatus,InvocationID").Output()
-	run := tickRunOf(show)
+	show, _ := exec.Command("systemctl", "--user", "show", tickServiceUnit, "-p", tickRunProperties).Output()
+	run := tickRunOf(unitProperties(string(show)))
 	if !run.failed {
 		// No run failed, so systemctl couldn't start one: say why, as it did.
 		if _, why := splitRefusal(said.String()); why != "" {
@@ -90,11 +128,19 @@ func (c *Crew) servicePath(unit string) (service, path, fix string) {
 	return service, path, "add its directory to PATH: systemctl --user edit " + service
 }
 
+// userUnits is where crew install puts the crew's units.
+func userUnits() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config/systemd/user")
+}
+
+func unitFile(unit string) string { return filepath.Join(userUnits(), unit) }
+
 // installServices installs the home's systemd/ units, and removes the ones it no
 // longer ships, disabling them first.
 func (in *installer) installServices() error {
 	say("Installing the crew's systemd units → ~/.config/systemd/user/")
-	dir := filepath.Join(in.home, ".config/systemd/user")
+	dir := userUnits()
 	// The units name ~/crew, the usual home. Only a home elsewhere needs its path
 	// written into them.
 	custom := in.Home != filepath.Join(in.home, "crew")

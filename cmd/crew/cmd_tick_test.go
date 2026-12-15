@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -256,14 +258,17 @@ func TestTickStopsAListingThatNeverAnswers(t *testing.T) {
 // A tick past its limit is stopped with its steps, and each step with its
 // calls and what they started, so the next tick starts on schedule. A launch's
 // call is stopped alone: the daemon it started runs on, and so does the
-// daemon's worker.
+// daemon's worker. What the sync it stopped had said, its last line included,
+// is in what the tick said, which the service's journal keeps.
 func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	f := newTestCrew(t, "git")
 	steps := recordSteps(t)
 	dir := t.TempDir()
 	stepPids, launchPids := filepath.Join(dir, "step"), filepath.Join(dir, "launch")
-	// The sync step's call starts a child that ignores TERM, and never ends.
-	stepDoes(t, "(trap '' TERM; exec "+sleepPath+" 600) & echo $PPID $$ $! > "+stepPids+"; wait")
+	// The sync step's call says two lines, then starts a child that ignores
+	// TERM, and never ends.
+	syncSaid := "crew: p: 001-task merged\ncrew: q: fetching origin\n"
+	stepDoes(t, "printf '"+syncSaid+"' >&2; (trap '' TERM; exec "+sleepPath+" 600) & echo $PPID $$ $! > "+stepPids+"; wait")
 	// Meanwhile a launch's call starts the daemon, which starts a worker.
 	t.Setenv("CREW_TEST_STEP_LAUNCHES", "/bin/sh -c '"+sleepPath+" 600 & echo $PPID $$ $! > "+launchPids+"; wait' & wait")
 
@@ -301,8 +306,12 @@ func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	if code := tick.ProcessState.ExitCode(); code != 1 {
 		t.Errorf("the stopped tick exited %d, want 1", code)
 	}
-	if out, want := contents(t, Doc{said.Name()}), "crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew sync --quiet --all'\n"; !strings.Contains(out, want) {
-		t.Errorf("the stopped tick said\n%s\nwant it to say %q", out, want)
+	stopped := contents(t, Doc{said.Name()})
+	t.Logf("the stopped tick said:\n%s", stopped)
+	for _, want := range []string{syncSaid, "crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew sync --quiet --all'\n"} {
+		if !strings.Contains(stopped, want) {
+			t.Errorf("the stopped tick said\n%s\nwant it to say %q", stopped, want)
+		}
 	}
 	for _, pid := range []int{step[0], step[1], step[2], launch[0]} {
 		if processRuns(pid) {
@@ -453,5 +462,67 @@ func TestTickTellsTheLeadOfARoundPastTheLimit(t *testing.T) {
 	want := testTask + " has had 1 rounds of review (MAX_REVIEW_ROUNDS=0)"
 	if msg := f.leadNews("lead", "p", false, 10000); !strings.Contains(msg, want) {
 		t.Errorf("the lead's note says %q, want %q in it", msg, want)
+	}
+}
+
+// A tick fails when its sync does, and only then: one task's step that fails,
+// a cleanup say, fails nothing. Which projects sync fails on is sync's to say
+// (TestSyncStopsAFetchThatNeverAnswers, and crew-e2e.sh's tick beside a
+// project with no clone).
+func TestTickFailsOnlyWhenItsSyncDoes(t *testing.T) {
+	cases := []struct {
+		name  string
+		setUp func(t *testing.T, f testCrew)
+		// failing is the step that fails, or "" for none.
+		failing string
+	}{
+		{"its sync reads the one PR", func(t *testing.T, f testCrew) {
+			f.task(t, "status: pr-open", "pr: "+testPR)
+			f.fakes.gh.PRs = []fakePR{prOpen()}
+		}, ""},
+		{"one task's cleanup fails", func(t *testing.T, f testCrew) {
+			f.task(t, "status: merged", "pr: "+testPR)
+			// Of this tick's steps, only cleanup reads the worktree tool, so
+			// sync works and cleanup fails.
+			f.setting(t, "WORKTREE_TOOL=neither")
+		}, "crew cleanup "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.workers("done", false)
+			tc.setUp(t, f)
+			failed, err := f.tickEnded(t)
+			t.Logf("the steps that failed:\n%s", failed)
+			if tc.failing != "" && !strings.Contains(failed, tc.failing) {
+				t.Errorf("no step %q failed, want it to have", tc.failing)
+			}
+			if err != nil {
+				t.Errorf("tick = %v, want it to succeed", err)
+			}
+		})
+	}
+}
+
+// A tick whose sync fails holds back none of its other work: when sync can't
+// fetch a project for its task in flight, the tick still cleans up the
+// project's merged task, then fails with sync's last line, which the
+// service's journal keeps as why (tickService).
+func TestTickDoesItsOtherWorkBeforeItFailsWithSyncsLastLine(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.workers("done", false)
+	f.task(t, "status: pr-open", "pr: "+testPR)
+	merged := filepath.Join(f.work, "p", "002-merged")
+	runIn(t, f.repo, "git", "worktree", "add", "-q", "-b", "agent/merged", merged)
+	reportTask(t, f.Crew, "p", "002-merged", false, "project: p", "status: merged", "base: main",
+		"branch: agent/merged", "worktree: "+merged, "worker_job: w1", "pr: "+testPR)
+	runIn(t, f.repo, "git", "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+	failed, err := f.tickEnded(t)
+	t.Logf("the steps that failed:\n%s", failed)
+	if want := "couldn't sync p: git fetch failed"; err == nil || err.Error() != want {
+		t.Errorf("tick = %v, want %q", err, want)
+	}
+	if _, err := os.Stat(merged); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the merged task's worktree is still there (%v), want the tick to have cleaned it up", err)
 	}
 }

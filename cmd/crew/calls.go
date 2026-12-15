@@ -100,11 +100,12 @@ var (
 	gitLimit = limit{after: 15 * time.Minute}
 )
 
-// statusReadLimit is crew status's limit on what it reads from GitHub while
-// someone waits: the PRs, and the ledger another machine pushes. A read that
-// ignores the TERM gets the KILL half a second later, which leaves half a
-// second for the rest. So status answers within 5 seconds when GitHub doesn't,
-// from what the last sync recorded.
+// statusReadLimit is crew status's limit on what it reads while someone waits:
+// the PRs, and the ledger another machine pushes, from GitHub; and how the
+// tick's service is doing, from systemd or launchd. A read that ignores the
+// TERM gets the KILL half a second later, which leaves half a second for the
+// rest. So status answers within 5 seconds when GitHub or the
+// service manager doesn't, from what the last sync recorded.
 var statusReadLimit = limit{after: 4 * time.Second, grace: 500 * time.Millisecond}
 
 // gitLimitOf is the limit of a git call by its subcommand: a clone, a read of
@@ -123,12 +124,15 @@ func gitLimitOf(subcommand string) limit {
 // stopGrace is how long a stopped call has to exit after TERM, before KILL.
 var stopGrace = 5 * time.Second
 
+// String is the limit as a person reads it, rounded: readTickService gives
+// each of its calls the time left of statusReadLimit, which is rarely a round
+// number.
 func (l limit) String() string {
 	switch d := l.after; {
 	case d < time.Second:
-		return d.String()
+		return d.Round(time.Millisecond).String()
 	case d < time.Minute:
-		return fmt.Sprintf("%ds", d/time.Second)
+		return fmt.Sprintf("%ds", d.Round(time.Second)/time.Second)
 	case d < time.Hour:
 		return fmt.Sprintf("%dm", d/time.Minute)
 	default:

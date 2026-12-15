@@ -272,7 +272,7 @@ check "host up --take moves the lease" '[[ $(origin_host) == laptop ]] && grep -
 check "its push leaves the home's git config alone" '[[ $(stat -c %i "$LH/.git/config") == "$config" ]]'
 check "and clones each project this machine has no clone of" '[[ $(git -C "$LREPO" remote get-url origin) == "$SB/webapp.git" ]] && grep -q "^REPO=\"$LREPO\"" "$LH/projects/$P/local.env"'
 out=$(laptop "$SB/laptop/crew-behind/bin/crew" status 2>&1)
-check "status on a home that's behind pulls first, and isn't read-only when the pull hands this machine the lease" '[[ $(cat "$SB/laptop/crew-behind/host") == laptop && $out == "workers running: "* && $out != *"read-only"* ]]'
+check "status on a home that's behind pulls first, and isn't read-only when the pull hands this machine the lease" '[[ $(cat "$SB/laptop/crew-behind/host") == laptop && $out == *"workers running: "* && $out != *"read-only"* ]]'
 rm -rf "$SB/laptop/crew-behind"
 
 # The tower hasn't heard yet. Its next commit is refused by origin, so it learns.

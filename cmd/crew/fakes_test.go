@@ -268,20 +268,22 @@ func (f testCrew) whileRuns(args []string, do func()) {
 	})
 }
 
-// fakes stands in for claude, gh, wt, codex, rex and tmux: the toolset a test
-// gives crew's tools. crew reads GitHub from several goroutines at once
+// fakes stands in for claude, gh, wt, codex, rex and tmux, and for the tools
+// that read the service that runs crew tick: the toolset a test gives
+// crew's tools. crew reads GitHub from several goroutines at once
 // (readPRs), so each command is answered under a lock.
 type fakes struct {
-	mu     sync.Mutex
-	claude fakeClaude
-	gh     fakeGH
-	wt     fakeWT
-	codex  fakeCodex
-	rex    fakeRex
-	tmux   fakeTmux
-	slept  time.Duration // the time crew waited on the tools and for the ledger lock
-	ran    []string      // every command line crew ran, its words joined by spaces
-	misses []string      // command lines no fake knows
+	mu       sync.Mutex
+	claude   fakeClaude
+	gh       fakeGH
+	wt       fakeWT
+	codex    fakeCodex
+	rex      fakeRex
+	tmux     fakeTmux
+	services fakeServices
+	slept    time.Duration // the time crew waited on the tools and for the ledger lock
+	ran      []string      // every command line crew ran, its words joined by spaces
+	misses   []string      // command lines no fake knows
 	// onSleep, when a test sets it, runs each time crew waits, once the wait is
 	// counted: a test can act there while crew waits.
 	onSleep func(d time.Duration)
@@ -378,7 +380,7 @@ func finishedNear(t *testing.T, took time.Duration, l limit) {
 // none of them knows.
 func newFakes(t *testing.T) *fakes {
 	t.Helper()
-	f := &fakes{standIns: filepath.Join(t.TempDir(), "stand-ins")}
+	f := &fakes{standIns: filepath.Join(t.TempDir(), "stand-ins"), services: wellTickService()}
 	t.Cleanup(func() {
 		for _, pids := range f.standInPids() {
 			killAll(pids)
@@ -390,11 +392,12 @@ func newFakes(t *testing.T) *fakes {
 	return f
 }
 
-// fakedTools are the tools the fakes stand in for. Every other tool is the
-// real one, even in tests: need looks it up for real, and run runs it for real,
-// so crew doctor reads the installed git's version. crew starts only codex, so
-// start answers only codex exec, and any other command it's given is a miss.
-var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux"}
+// fakedTools are the tools the fakes stand in for, the reads of the tick's
+// service among them (fakeServices). Every other tool is the real one, even in
+// tests: need looks it up for real, and run runs it for real, so crew doctor
+// reads the installed git's version. crew starts only codex, so start answers
+// only codex exec, and any other command it's given is a miss.
+var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux", "systemctl", "journalctl", "/bin/launchctl"}
 
 func (f *fakes) need(tool string) error {
 	if !slices.Contains(fakedTools, tool) {
@@ -438,6 +441,8 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 		known, err = f.rex.run(cmd.Args[1:], stderr)
 	case "tmux":
 		known, err = f.tmux.run(cmd.Args[1:], stdout)
+	case "systemctl", "journalctl", "/bin/launchctl":
+		known = f.services.run(cmd.Args, stdout)
 	}
 	if !known {
 		f.misses = append(f.misses, fmt.Sprintf("%q", cmd.Args))
@@ -852,6 +857,55 @@ func (pr fakePR) checks() []any {
 		checks = append(checks, map[string]any{"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "FAILURE"})
 	}
 	return checks
+}
+
+// fakeServices stands in for what systemd and launchd say of the service that
+// runs crew tick (readTickService).
+type fakeServices struct {
+	// timer and service are systemctl show's lines for crew-tick.timer and
+	// crew-tick.service, besides each one's Id.
+	timer, service string
+	// journal is journalctl's lines for the service's last run.
+	journal string
+	// listTimers is systemctl list-timers' JSON for crew-tick.timer.
+	listTimers string
+	// launchctlList is launchctl list's lines.
+	launchctlList string
+}
+
+// wellTickService is what systemd and launchd say of a tick's service that's
+// on, and whose last run ended 2 minutes ago and succeeded. systemd starts
+// the next in a minute.
+func wellTickService() fakeServices {
+	return fakeServices{
+		timer:         "ActiveState=active",
+		service:       "ActiveState=inactive\nResult=success\nExecMainStatus=0\nExecMainExitTimestamp=" + systemdTime(2*time.Minute),
+		listTimers:    fmt.Sprintf(`[{"next":%d,"unit":"crew-tick.timer"}]`, time.Now().Add(time.Minute).UnixMicro()),
+		launchctlList: "PID\tStatus\tLabel\n-\t0\tcrew-gardener\n-\t0\tcrew-tick\n",
+	}
+}
+
+// systemdTime is the time ago as systemctl show --timestamp=utc gives it.
+func systemdTime(ago time.Duration) string {
+	return time.Now().Add(-ago).UTC().Format(systemdTimestamp)
+}
+
+func (s fakeServices) run(args []string, stdout io.Writer) (known bool) {
+	var out string
+	switch {
+	case slices.Equal(args, append([]string{"systemctl", "--user"}, tickShow...)):
+		out = "Id=crew-tick.service\n" + s.service + "\n\nId=crew-tick.timer\n" + s.timer + "\n"
+	case slices.Equal(args, []string{"systemctl", "--user", "list-timers", tickTimerUnit, "--output=json"}):
+		out = s.listTimers
+	case len(args) == 5 && args[0] == "journalctl" && strings.HasPrefix(args[2], "_SYSTEMD_INVOCATION_ID="):
+		out = s.journal
+	case slices.Equal(args, []string{"/bin/launchctl", "list"}):
+		out = s.launchctlList
+	default:
+		return false
+	}
+	io.WriteString(stdout, out)
+	return true
 }
 
 // fakeWT is Worktrunk's `wt switch` and `wt remove` as crew runs them: they make

@@ -52,9 +52,18 @@ func disableServices() {
 // means it's loaded (launchctl print).
 func serviceEnabled(job string) bool { return launchctl("print", target(job)) == nil }
 
-// readTickTimer is what launchd says of crew tick's job: whether it's loaded.
-// It doesn't say when the job runs next.
-func readTickTimer() (tickTimer, error) { return tickTimer{on: serviceEnabled("crew-tick")}, nil }
+// readTickService is what launchd says of crew tick's job: whether it's
+// installed and loaded, whether a run is under way, and how the last one ended. It doesn't
+// say when the job runs next, or when a run ended. Someone waits on it, so it
+// has statusReadLimit.
+func (c *Crew) readTickService() (tickService, error) {
+	list, err := c.tools.output(exec.Command("/bin/launchctl", "list"), statusReadLimit)
+	if err != nil {
+		return tickService{}, fmt.Errorf("launchctl list: %w", err)
+	}
+	_, err = os.Stat(plistFile(launchdTickJob))
+	return tickServiceOfLaunchd(list, err == nil), nil
+}
 
 // runTimersTick runs the command crew-tick's job runs, and returns once it
 // ends: nil when it succeeded, or why it failed. launchctl kickstart doesn't wait

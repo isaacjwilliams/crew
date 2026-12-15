@@ -621,7 +621,7 @@ func TestPlainStatusNamesAnUndescribedCommandWithoutASummary(t *testing.T) {
 	waitsInTheBackground(t, c, undescribed("b1", "bin/rails server")+turnEnd)
 	f := fakesOf(c)
 	f.onRun = func(args []string) {
-		if slices.Contains(args, "-p") {
+		if args[0] == "claude" && slices.Contains(args, "-p") {
 			t.Errorf("plain crew status ran %q", args)
 		}
 	}

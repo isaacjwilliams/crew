@@ -205,6 +205,20 @@ crew tells a terminal from a pipe by asking for its settings (`TIOCGETA` on a Ma
 
 **Pass:** in the terminal the live view opens, and its bottom bar says `tick on` (no countdown, since launchd doesn't say when a job runs next). Option-drag selects text. Piped, it prints plain text and exits. Note which key selects in Terminal.app, if you use that. On a Mac crew runs `t`'s tick itself, in a session of its own, so the closed window doesn't stop it: the first `lsof` lists a `crew` process, the second lists none, and the log has a line `crew tick, run from crew status at <the time>`, with whatever the tick printed after it.
 
+### `crew status` says how the tick's job is doing
+
+`crew status` reads the tick's job from `launchctl list`, whose columns its man page documents. crew assumes it prints a header line, then a line for each loaded job: its PID while it runs or else `-`, its last exit status, and its label, apart by tabs. It assumes a negative status is the signal that ended the run, and that a job that isn't loaded isn't listed. It also assumes `launchctl list` over ssh lists the jobs your login on the Mac's screen loaded, so status reads the same there. This takes about 15 minutes, with the jobs on and you logged in on the Mac's screen, and starts no session. Step 4 needs Remote Login on (System Settings, General, Sharing).
+
+1. Run `launchctl list | head -1; launchctl list | grep crew-tick`.
+2. In `~/crew/launchd/crew-tick.plist`, replace the two `<string>`s under `ProgramArguments` with three: `/bin/sh`, `-c` and `exit 3`. Then `git -C ~/crew commit -m "Check a failing tick" launchd/crew-tick.plist && ~/crew/bin/crew install`. Run `launchctl kickstart gui/$(id -u)/crew-tick`, wait a few seconds, then run `launchctl list | grep crew-tick` and `~/crew/bin/crew status --plain | grep '^tick'`.
+3. Make the third `<string>` `kill -9 $$`, commit and install as in step 2, then kickstart and read both again.
+4. Log in over ssh as yourself (`ssh localhost` will do), and read both again there. Then `exit`.
+5. Undo steps 2 and 3, naming their commits, since crew commits to the home too: `git -C ~/crew revert --no-edit $(git -C ~/crew log -2 --format=%H -- launchd/crew-tick.plist) && ~/crew/bin/crew install`. Then `launchctl bootout gui/$(id -u)/crew-tick`, and read both again.
+6. Run `mv ~/Library/LaunchAgents/crew-tick.plist /tmp/`, as if `crew install --no-services` had left it out, and read status again.
+7. Run `~/crew/bin/crew host up` to put the job back.
+
+**Pass:** step 1 prints `PID	Status	Label`, then `-	0	crew-tick` (a number in place of `-` while a tick runs). Step 2 prints `-	3	crew-tick`, then `tick failing: its last run failed: exit status 3`. Step 3 prints `-	-9	crew-tick`, then `tick failing: its last run failed: signal: killed`. Step 4 prints what step 3 did, over ssh. Step 5 prints no `crew-tick` line from `launchctl list`, then `tick stopped: launchd hasn't loaded crew-tick (crew host up turns it on)`. Step 6 prints no `tick` line. **Fail:** anything else: status calls a working tick broken, or misses a broken one. Tell your lead what `launchctl list` printed, and whether over ssh.
+
 ### `o` over SSH from Terminal.app
 
 Over SSH, outside tmux, `o` in the live view asks the terminal whether it can copy to the clipboard: an XTGETTCAP question for `Ms`, then DA1. crew assumes a terminal that doesn't know XTGETTCAP ignores it. bubbletea's docs warn that Terminal.app answers it wrongly, in a way that breaks a program's output.

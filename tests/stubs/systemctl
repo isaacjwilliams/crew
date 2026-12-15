@@ -8,6 +8,11 @@ case "$1 $2" in
   "--user disable")
     shift 2; [[ $1 == --now ]] && shift
     for u; do grep -vxF "$u" "$enabled" >"$enabled.tmp" 2>/dev/null; mv -f "$enabled.tmp" "$enabled"; done ;;
+  "--user list-timers")
+    # `list-timers UNIT --output=json`: an enabled timer starts its service in a minute.
+    if grep -qxF "$3" "$enabled" 2>/dev/null; then
+      printf '[{"next":%s000000,"unit":"%s"}]\n' $(($(date +%s) + 60)) "$3"
+    else echo '[]'; fi ;;
   "--user is-enabled") grep -qxF "${*: -1}" "$enabled" 2>/dev/null ;;
   "--user start")
     # Runs the installed unit's ExecStart and waits for it, as systemctl start does
@@ -27,6 +32,22 @@ case "$1 $2" in
       exit $((status != 0))' _ "$units/$unit" "$unit" "$id" ||
       { echo "Job for $unit failed because the control process exited with error code." >&2; exit 1; } ;;
   "--user show")
+    # `show crew-tick.service crew-tick.timer ...`, crew status's read: a block
+    # for each unit, its Id first. The timer is active once enable has turned it
+    # on; the service's block is how its last run ended.
+    if [[ $4 == *.timer ]]; then
+      for unit in "$3" "$4"; do
+        echo "Id=$unit"
+        if [[ $unit == *.timer ]]; then
+          if grep -qxF "$unit" "$enabled" 2>/dev/null; then echo 'ActiveState=active'
+          else echo 'ActiveState=inactive'; fi
+        else
+          cat "$HOME/systemctl-runs/$unit" 2>/dev/null || printf 'ActiveState=inactive\nResult=success\nExecMainStatus=0\nInvocationID=\n'
+        fi
+        echo
+      done
+      exit
+    fi
     # `show UNIT -p <properties>` prints how the unit's last run ended, all of it
     # whatever properties were asked for.
     if [[ $5 != Environment ]]; then

@@ -26,6 +26,20 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
+// A limit reads as a person would say it: what's left of a shared limit,
+// such as statusReadLimit, reads rounded.
+func TestALimitReadsRounded(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		712345678 * time.Nanosecond: "712ms",
+		3999999 * time.Microsecond:  "4s",
+		30 * time.Minute:            "30m",
+	} {
+		if got := (limit{after: d}).String(); got != want {
+			t.Errorf("a limit of %v reads %q, want %q", d, got, want)
+		}
+	}
+}
+
 // A call past its limit is stopped with what it started: here a git commit
 // whose hook leaves a sleep behind, its parent gone, as a daemon would.
 func TestACallPastItsLimitIsStoppedWithWhatItStarted(t *testing.T) {
@@ -707,7 +721,7 @@ func liveViewWithACall(pidsFile string) {
 		listWorkers:  func() *workerList { <-hang; return nil },
 		readBranches: func() branchReads { <-hang; return nil },
 		readPRs:      func() prReads { <-hang; return nil },
-		readTick:     func() (tickTimer, error) { <-hang; return tickTimer{}, nil },
+		readTick:     func() *tickRead { <-hang; return nil },
 		build:        func(statusReads) (statusReport, error) { <-hang; return statusReport{}, nil },
 	}
 	err := watchStatus(feed, tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithWindowSize(160, 40))
@@ -737,7 +751,7 @@ func TestTheLiveViewKeepsCtrlCAndTERMFromCrew(t *testing.T) {
 				listWorkers:  func() *workerList { <-hang; return nil },
 				readBranches: func() branchReads { <-hang; return nil },
 				readPRs:      func() prReads { <-hang; return nil },
-				readTick:     func() (tickTimer, error) { <-hang; return tickTimer{}, nil },
+				readTick:     func() *tickRead { <-hang; return nil },
 				build:        func(statusReads) (statusReport, error) { <-hang; return statusReport{}, nil },
 			}
 
