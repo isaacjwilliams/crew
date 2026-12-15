@@ -40,6 +40,9 @@ type callCase struct {
 	// replySchema.
 	schema string
 	steps  []step // taken in order, each once its trigger shows after the step before it
+	// refused says Claude Code refuses the call: it exits failed, having run
+	// no turn.
+	refused bool
 }
 
 // A step steers a call once its trigger shows in the call's output.
@@ -50,6 +53,9 @@ type step struct {
 	// closes the call's input and ends its group. The call exits then, with no
 	// turn after it, and takes no later step.
 	cut bool
+	// next starts the case's next call in do's place, and steers it until it
+	// exits, while this call runs on.
+	next bool
 }
 
 type trigger int

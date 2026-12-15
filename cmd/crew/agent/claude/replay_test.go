@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
@@ -18,10 +19,12 @@ import (
 // replayer stands in for claude: it writes a recorded call's output at once
 // and, once crew closes its stdin, exits with the recorded call's exit status.
 // With the output written before run returns, steer finds each of its steps'
-// triggers already there.
+// triggers already there. A refused call has exited already, as a refusal
+// can beat the prompt: its stdin takes nothing.
 type replayer struct {
-	output string // the path of the recorded call's output
-	exit   int
+	output  string // the path of the recorded call's output
+	exit    int
+	refused bool
 }
 
 func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
@@ -33,6 +36,9 @@ func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 		return nil, nil, err
 	}
 	stdin := closer{make(chan struct{})}
+	if r.refused {
+		stdin.Close()
+	}
 	return stdin, func() error {
 		<-stdin.closed
 		if r.exit != 0 {
@@ -42,12 +48,28 @@ func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 	}, nil
 }
 
-// closer is a replayer's stdin: it takes what crew writes, and tells when crew
-// closes it.
+// closer is a replayer's stdin: it takes what crew writes, and tells when it
+// closes. Once it's closed, as a pipe whose reader has exited, it takes
+// nothing, and closing it again does nothing.
 type closer struct{ closed chan struct{} }
 
-func (closer) Write(b []byte) (int, error) { return len(b), nil }
-func (c closer) Close() error              { close(c.closed); return nil }
+func (c closer) Write(b []byte) (int, error) {
+	select {
+	case <-c.closed:
+		return 0, syscall.EPIPE
+	default:
+		return len(b), nil
+	}
+}
+
+func (c closer) Close() error {
+	select {
+	case <-c.closed:
+	default:
+		close(c.closed)
+	}
+	return nil
+}
 
 // stale says why rc's recording isn't current: it's missing, or what crew
 // sends one of rc's calls today isn't what the recording holds. It replays rc's
@@ -66,7 +88,7 @@ func (rc recordedCase) stale(t *testing.T) string {
 	// A replayer runs no process: closing its input, as a cut does first, is
 	// all that ends it.
 	now, err := rc.run(t.TempDir(), func(i int) claude.Runner {
-		return replayer{output: recorded[i].output, exit: recorded[i].Exit}.run
+		return replayer{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}.run
 	}, func(proc.Group) error { return nil })
 	if err != nil {
 		return fmt.Sprintf("is out of date: replaying it, %v", err)
