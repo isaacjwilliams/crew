@@ -2,11 +2,14 @@ package claude
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,14 +105,7 @@ func TestLightRunsOnSonnet(t *testing.T) {
 
 func TestClosingACallsInputAgainDoesNothing(t *testing.T) {
 	stdin := &closeCounter{}
-	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
-		return stdin, func() error { return nil }, nil
-	}
-	dir := t.TempDir()
-	c, err := New(Config{Run: run}).Start(agent.Spec{Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := start(t, stdin, nil)
 	for range 2 {
 		if err := c.CloseInput(); err != nil {
 			t.Fatal(err)
@@ -119,6 +115,63 @@ func TestClosingACallsInputAgainDoesNothing(t *testing.T) {
 		t.Errorf("stdin closed %d times", stdin.closed)
 	}
 }
+
+// start starts a call whose claude takes its stdin into stdin, and exits with
+// what wait returns.
+func start(t *testing.T, stdin io.WriteCloser, wait func() error) *Call {
+	t.Helper()
+	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) { return stdin, wait, nil }
+	dir := t.TempDir()
+	c, err := New(Config{Run: run}).Start(agent.Spec{Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestSendReturnsTheUUIDItPutOnTheMessage(t *testing.T) {
+	stdin := &keeper{}
+	id, err := start(t, stdin, nil).Send("more")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(stdin.String()), "\n")
+	var sent struct {
+		UUID string `json:"uuid"`
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &sent); err != nil || id == "" || sent.UUID != id {
+		t.Errorf("Send returned %q for the message %s", id, lines[len(lines)-1])
+	}
+}
+
+func TestACallTakesNoMessageOnceItsInputIsClosed(t *testing.T) {
+	c := start(t, &keeper{}, nil)
+	if err := c.CloseInput(); err != nil {
+		t.Fatal(err)
+	}
+	const closed = "the call's input is closed"
+	if _, err := c.Send("late"); err == nil || err.Error() != closed {
+		t.Errorf("sending: got %v, want %q", err, closed)
+	}
+	if err := c.Interrupt(); err == nil || err.Error() != closed {
+		t.Errorf("interrupting: got %v, want %q", err, closed)
+	}
+}
+
+// Only an interrupted call's exit 1 is of its own accord: without an
+// interrupt, Wait passes it on.
+func TestWaitReportsAnExitOf1WithNoInterrupt(t *testing.T) {
+	exit1 := exitStatus(1)
+	if err := start(t, &keeper{}, func() error { return exit1 }).Wait(); err != exit1 {
+		t.Errorf("got %v, want %v", err, exit1)
+	}
+}
+
+// exitStatus is an error that reports an exit status, as *exec.ExitError does.
+type exitStatus int
+
+func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e exitStatus) ExitCode() int { return int(e) }
 
 // A call whose prompt can't be written is no call: Start closes its input and
 // waits for claude to exit, so nothing is left running.

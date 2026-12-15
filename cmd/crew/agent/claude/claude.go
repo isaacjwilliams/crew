@@ -6,6 +6,7 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -41,27 +42,36 @@ func New(config Config) *Agent { return &Agent{config: config} }
 // lightModel is the model a call runs on when its spec asks for agent.Light.
 const lightModel = "sonnet"
 
-// userMessage is a message to the agent, as a line of Claude Code's
-// stream-json input.
-type userMessage struct {
-	Type    string  `json:"type"` // "user"
-	Message content `json:"message"`
-}
-
-type content struct {
-	Role    string `json:"role"` // "user"
-	Content string `json:"content"`
-}
+// The lines crew writes to claude's stdin, in Claude Code's stream-json.
+type (
+	// userMessage is a message to the agent. Claude Code tells of a message
+	// sent with a UUID by that UUID: its replay, and how it's taken in.
+	userMessage struct {
+		Type    string  `json:"type"` // "user"
+		UUID    string  `json:"uuid,omitempty"`
+		Message content `json:"message"`
+	}
+	content struct {
+		Role    string `json:"role"` // "user"
+		Content string `json:"content"`
+	}
+	// controlRequest asks Claude Code to do something besides take a message:
+	// here, only to interrupt the turn.
+	controlRequest struct {
+		Type      string  `json:"type"` // "control_request"
+		RequestID string  `json:"request_id"`
+		Request   subtype `json:"request"`
+	}
+	subtype struct {
+		Subtype string `json:"subtype"`
+	}
+)
 
 // Start starts claude in spec's group, with its stdout and stderr going to
 // spec.Output, and sends it spec.Prompt as its first message. stderr goes
 // there too, since what Claude Code refuses before the call begins (a session
 // ID already in use, say) it says only there.
 func (a *Agent) Start(spec agent.Spec) (*Call, error) {
-	prompt, err := json.Marshal(userMessage{Type: "user", Message: content{Role: "user", Content: spec.Prompt}})
-	if err != nil {
-		return nil, err
-	}
 	cmd := spec.Group.Command("claude", a.args(spec)...)
 	cmd.Env = env(cmd.Env, spec)
 	output, err := os.Create(spec.Output)
@@ -74,12 +84,13 @@ func (a *Agent) Start(spec agent.Spec) (*Call, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := stdin.Write(append(prompt, '\n')); err != nil {
-		stdin.Close() // with no input, claude exits
+	c := &Call{stdin: stdin, wait: wait}
+	if err := c.write(userMessage{Type: "user", Message: content{Role: "user", Content: spec.Prompt}}); err != nil {
+		c.CloseInput() // with no input, claude exits
 		wait()
 		return nil, fmt.Errorf("couldn't send claude the prompt: %w", err)
 	}
-	return &Call{stdin: stdin, wait: wait}, nil
+	return c, nil
 }
 
 // args is claude's command line for spec, after the command's name.
@@ -128,12 +139,33 @@ func env(base []string, spec agent.Spec) []string {
 	return env
 }
 
+var _ agent.Call = (*Call)(nil)
+
 // A Call is a running claude -p, and the pipe to its stdin.
 type Call struct {
-	mu     sync.Mutex // closes stdin once
-	stdin  io.WriteCloser
-	closed bool
-	wait   func() error
+	mu          sync.Mutex // one line at a time on stdin, and closed once
+	stdin       io.WriteCloser
+	closed      bool
+	interrupted bool
+	wait        func() error
+}
+
+// Send writes text to claude as a message with a UUID of its own, which it
+// returns: Claude Code names the message by it as it takes it in.
+func (c *Call) Send(text string) (string, error) {
+	id := agent.NewUUID()
+	return id, c.write(userMessage{Type: "user", UUID: id, Message: content{Role: "user", Content: text}})
+}
+
+// Interrupt asks claude to end its turn, and whatever the turn is running.
+func (c *Call) Interrupt() error {
+	err := c.write(controlRequest{Type: "control_request", RequestID: agent.NewUUID(), Request: subtype{Subtype: "interrupt"}})
+	if err == nil {
+		c.mu.Lock()
+		c.interrupted = true
+		c.mu.Unlock()
+	}
+	return err
 }
 
 // CloseInput says no more messages come: claude finishes its turn, and exits
@@ -149,5 +181,31 @@ func (c *Call) CloseInput() error {
 }
 
 // Wait waits for claude to exit, and says why when it didn't exit of its own
-// accord.
-func (c *Call) Wait() error { return c.wait() }
+// accord. Claude Code exits 1 once an interrupted call's input closes, so
+// after an interrupt that's an exit of its own accord too.
+func (c *Call) Wait() error {
+	err := c.wait()
+	c.mu.Lock()
+	interrupted := c.interrupted
+	c.mu.Unlock()
+	var exit interface{ ExitCode() int } // as *exec.ExitError has
+	if interrupted && errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil
+	}
+	return err
+}
+
+// write writes line to claude's stdin, as a line of JSON.
+func (c *Call) write(line any) error {
+	b, err := json.Marshal(line)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return errors.New("the call's input is closed")
+	}
+	_, err = c.stdin.Write(append(b, '\n'))
+	return err
+}
