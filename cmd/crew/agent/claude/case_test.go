@@ -152,8 +152,8 @@ func allowedModel(dir, model string) bool {
 	return haiku(model) || dir == subagentOnSonnet && sonnet(model)
 }
 
-// checkProfile refuses the profile of name, rc's role or subagent as what says,
-// when it pins a model that allowed refuses.
+// checkProfile refuses agents/<name>.md, under root, when it pins a model
+// that allowed rejects. what is "role" or "subagent", for the error.
 func (rc recordedCase) checkProfile(root, what string, name agent.Role, allowed func(model string) bool) error {
 	profile := filepath.Join("agents", string(name)+".md")
 	pinned, err := pinnedModel(filepath.Join(root, profile))
@@ -196,7 +196,7 @@ func pinnedModel(profile string) (string, error) {
 
 // A Haiku case still runs on another model when a profile it loads pins one.
 // Only subagentOnSonnet's subagent may run on Sonnet, and its role may not.
-func TestCheckRefusesAProfileThatPinsAnotherModel(t *testing.T) {
+func TestCheckAllowsAProfileOnSonnetOnlyForTheOneSubagent(t *testing.T) {
 	root := t.TempDir()
 	os.Mkdir(filepath.Join(root, "agents"), 0o755)
 	// The observer's profile pins Sonnet, as the shipped one does; the
