@@ -164,15 +164,21 @@ func TestAnInterruptEndsTheTurnAndItsTool(t *testing.T) {
 	r := recordings(t, caseNamed(t, "interrupt"))[0]
 	id := sentID(t, r, "request_id")
 	var seen []string
+	var tool string
 	for _, l := range r.lines(t) {
 		switch {
+		case l.Type == "system" && l.Subtype == "task_started":
+			tool = l.TaskID
+			seen = append(seen, "tool runs")
+		case l.Type == "system" && l.Subtype == "task_notification" && l.TaskID == tool:
+			seen = append(seen, "tool "+l.Status)
 		case l.Type == "control_response" && l.Response != nil && l.Response.RequestID == id:
 			seen = append(seen, "answered "+l.Response.Subtype)
 		case l.Type == "result":
 			seen = append(seen, "result "+l.Subtype+" "+l.TerminalReason)
 		}
 	}
-	if want := []string{"answered success", "result error_during_execution aborted_tools"}; !slices.Equal(seen, want) {
+	if want := []string{"tool runs", "answered success", "tool stopped", "result error_during_execution aborted_tools"}; !slices.Equal(seen, want) {
 		t.Errorf("got %q, want %q", seen, want)
 	}
 }

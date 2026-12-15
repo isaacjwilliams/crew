@@ -25,6 +25,11 @@ type Line struct {
 	CommandUUID string `json:"command_uuid"`
 	State       string `json:"state"`
 
+	// A task_started line says a command has started running, and a
+	// task_notification what became of it.
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+
 	// A control_response answers a control request.
 	Response *struct {
 		Subtype   string `json:"subtype"`
