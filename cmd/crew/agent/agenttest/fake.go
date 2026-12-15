@@ -5,6 +5,7 @@ package agenttest
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,8 +59,9 @@ type Outcome struct{ step step }
 // result is.
 func Returns(result string) Outcome { return Outcome{step{kind: returnStep, arg: result}} }
 
-// EndsWith ends the turn with err: agent.ErrInterrupted, agent.ErrNoResult, an
-// agent.UsageLimit, or an agent.Failed, which any other error is read back as.
+// EndsWith ends the turn with err: agent.ErrInterrupted, agent.ErrNoResult,
+// agent.ErrNoSession, an agent.UsageLimit, or an agent.Failed, which any other
+// error is read back as.
 func EndsWith(err error) Outcome { return Outcome{step{kind: endStep, err: err}} }
 
 // Exits makes the call exit without ending its turn, as an agent that crashes
@@ -93,7 +95,7 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	s, ok := f.sessions[spec.Session]
 	switch {
 	case spec.Resume && !ok:
-		return nil, fmt.Errorf("there's no session %s to resume", spec.Session)
+		return refuse(spec)
 	case !spec.Resume && ok:
 		return nil, fmt.Errorf("there's a session %s already", spec.Session)
 	}
@@ -110,6 +112,22 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	}
 	c := &call{f: f, spec: spec, session: s, out: out, happenings: make(chan any), exited: make(chan struct{})}
 	go c.run(steps, len(spec.Prompt))
+	return c, nil
+}
+
+// refuse starts a call that resumes a session the Fake doesn't have. As
+// Claude Code's does, it ends its one turn at once with agent.ErrNoSession,
+// having run nothing, and exits failed.
+func refuse(spec agent.Spec) (agent.Call, error) {
+	out, err := os.Create(spec.Output)
+	if err != nil {
+		return nil, err
+	}
+	c := &call{spec: spec, out: out, happenings: make(chan any), exited: make(chan struct{})}
+	c.write(agent.TurnEnded{Return: agent.Return{Session: spec.Session, Err: agent.ErrNoSession}})
+	c.err = cmp.Or(c.writeErr, fmt.Errorf("there's no session %s to resume", spec.Session))
+	out.Close()
+	close(c.exited)
 	return c, nil
 }
 
@@ -190,6 +208,8 @@ func (c *call) Send(text string) (string, error) {
 
 func (c *call) Interrupt() error { return c.tell(interrupt{}) }
 
+// CloseInput closes the input of a call that has exited too, as closing a
+// pipe whose reader has gone does.
 func (c *call) CloseInput() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -197,7 +217,10 @@ func (c *call) CloseInput() error {
 		return nil
 	}
 	c.inputClosed = true
-	return c.tell(inputClosed{})
+	if err := c.tell(inputClosed{}); err != errExited {
+		return err
+	}
+	return nil
 }
 
 func (c *call) Wait() error {

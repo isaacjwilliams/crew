@@ -3,6 +3,7 @@ package agenttest_test
 import (
 	"bytes"
 	"crypto/rand"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -78,6 +79,7 @@ func TestEndsWithEachKindOfError(t *testing.T) {
 		agent.Failed{Why: "the agent's server went away"},
 		agent.ErrInterrupted,
 		agent.ErrNoResult,
+		agent.ErrNoSession,
 	} {
 		t.Run(err.Error(), func(t *testing.T) {
 			f := agenttest.New()
@@ -280,12 +282,38 @@ func sameReturn(e agent.Event, want agent.TurnEnded) bool {
 	return reflect.DeepEqual(g, w)
 }
 
-// A Fake holds only the sessions it started, so it can't resume another.
-func TestAResumeOfASessionItDoesntHaveIsRefused(t *testing.T) {
+// A Fake holds only the sessions it started, so it can't resume another. As
+// Claude Code does, it refuses the resume after the call has started: the
+// call's one turn ends with agent.ErrNoSession, and it exits failed.
+func TestAResumeOfASessionItDoesntHaveHasNoSession(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.Returns(`{"answer":"yes"}`))
 	dir := t.TempDir()
 	spec := agent.Spec{Session: "a-session", Resume: true, Prompt: "- Say exactly: hello\n", Schema: []byte(schema),
 		Output: filepath.Join(dir, "call.out"), Group: group(dir)}
-	if _, err := agenttest.New().Start(spec); err == nil || err.Error() != "there's no session a-session to resume" {
-		t.Errorf("got %v, want the resume refused", err)
+	call, err := f.Start(spec)
+	if err != nil {
+		t.Fatal(err)
 	}
+	// Its input closes all the same, as a pipe's does once its reader has
+	// gone, so a caller can end it as it ends any call.
+	if err := call.CloseInput(); err != nil {
+		t.Errorf("closing its input: %v", err)
+	}
+	exitErr, events := finish(t, f, spec, call)
+	if want := "there's no session a-session to resume"; exitErr == nil || exitErr.Error() != want {
+		t.Errorf("Wait returned %v, want %q", exitErr, want)
+	}
+	ended, _ := events[0].(agent.TurnEnded)
+	if len(events) != 1 || !errors.Is(ended.Return.Err, agent.ErrNoSession) || ended.Return.Session != "a-session" || ended.Return.Turns != 0 {
+		t.Errorf("the call wrote %+v, not just a turn's end with no session", events)
+	}
+
+	t.Run("and takes no outcome", func(t *testing.T) {
+		spec, call := start(t, f)
+		_, events := finish(t, f, spec, call)
+		if len(events) != 1 || string(events[0].(agent.TurnEnded).Return.Result) != `{"answer":"yes"}` {
+			t.Errorf("the next call wrote %+v, not the queued result", events)
+		}
+	})
 }
