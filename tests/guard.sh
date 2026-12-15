@@ -752,7 +752,7 @@ check "the goal lead settles a Size finding by splitting, or by a re-estimate it
 # word is capitalised): fold newlines to spaces, then look for the rule's start and its closing sentence.
 RULE='state that more than one of them owns, an answer worked out in more than one of them, a protocol between them (a hold and release, a rule about which starts first, an event that passes on another piece'
 check "the rule for splits, with both halves, reads the same in the lead's intake, the brief reviewer and the review rubric, and the goal lead follows the lead's" \
-  "for f in $A/lead.md $A/brief-reviewer.md $REPO_DIR/.claude/skills/pr-review/rubric.md; do [[ \$(tr '\\n' ' ' <\$f | tr -s ' ') == *'plit a unit that does two jobs; a split is wrong when its pieces need, to work, $RULE'*'or links that run both ways. Pieces that need any of these are one job'* ]] || exit 1; done && grep -q 'The rule for splits in step 6' $A/goal-lead.md"
+  "(for f in $A/lead.md $A/brief-reviewer.md $REPO_DIR/.claude/skills/pr-review/rubric.md; do [[ \$(tr '\\n' ' ' <\$f | tr -s ' ') == *'plit a unit that does two jobs; a split is wrong when its pieces need, to work, $RULE'*'or links that run both ways. Pieces that need any of these are one job'* ]] || exit 1; done) && grep -q 'The rule for splits in step 6' $A/goal-lead.md"
 check "workers may spawn reviewer" "jq -e >/dev/null '.permissions.deny | index(\"Agent(reviewer)\") | not' $C/worker-settings.json"
 
 # --- the goal lead follows the lead's intake by reading those sections of the installed lead.md
