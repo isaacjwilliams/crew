@@ -34,8 +34,8 @@ func TestATriggerShowsOnlyTheLineOfItsMoment(t *testing.T) {
 		line  claude.Line
 		shows bool
 	}{
-		{"a command starting", toolRuns, claude.Line{Type: "system", Subtype: "task_started"}, true},
-		{"the assistant asking for the command", toolRuns, claude.Line{Type: "assistant"}, false},
+		{"a command starting", commandRuns, claude.Line{Type: "system", Subtype: "task_started"}, true},
+		{"the assistant asking for the command", commandRuns, claude.Line{Type: "assistant"}, false},
 		{"a result that ends a turn", turnEnds, claude.Line{Type: "result", TerminalReason: "completed"}, true},
 		{"an empty result", turnEnds, claude.Line{Type: "result"}, false},
 	} {

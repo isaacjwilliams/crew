@@ -41,15 +41,15 @@ type step struct {
 type trigger int
 
 const (
-	// toolRuns shows when a Bash command starts running. Claude Code says so
+	// commandRuns shows when a Bash command starts running. Claude Code says so
 	// in a task_started line, for a foreground command too; the assistant's
 	// tool_use comes before the command runs.
-	toolRuns trigger = iota
+	commandRuns trigger = iota
 	turnEnds
 )
 
 func (t trigger) shows(l claude.Line) bool {
-	if t == toolRuns {
+	if t == commandRuns {
 		return l.Type == "system" && l.Subtype == "task_started"
 	}
 	return l.Type == "result" && l.TerminalReason != "" // an empty result, with none, ends no turn
@@ -89,12 +89,12 @@ var cases = []recordedCase{
 	{name: "message-during-tool", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + "Run this command with Bash, in the foreground: timeout 20 tail -f wait.log\n" +
 			`Once it has ended, return the reply "done".`,
-		steps: []step{{when: toolRuns, do: send(`When you return your reply, make it "done, and heard you" instead.`)}},
+		steps: []step{{when: commandRuns, do: send(`When you return your reply, make it "done, and heard you" instead.`)}},
 	}}},
 	{name: "interrupt", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + "Run this command with Bash, in the foreground: timeout 120 tail -f wait.log\n" +
 			`Once it has ended, return the reply "done".`,
-		steps: []step{{when: toolRuns, do: interrupt}},
+		steps: []step{{when: commandRuns, do: interrupt}},
 	}}},
 }
 
