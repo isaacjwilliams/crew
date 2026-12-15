@@ -684,15 +684,7 @@ func (c *Crew) keptAnswer(a agent.Agent, spec agent.Spec, out, who string) (stri
 		return "", werr
 	}
 	if err != nil {
-		var timeout timedOut
-		var x exitCoder
-		switch {
-		case errors.As(err, &timeout):
-			return "", fmt.Errorf("%s %v; see %s", who, timeout, filepath.Base(logf))
-		case errors.As(err, &x):
-			return "", fmt.Errorf("%s exited with %d; see %s", who, x.ExitCode(), filepath.Base(logf))
-		}
-		return "", fmt.Errorf("%s didn't finish: %v; see %s", who, err, filepath.Base(logf))
+		return "", fmt.Errorf("%s %s; see %s", who, howItEnded(err), filepath.Base(logf))
 	}
 	return answer, nil
 }

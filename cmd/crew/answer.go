@@ -132,3 +132,17 @@ func answerOf(ended *agent.Return, waitErr error) (string, error) {
 	}
 	return "", errors.Join(ended.Err, waitErr)
 }
+
+// howItEnded says how a call that gave no answer ended, after its name: it
+// timed out, exited with its code, or didn't finish, and why.
+func howItEnded(err error) string {
+	var timeout timedOut
+	var x exitCoder
+	switch {
+	case errors.As(err, &timeout):
+		return timeout.Error()
+	case errors.As(err, &x):
+		return fmt.Sprintf("exited with %d", x.ExitCode())
+	}
+	return fmt.Sprintf("didn't finish: %v", err)
+}

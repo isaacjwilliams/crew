@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -88,11 +87,8 @@ func cmdObserve(c *Crew, args []string) error {
 	}
 	if err != nil {
 		warn("the observer didn't finish: %v", err)
-		var x exitCoder
-		if errors.As(err, &x) {
-			return exitQuietly(x.ExitCode())
-		}
-		return exitQuietly(1)
+		code, _ := exitStatus(err)
+		return exitQuietly(max(code, 1))
 	}
 	return nil
 }

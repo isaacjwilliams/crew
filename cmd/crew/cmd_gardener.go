@@ -290,18 +290,10 @@ func (c *Crew) runAgent(p *Project, wt string, role agent.Role, doing, prompt st
 	}
 	log.Close()
 	tailTo(os.Stdout, logf, 15)
-	var timeout timedOut
-	var x exitCoder
-	switch {
-	case errors.As(runErr, &timeout):
-		warn("%s: %s %v; see %s", p.Name, role, timeout, logf)
-	case errors.As(runErr, &x):
-		warn("%s: %s exited with %d; see %s", p.Name, role, x.ExitCode(), logf)
-	case runErr != nil:
-		warn("%s: %s didn't finish; see %s", p.Name, role, logf)
-	default:
+	if runErr == nil {
 		return nil
 	}
+	warn("%s: %s %s; see %s", p.Name, role, howItEnded(runErr), logf)
 	return exitQuietly(1)
 }
 
