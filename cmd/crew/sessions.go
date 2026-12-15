@@ -48,9 +48,16 @@ func (c *Crew) claude(args ...string) *exec.Cmd {
 // claudeContext is claude, killed when ctx is done.
 func (c *Crew) claudeContext(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "claude", args...)
-	env := environWithout("CLAUDECODE", "PATH", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT")
-	cmd.Env = append(env, "PATH="+c.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = c.claudeEnv()
 	return cmd
+}
+
+// claudeEnv is the environment claude runs in: crew's own, without
+// CLAUDECODE, CREW_PROJECT or CREW_LEAD_FINGERPRINT, and with this home's bin/
+// first on PATH.
+func (c *Crew) claudeEnv() []string {
+	env := environWithout("CLAUDECODE", "PATH", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT")
+	return append(env, "PATH="+c.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 // environWithout is crew's own environment (os.Environ) without the named
