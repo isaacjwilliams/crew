@@ -37,7 +37,7 @@ func (l Line) events() []agent.Event {
 			running = append(running, t.Description)
 		}
 		return []agent.Event{agent.Background{Running: running}}
-	case l.Type == "result" && !l.empty():
+	case l.EndsTurn():
 		return []agent.Event{agent.TurnEnded{Return: l.returned()}}
 	}
 	return nil
@@ -96,11 +96,13 @@ func text(content json.RawMessage) string {
 	return strings.Join(texts, "\n")
 }
 
-// empty is a result that ends no turn: Claude Code writes one after a
-// background notification that needs no turn, and first in a resume after the
-// call's group was ended. It mustn't replace a real turn's return.
-func (l Line) empty() bool {
-	return l.NumTurns == 0 && l.TerminalReason == "" && !l.hasResult() && l.Result == ""
+// EndsTurn says whether l is the result of a turn. Some result lines are
+// empty, and end none: Claude Code writes one after a background notification
+// that needs no turn, and first in a resume after the call's group was ended.
+// One mustn't replace a real turn's return. A prompt a hook blocked ran no
+// turn either, but its result holds the hook's message.
+func (l Line) EndsTurn() bool {
+	return l.Type == "result" && (l.NumTurns > 0 || l.TerminalReason != "" || l.hasResult() || l.Result != "")
 }
 
 func (l Line) hasResult() bool {

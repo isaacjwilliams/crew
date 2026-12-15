@@ -54,7 +54,7 @@ func (t trigger) shows(l claude.Line) bool {
 	if t == commandRuns {
 		return l.Type == "system" && l.Subtype == "task_started"
 	}
-	return l.Type == "result" && l.TerminalReason != "" // an empty result, with none, ends no turn
+	return l.EndsTurn()
 }
 
 func send(text string) func(*claude.Call) error {
