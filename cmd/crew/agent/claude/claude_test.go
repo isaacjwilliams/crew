@@ -1,0 +1,149 @@
+package claude
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+)
+
+func TestEnvDropsCLAUDECODEAndSetsTheDeadline(t *testing.T) {
+	base := []string{"HOME=/h", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli"}
+	got := env(base, agent.Spec{Deadline: 90 * time.Second})
+	want := []string{"HOME=/h", "CLAUDE_CODE_ENTRYPOINT=cli", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=90000"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// With no deadline, Claude Code's own ceiling holds: 0 would have it wait forever.
+func TestEnvLeavesTheCeilingAloneWithNoDeadline(t *testing.T) {
+	if got := env([]string{"HOME=/h"}, agent.Spec{}); !slices.Equal(got, []string{"HOME=/h"}) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestANewSessionTakesItsIDAndAResumeNamesIt(t *testing.T) {
+	for _, tc := range []struct {
+		resume bool
+		want   []string
+	}{
+		{false, []string{"--session-id", "s"}},
+		{true, []string{"--resume", "s"}},
+	} {
+		args := New(Config{}).args(agent.Spec{Session: "s", Resume: tc.resume})
+		if !containsRun(args, tc.want) || slices.Contains(args, "--session-id") && slices.Contains(args, "--resume") {
+			t.Errorf("resume %v: got %q, want %q in it", tc.resume, args, tc.want)
+		}
+	}
+}
+
+// The config's flags come after the call's own, as Config says.
+func TestTheConfigsFlagsComeAfterTheCallsOwn(t *testing.T) {
+	args := New(Config{Flags: []string{"--strict-mcp-config"}}).args(agent.Spec{Dirs: []string{"/a", "/b"}})
+	if want := []string{"--add-dir", "/a", "/b", "--strict-mcp-config"}; !slices.Equal(args[len(args)-len(want):], want) {
+		t.Errorf("got %q, want it to end %q", args, want)
+	}
+}
+
+// The prompt is the first line of claude's stdin, as a stream-json user message.
+func TestStartSendsThePromptAsTheFirstLine(t *testing.T) {
+	stdin := &keeper{}
+	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
+		return stdin, func() error { return nil }, nil
+	}
+	output := filepath.Join(t.TempDir(), "output")
+	if _, err := New(Config{Run: run}).Start(agent.Spec{Prompt: `Say "hi".`, Output: output, Group: proc.Group{Name: "g"}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"type":"user","message":{"role":"user","content":"Say \"hi\"."}}` + "\n"; stdin.String() != want {
+		t.Errorf("got %q, want %q", stdin.String(), want)
+	}
+}
+
+func TestStartWritesClaudesStdoutAndStderrToTheOutput(t *testing.T) {
+	run := func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+		io.WriteString(cmd.Stdout, "out\n")
+		io.WriteString(cmd.Stderr, "err\n")
+		return &keeper{}, func() error { return nil }, nil
+	}
+	output := filepath.Join(t.TempDir(), "output")
+	if _, err := New(Config{Run: run}).Start(agent.Spec{Output: output, Group: proc.Group{Name: "g"}}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(output); string(b) != "out\nerr\n" {
+		t.Errorf("got %q", b)
+	}
+}
+
+// containsRun says whether args holds want, in order and side by side.
+func containsRun(args, want []string) bool {
+	for i := range args {
+		if slices.Equal(args[i:min(i+len(want), len(args))], want) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLightRunsOnSonnet(t *testing.T) {
+	args := New(Config{}).args(agent.Spec{Model: agent.Light})
+	if i := slices.Index(args, "--model"); i < 0 || args[i+1] != "sonnet" {
+		t.Errorf("got %q", args)
+	}
+}
+
+func TestClosingACallsInputAgainDoesNothing(t *testing.T) {
+	stdin := &closeCounter{}
+	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
+		return stdin, func() error { return nil }, nil
+	}
+	dir := t.TempDir()
+	c, err := New(Config{Run: run}).Start(agent.Spec{Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := c.CloseInput(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stdin.closed != 1 {
+		t.Errorf("stdin closed %d times", stdin.closed)
+	}
+}
+
+// A call whose prompt can't be written is no call: Start closes its input and
+// waits for claude to exit, so nothing is left running.
+func TestStartWaitsForClaudeWhenThePromptCantBeWritten(t *testing.T) {
+	waited := false
+	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
+		return failingWriter{}, func() error { waited = true; return nil }, nil
+	}
+	dir := t.TempDir()
+	_, err := New(Config{Run: run}).Start(agent.Spec{Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
+	if err == nil || !waited {
+		t.Errorf("got %v, waited for claude: %v", err, waited)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (failingWriter) Close() error              { return nil }
+
+type closeCounter struct{ closed int }
+
+func (*closeCounter) Write(b []byte) (int, error) { return len(b), nil }
+func (c *closeCounter) Close() error              { c.closed++; return nil }
+
+type keeper struct{ bytes.Buffer }
+
+func (*keeper) Close() error { return nil }
