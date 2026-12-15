@@ -1,0 +1,79 @@
+package claude
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+)
+
+// A session's prompt cache lasts an hour after its last request (cacheLife).
+// Resuming it after that writes its whole context to the cache again, which
+// costs more than a fresh session rebuilding from its task file once the
+// context reaches coldContext tokens. Both were measured on workers' rounds in
+// November 2026: past that size a fresh worker cost less in 61 of 70 rounds,
+// and below it, more.
+const (
+	cacheLife   = time.Hour
+	coldContext = 100_000
+)
+
+// Cold says resuming a session idle that long, whose last request sent
+// contextTokens, would cost more than starting a fresh one: its cache has
+// gone, and its context is big enough that writing it again costs more.
+func Cold(idle time.Duration, contextTokens int) bool {
+	return idle > cacheLife && contextTokens >= coldContext
+}
+
+// Fingerprint is a short hash of what a session loads when it starts: the
+// launch flags in args, and files, each by its path and what it holds. Skills
+// don't count: a session loads them from crew's home each time it uses one. A
+// missing file counts as missing, so a home without it still works.
+func Fingerprint(args []string, files ...string) string {
+	h := sha256.New()
+	// Each part goes in with its length, so no two lists of parts hash alike.
+	add := func(s string) { fmt.Fprintf(h, "%d:%s", len(s), s) }
+	for _, a := range args {
+		add(a)
+	}
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err == nil {
+			add(f)
+			add(string(b))
+		} else {
+			add(f + " is missing")
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
+// Cold is Claude Code's cache rule, as the agent interface asks for it. Until
+// crew starts sessions through the interface, it calls the function Cold.
+func (a *Agent) Cold(idle time.Duration, contextTokens int) bool { return Cold(idle, contextTokens) }
+
+// Fingerprint changes when what a call of role loads changes: the flags every
+// call starts with, which carry its settings, and the profiles of role and of
+// each subagent. A call's model and effort are its spec's, not the agent's, so
+// they stay out: crew compares them on their own. Until crew starts sessions
+// through the interface, it hashes what they load with the function
+// Fingerprint, choosing the files itself.
+func (a *Agent) Fingerprint(role agent.Role) string {
+	var args, files []string
+	if role != "" {
+		args = []string{"--agent", string(role)}
+		files = []string{a.profile(string(role))}
+	}
+	for _, s := range a.config.Subagents {
+		files = append(files, a.profile(s))
+	}
+	return Fingerprint(append(args, a.config.Flags...), files...)
+}
+
+// profile is the file Claude Code loads the agent profile name from.
+func (a *Agent) profile(name string) string {
+	return filepath.Join(a.config.Profiles, name+".md")
+}

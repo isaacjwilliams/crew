@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 func init() {
@@ -806,7 +808,7 @@ func (c *Crew) launchRestack(p *Project) (launcher, error) {
 	if err != nil {
 		return l, err
 	}
-	l.fingerprint = c.fingerprint([]string{l.fingerprint, restackPrompt})
+	l.fingerprint = claudecode.Fingerprint([]string{l.fingerprint, restackPrompt})
 	return l, nil
 }
 

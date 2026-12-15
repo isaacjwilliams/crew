@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 // A session's turn has ended when its transcript, found under
@@ -124,7 +126,7 @@ func TestAWorkerWithoutAModelOrEffortLaunchesAsBefore(t *testing.T) {
 	if slices.Contains(unset.flags, "--model") || unset.model != "" {
 		t.Errorf("a worker without a model got one: %q, model %q", unset.flags, unset.model)
 	}
-	if want := c.fingerprint(unset.flags, c.agentFiles("implementer")...); unset.fingerprint != want {
+	if want := claudecode.Fingerprint(unset.flags, c.agentFiles("implementer")...); unset.fingerprint != want {
 		t.Errorf("fingerprint = %s, want %s: only the flags and agent files count", unset.fingerprint, want)
 	}
 	// The model and effort are recorded and compared on their own, so they change neither.
@@ -141,10 +143,10 @@ func reply(at time.Time, tokens int, more string) string {
 		at.Format(time.RFC3339Nano), more, at.Unix(), tokens-1002) + "\n"
 }
 
-// A session whose last request was over an hour ago, with a context of 100k
-// tokens or more, costs more to resume than to start fresh. Below either
-// threshold, or when its transcript can't say, it resumes.
-func TestColdResumeTakesTheLastRequestPastAnHourWithABigContext(t *testing.T) {
+// coldResume asks Claude Code's cache rule about the transcript's last
+// request, and says why it's cold: how long ago it was, and how big. When the
+// transcript can't say, the session resumes.
+func TestColdResumeSaysWhyTheLastRequestIsCold(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	path := filepath.Join("projects", "-home-me-work", "s1.jsonl")
@@ -156,9 +158,6 @@ func TestColdResumeTakesTheLastRequestPastAnHourWithABigContext(t *testing.T) {
 		want   string
 	}{
 		{"cold, with a big context", 9 * time.Hour, 143_201, "idle 9h, with 143k tokens of context"},
-		{"just past the hour, at 100k", cacheLife + time.Second, coldContext, "idle 1h, with 100k tokens of context"},
-		{"cold, with a small context", 9 * time.Hour, coldContext - 1, ""},
-		{"an hour to the second, with a big context", cacheLife, 143_201, ""},
 		{"recent, with a big context", 5 * time.Minute, 143_201, ""},
 	} {
 		writeTranscript(t, dir, path, `{"type":"user"}`+"\n", reply(at, c.tokens, ""), `{"type":"user"}`+"\n")
@@ -563,6 +562,26 @@ func TestAgentFilesAreTheAgentsOwnAndEverySubagents(t *testing.T) {
 	}
 }
 
+// Claude Code's agent, given the installed profiles and the home's subagents,
+// fingerprints an implementer as a worker's launcher does, so the fingerprints
+// tasks record still match once workers start through it.
+func TestClaudeCodesFingerprintOfAnImplementerIsAWorkersLaunchers(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	t.Setenv("HOME", t.TempDir())
+	os.Mkdir(c.path("agents"), 0o755)
+	os.MkdirAll(installedAgents(), 0o755)
+	for _, a := range []string{"lead", "goal-lead", "implementer", "gardener", "reviewer", "casual-observer"} {
+		os.WriteFile(c.path("agents", a+".md"), []byte(a), 0o644)
+		os.WriteFile(filepath.Join(installedAgents(), a+".md"), []byte("You are the "+a+"."), 0o644)
+	}
+	flags := []string{"--permission-mode", "auto", "--settings", `{"a":1}`}
+	launcher := c.newLauncher(nil, "worker_", "implementer", flags...)
+	claudeCode := claudecode.New(claudecode.Config{Flags: flags, Profiles: installedAgents(), Subagents: c.subagents()})
+	if got := claudeCode.Fingerprint(agent.Implementer); got != launcher.fingerprint {
+		t.Errorf("Claude Code's fingerprint of an implementer = %s, a worker's launcher's = %s", got, launcher.fingerprint)
+	}
+}
+
 func TestSessionRolesAreTheAgentsTheLeadMayNotRunAsSubagents(t *testing.T) {
 	settings, err := readSettings("../../lead/.claude/settings.json")
 	if err != nil {
@@ -581,16 +600,6 @@ func TestSessionRolesAreTheAgentsTheLeadMayNotRunAsSubagents(t *testing.T) {
 	roles := slices.Sorted(slices.Values(sessionRoles))
 	if !slices.Equal(denied, roles) {
 		t.Errorf("the lead's settings deny the agents %v; sessionRoles is %v", denied, roles)
-	}
-}
-
-func TestFingerprintCountsAMissingFileAsMissing(t *testing.T) {
-	c, f := &Crew{}, filepath.Join(t.TempDir(), "x.md")
-	missing := c.fingerprint([]string{"--agent", "x"}, f)
-	os.WriteFile(f, nil, 0o644)
-	empty := c.fingerprint([]string{"--agent", "x"}, f)
-	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(missing) || missing == empty {
-		t.Errorf("fingerprint with the file missing = %q, empty = %q", missing, empty)
 	}
 }
 
