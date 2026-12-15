@@ -41,9 +41,9 @@ type step struct {
 type trigger int
 
 const (
-	// toolRuns shows when a tool starts running. Claude Code says so in a
-	// task_started line, for a foreground command too; the assistant's
-	// tool_use comes before the tool runs.
+	// toolRuns shows when a Bash command starts running. Claude Code says so
+	// in a task_started line, for a foreground command too; the assistant's
+	// tool_use comes before the command runs.
 	toolRuns trigger = iota
 	turnEnds
 )
