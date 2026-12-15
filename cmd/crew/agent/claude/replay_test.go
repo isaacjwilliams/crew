@@ -1,4 +1,4 @@
-package main
+package claude_test
 
 import (
 	"bytes"
