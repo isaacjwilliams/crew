@@ -40,14 +40,14 @@ type Config struct {
 // they may do. Each field adds its flag to the call's command line, and its
 // zero value adds none.
 type Options struct {
-	Profile        string // the agent profile the call runs as (--agent)
+	Profile        string // the agent profile the call runs as (--agent): "" for none
 	Model          string // the model, when the call's spec names none (--model)
 	PermissionMode string // --permission-mode
 	DenyPrompts    bool   // refuse whatever would ask for permission (--permission-prompts none)
 	Settings       string // a settings file, or settings as JSON (--settings)
 	MaxTurns       int    // the most turns a call may take (--max-turns)
 	NoTools        bool   // no tools at all (--tools "")
-	NoMCP          bool   // no MCP server or tool (--disallowedTools "mcp__*" --strict-mcp-config)
+	NoMCP          bool   // no MCP tool (--disallowedTools "mcp__*"), and no server started (--strict-mcp-config)
 	SafeMode       bool   // none of the user's CLAUDE.md, plugins, hooks and the like (--safe-mode)
 	Unsaved        bool   // save no session (--no-session-persistence)
 }

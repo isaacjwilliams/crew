@@ -56,11 +56,14 @@ func Fingerprint(args []string, files ...string) string {
 func (a *Agent) Cold(idle time.Duration, contextTokens int) bool { return Cold(idle, contextTokens) }
 
 // Fingerprint changes when what a call of role loads changes: its options,
-// which carry its settings, and the profiles of role and of each subagent.
+// which carry its settings, the profile they name and each subagent's.
 // The model and effort stay out, the role's model included: each call names
 // its own, a resumed one too, and crew compares a task's on its own. Until
 // crew starts sessions through the interface, it hashes what they load with
 // the function Fingerprint, choosing the files itself.
+//
+// A role with no options fingerprints as a call with no role: Start refuses
+// its calls, so nothing resumes on its fingerprint.
 func (a *Agent) Fingerprint(role agent.Role) string {
 	options := a.config.Roles[role]
 	var args, files []string

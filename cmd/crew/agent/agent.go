@@ -61,8 +61,10 @@ type Role string
 const (
 	Implementer Role = "implementer"
 	Observer    Role = "casual-observer"
-	Gardener    Role = "gardener"
-	Misses      Role = "misses"
+	// Gardener proposes refactors of recently merged changes, and Misses
+	// proposes fixes for what the user's reviews found after automated review.
+	Gardener Role = "gardener"
+	Misses   Role = "misses"
 	// Reviewer reviews a PR again for the review eval, and Judge says whether
 	// that review found what a person found.
 	Reviewer Role = "reviewer"
@@ -137,8 +139,9 @@ type Return struct {
 	Turns   int
 	Usage   Usage
 	Err     error // nil, ErrInterrupted, ErrNoResult, a UsageLimit or a Failed
-	// Message is the agent's last words when Err is ErrNoResult: why it
-	// couldn't meet the schema, or, for a call with no schema, its answer.
+	// Message is the agent's last words when Err is ErrNoResult. For a call
+	// with no Schema, they're its answer; for one with a Schema, they say why
+	// it couldn't meet it.
 	Message string
 }
 
