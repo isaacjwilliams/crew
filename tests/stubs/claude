@@ -154,14 +154,10 @@ case ${1:-} in
       if [[ -f $HOME/placeholder-session && $session == "$resume" ]]; then echo "$id" >"$HOME/placeholder-pending"; fi
       printf 'backgrounded · \e[36m%s\e[39m · stub\n' "$id"
     else
-      # A -p call. One that takes stream-json, as crew's calls in a group do,
-      # takes its prompt as the first line on stdin, and ends its turn with a
-      # result line.
-      prompt=${args[-1]}
-      if [[ " $* " == *" --input-format stream-json "* ]]; then
-        read -r first; prompt=$(jq -r .message.content <<<"$first")
-        echo "prompt $prompt" >>"$HOME/claude-calls.log"
-      fi
+      # A -p call, which takes stream-json, as crew's calls do: its prompt is
+      # the first line on stdin, and it ends its turn with a result line.
+      read -r first; prompt=$(jq -r .message.content <<<"$first")
+      echo "prompt $prompt" >>"$HOME/claude-calls.log"
       if [[ -f $HOME/fail-agent && " $* " == *" --agent $(cat "$HOME/fail-agent") "* ]]; then
         echo "stub claude -p failed"; exit 1
       elif [[ " $* " == *" --agent reviewer "* ]]; then
@@ -178,10 +174,6 @@ case ${1:-} in
       else
         answer="stub claude -p ok"
       fi
-      if [[ " $* " == *" --output-format stream-json "* ]]; then
-        jq -cn --arg r "$answer" '{type: "result", subtype: "success", num_turns: 1, terminal_reason: "completed", result: $r, session_id: "stub"}'
-      else
-        printf '%s\n' "$answer"
-      fi
+      jq -cn --arg r "$answer" '{type: "result", subtype: "success", num_turns: 1, terminal_reason: "completed", result: $r, session_id: "stub"}'
     fi ;;
 esac

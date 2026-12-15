@@ -607,12 +607,6 @@ type fakeClaude struct {
 	// the session runs in: the test can start a process there to stand in for
 	// the session.
 	StandIn func(dir string)
-	// Prints is every `-p` run's arguments, in order, and PrintDirs the
-	// directory each ran in. Each prints PrintSays and exits with PrintExit.
-	Prints    [][]string
-	PrintDirs []string
-	PrintSays string
-	PrintExit int
 	// Calls is every `-p` call crew started in a group (startClaude), in
 	// order. Each exits with CallExit.
 	Calls    []fakeCall
@@ -674,15 +668,6 @@ func (c *fakeClaude) run(args []string, dir string, stdout io.Writer) (bool, err
 	}
 	if _, ok := match(args, "--version"); ok {
 		fmt.Fprintln(stdout, "2.1.300 (Claude Code)")
-		return true, nil
-	}
-	if slices.Contains(args, "-p") {
-		c.Prints = append(c.Prints, args)
-		c.PrintDirs = append(c.PrintDirs, dir)
-		fmt.Fprint(stdout, c.PrintSays)
-		if c.PrintExit != 0 {
-			return true, fakeExit(c.PrintExit)
-		}
 		return true, nil
 	}
 	return false, nil
