@@ -16,6 +16,7 @@ type Line struct {
 	SessionID string `json:"session_id"`
 	UUID      string `json:"uuid"`
 	IsReplay  bool   `json:"isReplay"` // a message from stdin, echoed
+	Model     string `json:"model"`    // on the init line, the model the call runs on
 	Message   *struct {
 		Model string `json:"model"`
 	} `json:"message"`
