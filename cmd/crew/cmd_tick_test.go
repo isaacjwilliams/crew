@@ -386,6 +386,36 @@ func TestStandDownStopsNoSessionWhileClaudeCantListThem(t *testing.T) {
 	}
 }
 
+// A check of what the reset would discard that fails, here a status that
+// runs past its limit, stops the stand-down, with the home as it was.
+func TestStandDownKeepsTheHomeWhenItCantTellWhatItHolds(t *testing.T) {
+	f := newTestCrew(t, "git")
+	origin := t.TempDir()
+	runIn(t, origin, "git", "init", "-q", "--bare")
+	runIn(t, f.Home, "git", "remote", "add", "origin", origin)
+	runIn(t, f.Home, "git", "push", "-q", "-u", "origin", "HEAD")
+	mine := filepath.Join(f.Home, "mine.txt")
+	writeFile(t, f.Crew, "kept\n", "mine.txt")
+	runIn(t, f.Home, "git", "add", "mine.txt")
+	runIn(t, f.Home, "git", "commit", "-qm", "mine")
+	runIn(t, f.Home, "git", "push", "-q")
+	writeFile(t, f.Crew, "changed\n", "mine.txt")
+	// A file system monitor that never answers keeps status waiting.
+	monitor := filepath.Join(t.TempDir(), "monitor")
+	writeScript(t, monitor, "/bin/sleep 600")
+	runIn(t, f.Home, "git", "config", "core.fsmonitor", monitor)
+	shorten(t, &gitHookLimit, 300*time.Millisecond)
+	t.Cleanup(quietStops())
+
+	err := f.standDown("laptop", &tickNews{c: f.Crew})
+	if err == nil || !strings.Contains(err.Error(), "so it isn't reset") {
+		t.Errorf("stand-down = %v, want it to refuse to reset", err)
+	}
+	if got, _ := os.ReadFile(mine); string(got) != "changed\n" {
+		t.Errorf("mine.txt holds %q after the stand-down, want its uncommitted change", got)
+	}
+}
+
 // tick has crew restack retarget a pr-open task's PR. It holds one back,
 // saying why, while the task isn't pr-open or the project is paused, and
 // leaves alone one crew has already made or asked a worker for.
