@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 )
 
 // Data is what a stepped record stores of a step besides its name: its own
@@ -19,81 +21,31 @@ func Data(s Step) (json.RawMessage, error) {
 	return b, nil
 }
 
+// everyStep holds one of each step, for Load to find by its name.
+var everyStep = []Step{
+	Implementing{}, Exhaling{}, CheckingSize{}, ProposingSplit{}, SizeQuestion{},
+	Observing{}, AddressingObserver{}, SecurityReviewing{}, AddressingSecurity{},
+	GatheringEvidence{}, FixingEvidence{}, OpeningPR{},
+	Reviewing{}, AddressingReview{}, HandingOver{}, WithUser{}, MergingBase{},
+	FixingCI{}, Answering{}, Restacking{}, ResolvingRestack{}, Retargeting{},
+	Resolving{}, Blocked{}, SplitChosen{}, Stopped{}, Trying{}, Delivered{}, Abandoned{},
+}
+
 // Load reads a step back from its name and its Data. It refuses a name it
 // doesn't know, as from a newer crew, and fields its step doesn't have.
 func Load(name string, data json.RawMessage) (Step, error) {
-	switch name {
-	case Implementing{}.Name():
-		return load[Implementing](data)
-	case Exhaling{}.Name():
-		return load[Exhaling](data)
-	case CheckingSize{}.Name():
-		return load[CheckingSize](data)
-	case ProposingSplit{}.Name():
-		return load[ProposingSplit](data)
-	case SizeQuestion{}.Name():
-		return load[SizeQuestion](data)
-	case Observing{}.Name():
-		return load[Observing](data)
-	case AddressingObserver{}.Name():
-		return load[AddressingObserver](data)
-	case SecurityReviewing{}.Name():
-		return load[SecurityReviewing](data)
-	case AddressingSecurity{}.Name():
-		return load[AddressingSecurity](data)
-	case GatheringEvidence{}.Name():
-		return load[GatheringEvidence](data)
-	case FixingEvidence{}.Name():
-		return load[FixingEvidence](data)
-	case OpeningPR{}.Name():
-		return load[OpeningPR](data)
-	case Reviewing{}.Name():
-		return load[Reviewing](data)
-	case AddressingReview{}.Name():
-		return load[AddressingReview](data)
-	case HandingOver{}.Name():
-		return load[HandingOver](data)
-	case WithUser{}.Name():
-		return load[WithUser](data)
-	case MergingBase{}.Name():
-		return load[MergingBase](data)
-	case FixingCI{}.Name():
-		return load[FixingCI](data)
-	case Answering{}.Name():
-		return load[Answering](data)
-	case Restacking{}.Name():
-		return load[Restacking](data)
-	case ResolvingRestack{}.Name():
-		return load[ResolvingRestack](data)
-	case Retargeting{}.Name():
-		return load[Retargeting](data)
-	case Resolving{}.Name():
-		return load[Resolving](data)
-	case Blocked{}.Name():
-		return load[Blocked](data)
-	case SplitChosen{}.Name():
-		return load[SplitChosen](data)
-	case Stopped{}.Name():
-		return load[Stopped](data)
-	case Trying{}.Name():
-		return load[Trying](data)
-	case Delivered{}.Name():
-		return load[Delivered](data)
-	case Abandoned{}.Name():
-		return load[Abandoned](data)
+	i := slices.IndexFunc(everyStep, func(s Step) bool { return s.Name() == name })
+	if i < 0 {
+		return nil, fmt.Errorf("no step is named %q", name)
 	}
-	return nil, fmt.Errorf("no step is named %q", name)
-}
-
-func load[S Step](data json.RawMessage) (Step, error) {
-	var s S
 	if len(data) == 0 {
 		data = json.RawMessage("{}") // so a step that goes back to another refuses to have none
 	}
-	if err := decode(data, &s); err != nil {
-		return nil, fmt.Errorf("step %s: %w", s.Name(), err)
+	s := reflect.New(reflect.TypeOf(everyStep[i]))
+	if err := decode(data, s.Interface()); err != nil {
+		return nil, fmt.Errorf("step %s: %w", name, err)
 	}
-	return s, nil
+	return s.Elem().Interface().(Step), nil
 }
 
 // decode refuses fields v doesn't have, and anything after the one value.
@@ -138,27 +90,43 @@ func loadThen[S Step](st stored) (S, error) {
 	return then, nil
 }
 
-type resolvingJSON struct {
+// withThen is how a step that goes back to another stores it.
+type withThen struct {
 	Then stored `json:"then"`
 }
 
-func (r Resolving) MarshalJSON() ([]byte, error) {
-	then, err := store(r.Then)
+func marshalThen(then Step) ([]byte, error) {
+	st, err := store(then)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(resolvingJSON{then})
+	return json.Marshal(withThen{st})
 }
 
-func (r *Resolving) UnmarshalJSON(b []byte) (err error) {
-	var v resolvingJSON
+func unmarshalThen[S Step](b []byte) (S, error) {
+	var v withThen
 	if err := decode(b, &v); err != nil {
-		return err
+		var none S
+		return none, err
 	}
-	r.Then, err = loadThen[BaseChecked](v.Then)
+	return loadThen[S](v.Then)
+}
+
+func (r Resolving) MarshalJSON() ([]byte, error) { return marshalThen(r.Then) }
+
+func (r *Resolving) UnmarshalJSON(b []byte) (err error) {
+	r.Then, err = unmarshalThen[BaseChecked](b)
 	return err
 }
 
+func (s Stopped) MarshalJSON() ([]byte, error) { return marshalThen(s.Then) }
+
+func (s *Stopped) UnmarshalJSON(b []byte) (err error) {
+	s.Then, err = unmarshalThen[Caller](b)
+	return err
+}
+
+// Blocked stores its question beside the step it goes back to.
 type blockedJSON struct {
 	Question string `json:"question"`
 	Then     stored `json:"then"`
@@ -179,26 +147,5 @@ func (b *Blocked) UnmarshalJSON(data []byte) (err error) {
 	}
 	b.Question = v.Question
 	b.Then, err = loadThen[Caller](v.Then)
-	return err
-}
-
-type stoppedJSON struct {
-	Then stored `json:"then"`
-}
-
-func (s Stopped) MarshalJSON() ([]byte, error) {
-	then, err := store(s.Then)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(stoppedJSON{then})
-}
-
-func (s *Stopped) UnmarshalJSON(b []byte) (err error) {
-	var v stoppedJSON
-	if err := decode(b, &v); err != nil {
-		return err
-	}
-	s.Then, err = loadThen[Caller](v.Then)
 	return err
 }
