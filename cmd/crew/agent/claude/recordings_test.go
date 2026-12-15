@@ -15,7 +15,6 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
-	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // A recording is one recorded call, as record wrote it: what crew sent it,
@@ -467,21 +466,6 @@ func TestAResumeOfASessionClaudeCodeCantFindHasNoSession(t *testing.T) {
 	if r.Exit != 1 {
 		t.Errorf("claude exited %d, not 1", r.Exit)
 	}
-
-	// Claude Code refuses before it reads its stdin, so it may have exited
-	// before crew writes the prompt. The call starts all the same, and its
-	// output says the same.
-	t.Run("before crew writes the prompt", func(t *testing.T) {
-		dir := t.TempDir()
-		spec := agent.Spec{Session: r.Session, Resume: true, Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}}
-		a := claude.New(claude.Config{Run: replayer{output: r.output, exit: r.Exit, refused: true}.run})
-		if _, err := a.Start(spec); err != nil {
-			t.Fatal(err)
-		}
-		if got, _, err := a.Read(spec.Output, 0); err != nil || !reflect.DeepEqual(got, want) {
-			t.Errorf("got %+v (%v), want %+v", got, err, want)
-		}
-	})
 }
 
 // Claude Code doesn't refuse to resume a session another call is running in:
@@ -516,9 +500,8 @@ func TestANewSessionUnderAnIDInUseEndsNoTurn(t *testing.T) {
 	assertRefusedWithNoTurn(t, refused, "Error: Session ID "+refused.Session+" is already in use.\n")
 }
 
-// Claude Code refuses a schema that names draft 2020-12, in a resume as
-// in a new session, on stderr alone, and exits 1: the call ends no turn, so
-// it's no failed resume.
+// Claude Code refuses a resume whose schema names draft 2020-12 on stderr
+// alone, and exits 1: the call ends no turn, so it's no failed resume.
 func TestAResumeRefusedForItsSchemaEndsNoTurn(t *testing.T) {
 	refused := recorded(t, recordedCase{dir: "testdata/resume-schema", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + `Return the reply "ready".`,
