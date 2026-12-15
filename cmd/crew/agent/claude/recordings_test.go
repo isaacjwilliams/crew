@@ -389,9 +389,25 @@ func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
 		schema: `{"type":"object","properties":{"n":{"type":"integer","minimum":5,"maximum":3}},"required":["n"],"additionalProperties":false}`,
 		calls:  []callCase{{prompt: task + "Return a result that meets the schema."}},
 	})[0]
-	if ret := r.last(t); !errors.Is(ret.Err, agent.ErrNoResult) || ret.Result != nil {
-		t.Errorf("got %+v, want no result", ret)
-	}
+	t.Run("returns no result", func(t *testing.T) {
+		if ret := r.last(t); !errors.Is(ret.Err, agent.ErrNoResult) || ret.Result != nil {
+			t.Errorf("got %+v, want no result", ret)
+		}
+	})
+	// The first output it tried broke the schema's minimum: the tool's end is
+	// failed, with the schema's complaint as its output.
+	t.Run("ends a refused tool call failed, with why", func(t *testing.T) {
+		want := agent.ToolDone{ID: "toolu_016wd78hPpiTCTMwaK3snywz", Output: "Output does not match required schema: /n: must be >= 5", Failed: true}
+		for _, e := range r.events(t) {
+			if done, ok := e.(agent.ToolDone); ok && done.ID == want.ID {
+				if done != want {
+					t.Errorf("got %+v, want %+v", done, want)
+				}
+				return
+			}
+		}
+		t.Errorf("no end of the tool call %s", want.ID)
+	})
 }
 
 // A call cut while a background command runs leaves the command in its
