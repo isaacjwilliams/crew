@@ -1,23 +1,10 @@
-// Command record makes the recordings of real Claude Code that its own tests
-// replay through agent/claude. Run it by hand, from the repo's root:
-//
-//	go run ./cmd/crew/agent/claude/record [case...]
-//
-// With no case named, it records every case. It's the one way crew's
-// development runs real Claude Code, and it runs only Haiku (CLAUDE.md). Each
-// case runs in a scratch directory with the role's profile from agents/ and
-// nothing else of this machine's Claude Code setup (flags), and each of its
-// calls is written to testdata/<case>/: the command line (n.json), what crew
-// wrote to stdin (n.stdin) and the call's output file (n.output), with
-// Claude Code's stderr in it as crew gets it, less what tells of the account
-// (public). It prints each file's git blob hash.
 package claude_test
 
 import (
 	"bytes"
-	"crypto/sha1"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -34,76 +21,87 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// testdata is where the recordings go, from the repo's root.
-const testdata = "cmd/crew/agent/claude/testdata"
+// record has the tests make each recording that's missing or out of date with
+// real Claude Code, on Haiku. No test or suite passes it (CLAUDE.md): a test
+// whose recording needs making fails, and says how.
+var record = flag.Bool("record", false, "record, with real Claude Code on Haiku, each case whose recording is missing or out of date")
 
-// callLimit is how long a call may take before the command gives up on it.
+// root is the repo's root, from this package's directory, where go test runs
+// its tests.
+const root = "../../../.."
+
+// pkg is this package, from the repo's root, for the command that records a
+// case.
+const pkg = "./cmd/crew/agent/claude"
+
+// callLimit is how long a recorded call may take before it's given up on.
 const callLimit = 3 * time.Minute
 
-func main() {
-	if err := mainErr(); err != nil {
-		fmt.Fprintln(os.Stderr, "record:", err)
-		os.Exit(1)
+// recorded is rc's recordings, once they hold what crew sends rc's calls
+// today. With -record, any that's missing or out of date is made with real
+// Claude Code, which starts with none of the environment's CLAUDE* variables
+// but the account's (withoutSession); without it, such a recording fails t,
+// with the command that records it.
+func recorded(t *testing.T, rc recordedCase) []recording {
+	t.Helper()
+	if *record {
+		withoutSession(t)
 	}
-}
-
-func mainErr() error {
-	if _, err := os.Stat("go.mod"); err != nil {
-		return errors.New("run it from the repo's root")
-	}
-	todo, err := named(os.Args[1:])
+	rs, err := rc.current(t, *record, startClaude)
 	if err != nil {
-		return err
+		t.Fatal(err)
 	}
-	return run(todo, start)
+	return rs
 }
 
-// named is the cases names names, or every case when it names none.
-func named(names []string) ([]recordedCase, error) {
-	if len(names) == 0 {
-		return cases, nil
+// current is rc's recordings, made again with run in claude's place when
+// record is set and they're missing or out of date (stale). It refuses a case
+// that check refuses before it looks at the recordings. Its error names the
+// command that records rc: t's test, with -record.
+func (rc recordedCase) current(t *testing.T, record bool, run claude.Runner) ([]recording, error) {
+	if err := rc.check(root); err != nil {
+		return nil, err
 	}
-	var todo []recordedCase
-	for _, name := range names {
-		i := slices.IndexFunc(cases, func(rc recordedCase) bool { return rc.name == name })
-		if i < 0 {
-			return nil, fmt.Errorf("no case %q", name)
+	if why := rc.stale(t); why != "" {
+		if !record {
+			return nil, fmt.Errorf("%s %s\nRecord it, from the repo's root, with:\n\tgo test %s -run '^%s$' -record", rc.dir, why, pkg, t.Name())
 		}
-		todo = append(todo, cases[i])
+		if err := rc.record(run); err != nil {
+			return nil, fmt.Errorf("recording %s: %w", rc.dir, err)
+		}
 	}
-	return todo, nil
+	return readRecordings(rc.dir)
 }
 
-// run records each case in todo, starting claude with startClaude. It checks
-// every case before it starts any.
-func run(todo []recordedCase, startClaude func(*exec.Cmd) error) error {
-	for _, rc := range todo {
-		if err := rc.check("."); err != nil {
-			return err
-		}
-	}
-	// Start claude as crew's tick would, not as part of the Claude Code
-	// session this may run in: that session's CLAUDE* variables would carry
-	// its settings into the calls, and so into the recordings. The ones that
-	// choose the account stay.
+// withoutSession unsets the environment's CLAUDE* variables until t ends,
+// but for the account's, so claude starts as crew's tick would start it, not
+// as part of the Claude Code session go test may run in: that session's
+// variables would carry its settings into the calls, and so into the
+// recordings.
+func withoutSession(t *testing.T) {
 	for _, e := range os.Environ() {
-		if name, _, _ := strings.Cut(e, "="); strings.HasPrefix(name, "CLAUDE") && !slices.Contains(account, name) {
+		if name, value, _ := strings.Cut(e, "="); strings.HasPrefix(name, "CLAUDE") && !slices.Contains(account, name) {
+			t.Setenv(name, value) // which puts it back once t ends
 			os.Unsetenv(name)
 		}
 	}
-	for _, rc := range todo {
-		if err := record(rc, startClaude); err != nil {
-			return fmt.Errorf("%s: %w", rc.name, err)
-		}
-	}
-	return nil
 }
 
 // account are the CLAUDE* variables that choose the account Claude Code runs
 // as: its config directory and a login token.
 var account = []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}
 
-func start(cmd *exec.Cmd) error { return cmd.Start() }
+// startClaude starts the real claude.
+func startClaude(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, err
+	}
+	return stdin, cmd.Wait, nil
+}
 
 // A call is what a recording holds of one call, besides its stdin and output.
 type call struct {
@@ -113,10 +111,14 @@ type call struct {
 	Exit    int      `json:"exit"`    // claude's exit status
 }
 
-// record runs rc's calls in a scratch directory and writes them to testdata.
-// It writes nothing unless every call ran to the end of its turn and nothing
-// it would write names this machine's home directory.
-func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
+// record runs rc's calls in a scratch directory, with run in claude's place,
+// and writes them to rc.dir, in place of what it held: for each call, the
+// command line (n.json), what crew wrote to stdin (n.stdin) and the call's
+// output file (n.output), with Claude Code's stderr in it as crew gets it,
+// less what tells of the account (public). It writes nothing unless every
+// call ran to the end of its turn and nothing it would write names this
+// machine's home directory.
+func (rc recordedCase) record(run claude.Runner) error {
 	scratch, err := os.MkdirTemp("", "crew-record-")
 	if err != nil {
 		return err
@@ -125,9 +127,25 @@ func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
 	if err := prepare(scratch, rc.role); err != nil {
 		return err
 	}
-	files, err := recordCalls(rc, scratch, startClaude)
+	calls, err := rc.run(scratch, func(int) claude.Runner { return run })
 	if err != nil {
 		return err
+	}
+	var files []file
+	for i, c := range calls {
+		recorded, err := json.MarshalIndent(c.call, "", "  ")
+		if err != nil {
+			return err
+		}
+		output, err := os.ReadFile(c.output)
+		if err != nil {
+			return err
+		}
+		if output, err = public(output); err != nil {
+			return err
+		}
+		n := fmt.Sprint(i + 1)
+		files = append(files, file{n + ".json", append(recorded, '\n')}, file{n + ".output", output}, file{n + ".stdin", c.stdin})
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -138,7 +156,7 @@ func record(rc recordedCase, startClaude func(*exec.Cmd) error) error {
 			return fmt.Errorf("%s names the home directory, %s", f.name, home)
 		}
 	}
-	return write(filepath.Join(testdata, rc.name), files)
+	return write(rc.dir, files)
 }
 
 // prepare makes the scratch directory a case runs in: a work directory that
@@ -156,11 +174,31 @@ func prepare(scratch string, role agent.Role) error {
 	if err := os.WriteFile(filepath.Join(scratch, "work", "wait.log"), nil, 0o644); err != nil {
 		return err
 	}
-	profile, err := os.ReadFile(filepath.Join("agents", string(role)+".md"))
+	profile, err := os.ReadFile(filepath.Join(root, "agents", string(role)+".md"))
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(agents, string(role)+".md"), profile, 0o644)
+}
+
+// run runs rc's calls, in one session, in scratch, each with the runner
+// claudeFor gives it in claude's place, and returns what crew sent each and
+// where its output went.
+func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runner) ([]recording, error) {
+	session := agent.NewUUID()
+	var calls []recording
+	for i := range rc.calls {
+		spec := rc.spec(i, session, scratch)
+		c := &capture{run: claudeFor(i)}
+		if err := steer(claude.New(claude.Config{Run: c.start, Flags: flags}), spec, rc.calls[i].steps); err != nil {
+			return nil, fmt.Errorf("call %d: %w", i+1, err)
+		}
+		calls = append(calls, recording{
+			sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: c.exit}, stdin: c.stdin.Bytes()},
+			output: spec.Output,
+		})
+	}
+	return calls, nil
 }
 
 // A file is one file of a recording.
@@ -169,36 +207,7 @@ type file struct {
 	data []byte
 }
 
-// recordCalls runs rc's calls, in one session, and returns the files that
-// record them.
-func recordCalls(rc recordedCase, scratch string, startClaude func(*exec.Cmd) error) ([]file, error) {
-	var files []file
-	session := agent.NewUUID()
-	for i := range rc.calls {
-		spec := rc.spec(i, session, scratch)
-		run := &capture{start: startClaude}
-		if err := steer(claude.New(claude.Config{Run: run.run, Flags: flags}), spec, rc.calls[i].steps); err != nil {
-			return nil, err
-		}
-		recorded, err := json.MarshalIndent(call{Session: session, Scratch: scratch, Args: run.args, Exit: run.exit}, "", "  ")
-		if err != nil {
-			return nil, err
-		}
-		output, err := os.ReadFile(spec.Output)
-		if err != nil {
-			return nil, err
-		}
-		if output, err = public(output); err != nil {
-			return nil, err
-		}
-		n := fmt.Sprint(i + 1)
-		files = append(files, file{n + ".json", append(recorded, '\n')}, file{n + ".output", output}, file{n + ".stdin", run.stdin.Bytes()})
-	}
-	return files, nil
-}
-
-// write puts files in dir, in place of what it held, and prints each one's
-// git blob hash, so a run can be checked against what's committed.
+// write puts files in dir, in place of what it held.
 func write(dir string, files []file) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
@@ -207,11 +216,9 @@ func write(dir string, files []file) error {
 		return err
 	}
 	for _, f := range files {
-		path := filepath.Join(dir, f.name)
-		if err := os.WriteFile(path, f.data, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, f.name), f.data, 0o644); err != nil {
 			return err
 		}
-		fmt.Printf("%x  %s\n", sha1.Sum(append(fmt.Appendf(nil, "blob %d\x00", len(f.data)), f.data...)), path)
 	}
 	return nil
 }
@@ -307,30 +314,29 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step) error {
 	}
 }
 
-// capture starts claude, keeping its command line, what's written to its
-// stdin and its exit status.
+// capture is a runner that starts claude with run, and keeps its command
+// line, what's written to its stdin and its exit status.
 type capture struct {
-	start func(*exec.Cmd) error
+	run   claude.Runner
 	args  []string
 	stdin bytes.Buffer
 	exit  int
 }
 
-func (c *capture) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+func (c *capture) start(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
 	c.args = proc.Unwrap(cmd.Args)
-	pipe, err := cmd.StdinPipe()
+	stdin, wait, err := c.run(cmd, g)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := c.start(cmd); err != nil {
-		return nil, nil, err
-	}
-	wait := func() error {
-		err := cmd.Wait()
-		c.exit = cmd.ProcessState.ExitCode()
+	return tee{stdin, &c.stdin}, func() error {
+		err := wait()
+		var exit interface{ ExitCode() int } // as *exec.ExitError has
+		if errors.As(err, &exit) {
+			c.exit = exit.ExitCode()
+		}
 		return err
-	}
-	return tee{pipe, &c.stdin}, wait, nil
+	}, nil
 }
 
 // tee writes to the call's stdin, and keeps what it wrote.
@@ -350,31 +356,79 @@ func tail(output string) string {
 	return string(b[max(0, len(b)-2000):])
 }
 
-func TestRunRefusesAModelOtherThanHaikuBeforeStartingAnything(t *testing.T) {
-	t.Chdir("../../../..") // the repo's root, whose agents/ the check reads
-	// A case that would run first, to show nothing starts before every case is checked.
-	todo := []recordedCase{caseNamed(t, "new-session"), {name: "c", role: agent.Implementer, model: "sonnet", calls: []callCase{{}}}}
-	err := run(todo, func(*exec.Cmd) error {
-		t.Fatal("started claude")
-		return nil
-	})
-	if want := `c runs on "sonnet": recordings run on Haiku only`; err == nil || err.Error() != want {
+// A case that would run on another model is refused before anything starts
+// or is written.
+func TestCurrentRefusesAModelOtherThanHaiku(t *testing.T) {
+	rc := recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "sonnet", calls: []callCase{{}}}
+	_, err := rc.current(t, true, notStarted(t))
+	if want := rc.dir + ` runs on "sonnet": recordings run on Haiku only`; err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+	if _, err := os.Stat(rc.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s was written: %v", rc.dir, err)
+	}
+}
+
+func TestAMissingRecordingFailsWithTheCommandThatRecordsIt(t *testing.T) {
+	rc := recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
+	_, err := rc.current(t, false, notStarted(t))
+	want := rc.dir + " has no recording\nRecord it, from the repo's root, with:\n" +
+		"\tgo test ./cmd/crew/agent/claude -run '^TestAMissingRecordingFailsWithTheCommandThatRecordsIt$' -record"
+	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}
 }
 
-// claude starts with the account the command runs as, and without what the
+// The message is what crew sends the call now and what the recording holds.
+func TestAnOutOfDateRecordingFailsWithWhatCrewNowSends(t *testing.T) {
+	rc := recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
+	if err := rc.record(endsItsTurn(t)); err != nil {
+		t.Fatal(err)
+	}
+	rc.calls[0].prompt = "q"
+	_, err := rc.current(t, false, notStarted(t))
+	want := rc.dir + " is out of date: crew sends call 1 a different stdin\n" +
+		`     now: {"type":"user","message":{"role":"user","content":"q"}}` + "\n" +
+		`recorded: {"type":"user","message":{"role":"user","content":"p"}}` + "\n" +
+		"Record it, from the repo's root, with:\n" +
+		"\tgo test ./cmd/crew/agent/claude -run '^TestAnOutOfDateRecordingFailsWithWhatCrewNowSends$' -record"
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+}
+
+func TestRecordMakesAMissingRecording(t *testing.T) {
+	rc := recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
+	if _, err := rc.current(t, true, endsItsTurn(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rc.current(t, false, notStarted(t)); err != nil {
+		t.Errorf("not recorded: %v", err)
+	}
+}
+
+func TestRecordLeavesACurrentRecordingAlone(t *testing.T) {
+	rc := recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
+	if err := rc.record(endsItsTurn(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rc.current(t, true, notStarted(t)); err != nil {
+		t.Error(err)
+	}
+}
+
+// claude starts with the account go test runs as, and without what the
 // Claude Code session it may run in set.
-func TestRunKeepsTheAccountAndDropsTheSession(t *testing.T) {
-	t.Chdir("../../../..")
+func TestClaudeStartsWithTheAccountAndNotTheSession(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "/config")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "token")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "session")
+	withoutSession(t)
 	var env []string
-	run([]recordedCase{caseNamed(t, "new-session")}, func(cmd *exec.Cmd) error {
+	claude.New(claude.Config{Run: func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
 		env = cmd.Env
-		return errors.New("not started")
-	})
+		return nil, nil, errors.New("not started")
+	}}).Start(agent.Spec{Output: filepath.Join(t.TempDir(), "output")})
 	for _, e := range []string{"CLAUDE_CONFIG_DIR=/config", "CLAUDE_CODE_OAUTH_TOKEN=token"} {
 		if !slices.Contains(env, e) {
 			t.Errorf("claude's environment lacks %s", e)
@@ -383,6 +437,23 @@ func TestRunKeepsTheAccountAndDropsTheSession(t *testing.T) {
 	if slices.Contains(env, "CLAUDE_CODE_SESSION_ID=session") {
 		t.Error("claude's environment has the session's CLAUDE_CODE_SESSION_ID")
 	}
+}
+
+// notStarted stands in for a claude that mustn't start.
+func notStarted(t *testing.T) claude.Runner {
+	return func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
+		t.Fatal("started claude")
+		return nil, nil, nil
+	}
+}
+
+// endsItsTurn stands in for a claude whose call ends its turn at once.
+func endsItsTurn(t *testing.T) claude.Runner {
+	output := filepath.Join(t.TempDir(), "output")
+	if err := os.WriteFile(output, []byte(`{"type":"result","terminal_reason":"completed"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return replayer{output: output}.run
 }
 
 func TestPublicTakesOutTheAccountsUsageAndDetails(t *testing.T) {

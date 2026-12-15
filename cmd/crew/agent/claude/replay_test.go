@@ -11,31 +11,30 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// replayer stands in for claude: it writes a recorded call's output at once,
-// keeps the command line and stdin crew gives it, and once crew closes its
-// stdin, exits with the recorded call's exit status. With the output written
-// before run returns, steer finds each of its steps' triggers already there.
+// replayer stands in for claude: it writes a recorded call's output at once
+// and, once crew closes its stdin, exits with the recorded call's exit status.
+// With the output written before run returns, steer finds each of its steps'
+// triggers already there.
 type replayer struct {
-	output []byte
+	output string // the path of the recorded call's output
 	exit   int
-	args   []string
-	stdin  bytes.Buffer
-	closed chan struct{}
 }
 
-func (r *replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
-	r.args = proc.Unwrap(cmd.Args)
-	if _, err := cmd.Stdout.Write(r.output); err != nil {
+func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+	output, err := os.ReadFile(r.output)
+	if err != nil {
 		return nil, nil, err
 	}
-	r.closed = make(chan struct{})
-	return r, func() error {
-		<-r.closed
+	if _, err := cmd.Stdout.Write(output); err != nil {
+		return nil, nil, err
+	}
+	stdin := closer{make(chan struct{})}
+	return stdin, func() error {
+		<-stdin.closed
 		if r.exit != 0 {
 			return exitStatus(r.exit)
 		}
@@ -43,8 +42,12 @@ func (r *replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() erro
 	}, nil
 }
 
-func (r *replayer) Write(b []byte) (int, error) { return r.stdin.Write(b) }
-func (r *replayer) Close() error                { close(r.closed); return nil }
+// closer is a replayer's stdin: it takes what crew writes, and tells when crew
+// closes it.
+type closer struct{ closed chan struct{} }
+
+func (closer) Write(b []byte) (int, error) { return len(b), nil }
+func (c closer) Close() error              { close(c.closed); return nil }
 
 // exitStatus is the error a runner's wait returns for a call that exited with
 // a status other than 0: it reports the status as *exec.ExitError does.
@@ -53,35 +56,32 @@ type exitStatus int
 func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 func (e exitStatus) ExitCode() int { return int(e) }
 
-// replay runs rc's calls as the recording command runs them, from the same
-// case table, in a new session and scratch directory, with each call's
-// recorded output in claude's place. It returns what crew sent each call.
-func replay(t *testing.T, rc recordedCase) []sent {
-	t.Helper()
-	session, scratch := agent.NewUUID(), t.TempDir()
-	var replayed []sent
-	for i, r := range recordings(t, rc) {
-		now, err := replayCall(t, rc, i, r, session, scratch)
-		if err != nil {
-			t.Fatalf("call %d: %v", i+1, err)
-		}
-		replayed = append(replayed, now)
+// stale says why rc's recording isn't current: it's missing, or what crew
+// sends one of rc's calls today isn't what the recording holds. It replays rc's
+// calls as record runs them, with the recorded outputs in claude's place, to
+// see what crew sends. It's "" when the recording is current.
+func (rc recordedCase) stale(t *testing.T) string {
+	recorded, err := readRecordings(rc.dir)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("can't be read: %v", err)
+	case len(recorded) == 0:
+		return "has no recording"
+	case len(recorded) != len(rc.calls):
+		return fmt.Sprintf("is out of date: it holds %d calls, and the case makes %d", len(recorded), len(rc.calls))
 	}
-	return replayed
-}
-
-// replayCall runs rc's call i, in session and scratch, with r in claude's
-// place, and returns what crew sent it and what steering it returned: Wait's
-// error, or why it couldn't take every step.
-func replayCall(t *testing.T, rc recordedCase, i int, r recording, session, scratch string) (sent, error) {
-	t.Helper()
-	output, err := os.ReadFile(r.output)
+	now, err := rc.run(t.TempDir(), func(i int) claude.Runner {
+		return replayer{output: recorded[i].output, exit: recorded[i].Exit}.run
+	})
 	if err != nil {
-		t.Fatal(err)
+		return fmt.Sprintf("is out of date: replaying it, %v", err)
 	}
-	run := &replayer{output: output, exit: r.Exit}
-	err = steer(claude.New(claude.Config{Run: run.run, Flags: flags}), rc.spec(i, session, scratch), rc.calls[i].steps)
-	return sent{call: call{Session: session, Scratch: scratch, Args: run.args, Exit: r.Exit}, stdin: run.stdin.Bytes()}, err
+	for i := range recorded {
+		if d := differs(recorded[i].sent, now[i].sent); d != "" {
+			return fmt.Sprintf("is out of date: crew sends call %d a different %s", i+1, d)
+		}
+	}
+	return ""
 }
 
 // ids are what differs on every run in a stdin line: a message's uuid and an
@@ -101,43 +101,30 @@ func differs(recorded, now sent) string {
 		}
 		return out
 	}
-	if want, got := args(recorded), args(now); !slices.Equal(got, want) {
-		return fmt.Sprintf("command line\n got: %q\nwant: %q", got, want)
+	if was, is := args(recorded), args(now); !slices.Equal(is, was) {
+		return fmt.Sprintf("command line\n     now: %q\nrecorded: %q", is, was)
 	}
-	stdin := func(r sent) string { return ids.ReplaceAllString(string(r.stdin), `"$1":"<id>"`) }
-	if want, got := stdin(recorded), stdin(now); got != want {
-		return fmt.Sprintf("stdin\n got: %s\nwant: %s", got, want)
+	stdin := func(r sent) string {
+		return strings.TrimSuffix(ids.ReplaceAllString(string(r.stdin), `"$1":"<id>"`), "\n")
+	}
+	if was, is := stdin(recorded), stdin(now); is != was {
+		return fmt.Sprintf("stdin\n     now: %s\nrecorded: %s", is, was)
 	}
 	return ""
-}
-
-func TestCallsSendWhatTheRecordingsHold(t *testing.T) {
-	for _, rc := range cases {
-		t.Run(rc.name, func(t *testing.T) {
-			recorded := recordings(t, rc)
-			for i, now := range replay(t, rc) {
-				if d := differs(recorded[i].sent, now); d != "" {
-					t.Errorf("call %d: %s", i+1, d)
-				}
-			}
-		})
-	}
 }
 
 // What differs sets aside hides no other change to the command line: a change
 // to any argument, the session's and the scratch directory's included, is
 // seen.
 func TestDiffersSeesAChangeToAnyArgument(t *testing.T) {
-	for _, rc := range cases {
-		replayed := replay(t, rc)
-		for i, recorded := range recordings(t, rc) {
-			now := replayed[i]
-			for j := range now.Args {
-				changed := now
-				changed.Args = slices.Clone(now.Args)
+	for dir, recorded := range everyRecording(t) {
+		for i, r := range recorded {
+			for j := range r.Args {
+				changed := r.sent
+				changed.Args = slices.Clone(r.Args)
 				changed.Args[j] += "x"
-				if differs(recorded.sent, changed) == "" {
-					t.Errorf("%s call %d: a change to argument %d (%q) went unseen", rc.name, i+1, j, now.Args[j])
+				if differs(r.sent, changed) == "" {
+					t.Errorf("%s call %d: a change to argument %d (%q) went unseen", dir, i+1, j, r.Args[j])
 				}
 			}
 		}
@@ -147,16 +134,14 @@ func TestDiffersSeesAChangeToAnyArgument(t *testing.T) {
 // What differs sets aside hides no other change to stdin: a change to any of
 // its lines is seen.
 func TestDiffersSeesAChangeToAnyStdinLine(t *testing.T) {
-	for _, rc := range cases {
-		replayed := replay(t, rc)
-		for i, recorded := range recordings(t, rc) {
-			now := replayed[i]
-			lines := bytes.SplitAfter(now.stdin, []byte("\n"))
+	for dir, recorded := range everyRecording(t) {
+		for i, r := range recorded {
+			lines := bytes.SplitAfter(r.stdin, []byte("\n"))
 			for j := range lines {
-				changed := now
+				changed := r.sent
 				changed.stdin = slices.Concat(slices.Concat(lines[:j]...), []byte(" "), slices.Concat(lines[j:]...))
-				if differs(recorded.sent, changed) == "" {
-					t.Errorf("%s call %d: a change to stdin line %d went unseen", rc.name, i+1, j+1)
+				if differs(r.sent, changed) == "" {
+					t.Errorf("%s call %d: a change to stdin line %d went unseen", dir, i+1, j+1)
 				}
 			}
 		}
