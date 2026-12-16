@@ -42,7 +42,14 @@ func (SecurityReviewing) Found(SecurityReviewed) AddressingSecurity  { return Ad
 func (SecurityReviewing) Nothing(SecurityReviewed) GatheringEvidence { return GatheringEvidence{} }  // it holds none
 func (SecurityReviewing) Skipped() GatheringEvidence                 { return GatheringEvidence{} }  // the risk isn't high
 
-func (AddressingSecurity) Addressed(Addressed) GatheringEvidence { return GatheringEvidence{} }
+// Some finding was taken, which moved the head: the fix is owed a review, as a
+// FixingEvidence fix is. Before the PR, AllHeld goes on whatever it says.
+func (AddressingSecurity) Addressed(Addressed) GatheringEvidence {
+	return GatheringEvidence{ReviewOwed: true}
+}
+
+// Every finding was declined, so the head didn't move and no review is owed.
+func (AddressingSecurity) AllDeclined(Addressed) GatheringEvidence { return GatheringEvidence{} }
 
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none,
 // whatever ReviewOwed says: any review that opening the PR leads to reads the

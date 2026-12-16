@@ -116,7 +116,8 @@ type (
 	AddressingSecurity struct{ ongoing }
 	// GatheringEvidence runs every criterion's check. ReviewOwed says the
 	// branch holds a change that no review has read and that is owed one: a
-	// FixingEvidence fix, or a resolution JudgingResolution sent for review.
+	// FixingEvidence or AddressingSecurity fix, or a resolution
+	// JudgingResolution sent for review.
 	GatheringEvidence struct {
 		ongoing
 		ReviewOwed bool `json:"review_owed,omitempty"`
