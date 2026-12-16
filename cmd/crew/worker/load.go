@@ -11,7 +11,7 @@ import (
 
 // Data is what a stepped record stores of a step besides its name: its own
 // fields as JSON, or nothing for a step that has none. A step a task goes back
-// to (Resolving's, Blocked's and Stopped's Then) is stored inside it, by its
+// to (the Then of Resolving, JudgingResolution, Blocked and Stopped) is stored inside it, by its
 // name and its own Data.
 func Data(s Step) (json.RawMessage, error) {
 	b, err := json.Marshal(s)
@@ -36,7 +36,7 @@ var everyStep = []Step{
 	Observing{}, AddressingObserver{}, SecurityReviewing{}, AddressingSecurity{},
 	GatheringEvidence{}, FixingEvidence{}, OpeningPR{},
 	Reviewing{}, AddressingReview{}, HandingOver{}, WithUser{}, MergingBase{},
-	FixingCI{}, Answering{}, Restacking{}, ResolvingRestack{}, Retargeting{},
+	FixingCI{}, Answering{}, Restacking{}, ResolvingRestack{}, JudgingResolution{}, Retargeting{},
 	Resolving{}, Blocked{}, SplitChosen{}, Stopped{}, Trying{}, Delivered{}, Abandoned{},
 }
 
@@ -125,6 +125,13 @@ func (r Resolving) MarshalJSON() ([]byte, error) { return marshalThen(r.Then) }
 
 func (r *Resolving) UnmarshalJSON(b []byte) (err error) {
 	r.Then, err = unmarshalThen[BaseChecked](b)
+	return err
+}
+
+func (j JudgingResolution) MarshalJSON() ([]byte, error) { return marshalThen(j.Then) }
+
+func (j *JudgingResolution) UnmarshalJSON(b []byte) (err error) {
+	j.Then, err = unmarshalThen[BaseChecked](b)
 	return err
 }
 

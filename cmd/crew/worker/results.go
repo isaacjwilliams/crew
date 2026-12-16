@@ -95,6 +95,14 @@ type (
 	Resolved struct {
 		Head string `json:"head"`
 	}
+	// ResolutionJudged is what JudgingResolution returns, which crew posts on
+	// the PR. NeedsReview picks the move.
+	ResolutionJudged struct {
+		Conflicts   string `json:"conflicts"` // what conflicted: each file, and what each side did there
+		Settled     string `json:"settled"`   // how the resolution settled each conflict
+		NeedsReview bool   `json:"needs_review"`
+		Why         string `json:"why"`
+	}
 	SplitPlan struct {
 		Pieces []Piece `json:"pieces"`
 	}

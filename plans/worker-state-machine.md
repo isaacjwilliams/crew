@@ -35,7 +35,8 @@ Some of this doc binds whoever builds the goal's items, and the rest shows one w
   - No new record kind, and no state of being open: a clean review only hands over, and the review budget alone decides whether a fix for a failed gate goes to `Reviewing`, even after a pass ended clean.
   - With the repo's PR conventions and no summary comment, the PR is left alone, and the fixes no review read are in the hand-over's notice ([Where the PR tells the user](#a-review-pass)).
 - **Isaac's decision of 2026-12-16:** a review only reads a head whose gates hold. A gate fix goes to `Reviewing` through `GatheringEvidence`, not straight from `FixingEvidence`: `FixingEvidence` has one move, `Fixed`, back to `GatheringEvidence`, which goes on to `Reviewing` (`AllHeldForReview`) when every check held, a `FixingEvidence` fix has moved the head since the pass's last review, and the pass has reviews left. A review fix still goes straight to `Reviewing` (`AddressingReview.ReviewAgain`): the next review judges it. "We could do this way, 'the right way' per my rules, and see if the second GatheringEvidence ever finds gaps in what FixingEvidence did."
-- **The decided moves.** The rule fixes the judging steps' moves: `Observing.Found` and `Nothing`, `SecurityReviewing.Found` and `Nothing`, `GatheringEvidence.AllHeld`, `AllHeldNoPR` and `SomeFailed`, and `Reviewing.Found` and `Clean`. The decisions of 2026-12-12, 2026-12-14 and 2026-12-16 fix `FixingEvidence.Fixed`, `GatheringEvidence.AllHeldForReview`, `AddressingReview.Clean`, `ReviewAgain`, `OutOfBudget` and `Incomplete`, `Reviewing.Incomplete`, `FixingCI.Explained` and `Answering.Answered`. [Move methods](#move-methods) states each.
+- **Isaac's decision of 2026-12-16, on settled conflicts:** a conflict settled after an automated review has read the branch is judged by a step of its own, `JudgingResolution`, before the task goes on. It replaces today's first-hand-over check (`staleReview`), which flags every rebase, clean or not, so Isaac had to ask each time whether it needed a review. The step is a fresh side call on `agent.Light` that reads only the resolution (the merge's remerge-diff, or the rebase's range-diff) and returns whether it needs a review and why. crew posts the verdict on the PR (what conflicted, how it was settled, review or not and why) and keeps it in the call's `Result`. It covers `Resolving`, `ResolvingRestack` and `MergingBase`'s conflict, before the hand-over and after it. A clean rebase or merge never reaches it, and neither does a resolution when no review has read the branch yet, or when the step it goes back to is `Reviewing`. It judges and changes nothing ([the rule](#the-rule-a-step-judges-or-changes-code)). "A small model -- Sonnet, probably -- can perform this step perfectly well, I'd think. The major judgement is in the review, which is heavy." How it's built here: the skips are moves (`Resolving.Resolved` and `ResolvingRestack.Resolved` go straight on, and `ResolvedAfterReview` goes to the judge), and `ReviewIt` starts a pass whose first stop is `GatheringEvidence`, not `Reviewing`: a resolution changes the branch's own work, and a review only reads a head whose gates hold (the decision above), so `AllHeldForReview` sends it to the review once every check holds.
+- **The decided moves.** The rule fixes the judging steps' moves: `Observing.Found` and `Nothing`, `SecurityReviewing.Found` and `Nothing`, `GatheringEvidence.AllHeld`, `AllHeldNoPR` and `SomeFailed`, and `Reviewing.Found` and `Clean`. The decisions of 2026-12-12, 2026-12-14 and 2026-12-16 fix `FixingEvidence.Fixed`, `GatheringEvidence.AllHeldForReview`, `Resolving.ResolvedAfterReview`, `ResolvingRestack.ResolvedAfterReview`, `JudgingResolution.NoReview` and `ReviewIt`, `AddressingReview.Clean`, `ReviewAgain`, `OutOfBudget` and `Incomplete`, `Reviewing.Incomplete`, `FixingCI.Explained` and `Answering.Answered`. [Move methods](#move-methods) states each.
 - **The invariants:**
   - A task has one call at a time.
   - A move is one commit.
@@ -92,9 +93,10 @@ For every call, crew checks that the return decodes into its result type (a work
 | `FixingCI` | changes code, or settles red CI with a rerun and no change (a flaky job the branch didn't cause) | session diagnoses and fixes; crew reruns the failed jobs once (`gh run rerun --failed`, `gh run watch`) when the return says the branch didn't cause it, and posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
 | `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's ID, and records a `user_decided` for each decision | a reply for every comment in the round, or none when `REPLY_TO_THREADS` is off (the prompt says which); each decision names a finding left for the user; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
 | `Restacking` | crew's own | crew, in the worktree once it's clean: the rebase, then a force-push with the lease it recorded, a retarget and `base` when the restack needs them | `git log <onto>..HEAD` holds only the task's commits; origin has the rebased head | |
-| `ResolvingRestack` | changes code | side: role `implementer`, model `Light`, as today's restack session | the head is on the new base and pushed; no conflict markers in the diff | that the resolution keeps both sides' behaviour, and that the project's checks pass: CI checks them |
+| `ResolvingRestack` | changes code | side: role `implementer`, model `Light`, as today's restack session | the head is on the new base and pushed; no conflict markers in the diff | that the resolution keeps both sides' behaviour, and that the project's checks pass: CI checks them, and `JudgingResolution` judges the resolution when a review has read the branch |
+| `JudgingResolution` | judges | side: role `reviewer`, model `Light`. It reads only the resolution: the merge's remerge-diff (`git show --remerge-diff`), or the rebase's range-diff against the head before it. crew posts its verdict on the PR from the return: what conflicted, how it was settled, and review or not, and why | it changes nothing, so the head hasn't moved; `Conflicts`, `Settled` and `Why` aren't empty | `NeedsReview`: whether the resolution needs a review is the step's judgment. A wrong "no review" is on the PR in the verdict, where the user reads it |
 | `Retargeting` | crew's own | crew: `gh pr edit --base`, and `base` | the PR's base is the task's base | |
-| `Resolving` | changes code | session | the head is on the base and pushed; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence gathered before the hand-over and CI check it |
+| `Resolving` | changes code | session | the head is on the base and pushed; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence gathered before the hand-over and CI check it, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `Blocked` | waits | crew records the question with `crew ask`'s code; the status follows from the step | an `answered` record on the question | |
 | `Stopped` | waits: nothing restarts it, and its status is needs-input ("stopped by you") | | | |
 | `Trying` | changes code, thrown away; its conclusion is a report, not a judgment of the branch | session, a new one at dispatch; the time box is the call's deadline. crew records `concluded` from the return | nothing pushed: origin has no branch for it; a conclusion | the report and the conclusion: a spike's answer is its judgment |
@@ -128,7 +130,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | Spike 3–4: record the conclusion, hand over | the move `Trying.Concluded`; the worktree is clean, as `crew hand-over` checks today |
 | Review rounds 1: react 👀 | work within the move out of `WithUser`: crew, through `crew react`'s code |
 | 2: read the rounds and the decisions | work within the round's call |
-| 3: a conflict with the base | `MergingBase` |
+| 3: a conflict with the base | `MergingBase`; a conflict goes to `Resolving`, then to `JudgingResolution` when a review has read the branch |
 | 4: red CI | `FixingCI` |
 | 5: address each comment | `Answering` |
 | 5: react 🚀 as work starts | the worker runs `crew react` mid-call, on its word: it's a courtesy to the reviewer, not a state |
@@ -141,7 +143,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | Split proposal, at the end of a pass | work within `Answering`, then the move `Answering.SplitChosen` ([A review pass](#a-review-pass)) |
 | Stacked tasks: the parent moved, before hand-over | each `BaseChecked` step's base check, as for first-run step 4 |
 | Restack 1, 4 and 5: rebase, force-push, retarget and record the base | `Restacking`, or `Retargeting` when there's nothing to rebase |
-| Restack 2 and 3: resolve conflicts, run the project's checks | `ResolvingRestack`. A clean rebase by crew runs no checks: CI on the PR runs them, which is a change from today |
+| Restack 2 and 3: resolve conflicts, run the project's checks | `ResolvingRestack`, then `JudgingResolution` when a review has read the branch. A clean rebase by crew runs no checks: CI on the PR runs them, which is a change from today |
 | Restack 6: log, hand over | `HandingOver` |
 | When you're blocked 1: ask with `crew ask` | the move `Asked` |
 | 2: set needs-input | `Blocked` |
@@ -151,7 +153,7 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 
 ### A review pass
 
-**The review budget.** A pass is the reviews counted from a start: `OpeningPR.Opened`, `WithUser.ReviewAsked` or `HandingOver.RefusedNoReview`. The budget is `AUTO_REVIEWS` less the reviews run since the newest start, which crew counts from the `automated_review` and `stepped` records. No move asks whether a pass is open, only what budget it has left ([decided](#whats-decided-and-whats-a-sketch), 2026-12-14).
+**The review budget.** A pass is the reviews counted from a start: `OpeningPR.Opened`, `WithUser.ReviewAsked`, `HandingOver.RefusedNoReview` or `JudgingResolution.ReviewIt`. The budget is `AUTO_REVIEWS` less the reviews run since the newest start, which crew counts from the `automated_review` and `stepped` records. No move asks whether a pass is open, only what budget it has left ([decided](#whats-decided-and-whats-a-sketch), 2026-12-14).
 
 **A pass ends three ways.** Each ending is a move; crew posts the pass's summary as it makes it when `REVIEW_SUMMARY` is yes, and logs the pass as the Log line says today.
 
@@ -161,9 +163,11 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 
 A pass goes on through `AddressingReview.ReviewAgain`, and through `GatheringEvidence.AllHeldForReview` after a gate fix.
 
+**A conflict settled after a review** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). `Resolving` and `ResolvingRestack` each have two moves out: `Resolved` goes straight on when no automated review has read the branch, or when the step it goes back to is `Reviewing`, which reads the resolution anyway; `ResolvedAfterReview` goes to `JudgingResolution`, carrying where the task was going. Its verdict picks the move: `NoReview` goes on there, and `ReviewIt` starts a pass. Like `WithUser.ReviewAsked`'s, that pass runs at least one review whatever `AUTO_REVIEWS` says. It goes through `GatheringEvidence` first, since the resolution changed the branch's own work and a review only reads a head whose gates hold: `AllHeldForReview` enters the review once every check holds. A clean rebase or merge doesn't change the task's own work, so nothing judges it, and no hand-over refuses for it.
+
 **The diagnosis.** It's written by the `AddressingReview` call that follows the pass's last review: crew's prompt tells it "review N of N, the last this pass may run", and its return has a `Diagnosis` that crew requires when a must or should fix was fixed. It has the findings of every review of the pass in its context. It says what the findings have in common, whether a line of the brief or the design steered into it, and a way out. crew passes it on in the PR without deciding from it, and keeps it in the call's `Result`.
 
-**Where the PR tells the user.** crew writes what no review read from its records: the commits that `FixingEvidence` and `AddressingReview` made after the head the pass's last review read, the findings they addressed, and the diagnosis. crew knows them from the `stepped` records, which carry the head each move was made at (`Stepped.Head`): the commits between a fixing step's head and the next move's head are that step's. (The fixes of `FixingCI` and `Answering` aren't listed, since the user asked for them.) A rebase or a `Resolving` between the review and the first hand-over rewrites the reviewed head, so the list can't be a range from it: the recorded heads then name commits that no longer exist, and no mapping to their rewrites is kept (a resolution may change the patch). When the reviewed head isn't an ancestor any more, crew says "rebased since the last review" and lists the findings those steps addressed, from the outcome records, with the commits' subjects from the records, and no SHAs. That's the conservative form: the user reads what was fixed, and the rewritten commits are in the PR's own list. By setting (`PR_CONVENTIONS`, `REVIEW_SUMMARY`):
+**Where the PR tells the user.** crew writes what no review read from its records: the commits that `FixingEvidence` and `AddressingReview` made after the head the pass's last review read, the findings they addressed, and the diagnosis. crew knows them from the `stepped` records, which carry the head each move was made at (`Stepped.Head`): the commits between a fixing step's head and the next move's head are that step's. (The fixes of `FixingCI` and `Answering` aren't listed, since the user asked for them.) A rebase or a `Resolving` between the review and the first hand-over rewrites the reviewed head, so the list can't be a range from it: the recorded heads then name commits that no longer exist, and no mapping to their rewrites is kept (a resolution may change the patch). When the reviewed head isn't an ancestor any more, crew says "rebased since the last review" and lists the findings those steps addressed, from the outcome records, with the commits' subjects from the records, and no SHAs. That's the conservative form: the user reads what was fixed, and the rewritten commits are in the PR's own list. A resolution itself is on the PR in `JudgingResolution`'s verdict. By setting (`PR_CONVENTIONS`, `REVIEW_SUMMARY`):
 
 | `PR_CONVENTIONS` | `REVIEW_SUMMARY` | Where |
 |---|---|---|
@@ -714,6 +718,14 @@ type (
 	Resolved struct {
 		Head string `json:"head"`
 	}
+	// ResolutionJudged is JudgingResolution's verdict, which crew posts on the
+	// PR. NeedsReview picks the move.
+	ResolutionJudged struct {
+		Conflicts   string `json:"conflicts"` // what conflicted: each file, and what each side did there
+		Settled     string `json:"settled"`   // how the resolution settled each conflict
+		NeedsReview bool   `json:"needs_review"`
+		Why         string `json:"why"`
+	}
 	SplitPlan struct {
 		Pieces []Piece `json:"pieces"`
 	}
@@ -801,7 +813,14 @@ type (
 	}
 	// ResolvingRestack settles a restack's conflict in a side session.
 	ResolvingRestack struct{ withPR }
-	Retargeting      struct {
+	// JudgingResolution reads how a conflict was settled after a review read
+	// the branch, and judges whether the resolution needs a review of its own.
+	// Then is where the task goes when it doesn't.
+	JudgingResolution struct {
+		withPR
+		Then BaseChecked
+	}
+	Retargeting struct {
 		withPR
 		Base string
 	}
@@ -895,9 +914,11 @@ func (AddressingSecurity) Addressed(Addressed) GatheringEvidence     { return Ga
 // Every criterion's check held, there's no pr yet, and pr_mode isn't none.
 func (s GatheringEvidence) AllHeld(Gathered) OpeningPR { return OpeningPR{} }
 
-// Every check held, a FixingEvidence fix has moved the head since the pass's
-// last review, and the review budget has room, even after a pass ended clean.
-// It isn't a start: the budget goes on being counted from the newest start.
+// Every check held, the review budget has room, and a change no review has
+// read is owed one: a FixingEvidence fix that moved the head since the pass's
+// last review, even after a pass ended clean, or a resolution that
+// JudgingResolution.ReviewIt sent here. It isn't a start: the budget goes on
+// being counted from the newest start.
 func (s GatheringEvidence) AllHeldForReview(_ Gathered, review int) Reviewing {
 	return Reviewing{Review: review}
 }
@@ -951,7 +972,7 @@ func (s HandingOver) RefusedEvidence(why string) GatheringEvidence { return Gath
 
 // AUTO_REVIEWS is above 0 and no automated review is recorded at all (today's
 // AwaitsAutomatedReview): a pass starts. A review that no longer covers the
-// branch refuses nothing.
+// branch refuses nothing: JudgingResolution judges a resolution instead.
 func (s HandingOver) RefusedNoReview(why string) Reviewing { return Reviewing{Review: 1} }
 
 // The hand-over raised the risk to high.
@@ -980,8 +1001,23 @@ func (Restacking) Clean() HandingOver           { return HandingOver{} }      //
 func (Restacking) Conflicted() ResolvingRestack { return ResolvingRestack{} } // it didn't
 func (Retargeting) Retargeted() HandingOver     { return HandingOver{} }      // gh pr edit --base succeeded
 
-func (r Resolving) Resolved(Resolved) BaseChecked      { return r.Then }
+// A resolution goes straight on when no automated review has read the
+// branch, or when it goes back to Reviewing, which reads it anyway. Otherwise
+// JudgingResolution judges it first.
+func (r Resolving) Resolved(Resolved) BaseChecked { return r.Then }
+func (r Resolving) ResolvedAfterReview(Resolved) JudgingResolution {
+	return JudgingResolution{Then: r.Then}
+}
 func (ResolvingRestack) Resolved(Resolved) HandingOver { return HandingOver{} }
+func (ResolvingRestack) ResolvedAfterReview(Resolved) JudgingResolution {
+	return JudgingResolution{Then: HandingOver{}}
+}
+
+// The verdict picks the move: no review goes on to where the task was going,
+// and a review starts a pass (its budget AUTO_REVIEWS and at least 1), which
+// runs every check first, since the resolution changed the branch's own work.
+func (j JudgingResolution) NoReview(ResolutionJudged) BaseChecked     { return j.Then }
+func (JudgingResolution) ReviewIt(ResolutionJudged) GatheringEvidence { return GatheringEvidence{} }
 
 // Outside: an answered record on the question. The step's call runs in the
 // session sessionFor picks (a side step's is fresh), with the question and the
@@ -1134,7 +1170,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | Status | Today | In the design |
 |---|---|---|
 | draft, ready | `status` records, the lead's | the same: they come before the machine |
-| working | `status` record, from dispatch, followup, restack | worked out from the step: any first-run step, `Trying`, `Resolving` before hand-over |
+| working | `status` record, from dispatch, followup, restack | worked out from the step: any first-run step, `Trying`, `Resolving` and `JudgingResolution` before hand-over |
 | needs-input | `status` record, from the worker or tick's "waiting on you" | worked out: `Blocked`, `SizeQuestion`, `SplitChosen`, and `Stopped` ("stopped by you") |
 | pr-open | `status` record, from `crew hand-over` | worked out: `WithUser` |
 | addressing-feedback | `status` record, from followup | worked out: any step after the first hand-over but `WithUser` and the questions |
@@ -1380,7 +1416,7 @@ Per kind of move:
 | Moves | Pause | Crash of the call | Crash of crew | Usage limit |
 |---|---|---|---|---|
 | a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `AddressingSecurity`, `GatheringEvidence`, `FixingEvidence`, `OpeningPR`, `AddressingReview`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the driver asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
-| a side call (`Observing`, `SecurityReviewing`, `Reviewing`, `ResolvingRestack`) | the same, but a cut-short side call simply runs again fresh: the observer is cheap, a restack's conflict starts again from origin, and a review's reviewers run again before anything is recorded ([Measurements](#measurements): the casual observer, and work lost when a call stops partway) | the same | the same | the same |
+| a side call (`Observing`, `SecurityReviewing`, `Reviewing`, `ResolvingRestack`, `JudgingResolution`) | the same, but a cut-short side call simply runs again fresh: the observer and the resolution's judge are cheap, a restack's conflict starts again from origin, and a review's reviewers run again before anything is recorded ([Measurements](#measurements): the casual observer, and work lost when a call stops partway) | the same | the same | the same |
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
 
@@ -1407,7 +1443,7 @@ One release cuts over ([decided](#whats-decided-and-whats-a-sketch)). The driver
 | 3c | Claude Code's implementation | package `agent/claude`: the flags, stream-json, `Read`, `Cold`, `Fingerprint`, the prices, the error kinds and `claude.Config`, tested on fixtures of its output; Claude Code's own checks; `crew doctor` runs the contract | ~900 | none |
 | 4 | The machine's types | the `worker` package's step types, their names, `load`, their results' schemas (invopop/jsonschema), the `stepped`, `called` and `call_ended` record kinds, and the moves' table test | ~700 | none |
 | 5 | The driver | `crew drive`'s loop, unregistered: the driver lock, the socket, the ledger read, stops partway, crew's checks of a result, the retry limit, and crew's own steps (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver` with its refresh of the PR body's Evidence) | ~1000 | none |
-| 6a | Rounds: conflicts and CI | `WithUser`'s `Conflict` and `CIRed` moves, `FixingCI`, `Resolving` | ~600 | none |
+| 6a | Rounds: conflicts and CI | `WithUser`'s `Conflict` and `CIRed` moves, `FixingCI`, `Resolving`, and `JudgingResolution` with its verdict on the PR, before the hand-over and after it; `staleReview` goes | ~600 | none |
 | 6b | Rounds: comments and review requests | `Answering` (with a split asked for on the PR), `Reviewing` and `AddressingReview` for a requested pass, `GatheringEvidence.AllHeldNoPR` and `FixingEvidence`; crew posts replies (tagged per comment, so a second run posts none) and summaries, and records the evidence, the review with its findings' outcomes, and the user's decisions from the returns ([Results that crew records](#results-that-crew-records)) | ~1,100: it may split at `Reviewing` | none |
 | 7a | The first run, to the PR | `Implementing` to `OpeningPR` as calls and crew's steps: the judging steps (`Observing`, `SecurityReviewing`, `GatheringEvidence`) each with the fixing step that follows (`AddressingObserver`, `AddressingSecurity`, `FixingEvidence`), the `security_review` recorded from the judging return, and the step prompts as new files: `implementer.md` stays as it is until the cutover (review-plan item 20) | ~1,050: it may split at the observer | none |
 | 7b | The first run: automated review and hand-over | `Reviewing`'s pass and `AddressingReview`, the pass's endings and the PR's list of fixes no review read ([A review pass](#a-review-pass)), the first `HandingOver` and `gh pr ready` | ~700 | none |

@@ -94,7 +94,14 @@ type (
 	}
 	// ResolvingRestack settles a restack's conflict in a side session.
 	ResolvingRestack struct{ withPR }
-	Retargeting      struct {
+	// JudgingResolution reads how a conflict was settled after a review read
+	// the branch, and judges whether the resolution needs a review of its own.
+	// Then is where the task goes when it doesn't.
+	JudgingResolution struct {
+		withPR
+		Then BaseChecked
+	}
+	Retargeting struct {
 		withPR
 		Base string `json:"base"` // the branch the PR is to target
 	}
@@ -158,6 +165,7 @@ func (FixingCI) Name() string           { return "fixing-ci" }
 func (Answering) Name() string          { return "answering" }
 func (Restacking) Name() string         { return "restacking" }
 func (ResolvingRestack) Name() string   { return "resolving-restack" }
+func (JudgingResolution) Name() string  { return "judging-resolution" }
 func (Retargeting) Name() string        { return "retargeting" }
 func (Resolving) Name() string          { return "resolving" }
 func (Blocked) Name() string            { return "blocked" }
@@ -201,6 +209,12 @@ func (Reviewing) Call() Call {
 // ResolvingRestack is today's restack session: a fresh one, on a light model.
 func (ResolvingRestack) Call() Call {
 	return Call{Role: agent.Implementer, Session: SideSession, Model: agent.Light}
+}
+
+// JudgingResolution reads only the resolution, so a light model is enough:
+// the heavy judgment is the review it may ask for.
+func (JudgingResolution) Call() Call {
+	return Call{Role: agent.Reviewer, Session: SideSession, Model: agent.Light}
 }
 
 func workerCall() Call { return Call{Role: agent.Implementer, Session: WorkerSession} }

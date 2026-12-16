@@ -47,10 +47,11 @@ func (AddressingSecurity) Addressed(Addressed) GatheringEvidence { return Gather
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none.
 func (GatheringEvidence) AllHeld(Gathered) OpeningPR { return OpeningPR{} }
 
-// Every check held, a FixingEvidence fix has moved the head since the pass's
-// last review, and the pass has reviews left, even if it ended clean: the
-// budget is counted from the pass's start, so a fix after a clean pass costs
-// one review more.
+// Every check held, the pass has reviews left, and a change no review has read
+// is owed one: a FixingEvidence fix that moved the head since the pass's last
+// review, or a resolution JudgingResolution.ReviewIt sent here. A fix after a
+// clean pass costs one review more, since the budget is counted from the
+// pass's start.
 func (GatheringEvidence) AllHeldForReview(_ Gathered, review int) Reviewing {
 	return Reviewing{Review: review}
 }
@@ -122,8 +123,25 @@ func (Restacking) Clean() HandingOver           { return HandingOver{} }      //
 func (Restacking) Conflicted() ResolvingRestack { return ResolvingRestack{} } // it didn't
 func (Retargeting) Retargeted() HandingOver     { return HandingOver{} }
 
-func (r Resolving) Resolved(Resolved) BaseChecked      { return r.Then }
+// A resolution goes straight on when no automated review has read the
+// branch, or when it goes back to Reviewing, which reads it anyway. Otherwise
+// JudgingResolution judges it first.
+func (r Resolving) Resolved(Resolved) BaseChecked { return r.Then }
+func (r Resolving) ResolvedAfterReview(Resolved) JudgingResolution {
+	return JudgingResolution{Then: r.Then}
+}
 func (ResolvingRestack) Resolved(Resolved) HandingOver { return HandingOver{} }
+func (ResolvingRestack) ResolvedAfterReview(Resolved) JudgingResolution {
+	return JudgingResolution{Then: HandingOver{}}
+}
+
+// The resolution needs no review: the task goes on to where it was going.
+func (j JudgingResolution) NoReview(ResolutionJudged) BaseChecked { return j.Then }
+
+// The resolution needs a review: a pass starts, as WithUser.ReviewAsked starts
+// one. The resolution changed the branch's own work, so every check runs
+// first, and AllHeldForReview sends the task to the review once they hold.
+func (JudgingResolution) ReviewIt(ResolutionJudged) GatheringEvidence { return GatheringEvidence{} }
 
 // The question is answered: the step it was asked from runs its call again,
 // with the question and the answer in its prompt.
