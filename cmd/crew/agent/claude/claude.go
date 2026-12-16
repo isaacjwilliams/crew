@@ -43,6 +43,7 @@ type Options struct {
 	Profile        string // the agent profile the call runs as (--agent): "" for none
 	Model          string // the model, when the call's spec names none (--model)
 	PermissionMode string // --permission-mode
+	Autocompact    string // the context size a session compacts at: auto or a token count like 400k (--autocompact)
 	DenyPrompts    bool   // refuse whatever would ask for permission (--permission-prompts none)
 	Settings       string // a settings file, or settings as JSON (--settings)
 	MaxTurns       int    // the most turns a call may take (--max-turns)
@@ -58,6 +59,9 @@ func (o Options) flags() []string {
 	var flags []string
 	if o.PermissionMode != "" {
 		flags = append(flags, "--permission-mode", o.PermissionMode)
+	}
+	if o.Autocompact != "" {
+		flags = append(flags, "--autocompact", o.Autocompact)
 	}
 	if o.DenyPrompts {
 		flags = append(flags, "--permission-prompts", "none")

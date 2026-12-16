@@ -574,8 +574,18 @@ func TestClaudeCodesFingerprintOfAnImplementerIsAWorkersLaunchers(t *testing.T) 
 		os.WriteFile(c.path("agents", a+".md"), []byte(a), 0o644)
 		os.WriteFile(filepath.Join(installedAgents(), a+".md"), []byte("You are the "+a+"."), 0o644)
 	}
-	launcher := c.newLauncher(nil, "worker_", "implementer", "--permission-mode", "auto", "--settings", `{"a":1}`)
-	implementer := claudecode.Options{Profile: "implementer", PermissionMode: "auto", Settings: `{"a":1}`}
+	os.Mkdir(c.path("config"), 0o755)
+	os.WriteFile(c.path("config/worker-settings.json"), []byte("{}"), 0o644)
+	p := &Project{Name: "p", Dir: t.TempDir(), Settings: Settings{"WORKER_PERMISSION_MODE": "auto", "WORKER_AUTOCOMPACT_WINDOW": "400k"}}
+	launcher, err := c.launchWorker(p, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := c.workerSettings(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	implementer := claudecode.Options{Profile: "implementer", PermissionMode: "auto", Autocompact: "400k", Settings: settings}
 	claudeCode := claudecode.New(claudecode.Config{Roles: map[agent.Role]claudecode.Options{agent.Implementer: implementer},
 		Profiles: installedAgents(), Subagents: c.subagents()})
 	if got := claudeCode.Fingerprint(agent.Implementer); got != launcher.fingerprint {

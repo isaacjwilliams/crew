@@ -61,7 +61,7 @@ func TestEachCallRunsWithItsOwnRolesOptionsAndNoOthers(t *testing.T) {
 		agent.Misses:      {Profile: "misses", PermissionMode: "acceptEdits", DenyPrompts: true, Settings: gardening, MaxTurns: 400},
 		agent.Reviewer:    {Profile: "reviewer", PermissionMode: "auto", DenyPrompts: true, Settings: readonly},
 		agent.Judge:       {NoTools: true, DenyPrompts: true},
-		agent.Implementer: {Profile: "implementer", PermissionMode: "auto", Settings: worker},
+		agent.Implementer: {Profile: "implementer", PermissionMode: "auto", Autocompact: "400k", Settings: worker},
 	}}
 	base := []string{"claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--replay-user-messages", "--forward-subagent-text", "--session-id", "s"}
@@ -81,7 +81,7 @@ func TestEachCallRunsWithItsOwnRolesOptionsAndNoOthers(t *testing.T) {
 		{agent.Reviewer, []string{"/logs", "/rubrics"}, []string{"--agent", "reviewer", "--add-dir", "/logs", "/rubrics",
 			"--permission-mode", "auto", "--permission-prompts", "none", "--settings", readonly}},
 		{agent.Judge, nil, []string{"--permission-prompts", "none", "--tools", ""}},
-		{agent.Implementer, nil, []string{"--agent", "implementer", "--permission-mode", "auto", "--settings", worker}},
+		{agent.Implementer, nil, []string{"--agent", "implementer", "--permission-mode", "auto", "--autocompact", "400k", "--settings", worker}},
 	} {
 		var ran []string
 		config.Run = func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
