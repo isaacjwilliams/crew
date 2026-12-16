@@ -279,3 +279,36 @@ func sameReturn(e agent.Event, want agent.TurnEnded) bool {
 	g.Usage, w.Usage = agent.Usage{}, agent.Usage{}
 	return reflect.DeepEqual(g, w)
 }
+
+// A Fake holds only the sessions it started, so it can't resume another. The
+// Contract's A13 holds it to how that call ends; this is what the Fake says
+// of it besides: its turn's end names the session, with no turns run.
+func TestAFakeCantResumeASessionItDoesntHave(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.Returns(`{"answer":"yes"}`))
+	dir := t.TempDir()
+	spec := agent.Spec{Session: "a-session", Resume: true, Prompt: "- Say exactly: hello\n", Schema: []byte(schema),
+		Output: filepath.Join(dir, "call.out"), Group: group(dir)}
+	call, err := f.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := call.CloseInput(); err != nil {
+		t.Fatal(err)
+	}
+	_, events := finish(t, f, spec, call)
+	if len(events) == 0 {
+		t.Fatal("the call wrote nothing")
+	}
+	if ended, ok := events[0].(agent.TurnEnded); !ok || ended.Return.Session != "a-session" || ended.Return.Turns != 0 {
+		t.Errorf("the call wrote %+v, not a turn's end in session a-session with no turns", events)
+	}
+
+	t.Run("and takes no outcome", func(t *testing.T) {
+		spec, call := start(t, f)
+		_, events := finish(t, f, spec, call)
+		if len(events) != 1 || string(events[0].(agent.TurnEnded).Return.Result) != `{"answer":"yes"}` {
+			t.Errorf("the next call wrote %+v, not the queued result", events)
+		}
+	})
+}

@@ -58,8 +58,10 @@ type Outcome struct{ step step }
 // result is.
 func Returns(result string) Outcome { return Outcome{step{kind: returnStep, arg: result}} }
 
-// EndsWith ends the turn with err: agent.ErrInterrupted, agent.ErrNoResult, an
-// agent.UsageLimit, or an agent.Failed, which any other error is read back as.
+// EndsWith ends the turn with err: agent.ErrInterrupted, agent.ErrNoResult,
+// an agent.UsageLimit, or an agent.Failed, which any other error is read back
+// as. A turn it ends has run, so it's no way to end one with
+// agent.ErrCannotResume: a resume of a session the Fake doesn't have is.
 func EndsWith(err error) Outcome { return Outcome{step{kind: endStep, err: err}} }
 
 // Exits makes the call exit without ending its turn, as an agent that crashes
@@ -91,15 +93,17 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, ok := f.sessions[spec.Session]
-	switch {
-	case spec.Resume && !ok:
-		return nil, fmt.Errorf("there's no session %s to resume", spec.Session)
-	case !spec.Resume && ok:
+	if !spec.Resume && ok {
 		return nil, fmt.Errorf("there's a session %s already", spec.Session)
 	}
 	out, err := os.Create(spec.Output)
 	if err != nil {
 		return nil, err
+	}
+	c := &call{f: f, spec: spec, out: out, happenings: make(chan any), exited: make(chan struct{})}
+	if spec.Resume && !ok {
+		c.refuse()
+		return c, nil
 	}
 	if !ok {
 		s = &session{}
@@ -108,9 +112,20 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	if len(f.next) > 0 {
 		steps, f.next = []step{f.next[0].step}, f.next[1:]
 	}
-	c := &call{f: f, spec: spec, session: s, out: out, happenings: make(chan any), exited: make(chan struct{})}
+	c.session = s
 	go c.run(steps, len(spec.Prompt))
 	return c, nil
+}
+
+// refuse ends a call that resumes a session the Fake doesn't have, which it
+// can't resume: its one turn ends at once with agent.ErrCannotResume, having
+// run nothing, and it exits.
+func (c *call) refuse() {
+	c.write(agent.TurnEnded{Return: agent.Return{Session: c.spec.Session, Err: agent.ErrCannotResume}})
+	// As in run, an output that couldn't be written is the call's error.
+	c.err = c.writeErr
+	c.out.Close()
+	close(c.exited)
 }
 
 // A call is one Start's call. Its goroutine, run, is the agent: it alone takes
@@ -197,7 +212,10 @@ func (c *call) CloseInput() error {
 		return nil
 	}
 	c.inputClosed = true
-	return c.tell(inputClosed{})
+	if err := c.tell(inputClosed{}); err != errExited { // an exited call's input is closed already
+		return err
+	}
+	return nil
 }
 
 func (c *call) Wait() error {

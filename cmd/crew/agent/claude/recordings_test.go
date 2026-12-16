@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -392,10 +393,10 @@ func TestAnInterruptedCall(t *testing.T) {
 // null: terminal_reason "completed", and in result the agent's reason, that
 // the schema's minimum and maximum can't both hold.
 func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
-	r := recorded(t, recordedCase{dir: "testdata/no-result", role: agent.Implementer, model: "haiku",
+	r := recorded(t, recordedCase{dir: "testdata/no-result", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Return a result that meets the schema.",
 		schema: `{"type":"object","properties":{"n":{"type":"integer","minimum":5,"maximum":3}},"required":["n"],"additionalProperties":false}`,
-		calls:  []callCase{{prompt: task + "Return a result that meets the schema."}},
-	})[0]
+	}}})[0]
 	t.Run("returns no result", func(t *testing.T) {
 		if ret := r.last(t); !errors.Is(ret.Err, agent.ErrNoResult) || ret.Result != nil {
 			t.Errorf("got %+v, want no result", ret)
@@ -456,6 +457,80 @@ func TestAPromptAHookBlocksFailsWithTheHooksMessage(t *testing.T) {
 	why := "UserPromptSubmit operation blocked by hook:\n[" + hook + "]: This prompt is blocked by the test hook.\n\n\nOriginal prompt: " + prompt
 	if ret := r.last(t); ret.Err != (agent.Failed{Why: why}) || ret.Result != nil || ret.Turns != 0 {
 		t.Errorf("got %+v, want it failed, with the hook's message", ret)
+	}
+}
+
+// Claude Code refuses to resume a session it can't find: it says why on
+// stderr and in a result line that ran no turn, and exits 1.
+func TestClaudeCodeCantResumeASessionItCantFind(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/resume-unknown", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		resume: true, refused: true, prompt: task + `Return the reply "resumed".`,
+	}}})[0]
+	want := []agent.Event{agent.TurnEnded{Return: agent.Return{Session: r.Session, Usage: agent.Usage{Models: map[string]agent.Spend{}}, Err: agent.ErrCannotResume}}}
+	if got := r.events(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if r.Exit != 1 {
+		t.Errorf("claude exited %d, not 1", r.Exit)
+	}
+}
+
+// Claude Code doesn't refuse to resume a session another call is running in:
+// the resume runs while the first call's command does, and carries on the
+// conversation as far as that call has taken it.
+func TestAResumeOfASessionAnotherCallIsRunningInCarriesItOn(t *testing.T) {
+	rs := recorded(t, recordedCase{dir: "testdata/resume-held", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + `Remember the word "lantern". Then run this command with Bash, in the foreground: timeout 45 tail -f wait.log` + "\n" +
+			`Once it has ended, return the reply "done".`,
+		steps: []step{{when: commandRuns, next: true}},
+	}, {
+		resume: true, prompt: task + `Return as the reply the word I asked you to remember, or "none" if I asked you to remember none.`,
+	}}})
+	running, resumed := rs[0], rs[1]
+	assertSession(t, resumed, running.Session)
+	if ret := resumed.last(t); string(ret.Result) != `{"reply":"lantern"}` || ret.Err != nil {
+		t.Errorf("the resume returned %+v, want the reply \"lantern\"", ret)
+	}
+	if ret := running.last(t); string(ret.Result) != `{"reply":"done"}` || ret.Err != nil {
+		t.Errorf("the running call returned %+v, want the reply \"done\"", ret)
+	}
+}
+
+// Claude Code refuses a new session under an ID that's in use on stderr
+// alone, and exits 1: the call ends no turn, so it's no failed resume.
+func TestANewSessionUnderAnIDInUseEndsNoTurn(t *testing.T) {
+	refused := recorded(t, recordedCase{dir: "testdata/session-id-in-use", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + `Return the reply "ready".`,
+	}, {
+		refused: true, prompt: task + `Return the reply "ready".`,
+	}}})[1]
+	assertRefusedWithNoTurn(t, refused, "Error: Session ID "+refused.Session+" is already in use.\n")
+}
+
+// Claude Code refuses a resume whose schema names draft 2020-12 on stderr
+// alone, and exits 1: the call ends no turn, so it's no failed resume.
+func TestAResumeRefusedForItsSchemaEndsNoTurn(t *testing.T) {
+	refused := recorded(t, recordedCase{dir: "testdata/resume-schema", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + `Return the reply "ready".`,
+	}, {
+		resume: true, refused: true, prompt: task + `Return the reply "resumed".`,
+		schema: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"reply":{"type":"string"}},"required":["reply"],"additionalProperties":false}`,
+	}}})[1]
+	assertRefusedWithNoTurn(t, refused, `Error: --json-schema is not a valid JSON Schema: no schema with key or ref "https://json-schema.org/draft/2020-12/schema"`+"\n")
+}
+
+// assertRefusedWithNoTurn checks that r's output is only why Claude Code
+// refused it, that Read makes nothing of it, and that claude exited 1.
+func assertRefusedWithNoTurn(t *testing.T, r recording, why string) {
+	t.Helper()
+	if output, _ := os.ReadFile(r.output); string(output) != why {
+		t.Errorf("the output is %q, want only %q", output, why)
+	}
+	if events := r.events(t); len(events) != 0 {
+		t.Errorf("got %+v, want no event", events)
+	}
+	if r.Exit != 1 {
+		t.Errorf("claude exited %d, not 1", r.Exit)
 	}
 }
 

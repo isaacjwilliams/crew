@@ -28,9 +28,6 @@ type recordedCase struct {
 	// subagent: "" for none.
 	subagent agent.Role
 	calls    []callCase
-	// schema is the result each call's turns are held to: "" for
-	// replySchema.
-	schema string
 	// hooks is the hooks setting every call starts with, as JSON: "" for
 	// none.
 	hooks string
@@ -42,7 +39,12 @@ type recordedCase struct {
 type callCase struct {
 	resume bool // carries on the session the case's calls run in
 	prompt string
+	// schema is the result the call's turns are held to: "" for
+	// replySchema.
+	schema string
 	steps  []step // taken in order, each once its trigger shows after the step before it
+	// refused says Claude Code refuses the call: it runs no turn.
+	refused bool
 }
 
 // A step steers a call once its trigger shows in the call's output.
@@ -53,6 +55,10 @@ type step struct {
 	// closes the call's input and ends its group. The call exits then, with no
 	// turn after it, and takes no later step.
 	cut bool
+	// next starts the case's next call in do's place, and steers it until it
+	// exits, while this call runs on. run sets do for it, and doesn't run
+	// that call again in its turn.
+	next bool
 }
 
 type trigger int
@@ -115,7 +121,7 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 		Session:  session,
 		Resume:   rc.calls[i].resume,
 		Prompt:   rc.calls[i].prompt,
-		Schema:   []byte(cmp.Or(rc.schema, replySchema)),
+		Schema:   []byte(cmp.Or(rc.calls[i].schema, replySchema)),
 		Model:    rc.model,
 		Dirs:     []string{filepath.Join(scratch, "home")},
 		Deadline: time.Minute,

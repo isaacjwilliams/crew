@@ -26,3 +26,24 @@ func TestATurnInterruptedWhileStreamingReturnsInterrupted(t *testing.T) {
 		t.Errorf("got %+v, want it interrupted", events[0])
 	}
 }
+
+// A result line that ran no turn ends the turn with ErrCannotResume only for
+// Claude Code's refusal of a session it can't find. Any other reason in its
+// errors is a plain failure, with that reason. No recording shows one: the
+// line is the refusal's, with another reason.
+func TestATurnThatRanNothingForAnotherReasonFails(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "output")
+	write(t, output, `{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"stop_reason":null,`+
+		`"session_id":"03a75248-ba2f-42c6-8fca-4a0dd7ee492f","errors":["Session is locked"]}`+"\n")
+	events, _, err := New(Config{}).Read(output, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %+v, want the turn's end", events)
+	}
+	ended, ok := events[0].(agent.TurnEnded)
+	if failed := (agent.Failed{}); !ok || !errors.As(ended.Return.Err, &failed) || failed.Why != "Session is locked" {
+		t.Errorf("got %+v, want it failed, with why", events[0])
+	}
+}

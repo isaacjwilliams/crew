@@ -164,6 +164,29 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 		"a reader that didn't start a call reads the same events as the one that did": {
 			"another reader": func() agent.Agent { return &forgetful{Fake: agenttest.New(), started: map[string]bool{}} },
 		},
+		"a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else": {
+			"ErrCannotResume": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Resume = false // a session of that ID, started fresh
+				return spec
+			}}),
+			"nothing else": breaking(broken{read: func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
+				events, next, err := f.Read(output, offset)
+				if len(events) > 0 {
+					events = append([]agent.Event{agent.Said{Text: "Resuming."}}, events...)
+				}
+				return events, next, err
+			}}),
+			"its only turn": breaking(broken{read: func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
+				events, next, err := f.Read(output, offset)
+				for _, e := range events {
+					if _, ok := e.(agent.TurnEnded); ok {
+						events = append(events, e) // a second turn, after the refused one
+						break
+					}
+				}
+				return events, next, err
+			}}),
+		},
 	}
 }
 
