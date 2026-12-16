@@ -114,8 +114,19 @@ type (
 	// hand-over or a conflict with its base.
 	SecurityReviewing  struct{ ongoing }
 	AddressingSecurity struct{ ongoing }
-	GatheringEvidence  struct{ ongoing }
-	FixingEvidence     struct{ ongoing } // after a failed gate
+	// GatheringEvidence runs every criterion's check. ReviewOwed says the
+	// branch holds a change that no review has read and that is owed one: a
+	// FixingEvidence fix, or a resolution JudgingResolution sent for review.
+	GatheringEvidence struct {
+		ongoing
+		ReviewOwed bool `json:"review_owed,omitempty"`
+	}
+	// FixingEvidence fixes a failed gate, and keeps the review owed through
+	// the fix.
+	FixingEvidence struct {
+		ongoing
+		ReviewOwed bool `json:"review_owed,omitempty"`
+	}
 	// Resolving settles a conflict in a call, then goes back to the step that
 	// found it.
 	Resolving struct {

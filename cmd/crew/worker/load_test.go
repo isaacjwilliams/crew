@@ -13,7 +13,7 @@ var steps = []Step{
 	Implementing{}, Exhaling{}, CheckingSize{}, ProposingSplit{},
 	SizeQuestion{Plan: plan},
 	Observing{}, AddressingObserver{}, SecurityReviewing{}, AddressingSecurity{},
-	GatheringEvidence{}, FixingEvidence{}, OpeningPR{},
+	GatheringEvidence{ReviewOwed: true}, FixingEvidence{ReviewOwed: true}, OpeningPR{},
 	Reviewing{Review: 2}, AddressingReview{Review: 2},
 	HandingOver{}, WithUser{}, MergingBase{}, FixingCI{}, Answering{},
 	Restacking{Target: "abc123"}, ResolvingRestack{},

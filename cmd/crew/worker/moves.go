@@ -47,25 +47,31 @@ func (AddressingSecurity) Addressed(Addressed) GatheringEvidence { return Gather
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none.
 func (GatheringEvidence) AllHeld(Gathered) OpeningPR { return OpeningPR{} }
 
-// Every check held, the pass has reviews left, and a change no review has read
-// is owed one: a FixingEvidence fix that moved the head since the pass's last
-// review, or a resolution JudgingResolution.ReviewIt sent here. A fix after a
-// clean pass costs one review more, since the budget is counted from the
-// pass's start.
+// Every check held, a review is owed (ReviewOwed), and the pass has reviews
+// left. A fix after a clean pass costs one review more, since the budget is
+// counted from the pass's start.
 func (GatheringEvidence) AllHeldForReview(_ Gathered, review int) Reviewing {
 	return Reviewing{Review: review}
 }
 
 // Every check held, there's no PR to open (there's one already, or pr_mode is
-// none), and no review is due.
+// none), and no review is owed or the pass has none left.
 func (GatheringEvidence) AllHeldNoPR(Gathered) HandingOver { return HandingOver{} }
 
-// Some criterion's check didn't hold.
-func (GatheringEvidence) SomeFailed(Gathered) FixingEvidence { return FixingEvidence{} }
+// Some criterion's check didn't hold. The fix keeps any review owed.
+func (g GatheringEvidence) SomeFailed(Gathered) FixingEvidence {
+	return FixingEvidence{ReviewOwed: g.ReviewOwed}
+}
 
-// A fix always goes back to have every check run again, so a review only
-// reads a head whose checks hold.
-func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{} }
+// Every fix goes back to have every check run again, so a review only reads a
+// head whose checks hold. A fix that moved the head is owed a review.
+func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
+
+// The fix moved no head (a service restarted, say): it has nothing for a
+// review to read, so it owes none of its own.
+func (f FixingEvidence) FixedOutsideCode(Fixed) GatheringEvidence {
+	return GatheringEvidence{ReviewOwed: f.ReviewOwed}
+}
 
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} } // AUTO_REVIEWS is above 0: a pass starts
 func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} }        // AUTO_REVIEWS is 0
@@ -141,7 +147,9 @@ func (j JudgingResolution) NoReview(ResolutionJudged) BaseChecked { return j.The
 // The resolution needs a review: a pass starts, as WithUser.ReviewAsked starts
 // one. The resolution changed the branch's own work, so every check runs
 // first, and AllHeldForReview sends the task to the review once they hold.
-func (JudgingResolution) ReviewIt(ResolutionJudged) GatheringEvidence { return GatheringEvidence{} }
+func (JudgingResolution) NeedsReview(ResolutionJudged) GatheringEvidence {
+	return GatheringEvidence{ReviewOwed: true}
+}
 
 // The question is answered: the step it was asked from runs its call again,
 // with the question and the answer in its prompt.
