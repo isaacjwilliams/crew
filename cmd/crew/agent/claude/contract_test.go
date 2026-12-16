@@ -414,17 +414,16 @@ func TestAContractRecordingIsOutOfDateWhenCrewSendsOtherInput(t *testing.T) {
 	}
 }
 
-// A recording that has lost a call's output can't be read, so its test says
-// how to record it again.
-func TestAContractRecordingWithoutACallsOutputCantBeRead(t *testing.T) {
-	cc := contractCaseFor(t, "A1").copied(t)
-	output := filepath.Join(cc.dir, "1.output")
-	if err := os.Remove(output); err != nil {
+// A recording that can't be read isn't called out of date: its reason says
+// what stopped the reading (readRecordings).
+func TestAContractRecordingThatCantBeReadSaysWhy(t *testing.T) {
+	cc := contractCaseFor(t, "A1")
+	cc.dir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(cc.dir, "1.json"), []byte("not JSON"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want := "can't be read: stat " + output + ": no such file or directory"
-	if why := cc.stale(t); why != want {
-		t.Errorf("got %q, want %q", why, want)
+	if why := cc.stale(t); !strings.HasPrefix(why, "can't be read: "+cc.dir) {
+		t.Errorf("got %q, want it to say the recording can't be read, and why", why)
 	}
 }
 

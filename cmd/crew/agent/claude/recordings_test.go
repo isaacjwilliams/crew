@@ -61,6 +61,19 @@ func readRecordings(dir string) ([]recording, error) {
 	}
 }
 
+func TestARecordingThatHasLostACallsOutputCantBeRead(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{"1.json": "{}", "1.stdin": ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "stat " + filepath.Join(dir, "1.output") + ": no such file or directory"
+	if rs, err := readRecordings(dir); err == nil || err.Error() != want {
+		t.Errorf("got %v and the error %v, want the error %q", rs, err, want)
+	}
+}
+
 // everyRecording is each recording in testdata, by its directory, whichever
 // case it records. Under -record it skips t: a case's test may be about to
 // make or remake its recording, so the recordings are read on a run that
