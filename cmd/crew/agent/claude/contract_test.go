@@ -111,11 +111,26 @@ func (cc contractCase) record(run claude.Runner) error {
 	return writeRecording(cc.dir, rs)
 }
 
+// keeps runs cc's check on its recording, which remake lets it record again
+// when it isn't current. Its error is the check's, or says why the recording
+// isn't current and how to record it.
+func (cc contractCase) keeps(t *testing.T, remake bool) error {
+	recorded, err := current(t, cc.dir, cc.stale(t), cc.record, remake, startClaude)
+	if err != nil {
+		return err
+	}
+	if err := cc.replay(t, recorded).err; err != nil {
+		return fmt.Errorf("%s: %w", cc.check.Name, err)
+	}
+	return nil
+}
+
 // stale says why cc's recording isn't current: it's missing, or crew sends
-// one of the check's calls other input than the recording holds, or starts
-// another number of them. It's "" when the recording is current, whether or
-// not the replayed check passes: a check that fails on what crew still sends
-// is a promise broken, which recording again wouldn't mend.
+// one of the check's calls other input than the recording holds, or starts a
+// call it doesn't hold. A check that passes has sent all the recording holds.
+// One that fails stopped early, so what it sent is held against as much of
+// the recording: its failure on what crew still sends is a promise broken,
+// which recording again wouldn't mend.
 func (cc contractCase) stale(t *testing.T) string {
 	recorded, err := readRecordings(cc.dir)
 	switch {
@@ -126,13 +141,30 @@ func (cc contractCase) stale(t *testing.T) string {
 	}
 	rp := cc.replay(t, recorded)
 	now := rp.sent() // never longer than recorded: run refuses a call the recording lacks
-	if why := outOfDate(recorded[:len(now)], now); why != "" {
+	held := recorded[:len(now)]
+	if rp.err != nil {
+		held = asFarAs(held, now)
+	}
+	if why := outOfDate(held, now); why != "" {
 		return why
 	}
-	if rp.starts != len(recorded) {
+	// Only a check that failed may start fewer calls than the recording holds.
+	if rp.starts > len(recorded) || rp.err == nil && rp.starts < len(recorded) {
 		return fmt.Sprintf("is out of date: it holds %d calls, and the check started %d", len(recorded), rp.starts)
 	}
 	return ""
+}
+
+// asFarAs is recorded, with each call's stdin cut to as many lines as crew sent
+// that call this run (now).
+func asFarAs(recorded, now []recording) []recording {
+	cut := slices.Clone(recorded)
+	for i := range cut {
+		lines := bytes.SplitAfter(cut[i].stdin, []byte("\n"))
+		sent := bytes.Count(now[i].stdin, []byte("\n"))
+		cut[i].stdin = bytes.Join(lines[:min(sent, len(lines))], nil)
+	}
+	return cut
 }
 
 // replay runs the check with recorded in claude's place, in a directory of
@@ -349,13 +381,8 @@ func (a reader) Read(output string, offset int64) ([]agent.Event, int64, error) 
 func TestClaudeKeepsTheContract(t *testing.T) {
 	for _, o := range replayedChecks() {
 		t.Run(o, func(t *testing.T) {
-			cc := contractCaseFor(t, o)
-			rs, err := current(t, cc.dir, cc.stale(t), cc.record, *record, startClaude)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := cc.replay(t, rs).err; err != nil {
-				t.Errorf("%s: %v", cc.check.Name, err)
+			if err := contractCaseFor(t, o).keeps(t, *record); err != nil {
+				t.Error(err)
 			}
 		})
 	}
@@ -402,8 +429,23 @@ func (cc contractCase) copied(t *testing.T) contractCase {
 	return cc
 }
 
+// A recording is out of date when the check starts a call it doesn't hold.
+func TestAContractRecordingIsOutOfDateWhenItsCheckStartsAnotherCall(t *testing.T) {
+	cc := contractCaseFor(t, "A3").copied(t)
+	// A recording's calls end at the first with no .json (readRecordings).
+	if err := os.Remove(filepath.Join(cc.dir, "2.json")); err != nil {
+		t.Fatal(err)
+	}
+	want := "is out of date: it holds 1 calls, and the check started 2"
+	if why := cc.stale(t); why != want {
+		t.Errorf("got %q, want %q", why, want)
+	}
+}
+
 // A check whose promise lies in Claude Code's output fails on a recording that
-// breaks it.
+// breaks it, and the recording isn't called out of date for it. That holds for
+// a promise broken early too (the last two), where the check stops before it
+// has sent all the recording holds.
 func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 	for _, tc := range []struct {
 		obligation string
@@ -419,15 +461,13 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		{"A5", 1, every("command_lifecycle", ""), drop, "the turn ended before the message"},
 		{"A7", 1, lastTurnEnd, replace(`"finished"`, `"started"`), `not the answer "finished"`},
 		{"A13", 1, lastTurnEnd, replace(`No conversation found`, `No session found`), "not ErrCannotResume"},
+		{"A1", 1, every("result", "success"), replace(`"answer":"\w+"`, `"answer":"no"`), `not the answer "ok"`},
+		{"A3", 1, lastTurnEnd, replace(`"answer":"ok"`, `"answer":"no"`), `not the answer "ok"`},
 	} {
-		t.Run(tc.obligation, func(t *testing.T) {
-			cc := contractCaseFor(t, tc.obligation)
-			recorded, err := readRecordings(cc.dir)
-			if err != nil || len(recorded) < tc.call {
-				t.Fatalf("%s holds no call %d: %v", cc.dir, tc.call, err)
-			}
-			recorded[tc.call-1].output = changed(t, recorded[tc.call-1].output, tc.pick, tc.change)
-			if err := cc.replay(t, recorded).err; err == nil || !strings.Contains(err.Error(), tc.want) {
+		t.Run(tc.obligation+": "+tc.want, func(t *testing.T) {
+			cc := contractCaseFor(t, tc.obligation).copied(t)
+			alter(t, filepath.Join(cc.dir, fmt.Sprint(tc.call)+".output"), tc.pick, tc.change)
+			if err := cc.keeps(t, false); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("got %v, want an error saying %q", err, tc.want)
 			}
 		})
@@ -469,10 +509,9 @@ func replace(pattern, with string) func([]byte) []byte {
 // drop changes a line to nothing.
 func drop([]byte) []byte { return nil }
 
-// changed is a copy of the output file, in a directory of t's, with change
-// made to each line pick picks. It fails t when pick picks none, or change
-// leaves one as it was.
-func changed(t *testing.T, output string, pick pick, change func([]byte) []byte) string {
+// alter makes change to each line of the output file that pick picks. It
+// fails t when pick picks none, or change leaves one as it was.
+func alter(t *testing.T, output string, pick pick, change func([]byte) []byte) {
 	t.Helper()
 	b, err := os.ReadFile(output)
 	if err != nil {
@@ -493,9 +532,7 @@ func changed(t *testing.T, output string, pick pick, change func([]byte) []byte)
 			t.Fatalf("the change left line %d of %s as it was", k+1, output)
 		}
 	}
-	copied := filepath.Join(t.TempDir(), filepath.Base(output))
-	if err := os.WriteFile(copied, bytes.Join(raw, nil), 0o644); err != nil {
+	if err := os.WriteFile(output, bytes.Join(raw, nil), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return copied
 }
