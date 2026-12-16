@@ -376,6 +376,32 @@ func TestAContractRecordingIsOutOfDateWhenCrewSendsOtherInput(t *testing.T) {
 	}
 }
 
+// A recording that has lost a call's output can't be read, so its test says
+// how to record it again.
+func TestAContractRecordingWithoutACallsOutputCantBeRead(t *testing.T) {
+	cc := contractCaseFor(t, "A1").copied(t)
+	output := filepath.Join(cc.dir, "1.output")
+	if err := os.Remove(output); err != nil {
+		t.Fatal(err)
+	}
+	want := "can't be read: stat " + output + ": no such file or directory"
+	if why := cc.stale(t); why != want {
+		t.Errorf("got %q, want %q", why, want)
+	}
+}
+
+// copied is cc with a copy of its recording, in a directory of t's, for a test
+// to change.
+func (cc contractCase) copied(t *testing.T) contractCase {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(cc.dir)); err != nil {
+		t.Fatal(err)
+	}
+	cc.dir = dir
+	return cc
+}
+
 // A check whose promise lies in Claude Code's output fails on a recording that
 // breaks it.
 func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {

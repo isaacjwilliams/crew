@@ -34,7 +34,8 @@ type sent struct {
 }
 
 // readRecordings reads the recording in dir: each call's files, from 1.json
-// on, as record wrote them. It's none when dir holds no 1.json.
+// on, as record wrote them. It's none when dir holds no 1.json. It names each
+// call's output, and reads none: a call that has lost its output is an error.
 func readRecordings(dir string) ([]recording, error) {
 	var rs []recording
 	for n := 1; ; n++ {
@@ -51,6 +52,9 @@ func readRecordings(dir string) ([]recording, error) {
 			return nil, fmt.Errorf("%s.json: %w", base, err)
 		}
 		if r.stdin, err = os.ReadFile(base + ".stdin"); err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(r.output); err != nil {
 			return nil, err
 		}
 		rs = append(rs, r)
