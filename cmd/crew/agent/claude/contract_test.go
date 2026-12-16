@@ -159,7 +159,7 @@ func (cc contractCase) stale(t *testing.T) string {
 		return why
 	}
 	// Only a check that failed may start fewer calls than the recording holds.
-	// It has sent those it started all their input, so it has all their output.
+	// One that ran out of time has read all the output of those it started.
 	if rp.starts > len(recorded) || rp.err == nil && rp.starts < len(recorded) {
 		return fmt.Sprintf("is out of date: it holds %d calls, and the check started %d", len(recorded), rp.starts)
 	}
