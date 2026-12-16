@@ -103,6 +103,13 @@ func TestLightRunsOnSonnet(t *testing.T) {
 	}
 }
 
+func TestLightRunsOnTheModelTheConfigNames(t *testing.T) {
+	args := New(Config{Light: "haiku"}).args(agent.Spec{Model: agent.Light})
+	if i := slices.Index(args, "--model"); i < 0 || args[i+1] != "haiku" {
+		t.Errorf("got %q", args)
+	}
+}
+
 func TestClosingACallsInputAgainDoesNothing(t *testing.T) {
 	stdin := &closeCounter{}
 	c := start(t, stdin, nil)

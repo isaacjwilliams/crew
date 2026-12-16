@@ -5,6 +5,7 @@
 package claude
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -33,6 +34,10 @@ type Config struct {
 	// them all.
 	Profiles  string
 	Subagents []string
+	// Light is the model a call runs on when its spec asks for agent.Light:
+	// lightModel when "". Every call the contract's checks start asks for
+	// agent.Light, and its recordings run them on Haiku.
+	Light string
 }
 
 // A Runner starts cmd, which g.Command made, and returns at once: with a pipe
@@ -120,7 +125,7 @@ func (a *Agent) args(spec agent.Spec) []string {
 	}
 	model := spec.Model
 	if model == agent.Light {
-		model = lightModel
+		model = cmp.Or(a.config.Light, lightModel)
 	}
 	if model != "" {
 		args = append(args, "--model", model)
