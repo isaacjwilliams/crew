@@ -192,10 +192,16 @@ var accountFields = []string{"credential_expires_at", "messaging_socket_path"}
 
 var accountField = regexp.MustCompile(`,"(` + strings.Join(accountFields, "|") + `)":"(?:[^"\\]|\\.)*"`)
 
+// userTemp is the directory Claude Code writes a background command's or a
+// subagent's output to, under the temp directory, named for the user's UID.
+// Its paths show up in a call's output wherever that output is mentioned.
+var userTemp = regexp.MustCompile(`/claude-[0-9]+/`)
+
 // public is a call's output without what tells of the account or the machine
-// that made it: rate_limit_event lines, which report the account's usage, and
-// accountFields. It refuses output still naming either once they're taken
-// out, as it would if Claude Code wrote them some other way.
+// that made it: rate_limit_event lines, which report the account's usage,
+// accountFields, and the UID in userTemp's paths. It refuses output still
+// naming rate_limit_event or an account field once they're taken out, as it
+// would if Claude Code wrote them some other way.
 func public(output []byte) ([]byte, error) {
 	var kept []byte
 	for _, line := range bytes.SplitAfter(output, []byte("\n")) {
@@ -203,7 +209,8 @@ func public(output []byte) ([]byte, error) {
 		if json.Unmarshal(line, &l) == nil && l.Type == "rate_limit_event" {
 			continue
 		}
-		kept = append(kept, accountField.ReplaceAll(line, nil)...)
+		line = accountField.ReplaceAll(line, nil)
+		kept = append(kept, userTemp.ReplaceAll(line, []byte("/claude-<uid>/"))...)
 	}
 	for _, s := range append([]string{"rate_limit_event"}, accountFields...) {
 		if bytes.Contains(kept, []byte(s)) {
@@ -345,10 +352,12 @@ func tail(output string) string {
 func TestPublicTakesOutTheAccountsUsageAndDetails(t *testing.T) {
 	output := `{"type":"system","subtype":"init","session_id":"s","messaging_socket_path":"/run/user/1000/cc-socks/1.sock","view_mode":"default"}
 {"type":"rate_limit_event","rate_limit_info":{"utilization":0.89,"isUsingOverage":false},"session_id":"s"}
+{"type":"system","subtype":"task_notification","status":"completed","output_file":"/tmp/claude-1000/-tmp-work/s/tasks/a1.output"}
 {"type":"result","terminal_reason":"completed","credential_expires_at":"2027-01-13T11:32:38.133Z","written_at":"2026-12-14T23:08:01.652Z"}
 Error: a line of stderr
 `
 	want := `{"type":"system","subtype":"init","session_id":"s","view_mode":"default"}
+{"type":"system","subtype":"task_notification","status":"completed","output_file":"/tmp/claude-<uid>/-tmp-work/s/tasks/a1.output"}
 {"type":"result","terminal_reason":"completed","written_at":"2026-12-14T23:08:01.652Z"}
 Error: a line of stderr
 `
