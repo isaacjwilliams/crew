@@ -36,15 +36,11 @@ var liveOnly = []string{"A6", "A8", "A9"}
 // replay can show them, but they have no recordings yet.
 var notReplayedYet = []string{"A10", "A11", "A12"}
 
-// obligation is the tag of the Contract's check i: the Contract lists its
-// checks in the order of their obligations.
-func obligation(i int) string { return fmt.Sprintf("A%d", i+1) }
-
 // replayedChecks are the checks replayed here, by their obligations.
 func replayedChecks() []string {
 	var replayed []string
-	for i := range agent.Contract {
-		if o := obligation(i); !slices.Contains(liveOnly, o) && !slices.Contains(notReplayedYet, o) {
+	for _, check := range agent.Contract {
+		if o := check.Obligation; !slices.Contains(liveOnly, o) && !slices.Contains(notReplayedYet, o) {
 			replayed = append(replayed, o)
 		}
 	}
@@ -74,8 +70,8 @@ func contractCaseFor(t *testing.T, o string) contractCase {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, check := range agent.Contract {
-		if obligation(i) == o {
+	for _, check := range agent.Contract {
+		if check.Obligation == o {
 			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags}
 		}
 	}
