@@ -154,7 +154,7 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 
 ### A review pass
 
-**The review budget.** A pass is the reviews counted from a start: `OpeningPR.Opened`, `WithUser.ReviewAsked`, `HandingOver.RefusedNoReview` or `JudgingResolution.NeedsReview`. The budget is `AUTO_REVIEWS` less the reviews run since the newest start, which crew counts from the `automated_review` and `stepped` records. No move asks whether a pass is open, only what budget it has left ([decided](#whats-decided-and-whats-a-sketch), 2026-12-14).
+**The review budget.** A pass is the reviews counted from a start: `OpeningPR.Opened`, `WithUser.ReviewAsked`, `HandingOver.RefusedNoReview` or `JudgingResolution.NeedsReview`. The budget is `AUTO_REVIEWS` less the reviews run since the newest start, which crew counts from the `automated_review` and `stepped` records. A pass the user or the judge asked for (`WithUser.ReviewAsked`, `JudgingResolution.NeedsReview`) runs at least one review, so its budget starts at 1 when `AUTO_REVIEWS` is 0. No move asks whether a pass is open, only what budget it has left ([decided](#whats-decided-and-whats-a-sketch), 2026-12-14).
 
 **A pass ends three ways.** Each ending is a move; crew posts the pass's summary as it makes it when `REVIEW_SUMMARY` is yes, and logs the pass as the Log line says today.
 
@@ -164,9 +164,9 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 
 A pass goes on through `AddressingReview.ReviewAgain`, and through `GatheringEvidence.AllHeldForReview` when the step owes a review.
 
-**An owed review rides on the step** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). `GatheringEvidence` and `FixingEvidence` each carry `ReviewOwed`: the branch holds a change no review has read, and it's owed one. `FixingEvidence.Fixed` sets it, since a fix that moved the head changed the branch's own work, and `JudgingResolution.NeedsReview` sets it for the resolution it judged. `GatheringEvidence.SomeFailed` passes it to `FixingEvidence`, and `FixingEvidence.FixedOutsideCode` (a fix that moved no head) passes it back, so a failing gate never drops it. Every other way into `GatheringEvidence` enters it with nothing owed. Once every check holds, the step's own value and the budget pick the move: `AllHeldForReview` when a review is owed and the pass has reviews left, `AllHeldNoPR` otherwise, and `AllHeld` whenever there's no PR yet, since no pass has started. The driver reads no earlier `stepped` record to pick it. Only the budget is counted from the records, as a count across a pass.
+**An owed review rides on the step** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). `GatheringEvidence` and `FixingEvidence` each carry `ReviewOwed`: the branch holds a change no review has read, and it's owed one. `FixingEvidence.Fixed` sets it, since a fix that moved the head changed the branch's own work, and `JudgingResolution.NeedsReview` sets it for the resolution it judged. `GatheringEvidence.SomeFailed` passes it to `FixingEvidence`, and `FixingEvidence.FixedOutsideCode` (a fix that moved no head) passes it back, so a failing gate never drops it. Every other way into `GatheringEvidence` enters it with nothing owed. Once every check holds, the step's own value and the budget pick the move: `AllHeld` whenever there's no PR yet and `pr_mode` isn't none, since opening the PR starts a pass; with the PR open, `AllHeldForReview` when a review is owed and the pass has reviews left; and `AllHeldNoPR` otherwise, which with `pr_mode` none is always, since there's no PR to review. The driver reads no earlier `stepped` record to pick it. Only the budget is counted from the records, as a count across a pass.
 
-**A conflict settled after a review** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). `Resolving` and `ResolvingRestack` each have two moves out: `Resolved` goes straight on when no automated review has read the branch, or when the step it goes back to is `Reviewing`, which reads the resolution anyway; `ResolvedAfterReview` goes to `JudgingResolution`, carrying where the task was going. Its verdict picks the move: `NoReview` goes on there, and `NeedsReview` starts a pass. Like `WithUser.ReviewAsked`'s, that pass runs at least one review whatever `AUTO_REVIEWS` says. It goes through `GatheringEvidence` first, since the resolution changed the branch's own work and a review only reads a head whose gates hold: `AllHeldForReview` enters the review once every check holds. A clean rebase or merge doesn't change the task's own work, so nothing judges it, and no hand-over refuses for it.
+**A conflict settled after a review** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). `Resolving` and `ResolvingRestack` each have two moves out: `Resolved` goes straight on when no automated review has read the branch, or when the step it goes back to is `Reviewing`, which reads the resolution anyway; `ResolvedAfterReview` goes to `JudgingResolution`, carrying where the task was going. Its verdict picks the move: `NoReview` goes on there, and `NeedsReview` starts a pass, which runs at least one review ([the budget](#a-review-pass)). It goes through `GatheringEvidence` first, since the resolution changed the branch's own work and a review only reads a head whose gates hold: `AllHeldForReview` enters the review once every check holds. A clean rebase or merge doesn't change the task's own work, so nothing judges it, and no hand-over refuses for it.
 
 **The diagnosis.** It's written by the `AddressingReview` call that follows the pass's last review: crew's prompt tells it "review N of N, the last this pass may run", and its return has a `Diagnosis` that crew requires when a must or should fix was fixed. It has the findings of every review of the pass in its context. It says what the findings have in common, whether a line of the brief or the design steered into it, and a way out. crew passes it on in the PR without deciding from it, and keeps it in the call's `Result`.
 
@@ -924,19 +924,23 @@ func (SecurityReviewing) Nothing(SecurityReviewed) GatheringEvidence { return Ga
 func (SecurityReviewing) Skipped() GatheringEvidence                 { return GatheringEvidence{} }  // the risk isn't high
 func (AddressingSecurity) Addressed(Addressed) GatheringEvidence     { return GatheringEvidence{} }
 
-// Every criterion's check held, there's no pr yet, and pr_mode isn't none.
+// Every criterion's check held, there's no pr yet, and pr_mode isn't none,
+// whatever ReviewOwed says: opening the PR starts a pass, whose first review
+// reads the whole branch.
 func (s GatheringEvidence) AllHeld(Gathered) OpeningPR { return OpeningPR{} }
 
-// Every check held, the step owes a review (ReviewOwed), and the review budget
-// has room. It isn't a start: the budget goes on being counted from the newest
-// start, so a fix after a pass ended clean costs one review more.
+// Every check held, the pr is open, the step owes a review (ReviewOwed), and
+// the review budget has room (at least 1 in a pass the user or the judge
+// asked for). It isn't a start: the budget goes on being counted from the
+// newest start, so a fix after a pass ended clean costs one review more.
 func (s GatheringEvidence) AllHeldForReview(_ Gathered, review int) Reviewing {
 	return Reviewing{Review: review}
 }
 
-// Every check held, there's a pr already (after a refused hand-over, a round,
-// or for a task that joined the machine with its PR open) or pr_mode is none,
-// and the step owes no review or the budget has none left.
+// Every check held, and no review runs: pr_mode is none, so there's no pr to
+// review, or the pr is open (after a refused hand-over, a round, or for a
+// task that joined the machine with its PR open) and the step owes no review
+// or the budget has none left.
 func (s GatheringEvidence) AllHeldNoPR(Gathered) HandingOver { return HandingOver{} }
 
 // Some criterion's Held is false. A user check that a user_check record allows
