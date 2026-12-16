@@ -1,0 +1,33 @@
+{
+  "session": "082a1d6d-1a4a-4f60-8e40-592a11bf7e75",
+  "scratch": "/tmp/crew-record-2121780722",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--json-schema",
+    "{\"type\":\"object\",\"properties\":{\"reply\":{\"type\":\"string\"}},\"required\":[\"reply\"],\"additionalProperties\":false}",
+    "--session-id",
+    "082a1d6d-1a4a-4f60-8e40-592a11bf7e75",
+    "--agent",
+    "implementer",
+    "--model",
+    "haiku",
+    "--add-dir",
+    "/tmp/crew-record-2121780722/home",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--settings",
+    "{\"autoMemoryEnabled\":false}",
+    "--allowedTools",
+    "Bash(timeout *)"
+  ],
+  "exit": 0
+}

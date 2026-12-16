@@ -33,7 +33,7 @@ type turnEnded struct {
 
 // failure is a turn's error, by its kind.
 type failure struct {
-	Kind  string    `json:"kind"` // interrupted, no result, usage limit or failed
+	Kind  string    `json:"kind"` // interrupted, no result, cannot resume, usage limit or failed
 	Until time.Time `json:"until,omitzero"`
 	Why   string    `json:"why,omitempty"`
 }
@@ -66,6 +66,8 @@ func encodeErr(err error) *failure {
 		return &failure{Kind: "interrupted"}
 	case errors.Is(err, agent.ErrNoResult):
 		return &failure{Kind: "no result"}
+	case errors.Is(err, agent.ErrCannotResume):
+		return &failure{Kind: "cannot resume"}
 	case errors.As(err, &limit):
 		return &failure{Kind: "usage limit", Until: limit.Until}
 	}
@@ -101,6 +103,8 @@ func (f *failure) decode() (error, error) {
 		return agent.ErrInterrupted, nil
 	case "no result":
 		return agent.ErrNoResult, nil
+	case "cannot resume":
+		return agent.ErrCannotResume, nil
 	case "usage limit":
 		return agent.UsageLimit{Until: f.Until}, nil
 	case "failed":

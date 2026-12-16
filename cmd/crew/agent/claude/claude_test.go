@@ -179,6 +179,23 @@ func TestClosingACallsInputAgainDoesNothing(t *testing.T) {
 	}
 }
 
+// Wait closes claude's stdin once claude exits, as exec's does, so closing the
+// input of a call that has exited finds it closed already.
+func TestClosingTheInputOfACallThatHasExitedDoesNothing(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	c := start(t, w, w.Close)
+	if err := c.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CloseInput(); err != nil {
+		t.Errorf("closing the input of a call that has exited: %v", err)
+	}
+}
+
 // start starts a call whose claude takes its stdin into stdin, and exits with
 // what wait returns.
 func start(t *testing.T, stdin io.WriteCloser, wait func() error) *Call {
@@ -253,30 +270,78 @@ func TestWaitTakesOnlyAnInterruptedCallsExit1AsItsOwn(t *testing.T) {
 	}
 }
 
+// Claude Code exits 1 once it has refused a resume, so Wait takes that exit as
+// the call's own. A resume that exits 1 for another reason has failed.
+func TestWaitTakesARefusedResumesExit1AsItsOwn(t *testing.T) {
+	refusal, err := os.ReadFile("testdata/resume-unknown/1.output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := `{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,` +
+		`"session_id":"03a75248-ba2f-42c6-8fca-4a0dd7ee492f","errors":["Session is locked"]}` + "\n"
+	for _, tc := range []struct {
+		name   string
+		output string
+		exit   exitStatus
+		own    bool
+	}{
+		{"exit 1 once it refused", string(refusal), 1, true},
+		{"exit 2 once it refused", string(refusal), 2, false},
+		{"exit 1 for another reason", locked, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+				_, err := io.WriteString(cmd.Stdout, tc.output)
+				return &keeper{}, func() error { return tc.exit }, err
+			}
+			dir := t.TempDir()
+			c, err := New(Config{Run: run}).Start(agent.Spec{Session: "03a75248-ba2f-42c6-8fca-4a0dd7ee492f", Resume: true,
+				Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := error(tc.exit)
+			if tc.own {
+				want = nil
+			}
+			if err := c.Wait(); err != want {
+				t.Errorf("got %v, want %v", err, want)
+			}
+		})
+	}
+}
+
 // exitStatus is an error that reports an exit status, as *exec.ExitError does.
 type exitStatus int
 
 func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 func (e exitStatus) ExitCode() int { return int(e) }
 
-// A call whose prompt can't be written is no call: Start closes its input and
-// waits for claude to exit, so nothing is left running.
-func TestStartWaitsForClaudeWhenThePromptCantBeWritten(t *testing.T) {
-	waited := false
+// A claude that exits before crew writes its prompt has still started a call:
+// its input is closed, and Wait says how it exited.
+func TestACallWhosePromptCantBeWrittenIsStartedAllTheSame(t *testing.T) {
+	stdin := &failingWriter{}
+	exit := exitStatus(1)
 	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
-		return failingWriter{}, func() error { waited = true; return nil }, nil
+		return stdin, func() error { return exit }, nil
 	}
 	dir := t.TempDir()
-	_, err := New(Config{Run: run}).Start(agent.Spec{Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
-	if err == nil || !waited {
-		t.Errorf("got %v, waited for claude: %v", err, waited)
+	c, err := New(Config{Run: run}).Start(agent.Spec{Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "g", Dir: dir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stdin.closed {
+		t.Error("its input wasn't closed")
+	}
+	if err := c.Wait(); err != exit {
+		t.Errorf("Wait returned %v, want %v", err, exit)
 	}
 }
 
-type failingWriter struct{}
+type failingWriter struct{ closed bool }
 
-func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
-func (failingWriter) Close() error              { return nil }
+func (*failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (w *failingWriter) Close() error            { w.closed = true; return nil }
 
 type closeCounter struct{ closed int }
 

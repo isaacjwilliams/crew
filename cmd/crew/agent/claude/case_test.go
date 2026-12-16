@@ -30,10 +30,6 @@ type recordedCase struct {
 	// subagent: "" for none.
 	subagent agent.Role
 	calls    []callCase
-	// schema is the result each call's turns are held to: "" for
-	// replySchema, unless noSchema says they have none.
-	schema   string
-	noSchema bool
 	// hooks is the hooks setting every call starts with, as JSON: "" for
 	// none.
 	hooks string
@@ -45,7 +41,13 @@ type recordedCase struct {
 type callCase struct {
 	resume bool // carries on the session the case's calls run in
 	prompt string
-	steps  []step // taken in order, each once its trigger shows after the step before it
+	// schema is the result the call's turns are held to: "" for
+	// replySchema, unless noSchema says they have none.
+	schema   string
+	noSchema bool
+	steps    []step // taken in order, each once its trigger shows after the step before it
+	// refused says Claude Code refuses the call: it runs no turn.
+	refused bool
 }
 
 // A step steers a call once its trigger shows in the call's output.
@@ -56,6 +58,10 @@ type step struct {
 	// closes the call's input and ends its group. The call exits then, with no
 	// turn after it, and takes no later step.
 	cut bool
+	// next starts the case's next call in do's place, and steers it until it
+	// exits, while this call runs on. run sets do for it, and doesn't run
+	// that call again in its turn.
+	next bool
 }
 
 type trigger int
@@ -124,8 +130,8 @@ func (rc recordedCase) roleOptions() claude.Options {
 // spec is the case's call i, in session, with what it makes under scratch.
 func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 	var schema []byte
-	if !rc.noSchema {
-		schema = []byte(cmp.Or(rc.schema, replySchema))
+	if !rc.calls[i].noSchema {
+		schema = []byte(cmp.Or(rc.calls[i].schema, replySchema))
 	}
 	return agent.Spec{
 		Role:     rc.role,

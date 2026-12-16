@@ -99,13 +99,14 @@ func text(content json.RawMessage) string {
 
 // EndsTurn says whether l is the result of a turn: a result line with
 // anything in it. A prompt a hook blocked runs no turn, but its result line
-// holds the hook's message, so it ends one too, failed.
+// holds the hook's message, so it ends one too, failed. So does a resume
+// Claude Code refused, whose result line holds only why.
 //
 // An empty result line ends no turn, so it can't replace a real turn's
 // return. Claude Code writes one after a background notification that needs
 // no turn, and first in a resume after the call's group was ended.
 func (l Line) EndsTurn() bool {
-	return l.Type == "result" && (l.NumTurns > 0 || l.TerminalReason != "" || l.hasResult() || l.Result != "")
+	return l.Type == "result" && (l.NumTurns > 0 || l.TerminalReason != "" || l.hasResult() || l.Result != "" || len(l.Errors) > 0)
 }
 
 func (l Line) hasResult() bool {
@@ -125,10 +126,20 @@ func (l Line) returned() agent.Return {
 		// the schema, or it had none, though the line's subtype says success.
 		// Its result text is the agent's last words.
 		r.Err, r.Message = agent.ErrNoResult, l.Result
+	case l.cannotResume():
+		r.Err = agent.ErrCannotResume
 	default:
 		r.Err = agent.Failed{Why: l.why()}
 	}
 	return r
+}
+
+// cannotResume says whether l is Claude Code's refusal to resume a session it
+// can't find, by its wording ("Claude Code: a call through the agent
+// interface" in ARCHITECTURE.md). A session another call is running in, it
+// resumes all the same.
+func (l Line) cannotResume() bool {
+	return len(l.Errors) == 1 && strings.HasPrefix(l.Errors[0], "No conversation found with session ID: ")
 }
 
 // why is what stopped a turn that failed, in Claude Code's words.

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -121,7 +122,8 @@ func endGroup(g proc.Group) error {
 
 // run runs rc's calls, in one session, in scratch, each with the runner
 // claudeFor gives it in claude's place, and with end to end its group when a
-// step cuts it. It returns what crew sent each call and where its output went.
+// step cuts it. A call that a step of another starts runs then, and not again
+// in its turn. It returns what crew sent each call and where its output went.
 // Only real Claude Code reads what prepare puts in scratch: a replayer reads
 // nothing there, so stale replays in an empty one.
 func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runner, end func(proc.Group) error) ([]recording, error) {
@@ -130,18 +132,34 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 		return nil, err
 	}
 	session := agent.NewUUID()
-	var calls []recording
-	for i := range rc.calls {
+	calls := make([]recording, len(rc.calls))
+	var runCall func(i int) error
+	runCall = func(i int) error {
 		spec := rc.spec(i, session, scratch)
 		c := &capture{run: claudeFor(i)}
-		config := claude.Config{Run: withFlags(c.start, flags), Roles: map[agent.Role]claude.Options{rc.role: rc.roleOptions()}}
-		if err := steer(claude.New(config), spec, rc.calls[i].steps, end); err != nil {
-			return nil, fmt.Errorf("call %d: %w", i+1, err)
+		steps := slices.Clone(rc.calls[i].steps)
+		for k := range steps {
+			if steps[k].next {
+				steps[k].do = func(*claude.Call) error { return runCall(i + 1) }
+			}
 		}
-		calls = append(calls, recording{
+		config := claude.Config{Run: withFlags(c.start, flags), Roles: map[agent.Role]claude.Options{rc.role: rc.roleOptions()}}
+		if err := steer(claude.New(config), spec, steps, rc.calls[i].refused, end); err != nil {
+			return fmt.Errorf("call %d: %w", i+1, err)
+		}
+		calls[i] = recording{
 			sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: c.exit}, stdin: c.stdin.Bytes()},
 			output: spec.Output,
-		})
+		}
+		return nil
+	}
+	for i := range calls {
+		if calls[i].output != "" { // a step of an earlier call ran it
+			continue
+		}
+		if err := runCall(i); err != nil {
+			return nil, err
+		}
 	}
 	return calls, nil
 }
@@ -208,18 +226,22 @@ func public(output []byte) ([]byte, error) {
 // steer starts spec's call, takes each of steps as its trigger shows in the
 // call's output, then closes its input once the next turn has ended, and
 // waits for the call to exit. A step that cuts the call ends its group with
-// end. A call that takes longer than callLimit has its group ended.
-func steer(a *claude.Agent, spec agent.Spec, steps []step, end func(proc.Group) error) error {
+// end. A call that takes longer than callLimit has its group ended. A call
+// Claude Code refuses must run no turn, and one it doesn't refuse must exit
+// of its own accord once its input closes. A refusal's test says how it
+// exits.
+func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end func(proc.Group) error) error {
 	c, err := a.Start(spec)
 	if err != nil {
 		return err
 	}
 	var offset int64
-	closed, cut := false, false
+	closed, cut, ran := false, false, false
 	follow := func() error {
 		lines, next, err := claude.ReadLines(spec.Output, offset)
 		offset = next
 		for _, l := range lines {
+			ran = ran || l.Type == "result" && l.NumTurns > 0
 			switch {
 			case cut:
 			case len(steps) > 0 && steps[0].when.shows(l) && steps[0].cut:
@@ -260,12 +282,17 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, end func(proc.Group) 
 			if followErr := follow(); followErr != nil { // what it wrote before it exited
 				return followErr
 			}
-			if cut { // it exits as its group ends, not of its own accord
+			switch {
+			case cut: // it exits as its group ends, not of its own accord
 				return nil
-			}
-			if err == nil && len(steps) > 0 {
+			// A refusal may write a result line, but it runs no turn.
+			case refused && ran:
+				err = errors.New("it wasn't refused: it ran a turn")
+			case refused:
+				return nil
+			case err == nil && len(steps) > 0:
 				err = fmt.Errorf("it exited with %d of its steps not taken", len(steps))
-			} else if err == nil && !closed {
+			case err == nil && !closed:
 				err = errors.New("it exited before its turn ended")
 			}
 			if err != nil {

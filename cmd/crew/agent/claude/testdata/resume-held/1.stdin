@@ -1,0 +1,1 @@
+{"type":"user","message":{"role":"user","content":"This message tests how Claude Code runs, and isn't a task: there's no task file, ledger or branch. Read no file and run no command unless it asks you to. Remember the word \"lantern\". Then run this command with Bash, in the foreground: timeout 45 tail -f wait.log\nOnce it has ended, return the reply \"done\"."}}

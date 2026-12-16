@@ -17,7 +17,8 @@ import (
 type Agent interface {
 	// Start starts a call and sends it spec.Prompt. The call runs on after
 	// whatever started it has gone: only its input closing, or its group
-	// ending, ends it.
+	// ending, ends it. A resume the agent can't make is no error here: the
+	// call's turn ends with ErrCannotResume.
 	Start(spec Spec) (Call, error)
 	// Read decodes a call's output from offset on into events, and says where
 	// the next read starts. It reads only the file, so it works whoever
@@ -46,7 +47,7 @@ type Call interface {
 	Interrupt() error
 	// CloseInput says no more messages come. The call finishes the turn it's
 	// in, or stops it and says so, then exits once its background work is
-	// done.
+	// done. Closing the input of a call that has exited does nothing.
 	CloseInput() error
 	// Wait waits for the call to exit. It returns an error when the call
 	// didn't exit of its own accord: it crashed, or its group was ended.
@@ -138,7 +139,7 @@ type Return struct {
 	Session string
 	Turns   int
 	Usage   Usage
-	Err     error // nil, ErrInterrupted, ErrNoResult, a UsageLimit or a Failed
+	Err     error // nil, ErrInterrupted, ErrNoResult, ErrCannotResume, a UsageLimit or a Failed
 	// Message is the agent's last words when Err is ErrNoResult. For a call
 	// with no Schema, they're its answer; for one with a Schema, they say why
 	// it couldn't meet it.
@@ -185,6 +186,11 @@ var (
 	// that couldn't meet its schema does, and as every turn of a call with no
 	// schema does. Return.Message holds what the agent said instead.
 	ErrNoResult = errors.New("the turn ended without a result")
+	// ErrCannotResume: the agent can't resume the session the call was to
+	// resume, so resuming it again won't help: start a fresh session. An
+	// implementation returns it only when that holds. A refusal that a retry
+	// might get past is another kind.
+	ErrCannotResume = errors.New("the agent can't resume that session")
 )
 
 // UsageLimit: the account behind the agent reached a limit. No call can start

@@ -51,6 +51,7 @@ var Contract = []Check{
 	check("reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
 	check("a call's events can be read before its turn ends", checkBeforeTurnEnds),
 	check("a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
+	check("a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else", checkCannotResume),
 }
 
 // Contract: agent/A1
@@ -110,7 +111,7 @@ func checkNoResult(ctx context.Context, newAgent func() Agent, dir string) error
 	return r.finish(ctx)
 }
 
-// Contract: agent/A13
+// Contract: agent/A14
 func checkNoSchema(ctx context.Context, newAgent func() Agent, dir string) error {
 	r, err := begin(newAgent(), dir, "", "", say("otter"))
 	if err != nil {
@@ -425,6 +426,31 @@ func readsInPieces(ctx context.Context, a, reader Agent, dir string) error {
 			return fmt.Errorf("read in pieces, the output gave %d events, and read whole, %d: they differ from event %d on, which in pieces is%s\nand whole is%s",
 				len(pieces), len(whole), i+1, describe(pieces[i:min(i+1, len(pieces))]), describe(whole[i:min(i+1, len(whole))]))
 		}
+	}
+	return nil
+}
+
+// Contract: agent/A13
+//
+// No call has started the session it resumes, so no agent can resume it.
+func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) error {
+	r, err := begin(newAgent(), dir, NewUUID(), answerSchema, returns(`{"answer":"ok"}`))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if !errors.Is(ret.Err, ErrCannotResume) {
+		return fmt.Errorf("a resume the agent can't make ended its turn with %v, not ErrCannotResume", ret.Err)
+	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	if len(r.events) != 1 {
+		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", describe(r.events))
 	}
 	return nil
 }
