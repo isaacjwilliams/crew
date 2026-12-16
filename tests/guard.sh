@@ -756,11 +756,11 @@ check "the rule for splits, with both halves, reads the same in the lead's intak
 check "the brief reviewer raises an earlier attempt's design, a line that keeps the problem in place, and gates that together leave one kind of design" \
   "(for q in 'A design carried from an earlier attempt' 'What stays as it was' 'The gates together'; do grep -q \"^   - \\*\\*\$q\\.\\*\\*.*is a Raise\" $A/brief-reviewer.md || exit 1; done) && grep -q 'Raise means.*holds an earlier attempt.s design.*keeps part of the problem in place, the gates together leave only one kind of design' $A/brief-reviewer.md"
 check "a split piece's objective comes from the user's problem, and the old branch's design reaches its brief only as fact" \
-  "S=\$(section '## Splitting a task' $A/lead.md) && grep -q 'restated from their words under the task.s Goal' <<<\"\$S\" && grep -q 'reaches a piece.s brief only as a fact in Context, never in its objective, a gate or Out of scope' <<<\"\$S\""
+  "S=\$(section '## Splitting a task' $A/lead.md) && grep -q 'restated from their words under the task.s Goal' <<<\"\$S\" && grep -q 'Put one in a piece.s brief only as a fact in Context. It goes in the objective, a gate or Out of scope only if the user.s own words decided it' <<<\"\$S\""
 check "the goal lead writes what the gates leave to its goal file, not the task file, and the lead passes it on with the PR" \
   "grep -qF '<task>: gates leave ' $A/goal-lead.md && grep -q 'Keep the design out of the task file' $A/goal-lead.md && grep -q 'pass on as well the newest .gates leave. line for it in its goal file.s Log' $A/lead.md"
-check "the goal lead hands an unconverged pass to the user when the cause is the user's call, or the task's second such pass" \
-  "grep -q 'hand the question to the user with .crew hand-on., instead of answering it, when either of these holds' $A/goal-lead.md && grep -q 'names as the cause a gate, an objective or an Out of scope line that the user decided' $A/goal-lead.md && grep -q 'An earlier pass of this same task didn.t converge either' $A/goal-lead.md"
+check "the goal lead hands an unconverged pass to the user when the cause is the user's call, or it's the task's second such pass" \
+  "grep -q 'Hand it on with .crew hand-on., instead of answering it, when either of these holds' $A/goal-lead.md && grep -q 'names as the cause a gate, an objective or an Out of scope line that the user decided' $A/goal-lead.md && grep -q 'An earlier pass of this same task didn.t converge either' $A/goal-lead.md"
 check "workers may spawn reviewer" "jq -e >/dev/null '.permissions.deny | index(\"Agent(reviewer)\") | not' $C/worker-settings.json"
 
 # --- the goal lead follows the lead's intake by reading those sections of the installed lead.md
