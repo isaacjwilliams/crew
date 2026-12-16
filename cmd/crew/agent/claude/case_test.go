@@ -98,25 +98,32 @@ const task = "This message tests how Claude Code runs, and isn't a task: there's
 // replySchema is the result a case's turns return, unless it says otherwise.
 const replySchema = `{"type":"object","properties":{"reply":{"type":"string"}},"required":["reply"],"additionalProperties":false}`
 
-// flags go on the end of each of the case's calls, after its options. They
-// keep this machine's Claude Code setup out of the recordings: only the
-// scratch directory's settings and agents load, so none of the user's
-// CLAUDE.md, plugins, skills, agents or hooks, and no MCP server; and with no
-// auto memory, the output names no memory directory in the user's home. The
-// one command the cases run is allowed: in -p, a tool that would ask is
-// refused. A case run with the summary's options needs them too: safe mode
-// alone still has the init line list the user's plugins, by their paths.
+// flags go on the end of each of the case's calls, after its options:
+// isolated, with the one command the cases run allowed. A case run with the
+// summary's options needs them too: safe mode alone still has the init line
+// list the user's plugins, by their paths.
 func (rc recordedCase) flags() ([]string, error) {
+	return isolated(rc.hooks, "Bash(timeout *)")
+}
+
+// isolated are flags that keep this machine's Claude Code setup out of a
+// recording: only the call's directory's settings and agents load, so none
+// of the user's CLAUDE.md, plugins, skills, agents or hooks, and no MCP
+// server; and with no auto memory, the output names no memory directory in
+// the user's home. hooks is the hooks setting, as JSON ("" for none). allow is
+// the one permission rule the calls run under: in -p, a tool that would ask is
+// refused.
+func isolated(hooks, allow string) ([]string, error) {
 	settings := map[string]any{"autoMemoryEnabled": false}
-	if rc.hooks != "" {
-		settings["hooks"] = json.RawMessage(rc.hooks)
+	if hooks != "" {
+		settings["hooks"] = json.RawMessage(hooks)
 	}
 	b, err := json.Marshal(settings)
 	if err != nil {
 		return nil, err
 	}
 	return []string{"--setting-sources", "project", "--strict-mcp-config", "--settings", string(b),
-		"--allowedTools", "Bash(timeout *)"}, nil
+		"--allowedTools", allow}, nil
 }
 
 // roleOptions are the options the case's role runs with.
