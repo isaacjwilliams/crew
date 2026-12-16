@@ -452,6 +452,25 @@ func TestAContractRecordingIsOutOfDateWhenItsCheckStartsAnotherCall(t *testing.T
 	}
 }
 
+// A recording is out of date when it holds a call the check passes without
+// starting.
+func TestAContractRecordingIsOutOfDateWhenItsCheckStartsOneCallFewer(t *testing.T) {
+	cc := contractCaseFor(t, "A3").copied(t)
+	for _, ext := range []string{".json", ".stdin", ".output"} {
+		second, err := os.ReadFile(filepath.Join(cc.dir, "2"+ext))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cc.dir, "3"+ext), second, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "is out of date: it holds 3 calls, and the check started 2"
+	if why := cc.stale(t); why != want {
+		t.Errorf("got %q, want %q", why, want)
+	}
+}
+
 // A recording is out of date when it holds a message crew no longer sends, and
 // its check waits in vain for the output that follows the message. Its reason
 // gives the check's failure too.
