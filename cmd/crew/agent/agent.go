@@ -55,8 +55,10 @@ type Call interface {
 }
 
 // A Role is who runs a call, by crew's name for it. The implementation
-// chooses what a role's calls load, such as standing instructions, and what
-// they may do. "" is none.
+// chooses what a role's calls load and what they may do. Most roles load an
+// agent definition whole: its instructions, its tools and its default model.
+// So a call picks a role for its instructions, not for its name. "" is none:
+// the call's prompt carries all its instructions.
 type Role string
 
 const (
@@ -66,12 +68,15 @@ const (
 	// proposes fixes for what the user's reviews found after automated review.
 	Gardener Role = "gardener"
 	Misses   Role = "misses"
-	// Reviewer reviews a PR again for the review eval, and Judge says whether
-	// that review found what a person found.
+	// Reviewer is an automated review's Claude reviewer, the review eval's
+	// rerun of one included, and nothing else: it loads the whole review
+	// rubric.
 	Reviewer Role = "reviewer"
-	Judge    Role = "judge"
-	// Summarizer says in a few words what a background command does, for the
-	// live view.
+	// Judge says whether the review eval's rerun found what a person found,
+	// and Summarizer says in a few words what a background command does, for
+	// the live view. Neither loads an agent definition: each call's prompt
+	// carries its instructions, and the role chooses only what it may do.
+	Judge      Role = "judge"
 	Summarizer Role = "summarizer"
 )
 
