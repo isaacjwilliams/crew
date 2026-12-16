@@ -2,6 +2,7 @@ package claude_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -626,6 +627,11 @@ func assertSession(t *testing.T, r recording, session string) claude.Line {
 		t.Errorf("the init line names the session %q and the result %q, not %s", init.SessionID, result.SessionID, session)
 	}
 	return *result
+}
+
+// sessionOf is the session a call's command line starts or resumes.
+func sessionOf(args []string) string {
+	return cmp.Or(flagValue(args, "--session-id"), flagValue(args, "--resume"))
 }
 
 // flagValue is the value that follows flag in args, or "".
