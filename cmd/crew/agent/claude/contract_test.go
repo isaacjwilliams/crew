@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -61,6 +62,8 @@ type contractCase struct {
 	// flags go on each of the check's calls: isolated, and allowed to run
 	// hold, the command the checks' prompts run (agent.Contract).
 	flags []string
+	// limit is how long a replay of the check may take.
+	limit time.Duration
 }
 
 // contractCaseFor is the case of the check whose obligation is o.
@@ -72,7 +75,7 @@ func contractCaseFor(t *testing.T, o string) contractCase {
 	}
 	for _, check := range agent.Contract {
 		if check.Obligation == o {
-			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags}
+			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags, limit: replayLimit}
 		}
 	}
 	t.Fatalf("the Contract has no check %s", o)
@@ -128,9 +131,13 @@ func (cc contractCase) keeps(t *testing.T, remake bool) error {
 // stale says why cc's recording isn't current: it's missing, or crew sends
 // one of the check's calls other input than the recording holds, or starts a
 // call it doesn't hold. A check that passes has sent all the recording holds.
-// One that fails stopped early, so what it sent is held against as much of
-// the recording: its failure on what crew still sends is a promise broken,
-// which recording again wouldn't mend.
+// One that fails on what it read stopped early, so what it sent is held
+// against as much of the recording: its failure on what crew still sends is a
+// promise broken, which recording again wouldn't mend. One that ran out of
+// time is held against all the input of the calls it started. Where it sent
+// less, the replay was keeping output back for a message crew no longer sends
+// by then, and the check may have waited on that output. A reason gives the
+// check's failure with it, since a promise broken can end the same way.
 func (cc contractCase) stale(t *testing.T) string {
 	recorded, err := readRecordings(cc.dir)
 	switch {
@@ -142,13 +149,17 @@ func (cc contractCase) stale(t *testing.T) string {
 	rp := cc.replay(t, recorded)
 	now := rp.sent() // never longer than recorded: run refuses a call the recording lacks
 	held := recorded[:len(now)]
-	if rp.err != nil {
+	if rp.err != nil && !errors.Is(rp.err, context.DeadlineExceeded) {
 		held = asFarAs(held, now)
 	}
 	if why := outOfDate(held, now); why != "" {
+		if rp.err != nil {
+			why += fmt.Sprintf("\nThe check failed on it: %v", rp.err)
+		}
 		return why
 	}
 	// Only a check that failed may start fewer calls than the recording holds.
+	// It has sent those it started all their input, so it has all their output.
 	if rp.starts > len(recorded) || rp.err == nil && rp.starts < len(recorded) {
 		return fmt.Sprintf("is out of date: it holds %d calls, and the check started %d", len(recorded), rp.starts)
 	}
@@ -173,7 +184,7 @@ func (cc contractCase) replay(t *testing.T, recorded []recording) *replay {
 	t.Helper()
 	rp := &replay{recorded: recorded, read: map[string]int64{}}
 	rp.changed = sync.NewCond(&rp.mu)
-	ctx, cancel := context.WithTimeout(context.Background(), replayLimit)
+	ctx, cancel := context.WithTimeout(context.Background(), cc.limit)
 	defer cancel()
 	rp.err = cc.check.Run(ctx, func() agent.Agent { return reader{cc.agent(rp.run), rp} }, t.TempDir())
 	return rp
@@ -439,6 +450,49 @@ func TestAContractRecordingIsOutOfDateWhenItsCheckStartsAnotherCall(t *testing.T
 	want := "is out of date: it holds 1 calls, and the check started 2"
 	if why := cc.stale(t); why != want {
 		t.Errorf("got %q, want %q", why, want)
+	}
+}
+
+// A recording is out of date when it holds a message crew no longer sends, and
+// its check waits in vain for the output that follows the message. Its reason
+// gives the check's failure too.
+func TestAContractRecordingIsOutOfDateWhenCrewHoldsBackAMessage(t *testing.T) {
+	cc := contractCaseFor(t, "A5")
+	cc.limit = time.Second
+	run := cc.check.Run
+	cc.check.Run = func(ctx context.Context, newAgent func() agent.Agent, dir string) error {
+		return run(ctx, func() agent.Agent { return silent{newAgent()} }, dir)
+	}
+	why := cc.stale(t)
+	for _, want := range []string{"is out of date: crew sends call 1 a different stdin", "\nThe check failed on it: waited in vain"} {
+		if !strings.Contains(why, want) {
+			t.Errorf("got %q, want it to say %q", why, want)
+		}
+	}
+}
+
+// silent is an agent whose calls get no message after their first.
+type silent struct{ agent.Agent }
+
+func (a silent) Start(spec agent.Spec) (agent.Call, error) {
+	call, err := a.Agent.Start(spec)
+	return silentCall{call}, err
+}
+
+type silentCall struct{ agent.Call }
+
+func (silentCall) Send(string) (string, error) { return "unsent", nil }
+
+// A check that waits in vain on all the output of the calls it started has
+// failed, and its recording isn't called out of date for the call it never got
+// to: here A3's first call never ends its turn.
+func TestAContractCheckFailsOnARecordingWithoutTheLineItWaitsFor(t *testing.T) {
+	cc := contractCaseFor(t, "A3").copied(t)
+	cc.limit = time.Second
+	alter(t, filepath.Join(cc.dir, "1.output"), lastTurnEnd, drop)
+	want := "waited in vain: context deadline exceeded"
+	if err := cc.keeps(t, false); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "out of date") {
+		t.Errorf("got %v, want an error saying %q, and not that the recording is out of date", err, want)
 	}
 }
 
