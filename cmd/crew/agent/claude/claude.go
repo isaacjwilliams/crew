@@ -45,6 +45,8 @@ type Agent struct{ config Config }
 
 func New(config Config) *Agent { return &Agent{config: config} }
 
+var _ agent.Agent = (*Agent)(nil)
+
 // lightModel is the model a call runs on when its spec asks for agent.Light.
 const lightModel = "sonnet"
 
@@ -81,7 +83,7 @@ type (
 // Claude Code refuses before it reads its stdin, so it may have exited by the
 // time the prompt is written. The call is started all the same: the output
 // says what it refused, as for a refusal that comes after the prompt.
-func (a *Agent) Start(spec agent.Spec) (*Call, error) {
+func (a *Agent) Start(spec agent.Spec) (agent.Call, error) {
 	cmd := spec.Group.Command("claude", a.args(spec)...)
 	cmd.Env = env(cmd.Env, spec)
 	output, err := os.Create(spec.Output)
@@ -149,8 +151,6 @@ func env(base []string, spec agent.Spec) []string {
 	}
 	return env
 }
-
-var _ agent.Call = (*Call)(nil)
 
 // A Call is a running claude -p, and the pipe to its stdin.
 type Call struct {

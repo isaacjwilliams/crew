@@ -140,7 +140,7 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 		steps := slices.Clone(rc.calls[i].steps)
 		for k := range steps {
 			if steps[k].next {
-				steps[k].do = func(*claude.Call) error { return runCall(i + 1) }
+				steps[k].do = func(agent.Call) error { return runCall(i + 1) }
 			}
 		}
 		if err := steer(claude.New(claude.Config{Run: c.start, Flags: flags}), spec, steps, rc.calls[i].refused, end); err != nil {

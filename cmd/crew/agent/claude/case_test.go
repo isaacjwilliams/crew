@@ -50,7 +50,7 @@ type callCase struct {
 // A step steers a call once its trigger shows in the call's output.
 type step struct {
 	when trigger
-	do   func(*claude.Call) error
+	do   func(agent.Call) error
 	// cut ends the call in do's place, as crew ends a call it gives up on: it
 	// closes the call's input and ends its group. The call exits then, with no
 	// turn after it, and takes no later step.
@@ -78,14 +78,14 @@ func (t trigger) shows(l claude.Line) bool {
 	return l.EndsTurn()
 }
 
-func send(text string) func(*claude.Call) error {
-	return func(c *claude.Call) error {
+func send(text string) func(agent.Call) error {
+	return func(c agent.Call) error {
 		_, err := c.Send(text)
 		return err
 	}
 }
 
-func interrupt(c *claude.Call) error { return c.Interrupt() }
+func interrupt(c agent.Call) error { return c.Interrupt() }
 
 // task tells the role this is no task of its own: the implementer's profile
 // would otherwise go looking for a task file.

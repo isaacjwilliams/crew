@@ -135,7 +135,7 @@ func TestClosingTheInputOfACallThatHasExitedDoesNothing(t *testing.T) {
 
 // start starts a call whose claude takes its stdin into stdin, and exits with
 // what wait returns.
-func start(t *testing.T, stdin io.WriteCloser, wait func() error) *Call {
+func start(t *testing.T, stdin io.WriteCloser, wait func() error) agent.Call {
 	t.Helper()
 	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) { return stdin, wait, nil }
 	dir := t.TempDir()
