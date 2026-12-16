@@ -128,7 +128,7 @@ func (cc contractCase) stale(t *testing.T) string {
 		return "has no recording"
 	}
 	rp := cc.replay(t, recorded)
-	now := rp.sent() // no more calls than recorded: the replay starts none it has no recording of
+	now := rp.sent() // never longer than recorded: run refuses a call the recording lacks
 	if why := outOfDate(recorded[:len(now)], now); why != "" {
 		return why
 	}
@@ -151,12 +151,12 @@ func (cc contractCase) replay(t *testing.T, recorded []recording) *replay {
 }
 
 // A replay is one of the Contract's checks, run with recorded calls in
-// claude's place. A call's output goes into its file half a line at a time,
-// and each half only once the check has read the half before it: so the check
-// reads it as it would a live call's, over many reads, some of them ending
-// mid-line. A line that names a message crew sent waits until crew sends it,
-// and names it by this run's id. Once the call's input closes, the rest of
-// its output goes in at once.
+// claude's place. Where a replayer writes a call's whole output at once, a
+// replay hands it over as a live call would: half a line at a time, each half
+// only once the check has read the half before it. So the check reads it over
+// many reads, some of them ending mid-line. A line that names a message crew
+// sent waits until crew sends it, and names it by this run's id. Once the
+// call's input closes, the rest of its output goes in at once.
 type replay struct {
 	recorded []recording
 	err      error // the check's
@@ -306,7 +306,7 @@ func (rp *replay) sent() []recording {
 	defer rp.mu.Unlock()
 	var now []recording
 	for _, c := range rp.calls {
-		now = append(now, recording{sent: c.sent, output: c.output})
+		now = append(now, recording{sent: c.sent})
 	}
 	return now
 }
