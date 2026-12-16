@@ -28,12 +28,13 @@ const (
 	SideSession
 )
 
-// A Call is the agent call a step makes. The driver adds the step's prompt,
-// its result's schema and its deadline.
+// A Call is the agent call a step makes. The driver adds the step's prompt and
+// its deadline.
 type Call struct {
 	Role    agent.Role
 	Session Session
 	Model   string // "" for the task's own, or agent.Light
+	Schema  []byte // what the call returns is held to: Schema of the step's result
 }
 
 // A Caller is a step that makes an agent call.
@@ -189,38 +190,38 @@ func (Abandoned) Name() string          { return "abandoned" }
 
 // The calls, as the design's steps table gives them: a worker call is the
 // implementer in the task's worker session, on the task's model.
-func (Implementing) Call() Call       { return workerCall() }
-func (Exhaling) Call() Call           { return workerCall() }
-func (ProposingSplit) Call() Call     { return workerCall() }
-func (AddressingObserver) Call() Call { return workerCall() }
-func (AddressingSecurity) Call() Call { return workerCall() }
-func (GatheringEvidence) Call() Call  { return workerCall() }
-func (FixingEvidence) Call() Call     { return workerCall() }
-func (OpeningPR) Call() Call          { return workerCall() }
-func (AddressingReview) Call() Call   { return workerCall() }
-func (FixingCI) Call() Call           { return workerCall() }
-func (Answering) Call() Call          { return workerCall() }
-func (Resolving) Call() Call          { return workerCall() }
-func (Trying) Call() Call             { return workerCall() }
+func (Implementing) Call() Call       { return workerCall[Implemented]() }
+func (Exhaling) Call() Call           { return workerCall[Exhaled]() }
+func (ProposingSplit) Call() Call     { return workerCall[SplitPlan]() }
+func (AddressingObserver) Call() Call { return workerCall[Addressed]() }
+func (AddressingSecurity) Call() Call { return workerCall[Addressed]() }
+func (GatheringEvidence) Call() Call  { return workerCall[Gathered]() }
+func (FixingEvidence) Call() Call     { return workerCall[Fixed]() }
+func (OpeningPR) Call() Call          { return workerCall[PRText]() }
+func (AddressingReview) Call() Call   { return workerCall[ReviewAddressed]() }
+func (FixingCI) Call() Call           { return workerCall[CIExplained]() }
+func (Answering) Call() Call          { return workerCall[Answered]() }
+func (Resolving) Call() Call          { return workerCall[Resolved]() }
+func (Trying) Call() Call             { return workerCall[Concluded]() }
 
 func (Observing) Call() Call {
-	return Call{Role: agent.Observer, Session: SideSession, Model: agent.Light}
+	return Call{Role: agent.Observer, Session: SideSession, Model: agent.Light, Schema: Schema[Observed]()}
 }
 
 // SecurityReviewing runs /security-review, which needs no profile of its own.
 func (SecurityReviewing) Call() Call {
-	return Call{Role: agent.Implementer, Session: SideSession}
+	return Call{Role: agent.Implementer, Session: SideSession, Schema: Schema[SecurityReviewed]()}
 }
 
 // Reviewing's call is the Claude reviewer's. Codex, when it's on, runs as
 // crew's own process beside it, not through the agent.
 func (Reviewing) Call() Call {
-	return Call{Role: agent.Reviewer, Session: SideSession}
+	return Call{Role: agent.Reviewer, Session: SideSession, Schema: Schema[Reviewed]()}
 }
 
 // ResolvingRestack is today's restack session: a fresh one, on a light model.
 func (ResolvingRestack) Call() Call {
-	return Call{Role: agent.Implementer, Session: SideSession, Model: agent.Light}
+	return Call{Role: agent.Implementer, Session: SideSession, Model: agent.Light, Schema: Schema[Resolved]()}
 }
 
 // JudgingResolution reads only the resolution, so a light model is enough:
@@ -228,10 +229,12 @@ func (ResolvingRestack) Call() Call {
 // agent definition's instructions fit so narrow a look: its prompt carries
 // them.
 func (JudgingResolution) Call() Call {
-	return Call{Session: SideSession, Model: agent.Light}
+	return Call{Session: SideSession, Model: agent.Light, Schema: Schema[ResolutionJudged]()}
 }
 
-func workerCall() Call { return Call{Role: agent.Implementer, Session: WorkerSession} }
+func workerCall[R any]() Call {
+	return Call{Role: agent.Implementer, Session: WorkerSession, Schema: Schema[R]()}
+}
 
 func (Exhaling) baseChecked()          {}
 func (Observing) baseChecked()         {}
