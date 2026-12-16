@@ -47,21 +47,24 @@ func (AddressingSecurity) Addressed(Addressed) GatheringEvidence { return Gather
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none.
 func (GatheringEvidence) AllHeld(Gathered) OpeningPR { return OpeningPR{} }
 
-// Every check held, and there's no PR to open: there's one already, or
-// pr_mode is none.
+// Every check held, a FixingEvidence fix has moved the head since the pass's
+// last review, and the pass has reviews left, even if it ended clean: the
+// budget is counted from the pass's start, so a fix after a clean pass costs
+// one review more.
+func (GatheringEvidence) AllHeldForReview(_ Gathered, review int) Reviewing {
+	return Reviewing{Review: review}
+}
+
+// Every check held, there's no PR to open (there's one already, or pr_mode is
+// none), and no review is due.
 func (GatheringEvidence) AllHeldNoPR(Gathered) HandingOver { return HandingOver{} }
 
 // Some criterion's check didn't hold.
 func (GatheringEvidence) SomeFailed(Gathered) FixingEvidence { return FixingEvidence{} }
 
-// The fix goes to no review: it moved nothing, and the return says what was
-// done instead, or it moved the head with the pass's reviews spent.
+// A fix always goes back to have every check run again, so a review only
+// reads a head whose checks hold.
 func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{} }
-
-// The fix moved the head, and the pass has reviews left, even if it ended
-// clean: the budget is counted from the pass's start, so a fix after a clean
-// pass costs one review more.
-func (FixingEvidence) FixedForReview(_ Fixed, review int) Reviewing { return Reviewing{Review: review} }
 
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} } // AUTO_REVIEWS is above 0: a pass starts
 func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} }        // AUTO_REVIEWS is 0

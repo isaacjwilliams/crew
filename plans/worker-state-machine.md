@@ -34,7 +34,8 @@ Some of this doc binds whoever builds the goal's items, and the rest shows one w
   - No matcher, no referee and no rebuttal rounds: `Reviewing` runs the configured reviewers in parallel, and crew records each report as it is. The rounds have been off in both projects since 2026-11-22 with no quality drop Isaac noticed. They're dropped for good at cutover, and `AUTO_REVIEW_REBUTTALS` goes.
   - No new record kind, and no state of being open: a clean review only hands over, and the review budget alone decides whether a fix for a failed gate goes to `Reviewing`, even after a pass ended clean.
   - With the repo's PR conventions and no summary comment, the PR is left alone, and the fixes no review read are in the hand-over's notice ([Where the PR tells the user](#a-review-pass)).
-- **The decided moves.** The rule fixes the judging steps' moves: `Observing.Found` and `Nothing`, `SecurityReviewing.Found` and `Nothing`, `GatheringEvidence.AllHeld`, `AllHeldNoPR` and `SomeFailed`, and `Reviewing.Found` and `Clean`. The decisions of 2026-12-12 and 2026-12-14 fix `FixingEvidence.Fixed` and `FixedForReview`, `AddressingReview.Clean`, `ReviewAgain`, `OutOfBudget` and `Incomplete`, `Reviewing.Incomplete`, `FixingCI.Explained` and `Answering.Answered`. [Move methods](#move-methods) states each.
+- **Isaac's decision of 2026-12-16:** a review only reads a head whose gates hold. A gate fix goes to `Reviewing` through `GatheringEvidence`, not straight from `FixingEvidence`: `FixingEvidence` has one move, `Fixed`, back to `GatheringEvidence`, which goes on to `Reviewing` (`AllHeldForReview`) when every check held, a `FixingEvidence` fix has moved the head since the pass's last review, and the pass has reviews left. A review fix still goes straight to `Reviewing` (`AddressingReview.ReviewAgain`): the next review judges it. "We could do this way, 'the right way' per my rules, and see if the second GatheringEvidence ever finds gaps in what FixingEvidence did."
+- **The decided moves.** The rule fixes the judging steps' moves: `Observing.Found` and `Nothing`, `SecurityReviewing.Found` and `Nothing`, `GatheringEvidence.AllHeld`, `AllHeldNoPR` and `SomeFailed`, and `Reviewing.Found` and `Clean`. The decisions of 2026-12-12, 2026-12-14 and 2026-12-16 fix `FixingEvidence.Fixed`, `GatheringEvidence.AllHeldForReview`, `AddressingReview.Clean`, `ReviewAgain`, `OutOfBudget` and `Incomplete`, `Reviewing.Incomplete`, `FixingCI.Explained` and `Answering.Answered`. [Move methods](#move-methods) states each.
 - **The invariants:**
   - A task has one call at a time.
   - A move is one commit.
@@ -158,7 +159,7 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 2. **Out of budget while still fixing**: `AddressingReview.OutOfBudget`, with the diagnosis below.
 3. **Incomplete**: `Reviewing.Incomplete` or `AddressingReview.Incomplete`. The PR says no complete review read the branch.
 
-A pass goes on through `AddressingReview.ReviewAgain` and `FixingEvidence.FixedForReview`.
+A pass goes on through `AddressingReview.ReviewAgain`, and through `GatheringEvidence.AllHeldForReview` after a gate fix.
 
 **The diagnosis.** It's written by the `AddressingReview` call that follows the pass's last review: crew's prompt tells it "review N of N, the last this pass may run", and its return has a `Diagnosis` that crew requires when a must or should fix was fixed. It has the findings of every review of the pass in its context. It says what the findings have in common, whether a line of the brief or the design steered into it, and a way out. crew passes it on in the PR without deciding from it, and keeps it in the call's `Result`.
 
@@ -176,7 +177,7 @@ A pass goes on through `AddressingReview.ReviewAgain` and `FixingEvidence.FixedF
 
 **Whether the fixing steps check their base.** None of `FixingEvidence`, `AddressingReview` and `AddressingSecurity` is a `BaseChecked` step. Each follows a step that checked its base as it started, and works on the head that step read: a rebase inside it would move the head under the findings or the failed criteria it was given. The next `BaseChecked` step checks it (`Reviewing`, `GatheringEvidence`, `HandingOver` always), and a conflict found there is `Conflicted`, as for any other.
 
-**The bound on a check that keeps failing.** `GatheringEvidence` and `FixingEvidence` can send a task round and round. crew bounds that loop as it does refused hand-overs ([What crew checks](#what-crew-checks-of-a-result)), counting the `stepped` records into `FixingEvidence`. An `AddressingReview` loop is bounded by the pass's budget. Through `FixingEvidence.FixedForReview`, a fix made after a clean pass costs one review more.
+**The bound on a check that keeps failing.** `GatheringEvidence` and `FixingEvidence` can send a task round and round. crew bounds that loop as it does refused hand-overs ([What crew checks](#what-crew-checks-of-a-result)), counting the `stepped` records into `FixingEvidence`. An `AddressingReview` loop is bounded by the pass's budget. Through `GatheringEvidence.AllHeldForReview`, a gate fix made after a clean pass costs one review more.
 
 **How a split asked for on the PR runs.** With the pass question gone, a split is the user's comment. It's an ordinary round: the comment goes to `Answering`, which has a `Split` in its return, a `SplitPlan` it proposes (the same plan `ProposingSplit` returns), and crew posts it as the reply. The user's next comment, "split as proposed", is another round, which ends in `Answering.SplitChosen`, as the size check's ends in `SizeQuestion.Split`. The pieces are proposed from the branch and its reviews, as `implementer.md`'s "Workflow: split proposal" says. No step is added, and the user's other answers ("review it anyway", "take it as it is") are a `crew review` and a comment that says nothing needs doing.
 
@@ -894,23 +895,25 @@ func (AddressingSecurity) Addressed(Addressed) GatheringEvidence     { return Ga
 // Every criterion's check held, there's no pr yet, and pr_mode isn't none.
 func (s GatheringEvidence) AllHeld(Gathered) OpeningPR { return OpeningPR{} }
 
-// Every check held, and there's a pr already (after a refused hand-over, a
-// round, or for a task that joined the machine with its PR open), or pr_mode
-// is none.
+// Every check held, a FixingEvidence fix has moved the head since the pass's
+// last review, and the review budget has room, even after a pass ended clean.
+// It isn't a start: the budget goes on being counted from the newest start.
+func (s GatheringEvidence) AllHeldForReview(_ Gathered, review int) Reviewing {
+	return Reviewing{Review: review}
+}
+
+// Every check held, there's a pr already (after a refused hand-over, a round,
+// or for a task that joined the machine with its PR open) or pr_mode is none,
+// and no review is due.
 func (s GatheringEvidence) AllHeldNoPR(Gathered) HandingOver { return HandingOver{} }
 
 // Some criterion's Held is false. A user check that a user_check record allows
 // is Held, with its instructions, so it never comes here.
 func (s GatheringEvidence) SomeFailed(Gathered) FixingEvidence { return FixingEvidence{} }
 
-// The fix moved nothing, and the return says what was done instead; or it
-// moved the head and the review budget is spent.
+// FixingEvidence's one move: every check runs again, so a review only reads a
+// head whose checks hold.
 func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{} }
-
-// The fix moved the head and pushed it, and the review budget has room, even
-// after a pass ended clean. It isn't a start: the budget goes on being counted
-// from the newest start.
-func (FixingEvidence) FixedForReview(Fixed, review int) Reviewing { return Reviewing{Review: review} }
 
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} } // AUTO_REVIEWS is above 0: a pass starts
 func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} }        // AUTO_REVIEWS is 0
@@ -1149,7 +1152,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | `risk` | the worker, through `crew config` | front matter, the brief's | `SecurityReviewing.Skipped` |
 | `pre_pr_review` | the worker, through `crew config` | front matter, the brief's | `Exhaling.Skipped`, `Observing.Skipped` |
 | `pr_mode` | the worker | front matter, the brief's | `GatheringEvidence.AllHeld` or `AllHeldNoPR`; `gh pr ready` at the first hand-over |
-| `auto_review` | the worker, through `crew config` | front matter, the lead's | the reviews a pass may run (`AUTO_REVIEWS`): `AddressingReview.ReviewAgain` or `OutOfBudget`, `FixingEvidence.FixedForReview`, `OpeningPR.NoReview` |
+| `auto_review` | the worker, through `crew config` | front matter, the lead's | the reviews a pass may run (`AUTO_REVIEWS`): `AddressingReview.ReviewAgain` or `OutOfBudget`, `GatheringEvidence.AllHeldForReview`, `OpeningPR.NoReview` |
 | `model` | `launchWorker`, `changedSince` | front matter, the brief's | `sessionFor`, and a worker call's model |
 | `effort` | `launchWorker`, `changedSince` | front matter, the brief's | `sessionFor`, and a worker call's effort |
 | `worker_model` | `changedSince` | the newest worker `called` record | `sessionFor` |
