@@ -45,8 +45,8 @@ func (SecurityReviewing) Skipped() GatheringEvidence                 { return Ga
 func (AddressingSecurity) Addressed(Addressed) GatheringEvidence { return GatheringEvidence{} }
 
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none,
-// whatever ReviewOwed says: opening the PR starts a pass, whose first review
-// reads the whole branch.
+// whatever ReviewOwed says: any review that opening the PR leads to reads the
+// whole branch.
 func (GatheringEvidence) AllHeld(Gathered) OpeningPR { return OpeningPR{} }
 
 // Every check held, the PR is open, a review is owed (ReviewOwed), and the
