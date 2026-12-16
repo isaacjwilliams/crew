@@ -655,10 +655,13 @@ func background(cmd string) string {
 }
 func subagentSays(text string) string { return "- Have a subagent say exactly: " + text }
 func remember(word string) string     { return "- Remember the word " + word + "." }
-func returns(result string) string    { return "- Return this result: " + result }
 
-// answers asks for a result whose answer is word. Asked to return
-// {"answer":"ok"} instead, Haiku returns that JSON as the answer.
+// returns asks for result as it is, for a schema other than answerSchema.
+func returns(result string) string { return "- Return this result: " + result }
+
+// answers asks for a result whose answer is word, as answerSchema holds it.
+// Asked to return {"answer":"ok"} instead, Haiku returns that JSON as the
+// answer.
 func answers(word string) string { return "- Return, as the answer, just the word " + word + "." }
 
 const returnRemembered = "- Return, as the answer, the word you were asked to remember."
