@@ -926,7 +926,7 @@ func (SecurityReviewing) Nothing(SecurityReviewed) GatheringEvidence { return Ga
 func (SecurityReviewing) Skipped() GatheringEvidence                 { return GatheringEvidence{} }  // the risk isn't high
 
 // Some finding was taken, which moved the head: the fix is owed a review, as a
-// FixingEvidence fix is. Before the pr, AllHeld goes on whatever it says.
+// FixingEvidence fix is.
 func (AddressingSecurity) Addressed(Addressed) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: true}
 }
