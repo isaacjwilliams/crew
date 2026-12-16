@@ -30,8 +30,8 @@ import (
 
 // liveOnly are the checks a replay can't show, by their obligations in
 // contract/agent/README.md. Each waits on a file or a process that the
-// agent's own command makes, and a replay runs no command, so crew doctor's
-// live run checks them.
+// agent's own command makes, and a replay runs no command: they're left to a
+// live run by crew doctor.
 var liveOnly = []string{"A6", "A8", "A9"}
 
 // obligation is the tag of the Contract's check i: the Contract lists its
