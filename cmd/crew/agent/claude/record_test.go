@@ -151,10 +151,7 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 		if err := steer(claude.New(claude.Config{Run: c.start, Flags: flags}), spec, steps, rc.calls[i].refused, end); err != nil {
 			return fmt.Errorf("call %d: %w", i+1, err)
 		}
-		calls[i] = recording{
-			sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: c.exit}, stdin: c.stdin.Bytes()},
-			output: spec.Output,
-		}
+		calls[i] = c.recording(session, scratch)
 		return nil
 	}
 	for i := range calls {
@@ -315,6 +312,15 @@ type capture struct {
 	output string
 	stdin  bytes.Buffer
 	exit   int
+}
+
+// recording is what the call captured, as a recording of a call in session
+// that made what it made under scratch.
+func (c *capture) recording(session, scratch string) recording {
+	return recording{
+		sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: c.exit}, stdin: c.stdin.Bytes()},
+		output: c.output,
+	}
 }
 
 func (c *capture) start(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {

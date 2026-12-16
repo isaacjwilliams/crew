@@ -40,39 +40,26 @@ func recorded(t *testing.T, rc recordedCase) []recording {
 	return rs
 }
 
-// A recordable is calls of real Claude Code that a recording holds: a
-// recordedCase, or one of the Contract's checks (contractCase).
-type recordable interface {
-	recordingDir() string
-	// stale says why the recording isn't current: "" when it is.
-	stale(t *testing.T) string
-	// record makes the recording, with run in claude's place.
-	record(run claude.Runner) error
-}
-
-func (rc recordedCase) recordingDir() string { return rc.dir }
-
 // current is rc's recordings (current), once check has passed rc.
 func (rc recordedCase) current(t *testing.T, remake bool, run claude.Runner) ([]recording, error) {
 	if err := rc.check(root); err != nil {
 		return nil, err
 	}
-	return current(t, rc, remake, run)
+	return current(t, rc.dir, rc.stale(t), rc.record, remake, run)
 }
 
-// current is c's recordings, made again with run in claude's place when
-// remake is set and they're missing or out of date (stale). run starts with
-// none of the environment's CLAUDE* variables but the account's
-// (withoutSession). Its error names the command that records c: t's test,
-// with -record.
-func current(t *testing.T, c recordable, remake bool, run claude.Runner) ([]recording, error) {
-	dir := c.recordingDir()
-	if why := c.stale(t); why != "" {
+// current is the recordings in dir, made again by record, with run in
+// claude's place, when remake is set and they're missing or out of date: when
+// stale, why not, isn't "". run starts with none of the environment's CLAUDE*
+// variables but the account's (withoutSession). Its error names the command
+// that records them: t's test, with -record.
+func current(t *testing.T, dir, stale string, record func(run claude.Runner) error, remake bool, run claude.Runner) ([]recording, error) {
+	if stale != "" {
 		if !remake {
-			return nil, fmt.Errorf("%s %s\nRecord it, from the repo's root, with:\n\tgo test %s -run '^%s$' -record", dir, why, pkg, t.Name())
+			return nil, fmt.Errorf("%s %s\nRecord it, from the repo's root, with:\n\tgo test %s -run '^%s$' -record", dir, stale, pkg, t.Name())
 		}
 		withoutSession(t)
-		if err := c.record(run); err != nil {
+		if err := record(run); err != nil {
 			return nil, fmt.Errorf("recording %s: %w", dir, err)
 		}
 	}

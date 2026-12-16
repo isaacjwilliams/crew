@@ -2,7 +2,6 @@ package claude_test
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -64,8 +63,6 @@ func contractCaseFor(t *testing.T, o string) contractCase {
 	return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: agent.Contract[i-1]}
 }
 
-func (cc contractCase) recordingDir() string { return cc.dir }
-
 // config is what the check's agents share: they run claude with run, on
 // Haiku, isolated, with the commands the checks' prompts run allowed.
 func (cc contractCase) config(run claude.Runner) (claude.Config, error) {
@@ -98,11 +95,7 @@ func (cc contractCase) record(run claude.Runner) error {
 	}
 	var rs []recording
 	for _, c := range calls {
-		session := cmp.Or(flagValue(c.args, "--session-id"), flagValue(c.args, "--resume"))
-		rs = append(rs, recording{
-			sent:   sent{call: call{Session: session, Scratch: c.dir, Args: c.args, Exit: c.exit}, stdin: c.stdin.Bytes()},
-			output: c.output,
-		})
+		rs = append(rs, c.recording(sessionOf(c.args), c.dir))
 	}
 	return writeRecording(cc.dir, rs)
 }
@@ -231,7 +224,7 @@ func (rp *replay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 		return nil, nil, err
 	}
 	args := proc.Unwrap(cmd.Args)
-	session := cmp.Or(flagValue(args, "--session-id"), flagValue(args, "--resume"))
+	session := sessionOf(args)
 	c := &replayed{
 		recorded: recorded,
 		sent:     sent{call: call{Session: session, Scratch: cmd.Dir, Args: args}},
@@ -248,10 +241,7 @@ func (rp *replay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 		if err := <-delivered; err != nil {
 			return err
 		}
-		if recorded.Exit != 0 {
-			return claude.ExitStatus(recorded.Exit)
-		}
-		return nil
+		return exitOf(recorded.Exit)
 	}, nil
 }
 
@@ -370,7 +360,7 @@ func TestClaudeKeepsTheContract(t *testing.T) {
 	for _, o := range replayedChecks() {
 		t.Run(o, func(t *testing.T) {
 			cc := contractCaseFor(t, o)
-			rs, err := current(t, cc, *record, startClaude)
+			rs, err := current(t, cc.dir, cc.stale(t), cc.record, *record, startClaude)
 			if err != nil {
 				t.Fatal(err)
 			}

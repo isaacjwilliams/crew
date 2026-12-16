@@ -41,11 +41,16 @@ func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 	stdin := closer{make(chan struct{})}
 	return stdin, func() error {
 		<-stdin.closed
-		if r.exit != 0 {
-			return claude.ExitStatus(r.exit)
-		}
-		return nil
+		return exitOf(r.exit)
 	}, nil
+}
+
+// exitOf is what Wait gets from a call that exited with code.
+func exitOf(code int) error {
+	if code != 0 {
+		return claude.ExitStatus(code)
+	}
+	return nil
 }
 
 // closer is a replayer's stdin: it takes what crew writes, and tells when crew
