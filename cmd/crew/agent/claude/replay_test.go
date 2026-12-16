@@ -84,6 +84,13 @@ func (rc recordedCase) stale(t *testing.T) string {
 	if err != nil {
 		return fmt.Sprintf("is out of date: replaying it, %v", err)
 	}
+	return outOfDate(recorded, now)
+}
+
+// outOfDate says how what crew sent a call this run differs from what its
+// recording holds, for the first call that differs: "" when none does. now
+// holds this run's calls, in the recording's order.
+func outOfDate(recorded, now []recording) string {
 	for i := range recorded {
 		if d := differs(recorded[i].sent, now[i].sent); d != "" {
 			return fmt.Sprintf("is out of date: crew sends call %d a different %s", i+1, d)
@@ -93,8 +100,8 @@ func (rc recordedCase) stale(t *testing.T) string {
 }
 
 // ids are what differs on every run in a stdin line: a message's uuid and an
-// interrupt's request_id.
-var ids = regexp.MustCompile(`"(uuid|request_id)":"[0-9a-f-]{36}"`)
+// interrupt's request_id, each the second submatch.
+var ids = regexp.MustCompile(`"(uuid|request_id)":"([0-9a-f-]{36})"`)
 
 // differs says how what crew sent a call differs from what it sent the
 // recorded one, setting aside only what differs on every run: the session ID,

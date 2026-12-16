@@ -36,12 +36,8 @@ type call struct {
 }
 
 // record runs rc's calls in a scratch directory, with run in claude's place,
-// and writes them to rc.dir, in place of what it held: for each call, the
-// command line (n.json), what crew wrote to stdin (n.stdin) and the call's
-// output file (n.output), with Claude Code's stderr in it as crew gets it,
-// less what tells of the account (public). It writes nothing unless every
-// call ran to the end of its turn and nothing it would write names this
-// machine's home directory.
+// and writes them to rc.dir (writeRecording). It writes nothing unless every
+// call ran to the end of its turn.
 func (rc recordedCase) record(run claude.Runner) error {
 	scratch, err := os.MkdirTemp("", "crew-record-")
 	if err != nil {
@@ -55,6 +51,15 @@ func (rc recordedCase) record(run claude.Runner) error {
 	if err != nil {
 		return err
 	}
+	return writeRecording(rc.dir, calls)
+}
+
+// writeRecording writes calls to dir, in place of what it held: for each
+// call, the command line (n.json), what crew wrote to stdin (n.stdin) and the
+// call's output file (n.output), with Claude Code's stderr in it as crew gets
+// it, less what tells of the account (public). It writes nothing if anything
+// it would write names this machine's home directory.
+func writeRecording(dir string, calls []recording) error {
 	var files []file
 	for i, c := range calls {
 		recorded, err := json.MarshalIndent(c.call, "", "  ")
@@ -80,7 +85,7 @@ func (rc recordedCase) record(run claude.Runner) error {
 			return fmt.Errorf("%s names the home directory, %s", f.name, home)
 		}
 	}
-	return write(rc.dir, files)
+	return write(dir, files)
 }
 
 // prepare makes the scratch directory a case runs in: a work directory that
@@ -301,16 +306,22 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end fun
 }
 
 // capture is a runner that starts claude with run, and keeps its command
-// line, what's written to its stdin and its exit status.
+// line, the directory it works in, where its output goes, what's written to
+// its stdin and its exit status.
 type capture struct {
-	run   claude.Runner
-	args  []string
-	stdin bytes.Buffer
-	exit  int
+	run    claude.Runner
+	args   []string
+	dir    string
+	output string
+	stdin  bytes.Buffer
+	exit   int
 }
 
 func (c *capture) start(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-	c.args = proc.Unwrap(cmd.Args)
+	c.args, c.dir = proc.Unwrap(cmd.Args), cmd.Dir
+	if f, ok := cmd.Stdout.(*os.File); ok { // as Start makes it
+		c.output = f.Name()
+	}
 	stdin, wait, err := c.run(cmd, g)
 	if err != nil {
 		return nil, nil, err

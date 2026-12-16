@@ -40,26 +40,43 @@ func recorded(t *testing.T, rc recordedCase) []recording {
 	return rs
 }
 
-// current is rc's recordings, made again with run in claude's place when
-// remake is set and they're missing or out of date (stale). run starts with
-// none of the environment's CLAUDE* variables but the account's
-// (withoutSession). current refuses a case that check refuses before it looks
-// at the recordings. Its error names the command that records rc: t's test,
-// with -record.
+// A recordable is calls of real Claude Code that a recording holds: a
+// recordedCase, or one of the Contract's checks (contractCase).
+type recordable interface {
+	recordingDir() string
+	// stale says why the recording isn't current: "" when it is.
+	stale(t *testing.T) string
+	// record makes the recording, with run in claude's place.
+	record(run claude.Runner) error
+}
+
+func (rc recordedCase) recordingDir() string { return rc.dir }
+
+// current is rc's recordings (current), once check has passed rc.
 func (rc recordedCase) current(t *testing.T, remake bool, run claude.Runner) ([]recording, error) {
 	if err := rc.check(root); err != nil {
 		return nil, err
 	}
-	if why := rc.stale(t); why != "" {
+	return current(t, rc, remake, run)
+}
+
+// current is c's recordings, made again with run in claude's place when
+// remake is set and they're missing or out of date (stale). run starts with
+// none of the environment's CLAUDE* variables but the account's
+// (withoutSession). Its error names the command that records c: t's test,
+// with -record.
+func current(t *testing.T, c recordable, remake bool, run claude.Runner) ([]recording, error) {
+	dir := c.recordingDir()
+	if why := c.stale(t); why != "" {
 		if !remake {
-			return nil, fmt.Errorf("%s %s\nRecord it, from the repo's root, with:\n\tgo test %s -run '^%s$' -record", rc.dir, why, pkg, t.Name())
+			return nil, fmt.Errorf("%s %s\nRecord it, from the repo's root, with:\n\tgo test %s -run '^%s$' -record", dir, why, pkg, t.Name())
 		}
 		withoutSession(t)
-		if err := rc.record(run); err != nil {
-			return nil, fmt.Errorf("recording %s: %w", rc.dir, err)
+		if err := c.record(run); err != nil {
+			return nil, fmt.Errorf("recording %s: %w", dir, err)
 		}
 	}
-	return readRecordings(rc.dir)
+	return readRecordings(dir)
 }
 
 // withoutSession unsets the environment's CLAUDE* variables until t ends,
