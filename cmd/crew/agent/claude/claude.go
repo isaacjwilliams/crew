@@ -53,7 +53,7 @@ func New(config Config) *Agent { return &Agent{config: config} }
 
 var _ agent.Agent = (*Agent)(nil)
 
-// lightModel is the model a call runs on when its spec asks for agent.Light.
+// lightModel is the model agent.Light runs on when Config.Light is "".
 const lightModel = "sonnet"
 
 // The lines crew writes to claude's stdin, in Claude Code's stream-json.
