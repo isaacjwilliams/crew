@@ -18,7 +18,7 @@ func TestEachCallerMakesTheDesignsCall(t *testing.T) {
 		{SecurityReviewing{}, Call{Role: agent.Implementer, Session: SideSession}},
 		{Reviewing{}, Call{Role: agent.Reviewer, Session: SideSession}},
 		{ResolvingRestack{}, Call{Role: agent.Implementer, Session: SideSession, Model: agent.Light}},
-		{JudgingResolution{}, Call{Role: agent.Reviewer, Session: SideSession, Model: agent.Light}},
+		{JudgingResolution{}, Call{Session: SideSession, Model: agent.Light}},
 	}
 	for _, c := range cases {
 		if got := c.step.Call(); got != c.want {

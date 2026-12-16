@@ -94,7 +94,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's ID, and records a `user_decided` for each decision | a reply for every comment in the round, or none when `REPLY_TO_THREADS` is off (the prompt says which); each decision names a finding left for the user; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
 | `Restacking` | crew's own | crew, in the worktree once it's clean: the rebase, then a force-push with the lease it recorded, a retarget and `base` when the restack needs them | `git log <onto>..HEAD` holds only the task's commits; origin has the rebased head | |
 | `ResolvingRestack` | changes code | side: role `implementer`, model `Light`, as today's restack session | the head is on the new base and pushed; no conflict markers in the diff | that the resolution keeps both sides' behaviour, and that the project's checks pass: CI checks them, and `JudgingResolution` judges the resolution when a review has read the branch |
-| `JudgingResolution` | judges | side: role `reviewer`, model `Light`. It reads only the resolution: the merge's remerge-diff (`git show --remerge-diff`), or the rebase's range-diff against the head before it. crew posts its verdict on the PR from the return: what conflicted, how it was settled, and review or not, and why | it changes nothing, so the head hasn't moved; `Conflicts`, `Settled` and `Why` aren't empty | `NeedsReview`: whether the resolution needs a review is the step's judgment. A wrong "no review" is on the PR in the verdict, where the user reads it |
+| `JudgingResolution` | judges | side: no role, model `Light`, with its instructions in the prompt: no agent definition fits so narrow a look. It reads only the resolution: the merge's remerge-diff (`git show --remerge-diff`), or the rebase's range-diff against the head before it. crew posts its verdict on the PR from the return: what conflicted, how it was settled, and review or not, and why | it changes nothing, so the head hasn't moved; `Conflicts`, `Settled` and `Why` aren't empty | `NeedsReview`: whether the resolution needs a review is the step's judgment. A wrong "no review" is on the PR in the verdict, where the user reads it |
 | `Retargeting` | crew's own | crew: `gh pr edit --base`, and `base` | the PR's base is the task's base | |
 | `Resolving` | changes code | session | the head is on the base and pushed; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence gathered before the hand-over and CI check it, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `Blocked` | waits | crew records the question with `crew ask`'s code; the status follows from the step | an `answered` record on the question | |
@@ -401,15 +401,17 @@ type Call interface {
 	Wait() error
 }
 
-// A Role is who runs a call, by crew's name for it. The implementation loads
-// the role's standing instructions.
+// A Role is the agent definition a call runs as, by crew's name for it. The
+// implementation loads that definition whole: its instructions, its tools and
+// its default model. So a call picks a role for its instructions, not for its
+// name. "" is none: the call's prompt carries all its instructions.
 type Role string
 
 const (
 	Implementer Role = "implementer"
 	Observer    Role = "casual-observer"
-	Reviewer    Role = "reviewer" // the Claude reviewer of an automated review
-	)
+	Reviewer    Role = "reviewer" // an automated review's Claude reviewer, and nothing else: it loads the whole review rubric
+)
 
 // Light is the model a call runs on when its step asks for a lighter one
 // than the task's: the implementation picks it.
@@ -517,7 +519,7 @@ The records hold only crew's words: `called` holds the role, model and effort cr
 | the result line's fields, `is_error` and `subtype`, which result lines are empty, and what a usage limit looks like (L10) | `claude.Read`, into `Return` and the four error kinds | `call_ended`'s outcome is crew's word for the error's kind |
 | the prices: `apiRates` and the cache-write multipliers | package `claude`, which fills each model's `Dollars` from its `modelUsage` `costUSD`, Claude Code's own figure at list price; `crew costs` reads the table from there for the sessions it still prices from transcripts | costs per step add `Dollars` from `call_ended` |
 | the settings, the MCP config, the permission mode and the lean settings (`lean.go`) | `claude.Config`, built once in `c.agent()` | `Spec` has no field for them |
-| agent profiles: `--agent implementer`, `--agent casual-observer`, and the files under `agents/` | `claude.Start` maps `agent.Role` to the profile's name | steps name a role; the profiles stay Claude Code files, which `crew install` installs. Claude-only for now |
+| agent profiles: `--agent implementer`, `--agent casual-observer`, and the files under `agents/` | `claude.Start` maps `agent.Role` to the profile's name, and passes no `--agent` for no role | steps name a role, or none (`JudgingResolution`), whose instructions are all in its prompt: a role loads its profile whole, so a step picks one for its instructions; the profiles stay Claude Code files, which `crew install` installs. Claude-only for now |
 | model and effort names (`opus`, `sonnet`, `high`), and which model is light | `claude.Start` maps `agent.Light` to `sonnet`; the task's `model` and `effort` and the ledger's lists of them pass through as strings | steps say "the task's" or `Light`, never a model's name. The lists stay Claude's for now |
 | skills the step prompts invoke (`/simplify`, `/security-review`) | the step prompts' text, and `.claude/skills/` | a step names its prompt, never a skill; its result type is the same whoever runs it. Claude-only for now: another agent would need prompts of its own |
 | the hooks that stay: the guard (`crew-guard`), the commit hook and the memory hook | the worker's settings file, in `claude.Config` | none of them decides a move. A second implementation must keep what each promises (the guard's above all), or it doesn't meet the contract. Claude-only for now |

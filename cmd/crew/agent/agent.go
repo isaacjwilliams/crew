@@ -53,14 +53,16 @@ type Call interface {
 	Wait() error
 }
 
-// A Role is who runs a call, by crew's name for it. The implementation loads
-// the role's standing instructions. "" is none.
+// A Role is the agent definition a call runs as, by crew's name for it. The
+// implementation loads that definition whole: its instructions, its tools and
+// its default model. So a call picks a role for its instructions, not for its
+// name. "" is none: the call's prompt carries all its instructions.
 type Role string
 
 const (
 	Implementer Role = "implementer"
 	Observer    Role = "casual-observer"
-	Reviewer    Role = "reviewer" // the Claude reviewer of an automated review
+	Reviewer    Role = "reviewer" // an automated review's Claude reviewer, and nothing else: it loads the whole review rubric
 )
 
 // Light is the model a call runs on when its step asks for a lighter one than

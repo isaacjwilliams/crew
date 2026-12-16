@@ -212,9 +212,11 @@ func (ResolvingRestack) Call() Call {
 }
 
 // JudgingResolution reads only the resolution, so a light model is enough:
-// the heavy judgment is the review it may ask for.
+// the heavy judgment is the review it may ask for. It has no role, since no
+// agent definition's instructions fit so narrow a look: its prompt carries
+// them.
 func (JudgingResolution) Call() Call {
-	return Call{Role: agent.Reviewer, Session: SideSession, Model: agent.Light}
+	return Call{Session: SideSession, Model: agent.Light}
 }
 
 func workerCall() Call { return Call{Role: agent.Implementer, Session: WorkerSession} }
