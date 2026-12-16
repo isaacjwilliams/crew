@@ -105,8 +105,16 @@ func outOfDate(recorded, now []recording) string {
 }
 
 // ids are what differs on every run in a stdin line: a message's uuid and an
-// interrupt's request_id. The id itself is the second submatch.
+// interrupt's request_id.
 var ids = regexp.MustCompile(`"(uuid|request_id)":"([0-9a-f-]{36})"`)
+
+// idOf is the id a stdin line carries, or nil when it has none.
+func idOf(line []byte) []byte {
+	if m := ids.FindSubmatch(line); m != nil {
+		return m[2]
+	}
+	return nil
+}
 
 // differs says how what crew sent a call differs from what it sent the
 // recorded one, setting aside only what differs on every run: the session ID,

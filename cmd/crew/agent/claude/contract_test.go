@@ -58,8 +58,8 @@ const (
 type contractCase struct {
 	dir   string
 	check agent.Check
-	// flags go on each of the check's calls: isolated, with the commands the
-	// checks' prompts run allowed.
+	// flags go on each of the check's calls: isolated, and allowed to run
+	// hold, the command the checks' prompts run (agent.Contract).
 	flags []string
 }
 
@@ -114,7 +114,8 @@ func (cc contractCase) record(run claude.Runner) error {
 // stale says why cc's recording isn't current: it's missing, or crew sends
 // one of the check's calls other input than the recording holds, or starts
 // another number of them. It's "" when the recording is current, whether or
-// not the replayed check passes.
+// not the replayed check passes: a check that fails on what crew still sends
+// is a promise broken, which recording again wouldn't mend.
 func (cc contractCase) stale(t *testing.T) string {
 	recorded, err := readRecordings(cc.dir)
 	switch {
@@ -239,6 +240,7 @@ func (rp *replay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 func (rp *replay) deliver(c *replayedCall, out *os.File, output []byte) error {
 	var written int64
 	for _, line := range bytes.SplitAfter(output, []byte("\n")) {
+		// A closed input ends each wait: the check is done with the call.
 		needs := c.needs(line)
 		rp.await(func() bool { return c.lines >= needs || c.closed })
 		line = rp.asThisRun(c, line)
@@ -271,16 +273,17 @@ func (rp *replay) asThisRun(c *replayedCall, line []byte) []byte {
 func (c *replayedCall) needs(line []byte) int {
 	needs := 0
 	for k, sent := range bytes.SplitAfter(c.recorded.stdin, []byte("\n")) {
-		if id := ids.FindSubmatch(sent); id != nil && bytes.Contains(line, id[2]) {
+		if id := idOf(sent); id != nil && bytes.Contains(line, id) {
 			needs = k + 1
 		}
 	}
 	return needs
 }
 
-// take adds b to what crew has sent the call. The id of each whole line that
-// has come in stands in, from then on, for that of the recorded line in its
-// place.
+// take adds b to what crew has sent the call. crew sends a call the lines its
+// recording holds, in their order, or the recording is out of date. So the id
+// of each whole line that has come in stands in, from then on, for that of the
+// recorded line in its place.
 func (c *replayedCall) take(b []byte) {
 	c.sent.stdin = append(c.sent.stdin, b...)
 	sent := bytes.SplitAfter(c.sent.stdin, []byte("\n"))
@@ -289,9 +292,8 @@ func (c *replayedCall) take(b []byte) {
 		if c.lines >= len(recorded) {
 			continue
 		}
-		was, is := ids.FindSubmatch(recorded[c.lines]), ids.FindSubmatch(sent[c.lines])
-		if was != nil && is != nil {
-			c.swaps[string(was[2])] = string(is[2])
+		if was, is := idOf(recorded[c.lines]), idOf(sent[c.lines]); was != nil && is != nil {
+			c.swaps[string(was)] = string(is)
 		}
 	}
 }
