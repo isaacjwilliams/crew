@@ -527,16 +527,29 @@ func allowGroups(t *testing.T) {
 	onlyOnPath(t, append([]string{"git"}, groupTools...)...)
 }
 
-// A process End can't kill keeps the call's end off the record. No test can
-// start one, since every process dies at a SIGKILL, so here End finds one.
-func TestDriverRecordsNoEndForACallThatLeftAProcessThatWontEnd(t *testing.T) {
-	f := newTestCrew(t, "git")
-	ends := endCallGroup
-	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
-	t.Cleanup(func() { endCallGroup = ends })
-	task := f.taskAt(t, worker.Observing{})
-	err := f.driveWith(task, watched(t, agenttest.Exits()))
-	wantNoEndKept(t, f, task, err, "processes [42] still run")
+// A call's end stays off the record while crew can't be sure nothing it
+// started still runs: when End leaves a process, or fails. No test can start a
+// process End leaves, since every process dies at a SIGKILL, so End is swapped
+// here.
+func TestDriverRecordsNoEndForACallItCouldntEndAllOf(t *testing.T) {
+	for name, c := range map[string]struct {
+		left []int
+		err  error
+		why  string
+	}{
+		"a process that won't end": {left: []int{42}, why: "processes [42] still run"},
+		"an End that fails":        {err: errors.New("systemd is gone"), why: "systemd is gone"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			ends := endCallGroup
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return c.left, c.err }
+			t.Cleanup(func() { endCallGroup = ends })
+			task := f.taskAt(t, worker.Observing{})
+			err := f.driveWith(task, watched(t, agenttest.Exits()))
+			wantNoEndKept(t, f, task, err, c.why)
+		})
+	}
 }
 
 // wantNoEndKept checks that the task's only call has no end on record, since
