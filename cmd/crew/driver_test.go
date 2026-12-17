@@ -85,8 +85,6 @@ var (
 	killed = errors.New("signal: killed")
 	// crashes says the call didn't exit of its own accord, however it exited.
 	crashes = func(error) error { return killed }
-	// exitsCleanly says it did.
-	exitsCleanly = func(error) error { return nil }
 )
 
 // taskAt is a task whose newest record says it's in step, in a committed ledger.
