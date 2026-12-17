@@ -85,8 +85,9 @@ func (o *FindingOutcome) checkVerdict() error {
 
 // fitting are the outcomes that go with the author's severity, by the rules in
 // implementer.md's "Workflow: automated review", step 2. A must fix or should
-// fix is either fixed or put to the user, since AutomatedReview.Clean counts
-// only fixes and would miss one settled any other way.
+// fix is fixed or left for the user, or proposed when it's pre-existing: any
+// other outcome would close it with nobody fixing it or deciding on it. None is
+// "not a defect", since a finding the author disputes is the user's to decide.
 func (o *FindingOutcome) fitting() []Outcome {
 	switch {
 	case o.Severity == SeverityDisputed || o.Severity == SeverityUncertain:
