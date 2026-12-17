@@ -1,0 +1,29 @@
+{
+  "session": "6a27ba3b-3954-4e24-b8f9-49f619530764",
+  "scratch": "/tmp/crew-contract-2453115374",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--json-schema",
+    "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}",
+    "--resume",
+    "6a27ba3b-3954-4e24-b8f9-49f619530764",
+    "--model",
+    "haiku",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--settings",
+    "{\"autoMemoryEnabled\":false}",
+    "--allowedTools",
+    "Bash(./hold *)"
+  ],
+  "exit": 1
+}

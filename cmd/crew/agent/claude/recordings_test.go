@@ -2,6 +2,7 @@ package claude_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,7 +35,8 @@ type sent struct {
 }
 
 // readRecordings reads the recording in dir: each call's files, from 1.json
-// on, as record wrote them. It's none when dir holds no 1.json.
+// on, as record wrote them. It's none when dir holds no 1.json. It names each
+// call's output, and reads none: a call that has lost its output is an error.
 func readRecordings(dir string) ([]recording, error) {
 	var rs []recording
 	for n := 1; ; n++ {
@@ -53,7 +55,23 @@ func readRecordings(dir string) ([]recording, error) {
 		if r.stdin, err = os.ReadFile(base + ".stdin"); err != nil {
 			return nil, err
 		}
+		if _, err := os.Stat(r.output); err != nil {
+			return nil, err
+		}
 		rs = append(rs, r)
+	}
+}
+
+func TestARecordingThatHasLostACallsOutputCantBeRead(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{"1.json": "{}", "1.stdin": ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "stat " + filepath.Join(dir, "1.output") + ": no such file or directory"
+	if rs, err := readRecordings(dir); err == nil || err.Error() != want {
+		t.Errorf("got %v and the error %v, want the error %q", rs, err, want)
 	}
 }
 
@@ -664,6 +682,11 @@ func assertSession(t *testing.T, r recording, session string) claude.Line {
 		t.Errorf("the init line names the session %q and the result %q, not %s", init.SessionID, result.SessionID, session)
 	}
 	return *result
+}
+
+// sessionOf is the session a call's command line starts or resumes.
+func sessionOf(args []string) string {
+	return cmp.Or(flagValue(args, "--session-id"), flagValue(args, "--resume"))
 }
 
 // flagValue is the value that follows flag in args, or "".
