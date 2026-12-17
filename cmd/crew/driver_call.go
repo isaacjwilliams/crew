@@ -36,8 +36,8 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 		return err
 	}
 	var id string
-	err := d.write("call for "+step.Name(), func(add func(Payload) Record) error {
-		id = add(called).ID
+	err := d.write("call for "+step.Name(), func(c *ledgerChange) error {
+		id = c.add(called).ID
 		return nil
 	})
 	if err != nil {
@@ -105,8 +105,8 @@ func (d driver) run(spec agent.Spec) (agent.Return, error) {
 // refuse records the end of step's call, whose return crew refused, and fails
 // with the reason.
 func (d driver) refuse(step worker.Caller, ended CallEnded) error {
-	err := d.write("refused "+step.Name()+"'s return", func(add func(Payload) Record) error {
-		add(&ended)
+	err := d.write("refused "+step.Name()+"'s return", func(c *ledgerChange) error {
+		c.add(&ended)
 		return nil
 	})
 	why := ended.Why
@@ -120,17 +120,20 @@ func (d driver) refuse(step worker.Caller, ended CallEnded) error {
 // step the task enters, in one commit.
 func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
 	next := got.next
-	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
+	err := d.write("from "+step.Name(), func(c *ledgerChange) error {
 		head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
 		if err != nil {
 			return err
 		}
-		add(&ended)
+		c.add(&ended)
 		if got.question != "" {
 			q := workersQuestion(d.task)
 			q.Text = got.question
-			asked := add(&q)
-			if err := errors.Join(d.task.listQuestions(asked), d.task.Log(asked.askedLine())); err != nil {
+			asked := c.add(&q)
+			err := c.edit(d.task.Path, func() error {
+				return errors.Join(d.task.listQuestions(asked), d.task.Log(asked.askedLine()))
+			})
+			if err != nil {
 				return err
 			}
 			// A question makes the same move from every step. It names the
@@ -141,7 +144,7 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
 		if err != nil {
 			return err
 		}
-		add(&Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data})
+		c.add(&Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data})
 		return nil
 	})
 	if err != nil {

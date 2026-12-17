@@ -517,10 +517,10 @@ func TestDriverSaysWhenItCantPutAFileBack(t *testing.T) {
 	}
 }
 
-// Someone may edit the task file while the driver commits, without the ledger
-// lock. When the commit fails, the driver keeps their edit, and says it
-// couldn't put the file back.
-func TestDriverKeepsAnEditMadeWhileItCommitted(t *testing.T) {
+// Someone may edit the task file without the ledger lock, after the driver
+// wrote to it. When the commit fails, the driver keeps their edit, and says it
+// left the file as it is.
+func TestDriverKeepsAnEditMadeAfterItWrote(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks)) // a question's move writes the task file too
@@ -530,7 +530,7 @@ func TestDriverKeepsAnEditMadeWhileItCommitted(t *testing.T) {
 		gitHook(t, f.Home, "pre-commit", "echo '- a note meanwhile' >>'"+task.Path+"'; echo 'no commits today' >&2; exit 1")
 	}
 	err := f.driveWith(task, a)
-	if want := "\ncrew couldn't put " + task.Path + " back as it was: someone changed it while crew committed"; err == nil || !strings.HasSuffix(err.Error(), want) {
+	if want := "\ncrew left " + task.Path + " as it is: someone changed it after crew wrote it"; err == nil || !strings.HasSuffix(err.Error(), want) {
 		t.Errorf("the driver says %v, want it to end %s", err, want)
 	}
 	if now, _ := os.ReadFile(task.Path); !strings.HasSuffix(string(now), "\n- a note meanwhile\n") {
@@ -538,6 +538,33 @@ func TestDriverKeepsAnEditMadeWhileItCommitted(t *testing.T) {
 	}
 	if now, _ := os.ReadFile(task.RecordsPath()); string(now) != string(records) {
 		t.Errorf("the records are\n%s\nwant them put back as\n%s", now, records)
+	}
+}
+
+// A move that writes only the records leaves the task file to whoever edits
+// it, when the move fails.
+func TestDriverLeavesAFileItDidntWrite(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(foundOne))
+	a.during = func() {
+		failWrite(t, task.RecordsPath(), 1)
+		failing := rename
+		rename = func(old, new string) error {
+			if new == task.RecordsPath() {
+				rename = failing
+				if err := task.Log("a note meanwhile"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return failing(old, new)
+		}
+	}
+	if err := f.driveWith(task, a); err == nil || !strings.HasSuffix(err.Error(), "the write didn't land") {
+		t.Errorf("the driver says %v, want it to say the write didn't land, and no more", err)
+	}
+	if now, _ := os.ReadFile(task.Path); !strings.HasSuffix(string(now), " — a note meanwhile\n") {
+		t.Error("the note made while the driver wrote is gone")
 	}
 }
 
