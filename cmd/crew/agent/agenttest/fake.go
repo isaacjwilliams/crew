@@ -22,7 +22,7 @@ import (
 
 // Fake takes the steps a prompt lists, one a line, in the forms agent.Contract
 // writes them (see forms), so it passes every check in the Contract. A test can
-// script how the next call's first turn goes with Then.
+// script how the next call goes with Then.
 //
 // Sessions live in the Fake's memory, so only the Fake that started a session
 // can resume it. Any Fake reads any call's output, which is the Fake's own JSON
@@ -51,7 +51,8 @@ type session struct {
 }
 
 // An Outcome is how a call's first turn goes: its one step, in place of the
-// steps its prompt lists. The functions below make one.
+// steps its prompt lists. ReturnsThenAgain's is also how the turn after it goes.
+// The functions below make one.
 type Outcome struct{ step step }
 
 // Returns ends the turn with result, which is held to the call's schema as any
@@ -69,12 +70,12 @@ func GivesUp(reason string) Outcome {
 	return Outcome{step{kind: endStep, arg: reason, err: agent.ErrNoResult}}
 }
 
-// ReturnsThenAgain returns first while a background subagent works. When it's
-// done, a turn of its own returns second, as when an agent takes in what the
-// subagent did. That turn comes whether or not the call's input is closed by
-// then: the call exits only after it.
-func ReturnsThenAgain(first, second string) Outcome {
-	return Outcome{step{kind: returnStep, arg: first, later: second}}
+// ReturnsThenAgain returns first while a background subagent works, until the
+// test closes done. Then a turn of its own returns second, as when an agent
+// takes in what the subagent did. That turn comes whether or not the call's
+// input is closed by then: the call exits only after it.
+func ReturnsThenAgain(first, second string, done <-chan struct{}) Outcome {
+	return Outcome{step{kind: returnStep, arg: first, later: second, done: done}}
 }
 
 // Exits makes the call exit without ending its turn, as an agent that crashes
@@ -364,7 +365,7 @@ func (c *call) take(s step) error {
 		c.turn.result = json.RawMessage(s.arg)
 		if s.later != "" {
 			c.later = s.later
-			c.startSubagent()
+			c.startSubagent(s.done)
 		}
 	case answerStep:
 		c.turn.result, _ = json.Marshal(map[string]string{"answer": s.arg})
@@ -378,20 +379,21 @@ func (c *call) take(s step) error {
 	return nil
 }
 
-// workTime is how long a background subagent works: long enough, as a rule, for
-// a test to close the call's input first. A slower test still reads the same
-// events.
-const workTime = 500 * time.Millisecond
-
-// startSubagent starts a background subagent, which runs no command, so it
-// needs no group, and is done after workTime.
-func (c *call) startSubagent() {
+// startSubagent starts a background subagent, which works until done is closed.
+// It runs no command, so it needs no group.
+func (c *call) startSubagent(done <-chan struct{}) {
 	const work = "look into it"
 	id := c.toolCall("subagent", work)
 	c.background[id] = work
 	c.write(agent.ToolDone{ID: id, Output: "started in the background"})
 	c.write(agent.Background{Running: c.running()})
-	time.AfterFunc(workTime, func() { c.tell(ended{id: id}) })
+	go func() {
+		select {
+		case <-done:
+			c.tell(ended{id: id})
+		case <-c.exited:
+		}
+	}()
 }
 
 // toolCall writes a tool call, and returns its ID.
