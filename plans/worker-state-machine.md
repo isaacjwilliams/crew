@@ -691,6 +691,7 @@ type (
 		Title       string `json:"title"`
 		Flipped     bool   `json:"flipped,omitempty"` // an earlier review settled it as not a defect and this one holds it at must or should fix; crew works it out from the earlier reviews' records
 		PreExisting bool   `json:"pre_existing,omitempty"`
+		Repeats     string `json:"repeats,omitempty"` // the earlier finding its reviewer marked it a repeat of, as "<review>.<finding>"
 	}
 	// ReviewAddressed is what AddressingReview returns: the author's verdict and
 	// the outcome of each finding.
