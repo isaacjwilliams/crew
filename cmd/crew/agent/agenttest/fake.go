@@ -64,6 +64,23 @@ func Returns(result string) Outcome { return Outcome{step{kind: returnStep, arg:
 // agent.ErrCannotResume: a resume of a session the Fake doesn't have is.
 func EndsWith(err error) Outcome { return Outcome{step{kind: endStep, err: err}} }
 
+// GivesUp ends the turn with no result, and reason as the agent's last words.
+func GivesUp(reason string) Outcome {
+	return Outcome{step{kind: endStep, arg: reason, err: agent.ErrNoResult}}
+}
+
+// ReturnsThenAgain returns first while a background subagent works. When it's
+// done, a turn of its own returns second, as when an agent takes in what the
+// subagent did. That turn comes whether or not the call's input is closed by
+// then: the call exits only after it.
+func ReturnsThenAgain(first, second string) Outcome {
+	return Outcome{step{kind: returnStep, arg: first, later: second}}
+}
+
+// workTime is how long that subagent works: long enough for a test to read the
+// first return, or close the call's input, while it does.
+const workTime = 500 * time.Millisecond
+
 // Exits makes the call exit without ending its turn, as an agent that crashes
 // would.
 func Exits() Outcome { return Outcome{step{kind: exitStep}} }
@@ -152,9 +169,10 @@ type call struct {
 	inbox      []message         // messages sent, not yet taken in
 	lastInput  bool              // whether inbox holds the last of the input
 	foreground string            // the ID of the command the turn waits for, or ""
-	background map[string]string // the commands running in the background, by ID
+	background map[string]string // the commands and subagents running in the background, by ID
 	pids       map[string]int    // each command's pid, once it has started
 	abandoned  map[string]bool   // commands to kill once they've started
+	later      string            // what the turn after the background work is to return, or ""
 	tools      int               // how many tool calls the call has made
 	body       io.WriteCloser    // the input of the process that runs commands in the group, once it has started
 	writeErr   error             // the first write to the output that failed
@@ -257,6 +275,11 @@ func (c *call) act() error {
 			c.begin(c.takeIn(), 0)
 			continue
 		}
+		if c.turn == nil && len(c.background) == 0 && c.later != "" {
+			c.begin([]step{{kind: returnStep, arg: c.later}}, 0)
+			c.later = ""
+			continue
+		}
 		if c.turn == nil && c.lastInput && len(c.background) == 0 {
 			return c.endBody()
 		}
@@ -343,16 +366,31 @@ func (c *call) take(s step) error {
 		c.update(func(ss *session) { ss.remembered = s.arg })
 	case returnStep:
 		c.turn.result = json.RawMessage(s.arg)
+		if s.later != "" {
+			c.later = s.later
+			c.startSubagent()
+		}
 	case answerStep:
 		c.turn.result, _ = json.Marshal(map[string]string{"answer": s.arg})
 	case returnRememberedStep:
 		c.update(func(ss *session) { c.turn.result, _ = json.Marshal(map[string]string{"answer": ss.remembered}) })
 	case endStep:
-		c.turn.steps, c.turn.err = nil, s.err
+		c.turn.steps, c.turn.err, c.turn.said = nil, s.err, s.arg
 	case exitStep:
 		return errors.New("the agent exited in the middle of its turn")
 	}
 	return nil
+}
+
+// startSubagent starts a background subagent, which runs no command, so it
+// needs no group, and is done after workTime.
+func (c *call) startSubagent() {
+	const work = "look into it"
+	id := c.toolCall("subagent", work)
+	c.background[id] = work
+	c.write(agent.ToolDone{ID: id, Output: "started in the background"})
+	c.write(agent.Background{Running: c.running()})
+	time.AfterFunc(workTime, func() { c.tell(ended{id: id}) })
 }
 
 // toolCall writes a tool call, and returns its ID.
@@ -394,7 +432,7 @@ func (c *call) stopForeground() {
 	c.foreground = ""
 }
 
-// running lists the commands running in the background.
+// running lists what runs in the background.
 func (c *call) running() []string {
 	return slices.Sorted(maps.Values(c.background))
 }

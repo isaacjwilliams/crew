@@ -14,7 +14,10 @@ import (
 type step struct {
 	kind kind
 	arg  string
-	err  error // the error an endStep ends the turn with
+	err  error // the error an endStep ends the turn with; its arg is the agent's last words
+	// later, if not "", makes a returnStep start a background subagent whose
+	// end starts a turn that returns it. Only an Outcome sets it.
+	later string
 }
 
 type kind int
