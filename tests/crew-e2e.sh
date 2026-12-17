@@ -3223,7 +3223,7 @@ check "an argument that matches more than one of its kind lists them, shows none
 check "show refuses a type word without its argument, and --project where it doesn't belong" \
   '! crew show task 2>/dev/null && ! crew show file 2>/dev/null && ! crew show memory x 2>/dev/null && ! crew show proposal "$SP" --project "$PJ" 2>/dev/null'
 # crew show file: the free-form files crew and its agents write, by a part of their name.
-NEWS=$L/news/$(date +%F).log; PR2=$L/projects/$P2
+NEWS=$L/news/$(date +%F).log
 mkdir -p "$L/reports/batch" "$L/logs"
 for f in "$L/reports/standup.md" "$L/reports/plan.md" "$L/reports/sprint-a.md" "$L/reports/batch/inner.md" "$L/logs/hook-output.log" \
   "$L/logs/plan-b.log" "$L/logs/sprint-b.log"; do
@@ -3232,6 +3232,7 @@ done
 check "show file finds a file in the home's reports/ and logs/" \
   'shows "$L/reports/standup.md" file standup && shows "$L/logs/hook-output.log" file hook-out'
 check "show file finds the day's news log, not the proposal of the same date" '[[ -f $NEWS ]] && shows "$NEWS" file "$(date +%F)" && shows "$NEWS" file "$(date +%F).log"'
+check "show file refuses --project: it has no per-project files" '! crew show file standup --project "$PJ" 2>/dev/null'
 check "show file leaves out files in subdirectories" '! crew show file inner 2>/dev/null'
 check "a file's full name, with or without its extension, wins over a part of another's" 'shows "$L/reports/plan.md" file plan && shows "$L/reports/plan.md" file plan.md && shows "$L/logs/plan-b.log" file plan-b'
 out=$(crew show file sprint 2>&1 >/dev/null); st=$?

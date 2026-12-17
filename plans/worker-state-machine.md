@@ -309,7 +309,7 @@ A driver runs only while its task has a move to make, so an idle crew runs no pr
 
 ### Why `claude -p`, not `--bg`
 
-`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for the gardener and the review eval. `-p` was chosen for those benefits ([decided](#whats-decided-and-whats-a-sketch)).
+`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for the gardener. `-p` was chosen for those benefits ([decided](#whats-decided-and-whats-a-sketch)).
 
 ### What `-p` costs the user
 
