@@ -65,9 +65,8 @@ type recordedFinding struct {
 
 // judged is the finding with what followed it: its outcome, and whether the
 // user decided it. When the outcome has the author's verdict, the author's
-// severity and the labels it kept stand in place of the reviewer's. So what
-// crew reads here is the severity and labels in force, and only the record's
-// own Finding has the reviewer's.
+// severity and the labels it kept replace the reviewer's, so code that reads a
+// finding from here needs no rule of its own for whose to take.
 func (f recordedFinding) judged() Finding {
 	finding := *f.Finding()
 	finding.ID, finding.ReviewerSeverity, finding.Decided = f.ID, finding.Severity, f.decided != nil
@@ -243,9 +242,8 @@ type Finding struct {
 	// stands.
 	Repeats string `json:"repeats,omitempty"`
 
-	// ReviewerSeverity is the severity its own record gives, which Severity
-	// differs from when the author judged it otherwise. recordedFinding.judged
-	// sets it.
+	// ReviewerSeverity is the severity the review agreed on, even when Severity
+	// is the author's. recordedFinding.judged sets it.
 	ReviewerSeverity Severity `json:"-"`
 	// Outcome is what the worker did about it. Until it's recorded, its Kind
 	// is OutcomeOpen.

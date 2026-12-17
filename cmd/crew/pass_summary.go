@@ -301,9 +301,8 @@ func (o FindingOutcome) fixedIn() string {
 	return strings.TrimSuffix(sha, ";")
 }
 
-// whyLeft is why the finding was left for the user, in a few words. One the
-// author disputes or can't settle says so, even when the reviews disagreed
-// about it too.
+// whyLeft is why the finding was left for the user, in a few words. What the
+// author made of it comes before whether the reviews disagreed about it.
 func (f Finding) whyLeft() string {
 	words := f.Outcome.words()
 	switch {
