@@ -16,6 +16,7 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // A recording is one recorded call, as record wrote it: what crew sent it,
@@ -415,6 +416,43 @@ func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
 			}
 		}
 		t.Errorf("no end of the tool call %s", want.ID)
+	})
+}
+
+// Claude Code takes a worker step's schema, which writes the objects in an
+// array out in place, and holds a return to it inside each item: an item's
+// field of the wrong type is refused, and the turn returns once it's right.
+func TestAWorkerSchemaIsHeldInsideEachItem(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/worker-schema", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + `Return a result with two evidence items, for criteria 1 and 2. Each has the commit "abc123", held and ran true, and shows "ok". ` +
+			`The first time you return it, give the second item's criterion as the string "2", to see whether it's refused. ` +
+			`Once it's refused, return it again with the criterion as the number 2.`,
+		schema: string(worker.Schema[worker.Gathered]()),
+	}}})[0]
+	// Its first try gave the second item's criterion as a string: the tool's
+	// end is failed, with the schema's complaint, which names the item.
+	t.Run("refuses an item's field of the wrong type", func(t *testing.T) {
+		want := agent.ToolDone{ID: "toolu_011iaoyGXdnNX7riFMioSnLU", Output: "Output does not match required schema: /result/evidence/1/criterion: must be integer", Failed: true}
+		for _, e := range r.events(t) {
+			if done, ok := e.(agent.ToolDone); ok && done.ID == want.ID {
+				if done != want {
+					t.Errorf("got %+v, want %+v", done, want)
+				}
+				return
+			}
+		}
+		t.Errorf("no end of the tool call %s", want.ID)
+	})
+	t.Run("returns the result once each item is right", func(t *testing.T) {
+		item := func(n int) worker.Evidence {
+			return worker.Evidence{Criterion: n, Commit: "abc123", Held: true, Ran: true, Shows: "ok"}
+		}
+		want := worker.Return[worker.Gathered]{Result: &worker.Gathered{Evidence: []worker.Evidence{item(1), item(2)}}}
+		var got worker.Return[worker.Gathered]
+		ret := r.last(t)
+		if err := json.Unmarshal(ret.Result, &got); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("got %+v (%s), want %+v", ret, ret.Result, want)
+		}
 	})
 }
 
