@@ -89,6 +89,29 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				return e
 			})}),
 		},
+		"a call with no schema returns its answer as its message, with no result and no error": {
+			"no result": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if e, ok := e.(agent.TurnEnded); ok {
+					e.Return.Result = []byte(`"otter"`)
+					return e
+				}
+				return e
+			})}),
+			"no error": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if e, ok := e.(agent.TurnEnded); ok && e.Return.Err == nil && e.Return.Result == nil {
+					e.Return.Err = agent.ErrNoResult
+					return e
+				}
+				return e
+			})}),
+			"its answer": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if e, ok := e.(agent.TurnEnded); ok {
+					e.Return.Message = ""
+					return e
+				}
+				return e
+			})}),
+		},
 		"a resumed call carries on its session": {
 			"the session": breaking(broken{start: func(spec agent.Spec) agent.Spec {
 				if spec.Resume {
@@ -146,13 +169,13 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 			}}),
 		},
 		"reading a running call's output in pieces gives the same events as reading it whole": {
-			"in pieces": breaking(broken{read: func(f *agenttest.Fake, output string, _ int64) ([]agent.Event, int64, error) {
-				return f.Read(output, 0)
+			"in pieces": breaking(broken{read: func(f *agenttest.Fake, spec agent.Spec, _ int64) ([]agent.Event, int64, error) {
+				return f.Read(spec, 0)
 			}}),
 		},
 		"a call's events can be read before its turn ends": {
-			"before its turn ends": breaking(broken{read: func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
-				events, next, err := f.Read(output, offset)
+			"before its turn ends": breaking(broken{read: func(f *agenttest.Fake, spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+				events, next, err := f.Read(spec, offset)
 				for _, e := range events {
 					if _, ok := e.(agent.TurnEnded); ok {
 						return events, next, err
@@ -169,15 +192,15 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				spec.Resume = false // a session of that ID, started fresh
 				return spec
 			}}),
-			"nothing else": breaking(broken{read: func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
-				events, next, err := f.Read(output, offset)
+			"nothing else": breaking(broken{read: func(f *agenttest.Fake, spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+				events, next, err := f.Read(spec, offset)
 				if len(events) > 0 {
 					events = append([]agent.Event{agent.Said{Text: "Resuming."}}, events...)
 				}
 				return events, next, err
 			}}),
-			"its only turn": breaking(broken{read: func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
-				events, next, err := f.Read(output, offset)
+			"its only turn": breaking(broken{read: func(f *agenttest.Fake, spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+				events, next, err := f.Read(spec, offset)
 				for _, e := range events {
 					if _, ok := e.(agent.TurnEnded); ok {
 						events = append(events, e) // a second turn, after the refused one
@@ -239,7 +262,7 @@ type broken struct {
 	*agenttest.Fake
 	start func(agent.Spec) agent.Spec
 	call  func(agent.Call, agent.Spec) agent.Call
-	read  func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error)
+	read  func(f *agenttest.Fake, spec agent.Spec, offset int64) ([]agent.Event, int64, error)
 }
 
 func (b *broken) Start(spec agent.Spec) (agent.Call, error) {
@@ -253,18 +276,18 @@ func (b *broken) Start(spec agent.Spec) (agent.Call, error) {
 	return c, err
 }
 
-func (b *broken) Read(output string, offset int64) ([]agent.Event, int64, error) {
+func (b *broken) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
 	if b.read != nil {
-		return b.read(b.Fake, output, offset)
+		return b.read(b.Fake, spec, offset)
 	}
-	return b.Fake.Read(output, offset)
+	return b.Fake.Read(spec, offset)
 }
 
 // eachEvent reads as the fake does, then changes each event, or drops it when
 // change returns nil.
-func eachEvent(change func(agent.Event) agent.Event) func(*agenttest.Fake, string, int64) ([]agent.Event, int64, error) {
-	return func(f *agenttest.Fake, output string, offset int64) ([]agent.Event, int64, error) {
-		events, next, err := f.Read(output, offset)
+func eachEvent(change func(agent.Event) agent.Event) func(*agenttest.Fake, agent.Spec, int64) ([]agent.Event, int64, error) {
+	return func(f *agenttest.Fake, spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+		events, next, err := f.Read(spec, offset)
 		var changed []agent.Event
 		for _, e := range events {
 			if e = change(e); e != nil {
@@ -306,11 +329,11 @@ func (f *forgetful) Start(spec agent.Spec) (agent.Call, error) {
 	return f.Fake.Start(spec)
 }
 
-func (f *forgetful) Read(output string, offset int64) ([]agent.Event, int64, error) {
+func (f *forgetful) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.started[output] {
+	if !f.started[spec.Output] {
 		return nil, offset, nil
 	}
-	return f.Fake.Read(output, offset)
+	return f.Fake.Read(spec, offset)
 }

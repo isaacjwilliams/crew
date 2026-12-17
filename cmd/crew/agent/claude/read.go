@@ -9,22 +9,22 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
-// Read decodes a call's output from offset on into crew's events. Each line
-// stands on its own, so it reads the same whoever started the call, and
-// wherever a read starts.
-func (a *Agent) Read(output string, offset int64) ([]agent.Event, int64, error) {
-	lines, next, err := ReadLines(output, offset)
+// Read decodes the output of the call spec started, from offset on, into
+// crew's events. Each line stands on its own, read with spec, so it reads the
+// same whoever started the call, and wherever a read starts.
+func (a *Agent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+	lines, next, err := ReadLines(spec.Output, offset)
 	var events []agent.Event
 	for _, l := range lines {
-		events = append(events, l.events()...)
+		events = append(events, l.events(spec)...)
 	}
 	return events, next, err
 }
 
-// events is what l tells crew of the call. Most lines tell it nothing: the
-// echo of a message crew sent, say, whose command_lifecycle "started" line
-// gives its Taken.
-func (l Line) events() []agent.Event {
+// events is what l tells crew of the call spec started. Most lines tell it
+// nothing: the echo of a message crew sent, say, whose command_lifecycle
+// "started" line gives its Taken.
+func (l Line) events(spec agent.Spec) []agent.Event {
 	switch {
 	case l.Type == "assistant":
 		return l.said()
@@ -39,7 +39,7 @@ func (l Line) events() []agent.Event {
 		}
 		return []agent.Event{agent.Background{Running: running}}
 	case l.EndsTurn():
-		return []agent.Event{agent.TurnEnded{Return: l.returned()}}
+		return []agent.Event{agent.TurnEnded{Return: l.returned(spec)}}
 	}
 	return nil
 }
@@ -113,19 +113,25 @@ func (l Line) hasResult() bool {
 	return len(l.StructuredOutput) > 0 && !bytes.Equal(l.StructuredOutput, []byte("null"))
 }
 
-// returned is what a result line says the turn gave back.
-func (l Line) returned() agent.Return {
+// returned is what a result line says the turn of the call spec started gave
+// back.
+func (l Line) returned(spec agent.Spec) agent.Return {
 	r := agent.Return{Session: l.SessionID, Turns: l.NumTurns, Usage: l.usage()}
 	switch {
 	case l.TerminalReason == "aborted_tools" || l.TerminalReason == "aborted_streaming":
 		r.Err = agent.ErrInterrupted
 	case l.hasResult():
+		// The result text holds only the result again, as JSON: the agent's
+		// last words aren't on the line.
 		r.Result = l.StructuredOutput
 	case l.TerminalReason == "completed":
-		// The turn ended of its own accord with no result, so it couldn't
-		// meet the schema, though the line's subtype says success. Its result
-		// text is the agent's reason.
-		r.Err = agent.ErrNoResult
+		// The turn ended of its own accord with no result, and its result
+		// text is the agent's last words. With a schema, that means it
+		// couldn't meet it, though the line's subtype says success.
+		r.Message = l.Result
+		if len(spec.Schema) > 0 {
+			r.Err = agent.ErrNoResult
+		}
 	case l.cannotResume():
 		r.Err = agent.ErrCannotResume
 	default:

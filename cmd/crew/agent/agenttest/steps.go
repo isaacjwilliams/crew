@@ -83,9 +83,6 @@ func MeetsSchema(schema []byte, result json.RawMessage) error {
 	if result == nil || json.Unmarshal(result, &v) != nil {
 		return agent.ErrNoResult
 	}
-	if len(schema) == 0 {
-		return nil
-	}
 	if err := json.Unmarshal(schema, &s); err != nil {
 		return agent.Failed{Why: "the schema isn't JSON: " + err.Error()}
 	}

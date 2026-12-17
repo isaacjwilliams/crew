@@ -43,7 +43,7 @@ func TestACallReportsNoCommandBeforeItsGroupHoldsIt(t *testing.T) {
 	if err := call.Wait(); err == nil {
 		t.Error("Wait returned no error for a call that couldn't run its command")
 	}
-	if showsACommand(t, f, spec.Output) {
+	if showsACommand(t, f, spec) {
 		t.Error("the call reported a command its group never ran")
 	}
 }

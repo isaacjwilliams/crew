@@ -55,22 +55,26 @@ func Fingerprint(args []string, files ...string) string {
 // crew starts sessions through the interface, it calls the function Cold.
 func (a *Agent) Cold(idle time.Duration, contextTokens int) bool { return Cold(idle, contextTokens) }
 
-// Fingerprint changes when what a call of role loads changes: the flags every
-// call starts with, which carry its settings, and the profiles of role and of
-// each subagent. A call's model and effort are its spec's, not the agent's, so
-// they stay out: crew compares them on their own. Until crew starts sessions
-// through the interface, it hashes what they load with the function
-// Fingerprint, choosing the files itself.
+// Fingerprint changes when what a call of role loads changes: its options,
+// which carry its settings, the profile they name and each subagent's.
+// The model and effort stay out, the role's model included: each call names
+// its own, a resumed one too, and crew compares a task's on its own. Until
+// crew starts sessions through the interface, it hashes what they load with
+// the function Fingerprint, choosing the files itself.
+//
+// A role with no options fingerprints as a call with no role: Start refuses
+// its calls, so nothing resumes on its fingerprint.
 func (a *Agent) Fingerprint(role agent.Role) string {
+	options := a.config.Roles[role]
 	var args, files []string
-	if role != "" {
-		args = []string{"--agent", string(role)}
-		files = []string{a.profile(string(role))}
+	if options.Profile != "" {
+		args = []string{"--agent", options.Profile}
+		files = []string{a.profile(options.Profile)}
 	}
 	for _, s := range a.config.Subagents {
 		files = append(files, a.profile(s))
 	}
-	return Fingerprint(append(args, a.config.Flags...), files...)
+	return Fingerprint(append(args, options.flags()...), files...)
 }
 
 // profile is the file Claude Code loads the agent profile name from.
