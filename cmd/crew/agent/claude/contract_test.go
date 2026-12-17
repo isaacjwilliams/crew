@@ -397,6 +397,27 @@ func (a reader) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error
 	return events, next, err
 }
 
+// Recording a check writes what it sent each of its calls, so the new
+// recording is current. A check that fails writes nothing.
+func TestRecordingAContractCheckWritesWhatItSent(t *testing.T) {
+	cc := contractCaseFor(t, "A2")
+	recorded := cc.dir
+	cc.dir = filepath.Join(t.TempDir(), "c")
+	err := cc.record(replayer{output: recorded + "/1.output", exit: 1}.run)
+	if err == nil || !strings.HasPrefix(err.Error(), "the check failed: ") {
+		t.Errorf("got %v, want the check to fail", err)
+	}
+	if _, err := os.Stat(cc.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s was written: %v", cc.dir, err)
+	}
+	if err := cc.record(replayer{output: recorded + "/1.output"}.run); err != nil {
+		t.Fatal(err)
+	}
+	if why := cc.stale(t); why != "" {
+		t.Errorf("the recording %s", why)
+	}
+}
+
 // Claude Code's implementation keeps each promise of the Contract that a
 // replay can show.
 func TestClaudeKeepsTheContract(t *testing.T) {
