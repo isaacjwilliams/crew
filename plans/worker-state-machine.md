@@ -431,7 +431,7 @@ type Spec struct {
 	Model          string        // the task's model, Light, or "" for the agent's default
 	Effort         string        // "" for the agent's default
 	Dirs           []string      // other directories it may use besides Group.Dir, where it works: crew's home
-	BackgroundWait time.Duration // how long it waits, idle, for background work after its turn: 0, a step's, waits as long as the work takes
+	BackgroundWait time.Duration // how long it waits, idle, for background work after its turn: 0, as for every step, waits as long as the work takes
 	Output         string        // the file its output goes to: the run file
 	Group          proc.Group
 }

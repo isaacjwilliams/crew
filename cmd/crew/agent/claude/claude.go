@@ -201,16 +201,18 @@ func (a *Agent) args(spec agent.Spec, options Options) []string {
 	return append(args, options.flags()...)
 }
 
-// commandLimit is the most time a call may give one command: half a workday.
-// A command given no time keeps Claude Code's default. The call itself has no
-// limit, so a longer job is several commands, one after another.
-const commandLimit = 4 * time.Hour
+// maxCommandTimeout is the most time the agent may ask for as one command's
+// timeout (BASH_MAX_TIMEOUT_MS): half a workday. A command given none
+// keeps Claude Code's default. The call itself has no limit, so a longer job
+// is several commands, one after another.
+const maxCommandTimeout = 4 * time.Hour
 
 // env is the call's environment: base, without CLAUDECODE, which a Claude Code
 // session sets for what it runs and which keeps claude from starting inside
 // one, and with the call's limits: how long it waits, idle, for background
-// work once a turn has ended (0, without a limit, when spec has no
-// BackgroundWait), and the most time it may give one command.
+// work once a turn has ended, and the most time it may give one command. A
+// spec with no BackgroundWait still sets the wait, to 0, which Claude Code
+// takes as no limit: left unset, its default of 10 minutes would hold.
 func env(base []string, spec agent.Spec) []string {
 	var env []string
 	for _, e := range base {
@@ -220,7 +222,7 @@ func env(base []string, spec agent.Spec) []string {
 	}
 	return append(env,
 		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="+milliseconds(spec.BackgroundWait),
-		"BASH_MAX_TIMEOUT_MS="+milliseconds(commandLimit))
+		"BASH_MAX_TIMEOUT_MS="+milliseconds(maxCommandTimeout))
 }
 
 func milliseconds(d time.Duration) string { return strconv.FormatInt(d.Milliseconds(), 10) }
