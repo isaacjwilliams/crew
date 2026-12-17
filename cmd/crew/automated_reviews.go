@@ -79,10 +79,10 @@ func (f recordedFinding) judged() Finding {
 		return finding
 	}
 	finding.Severity, finding.Flipped, finding.PreExisting = o.Severity, o.Flipped, o.PreExisting
-	finding.Split = false // the author's verdict settles a split
 	if !o.Repeat {
-		finding.Repeats = ""
+		finding.Repeats = "" // the author says it isn't a repeat of that one
 	}
+	finding.Split = false // the author's verdict settles what the reviewers split on
 	return finding
 }
 
@@ -243,7 +243,8 @@ type Finding struct {
 	Repeats string `json:"repeats,omitempty"`
 
 	// ReviewerSeverity is the severity the review agreed on, even when Severity
-	// is the author's. recordedFinding.judged sets it.
+	// is the author's. recordedFinding.judged sets it: it's empty on a record's
+	// own Finding, whose Severity is the reviewer's.
 	ReviewerSeverity Severity `json:"-"`
 	// Outcome is what the worker did about it. Until it's recorded, its Kind
 	// is OutcomeOpen.

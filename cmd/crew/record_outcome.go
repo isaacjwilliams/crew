@@ -15,11 +15,9 @@ import (
 // review; and whether a fix was to the PR's description, which no commit holds.
 // readOutcomeWords reads them once, when crew outcome records the words.
 //
-// Verdict is what the author makes of the finding, and Severity the one it then
-// holds it at; crew outcome gives neither. Flipped, PreExisting and Repeat are
-// the finding's labels that the author kept: each is a fact about the finding,
-// so any of them goes with any verdict. With a verdict, the severity and labels
-// stand in place of the finding's own (recordedFinding.judged).
+// It can also hold the author's own judgement of the finding, which replaces
+// the reviewer's wherever crew reads the finding (recordedFinding.judged). crew
+// outcome records none.
 type FindingOutcome struct {
 	Finding       string  `json:"finding"` // the finding record's ID
 	Kind          Outcome `json:"kind"`
@@ -27,11 +25,14 @@ type FindingOutcome struct {
 	InDescription bool    `json:"in_description,omitempty"`
 	Text          string  `json:"text"`
 
-	Verdict     Verdict  `json:"verdict,omitempty"`
-	Severity    Severity `json:"severity,omitempty"`
-	Flipped     bool     `json:"flipped,omitempty"`
-	PreExisting bool     `json:"pre_existing,omitempty"`
-	Repeat      bool     `json:"repeat,omitempty"`
+	// The author's verdict, and the severity it holds the finding at.
+	Verdict  Verdict  `json:"verdict,omitempty"`
+	Severity Severity `json:"severity,omitempty"`
+	// The finding's labels that the author kept. Any of them goes with any
+	// verdict.
+	Flipped     bool `json:"flipped,omitempty"`
+	PreExisting bool `json:"pre_existing,omitempty"`
+	Repeat      bool `json:"repeat,omitempty"`
 }
 
 func init() { registerPayload("outcome", &FindingOutcome{}) }

@@ -271,24 +271,24 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 func (f Finding) summaryLine(base string) (heading, line string) {
 	o := f.Outcome
 	withSeverity := fmt.Sprintf("[%s] %s", besideReviewers(string(f.Severity), string(f.ReviewerSeverity)), f.Title)
-	finding := f.Title
+	title := f.Title
 	if f.Severity != f.ReviewerSeverity {
-		finding = withSeverity
+		title = withSeverity
 	}
 	switch {
 	case o.Kind == OutcomeFixed:
 		return "Fixed", fmt.Sprintf("%s (%s)", withSeverity, o.fixedIn())
 	case o.Kind == OutcomeNotADefect:
-		return "Set aside", withWhy(finding, o.words())
+		return "Set aside", withWhy(title, o.words())
 	case o.Kind == OutcomeLeftForUser:
-		return "Left for you", withWhy(finding, f.whyLeft())
+		return "Left for you", withWhy(title, f.whyLeft())
 	}
 	// A proposal: "<file>: <why its fix is large>".
 	_, why, _ := strings.Cut(o.words(), ": ")
 	if f.PreExisting {
 		return "Already on " + base, withWhy(withSeverity, why)
 	}
-	return "Left for later", withWhy(finding, why)
+	return "Left for later", withWhy(title, why)
 }
 
 // fixedIn is what a fixed outcome was fixed in: the commit, or the PR

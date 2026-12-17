@@ -102,12 +102,12 @@ func reviewLines(reviews []recordedReview) []string {
 		out = append(out, fmt.Sprintf("- Review %d, %s: `%s..%s` (fork point `%s`), by %s",
 			r.Number, review.At.Local().Format(logTime), cut(r.From, 12), cut(r.Head, 12), cut(r.Fork, 12), who))
 		for _, f := range review.findings {
-			finding := f.judged()
+			finding, reviewers := f.judged(), f.Finding()
 			outcome := "no outcome yet"
 			if f.outcome != nil {
 				outcome = finding.Outcome.Text
 			}
-			severity := besideReviewers(finding.agreed(), f.Finding().agreed())
+			severity := besideReviewers(finding.agreed(), reviewers.agreed())
 			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, severity, finding.Title, outcome))
 			if f.decided != nil {
 				out = append(out, "    - the user decided: "+f.decided.UserDecided().Decision)
