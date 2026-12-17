@@ -13,8 +13,8 @@ import (
 // A step is one thing a turn does.
 type step struct {
 	kind kind
-	arg  string
-	err  error // the error an endStep ends the turn with; its arg is the agent's last words
+	arg  string // what the step says, runs or returns; an endStep's is the agent's last words
+	err  error  // the error an endStep ends the turn with
 	// later, if not "", makes a returnStep start a background subagent whose
 	// end starts a turn that returns it. Only an Outcome sets it.
 	later string

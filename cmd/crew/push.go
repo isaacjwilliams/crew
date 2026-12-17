@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -28,7 +29,7 @@ func (c *Crew) commit(msg string) {
 }
 
 // errHomeRepo is commitLedger's error, with the reason, when ownRepo refuses the
-// home.
+// home. commit has a warning of its own for it.
 var errHomeRepo = errors.New("crew can't use the home as a git repo of its own")
 
 // commitLedger commits the ledger, and nothing else in the home, then starts a
@@ -48,19 +49,20 @@ func (c *Crew) commitLedger(msg string) error {
 	if len(paths) == 0 {
 		return nil
 	}
-	run := func(args ...string) error {
-		if out, err := gitCombined(c.Home, append(args, paths...)...); err != nil {
-			return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	gitOnLedger := func(command string, options ...string) error {
+		args := slices.Concat([]string{command}, options, []string{"--"}, paths)
+		if out, err := gitCombined(c.Home, args...); err != nil {
+			return fmt.Errorf("git %s: %w: %s", command, err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}
-	if err := run("add", "-A", "--"); err != nil {
+	if err := gitOnLedger("add", "-A"); err != nil {
 		return err
 	}
-	if gitOK(c.Home, append([]string{"diff", "--cached", "--quiet", "--"}, paths...)...) {
-		return nil
+	if gitOnLedger("diff", "--cached", "--quiet") == nil {
+		return nil // nothing changed
 	}
-	if err := run("commit", "-qm", msg, "--"); err != nil {
+	if err := gitOnLedger("commit", "-qm", msg); err != nil {
 		return err
 	}
 	c.pushSoon()

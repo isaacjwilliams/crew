@@ -378,8 +378,9 @@ func (c *call) take(s step) error {
 	return nil
 }
 
-// workTime is how long a background subagent works: long enough for a test to
-// read the first return, or close the call's input, while it does.
+// workTime is how long a background subagent works: long enough, as a rule, for
+// a test to close the call's input first. A slower test still reads the same
+// events.
 const workTime = 500 * time.Millisecond
 
 // startSubagent starts a background subagent, which runs no command, so it
