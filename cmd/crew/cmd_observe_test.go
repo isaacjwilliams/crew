@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,13 +43,27 @@ func TestObserveRunsTheObserverOnTheChange(t *testing.T) {
 	checkClaudesEnv(t, f.Crew, claude.PrintEnvs[0])
 }
 
-// crew observe prints the observer's report, below what claude wrote to
-// stderr.
+// crew observe prints the observer's report alone on stdout, and what claude
+// wrote to stderr on stderr.
 func TestObservePrintsTheObserversReport(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.fakes.claude.StreamSays = "Your sign-in ends soon.\n" + recordedSummary(t)
-	if got, want := crewPrints(t, f.Crew, "observe", t.TempDir()), "Your sign-in ends soon.\n"+summaryRecorded; got != want {
-		t.Errorf("observe printed %q, want %q", got, want)
+	stdout, stderr := os.Stdout, os.Stderr
+	t.Cleanup(func() { os.Stdout, os.Stderr = stdout, stderr })
+	dir := t.TempDir()
+	var outErr, errErr error
+	os.Stdout, outErr = os.Create(filepath.Join(dir, "stdout"))
+	os.Stderr, errErr = os.Create(filepath.Join(dir, "stderr"))
+	if err := errors.Join(outErr, errErr); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdObserve(f.Crew, []string{t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"stdout": summaryRecorded + "\n", "stderr": "Your sign-in ends soon.\n"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); string(got) != want || err != nil {
+			t.Errorf("observe's %s is %q, %v; want %q", name, got, err, want)
+		}
 	}
 }
 
