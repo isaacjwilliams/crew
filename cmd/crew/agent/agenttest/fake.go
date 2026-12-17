@@ -100,10 +100,10 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	}
 	c := &call{f: f, spec: spec, out: out, happenings: make(chan any), exited: make(chan struct{})}
 	switch {
-	case spec.Resume && !ok:
+	case spec.Resume && !ok: // a session it can't resume, as A13 has it
 		c.refuse(agent.TurnEnded{Return: agent.Return{Session: spec.Session, Err: agent.ErrCannotResume}}, nil)
 		return c, nil
-	case !spec.Resume && ok:
+	case !spec.Resume && ok: // a new session under an ID in use, as A15 has it
 		why := fmt.Sprintf("there's a session %s already", spec.Session)
 		c.refuse(agent.Diagnostic{Text: why}, errors.New(why))
 		return c, nil

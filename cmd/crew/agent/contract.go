@@ -451,7 +451,8 @@ func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) e
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	// It may also say why, as diagnostics: they're no work done.
+	// A resume that can't be made may say why in diagnostics (A15). They
+	// aren't work, so only other events count here.
 	if did := slices.DeleteFunc(slices.Clone(r.events), isDiagnostic); len(did) != 1 {
 		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", describe(did))
 	}
@@ -460,9 +461,11 @@ func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) e
 
 // Contract: agent/A15
 //
-// The first call's session is in use once it has run, so no agent can start a
-// new session under its ID, and the second call can only say why. How that
-// call then exits is no promise of this check's.
+// The check needs a call that has something to say about itself, whatever the
+// agent: a new session under the ID of one that has already run can't run, so
+// its call can only say why. Whether such a call exits with an error, as
+// Claude Code's does, is no promise of the Contract's yet, so the check reads
+// what it said and not how it exited.
 func checkDiagnostic(ctx context.Context, newAgent func() Agent, dir string) error {
 	a := newAgent()
 	first, err := begin(a, dir, "", answerSchema, answers("ok"))
