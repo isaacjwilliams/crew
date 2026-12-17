@@ -288,6 +288,28 @@ func TestReviewCountsTheAuthorsSeverity(t *testing.T) {
 	}
 }
 
+// Only a verdict changes a finding's labels: it keeps those the author kept,
+// and settles a split.
+func TestJudgedKeepsTheLabelsItsAuthorKept(t *testing.T) {
+	raised := Finding{Severity: SeverityMustFix, Split: true, Flipped: true, PreExisting: true, Repeats: "f0"}
+	for _, c := range []struct {
+		name    string
+		outcome FindingOutcome
+		want    Finding
+	}{
+		{"no verdict", FindingOutcome{}, raised},
+		{"every label kept", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityMustFix, Flipped: true, PreExisting: true, Repeat: true},
+			Finding{Flipped: true, PreExisting: true, Repeats: "f0"}},
+		{"none kept", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityMustFix}, Finding{}},
+	} {
+		got := recordedFinding{Record: Record{Payload: &raised}, outcome: &Record{Payload: &c.outcome}}.judged()
+		if got.Split != c.want.Split || got.Flipped != c.want.Flipped || got.PreExisting != c.want.PreExisting || got.Repeats != c.want.Repeats {
+			t.Errorf("%s: split %v, flipped %v, pre-existing %v, repeats %q; want %v, %v, %v, %q", c.name,
+				got.Split, got.Flipped, got.PreExisting, got.Repeats, c.want.Split, c.want.Flipped, c.want.PreExisting, c.want.Repeats)
+		}
+	}
+}
+
 // A fix to the PR's description leaves the review clean: the next review
 // couldn't read it before the hand-over writes it.
 func TestCleanAfterDescriptionFix(t *testing.T) {
