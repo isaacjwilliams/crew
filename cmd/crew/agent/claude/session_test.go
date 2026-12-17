@@ -77,7 +77,7 @@ func TestFingerprintKeepsItsAnswerAndChangesWithEachInput(t *testing.T) {
 // subagent's profile or the flags every call starts with (its settings, say)
 // change. A call's model and effort aren't the agent's to hash: they come in
 // each call's spec.
-func TestAnAgentsFingerprintChangesWithEachProfileAndItsFlags(t *testing.T) {
+func TestAnAgentsFingerprintChangesWithEachProfileAndItsRolesOptions(t *testing.T) {
 	for _, role := range []agent.Role{agent.Implementer, agent.Observer} {
 		profiles := t.TempDir()
 		write := func(name, text string) {
@@ -94,14 +94,17 @@ func TestAnAgentsFingerprintChangesWithEachProfileAndItsFlags(t *testing.T) {
 				subagents = append(subagents, name)
 			}
 		}
-		config := Config{Flags: []string{"--settings", `{"a":1}`}, Profiles: profiles, Subagents: subagents}
+		options := func(settings string) map[agent.Role]Options {
+			return map[agent.Role]Options{role: {Profile: string(role), Settings: settings}}
+		}
+		config := Config{Roles: options(`{"a":1}`), Profiles: profiles, Subagents: subagents}
 		type change struct {
 			what  string
 			apply func()
 		}
 		changes := []change{
 			{"its own profile", func() { write(string(role), "You are the "+string(role)+", and careful.") }},
-			{"its settings", func() { config.Flags = []string{"--settings", `{"a":2}`} }},
+			{"its settings", func() { config.Roles = options(`{"a":2}`) }},
 		}
 		for _, s := range subagents {
 			changes = append(changes, change{s + "'s profile", func() { write(s, "You are the "+s+", and thorough.") }})

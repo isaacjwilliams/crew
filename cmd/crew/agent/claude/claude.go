@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -25,9 +26,9 @@ type Config struct {
 	// Run starts claude, with no time limit: whoever starts a call that has
 	// one ends its group.
 	Run Runner
-	// Flags go on every call's command line, after the call's own: crew's
-	// settings and permission mode, say.
-	Flags []string
+	// Roles are the options each role's calls run with. A call with no role
+	// runs with none, and Start refuses a role that has none here.
+	Roles map[agent.Role]Options
 	// Profiles is the directory Claude Code loads agent profiles from, and
 	// Subagents names the ones in it that a call may run as subagents. A call
 	// loads its role's profile and every subagent's, so Fingerprint hashes
@@ -39,6 +40,57 @@ type Config struct {
 	// checks start asks for agent.Light, so a run of them on Haiku sets it
 	// to "haiku".
 	Light string
+}
+
+// Options are how Claude Code runs a role's calls: what they load, and what
+// they may do. Each field adds its flag to the call's command line, and its
+// zero value adds none.
+type Options struct {
+	Profile        string // the agent profile the call runs as (--agent): "" for none
+	Model          string // the model, when the call's spec names none (--model)
+	PermissionMode string // --permission-mode
+	Autocompact    string // the context size a session compacts at: auto or a token count like 400k (--autocompact)
+	DenyPrompts    bool   // refuse whatever would ask for permission (--permission-prompts none)
+	Settings       string // a settings file, or settings as JSON (--settings)
+	MaxTurns       int    // the most turns a call may take (--max-turns)
+	NoTools        bool   // no tools at all (--tools "")
+	NoMCP          bool   // no MCP tool (--disallowedTools "mcp__*"), and no server started (--strict-mcp-config)
+	SafeMode       bool   // none of the user's CLAUDE.md, plugins, hooks and the like (--safe-mode)
+	Unsaved        bool   // save no session (--no-session-persistence)
+}
+
+// flags are o's flags, but for the profile and the model, which a call's
+// spec has a say in.
+func (o Options) flags() []string {
+	var flags []string
+	if o.PermissionMode != "" {
+		flags = append(flags, "--permission-mode", o.PermissionMode)
+	}
+	if o.Autocompact != "" {
+		flags = append(flags, "--autocompact", o.Autocompact)
+	}
+	if o.DenyPrompts {
+		flags = append(flags, "--permission-prompts", "none")
+	}
+	if o.Settings != "" {
+		flags = append(flags, "--settings", o.Settings)
+	}
+	if o.MaxTurns > 0 {
+		flags = append(flags, "--max-turns", strconv.Itoa(o.MaxTurns))
+	}
+	if o.NoTools {
+		flags = append(flags, "--tools", "")
+	}
+	if o.NoMCP {
+		flags = append(flags, "--disallowedTools", "mcp__*", "--strict-mcp-config")
+	}
+	if o.SafeMode {
+		flags = append(flags, "--safe-mode")
+	}
+	if o.Unsaved {
+		flags = append(flags, "--no-session-persistence")
+	}
+	return flags
 }
 
 // A Runner starts cmd, which g.Command made, and returns at once: with a pipe
@@ -90,7 +142,11 @@ type (
 // time the prompt is written. The call is started all the same: the output
 // says what it refused, as for a refusal that comes after the prompt.
 func (a *Agent) Start(spec agent.Spec) (agent.Call, error) {
-	cmd := spec.Group.Command("claude", a.args(spec)...)
+	options, ok := a.config.Roles[spec.Role]
+	if !ok && spec.Role != "" {
+		return nil, fmt.Errorf("claude has no options for the role %s", spec.Role)
+	}
+	cmd := spec.Group.Command("claude", a.args(spec, options)...)
 	cmd.Env = env(cmd.Env, spec)
 	output, err := os.Create(spec.Output)
 	if err != nil {
@@ -112,19 +168,23 @@ func (a *Agent) Start(spec agent.Spec) (agent.Call, error) {
 	return c, nil
 }
 
-// args is claude's command line for spec, after the command's name.
-func (a *Agent) args(spec agent.Spec) []string {
+// args is claude's command line for spec, run with options, after the
+// command's name.
+func (a *Agent) args(spec agent.Spec, options Options) []string {
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-		"--replay-user-messages", "--forward-subagent-text", "--json-schema", string(spec.Schema)}
+		"--replay-user-messages", "--forward-subagent-text"}
+	if len(spec.Schema) > 0 {
+		args = append(args, "--json-schema", string(spec.Schema))
+	}
 	if spec.Resume {
 		args = append(args, "--resume", spec.Session)
 	} else {
 		args = append(args, "--session-id", spec.Session)
 	}
-	if spec.Role != "" {
-		args = append(args, "--agent", string(spec.Role))
+	if options.Profile != "" {
+		args = append(args, "--agent", options.Profile)
 	}
-	model := spec.Model
+	model := cmp.Or(spec.Model, options.Model)
 	if model == agent.Light {
 		model = cmp.Or(a.config.Light, lightModel)
 	}
@@ -137,7 +197,7 @@ func (a *Agent) args(spec agent.Spec) []string {
 	if len(spec.Dirs) > 0 {
 		args = append(append(args, "--add-dir"), spec.Dirs...) // variadic, so never just before a lone value
 	}
-	return append(args, a.config.Flags...)
+	return append(args, options.flags()...)
 }
 
 // env is the call's environment: base, without CLAUDECODE, which a Claude Code

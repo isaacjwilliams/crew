@@ -1,0 +1,1 @@
+{"type":"user","message":{"role":"user","content":"In at most eight words, say what this shell command does, as a plain phrase with no full stop, such as \"runs the Rails test suite\" or \"writes the release notes to a file\". Answer with the phrase alone, on one line.\n\n\u003ccommand\u003e\ngo test ./...\n\u003c/command\u003e\n"}}

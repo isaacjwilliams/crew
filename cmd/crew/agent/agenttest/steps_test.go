@@ -31,7 +31,6 @@ func TestMeetsSchema(t *testing.T) {
 		{"a property it doesn't name", object, `{"n":2,"extra":true}`, agent.ErrNoResult},
 		{"a property of another type", object, `{"n":2,"tags":"a"}`, agent.ErrNoResult},
 		{"one of the types it lists", `{"type":["string","null"]}`, `null`, nil},
-		{"no schema", ``, `{"anything":1}`, nil},
 		{"a keyword the fake can't check", `{"pattern":"^a"}`, `"a"`, agent.Failed{Why: `the fake agent can't check a schema's "pattern"`}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
