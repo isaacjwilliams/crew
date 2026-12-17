@@ -297,7 +297,7 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, limit t
 			switch {
 			case cut:
 			case len(steps) > 0 && steps[0].when.shows(l) && steps[0].cut:
-				cut, steps = true, nil
+				cut, closed, steps = true, true, nil
 				if err := c.CloseInput(); err != nil {
 					return err
 				}
