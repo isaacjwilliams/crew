@@ -14,12 +14,24 @@ import (
 // start with; for a repeat of one an earlier review left for the user, that
 // review; and whether a fix was to the PR's description, which no commit holds.
 // readOutcomeWords reads them once, when crew outcome records the words.
+//
+// Verdict is what the author makes of the finding, and Severity the one it then
+// holds it at; crew outcome gives neither. Flipped, PreExisting and Repeat are
+// the finding's labels that the author kept: each is a fact about the finding,
+// so any of them goes with any verdict. With a verdict, the severity and labels
+// stand in place of the finding's own (recordedFinding.judged).
 type FindingOutcome struct {
 	Finding       string  `json:"finding"` // the finding record's ID
 	Kind          Outcome `json:"kind"`
 	StillOpenFrom int     `json:"still_open_from,omitempty"`
 	InDescription bool    `json:"in_description,omitempty"`
 	Text          string  `json:"text"`
+
+	Verdict     Verdict  `json:"verdict,omitempty"`
+	Severity    Severity `json:"severity,omitempty"`
+	Flipped     bool     `json:"flipped,omitempty"`
+	PreExisting bool     `json:"pre_existing,omitempty"`
+	Repeat      bool     `json:"repeat,omitempty"`
 }
 
 func init() { registerPayload("outcome", &FindingOutcome{}) }
@@ -43,6 +55,45 @@ func (o *FindingOutcome) check() error {
 		return errors.New("only a finding left for the user is still open from an earlier review")
 	case o.InDescription && o.Kind != OutcomeFixed:
 		return errors.New("only a fixed finding is fixed in the PR description")
+	}
+	return o.checkVerdict()
+}
+
+// checkVerdict says what's wrong with the author's part of an outcome record:
+// it gives all of it or none, and the severity goes with the verdict.
+func (o *FindingOutcome) checkVerdict() error {
+	switch {
+	case (o.Verdict == "") != (o.Severity == ""):
+		return errors.New("an outcome record has both the author's verdict and its severity, or neither")
+	case o.Verdict == "" && (o.Flipped || o.PreExisting || o.Repeat):
+		return errors.New("an outcome record keeps its finding's labels only with a verdict")
+	case o.Verdict == "":
+		return nil
+	case !slices.Contains(verdicts, o.Verdict):
+		return fmt.Errorf("'%s' isn't a verdict crew knows: give one of %s", o.Verdict, orList(verdicts))
+	case !slices.Contains(severities, o.Severity):
+		return fmt.Errorf("'%s' isn't a severity crew knows: give one of %s", o.Severity, orList(severities))
+	case !slices.Contains(o.Verdict.severities(), o.Severity):
+		return fmt.Errorf("the verdict '%s' goes with the severity %s, not %s", o.Verdict, orList(o.Verdict.severities()), o.Severity)
+	}
+	return nil
+}
+
+// checkAmong says which label the author kept that its finding doesn't carry,
+// if any.
+func (o *FindingOutcome) checkAmong(byID map[string]Record) error {
+	f := byID[o.Finding].Finding() // readRecords has checked that it's there
+	for _, label := range []struct {
+		name          string
+		kept, carried bool
+	}{
+		{"flipped", o.Flipped, f.Flipped},
+		{"pre-existing", o.PreExisting, f.PreExisting},
+		{"repeat", o.Repeat, f.Repeats != ""},
+	} {
+		if label.kept && !label.carried {
+			return fmt.Errorf("it keeps the label %s, which its finding, %s, doesn't carry", label.name, o.Finding)
+		}
 	}
 	return nil
 }

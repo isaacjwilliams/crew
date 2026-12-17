@@ -247,9 +247,35 @@ const (
 
 var severities = []Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick, SeverityWithdrawn, SeverityDisputed, SeverityUncertain}
 
+// heldSeverities are those a finding can be held at.
+var heldSeverities = []Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick}
+
 // held: a reviewer holds the finding at the severity, so it can carry labels.
-func (s Severity) held() bool {
-	return slices.Contains([]Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick}, s)
+func (s Severity) held() bool { return slices.Contains(heldSeverities, s) }
+
+// A Verdict is what the author makes of a finding, having checked it against
+// the code.
+type Verdict string
+
+const (
+	VerdictAgree     Verdict = "agree"
+	VerdictDisagree  Verdict = "disagree"
+	VerdictUncertain Verdict = "uncertain"
+)
+
+var verdicts = []Verdict{VerdictAgree, VerdictDisagree, VerdictUncertain}
+
+// severities are those the author can give a finding with the verdict.
+func (v Verdict) severities() []Severity {
+	switch v {
+	case VerdictAgree:
+		return heldSeverities
+	case VerdictDisagree:
+		return []Severity{SeverityDisputed}
+	case VerdictUncertain:
+		return []Severity{SeverityUncertain}
+	}
+	return nil
 }
 
 // agreed is the finding's severity with its labels, as its Agreed severity
