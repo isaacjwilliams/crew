@@ -450,8 +450,9 @@ func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) e
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	if len(r.events) != 1 {
-		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", describe(r.events))
+	// It may also say why, as diagnostics: they're no work done.
+	if did := slices.DeleteFunc(slices.Clone(r.events), isDiagnostic); len(did) != 1 {
+		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", describe(did))
 	}
 	return nil
 }
@@ -624,6 +625,11 @@ func describe(events []Event) string {
 
 func isTurnEnded(e Event) bool {
 	_, ok := e.(TurnEnded)
+	return ok
+}
+
+func isDiagnostic(e Event) bool {
+	_, ok := e.(Diagnostic)
 	return ok
 }
 
