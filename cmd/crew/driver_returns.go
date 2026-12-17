@@ -92,8 +92,12 @@ func (read reading) take(ret agent.Return) (returned, error) {
 func (d driver) check(step worker.Caller, ret agent.Return, read reading) (returned, error) {
 	got, err := read.take(ret)
 	wt := d.task.Worktree()
-	_, spike := step.(worker.Trying)
-	return got, errors.Join(err, clean(wt), onOrigin(wt, spike, got.commits))
+	err = errors.Join(err, clean(wt))
+	// A spike's commits stay off origin, and its result names none.
+	if _, spike := step.(worker.Trying); spike {
+		return got, err
+	}
+	return got, errors.Join(err, onOrigin(wt, got.commits))
 }
 
 // clean checks that the worktree wt has no uncommitted changes.
@@ -109,20 +113,14 @@ func clean(wt string) error {
 }
 
 // onOrigin checks that origin has the worktree wt's commits, and each commit
-// in named. A spike's own commits are the exception: its branch stays off
-// origin, so only the commits it names must be there. Its error gives every
-// reason a check fails, and a check it can't make is one.
-func onOrigin(wt string, spike bool, named []worker.Commit) error {
+// in named. Its error gives every reason a check fails, and a check it can't
+// make is one.
+func onOrigin(wt string, named []worker.Commit) error {
 	full, errs := fullSHAs(named)
-	if spike && len(full) == 0 {
-		return errors.Join(errs...) // nothing to look for on origin
-	}
 	if err := refreshOrigin(wt); err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	if !spike {
-		errs = append(errs, pushed(wt))
-	}
+	errs = append(errs, pushed(wt))
 	for _, commit := range full {
 		errs = append(errs, originHas(wt, commit))
 	}
