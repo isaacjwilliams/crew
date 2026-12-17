@@ -549,22 +549,55 @@ func TestDriverLeavesAFileItDidntWrite(t *testing.T) {
 	a := watched(t, agenttest.Returns(foundOne))
 	a.during = func() {
 		failWrite(t, task.RecordsPath(), 1)
-		failing := rename
-		rename = func(old, new string) error {
-			if new == task.RecordsPath() {
-				rename = failing
-				if err := task.Log("a note meanwhile"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			return failing(old, new)
-		}
+		afterWrite(t, task.RecordsPath(), func() { addNote(t, task) })
 	}
 	if err := f.driveWith(task, a); err == nil || !strings.HasSuffix(err.Error(), "the write didn't land") {
 		t.Errorf("the driver says %v, want it to say the write didn't land, and no more", err)
 	}
 	if now, _ := os.ReadFile(task.Path); !strings.HasSuffix(string(now), " — a note meanwhile\n") {
 		t.Error("the note made while the driver wrote is gone")
+	}
+}
+
+// Someone may edit the task file the moment after the driver wrote to it. When
+// the move fails, the driver keeps their edit, and says it left the file as it
+// is.
+func TestDriverKeepsAnEditMadeJustAfterItWrote(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(asks)) // a question's move writes the task file, then the records
+	a.during = func() {
+		failWrite(t, task.RecordsPath(), 1)
+		afterWrite(t, task.Path, func() { addNote(t, task) })
+	}
+	err := f.driveWith(task, a)
+	if want := "\ncrew left " + task.Path + " as it is: someone changed it after crew wrote it"; err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("the driver says %v, want it to end %s", err, want)
+	}
+	if now, _ := os.ReadFile(task.Path); !strings.HasSuffix(string(now), " — a note meanwhile\n") {
+		t.Error("the note made just after the driver wrote is gone")
+	}
+}
+
+// afterWrite runs then once, just after the next ledger write to path, whether
+// or not that write landed.
+func afterWrite(t *testing.T, path string, then func()) {
+	t.Cleanup(func() { rename = os.Rename })
+	inner := rename
+	rename = func(old, new string) error {
+		err := inner(old, new)
+		if new == path {
+			rename = inner
+			then()
+		}
+		return err
+	}
+}
+
+// addNote logs a note in the task file, as someone without the ledger lock would.
+func addNote(t *testing.T, task Task) {
+	if err := task.Log("a note meanwhile"); err != nil {
+		t.Fatal(err)
 	}
 }
 

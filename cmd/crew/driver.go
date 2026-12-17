@@ -89,7 +89,8 @@ func (d driver) current() (Record, worker.Step, error) {
 
 // write makes one change to the task's ledger files and commits it, under the
 // ledger lock. When it can't, it puts back what the change wrote, so nothing of
-// it is left to land with another command's commit.
+// it is left to land with another command's commit. A change writes its files
+// through edit: write puts back no other.
 func (d driver) write(msg string, change func(*ledgerChange) error) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
@@ -102,7 +103,7 @@ func (d driver) write(msg string, change func(*ledgerChange) error) error {
 	c := &ledgerChange{records: records}
 	err = change(c)
 	if err == nil {
-		err = c.edit(d.task.RecordsPath(), func() error { return d.task.AddRecords(c.added...) })
+		err = c.edit(d.task.RecordsPath(), func(lines []byte) ([]byte, error) { return appendRecords(lines, c.added...) })
 	}
 	if err == nil {
 		err = d.commitLedger("drive " + d.task.ID() + ": " + msg)
@@ -137,19 +138,22 @@ func (c *ledgerChange) add(p Payload) Record {
 	return r
 }
 
-// edit writes to path, and keeps what path held before and after.
-func (c *ledgerChange) edit(path string, write func() error) error {
+// edit writes to path what change makes of the file's text. It keeps the text
+// from before and what it wrote, so the put-back knows exactly what was crew's.
+func (c *ledgerChange) edit(path string, change func([]byte) ([]byte, error)) error {
 	before, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	err = write()
-	after, readErr := os.ReadFile(path)
-	if readErr != nil {
-		return errors.Join(err, fmt.Errorf("crew can't tell whether it changed %s: %w", path, readErr))
+	after, err := change(before)
+	if err == nil {
+		err = replaceFile(path, after) // which leaves the file as it was when it fails
+	}
+	if err != nil {
+		return err
 	}
 	c.wrote = append(c.wrote, fileWrite{path, before, after})
-	return err
+	return nil
 }
 
 // putBack writes each file back as it was before the change wrote to it, the

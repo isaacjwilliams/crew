@@ -130,9 +130,7 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
 			q := workersQuestion(d.task)
 			q.Text = got.question
 			asked := c.add(&q)
-			err := c.edit(d.task.Path, func() error {
-				return errors.Join(d.task.listQuestions(asked), d.task.Log(asked.askedLine()))
-			})
+			err := c.edit(d.task.Path, func(text []byte) ([]byte, error) { return listedAndLogged(text, asked), nil })
 			if err != nil {
 				return err
 			}
@@ -152,4 +150,11 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
 	}
 	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
 	return nil
+}
+
+// listedAndLogged is a task file's text with the question asked listed under
+// Open questions, as listQuestions lists it, and logged, as Log logs it.
+func listedAndLogged(text []byte, asked Record) []byte {
+	ls := appendToSection(splitLines(string(text)), questionsHeading, questionItems(asked))
+	return linesText(append(ls, logLine(asked.askedLine())))
 }
