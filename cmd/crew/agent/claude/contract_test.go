@@ -140,7 +140,7 @@ func (cc contractCase) stale(t *testing.T) staleness {
 	if rp.err != nil && !errors.Is(rp.err, context.DeadlineExceeded) {
 		held = asFarAs(held, now)
 	}
-	if why := outOfDate(held, now); why != "" {
+	if why := firstDifference(held, now); why != "" {
 		if rp.err != nil {
 			why += fmt.Sprintf("\nThe check failed: %v", rp.failure())
 		}
@@ -317,7 +317,7 @@ func (c *checkReplayCall) needs(line []byte) int {
 }
 
 // take adds b to what crew has sent the call. crew sends a call the lines its
-// recording holds, in their order, or the recording is out of date. So the id
+// recording holds, in their order, or it differs from the recording. So the id
 // of each whole line that has come in stands in, from then on, for that of the
 // recorded line in its place.
 func (c *checkReplayCall) take(b []byte) {

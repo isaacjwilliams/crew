@@ -101,7 +101,7 @@ func (rc recordedCase) stale(t *testing.T) staleness {
 	}, func(proc.Group) error { return nil })
 	// now holds the calls crew started before the replay failed. A message it
 	// hadn't sent by then shows as not sent, beside why the replay failed.
-	why := outOfDate(recorded[:len(now)], now)
+	why := firstDifference(recorded[:len(now)], now)
 	switch {
 	case err != nil && why != "":
 		why += fmt.Sprintf("\nReplaying it failed: %v", err)
@@ -130,10 +130,10 @@ func wrongCount(held int, has string, calls int) staleness {
 	return staleness{why: fmt.Sprintf("the recording holds %d calls, and %s %d", held, has, calls)}
 }
 
-// outOfDate says how what crew sent a call this run (now) differs from what
+// firstDifference says how what crew sent a call this run (now) differs from what
 // its recording holds, for the first call that differs: "" when none does.
 // now holds a call for each of recorded's, in the same order.
-func outOfDate(recorded, now []recording) string {
+func firstDifference(recorded, now []recording) string {
 	for i := range recorded {
 		if d := differs(i+1, recorded[i].sent, now[i].sent); d != "" {
 			return d
@@ -293,7 +293,14 @@ func where(recorded, now string) (string, string) {
 	}
 	around := func(s string) string {
 		from, to := max(0, start-shown), min(len(s), len(s)-end+shown)
-		return strconv.Quote("…" + s[from:to] + "…")
+		part := s[from:to]
+		if from > 0 {
+			part = "…" + part
+		}
+		if to < len(s) {
+			part += "…"
+		}
+		return strconv.Quote(part)
 	}
 	return around(recorded), around(now)
 }
@@ -384,8 +391,8 @@ func TestDiffersShowsEachDifferenceAndNothingElse(t *testing.T) {
 			"crew's command line for call 2 differs from the recording\n  dropped: --setting-sources project"},
 		{"a field added to the schema", with(func(s *sent) { s.Args[6] = longer }),
 			"crew's command line for call 2 differs from the recording\n  changed --json-schema:\n" +
-				`    recorded: "…c\":{\"type\":\"string\"}}}…"` + "\n" +
-				`         now: "…c\":{\"type\":\"string\"},\"d\":{\"type\":\"integer\"}}}…"`},
+				`    recorded: "…c\":{\"type\":\"string\"}}}"` + "\n" +
+				`         now: "…c\":{\"type\":\"string\"},\"d\":{\"type\":\"integer\"}}}"`},
 		{"a changed prompt", with(func(s *sent) { s.stdin = []byte(line("q", "") + line("more", id)) }),
 			"crew's messages to claude in call 2 differ from the recording\n  changed:\n" +
 				`    recorded: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"p\"}}\n"` + "\n" +
