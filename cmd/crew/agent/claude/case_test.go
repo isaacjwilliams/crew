@@ -34,7 +34,8 @@ type recordedCase struct {
 	// none.
 	hooks string
 	// limit is how long each call may take before it's given up on: 0 for
-	// callLimit. Tests of stale shorten it.
+	// callLimit, or inputReplayLimit when stale replays it. Tests of stale
+	// shorten it.
 	limit time.Duration
 }
 

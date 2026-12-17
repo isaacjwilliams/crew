@@ -2,6 +2,7 @@ package claude_test
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -94,6 +95,7 @@ func (rc recordedCase) stale(t *testing.T) staleness {
 	}
 	// An inputReplay runs no process: closing its input, as a cut does first, is
 	// all that ends it.
+	rc.limit = cmp.Or(rc.limit, inputReplayLimit)
 	now, err := rc.run(t.TempDir(), func(i int) claude.Runner {
 		return inputReplay{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}.run
 	}, func(proc.Group) error { return nil })

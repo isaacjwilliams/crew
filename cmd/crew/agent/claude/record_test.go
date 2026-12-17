@@ -25,8 +25,14 @@ import (
 // its tests.
 const root = "../../../.."
 
-// callLimit is how long a recorded call may take before it's given up on.
-const callLimit = 3 * time.Minute
+// callLimit is how long a call of a recordedCase may take before it's given up
+// on while it's recorded, and inputReplayLimit while it's replayed. A replay's
+// output is all there from the start, so only a step that can't be followed
+// keeps it waiting.
+const (
+	callLimit        = 3 * time.Minute
+	inputReplayLimit = 10 * time.Second
+)
 
 // A call is what a recording holds of one call, besides its stdin and output.
 type call struct {
