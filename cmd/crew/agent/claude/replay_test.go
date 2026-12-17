@@ -21,8 +21,9 @@ import (
 
 // An inputReplay replays one call of a recordedCase, to see what input crew
 // gives it: it takes whatever crew sends, for the recording to be compared
-// with afterwards. It writes the call's recorded output, then waits for crew
-// to close its stdin, and exits with the recorded call's exit status. A refused call exits once it has
+// with afterwards. It writes the call's recorded output, its first line and
+// then, after pause, the rest. Then it waits for crew to close its stdin, and
+// exits with the recorded call's exit status. A refused call exits once it has
 // written its output, as a refusal can beat the prompt. Tests of recording
 // also play it in claude's place. To replay a Contract check, which reads as it
 // goes, use a checkReplay.
@@ -30,6 +31,7 @@ type inputReplay struct {
 	output  string // the path of the recorded call's output
 	exit    int
 	refused bool
+	pause   time.Duration
 	standIn
 }
 
@@ -47,7 +49,12 @@ func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func()
 	written := make(chan error, 1)
 	go func() {
 		defer out.Close()
-		_, err := out.Write(output)
+		first := bytes.IndexByte(output, '\n') + 1
+		_, err := out.Write(output[:first])
+		if err == nil {
+			time.Sleep(r.pause)
+			_, err = out.Write(output[first:])
+		}
 		if !r.refused {
 			r.startWaiting()
 		}

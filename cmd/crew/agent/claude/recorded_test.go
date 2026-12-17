@@ -237,6 +237,30 @@ func TestARecordingThatFailsShowsHowTheOutputEnded(t *testing.T) {
 	}
 }
 
+// A replay's result doesn't hang on when its output is written: one whose
+// output ends after longer than the call's limit is followed to the end of its
+// turn, and sent what one written at once is sent.
+func TestAReplayWrittenSlowlyEndsAsOneWrittenAtOnce(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "output")
+	const written = `{"type":"assistant","message":{"content":[]}}` + "\n" +
+		`{"type":"result","terminal_reason":"completed"}` + "\n"
+	if err := os.WriteFile(output, []byte(written), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc := aCase(t)
+	rc.limit = 100 * time.Millisecond
+	replay := func(pause time.Duration) []recording {
+		calls, err := rc.run(t.TempDir(), func(int) player { return &inputReplay{output: output, pause: pause} })
+		if err != nil {
+			t.Fatalf("with a pause of %s: %v", pause, err)
+		}
+		return calls
+	}
+	if d := firstDifference(replay(0), replay(300*time.Millisecond)); d != "" {
+		t.Error(d)
+	}
+}
+
 func TestRecordMakesAMissingRecording(t *testing.T) {
 	rc := aCase(t)
 	if _, err := rc.current(t, true, endsItsTurn(t)); err != nil {
