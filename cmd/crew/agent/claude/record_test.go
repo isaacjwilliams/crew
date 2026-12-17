@@ -2,6 +2,7 @@ package claude_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,7 +138,8 @@ func endGroup(g proc.Group) error {
 // run runs rc's calls, in one session, in scratch, each with the runner
 // claudeFor gives it in claude's place, and with end to end its group when a
 // step cuts it. A call that a step of another starts runs then, and not again
-// in its turn. It returns what crew sent each call and where its output went.
+// in its turn. It returns what crew sent each call and where its output went:
+// when a call fails, that's of the calls started by then.
 // Only real Claude Code reads what prepare puts in scratch: an inputReplay
 // reads nothing there, so stale replays in an empty one.
 func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runner, end func(proc.Group) error) ([]recording, error) {
@@ -158,10 +160,13 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 			}
 		}
 		config := claude.Config{Run: withFlags(c.start, flags), Roles: map[agent.Role]claude.Options{rc.role: rc.roleOptions()}}
-		if err := steer(claude.New(config), spec, steps, rc.calls[i].refused, end); err != nil {
+		err := steer(claude.New(config), spec, steps, rc.calls[i].refused, cmp.Or(rc.limit, callLimit), end)
+		if c.output != "" {
+			calls[i] = c.recording(session, scratch)
+		}
+		if err != nil {
 			return fmt.Errorf("call %d: %w", i+1, err)
 		}
-		calls[i] = c.recording(session, scratch)
 		return nil
 	}
 	for i := range calls {
@@ -169,7 +174,11 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 			continue
 		}
 		if err := runCall(i); err != nil {
-			return nil, err
+			started := slices.IndexFunc(calls, func(r recording) bool { return r.output == "" })
+			if started < 0 {
+				started = len(calls)
+			}
+			return calls[:started], err
 		}
 	}
 	return calls, nil
@@ -244,11 +253,11 @@ func public(output []byte) ([]byte, error) {
 // steer starts spec's call, takes each of steps as its trigger shows in the
 // call's output, then closes its input once the next turn has ended, and
 // waits for the call to exit. A step that cuts the call ends its group with
-// end. A call that takes longer than callLimit has its group ended. A call
+// end. A call that takes longer than limit has its group ended. A call
 // Claude Code refuses must run no turn, and one it doesn't refuse must exit
 // of its own accord once its input closes. A refusal's test says how it
 // exits.
-func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end func(proc.Group) error) error {
+func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, limit time.Duration, end func(proc.Group) error) error {
 	c, err := a.Start(spec)
 	if err != nil {
 		return err
@@ -291,7 +300,7 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end fun
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- c.Wait() }()
-	giveUp := time.After(callLimit)
+	giveUp := time.After(limit)
 	poll := time.NewTicker(200 * time.Millisecond)
 	defer poll.Stop()
 	for {
@@ -319,7 +328,7 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end fun
 			return nil
 		case <-giveUp:
 			spec.Group.End(5 * time.Second)
-			return fmt.Errorf("it took longer than %s; its output ends:\n%s", callLimit, tail(spec.Output))
+			return fmt.Errorf("it took longer than %s; its output ends:\n%s", limit, tail(spec.Output))
 		case <-poll.C:
 			if err := follow(); err != nil {
 				return err

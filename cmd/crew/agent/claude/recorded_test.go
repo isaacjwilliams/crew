@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
@@ -49,15 +50,19 @@ func (rc recordedCase) current(t *testing.T, remake bool, run claude.Runner) ([]
 	return current(t, rc.dir, rc.stale(t), rc.record, remake, run)
 }
 
-// current is the recordings in dir. stale says why they aren't current: ""
-// when they are. When they aren't and remake is set, record makes them again,
-// with run in claude's place. run starts with none of the environment's
-// CLAUDE* variables but the account's (withoutSession). Without remake, the
-// error names the command that records them: t's test, with -record.
-func current(t *testing.T, dir, stale string, record func(run claude.Runner) error, remake bool, run claude.Runner) ([]recording, error) {
-	if stale != "" {
+// current is the recordings in dir. stale says why they aren't current. When
+// they aren't and remake is set, record makes them again, with run in claude's
+// place. run starts with none of the environment's CLAUDE* variables but the
+// account's (withoutSession). Without remake, the error names the command that
+// records them: t's test, with -record.
+func current(t *testing.T, dir string, stale staleness, record func(run claude.Runner) error, remake bool, run claude.Runner) ([]recording, error) {
+	if stale.why != "" {
 		if !remake {
-			return nil, fmt.Errorf("%s %s\nRecord it, from the repo's root, with:\n\tgo test %s -run '^%s$' -record", dir, stale, pkg, t.Name())
+			advice := "Record it"
+			if stale.inDoubt {
+				advice = "Either the recording is out of date, or crew misread the output. If the recording is out of date, record it"
+			}
+			return nil, fmt.Errorf("%s %s\n%s, from the repo's root, with:\n\tgo test %s -run '^%s$' -record", dir, stale.why, advice, pkg, t.Name())
 		}
 		withoutSession(t)
 		if err := record(run); err != nil {
@@ -136,6 +141,60 @@ func TestAnOutOfDateRecordingFailsWithWhatCrewNowSends(t *testing.T) {
 		"\tgo test ./cmd/crew/agent/claude -run '^TestAnOutOfDateRecordingFailsWithWhatCrewNowSends$' -record"
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
+	}
+}
+
+// A failure in doubt leads with what failed, and offers the command that
+// records for one of its two causes only. -record still records it again.
+func TestAFailureInDoubtGivesAnOutOfDateRecordingAsOneCause(t *testing.T) {
+	doubt := staleness{why: "failed", inDoubt: true}
+	recording := false
+	record := func(claude.Runner) error { recording = true; return nil }
+	_, err := current(t, "c", doubt, record, false, notStarted(t))
+	want := "c failed\nEither the recording is out of date, or crew misread the output. " +
+		"If the recording is out of date, record it, from the repo's root, with:\n" +
+		"\tgo test ./cmd/crew/agent/claude -run '^TestAFailureInDoubtGivesAnOutOfDateRecordingAsOneCause$' -record"
+	if err == nil || err.Error() != want || recording {
+		t.Errorf("got %v (recorded: %v), want %q", err, recording, want)
+	}
+	if _, err := current(t, t.TempDir(), doubt, record, true, notStarted(t)); err != nil || !recording {
+		t.Errorf("got %v (recorded: %v), want it recorded again", err, recording)
+	}
+}
+
+// A replay crew can't follow to its end leaves the cause in doubt, unless crew
+// sent what the recording doesn't hold.
+func TestARecordedCaseThatCantBeReplayed(t *testing.T) {
+	// The recording's one turn starts no command.
+	never := step{when: commandRuns, do: send("more")}
+	const slow = "call 1: it took longer than 100ms"
+	for _, tc := range []struct {
+		name    string
+		change  func(*recordedCase)
+		starts  string
+		inDoubt bool
+	}{
+		{"a step whose trigger never shows", func(rc *recordedCase) { rc.calls[0].steps = []step{never} },
+			"failed to replay: " + slow, true},
+		{"a changed prompt too", func(rc *recordedCase) { rc.calls[0].prompt, rc.calls[0].steps = "q", []step{never} },
+			"is out of date: crew sends call 1 a different stdin", false},
+		{"a message sent at a turn's end", func(rc *recordedCase) { rc.calls[0].steps = []step{{when: turnEnds, do: send("more")}} },
+			"is out of date: crew sends call 1 a different stdin", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Two calls: the replay fails on the first, and never starts the second.
+			rc := aCase(t)
+			rc.calls = append(rc.calls, callCase{resume: true, prompt: "again"})
+			if err := rc.record(endsItsTurn(t)); err != nil {
+				t.Fatal(err)
+			}
+			rc.limit = 100 * time.Millisecond
+			tc.change(&rc)
+			got := rc.stale(t)
+			if got.inDoubt != tc.inDoubt || !strings.HasPrefix(got.why, tc.starts) || !strings.Contains(got.why, slow) {
+				t.Errorf("got %+v, want it to start %q, say %q, and be in doubt: %v", got, tc.starts, slow, tc.inDoubt)
+			}
+		})
 	}
 }
 

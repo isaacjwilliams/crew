@@ -129,44 +129,49 @@ func (cc contractCase) keeps(t *testing.T, remake bool) error {
 // against as much of the recording: its failure on what crew still sends is a
 // promise broken, which recording again wouldn't mend. One that ran out of
 // time is held against all the input of the calls it started. Where it sent
-// less, the replay was keeping output back for a message crew no longer sends
-// by then, and the check may have waited on that output. A reason gives the
-// check's failure with it, since a promise broken can end the same way.
-func (cc contractCase) stale(t *testing.T) string {
-	recorded, why := recordingToJudge(cc.dir)
-	if why != "" {
-		return why
+// less, the replay was keeping output back for a message crew hadn't sent by
+// then. crew may no longer send it, or may have misread the output it waits for
+// before sending it, so that's in doubt.
+func (cc contractCase) stale(t *testing.T) staleness {
+	recorded, none := recordingToJudge(cc.dir)
+	if none.why != "" {
+		return none
 	}
 	rp := cc.replay(t, recorded)
 	now := rp.sent() // never longer than recorded: run refuses a call the recording lacks
 	held := recorded[:len(now)]
-	if rp.err != nil && !errors.Is(rp.err, context.DeadlineExceeded) {
+	timedOut := errors.Is(rp.err, context.DeadlineExceeded)
+	if rp.err != nil && !timedOut {
 		held = asFarAs(held, now)
 	}
 	if why := outOfDate(held, now); why != "" {
+		onlyShort := timedOut && rp.starts <= len(recorded) && outOfDate(asFarAs(held, now), now) == ""
+		if onlyShort {
+			return staleness{why: fmt.Sprintf("failed its check: %v\n%s", rp.err, shortfall(held, now)), inDoubt: true}
+		}
 		if rp.err != nil {
 			why += fmt.Sprintf("\nThe check failed on it: %v", rp.err)
 		}
-		return why
+		return staleness{why: why}
 	}
 	// Only a check that failed may start fewer calls than the recording holds.
 	// One that ran out of time has read all the output of those it started.
 	if rp.starts > len(recorded) || rp.err == nil && rp.starts < len(recorded) {
 		return wrongCount(len(recorded), "the check started", rp.starts)
 	}
-	return ""
+	return staleness{}
 }
 
-// asFarAs is recorded, with each call's stdin cut to as many lines as crew sent
-// that call this run (now).
-func asFarAs(recorded, now []recording) []recording {
-	cut := slices.Clone(recorded)
-	for i := range cut {
-		lines := bytes.SplitAfter(cut[i].stdin, []byte("\n"))
-		sent := bytes.Count(now[i].stdin, []byte("\n"))
-		cut[i].stdin = bytes.Join(lines[:min(sent, len(lines))], nil)
+// shortfall names the first call crew sent fewer lines of stdin than its
+// recording holds.
+func shortfall(recorded, now []recording) string {
+	for i := range recorded {
+		held, sent := bytes.Count(recorded[i].stdin, []byte("\n")), bytes.Count(now[i].stdin, []byte("\n"))
+		if sent < held {
+			return fmt.Sprintf("crew sent call %d only %d of the %d lines of stdin its recording holds", i+1, sent, held)
+		}
 	}
-	return cut
+	return ""
 }
 
 // replay runs the check with recorded in claude's place, in a directory of
@@ -408,7 +413,7 @@ func TestRecordingAContractCheckWritesWhatItSent(t *testing.T) {
 	if err := cc.record(inputReplay{output: recorded + "/1.output"}.run); err != nil {
 		t.Fatal(err)
 	}
-	if why := cc.stale(t); why != "" {
+	if why := cc.stale(t).why; why != "" {
 		t.Errorf("the recording %s", why)
 	}
 }
@@ -468,7 +473,7 @@ func TestAContractRecordingIsOutOfDateWhenCrewSendsOtherInput(t *testing.T) {
 			cc := contractCaseFor(t, o)
 			cc.flags = append(cc.flags, "--debug")
 			want := "is out of date: crew sends call 1 a different command line"
-			if why := cc.stale(t); !strings.HasPrefix(why, want) {
+			if why := cc.stale(t).why; !strings.HasPrefix(why, want) {
 				t.Errorf("got %q, want %q", why, want)
 			}
 		})
@@ -483,7 +488,7 @@ func TestAContractRecordingThatCantBeReadSaysWhy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cc.dir, "1.json"), []byte("not JSON"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if why := cc.stale(t); !strings.HasPrefix(why, "can't be read: "+cc.dir) {
+	if why := cc.stale(t).why; !strings.HasPrefix(why, "can't be read: "+cc.dir) {
 		t.Errorf("got %q, want it to say the recording can't be read, and why", why)
 	}
 }
@@ -508,7 +513,7 @@ func TestAContractRecordingIsOutOfDateWhenItsCheckStartsAnotherCall(t *testing.T
 		t.Fatal(err)
 	}
 	want := "is out of date: it holds 1 calls, and the check started 2"
-	if why := cc.stale(t); why != want {
+	if why := cc.stale(t).why; why != want {
 		t.Errorf("got %q, want %q", why, want)
 	}
 }
@@ -527,26 +532,33 @@ func TestAContractRecordingIsOutOfDateWhenItsCheckStartsOneCallFewer(t *testing.
 		}
 	}
 	want := "is out of date: it holds 3 calls, and the check started 2"
-	if why := cc.stale(t); why != want {
+	if why := cc.stale(t).why; why != want {
 		t.Errorf("got %q, want %q", why, want)
 	}
 }
 
-// A recording is out of date when it holds a message crew no longer sends, and
-// its check waits in vain for the output that follows the message. Its reason
-// gives the check's failure too.
-func TestAContractRecordingIsOutOfDateWhenCrewHoldsBackAMessage(t *testing.T) {
+// A check that runs out of time short of a message its recording holds leaves
+// two causes open: crew no longer sends the message, or crew misread the line
+// it waits for before sending it. A crew that also sends other input than the
+// recording holds is out of date for certain.
+func TestAContractCheckShortOfAMessageLeavesItsCauseInDoubt(t *testing.T) {
 	cc := contractCaseFor(t, "A5")
 	cc.limit = time.Second
 	run := cc.check.Run
 	cc.check.Run = func(ctx context.Context, newAgent func() agent.Agent, dir string) error {
 		return run(ctx, func() agent.Agent { return silent{newAgent()} }, dir)
 	}
-	why := cc.stale(t)
-	for _, want := range []string{"is out of date: crew sends call 1 a different stdin", "\nThe check failed on it: waited in vain"} {
-		if !strings.Contains(why, want) {
-			t.Errorf("got %q, want it to say %q", why, want)
-		}
+	got := cc.stale(t)
+	const starts, ends = "failed its check: waited in vain: context deadline exceeded", "\ncrew sent call 1 only 1 of the 2 lines of stdin its recording holds"
+	if !got.inDoubt || !strings.HasPrefix(got.why, starts) || !strings.HasSuffix(got.why, ends) {
+		t.Errorf("got %+v, want it in doubt, from %q to %q", got, starts, ends)
+	}
+
+	cc.flags = append(cc.flags, "--debug")
+	got = cc.stale(t)
+	const certain = "is out of date: crew sends call 1 a different command line"
+	if got.inDoubt || !strings.HasPrefix(got.why, certain) || !strings.Contains(got.why, "\nThe check failed on it: waited in vain") {
+		t.Errorf("got %+v, want %q with the check's failure, and no doubt", got, certain)
 	}
 }
 
