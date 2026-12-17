@@ -578,7 +578,10 @@ type fakeClaude struct {
 	// Code's. The run exits with PrintExit once its input closes, or at once
 	// when StreamSays is empty. StreamHeard is what the last one read there.
 	StreamSays, StreamHeard string
-	fresh                   int // the fresh sessions launched
+	// OnStreamWait, when a test sets it, runs as crew starts to wait for such a
+	// run, which is running by then.
+	OnStreamWait func()
+	fresh        int // the fresh sessions launched
 }
 
 // fakeJob is a background session.
@@ -654,13 +657,17 @@ func (c *fakeClaude) printExit() error {
 
 // fakeStream is a running `-p` run that takes its messages on its input.
 type fakeStream struct {
-	input *os.File // the end of its input it reads
-	heard *string  // where what it reads goes; nil when it exits at once
-	exit  error
+	input  *os.File // the end of its input it reads
+	heard  *string  // where what it reads goes; nil when it exits at once
+	onWait func()   // runs as a wait for it starts, unless it's nil
+	exit   error
 }
 
 func (s *fakeStream) wait() error {
 	defer s.input.Close()
+	if s.onWait != nil {
+		s.onWait()
+	}
 	if s.heard != nil {
 		b, _ := io.ReadAll(s.input) // until the input closes, or a kill closes it here
 		*s.heard = string(b)
@@ -677,7 +684,7 @@ func (c *fakeClaude) start(cmd *exec.Cmd, args []string, l limit) (running, erro
 	if _, err := io.WriteString(cmd.Stdout, c.StreamSays); err != nil {
 		return nil, err
 	}
-	s := &fakeStream{input: cmd.Stdin.(*os.File), exit: c.printExit()}
+	s := &fakeStream{input: cmd.Stdin.(*os.File), onWait: c.OnStreamWait, exit: c.printExit()}
 	if c.StreamSays != "" {
 		s.heard = &c.StreamHeard
 	}

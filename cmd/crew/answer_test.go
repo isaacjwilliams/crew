@@ -92,7 +92,7 @@ func TestAnswerKillsItsCallOnceItsContextIsDone(t *testing.T) {
 	f := fakesOf(c)
 	f.claude.StreamSays = "\n" // a turn that never ends, so only a kill ends the call
 	ctx, cancel := context.WithCancel(context.Background())
-	f.onRun = func([]string) { cancel() }
+	f.claude.OnStreamWait = cancel // the call is running by then
 	answered := make(chan error, 1)
 	go func() {
 		_, err := c.answer(ctx, agent.Spec{Role: agent.Summarizer, Prompt: "hi", Group: proc.Group{Dir: t.TempDir()}}, limit{})
