@@ -251,8 +251,11 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		if called == nil || called.Session != spec.Session || !strings.Contains(committed, spec.Session) {
 			t.Fatalf("the call in session %s started before its record was committed:\n%s", spec.Session, committed)
 		}
-		step := records[len(records)-2].Stepped().Step
-		want := agent.Spec{Role: called.Role, Session: called.Session, Prompt: testPrompt(step), Model: called.Model, Effort: called.Effort,
+		at := records[len(records)-2]
+		if called.Step != at.ID {
+			t.Errorf("the call is on record for step %s, want %s, the task's newest", called.Step, at.ID)
+		}
+		want := agent.Spec{Role: called.Role, Session: called.Session, Prompt: testPrompt(at.Stepped().Step), Model: called.Model, Effort: called.Effort,
 			Schema: spec.Schema, Dirs: []string{f.Home}, Output: f.path("runs", "p", testTask, r.ID+".jsonl"),
 			Group: proc.Group{Name: "crew-call-" + testTask + "-" + r.ID, Dir: task.Worktree()}}
 		if !reflect.DeepEqual(spec, want) {
