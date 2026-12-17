@@ -24,8 +24,9 @@ import (
 // with afterwards. It writes the call's recorded output, its first line and
 // then, after pause, the rest. Then it waits for crew to close its stdin, and
 // exits with the recorded call's exit status. A refused call exits once it has
-// written its output, as a refusal can beat the prompt. Tests of recording
-// also play it in claude's place. To replay a Contract check, which reads as it
+// written its output, as a refusal can beat the prompt: it never waits on
+// crew. A pause between the halves shows whether a result hangs on when the
+// output is written. Tests of recording also play it in claude's place. To replay a Contract check, which reads as it
 // goes, use a checkReplay.
 type inputReplay struct {
 	output  string // the path of the recorded call's output
@@ -40,8 +41,8 @@ func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func()
 	if err != nil {
 		return nil, nil, err
 	}
-	// Start closes its copy of the output once the call starts, as claude has
-	// its own.
+	// It writes on after start returns, and Start then closes its copy of the
+	// output, so it opens its own, as claude has.
 	out, err := os.OpenFile(outputOf(cmd), os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		return nil, nil, err
@@ -74,70 +75,73 @@ func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func()
 	}, nil
 }
 
-// A standIn keeps the time of a stand-in for claude, which runs no process.
-// Its time passes only while it waits on crew. It waits once it has done all
-// it does until crew closes its input, or for good. So once steer has looked
-// at what it wrote and acted on it, a stand-in that still waits would wait
-// forever: longer than any limit. A standIn's zero value is busy.
+// A standIn keeps the time of a stand-in for claude, which runs no process:
+// its time passes only while it waits on crew. It's busy while it writes, it
+// waits once it has written all it will until crew closes its input (or for
+// good), and it exits once crew closes its input. Steer looks at the output
+// once the stand-in waits, and acts on it. A stand-in that still waits after
+// that would wait forever, as steer won't act again: longer than any limit.
 type standIn struct {
-	mu      sync.Mutex
-	waiting chan struct{} // closed once it waits
-	exiting bool          // its input closed, it waits no more
+	mu    sync.Mutex
+	state standInState
+	// waited is closed once the stand-in waits. It's made when first needed,
+	// so that a standIn's zero value is busy.
+	waited chan struct{}
 }
 
-// startWaiting says the stand-in has done all it does until crew acts.
+type standInState int
+
+const (
+	busy standInState = iota
+	waiting
+	exiting
+)
+
+// startWaiting says the stand-in has written all it will until crew closes its
+// input. One that's exiting already doesn't wait.
 func (s *standIn) startWaiting() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if w := s.waits(); !s.exiting && !isClosed(w) {
-		close(w)
+	if s.state == busy {
+		s.state = waiting
+		close(s.waits())
 	}
 }
 
-// stopWaiting says crew has closed the stand-in's input: it's exiting, and
-// waits no more.
+// stopWaiting says crew has closed the stand-in's input: it's exiting.
 func (s *standIn) stopWaiting() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.exiting = true
-	if isClosed(s.waits()) {
-		s.waiting = nil
-	}
+	s.state = exiting
 }
 
 // waits is the channel closed once the stand-in waits. s.mu must be held.
 func (s *standIn) waits() chan struct{} {
-	if s.waiting == nil {
-		s.waiting = make(chan struct{})
+	if s.waited == nil {
+		s.waited = make(chan struct{})
 	}
-	return s.waiting
+	return s.waited
 }
 
-// look is once the stand-in waits: until then, it may still write.
+// look is once the stand-in waits: until then, it may still write. An exiting
+// stand-in has nothing more to show, so it's never: steer waits for the exit.
 func (s *standIn) look() <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.state == exiting {
+		return nil
+	}
 	return s.waits()
 }
 
 func (s *standIn) overdue(time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return isClosed(s.waits())
+	return s.state == waiting
 }
 
 // end ends nothing: a stand-in has no process to end.
 func (*standIn) end(proc.Group) error { return nil }
-
-// isClosed says whether c is closed.
-func isClosed(c chan struct{}) bool {
-	select {
-	case <-c:
-		return true
-	default:
-		return false
-	}
-}
 
 // exitOf is what Wait gets from a claude that exited with code.
 func exitOf(code int) error {

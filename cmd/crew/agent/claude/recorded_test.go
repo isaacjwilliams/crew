@@ -291,10 +291,9 @@ func TestRecordRemakesAnOutOfDateRecording(t *testing.T) {
 func TestRecordGivesTheCallItsRoleAndSubagentProfiles(t *testing.T) {
 	rc := aCase(t)
 	rc.subagent = agent.Observer
-	started := false
-	rc.record(func() player {
-		return &notStarting{why: func(cmd *exec.Cmd) error {
-			started = true
+	notStarted := errors.New("not started")
+	err := rc.record(func() player {
+		return &notStarting{fails: func(cmd *exec.Cmd) error {
 			for _, name := range []agent.Role{rc.role, rc.subagent} {
 				want, err := os.ReadFile(filepath.Join(root, "agents", string(name)+".md"))
 				if err != nil {
@@ -304,11 +303,11 @@ func TestRecordGivesTheCallItsRoleAndSubagentProfiles(t *testing.T) {
 					t.Errorf("the call's %s profile: %v, %d bytes, want agents/%s.md's %d", name, err, len(got), name, len(want))
 				}
 			}
-			return errors.New("not started")
+			return notStarted
 		}}
 	})
-	if !started {
-		t.Error("claude wasn't started")
+	if !errors.Is(err, notStarted) {
+		t.Errorf("record: %v, want it to stop where claude starts", err)
 	}
 }
 
@@ -330,7 +329,7 @@ func TestClaudeStartsWithTheAccountAndNotTheSession(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "session")
 	var env []string
 	aCase(t).current(t, true, func() player {
-		return &notStarting{why: func(cmd *exec.Cmd) error {
+		return &notStarting{fails: func(cmd *exec.Cmd) error {
 			env = cmd.Env
 			return errors.New("not started")
 		}}
@@ -350,21 +349,21 @@ func aCase(t *testing.T) recordedCase {
 	return recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
 }
 
-// notStarting stands in for a claude that doesn't start, for the reason why
-// gives each call's command, which mustn't be nil.
+// notStarting stands in for a claude that doesn't start: its start fails
+// with the error that fails gives the call's command, which mustn't be nil.
 type notStarting struct {
-	why func(cmd *exec.Cmd) error
+	fails func(cmd *exec.Cmd) error
 	standIn
 }
 
 func (p *notStarting) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
-	return nil, nil, p.why(cmd)
+	return nil, nil, p.fails(cmd)
 }
 
 // notStarted stands in for a claude that mustn't start.
 func notStarted(t *testing.T) func() player {
 	return func() player {
-		return &notStarting{why: func(*exec.Cmd) error {
+		return &notStarting{fails: func(*exec.Cmd) error {
 			t.Fatal("started claude")
 			return nil
 		}}

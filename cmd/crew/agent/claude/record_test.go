@@ -258,7 +258,8 @@ func public(output []byte) ([]byte, error) {
 type player interface {
 	// start starts the call, in claude's place.
 	start(cmd *exec.Cmd, g proc.Group) (stdin io.WriteCloser, wait func() error, err error)
-	// look says when steer is to look at the call's output again.
+	// look says when steer is to look at the call's output again. It comes
+	// once the call has written what it will until steer acts, if not before.
 	look() <-chan struct{}
 	// overdue says whether the call, once steer has looked at its output and
 	// acted on it, has taken longer than limit.
@@ -307,14 +308,14 @@ func steer(a *claude.Agent, p player, spec agent.Spec, steps []step, refused boo
 		return err
 	}
 	var offset int64
-	course := course{steps: steps}
+	progress := course{steps: steps}
 	ran := false // the call ran a turn, as a refused one mustn't
 	follow := func() error {
 		lines, next, err := claude.ReadLines(spec.Output, offset)
 		offset = next
 		for _, l := range lines {
 			ran = ran || l.Type == "result" && l.NumTurns > 0
-			if err := course.take(l, c, func() error { return p.end(spec.Group) }); err != nil {
+			if err := progress.take(l, c, func() error { return p.end(spec.Group) }); err != nil {
 				return err
 			}
 		}
@@ -329,16 +330,16 @@ func steer(a *claude.Agent, p player, spec agent.Spec, steps []step, refused boo
 				return followErr
 			}
 			switch {
-			case course.input == inputCut: // it exits as its group ends, not of its own accord
+			case progress.input == inputCut: // it exits as its group ends, not of its own accord
 				return nil
 			// A refusal may write a result line, but it runs no turn.
 			case refused && ran:
 				err = errors.New("it wasn't refused: it ran a turn")
 			case refused:
 				return nil
-			case err == nil && course.taken < len(course.steps):
-				err = fmt.Errorf("it exited with %d of its steps not taken", len(course.steps)-course.taken)
-			case err == nil && course.input == inputOpen:
+			case err == nil && progress.taken < len(progress.steps):
+				err = fmt.Errorf("it exited with %d of its steps not taken", len(progress.steps)-progress.taken)
+			case err == nil && progress.input == inputOpen:
 				err = errors.New("it exited before its turn ended")
 			}
 			if err != nil {
@@ -351,7 +352,7 @@ func steer(a *claude.Agent, p player, spec agent.Spec, steps []step, refused boo
 			}
 			if p.overdue(limit) {
 				p.end(spec.Group)
-				return callFailed{fmt.Errorf("it took longer than %s, waiting for %s", limit, course.waitingFor()), spec.Output}
+				return callFailed{fmt.Errorf("it took longer than %s, waiting for %s", limit, progress.waitingFor()), spec.Output}
 			}
 		}
 	}
@@ -381,10 +382,11 @@ const (
 
 // take takes what l shows: the next step, when l is its trigger, or the
 // close of the call's input, when l ends the turn after the last step's. A
-// cut ends the call's group with end.
+// cut ends the call's group with end. A step counts as taken even when doing
+// it fails.
 func (cs *course) take(l claude.Line, c agent.Call, end func() error) error {
 	switch {
-	case cs.input != inputOpen:
+	case cs.input != inputOpen: // with its input closed, there's nothing more to take
 	case cs.taken < len(cs.steps) && cs.steps[cs.taken].when.shows(l):
 		s := cs.steps[cs.taken]
 		cs.taken++
