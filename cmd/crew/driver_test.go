@@ -396,15 +396,9 @@ func TestDriverRefusesWorkThatIsntOnOrigin(t *testing.T) {
 		"a commit only a branch deleted on origin held": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) (string, []string) {
 			deleted := unpushedCommit(wt)
 			wt.git("push", "-q", "origin", deleted+":refs/heads/deleted")
-			runIn(t, f.origin, "git", "branch", "-q", "-D", "deleted")
-			return splitNaming(deleted), []string{notOnOrigin(deleted)}
-		}},
-		"a commit only a branch deleted on origin held, in a clone that fetches one branch": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) (string, []string) {
-			deleted := unpushedCommit(wt)
-			wt.git("push", "-q", "origin", deleted+":refs/heads/deleted")
-			wt.git("fetch", "-q", "origin")
-			branch := wt.git("branch", "--show-current")
-			wt.git("config", "remote.origin.fetch", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
+			if err := refreshOrigin(wt.repo); err != nil { // an earlier call's check saw the branch
+				t.Fatal(err)
+			}
 			runIn(t, f.origin, "git", "branch", "-q", "-D", "deleted")
 			return splitNaming(deleted), []string{notOnOrigin(deleted)}
 		}},
@@ -450,6 +444,21 @@ func TestDriverTakesWorkThatIsOnOrigin(t *testing.T) {
 	records := recordsAfter(t, task, 0)
 	if moved := records[len(records)-1].Stepped(); moved == nil || moved.Step != "size-question" {
 		t.Errorf("the call left %+v, want a move to size-question", records[len(records)-1])
+	}
+}
+
+// crew checks origin against branches it fetches into a namespace of its own,
+// so the clone's remote-tracking refs stay as its config has them: here one
+// that a fetch of origin's branches with --prune would delete.
+func TestCheckingOriginLeavesTheClonesRemoteRefs(t *testing.T) {
+	f := newTestCrew(t, "git")
+	wt := gitRepo{t, f.taskAt(t, worker.Observing{}).Worktree()}
+	wt.git("update-ref", "refs/remotes/origin/pr/1", "HEAD")
+	if err := onOrigin(wt.repo, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(wt.repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/pr/1"); err != nil {
+		t.Error("checking origin deleted the clone's refs/remotes/origin/pr/1")
 	}
 }
 

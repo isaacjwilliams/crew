@@ -143,12 +143,15 @@ func fullSHAs(named []worker.Commit) ([]worker.Commit, []error) {
 	return full, errs
 }
 
-// refreshOrigin brings the worktree wt's view of origin's branches up to date:
-// every branch, whatever the clone's own fetch refspec takes, since the checks
-// read all of refs/remotes/origin. --prune, so a branch deleted on origin no
-// longer counts.
+// originBranches is where crew keeps its own copy of origin's branches, for
+// the checks below. It's crew's, not the clone's refs/remotes/origin, so a
+// fetch there leaves the user's remote-tracking refs as their config has them.
+const originBranches = "refs/crew/origin"
+
+// refreshOrigin brings originBranches up to date with every branch on origin.
+// --prune, so a branch deleted on origin no longer counts.
 func refreshOrigin(wt string) error {
-	out, err := gitCombined(wt, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*")
+	out, err := gitCombined(wt, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:"+originBranches+"/*")
 	if err == nil {
 		return nil
 	}
@@ -161,7 +164,7 @@ func refreshOrigin(wt string) error {
 
 // pushed checks that origin has every commit of the worktree wt.
 func pushed(wt string) error {
-	unpushed, err := git(wt, "rev-list", "HEAD", "--not", "--remotes=origin")
+	unpushed, err := git(wt, "rev-list", "HEAD", "--not", "--glob="+originBranches)
 	if err != nil {
 		return fmt.Errorf("crew couldn't check that origin has the worktree's commits: %w", err)
 	}
@@ -182,7 +185,7 @@ func originHas(wt string, commit worker.Commit) error {
 	}
 	branches := ""
 	if err == nil {
-		branches, err = git(wt, "for-each-ref", "--contains", string(commit), "refs/remotes/origin")
+		branches, err = git(wt, "for-each-ref", "--contains", string(commit), originBranches)
 	}
 	if err != nil {
 		return fmt.Errorf("crew couldn't check that origin has commit %s: %w", commit, err)
