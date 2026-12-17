@@ -389,33 +389,183 @@ func TestDriverStopsAtACallThatGivesNoReturn(t *testing.T) {
 	}
 }
 
-// The driver goes no further than the change it can't commit: the call it was
-// to start, or the move it was to make.
-func TestDriverStopsWhenItCantCommit(t *testing.T) {
-	refused := uncommittable["git refuses the commit"]
-	for name, c := range map[string]struct {
-		duringTheCall bool
-		says          string
-	}{
-		"a call": {false, "no call started for " + testTask + "'s step observing, since crew couldn't record it: "},
-		"a move": {true, "but crew couldn't record the move from observing: "},
-	} {
-		t.Run(name, func(t *testing.T) {
+// driverWrites are the driver's writes to the ledger: the outcome of the call
+// that leads to each, whether the write comes while that call runs, and what
+// the driver says when it can't make it, up to why.
+var driverWrites = map[string]struct {
+	outcome       agenttest.Outcome
+	duringTheCall bool
+	says          string
+}{
+	"a call":                    {agenttest.Returns(foundOne), false, "no call started for " + testTask + "'s step observing, since crew couldn't record it: "},
+	"a call's end with no move": {agenttest.Returns(foundAndAsks), true, "since crew refused its call's return: it holds both a result and a question (and crew couldn't record that: "},
+	"a move":                    {agenttest.Returns(foundOne), true, "but crew couldn't record the move from observing: "},
+	"a question's move":         {agenttest.Returns(asks), true, "but crew couldn't record the move from observing: "}, // it writes the task file too
+}
+
+// driverWriteFailures make the driver's next write fail at each place it can,
+// and give back the reason, in git's words or the failed write's, and how to
+// let the ledger be written again.
+var driverWriteFailures = map[string]func(*testing.T, testCrew, Task) (why string, repair func()){
+	"a write": func(t *testing.T, _ testCrew, task Task) (string, func()) {
+		t.Cleanup(func() { rename = os.Rename })
+		rename = func(old, new string) error {
+			if new == task.RecordsPath() {
+				rename = os.Rename
+				return errors.New("the write didn't land")
+			}
+			return os.Rename(old, new)
+		}
+		return "the write didn't land", func() {}
+	},
+	"the staging": func(t *testing.T, f testCrew, _ Task) (string, func()) {
+		uncommittable["git can't stage the ledger"].breaks(t, f)
+		return uncommittable["git can't stage the ledger"].why, func() { os.Remove(f.path(".git", "index.lock")) }
+	},
+	"the commit": func(t *testing.T, f testCrew, _ Task) (string, func()) {
+		uncommittable["git refuses the commit"].breaks(t, f)
+		return uncommittable["git refuses the commit"].why, func() { os.Remove(f.path(".git", "hooks", "pre-commit")) }
+	},
+}
+
+// failWrite drives the task, with the driver's write made to fail at failure,
+// and checks that the driver goes no further than the write and says why. It
+// gives back the task's ledger files as they were just before the write.
+func (f testCrew) failWrite(t *testing.T, task Task, write, failure string) (before string) {
+	t.Helper()
+	w := driverWrites[write]
+	a := watched(t, w.outcome)
+	var why string
+	var repair func()
+	breakIt := func() {
+		before = ledgerFiles(t, task)
+		why, repair = driverWriteFailures[failure](t, f, task)
+	}
+	if w.duringTheCall {
+		a.during = breakIt
+	} else {
+		breakIt()
+	}
+	err := f.driveWith(task, a)
+	if err == nil || !strings.Contains(err.Error(), w.says) || !strings.Contains(err.Error(), why) {
+		t.Errorf("the driver says %v, want it to say %s and %s", err, w.says, why)
+	}
+	if started := len(a.started) > 0; started != w.duringTheCall {
+		t.Errorf("the driver started a call: %v, want %v", started, w.duringTheCall)
+	}
+	repair()
+	return before
+}
+
+// The driver goes no further than a write it can't make, the call it was to
+// start or the move it was to make, and leaves nothing of it: not in the
+// task's files, not staged, and not in the next command's commit.
+func TestDriverLeavesNothingOfAWriteItCantMake(t *testing.T) {
+	for write := range driverWrites {
+		for failure := range driverWriteFailures {
+			t.Run(write+" at "+failure, func(t *testing.T) {
+				f := newTestCrew(t, "git")
+				task := f.taskAt(t, worker.Observing{})
+				before := f.failWrite(t, task, write, failure)
+
+				if now := ledgerFiles(t, task); now != before {
+					t.Errorf("the task's files are\n%s\nwant them as they were\n%s", now, before)
+				}
+				if left, err := git(f.Home, "status", "--porcelain", "--", "projects"); left != "" || err != nil {
+					t.Errorf("the home holds %q, %v, want nothing left staged or not", left, err)
+				}
+				other := f.another()
+				err := cmdLog(other, []string{task.ID(), "the next command"})
+				other.unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				path, _ := filepath.Rel(f.Home, task.Path)
+				if changed, err := git(f.Home, "show", "--format=%s", "--name-only", "HEAD"); changed != "log "+task.ID()+"\n\n"+path || err != nil {
+					t.Errorf("the next command's commit is %q, %v, want crew log's alone", changed, err)
+				}
+			})
+		}
+	}
+}
+
+// After a write it couldn't make, a driver started again starts the call whose
+// record didn't land, or, when the call's end didn't, starts none.
+func TestDriverStartedAgainDoesNoWorkTwice(t *testing.T) {
+	for write, w := range driverWrites {
+		t.Run(write, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
-			a := watched(t, agenttest.Returns(foundOne))
-			if c.duringTheCall {
-				a.during = func() { refused.breaks(t, f) }
-			} else {
-				refused.breaks(t, f)
+			f.failWrite(t, task, write, "the commit")
+
+			again := watched(t, agenttest.Returns(asks))
+			err := f.driveWith(task, again)
+			if !w.duringTheCall {
+				if err != nil || len(again.started) != 1 {
+					t.Errorf("started again, the driver says %v after %d calls, want the call started once", err, len(again.started))
+				}
+				return
 			}
-			if err := f.driveWith(task, a); err == nil || !strings.HasSuffix(err.Error(), c.says+refused.why) {
-				t.Errorf("the driver says %v, want it to end %s", err, c.says+refused.why)
+			records := recordsAfter(t, task, 1)
+			if len(records) != 1 || records[0].Called() == nil {
+				t.Fatalf("the task holds %+v, want only the call's start", records)
 			}
-			if started := len(a.started) > 0; started != c.duringTheCall {
-				t.Errorf("the driver started a call: %v, want %v", started, c.duringTheCall)
+			want := testTask + "'s call " + records[0].ID + " has no end on record, and crew can't pick one up yet"
+			if err == nil || err.Error() != want || len(again.started) != 0 {
+				t.Errorf("started again, the driver says %v after %d calls, want %s and no call", err, len(again.started), want)
 			}
 		})
+	}
+}
+
+// When the driver can't put a file back either, it says so too.
+func TestDriverSaysWhenItCantPutAFileBack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(foundOne))
+	a.during = func() {
+		uncommittable["git refuses the commit"].breaks(t, f)
+		t.Cleanup(func() { rename = os.Rename })
+		writes := 0
+		rename = func(old, new string) error {
+			if new == task.RecordsPath() {
+				if writes++; writes == 2 { // the move's own write is the first
+					return errors.New("the write didn't land")
+				}
+			}
+			return os.Rename(old, new)
+		}
+	}
+	err := f.driveWith(task, a)
+	want := testTask + " goes no further: its call " + recordsAfter(t, task, 1)[0].ID +
+		" returned, but crew couldn't record the move from observing: " + uncommittable["git refuses the commit"].why +
+		"\ncrew couldn't put " + task.RecordsPath() + " back as it was: the write didn't land"
+	if err == nil || err.Error() != want {
+		t.Errorf("the driver says %v, want %s", err, want)
+	}
+}
+
+// Someone may edit the task file while the driver commits, without the ledger
+// lock. When the commit fails, the driver keeps their edit, and says it
+// couldn't put the file back.
+func TestDriverKeepsAnEditMadeWhileItCommitted(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(asks)) // a question's move writes the task file too
+	var records []byte
+	a.during = func() {
+		records, _ = os.ReadFile(task.RecordsPath())
+		gitHook(t, f.Home, "pre-commit", "echo '- a note meanwhile' >>'"+task.Path+"'; echo 'no commits today' >&2; exit 1")
+	}
+	err := f.driveWith(task, a)
+	if want := "\ncrew couldn't put " + task.Path + " back as it was: someone changed it while crew committed"; err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("the driver says %v, want it to end %s", err, want)
+	}
+	if now, _ := os.ReadFile(task.Path); !strings.HasSuffix(string(now), "\n- a note meanwhile\n") {
+		t.Error("the note made while the driver committed is gone")
+	}
+	if now, _ := os.ReadFile(task.RecordsPath()); string(now) != string(records) {
+		t.Errorf("the records are\n%s\nwant them put back as\n%s", now, records)
 	}
 }
 

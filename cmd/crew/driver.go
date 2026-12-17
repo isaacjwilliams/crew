@@ -6,7 +6,10 @@ package main
 // starts it yet: plans/worker-state-machine.md says when one will.
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"time"
@@ -85,13 +88,19 @@ func (d driver) current() (Record, worker.Step, error) {
 }
 
 // write makes one change to the task's ledger files and commits it, under the
-// ledger lock: the records change adds, and whatever it writes in the task file.
+// ledger lock: the records change adds, and whatever it writes in the task
+// file. When it can't, it puts the files back as they were, so nothing of the
+// change is left to land with another command's commit.
 func (d driver) write(msg string, change func(add func(Payload) Record) error) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
 	}
 	records, err := d.task.Records()
+	if err != nil {
+		return err
+	}
+	before, err := readTaskFiles(d.task)
 	if err != nil {
 		return err
 	}
@@ -102,11 +111,65 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 		added = append(added, r)
 		return r
 	})
+	if err == nil {
+		err = d.task.AddRecords(added...)
+	}
+	var wrote taskFiles
+	if err == nil {
+		wrote, err = readTaskFiles(d.task)
+	}
+	if err == nil {
+		err = d.commitLedger("drive " + d.task.ID() + ": " + msg)
+	}
 	if err != nil {
-		return err
+		return errors.Join(err, before.putBack(wrote))
 	}
-	if err := d.task.AddRecords(added...); err != nil {
-		return err
+	return nil
+}
+
+// taskFiles are what a task's ledger files held, by path: its task file and
+// its records file.
+type taskFiles map[string][]byte
+
+func readTaskFiles(t Task) (taskFiles, error) {
+	c := taskFiles{}
+	for _, path := range []string{t.Path, t.RecordsPath()} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		c[path] = b
 	}
-	return d.commitLedger("drive " + d.task.ID() + ": " + msg)
+	return c, nil
+}
+
+// putBack writes each file crew changed back as it was. A file that no longer
+// holds what crew wrote to it (wrote) was changed by someone else while crew
+// committed, since edits to a task file don't take the ledger lock: crew leaves
+// it as it is, so as not to lose their change, and says so. With no wrote, crew
+// stopped before the commit, and what each file holds now is crew's.
+func (was taskFiles) putBack(wrote taskFiles) error {
+	var errs []error
+	for _, path := range slices.Sorted(maps.Keys(was)) {
+		then := was[path]
+		now, err := os.ReadFile(path)
+		if err == nil {
+			ours, ok := wrote[path]
+			if !ok {
+				ours = now
+			}
+			switch {
+			case bytes.Equal(ours, then):
+				continue // crew didn't change it
+			case !bytes.Equal(now, ours):
+				err = errors.New("someone changed it while crew committed")
+			default:
+				err = replaceFile(path, then)
+			}
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("crew couldn't put %s back as it was: %w", path, err))
+		}
+	}
+	return errors.Join(errs...)
 }
