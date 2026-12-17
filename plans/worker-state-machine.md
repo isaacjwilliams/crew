@@ -1613,7 +1613,7 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 
 | Behaviour | Checked |
 |---|---|
-| `claude -p` prints the final message on stdout; `--agent` works with it | checked: Assumptions, "launch options and settings" (`claude -p --agent reviewer`) |
+| `claude -p` prints the final message on stdout; `--agent` works with it | not checked: crew's one `claude -p --agent` run, the gardener's, sends stdout only to a log |
 | `--permission-mode auto` works for `claude -p` | checked: Assumptions, "launch options and settings" |
 | SessionStart hooks fire in `claude -p` | checked: Assumptions, "hooks" |
 | a `-p` reply is written to the transcript with `entrypoint` `sdk-cli`; subagents' transcripts sit under `subagents/` with their `toolUseId` | checked: Assumptions, "transcripts" |
