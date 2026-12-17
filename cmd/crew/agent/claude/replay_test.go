@@ -99,7 +99,8 @@ func (rc recordedCase) stale(t *testing.T) staleness {
 	now, err := rc.run(t.TempDir(), func(i int) claude.Runner {
 		return inputReplay{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}.run
 	}, func(proc.Group) error { return nil })
-	// now holds the calls crew started before the replay failed.
+	// now holds the calls crew started before the replay failed. A message it
+	// hadn't sent by then shows as not sent, beside why the replay failed.
 	why := outOfDate(recorded[:len(now)], now)
 	switch {
 	case err != nil && why != "":

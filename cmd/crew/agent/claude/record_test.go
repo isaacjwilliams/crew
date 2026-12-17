@@ -362,7 +362,9 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, limit t
 	}
 }
 
-// callFailed is how a call failed, as steer saw it, and where its output is.
+// callFailed is how a call failed, as steer saw it, and the path of its output.
+// Only a recording reads the output, to show how it ended: a replay's is the
+// recording's own, which it already holds.
 type callFailed struct {
 	error
 	output string
