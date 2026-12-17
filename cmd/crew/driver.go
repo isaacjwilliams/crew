@@ -95,26 +95,28 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 	if err := d.lock(); err != nil {
 		return err
 	}
-	before, err := d.files()
+	before, err := d.readTaskFiles()
 	if err != nil {
 		return err
 	}
-	wrote, err := d.apply(change)
-	if err == nil {
-		err = d.commitLedger("drive " + d.task.ID() + ": " + msg)
+	if err := d.apply(change); err != nil {
+		return errors.Join(err, d.putBack(before, d.taskPaths()...))
 	}
+	after, err := d.readTaskFiles()
 	if err != nil {
-		return errors.Join(err, d.putBack(before, wrote))
+		return errors.Join(err, d.putBack(before, d.taskPaths()...))
+	}
+	if err := d.commitLedger("drive " + d.task.ID() + ": " + msg); err != nil {
+		return errors.Join(err, d.putBackAfterCommit(before, after))
 	}
 	return nil
 }
 
-// apply makes the change to the task's ledger files, and gives what they hold
-// then, or nothing when the change fails.
-func (d driver) apply(change func(add func(Payload) Record) error) ([][]byte, error) {
+// apply makes the change to the task's ledger files.
+func (d driver) apply(change func(add func(Payload) Record) error) error {
 	records, err := d.task.Records()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var added []Record
 	err = change(func(p Payload) Record {
@@ -123,57 +125,65 @@ func (d driver) apply(change func(add func(Payload) Record) error) ([][]byte, er
 		added = append(added, r)
 		return r
 	})
-	if err == nil {
-		err = d.task.AddRecords(added...)
-	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return d.files()
+	return d.task.AddRecords(added...)
 }
 
-// paths are the task's ledger files, which the driver writes: its task file
-// and its records file.
-func (d driver) paths() []string { return []string{d.task.Path, d.task.RecordsPath()} }
+// taskFiles are what the task's ledger files held at one moment, by path.
+type taskFiles map[string][]byte
 
-// files are what each of paths holds now.
-func (d driver) files() ([][]byte, error) {
-	var files [][]byte
-	for _, path := range d.paths() {
+// taskPaths are the task's ledger files, which the driver writes: its task file
+// and its records file.
+func (d driver) taskPaths() []string { return []string{d.task.Path, d.task.RecordsPath()} }
+
+func (d driver) readTaskFiles() (taskFiles, error) {
+	files := taskFiles{}
+	for _, path := range d.taskPaths() {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, b)
+		files[path] = b
 	}
 	return files, nil
 }
 
-// putBack writes each of paths back as it was (before). With no wrote, the
-// change failed before the commit, and nothing but crew has touched the files
-// since. With it, the commit failed, and someone may have edited the task file
-// meanwhile, without the ledger lock: a file that no longer holds what crew
-// wrote to it crew leaves as it is, so as not to lose their change, and says so.
-func (d driver) putBack(before, wrote [][]byte) error {
+// putBack writes each of paths back as it was before crew's change.
+func (d driver) putBack(before taskFiles, paths ...string) error {
 	var errs []error
-	for i, path := range d.paths() {
-		var err error
-		if wrote != nil {
-			if bytes.Equal(wrote[i], before[i]) {
-				continue // crew didn't change it
-			}
-			var now []byte
-			now, err = os.ReadFile(path)
-			if err == nil && !bytes.Equal(now, wrote[i]) {
-				err = errors.New("someone changed it while crew committed")
-			}
-		}
-		if err == nil {
-			err = replaceFile(path, before[i])
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("crew couldn't put %s back as it was: %w", path, err))
+	for _, path := range paths {
+		if err := replaceFile(path, before[path]); err != nil {
+			errs = append(errs, notPutBack(path, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// putBackAfterCommit puts back each file crew's change wrote to, after a commit
+// that failed. The commit may have run for minutes, and someone may have edited
+// the task file meanwhile, without the ledger lock: crew leaves a file that no
+// longer holds what its change left there as it is, so as not to lose their
+// edit, and says so.
+func (d driver) putBackAfterCommit(before, after taskFiles) error {
+	var errs []error
+	var changed []string
+	for _, path := range d.taskPaths() {
+		switch now, err := os.ReadFile(path); {
+		case bytes.Equal(after[path], before[path]):
+			// crew's change left it as it was, so there's nothing to put back
+		case err != nil:
+			errs = append(errs, notPutBack(path, err))
+		case !bytes.Equal(now, after[path]):
+			errs = append(errs, notPutBack(path, errors.New("someone changed it while crew committed")))
+		default:
+			changed = append(changed, path)
+		}
+	}
+	return errors.Join(append(errs, d.putBack(before, changed...))...)
+}
+
+func notPutBack(path string, why error) error {
+	return fmt.Errorf("crew couldn't put %s back as it was: %w", path, why)
 }
