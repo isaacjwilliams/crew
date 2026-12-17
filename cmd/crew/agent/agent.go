@@ -91,7 +91,10 @@ type Spec struct {
 	Resume  bool
 	Prompt  string // the call's first message
 	// Schema is the JSON Schema each turn's result is held to. A call with
-	// none returns no result: the agent's answer is each turn's Message.
+	// none returns no result: the agent's answer is each turn's Message. A
+	// schema has no "$" keyword, so it writes nested objects out in place:
+	// Claude Code refuses a draft 2020-12 $schema, and no schema with a $ref
+	// has been sent to it.
 	Schema []byte
 	Model  string // the task's model, Light, or "" for the agent's default
 	Effort string // "" for the agent's default

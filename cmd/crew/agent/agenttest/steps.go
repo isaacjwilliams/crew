@@ -76,10 +76,11 @@ func parse(text string) ([]step, error) {
 	return steps, nil
 }
 
-// meetsSchema is nil when result meets schema, agent.ErrNoResult when it
+// MeetsSchema is nil when result meets schema, agent.ErrNoResult when it
 // doesn't, and an agent.Failed when the schema asks for what the fake can't
-// check.
-func meetsSchema(schema []byte, result json.RawMessage) error {
+// check. It's the fake's check of each turn's result, exported so other
+// packages' tests can check a schema the same way.
+func MeetsSchema(schema []byte, result json.RawMessage) error {
 	var s, v any
 	if result == nil || json.Unmarshal(result, &v) != nil {
 		return agent.ErrNoResult
@@ -98,9 +99,9 @@ func meetsSchema(schema []byte, result json.RawMessage) error {
 }
 
 // meets says whether v meets schema. It knows the keywords the Contract's
-// schemas use: type, properties, required, additionalProperties (true or
-// false), minimum and maximum. It passes over those that only describe, and
-// fails on any other.
+// schemas and the worker steps' use: type, properties, required,
+// additionalProperties (true or false), items, minimum and maximum. It passes
+// over those that only describe, and fails on any other.
 func meets(schema, v any) (bool, error) {
 	keywords, ok := schema.(map[string]any)
 	if !ok {
@@ -138,6 +139,15 @@ func meets(schema, v any) (bool, error) {
 			for name := range object {
 				_, known := properties[name]
 				ok = ok && (allowed || known)
+			}
+		case "items":
+			items, _ := v.([]any)
+			for _, item := range items {
+				itemOK, err := meets(want, item)
+				if err != nil {
+					return false, err
+				}
+				ok = ok && itemOK
 			}
 		case "minimum", "maximum":
 			n, isNumber := v.(float64)

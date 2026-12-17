@@ -1,0 +1,33 @@
+{
+  "session": "029931f1-cb8b-4ca1-9b24-92a0936211b9",
+  "scratch": "/tmp/crew-record-2103163578",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--json-schema",
+    "{\"properties\":{\"result\":{\"properties\":{\"evidence\":{\"items\":{\"properties\":{\"criterion\":{\"type\":\"integer\"},\"commit\":{\"type\":\"string\"},\"held\":{\"type\":\"boolean\"},\"ran\":{\"type\":\"boolean\"},\"shows\":{\"type\":\"string\"}},\"additionalProperties\":false,\"type\":\"object\",\"required\":[\"criterion\",\"commit\",\"held\",\"ran\",\"shows\"]},\"type\":\"array\"}},\"additionalProperties\":false,\"type\":\"object\",\"required\":[\"evidence\"]},\"question\":{\"type\":\"string\"}},\"additionalProperties\":false,\"type\":\"object\"}",
+    "--session-id",
+    "029931f1-cb8b-4ca1-9b24-92a0936211b9",
+    "--agent",
+    "implementer",
+    "--model",
+    "haiku",
+    "--add-dir",
+    "/tmp/crew-record-2103163578/home",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--settings",
+    "{\"autoMemoryEnabled\":false}",
+    "--allowedTools",
+    "Bash(timeout *)"
+  ],
+  "exit": 0
+}
