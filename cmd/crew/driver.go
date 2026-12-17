@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -106,7 +105,12 @@ func (d driver) write(msg string, change func(*ledgerChange) error) error {
 		err = c.edit(d.task.RecordsPath(), func(lines []byte) ([]byte, error) { return appendRecords(lines, c.added...) })
 	}
 	if err == nil {
-		err = d.commitLedger("drive " + d.task.ID() + ": " + msg)
+		msg = "drive " + d.task.ID() + ": " + msg
+		err = d.commitLedger(msg)
+		if err != nil && d.committed() {
+			d.warn("git failed after it committed %q: %v", msg, err)
+			return nil
+		}
 	}
 	if err != nil {
 		return errors.Join(err, d.putBack(c.wrote))
@@ -166,10 +170,16 @@ func (d driver) putBack(wrote []fileWrite) error {
 	return errors.Join(errs...)
 }
 
+// committed reports whether git committed the change before it failed, when a
+// post-commit hook ran too long, say: the home's HEAD holds the task's records
+// as they are. Only a command holding the ledger lock writes them.
+func (d driver) committed() bool {
+	return gitOK(d.Home, "diff", "--quiet", "HEAD", "--", d.task.RecordsPath())
+}
+
 // putBackFile writes w's file back as it was before. It leaves a file that no
 // longer holds what crew wrote there: someone edited it, without the ledger
-// lock, and putting it back would lose their edit. It leaves one the home's
-// HEAD holds as crew wrote it too: git failed after it committed the change.
+// lock, and putting it back would lose their edit.
 func (d driver) putBackFile(w fileWrite) error {
 	if bytes.Equal(w.after, w.before) {
 		return nil // there's nothing to put back
@@ -179,8 +189,6 @@ func (d driver) putBackFile(w fileWrite) error {
 	case err != nil:
 	case !bytes.Equal(now, w.after):
 		return fmt.Errorf("crew left %s as it is: someone changed it after crew wrote it", w.path)
-	case d.committed(w):
-		return fmt.Errorf("crew left %s as it is: git committed it before it failed", w.path)
 	default:
 		err = replaceFile(w.path, w.before)
 	}
@@ -188,14 +196,4 @@ func (d driver) putBackFile(w fileWrite) error {
 		return fmt.Errorf("crew couldn't put %s back as it was: %w", w.path, err)
 	}
 	return nil
-}
-
-// committed reports whether the home's HEAD holds the file as w left it.
-func (d driver) committed(w fileWrite) bool {
-	path, err := filepath.Rel(d.Home, w.path)
-	if err != nil {
-		return false
-	}
-	head, err := gitCombined(d.Home, "cat-file", "blob", "HEAD:"+filepath.ToSlash(path))
-	return err == nil && bytes.Equal(head, w.after)
 }
