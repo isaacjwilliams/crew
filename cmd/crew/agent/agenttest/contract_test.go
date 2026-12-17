@@ -217,6 +217,12 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				}
 				return e
 			})}),
+			"why": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if _, ok := e.(agent.Diagnostic); ok {
+					return agent.Diagnostic{}
+				}
+				return e
+			})}),
 		},
 	}
 }

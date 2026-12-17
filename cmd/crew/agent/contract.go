@@ -496,7 +496,8 @@ func checkDiagnostic(ctx context.Context, newAgent func() Agent, dir string) err
 	if err := r.read(); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(r.events, isDiagnostic) {
+	saysWhy := func(e Event) bool { d, ok := e.(Diagnostic); return ok && d.Text != "" }
+	if !slices.ContainsFunc(r.events, saysWhy) {
 		return fmt.Errorf("a new session under an ID in use gave no diagnostic of why: %s", describe(r.events))
 	}
 	return nil
