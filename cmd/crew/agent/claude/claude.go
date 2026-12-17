@@ -23,8 +23,8 @@ import (
 
 // Config is what every call an Agent starts shares.
 type Config struct {
-	// Run starts claude, with no time limit: whoever starts a call that has
-	// one ends its group.
+	// Run starts claude. Claude Code itself sets no time limit on a call: one
+	// that has a limit gets it from Run, or from whoever ends its group.
 	Run Runner
 	// Roles are the options each role's calls run with. A call with no role
 	// runs with none, and Start refuses a role that has none here.

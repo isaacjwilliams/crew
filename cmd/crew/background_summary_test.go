@@ -2,12 +2,21 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // The summary call gives Haiku the command to word and nothing to act on it
@@ -17,14 +26,19 @@ func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 	c := statusLedger(t)
 	inALeadsSession(t)
 	f := fakesOf(c)
-	f.claude.PrintSays = "  runs the Rails server\n"
+	f.claude.StreamSays = strings.ReplaceAll(recordedSummary(t), summaryRecorded, `  runs the Rails server\n`)
 	if got := c.commandSummary(context.Background(), "bin/rails server"); got != "runs the Rails server" {
 		t.Errorf("summary = %q, want %q", got, "runs the Rails server")
 	}
-	want := []string{"-p", "--model", "haiku", "--safe-mode", "--tools", "", "--disallowedTools", "mcp__*",
-		"--strict-mcp-config", "--no-session-persistence", summaryPrompt("bin/rails server")}
-	if len(f.claude.Prints) != 1 || !slices.Equal(f.claude.Prints[0], want) {
-		t.Fatalf("the summary ran claude %q, want once with %q", f.claude.Prints, want)
+	if len(f.claude.Prints) != 1 {
+		t.Fatalf("the summary ran claude %q, want it run once", f.claude.Prints)
+	}
+	args := f.claude.Prints[0]
+	options := args[slices.Index(args, "--session-id")+2:] // what comes before is how crew speaks with any call
+	want := []string{"--model", "haiku", "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config",
+		"--safe-mode", "--no-session-persistence"}
+	if !slices.Equal(options, want) {
+		t.Errorf("the summary ran claude with %q, want %q", options, want)
 	}
 	if dir := f.claude.PrintDirs[0]; dir != os.TempDir() {
 		t.Errorf("the summary ran in %q, want %q, away from any repo", dir, os.TempDir())
@@ -33,8 +47,8 @@ func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 		t.Errorf("the summary has %s, want 30s", got)
 	}
 	checkClaudesEnv(t, c, f.claude.PrintEnvs[0])
-	if !strings.Contains(want[len(want)-1], "<command>\nbin/rails server\n</command>") {
-		t.Errorf("the prompt doesn't hold the command: %q", want[len(want)-1])
+	if !strings.Contains(f.claude.StreamHeard, `\nbin/rails server\n`) {
+		t.Errorf("the prompt doesn't hold the command: %q", f.claude.StreamHeard)
 	}
 }
 
@@ -46,11 +60,12 @@ func TestTheSummaryIsNothingWhenNoneCanBeHad(t *testing.T) {
 		says string
 		exit int
 	}{
-		{"claude fails", "API Error: 529 Overloaded", 1},
-		{"claude answers nothing", " \n", 0},
+		{"claude fails", "", 1},
+		{"claude answers, then fails", recordedSummary(t), 1},
+		{"claude answers nothing", strings.ReplaceAll(recordedSummary(t), summaryRecorded, ` \n`), 0},
 	} {
 		c := statusLedger(t)
-		fakesOf(c).claude.PrintSays, fakesOf(c).claude.PrintExit = tc.says, tc.exit
+		fakesOf(c).claude.StreamSays, fakesOf(c).claude.PrintExit = tc.says, tc.exit
 		if got := c.commandSummary(context.Background(), "bin/rails server"); got != "" {
 			t.Errorf("when %s, summary = %q, want nothing", tc.name, got)
 		}
@@ -101,4 +116,93 @@ func TestStoppingTheSummarizerEndsItsCalls(t *testing.T) {
 			t.Errorf("after stop, a summary was asked for (%d calls) and is %q, want none", calls, got)
 		}
 	})
+}
+
+// However the live view ends in the middle of a summary, it leaves nothing
+// behind: no process of the call's, what it started included, and no file. The
+// user quits the view, or its terminal closes, which ends crew by a hangup with
+// nothing deferred run.
+func TestTheLiveViewEndedMidSummaryLeavesNothingBehind(t *testing.T) {
+	requireGroups(t)
+	for _, tc := range []struct {
+		name string
+		end  func(keys io.Writer, crew *os.Process)
+		died syscall.Signal // the signal crew dies of, 0 when it exits
+	}{
+		{"the user quits", func(keys io.Writer, _ *os.Process) { io.WriteString(keys, "q") }, 0},
+		{"the terminal closes", func(_ io.Writer, crew *os.Process) { crew.Signal(syscall.SIGHUP) }, syscall.SIGHUP},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pidsFile, temp := filepath.Join(t.TempDir(), "pids"), t.TempDir()
+			crew := exec.Command(os.Args[0])
+			crew.Env = append(os.Environ(), "CREW_TEST_SUMMARY_VIEW="+pidsFile, "CREW_TEST_SLEEP="+sleepPath, "TMPDIR="+temp)
+			crew.Stderr = os.Stderr
+			keys, err := crew.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := crew.Start(); err != nil {
+				t.Fatal(err)
+			}
+			killAtCleanup(t, crew.Process.Pid)
+			pids := waitForPids(t, pidsFile) // the call, and the sleep it started
+			killAtCleanup(t, pids...)
+			if output, _ := filepath.Glob(filepath.Join(temp, "*", "output")); len(output) != 1 {
+				t.Fatalf("the call's output is at %q while it runs, want one file", output)
+			}
+
+			tc.end(keys, crew.Process)
+			crew.Wait()
+
+			if status := crew.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() != (tc.died != 0) || tc.died != 0 && status.Signal() != tc.died {
+				t.Errorf("crew ended with %s", crew.ProcessState)
+			}
+			for _, pid := range pids {
+				if processRuns(pid) {
+					t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
+				}
+			}
+			nothingLeftIn(t, temp)
+		})
+	}
+}
+
+// claudeStoodIn is the real tools, but with this binary in claude's place in
+// each call in a group (standInForClaude).
+type claudeStoodIn struct {
+	realTools
+	pidsFile string
+}
+
+func (s claudeStoodIn) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, error) {
+	stoodIn := g.Command(os.Args[0], proc.Unwrap(cmd.Args)[1:]...)
+	cmd.Path, cmd.Args, cmd.Err = stoodIn.Path, stoodIn.Args, stoodIn.Err
+	cmd.Env = append(cmd.Env, "CREW_TEST_GROUP_CALL="+s.pidsFile)
+	return s.realTools.startInGroup(cmd, g, l)
+}
+
+// liveViewWithASummary is what this binary does when
+// TestTheLiveViewEndedMidSummaryLeavesNothingBehind runs it as crew: with
+// crew's handler on, as main has it, it runs the live view on a report whose
+// one task waits on a command with no description. The view asks for its
+// summary, in a call that never answers. Then it exits as main does.
+func liveViewWithASummary(pidsFile string) {
+	endOnSignals()
+	c := &Crew{Home: filepath.Dir(pidsFile), tools: tools{toolset: claudeStoodIn{pidsFile: pidsFile}}}
+	waiting := taskRow{Worker: Agent{Background: backgroundWork{running: []backgroundPiece{{command: "bin/rails server"}}}}}
+	report := statusReport{Projects: []projectReport{{Name: "p", InScope: true, Rows: []taskRow{waiting}}}}
+	hang := make(chan struct{})
+	feed := statusFeed{
+		pullLedger:   func() { <-hang },
+		listWorkers:  func() *workerList { <-hang; return nil },
+		readBranches: func() branchReads { <-hang; return nil },
+		readPRs:      func() prReads { <-hang; return nil },
+		readTick:     func() *tickRead { <-hang; return nil },
+		build:        func(statusReads) (statusReport, error) { return report, nil },
+		summarize:    c.commandSummary,
+	}
+	if err := watchStatus(feed, tea.WithInput(os.Stdin), tea.WithOutput(io.Discard), tea.WithWindowSize(160, 40)); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	exit(0)
 }

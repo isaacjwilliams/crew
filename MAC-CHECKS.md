@@ -290,7 +290,7 @@ The log says `crew sessions stopped` and ends `stood down: home reset to origin,
 
 ## Applying once the worker state machine's Mac code lands
 
-[The worker state machine](plans/worker-state-machine.md) sketches how crew will find a call's processes on a Mac. These check what that rests on. You can run them now; what they decide applies once that code lands. They're L11, L16 and the socket path limit in that plan: have your lead write what you find there when it deletes the entry.
+[The worker state machine](plans/worker-state-machine.md) sketches how crew will find a call's processes on a Mac. These check what that rests on. You can run them now; what they decide applies once that code lands, except for L16's marker: crew already finds the processes of the live view's summary calls by it. They're L11, L16 and the socket path limit in that plan: have your lead write what you find there when it deletes the entry.
 
 ### The length of a socket's path
 

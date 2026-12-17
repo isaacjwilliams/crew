@@ -1,0 +1,96 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+)
+
+// specsSeen is an agent that keeps the spec of each call it starts.
+type specsSeen struct {
+	*agenttest.Fake
+	specs []agent.Spec
+}
+
+func (a *specsSeen) Start(spec agent.Spec) (agent.Call, error) {
+	a.specs = append(a.specs, spec)
+	return a.Fake.Start(spec)
+}
+
+// answer gives back what the agent says last, and starts each call in a
+// session, a group and an output file of its own, which is gone by the time it
+// answers.
+func TestAnswerGivesTheAgentsLastWords(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	a := &specsSeen{Fake: agenttest.New()}
+	spec := agent.Spec{Role: agent.Summarizer, Prompt: "- Say exactly: Let me see.\n- Say exactly: runs the tests",
+		Group: proc.Group{Dir: t.TempDir()}}
+	for range 2 {
+		if got, err := answer(a, spec); got != "runs the tests" || err != nil {
+			t.Errorf("answer = %q, %v; want the agent's last words", got, err)
+		}
+	}
+	first, second := a.specs[0], a.specs[1]
+	if first.Session == second.Session || first.Group.Name == second.Group.Name || first.Output == second.Output {
+		t.Errorf("two calls share a session, a group or an output: %+v and %+v", first, second)
+	}
+	if first.Role != spec.Role || first.Prompt != spec.Prompt || first.Group.Dir != spec.Group.Dir {
+		t.Errorf("the call started from %+v, want what it was asked for, %+v", first, spec)
+	}
+	nothingLeftIn(t, os.TempDir())
+}
+
+// A call that gives no answer gives its reason instead.
+func TestAnswerSaysWhyThereIsNone(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outcome agenttest.Outcome
+		want    string
+	}{
+		{"its turn failed", agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}), "API Error: 529 Overloaded"},
+		{"it crashed mid-turn", agenttest.Exits(), "the call exited before its turn ended\nthe agent exited in the middle of its turn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TMPDIR", t.TempDir())
+			a := agenttest.New()
+			a.Then(tc.outcome)
+			got, err := answer(a, agent.Spec{Prompt: "- Say exactly: hi", Group: proc.Group{Dir: t.TempDir()}})
+			if got != "" || err == nil || err.Error() != tc.want {
+				t.Errorf("answer = %q, %v; want nothing, and the error %q", got, err, tc.want)
+			}
+			nothingLeftIn(t, os.TempDir())
+		})
+	}
+}
+
+// unreadable is an agent whose calls' output can't be read.
+type unreadable struct{ *agenttest.Fake }
+
+var errUnreadable = errors.New("can't read the output")
+
+func (unreadable) Read(agent.Spec, int64) ([]agent.Event, int64, error) { return nil, 0, errUnreadable }
+
+// A call whose output can't be read is told to finish, so it can't run on with
+// nothing following it.
+func TestAnswerEndsACallItCantRead(t *testing.T) {
+	_, err := answer(unreadable{agenttest.New()}, agent.Spec{Prompt: "- Say exactly: hi", Group: proc.Group{Dir: t.TempDir()}})
+	if !errors.Is(err, errUnreadable) {
+		t.Errorf("the error is %v, want the read's", err)
+	}
+}
+
+// nothingLeftIn fails t if dir holds anything.
+func nothingLeftIn(t *testing.T, dir string) {
+	t.Helper()
+	left, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range left {
+		t.Errorf("%s was left in %s", f.Name(), dir)
+	}
+}

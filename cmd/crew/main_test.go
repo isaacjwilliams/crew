@@ -49,6 +49,9 @@ func TestMain(m *testing.M) {
 	if pids := os.Getenv("CREW_TEST_LIVE_VIEW_CALL"); pids != "" {
 		liveViewWithACall(pids)
 	}
+	if pids := os.Getenv("CREW_TEST_SUMMARY_VIEW"); pids != "" {
+		liveViewWithASummary(pids)
+	}
 	for i, setting := range [][2]string{
 		{"maintenance.auto", "false"},
 		{"gc.auto", "0"},

@@ -289,7 +289,8 @@ type fakes struct {
 	onSleep func(d time.Duration)
 	// onRun, when a test sets it, runs before each command is answered, with
 	// the fakes unlocked: a test can hold a command there, as a slow network
-	// would, while crew and other commands go on.
+	// would, while crew and other commands go on. For a call in a group, args
+	// is the command line its group was given.
 	onRun func(args []string)
 	// hung is the commands that never answer, each by the words it begins
 	// with (hang).
@@ -395,8 +396,8 @@ func newFakes(t *testing.T) *fakes {
 // fakedTools are the tools the fakes stand in for, the reads of the tick's
 // service among them (fakeServices). Every other tool is the real one, even in
 // tests: need looks it up for real, and run runs it for real, so crew doctor
-// reads the installed git's version. crew starts only codex, so start answers
-// only codex exec, and any other command it's given is a miss.
+// reads the installed git's version. start answers only what crew starts and
+// watches, codex exec and the agent's claude -p: any other command is a miss.
 var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux", "systemctl", "journalctl", "/bin/launchctl"}
 
 func (f *fakes) need(tool string) error {
@@ -464,14 +465,24 @@ func (f *fakes) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, err
 	return f.start(cmd, l)
 }
 
-// start answers cmd, begun with limit l: a Codex review.
+// start answers cmd, begun with limit l: a Codex review, or a call the agent
+// makes of claude.
 func (f *fakes) start(cmd *exec.Cmd, l limit) (running, error) {
+	line := proc.Unwrap(cmd.Args) // a group's call, as its group was given it
+	f.mu.Lock()
+	onRun := f.onRun
+	f.mu.Unlock()
+	if onRun != nil {
+		onRun(line)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	line := proc.Unwrap(cmd.Args) // a group's call, as its group was given it
 	f.record(line)
-	if line[0] == "codex" && len(line) > 1 && line[1] == "exec" {
+	if len(line) > 1 && line[0] == "codex" && line[1] == "exec" {
 		return f.codex.start(cmd)
+	}
+	if len(line) > 1 && line[0] == "claude" && line[1] == "-p" {
+		return f.claude.start(cmd, line[1:], l)
 	}
 	f.misses = append(f.misses, fmt.Sprintf("%q", line))
 	return nil, fakeExit(127)
@@ -559,7 +570,12 @@ type fakeClaude struct {
 	PrintLimits []limit
 	PrintSays   string
 	PrintExit   int
-	fresh       int // the fresh sessions launched
+	// StreamSays is all that a `-p` run which takes its messages on its input,
+	// as the agent's calls do, writes to its output: a recording of Claude
+	// Code's. The run exits with PrintExit once its input closes, or at once
+	// when StreamSays is empty. StreamHeard is what the last one read there.
+	StreamSays, StreamHeard string
+	fresh                   int // the fresh sessions launched
 }
 
 // fakeJob is a background session.
@@ -611,18 +627,76 @@ func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout io.Writer) (bool, error)
 		return true, nil
 	}
 	if slices.Contains(args, "-p") {
-		c.Prints = append(c.Prints, args)
-		c.PrintDirs = append(c.PrintDirs, cmd.Dir)
-		c.PrintEnvs = append(c.PrintEnvs, cmd.Env)
-		c.PrintLimits = append(c.PrintLimits, l)
+		c.recordPrint(cmd, args, l)
 		fmt.Fprint(stdout, c.PrintSays)
-		if c.PrintExit != 0 {
-			return true, fakeExit(c.PrintExit)
-		}
-		return true, nil
+		return true, c.printExit()
 	}
 	return false, nil
 }
+
+// recordPrint records a `-p` run of cmd, claude with args, with limit l.
+func (c *fakeClaude) recordPrint(cmd *exec.Cmd, args []string, l limit) {
+	c.Prints = append(c.Prints, args)
+	c.PrintDirs = append(c.PrintDirs, cmd.Dir)
+	c.PrintEnvs = append(c.PrintEnvs, cmd.Env)
+	c.PrintLimits = append(c.PrintLimits, l)
+}
+
+func (c *fakeClaude) printExit() error {
+	if c.PrintExit != 0 {
+		return fakeExit(c.PrintExit)
+	}
+	return nil
+}
+
+// fakeStream is a running `-p` run that takes its messages on its input.
+type fakeStream struct {
+	input *os.File // the end of its input it reads
+	heard *string  // where what it reads goes; nil when it exits at once
+	exit  error
+}
+
+func (s *fakeStream) wait() error {
+	defer s.input.Close()
+	if s.heard != nil {
+		b, _ := io.ReadAll(s.input) // until the input closes, or a kill closes it here
+		*s.heard = string(b)
+	}
+	return s.exit
+}
+
+func (s *fakeStream) kill() { s.input.Close() }
+
+// start begins a `-p` run of cmd, claude with args, that takes its messages on
+// its input.
+func (c *fakeClaude) start(cmd *exec.Cmd, args []string, l limit) (running, error) {
+	c.recordPrint(cmd, args, l)
+	if _, err := io.WriteString(cmd.Stdout, c.StreamSays); err != nil {
+		return nil, err
+	}
+	s := &fakeStream{input: cmd.Stdin.(*os.File), exit: c.printExit()}
+	if c.StreamSays != "" {
+		s.heard = &c.StreamHeard
+	}
+	return s, nil
+}
+
+// recordedSummary is what Claude Code wrote, asked for a summary of go test
+// ./..., in a recording whose call had the summary's options, and
+// summaryRecorded is its answer.
+func recordedSummary(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("agent/claude/testdata/no-schema/1.output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), summaryRecorded) {
+		t.Fatalf("the recording doesn't answer %q", summaryRecorded)
+	}
+	return string(b)
+}
+
+const summaryRecorded = "runs all Go tests in the module"
 
 // listing is what `claude agents --json --all` prints.
 func (c *fakeClaude) listing() []map[string]any {

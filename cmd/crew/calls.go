@@ -73,7 +73,7 @@ var (
 	// A headless claude -p that does a whole job: the gardener's, an eval's.
 	sessionLimit = limit{after: time.Hour}
 	// A few words from Haiku on what a command does, for crew status.
-	summaryLimit = limit{after: 30 * time.Second}
+	summaryLimit = limit{after: 30 * time.Second, endsWithCrew: true}
 	// gh: one request, or a few.
 	ghLimit = limit{after: time.Minute}
 	// gh api --paginate: a request a page, on a PR with hundreds of comments.
