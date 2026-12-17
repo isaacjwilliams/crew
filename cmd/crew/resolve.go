@@ -256,8 +256,8 @@ func resolveName(arg string, files []string) (string, []string) {
 	return "", matches
 }
 
-// resolveFile finds a free-form file (freeFiles): a path, or what resolveName
-// takes.
+// resolveFile finds a free-form file (freeFiles): a path, or a name
+// resolveName takes.
 func (c *Crew) resolveFile(arg string) (string, error) {
 	if isFile(arg) {
 		return c.realPath(arg)

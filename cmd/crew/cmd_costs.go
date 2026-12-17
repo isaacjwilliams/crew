@@ -712,7 +712,7 @@ func (r costReport) print(w io.Writer) {
 	fmt.Fprintf(w, "Spend from %s to %s, at API rates, from this machine's transcripts:\n\n",
 		r.from.Format("2006-01-02"), r.to.Format("2006-01-02"))
 	if r.project != "" {
-		fmt.Fprintf(w, "Only project %s's: its tasks, goal leads, and gardener, and the sessions of leads started for it alone and their agents.\n\n", r.project)
+		fmt.Fprintf(w, "Only project %s's: its tasks, goal leads and gardener, and the sessions of leads started for it alone and their agents.\n\n", r.project)
 	}
 	// A step has a row when something was spent on it in the range, or it has
 	// a median.

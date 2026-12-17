@@ -3596,7 +3596,7 @@ costs_session "$WRS/_gardener" 2026-11-06T12:00:00Z 150000
 costs_session "$SB/elsewhere" 2026-11-06T12:00:00Z 150000
 head=$(git -C "$L" rev-parse @); dirty=$(git -C "$L" status --porcelain)
 out=$(crew costs --from 2026-11-05 --to 2026-11-06 2>&1); st=$?; rows=$(tr -s ' ' <<<"$out")
-check "costs charges a task's worktree, the lead's, a goal's, the gardener's sessions to their steps, and any other folder's to other sessions" \
+check "costs charges a task's worktree, the lead's, a goal's and the gardener's sessions to their steps, and any other folder's to other sessions" \
   '((st == 0)) && [[ $rows == *" Worker sessions \$10 53%"* && $rows == *" Lead sessions \$1.00 5.3%"* && $rows == *" Goal-lead sessions \$2.00 11%"* && $rows == *" Gardener \$3.00 16%"* && $rows == *" Other Claude Code sessions \$3.00 16%"* && $rows == *" All \$19 100%"* ]]'
 check "costs gives a step's median per task, over the tasks that merged in the range" \
   '[[ $rows == *" Worker sessions \$10 53% 1 \$10"* && $rows == *" All \$19 100% 1 \$10"* && $out == *"those begun since 2026-11-05 "* ]]'
