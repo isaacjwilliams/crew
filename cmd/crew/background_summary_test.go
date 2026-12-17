@@ -43,9 +43,6 @@ func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 	if dir := f.claude.PrintDirs[0]; dir != os.TempDir() {
 		t.Errorf("the summary ran in %q, want %q, away from any repo", dir, os.TempDir())
 	}
-	if !f.groups[0].SharedDir {
-		t.Error("the summary's group counts the temp directory as its own, so on a Mac ending it would end other programs there")
-	}
 	if got := f.claude.PrintLimits[0]; got.after != 30*time.Second {
 		t.Errorf("the summary has %s, want 30s", got)
 	}

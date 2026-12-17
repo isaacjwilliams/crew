@@ -1,12 +1,13 @@
 package main
 
-// The calls that do one job and answer, as the live view's summary is: crew
-// starts one through its agent, waits for it and takes the answer.
+// The calls that ask one question, as the live view's summary does: crew puts
+// it to its agent, waits for the call to end and takes the answer.
 
 import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
@@ -47,28 +48,46 @@ func (c *Crew) agent(ctx context.Context, l limit) agent.Agent {
 // readEvery is how often lastReturn reads a call's output while the call runs.
 const readEvery = 100 * time.Millisecond
 
-// answer runs a call that does one job, with limit l, and gives back its answer
-// as answerOf does. The call is killed once ctx is done, and ends with crew:
-// nothing else waits for its answer, or removes its output.
-func (c *Crew) answer(ctx context.Context, spec agent.Spec, l limit) (string, error) {
-	l.endsWithCrew = true
-	return answerOf(c.agent(ctx, l), spec)
+// question is one thing crew asks an agent, in a call of its own. It says only
+// what's asked: how the call runs is answer's to choose.
+type question struct {
+	role   agent.Role // who answers it
+	prompt string
 }
 
-// answerOf runs a call of a that does one job, and gives back its answer once
-// the call has exited: "" when there's an error, whether its turn failed or
-// the call did. spec says what the call needs. answerOf gives it a fresh
-// session, names its group for that session, and keeps its output only while
-// it runs.
-func answerOf(a agent.Agent, spec agent.Spec) (string, error) {
+// answer asks q in a call with limit l, and gives back the answer as answerOf
+// does. The call is killed once ctx is done, and ends with crew: nothing else
+// waits for its answer, or removes its output.
+func (c *Crew) answer(ctx context.Context, q question, l limit) (string, error) {
+	l.endsWithCrew = true
+	return answerOf(c.agent(ctx, l), q)
+}
+
+// answerOf puts q to agent a, and gives back the answer once the call has
+// exited: "" when there's an error, whether its turn failed or the call did.
+// Each call has a session and a group of its own, and its output is kept only
+// while it runs.
+func answerOf(a agent.Agent, q question) (string, error) {
 	dir, remove, err := calls.scratchDir()
 	if err != nil {
 		return "", err
 	}
 	defer remove()
-	spec.Session = agent.NewUUID()
-	spec.Group.Name = "crew-call-" + spec.Session
-	spec.Output = filepath.Join(dir, "output")
+	session := agent.NewUUID()
+	spec := agent.Spec{
+		Role:    q.role,
+		Session: session,
+		Prompt:  q.prompt,
+		Output:  filepath.Join(dir, "output"),
+		Group: proc.Group{
+			Name: "crew-call-" + session,
+			// A question is about no code, so it's asked away from any repo,
+			// where no project's instructions reach it.
+			Dir: os.TempDir(),
+			// The call only works there: nothing else there is its to end.
+			SharedDir: true,
+		},
+	}
 	call, err := a.Start(spec)
 	if err != nil {
 		return "", err

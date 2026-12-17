@@ -284,7 +284,6 @@ type fakes struct {
 	slept    time.Duration // the time crew waited on the tools and for the ledger lock
 	ran      []string      // every command line crew ran, its words joined by spaces
 	misses   []string      // command lines no fake knows
-	groups   []proc.Group  // the group of each call crew started in one
 	// onSleep, when a test sets it, runs each time crew waits, once the wait is
 	// counted: a test can act there while crew waits.
 	onSleep func(d time.Duration)
@@ -469,7 +468,6 @@ func (f *fakes) execClaude(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }
 // past the systemd-run g puts in front of it on Linux, so it answers alike on
 // a Mac.
 func (f *fakes) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, error) {
-	f.change(func() { f.groups = append(f.groups, g) })
 	return f.start(cmd, l)
 }
 

@@ -25,14 +25,14 @@ func (a *specsSeen) Start(spec agent.Spec) (agent.Call, error) {
 
 // answerOf gives back what the agent says last, and starts each call in a
 // session, a group and an output file of its own, which is gone by the time it
-// answers.
+// answers. The call works in the temp directory, which its group shares with
+// other programs: on a Mac, ending it would otherwise end theirs.
 func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	a := &specsSeen{Fake: agenttest.New()}
-	spec := agent.Spec{Role: agent.Summarizer, Prompt: "- Say exactly: Let me see.\n- Say exactly: runs the tests",
-		Group: proc.Group{Dir: t.TempDir()}}
+	q := question{role: agent.Summarizer, prompt: "- Say exactly: Let me see.\n- Say exactly: runs the tests"}
 	for range 2 {
-		if got, err := answerOf(a, spec); got != "runs the tests" || err != nil {
+		if got, err := answerOf(a, q); got != "runs the tests" || err != nil {
 			t.Errorf("answerOf = %q, %v; want the agent's last words", got, err)
 		}
 	}
@@ -40,8 +40,11 @@ func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	if first.Session == second.Session || first.Group.Name == second.Group.Name || first.Output == second.Output {
 		t.Errorf("two calls share a session, a group or an output: %+v and %+v", first, second)
 	}
-	if first.Role != spec.Role || first.Prompt != spec.Prompt || first.Group.Dir != spec.Group.Dir {
-		t.Errorf("the call started from %+v, want what it was asked for, %+v", first, spec)
+	if first.Role != q.role || first.Prompt != q.prompt {
+		t.Errorf("the call asked %q of %s, want %+v", first.Prompt, first.Role, q)
+	}
+	if want := (proc.Group{Name: first.Group.Name, Dir: os.TempDir(), SharedDir: true}); first.Group != want {
+		t.Errorf("the call's group is %+v, want %+v", first.Group, want)
 	}
 	nothingLeftIn(t, os.TempDir())
 }
@@ -60,7 +63,7 @@ func TestAnswerOfSaysWhyThereIsNone(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
 			a := agenttest.New()
 			a.Then(tc.outcome)
-			got, err := answerOf(a, agent.Spec{Prompt: "- Say exactly: hi", Group: proc.Group{Dir: t.TempDir()}})
+			got, err := answerOf(a, question{prompt: "- Say exactly: hi"})
 			if got != "" || err == nil || err.Error() != tc.want {
 				t.Errorf("answerOf = %q, %v; want nothing, and the error %q", got, err, tc.want)
 			}
@@ -79,7 +82,7 @@ func (unreadable) Read(agent.Spec, int64) ([]agent.Event, int64, error) { return
 // A call whose output can't be read is told to finish, so it can't run on with
 // nothing following it.
 func TestAnswerOfEndsACallItCantRead(t *testing.T) {
-	_, err := answerOf(unreadable{agenttest.New()}, agent.Spec{Prompt: "- Say exactly: hi", Group: proc.Group{Dir: t.TempDir()}})
+	_, err := answerOf(unreadable{agenttest.New()}, question{prompt: "- Say exactly: hi"})
 	if !errors.Is(err, errUnreadable) {
 		t.Errorf("the error is %v, want the read's", err)
 	}
@@ -95,7 +98,7 @@ func TestAnswerKillsItsCallOnceItsContextIsDone(t *testing.T) {
 	f.claude.OnStreamWait = cancel // the call is running by then
 	answered := make(chan error, 1)
 	go func() {
-		_, err := c.answer(ctx, agent.Spec{Role: agent.Summarizer, Prompt: "hi", Group: proc.Group{Dir: t.TempDir()}}, limit{})
+		_, err := c.answer(ctx, question{role: agent.Summarizer, prompt: "hi"}, limit{})
 		answered <- err
 	}()
 	select {

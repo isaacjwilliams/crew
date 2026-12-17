@@ -30,7 +30,7 @@ import (
 //     looks once with a new one, and End keeps one for all its looks.
 type Group struct {
 	Name string // unique on this machine, such as crew-call-<task>-<call>
-	Dir  string // the directory its command works in: the task's worktree
+	Dir  string // the directory its command works in, such as the task's worktree
 	// SharedDir: others work in Dir too, as in the temp directory. A Mac
 	// otherwise takes every background process working in Dir for the group's,
 	// and End would end theirs.

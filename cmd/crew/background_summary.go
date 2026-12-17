@@ -5,12 +5,10 @@ package main
 
 import (
 	"context"
-	"os"
 	"strings"
 	"sync"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
-	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // summaryCommandLimit is how many characters of a command the summary call
@@ -20,14 +18,10 @@ const summaryCommandLimit = 4000
 // commandSummary is a few words on what command does, from a Summarizer, or ""
 // when none can be had: the agent isn't installed, or the call fails, answers
 // nothing or is stopped by ctx. The call can't act on the command: its role
-// gives it no tools and none of the user's customizations, and it runs away
-// from any repo, so none of a project's reach it either.
+// gives it no tools and none of the user's customizations, and answer asks it
+// away from any repo, so none of a project's reach it either.
 func (c *Crew) commandSummary(ctx context.Context, command string) string {
-	summary, err := c.answer(ctx, agent.Spec{
-		Role:   agent.Summarizer,
-		Prompt: summaryPrompt(command),
-		Group:  proc.Group{Dir: os.TempDir(), SharedDir: true},
-	}, summaryLimit)
+	summary, err := c.answer(ctx, question{role: agent.Summarizer, prompt: summaryPrompt(command)}, summaryLimit)
 	if err != nil {
 		return ""
 	}
