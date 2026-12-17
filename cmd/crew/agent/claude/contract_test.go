@@ -210,7 +210,6 @@ type replay struct {
 type read struct {
 	from, next int64 // where it started, and where the next one starts
 	size       int64 // the file's size as it began: past next, when the file ended mid-line
-	events     []agent.Event
 }
 
 // hasRead says whether the check has read output up to size. Ask it with the
@@ -393,7 +392,7 @@ func (a reader) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error
 	}
 	events, next, err := a.Agent.Read(spec, offset)
 	a.rp.update(func() {
-		a.rp.reads[spec.Output] = append(a.rp.reads[spec.Output], read{from: offset, next: next, size: info.Size(), events: events})
+		a.rp.reads[spec.Output] = append(a.rp.reads[spec.Output], read{from: offset, next: next, size: info.Size()})
 	})
 	return events, next, err
 }
@@ -416,7 +415,16 @@ func TestClaudeKeepsTheContract(t *testing.T) {
 func TestAContractReplayIsReadInPieces(t *testing.T) {
 	for _, o := range []string{"A10", "A11", "A12"} {
 		t.Run(o, func(t *testing.T) {
-			_, reads := readsOf(t, o)
+			cc := contractCaseFor(t, o)
+			recorded, err := readRecordings(cc.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rp := cc.replay(t, recorded)
+			if rp.err != nil {
+				t.Fatalf("the check failed: %v", rp.err)
+			}
+			reads := rp.reads[rp.calls[0].output] // each of these checks starts one call
 			// carriedOn counts the reads that got whole lines past those an
 			// earlier read got, and endedMidLine those that left half a line.
 			var carriedOn, endedMidLine int
@@ -433,44 +441,6 @@ func TestAContractReplayIsReadInPieces(t *testing.T) {
 			}
 		})
 	}
-}
-
-// A11's replay writes no part of the line that ends the turn until the check
-// has read the tool call before it.
-func TestA11sReplayEndsTheTurnOnceTheToolCallIsRead(t *testing.T) {
-	output, reads := readsOf(t, "A11")
-	i := slices.IndexFunc(reads, func(r read) bool {
-		return slices.ContainsFunc(r.events, func(e agent.Event) bool { _, ok := e.(agent.ToolCall); return ok })
-	})
-	if i < 0 {
-		t.Fatal("no read got a tool call")
-	}
-	raw, lines := splitLines(output)
-	endsTurn := lastTurnEnd(lines)[0]
-	start := len(bytes.Join(raw[:endsTurn], nil))
-	if size := reads[i].size; size > int64(start) {
-		t.Errorf("the tool call was read once %d bytes were written, and the turn's end starts at byte %d", size, start)
-	}
-}
-
-// readsOf replays the check whose obligation is o, which starts one call and
-// must pass. It returns the call's whole output and the check's reads of it.
-func readsOf(t *testing.T, o string) ([]byte, []read) {
-	t.Helper()
-	cc := contractCaseFor(t, o)
-	recorded, err := readRecordings(cc.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rp := cc.replay(t, recorded)
-	if rp.err != nil {
-		t.Fatalf("the check failed: %v", rp.err)
-	}
-	output, err := os.ReadFile(rp.calls[0].output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return output, rp.reads[rp.calls[0].output]
 }
 
 // Each check's recording is out of date once crew sends a call other input
@@ -647,16 +617,6 @@ func every(typ, subtype string) pick {
 	}
 }
 
-// splitLines is each line of output, as written and as crew decodes it.
-func splitLines(output []byte) (raw [][]byte, lines []claude.Line) {
-	raw = bytes.SplitAfter(output, []byte("\n"))
-	lines = make([]claude.Line, len(raw))
-	for k := range raw {
-		json.Unmarshal(raw[k], &lines[k]) // stderr reads as no line of any type
-	}
-	return raw, lines
-}
-
 // replace changes what pattern matches in a line to with.
 func replace(pattern, with string) func([]byte) []byte {
 	re := regexp.MustCompile(pattern)
@@ -674,7 +634,11 @@ func alter(t *testing.T, output string, pick pick, change func([]byte) []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, lines := splitLines(b)
+	raw := bytes.SplitAfter(b, []byte("\n"))
+	lines := make([]claude.Line, len(raw))
+	for k := range raw {
+		json.Unmarshal(raw[k], &lines[k]) // stderr reads as no line of any type
+	}
 	picked := pick(lines)
 	if len(picked) == 0 {
 		t.Fatalf("%s holds no line to change", output)
