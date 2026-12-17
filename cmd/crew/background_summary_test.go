@@ -7,13 +7,15 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 // The summary call gives Haiku the command to word and nothing to act on it
 // with: no tools, built-in or MCP, no saved session, none of the user's
-// customizations, and no repo around it.
+// customizations, and no repo around it. It has 30 seconds.
 func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 	c := statusLedger(t)
+	inALeadsSession(t)
 	f := fakesOf(c)
 	f.claude.PrintSays = "  runs the Rails server\n"
 	if got := c.commandSummary(context.Background(), "bin/rails server"); got != "runs the Rails server" {
@@ -27,6 +29,10 @@ func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 	if dir := f.claude.PrintDirs[0]; dir != os.TempDir() {
 		t.Errorf("the summary ran in %q, want %q, away from any repo", dir, os.TempDir())
 	}
+	if got := f.claude.PrintLimits[0]; got.after != 30*time.Second {
+		t.Errorf("the summary has %s, want 30s", got)
+	}
+	checkClaudesEnv(t, c, f.claude.PrintEnvs[0])
 	if !strings.Contains(want[len(want)-1], "<command>\nbin/rails server\n</command>") {
 		t.Errorf("the prompt doesn't hold the command: %q", want[len(want)-1])
 	}

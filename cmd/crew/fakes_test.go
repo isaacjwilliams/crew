@@ -430,7 +430,7 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	var err error
 	switch cmd.Args[0] {
 	case "claude":
-		known, err = f.claude.run(cmd.Args[1:], cmd.Dir, stdout)
+		known, err = f.claude.run(cmd, l, stdout)
 	case "gh":
 		known, err = f.gh.run(cmd.Args[1:], cmd.Dir, cmd.Stdin, stdout, stderr)
 	case "codex":
@@ -550,13 +550,16 @@ type fakeClaude struct {
 	// the session runs in: the test can start a process there to stand in for
 	// the session.
 	StandIn func(dir string)
-	// Prints is every `-p` run's arguments, in order, and PrintDirs the
-	// directory each ran in. Each prints PrintSays and exits with PrintExit.
-	Prints    [][]string
-	PrintDirs []string
-	PrintSays string
-	PrintExit int
-	fresh     int // the fresh sessions launched
+	// Prints is every `-p` run's arguments, in order, and PrintDirs, PrintEnvs
+	// and PrintLimits the directory, environment and limit each ran with. Each
+	// prints PrintSays and exits with PrintExit.
+	Prints      [][]string
+	PrintDirs   []string
+	PrintEnvs   [][]string
+	PrintLimits []limit
+	PrintSays   string
+	PrintExit   int
+	fresh       int // the fresh sessions launched
 }
 
 // fakeJob is a background session.
@@ -578,7 +581,8 @@ func (c *fakeClaude) job(id string) *fakeJob {
 	return nil
 }
 
-func (c *fakeClaude) run(args []string, dir string, stdout io.Writer) (bool, error) {
+func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout io.Writer) (bool, error) {
+	args := cmd.Args[1:]
 	if _, ok := match(args, "agents", "--json", "--all"); ok {
 		switch {
 		case c.ListingFails:
@@ -600,7 +604,7 @@ func (c *fakeClaude) run(args []string, dir string, stdout io.Writer) (bool, err
 		return true, nil
 	}
 	if slices.Contains(args, "--bg") {
-		return true, c.launch(args, dir, stdout)
+		return true, c.launch(args, cmd.Dir, stdout)
 	}
 	if _, ok := match(args, "--version"); ok {
 		fmt.Fprintln(stdout, "2.1.300 (Claude Code)")
@@ -608,7 +612,9 @@ func (c *fakeClaude) run(args []string, dir string, stdout io.Writer) (bool, err
 	}
 	if slices.Contains(args, "-p") {
 		c.Prints = append(c.Prints, args)
-		c.PrintDirs = append(c.PrintDirs, dir)
+		c.PrintDirs = append(c.PrintDirs, cmd.Dir)
+		c.PrintEnvs = append(c.PrintEnvs, cmd.Env)
+		c.PrintLimits = append(c.PrintLimits, l)
 		fmt.Fprint(stdout, c.PrintSays)
 		if c.PrintExit != 0 {
 			return true, fakeExit(c.PrintExit)
