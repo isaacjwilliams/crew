@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -49,18 +50,22 @@ func (f testCrew) refuseCommits(t *testing.T) {
 }
 
 // uncommittable is what keeps the ledger from being committed, by name: what
-// breaks the home so, and what a command warns.
+// breaks the home so, what a command warns, and the reason, in git's words or
+// crew's, that a caller which can't go on without the commit gets.
 var uncommittable = map[string]struct {
 	breaks func(t *testing.T, f testCrew)
 	warns  func(home string) string
+	why    string
 }{
 	"git refuses the commit": {
 		breaks: func(t *testing.T, f testCrew) { f.refuseCommits(t) },
 		warns:  func(string) string { return "ledger commit failed (continuing)" },
+		why:    "git commit: exit status 1: no commits today",
 	},
 	"git can't stage the ledger": {
 		breaks: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "", ".git", "index.lock") },
 		warns:  func(string) string { return "ledger commit failed (continuing)" },
+		why:    "index.lock': File exists.",
 	},
 	"the home is inside another repo": {
 		breaks: func(t *testing.T, f testCrew) {
@@ -70,10 +75,12 @@ var uncommittable = map[string]struct {
 			runIn(t, filepath.Dir(f.Home), "git", "init", "-q")
 		},
 		warns: func(home string) string { return home + " is not its own git repo; not committing" },
+		why:   "isn't its own git repo: git takes it as part of ",
 	},
 	"git can't read the home's repo": {
 		breaks: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "[broken\n", ".git", "config") },
 		warns:  func(home string) string { return home + " is not its own git repo; not committing" },
+		why:    "isn't a git repo that git can read: fatal: bad config line 1 in file ",
 	},
 }
 
@@ -95,6 +102,20 @@ func TestCommitWarnsWhenTheLedgerIsntCommitted(t *testing.T) {
 			f.commit("change the memory")
 			if want := []string{c.warns(f.Home)}; !slices.Equal(f.warnings, want) {
 				t.Errorf("warned %q, want %q", f.warnings, want)
+			}
+		})
+	}
+}
+
+func TestCommitLedgerSaysWhyTheLedgerIsntCommitted(t *testing.T) {
+	for name, c := range uncommittable {
+		t.Run(name, func(t *testing.T) {
+			f := uncommittableHome(t, c.breaks)
+			if err := f.commitLedger("change the memory"); err == nil || !strings.Contains(err.Error(), c.why) {
+				t.Errorf("commitLedger = %v, want it to say %q", err, c.why)
+			}
+			if len(f.warnings) > 0 {
+				t.Errorf("commitLedger warned %q, which is its caller's to say", f.warnings)
 			}
 		})
 	}
