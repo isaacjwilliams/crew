@@ -12,7 +12,8 @@ import (
 // the same commit as the records its own work wrote. Its time is when the task
 // entered the step, and the newest one is the step the task is in.
 //
-// Nothing writes a stepped, called or call_ended record yet: the driver will.
+// Only the driver writes a stepped, called or call_ended record, and no command
+// starts it yet.
 type Stepped struct {
 	Step  string `json:"step"`            // the step's Name
 	Move  string `json:"move"`            // the move's method ("Implemented"), or "dispatch" for the first

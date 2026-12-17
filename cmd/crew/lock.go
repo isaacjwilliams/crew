@@ -11,6 +11,7 @@ package main
 //	.crew-evidence-<p>.lock  one crew evidence of project p at a time
 //	.crew-news.lock  writing a line of news, or reading it for a lead (lockNews)
 //	.crew-worktree-<p>-<task>.lock  one crew command in a task's worktree, or editing its PR, at a time (worktreeLock)
+//	.crew-drive-<p>-<task>.lock  one driver running a task at a time (driverLock)
 //
 // A lock is held by its open file. Go opens files close-on-exec, so the sessions
 // and processes crew starts never hold one.
