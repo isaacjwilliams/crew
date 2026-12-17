@@ -16,7 +16,7 @@ type CallEnded struct {
 	Call    string      `json:"call"` // the called record
 	Outcome CallOutcome `json:"outcome"`
 	Why     string      `json:"why,omitempty"` // every reason crew refused the return, or the agent's error
-	// Until is when the usage limit that failed the call lifts, if the agent
+	// Until is when the usage limit that ended the call lifts, if the agent
 	// said. No call starts for the project before then.
 	Until time.Time `json:"until,omitzero"`
 	Turns int       `json:"turns"` // the agent's count, as agent.Return gives it
@@ -34,15 +34,18 @@ type CallEnded struct {
 type CallOutcome string
 
 const (
-	callReturned CallOutcome = "returned"  // with a return crew's checks passed
-	callRefused  CallOutcome = "refused"   // with a return crew's checks refused, for Why
-	callCutShort CallOutcome = "cut_short" // before it was done: for a pause, say, or its process died
-	callFailed   CallOutcome = "failed"    // with an error from the agent, a usage limit among them
-	callTimedOut CallOutcome = "timed_out" // past its step's deadline
-	callStopped  CallOutcome = "stopped"   // the user stopped the task
+	callReturned     CallOutcome = "returned"      // with a return crew's checks passed
+	callRefused      CallOutcome = "refused"       // with a return crew's checks refused, for Why
+	callCutShort     CallOutcome = "cut_short"     // before it was done: for a pause, say, or its process died
+	callUsageLimited CallOutcome = "usage_limited" // at a usage limit, which holds the project's calls
+	callCannotResume CallOutcome = "cannot_resume" // the agent can't resume the session: the next call starts afresh
+	callFailed       CallOutcome = "failed"        // with any other error from the agent, in Why
+	callTimedOut     CallOutcome = "timed_out"     // past its step's deadline
+	callStopped      CallOutcome = "stopped"       // the user stopped the task
 )
 
-var callOutcomes = []CallOutcome{callReturned, callRefused, callCutShort, callFailed, callTimedOut, callStopped}
+var callOutcomes = []CallOutcome{callReturned, callRefused, callCutShort, callUsageLimited, callCannotResume,
+	callFailed, callTimedOut, callStopped}
 
 func init() { registerPayload("call_ended", &CallEnded{}) }
 
@@ -58,8 +61,8 @@ func (c *CallEnded) check() error {
 		return errors.New("a call_ended record of a refused return needs why")
 	case (c.Outcome == callReturned) != (c.Result != nil):
 		return errors.New("a call_ended record holds a result when its call returned, and only then")
-	case c.Outcome != callFailed && !c.Until.IsZero():
-		return errors.New("a call_ended record says when a usage limit lifts only for a call that failed")
+	case c.Outcome != callUsageLimited && !c.Until.IsZero():
+		return errors.New("a call_ended record says when a usage limit lifts only for a call that reached one")
 	}
 	return nil
 }

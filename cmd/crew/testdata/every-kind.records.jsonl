@@ -48,4 +48,4 @@
 {"id":"a0000030","at":"2026-11-25T10:46:00Z","by":"crew drive","called":{"step":"a000002d","session":"d3e1","fresh":true,"worker":false,"model":"light","host":"tower"}}
 {"id":"a0000031","at":"2026-11-25T10:47:00Z","by":"crew drive","call_ended":{"call":"a000002e","outcome":"returned","turns":9,"usage":{"models":{"claude-opus-4-1":{"input":12,"cache_write":4000,"cache_read":90000,"output":2100,"dollars":0.58}},"context":131000},"exited":true,"result":{"head":"5555555555555555555555555555555555555555"}}}
 {"id":"a0000032","at":"2026-11-25T10:48:00Z","by":"crew drive","call_ended":{"call":"a000002f","outcome":"refused","why":"the worktree isn't clean","turns":4,"usage":{"models":null,"context":0}}}
-{"id":"a0000033","at":"2026-11-25T10:49:00Z","by":"crew drive","call_ended":{"call":"a0000030","outcome":"failed","why":"usage limit reached","until":"2026-11-25T15:00:00Z","turns":1,"usage":{"models":null,"context":0}}}
+{"id":"a0000033","at":"2026-11-25T10:49:00Z","by":"crew drive","call_ended":{"call":"a0000030","outcome":"usage_limited","until":"2026-11-25T15:00:00Z","turns":1,"usage":{"models":null,"context":0}}}

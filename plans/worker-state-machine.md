@@ -1182,7 +1182,7 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | a task moved here | `movedHere` → `followup --fresh` with a note | not a move: `sessionFor`, by the host ([How a call runs](#how-a-call-runs)) |
 | a fresh session for a changed model, effort or settings | `relaunch`'s `changedSince` | not a move: `sessionFor`, by the model, effort or fingerprint |
 | a fresh session after a cold resume | `coldResume` | not a move: `sessionFor`, through `Agent.Cold` |
-| a resume that fails, started again fresh; a resume that started a copy | `relaunch` (sessions.go) | not a move: a same-session call that can't resume runs fresh with the picking-up prompt, and its `called` record says so. A copy shouldn't happen with `-p --resume` (L3) |
+| a resume that fails, started again fresh; a resume that started a copy | `relaunch` (sessions.go) | not a move: the refused resume's `call_ended` says `cannot_resume`, and the step's next call runs fresh with the picking-up prompt, as its `called` record says. A copy shouldn't happen with `-p --resume` (L3) |
 | a fresh session after a restack session | `followup`'s `afterRestack` | goes: `ResolvingRestack` runs in a side session, so the next worker call resumes the worker's own |
 | a restack | `crew restack` → `startRestack` → `relaunch`, fresh, Sonnet | `WithUser.ParentMoved`, crew's; a session only for `Restacking.Conflicted`, a side one |
 | a retarget | the same, with the retarget in the note | `WithUser.BaseChanged`, crew's alone |
@@ -1314,9 +1314,9 @@ type Called struct {
 // CallEnded: how a call ended, and what it cost.
 type CallEnded struct {
 	Call    string          `json:"call"`    // the called record's ID
-	Outcome string          `json:"outcome"` // returned, refused, cut_short, failed, timed_out, stopped
+	Outcome string          `json:"outcome"` // returned, refused, cut_short, usage_limited, cannot_resume, failed, timed_out, stopped
 	Why     string          `json:"why,omitempty"`
-	Until   time.Time       `json:"until,omitzero"` // when the usage limit that failed the call lifts, if the return says
+	Until   time.Time       `json:"until,omitzero"` // when the usage limit that ended the call lifts, if the return says
 	Turns   int             `json:"turns"`
 	Usage   agent.Usage     `json:"usage"`            // its tokens, its last request's context, its cost in dollars
 	Exited  bool            `json:"exited,omitempty"` // its process exited normally, so a resume restores its spend
@@ -1423,7 +1423,7 @@ The driver commits twice for each call: `called`, before the process starts; the
 | a return in the run file (a `TurnEnded`, read with `Agent.Read`) | the call ended; crew stopped before it committed the move | reads it and makes the move, work and all |
 | no return, the driver lock held | the call is running, and its driver waits for it | nothing |
 | no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends the call's group (`Group.End`): it finds the group by the name the `called` record gives, so it needs no pid. `End` returns what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `cut_short`; the step's call runs again, resuming the same session with "your last call was cut short; carry on from the branch and the task file" |
-| a return with a `UsageLimit` | the call hit a limit | `call_ended` `failed`, with the time the limit lifts if the return says it; no call starts for the project until then |
+| a return with a `UsageLimit` | the call hit a limit | `call_ended` `usage_limited`, with the time the limit lifts if the return says it; no call starts for the project until then |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 | the task `Stopped`, its newest `called` with no `call_ended`, the lock free | the driver died after it committed the stop, before the call was ended | a new driver, as for one that died: it ends the call's group and records `call_ended` `stopped`. It makes no move, so the task stays `Stopped` |
 
@@ -1450,7 +1450,7 @@ Per kind of move:
 
 | Moves | Pause | Crash of the call | Crash of crew | Usage limit |
 |---|---|---|---|---|
-| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `AddressingSecurity`, `GatheringEvidence`, `FixingEvidence`, `OpeningPR`, `AddressingReview`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the driver asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
+| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `AddressingSecurity`, `GatheringEvidence`, `FixingEvidence`, `OpeningPR`, `AddressingReview`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the driver asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `usage_limited`, the step waits for the limit, then the same |
 | a side call (`Observing`, `SecurityReviewing`, `Reviewing`, `ResolvingRestack`, `JudgingResolution`) | the same, but a cut-short side call simply runs again fresh: the observer and the resolution's judge are cheap, a restack's conflict starts again from origin, and a review's reviewers run again before anything is recorded ([Measurements](#measurements): the casual observer, and work lost when a call stops partway) | the same | the same | the same |
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
