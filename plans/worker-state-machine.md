@@ -238,13 +238,13 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
   - Some `result` lines are empty: 0 turns, no `terminal_reason`, `structured_output: null` and no `result` text. They come after a background notification that needs no turn, and first in a resume after the group was ended. `Read` skips them, so one never replaces a real return. A hook that blocks a prompt answers with 0 turns too, but with its message in `result`; that one isn't skipped, and is a `Failed` with the message as its `Why`.
   - A turn with `terminal_reason: completed` and a null `structured_output` is `ErrNoResult`, whatever `is_error` says, since that's what a schema the agent can't meet gives (L2). The agent's reason is in the line's `result` text.
   - Usage comes from that same line's `modelUsage`: each model's tokens and its `costUSD`, kept apart by model, which add up to `total_cost_usd` (L1 and L8 say what each field covers). A resumed call starts from what Claude Code saved of the earlier calls' spend, and it saves that only when a process exits normally ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking), 2.1.277). So `Return.Usage` holds the session's totals, and the driver records the call's share in `call_ended`: those totals less what the session's earlier calls that exited normally recorded. `usage`'s `iterations[-1]` is the last request, whose input, cache write and cache read are `Usage.Context`.
-    - A call cut short records no usage, so any of its spend that Claude Code saved falls to the next call. What a resume restores after `Group.End` isn't checked.
+    - A call cut short before any turn ended records no usage, so any of its spend that Claude Code saved falls to the next call. What a resume restores after `Group.End` isn't checked.
     - A result whose totals are all zero, as a crash's may be (the same page), says nothing. The driver keeps the totals of the `TurnEnded` before it, and with none the call records no usage.
 - **The group.** Every process the call starts runs in the call's group, `crew-call-<task>-<call>`, so crew can end them all ([below](#ending-a-call-and-everything-it-started)).
 
 ### Ending a call and everything it started
 
-A stop, a pause, a merge or an abandon ends a call and everything it started: its background commands, its subagents, its MCP servers, a dev server it left running. Each call runs in a group of its own, and ending the group ends them all. The group is one small type in package `cmd/crew/proc`, whose methods `group_linux.go` and `group_darwin.go` each define, as `services_linux.go` and `services_darwin.go` do for services, so callers never branch on the system. A Go interface type would have one implementation in each build, so it would add nothing.
+A stop, a pause, a merge or an abandon ends a call and everything it started: its background commands, its subagents, its MCP servers, a dev server it left running. So does a call's end with no return crew can use: a usage limit, the agent's error, a call that didn't start or one cut short. What a call that returned leaves running is left alone. Each call runs in a group of its own, and ending the group ends them all. The group is one small type in package `cmd/crew/proc`, whose methods `group_linux.go` and `group_darwin.go` each define, as `services_linux.go` and `services_darwin.go` do for services, so callers never branch on the system. A Go interface type would have one implementation in each build, so it would add nothing.
 
 ```go
 // A Group holds every process a call starts, so crew can end them all at once.
@@ -1434,6 +1434,8 @@ The driver commits twice for each call: `called`, before the process starts; the
 | the task `Stopped`, its newest `called` with no `call_ended`, the lock free | the driver died after it committed the stop, before the call was ended | a new driver, as for one that died: it ends the call's group and records `call_ended` `stopped`. It makes no move, so the task stays `Stopped` |
 
 A driver that dies mid-call closes the call's stdin with it, which ends the call as L17 found, so its return usually reaches the run file and the first row applies; if it exits without one, the third does. A note the driver sent counts as delivered only if the run file holds its `Taken`; otherwise the next driver puts it in the next call's prompt, so a note is never lost and never sent twice.
+
+When a call ends with no return crew can use while its driver lives, the driver ends the call's group before it records the end, whatever the call's process did. If it can't, the `called` record stays open, as in the third row.
 
 So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none.
 
