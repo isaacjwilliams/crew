@@ -207,7 +207,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 ```
 
 - **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (item 20 of the review plan, `plans/review-findings.md`). It names the task file and what the step must return. It's the first message written to the call's stdin, as a stream-json user message (`{"type":"user","message":{"role":"user","content":"…"}}`), not an argument. No `initialize` control request is needed before it (L12).
-- **Input and output.** The call prints each event on stdout as it happens, one JSON line each: the worker's messages and tool calls, its subagents' (`--forward-subagent-text`, tagged with the `parent_tool_use_id` of the Agent call that started them), each message crew sent, echoed (`--replay-user-messages`), `command_lifecycle` events for each message sent with a `uuid`, tasks as they start and end (`task_started`, `task_notification`, `background_tasks_changed`), and a `result` line at the end of each turn. stdout goes straight to the run file, `runs/<task>/<call>.jsonl`, so the call writes it whether or not its driver is alive. The run file is in Claude Code's format, and only the implementation's `Read` decodes it, into crew's events. stdin is a pipe the driver holds, to send notes and the interrupt (see [Watching and steering a call](#watching-and-steering-a-call)). For `Read` (L12, L15):
+- **Input and output.** The call prints each event on stdout as it happens, one JSON line each: the worker's messages and tool calls, its subagents' (`--forward-subagent-text`, tagged with the `parent_tool_use_id` of the Agent call that started them), each message crew sent, echoed (`--replay-user-messages`), `command_lifecycle` events for each message sent with a `uuid`, tasks as they start and end (`task_started`, `task_notification`, `background_tasks_changed`), and a `result` line at the end of each turn. stdout goes straight to the run file, `runs/<project>/<task>/<call>.jsonl`, so the call writes it whether or not its driver is alive. The run file is in Claude Code's format, and only the implementation's `Read` decodes it, into crew's events. stdin is a pipe the driver holds, to send notes and the interrupt (see [Watching and steering a call](#watching-and-steering-a-call)). For `Read` (L12, L15):
   - A subagent's closing words are a text block of its own, under its `parent_tool_use_id`, so `Read` makes them the subagent's `Said` like the rest of its text. The spike saw them come as its `SubagentHandback` tool call's `message`; Claude Code 2.1.333 keeps that tool behind an opt-in, and in `-p` they came as text in every recording made since. Thinking blocks come through empty.
   - `Call.Send` sets each message's `uuid`, so it knows the ID in advance, and Claude Code then gives `command_lifecycle` `queued`, `started` and `completed` events for it. `Taken` comes at `started`. The echo is no sign of its own: it's printed about when the message is taken in, and its `timestamp` is when the message was written.
   - `Read` holds a `TurnEnded` back while a message has `started` and not yet reached `completed`, so the driver never closes stdin on one still being answered.
@@ -300,7 +300,7 @@ Today's `proc.go`, `proc_linux.go` and `proc_darwin.go` (`stopProcessesIn`, for 
 
 1. takes the task's driver lock (`flock` on a file per task outside the ledger, as `takeLock` does, so only one driver runs a task), and writes `drive <pid>` into the lock file. Like every crew lock it's close-on-exec (`lock.go`), so no process the driver starts holds it: a held lock means its driver is alive, and the file names it;
 2. reads the task's step from its records, and asks the step what it needs: a check of crew's own, or a call;
-3. listens on the task's control socket, `runs/<task>/drive.sock`, for the commands `crew attach`, `crew followup`, `crew stop` and `crew release` send (see [How commands reach the driver](#how-commands-reach-the-driver)), and writes a line to `runs/<task>/drive.log` for each thing it does. `runs/` is a new folder in the home, gitignored like `logs/`;
+3. listens on the task's control socket, `runs/<project>/<task>/drive.sock`, for the commands `crew attach`, `crew followup`, `crew stop` and `crew release` send (see [How commands reach the driver](#how-commands-reach-the-driver)), and writes a line to `runs/<project>/<task>/drive.log` for each thing it does. `runs/` is a new folder in the home, gitignored like `logs/`;
 4. for a call: writes the `called` record and commits, then starts the call through `agent.Agent` in the call's group, with no terminal, in the task's worktree, its output to the run file and its input from the driver. It writes the prompt, then waits in one loop over the call's output, the socket and the ledger (every 30 seconds, for a pause, an abandon or a merge), so a command is acted on as it comes and never in the middle of a move;
 5. reads the return, makes crew's checks, does the step's own work (post the replies, open the PR), then makes the move: `call_ended`, the records the step's work wrote and the next `stepped` record, in one commit (item 13's "a transition is one write");
 6. carries on with the next step until the task waits on someone outside crew (the user, the lead, a parent task, CI) or the user stops it, then exits.
@@ -341,7 +341,7 @@ If the turn doesn't end in time, crew ends the group anyway: SIGTERM leaves the 
 
 ### How commands reach the driver
 
-A sketch of the mechanics. The driver listens on `runs/<task>/drive.sock`, a Unix socket (a Mac limits its path to 104 bytes; a home whose path makes it longer uses a short name under `$TMPDIR` instead). A command writes one JSON line and reads one back, saying what the driver did ("stopped call c7, reviewing"; "the note waits for the next call"). The driver reads the socket in the same loop as the call's output, so it acts at once, not at its next read of the ledger.
+A sketch of the mechanics. The driver listens on `runs/<project>/<task>/drive.sock`, a Unix socket (a Mac limits its path to 104 bytes; a home whose path makes it longer uses a short name under `$TMPDIR` instead). A command writes one JSON line and reads one back, saying what the driver did ("stopped call c7, reviewing"; "the note waits for the next call"). The driver reads the socket in the same loop as the call's output, so it acts at once, not at its next read of the ledger.
 
 | When the command comes | What happens |
 |---|---|
@@ -634,7 +634,7 @@ type Return[R any] struct {
 // type's JSON schema, and decodes the return into it.
 type (
 	Implemented struct {
-		Head    string `json:"head"`    // the commit the worker says it pushed
+		Head    Commit `json:"head"`    // the commit the worker says it pushed
 		Summary string `json:"summary"` // for the Log
 	}
 	Exhaled struct {
@@ -661,13 +661,13 @@ type (
 	}
 	Evidence struct {
 		Criterion int    `json:"criterion"` // its number, from 1
-		Commit    string `json:"commit"`    // the commit its check ran on, in full
+		Commit    Commit `json:"commit"`    // the commit its check ran on, in full
 		Held      bool   `json:"held"`      // its check held; true for a user check that a user_check record allows (Ran false)
 		Ran       bool   `json:"ran"`       // false only for a user check
 		Shows     string `json:"shows"`     // what ran and what it showed; or why it can't run, and what to try
 	}
 	Fixed struct { // what FixingEvidence returns
-		Head    string `json:"head"`
+		Head    Commit `json:"head"`
 		Summary string `json:"summary"`
 	}
 	PRText struct {
@@ -678,9 +678,9 @@ type (
 		Notes     string `json:"notes"`
 	}
 	Reviewed struct { // what Reviewing returns, which crew records before any fix
-		From      string    `json:"from"` // the commits the reviewers read, in full
-		Head      string    `json:"head"`
-		Fork      string    `json:"fork"`
+		From      Commit    `json:"from"` // the commits the reviewers read, in full
+		Head      Commit    `json:"head"`
+		Fork      Commit    `json:"fork"`
 		Reviewers []string  `json:"reviewers"`        // claude, and codex when it ran
 		Failed    []string  `json:"failed,omitempty"` // those that didn't report
 		Findings  []Finding `json:"findings"`         // in the order the review numbers them; none: nothing wrong
@@ -724,7 +724,7 @@ type (
 		Done         string `json:"done"`
 	}
 	Resolved struct {
-		Head string `json:"head"`
+		Head Commit `json:"head"`
 	}
 	// ResolutionJudged is JudgingResolution's verdict, which crew posts on the
 	// PR. NeedsReview picks the move.
@@ -739,7 +739,7 @@ type (
 	}
 	Piece struct {
 		Title    string   `json:"title"`
-		Commits  []string `json:"commits"`
+		Commits  []Commit `json:"commits"`
 		BuildsOn string   `json:"builds_on"`
 	}
 	Concluded struct {
