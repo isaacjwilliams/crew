@@ -77,10 +77,6 @@ func ReturnsThenAgain(first, second string) Outcome {
 	return Outcome{step{kind: returnStep, arg: first, later: second}}
 }
 
-// workTime is how long that subagent works: long enough for a test to read the
-// first return, or close the call's input, while it does.
-const workTime = 500 * time.Millisecond
-
 // Exits makes the call exit without ending its turn, as an agent that crashes
 // would.
 func Exits() Outcome { return Outcome{step{kind: exitStep}} }
@@ -381,6 +377,10 @@ func (c *call) take(s step) error {
 	}
 	return nil
 }
+
+// workTime is how long a background subagent works: long enough for a test to
+// read the first return, or close the call's input, while it does.
+const workTime = 500 * time.Millisecond
 
 // startSubagent starts a background subagent, which runs no command, so it
 // needs no group, and is done after workTime.

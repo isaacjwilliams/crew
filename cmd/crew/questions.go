@@ -94,6 +94,17 @@ func (r Record) questionItem() []string {
 	return out
 }
 
+// askedLine is a question's line in the Log: who it was asked, and its first
+// line.
+func (r Record) askedLine() string {
+	q := r.Question()
+	first, _, _ := strings.Cut(q.Text, "\n")
+	if q.Kind == QuestionParked {
+		return "Parked: " + first + questionMarker(r.ID)
+	}
+	return "Asked the " + roleName(q.For) + ": " + first + questionMarker(r.ID)
+}
+
 func questionMarker(id string) string { return " (question " + id + ")" }
 
 var questionMarkerEnd = regexp.MustCompile(` \(question ([0-9a-f]+)\)$`)

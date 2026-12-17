@@ -36,19 +36,6 @@ func (f testCrew) ledgerOrigin(t *testing.T) {
 	home.git("commit", "-qm", "from here")
 }
 
-// refuseCommits makes git refuse every commit in the home, with words of its own.
-func (f testCrew) refuseCommits(t *testing.T) {
-	t.Helper()
-	t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
-	hook := filepath.Join(f.Home, ".git", "hooks", "pre-commit")
-	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'no commits today' >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // uncommittable is what keeps the ledger from being committed, by name: what
 // breaks the home so, what a command warns, and the reason, in git's words or
 // crew's, that a caller which can't go on without the commit gets.
@@ -58,9 +45,11 @@ var uncommittable = map[string]struct {
 	why    string
 }{
 	"git refuses the commit": {
-		breaks: func(t *testing.T, f testCrew) { f.refuseCommits(t) },
-		warns:  func(string) string { return "ledger commit failed (continuing)" },
-		why:    "git commit: exit status 1: no commits today",
+		breaks: func(t *testing.T, f testCrew) {
+			gitHook(t, f.Home, "pre-commit", "echo 'no commits today' >&2; exit 1")
+		},
+		warns: func(string) string { return "ledger commit failed (continuing)" },
+		why:   "git commit: exit status 1: no commits today",
 	},
 	"git can't stage the ledger": {
 		breaks: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "", ".git", "index.lock") },
