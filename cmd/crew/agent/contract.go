@@ -557,7 +557,7 @@ func (r *run) until(ctx context.Context, want func(Event) bool) (Event, error) {
 			}
 		}
 		if exited {
-			return nil, r.exitedEarly()
+			return nil, r.exitedEarly(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -624,7 +624,11 @@ func (r *run) wait(ctx context.Context) error {
 
 // exitedEarly is the error of a check whose call exited before it did what the
 // check waits for. It ends with the last line the call wrote, which may say why.
-func (r *run) exitedEarly() error {
+// A check whose time is up fails for that instead.
+func (r *run) exitedEarly(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("waited in vain: %w", err)
+	}
 	output, err := os.ReadFile(r.spec.Output)
 	if err != nil {
 		return err
@@ -673,7 +677,7 @@ func (r *run) pid(ctx context.Context, file string) (int, error) {
 			return strconv.Atoi(strings.TrimSpace(string(b)))
 		}
 		if exited {
-			return 0, r.exitedEarly()
+			return 0, r.exitedEarly(ctx)
 		}
 		select {
 		case <-ctx.Done():

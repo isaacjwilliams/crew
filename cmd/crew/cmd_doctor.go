@@ -42,11 +42,12 @@ func init() {
 		section: helpSetup,
 		order:   120,
 		usage:   `crew doctor`,
-		text:    `Check dependencies, versions, trust and settings`,
+		text:    `Check dependencies, versions, trust, settings and, with short calls on Haiku, what crew relies on Claude Code for`,
 	})
 }
 
-// crew doctor: dependencies, versions, trust and settings.
+// crew doctor: dependencies, versions, trust, settings, and the promises of the
+// installed Claude Code (liveChecks).
 func cmdDoctor(c *Crew, args []string) error {
 	d := &doctor{ok: true}
 	home, _ := os.UserHomeDir()
@@ -188,6 +189,12 @@ func cmdDoctor(c *Crew, args []string) error {
 	d.check("~/.local/bin on PATH (optional)", onShellPath(bin), addLocalBinToPath)
 	fmt.Println("AGENTS.md loading")
 	d.check("Project instructions = claude-md-and-agents-md (optional)", agentsMDOn(home), "only matters for repos that have both CLAUDE.md and AGENTS.md")
+	// Optional because they all fail offline, or at a usage limit, with nothing
+	// wrong with crew or its setup.
+	if c.tools.need("claude") == nil {
+		fmt.Printf("Claude Code, in calls on Haiku (optional; done within %s)\n", liveChecksDone)
+		d.runLive(c.liveChecks(), liveChecksLimit)
+	}
 	if !required {
 		fmt.Println("Some required checks failed.")
 		return exitQuietly(1)

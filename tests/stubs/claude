@@ -45,6 +45,11 @@
 # a second command sees. The resume itself writes a metadata entry to the transcript
 # straight away, as 2.1.328 does, so only the prompt shows the turn has started.
 set -u
+# crew doctor's live checks need the real CLI. They fail here, before the stub records
+# anything, so they change nothing the suites read.
+if [[ " $* " == *" --setting-sources project "* ]]; then
+  echo "stub claude: crew doctor's live checks need the real claude"; exit 1
+fi
 echo "claude $*" >>"$HOME/claude-calls.log"
 echo "${CREW_PROJECT-unset} claude $*" >>"$HOME/claude-env.log"
 echo "${CREW_LEAD_FINGERPRINT-unset} claude $*" >>"$HOME/claude-fingerprint.log"
