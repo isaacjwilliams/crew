@@ -186,6 +186,35 @@ func TestAReplayThatFailsSaysWhatItWaitedForAndWhatWasNotSent(t *testing.T) {
 	}
 }
 
+// A call a step cut has had its input closed, so what a timeout then waits for
+// is its exit.
+func TestACutCallThatNeverExitsFailsSayingItWaitedForTheExit(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "output")
+	if err := os.WriteFile(output, []byte(`{"type":"result","terminal_reason":"completed"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exit := make(chan struct{})
+	t.Cleanup(func() { close(exit) })
+	run := func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+		replay, err := os.ReadFile(output)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := cmd.Stdout.Write(replay); err != nil {
+			return nil, nil, err
+		}
+		return inputReplayRefusedStdin{}, func() error { <-exit; return nil }, nil
+	}
+	rc := aCase(t)
+	rc.calls[0].steps = []step{{when: turnEnds, cut: true}}
+	rc.limit = 100 * time.Millisecond
+	err := rc.record(run)
+	const want = "call 1: it took longer than 100ms, waiting for the call to exit, its input closed"
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("got %v, want it to start %q", err, want)
+	}
+}
+
 // A recording that fails shows how Claude Code's output ended, since the
 // scratch directory it was written in is removed.
 func TestARecordingThatFailsShowsHowTheOutputEnded(t *testing.T) {
