@@ -80,9 +80,9 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	return d.stay(step, ended)
 }
 
-// endCallGroup ends every process in a call's group, as proc.Group.End does. A
-// test swaps it for a group with a process that won't end, which no test can
-// start.
+// endCallGroup ends every process in a call's group, as proc.Group.End does.
+// Tests swap it to choose what End reports: nothing left running, a process
+// that won't end (which no test can start), or an error.
 var endCallGroup = proc.Group.End
 
 // run starts the call spec describes, waits until it exits, and says how it
