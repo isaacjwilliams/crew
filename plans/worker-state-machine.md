@@ -699,10 +699,13 @@ type (
 		Diagnosis string    `json:"diagnosis,omitempty"` // see the review pass: when crew requires it
 	}
 	Outcome struct {
-		Finding  int    `json:"finding"`  // its number in the review, from 1
-		Verdict  string `json:"verdict"`  // agree, disagree or uncertain, as the skill's step 7 has it
-		Severity string `json:"severity"` // the severity the author holds it at once it has judged it: what every reader of a finding's severity takes
-		Outcome  string `json:"outcome"`  // in implementer.md's words: "fixed in <sha>", "left for the user: …"
+		Finding     int    `json:"finding"`      // its number in the review, from 1
+		Verdict     string `json:"verdict"`      // agree, disagree or uncertain, as the skill's step 7 has it
+		Severity    string `json:"severity"`     // the severity the author holds it at once it has judged it: what every reader of a finding's severity takes
+		Flipped     bool   `json:"flipped"`      // whether the author keeps its flipped label; every label is required, so none is dropped by being left out
+		PreExisting bool   `json:"pre_existing"` // whether the author keeps its pre-existing label
+		Repeat      bool   `json:"repeat"`       // whether the author keeps its mark as a repeat of an earlier finding
+		Outcome     string `json:"outcome"`      // in implementer.md's words: "fixed in <sha>", "left for the user: …"
 	}
 	Answered struct {
 		Replies     []Reply    `json:"replies"`
