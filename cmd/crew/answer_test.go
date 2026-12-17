@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -47,6 +48,82 @@ func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 		t.Errorf("the call's group is %+v, want %+v", first.Group, want)
 	}
 	nothingLeftIn(t, os.TempDir())
+}
+
+// A question about a checkout is asked there.
+func TestAnswerOfAsksInTheQuestionsCheckout(t *testing.T) {
+	a := &specsSeen{Fake: agenttest.New()}
+	checkout := t.TempDir()
+	if _, err := answerOf(a, question{prompt: "- Say exactly: hi", checkout: checkout}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.specs[0].Group.Dir; got != checkout {
+		t.Errorf("the call works in %q, want the checkout, %q", got, checkout)
+	}
+}
+
+// warns is an agent whose call writes a line to stderr, then runs until heard
+// is closed.
+type warns struct {
+	*agenttest.Fake
+	heard chan struct{}
+	wrote bool
+}
+
+func (a *warns) Start(spec agent.Spec) (agent.Call, error) {
+	call, err := a.Fake.Start(spec)
+	return heldCall{call, a.heard}, err
+}
+
+func (a *warns) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+	events, next, err := a.Fake.Read(spec, offset)
+	if !a.wrote {
+		a.wrote = true
+		events = append([]agent.Event{agent.Stderr{Line: "Your sign-in ends soon."}}, events...)
+	}
+	return events, next, err
+}
+
+// heldCall is a call that hasn't exited until heard is closed.
+type heldCall struct {
+	agent.Call
+	heard chan struct{}
+}
+
+func (c heldCall) Wait() error {
+	select {
+	case <-c.heard:
+		return c.Call.Wait()
+	case <-time.After(10 * time.Second):
+		return errors.New("nothing heard the call's stderr while it ran")
+	}
+}
+
+// hears is a writer that closes heard at its first write.
+type hears struct {
+	bytes.Buffer
+	heard chan struct{}
+}
+
+func (w *hears) Write(b []byte) (int, error) {
+	if w.Len() == 0 {
+		close(w.heard)
+	}
+	return w.Buffer.Write(b)
+}
+
+// A question's stderr gets what the call writes to its own while the call still
+// runs, and the answer leaves it out.
+func TestAnswerOfPassesStderrOnWhileTheCallRuns(t *testing.T) {
+	stderr := &hears{heard: make(chan struct{})}
+	a := &warns{Fake: agenttest.New(), heard: stderr.heard}
+	got, err := answerOf(a, question{prompt: "- Say exactly: hi", stderr: stderr})
+	if got != "hi" || err != nil {
+		t.Errorf("answerOf = %q, %v; want the agent's answer", got, err)
+	}
+	if want := "Your sign-in ends soon.\n"; stderr.String() != want {
+		t.Errorf("stderr got %q, want %q", stderr, want)
+	}
 }
 
 // A call that gives no answer gives its reason instead.
