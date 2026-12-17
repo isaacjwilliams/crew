@@ -35,7 +35,9 @@ var errHomeRepo = errors.New("crew can't use the home as a git repo of its own")
 // commitLedger commits the ledger, and nothing else in the home, then starts a
 // push in the background. It's for a caller that can't go on without the commit:
 // its error says why there's none. It commits only when the home is its own
-// repo: in a home inside another repo, it would commit to that one.
+// repo: in a home inside another repo, it would commit to that one. When git
+// refuses the commit, it unstages the ledger, so a commit made by hand in the
+// home takes nothing crew couldn't commit.
 func (c *Crew) commitLedger(msg string) error {
 	if err := ownRepo(c.Home); err != nil {
 		return fmt.Errorf("%w: %w", errHomeRepo, err)
@@ -63,7 +65,7 @@ func (c *Crew) commitLedger(msg string) error {
 		return nil // nothing changed
 	}
 	if err := gitOnLedger("commit", "-qm", msg); err != nil {
-		return err
+		return errors.Join(err, gitOnLedger("reset", "-q"))
 	}
 	c.pushSoon()
 	return nil
