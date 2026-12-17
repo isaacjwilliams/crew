@@ -2,6 +2,7 @@ package claude_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,8 +26,14 @@ import (
 // its tests.
 const root = "../../../.."
 
-// callLimit is how long a recorded call may take before it's given up on.
-const callLimit = 3 * time.Minute
+// callLimit is how long a call of a recordedCase may take before it's given up
+// on while it's recorded, and inputReplayLimit while it's replayed. A replay's
+// output is all there from the start, so only a step that can't be followed
+// keeps it waiting.
+const (
+	callLimit        = 3 * time.Minute
+	inputReplayLimit = 10 * time.Second
+)
 
 // A call is what a recording holds of one call, besides its stdin and output.
 type call struct {
@@ -35,23 +43,32 @@ type call struct {
 	Exit    int      `json:"exit"`    // claude's exit status
 }
 
-// record runs rc's calls in a scratch directory, with run in claude's place,
-// and writes them to rc.dir (writeRecording). It writes nothing unless every
-// call ran to the end of its turn.
+// record runs rc's calls, with run in claude's place, and writes them to
+// rc.dir. It writes nothing unless every call ran to the end of its turn.
 func (rc recordedCase) record(run claude.Runner) error {
+	return recordIn(rc.dir, func(scratch string) ([]recording, error) {
+		if err := prepare(scratch, rc.roleOptions().Profile, string(rc.subagent)); err != nil {
+			return nil, err
+		}
+		return rc.run(scratch, func(int) claude.Runner { return run }, endGroup)
+	})
+}
+
+// recordIn makes the recording in dir, for a case of either kind: makeCalls
+// makes the case's calls in a scratch directory, and what they were sent and
+// gave back is written to dir (writeRecording). It writes nothing when
+// makeCalls fails.
+func recordIn(dir string, makeCalls func(scratch string) ([]recording, error)) error {
 	scratch, err := os.MkdirTemp("", "crew-record-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	if err := prepare(scratch, rc.roleOptions().Profile, string(rc.subagent)); err != nil {
-		return err
-	}
-	calls, err := rc.run(scratch, func(int) claude.Runner { return run }, endGroup)
+	calls, err := makeCalls(scratch)
 	if err != nil {
 		return err
 	}
-	return writeRecording(rc.dir, calls)
+	return writeRecording(dir, calls)
 }
 
 // writeRecording writes calls to dir, in place of what it held: for each
@@ -129,8 +146,10 @@ func endGroup(g proc.Group) error {
 // claudeFor gives it in claude's place, and with end to end its group when a
 // step cuts it. A call that a step of another starts runs then, and not again
 // in its turn. It returns what crew sent each call and where its output went.
-// Only real Claude Code reads what prepare puts in scratch: a replayer reads
-// nothing there, so stale replays in an empty one.
+// When a call fails, it returns only the calls started by then, so stale can
+// check what crew did send them.
+// Only real Claude Code reads what prepare puts in scratch: an inputReplay
+// reads nothing there, so stale replays in an empty one.
 func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runner, end func(proc.Group) error) ([]recording, error) {
 	flags, err := rc.flags()
 	if err != nil {
@@ -149,10 +168,11 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 			}
 		}
 		config := claude.Config{Run: withFlags(c.start, flags), Roles: map[agent.Role]claude.Options{rc.role: rc.roleOptions()}}
-		if err := steer(claude.New(config), spec, steps, rc.calls[i].refused, end); err != nil {
+		err := steer(claude.New(config), spec, steps, rc.calls[i].refused, cmp.Or(rc.limit, callLimit), end)
+		calls[i] = c.recording(session, scratch) // with no output, if it never started
+		if err != nil {
 			return fmt.Errorf("call %d: %w", i+1, err)
 		}
-		calls[i] = c.recording(session, scratch)
 		return nil
 	}
 	for i := range calls {
@@ -160,7 +180,11 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 			continue
 		}
 		if err := runCall(i); err != nil {
-			return nil, err
+			// Calls start in order, so those that started come first.
+			if n := slices.IndexFunc(calls, func(r recording) bool { return r.output == "" }); n >= 0 {
+				calls = calls[:n]
+			}
+			return calls, err
 		}
 	}
 	return calls, nil
@@ -235,11 +259,11 @@ func public(output []byte) ([]byte, error) {
 // steer starts spec's call, takes each of steps as its trigger shows in the
 // call's output, then closes its input once the next turn has ended, and
 // waits for the call to exit. A step that cuts the call ends its group with
-// end. A call that takes longer than callLimit has its group ended. A call
+// end. A call that takes longer than limit has its group ended. A call
 // Claude Code refuses must run no turn, and one it doesn't refuse must exit
 // of its own accord once its input closes. A refusal's test says how it
 // exits.
-func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end func(proc.Group) error) error {
+func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, limit time.Duration, end func(proc.Group) error) error {
 	c, err := a.Start(spec)
 	if err != nil {
 		return err
@@ -277,12 +301,12 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end fun
 		}
 		return err
 	}
-	if err := follow(); err != nil { // a replayer writes its whole output at once
+	if err := follow(); err != nil { // an inputReplay writes its whole output at once
 		return err
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- c.Wait() }()
-	giveUp := time.After(callLimit)
+	giveUp := time.After(limit)
 	poll := time.NewTicker(200 * time.Millisecond)
 	defer poll.Stop()
 	for {
@@ -310,7 +334,7 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end fun
 			return nil
 		case <-giveUp:
 			spec.Group.End(5 * time.Second)
-			return fmt.Errorf("it took longer than %s; its output ends:\n%s", callLimit, tail(spec.Output))
+			return fmt.Errorf("it took longer than %s; its output ends:\n%s", limit, tail(spec.Output))
 		case <-poll.C:
 			if err := follow(); err != nil {
 				return err
@@ -327,14 +351,14 @@ type capture struct {
 	args   []string
 	output string
 	stdin  bytes.Buffer
-	exit   int
+	exit   atomic.Int32 // a call steer gave up on may be setting it still
 }
 
 // recording is what the call captured, as a recording of a call in session
 // that made what it made under scratch.
 func (c *capture) recording(session, scratch string) recording {
 	return recording{
-		sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: c.exit}, stdin: c.stdin.Bytes()},
+		sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: int(c.exit.Load())}, stdin: c.stdin.Bytes()},
 		output: c.output,
 	}
 }
@@ -349,7 +373,7 @@ func (c *capture) start(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() err
 		err := wait()
 		var exit interface{ ExitCode() int } // as *exec.ExitError has
 		if errors.As(err, &exit) {
-			c.exit = exit.ExitCode()
+			c.exit.Store(int32(exit.ExitCode()))
 		}
 		return err
 	}, nil
