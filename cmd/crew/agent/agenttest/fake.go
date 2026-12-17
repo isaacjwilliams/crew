@@ -25,9 +25,9 @@ import (
 // script how the next call's first turn goes with Then.
 //
 // Sessions live in the Fake's memory, so only the Fake that started a session
-// can resume it. A new session under an ID it has starts a call that runs
-// nothing: it says why, as a Diagnostic, and exits with an error. Any Fake reads any call's output, which is the Fake's own JSON
-// lines.
+// can resume it. Any Fake reads any call's output, which is the Fake's own JSON
+// lines. A new session under an ID the Fake has starts a call that runs
+// nothing: it says why, as a Diagnostic, and exits with an error.
 //
 // A call runs its commands in its group, through one process it starts there
 // before it reports its first command. So it learns that its group ended only

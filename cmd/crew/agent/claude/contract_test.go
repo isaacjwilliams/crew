@@ -622,7 +622,7 @@ func every(typ, subtype string) pick {
 func diagnostics(lines []claude.Line) []int {
 	var picked []int
 	for k, l := range lines {
-		if l.Diagnostic != "" {
+		if l.Type == "" {
 			picked = append(picked, k)
 		}
 	}
@@ -647,7 +647,7 @@ func alter(t *testing.T, output string, pick pick, change func([]byte) []byte) {
 		t.Fatal(err)
 	}
 	raw := bytes.SplitAfter(b, []byte("\n"))
-	lines, _, err := claude.ReadLines(output, 0) // one for each of raw's but the last, which follows the last newline
+	lines, _, err := claude.ReadLines(output, 0) // lines[k] is raw[k]: only raw has what follows the last newline
 	if err != nil {
 		t.Fatal(err)
 	}
