@@ -23,11 +23,11 @@ const summaryCommandLimit = 4000
 // gives it no tools and none of the user's customizations, and it runs away
 // from any repo, so none of a project's reach it either.
 func (c *Crew) commandSummary(ctx context.Context, command string) string {
-	summary, err := answer(c.agent(ctx, summaryLimit), agent.Spec{
+	summary, err := c.answer(ctx, agent.Spec{
 		Role:   agent.Summarizer,
 		Prompt: summaryPrompt(command),
 		Group:  proc.Group{Dir: os.TempDir(), SharedDir: true},
-	})
+	}, summaryLimit)
 	if err != nil {
 		return ""
 	}

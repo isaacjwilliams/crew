@@ -21,17 +21,17 @@ func (a *specsSeen) Start(spec agent.Spec) (agent.Call, error) {
 	return a.Fake.Start(spec)
 }
 
-// answer gives back what the agent says last, and starts each call in a
+// answerOf gives back what the agent says last, and starts each call in a
 // session, a group and an output file of its own, which is gone by the time it
 // answers.
-func TestAnswerGivesTheAgentsLastWords(t *testing.T) {
+func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	a := &specsSeen{Fake: agenttest.New()}
 	spec := agent.Spec{Role: agent.Summarizer, Prompt: "- Say exactly: Let me see.\n- Say exactly: runs the tests",
 		Group: proc.Group{Dir: t.TempDir()}}
 	for range 2 {
-		if got, err := answer(a, spec); got != "runs the tests" || err != nil {
-			t.Errorf("answer = %q, %v; want the agent's last words", got, err)
+		if got, err := answerOf(a, spec); got != "runs the tests" || err != nil {
+			t.Errorf("answerOf = %q, %v; want the agent's last words", got, err)
 		}
 	}
 	first, second := a.specs[0], a.specs[1]
@@ -45,7 +45,7 @@ func TestAnswerGivesTheAgentsLastWords(t *testing.T) {
 }
 
 // A call that gives no answer gives its reason instead.
-func TestAnswerSaysWhyThereIsNone(t *testing.T) {
+func TestAnswerOfSaysWhyThereIsNone(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		outcome agenttest.Outcome
@@ -58,9 +58,9 @@ func TestAnswerSaysWhyThereIsNone(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
 			a := agenttest.New()
 			a.Then(tc.outcome)
-			got, err := answer(a, agent.Spec{Prompt: "- Say exactly: hi", Group: proc.Group{Dir: t.TempDir()}})
+			got, err := answerOf(a, agent.Spec{Prompt: "- Say exactly: hi", Group: proc.Group{Dir: t.TempDir()}})
 			if got != "" || err == nil || err.Error() != tc.want {
-				t.Errorf("answer = %q, %v; want nothing, and the error %q", got, err, tc.want)
+				t.Errorf("answerOf = %q, %v; want nothing, and the error %q", got, err, tc.want)
 			}
 			nothingLeftIn(t, os.TempDir())
 		})
@@ -76,8 +76,8 @@ func (unreadable) Read(agent.Spec, int64) ([]agent.Event, int64, error) { return
 
 // A call whose output can't be read is told to finish, so it can't run on with
 // nothing following it.
-func TestAnswerEndsACallItCantRead(t *testing.T) {
-	_, err := answer(unreadable{agenttest.New()}, agent.Spec{Prompt: "- Say exactly: hi", Group: proc.Group{Dir: t.TempDir()}})
+func TestAnswerOfEndsACallItCantRead(t *testing.T) {
+	_, err := answerOf(unreadable{agenttest.New()}, agent.Spec{Prompt: "- Say exactly: hi", Group: proc.Group{Dir: t.TempDir()}})
 	if !errors.Is(err, errUnreadable) {
 		t.Errorf("the error is %v, want the read's", err)
 	}

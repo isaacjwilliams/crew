@@ -21,9 +21,8 @@ package main
 // a password, a passphrase or a new host key: it fails at once, with its own
 // error. Nor does it get Ctrl-C or a hangup from the terminal: crew ends its
 // calls in flight as it exits, whether its command is done or a signal ends it
-// (main). A call in a group is one of them only when its limit says it ends
-// with crew (endsWithCrew). Any other runs on after crew, until its input
-// closes, its group ends or its limit stops it.
+// (main). A call in a group is one of them only when its limit says so
+// (endsWithCrew).
 
 import (
 	"bytes"
@@ -73,7 +72,7 @@ var (
 	// A headless claude -p that does a whole job: the gardener's, an eval's.
 	sessionLimit = limit{after: time.Hour}
 	// A few words from Haiku on what a command does, for crew status.
-	summaryLimit = limit{after: 30 * time.Second, endsWithCrew: true}
+	summaryLimit = limit{after: 30 * time.Second}
 	// gh: one request, or a few.
 	ghLimit = limit{after: time.Minute}
 	// gh api --paginate: a request a page, on a PR with hundreds of comments.

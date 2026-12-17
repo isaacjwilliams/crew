@@ -31,8 +31,9 @@ import (
 type Group struct {
 	Name string // unique on this machine, such as crew-call-<task>-<call>
 	Dir  string // the directory its command works in: the task's worktree
-	// SharedDir: others work in Dir too, as in the temp directory, so working
-	// there doesn't make a process the group's.
+	// SharedDir: others work in Dir too, as in the temp directory. A Mac
+	// otherwise takes every background process working in Dir for the group's,
+	// and End would end theirs.
 	SharedDir bool
 }
 

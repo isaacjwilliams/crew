@@ -26,7 +26,7 @@ func (c *Crew) agent(ctx context.Context, l limit) agent.Agent {
 		},
 		Run: func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
 			cmd.Env = c.claudeEnv(cmd.Env)
-			stdin, err := cmd.StdinPipe()
+			stdin, err := cmd.StdinPipe() // before the start, as exec asks
 			if err != nil {
 				return nil, nil, err
 			}
@@ -44,15 +44,23 @@ func (c *Crew) agent(ctx context.Context, l limit) agent.Agent {
 	})
 }
 
-// readEvery is how often answer reads a call's output while the call runs.
+// readEvery is how often lastReturn reads a call's output while the call runs.
 const readEvery = 100 * time.Millisecond
 
-// answer runs a call of a that does one job, and gives back its answer once
+// answer runs a call that does one job, with limit l, and gives back its answer
+// as answerOf does. The call is killed once ctx is done, and ends with crew:
+// nothing else waits for its answer, or removes its output.
+func (c *Crew) answer(ctx context.Context, spec agent.Spec, l limit) (string, error) {
+	l.endsWithCrew = true
+	return answerOf(c.agent(ctx, l), spec)
+}
+
+// answerOf runs a call of a that does one job, and gives back its answer once
 // the call has exited: "" when there's an error, whether its turn failed or
-// the call did. spec says what the call needs. answer gives it a fresh session,
-// names its group for that session, and keeps its output only while it runs, so
-// the call has to end with crew (endsWithCrew).
-func answer(a agent.Agent, spec agent.Spec) (string, error) {
+// the call did. spec says what the call needs. answerOf gives it a fresh
+// session, names its group for that session, and keeps its output only while
+// it runs.
+func answerOf(a agent.Agent, spec agent.Spec) (string, error) {
 	dir, remove, err := calls.scratchDir()
 	if err != nil {
 		return "", err
@@ -74,7 +82,8 @@ func answer(a agent.Agent, spec agent.Spec) (string, error) {
 
 // lastReturn follows the call spec started until it exits, and gives back what
 // its last turn returned, and the call's own error. It closes the call's input
-// once a turn has ended, which is when an agent with no more to do exits.
+// once a turn has ended, which is when an agent with no more to do exits. What
+// the call wrote just before it exited is read after it has.
 func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec) (agent.Return, error) {
 	exited := make(chan error, 1)
 	go func() { exited <- call.Wait() }()
