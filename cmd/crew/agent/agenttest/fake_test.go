@@ -49,7 +49,7 @@ func finish(t *testing.T, f *agenttest.Fake, spec agent.Spec, call agent.Call) (
 	t.Helper()
 	call.CloseInput()
 	err := call.Wait()
-	events, _, readErr := f.Read(spec.Output, 0)
+	events, _, readErr := f.Read(spec, 0)
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
@@ -102,7 +102,7 @@ func TestExitsWithoutEndingItsTurn(t *testing.T) {
 	if err := call.Wait(); err == nil {
 		t.Error("Wait returned no error for a call that exited in the middle of its turn")
 	}
-	if events, _, err := f.Read(spec.Output, 0); err != nil || len(events) != 0 {
+	if events, _, err := f.Read(spec, 0); err != nil || len(events) != 0 {
 		t.Errorf("the call wrote %+v (%v), where it should have written nothing", events, err)
 	}
 }
@@ -139,7 +139,7 @@ func TestARefusedStartLeavesTheOutputItWasGiven(t *testing.T) {
 	if _, err := f.Start(spec); err == nil {
 		t.Fatal("Start started a second call in a session that has one")
 	}
-	if events, _, err := f.Read(spec.Output, 0); err != nil || len(events) != 1 {
+	if events, _, err := f.Read(spec, 0); err != nil || len(events) != 1 {
 		t.Errorf("the first call's output holds %+v (%v), not its turn's end", events, err)
 	}
 }
@@ -183,7 +183,7 @@ func TestHoldsUntilItsGroupEnds(t *testing.T) {
 	if err := <-exited; err == nil {
 		t.Error("Wait returned no error for a call whose group was ended")
 	}
-	events, _, err := f.Read(spec.Output, 0)
+	events, _, err := f.Read(spec, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,18 +204,18 @@ func TestReadStopsBeforeAHalfWrittenLine(t *testing.T) {
 	}
 	firstLine := bytes.IndexByte(whole, '\n') + 1
 	cut := firstLine + (len(whole)-firstLine)/2
-	output := filepath.Join(t.TempDir(), "call.out")
-	if err := os.WriteFile(output, whole[:cut], 0o644); err != nil {
+	spec.Output = filepath.Join(t.TempDir(), "call.out")
+	if err := os.WriteFile(spec.Output, whole[:cut], 0o644); err != nil {
 		t.Fatal(err)
 	}
-	events, next, err := f.Read(output, 0)
+	events, next, err := f.Read(spec, 0)
 	if err != nil || len(events) != 1 || next != int64(firstLine) {
 		t.Fatalf("reading a line and a half gave %+v and %d (%v), not one event and %d", events, next, err, firstLine)
 	}
-	if err := os.WriteFile(output, whole, 0o644); err != nil {
+	if err := os.WriteFile(spec.Output, whole, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	events, next, err = f.Read(output, next)
+	events, next, err = f.Read(spec, next)
 	if err != nil || len(events) != 1 || next != int64(len(whole)) {
 		t.Errorf("reading on once the line was whole gave %+v and %d (%v), not one event and %d", events, next, err, len(whole))
 	}
@@ -255,10 +255,11 @@ func lastUsage(t *testing.T, events []agent.Event) agent.Usage {
 	return agent.Usage{}
 }
 
-// showsACommand says whether the output shows a command the call ran.
-func showsACommand(t *testing.T, f *agenttest.Fake, output string) bool {
+// showsACommand says whether the output of the call spec started shows a
+// command it ran.
+func showsACommand(t *testing.T, f *agenttest.Fake, spec agent.Spec) bool {
 	t.Helper()
-	events, _, err := f.Read(output, 0)
+	events, _, err := f.Read(spec, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

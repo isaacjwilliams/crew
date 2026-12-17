@@ -40,7 +40,7 @@ type Check struct {
 var Contract = []Check{
 	check("a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far", checkResult),
 	check("a call that can't meet its schema returns no result", checkNoResult),
-	check("a call with no schema returns no result, and its answer as its message", checkNoSchema),
+	check("a call with no schema returns its answer as its message, with no result and no error", checkNoSchema),
 	check("a resumed call carries on its session", checkResume),
 	check("a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
 	check("a message sent into a running call is taken in", checkTaken),
@@ -122,7 +122,7 @@ func checkNoSchema(ctx context.Context, newAgent func() Agent, dir string) error
 	if err != nil {
 		return err
 	}
-	if !errors.Is(ret.Err, ErrNoResult) || ret.Result != nil || ret.Message != "otter" {
+	if ret.Err != nil || ret.Result != nil || ret.Message != "otter" {
 		return fmt.Errorf("a turn with no schema that said otter returned %s, with the error %v and the message %q", ret.Result, ret.Err, ret.Message)
 	}
 	return r.finish(ctx)
@@ -417,7 +417,7 @@ func readsInPieces(ctx context.Context, a, reader Agent, dir string) error {
 		return err
 	}
 	pieces := r.events
-	whole, _, err := a.Read(r.spec.Output, 0)
+	whole, _, err := a.Read(r.spec, 0)
 	if err != nil {
 		return err
 	}
@@ -512,7 +512,7 @@ func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) 
 
 // read reads what the call has written since the last read.
 func (r *run) read() error {
-	events, next, err := r.reader.Read(r.spec.Output, r.offset)
+	events, next, err := r.reader.Read(r.spec, r.offset)
 	if err != nil {
 		return err
 	}

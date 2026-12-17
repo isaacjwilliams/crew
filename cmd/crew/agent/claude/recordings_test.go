@@ -101,10 +101,20 @@ func (r recording) lines(t *testing.T) []claude.Line {
 	return lines
 }
 
+// spec is as much of the spec crew started the recorded call from as Read
+// needs: its output, and the schema its command line holds.
+func (r recording) spec() agent.Spec {
+	spec := agent.Spec{Output: r.output}
+	if i := slices.Index(r.Args, "--json-schema"); i >= 0 {
+		spec.Schema = []byte(r.Args[i+1])
+	}
+	return spec
+}
+
 // events is what Read makes of a recorded call's output.
 func (r recording) events(t *testing.T) []agent.Event {
 	t.Helper()
-	events, _, err := claude.New(claude.Config{}).Read(r.output, 0)
+	events, _, err := claude.New(claude.Config{}).Read(r.spec(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,8 +438,8 @@ func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
 var summarizer = claude.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}
 
 // A call with no schema, run with the summary's options, ends its turn with no
-// result: the agent's answer is the message, as the result line's result text
-// has it.
+// result and no error: the agent's answer is the message, as the result line's
+// result text has it.
 func TestATurnWithNoSchemaReturnsItsAnswerAsTheMessage(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/no-schema", role: agent.Summarizer, options: &summarizer,
 		// the summary's prompt, as crew writes it for go test ./...
@@ -443,8 +453,8 @@ func TestATurnWithNoSchemaReturnsItsAnswerAsTheMessage(t *testing.T) {
 			said = l.Result
 		}
 	}
-	if ret := r.last(t); !errors.Is(ret.Err, agent.ErrNoResult) || ret.Result != nil || said == "" || ret.Message != said {
-		t.Errorf("got %+v, want no result and the message %q", ret, said)
+	if ret := r.last(t); ret.Err != nil || ret.Result != nil || said == "" || ret.Message != said {
+		t.Errorf("got %+v, want no result, no error and the message %q", ret, said)
 	}
 }
 

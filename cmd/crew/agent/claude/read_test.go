@@ -15,7 +15,7 @@ func TestATurnInterruptedWhileStreamingReturnsInterrupted(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "output")
 	write(t, output, `{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":3,"terminal_reason":"aborted_streaming",`+
 		`"structured_output":null,"errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"]}`+"\n")
-	events, _, err := New(Config{}).Read(output, 0)
+	events, _, err := New(Config{}).Read(agent.Spec{Output: output}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestATurnThatRanNothingForAnotherReasonFails(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "output")
 	write(t, output, `{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"stop_reason":null,`+
 		`"session_id":"03a75248-ba2f-42c6-8fca-4a0dd7ee492f","errors":["Session is locked"]}`+"\n")
-	events, _, err := New(Config{}).Read(output, 0)
+	events, _, err := New(Config{}).Read(agent.Spec{Output: output}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

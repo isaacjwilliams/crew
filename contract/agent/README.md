@@ -19,7 +19,7 @@ Each obligation is a check in `agent.Contract` that runs against any implementat
 - **A11** A call's events can be read as it runs, before its turn ends.
 - **A12** A reader that didn't start a call reads the same events from its output as the one that did.
 - **A13** A call that resumes a session the agent can't resume ends its only turn with `ErrCannotResume`, and does nothing else.
-- **A14** In a call with no schema, a turn that ends of its own accord ends with `ErrNoResult` and no result, and the agent's answer is its `Message`.
+- **A14** In a call with no schema, a turn that ends of its own accord ends with no error and no result, and the agent's answer is its `Message`.
 
 The Go code these obligations speak for is below.
 

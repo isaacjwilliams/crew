@@ -75,11 +75,11 @@ func parse(text string) ([]step, error) {
 }
 
 // meetsSchema is nil when result meets schema, agent.ErrNoResult when it
-// doesn't or there's no schema, as a call with none returns no result, and an
-// agent.Failed when the schema asks for what the fake can't check.
+// doesn't, and an agent.Failed when the schema asks for what the fake can't
+// check.
 func meetsSchema(schema []byte, result json.RawMessage) error {
 	var s, v any
-	if len(schema) == 0 || result == nil || json.Unmarshal(result, &v) != nil {
+	if result == nil || json.Unmarshal(result, &v) != nil {
 		return agent.ErrNoResult
 	}
 	if err := json.Unmarshal(schema, &s); err != nil {

@@ -113,9 +113,10 @@ func (f *failure) decode() (error, error) {
 	return nil, fmt.Errorf("the turn ended with an error of an unknown kind, %q", f.Kind)
 }
 
-// Read reads the whole lines from offset on.
-func (*Fake) Read(output string, offset int64) ([]agent.Event, int64, error) {
-	file, err := os.Open(output)
+// Read reads the whole lines of spec's Output from offset on. Each holds an
+// event as the fake wrote it, its return already judged against spec.
+func (*Fake) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+	file, err := os.Open(spec.Output)
 	if err != nil {
 		return nil, offset, err
 	}
@@ -134,7 +135,7 @@ func (*Fake) Read(output string, offset int64) ([]agent.Event, int64, error) {
 		err := json.Unmarshal(l, &decoded)
 		e, errEvent := decode(decoded)
 		if err = errors.Join(err, errEvent); err != nil {
-			return nil, offset, fmt.Errorf("%s holds a line agenttest can't read, %q: %w", output, bytes.TrimSpace(l), err)
+			return nil, offset, fmt.Errorf("%s holds a line agenttest can't read, %q: %w", spec.Output, bytes.TrimSpace(l), err)
 		}
 		events = append(events, e)
 	}

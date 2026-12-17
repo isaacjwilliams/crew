@@ -20,11 +20,12 @@ type Agent interface {
 	// ending, ends it. A resume the agent can't make is no error here: the
 	// call's turn ends with ErrCannotResume.
 	Start(spec Spec) (Call, error)
-	// Read decodes a call's output from offset on into events, and says where
-	// the next read starts. It reads only the file, so it works whoever
-	// started the call, while the call runs or after it has ended. A line the
-	// call is still writing is left for the next read.
-	Read(output string, offset int64) (events []Event, next int64, err error)
+	// Read decodes the output of the call spec started, from offset on, into
+	// events, and says where the next read starts. It reads only spec and the
+	// call's Output file, so it works whoever started the call, while the call
+	// runs or after it has ended. A line the call is still writing is left for
+	// the next read.
+	Read(spec Spec, offset int64) (events []Event, next int64, err error)
 	// Cold says whether resuming a session idle that long, whose last request
 	// sent contextTokens, would cost more than starting a fresh one.
 	Cold(idle time.Duration, contextTokens int) bool
@@ -90,8 +91,7 @@ type Spec struct {
 	Resume  bool
 	Prompt  string // the call's first message
 	// Schema is the JSON Schema each turn's result is held to. A call with
-	// none returns no result: a turn that ends of its own accord ends with
-	// ErrNoResult, and the agent's answer is its Message.
+	// none returns no result: the agent's answer is each turn's Message.
 	Schema []byte
 	Model  string // the task's model, Light, or "" for the agent's default
 	Effort string // "" for the agent's default
@@ -139,14 +139,14 @@ func (TurnEnded) event()  {}
 
 // Return is what a turn gives back.
 type Return struct {
-	Result  json.RawMessage // meets Spec.Schema; nil when Err is set
+	Result  json.RawMessage // meets Spec.Schema; nil when Err is set, and when there's no Schema
 	Session string
 	Turns   int
 	Usage   Usage
 	Err     error // nil, ErrInterrupted, ErrNoResult, ErrCannotResume, a UsageLimit or a Failed
-	// Message is the agent's last words when Err is ErrNoResult. For a call
-	// with no Schema, they're its answer; for one with a Schema, they say why
-	// it couldn't meet it.
+	// Message is the agent's last words in the turn, as far as the agent
+	// reports them: in a call with no Schema, its answer. An agent may leave
+	// it empty beside a Result, which is then the answer.
 	Message string
 }
 
@@ -186,10 +186,7 @@ func (s Spend) Plus(o Spend) Spend {
 
 var (
 	ErrInterrupted = errors.New("the turn was interrupted")
-	// ErrNoResult: the turn ended of its own accord with no result, as one
-	// that couldn't meet its schema does, and as every turn of a call with no
-	// schema does. Return.Message holds what the agent said instead.
-	ErrNoResult = errors.New("the turn ended without a result")
+	ErrNoResult    = errors.New("the turn ended without a result that meets the schema")
 	// ErrCannotResume: the agent can't resume the session the call was to
 	// resume, so resuming it again won't help: start a fresh session. An
 	// implementation returns it only when that holds. A refusal that a retry
