@@ -100,6 +100,50 @@ func TestACheckThatReadsNoEventsFromWrittenOutputSaysSo(t *testing.T) {
 	}
 }
 
+// A check that waits for a message to be taken in, or for a call to exit, in
+// vain says which message, or that it was the exit.
+func TestAContractCheckSaysWhichWaitItGaveUpOn(t *testing.T) {
+	t.Parallel()
+	requireGroups(t)
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	for _, tc := range []struct {
+		name, obligation, want string
+		agent                  broken
+	}{
+		{"a message not taken in", "A5", "waited in vain for the message message-1 to be taken in, or the turn to end: context deadline exceeded", broken{read: eachEvent(func(e agent.Event) agent.Event {
+			switch e.(type) {
+			case agent.Taken, agent.TurnEnded:
+				return nil
+			}
+			return e
+		})}},
+		{"a call that doesn't exit", "A1", "waited in vain for the call to exit: context deadline exceeded", broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
+			return brokenCall{Call: c, wait: func() error { <-hold; return nil }}
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var check *agent.Check
+			for i := range agent.Contract {
+				if agent.Contract[i].Obligation == tc.obligation {
+					check = &agent.Contract[i]
+				}
+			}
+			if check == nil {
+				t.Fatalf("no check has the obligation %s", tc.obligation)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			broke := tc.agent
+			err := check.Run(ctx, func() agent.Agent { b := broke; b.Fake = agenttest.New(); return &b }, t.TempDir())
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Errorf("got %v, want it to start %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func newFake() agent.Agent { return agenttest.New() }
 
 // brokenFakes makes, for each check in the Contract, by its name, fakes that
