@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -80,6 +82,29 @@ func TestAnswerOfEndsACallItCantRead(t *testing.T) {
 	_, err := answerOf(unreadable{agenttest.New()}, agent.Spec{Prompt: "- Say exactly: hi", Group: proc.Group{Dir: t.TempDir()}})
 	if !errors.Is(err, errUnreadable) {
 		t.Errorf("the error is %v, want the read's", err)
+	}
+}
+
+// A call still running when its context is done is killed then, not at its
+// limit: quitting the live view waits for its summaries to end.
+func TestAnswerKillsItsCallOnceItsContextIsDone(t *testing.T) {
+	c := statusLedger(t)
+	f := fakesOf(c)
+	f.claude.StreamSays = "\n" // a turn that never ends, so only a kill ends the call
+	ctx, cancel := context.WithCancel(context.Background())
+	f.onRun = func([]string) { cancel() }
+	answered := make(chan error, 1)
+	go func() {
+		_, err := c.answer(ctx, agent.Spec{Role: agent.Summarizer, Prompt: "hi", Group: proc.Group{Dir: t.TempDir()}}, limit{})
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Error("a killed call gave an answer, want an error")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call still runs 10s after its context was done")
 	}
 }
 

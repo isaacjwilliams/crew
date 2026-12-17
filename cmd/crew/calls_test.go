@@ -227,8 +227,7 @@ func TestASignalThatEndsCrewEndsItsCallsInFlight(t *testing.T) {
 }
 
 // A call made with a context ends, with what it started, once the context is
-// done, as a kill ends it: crew status's summary calls end so as the view
-// quits.
+// done, as a kill ends it.
 func TestACallEndsWithItsContext(t *testing.T) {
 	pidsFile := filepath.Join(t.TempDir(), "pids")
 	ctx, cancel := context.WithCancel(context.Background())
