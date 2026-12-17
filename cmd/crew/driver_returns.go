@@ -144,10 +144,12 @@ func fullSHAs(named []worker.Commit) ([]worker.Commit, []error) {
 	return full, errs
 }
 
-// refreshOrigin brings the worktree wt's view of origin up to date. --prune, so
-// a branch deleted on origin no longer counts.
+// refreshOrigin brings the worktree wt's view of origin's branches up to date:
+// every branch, whatever the clone's own fetch refspec takes, since the checks
+// read all of refs/remotes/origin. --prune, so a branch deleted on origin no
+// longer counts.
 func refreshOrigin(wt string) error {
-	out, err := gitCombined(wt, "fetch", "--quiet", "--prune", "origin")
+	out, err := gitCombined(wt, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*")
 	if err == nil {
 		return nil
 	}

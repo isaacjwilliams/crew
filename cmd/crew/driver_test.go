@@ -399,6 +399,15 @@ func TestDriverRefusesWorkThatIsntOnOrigin(t *testing.T) {
 			runIn(t, f.origin, "git", "branch", "-q", "-D", "deleted")
 			return splitNaming(deleted), []string{notOnOrigin(deleted)}
 		}},
+		"a commit only a branch deleted on origin held, in a clone that fetches one branch": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) (string, []string) {
+			deleted := unpushedCommit(wt)
+			wt.git("push", "-q", "origin", deleted+":refs/heads/deleted")
+			wt.git("fetch", "-q", "origin")
+			branch := wt.git("branch", "--show-current")
+			wt.git("config", "remote.origin.fetch", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
+			runIn(t, f.origin, "git", "branch", "-q", "-D", "deleted")
+			return splitNaming(deleted), []string{notOnOrigin(deleted)}
+		}},
 		"HEAD given as a commit": {worker.ProposingSplit{}, func(*testing.T, testCrew, gitRepo) (string, []string) {
 			return splitNaming("HEAD"), []string{namesHEAD}
 		}},
