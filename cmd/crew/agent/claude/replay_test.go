@@ -16,18 +16,20 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// replayer stands in for claude: it writes a recorded call's output at once
-// and, once crew closes its stdin, exits with the recorded call's exit status.
-// With the output written before run returns, steer finds each of its steps'
-// triggers already there. A refused call has exited already, as a refusal
-// can beat the prompt.
-type replayer struct {
+// An inputReplay replays one call of a recordedCase, to see what input crew
+// gives it: it takes whatever crew sends, for the recording to be compared
+// with afterwards. It writes the call's recorded output at once and, once crew
+// closes its stdin, exits with the recorded call's exit status. With the output
+// written before run returns, steer finds each of its steps' triggers already
+// there. A refused call has exited already, as a refusal can beat the prompt.
+// A Contract check, which reads as it goes, takes a checkReplay.
+type inputReplay struct {
 	output  string // the path of the recorded call's output
 	exit    int
 	refused bool
 }
 
-func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+func (r inputReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
 	output, err := os.ReadFile(r.output)
 	if err != nil {
 		return nil, nil, err
@@ -36,9 +38,9 @@ func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 		return nil, nil, err
 	}
 	if r.refused {
-		return exited{}, func() error { return claude.ExitStatus(r.exit) }, nil
+		return inputReplayRefusedStdin{}, func() error { return claude.ExitStatus(r.exit) }, nil
 	}
-	stdin := closer{make(chan struct{})}
+	stdin := inputReplayStdin{make(chan struct{})}
 	return stdin, func() error {
 		<-stdin.closed
 		return exitOf(r.exit)
@@ -53,19 +55,20 @@ func exitOf(code int) error {
 	return nil
 }
 
-// closer is a replayer's stdin: it takes what crew writes, and tells when crew
-// closes it.
-type closer struct{ closed chan struct{} }
+// inputReplayStdin is the stdin of an inputReplay's call: it takes what crew
+// writes, and tells when crew closes it.
+type inputReplayStdin struct{ closed chan struct{} }
 
-func (closer) Write(b []byte) (int, error) { return len(b), nil }
-func (c closer) Close() error              { close(c.closed); return nil }
+func (inputReplayStdin) Write(b []byte) (int, error) { return len(b), nil }
+func (in inputReplayStdin) Close() error             { close(in.closed); return nil }
 
-// exited is the stdin of a claude that has exited already: as a pipe whose
-// reader has gone, it takes nothing, and closes.
-type exited struct{}
+// inputReplayRefusedStdin is the stdin of an inputReplay's refused call, which
+// has exited already: as a pipe whose reader has gone, it takes nothing, and
+// closes.
+type inputReplayRefusedStdin struct{}
 
-func (exited) Write([]byte) (int, error) { return 0, syscall.EPIPE }
-func (exited) Close() error              { return nil }
+func (inputReplayRefusedStdin) Write([]byte) (int, error) { return 0, syscall.EPIPE }
+func (inputReplayRefusedStdin) Close() error              { return nil }
 
 // stale says why rc's recording isn't current: it's missing, or what crew
 // sends one of rc's calls today isn't what the recording holds. It replays rc's
@@ -81,10 +84,10 @@ func (rc recordedCase) stale(t *testing.T) string {
 	case len(recorded) != len(rc.calls):
 		return fmt.Sprintf("is out of date: it holds %d calls, and the case makes %d", len(recorded), len(rc.calls))
 	}
-	// A replayer runs no process: closing its input, as a cut does first, is
+	// An inputReplay runs no process: closing its input, as a cut does first, is
 	// all that ends it.
 	now, err := rc.run(t.TempDir(), func(i int) claude.Runner {
-		return replayer{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}.run
+		return inputReplay{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}.run
 	}, func(proc.Group) error { return nil })
 	if err != nil {
 		return fmt.Sprintf("is out of date: replaying it, %v", err)

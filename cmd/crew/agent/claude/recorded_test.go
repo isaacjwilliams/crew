@@ -237,5 +237,5 @@ func endsItsTurn(t *testing.T) claude.Runner {
 	if err := os.WriteFile(output, []byte(`{"type":"result","terminal_reason":"completed"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return replayer{output: output}.run
+	return inputReplay{output: output}.run
 }

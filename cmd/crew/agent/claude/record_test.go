@@ -129,8 +129,8 @@ func endGroup(g proc.Group) error {
 // claudeFor gives it in claude's place, and with end to end its group when a
 // step cuts it. A call that a step of another starts runs then, and not again
 // in its turn. It returns what crew sent each call and where its output went.
-// Only real Claude Code reads what prepare puts in scratch: a replayer reads
-// nothing there, so stale replays in an empty one.
+// Only real Claude Code reads what prepare puts in scratch: an inputReplay
+// reads nothing there, so stale replays in an empty one.
 func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runner, end func(proc.Group) error) ([]recording, error) {
 	flags, err := rc.flags()
 	if err != nil {
@@ -277,7 +277,7 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end fun
 		}
 		return err
 	}
-	if err := follow(); err != nil { // a replayer writes its whole output at once
+	if err := follow(); err != nil { // an inputReplay writes its whole output at once
 		return err
 	}
 	exited := make(chan error, 1)
