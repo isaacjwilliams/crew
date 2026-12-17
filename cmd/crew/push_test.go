@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -32,6 +33,54 @@ func (f testCrew) ledgerOrigin(t *testing.T) {
 	}
 	home.git("add", "from-here")
 	home.git("commit", "-qm", "from here")
+}
+
+// refuseCommits makes git refuse every commit in the home, with words of its own.
+func (f testCrew) refuseCommits(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
+	hook := filepath.Join(f.Home, ".git", "hooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'no commits today' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommitWarnsWhenTheLedgerIsntCommitted(t *testing.T) {
+	for name, c := range map[string]struct {
+		breaks func(f testCrew)
+		warns  func(home string) string
+	}{
+		"git refuses the commit": {
+			func(f testCrew) { f.refuseCommits(t) },
+			func(string) string { return "ledger commit failed (continuing)" },
+		},
+		"git can't stage the ledger": {
+			func(f testCrew) { writeFile(t, f.Crew, "", ".git", "index.lock") },
+			func(string) string { return "ledger commit failed (continuing)" },
+		},
+		"the home isn't its own repo": {
+			func(f testCrew) {
+				if err := os.RemoveAll(filepath.Join(f.Home, ".git")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			func(home string) string { return home + " is not its own git repo; not committing" },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.inProcess = true
+			writeFile(t, f.Crew, "changed\n", "projects", "p", "memory.md")
+			c.breaks(f)
+			f.commit("change the memory")
+			if want := []string{c.warns(f.Home)}; !slices.Equal(f.warnings, want) {
+				t.Errorf("warned %q, want %q", f.warnings, want)
+			}
+		})
+	}
 }
 
 // holdEachFetch holds each fetch from the home's origin until the test lets
