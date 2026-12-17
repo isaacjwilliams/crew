@@ -62,67 +62,56 @@ func TestAnswerOfAsksInTheQuestionsCheckout(t *testing.T) {
 	}
 }
 
-// warns is an agent whose call writes a line to stderr, then runs until heard
-// is closed.
-type warns struct {
+// warning is an agent, the one call it starts, and the stderr of the question
+// put to it. The call writes a warning at its start, and can't exit until stderr
+// has it.
+type warning struct {
 	*agenttest.Fake
-	heard chan struct{}
-	wrote bool
+	agent.Call
+	warned bool
+	stderr bytes.Buffer
+	heard  chan struct{} // closed once stderr has the warning
 }
 
-func (a *warns) Start(spec agent.Spec) (agent.Call, error) {
-	call, err := a.Fake.Start(spec)
-	return heldCall{call, a.heard}, err
+func (w *warning) Start(spec agent.Spec) (agent.Call, error) {
+	var err error
+	w.Call, err = w.Fake.Start(spec)
+	return w, err
 }
 
-func (a *warns) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
-	events, next, err := a.Fake.Read(spec, offset)
-	if !a.wrote {
-		a.wrote = true
+func (w *warning) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+	events, next, err := w.Fake.Read(spec, offset)
+	if !w.warned {
+		w.warned = true
 		events = append([]agent.Event{agent.Stderr{Line: "Your sign-in ends soon."}}, events...)
 	}
 	return events, next, err
 }
 
-// heldCall is a call that hasn't exited until heard is closed.
-type heldCall struct {
-	agent.Call
-	heard chan struct{}
+func (w *warning) Write(b []byte) (int, error) {
+	defer close(w.heard)
+	return w.stderr.Write(b)
 }
 
-func (c heldCall) Wait() error {
+func (w *warning) Wait() error {
 	select {
-	case <-c.heard:
-		return c.Call.Wait()
+	case <-w.heard:
+		return w.Call.Wait()
 	case <-time.After(10 * time.Second):
-		return errors.New("nothing heard the call's stderr while it ran")
+		return errors.New("stderr got no warning while the call ran")
 	}
-}
-
-// hears is a writer that closes heard at its first write.
-type hears struct {
-	bytes.Buffer
-	heard chan struct{}
-}
-
-func (w *hears) Write(b []byte) (int, error) {
-	if w.Len() == 0 {
-		close(w.heard)
-	}
-	return w.Buffer.Write(b)
 }
 
 // A question's stderr gets what the call writes to its own while the call still
 // runs, and the answer leaves it out.
 func TestAnswerOfPassesStderrOnWhileTheCallRuns(t *testing.T) {
-	stderr := &hears{heard: make(chan struct{})}
-	a := &warns{Fake: agenttest.New(), heard: stderr.heard}
-	got, err := answerOf(a, question{prompt: "- Say exactly: hi", stderr: stderr})
+	w := &warning{Fake: agenttest.New(), heard: make(chan struct{})}
+	got, err := answerOf(w, question{prompt: "- Say exactly: hi", stderr: w})
 	if got != "hi" || err != nil {
 		t.Errorf("answerOf = %q, %v; want the agent's answer", got, err)
 	}
-	if want := "Your sign-in ends soon.\n"; stderr.String() != want {
-		t.Errorf("stderr got %q, want %q", stderr, want)
+	if want := "Your sign-in ends soon.\n"; w.stderr.String() != want {
+		t.Errorf("stderr got %q, want %q", &w.stderr, want)
 	}
 }
 
