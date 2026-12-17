@@ -70,6 +70,30 @@ func TestReturnsAGivenResult(t *testing.T) {
 	}
 }
 
+// An agent may leave its message empty there, so a test that read one from the
+// Fake would rely on words the real agent never sends.
+func TestATurnsMessageIsEmptyBesideAResult(t *testing.T) {
+	for _, c := range []struct{ name, result, message string }{
+		{"a result that meets the schema", `{"answer":"yes"}`, ""},
+		{"a result that doesn't", `{"answer":4}`, "otter"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, dir := agenttest.New(), t.TempDir()
+			spec := agent.Spec{Session: "a-session", Prompt: "- Say exactly: otter\n- Return this result: " + c.result + "\n",
+				Schema: []byte(schema), Output: filepath.Join(dir, "call.out"), Group: group(dir)}
+			call, err := f.Start(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, events := finish(t, f, spec, call)
+			ended, ok := events[len(events)-1].(agent.TurnEnded)
+			if !ok || ended.Return.Message != c.message {
+				t.Errorf("the call wrote %+v, want it to end a turn with the message %q", events, c.message)
+			}
+		})
+	}
+}
+
 func TestEndsWithEachKindOfError(t *testing.T) {
 	until := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
 	for _, err := range []error{
