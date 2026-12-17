@@ -26,6 +26,7 @@ const (
 	subagentStep
 	rememberStep
 	returnStep
+	answerStep
 	returnRememberedStep
 	endStep  // only an Outcome takes it
 	exitStep // only an Outcome takes it
@@ -34,8 +35,8 @@ const (
 // forms are the steps a prompt can ask for, in the words agent.Contract's
 // prompts ask with: change them with contract.go's. TestFakeKeepsTheContract
 // fails when the two differ. A step's argument is what follows its form, up
-// to the end of the line. The remember form's argument drops the closing "."
-// its sentence ends with.
+// to the end of the line. The remember and answer forms' arguments drop the
+// closing "." their sentences end with.
 var forms = []struct {
 	prefix string
 	kind   kind
@@ -46,6 +47,7 @@ var forms = []struct {
 	{"- Have a subagent say exactly: ", subagentStep},
 	{"- Remember the word ", rememberStep},
 	{"- Return this result: ", returnStep},
+	{"- Return, as the answer, just the word ", answerStep},
 	{"- Return, as the answer, the word you were asked to remember.", returnRememberedStep},
 }
 
@@ -66,7 +68,7 @@ func parse(text string) ([]step, error) {
 			return nil, fmt.Errorf("the fake agent can't take the step %q", l)
 		}
 		arg := strings.TrimPrefix(l, forms[i].prefix)
-		if forms[i].kind == rememberStep {
+		if forms[i].kind == rememberStep || forms[i].kind == answerStep {
 			arg = strings.TrimSuffix(arg, ".")
 		}
 		steps = append(steps, step{kind: forms[i].kind, arg: arg})

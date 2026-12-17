@@ -41,7 +41,7 @@ func TestANewSessionTakesItsIDAndAResumeNamesIt(t *testing.T) {
 		{false, []string{"--session-id", "s"}},
 		{true, []string{"--resume", "s"}},
 	} {
-		args := args(agent.Spec{Session: "s", Resume: tc.resume}, Options{})
+		args := New(Config{}).args(agent.Spec{Session: "s", Resume: tc.resume}, Options{})
 		if !containsRun(args, tc.want) || slices.Contains(args, "--session-id") && slices.Contains(args, "--resume") {
 			t.Errorf("resume %v: got %q, want %q in it", tc.resume, args, tc.want)
 		}
@@ -119,7 +119,7 @@ func TestASpecsModelOutranksItsRoles(t *testing.T) {
 		{"opus", "haiku", "opus"},
 		{agent.Light, "haiku", "sonnet"},
 	} {
-		got := args(agent.Spec{Model: tc.spec}, Options{Model: tc.role})
+		got := New(Config{}).args(agent.Spec{Model: tc.spec}, Options{Model: tc.role})
 		if i := slices.Index(got, "--model"); i < 0 || got[i+1] != tc.want {
 			t.Errorf("a spec's %q over a role's %q: got %q, want --model %s", tc.spec, tc.role, got, tc.want)
 		}
@@ -166,6 +166,13 @@ func containsRun(args, want []string) bool {
 	return false
 }
 
+func TestLightRunsOnTheModelTheConfigNames(t *testing.T) {
+	args := New(Config{Light: "haiku"}).args(agent.Spec{Model: agent.Light}, Options{})
+	if i := slices.Index(args, "--model"); i < 0 || args[i+1] != "haiku" {
+		t.Errorf("got %q", args)
+	}
+}
+
 func TestClosingACallsInputAgainDoesNothing(t *testing.T) {
 	stdin := &closeCounter{}
 	c := start(t, stdin, nil)
@@ -198,7 +205,7 @@ func TestClosingTheInputOfACallThatHasExitedDoesNothing(t *testing.T) {
 
 // start starts a call whose claude takes its stdin into stdin, and exits with
 // what wait returns.
-func start(t *testing.T, stdin io.WriteCloser, wait func() error) *Call {
+func start(t *testing.T, stdin io.WriteCloser, wait func() error) agent.Call {
 	t.Helper()
 	run := func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) { return stdin, wait, nil }
 	dir := t.TempDir()

@@ -173,6 +173,22 @@ func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 	}
 }
 
+// No recording holds what public takes out of a call's output: the account's
+// usage and details, and the UID in Claude Code's temp directory.
+func TestRecordingsArePublic(t *testing.T) {
+	for dir, recorded := range everyRecording(t) {
+		for i, r := range recorded {
+			output, err := os.ReadFile(r.output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kept, err := public(output); err != nil || !bytes.Equal(kept, output) {
+				t.Errorf("%s call %d's output holds what public takes out: %v", dir, i+1, err)
+			}
+		}
+	}
+}
+
 func TestNewSessionRunsUnderTheIDCrewChose(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/new-session", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + `Return the reply "ready".`,
@@ -658,8 +674,8 @@ func TestASubagentsWordsAndSpendAreItsOwn(t *testing.T) {
 	// alone, kept apart from them.
 	t.Run("each model's spend is its own", func(t *testing.T) {
 		want := map[string]agent.Spend{
-			"claude-haiku-5-5":  {Input: 8, CacheWrite: 5306, CacheRead: 94490, Output: 248, Dollars: 0.0021309000000000002},
-			"claude-sonnet-5-5": {Input: 2, CacheWrite: 369, CacheRead: 4659, Output: 17, Dollars: 0.0015624},
+			"claude-haiku-5-5":  {Input: 8, CacheWrite: 6070, CacheRead: 94468, Output: 249, Dollars: 0.0022839799999999997},
+			"claude-sonnet-5-5": {Input: 2, CacheWrite: 5106, CacheRead: 0, Output: 17, Dollars: 0.012939},
 		}
 		if got := r.last(t).Usage.Models; !maps.Equal(got, want) {
 			t.Errorf("got %+v, want %+v", got, want)

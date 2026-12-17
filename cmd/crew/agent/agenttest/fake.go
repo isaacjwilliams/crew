@@ -343,6 +343,8 @@ func (c *call) take(s step) error {
 		c.update(func(ss *session) { ss.remembered = s.arg })
 	case returnStep:
 		c.turn.result = json.RawMessage(s.arg)
+	case answerStep:
+		c.turn.result, _ = json.Marshal(map[string]string{"answer": s.arg})
 	case returnRememberedStep:
 		c.update(func(ss *session) { c.turn.result, _ = json.Marshal(map[string]string{"answer": ss.remembered}) })
 	case endStep:

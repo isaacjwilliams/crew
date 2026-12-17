@@ -60,7 +60,7 @@ var Contract = []Check{
 func checkResult(ctx context.Context, newAgent func() Agent, dir string) error {
 	r, err := begin(newAgent(), dir, "", answerSchema,
 		say("This sentence is here to give the first turn more to say than the second one has."),
-		returns(`{"answer":"ok"}`))
+		answers("ok"))
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func checkResult(ctx context.Context, newAgent func() Agent, dir string) error {
 	if spent := first.Usage.Total(); first.Turns < 1 || spent.Output < 1 || spent.Dollars <= 0 {
 		return fmt.Errorf("the turn returned no turns, no output tokens or no cost: %+v", first)
 	}
-	if _, err := r.call.Send(prompt("", returns(`{"answer":"again"}`))); err != nil {
+	if _, err := r.call.Send(prompt("", answers("again"))); err != nil {
 		return err
 	}
 	second, err := r.turn(ctx)
@@ -135,7 +135,7 @@ func checkResume(ctx context.Context, newAgent func() Agent, dir string) error {
 	a := newAgent()
 	r, err := begin(a, dir, "", answerSchema,
 		say("This sentence is here to give the first call more to say than the resumed one has."),
-		remember("PELICAN"), returns(`{"answer":"ok"}`))
+		remember("PELICAN"), answers("ok"))
 	if err != nil {
 		return err
 	}
@@ -183,7 +183,7 @@ func checkEvents(ctx context.Context, newAgent func() Agent, dir string) error {
 		foreground("./hold 1"),
 		subagentSays("Hello from the subagent."),
 		background("./hold 2"),
-		returns(`{"answer":"ok"}`))
+		answers("ok"))
 	if err != nil {
 		return err
 	}
@@ -223,7 +223,7 @@ func checkEvents(ctx context.Context, newAgent func() Agent, dir string) error {
 
 // Contract: agent/A5
 func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 5"), returns(`{"answer":"done"}`))
+	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 5"), answers("done"))
 	if err != nil {
 		return err
 	}
@@ -231,7 +231,7 @@ func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
 	if _, err := next[ToolCall](ctx, r); err != nil {
 		return err
 	}
-	id, err := r.call.Send(prompt("A change of plan: once the command has ended, take this step in place of returning done.", returns(`{"answer":"noted"}`)))
+	id, err := r.call.Send(prompt("A change of plan: once the command has ended, take this step in place of returning done.", answers("noted")))
 	if err != nil {
 		return err
 	}
@@ -261,7 +261,7 @@ func checkInterrupt(ctx context.Context, newAgent func() Agent, dir string) erro
 	// The command is a list, so hold runs as a child of the shell that runs
 	// the command: the interrupt has to end more than the process it started.
 	r, err := begin(a, dir, "", answerSchema, remember("OTTER"),
-		foreground("./hold 60 interrupted.pid && echo held"), returns(`{"answer":"ok"}`))
+		foreground("./hold 60 interrupted.pid && echo held"), answers("ok"))
 	if err != nil {
 		return err
 	}
@@ -292,7 +292,7 @@ func checkInterrupt(ctx context.Context, newAgent func() Agent, dir string) erro
 
 // Contract: agent/A7
 func checkInputClosed(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 2"), returns(`{"answer":"finished"}`))
+	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 2"), answers("finished"))
 	if err != nil {
 		return err
 	}
@@ -315,7 +315,7 @@ func checkInputClosed(ctx context.Context, newAgent func() Agent, dir string) er
 
 // Contract: agent/A8
 func checkBackground(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema, background("./hold 2; touch held"), returns(`{"answer":"started"}`))
+	r, err := begin(newAgent(), dir, "", answerSchema, background("./hold 2; touch held"), answers("started"))
 	if err != nil {
 		return err
 	}
@@ -338,7 +338,7 @@ func checkGroup(ctx context.Context, newAgent func() Agent, dir string) error {
 		background("./hold 300 background.pid"),
 		foreground("./leave left.pid"),
 		foreground("./hold 300 foreground.pid"),
-		returns(`{"answer":"done"}`))
+		answers("done"))
 	if err != nil {
 		return err
 	}
@@ -376,7 +376,7 @@ func checkPieces(ctx context.Context, newAgent func() Agent, dir string) error {
 
 // Contract: agent/A11
 func checkBeforeTurnEnds(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema, say("Working."), foreground("./hold 3"), returns(`{"answer":"ok"}`))
+	r, err := begin(newAgent(), dir, "", answerSchema, say("Working."), foreground("./hold 3"), answers("ok"))
 	if err != nil {
 		return err
 	}
@@ -404,7 +404,7 @@ func checkOtherReader(ctx context.Context, newAgent func() Agent, dir string) er
 // read of its whole output.
 func readsInPieces(ctx context.Context, a, reader Agent, dir string) error {
 	r, err := begin(a, dir, "", answerSchema,
-		say("One."), foreground("./hold 1"), subagentSays("Two."), say("Three."), returns(`{"answer":"ok"}`))
+		say("One."), foreground("./hold 1"), subagentSays("Two."), say("Three."), answers("ok"))
 	if err != nil {
 		return err
 	}
@@ -434,7 +434,7 @@ func readsInPieces(ctx context.Context, a, reader Agent, dir string) error {
 //
 // No call has started the session it resumes, so no agent can resume it.
 func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, NewUUID(), answerSchema, returns(`{"answer":"ok"}`))
+	r, err := begin(newAgent(), dir, NewUUID(), answerSchema, answers("ok"))
 	if err != nil {
 		return err
 	}
@@ -673,7 +673,14 @@ func background(cmd string) string {
 }
 func subagentSays(text string) string { return "- Have a subagent say exactly: " + text }
 func remember(word string) string     { return "- Remember the word " + word + "." }
-func returns(result string) string    { return "- Return this result: " + result }
+
+// returns asks for result as it is, for a schema other than answerSchema.
+func returns(result string) string { return "- Return this result: " + result }
+
+// answers asks for a result whose answer is word, as answerSchema holds it.
+// Asked to return {"answer":"ok"} instead, Haiku returns that JSON as the
+// answer.
+func answers(word string) string { return "- Return, as the answer, just the word " + word + "." }
 
 const returnRemembered = "- Return, as the answer, the word you were asked to remember."
 

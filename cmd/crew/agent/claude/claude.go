@@ -35,6 +35,11 @@ type Config struct {
 	// them all.
 	Profiles  string
 	Subagents []string
+	// Light is the model a call runs on when its spec asks for agent.Light:
+	// lightModel when "", as for crew's own steps. Every call the contract's
+	// checks start asks for agent.Light, so a run of them on Haiku sets it
+	// to "haiku".
+	Light string
 }
 
 // Options are how Claude Code runs a role's calls: what they load, and what
@@ -98,7 +103,9 @@ type Agent struct{ config Config }
 
 func New(config Config) *Agent { return &Agent{config: config} }
 
-// lightModel is the model a call runs on when its spec asks for agent.Light.
+var _ agent.Agent = (*Agent)(nil)
+
+// lightModel is the model agent.Light runs on when Config.Light is "".
 const lightModel = "sonnet"
 
 // The lines crew writes to claude's stdin, in Claude Code's stream-json.
@@ -134,12 +141,12 @@ type (
 // Claude Code refuses before it reads its stdin, so it may have exited by the
 // time the prompt is written. The call is started all the same: the output
 // says what it refused, as for a refusal that comes after the prompt.
-func (a *Agent) Start(spec agent.Spec) (*Call, error) {
+func (a *Agent) Start(spec agent.Spec) (agent.Call, error) {
 	options, ok := a.config.Roles[spec.Role]
 	if !ok && spec.Role != "" {
 		return nil, fmt.Errorf("claude has no options for the role %s", spec.Role)
 	}
-	cmd := spec.Group.Command("claude", args(spec, options)...)
+	cmd := spec.Group.Command("claude", a.args(spec, options)...)
 	cmd.Env = env(cmd.Env, spec)
 	output, err := os.Create(spec.Output)
 	if err != nil {
@@ -163,7 +170,7 @@ func (a *Agent) Start(spec agent.Spec) (*Call, error) {
 
 // args is claude's command line for spec, run with options, after the
 // command's name.
-func args(spec agent.Spec, options Options) []string {
+func (a *Agent) args(spec agent.Spec, options Options) []string {
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--replay-user-messages", "--forward-subagent-text"}
 	if len(spec.Schema) > 0 {
@@ -179,7 +186,7 @@ func args(spec agent.Spec, options Options) []string {
 	}
 	model := cmp.Or(spec.Model, options.Model)
 	if model == agent.Light {
-		model = lightModel
+		model = cmp.Or(a.config.Light, lightModel)
 	}
 	if model != "" {
 		args = append(args, "--model", model)
@@ -210,8 +217,6 @@ func env(base []string, spec agent.Spec) []string {
 	}
 	return env
 }
-
-var _ agent.Call = (*Call)(nil)
 
 // A Call is a running claude -p, and the pipe to its stdin.
 type Call struct {
