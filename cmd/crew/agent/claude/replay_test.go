@@ -100,7 +100,7 @@ func (rc recordedCase) stale(t *testing.T) staleness {
 		return staleness{why: outOfDate(recorded, now)}
 	}
 	// now holds the calls crew started before the replay failed.
-	if why := outOfDate(asFarAs(recorded[:len(now)], now), now); why != "" {
+	if why := sentUnrecorded(recorded[:len(now)], now); why != "" {
 		return staleness{why: fmt.Sprintf("%s\nReplaying it failed: %v", why, err)}
 	}
 	return staleness{why: fmt.Sprintf("failed to replay: %v", err), inDoubt: true}
@@ -147,6 +147,13 @@ func asFarAs(recorded, now []recording) []recording {
 		cut[i].stdin = bytes.Join(lines[:min(sent, len(lines))], nil)
 	}
 	return cut
+}
+
+// sentUnrecorded is outOfDate for calls crew may not have finished sending: it
+// says what crew sent that the recording doesn't hold, and takes no line crew
+// hasn't sent yet as a difference.
+func sentUnrecorded(recorded, now []recording) string {
+	return outOfDate(asFarAs(recorded, now), now)
 }
 
 // ids are what differs on every run in a stdin line: a message's uuid and an

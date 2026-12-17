@@ -145,7 +145,7 @@ func (cc contractCase) stale(t *testing.T) staleness {
 		held = asFarAs(held, now)
 	}
 	if why := outOfDate(held, now); why != "" {
-		onlyShort := timedOut && rp.starts <= len(recorded) && outOfDate(asFarAs(held, now), now) == ""
+		onlyShort := timedOut && rp.starts <= len(recorded) && sentUnrecorded(held, now) == ""
 		if onlyShort {
 			return staleness{why: fmt.Sprintf("failed its check: %v\n%s", rp.err, shortfall(held, now)), inDoubt: true}
 		}

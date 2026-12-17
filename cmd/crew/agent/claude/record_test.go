@@ -161,9 +161,7 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 		}
 		config := claude.Config{Run: withFlags(c.start, flags), Roles: map[agent.Role]claude.Options{rc.role: rc.roleOptions()}}
 		err := steer(claude.New(config), spec, steps, rc.calls[i].refused, cmp.Or(rc.limit, callLimit), end)
-		if c.output != "" {
-			calls[i] = c.recording(session, scratch)
-		}
+		calls[i] = c.recording(session, scratch) // with no output, if it never started
 		if err != nil {
 			return fmt.Errorf("call %d: %w", i+1, err)
 		}
@@ -174,11 +172,10 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 			continue
 		}
 		if err := runCall(i); err != nil {
-			started := slices.IndexFunc(calls, func(r recording) bool { return r.output == "" })
-			if started < 0 {
-				started = len(calls)
+			if n := slices.IndexFunc(calls, func(r recording) bool { return r.output == "" }); n >= 0 {
+				calls = calls[:n]
 			}
-			return calls[:started], err
+			return calls, err
 		}
 	}
 	return calls, nil
