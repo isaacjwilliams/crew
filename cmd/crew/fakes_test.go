@@ -437,7 +437,7 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	var err error
 	switch cmd.Args[0] {
 	case "claude":
-		known, err = f.claude.run(cmd, l, stdout)
+		known, err = f.claude.run(cmd, l, stdout, stderr)
 	case "gh":
 		known, err = f.gh.run(cmd.Args[1:], cmd.Dir, cmd.Stdin, stdout, stderr)
 	case "codex":
@@ -564,12 +564,13 @@ type fakeClaude struct {
 	StandIn func(dir string)
 	// Prints is every `-p` run's arguments, in order, and PrintDirs, PrintEnvs
 	// and PrintLimits the directory, environment and limit each ran with. Each
-	// prints PrintSays and exits with PrintExit.
+	// prints PrintSays, writes PrintWarns to stderr and exits with PrintExit.
 	Prints      [][]string
 	PrintDirs   []string
 	PrintEnvs   [][]string
 	PrintLimits []limit
 	PrintSays   string
+	PrintWarns  string
 	PrintExit   int
 	// StreamSays is all that a `-p` run which takes its messages on its input,
 	// as the agent's calls do, writes to its output: a recording of Claude
@@ -601,7 +602,7 @@ func (c *fakeClaude) job(id string) *fakeJob {
 	return nil
 }
 
-func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout io.Writer) (bool, error) {
+func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout, stderr io.Writer) (bool, error) {
 	args := cmd.Args[1:]
 	if _, ok := match(args, "agents", "--json", "--all"); ok {
 		switch {
@@ -632,6 +633,7 @@ func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout io.Writer) (bool, error)
 	}
 	if slices.Contains(args, "-p") {
 		c.recordPrint(cmd, args, l)
+		fmt.Fprint(stderr, c.PrintWarns)
 		fmt.Fprint(stdout, c.PrintSays)
 		return true, c.printExit()
 	}
