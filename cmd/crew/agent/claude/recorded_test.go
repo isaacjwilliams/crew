@@ -214,7 +214,6 @@ func TestSteerEndsACallInItsGroup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rc := aCase(t)
 			rc.calls[0].steps = tc.steps
-			rc.limit = 100 * time.Millisecond
 			p := &endsKept{player: endsItsTurn(t)()}
 			rc.run(t.TempDir(), func(int) player { return p }) // an overdue call fails
 			if want := []proc.Group{p.started}; !slices.Equal(p.ended, want) {
