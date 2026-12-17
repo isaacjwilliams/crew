@@ -568,6 +568,22 @@ func TestDriverLeavesAFileItDidntWrite(t *testing.T) {
 	}
 }
 
+// git may fail after it has committed, when a post-commit hook stops it. The
+// driver leaves what git committed, and says so.
+func TestDriverLeavesWhatGitCommittedBeforeItFailed(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(foundOne))
+	a.during = func() { gitHook(t, f.Home, "post-commit", "kill -9 $PPID") }
+	err := f.driveWith(task, a)
+	if want := "\ncrew left " + task.RecordsPath() + " as it is: git committed it before it failed"; err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("the driver says %v, want it to end %s", err, want)
+	}
+	if left, err := git(f.Home, "status", "--porcelain", "--", "projects"); left != "" || err != nil {
+		t.Errorf("the home holds %q, %v, want the files as git committed them", left, err)
+	}
+}
+
 func TestOneDriverRunsATask(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})

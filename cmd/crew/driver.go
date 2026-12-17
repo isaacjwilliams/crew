@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -163,7 +164,8 @@ func (d driver) putBack(wrote []fileWrite) error {
 
 // putBackFile writes w's file back as it was before. It leaves a file that no
 // longer holds what crew wrote there: someone edited it, without the ledger
-// lock, and putting it back would lose their edit.
+// lock, and putting it back would lose their edit. It leaves one the home's
+// HEAD holds as crew wrote it too: git failed after it committed the change.
 func (d driver) putBackFile(w fileWrite) error {
 	if bytes.Equal(w.after, w.before) {
 		return nil // there's nothing to put back
@@ -173,6 +175,8 @@ func (d driver) putBackFile(w fileWrite) error {
 	case err != nil:
 	case !bytes.Equal(now, w.after):
 		return fmt.Errorf("crew left %s as it is: someone changed it after crew wrote it", w.path)
+	case d.committed(w):
+		return fmt.Errorf("crew left %s as it is: git committed it before it failed", w.path)
 	default:
 		err = replaceFile(w.path, w.before)
 	}
@@ -180,4 +184,14 @@ func (d driver) putBackFile(w fileWrite) error {
 		return fmt.Errorf("crew couldn't put %s back as it was: %w", w.path, err)
 	}
 	return nil
+}
+
+// committed reports whether the home's HEAD holds the file as w left it.
+func (d driver) committed(w fileWrite) bool {
+	path, err := filepath.Rel(d.Home, w.path)
+	if err != nil {
+		return false
+	}
+	head, err := gitCombined(d.Home, "cat-file", "blob", "HEAD:"+filepath.ToSlash(path))
+	return err == nil && bytes.Equal(head, w.after)
 }
