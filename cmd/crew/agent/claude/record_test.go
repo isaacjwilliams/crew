@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -350,14 +351,14 @@ type capture struct {
 	args   []string
 	output string
 	stdin  bytes.Buffer
-	exit   int
+	exit   atomic.Int32 // a call steer gave up on may be setting it still
 }
 
 // recording is what the call captured, as a recording of a call in session
 // that made what it made under scratch.
 func (c *capture) recording(session, scratch string) recording {
 	return recording{
-		sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: c.exit}, stdin: c.stdin.Bytes()},
+		sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: int(c.exit.Load())}, stdin: c.stdin.Bytes()},
 		output: c.output,
 	}
 }
@@ -372,7 +373,7 @@ func (c *capture) start(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() err
 		err := wait()
 		var exit interface{ ExitCode() int } // as *exec.ExitError has
 		if errors.As(err, &exit) {
-			c.exit = exit.ExitCode()
+			c.exit.Store(int32(exit.ExitCode()))
 		}
 		return err
 	}, nil
