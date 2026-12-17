@@ -26,8 +26,9 @@ type driver struct {
 }
 
 // drive runs t's steps until t waits on someone or has ended. It fails when a
-// call makes no move, whose call_ended record then says why, and when it can't
-// record what it did.
+// call makes no move, and when it can't record what it did. The call_ended
+// record says why a call made none, unless the call has no end on record
+// (follow).
 func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) error {
 	held, err := c.driverLock(t)
 	if err != nil {

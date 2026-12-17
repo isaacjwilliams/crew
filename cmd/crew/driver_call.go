@@ -61,7 +61,7 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	}
 	ret, exited, err := d.follow(spec, running)
 	if err != nil {
-		return fail("%s's call %s: %v", d.task.ID(), id, err)
+		return fail("%s's call %s: %v (its output is in %s)", d.task.ID(), id, err, spec.Output)
 	}
 	ended, got := read.end(ret)
 	ended.Call, ended.Exited = id, exited

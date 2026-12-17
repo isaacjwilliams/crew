@@ -492,7 +492,8 @@ func TestDriverStartsNoCallBesideOneWithNoEnd(t *testing.T) {
 	a := watched(t, agenttest.Exits())
 	first := f.driveWith(task, a)
 	id := recordsAfter(t, task, 1)[0].ID
-	if want := testTask + "'s call " + id + ": it exited before its turn ended"; first == nil || !strings.HasPrefix(first.Error(), want) {
+	want := testTask + "'s call " + id + ": it exited before its turn ended\nthe agent exited in the middle of its turn (its output is in " + f.path("runs", "p", testTask, id+".jsonl") + ")"
+	if first == nil || first.Error() != want {
 		t.Errorf("the driver says %v, want %s", first, want)
 	}
 	again := f.driveWith(task, a)
