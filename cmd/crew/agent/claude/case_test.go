@@ -34,7 +34,9 @@ type recordedCase struct {
 	// none.
 	hooks string
 	// limit is how long each call may take before it's given up on, as its
-	// player counts time: 0 for callLimit.
+	// player counts time: 0 for callLimit. A stand-in is given up on only once
+	// it would wait forever, so in a replay's failure the limit only names the
+	// wait.
 	limit time.Duration
 }
 
