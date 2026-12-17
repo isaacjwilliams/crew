@@ -618,14 +618,14 @@ func TestAResumeRefusedForItsSchemaEndsNoTurn(t *testing.T) {
 }
 
 // assertRefusedWithNoTurn checks that r's output is only why Claude Code
-// refused it, that Read makes nothing of it, and that claude exited 1.
+// refused it, that Read gives that as its one event, and that claude exited 1.
 func assertRefusedWithNoTurn(t *testing.T, r recording, why string) {
 	t.Helper()
 	if output, _ := os.ReadFile(r.output); string(output) != why {
 		t.Errorf("the output is %q, want only %q", output, why)
 	}
-	if events := r.events(t); len(events) != 0 {
-		t.Errorf("got %+v, want no event", events)
+	if events, want := r.events(t), []agent.Event{agent.Stderr{Line: strings.TrimSuffix(why, "\n")}}; !slices.Equal(events, want) {
+		t.Errorf("got %+v, want %+v", events, want)
 	}
 	if r.Exit != 1 {
 		t.Errorf("claude exited %d, not 1", r.Exit)

@@ -129,6 +129,9 @@ type (
 	// Background is what runs in the background now, each by its description:
 	// none once it has all ended.
 	Background struct{ Running []string }
+	// Stderr is a line the call's program wrote to its stderr: a warning, or
+	// why it couldn't run. The agent itself said none of it.
+	Stderr struct{ Line string }
 	// TurnEnded ends each turn. A later turn's return replaces an earlier one's.
 	TurnEnded struct{ Return Return }
 )
@@ -138,6 +141,7 @@ func (ToolCall) event()   {}
 func (ToolDone) event()   {}
 func (Taken) event()      {}
 func (Background) event() {}
+func (Stderr) event()     {}
 func (TurnEnded) event()  {}
 
 // Return is what a turn gives back.

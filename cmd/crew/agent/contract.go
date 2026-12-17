@@ -450,8 +450,10 @@ func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) e
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	if len(r.events) != 1 {
-		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", describe(r.events))
+	// The call's program may say on its stderr too that it can't resume.
+	did := slices.DeleteFunc(r.events, func(e Event) bool { _, ok := e.(Stderr); return ok })
+	if len(did) != 1 {
+		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", describe(did))
 	}
 	return nil
 }
