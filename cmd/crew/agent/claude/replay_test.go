@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -417,6 +418,68 @@ func quoted(items []string) string {
 }
 
 var plain = regexp.MustCompile(`^[\w./:=@%+,-]+$`)
+
+// A stand-in's time passes only while it waits on crew: steer looks at its
+// output once it waits, and only then is it overdue, whatever the limit. Once
+// its input closes, it has nothing more to show, and it's never overdue.
+func TestAStandInIsOverdueOnlyWhileItWaits(t *testing.T) {
+	var s standIn
+	looks := func() bool {
+		select {
+		case <-s.look():
+			return true
+		default:
+			return false
+		}
+	}
+	if looks() || s.overdue(0) {
+		t.Errorf("busy: steer looks %t, overdue %t; want neither", looks(), s.overdue(0))
+	}
+	s.startWaiting()
+	if !looks() || !s.overdue(time.Hour) {
+		t.Errorf("waiting: steer looks %t, overdue %t; want both", looks(), s.overdue(time.Hour))
+	}
+	s.stopWaiting()
+	if s.look() != nil || s.overdue(0) {
+		t.Errorf("exiting: look %v, overdue %t; want no look and not overdue", s.look(), s.overdue(0))
+	}
+	s.startWaiting()
+	if s.overdue(0) {
+		t.Error("an exiting stand-in waits again")
+	}
+}
+
+// An inputReplay waits on crew only once its whole output is written, so steer,
+// looking then, sees all of it however slowly it was written.
+func TestAnInputReplayWaitsOnceItsWholeOutputIsWritten(t *testing.T) {
+	dir := t.TempDir()
+	recorded := filepath.Join(dir, "recorded")
+	const written = `{"type":"assistant","message":{"content":[]}}` + "\n" +
+		`{"type":"result","terminal_reason":"completed"}` + "\n"
+	if err := os.WriteFile(recorded, []byte(written), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output, err := os.Create(filepath.Join(dir, "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	cmd := exec.Command("claude")
+	cmd.Stdout = output
+	r := &inputReplay{output: recorded, pause: 50 * time.Millisecond}
+	stdin, wait, err := r.start(cmd, proc.Group{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-r.look()
+	if got, err := os.ReadFile(output.Name()); err != nil || string(got) != written {
+		t.Errorf("once it waits, the output holds %q (%v), want %q", got, err, written)
+	}
+	stdin.Close()
+	if err := wait(); err != nil {
+		t.Errorf("wait: %v", err)
+	}
+}
 
 // What differs sets aside hides no other change to the command line: a change
 // to any argument, the session's and the scratch directory's included, is
