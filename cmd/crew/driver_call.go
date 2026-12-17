@@ -57,12 +57,12 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	if err != nil {
 		return d.stay(step, CallEnded{Call: id, Outcome: callFailed, Why: "it didn't start: " + err.Error()})
 	}
-	ret, exited, err := d.follow(spec, running)
+	ret, crash, err := d.follow(spec, running)
 	if err != nil {
 		return fail("%s's call %s: %v (its output is in %s)", d.task.ID(), id, err, spec.Output)
 	}
-	ended, got := read.end(ret)
-	ended.Call, ended.Exited = id, exited
+	ended, got := read.end(ret, crash)
+	ended.Call = id
 	if ended.Outcome != callReturned {
 		return d.stay(step, ended)
 	}
@@ -73,15 +73,14 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 const followEvery = 100 * time.Millisecond
 
 // follow waits until the call exits. It gives the call's last return, since
-// background work can start a turn after one that returned, and whether the
-// call exited of its own accord. It fails when the call returned nothing, or
-// crashed after a return crew could take: the crash may have cut off a later
-// turn, whose return would have replaced that one.
+// background work can start a turn after one that returned, and crash, why the
+// call didn't exit of its own accord. It fails when the call returned nothing,
+// or crew can't read what it did.
 //
 // A call exits only once its input closes, which follow does when a turn has
 // ended and no background work runs. The driver sends the call no messages, so
 // there's none to wait for.
-func (d driver) follow(spec agent.Spec, call agent.Call) (ret agent.Return, exited bool, err error) {
+func (d driver) follow(spec agent.Spec, call agent.Call) (ret agent.Return, crash, err error) {
 	done := make(chan error, 1)
 	go func() { done <- call.Wait() }()
 	var offset int64
@@ -102,14 +101,14 @@ func (d driver) follow(spec agent.Spec, call agent.Call) (ret agent.Return, exit
 	}
 	for {
 		select {
-		case waitErr := <-done:
+		case crash = <-done:
 			if err := catchUp(); err != nil {
-				return ret, false, err
+				return ret, crash, err
 			}
-			if !returned || (waitErr != nil && ret.Err == nil) {
-				return ret, false, errors.Join(errors.New("it exited before its work was done"), waitErr)
+			if !returned {
+				return ret, crash, errors.Join(errors.New("it exited before its turn ended"), crash)
 			}
-			return ret, waitErr == nil, nil
+			return ret, crash, nil
 		case <-time.After(followEvery):
 		}
 		err := catchUp()
@@ -121,7 +120,7 @@ func (d driver) follow(spec agent.Spec, call agent.Call) (ret agent.Return, exit
 		}
 		if err != nil {
 			<-done // so the driver never lets go of a task whose call still runs
-			return ret, false, err
+			return ret, nil, err
 		}
 	}
 }

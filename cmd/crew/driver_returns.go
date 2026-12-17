@@ -68,16 +68,22 @@ func readAs[R any](next func(R) stepMove) reading {
 	}
 }
 
-// end is how a call whose last return is ret ended and, for one crew accepts,
-// what crew takes from it.
-func (read reading) end(ret agent.Return) (CallEnded, returned) {
-	ended := CallEnded{Turns: ret.Turns, Usage: ret.Usage}
+// end is how a call ended and, for a return crew accepts, what crew takes from
+// it. ret is the call's last return, and crash is why it didn't exit of its own
+// accord, if it didn't.
+func (read reading) end(ret agent.Return, crash error) (CallEnded, returned) {
+	ended := CallEnded{Turns: ret.Turns, Usage: ret.Usage, Exited: crash == nil}
 	if limit, ok := errors.AsType[agent.UsageLimit](ret.Err); ok {
 		ended.Outcome, ended.Until = callUsageLimited, limit.Until
 		return ended, returned{}
 	}
 	if ret.Err != nil && !errors.Is(ret.Err, agent.ErrNoResult) {
 		ended.Outcome, ended.Why = callFailed, cmp.Or(ret.Err.Error(), "the agent gave no reason")
+		return ended, returned{}
+	}
+	if crash != nil {
+		// It may have cut off a later turn, whose return would replace this one.
+		ended.Outcome, ended.Why = callCutShort, "it crashed after a turn ended: "+crash.Error()
 		return ended, returned{}
 	}
 	got, err := read.take(ret)

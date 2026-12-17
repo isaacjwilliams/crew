@@ -407,21 +407,27 @@ func wantEndedOnly(t *testing.T, task Task, want CallEnded) {
 func TestDriverRecordsWhyACallFailed(t *testing.T) {
 	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
-		err, crash error
-		want       CallEnded
+		outcome agenttest.Outcome
+		crash   error
+		want    CallEnded
 	}{
-		"the agent's error": {agent.Failed{Why: "API Error: 529 Overloaded"}, nil,
+		"the agent's error": {agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}), nil,
 			CallEnded{Outcome: callFailed, Why: "API Error: 529 Overloaded", Exited: true}},
-		"the agent's error, with no reason": {agent.Failed{}, nil,
+		"the agent's error, with no reason": {agenttest.EndsWith(agent.Failed{}), nil,
 			CallEnded{Outcome: callFailed, Why: "the agent gave no reason", Exited: true}},
-		"a usage limit": {agent.UsageLimit{Until: until}, nil, CallEnded{Outcome: callUsageLimited, Until: until, Exited: true}},
-		"a usage limit of no known time, then a failed exit": {agent.UsageLimit{}, errors.New("exit status 1"),
+		"a usage limit": {agenttest.EndsWith(agent.UsageLimit{Until: until}), nil,
+			CallEnded{Outcome: callUsageLimited, Until: until, Exited: true}},
+		"a usage limit of no known time, then a failed exit": {agenttest.EndsWith(agent.UsageLimit{}), errors.New("exit status 1"),
 			CallEnded{Outcome: callUsageLimited}},
+		"a crash after a turn returned": {agenttest.Returns(foundNone), errors.New("signal: killed"),
+			CallEnded{Outcome: callCutShort, Why: "it crashed after a turn ended: signal: killed"}},
+		"a crash after a turn with no result": {agenttest.GivesUp("waiting for the tests"), errors.New("signal: killed"),
+			CallEnded{Outcome: callCutShort, Why: "it crashed after a turn ended: signal: killed"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
-			a := watched(t, agenttest.EndsWith(c.err))
+			a := watched(t, c.outcome)
 			a.crash = c.crash
 			if err := f.driveWith(task, a); err == nil {
 				t.Error("the driver says nothing")
@@ -511,38 +517,25 @@ func TestLedgerIsFreeWhileACallRuns(t *testing.T) {
 	landed()
 }
 
-// A call that stops with no return crew can trust leaves its record open, and
-// no other call starts until crew knows how it ended.
+// A call that exits before its turn ends leaves its record open, and no other
+// call starts until crew knows how it ended.
 func TestDriverStartsNoCallBesideOneWithNoEnd(t *testing.T) {
-	for name, c := range map[string]struct {
-		outcome agenttest.Outcome
-		crash   error
-		why     string
-	}{
-		"it exits before its turn ends": {agenttest.Exits(), nil,
-			"it exited before its work was done\nthe agent exited in the middle of its turn"},
-		"it crashes after a turn returned": {agenttest.Returns(foundNone), errors.New("signal: killed"),
-			"it exited before its work was done\nsignal: killed"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.Observing{})
-			a := watched(t, c.outcome)
-			a.crash = c.crash
-			first := f.driveWith(task, a)
-			id := recordsAfter(t, task, 1)[0].ID
-			want := testTask + "'s call " + id + ": " + c.why + " (its output is in " + f.path("runs", "p", testTask, id+".jsonl") + ")"
-			if first == nil || first.Error() != want {
-				t.Errorf("the driver says %v, want %s", first, want)
-			}
-			again := f.driveWith(task, a)
-			if want := testTask + "'s call " + id + " has no end on record, and crew can't pick one up yet"; again == nil || again.Error() != want {
-				t.Errorf("started again, the driver says %v, want %s", again, want)
-			}
-			if len(a.started) != 1 {
-				t.Errorf("the driver started %d calls, want 1", len(a.started))
-			}
-		})
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Exits())
+	err := f.driveWith(task, a)
+	id := recordsAfter(t, task, 1)[0].ID
+	want := testTask + "'s call " + id + ": it exited before its turn ended\nthe agent exited in the middle of its turn (its output is in " +
+		f.path("runs", "p", testTask, id+".jsonl") + ")"
+	if err == nil || err.Error() != want {
+		t.Errorf("the driver says %v, want %s", err, want)
+	}
+	err = f.driveWith(task, a)
+	if want := testTask + "'s call " + id + " has no end on record, and crew can't pick one up yet"; err == nil || err.Error() != want {
+		t.Errorf("started again, the driver says %v, want %s", err, want)
+	}
+	if len(a.started) != 1 {
+		t.Errorf("the driver started %d calls, want 1", len(a.started))
 	}
 }
 
