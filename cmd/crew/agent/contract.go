@@ -450,7 +450,7 @@ func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) e
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	// Claude Code says it on its stderr as well, which the agent didn't do.
+	// The agent's program may say why on its stderr as well: that's no more of the agent's doing.
 	did := slices.DeleteFunc(r.events, func(e Event) bool { _, ok := e.(Stderr); return ok })
 	if len(did) != 1 {
 		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", describe(did))
