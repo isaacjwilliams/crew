@@ -32,7 +32,7 @@ import (
 // before it reports its first command. So it learns that its group ended only
 // through that process: a call that has reported no command never learns it.
 // A call's usage is kept under the model its Spec names, whatever that is.
-// Fake ignores a Spec's Role, Effort, Dirs and Deadline.
+// Fake ignores a Spec's Role, Effort, Dirs and BackgroundWait.
 type Fake struct {
 	mu       sync.Mutex // guards sessions, what's in them, and next
 	sessions map[string]*session

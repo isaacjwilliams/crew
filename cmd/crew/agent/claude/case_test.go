@@ -141,16 +141,16 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 		schema = []byte(cmp.Or(rc.calls[i].schema, replySchema))
 	}
 	return agent.Spec{
-		Role:     rc.role,
-		Session:  session,
-		Resume:   rc.calls[i].resume,
-		Prompt:   rc.calls[i].prompt,
-		Schema:   schema,
-		Model:    rc.model,
-		Dirs:     []string{filepath.Join(scratch, "home")},
-		Deadline: time.Minute,
-		Output:   filepath.Join(scratch, fmt.Sprintf("%d.output", i+1)),
-		Group:    proc.Group{Name: "crew-record-" + rand.Text(), Dir: filepath.Join(scratch, "work")},
+		Role:           rc.role,
+		Session:        session,
+		Resume:         rc.calls[i].resume,
+		Prompt:         rc.calls[i].prompt,
+		Schema:         schema,
+		Model:          rc.model,
+		Dirs:           []string{filepath.Join(scratch, "home")},
+		BackgroundWait: time.Minute,
+		Output:         filepath.Join(scratch, fmt.Sprintf("%d.output", i+1)),
+		Group:          proc.Group{Name: "crew-record-" + rand.Text(), Dir: filepath.Join(scratch, "work")},
 	}
 }
 

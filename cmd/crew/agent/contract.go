@@ -492,14 +492,14 @@ type run struct {
 func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) {
 	name := "crew-check-" + rand.Text()
 	spec := Spec{
-		Session:  session,
-		Resume:   session != "",
-		Prompt:   prompt("", steps...),
-		Schema:   []byte(schema),
-		Model:    Light,
-		Deadline: time.Minute,
-		Output:   filepath.Join(dir, name+".out"),
-		Group:    proc.Group{Name: name, Dir: dir},
+		Session:        session,
+		Resume:         session != "",
+		Prompt:         prompt("", steps...),
+		Schema:         []byte(schema),
+		Model:          Light,
+		BackgroundWait: time.Minute,
+		Output:         filepath.Join(dir, name+".out"),
+		Group:          proc.Group{Name: name, Dir: dir},
 	}
 	if !spec.Resume {
 		spec.Session = NewUUID()

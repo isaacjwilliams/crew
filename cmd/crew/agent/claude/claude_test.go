@@ -17,17 +17,17 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-func TestEnvDropsCLAUDECODEAndSetsTheDeadline(t *testing.T) {
+func TestEnvDropsCLAUDECODEAndSetsTheBackgroundWait(t *testing.T) {
 	base := []string{"HOME=/h", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli"}
-	got := env(base, agent.Spec{Deadline: 90 * time.Second})
+	got := env(base, agent.Spec{BackgroundWait: 90 * time.Second})
 	want := []string{"HOME=/h", "CLAUDE_CODE_ENTRYPOINT=cli", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=90000"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
-// With no deadline, Claude Code's own ceiling holds: 0 would have it wait forever.
-func TestEnvLeavesTheCeilingAloneWithNoDeadline(t *testing.T) {
+// With no background wait, Claude Code's own ceiling holds: 0 would have it wait forever.
+func TestEnvLeavesTheCeilingAloneWithNoBackgroundWait(t *testing.T) {
 	if got := env([]string{"HOME=/h"}, agent.Spec{}); !slices.Equal(got, []string{"HOME=/h"}) {
 		t.Errorf("got %q", got)
 	}
