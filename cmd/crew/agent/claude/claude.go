@@ -203,8 +203,8 @@ func (a *Agent) args(spec agent.Spec, options Options) []string {
 // env is the call's environment: base, without CLAUDECODE, which a Claude Code
 // session sets for what it runs and which keeps claude from starting inside
 // one, and with how long background work may run on once the call's input has
-// closed. With no deadline, Claude Code's own ceiling holds: setting it to 0
-// would have it wait forever.
+// closed. It's always set, since Claude Code's own ceiling is 10 minutes: 0,
+// for a call with no deadline, has it wait for as long as the work takes.
 func env(base []string, spec agent.Spec) []string {
 	var env []string
 	for _, e := range base {
@@ -212,10 +212,7 @@ func env(base []string, spec agent.Spec) []string {
 			env = append(env, e)
 		}
 	}
-	if spec.Deadline > 0 {
-		env = append(env, "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="+strconv.FormatInt(spec.Deadline.Milliseconds(), 10))
-	}
-	return env
+	return append(env, "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="+strconv.FormatInt(spec.Deadline.Milliseconds(), 10))
 }
 
 // A Call is a running claude -p, and the pipe to its stdin.

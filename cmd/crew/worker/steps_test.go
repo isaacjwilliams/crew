@@ -2,6 +2,7 @@ package worker
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -27,5 +28,18 @@ func TestEachCallerMakesTheDesignsCall(t *testing.T) {
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s.Call() = %+v, want %+v", c.step.Name(), got, c.want)
 		}
+	}
+}
+
+func TestWhichStepsRest(t *testing.T) {
+	var got []string
+	for _, c := range steps {
+		if _, rests := c.step.(Resting); rests {
+			got = append(got, c.name)
+		}
+	}
+	want := []string{"size-question", "with-user", "blocked", "split-chosen", "stopped", "delivered", "abandoned"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the steps that rest are %q, want %q", got, want)
 	}
 }

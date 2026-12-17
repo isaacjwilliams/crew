@@ -101,7 +101,8 @@ type Spec struct {
 	// Dirs are the directories the call may use besides its group's Dir, where
 	// it works: crew's home, say.
 	Dirs []string
-	// Deadline is how long background work may run on after a turn ends.
+	// Deadline is how long background work may run on after a turn ends. With
+	// none, it has no limit.
 	Deadline time.Duration
 	// Output is the file the call writes what it does to, as it does it, in the
 	// agent's own format. Only Read decodes it.
