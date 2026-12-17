@@ -463,12 +463,12 @@ func TestAWorkerSchemaIsHeldInsideEachItem(t *testing.T) {
 		schema: string(schema),
 	}}})[0]
 	t.Run("refuses a word outside an item's enum", func(t *testing.T) {
-		returned := map[string]string{} // a tool call's ID → what it returned
+		inputs := map[string]string{} // a tool call's ID → its input
 		var refused []agent.ToolDone
 		for _, e := range r.events(t) {
 			switch e := e.(type) {
 			case agent.ToolCall:
-				returned[e.ID] = e.Input
+				inputs[e.ID] = e.Input
 			case agent.ToolDone:
 				if e.Failed {
 					refused = append(refused, e)
@@ -479,7 +479,7 @@ func TestAWorkerSchemaIsHeldInsideEachItem(t *testing.T) {
 		if len(refused) != 1 || refused[0].Output != why {
 			t.Fatalf("refused %+v, want one return, with %q", refused, why)
 		}
-		ret := returned[refused[0].ID]
+		ret := inputs[refused[0].ID]
 		if !strings.Contains(ret, `"verdict":"maybe"`) {
 			t.Errorf("refused %s, want the verdict maybe in it", ret)
 		}
