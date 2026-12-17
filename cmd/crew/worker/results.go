@@ -35,11 +35,14 @@ func ParseReturn[R any](b []byte) (Return[R], error) {
 	return r, nil
 }
 
-// A Commit is a commit a result names, in full. crew checks that origin has
-// each one, so every field that names a commit is a Commit.
+// A Commit is a commit a result names, which the agent must give in full.
+// crew checks that it is, and that origin has it. Commits finds a result's
+// commits by this type, so every field that names a commit is a Commit: one
+// typed as a plain string would go unchecked.
 type Commit string
 
-// Commits are the commits the result names, in any of its fields.
+// Commits are the commits the result names, in any of its fields, however
+// deep: each value of type Commit that commitsIn finds.
 func (r Return[R]) Commits() []Commit {
 	if r.Result == nil {
 		return nil
