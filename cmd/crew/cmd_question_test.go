@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -47,5 +48,40 @@ func TestAskedOnRefusesAFinishedTaskAndASplitOnADraft(t *testing.T) {
 		if _, err := askedOn(task, c.split); err == nil || err.Error() != c.want {
 			t.Errorf("askedOn(%s, split %v) = %v, want %q", c.status, c.split, err, c.want)
 		}
+	}
+}
+
+// The Log gets a question's first line, after who it was asked, or after
+// "Parked" on a draft.
+func TestAskLogsWhoWasAskedAndTheQuestionsFirstLine(t *testing.T) {
+	for _, c := range []struct {
+		status, goal string
+		args         []string
+		want         string
+	}{
+		{"working", "", []string{"Which tier?\n\nA: gold.\nB: silver."}, "Asked the user: Which tier?"},
+		{"working", "002-g", []string{"--split", "Split it in two?"}, "Asked the goal lead: Split it in two?"},
+		{"draft", "", []string{"Add a table?"}, "Parked: Add a table?"},
+	} {
+		t.Run(c.want, func(t *testing.T) {
+			r := newRecorder(t, ledgerFormat)
+			for k, v := range map[string]string{"status": c.status, "goal": c.goal} {
+				if err := r.task.Set(k, v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id, err := r.run(t, cmdAsk, append([]string{testTask}, c.args...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			log, err := r.task.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := " — " + c.want + questionMarker(strings.TrimSpace(id))
+			if last := log[len(log)-1]; !strings.HasSuffix(last, want) {
+				t.Errorf("crew ask logged %q, want it to end %q", last, want)
+			}
+		})
 	}
 }
