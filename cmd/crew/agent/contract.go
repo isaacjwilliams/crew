@@ -107,7 +107,7 @@ func checkNoResult(ctx context.Context, newAgent func() Agent, dir string) error
 		return err
 	}
 	if !errors.Is(ret.Err, ErrNoResult) || ret.Result != nil {
-		return fmt.Errorf("a turn whose result can't meet its schema returned %s, with the error %v", ret.Result, ret.Err)
+		return fmt.Errorf("a turn whose result can't meet its schema returned the error %v and the result %q, not ErrNoResult and no result", ret.Err, ret.Result)
 	}
 	return r.finish(ctx)
 }
@@ -196,7 +196,7 @@ func checkEvents(ctx context.Context, newAgent func() Agent, dir string) error {
 		return err
 	}
 	calls := map[string]bool{} // the IDs of the call's own tool calls
-	var said, done, subagentSaid, running, ended bool
+	var said, called, done, subagentSaid, running, ended bool
 	for _, e := range r.events {
 		switch e := e.(type) {
 		case Said:
@@ -204,6 +204,7 @@ func checkEvents(ctx context.Context, newAgent func() Agent, dir string) error {
 			subagentSaid = subagentSaid || calls[e.Agent] && strings.Contains(e.Text, "Hello from the subagent")
 		case ToolCall:
 			calls[e.ID] = e.Agent == ""
+			called = called || e.Agent == ""
 		case ToolDone:
 			done = done || calls[e.ID]
 		case Background:
@@ -211,12 +212,15 @@ func checkEvents(ctx context.Context, newAgent func() Agent, dir string) error {
 			running = running || len(e.Running) > 0
 		}
 	}
-	for what, seen := range map[string]bool{
-		"its text": said, "a tool call ending": done, "a subagent's text": subagentSaid,
-		"background work starting": running, "background work ending": ended,
+	for _, part := range []struct {
+		what string
+		seen bool
+	}{
+		{"its text", said}, {"a tool call", called}, {"a tool call ending", done}, {"a subagent's text", subagentSaid},
+		{"background work starting", running}, {"background work ending", ended},
 	} {
-		if !seen {
-			return fmt.Errorf("no event showed %s: %s", what, describe(r.events))
+		if !part.seen {
+			return fmt.Errorf("no event showed %s: %s", part.what, r.heard())
 		}
 	}
 	return nil
@@ -229,14 +233,14 @@ func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
 		return err
 	}
 	defer r.end()
-	if _, err := next[ToolCall](ctx, r); err != nil {
+	if _, err := next[ToolCall](ctx, r, "a tool call"); err != nil {
 		return err
 	}
 	id, err := r.call.Send(prompt("A change of plan: once the command has ended, take this step in place of returning done.", answers("noted")))
 	if err != nil {
 		return err
 	}
-	e, err := r.until(ctx, func(e Event) bool {
+	e, err := r.until(ctx, fmt.Sprintf("the message %s to be taken in, or the turn to end", id), func(e Event) bool {
 		_, ended := e.(TurnEnded)
 		return ended || e == Taken{ID: id}
 	})
@@ -298,15 +302,15 @@ func checkInputClosed(ctx context.Context, newAgent func() Agent, dir string) er
 		return err
 	}
 	defer r.end()
-	if _, err := next[ToolCall](ctx, r); err != nil {
+	if _, err := next[ToolCall](ctx, r, "a tool call"); err != nil {
 		return err
 	}
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	ret, err := next[TurnEnded](ctx, r)
+	ret, err := next[TurnEnded](ctx, r, "the turn to end")
 	if err != nil {
-		return fmt.Errorf("the call exited without saying whether it finished its turn: %s", describe(r.events))
+		return fmt.Errorf("the call exited without saying whether it finished its turn: %s", r.heard())
 	}
 	if errors.Is(ret.Return.Err, ErrInterrupted) {
 		return nil
@@ -382,11 +386,11 @@ func checkBeforeTurnEnds(ctx context.Context, newAgent func() Agent, dir string)
 		return err
 	}
 	defer r.end()
-	if _, err := next[ToolCall](ctx, r); err != nil {
+	if _, err := next[ToolCall](ctx, r, "a tool call"); err != nil {
 		return err
 	}
 	if slices.ContainsFunc(r.events, isTurnEnded) {
-		return fmt.Errorf("the call's events were read only once its turn had ended: %s", describe(r.events))
+		return fmt.Errorf("the call's events were read only once its turn had ended: %s", r.heard())
 	}
 	if _, err := r.turn(ctx); err != nil {
 		return err
@@ -451,7 +455,7 @@ func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) e
 		return err
 	}
 	if len(r.events) != 1 {
-		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", describe(r.events))
+		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", r.heard())
 	}
 	return nil
 }
@@ -521,9 +525,20 @@ func (r *run) read() error {
 	return nil
 }
 
+// heard lists the events read so far, for an error. A call that has written
+// output no event came of is said so: its output isn't being read as it's
+// written.
+func (r *run) heard() string {
+	if info, err := os.Stat(r.spec.Output); err == nil && len(r.events) == 0 && info.Size() > 0 {
+		return fmt.Sprintf("no events, though the call has written %d bytes of output", info.Size())
+	}
+	return describe(r.events)
+}
+
 // until reads on until an event that want takes, after those it has already
-// looked at, and returns it.
-func (r *run) until(ctx context.Context, want func(Event) bool) (Event, error) {
+// looked at, and returns it. what names the event, for the error when ctx
+// ends first.
+func (r *run) until(ctx context.Context, what string, want func(Event) bool) (Event, error) {
 	for {
 		for r.seen < len(r.events) {
 			e := r.events[r.seen]
@@ -534,7 +549,7 @@ func (r *run) until(ctx context.Context, want func(Event) bool) (Event, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("waited in vain: %w, with %s", ctx.Err(), describe(r.events))
+			return nil, fmt.Errorf("waited in vain for %s: %w, with %s", what, ctx.Err(), r.heard())
 		case <-time.After(poll):
 		}
 		if err := r.read(); err != nil {
@@ -543,9 +558,9 @@ func (r *run) until(ctx context.Context, want func(Event) bool) (Event, error) {
 	}
 }
 
-// next reads on until the call's next event of type E.
-func next[E Event](ctx context.Context, r *run) (E, error) {
-	e, err := r.until(ctx, func(e Event) bool {
+// next reads on until the call's next event of type E, which what names.
+func next[E Event](ctx context.Context, r *run, what string) (E, error) {
+	e, err := r.until(ctx, what, func(e Event) bool {
 		_, ok := e.(E)
 		return ok
 	})
@@ -558,7 +573,7 @@ func next[E Event](ctx context.Context, r *run) (E, error) {
 
 // turn reads on until the call's next turn ends, and returns what it returned.
 func (r *run) turn(ctx context.Context) (Return, error) {
-	e, err := next[TurnEnded](ctx, r)
+	e, err := next[TurnEnded](ctx, r, "the turn to end")
 	return e.Return, err
 }
 
@@ -591,7 +606,7 @@ func wait(ctx context.Context, call Call) error {
 		}
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("the call didn't exit: %w", ctx.Err())
+		return fmt.Errorf("waited in vain for the call to exit: %w", ctx.Err())
 	}
 }
 

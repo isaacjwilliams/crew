@@ -60,6 +60,46 @@ func TestEachCheckFailsWhenItsPromiseIsBroken(t *testing.T) {
 	}
 }
 
+// A check that fails says what it didn't get, in words that fit an agent that
+// runs live as well as one a recording replays.
+func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
+	t.Parallel()
+	requireGroups(t)
+	breaks := brokenFakes(t)
+	for _, tc := range []struct{ obligation, part, want string }{
+		{"A4", "its tool calls", "no event showed a tool call: "},
+		{"A2", "no result", `a turn whose result can't meet its schema returned the error <nil> and the result "{\"n\":4}", not ErrNoResult and no result`},
+	} {
+		t.Run(tc.obligation+": "+tc.part, func(t *testing.T) {
+			t.Parallel()
+			for _, check := range agent.Contract {
+				if check.Obligation != tc.obligation {
+					continue
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				if err := check.Run(ctx, breaks[check.Name][tc.part], t.TempDir()); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+					t.Errorf("got %v, want it to start %q", err, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// A check that reads no event from output the call has written says so.
+func TestACheckThatReadsNoEventsFromWrittenOutputSaysSo(t *testing.T) {
+	t.Parallel()
+	requireGroups(t)
+	blind := &broken{read: eachEvent(func(agent.Event) agent.Event { return nil })}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := agent.Contract[0].Run(ctx, func() agent.Agent { b := *blind; b.Fake = agenttest.New(); return &b }, t.TempDir())
+	const want = "waited in vain for the turn to end: context deadline exceeded, with no events, though the call has written "
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("got %v, want it to start %q", err, want)
+	}
+}
+
 func newFake() agent.Agent { return agenttest.New() }
 
 // brokenFakes makes, for each check in the Contract, by its name, fakes that
@@ -123,6 +163,12 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 			"each model's usage":            breaking(broken{read: eachEvent(usageUnderANewModelEachTurn())}),
 		},
 		"a call's events show its text, its tool calls, a subagent's text, and background work starting and ending": {
+			"its tool calls": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if _, ok := e.(agent.ToolCall); ok {
+					return nil
+				}
+				return e
+			})}),
 			"a subagent's text": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
 				if e, ok := e.(agent.Said); ok && e.Agent != "" {
 					return nil
