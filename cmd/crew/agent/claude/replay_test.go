@@ -2,7 +2,6 @@ package claude_test
 
 import (
 	"bytes"
-	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -11,8 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
@@ -20,34 +21,119 @@ import (
 
 // An inputReplay replays one call of a recordedCase, to see what input crew
 // gives it: it takes whatever crew sends, for the recording to be compared
-// with afterwards. It writes the call's recorded output at once and, once crew
-// closes its stdin, exits with the recorded call's exit status. With the output
-// written before run returns, steer finds each of its steps' triggers already
-// there. A refused call has exited already, as a refusal can beat the prompt.
-// Tests of recording also run it in claude's place. To replay a Contract
-// check, which reads as it goes, use a checkReplay.
+// with afterwards. It writes the call's recorded output, then waits for crew
+// to close its stdin, and exits with the recorded call's exit status. A refused call exits once it has
+// written its output, as a refusal can beat the prompt. Tests of recording
+// also play it in claude's place. To replay a Contract check, which reads as it
+// goes, use a checkReplay.
 type inputReplay struct {
 	output  string // the path of the recorded call's output
 	exit    int
 	refused bool
+	standIn
 }
 
-func (r inputReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
 	output, err := os.ReadFile(r.output)
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := cmd.Stdout.Write(output); err != nil {
+	// Start closes its copy of the output once the call starts, as claude has
+	// its own.
+	out, err := os.OpenFile(outputOf(cmd), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
 		return nil, nil, err
 	}
+	written := make(chan error, 1)
+	go func() {
+		defer out.Close()
+		_, err := out.Write(output)
+		if !r.refused {
+			r.startWaiting()
+		}
+		written <- err
+	}()
 	if r.refused {
-		return inputReplayRefusedStdin{}, func() error { return claude.ExitStatus(r.exit) }, nil
+		return inputReplayRefusedStdin{}, func() error {
+			if err := <-written; err != nil {
+				return err
+			}
+			return claude.ExitStatus(r.exit)
+		}, nil
 	}
-	stdin := inputReplayStdin{make(chan struct{})}
+	stdin := inputReplayStdin{make(chan struct{}), r}
 	return stdin, func() error {
+		if err := <-written; err != nil {
+			return err
+		}
 		<-stdin.closed
 		return exitOf(r.exit)
 	}, nil
+}
+
+// A standIn keeps the time of a stand-in for claude, which runs no process.
+// Its time passes only while it waits on crew. It waits once it has done all
+// it does until crew closes its input, or for good. So once steer has looked
+// at what it wrote and acted on it, a stand-in that still waits would wait
+// forever: longer than any limit. A standIn's zero value is busy.
+type standIn struct {
+	mu      sync.Mutex
+	waiting chan struct{} // closed once it waits
+	exiting bool          // its input closed, it waits no more
+}
+
+// startWaiting says the stand-in has done all it does until crew acts.
+func (s *standIn) startWaiting() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if w := s.waits(); !s.exiting && !isClosed(w) {
+		close(w)
+	}
+}
+
+// stopWaiting says crew has closed the stand-in's input: it's exiting, and
+// waits no more.
+func (s *standIn) stopWaiting() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.exiting = true
+	if isClosed(s.waits()) {
+		s.waiting = nil
+	}
+}
+
+// waits is the channel closed once the stand-in waits. s.mu must be held.
+func (s *standIn) waits() chan struct{} {
+	if s.waiting == nil {
+		s.waiting = make(chan struct{})
+	}
+	return s.waiting
+}
+
+// look is once the stand-in waits: until then, it may still write.
+func (s *standIn) look() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.waits()
+}
+
+func (s *standIn) overdue(time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return isClosed(s.waits())
+}
+
+// end ends nothing: a stand-in has no process to end.
+func (*standIn) end(proc.Group) error { return nil }
+
+// isClosed says whether c is closed.
+func isClosed(c chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }
 
 // exitOf is what Wait gets from a claude that exited with code.
@@ -60,10 +146,18 @@ func exitOf(code int) error {
 
 // inputReplayStdin is the stdin of an inputReplay's call: it takes what crew
 // writes, and tells when crew closes it.
-type inputReplayStdin struct{ closed chan struct{} }
+type inputReplayStdin struct {
+	closed chan struct{}
+	replay *inputReplay
+}
 
 func (inputReplayStdin) Write(b []byte) (int, error) { return len(b), nil }
-func (in inputReplayStdin) Close() error             { close(in.closed); return nil }
+
+func (in inputReplayStdin) Close() error {
+	in.replay.stopWaiting()
+	close(in.closed)
+	return nil
+}
 
 // inputReplayRefusedStdin is the stdin of an inputReplay's refused call, which
 // has exited already: as a pipe whose reader has gone, it takes nothing, and
@@ -93,12 +187,9 @@ func (rc recordedCase) stale(t *testing.T) staleness {
 	case len(recorded) != len(rc.calls):
 		return wrongCount(len(recorded), "the case makes", len(rc.calls))
 	}
-	// An inputReplay runs no process: closing its input, as a cut does first, is
-	// all that ends it.
-	rc.limit = cmp.Or(rc.limit, inputReplayLimit)
-	now, err := rc.run(t.TempDir(), func(i int) claude.Runner {
-		return inputReplay{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}.run
-	}, func(proc.Group) error { return nil })
+	now, err := rc.run(t.TempDir(), func(i int) player {
+		return &inputReplay{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}
+	})
 	// now holds the calls crew started before the replay failed. A message it
 	// hadn't sent by then shows as not sent, beside why the replay failed.
 	why := firstDifference(recorded[:len(now)], now)

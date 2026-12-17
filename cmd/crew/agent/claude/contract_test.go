@@ -401,14 +401,14 @@ func TestRecordingAContractCheckWritesWhatItSent(t *testing.T) {
 	cc := contractCaseFor(t, "A2")
 	recorded := cc.dir
 	cc.dir = filepath.Join(t.TempDir(), "c")
-	err := cc.record(inputReplay{output: recorded + "/1.output", exit: 1}.run)
+	err := cc.record((&inputReplay{output: recorded + "/1.output", exit: 1}).start)
 	if err == nil || !strings.HasPrefix(err.Error(), "the check failed: ") {
 		t.Errorf("got %v, want the check to fail", err)
 	}
 	if _, err := os.Stat(cc.dir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("%s was written: %v", cc.dir, err)
 	}
-	if err := cc.record(inputReplay{output: recorded + "/1.output"}.run); err != nil {
+	if err := cc.record((&inputReplay{output: recorded + "/1.output"}).start); err != nil {
 		t.Fatal(err)
 	}
 	if why := cc.stale(t).why; why != "" {
