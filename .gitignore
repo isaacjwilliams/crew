@@ -2,6 +2,7 @@
 bin/release/
 logs/
 news/
+runs/
 .crew*.lock
 .crew-lease-lost
 projects/*/local.env

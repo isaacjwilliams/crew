@@ -28,8 +28,7 @@ const (
 	SideSession
 )
 
-// A Call is the agent call a step makes. The driver adds the step's prompt and
-// its deadline.
+// A Call is the agent call a step makes. The driver adds the step's prompt.
 type Call struct {
 	Role    agent.Role
 	Session Session
