@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -30,7 +31,6 @@ type watchedAgent struct {
 	during     func()                 // once, while a call runs: its input is open, so it can't exit
 	saw        func(agent.Event)      // each event the driver reads
 	crash      error                  // why each call didn't exit of its own accord
-	unreadable error                  // why what a call does can't be read
 	running    bool
 	background bool // the last the driver read: background work runs
 }
@@ -67,9 +67,6 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 	if during := a.during; during != nil {
 		a.during = nil
 		during()
-	}
-	if a.unreadable != nil {
-		return nil, offset, a.unreadable
 	}
 	events, next, err := a.Fake.Read(spec, offset)
 	for _, e := range events {
@@ -517,31 +514,22 @@ func TestLedgerIsFreeWhileACallRuns(t *testing.T) {
 // A call that stops with no return crew can trust leaves its record open, and
 // no other call starts until crew knows how it ended.
 func TestDriverStartsNoCallBesideOneWithNoEnd(t *testing.T) {
-	done := make(chan struct{})
 	for name, c := range map[string]struct {
-		outcome           agenttest.Outcome
-		crash, unreadable error
-		why               string
+		outcome agenttest.Outcome
+		crash   error
+		why     string
 	}{
-		"it exits before its turn ends": {agenttest.Exits(), nil, nil,
+		"it exits before its turn ends": {agenttest.Exits(), nil,
 			"it exited before its work was done\nthe agent exited in the middle of its turn"},
-		"it crashes after a turn returned": {agenttest.Returns(foundNone), errors.New("signal: killed"), nil,
+		"it crashes after a turn returned": {agenttest.Returns(foundNone), errors.New("signal: killed"),
 			"it exited before its work was done\nsignal: killed"},
-		"what it does can't be read": {agenttest.ReturnsThenAgain(foundOne, foundNone, done), nil, errors.New("line 1 isn't JSON"),
-			"line 1 isn't JSON"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
 			a := watched(t, c.outcome)
-			a.crash, a.unreadable = c.crash, c.unreadable
-			if c.unreadable != nil {
-				a.during = func() { time.AfterFunc(followEvery, func() { close(done) }) } // so it outlasts the failed read
-			}
+			a.crash = c.crash
 			first := f.driveWith(task, a)
-			if a.running {
-				t.Error("the driver stopped while its call ran")
-			}
 			id := recordsAfter(t, task, 1)[0].ID
 			want := testTask + "'s call " + id + ": " + c.why + " (its output is in " + f.path("runs", "p", testTask, id+".jsonl") + ")"
 			if first == nil || first.Error() != want {
@@ -554,6 +542,55 @@ func TestDriverStartsNoCallBesideOneWithNoEnd(t *testing.T) {
 			if len(a.started) != 1 {
 				t.Errorf("the driver started %d calls, want 1", len(a.started))
 			}
+		})
+	}
+}
+
+// An endedTurn is a call whose turn has ended with a return, and the agent that
+// reads it, unless it's unreadable. It exits once the test closes exits.
+type endedTurn struct {
+	agent.Agent
+	agent.Call
+	unreadable error
+	closed     bool // its input
+	exits      chan struct{}
+}
+
+func (c *endedTurn) Read(agent.Spec, int64) ([]agent.Event, int64, error) {
+	if c.unreadable != nil {
+		return nil, 0, c.unreadable
+	}
+	return []agent.Event{agent.TurnEnded{Return: agent.Return{Result: []byte(foundNone)}}}, 0, nil
+}
+
+func (c *endedTurn) CloseInput() error { c.closed = true; return nil }
+func (c *endedTurn) Wait() error       { <-c.exits; return nil }
+
+// What crew can't read may hold a later return, so follow fails even when it
+// has read one. It still waits for the call to exit, so the driver never lets
+// go of a task whose call runs.
+func TestFollowFailsWhenItCantReadACall(t *testing.T) {
+	unreadable := errors.New("line 1 isn't JSON")
+	for name, whileItRuns := range map[string]error{"while it runs": unreadable, "once it has exited": nil} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := &endedTurn{unreadable: whileItRuns, exits: make(chan struct{})}
+				followed := make(chan error, 1)
+				go func() {
+					_, _, err := driver{agent: c}.follow(agent.Spec{}, c)
+					followed <- err
+				}()
+				time.Sleep(2 * followEvery)
+				synctest.Wait()
+				if !c.closed || len(followed) != 0 {
+					t.Errorf("with the call still running, its input closed: %v, and follow returned: %v", c.closed, len(followed) != 0)
+				}
+				c.unreadable = unreadable
+				close(c.exits)
+				if err := <-followed; !errors.Is(err, unreadable) {
+					t.Errorf("follow says %v, want %v", err, unreadable)
+				}
+			})
 		})
 	}
 }
