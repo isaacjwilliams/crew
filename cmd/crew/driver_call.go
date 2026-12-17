@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -60,6 +61,16 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	ret, crash, err := d.follow(spec, running)
 	if err != nil {
 		return fail("%s's call %s: %v (its output is in %s)", d.task.ID(), id, err, spec.Output)
+	}
+	if crash != nil {
+		// What the call started may outlive it, and no other call runs beside that.
+		left, err := spec.Group.End(stopGrace)
+		if err == nil && len(left) > 0 {
+			err = fmt.Errorf("processes %v still run", left)
+		}
+		if err != nil {
+			return fail("%s's call %s crashed (%v), and crew couldn't end all it started: %v", d.task.ID(), id, crash, err)
+		}
 	}
 	ended, got := read.end(ret, crash)
 	ended.Call = id

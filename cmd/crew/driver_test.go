@@ -427,6 +427,9 @@ func TestDriverRecordsWhyACallFailed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
+			if c.crash != nil {
+				allowGroups(t) // the driver ends a crashed call's group
+			}
 			a := watched(t, c.outcome)
 			a.crash = c.crash
 			if err := f.driveWith(task, a); err == nil {
@@ -445,6 +448,47 @@ func TestDriverRecordsWhyACallFailed(t *testing.T) {
 		}
 		wantEndedOnly(t, task, CallEnded{Outcome: callFailed, Why: "it didn't start: claude isn't installed"})
 	})
+}
+
+// allowGroups lets a test with a testCrew, whose PATH holds git alone, run real
+// groups. It skips the test where they can't run.
+func allowGroups(t *testing.T) {
+	t.Helper()
+	t.Setenv("PATH", goTestPath)
+	requireGroups(t)
+	onlyOnPath(t, append([]string{"git"}, groupTools...)...)
+}
+
+func TestDriverEndsWhatACrashedCallLeftRunning(t *testing.T) {
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(foundNone))
+	a.crash = errors.New("signal: killed")
+	a.during = func() {
+		group := a.started[0].Group
+		left := group.Command(sleepPath, "600")
+		if err := left.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go left.Wait()
+		t.Cleanup(func() { group.End(0) })
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if pids, _ := group.Running(); len(pids) > 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the call's group never held the process it started")
+			}
+		}
+	}
+	if err := f.driveWith(task, a); err == nil {
+		t.Error("the driver says nothing")
+	}
+	if pids, err := a.started[0].Group.Running(); err != nil || len(pids) > 0 {
+		t.Errorf("processes %v of the crashed call still run (%v)", pids, err)
+	}
+	wantEndedOnly(t, task, CallEnded{Outcome: callCutShort, Why: "it crashed after a turn ended: signal: killed"})
 }
 
 func TestDriverStartsNoCallItCantRecord(t *testing.T) {

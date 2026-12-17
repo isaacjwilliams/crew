@@ -1431,6 +1431,8 @@ The driver commits twice for each call: `called`, before the process starts; the
 
 A driver that dies mid-call closes the call's stdin with it, which ends the call as L17 found, so its return usually reaches the run file and the first row applies; if it exits without one, the third does. A note the driver sent counts as delivered only if the run file holds its `Taken`; otherwise the next driver puts it in the next call's prompt, so a note is never lost and never sent twice.
 
+When a call crashes while its driver lives, the driver ends the call's group before it records the end, as in the third row. If it can't, the `called` record stays open, and nothing on record says that the call crashed, even when the run file holds a return.
+
 So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none.
 
 Crew may have died after some of the step's work on GitHub, so the next driver may do it again. Every piece of it is safe to run twice:
