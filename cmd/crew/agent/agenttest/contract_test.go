@@ -210,6 +210,14 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				return events, next, err
 			}}),
 		},
+		"a call passes on what's said besides its agent's output, such as why a new session under an ID in use can't run": {
+			"passes on": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if _, ok := e.(agent.Diagnostic); ok {
+					return nil
+				}
+				return e
+			})}),
+		},
 	}
 }
 

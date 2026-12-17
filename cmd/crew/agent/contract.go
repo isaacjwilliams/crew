@@ -53,6 +53,7 @@ var Contract = []Check{
 	check("A12", "a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
 	check("A13", "a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else", checkCannotResume),
 	check("A14", "a call with no schema returns its answer as its message, with no result and no error", checkNoSchema),
+	check("A15", "a call passes on what's said besides its agent's output, such as why a new session under an ID in use can't run", checkDiagnostic),
 }
 
 // Contract: agent/A1
@@ -457,6 +458,47 @@ func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) e
 	return nil
 }
 
+// Contract: agent/A15
+//
+// The first call's session is in use once it has run, so no agent can start a
+// new session under its ID, and the second call can only say why. How that
+// call then exits is no promise of this check's.
+func checkDiagnostic(ctx context.Context, newAgent func() Agent, dir string) error {
+	a := newAgent()
+	first, err := begin(a, dir, "", answerSchema, answers("ok"))
+	if err != nil {
+		return err
+	}
+	defer first.end()
+	if _, err := first.turn(ctx); err != nil {
+		return err
+	}
+	if err := first.finish(ctx); err != nil {
+		return err
+	}
+	spec := specIn(dir, answerSchema, answers("again"))
+	spec.Session = first.spec.Session
+	r, err := start(a, spec)
+	if err != nil {
+		return fmt.Errorf("a new session under an ID in use didn't start a call that could say why: %w", err)
+	}
+	defer r.end()
+	if err := r.call.CloseInput(); err != nil {
+		return err
+	}
+	wait(ctx, r.call)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("a new session under an ID in use didn't exit: %w", err)
+	}
+	if err := r.read(); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(r.events, isDiagnostic) {
+		return fmt.Errorf("a new session under an ID in use gave no diagnostic of why: %s", describe(r.events))
+	}
+	return nil
+}
+
 // askRemembered resumes session in a new call, which must answer with word, the
 // one the session was told to remember, in the same session.
 func askRemembered(ctx context.Context, a Agent, dir, session, word string) (Return, error) {
@@ -491,10 +533,19 @@ type run struct {
 // begin starts a call in dir that takes steps, in a group of its own: in a fresh
 // session, or resuming session when it isn't "".
 func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) {
+	spec := specIn(dir, schema, steps...)
+	if session != "" {
+		spec.Session, spec.Resume = session, true
+	}
+	return start(a, spec)
+}
+
+// specIn is the spec of a call in dir that takes steps, in a fresh session and
+// a group of its own.
+func specIn(dir, schema string, steps ...string) Spec {
 	name := "crew-check-" + rand.Text()
-	spec := Spec{
-		Session:  session,
-		Resume:   session != "",
+	return Spec{
+		Session:  NewUUID(),
 		Prompt:   prompt("", steps...),
 		Schema:   []byte(schema),
 		Model:    Light,
@@ -502,9 +553,10 @@ func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) 
 		Output:   filepath.Join(dir, name+".out"),
 		Group:    proc.Group{Name: name, Dir: dir},
 	}
-	if !spec.Resume {
-		spec.Session = NewUUID()
-	}
+}
+
+// start starts the call spec describes.
+func start(a Agent, spec Spec) (*run, error) {
 	call, err := a.Start(spec)
 	if err != nil {
 		return nil, err

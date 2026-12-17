@@ -3,7 +3,6 @@ package claude_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -579,6 +578,7 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		{"A7", 1, lastTurnEnd, replace(`"finished"`, `"started"`), `not the answer "finished"`},
 		{"A13", 1, lastTurnEnd, replace(`No conversation found`, `No session found`), "not ErrCannotResume"},
 		{"A14", 1, lastTurnEnd, replace(`"result":"otter"`, `"result":"badger"`), `the message "badger"`},
+		{"A15", 2, diagnostics, drop, "gave no diagnostic of why"},
 		{"A1", 1, every("result", "success"), replace(`"answer":"\w+"`, `"answer":"no"`), `not the answer "ok"`},
 		{"A3", 1, lastTurnEnd, replace(`"answer":"ok"`, `"answer":"no"`), `not the answer "ok"`},
 	} {
@@ -618,6 +618,17 @@ func every(typ, subtype string) pick {
 	}
 }
 
+// diagnostics picks each line that isn't Claude Code's JSON.
+func diagnostics(lines []claude.Line) []int {
+	var picked []int
+	for k, l := range lines {
+		if l.Diagnostic != "" {
+			picked = append(picked, k)
+		}
+	}
+	return picked
+}
+
 // replace changes what pattern matches in a line to with.
 func replace(pattern, with string) func([]byte) []byte {
 	re := regexp.MustCompile(pattern)
@@ -636,9 +647,9 @@ func alter(t *testing.T, output string, pick pick, change func([]byte) []byte) {
 		t.Fatal(err)
 	}
 	raw := bytes.SplitAfter(b, []byte("\n"))
-	lines := make([]claude.Line, len(raw))
-	for k := range raw {
-		json.Unmarshal(raw[k], &lines[k]) // stderr reads as no line of any type
+	lines, _, err := claude.ReadLines(output, 0) // one for each of raw's but the last, which follows the last newline
+	if err != nil {
+		t.Fatal(err)
 	}
 	picked := pick(lines)
 	if len(picked) == 0 {

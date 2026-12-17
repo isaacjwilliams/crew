@@ -18,7 +18,8 @@ type Agent interface {
 	// Start starts a call and sends it spec.Prompt. The call runs on after
 	// whatever started it has gone: only its input closing, or its group
 	// ending, ends it. A resume the agent can't make is no error here: the
-	// call's turn ends with ErrCannotResume.
+	// call's turn ends with ErrCannotResume. Nor is a new session under an ID
+	// already in use: the call runs nothing, and says why in a Diagnostic.
 	Start(spec Spec) (Call, error)
 	// Read decodes the output of the call spec started, from offset on, into
 	// events, and says where the next read starts. It reads only spec and the
