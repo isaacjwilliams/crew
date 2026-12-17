@@ -20,16 +20,19 @@ import (
 )
 
 // watchedAgent is the fake agent, with a look at what the driver does with it.
-// It fails the test when a call starts while another runs.
+// It fails the test when a call starts while another runs, or a call's input
+// closes while its background work does.
 type watchedAgent struct {
 	*agenttest.Fake
-	t        *testing.T
-	started  []agent.Spec
-	starting func(agent.Spec) error // before each call starts; its error is Start's
-	during   func()                 // once, while a call runs: its input is open, so it can't exit
-	saw      func(agent.Event)      // each event the driver reads
-	crash    error                  // why each call didn't exit of its own accord
-	running  bool
+	t          *testing.T
+	started    []agent.Spec
+	starting   func(agent.Spec) error // before each call starts; its error is Start's
+	during     func()                 // once, while a call runs: its input is open, so it can't exit
+	saw        func(agent.Event)      // each event the driver reads
+	crash      error                  // why each call didn't exit of its own accord
+	unreadable error                  // why what a call does can't be read
+	running    bool
+	background bool // the last the driver read: background work runs
 }
 
 type watchedCall struct {
@@ -65,13 +68,26 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 		a.during = nil
 		during()
 	}
+	if a.unreadable != nil {
+		return nil, offset, a.unreadable
+	}
 	events, next, err := a.Fake.Read(spec, offset)
-	if a.saw != nil {
-		for _, e := range events {
+	for _, e := range events {
+		if b, ok := e.(agent.Background); ok {
+			a.background = len(b.Running) > 0
+		}
+		if a.saw != nil {
 			a.saw(e)
 		}
 	}
 	return events, next, err
+}
+
+func (c watchedCall) CloseInput() error {
+	if c.a.background {
+		c.a.t.Error("the call's input closed while its background work ran")
+	}
+	return c.Call.CloseInput()
 }
 
 func (c watchedCall) Wait() error {
@@ -105,10 +121,13 @@ func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 	return task
 }
 
-// driveWith runs the driver on the task, whose calls are asked to do nothing.
+// driveWith runs the driver on the task, each call with its step's testPrompt.
 func (c *Crew) driveWith(task Task, a agent.Agent) error {
-	return c.drive(task, a, func(worker.Caller) string { return "" })
+	return c.drive(task, a, func(step worker.Caller) string { return testPrompt(step.Name()) })
 }
+
+// testPrompt is one the fake can take, for the step of that name.
+func testPrompt(step string) string { return "- Remember the word " + step + "." }
 
 // recordsAfter are the task's records but the first n.
 func recordsAfter(t *testing.T, task Task, n int) []Record {
@@ -289,7 +308,8 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		if called == nil || called.Session != spec.Session || !strings.Contains(committed, spec.Session) {
 			t.Fatalf("the call in session %s started before its record was committed:\n%s", spec.Session, committed)
 		}
-		want := agent.Spec{Role: called.Role, Session: called.Session, Model: called.Model, Effort: called.Effort,
+		step := records[len(records)-2].Stepped().Step
+		want := agent.Spec{Role: called.Role, Session: called.Session, Prompt: testPrompt(step), Model: called.Model, Effort: called.Effort,
 			Schema: spec.Schema, Dirs: []string{f.Home}, Deadline: noLimit, Output: f.path("runs", "p", testTask, r.ID+".jsonl"),
 			Group: proc.Group{Name: "crew-call-" + testTask + "-" + r.ID, Dir: task.Worktree()}}
 		if !reflect.DeepEqual(spec, want) {
@@ -320,10 +340,12 @@ func TestDriverMovesFromACallsLastReturn(t *testing.T) {
 	task := f.taskAt(t, worker.Observing{})
 	done := make(chan struct{})
 	a := watched(t, agenttest.ReturnsThenAgain(foundOne, foundNone, done), agenttest.Returns(asks))
+	var returns []agent.Return
 	a.saw = func(e agent.Event) {
-		if _, ended := e.(agent.TurnEnded); ended {
-			a.saw = nil
-			close(done) // the background work ends only once the driver has the first return
+		if e, ok := e.(agent.TurnEnded); ok {
+			if returns = append(returns, e.Return); len(returns) == 1 {
+				close(done) // the background work ends only once the driver has the first return
+			}
 		}
 	}
 	if err := f.driveWith(task, a); err != nil {
@@ -331,6 +353,9 @@ func TestDriverMovesFromACallsLastReturn(t *testing.T) {
 	}
 	records := recordsAfter(t, task, 2)
 	ended, stepped := records[0].CallEnded(), records[1].Stepped()
+	if last := returns[1]; ended.Turns != 2 || !reflect.DeepEqual(ended.Usage, last.Usage) || reflect.DeepEqual(last.Usage, returns[0].Usage) {
+		t.Errorf("the call ended with %d turns and %+v used, want its second return's: %+v", ended.Turns, ended.Usage, last)
+	}
 	if string(ended.Result) != foundNone || !ended.Exited || stepped.Move != "Nothing" {
 		t.Errorf("the call ended %+v and the task moved by %s, want its second return and Nothing", ended, stepped.Move)
 	}
@@ -385,20 +410,23 @@ func wantEndedOnly(t *testing.T, task Task, want CallEnded) {
 func TestDriverRecordsWhyACallFailed(t *testing.T) {
 	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
-		err  error
-		want CallEnded
+		err, crash error
+		want       CallEnded
 	}{
-		"the agent's error": {agent.Failed{Why: "API Error: 529 Overloaded"},
+		"the agent's error": {agent.Failed{Why: "API Error: 529 Overloaded"}, nil,
 			CallEnded{Outcome: callFailed, Why: "API Error: 529 Overloaded", Exited: true}},
-		"the agent's error, with no reason": {agent.Failed{},
+		"the agent's error, with no reason": {agent.Failed{}, nil,
 			CallEnded{Outcome: callFailed, Why: "the agent gave no reason", Exited: true}},
-		"a usage limit":                  {agent.UsageLimit{Until: until}, CallEnded{Outcome: callUsageLimited, Until: until, Exited: true}},
-		"a usage limit of no known time": {agent.UsageLimit{}, CallEnded{Outcome: callUsageLimited, Exited: true}},
+		"a usage limit": {agent.UsageLimit{Until: until}, nil, CallEnded{Outcome: callUsageLimited, Until: until, Exited: true}},
+		"a usage limit of no known time, then a failed exit": {agent.UsageLimit{}, errors.New("exit status 1"),
+			CallEnded{Outcome: callUsageLimited}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
-			if err := f.driveWith(task, watched(t, agenttest.EndsWith(c.err))); err == nil {
+			a := watched(t, agenttest.EndsWith(c.err))
+			a.crash = c.crash
+			if err := f.driveWith(task, a); err == nil {
 				t.Error("the driver says nothing")
 			}
 			wantEndedOnly(t, task, c.want)
@@ -489,22 +517,31 @@ func TestLedgerIsFreeWhileACallRuns(t *testing.T) {
 // A call that stops with no return crew can trust leaves its record open, and
 // no other call starts until crew knows how it ended.
 func TestDriverStartsNoCallBesideOneWithNoEnd(t *testing.T) {
+	done := make(chan struct{})
 	for name, c := range map[string]struct {
-		outcome agenttest.Outcome
-		crash   error
-		why     string
+		outcome           agenttest.Outcome
+		crash, unreadable error
+		why               string
 	}{
-		"it exits before its turn ends": {agenttest.Exits(), nil,
+		"it exits before its turn ends": {agenttest.Exits(), nil, nil,
 			"it exited before its work was done\nthe agent exited in the middle of its turn"},
-		"it crashes after a turn returned": {agenttest.Returns(foundNone), errors.New("signal: killed"),
+		"it crashes after a turn returned": {agenttest.Returns(foundNone), errors.New("signal: killed"), nil,
 			"it exited before its work was done\nsignal: killed"},
+		"what it does can't be read": {agenttest.ReturnsThenAgain(foundOne, foundNone, done), nil, errors.New("line 1 isn't JSON"),
+			"line 1 isn't JSON"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
 			a := watched(t, c.outcome)
-			a.crash = c.crash
+			a.crash, a.unreadable = c.crash, c.unreadable
+			if c.unreadable != nil {
+				a.during = func() { time.AfterFunc(followEvery, func() { close(done) }) } // so it outlasts the failed read
+			}
 			first := f.driveWith(task, a)
+			if a.running {
+				t.Error("the driver stopped while its call ran")
+			}
 			id := recordsAfter(t, task, 1)[0].ID
 			want := testTask + "'s call " + id + ": " + c.why + " (its output is in " + f.path("runs", "p", testTask, id+".jsonl") + ")"
 			if first == nil || first.Error() != want {
@@ -518,6 +555,18 @@ func TestDriverStartsNoCallBesideOneWithNoEnd(t *testing.T) {
 				t.Errorf("the driver started %d calls, want 1", len(a.started))
 			}
 		})
+	}
+}
+
+// A security review moves the task by whether it found anything.
+func TestReadingOfASecurityReview(t *testing.T) {
+	for result, want := range map[string]stepMove{
+		foundOne:  {"Found", worker.AddressingSecurity{}},
+		foundNone: {"Nothing", worker.GatheringEvidence{}},
+	} {
+		if got, err := readingOf(worker.SecurityReviewing{})([]byte(result)); err != nil || got.next != want {
+			t.Errorf("%s makes the move %+v, %v, want %+v", result, got.next, err, want)
+		}
 	}
 }
 
