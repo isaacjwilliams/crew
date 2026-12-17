@@ -1,6 +1,6 @@
 {
-  "session": "d82ca3b8-83f5-4791-b285-829121c54e43",
-  "scratch": "/tmp/crew-contract-616743474",
+  "session": "d72f18c3-9217-4884-8d84-9acfd59808a9",
+  "scratch": "/tmp/crew-contract-4274794338",
   "args": [
     "claude",
     "-p",
@@ -12,7 +12,7 @@
     "--replay-user-messages",
     "--forward-subagent-text",
     "--session-id",
-    "d82ca3b8-83f5-4791-b285-829121c54e43",
+    "d72f18c3-9217-4884-8d84-9acfd59808a9",
     "--model",
     "haiku",
     "--setting-sources",
