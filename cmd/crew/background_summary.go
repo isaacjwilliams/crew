@@ -18,8 +18,8 @@ const summaryCommandLimit = 4000
 // commandSummary is a few words on what command does, from a Summarizer, or ""
 // when none can be had: the agent isn't installed, or the call fails, answers
 // nothing or is stopped by ctx. The call can't act on the command: its role
-// gives it no tools and none of the user's customizations, and answer asks it
-// away from any repo, so none of a project's reach it either.
+// gives it no tools and none of the user's customizations, and with no checkout
+// it's asked away from any repo, so none of a project's reach it either.
 func (c *Crew) commandSummary(ctx context.Context, command string) string {
 	summary, err := c.answer(ctx, question{role: agent.Summarizer, prompt: summaryPrompt(command)}, summaryLimit)
 	if err != nil {

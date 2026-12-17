@@ -573,9 +573,11 @@ type fakeClaude struct {
 	PrintExit   int
 	// StreamSays is all that a `-p` run which takes its messages on its input,
 	// as the agent's calls do, writes to its output: a recording of Claude
-	// Code's. The run exits with PrintExit once its input closes, or at once
-	// when StreamSays is empty. StreamHeard is what the last one read there.
+	// Code's, and what it says on its stderr, which goes there too. The run
+	// exits with PrintExit once its input closes, or at once when StreamSays is
+	// empty or StreamDies is set. StreamHeard is what the last one read there.
 	StreamSays, StreamHeard string
+	StreamDies              bool
 	// OnStreamWait, when a test sets it, runs as crew starts to wait for such a
 	// run, which is running by then.
 	OnStreamWait func()
@@ -683,7 +685,7 @@ func (c *fakeClaude) start(cmd *exec.Cmd, args []string, l limit) (running, erro
 		return nil, err
 	}
 	s := &fakeStream{input: cmd.Stdin.(*os.File), onWait: c.OnStreamWait, exit: c.printExit()}
-	if c.StreamSays != "" {
+	if c.StreamSays != "" && !c.StreamDies {
 		s.heard = &c.StreamHeard
 	}
 	return s, nil

@@ -32,13 +32,13 @@ func TestReadLinesWaitsForAWholeLine(t *testing.T) {
 	}
 }
 
-// A line of stderr isn't JSON: it comes back as a line with no Type.
-func TestReadLinesGivesALineOfStderrNoType(t *testing.T) {
+// A line of stderr isn't JSON: it comes back as it was written, with no Type.
+func TestReadLinesKeepsALineOfStderr(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "output")
 	write(t, output, "Error: a line of stderr\n")
 	lines, _, err := ReadLines(output, 0)
-	if err != nil || len(lines) != 1 || lines[0].Type != "" {
-		t.Errorf("got %+v, %v, want one line with no Type", lines, err)
+	if err != nil || len(lines) != 1 || lines[0].Type != "" || lines[0].Stderr != "Error: a line of stderr" {
+		t.Errorf("got %+v, %v, want the one line, with no Type", lines, err)
 	}
 }
 

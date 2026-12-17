@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -49,6 +50,73 @@ func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	nothingLeftIn(t, os.TempDir())
 }
 
+// A question about a checkout is asked there.
+func TestAnswerOfAsksInTheQuestionsCheckout(t *testing.T) {
+	a := &specsSeen{Fake: agenttest.New()}
+	checkout := t.TempDir()
+	if _, err := answerOf(a, question{prompt: "- Say exactly: hi", checkout: checkout}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.specs[0].Group.Dir; got != checkout {
+		t.Errorf("the call works in %q, want the checkout, %q", got, checkout)
+	}
+}
+
+// warning is an agent, the one call it starts, and the stderr of the question
+// put to it. The call writes a warning at its start, and can't exit until stderr
+// has it.
+type warning struct {
+	*agenttest.Fake
+	agent.Call
+	warned bool
+	stderr bytes.Buffer
+	heard  chan struct{} // closed once stderr has the warning
+}
+
+func (w *warning) Start(spec agent.Spec) (agent.Call, error) {
+	var err error
+	w.Call, err = w.Fake.Start(spec)
+	return w, err
+}
+
+func (w *warning) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+	events, next, err := w.Fake.Read(spec, offset)
+	if !w.warned {
+		w.warned = true
+		events = append([]agent.Event{agent.Stderr{Line: "Your sign-in ends soon."}}, events...)
+	}
+	return events, next, err
+}
+
+func (w *warning) Write(b []byte) (int, error) {
+	if w.stderr.Len() == 0 {
+		defer close(w.heard)
+	}
+	return w.stderr.Write(b)
+}
+
+func (w *warning) Wait() error {
+	select {
+	case <-w.heard:
+		return w.Call.Wait()
+	case <-time.After(10 * time.Second):
+		return errors.New("stderr got no warning while the call ran")
+	}
+}
+
+// A question's stderr gets what the call writes to its own while the call still
+// runs, and the answer leaves it out.
+func TestAnswerOfPassesStderrOnWhileTheCallRuns(t *testing.T) {
+	w := &warning{Fake: agenttest.New(), heard: make(chan struct{})}
+	got, err := answerOf(w, question{prompt: "- Say exactly: hi", stderr: w})
+	if got != "hi" || err != nil {
+		t.Errorf("answerOf = %q, %v; want the agent's answer", got, err)
+	}
+	if want := "Your sign-in ends soon.\n"; w.stderr.String() != want {
+		t.Errorf("stderr got %q, want %q", &w.stderr, want)
+	}
+}
+
 // A call that gives no answer gives its reason instead.
 func TestAnswerOfSaysWhyThereIsNone(t *testing.T) {
 	for _, tc := range []struct {
@@ -57,7 +125,7 @@ func TestAnswerOfSaysWhyThereIsNone(t *testing.T) {
 		want    string
 	}{
 		{"its turn failed", agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}), "API Error: 529 Overloaded"},
-		{"it crashed mid-turn", agenttest.Exits(), "the call exited before its turn ended\nthe agent exited in the middle of its turn"},
+		{"it crashed mid-turn", agenttest.Exits(), "the call exited before its turn ended (the agent exited in the middle of its turn)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
