@@ -76,7 +76,9 @@ const followEvery = 100 * time.Millisecond
 
 // follow waits until the call exits. It gives the call's last return, since
 // background work can start a turn after one that returned, and whether the
-// call exited of its own accord. It fails when the call returned nothing.
+// call exited of its own accord. It fails when the call returned nothing, or
+// crashed after a return crew could take: the crash may have cut off a later
+// turn, whose return would have replaced that one.
 //
 // A call exits only once its input closes, which follow does when a turn has
 // ended and no background work runs. The driver sends the call no messages, so
@@ -106,8 +108,8 @@ func (d driver) follow(spec agent.Spec, call agent.Call) (ret agent.Return, exit
 			if err := catchUp(); err != nil {
 				return ret, false, err
 			}
-			if !returned {
-				return ret, false, errors.Join(errors.New("it exited before its turn ended"), waitErr)
+			if !returned || (waitErr != nil && ret.Err == nil) {
+				return ret, false, errors.Join(errors.New("it exited before its work was done"), waitErr)
 			}
 			return ret, waitErr == nil, nil
 		case <-time.After(followEvery):

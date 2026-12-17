@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"go/parser"
 	"go/token"
@@ -27,6 +28,7 @@ type watchedAgent struct {
 	starting func(agent.Spec) error // before each call starts; its error is Start's
 	during   func()                 // once, while a call runs: its input is open, so it can't exit
 	saw      func(agent.Event)      // each event the driver reads
+	crash    error                  // why each call didn't exit of its own accord
 	running  bool
 }
 
@@ -75,7 +77,7 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 func (c watchedCall) Wait() error {
 	err := c.Call.Wait()
 	c.a.running = false
-	return err
+	return cmp.Or(err, c.a.crash)
 }
 
 // taskAt is a task whose newest record says it's in step, in a committed ledger.
@@ -484,24 +486,38 @@ func TestLedgerIsFreeWhileACallRuns(t *testing.T) {
 	landed()
 }
 
-// A call that exits with no return leaves its record open, and no other call
-// starts until crew knows how it ended.
+// A call that stops with no return crew can trust leaves its record open, and
+// no other call starts until crew knows how it ended.
 func TestDriverStartsNoCallBesideOneWithNoEnd(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Observing{})
-	a := watched(t, agenttest.Exits())
-	first := f.driveWith(task, a)
-	id := recordsAfter(t, task, 1)[0].ID
-	want := testTask + "'s call " + id + ": it exited before its turn ended\nthe agent exited in the middle of its turn (its output is in " + f.path("runs", "p", testTask, id+".jsonl") + ")"
-	if first == nil || first.Error() != want {
-		t.Errorf("the driver says %v, want %s", first, want)
-	}
-	again := f.driveWith(task, a)
-	if want := testTask + "'s call " + id + " has no end on record, and crew can't pick one up yet"; again == nil || again.Error() != want {
-		t.Errorf("started again, the driver says %v, want %s", again, want)
-	}
-	if len(a.started) != 1 {
-		t.Errorf("the driver started %d calls, want 1", len(a.started))
+	for name, c := range map[string]struct {
+		outcome agenttest.Outcome
+		crash   error
+		why     string
+	}{
+		"it exits before its turn ends": {agenttest.Exits(), nil,
+			"it exited before its work was done\nthe agent exited in the middle of its turn"},
+		"it crashes after a turn returned": {agenttest.Returns(foundNone), errors.New("signal: killed"),
+			"it exited before its work was done\nsignal: killed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Observing{})
+			a := watched(t, c.outcome)
+			a.crash = c.crash
+			first := f.driveWith(task, a)
+			id := recordsAfter(t, task, 1)[0].ID
+			want := testTask + "'s call " + id + ": " + c.why + " (its output is in " + f.path("runs", "p", testTask, id+".jsonl") + ")"
+			if first == nil || first.Error() != want {
+				t.Errorf("the driver says %v, want %s", first, want)
+			}
+			again := f.driveWith(task, a)
+			if want := testTask + "'s call " + id + " has no end on record, and crew can't pick one up yet"; again == nil || again.Error() != want {
+				t.Errorf("started again, the driver says %v, want %s", again, want)
+			}
+			if len(a.started) != 1 {
+				t.Errorf("the driver started %d calls, want 1", len(a.started))
+			}
+		})
 	}
 }
 
