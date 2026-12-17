@@ -186,6 +186,23 @@ func TestAReplayThatFailsSaysWhatItWaitedForAndWhatWasNotSent(t *testing.T) {
 	}
 }
 
+// A recording that fails shows how Claude Code's output ended, since the
+// scratch directory it was written in is removed.
+func TestARecordingThatFailsShowsHowTheOutputEnded(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "output")
+	const written = `{"type":"assistant","message":{"content":[]}}` + "\n"
+	if err := os.WriteFile(output, []byte(written), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc := aCase(t)
+	rc.limit = 100 * time.Millisecond
+	err := rc.record(inputReplay{output: output}.run)
+	const want = "call 1: it took longer than 100ms, waiting for a turn to end, to close its input; its output ends:\n" + written
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+}
+
 func TestRecordMakesAMissingRecording(t *testing.T) {
 	rc := aCase(t)
 	if _, err := rc.current(t, true, endsItsTurn(t)); err != nil {
