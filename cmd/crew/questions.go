@@ -63,17 +63,24 @@ func (t Task) ask(by string, qs ...Question) ([]Record, error) {
 		return nil, fmt.Errorf("can't open a question on %s: %w", t.ID(), err)
 	}
 	var rs []Record
-	var lines []string
 	for _, q := range qs {
 		r := newRecord(by, append(records, rs...))
 		r.Payload = &q
 		rs = append(rs, r)
-		lines = append(lines, r.questionItem()...)
 	}
 	if err := t.AddRecords(rs...); err != nil {
 		return nil, err
 	}
-	return rs, t.AppendToSection(questionsHeading, strings.Join(lines, "\n")+"\n")
+	return rs, t.listQuestions(rs...)
+}
+
+// listQuestions writes the item of each question record under Open questions.
+func (t Task) listQuestions(questions ...Record) error {
+	var lines []string
+	for _, q := range questions {
+		lines = append(lines, q.questionItem()...)
+	}
+	return t.AppendToSection(questionsHeading, strings.Join(lines, "\n")+"\n")
 }
 
 // questionItem is a question as an unchecked item under Open questions: its
