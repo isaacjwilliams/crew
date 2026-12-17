@@ -75,14 +75,12 @@ func (inputReplayRefusedStdin) Close() error              { return nil }
 // calls as record runs them, with the recorded outputs in claude's place, to
 // see what crew sends. It's "" when the recording is current.
 func (rc recordedCase) stale(t *testing.T) string {
-	recorded, err := readRecordings(rc.dir)
+	recorded, why := recordingToJudge(rc.dir)
 	switch {
-	case err != nil:
-		return fmt.Sprintf("can't be read: %v", err)
-	case len(recorded) == 0:
-		return "has no recording"
+	case why != "":
+		return why
 	case len(recorded) != len(rc.calls):
-		return fmt.Sprintf("is out of date: it holds %d calls, and the case makes %d", len(recorded), len(rc.calls))
+		return wrongCount(len(recorded), "the case makes", len(rc.calls))
 	}
 	// An inputReplay runs no process: closing its input, as a cut does first, is
 	// all that ends it.
@@ -93,6 +91,25 @@ func (rc recordedCase) stale(t *testing.T) string {
 		return fmt.Sprintf("is out of date: replaying it, %v", err)
 	}
 	return outOfDate(recorded, now)
+}
+
+// recordingToJudge is the recording in dir, for a case of either kind to judge
+// whether it's current. When there's none to judge, it says why.
+func recordingToJudge(dir string) (recorded []recording, why string) {
+	recorded, err := readRecordings(dir)
+	switch {
+	case err != nil:
+		return nil, fmt.Sprintf("can't be read: %v", err)
+	case len(recorded) == 0:
+		return nil, "has no recording"
+	}
+	return recorded, ""
+}
+
+// wrongCount says that a recording holds another number of calls than a case of
+// either kind has: has says how the case came by its number.
+func wrongCount(held int, has string, calls int) string {
+	return fmt.Sprintf("is out of date: it holds %d calls, and %s %d", held, has, calls)
 }
 
 // outOfDate says how what crew sent a call this run (now) differs from what

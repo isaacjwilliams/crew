@@ -85,31 +85,27 @@ func (cc contractCase) agent(run claude.Runner) *claude.Agent {
 	return claude.New(claude.Config{Run: withFlags(run, cc.flags), Light: "haiku"})
 }
 
-// record runs the check with run in claude's place, in a scratch directory,
-// and writes each call it started to cc.dir (writeRecording). It writes
-// nothing unless the check passes.
+// record runs the check, with run in claude's place, and writes each call it
+// started to cc.dir. It writes nothing unless the check passes.
 func (cc contractCase) record(run claude.Runner) error {
-	scratch, err := os.MkdirTemp("", "crew-contract-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(scratch)
-	var calls []*capture
-	capturing := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-		c := &capture{run: run}
-		calls = append(calls, c)
-		return c.start(cmd, g)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), contractLimit)
-	defer cancel()
-	if err := cc.check.Run(ctx, func() agent.Agent { return cc.agent(capturing) }, scratch); err != nil {
-		return fmt.Errorf("the check failed: %w", err)
-	}
-	var rs []recording
-	for _, c := range calls {
-		rs = append(rs, c.recording(sessionOf(c.args), scratch))
-	}
-	return writeRecording(cc.dir, rs)
+	return recordIn(cc.dir, func(scratch string) ([]recording, error) {
+		var calls []*capture
+		capturing := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+			c := &capture{run: run}
+			calls = append(calls, c)
+			return c.start(cmd, g)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), contractLimit)
+		defer cancel()
+		if err := cc.check.Run(ctx, func() agent.Agent { return cc.agent(capturing) }, scratch); err != nil {
+			return nil, fmt.Errorf("the check failed: %w", err)
+		}
+		var rs []recording
+		for _, c := range calls {
+			rs = append(rs, c.recording(sessionOf(c.args), scratch))
+		}
+		return rs, nil
+	})
 }
 
 // keeps runs cc's check on its recording, which remake lets it record again
@@ -137,12 +133,9 @@ func (cc contractCase) keeps(t *testing.T, remake bool) error {
 // by then, and the check may have waited on that output. A reason gives the
 // check's failure with it, since a promise broken can end the same way.
 func (cc contractCase) stale(t *testing.T) string {
-	recorded, err := readRecordings(cc.dir)
-	switch {
-	case err != nil:
-		return fmt.Sprintf("can't be read: %v", err)
-	case len(recorded) == 0:
-		return "has no recording"
+	recorded, why := recordingToJudge(cc.dir)
+	if why != "" {
+		return why
 	}
 	rp := cc.replay(t, recorded)
 	now := rp.sent() // never longer than recorded: run refuses a call the recording lacks
@@ -159,7 +152,7 @@ func (cc contractCase) stale(t *testing.T) string {
 	// Only a check that failed may start fewer calls than the recording holds.
 	// One that ran out of time has read all the output of those it started.
 	if rp.starts > len(recorded) || rp.err == nil && rp.starts < len(recorded) {
-		return fmt.Sprintf("is out of date: it holds %d calls, and the check started %d", len(recorded), rp.starts)
+		return wrongCount(len(recorded), "the check started", rp.starts)
 	}
 	return ""
 }

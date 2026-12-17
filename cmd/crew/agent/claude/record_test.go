@@ -35,23 +35,32 @@ type call struct {
 	Exit    int      `json:"exit"`    // claude's exit status
 }
 
-// record runs rc's calls in a scratch directory, with run in claude's place,
-// and writes them to rc.dir (writeRecording). It writes nothing unless every
-// call ran to the end of its turn.
+// record runs rc's calls, with run in claude's place, and writes them to
+// rc.dir. It writes nothing unless every call ran to the end of its turn.
 func (rc recordedCase) record(run claude.Runner) error {
+	return recordIn(rc.dir, func(scratch string) ([]recording, error) {
+		if err := prepare(scratch, rc.roleOptions().Profile, string(rc.subagent)); err != nil {
+			return nil, err
+		}
+		return rc.run(scratch, func(int) claude.Runner { return run }, endGroup)
+	})
+}
+
+// recordIn makes the recording in dir, for a case of either kind: makeCalls
+// makes the case's calls in a scratch directory, and what they were sent and
+// gave back is written to dir (writeRecording). It writes nothing when
+// makeCalls fails.
+func recordIn(dir string, makeCalls func(scratch string) ([]recording, error)) error {
 	scratch, err := os.MkdirTemp("", "crew-record-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	if err := prepare(scratch, rc.roleOptions().Profile, string(rc.subagent)); err != nil {
-		return err
-	}
-	calls, err := rc.run(scratch, func(int) claude.Runner { return run }, endGroup)
+	calls, err := makeCalls(scratch)
 	if err != nil {
 		return err
 	}
-	return writeRecording(rc.dir, calls)
+	return writeRecording(dir, calls)
 }
 
 // writeRecording writes calls to dir, in place of what it held: for each
