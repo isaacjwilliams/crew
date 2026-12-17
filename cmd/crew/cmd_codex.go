@@ -311,7 +311,7 @@ func (h reviewCodexHome) fill() error {
 // environ is crew's environment, without the named variables, with this home
 // as the Codex home.
 func (h reviewCodexHome) environ(without ...string) []string {
-	return append(environWithout(slices.Concat(without, []string{"CODEX_HOME"})...), "CODEX_HOME="+h.dir)
+	return append(envWithout(os.Environ(), slices.Concat(without, []string{"CODEX_HOME"})...), "CODEX_HOME="+h.dir)
 }
 
 // remove deletes the home, after saving the sign-in.

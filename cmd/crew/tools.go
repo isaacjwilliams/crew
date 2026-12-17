@@ -99,9 +99,8 @@ func (t tools) start(cmd *exec.Cmd, l limit) (running, error) { return t.use().s
 
 // startInGroup begins cmd, which g.Command made, with limit l, or none when l
 // is the zero limit, and returns at once. A stop ends everything in g, and the
-// call outlives crew (calls.go's startInGroup). It's the runner for Claude
-// Code's calls, for main to give the agent's implementation; nothing calls it
-// yet.
+// call outlives crew unless l says it ends with crew (calls.go's startInGroup).
+// The agent's calls start through it (Crew.agent).
 func (t tools) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, error) {
 	return t.use().startInGroup(cmd, g, l)
 }
