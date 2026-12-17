@@ -16,16 +16,26 @@ func TestOutcomeRecordRefusals(t *testing.T) {
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded"}`:                                        "it names aaaaaaaa, which no line adds as a finding",
 		`"outcome":{"finding":"cccccccc","kind":"recorded","text":"recorded"}`:                                        "it names cccccccc, which no line adds as a finding",
 
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree"}`:                                 "an outcome record has both the author's verdict and its severity, or neither",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","severity":"nitpick"}`:                              "an outcome record has both the author's verdict and its severity, or neither",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","flipped":true}`:                                    "an outcome record keeps its finding's labels only with a verdict",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"maybe","severity":"nitpick"}`:            "'maybe' isn't a verdict crew knows: give one of agree, disagree or uncertain",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"urgent"}`:             "'urgent' isn't a severity crew knows: give one of must fix, should fix, fix later, nitpick, withdrawn, disputed or uncertain",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"disputed"}`:           "the verdict 'agree' goes with the severity must fix, should fix, fix later or nitpick, not disputed",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"disagree","severity":"must fix"}`:        "the verdict 'disagree' goes with the severity disputed, not must fix",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"uncertain","severity":"disputed"}`:       "the verdict 'uncertain' goes with the severity uncertain, not disputed",
-		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","text":"fixed in abc1234","verdict":"disagree","severity":"disputed"}`:   "only a finding the author agrees with is fixed",
-		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","text":"fixed in abc1234","verdict":"uncertain","severity":"uncertain"}`: "only a finding the author agrees with is fixed",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree"}`:                           "an outcome record has both the author's verdict and its severity, or neither",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","severity":"nitpick"}`:                        "an outcome record has both the author's verdict and its severity, or neither",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","flipped":true}`:                              "an outcome record keeps its finding's labels only with a verdict",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"maybe","severity":"nitpick"}`:      "'maybe' isn't a verdict crew knows: give one of agree, disagree or uncertain",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"urgent"}`:       "'urgent' isn't a severity crew knows: give one of must fix, should fix, fix later, nitpick, withdrawn, disputed or uncertain",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"disputed"}`:     "the verdict 'agree' goes with the severity must fix, should fix, fix later or nitpick, not disputed",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"disagree","severity":"must fix"}`:  "the verdict 'disagree' goes with the severity disputed, not must fix",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"uncertain","severity":"disputed"}`: "the verdict 'uncertain' goes with the severity uncertain, not disputed",
+
+		`"outcome":{"finding":"aaaaaaaa","kind":"withdrawn","text":"withdrawn","verdict":"agree","severity":"must fix"}`:            "the verdict 'agree' goes with the outcome fixed, proposal, recorded or left for the user, not 'withdrawn'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"not a defect","text":"not a defect","verdict":"agree","severity":"must fix"}`:      "the verdict 'agree' goes with the outcome fixed, proposal, recorded or left for the user, not 'not a defect'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","text":"fixed","verdict":"disagree","severity":"disputed"}`:                 "the verdict 'disagree' goes with the outcome not a defect or left for the user, not 'fixed'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"proposal","text":"proposal","verdict":"disagree","severity":"disputed"}`:           "the verdict 'disagree' goes with the outcome not a defect or left for the user, not 'proposal'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"disagree","severity":"disputed"}`:           "the verdict 'disagree' goes with the outcome not a defect or left for the user, not 'recorded'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"withdrawn","text":"withdrawn","verdict":"disagree","severity":"disputed"}`:         "the verdict 'disagree' goes with the outcome not a defect or left for the user, not 'withdrawn'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","text":"fixed","verdict":"uncertain","severity":"uncertain"}`:               "the verdict 'uncertain' goes with the outcome left for the user, not 'fixed'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"proposal","text":"proposal","verdict":"uncertain","severity":"uncertain"}`:         "the verdict 'uncertain' goes with the outcome left for the user, not 'proposal'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"uncertain","severity":"uncertain"}`:         "the verdict 'uncertain' goes with the outcome left for the user, not 'recorded'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"withdrawn","text":"withdrawn","verdict":"uncertain","severity":"uncertain"}`:       "the verdict 'uncertain' goes with the outcome left for the user, not 'withdrawn'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"not a defect","text":"not a defect","verdict":"uncertain","severity":"uncertain"}`: "the verdict 'uncertain' goes with the outcome left for the user, not 'not a defect'",
 	})
 }
 
@@ -51,7 +61,7 @@ func TestOutcomeKeepsOnlyItsFindingsLabels(t *testing.T) {
 
 	byID := map[string]Record{"f1": {ID: "f1", Payload: &Finding{Severity: SeverityMustFix, Flipped: true, PreExisting: true, Repeats: "f0"}}}
 	for _, v := range verdicts {
-		o := FindingOutcome{Finding: "f1", Kind: OutcomeRecorded, Text: "recorded", Verdict: v, Severity: v.severities()[0], Flipped: true, PreExisting: true, Repeat: true}
+		o := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Text: "left for the user", Verdict: v, Severity: v.severities()[0], Flipped: true, PreExisting: true, Repeat: true}
 		if err := o.check(); err != nil {
 			t.Errorf("%s, keeping every label: %v", v, err)
 		}

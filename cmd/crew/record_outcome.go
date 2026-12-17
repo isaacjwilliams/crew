@@ -61,9 +61,10 @@ func (o *FindingOutcome) check() error {
 }
 
 // checkVerdict says what's wrong with the author's part of an outcome record:
-// it gives all of it or none, the severity goes with the verdict, and only a
-// finding the author agrees with is fixed. AutomatedReview.Clean counts a fix
-// by the author's severity, so a fix to a disputed must fix would go unreviewed.
+// it gives all of it or none, and the severity and the outcome both go with the
+// verdict. AutomatedReview.Clean rests on that: a must fix the author agrees
+// with but settles as not a defect would leave the review clean, and so would a
+// fix to one it disputes.
 func (o *FindingOutcome) checkVerdict() error {
 	switch {
 	case (o.Verdict == "") != (o.Severity == ""):
@@ -78,8 +79,8 @@ func (o *FindingOutcome) checkVerdict() error {
 		return fmt.Errorf("'%s' isn't a severity crew knows: give one of %s", o.Severity, orList(severities))
 	case !slices.Contains(o.Verdict.severities(), o.Severity):
 		return fmt.Errorf("the verdict '%s' goes with the severity %s, not %s", o.Verdict, orList(o.Verdict.severities()), o.Severity)
-	case o.Kind == OutcomeFixed && o.Verdict != VerdictAgree:
-		return errors.New("only a finding the author agrees with is fixed")
+	case !slices.Contains(o.Verdict.outcomes(), o.Kind):
+		return fmt.Errorf("the verdict '%s' goes with the outcome %s, not '%s'", o.Verdict, orList(o.Verdict.outcomes()), o.Kind)
 	}
 	return nil
 }
