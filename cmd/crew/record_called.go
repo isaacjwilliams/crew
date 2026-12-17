@@ -7,20 +7,25 @@ import (
 )
 
 // Called, a called record, says crew is about to start an agent call for a
-// step. The driver will write it and commit it before the call's process
-// starts, so a session is on record before there is one. Its ID is the call's:
-// the call_ended record names it. Nothing writes one yet.
+// step. It's committed before the call's process starts, so a session is on
+// record before there is one. Its ID is the call's: the call_ended record names
+// it.
+//
+// A call starts the task's worker session, resumes it, or is a side call, in a
+// fresh session of its own that no later call resumes.
 type Called struct {
 	Step    string     `json:"step"`           // the stepped record of the step that makes the call
 	Role    agent.Role `json:"role,omitempty"` // none for a call whose prompt carries all its instructions
 	Session string     `json:"session"`        // the session's ID, chosen by crew for a fresh one
 	Fresh   bool       `json:"fresh"`          // a new session, not a resumed one
-	Worker  bool       `json:"worker"`         // in the task's worker session, not a side call's own
+	Worker  bool       `json:"worker"`         // in the task's worker session, not a side call
 	// What the call asked for: the task's model or agent.Light, and the task's
 	// effort. Each is empty for the agent's default.
-	Model       string `json:"model,omitempty"`
-	Effort      string `json:"effort,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"` // Agent.Fingerprint's, which crew only compares
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Fingerprint is Agent.Fingerprint's for the role. Once it changes, the role
+	// loads something else, so the next call starts a fresh session.
+	Fingerprint string `json:"fingerprint,omitempty"`
 	Host        string `json:"host"`
 }
 

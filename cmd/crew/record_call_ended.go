@@ -10,9 +10,8 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
-// CallEnded, a call_ended record, says how a call ended and what it cost. The
-// driver will write it with the move the call's return makes, in the same
-// commit. Nothing writes one yet.
+// CallEnded, a call_ended record, says how a call ended and what it cost. It's
+// written with the move the call's return makes, in the same commit.
 type CallEnded struct {
 	Call    string      `json:"call"` // the called record
 	Outcome CallOutcome `json:"outcome"`
@@ -20,11 +19,14 @@ type CallEnded struct {
 	// Until is when the usage limit that failed the call lifts, if the agent
 	// said. No call starts for the project before then.
 	Until time.Time `json:"until,omitzero"`
-	Turns int       `json:"turns"`
-	// Usage is the call's own share of its session's spend, so a step's cost
-	// is the sum of its calls'.
-	Usage  agent.Usage     `json:"usage"`
-	Exited bool            `json:"exited,omitempty"` // its process exited of its own accord, so a resume restores its spend
+	Turns int       `json:"turns"` // the agent's count, as agent.Return gives it
+	// Usage is what this call spent, so a step's cost is the sum of its calls'.
+	// The agent reports its session's totals, so crew takes off the earlier calls
+	// those include (see Exited).
+	Usage agent.Usage `json:"usage"`
+	// Exited is whether the call's process exited of its own accord. Only then
+	// do the session's later totals include what it spent.
+	Exited bool            `json:"exited,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"` // what the call returned, once crew's checks passed
 }
 
@@ -34,7 +36,7 @@ type CallOutcome string
 const (
 	callReturned CallOutcome = "returned"  // with a return crew's checks passed
 	callRefused  CallOutcome = "refused"   // with a return crew's checks refused, for Why
-	callCutShort CallOutcome = "cut_short" // ended by a pause, a stand-down or a move to another host, or with no return
+	callCutShort CallOutcome = "cut_short" // before it was done: for a pause, say, or its process died
 	callFailed   CallOutcome = "failed"    // with an error from the agent, a usage limit among them
 	callTimedOut CallOutcome = "timed_out" // past its step's deadline
 	callStopped  CallOutcome = "stopped"   // the user stopped the task

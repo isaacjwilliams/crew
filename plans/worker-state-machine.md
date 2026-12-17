@@ -1287,7 +1287,7 @@ Three record kinds, written only by crew, in the task's records file like the ot
 // the records the move's own work wrote. Its time is "since when".
 type Stepped struct {
 	Step  string `json:"step"`            // the Step's Name()
-	Move  string `json:"move"`            // the method that made it: "Implemented"
+	Move  string `json:"move"`            // the method that made it ("Implemented"), or "dispatch" for the first
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
 	Why   string `json:"why,omitempty"`   // a refusal's reason, for the step it sends back to
@@ -1298,15 +1298,14 @@ type Stepped struct {
 }
 
 // Called: crew is about to start a call. Written and committed before the
-// process starts.
+// process starts. The record's own ID is the call's, and the run file's name.
 type Called struct {
-	Call        string `json:"call"` // its ID; also the run file's name
-	Step        string `json:"step"` // the stepped record's ID
-	Role        string `json:"role"` // agent.Role
+	Step        string `json:"step"`           // the stepped record's ID
+	Role        string `json:"role,omitempty"` // agent.Role; none when the prompt carries all the instructions
 	Session     string `json:"session"`
 	Fresh       bool   `json:"fresh"`
-	Worker      bool   `json:"worker"` // the task's worker session, which later calls resume
-	Model       string `json:"model"`
+	Worker      bool   `json:"worker"`          // the task's worker session, which later calls resume
+	Model       string `json:"model,omitempty"` // none for the agent's default
 	Effort      string `json:"effort,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Host        string `json:"host"`
@@ -1314,9 +1313,10 @@ type Called struct {
 
 // CallEnded: how a call ended, and what it cost.
 type CallEnded struct {
-	Call    string          `json:"call"`
+	Call    string          `json:"call"`    // the called record's ID
 	Outcome string          `json:"outcome"` // returned, refused, cut_short, failed, timed_out, stopped
 	Why     string          `json:"why,omitempty"`
+	Until   time.Time       `json:"until,omitzero"` // when the usage limit that failed the call lifts, if the return says
 	Turns   int             `json:"turns"`
 	Usage   agent.Usage     `json:"usage"`            // its tokens, its last request's context, its cost in dollars
 	Exited  bool            `json:"exited,omitempty"` // its process exited normally, so a resume restores its spend
@@ -1338,43 +1338,43 @@ Task `301-example` (risk low, pre-PR review on, `AUTO_REVIEWS` 2, `pr_mode` read
 ```jsonl
 {"at":"09:00","status":{"to":"ready"}}
 {"at":"09:02","stepped":{"step":"implementing","move":"dispatch"}}                        # s1
-{"at":"09:02","called":{"call":"c1","step":"s1","role":"implementer","session":"7f3a…","fresh":true,"worker":true,"model":"opus","host":"tower"}}
+{"at":"09:02","called":{"step":"s1","role":"implementer","session":"7f3a…","fresh":true,"worker":true,"model":"opus","host":"tower"}}  # c1
 {"at":"09:41","call_ended":{"call":"c1","outcome":"returned","turns":96,"usage":{"context":131000,"dollars":4.10, …}}}
 {"at":"09:41","stepped":{"step":"exhaling","move":"Implemented"}}                         # s2
-{"at":"09:41","called":{"call":"c2","step":"s2","role":"implementer","session":"7f3a…","worker":true,"model":"opus","host":"tower"}}
+{"at":"09:41","called":{"step":"s2","role":"implementer","session":"7f3a…","worker":true,"model":"opus","host":"tower"}}  # c2
 {"at":"09:48","call_ended":{"call":"c2","outcome":"returned","turns":9,"usage":{"dollars":0.61, …}}}
 {"at":"09:48","stepped":{"step":"checking-size","move":"Exhaled"}}                        # s3
 {"at":"09:48","stepped":{"step":"observing","move":"Under"}}                              # s4
-{"at":"09:48","called":{"call":"c3","step":"s4","role":"casual-observer","session":"a91c…","fresh":true,"model":"light","host":"tower"}}
+{"at":"09:48","called":{"step":"s4","role":"casual-observer","session":"a91c…","fresh":true,"model":"light","host":"tower"}}  # c3
 {"at":"09:51","call_ended":{"call":"c3","outcome":"returned","turns":14,"usage":{"dollars":0.12, …}}}
 {"at":"09:51","stepped":{"step":"addressing-observer","move":"Found"}}                    # s5: the observer found something
-{"at":"09:51","called":{"call":"c4","step":"s5","session":"7f3a…","worker":true, …}}
+{"at":"09:51","called":{"step":"s5","session":"7f3a…","worker":true, …}}                  # c4
 {"at":"09:58","call_ended":{"call":"c4","outcome":"returned", …}}
 {"at":"09:58","stepped":{"step":"security-reviewing","move":"Addressed"}}                 # s6
 {"at":"09:58","stepped":{"step":"gathering-evidence","move":"Skipped"}}                   # s7: the risk isn't high
-{"at":"09:58","called":{"call":"c5","step":"s7","session":"7f3a…","worker":true, …}}
+{"at":"09:58","called":{"step":"s7","session":"7f3a…","worker":true, …}}                  # c5
 {"at":"10:10","call_ended":{"call":"c5","outcome":"returned", …}}
 {"at":"10:10","evidence":{"criterion":1,"commit":"4be21c0", …}}                           # crew's, from the return
 {"at":"10:10","evidence":{"criterion":2,"commit":"4be21c0", …}}
 {"at":"10:10","stepped":{"step":"opening-pr","move":"AllHeld"}}                           # s8
-{"at":"10:10","called":{"call":"c6","step":"s8","session":"7f3a…","worker":true, …}}
+{"at":"10:10","called":{"step":"s8","session":"7f3a…","worker":true, …}}                  # c6
 {"at":"10:11","call_ended":{"call":"c6","outcome":"returned", …}}                         # crew opens the PR, sets pr
 {"at":"10:11","stepped":{"step":"reviewing","move":"Opened","data":{"Review":1}}}         # s9: a pass starts
-{"at":"10:11","called":{"call":"c7","step":"s9","role":"reviewer","session":"d3e1…","fresh":true,"model":"opus","host":"tower"}}   # a side call
+{"at":"10:11","called":{"step":"s9","role":"reviewer","session":"d3e1…","fresh":true,"model":"opus","host":"tower"}}  # c7, a side call
 {"at":"10:30","call_ended":{"call":"c7","outcome":"returned", …}}
 {"at":"10:30","automated_review":{"number":1, …}}                                         # crew's, from the return: before any fix
 {"at":"10:30","finding":{"review":1,"n":1,"severity":"should fix", …}}
 {"at":"10:30","stepped":{"step":"addressing-review","move":"Found","data":{"Review":1}}}  # s10
-{"at":"10:30","called":{"call":"c8","step":"s10","session":"7f3a…","worker":true, …}}
+{"at":"10:30","called":{"step":"s10","session":"7f3a…","worker":true, …}}                 # c8
 {"at":"10:38","call_ended":{"call":"c8","outcome":"returned", …}}
 {"at":"10:38","outcome":{"finding":"1.1","outcome":"fixed in 9d0e5a1"}}                  # crew's, from the return
 {"at":"10:38","stepped":{"step":"reviewing","move":"ReviewAgain","data":{"Review":2}}}    # s11
-{"at":"10:38","called":{"call":"c9","step":"s11","role":"reviewer","session":"41b8…","fresh":true, …}}
+{"at":"10:38","called":{"step":"s11","role":"reviewer","session":"41b8…","fresh":true, …}}  # c9
 {"at":"10:53","call_ended":{"call":"c9","outcome":"returned", …}}
 {"at":"10:53","automated_review":{"number":2, …}}                                         # no findings: crew posts the summary
 {"at":"10:53","stepped":{"step":"handing-over","move":"Clean"}}                           # s12: the pass ends clean
 {"at":"10:53","stepped":{"step":"gathering-evidence","move":"RefusedEvidence"}}           # s13: the evidence names 4be21c0, before the fix
-{"at":"10:53","called":{"call":"c10","step":"s13","session":"7f3a…","worker":true, …}}
+{"at":"10:53","called":{"step":"s13","session":"7f3a…","worker":true, …}}                 # c10
 {"at":"11:01","call_ended":{"call":"c10","outcome":"returned","usage":{"context":145000, …}}}
 {"at":"11:01","evidence":{"criterion":1,"commit":"9d0e5a1", …}}
 {"at":"11:01","evidence":{"criterion":2,"commit":"9d0e5a1", …}}
@@ -1387,11 +1387,11 @@ That afternoon the user leaves two comments, and `crew feedback` records round 1
 ```jsonl
 {"at":"14:20","round":{"n":1,"comments":["c-881","c-882"], …}}                            # goal 002's round record
 {"at":"14:21","stepped":{"step":"answering","move":"Comments","round":1}}                 # s16; crew reacted 👀
-{"at":"14:21","called":{"call":"c11","step":"s16","session":"b2d4…","fresh":true,"worker":true, …}}  # cold: see below
+{"at":"14:21","called":{"step":"s16","session":"b2d4…","fresh":true,"worker":true, …}}    # c11, cold: see below
 {"at":"14:33","call_ended":{"call":"c11","outcome":"returned", …}}                        # crew posts the two replies
 {"at":"14:33","stepped":{"step":"handing-over","move":"Answered","round":1}}              # s17
 {"at":"14:33","stepped":{"step":"gathering-evidence","move":"RefusedEvidence"}}           # s18: the change moved the head
-{"at":"14:33","called":{"call":"c12","step":"s18","session":"b2d4…","worker":true, …}}
+{"at":"14:33","called":{"step":"s18","session":"b2d4…","worker":true, …}}                 # c12
 {"at":"14:40","call_ended":{"call":"c12","outcome":"returned", …}}
 {"at":"14:40","evidence":{"criterion":1,"commit":"e27f9b3", …}}
 {"at":"14:40","evidence":{"criterion":2,"commit":"e27f9b3", …}}

@@ -10,14 +10,15 @@ import (
 // Stepped, a stepped record, says the task entered a step of the worker's
 // machine (package worker), by the move that made it. The move writes it, in
 // the same commit as the records its own work wrote. Its time is when the task
-// entered the step, and the newest one is the step the task is in. Nothing
-// writes one yet: the driver will.
+// entered the step, and the newest one is the step the task is in.
+//
+// Nothing writes a stepped, called or call_ended record yet: the driver will.
 type Stepped struct {
 	Step  string `json:"step"`            // the step's Name
-	Move  string `json:"move"`            // the method that made the move: "Implemented"
+	Move  string `json:"move"`            // the move's method ("Implemented"), or "dispatch" for the first
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
-	Why   string `json:"why,omitempty"`   // a refusal's reason, for the step it sends back to
+	Why   string `json:"why,omitempty"`   // why crew refused what the last step did, when that's what led here
 	// The step's own fields, as worker.Data gives them: a review's number, a
 	// restack's target, the step a Resolving or Blocked goes back to.
 	Data json.RawMessage `json:"data,omitempty"`
