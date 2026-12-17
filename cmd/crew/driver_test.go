@@ -359,6 +359,19 @@ func unpushedCommit(wt gitRepo) string {
 	return wt.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "unpushed")
 }
 
+// brokenCommit is a commit in the worktree's repo whose parent is missing, so
+// git knows the commit but fails to walk its history.
+func brokenCommit(wt gitRepo) string {
+	tree := wt.git("rev-parse", "HEAD^{tree}")
+	missing := strings.Repeat("1", 40)
+	object := "tree " + tree + "\nparent " + missing + "\nauthor t <t@t> 0 +0000\ncommitter t <t@t> 0 +0000\n\nbroken\n"
+	file := filepath.Join(wt.t.TempDir(), "commit")
+	if err := os.WriteFile(file, []byte(object), 0o644); err != nil {
+		wt.t.Fatal(err)
+	}
+	return wt.git("hash-object", "-t", "commit", "-w", "--literally", file)
+}
+
 // The checks every return has to pass, whatever its step: nothing the call did
 // can be lost, and it names no commit only this machine has. Each case readies
 // the worktree, and gives the call's return and the reasons crew refuses it for.
@@ -405,6 +418,10 @@ func TestDriverRefusesWorkThatIsntOnOrigin(t *testing.T) {
 		"a commit git doesn't know": {worker.ProposingSplit{}, func(*testing.T, testCrew, gitRepo) (string, []string) {
 			unknown := strings.Repeat("0123456789", 4)
 			return splitNaming(unknown), []string{notOnOrigin(unknown)}
+		}},
+		"a commit git can't walk": {worker.ProposingSplit{}, func(_ *testing.T, _ testCrew, wt gitRepo) (string, []string) {
+			broken := brokenCommit(wt)
+			return splitNaming(broken), []string{"crew couldn't check that origin has commit " + broken + ": exit status 128"}
 		}},
 		"HEAD given as a commit": {worker.ProposingSplit{}, func(*testing.T, testCrew, gitRepo) (string, []string) {
 			return splitNaming("HEAD"), []string{namesHEAD}
