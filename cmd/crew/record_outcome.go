@@ -61,7 +61,9 @@ func (o *FindingOutcome) check() error {
 }
 
 // checkVerdict says what's wrong with the author's part of an outcome record:
-// it gives all of it or none, and the severity goes with the verdict.
+// it gives all of it or none, the severity goes with the verdict, and only a
+// finding the author agrees with is fixed. AutomatedReview.Clean counts a fix
+// by the author's severity, so a fix to a disputed must fix would go unreviewed.
 func (o *FindingOutcome) checkVerdict() error {
 	switch {
 	case (o.Verdict == "") != (o.Severity == ""):
@@ -76,12 +78,15 @@ func (o *FindingOutcome) checkVerdict() error {
 		return fmt.Errorf("'%s' isn't a severity crew knows: give one of %s", o.Severity, orList(severities))
 	case !slices.Contains(o.Verdict.severities(), o.Severity):
 		return fmt.Errorf("the verdict '%s' goes with the severity %s, not %s", o.Verdict, orList(o.Verdict.severities()), o.Severity)
+	case o.Kind == OutcomeFixed && o.Verdict != VerdictAgree:
+		return errors.New("only a finding the author agrees with is fixed")
 	}
 	return nil
 }
 
 // checkAmong says which label the author kept that its finding doesn't carry,
-// if any.
+// or that it dropped the repeat label of a finding still open from an earlier
+// review.
 func (o *FindingOutcome) checkAmong(byID map[string]Record) error {
 	f := byID[o.Finding].Finding() // readRecords has checked that it's there
 	for _, label := range []struct {
@@ -95,6 +100,9 @@ func (o *FindingOutcome) checkAmong(byID map[string]Record) error {
 		if label.kept && !label.carried {
 			return fmt.Errorf("it keeps the label %s, which its finding, %s, doesn't carry", label.name, o.Finding)
 		}
+	}
+	if o.Verdict != "" && o.StillOpenFrom > 0 && f.Repeats != "" && !o.Repeat {
+		return fmt.Errorf("it's still open from an earlier review, but doesn't keep the label repeat, which its finding, %s, carries", o.Finding)
 	}
 	return nil
 }

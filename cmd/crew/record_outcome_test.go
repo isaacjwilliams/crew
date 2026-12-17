@@ -16,14 +16,16 @@ func TestOutcomeRecordRefusals(t *testing.T) {
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded"}`:                                        "it names aaaaaaaa, which no line adds as a finding",
 		`"outcome":{"finding":"cccccccc","kind":"recorded","text":"recorded"}`:                                        "it names cccccccc, which no line adds as a finding",
 
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree"}`:                           "an outcome record has both the author's verdict and its severity, or neither",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","severity":"nitpick"}`:                        "an outcome record has both the author's verdict and its severity, or neither",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","flipped":true}`:                              "an outcome record keeps its finding's labels only with a verdict",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"maybe","severity":"nitpick"}`:      "'maybe' isn't a verdict crew knows: give one of agree, disagree or uncertain",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"urgent"}`:       "'urgent' isn't a severity crew knows: give one of must fix, should fix, fix later, nitpick, withdrawn, disputed or uncertain",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"disputed"}`:     "the verdict 'agree' goes with the severity must fix, should fix, fix later or nitpick, not disputed",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"disagree","severity":"must fix"}`:  "the verdict 'disagree' goes with the severity disputed, not must fix",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"uncertain","severity":"disputed"}`: "the verdict 'uncertain' goes with the severity uncertain, not disputed",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree"}`:                                 "an outcome record has both the author's verdict and its severity, or neither",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","severity":"nitpick"}`:                              "an outcome record has both the author's verdict and its severity, or neither",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","flipped":true}`:                                    "an outcome record keeps its finding's labels only with a verdict",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"maybe","severity":"nitpick"}`:            "'maybe' isn't a verdict crew knows: give one of agree, disagree or uncertain",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"urgent"}`:             "'urgent' isn't a severity crew knows: give one of must fix, should fix, fix later, nitpick, withdrawn, disputed or uncertain",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"disputed"}`:           "the verdict 'agree' goes with the severity must fix, should fix, fix later or nitpick, not disputed",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"disagree","severity":"must fix"}`:        "the verdict 'disagree' goes with the severity disputed, not must fix",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"uncertain","severity":"disputed"}`:       "the verdict 'uncertain' goes with the severity uncertain, not disputed",
+		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","text":"fixed in abc1234","verdict":"disagree","severity":"disputed"}`:   "only a finding the author agrees with is fixed",
+		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","text":"fixed in abc1234","verdict":"uncertain","severity":"uncertain"}`: "only a finding the author agrees with is fixed",
 	})
 }
 
@@ -56,5 +58,22 @@ func TestOutcomeKeepsOnlyItsFindingsLabels(t *testing.T) {
 		if err := o.checkAmong(byID); err != nil {
 			t.Errorf("%s, keeping every label its finding carries: %v", v, err)
 		}
+	}
+}
+
+// A finding that's still open from an earlier review is a repeat of one there.
+func TestStillOpenOutcomeKeepsTheRepeatLabel(t *testing.T) {
+	byID := map[string]Record{"f1": {ID: "f1", Payload: &Finding{Severity: SeverityMustFix, Repeats: "f0"}}}
+	o := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, StillOpenFrom: 1, Text: "left for the user: still open from review 1", Verdict: VerdictAgree, Severity: SeverityMustFix}
+	want := "it's still open from an earlier review, but doesn't keep the label repeat, which its finding, f1, carries"
+	if err := o.checkAmong(byID); err == nil || err.Error() != want {
+		t.Errorf("without the label: %v, want %s", err, want)
+	}
+	o.Repeat = true
+	if err := o.checkAmong(byID); err != nil {
+		t.Errorf("with the label: %v", err)
+	}
+	if err := (&FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, StillOpenFrom: 1, Text: o.Text}).checkAmong(byID); err != nil {
+		t.Errorf("with no verdict: %v", err)
 	}
 }
