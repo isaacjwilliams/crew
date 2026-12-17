@@ -22,7 +22,7 @@ type Return[R any] struct {
 // field its type doesn't, so a result can't leave out what crew decides from.
 // It's made afresh for each call, which is cheap beside the call itself.
 func Schema[R any]() []byte {
-	r := jsonschema.Reflector{DoNotReference: true, ExpandedStruct: true, Anonymous: true}
+	r := jsonschema.Reflector{DoNotReference: true, Anonymous: true}
 	s := r.Reflect(new(Return[R]))
 	s.Version = ""
 	b, err := json.Marshal(s)
