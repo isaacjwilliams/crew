@@ -276,46 +276,15 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, limit t
 		return err
 	}
 	var offset int64
-	closed, cut, ran := false, false, false
-	all := len(steps)
-	// waitingFor says what the call hasn't done that steer is waiting for.
-	waitingFor := func() string {
-		switch {
-		case len(steps) > 0:
-			return fmt.Sprintf("%s, for step %d of %d", steps[0].when, all-len(steps)+1, all)
-		case !closed:
-			return "a turn to end, to close its input"
-		default:
-			return "the call to exit, its input closed"
-		}
-	}
+	course := course{steps: steps}
+	ran := false // the call ran a turn, as a refused one mustn't
 	follow := func() error {
 		lines, next, err := claude.ReadLines(spec.Output, offset)
 		offset = next
 		for _, l := range lines {
 			ran = ran || l.Type == "result" && l.NumTurns > 0
-			switch {
-			case cut:
-			case len(steps) > 0 && steps[0].when.shows(l) && steps[0].cut:
-				cut, closed, steps = true, true, nil
-				if err := c.CloseInput(); err != nil {
-					return err
-				}
-				if err := end(spec.Group); err != nil {
-					return err
-				}
-			case len(steps) > 0 && steps[0].when.shows(l):
-				if err := steps[0].do(c); err != nil {
-					return err
-				}
-				steps = steps[1:]
-			// A step taken at a turn's end starts another turn, so the input
-			// closes at the end of the turn after the last step's.
-			case len(steps) == 0 && !closed && turnEnds.shows(l):
-				closed = true
-				if err := c.CloseInput(); err != nil {
-					return err
-				}
+			if err := course.take(l, c, func() error { return end(spec.Group) }); err != nil {
+				return err
 			}
 		}
 		return err
@@ -335,16 +304,16 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, limit t
 				return followErr
 			}
 			switch {
-			case cut: // it exits as its group ends, not of its own accord
+			case course.input == inputCut: // it exits as its group ends, not of its own accord
 				return nil
 			// A refusal may write a result line, but it runs no turn.
 			case refused && ran:
 				err = errors.New("it wasn't refused: it ran a turn")
 			case refused:
 				return nil
-			case err == nil && len(steps) > 0:
-				err = fmt.Errorf("it exited with %d of its steps not taken", len(steps))
-			case err == nil && !closed:
+			case err == nil && course.taken < len(course.steps):
+				err = fmt.Errorf("it exited with %d of its steps not taken", len(course.steps)-course.taken)
+			case err == nil && course.input == inputOpen:
 				err = errors.New("it exited before its turn ended")
 			}
 			if err != nil {
@@ -353,12 +322,70 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, limit t
 			return nil
 		case <-giveUp:
 			spec.Group.End(5 * time.Second)
-			return callFailed{fmt.Errorf("it took longer than %s, waiting for %s", limit, waitingFor()), spec.Output}
+			return callFailed{fmt.Errorf("it took longer than %s, waiting for %s", limit, course.waitingFor()), spec.Output}
 		case <-poll.C:
 			if err := follow(); err != nil {
 				return err
 			}
 		}
+	}
+}
+
+// A course is where steer is in a call: how many of the call's steps it has
+// taken, and whether it has closed the call's input, and how.
+type course struct {
+	steps []step
+	taken int
+	input input
+}
+
+// input says whether steer has closed a call's input, and how.
+type input int
+
+const (
+	inputOpen input = iota
+	// inputClosed is closed at the end of the turn after the last step's: a
+	// step taken at a turn's end starts another turn. The call exits of its own
+	// accord.
+	inputClosed
+	// inputCut is closed by a step that cut the call, which ended its group
+	// too: the call exits as its group ends, and takes no later step.
+	inputCut
+)
+
+// take takes what l shows: the next step, when l is its trigger, or the
+// close of the call's input, when l ends the turn after the last step's. A
+// cut ends the call's group with end.
+func (cs *course) take(l claude.Line, c agent.Call, end func() error) error {
+	switch {
+	case cs.input != inputOpen:
+	case cs.taken < len(cs.steps) && cs.steps[cs.taken].when.shows(l):
+		s := cs.steps[cs.taken]
+		cs.taken++
+		if !s.cut {
+			return s.do(c)
+		}
+		cs.input = inputCut
+		if err := c.CloseInput(); err != nil {
+			return err
+		}
+		return end()
+	case cs.taken == len(cs.steps) && turnEnds.shows(l):
+		cs.input = inputClosed
+		return c.CloseInput()
+	}
+	return nil
+}
+
+// waitingFor says what the call hasn't done that steer is waiting for.
+func (cs course) waitingFor() string {
+	switch {
+	case cs.input != inputOpen:
+		return "the call to exit, its input closed"
+	case cs.taken < len(cs.steps):
+		return fmt.Sprintf("%s, for step %d of %d", cs.steps[cs.taken].when, cs.taken+1, len(cs.steps))
+	default:
+		return "a turn to end, to close its input"
 	}
 }
 
