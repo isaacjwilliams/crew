@@ -59,7 +59,8 @@ func TestSchemaHoldsAReturnToItsResultType(t *testing.T) {
 
 // TestEachCallsSchemaTakesTheResultItsMovesTake checks each call's schema
 // against the moves out of its step, which take the call's result: a result
-// of the type they take, with every field set, meets it.
+// of the type they take, with every field set, meets it, and one with none of
+// that type's fields doesn't, as it would were the call given no schema.
 func TestEachCallsSchemaTakesTheResultItsMovesTake(t *testing.T) {
 	for _, s := range everyStep {
 		c, ok := s.(Caller)
@@ -77,6 +78,10 @@ func TestEachCallsSchemaTakesTheResultItsMovesTake(t *testing.T) {
 		}
 		if err := agenttest.MeetsSchema(c.Call().Schema, ret); err != nil {
 			t.Errorf("%s's schema refuses a %s: %v", c.Name(), results[0].Name(), err)
+		}
+		other := []byte(`{"result":{"answer":"yes"}}`)
+		if err := agenttest.MeetsSchema(c.Call().Schema, other); !errors.Is(err, agent.ErrNoResult) {
+			t.Errorf("%s's schema gives %v, not that it refuses, for %s", c.Name(), err, other)
 		}
 	}
 }
