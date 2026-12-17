@@ -1,11 +1,9 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -130,15 +128,18 @@ func onOrigin(wt string, spike bool, named []worker.Commit) error {
 	// --prune, so a branch deleted on origin no longer counts.
 	if out, err := gitCombined(wt, "fetch", "--quiet", "--prune", "origin"); err != nil {
 		said, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-		return errors.Join(append(errs, fmt.Errorf("crew couldn't fetch origin to check that it has the work: %s", cmp.Or(said, err.Error())))...)
+		if said == "" {
+			said = err.Error()
+		}
+		errs = append(errs, fmt.Errorf("crew couldn't fetch origin to check that it has the work: %s", said))
+		return errors.Join(errs...)
 	}
 	if !spike {
-		out, err := git(wt, "rev-list", "--count", "HEAD", "--not", "--remotes=origin")
-		unpushed, notCount := strconv.Atoi(out)
-		if err = cmp.Or(err, notCount); err != nil {
+		unpushed, err := git(wt, "rev-list", "HEAD", "--not", "--remotes=origin")
+		if err != nil {
 			errs = append(errs, fmt.Errorf("crew couldn't check that origin has the worktree's commits: %w", err))
-		} else if unpushed > 0 {
-			errs = append(errs, fmt.Errorf("the worktree has %s that origin doesn't", plural(unpushed, "commit")))
+		} else if n := len(strings.Fields(unpushed)); n > 0 {
+			errs = append(errs, fmt.Errorf("the worktree has %s that origin doesn't", plural(n, "commit")))
 		}
 	}
 	for _, commit := range full {

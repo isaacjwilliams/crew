@@ -366,11 +366,6 @@ func TestDriverRefusesWorkThatIsntOnOrigin(t *testing.T) {
 	const dirty = "the worktree has uncommitted changes"
 	const namesHEAD = `it names "HEAD" as a commit, which isn't a full SHA`
 	notOnOrigin := func(commit string) string { return "it names commit " + commit + ", which isn't on origin" }
-	beDirty := func(t *testing.T, wt gitRepo) {
-		if err := os.WriteFile(filepath.Join(wt.repo, "left.txt"), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	// cutOff puts origin out of reach, and gives the reason crew can't check it.
 	cutOff := func(wt gitRepo) string {
 		gone := filepath.Join(filepath.Dir(wt.repo), "gone")
@@ -382,7 +377,7 @@ func TestDriverRefusesWorkThatIsntOnOrigin(t *testing.T) {
 		ready func(t *testing.T, f testCrew, wt gitRepo) (ret string, why []string)
 	}{
 		"uncommitted changes": {worker.Observing{}, func(t *testing.T, _ testCrew, wt gitRepo) (string, []string) {
-			beDirty(t, wt)
+			wt.write("left.txt", "")
 			return foundNone, []string{dirty}
 		}},
 		"an unpushed commit, with a result that names none": {worker.Observing{}, func(_ *testing.T, _ testCrew, wt gitRepo) (string, []string) {
@@ -412,7 +407,7 @@ func TestDriverRefusesWorkThatIsntOnOrigin(t *testing.T) {
 		}},
 		"every reason at once": {worker.ProposingSplit{}, func(t *testing.T, _ testCrew, wt gitRepo) (string, []string) {
 			unpushed := wt.commit("unpushed")
-			beDirty(t, wt)
+			wt.write("left.txt", "")
 			return strings.TrimSuffix(splitNaming(unpushed), "}") + `,"question":"Which?"}`,
 				[]string{"it holds both a result and a question", dirty, "the worktree has 1 commit that origin doesn't", notOnOrigin(unpushed)}
 		}},
