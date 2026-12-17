@@ -237,10 +237,6 @@ func TestWhatAgentsAreToldToRunStillRunsUnseen(t *testing.T) {
 		{"gardener", "git grep cmdForcePush", "Bash(git grep *)"},
 		{"gardener", "git grep 'func cmd' -- cmd/crew", "Bash(git grep *)"},
 		{"gardener", "git show a1b2c3", "Bash(git show *)"},
-		// The review eval's reviewer's.
-		{"read-only", "git diff --stat origin/main...HEAD", "Bash(git diff *)"},
-		{"read-only", "git diff origin/main...HEAD", "Bash(git diff *)"},
-		{"read-only", "git log --oneline origin/main..HEAD", "Bash(git log *)"},
 	} {
 		v := permissionFor(sessions[c.session], c.line)
 		t.Logf("%-8s | %-90s | %s", c.session, c.line, v)

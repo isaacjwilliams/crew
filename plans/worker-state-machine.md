@@ -309,7 +309,7 @@ A driver runs only while its task has a move to make, so an idle crew runs no pr
 
 ### Why `claude -p`, not `--bg`
 
-`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for `crew observe`, the gardener and the review eval. `-p` was chosen for those benefits ([decided](#whats-decided-and-whats-a-sketch)).
+`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for the gardener and the review eval. `-p` was chosen for those benefits ([decided](#whats-decided-and-whats-a-sketch)).
 
 ### What `-p` costs the user
 
@@ -1495,7 +1495,7 @@ One release cuts over ([decided](#whats-decided-and-whats-a-sketch)). The driver
 | 10a | Delete the old path | `stalled`, `markInterrupted`, `readBackground`, followup's resume path, the restack note and its `tests/guard.sh` check, the readers of the keys [Keys and other facts](#keys-and-other-facts) marks retired, and the pause hook | ~700, mostly deletion | none |
 | 10b | Delete the recording commands | `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`, with their tests and completions, the `pr-review` skill and `AUTO_REVIEW_REBUTTALS`: after the cutover crew records what they did from the steps' returns | ~1,900, all deletion. It's past `MAX_PR_LINES`, which counts deletions; whole files deleted read quickly, so I'd take it whole when the split question comes | none |
 | 11 | Costs per step | `crew costs` and `crew stats` group `call_ended` usage by step (076, 075) | ~400 | none |
-| 12 | The other calls | `crew observe`, the gardener and the review eval start their calls through `agent.Agent`, so nothing else in crew runs `claude -p` | ~400, any time after 3c | none |
+| 12 | The other calls | The gardener and the review eval start their calls through `agent.Agent`, so nothing else in crew runs `claude -p` | ~400, any time after 3c | none |
 
 **What Isaac's four decisions of 2026-12-02 change here.** Not the plan's shape: the same items in the same order, one cutover, one migration. Item 3 splits in three, because the agent connection, the process groups and Claude Code's implementation each stand on their own and together pass `MAX_PR_LINES`; the record kinds move to item 4, beside the types they store. Item 8 shrinks by about 300 lines with no take-over, kill or held call. Item 12 is new. In all, the goal grows from about 9,200 lines in 14 PRs to about 10,800 in 17, 17% more. Most of the growth is the interface's own weight: its contract, its fake and the mapping between crew's types and Claude Code's.
 
