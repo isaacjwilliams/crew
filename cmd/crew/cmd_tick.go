@@ -721,7 +721,7 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 	defer c.unlock()
 	// A check that failed, a stopped one included, says nothing about what
 	// the reset would discard.
-	dirty, err := git(c.Home, "status", "--porcelain")
+	dirty, err := uncommitted(c.Home)
 	if err != nil {
 		return fail("couldn't tell whether %s has uncommitted changes, so it isn't reset: %v", c.Home, err)
 	}

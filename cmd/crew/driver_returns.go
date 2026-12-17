@@ -97,7 +97,7 @@ func (d driver) check(step worker.Caller, ret agent.Return, read reading) (retur
 
 // clean checks that the worktree wt has no uncommitted changes.
 func clean(wt string) error {
-	out, err := git(wt, "status", "--porcelain")
+	out, err := uncommitted(wt)
 	if err != nil {
 		return fmt.Errorf("crew couldn't check that the worktree is clean: %w", err)
 	}

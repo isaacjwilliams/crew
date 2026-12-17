@@ -200,7 +200,7 @@ func (c *Crew) liftUpgradePause(projects []*Project) error {
 // has. It refuses a home with uncommitted changes. Its callers hold the ledger
 // lock.
 func (c *Crew) upgradeTarget() (string, error) {
-	if out, _ := git(c.Home, "status", "--porcelain"); out != "" {
+	if out, _ := uncommitted(c.Home); out != "" {
 		return "", fail("the home has uncommitted changes; commit or discard them first (git -C %s status)", c.Home)
 	}
 	tag, err := newestRelease(c.Home)

@@ -24,6 +24,18 @@ func TestSlugFor(t *testing.T) {
 	}
 }
 
+func TestUncommittedListsUntrackedFilesWhateverTheConfigSays(t *testing.T) {
+	repo := t.TempDir()
+	runIn(t, repo, "git", "init", "-q")
+	runIn(t, repo, "git", "config", "status.showUntrackedFiles", "no")
+	if err := os.WriteFile(filepath.Join(repo, "left.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := uncommitted(repo); got != "?? left.txt" || err != nil {
+		t.Errorf("uncommitted = %q, %v; want %q", got, err, "?? left.txt")
+	}
+}
+
 func TestOwnRepo(t *testing.T) {
 	for _, c := range []struct {
 		name, fails string
