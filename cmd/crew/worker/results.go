@@ -16,9 +16,7 @@ type Return[R any] struct {
 }
 
 // Schema is the JSON Schema a call whose result is an R is held to: its
-// Return[R], with every type written out in place, so the agent needn't
-// follow references. It has no $schema, which Claude Code refuses for draft
-// 2020-12, and no $id.
+// Return[R], in the shape agent.Spec.Schema asks for.
 //
 // The fields of R without omitempty are required, and no object may have a
 // field its type doesn't, so a result can't leave out what crew decides from.

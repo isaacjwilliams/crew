@@ -76,9 +76,12 @@ type Spec struct {
 	Session string // the session's ID: one crew chose for a new session, or one to resume
 	Resume  bool
 	Prompt  string // the call's first message
-	Schema  []byte // the JSON Schema each turn's result is held to
-	Model   string // the task's model, Light, or "" for the agent's default
-	Effort  string // "" for the agent's default
+	// Schema is the JSON Schema each turn's result is held to. It has no "$"
+	// keyword, so it writes nested objects out in place: Claude Code refuses
+	// a draft 2020-12 $schema, and no schema with a $ref has been sent to it.
+	Schema []byte
+	Model  string // the task's model, Light, or "" for the agent's default
+	Effort string // "" for the agent's default
 	// Dirs are the directories the call may use besides its group's Dir, where
 	// it works: crew's home, say.
 	Dirs []string
