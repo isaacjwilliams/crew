@@ -223,6 +223,7 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				}
 				return e
 			})}),
+			"Start still starts": func() agent.Agent { return &startRefuser{Fake: agenttest.New(), started: map[string]bool{}} },
 		},
 	}
 }
@@ -326,6 +327,24 @@ func or(f, otherwise func() error) func() error {
 		return f
 	}
 	return otherwise
+}
+
+// startRefuser's Start refuses a new session under an ID it has started, as the
+// fake once did, rather than start a call that says why.
+type startRefuser struct {
+	*agenttest.Fake
+	mu      sync.Mutex
+	started map[string]bool
+}
+
+func (f *startRefuser) Start(spec agent.Spec) (agent.Call, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !spec.Resume && f.started[spec.Session] {
+		return nil, fmt.Errorf("there's a session %s already", spec.Session)
+	}
+	f.started[spec.Session] = true
+	return f.Fake.Start(spec)
 }
 
 // forgetful reads only the calls it started itself, as an agent that kept what
