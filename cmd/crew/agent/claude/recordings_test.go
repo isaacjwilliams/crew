@@ -564,8 +564,11 @@ func TestClaudeCodeCantResumeASessionItCantFind(t *testing.T) {
 		t.Errorf("stderr says %q, want %q", stderr, why)
 	}
 	lines := r.lines(t)
-	if l := lines[len(lines)-1]; l.Type != "result" || l.NumTurns != 0 || !slices.Equal(l.Errors, []string{why}) {
-		t.Errorf("the last line is a %s line with %d turns and the errors %q, want a result with none and only %q", l.Type, l.NumTurns, l.Errors, why)
+	if l := lines[len(lines)-1]; l.Type != "result" || !slices.Equal(l.Errors, []string{why}) {
+		t.Errorf("the last line is a %s line with the errors %q, want a result with only %q", l.Type, l.Errors, why)
+	}
+	if ret := r.last(t); ret.Session != r.Session || ret.Turns != 0 {
+		t.Errorf("returned %d turns in session %q, want none in %s", ret.Turns, ret.Session, r.Session)
 	}
 	if r.Exit != 1 {
 		t.Errorf("claude exited %d, not 1", r.Exit)
