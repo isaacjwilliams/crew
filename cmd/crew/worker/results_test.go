@@ -19,15 +19,24 @@ func TestParseReturnReadsAResultOrAQuestion(t *testing.T) {
 	}
 }
 
+// A refused return is still read as far as it goes.
 func TestParseReturnRefusals(t *testing.T) {
-	for name, c := range map[string]struct{ ret, refusal string }{
-		"a field the result doesn't have": {`{"result":{"findings":[],"why":"x"}}`, `it isn't what the step asks for: json: unknown field "why"`},
-		"both":                            {`{"result":{"findings":[]},"question":"Which?"}`, "it holds both a result and a question"},
-		"neither":                         {`{}`, "it holds neither a result nor a question"},
-		"a blank question":                {`{"question":" "}`, "it holds neither a result nor a question"},
+	typo := &Observed{Findings: []string{"a typo"}}
+	for name, c := range map[string]struct {
+		ret, refusal string
+		read         Return[Observed]
+	}{
+		"a field the result doesn't have": {`{"result":{"why":"x","findings":["a typo"]}}`, `it isn't what the step asks for: json: unknown field "why"`, Return[Observed]{Result: typo}},
+		"both":                            {`{"result":{"findings":["a typo"]},"question":"Which?"}`, "it holds both a result and a question", Return[Observed]{Result: typo, Question: "Which?"}},
+		"neither":                         {`{}`, "it holds neither a result nor a question", Return[Observed]{}},
+		"a blank question":                {`{"question":" "}`, "it holds neither a result nor a question", Return[Observed]{Question: " "}},
 	} {
-		if _, err := ParseReturn[Observed]([]byte(c.ret)); err == nil || err.Error() != c.refusal {
+		got, err := ParseReturn[Observed]([]byte(c.ret))
+		if err == nil || err.Error() != c.refusal {
 			t.Errorf("%s: ParseReturn says %v, want %s", name, err, c.refusal)
+		}
+		if !reflect.DeepEqual(got, c.read) {
+			t.Errorf("%s: ParseReturn read %+v, want %+v", name, got, c.read)
 		}
 	}
 }
