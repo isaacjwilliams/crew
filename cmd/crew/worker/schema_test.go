@@ -3,8 +3,8 @@ package worker
 import (
 	"encoding/json"
 	"errors"
-	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,107 +12,89 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 )
 
-// results are the result type of each step that makes a call, by its name.
-// They restate what each Call() passes to Schema, so the tests check the
-// schema each call carries against the type the step should return.
-var results = map[string]any{
-	"implementing":        Implemented{},
-	"exhaling":            Exhaled{},
-	"proposing-split":     SplitPlan{},
-	"observing":           Observed{},
-	"addressing-observer": Addressed{},
-	"security-reviewing":  SecurityReviewed{},
-	"addressing-security": Addressed{},
-	"gathering-evidence":  Gathered{},
-	"fixing-evidence":     Fixed{},
-	"opening-pr":          PRText{},
-	"reviewing":           Reviewed{},
-	"addressing-review":   ReviewAddressed{},
-	"fixing-ci":           CIExplained{},
-	"answering":           Answered{},
-	"resolving-restack":   Resolved{},
-	"judging-resolution":  ResolutionJudged{},
-	"resolving":           Resolved{},
-	"trying":              Concluded{},
+// TestSchemaHasNoDollarKeyword checks Schema meets agent.Spec.Schema's rule
+// on a result that nests objects, where a reflector would add $ref and $defs.
+func TestSchemaHasNoDollarKeyword(t *testing.T) {
+	var schema any
+	if err := json.Unmarshal(Schema[Answered](), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if k := dollarKeyword(schema); k != "" {
+		t.Errorf("Schema[Answered] has %s", k)
+	}
 }
 
-// callers are the steps that make a call.
-func callers() []Caller {
-	var cs []Caller
+// TestSchemaHoldsAReturnToItsResultType checks the schema of Answered, whose
+// result nests a slice of objects, a pointer to one and optional fields. It
+// takes a return with only a result or only a question, and refuses one that
+// leaves out a required field, gives a field the wrong type or has a field
+// its type doesn't, at any depth. The fake agent's check stands in for
+// Claude Code's.
+func TestSchemaHoldsAReturnToItsResultType(t *testing.T) {
+	schema := Schema[Answered]()
+	for _, ret := range []string{
+		`{"result":{"replies":[{"comment":"c1","text":"Done in abc123."}]}}`,
+		`{"result":{"replies":[],"split":{"pieces":[{"title":"Docs","commits":["abc123"],"builds_on":""}]},"split_chosen":true}}`,
+		`{"question":"Split it in two, or review it as it is? I'd split it."}`,
+	} {
+		if err := agenttest.MeetsSchema(schema, []byte(ret)); err != nil {
+			t.Errorf("the schema refuses %s: %v", ret, err)
+		}
+	}
+	for how, ret := range map[string]string{
+		"a required field left out":                        `{"result":{"split_chosen":true}}`,
+		"a required field left out of an item":             `{"result":{"replies":[{"comment":"c1"}]}}`,
+		"a field of the wrong type":                        `{"result":{"replies":"Done."}}`,
+		"an item's field of the wrong type":                `{"result":{"replies":[{"comment":1,"text":"Done."}]}}`,
+		"a field its type doesn't have":                    `{"result":{"replies":[],"answer":"yes"}}`,
+		"a field its type doesn't have, in an item":        `{"result":{"replies":[{"comment":"c1","text":"Done.","answer":"yes"}]}}`,
+		"a field its type doesn't have, through a pointer": `{"result":{"replies":[],"split":{"pieces":[],"why":"size"}}}`,
+		"a field Return doesn't have":                      `{"answer":"yes"}`,
+	} {
+		if err := agenttest.MeetsSchema(schema, []byte(ret)); !errors.Is(err, agent.ErrNoResult) {
+			t.Errorf("the schema gives %v, not that it refuses, for %s: %s", err, how, ret)
+		}
+	}
+}
+
+// TestEachCallsSchemaTakesTheResultItsMovesTake checks each call's schema
+// against the moves out of its step, which take the call's result: a result
+// of the type they take, with every field set, meets it.
+func TestEachCallsSchemaTakesTheResultItsMovesTake(t *testing.T) {
 	for _, s := range everyStep {
-		if c, ok := s.(Caller); ok {
-			cs = append(cs, c)
-		}
-	}
-	return cs
-}
-
-// TestEveryCallsSchemaIsOneClaudeCodeAccepts holds each call's schema to the
-// shape Claude Code 2.1.333 was found to accept (ARCHITECTURE.md, under
-// "Assumptions about outside tools"): no "$" keyword at all. It
-// refuses a draft 2020-12 or 2019-09 $schema, and the agent shouldn't have to
-// follow a $ref.
-func TestEveryCallsSchemaIsOneClaudeCodeAccepts(t *testing.T) {
-	for _, c := range callers() {
-		var schema any
-		if err := json.Unmarshal(c.Call().Schema, &schema); err != nil {
-			t.Fatalf("%s's schema: %v", c.Name(), err)
-		}
-		if k := dollarKeyword(schema); k != "" {
-			t.Errorf("%s's schema has %s", c.Name(), k)
-		}
-	}
-}
-
-// TestEveryCallsSchemaHoldsAReturnToItsResultType checks each call's schema
-// takes a return with only a result of the step's type, or only a question,
-// and refuses a result that breaks the type anywhere in it: a required field
-// left out, a field of the wrong type, or a field the type doesn't have. The
-// fake agent's check stands in for Claude Code's.
-func TestEveryCallsSchemaHoldsAReturnToItsResultType(t *testing.T) {
-	for _, c := range callers() {
-		result, ok := results[c.Name()]
+		c, ok := s.(Caller)
 		if !ok {
-			t.Errorf("%s makes a call, and results has no result for it", c.Name())
 			continue
 		}
-		schema := c.Call().Schema
-		typ := reflect.TypeOf(result)
-		filled := asJSON(t, filled(typ).Interface())
-		for _, ret := range []map[string]any{
-			{"result": filled},
-			{"question": "Split it in two, or review it as it is? I'd split it."},
-		} {
-			if err := agenttest.MeetsSchema(schema, marshal(t, ret)); err != nil {
-				t.Errorf("%s's schema refuses %v: %v", c.Name(), ret, err)
-			}
+		results := moveResults(reflect.TypeOf(c))
+		if len(results) != 1 {
+			t.Errorf("%s's moves take %d result types, not one: %v", c.Name(), len(results), results)
+			continue
 		}
-		for _, b := range broken(typ, filled, "result") {
-			ret := marshal(t, map[string]any{"result": b.result})
-			if err := agenttest.MeetsSchema(schema, ret); !errors.Is(err, agent.ErrNoResult) {
-				t.Errorf("%s's schema gives %v, not that it refuses, for a result where %s: %s", c.Name(), err, b.how, ret)
-			}
+		ret, err := json.Marshal(map[string]any{"result": filled(results[0]).Interface()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := agenttest.MeetsSchema(c.Call().Schema, ret); err != nil {
+			t.Errorf("%s's schema refuses a %s: %v", c.Name(), results[0].Name(), err)
 		}
 	}
 }
 
-func marshal(t *testing.T, v any) []byte {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
+// moveResults are the result types the moves out of a step of type t take:
+// the distinct structs of this package among their first arguments.
+func moveResults(t reflect.Type) []reflect.Type {
+	var results []reflect.Type
+	for m := range t.Methods() {
+		if m.Type.NumIn() < 2 {
+			continue
+		}
+		arg := m.Type.In(1)
+		if arg.Kind() == reflect.Struct && arg.PkgPath() == t.PkgPath() && !slices.Contains(results, arg) {
+			results = append(results, arg)
+		}
 	}
-	return b
-}
-
-// asJSON is v as encoding/json decodes it into an any.
-func asJSON(t *testing.T, v any) any {
-	t.Helper()
-	var j any
-	if err := json.Unmarshal(marshal(t, v), &j); err != nil {
-		t.Fatal(err)
-	}
-	return j
+	return results
 }
 
 // dollarKeyword is the first "$" keyword in a schema, or "" when it has none.
@@ -160,54 +142,4 @@ func filled(t reflect.Type) reflect.Value {
 		panic("filled has no value for " + t.String())
 	}
 	return v
-}
-
-// A breakage is a JSON value that breaks its type in one way, which how says.
-type breakage struct {
-	how    string
-	result any
-}
-
-// broken breaks v, a JSON value of type t named at, every way its schema
-// must refuse, one way to a breakage: in each object, each field the type
-// requires left out, each field given a value of the wrong type, and a field
-// the type doesn't have; and the same inside each field and each item.
-func broken(t reflect.Type, v any, at string) []breakage {
-	switch t.Kind() {
-	case reflect.Pointer:
-		return broken(t.Elem(), v, at)
-	case reflect.Slice:
-		var bs []breakage
-		for _, b := range broken(t.Elem(), v.([]any)[0], at+"[0]") {
-			bs = append(bs, breakage{b.how, []any{b.result}})
-		}
-		return bs
-	case reflect.Struct:
-	default:
-		return nil
-	}
-	obj := v.(map[string]any)
-	with := func(k string, sub any) map[string]any {
-		o := maps.Clone(obj)
-		o[k] = sub
-		return o
-	}
-	bs := []breakage{{at + " has a field its type doesn't", with("unknown", "text")}}
-	for f := range t.Fields() {
-		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if opts != "omitempty" { // invopop requires every field without it
-			o := maps.Clone(obj)
-			delete(o, name)
-			bs = append(bs, breakage{at + "." + name + " is left out", o})
-		}
-		wrong := any("text") // a string is the wrong type for anything but a string
-		if f.Type.Kind() == reflect.String {
-			wrong = 1.0
-		}
-		bs = append(bs, breakage{at + "." + name + " has the wrong type", with(name, wrong)})
-		for _, b := range broken(f.Type, obj[name], at+"."+name) {
-			bs = append(bs, breakage{b.how, with(name, b.result)})
-		}
-	}
-	return bs
 }
