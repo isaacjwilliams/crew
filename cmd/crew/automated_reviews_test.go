@@ -1,12 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // testReview is an automated review as crew's commands record it: when it ran,
@@ -426,4 +430,61 @@ func TestTypedReviewTextDecidesNothing(t *testing.T) {
 			t.Errorf("%s: with the typed text, crew decides\n%+v\nwant, as without it,\n%+v", c.name, got, want)
 		}
 	}
+}
+
+// A worker step's result takes the words crew records, and no others: the
+// enums in worker/results.go copy crew's lists, which package worker can't
+// import.
+func TestWorkerSchemasTakeCrewsWords(t *testing.T) {
+	// The author may give a finding any severity that goes with one of the verdicts.
+	var authorSeverities []Severity
+	for _, v := range verdicts {
+		authorSeverities = append(authorSeverities, v.severities()...)
+	}
+	for _, tt := range []struct {
+		name   string
+		schema []byte
+		want   map[string]string // a field's path → its words
+	}{
+		{"Reviewed", worker.Schema[worker.Reviewed](), map[string]string{
+			"/result/reviewers/*":         orList(reviewers),
+			"/result/failed/*":            orList(reviewers),
+			"/result/findings/*/reviewer": orList(reviewers),
+			"/result/findings/*/severity": orList(heldSeverities),
+		}},
+		{"ReviewAddressed", worker.Schema[worker.ReviewAddressed](), map[string]string{
+			"/result/outcomes/*/verdict":  orList(verdicts),
+			"/result/outcomes/*/severity": orList(authorSeverities),
+		}},
+	} {
+		var schema schemaWords
+		if err := json.Unmarshal(tt.schema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if got := schema.byPath(""); !maps.Equal(got, tt.want) {
+			t.Errorf("%s's schema takes\n%q\nwant crew's words,\n%q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// schemaWords is as much of a JSON Schema as says which words its fields take.
+type schemaWords struct {
+	Enum       []string
+	Items      *schemaWords
+	Properties map[string]schemaWords
+}
+
+// byPath is the words of each field with an enum in s, which is at path.
+func (s schemaWords) byPath(path string) map[string]string {
+	words := map[string]string{}
+	if s.Enum != nil {
+		words[path] = orList(s.Enum)
+	}
+	if s.Items != nil {
+		maps.Copy(words, s.Items.byPath(path+"/*"))
+	}
+	for name, field := range s.Properties {
+		maps.Copy(words, field.byPath(path+"/"+name))
+	}
+	return words
 }
