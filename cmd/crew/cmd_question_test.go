@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -47,5 +48,39 @@ func TestAskedOnRefusesAFinishedTaskAndASplitOnADraft(t *testing.T) {
 		if _, err := askedOn(task, c.split); err == nil || err.Error() != c.want {
 			t.Errorf("askedOn(%s, split %v) = %v, want %q", c.status, c.split, err, c.want)
 		}
+	}
+}
+
+func TestAskedLineSaysWhoWasAskedAndTheQuestionsFirstLine(t *testing.T) {
+	for _, c := range []struct {
+		q    Question
+		want string
+	}{
+		{Question{Kind: QuestionWorker, For: "user", Text: "Which tier?\n\nA: gold.\nB: silver."}, "Asked the user: Which tier? (question 1a2b3c4d)"},
+		{Question{Kind: QuestionSplit, For: "goal-lead", Text: "Split it in two?"}, "Asked the goal lead: Split it in two? (question 1a2b3c4d)"},
+		{Question{Kind: QuestionParked, For: "user", Text: "Add a table?"}, "Parked: Add a table? (question 1a2b3c4d)"},
+	} {
+		if got := (Record{ID: "1a2b3c4d", Payload: &c.q}).askedLine(); got != c.want {
+			t.Errorf("askedLine() = %q, want %q", got, c.want)
+		}
+	}
+}
+
+func TestAskLogsTheQuestion(t *testing.T) {
+	r := newRecorder(t, ledgerFormat)
+	if err := r.task.Set("status", "working"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.run(t, cmdAsk, testTask, "Which tier?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := r.task.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := " — Asked the user: Which tier?" + questionMarker(strings.TrimSpace(id))
+	if last := log[len(log)-1]; !strings.HasSuffix(last, want) {
+		t.Errorf("crew ask logged %q, want it to end %q", last, want)
 	}
 }

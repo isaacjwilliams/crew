@@ -119,6 +119,76 @@ func TestEndsWithEachKindOfError(t *testing.T) {
 	}
 }
 
+func TestGivesUpWithAReason(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.GivesUp("the branch is gone"))
+	spec, call := start(t, f)
+	err, events := finish(t, f, spec, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := agent.TurnEnded{Return: agent.Return{Err: agent.ErrNoResult, Message: "the branch is gone", Session: "a-session", Turns: 1}}
+	if len(events) != 1 || !sameReturn(events[0], ended) {
+		t.Errorf("the call wrote %+v, not just its turn's end with the reason", events)
+	}
+}
+
+// A real call takes a turn as each of its background tasks finishes, even past
+// its closed input (the live check L5 in plans/worker-state-machine.md).
+func TestReturnsAgainOnceItsBackgroundSubagentIsDone(t *testing.T) {
+	for name, closesFirst := range map[string]bool{
+		"the input closed while the subagent worked": true,
+		"the input still open":                       false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, done := agenttest.New(), make(chan struct{})
+			f.Then(agenttest.ReturnsThenAgain(`{"answer":"first"}`, `{"answer":"second"}`, done))
+			spec, call := start(t, f)
+			awaitResults(t, f, spec, `{"answer":"first"}`)
+			if closesFirst {
+				if err := call.CloseInput(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(done)
+			awaitResults(t, f, spec, `{"answer":"first"}`, `{"answer":"second"}`)
+			if err, _ := finish(t, f, spec, call); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// awaitResults waits for as many turns to end as it's given results, and
+// checks that they returned those.
+func awaitResults(t *testing.T, f *agenttest.Fake, spec agent.Spec, want ...string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		events, _, err := f.Read(spec, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := results(events)
+		if slices.Equal(got, want) {
+			return
+		}
+		if len(got) >= len(want) || time.Now().After(deadline) {
+			t.Fatalf("the call returned %q, want %q", got, want)
+		}
+	}
+}
+
+// results are the results of the turns that ended among events.
+func results(events []agent.Event) []string {
+	var rs []string
+	for _, e := range events {
+		if e, ok := e.(agent.TurnEnded); ok {
+			rs = append(rs, string(e.Return.Result))
+		}
+	}
+	return rs
+}
+
 func TestExitsWithoutEndingItsTurn(t *testing.T) {
 	f := agenttest.New()
 	f.Then(agenttest.Exits())

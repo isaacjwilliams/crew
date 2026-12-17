@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -13,8 +15,13 @@ import (
 // A step is one thing a turn does.
 type step struct {
 	kind kind
-	arg  string
-	err  error // the error an endStep ends the turn with
+	arg  string // what the step says, runs or returns; an endStep's is the agent's last words
+	err  error  // the error an endStep ends the turn with
+	// later, if not "", makes a returnStep start a background subagent, which
+	// works until done is closed. Then a turn returns later. Only an Outcome
+	// sets them.
+	later string
+	done  <-chan struct{}
 }
 
 type kind int
@@ -100,8 +107,8 @@ func MeetsSchema(schema []byte, result json.RawMessage) error {
 
 // meets says whether v meets schema. It knows the keywords the Contract's
 // schemas and the worker steps' use: type, properties, required,
-// additionalProperties (true or false), items, minimum and maximum. It passes
-// over those that only describe, and fails on any other.
+// additionalProperties (true or false), items, enum, minimum and maximum. It
+// passes over those that only describe, and fails on any other.
 func meets(schema, v any) (bool, error) {
 	keywords, ok := schema.(map[string]any)
 	if !ok {
@@ -149,6 +156,9 @@ func meets(schema, v any) (bool, error) {
 				}
 				ok = ok && itemOK
 			}
+		case "enum":
+			values, _ := want.([]any)
+			ok = slices.ContainsFunc(values, func(value any) bool { return reflect.DeepEqual(value, v) })
 		case "minimum", "maximum":
 			n, isNumber := v.(float64)
 			bound, _ := want.(float64)

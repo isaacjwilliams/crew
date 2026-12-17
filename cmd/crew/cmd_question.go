@@ -54,12 +54,7 @@ func cmdAsk(c *Crew, args []string) error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	first, _, _ := strings.Cut(text, "\n")
-	if q.Kind == QuestionParked {
-		t.Log("Parked: " + first + questionMarker(rs[0].ID))
-	} else {
-		t.Log("Asked the " + roleName(q.For) + ": " + first + questionMarker(rs[0].ID))
-	}
+	t.Log(rs[0].askedLine())
 	c.commit("ask " + t.ID())
 	fmt.Println(rs[0].ID)
 	return nil
@@ -68,27 +63,33 @@ func cmdAsk(c *Crew, args []string) error {
 // askedOn is the question crew ask opens on the task, but for its text: a lead
 // parking a draft, or the task's worker asking.
 func askedOn(t Task, split bool) (Question, error) {
-	st, inGoal := t.Status(), t.Goal() != ""
-	switch {
+	switch st := t.Status(); {
 	case st == Draft && split:
 		return Question{}, fail("%s is a draft: only a worker proposes to split its branch", t.ID())
 	case st == Draft:
 		q := Question{Kind: QuestionParked, Asker: "lead", For: "user"}
-		if inGoal {
+		if t.Goal() != "" {
 			q.Asker = "goal-lead"
 		}
 		return q, nil
 	case !st.InFlight():
 		return Question{}, fail("%s is '%s': a question is asked on a draft, to park it, or by the worker of a task in flight", t.ID(), st)
 	}
-	q := Question{Kind: QuestionWorker, Asker: "worker", For: "user"}
+	q := workersQuestion(t)
 	if split {
 		q.Kind = QuestionSplit
 	}
-	if inGoal {
+	return q, nil
+}
+
+// workersQuestion is a question from t's worker, for the goal lead of a task in
+// a goal and the user otherwise. The caller gives its text.
+func workersQuestion(t Task) Question {
+	q := Question{Kind: QuestionWorker, Asker: "worker", For: "user"}
+	if t.Goal() != "" {
 		q.For = "goal-lead"
 	}
-	return q, nil
+	return q
 }
 
 func init() {

@@ -2,17 +2,36 @@ package worker
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/invopop/jsonschema"
 )
 
 // Return is what every call gives back: its step's result, or a question that
 // stops the task until someone answers it. Exactly one is to be set. The
-// schema can't say so, so the driver that runs the steps will check it when
-// it decodes a return.
+// schema can't say so, so ParseReturn checks it.
 type Return[R any] struct {
 	Result   *R     `json:"result,omitempty"`
 	Question string `json:"question,omitempty"` // with its options and a recommendation
+}
+
+// ParseReturn reads what a call returned. A return it refuses still comes with
+// the error, read as far as it goes, so the caller can check the rest of it and
+// give every reason at once.
+func ParseReturn[R any](b []byte) (Return[R], error) {
+	var r Return[R]
+	if err := decode(b, &r); err != nil {
+		return r, fmt.Errorf("it isn't what the step asks for: %w", err)
+	}
+	switch asked := strings.TrimSpace(r.Question) != ""; {
+	case r.Result != nil && asked:
+		return r, errors.New("it holds both a result and a question")
+	case r.Result == nil && !asked:
+		return r, errors.New("it holds neither a result nor a question")
+	}
+	return r, nil
 }
 
 // Schema is the JSON Schema a call whose result is an R is held to: its
@@ -20,6 +39,8 @@ type Return[R any] struct {
 //
 // The fields of R without omitempty are required, and no object may have a
 // field its type doesn't, so a result can't leave out what crew decides from.
+// A field with an enum takes only its words: the agent is told of any other
+// within its turn.
 // It's made afresh for each call, which is cheap beside the call itself.
 func Schema[R any]() []byte {
 	r := jsonschema.Reflector{DoNotReference: true, Anonymous: true}
@@ -32,7 +53,9 @@ func Schema[R any]() []byte {
 	return b
 }
 
-// Results: one type for each step that makes a call, held to its schema.
+// Results: one type for each step that makes a call, held to its schema. The
+// words in a field's enum are those crew records there (automated_reviews.go in
+// package main, whose TestWorkerSchemasTakeCrewsWords fails when the two differ).
 type (
 	Implemented struct {
 		Head    string `json:"head"`    // the commit the worker says it pushed
@@ -79,16 +102,20 @@ type (
 		Notes     string `json:"notes"`
 	}
 	Reviewed struct { // what Reviewing returns, which crew records before any fix
-		From      string    `json:"from"` // the commits the reviewers read, in full
-		Head      string    `json:"head"`
-		Fork      string    `json:"fork"`
-		Reviewers []string  `json:"reviewers"`        // claude, and codex when it ran
-		Failed    []string  `json:"failed,omitempty"` // those that didn't report
-		Findings  []Finding `json:"findings"`         // in the order the review numbers them; none: nothing wrong
+		From string `json:"from"` // the commits the reviewers read, in full
+		Head string `json:"head"`
+		Fork string `json:"fork"`
+		// Reviewers are those that ran.
+		Reviewers []string `json:"reviewers" jsonschema:"enum=claude,enum=codex"`
+		// Failed are the reviewers that didn't report.
+		Failed   []string  `json:"failed,omitempty" jsonschema:"enum=claude,enum=codex"`
+		Findings []Finding `json:"findings"` // in the order the review numbers them; none: nothing wrong
 	}
 	Finding struct {
-		Reviewer    string `json:"reviewer"` // claude or codex: each report is recorded as it is
-		Severity    string `json:"severity"` // the severity its reviewer gave, in the rubric's words
+		// Each reviewer's report is recorded as it is, with the severity it gave.
+		Reviewer string `json:"reviewer" jsonschema:"enum=claude,enum=codex"`
+		Severity string `json:"severity" jsonschema:"enum=must fix,enum=should fix,enum=fix later,enum=nitpick"`
+
 		Title       string `json:"title"`
 		Flipped     bool   `json:"flipped,omitempty"`
 		PreExisting bool   `json:"pre_existing,omitempty"`
@@ -101,9 +128,11 @@ type (
 		Diagnosis string    `json:"diagnosis,omitempty"` // when the pass ends out of budget
 	}
 	Outcome struct {
-		Finding     int    `json:"finding"`      // its number in the review, from 1
-		Verdict     string `json:"verdict"`      // agree, disagree or uncertain
-		Severity    string `json:"severity"`     // the severity the author holds it at, once it has judged it
+		Finding int    `json:"finding"` // its number in the review, from 1
+		Verdict string `json:"verdict" jsonschema:"enum=agree,enum=disagree,enum=uncertain"`
+		// Severity is what the author holds the finding at, once it has judged it.
+		Severity string `json:"severity" jsonschema:"enum=must fix,enum=should fix,enum=fix later,enum=nitpick,enum=disputed,enum=uncertain"`
+
 		Flipped     bool   `json:"flipped"`      // whether the author keeps its flipped label; every label is required, so none is dropped by being left out
 		PreExisting bool   `json:"pre_existing"` // whether the author keeps its pre-existing label
 		Repeat      bool   `json:"repeat"`       // whether the author keeps its mark as a repeat of an earlier finding

@@ -58,6 +58,8 @@ func (c *CallEnded) check() error {
 		return fmt.Errorf("'%s' isn't how a call ends: give one of %s", c.Outcome, orList(callOutcomes))
 	case c.Outcome == callRefused && c.Why == "":
 		return errors.New("a call_ended record of a refused return needs why")
+	case c.Outcome == callFailed && c.Why == "":
+		return errors.New("a call_ended record of a failed call needs why")
 	case (c.Outcome == callReturned) != (c.Result != nil):
 		return errors.New("a call_ended record holds a result when its call returned, and only then")
 	case c.Outcome != callUsageLimited && !c.Until.IsZero():
