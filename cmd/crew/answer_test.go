@@ -89,7 +89,9 @@ func (w *warning) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, err
 }
 
 func (w *warning) Write(b []byte) (int, error) {
-	defer close(w.heard)
+	if w.stderr.Len() == 0 {
+		defer close(w.heard)
+	}
 	return w.stderr.Write(b)
 }
 
