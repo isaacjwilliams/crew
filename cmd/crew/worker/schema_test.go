@@ -13,6 +13,8 @@ import (
 )
 
 // results are the result type of each step that makes a call, by its name.
+// They restate what each Call() passes to Schema, so the tests check the
+// schema each call carries against the type the step should return.
 var results = map[string]any{
 	"implementing":        Implemented{},
 	"exhaling":            Exhaled{},
@@ -46,7 +48,8 @@ func callers() []Caller {
 }
 
 // TestEveryCallsSchemaIsOneClaudeCodeAccepts holds each call's schema to the
-// shape Claude Code 2.1.333 was found to accept: no "$" keyword at all. It
+// shape Claude Code 2.1.333 was found to accept (ARCHITECTURE.md, under
+// "Assumptions about outside tools"): no "$" keyword at all. It
 // refuses a draft 2020-12 or 2019-09 $schema, and the agent shouldn't have to
 // follow a $ref.
 func TestEveryCallsSchemaIsOneClaudeCodeAccepts(t *testing.T) {
@@ -192,12 +195,12 @@ func broken(t reflect.Type, v any, at string) []breakage {
 	bs := []breakage{{at + " has a field its type doesn't", with("unknown", "text")}}
 	for f := range t.Fields() {
 		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if opts != "omitempty" {
+		if opts != "omitempty" { // invopop requires every field without it
 			o := maps.Clone(obj)
 			delete(o, name)
 			bs = append(bs, breakage{at + "." + name + " is left out", o})
 		}
-		wrong := any("text")
+		wrong := any("text") // a string is the wrong type for anything but a string
 		if f.Type.Kind() == reflect.String {
 			wrong = 1.0
 		}

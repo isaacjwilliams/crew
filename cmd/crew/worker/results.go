@@ -7,8 +7,9 @@ import (
 )
 
 // Return is what every call gives back: its step's result, or a question that
-// stops the task until someone answers it. Exactly one is set. Its schema
-// can't say so, so the driver checks it when it decodes the return.
+// stops the task until someone answers it. Exactly one is to be set. The
+// schema can't say so, so the driver that runs the steps will check it when
+// it decodes a return.
 type Return[R any] struct {
 	Result   *R     `json:"result,omitempty"`
 	Question string `json:"question,omitempty"` // with its options and a recommendation
@@ -21,6 +22,7 @@ type Return[R any] struct {
 //
 // The fields of R without omitempty are required, and no object may have a
 // field its type doesn't, so a result can't leave out what crew decides from.
+// It's made afresh for each call, which is cheap beside the call itself.
 func Schema[R any]() []byte {
 	r := jsonschema.Reflector{DoNotReference: true, ExpandedStruct: true, Anonymous: true}
 	s := r.Reflect(new(Return[R]))

@@ -76,7 +76,8 @@ func parse(text string) ([]step, error) {
 
 // MeetsSchema is nil when result meets schema, agent.ErrNoResult when it
 // doesn't, and an agent.Failed when the schema asks for what the fake can't
-// check. The fake agent holds each turn's result to its call's schema with it.
+// check. It's the fake's check of each turn's result, exported so other
+// packages' tests can check a schema the same way.
 func MeetsSchema(schema []byte, result json.RawMessage) error {
 	var s, v any
 	if result == nil || json.Unmarshal(result, &v) != nil {
@@ -100,8 +101,8 @@ func MeetsSchema(schema []byte, result json.RawMessage) error {
 
 // meets says whether v meets schema. It knows the keywords the Contract's
 // schemas and the worker steps' use: type, properties, required,
-// additionalProperties (true or false), items, minimum and maximum. It passes over those that only describe, and
-// fails on any other.
+// additionalProperties (true or false), items, minimum and maximum. It passes
+// over those that only describe, and fails on any other.
 func meets(schema, v any) (bool, error) {
 	keywords, ok := schema.(map[string]any)
 	if !ok {
