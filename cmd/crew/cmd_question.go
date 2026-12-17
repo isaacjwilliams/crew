@@ -54,12 +54,7 @@ func cmdAsk(c *Crew, args []string) error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	first, _, _ := strings.Cut(text, "\n")
-	if q.Kind == QuestionParked {
-		t.Log("Parked: " + first + questionMarker(rs[0].ID))
-	} else {
-		t.Log("Asked the " + roleName(q.For) + ": " + first + questionMarker(rs[0].ID))
-	}
+	t.Log(rs[0].askedLine())
 	c.commit("ask " + t.ID())
 	fmt.Println(rs[0].ID)
 	return nil
@@ -81,14 +76,32 @@ func askedOn(t Task, split bool) (Question, error) {
 	case !st.InFlight():
 		return Question{}, fail("%s is '%s': a question is asked on a draft, to park it, or by the worker of a task in flight", t.ID(), st)
 	}
-	q := Question{Kind: QuestionWorker, Asker: "worker", For: "user"}
+	q := workersQuestion(t)
 	if split {
 		q.Kind = QuestionSplit
 	}
-	if inGoal {
+	return q, nil
+}
+
+// workersQuestion is a question from t's worker, for the goal lead of a task in
+// a goal and the user otherwise. The caller gives its text.
+func workersQuestion(t Task) Question {
+	q := Question{Kind: QuestionWorker, Asker: "worker", For: "user"}
+	if t.Goal() != "" {
 		q.For = "goal-lead"
 	}
-	return q, nil
+	return q
+}
+
+// askedLine is a question's line in the Log: who it was asked, and its first
+// line.
+func (r Record) askedLine() string {
+	q := r.Question()
+	first, _, _ := strings.Cut(q.Text, "\n")
+	if q.Kind == QuestionParked {
+		return "Parked: " + first + questionMarker(r.ID)
+	}
+	return "Asked the " + roleName(q.For) + ": " + first + questionMarker(r.ID)
 }
 
 func init() {
