@@ -102,7 +102,7 @@ type Spec struct {
 	// it works: crew's home, say.
 	Dirs []string
 	// BackgroundWait is how long the call waits, idle, for background work
-	// once a turn has ended.
+	// once a turn has ended: with none, it waits as long as the work takes.
 	BackgroundWait time.Duration
 	// Output is the file the call writes what it does to, as it does it, in the
 	// agent's own format. Only Read decodes it.

@@ -17,19 +17,22 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-func TestEnvDropsCLAUDECODEAndSetsTheBackgroundWait(t *testing.T) {
+// A call may give one command up to 4 hours, whatever it waits for after a
+// turn.
+func TestEnvDropsCLAUDECODEAndSetsTheCallsLimits(t *testing.T) {
 	base := []string{"HOME=/h", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli"}
 	got := env(base, agent.Spec{BackgroundWait: 90 * time.Second})
-	want := []string{"HOME=/h", "CLAUDE_CODE_ENTRYPOINT=cli", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=90000"}
+	want := []string{"HOME=/h", "CLAUDE_CODE_ENTRYPOINT=cli", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=90000", "BASH_MAX_TIMEOUT_MS=14400000"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
-// With no background wait, Claude Code's own ceiling holds: 0 would have it wait forever.
-func TestEnvLeavesTheCeilingAloneWithNoBackgroundWait(t *testing.T) {
-	if got := env([]string{"HOME=/h"}, agent.Spec{}); !slices.Equal(got, []string{"HOME=/h"}) {
-		t.Errorf("got %q", got)
+// At a ceiling of 0, Claude Code waits for background work as long as it takes.
+func TestEnvWaitsForBackgroundWorkWithoutLimitWhenTheSpecHasNoWait(t *testing.T) {
+	want := []string{"HOME=/h", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0", "BASH_MAX_TIMEOUT_MS=14400000"}
+	if got := env([]string{"HOME=/h"}, agent.Spec{}); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
