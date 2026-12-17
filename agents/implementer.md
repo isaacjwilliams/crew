@@ -189,7 +189,7 @@ You come here at one of two moments: the size check in first-run step 4, when th
 
 1. **Say what got in the way**, in a few lines. At the size check: the branch's size and the areas its diff spans. At the end of a pass, from the `## Automated reviews` record: your diagnosis (step 3 of "Workflow: automated review"), the repeats and flips (`Earlier:` lines and `flipped:` severities), and how the branch grew from review to review (the commits and lines in each `Range:`).
 2. **Propose the pieces**: a sequence of smaller tasks that together replace this branch. For each, give:
-   - a title, and what it covers;
+   - a title, and what a person gets from it, described as the task's Goal would, not by what the code changes;
    - the commits (short SHAs) and paths it carries over from this branch, and what's still to write: this branch stays on origin, so a piece starts from the code already written rather than rebuilding it;
    - the piece it builds on, if any;
    - why it should come back clean on its own: it has one concern, and it's under `MAX_PR_LINES`.
