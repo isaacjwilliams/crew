@@ -27,7 +27,8 @@ import (
 
 // A Check is one promise every implementation keeps.
 type Check struct {
-	Name string // what it promises, as crew doctor prints it
+	Obligation string // the obligation it checks, as contract/agent/README.md tags it: "A1"
+	Name       string // what it promises, as crew doctor prints it
 	// Run checks the promise in dir, a scratch directory of its own. Each agent
 	// newAgent makes shares nothing in memory with the others, as two crew
 	// processes would.
@@ -38,20 +39,20 @@ type Check struct {
 // directory that holds the commands its prompts run, hold and leave: check, at
 // the end of this file, writes them.
 var Contract = []Check{
-	check("a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far", checkResult),
-	check("a call that can't meet its schema returns no result", checkNoResult),
-	check("a call with no schema returns its answer as its message, with no result and no error", checkNoSchema),
-	check("a resumed call carries on its session", checkResume),
-	check("a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
-	check("a message sent into a running call is taken in", checkTaken),
-	check("an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt),
-	check("a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
-	check("a call exits only once its background work is done", checkBackground),
-	check("ending a call's group leaves nothing it started running", checkGroup),
-	check("reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
-	check("a call's events can be read before its turn ends", checkBeforeTurnEnds),
-	check("a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
-	check("a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else", checkCannotResume),
+	check("A1", "a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far", checkResult),
+	check("A2", "a call that can't meet its schema returns no result", checkNoResult),
+	check("A3", "a resumed call carries on its session", checkResume),
+	check("A4", "a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
+	check("A5", "a message sent into a running call is taken in", checkTaken),
+	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt),
+	check("A7", "a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
+	check("A8", "a call exits only once its background work is done", checkBackground),
+	check("A9", "ending a call's group leaves nothing it started running", checkGroup),
+	check("A10", "reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
+	check("A11", "a call's events can be read before its turn ends", checkBeforeTurnEnds),
+	check("A12", "a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
+	check("A13", "a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else", checkCannotResume),
+	check("A14", "a call with no schema returns its answer as its message, with no result and no error", checkNoSchema),
 }
 
 // Contract: agent/A1
@@ -700,8 +701,8 @@ const (
 //     returns at once. A9 checks that ending the group ends it all the same.
 //     It runs perl, since sh has no way to start a session that works on
 //     Linux and a Mac.
-func check(name string, run func(ctx context.Context, newAgent func() Agent, dir string) error) Check {
-	return Check{Name: name, Run: func(ctx context.Context, newAgent func() Agent, dir string) error {
+func check(obligation, name string, run func(ctx context.Context, newAgent func() Agent, dir string) error) Check {
+	return Check{Obligation: obligation, Name: name, Run: func(ctx context.Context, newAgent func() Agent, dir string) error {
 		scripts := map[string]string{
 			"hold": `[ -z "$2" ] || echo $$ > "$2"; exec sleep "$1"`,
 			"leave": `exec perl -MPOSIX -e 'exit if fork; POSIX::setsid(); chdir "/" or die; ` +

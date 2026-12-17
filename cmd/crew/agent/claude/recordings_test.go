@@ -2,6 +2,7 @@ package claude_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // A recording is one recorded call, as record wrote it: what crew sent it,
@@ -33,7 +35,8 @@ type sent struct {
 }
 
 // readRecordings reads the recording in dir: each call's files, from 1.json
-// on, as record wrote them. It's none when dir holds no 1.json.
+// on, as record wrote them. It's none when dir holds no 1.json. It names each
+// call's output, and reads none: a call that has lost its output is an error.
 func readRecordings(dir string) ([]recording, error) {
 	var rs []recording
 	for n := 1; ; n++ {
@@ -52,7 +55,23 @@ func readRecordings(dir string) ([]recording, error) {
 		if r.stdin, err = os.ReadFile(base + ".stdin"); err != nil {
 			return nil, err
 		}
+		if _, err := os.Stat(r.output); err != nil {
+			return nil, err
+		}
 		rs = append(rs, r)
+	}
+}
+
+func TestARecordingThatHasLostACallsOutputCantBeRead(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{"1.json": "{}", "1.stdin": ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "stat " + filepath.Join(dir, "1.output") + ": no such file or directory"
+	if rs, err := readRecordings(dir); err == nil || err.Error() != want {
+		t.Errorf("got %v and the error %v, want the error %q", rs, err, want)
 	}
 }
 
@@ -449,6 +468,43 @@ func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
 	})
 }
 
+// Claude Code takes a worker step's schema, which writes the objects in an
+// array out in place, and holds a return to it inside each item: an item's
+// field of the wrong type is refused, and the turn returns once it's right.
+func TestAWorkerSchemaIsHeldInsideEachItem(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/worker-schema", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + `Return a result with two evidence items, for criteria 1 and 2. Each has the commit "abc123", held and ran true, and shows "ok". ` +
+			`The first time you return it, give the second item's criterion as the string "2", to see whether it's refused. ` +
+			`Once it's refused, return it again with the criterion as the number 2.`,
+		schema: string(worker.Schema[worker.Gathered]()),
+	}}})[0]
+	// Its first try gave the second item's criterion as a string: the tool's
+	// end is failed, with the schema's complaint, which names the item.
+	t.Run("refuses an item's field of the wrong type", func(t *testing.T) {
+		want := agent.ToolDone{ID: "toolu_011iaoyGXdnNX7riFMioSnLU", Output: "Output does not match required schema: /result/evidence/1/criterion: must be integer", Failed: true}
+		for _, e := range r.events(t) {
+			if done, ok := e.(agent.ToolDone); ok && done.ID == want.ID {
+				if done != want {
+					t.Errorf("got %+v, want %+v", done, want)
+				}
+				return
+			}
+		}
+		t.Errorf("no end of the tool call %s", want.ID)
+	})
+	t.Run("returns the result once each item is right", func(t *testing.T) {
+		item := func(n int) worker.Evidence {
+			return worker.Evidence{Criterion: n, Commit: "abc123", Held: true, Ran: true, Shows: "ok"}
+		}
+		want := worker.Return[worker.Gathered]{Result: &worker.Gathered{Evidence: []worker.Evidence{item(1), item(2)}}}
+		var got worker.Return[worker.Gathered]
+		ret := r.last(t)
+		if err := json.Unmarshal(ret.Result, &got); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("got %+v (%s), want %+v", ret, ret.Result, want)
+		}
+	})
+}
+
 // summarizer is the options crew gives the live view's summary of a
 // background command: Haiku, with no tools and nothing of the user's.
 var summarizer = claude.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}
@@ -626,6 +682,11 @@ func assertSession(t *testing.T, r recording, session string) claude.Line {
 		t.Errorf("the init line names the session %q and the result %q, not %s", init.SessionID, result.SessionID, session)
 	}
 	return *result
+}
+
+// sessionOf is the session a call's command line starts or resumes.
+func sessionOf(args []string) string {
+	return cmp.Or(flagValue(args, "--session-id"), flagValue(args, "--resume"))
 }
 
 // flagValue is the value that follows flag in args, or "".

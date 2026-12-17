@@ -36,12 +36,8 @@ type call struct {
 }
 
 // record runs rc's calls in a scratch directory, with run in claude's place,
-// and writes them to rc.dir, in place of what it held: for each call, the
-// command line (n.json), what crew wrote to stdin (n.stdin) and the call's
-// output file (n.output), with Claude Code's stderr in it as crew gets it,
-// less what tells of the account (public). It writes nothing unless every
-// call ran to the end of its turn and nothing it would write names this
-// machine's home directory.
+// and writes them to rc.dir (writeRecording). It writes nothing unless every
+// call ran to the end of its turn.
 func (rc recordedCase) record(run claude.Runner) error {
 	scratch, err := os.MkdirTemp("", "crew-record-")
 	if err != nil {
@@ -55,6 +51,15 @@ func (rc recordedCase) record(run claude.Runner) error {
 	if err != nil {
 		return err
 	}
+	return writeRecording(rc.dir, calls)
+}
+
+// writeRecording writes calls to dir, in place of what it held: for each
+// call, the command line (n.json), what crew wrote to stdin (n.stdin) and the
+// call's output file (n.output), with Claude Code's stderr in it as crew gets
+// it, less what tells of the account or the machine (public). It writes
+// nothing if anything it would write names this machine's home directory.
+func writeRecording(dir string, calls []recording) error {
 	var files []file
 	for i, c := range calls {
 		recorded, err := json.MarshalIndent(c.call, "", "  ")
@@ -80,7 +85,7 @@ func (rc recordedCase) record(run claude.Runner) error {
 			return fmt.Errorf("%s names the home directory, %s", f.name, home)
 		}
 	}
-	return write(rc.dir, files)
+	return write(dir, files)
 }
 
 // prepare makes the scratch directory a case runs in: a work directory that
@@ -147,10 +152,7 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 		if err := steer(claude.New(config), spec, steps, rc.calls[i].refused, end); err != nil {
 			return fmt.Errorf("call %d: %w", i+1, err)
 		}
-		calls[i] = recording{
-			sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: c.exit}, stdin: c.stdin.Bytes()},
-			output: spec.Output,
-		}
+		calls[i] = c.recording(session, scratch)
 		return nil
 	}
 	for i := range calls {
@@ -318,16 +320,27 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, end fun
 }
 
 // capture is a runner that starts claude with run, and keeps its command
-// line, what's written to its stdin and its exit status.
+// line, where its output goes, what's written to its stdin and its exit
+// status.
 type capture struct {
-	run   claude.Runner
-	args  []string
-	stdin bytes.Buffer
-	exit  int
+	run    claude.Runner
+	args   []string
+	output string
+	stdin  bytes.Buffer
+	exit   int
+}
+
+// recording is what the call captured, as a recording of a call in session
+// that made what it made under scratch.
+func (c *capture) recording(session, scratch string) recording {
+	return recording{
+		sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: c.exit}, stdin: c.stdin.Bytes()},
+		output: c.output,
+	}
 }
 
 func (c *capture) start(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-	c.args = proc.Unwrap(cmd.Args)
+	c.args, c.output = proc.Unwrap(cmd.Args), outputOf(cmd)
 	stdin, wait, err := c.run(cmd, g)
 	if err != nil {
 		return nil, nil, err
@@ -341,6 +354,9 @@ func (c *capture) start(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() err
 		return err
 	}, nil
 }
+
+// outputOf is the path of the output file Start gave cmd.
+func outputOf(cmd *exec.Cmd) string { return cmd.Stdout.(*os.File).Name() }
 
 // tee writes to the call's stdin, and keeps what it wrote.
 type tee struct {

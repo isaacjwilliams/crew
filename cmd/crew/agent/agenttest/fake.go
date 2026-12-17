@@ -403,7 +403,7 @@ func (c *call) running() []string {
 func (c *call) endTurn() {
 	ret := agent.Return{Session: c.spec.Session, Err: c.turn.err, Message: c.turn.said}
 	if ret.Err == nil && len(c.spec.Schema) > 0 {
-		if ret.Err = meetsSchema(c.spec.Schema, c.turn.result); ret.Err == nil {
+		if ret.Err = MeetsSchema(c.spec.Schema, c.turn.result); ret.Err == nil {
 			// agent.Return lets an agent leave Message empty here, so no test may count on it.
 			ret.Result, ret.Message = c.turn.result, ""
 		}

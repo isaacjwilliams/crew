@@ -41,11 +41,16 @@ func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 	stdin := closer{make(chan struct{})}
 	return stdin, func() error {
 		<-stdin.closed
-		if r.exit != 0 {
-			return claude.ExitStatus(r.exit)
-		}
-		return nil
+		return exitOf(r.exit)
 	}, nil
+}
+
+// exitOf is what Wait gets from a claude that exited with code.
+func exitOf(code int) error {
+	if code != 0 {
+		return claude.ExitStatus(code)
+	}
+	return nil
 }
 
 // closer is a replayer's stdin: it takes what crew writes, and tells when crew
@@ -84,6 +89,13 @@ func (rc recordedCase) stale(t *testing.T) string {
 	if err != nil {
 		return fmt.Sprintf("is out of date: replaying it, %v", err)
 	}
+	return outOfDate(recorded, now)
+}
+
+// outOfDate says how what crew sent a call this run (now) differs from what
+// its recording holds, for the first call that differs: "" when none does.
+// now holds a call for each of recorded's, in the same order.
+func outOfDate(recorded, now []recording) string {
 	for i := range recorded {
 		if d := differs(recorded[i].sent, now[i].sent); d != "" {
 			return fmt.Sprintf("is out of date: crew sends call %d a different %s", i+1, d)
@@ -94,7 +106,15 @@ func (rc recordedCase) stale(t *testing.T) string {
 
 // ids are what differs on every run in a stdin line: a message's uuid and an
 // interrupt's request_id.
-var ids = regexp.MustCompile(`"(uuid|request_id)":"[0-9a-f-]{36}"`)
+var ids = regexp.MustCompile(`"(uuid|request_id)":"([0-9a-f-]{36})"`)
+
+// idOf is the id a stdin line carries, or nil when it has none.
+func idOf(line []byte) []byte {
+	if m := ids.FindSubmatch(line); m != nil {
+		return m[2]
+	}
+	return nil
+}
 
 // differs says how what crew sent a call differs from what it sent the
 // recorded one, setting aside only what differs on every run: the session ID,

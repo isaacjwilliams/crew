@@ -1,0 +1,150 @@
+package worker
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+)
+
+// TestSchemaHasNoDollarKeyword checks Schema meets agent.Spec.Schema's rule
+// on a result that nests objects, where a reflector would add $ref and $defs.
+func TestSchemaHasNoDollarKeyword(t *testing.T) {
+	var schema any
+	if err := json.Unmarshal(Schema[Answered](), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if k := dollarKeyword(schema); k != "" {
+		t.Errorf("Schema[Answered] has %s", k)
+	}
+}
+
+// TestSchemaHoldsAReturnToItsResultType checks the schema of Answered, whose
+// result nests a slice of objects, a pointer to one and optional fields. It
+// takes a return with only a result or only a question, and refuses one that
+// leaves out a required field, gives a field the wrong type or has a field
+// its type doesn't, at any depth. The fake agent's check stands in for
+// Claude Code's.
+func TestSchemaHoldsAReturnToItsResultType(t *testing.T) {
+	schema := Schema[Answered]()
+	for _, ret := range []string{
+		`{"result":{"replies":[{"comment":"c1","text":"Done in abc123."}]}}`,
+		`{"result":{"replies":[],"split":{"pieces":[{"title":"Docs","commits":["abc123"],"builds_on":""}]},"split_chosen":true}}`,
+		`{"question":"Split it in two, or review it as it is? I'd split it."}`,
+	} {
+		if err := agenttest.MeetsSchema(schema, []byte(ret)); err != nil {
+			t.Errorf("the schema refuses %s: %v", ret, err)
+		}
+	}
+	for how, ret := range map[string]string{
+		"a required field left out":                        `{"result":{"split_chosen":true}}`,
+		"a required field left out of an item":             `{"result":{"replies":[{"comment":"c1"}]}}`,
+		"a field of the wrong type":                        `{"result":{"replies":"Done."}}`,
+		"an item's field of the wrong type":                `{"result":{"replies":[{"comment":1,"text":"Done."}]}}`,
+		"a field its type doesn't have":                    `{"result":{"replies":[],"answer":"yes"}}`,
+		"a field its type doesn't have, in an item":        `{"result":{"replies":[{"comment":"c1","text":"Done.","answer":"yes"}]}}`,
+		"a field its type doesn't have, through a pointer": `{"result":{"replies":[],"split":{"pieces":[],"why":"size"}}}`,
+		"a field Return doesn't have":                      `{"answer":"yes"}`,
+	} {
+		if err := agenttest.MeetsSchema(schema, []byte(ret)); !errors.Is(err, agent.ErrNoResult) {
+			t.Errorf("the schema gives %v, not that it refuses, for %s: %s", err, how, ret)
+		}
+	}
+}
+
+// TestEachCallsSchemaTakesTheResultItsMovesTake checks each call's schema
+// against the moves out of its step, which take the call's result: a result
+// of the type they take, with every field set, meets it, and one with none of
+// that type's fields doesn't, as it would were the call given no schema.
+func TestEachCallsSchemaTakesTheResultItsMovesTake(t *testing.T) {
+	for _, s := range everyStep {
+		c, ok := s.(Caller)
+		if !ok {
+			continue
+		}
+		results := moveResults(reflect.TypeOf(c))
+		if len(results) != 1 {
+			t.Errorf("%s's moves take %d result types, not one: %v", c.Name(), len(results), results)
+			continue
+		}
+		ret, err := json.Marshal(map[string]any{"result": filled(results[0]).Interface()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := agenttest.MeetsSchema(c.Call().Schema, ret); err != nil {
+			t.Errorf("%s's schema refuses a %s: %v", c.Name(), results[0].Name(), err)
+		}
+		other := []byte(`{"result":{"answer":"yes"}}`)
+		if err := agenttest.MeetsSchema(c.Call().Schema, other); !errors.Is(err, agent.ErrNoResult) {
+			t.Errorf("%s's schema gives %v, not that it refuses, for %s", c.Name(), err, other)
+		}
+	}
+}
+
+// moveResults are the result types the moves out of a step of type t take:
+// the distinct structs of this package among their first arguments.
+func moveResults(t reflect.Type) []reflect.Type {
+	var results []reflect.Type
+	for m := range t.Methods() {
+		if m.Type.NumIn() < 2 {
+			continue
+		}
+		arg := m.Type.In(1)
+		if arg.Kind() == reflect.Struct && arg.PkgPath() == t.PkgPath() && !slices.Contains(results, arg) {
+			results = append(results, arg)
+		}
+	}
+	return results
+}
+
+// dollarKeyword is the first "$" keyword in a schema, or "" when it has none.
+func dollarKeyword(v any) string {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, sub := range v {
+			if strings.HasPrefix(k, "$") {
+				return k
+			}
+			if k := dollarKeyword(sub); k != "" {
+				return k
+			}
+		}
+	case []any:
+		for _, sub := range v {
+			if k := dollarKeyword(sub); k != "" {
+				return k
+			}
+		}
+	}
+	return ""
+}
+
+// filled is a value of type t with every field set, and one item in every
+// slice, as an agent's result has.
+func filled(t reflect.Type) reflect.Value {
+	v := reflect.New(t).Elem()
+	switch t.Kind() {
+	case reflect.Struct:
+		for i := range t.NumField() {
+			v.Field(i).Set(filled(t.Field(i).Type))
+		}
+	case reflect.Slice:
+		v.Set(reflect.Append(v, filled(t.Elem())))
+	case reflect.Pointer:
+		v.Set(filled(t.Elem()).Addr())
+	case reflect.String:
+		v.SetString("text")
+	case reflect.Int:
+		v.SetInt(1)
+	case reflect.Bool:
+		v.SetBool(true)
+	default:
+		panic("filled has no value for " + t.String())
+	}
+	return v
+}

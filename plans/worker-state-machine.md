@@ -466,7 +466,7 @@ type Return struct {
 	Session string
 	Turns   int
 	Usage   Usage
-	Err     error // nil, ErrInterrupted, ErrNoResult, a UsageLimit or a Failed
+	Err     error // nil, ErrInterrupted, ErrNoResult, ErrCannotResume, a UsageLimit or a Failed
 }
 
 // Usage is tokens, and what the agent says they cost, kept apart by the model
@@ -490,6 +490,8 @@ type Spend struct {
 var (
 	ErrInterrupted = errors.New("the turn was interrupted")
 	ErrNoResult    = errors.New("the turn ended without a result that meets the schema")
+	// ErrCannotResume: resuming the session again won't help, so start a fresh one.
+	ErrCannotResume = errors.New("the agent can't resume that session")
 )
 
 // UsageLimit: the account behind the agent reached a limit. No call can
@@ -508,7 +510,7 @@ func (f Failed) Error() string { return f.Why }
 - **Sending a message** is `Call.Send`; a `Taken` event says it arrived. **Interrupting** is `Call.Interrupt`; the turn ends with `ErrInterrupted` in its return.
 - **Ending** is `Call.CloseInput`, which lets the call finish its work and exit. Ending it at once, with everything it started, is crew's, through `Spec.Group`: the implementation's one obligation there is to run every process inside the group, so `Group.End` reaches them all.
 - **Events** come from `Read`, never from the call: the driver, a driver taking over from a dead one and `crew attach` all follow the run file with it. The run file stays in the agent's own format, so it's kept whole for a person to read.
-- **The return** is a `TurnEnded`'s `Return`: the result as JSON, the session, the turns, the usage with its cost in dollars, and an error of one of four kinds. A call that exits with no `TurnEnded` is crew's `cut_short`, whatever the agent.
+- **The return** is a `TurnEnded`'s `Return`: the result as JSON, the session, the turns, the usage with its cost in dollars, and an error of one of five kinds. A call that exits with no `TurnEnded` is crew's `cut_short`, whatever the agent.
 
 The records hold only crew's words: `called` holds the role, model and effort crew asked for, the session, and the call's ID, which names the run file and the group; `call_ended` holds the outcome, an `agent.Usage` and the result. None holds a line of Claude Code's output. There's no field naming the implementation until there's a second one.
 
@@ -520,7 +522,7 @@ The records hold only crew's words: `called` holds the role, model and effort cr
 | the run file's format (stream-json lines) | `claude.Read`, its only reader | `crew attach` and the driver read events; the `called` record names the file and never reads it |
 | `coldResume`'s cache rule (idle past an hour, with 100k tokens of context) | `claude.Cold` | `sessionFor` passes the idle time from `call_ended`'s time and the context from its `Usage.Context`, so it no longer reads a transcript |
 | the session fingerprint (`fingerprint`, of the launch flags and the agent file) | `claude.Fingerprint` | the `called` record keeps it as a string crew only compares |
-| the result line's fields, `is_error` and `subtype`, which result lines are empty, and what a usage limit looks like (L10) | `claude.Read`, into `Return` and the four error kinds | `call_ended`'s outcome is crew's word for the error's kind |
+| the result line's fields, `is_error` and `subtype`, which result lines are empty, and what a usage limit looks like (L10) | `claude.Read`, into `Return` and the five error kinds | `call_ended`'s outcome is crew's word for the error's kind |
 | the prices: `apiRates` and the cache-write multipliers | package `claude`, which fills each model's `Dollars` from its `modelUsage` `costUSD`, Claude Code's own figure at list price; `crew costs` reads the table from there for the sessions it still prices from transcripts | costs per step add `Dollars` from `call_ended` |
 | the settings, the MCP config, the permission mode and the lean settings (`lean.go`) | `claude.Config`, built once in `c.agent()` | `Spec` has no field for them |
 | agent profiles: `--agent implementer`, `--agent casual-observer`, and the files under `agents/` | `claude.Start` maps `agent.Role` to the profile's name, and passes no `--agent` for no role | steps name a role, or none (`JudgingResolution`), whose instructions are all in its prompt: a role loads its profile whole, so a step picks one for its instructions; the profiles stay Claude Code files, which `crew install` installs. Claude-only for now |
@@ -1182,7 +1184,7 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | a task moved here | `movedHere` → `followup --fresh` with a note | not a move: `sessionFor`, by the host ([How a call runs](#how-a-call-runs)) |
 | a fresh session for a changed model, effort or settings | `relaunch`'s `changedSince` | not a move: `sessionFor`, by the model, effort or fingerprint |
 | a fresh session after a cold resume | `coldResume` | not a move: `sessionFor`, through `Agent.Cold` |
-| a resume that fails, started again fresh; a resume that started a copy | `relaunch` (sessions.go) | not a move: a same-session call that can't resume runs fresh with the picking-up prompt, and its `called` record says so. A copy shouldn't happen with `-p --resume` (L3) |
+| a resume that fails, started again fresh; a resume that started a copy | `relaunch` (sessions.go) | not a move: the refused resume's `call_ended` says `cannot_resume`, and the step's next call runs fresh with the picking-up prompt, as its `called` record says. A copy shouldn't happen with `-p --resume` (L3) |
 | a fresh session after a restack session | `followup`'s `afterRestack` | goes: `ResolvingRestack` runs in a side session, so the next worker call resumes the worker's own |
 | a restack | `crew restack` → `startRestack` → `relaunch`, fresh, Sonnet | `WithUser.ParentMoved`, crew's; a session only for `Restacking.Conflicted`, a side one |
 | a retarget | the same, with the retarget in the note | `WithUser.BaseChanged`, crew's alone |
@@ -1287,7 +1289,7 @@ Three record kinds, written only by crew, in the task's records file like the ot
 // the records the move's own work wrote. Its time is "since when".
 type Stepped struct {
 	Step  string `json:"step"`            // the Step's Name()
-	Move  string `json:"move"`            // the method that made it: "Implemented"
+	Move  string `json:"move"`            // the method that made it ("Implemented"), or "dispatch" for the first
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
 	Why   string `json:"why,omitempty"`   // a refusal's reason, for the step it sends back to
@@ -1298,15 +1300,14 @@ type Stepped struct {
 }
 
 // Called: crew is about to start a call. Written and committed before the
-// process starts.
+// process starts. The record's own ID is the call's, and the run file's name.
 type Called struct {
-	Call        string `json:"call"` // its ID; also the run file's name
-	Step        string `json:"step"` // the stepped record's ID
-	Role        string `json:"role"` // agent.Role
+	Step        string `json:"step"`           // the stepped record's ID
+	Role        string `json:"role,omitempty"` // agent.Role; none when the prompt carries all the instructions
 	Session     string `json:"session"`
 	Fresh       bool   `json:"fresh"`
-	Worker      bool   `json:"worker"` // the task's worker session, which later calls resume
-	Model       string `json:"model"`
+	Worker      bool   `json:"worker"`          // the task's worker session, which later calls resume
+	Model       string `json:"model,omitempty"` // none for the agent's default
 	Effort      string `json:"effort,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Host        string `json:"host"`
@@ -1314,9 +1315,10 @@ type Called struct {
 
 // CallEnded: how a call ended, and what it cost.
 type CallEnded struct {
-	Call    string          `json:"call"`
-	Outcome string          `json:"outcome"` // returned, refused, cut_short, failed, timed_out, stopped
+	Call    string          `json:"call"`    // the called record's ID
+	Outcome string          `json:"outcome"` // returned, refused, cut_short, usage_limited, cannot_resume, failed, timed_out, stopped
 	Why     string          `json:"why,omitempty"`
+	Until   time.Time       `json:"until,omitzero"` // when the usage limit that ended the call lifts, if the return says
 	Turns   int             `json:"turns"`
 	Usage   agent.Usage     `json:"usage"`            // its tokens, its last request's context, its cost in dollars
 	Exited  bool            `json:"exited,omitempty"` // its process exited normally, so a resume restores its spend
@@ -1338,43 +1340,43 @@ Task `301-example` (risk low, pre-PR review on, `AUTO_REVIEWS` 2, `pr_mode` read
 ```jsonl
 {"at":"09:00","status":{"to":"ready"}}
 {"at":"09:02","stepped":{"step":"implementing","move":"dispatch"}}                        # s1
-{"at":"09:02","called":{"call":"c1","step":"s1","role":"implementer","session":"7f3a…","fresh":true,"worker":true,"model":"opus","host":"tower"}}
-{"at":"09:41","call_ended":{"call":"c1","outcome":"returned","turns":96,"usage":{"context":131000,"dollars":4.10, …}}}
+{"at":"09:02","called":{"step":"s1","role":"implementer","session":"7f3a…","fresh":true,"worker":true,"model":"opus","host":"tower"}}  # c1
+{"at":"09:41","call_ended":{"call":"c1","outcome":"returned","turns":96,"usage":{"context":131000,"models":{"…":{"dollars":4.10, …}}}}}
 {"at":"09:41","stepped":{"step":"exhaling","move":"Implemented"}}                         # s2
-{"at":"09:41","called":{"call":"c2","step":"s2","role":"implementer","session":"7f3a…","worker":true,"model":"opus","host":"tower"}}
-{"at":"09:48","call_ended":{"call":"c2","outcome":"returned","turns":9,"usage":{"dollars":0.61, …}}}
+{"at":"09:41","called":{"step":"s2","role":"implementer","session":"7f3a…","worker":true,"model":"opus","host":"tower"}}  # c2
+{"at":"09:48","call_ended":{"call":"c2","outcome":"returned","turns":9,"usage":{"models":{"…":{"dollars":0.61, …}}}}}
 {"at":"09:48","stepped":{"step":"checking-size","move":"Exhaled"}}                        # s3
 {"at":"09:48","stepped":{"step":"observing","move":"Under"}}                              # s4
-{"at":"09:48","called":{"call":"c3","step":"s4","role":"casual-observer","session":"a91c…","fresh":true,"model":"light","host":"tower"}}
-{"at":"09:51","call_ended":{"call":"c3","outcome":"returned","turns":14,"usage":{"dollars":0.12, …}}}
+{"at":"09:48","called":{"step":"s4","role":"casual-observer","session":"a91c…","fresh":true,"model":"light","host":"tower"}}  # c3
+{"at":"09:51","call_ended":{"call":"c3","outcome":"returned","turns":14,"usage":{"models":{"…":{"dollars":0.12, …}}}}}
 {"at":"09:51","stepped":{"step":"addressing-observer","move":"Found"}}                    # s5: the observer found something
-{"at":"09:51","called":{"call":"c4","step":"s5","session":"7f3a…","worker":true, …}}
+{"at":"09:51","called":{"step":"s5","session":"7f3a…","worker":true, …}}                  # c4
 {"at":"09:58","call_ended":{"call":"c4","outcome":"returned", …}}
 {"at":"09:58","stepped":{"step":"security-reviewing","move":"Addressed"}}                 # s6
 {"at":"09:58","stepped":{"step":"gathering-evidence","move":"Skipped"}}                   # s7: the risk isn't high
-{"at":"09:58","called":{"call":"c5","step":"s7","session":"7f3a…","worker":true, …}}
+{"at":"09:58","called":{"step":"s7","session":"7f3a…","worker":true, …}}                  # c5
 {"at":"10:10","call_ended":{"call":"c5","outcome":"returned", …}}
 {"at":"10:10","evidence":{"criterion":1,"commit":"4be21c0", …}}                           # crew's, from the return
 {"at":"10:10","evidence":{"criterion":2,"commit":"4be21c0", …}}
 {"at":"10:10","stepped":{"step":"opening-pr","move":"AllHeld"}}                           # s8
-{"at":"10:10","called":{"call":"c6","step":"s8","session":"7f3a…","worker":true, …}}
+{"at":"10:10","called":{"step":"s8","session":"7f3a…","worker":true, …}}                  # c6
 {"at":"10:11","call_ended":{"call":"c6","outcome":"returned", …}}                         # crew opens the PR, sets pr
-{"at":"10:11","stepped":{"step":"reviewing","move":"Opened","data":{"Review":1}}}         # s9: a pass starts
-{"at":"10:11","called":{"call":"c7","step":"s9","role":"reviewer","session":"d3e1…","fresh":true,"model":"opus","host":"tower"}}   # a side call
+{"at":"10:11","stepped":{"step":"reviewing","move":"Opened","data":{"review":1}}}         # s9: a pass starts
+{"at":"10:11","called":{"step":"s9","role":"reviewer","session":"d3e1…","fresh":true,"model":"opus","host":"tower"}}  # c7, a side call
 {"at":"10:30","call_ended":{"call":"c7","outcome":"returned", …}}
-{"at":"10:30","automated_review":{"number":1, …}}                                         # crew's, from the return: before any fix
-{"at":"10:30","finding":{"review":1,"n":1,"severity":"should fix", …}}
-{"at":"10:30","stepped":{"step":"addressing-review","move":"Found","data":{"Review":1}}}  # s10
-{"at":"10:30","called":{"call":"c8","step":"s10","session":"7f3a…","worker":true, …}}
+{"at":"10:30","automated_review":{"number":1, …}}                                         # r1: crew's, from the return, before any fix
+{"at":"10:30","finding":{"review":"r1","number":1,"severity":"should fix", …}}            # f1
+{"at":"10:30","stepped":{"step":"addressing-review","move":"Found","data":{"review":1}}}  # s10
+{"at":"10:30","called":{"step":"s10","session":"7f3a…","worker":true, …}}                 # c8
 {"at":"10:38","call_ended":{"call":"c8","outcome":"returned", …}}
-{"at":"10:38","outcome":{"finding":"1.1","outcome":"fixed in 9d0e5a1"}}                  # crew's, from the return
-{"at":"10:38","stepped":{"step":"reviewing","move":"ReviewAgain","data":{"Review":2}}}    # s11
-{"at":"10:38","called":{"call":"c9","step":"s11","role":"reviewer","session":"41b8…","fresh":true, …}}
+{"at":"10:38","outcome":{"finding":"f1","kind":"fixed","text":"fixed in 9d0e5a1"}}        # crew's, from the return
+{"at":"10:38","stepped":{"step":"reviewing","move":"ReviewAgain","data":{"review":2}}}    # s11
+{"at":"10:38","called":{"step":"s11","role":"reviewer","session":"41b8…","fresh":true, …}}  # c9
 {"at":"10:53","call_ended":{"call":"c9","outcome":"returned", …}}
 {"at":"10:53","automated_review":{"number":2, …}}                                         # no findings: crew posts the summary
 {"at":"10:53","stepped":{"step":"handing-over","move":"Clean"}}                           # s12: the pass ends clean
 {"at":"10:53","stepped":{"step":"gathering-evidence","move":"RefusedEvidence"}}           # s13: the evidence names 4be21c0, before the fix
-{"at":"10:53","called":{"call":"c10","step":"s13","session":"7f3a…","worker":true, …}}
+{"at":"10:53","called":{"step":"s13","session":"7f3a…","worker":true, …}}                 # c10
 {"at":"11:01","call_ended":{"call":"c10","outcome":"returned","usage":{"context":145000, …}}}
 {"at":"11:01","evidence":{"criterion":1,"commit":"9d0e5a1", …}}
 {"at":"11:01","evidence":{"criterion":2,"commit":"9d0e5a1", …}}
@@ -1385,13 +1387,13 @@ Task `301-example` (risk low, pre-PR review on, `AUTO_REVIEWS` 2, `pr_mode` read
 That afternoon the user leaves two comments, and `crew feedback` records round 1.
 
 ```jsonl
-{"at":"14:20","round":{"n":1,"comments":["c-881","c-882"], …}}                            # goal 002's round record
+{"at":"14:20","round":{"number":1,"comments":[{"id":"881", …},{"id":"882", …}], …}}       # goal 002's round record
 {"at":"14:21","stepped":{"step":"answering","move":"Comments","round":1}}                 # s16; crew reacted 👀
-{"at":"14:21","called":{"call":"c11","step":"s16","session":"b2d4…","fresh":true,"worker":true, …}}  # cold: see below
+{"at":"14:21","called":{"step":"s16","session":"b2d4…","fresh":true,"worker":true, …}}    # c11, cold: see below
 {"at":"14:33","call_ended":{"call":"c11","outcome":"returned", …}}                        # crew posts the two replies
 {"at":"14:33","stepped":{"step":"handing-over","move":"Answered","round":1}}              # s17
 {"at":"14:33","stepped":{"step":"gathering-evidence","move":"RefusedEvidence"}}           # s18: the change moved the head
-{"at":"14:33","called":{"call":"c12","step":"s18","session":"b2d4…","worker":true, …}}
+{"at":"14:33","called":{"step":"s18","session":"b2d4…","worker":true, …}}                 # c12
 {"at":"14:40","call_ended":{"call":"c12","outcome":"returned", …}}
 {"at":"14:40","evidence":{"criterion":1,"commit":"e27f9b3", …}}
 {"at":"14:40","evidence":{"criterion":2,"commit":"e27f9b3", …}}
@@ -1423,7 +1425,7 @@ The driver commits twice for each call: `called`, before the process starts; the
 | a return in the run file (a `TurnEnded`, read with `Agent.Read`) | the call ended; crew stopped before it committed the move | reads it and makes the move, work and all |
 | no return, the driver lock held | the call is running, and its driver waits for it | nothing |
 | no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends the call's group (`Group.End`): it finds the group by the name the `called` record gives, so it needs no pid. `End` returns what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `cut_short`; the step's call runs again, resuming the same session with "your last call was cut short; carry on from the branch and the task file" |
-| a return with a `UsageLimit` | the call hit a limit | `call_ended` `failed`, with the time the limit lifts if the return says it; no call starts for the project until then |
+| a return with a `UsageLimit` | the call hit a limit | `call_ended` `usage_limited`, with the time the limit lifts if the return says it; no call starts for the project until then |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 | the task `Stopped`, its newest `called` with no `call_ended`, the lock free | the driver died after it committed the stop, before the call was ended | a new driver, as for one that died: it ends the call's group and records `call_ended` `stopped`. It makes no move, so the task stays `Stopped` |
 
@@ -1450,7 +1452,7 @@ Per kind of move:
 
 | Moves | Pause | Crash of the call | Crash of crew | Usage limit |
 |---|---|---|---|---|
-| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `AddressingSecurity`, `GatheringEvidence`, `FixingEvidence`, `OpeningPR`, `AddressingReview`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the driver asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `failed`, the step waits for the limit, then the same |
+| a worker call (`Implementing`, `Exhaling`, `AddressingObserver`, `AddressingSecurity`, `GatheringEvidence`, `FixingEvidence`, `OpeningPR`, `AddressingReview`, `FixingCI`, `Answering`, `ProposingSplit`, `Resolving`, `Trying`) | the driver asks the call to wrap up; after `WRAP_UP_SECONDS` crew ends it: `cut_short`; after the resume the same step's call runs again in the same session | `cut_short`, then the same | the next tick reads the run file | `usage_limited`, the step waits for the limit, then the same |
 | a side call (`Observing`, `SecurityReviewing`, `Reviewing`, `ResolvingRestack`, `JudgingResolution`) | the same, but a cut-short side call simply runs again fresh: the observer and the resolution's judge are cheap, a restack's conflict starts again from origin, and a review's reviewers run again before anything is recorded ([Measurements](#measurements): the casual observer, and work lost when a call stops partway) | the same | the same | the same |
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from origin and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
