@@ -20,7 +20,7 @@ import (
 //
 // The directory look also finds what the command didn't start: every
 // background process working in the directory is the group's, another group's
-// in the same directory included.
+// in the same directory included. A group with a SharedDir does without it.
 
 // Command runs name in the group: in a session and process group of its own,
 // working in Dir, with the group's name in its environment as CREW_CALL, which
@@ -44,7 +44,7 @@ func (g Group) members() func() ([]int, error) {
 			return nil, err
 		}
 		var pids []int
-		pids, pgids = inGroup(procs, os.Getpid(), g.Name, g.realDir(), pgids)
+		pids, pgids = inGroup(procs, os.Getpid(), g.Name, g.ownDir(), pgids)
 		return pids, nil
 	}
 }

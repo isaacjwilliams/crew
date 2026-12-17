@@ -31,6 +31,9 @@ import (
 type Group struct {
 	Name string // unique on this machine, such as crew-call-<task>-<call>
 	Dir  string // the directory its command works in: the task's worktree
+	// SharedDir: others work in Dir too, as in the temp directory, so working
+	// there doesn't make a process the group's.
+	SharedDir bool
 }
 
 // Running lists the group's processes still running. This process and the
@@ -111,10 +114,14 @@ func inGroup(procs map[int]process, self int, name, dir string, earlier map[int]
 	}), pgids
 }
 
-// realDir is Dir with its links resolved, as ps and lsof give a directory on a
-// Mac: /private/var, not /var. It's "" once Dir has gone, since nothing works in
-// a directory that has gone.
-func (g Group) realDir() string {
+// ownDir is the directory whose background processes a Mac counts as the
+// group's: Dir with its links resolved, as ps and lsof give a directory there
+// (/private/var, not /var). It's "", for none, when others work in Dir too, and
+// once Dir has gone, since nothing works in a directory that has gone.
+func (g Group) ownDir() string {
+	if g.SharedDir {
+		return ""
+	}
 	dir, err := filepath.EvalSymlinks(g.Dir)
 	if err != nil {
 		return ""
