@@ -16,7 +16,7 @@ func TestParseRefusesAStepItDoesntKnow(t *testing.T) {
 
 func TestMeetsSchema(t *testing.T) {
 	object := `{"type":"object","title":"An answer","properties":{"n":{"type":"integer","minimum":1,"maximum":3},` +
-		`"tags":{"type":"array"}},"required":["n"],"additionalProperties":false}`
+		`"tags":{"type":"array","items":{"type":"string"}}},"required":["n"],"additionalProperties":false}`
 	for _, c := range []struct {
 		name, schema, result string
 		want                 error
@@ -30,6 +30,7 @@ func TestMeetsSchema(t *testing.T) {
 		{"a property it requires missing", object, `{"tags":[]}`, agent.ErrNoResult},
 		{"a property it doesn't name", object, `{"n":2,"extra":true}`, agent.ErrNoResult},
 		{"a property of another type", object, `{"n":2,"tags":"a"}`, agent.ErrNoResult},
+		{"an item of another type", object, `{"n":2,"tags":["a",1]}`, agent.ErrNoResult},
 		{"one of the types it lists", `{"type":["string","null"]}`, `null`, nil},
 		{"no schema", ``, `{"anything":1}`, nil},
 		{"a keyword the fake can't check", `{"pattern":"^a"}`, `"a"`, agent.Failed{Why: `the fake agent can't check a schema's "pattern"`}},
@@ -39,8 +40,8 @@ func TestMeetsSchema(t *testing.T) {
 			if c.result != "" {
 				result = []byte(c.result)
 			}
-			if err := meetsSchema([]byte(c.schema), result); !errors.Is(err, c.want) && err != c.want {
-				t.Errorf("meetsSchema returned %v, not %v", err, c.want)
+			if err := MeetsSchema([]byte(c.schema), result); !errors.Is(err, c.want) && err != c.want {
+				t.Errorf("MeetsSchema returned %v, not %v", err, c.want)
 			}
 		})
 	}

@@ -399,7 +399,7 @@ func (c *call) running() []string {
 func (c *call) endTurn() {
 	err := c.turn.err
 	if err == nil {
-		err = meetsSchema(c.spec.Schema, c.turn.result)
+		err = MeetsSchema(c.spec.Schema, c.turn.result)
 	}
 	ret := agent.Return{Session: c.spec.Session, Err: err}
 	if err == nil {

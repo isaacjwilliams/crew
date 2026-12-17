@@ -2,12 +2,14 @@ package worker
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"maps"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 )
 
 // results are the result type of each step that makes a call, by its name.
@@ -49,7 +51,11 @@ func callers() []Caller {
 // follow a $ref.
 func TestEveryCallsSchemaIsOneClaudeCodeAccepts(t *testing.T) {
 	for _, c := range callers() {
-		if k := dollarKeyword(schemaOf(t, c)); k != "" {
+		var schema any
+		if err := json.Unmarshal(c.Call().Schema, &schema); err != nil {
+			t.Fatalf("%s's schema: %v", c.Name(), err)
+		}
+		if k := dollarKeyword(schema); k != "" {
 			t.Errorf("%s's schema has %s", c.Name(), k)
 		}
 	}
@@ -58,7 +64,8 @@ func TestEveryCallsSchemaIsOneClaudeCodeAccepts(t *testing.T) {
 // TestEveryCallsSchemaHoldsAReturnToItsResultType checks each call's schema
 // takes a return with only a result of the step's type, or only a question,
 // and refuses a result that breaks the type anywhere in it: a required field
-// left out, a field of the wrong type, or a field the type doesn't have.
+// left out, a field of the wrong type, or a field the type doesn't have. The
+// fake agent's check stands in for Claude Code's.
 func TestEveryCallsSchemaHoldsAReturnToItsResultType(t *testing.T) {
 	for _, c := range callers() {
 		result, ok := results[c.Name()]
@@ -66,43 +73,40 @@ func TestEveryCallsSchemaHoldsAReturnToItsResultType(t *testing.T) {
 			t.Errorf("%s makes a call, and results has no result for it", c.Name())
 			continue
 		}
-		schema := schemaOf(t, c)
+		schema := c.Call().Schema
 		typ := reflect.TypeOf(result)
 		filled := asJSON(t, filled(typ).Interface())
 		for _, ret := range []map[string]any{
 			{"result": filled},
 			{"question": "Split it in two, or review it as it is? I'd split it."},
 		} {
-			if err := meets(ret, schema); err != nil {
+			if err := agenttest.MeetsSchema(schema, marshal(t, ret)); err != nil {
 				t.Errorf("%s's schema refuses %v: %v", c.Name(), ret, err)
 			}
 		}
 		for _, b := range broken(typ, filled, "result") {
-			if meets(map[string]any{"result": b.result}, schema) == nil {
-				t.Errorf("%s's schema takes a result where %s: %v", c.Name(), b.how, b.result)
+			ret := marshal(t, map[string]any{"result": b.result})
+			if err := agenttest.MeetsSchema(schema, ret); !errors.Is(err, agent.ErrNoResult) {
+				t.Errorf("%s's schema gives %v, not that it refuses, for a result where %s: %s", c.Name(), err, b.how, ret)
 			}
 		}
 	}
 }
 
-func schemaOf(t *testing.T, c Caller) map[string]any {
-	t.Helper()
-	var schema map[string]any
-	if err := json.Unmarshal(c.Call().Schema, &schema); err != nil {
-		t.Fatalf("%s's schema: %v", c.Name(), err)
-	}
-	return schema
-}
-
-// asJSON is v as encoding/json decodes it into an any.
-func asJSON(t *testing.T, v any) any {
+func marshal(t *testing.T, v any) []byte {
 	t.Helper()
 	b, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return b
+}
+
+// asJSON is v as encoding/json decodes it into an any.
+func asJSON(t *testing.T, v any) any {
+	t.Helper()
 	var j any
-	if err := json.Unmarshal(b, &j); err != nil {
+	if err := json.Unmarshal(marshal(t, v), &j); err != nil {
 		t.Fatal(err)
 	}
 	return j
@@ -203,65 +207,4 @@ func broken(t reflect.Type, v any, at string) []breakage {
 		}
 	}
 	return bs
-}
-
-// meets checks a JSON value against the part of JSON Schema that invopop's
-// schemas use. A keyword it doesn't know fails, so nothing passes unchecked.
-func meets(v any, schema map[string]any) error {
-	for k := range schema {
-		if !slices.Contains([]string{"type", "properties", "required", "additionalProperties", "items"}, k) {
-			return fmt.Errorf("meets doesn't know %s", k)
-		}
-	}
-	switch schema["type"] {
-	case "object":
-		obj, ok := v.(map[string]any)
-		if !ok {
-			return fmt.Errorf("%v isn't an object", v)
-		}
-		props, _ := schema["properties"].(map[string]any)
-		required, _ := schema["required"].([]any)
-		for _, r := range required {
-			if _, ok := obj[r.(string)]; !ok {
-				return fmt.Errorf("%v has no %s", v, r)
-			}
-		}
-		for k, sub := range obj {
-			p, ok := props[k].(map[string]any)
-			if !ok {
-				if schema["additionalProperties"] == false {
-					return fmt.Errorf("%s isn't a property", k)
-				}
-				continue
-			}
-			if err := meets(sub, p); err != nil {
-				return fmt.Errorf("%s: %v", k, err)
-			}
-		}
-	case "array":
-		arr, ok := v.([]any)
-		if !ok {
-			return fmt.Errorf("%v isn't an array", v)
-		}
-		for _, item := range arr {
-			if err := meets(item, schema["items"].(map[string]any)); err != nil {
-				return err
-			}
-		}
-	case "string":
-		if _, ok := v.(string); !ok {
-			return fmt.Errorf("%v isn't a string", v)
-		}
-	case "integer":
-		if n, ok := v.(float64); !ok || n != float64(int(n)) {
-			return fmt.Errorf("%v isn't an integer", v)
-		}
-	case "boolean":
-		if _, ok := v.(bool); !ok {
-			return fmt.Errorf("%v isn't a boolean", v)
-		}
-	default:
-		return fmt.Errorf("meets doesn't know type %v", schema["type"])
-	}
-	return nil
 }
