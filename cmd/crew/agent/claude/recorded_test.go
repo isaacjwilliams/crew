@@ -201,6 +201,47 @@ func TestACutCallThatNeverExitsFailsSayingItWaitedForTheExit(t *testing.T) {
 	}
 }
 
+// Steer ends a call through the call's player, in the group the call started
+// in: when a step cuts it, and when it's overdue.
+func TestSteerEndsACallInItsGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		steps []step
+	}{
+		{"a step cuts it", []step{{when: turnEnds, cut: true}}},
+		{"it's overdue", []step{{when: commandRuns, do: send("more")}}}, // its one turn starts no command
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := aCase(t)
+			rc.calls[0].steps = tc.steps
+			rc.limit = 100 * time.Millisecond
+			p := &endsKept{player: endsItsTurn(t)()}
+			rc.run(t.TempDir(), func(int) player { return p }) // an overdue call fails
+			if want := []proc.Group{p.started}; !slices.Equal(p.ended, want) {
+				t.Errorf("ended %v, want %v", p.ended, want)
+			}
+		})
+	}
+}
+
+// endsKept plays a call with player, and keeps the group the call started in
+// and each group steer ends.
+type endsKept struct {
+	player
+	started proc.Group
+	ended   []proc.Group
+}
+
+func (p *endsKept) start(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+	p.started = g
+	return p.player.start(cmd, g)
+}
+
+func (p *endsKept) end(g proc.Group) error {
+	p.ended = append(p.ended, g)
+	return p.player.end(g)
+}
+
 // neverExits stands in for a claude whose call ends its turn, and then never
 // exits, even once its input closes: it exits only once exit closes.
 type neverExits struct {
