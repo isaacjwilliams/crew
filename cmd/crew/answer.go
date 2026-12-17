@@ -51,8 +51,8 @@ func (c *Crew) agent(ctx context.Context, l limit) agent.Agent {
 // readEvery is how often lastReturn reads a call's output while the call runs.
 const readEvery = 100 * time.Millisecond
 
-// question is one thing crew asks an agent, in a call of its own. It says only
-// what's asked: how the call runs is answer's to choose.
+// question is one thing crew asks an agent, in a call of its own: what's asked,
+// and where the agent's stderr goes. How the call runs is answer's to choose.
 type question struct {
 	role   agent.Role // who answers it
 	prompt string
