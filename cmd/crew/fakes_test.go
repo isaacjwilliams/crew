@@ -407,16 +407,22 @@ func (f *fakes) need(tool string) error {
 	return nil
 }
 
-func (f *fakes) run(cmd *exec.Cmd, l limit) error {
-	if !slices.Contains(fakedTools, cmd.Args[0]) {
-		return realTools{}.run(cmd, l)
-	}
+// hold gives the command line args to onRun, when a test set it, with f
+// unlocked.
+func (f *fakes) hold(args []string) {
 	f.mu.Lock()
 	onRun := f.onRun
 	f.mu.Unlock()
 	if onRun != nil {
-		onRun(cmd.Args)
+		onRun(args)
 	}
+}
+
+func (f *fakes) run(cmd *exec.Cmd, l limit) error {
+	if !slices.Contains(fakedTools, cmd.Args[0]) {
+		return realTools{}.run(cmd, l)
+	}
+	f.hold(cmd.Args)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.record(cmd.Args) {
@@ -469,12 +475,7 @@ func (f *fakes) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, err
 // makes of claude.
 func (f *fakes) start(cmd *exec.Cmd, l limit) (running, error) {
 	line := proc.Unwrap(cmd.Args) // a group's call, as its group was given it
-	f.mu.Lock()
-	onRun := f.onRun
-	f.mu.Unlock()
-	if onRun != nil {
-		onRun(line)
-	}
+	f.hold(line)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record(line)

@@ -55,16 +55,12 @@ func (c *Crew) claudeContext(ctx context.Context, args ...string) *exec.Cmd {
 // in its settings instead (sessionSettings), and only crew lead sets a
 // fingerprint.
 func (c *Crew) claudeEnv(base []string) []string {
-	env := without(base, "CLAUDECODE", "PATH", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT")
+	env := envWithout(base, "CLAUDECODE", "PATH", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT")
 	return append(env, "PATH="+c.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// environWithout is crew's own environment (os.Environ) without the named
-// variables.
-func environWithout(names ...string) []string { return without(os.Environ(), names...) }
-
-// without is env without the named variables.
-func without(env []string, names ...string) []string {
+// envWithout is env without the named variables.
+func envWithout(env []string, names ...string) []string {
 	kept := []string{}
 	for _, e := range env {
 		name, _, _ := strings.Cut(e, "=")
