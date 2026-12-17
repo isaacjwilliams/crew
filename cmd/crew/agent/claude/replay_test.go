@@ -368,6 +368,7 @@ func TestDiffersShowsEachDifferenceAndNothingElse(t *testing.T) {
 	}
 	schema := `{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"string"},"c":{"type":"string"}}}`
 	longer := strings.Replace(schema, `"c":{"type":"string"}`, `"c":{"type":"string"},"d":{"type":"integer"}`, 1)
+	retyped := strings.Replace(schema, `"object"`, `"array"`, 1)
 	line := func(content, uuid string) string {
 		return `{"type":"user","message":{"role":"user","content":"` + content + `"}` + uuid + "}\n"
 	}
@@ -393,6 +394,10 @@ func TestDiffersShowsEachDifferenceAndNothingElse(t *testing.T) {
 			"crew's command line for call 2 differs from the recording\n  changed --json-schema:\n" +
 				`    recorded: "…c\":{\"type\":\"string\"}}}"` + "\n" +
 				`         now: "…c\":{\"type\":\"string\"},\"d\":{\"type\":\"integer\"}}}"`},
+		{"the schema's type changed", with(func(s *sent) { s.Args[6] = retyped }),
+			"crew's command line for call 2 differs from the recording\n  changed --json-schema:\n" +
+				`    recorded: "{\"type\":\"object\",\"properties\":{\"a\":…"` + "\n" +
+				`         now: "{\"type\":\"array\",\"properties\":{\"a\":…"`},
 		{"a changed prompt", with(func(s *sent) { s.stdin = []byte(line("q", "") + line("more", id)) }),
 			"crew's messages to claude in call 2 differ from the recording\n  changed:\n" +
 				`    recorded: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"p\"}}\n"` + "\n" +
