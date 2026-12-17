@@ -51,37 +51,36 @@ func TestAskedOnRefusesAFinishedTaskAndASplitOnADraft(t *testing.T) {
 	}
 }
 
-// The Log gets a question's first line, after who it was asked, or after
-// "Parked" on a draft.
-func TestAskLogsWhoWasAskedAndTheQuestionsFirstLine(t *testing.T) {
+func TestAskedLineSaysWhoWasAskedAndTheQuestionsFirstLine(t *testing.T) {
 	for _, c := range []struct {
-		status, goal string
-		args         []string
-		want         string
+		q    Question
+		want string
 	}{
-		{"working", "", []string{"Which tier?\n\nA: gold.\nB: silver."}, "Asked the user: Which tier?"},
-		{"working", "002-g", []string{"--split", "Split it in two?"}, "Asked the goal lead: Split it in two?"},
-		{"draft", "", []string{"Add a table?"}, "Parked: Add a table?"},
+		{Question{Kind: QuestionWorker, For: "user", Text: "Which tier?\n\nA: gold.\nB: silver."}, "Asked the user: Which tier? (question 1a2b3c4d)"},
+		{Question{Kind: QuestionSplit, For: "goal-lead", Text: "Split it in two?"}, "Asked the goal lead: Split it in two? (question 1a2b3c4d)"},
+		{Question{Kind: QuestionParked, For: "user", Text: "Add a table?"}, "Parked: Add a table? (question 1a2b3c4d)"},
 	} {
-		t.Run(c.want, func(t *testing.T) {
-			r := newRecorder(t, ledgerFormat)
-			for k, v := range map[string]string{"status": c.status, "goal": c.goal} {
-				if err := r.task.Set(k, v); err != nil {
-					t.Fatal(err)
-				}
-			}
-			id, err := r.run(t, cmdAsk, append([]string{testTask}, c.args...)...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			log, err := r.task.read()
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := " — " + c.want + questionMarker(strings.TrimSpace(id))
-			if last := log[len(log)-1]; !strings.HasSuffix(last, want) {
-				t.Errorf("crew ask logged %q, want it to end %q", last, want)
-			}
-		})
+		if got := (Record{ID: "1a2b3c4d", Payload: &c.q}).askedLine(); got != c.want {
+			t.Errorf("askedLine() = %q, want %q", got, c.want)
+		}
+	}
+}
+
+func TestAskLogsTheQuestion(t *testing.T) {
+	r := newRecorder(t, ledgerFormat)
+	if err := r.task.Set("status", "working"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.run(t, cmdAsk, testTask, "Which tier?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := r.task.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := " — Asked the user: Which tier?" + questionMarker(strings.TrimSpace(id))
+	if last := log[len(log)-1]; !strings.HasSuffix(last, want) {
+		t.Errorf("crew ask logged %q, want it to end %q", last, want)
 	}
 }

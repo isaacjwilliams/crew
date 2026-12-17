@@ -37,23 +37,20 @@ func (f testCrew) ledgerOrigin(t *testing.T) {
 }
 
 // uncommittable is what keeps the ledger from being committed, by name: what
-// breaks the home so, what a command warns, and the reason, in git's words or
-// crew's, that a caller which can't go on without the commit gets.
+// breaks the home so, and the reason, in git's words or crew's, that a caller
+// which can't go on without the commit gets.
 var uncommittable = map[string]struct {
 	breaks func(t *testing.T, f testCrew)
-	warns  func(home string) string
 	why    string
 }{
 	"git refuses the commit": {
 		breaks: func(t *testing.T, f testCrew) {
 			gitHook(t, f.Home, "pre-commit", "echo 'no commits today' >&2; exit 1")
 		},
-		warns: func(string) string { return "ledger commit failed (continuing)" },
-		why:   "git commit: exit status 1: no commits today",
+		why: "git commit: exit status 1: no commits today",
 	},
 	"git can't stage the ledger": {
 		breaks: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "", ".git", "index.lock") },
-		warns:  func(string) string { return "ledger commit failed (continuing)" },
 		why:    "index.lock': File exists.",
 	},
 	"the home is inside another repo": {
@@ -63,12 +60,10 @@ var uncommittable = map[string]struct {
 			}
 			runIn(t, filepath.Dir(f.Home), "git", "init", "-q")
 		},
-		warns: func(home string) string { return home + " is not its own git repo; not committing" },
-		why:   "isn't its own git repo: git takes it as part of ",
+		why: "isn't its own git repo: git takes it as part of ",
 	},
 	"git can't read the home's repo": {
 		breaks: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "[broken\n", ".git", "config") },
-		warns:  func(home string) string { return home + " is not its own git repo; not committing" },
 		why:    "isn't a git repo that git can read: fatal: bad config line 1 in file ",
 	},
 }
@@ -85,11 +80,14 @@ func uncommittableHome(t *testing.T, breaks func(*testing.T, testCrew)) testCrew
 }
 
 func TestCommitWarnsWhenTheLedgerIsntCommitted(t *testing.T) {
-	for name, c := range uncommittable {
+	for name, want := range map[string]string{
+		"git refuses the commit":          "ledger commit failed (continuing)",
+		"the home is inside another repo": "HOME is not its own git repo; not committing",
+	} {
 		t.Run(name, func(t *testing.T) {
-			f := uncommittableHome(t, c.breaks)
+			f := uncommittableHome(t, uncommittable[name].breaks)
 			f.commit("change the memory")
-			if want := []string{c.warns(f.Home)}; !slices.Equal(f.warnings, want) {
+			if want := []string{strings.Replace(want, "HOME", f.Home, 1)}; !slices.Equal(f.warnings, want) {
 				t.Errorf("warned %q, want %q", f.warnings, want)
 			}
 		})
