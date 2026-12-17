@@ -408,6 +408,10 @@ func TestDriverRefusesWorkThatIsntOnOrigin(t *testing.T) {
 			runIn(t, f.origin, "git", "branch", "-q", "-D", "deleted")
 			return splitNaming(deleted), []string{notOnOrigin(deleted)}
 		}},
+		"a commit git doesn't know": {worker.ProposingSplit{}, func(*testing.T, testCrew, gitRepo) (string, []string) {
+			unknown := strings.Repeat("0123456789", 4)
+			return splitNaming(unknown), []string{notOnOrigin(unknown)}
+		}},
 		"HEAD given as a commit": {worker.ProposingSplit{}, func(*testing.T, testCrew, gitRepo) (string, []string) {
 			return splitNaming("HEAD"), []string{namesHEAD}
 		}},

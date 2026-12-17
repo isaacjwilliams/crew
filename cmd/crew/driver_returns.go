@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -173,11 +174,23 @@ func pushed(wt string) error {
 }
 
 // originHas checks that one of origin's branches holds commit. Once origin is
-// fetched, a commit git doesn't know isn't on origin either.
+// fetched, a commit git doesn't know isn't on origin either: rev-parse exits 1
+// for it.
 func originHas(wt string, commit worker.Commit) error {
-	branches, err := git(wt, "for-each-ref", "--contains", string(commit), "refs/remotes/origin")
-	if err != nil || branches == "" {
-		return fmt.Errorf("it names commit %s, which isn't on origin", commit)
+	missing := fmt.Errorf("it names commit %s, which isn't on origin", commit)
+	_, err := git(wt, "rev-parse", "--verify", "--quiet", string(commit)+"^{commit}")
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		return missing
+	}
+	branches := ""
+	if err == nil {
+		branches, err = git(wt, "for-each-ref", "--contains", string(commit), "refs/remotes/origin")
+	}
+	if err != nil {
+		return fmt.Errorf("crew couldn't check that origin has commit %s: %w", commit, err)
+	}
+	if branches == "" {
+		return missing
 	}
 	return nil
 }
