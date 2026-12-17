@@ -265,23 +265,30 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 }
 
 // summaryLine is the line in a summary of a finding with an outcome the
-// summary lists, and the heading it goes under.
+// summary lists, and the heading it goes under. Under Fixed and Already on
+// <base> it starts with the finding's severity; under the others it does only
+// when the author changed the severity its reviewer gave.
 func (f Finding) summaryLine(base string) (heading, line string) {
 	o := f.Outcome
+	withSeverity := fmt.Sprintf("[%s] %s", besideReviewers(string(f.Severity), string(f.ReviewerSeverity)), f.Title)
+	finding := f.Title
+	if f.Severity != f.ReviewerSeverity {
+		finding = withSeverity
+	}
 	switch {
 	case o.Kind == OutcomeFixed:
-		return "Fixed", fmt.Sprintf("[%s] %s (%s)", f.Severity, f.Title, o.fixedIn())
+		return "Fixed", fmt.Sprintf("%s (%s)", withSeverity, o.fixedIn())
 	case o.Kind == OutcomeNotADefect:
-		return "Set aside", withWhy(f.Title, o.words())
+		return "Set aside", withWhy(finding, o.words())
 	case o.Kind == OutcomeLeftForUser:
-		return "Left for you", withWhy(f.Title, f.whyLeft())
+		return "Left for you", withWhy(finding, f.whyLeft())
 	}
 	// A proposal: "<file>: <why its fix is large>".
 	_, why, _ := strings.Cut(o.words(), ": ")
 	if f.PreExisting {
-		return "Already on " + base, withWhy(fmt.Sprintf("[%s] %s", f.Severity, f.Title), why)
+		return "Already on " + base, withWhy(withSeverity, why)
 	}
-	return "Left for later", withWhy(f.Title, why)
+	return "Left for later", withWhy(finding, why)
 }
 
 // fixedIn is what a fixed outcome was fixed in: the commit, or the PR
@@ -294,18 +301,20 @@ func (o FindingOutcome) fixedIn() string {
 	return strings.TrimSuffix(sha, ";")
 }
 
-// whyLeft is why the finding was left for the user, in a few words.
+// whyLeft is why the finding was left for the user, in a few words. One the
+// author disputes or can't settle says so, even when the reviews disagreed
+// about it too.
 func (f Finding) whyLeft() string {
 	words := f.Outcome.words()
 	switch {
 	case f.StillOpen():
 		return "still open from an earlier review"
-	case f.Flipped:
-		return "reviews disagreed about it"
 	case f.Severity == SeverityDisputed:
 		return strings.TrimSuffix("disputed, "+words, ", ")
 	case f.Severity == SeverityUncertain:
 		return "couldn't be settled"
+	case f.Flipped:
+		return "reviews disagreed about it"
 	}
 	return words
 }

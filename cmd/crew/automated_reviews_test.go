@@ -66,6 +66,16 @@ func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findin
 	return ids
 }
 
+// judge adds the author's outcome for the finding, in words, with judged's
+// verdict, severity and labels.
+func (rs *testRecords) judge(t *testing.T, at, finding, words string, judged FindingOutcome) {
+	t.Helper()
+	o := readOutcomeWords(words)
+	judged.Finding, judged.Kind, judged.Text = finding, o.Kind, o.Text
+	judged.StillOpenFrom, judged.InDescription = o.StillOpenFrom, o.InDescription
+	rs.add(t, at, &judged)
+}
+
 // recordReviews records the reviews on the task, numbered from 1, and returns
 // it.
 func recordReviews(t *testing.T, task Task, reviews ...testReview) Task {
@@ -249,6 +259,31 @@ func TestCleanReadsTheSeverityHeld(t *testing.T) {
 		r := AutomatedReview{FindingCount: 1, Findings: []Finding{c.f}}
 		if r.Clean() != c.clean {
 			t.Errorf("a fix at %q: Clean = %v, want %v", c.f.agreed(), r.Clean(), c.clean)
+		}
+	}
+}
+
+// A must fix the author lowered to a nitpick, or disputes, counts as the author
+// holds it: its fix leaves the review clean, and a disputed one is set aside.
+func TestReviewCountsTheAuthorsSeverity(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		words           string
+		judged          FindingOutcome
+		clean, setAside bool
+	}{
+		{"no verdict", "fixed in abc1234", FindingOutcome{}, false, false},
+		{"agreed at must fix", "fixed in abc1234", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityMustFix}, false, false},
+		{"lowered to nitpick", "fixed in abc1234", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityNitpick}, true, false},
+		{"disputed", "left for the user", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed}, true, true},
+	} {
+		var rs testRecords
+		ids := rs.review(t, "2026-12-01 10:00", AutomatedReview{Number: 1, Reviewers: []string{reviewerClaude}}, testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "a"}})
+		rs.judge(t, "2026-12-01 11:00", ids[0], c.words, c.judged)
+		r := recordedReviews(rs)[0]
+		if r.Clean() != c.clean || r.Findings[0].SetAside() != c.setAside || r.Findings[0].ReviewerSeverity != SeverityMustFix {
+			t.Errorf("%s: Clean %v, SetAside %v, the reviewer's severity %s; want %v, %v, must fix",
+				c.name, r.Clean(), r.Findings[0].SetAside(), r.Findings[0].ReviewerSeverity, c.clean, c.setAside)
 		}
 	}
 }

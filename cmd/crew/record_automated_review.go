@@ -89,7 +89,8 @@ func withReviews(t Task, ls []string) []string {
 
 // reviewLines are the reviews as Markdown: each review, the commits it read
 // and its reviewers, and under it each finding with its severity and outcome,
-// and the user's decision.
+// and the user's decision. The severity is the author's once it has given a
+// verdict, with the reviewer's beside it when they or their labels differ.
 func reviewLines(reviews []recordedReview) []string {
 	var out []string
 	for _, review := range reviews {
@@ -101,12 +102,13 @@ func reviewLines(reviews []recordedReview) []string {
 		out = append(out, fmt.Sprintf("- Review %d, %s: `%s..%s` (fork point `%s`), by %s",
 			r.Number, review.At.Local().Format(logTime), cut(r.From, 12), cut(r.Head, 12), cut(r.Fork, 12), who))
 		for _, f := range review.findings {
+			finding := f.judged()
 			outcome := "no outcome yet"
 			if f.outcome != nil {
-				outcome = f.outcome.Outcome().Text
+				outcome = finding.Outcome.Text
 			}
-			finding := f.Finding()
-			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, finding.agreed(), finding.Title, outcome))
+			severity := besideReviewers(finding.agreed(), f.Finding().agreed())
+			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, severity, finding.Title, outcome))
 			if f.decided != nil {
 				out = append(out, "    - the user decided: "+f.decided.UserDecided().Decision)
 			}

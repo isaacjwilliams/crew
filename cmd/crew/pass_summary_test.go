@@ -232,6 +232,37 @@ func TestPassSummaryFollowsRepeatsThroughOnesThatSettledNothing(t *testing.T) {
 	}
 }
 
+// The summary takes each finding as the author judged it: its severity, with the
+// reviewer's beside it when they differ, and only the labels the author kept.
+func TestPassSummaryTakesTheAuthorsJudgement(t *testing.T) {
+	b := &summaryRecords{t: t}
+	first := b.review(wholePR(1, claude), fixed(SeverityMustFix, "a nil map"),
+		testFinding{Finding: Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "a long function"}})
+	second := b.review(sinceLast(2, claude),
+		testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "another nil map", Repeats: first[0]}},
+		testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "a missing index"}},
+		testFinding{Finding: Finding{Severity: SeverityMustFix, Flipped: true, Title: "a race"}},
+		testFinding{Finding: Finding{Severity: SeverityMustFix, Flipped: true, Title: "a breaking rename"}},
+		testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "an unchecked error"}})
+	judge := func(finding, words string, judged FindingOutcome) {
+		b.rs.judge(t, "2026-12-01 12:00", finding, words, judged)
+	}
+	judge(first[1], "proposal 013-split-it.md: its fix would take the PR past 1000 lines", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityShouldFix})
+	judge(second[0], "fixed in def5678", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityNitpick})
+	judge(second[1], "left for the user", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed})
+	judge(second[2], "left for the user", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed, Flipped: true})
+	judge(second[3], "left for the user: its fix would cross criterion 2", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityMustFix})
+	judge(second[4], "not a defect: `e.go:5` checks it first", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed})
+	want := "## Automated review\n\n2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer. Review 1 read the whole PR, and the other only the commits since the last finished review. The last came back clean; the small improvement made after it hasn't been reviewed again.\n\n" +
+		"**Fixed**\n- [must fix] a nil map (abc1234)\n- [nitpick; its reviewer said must fix] another nil map (def5678)\n\n" +
+		"**Set aside**\n- [disputed; its reviewer said must fix] an unchecked error — `e.go:5` checks it first\n\n" +
+		"**Left for later**\n- a long function — its fix would take the PR past 1000 lines\n\n" +
+		"**Left for you**\n- [disputed; its reviewer said must fix] a missing index — disputed\n- [disputed; its reviewer said must fix] a race — disputed\n- a breaking rename — its fix would cross criterion 2\n"
+	if got, err := passSummary(recordedReviews(b.rs), 1, "main"); err != nil || got != want {
+		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
+	}
+}
+
 // A pass ends once each of its findings has an outcome, so a summary of one
 // that hasn't fails, as does one of a pass with no reviews.
 func TestPassSummaryRefusals(t *testing.T) {

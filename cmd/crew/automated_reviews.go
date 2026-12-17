@@ -37,13 +37,7 @@ func recordedReviews(records []Record) []AutomatedReview {
 		review := *rr.AutomatedReview()
 		review.At = rr.At
 		for _, f := range rr.findings {
-			finding := *f.Finding()
-			finding.ID = f.ID
-			if f.outcome != nil {
-				finding.Outcome = *f.outcome.Outcome()
-			}
-			finding.Decided = f.decided != nil
-			review.Findings = append(review.Findings, finding)
+			review.Findings = append(review.Findings, f.judged())
 		}
 		reviews = append(reviews, review)
 	}
@@ -67,6 +61,30 @@ type recordedFinding struct {
 	Record
 	reviewNumber     int
 	outcome, decided *Record
+}
+
+// judged is the finding with what followed it: its outcome, and whether the
+// user decided it. When the outcome has the author's verdict, the author's
+// severity and the labels it kept stand in place of the reviewer's. So what
+// crew reads here is the severity and labels in force, and only the record's
+// own Finding has the reviewer's.
+func (f recordedFinding) judged() Finding {
+	finding := *f.Finding()
+	finding.ID, finding.ReviewerSeverity, finding.Decided = f.ID, finding.Severity, f.decided != nil
+	if f.outcome == nil {
+		return finding
+	}
+	o := *f.outcome.Outcome()
+	finding.Outcome = o
+	if o.Verdict == "" {
+		return finding
+	}
+	finding.Severity, finding.Flipped, finding.PreExisting = o.Severity, o.Flipped, o.PreExisting
+	finding.Split = false // the author's verdict settles a split
+	if !o.Repeat {
+		finding.Repeats = ""
+	}
+	return finding
 }
 
 // reviewRecords pairs each review record in records with its findings', and
@@ -205,7 +223,9 @@ func (r AutomatedReview) noneReported() bool { return len(r.Failed) == len(r.Rev
 // review agreed on and the labels on it, then what the worker did about it. It
 // is also the payload of a finding record, which holds what the review agreed
 // on and names the review's record. What the worker did, and the user's
-// decision, are records of their own (FindingOutcome, UserDecided).
+// decision, are records of their own (FindingOutcome, UserDecided). Read with
+// them (recordedFinding.judged), its severity and labels are the author's once
+// the author has given a verdict.
 type Finding struct {
 	ID       string   `json:"-"`      // the ID of its own record, which recordedReviews sets
 	Review   string   `json:"review"` // the ID of its review's record
@@ -223,6 +243,10 @@ type Finding struct {
 	// stands.
 	Repeats string `json:"repeats,omitempty"`
 
+	// ReviewerSeverity is the severity its own record gives, which Severity
+	// differs from when the author judged it otherwise. recordedFinding.judged
+	// sets it.
+	ReviewerSeverity Severity `json:"-"`
 	// Outcome is what the worker did about it. Until it's recorded, its Kind
 	// is OutcomeOpen.
 	Outcome FindingOutcome `json:"-"`
@@ -252,6 +276,15 @@ var heldSeverities = []Severity{SeverityMustFix, SeverityShouldFix, SeverityFixL
 
 // held: a reviewer holds the finding at the severity, so it can carry labels.
 func (s Severity) held() bool { return slices.Contains(heldSeverities, s) }
+
+// besideReviewers is a finding's severity in force, with the one its reviewer
+// gave beside it when they differ.
+func besideReviewers(inForce, reviewers string) string {
+	if inForce == reviewers {
+		return inForce
+	}
+	return inForce + "; its reviewer said " + reviewers
+}
 
 // A Verdict is what the author makes of a finding, having checked it against
 // the code.
