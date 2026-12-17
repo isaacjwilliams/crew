@@ -138,8 +138,9 @@ func endGroup(g proc.Group) error {
 // run runs rc's calls, in one session, in scratch, each with the runner
 // claudeFor gives it in claude's place, and with end to end its group when a
 // step cuts it. A call that a step of another starts runs then, and not again
-// in its turn. It returns what crew sent each call and where its output went:
-// when a call fails, that's of the calls started by then.
+// in its turn. It returns what crew sent each call and where its output went.
+// When a call fails, it returns only the calls started by then, so stale can
+// check what crew did send them.
 // Only real Claude Code reads what prepare puts in scratch: an inputReplay
 // reads nothing there, so stale replays in an empty one.
 func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runner, end func(proc.Group) error) ([]recording, error) {
@@ -172,6 +173,7 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 			continue
 		}
 		if err := runCall(i); err != nil {
+			// Calls start in order, so those that started come first.
 			if n := slices.IndexFunc(calls, func(r recording) bool { return r.output == "" }); n >= 0 {
 				calls = calls[:n]
 			}

@@ -44,10 +44,10 @@ func replayedChecks() []string {
 	return replayed
 }
 
-// contractLimit is how long a check may take while it's recorded, and
+// checkRecordLimit is how long a check may take while it's recorded, and
 // checkReplayLimit while it's replayed.
 const (
-	contractLimit    = 6 * time.Minute
+	checkRecordLimit = 6 * time.Minute
 	checkReplayLimit = 30 * time.Second
 )
 
@@ -95,7 +95,7 @@ func (cc contractCase) record(run claude.Runner) error {
 			calls = append(calls, c)
 			return c.start(cmd, g)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), contractLimit)
+		ctx, cancel := context.WithTimeout(context.Background(), checkRecordLimit)
 		defer cancel()
 		if err := cc.check.Run(ctx, func() agent.Agent { return cc.agent(capturing) }, scratch); err != nil {
 			return nil, fmt.Errorf("the check failed: %w", err)
@@ -122,33 +122,36 @@ func (cc contractCase) keeps(t *testing.T, remake bool) error {
 	return nil
 }
 
-// stale says why cc's recording isn't current: it's missing, or crew sends
-// one of the check's calls other input than the recording holds, or starts a
-// call it doesn't hold. A check that passes has sent all the recording holds.
-// One that fails on what it read stopped early, so what it sent is held
-// against as much of the recording: its failure on what crew still sends is a
-// promise broken, which recording again wouldn't mend. One that ran out of
-// time is held against all the input of the calls it started. Where it sent
-// less, the replay was keeping output back for a message crew hadn't sent by
-// then. crew may no longer send it, or may have misread the output it waits for
-// before sending it, so that's in doubt.
+// stale says why cc's recording isn't current: it's missing, or crew sends one
+// of the check's calls other input than the recording holds, or the check
+// starts another number of calls. It replays the check to see what crew sends.
 func (cc contractCase) stale(t *testing.T) staleness {
-	recorded, none := recordingToJudge(cc.dir)
-	if none.why != "" {
-		return none
+	recorded, unjudged := recordingToJudge(cc.dir)
+	if unjudged.why != "" {
+		return unjudged
 	}
 	rp := cc.replay(t, recorded)
 	now := rp.sent() // never longer than recorded: run refuses a call the recording lacks
 	held := recorded[:len(now)]
 	timedOut := errors.Is(rp.err, context.DeadlineExceeded)
-	if rp.err != nil && !timedOut {
-		held = asFarAs(held, now)
-	}
-	if why := outOfDate(held, now); why != "" {
-		onlyShort := timedOut && rp.starts <= len(recorded) && sentUnrecorded(held, now) == ""
-		if onlyShort {
-			return staleness{why: fmt.Sprintf("failed its check: %v\n%s", rp.err, shortfall(held, now)), inDoubt: true}
+	// A check that ran out of time short of a message, with nothing else amiss,
+	// was waiting for output the replay kept back until crew sent it. crew may
+	// no longer send it, or may have misread what it waits for before sending
+	// it.
+	if timedOut && rp.starts <= len(recorded) && outOfDateSoFar(held, now) == "" {
+		if short := shortfall(held, now); short != "" {
+			return staleness{why: fmt.Sprintf("failed its check: %v\n%s", rp.err, short), inDoubt: true}
 		}
+	}
+	// A check that passed or ran out of time is held against all the input of
+	// the calls it started. One that failed on what it read stopped early, so
+	// it's held only to what it sent: its failure on that is a promise broken,
+	// which recording again wouldn't mend.
+	why := outOfDate(held, now)
+	if rp.err != nil && !timedOut {
+		why = outOfDateSoFar(held, now)
+	}
+	if why != "" {
 		if rp.err != nil {
 			why += fmt.Sprintf("\nThe check failed on it: %v", rp.err)
 		}
@@ -398,7 +401,8 @@ func (a checkReplayAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, in
 }
 
 // Recording a check writes what it sent each of its calls, so the new
-// recording is current. A check that fails writes nothing.
+// recording is current. A check that fails writes nothing: here A2, whose one
+// call's claude exits non-zero.
 func TestRecordingAContractCheckWritesWhatItSent(t *testing.T) {
 	cc := contractCaseFor(t, "A2")
 	recorded := cc.dir

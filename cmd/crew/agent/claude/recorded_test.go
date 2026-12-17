@@ -164,10 +164,10 @@ func TestAFailureInDoubtGivesAnOutOfDateRecordingAsOneCause(t *testing.T) {
 
 // A replay crew can't follow to its end leaves the cause in doubt, unless crew
 // sent what the recording doesn't hold.
-func TestARecordedCaseThatCantBeReplayed(t *testing.T) {
+func TestAReplayThatFailsIsInDoubtUnlessCrewSentWhatIsUnrecorded(t *testing.T) {
 	// The recording's one turn starts no command.
 	never := step{when: commandRuns, do: send("more")}
-	const slow = "call 1: it took longer than 100ms"
+	const timedOut = "call 1: it took longer than 100ms"
 	for _, tc := range []struct {
 		name    string
 		change  func(*recordedCase)
@@ -175,10 +175,10 @@ func TestARecordedCaseThatCantBeReplayed(t *testing.T) {
 		inDoubt bool
 	}{
 		{"a step whose trigger never shows", func(rc *recordedCase) { rc.calls[0].steps = []step{never} },
-			"failed to replay: " + slow, true},
+			"failed to replay: " + timedOut, true},
 		{"a changed prompt too", func(rc *recordedCase) { rc.calls[0].prompt, rc.calls[0].steps = "q", []step{never} },
 			"is out of date: crew sends call 1 a different stdin", false},
-		{"a message sent at a turn's end", func(rc *recordedCase) { rc.calls[0].steps = []step{{when: turnEnds, do: send("more")}} },
+		{"a step sends a message the recording lacks", func(rc *recordedCase) { rc.calls[0].steps = []step{{when: turnEnds, do: send("more")}} },
 			"is out of date: crew sends call 1 a different stdin", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -191,8 +191,8 @@ func TestARecordedCaseThatCantBeReplayed(t *testing.T) {
 			rc.limit = 100 * time.Millisecond
 			tc.change(&rc)
 			got := rc.stale(t)
-			if got.inDoubt != tc.inDoubt || !strings.HasPrefix(got.why, tc.starts) || !strings.Contains(got.why, slow) {
-				t.Errorf("got %+v, want it to start %q, say %q, and be in doubt: %v", got, tc.starts, slow, tc.inDoubt)
+			if got.inDoubt != tc.inDoubt || !strings.HasPrefix(got.why, tc.starts) || !strings.Contains(got.why, timedOut) {
+				t.Errorf("got %+v, want it to start %q, say %q, and be in doubt: %v", got, tc.starts, timedOut, tc.inDoubt)
 			}
 		})
 	}

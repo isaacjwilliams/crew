@@ -33,7 +33,8 @@ type recordedCase struct {
 	// hooks is the hooks setting every call starts with, as JSON: "" for
 	// none.
 	hooks string
-	// limit is how long a call may take: 0 for callLimit.
+	// limit is how long each call may take before it's given up on: 0 for
+	// callLimit. Tests of stale shorten it.
 	limit time.Duration
 }
 

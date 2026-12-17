@@ -22,7 +22,8 @@ import (
 // closes its stdin, exits with the recorded call's exit status. With the output
 // written before run returns, steer finds each of its steps' triggers already
 // there. A refused call has exited already, as a refusal can beat the prompt.
-// A Contract check, which reads as it goes, takes a checkReplay.
+// Tests of recording also run it in claude's place. To replay a Contract
+// check, which reads as it goes, use a checkReplay.
 type inputReplay struct {
 	output  string // the path of the recorded call's output
 	exit    int
@@ -84,10 +85,10 @@ type staleness struct {
 // see what crew sends. A replay crew can't follow to its end, with nothing sent
 // that the recording doesn't hold, leaves that in doubt.
 func (rc recordedCase) stale(t *testing.T) staleness {
-	recorded, none := recordingToJudge(rc.dir)
+	recorded, unjudged := recordingToJudge(rc.dir)
 	switch {
-	case none.why != "":
-		return none
+	case unjudged.why != "":
+		return unjudged
 	case len(recorded) != len(rc.calls):
 		return wrongCount(len(recorded), "the case makes", len(rc.calls))
 	}
@@ -100,7 +101,7 @@ func (rc recordedCase) stale(t *testing.T) staleness {
 		return staleness{why: outOfDate(recorded, now)}
 	}
 	// now holds the calls crew started before the replay failed.
-	if why := sentUnrecorded(recorded[:len(now)], now); why != "" {
+	if why := outOfDateSoFar(recorded[:len(now)], now); why != "" {
 		return staleness{why: fmt.Sprintf("%s\nReplaying it failed: %v", why, err)}
 	}
 	return staleness{why: fmt.Sprintf("failed to replay: %v", err), inDoubt: true}
@@ -149,10 +150,9 @@ func asFarAs(recorded, now []recording) []recording {
 	return cut
 }
 
-// sentUnrecorded is outOfDate for calls crew may not have finished sending: it
-// says what crew sent that the recording doesn't hold, and takes no line crew
-// hasn't sent yet as a difference.
-func sentUnrecorded(recorded, now []recording) string {
+// outOfDateSoFar is outOfDate for calls crew may not have finished sending: it
+// takes no line crew hasn't sent yet as a difference.
+func outOfDateSoFar(recorded, now []recording) string {
 	return outOfDate(asFarAs(recorded, now), now)
 }
 
