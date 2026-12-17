@@ -20,11 +20,12 @@ type Agent interface {
 	// ending, ends it. A resume the agent can't make is no error here: the
 	// call's turn ends with ErrCannotResume.
 	Start(spec Spec) (Call, error)
-	// Read decodes a call's output from offset on into events, and says where
-	// the next read starts. It reads only the file, so it works whoever
-	// started the call, while the call runs or after it has ended. A line the
-	// call is still writing is left for the next read.
-	Read(output string, offset int64) (events []Event, next int64, err error)
+	// Read decodes the output of the call spec started, from offset on, into
+	// events, and says where the next read starts. It reads only spec and the
+	// call's Output file, so it works whoever started the call, while the call
+	// runs or after it has ended. A line the call is still writing is left for
+	// the next read.
+	Read(spec Spec, offset int64) (events []Event, next int64, err error)
 	// Cold says whether resuming a session idle that long, whose last request
 	// sent contextTokens, would cost more than starting a fresh one.
 	Cold(idle time.Duration, contextTokens int) bool
@@ -54,16 +55,29 @@ type Call interface {
 	Wait() error
 }
 
-// A Role is the agent definition a call runs as, by crew's name for it. The
-// implementation loads that definition whole: its instructions, its tools and
-// its default model. So a call picks a role for its instructions, not for its
-// name. "" is none: the call's prompt carries all its instructions.
+// A Role is who runs a call, by crew's name for it. The implementation
+// chooses what a role's calls load and what they may do. Most roles load an
+// agent definition whole: its instructions, its tools and its default model.
+// So a call picks a role for its instructions, not for its name. "" is none:
+// the call's prompt carries all its instructions.
 type Role string
 
 const (
 	Implementer Role = "implementer"
 	Observer    Role = "casual-observer"
-	Reviewer    Role = "reviewer" // an automated review's Claude reviewer, and nothing else: it loads the whole review rubric
+	// Gardener proposes refactors of recently merged changes, and Misses
+	// proposes fixes for what the user's reviews found after automated review.
+	Gardener Role = "gardener"
+	Misses   Role = "misses"
+	// Reviewer is an automated review's reviewer, the review eval's rerun of
+	// one included, and nothing else: it loads the whole review rubric.
+	Reviewer Role = "reviewer"
+	// Judge says whether the review eval's rerun found what a person found,
+	// and Summarizer says in a few words what a background command does, for
+	// the live view. Neither loads an agent definition: each call's prompt
+	// carries its instructions, and the role chooses only what it may do.
+	Judge      Role = "judge"
+	Summarizer Role = "summarizer"
 )
 
 // Light is the model a call runs on when its step asks for a lighter one than
@@ -76,9 +90,11 @@ type Spec struct {
 	Session string // the session's ID: one crew chose for a new session, or one to resume
 	Resume  bool
 	Prompt  string // the call's first message
-	Schema  []byte // the JSON Schema each turn's result is held to
-	Model   string // the task's model, Light, or "" for the agent's default
-	Effort  string // "" for the agent's default
+	// Schema is the JSON Schema each turn's result is held to. A call with
+	// none returns no result: the agent's answer is each turn's Message.
+	Schema []byte
+	Model  string // the task's model, Light, or "" for the agent's default
+	Effort string // "" for the agent's default
 	// Dirs are the directories the call may use besides its group's Dir, where
 	// it works: crew's home, say.
 	Dirs []string
@@ -123,11 +139,15 @@ func (TurnEnded) event()  {}
 
 // Return is what a turn gives back.
 type Return struct {
-	Result  json.RawMessage // meets Spec.Schema; nil when Err is set
+	Result  json.RawMessage // meets Spec.Schema; nil when Err is set, and when there's no Schema
 	Session string
 	Turns   int
 	Usage   Usage
 	Err     error // nil, ErrInterrupted, ErrNoResult, ErrCannotResume, a UsageLimit or a Failed
+	// Message is the agent's last words in the turn, as far as the agent
+	// reports them: in a call with no Schema, its answer. An agent may leave
+	// it empty beside a Result, which is then the answer.
+	Message string
 }
 
 // Usage is tokens, and what the agent says they cost, kept apart by the model

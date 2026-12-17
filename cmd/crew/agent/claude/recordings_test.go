@@ -101,10 +101,20 @@ func (r recording) lines(t *testing.T) []claude.Line {
 	return lines
 }
 
+// spec is as much of the spec crew started the recorded call from as Read
+// needs: its output, and the schema its command line holds.
+func (r recording) spec() agent.Spec {
+	spec := agent.Spec{Output: r.output}
+	if i := slices.Index(r.Args, "--json-schema"); i >= 0 {
+		spec.Schema = []byte(r.Args[i+1])
+	}
+	return spec
+}
+
 // events is what Read makes of a recorded call's output.
 func (r recording) events(t *testing.T) []agent.Event {
 	t.Helper()
-	events, _, err := claude.New(claude.Config{}).Read(r.output, 0)
+	events, _, err := claude.New(claude.Config{}).Read(r.spec(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,6 +412,11 @@ func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
 			t.Errorf("got %+v, want no result", ret)
 		}
 	})
+	t.Run("says why", func(t *testing.T) {
+		if got := r.last(t).Message; !strings.Contains(got, "which no integer satisfies") {
+			t.Errorf("got the message %q, want the agent's reason", got)
+		}
+	})
 	// The first output it tried broke the schema's minimum: the tool's end is
 	// failed, with the schema's complaint as its output.
 	t.Run("ends a refused tool call failed, with why", func(t *testing.T) {
@@ -416,6 +431,31 @@ func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
 		}
 		t.Errorf("no end of the tool call %s", want.ID)
 	})
+}
+
+// summarizer is the options crew gives the live view's summary of a
+// background command: Haiku, with no tools and nothing of the user's.
+var summarizer = claude.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}
+
+// A call with no schema, run with the summary's options, ends its turn with no
+// result and no error: the agent's answer is the message, as the result line's
+// result text has it.
+func TestATurnWithNoSchemaReturnsItsAnswerAsTheMessage(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/no-schema", role: agent.Summarizer, options: &summarizer,
+		// the summary's prompt, as crew writes it for go test ./...
+		calls: []callCase{{noSchema: true, prompt: `In at most eight words, say what this shell command does, as a plain phrase with no full stop, ` +
+			`such as "runs the Rails test suite" or "writes the release notes to a file". ` +
+			"Answer with the phrase alone, on one line.\n\n<command>\ngo test ./...\n</command>\n"}},
+	})[0]
+	var said string
+	for _, l := range r.lines(t) {
+		if l.Type == "result" {
+			said = l.Result
+		}
+	}
+	if ret := r.last(t); ret.Err != nil || ret.Result != nil || said == "" || ret.Message != said {
+		t.Errorf("got %+v, want no result, no error and the message %q", ret, said)
+	}
 }
 
 // A call cut while a background command runs leaves the command in its

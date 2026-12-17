@@ -48,7 +48,7 @@ func (rc recordedCase) record(run claude.Runner) error {
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	if err := prepare(scratch, rc.role, rc.subagent); err != nil {
+	if err := prepare(scratch, rc.roleOptions().Profile, string(rc.subagent)); err != nil {
 		return err
 	}
 	calls, err := rc.run(scratch, func(int) claude.Runner { return run }, endGroup)
@@ -84,11 +84,11 @@ func (rc recordedCase) record(run claude.Runner) error {
 }
 
 // prepare makes the scratch directory a case runs in: a work directory that
-// holds the profiles of role and of subagent, if any, copied from agents/,
+// holds the profiles named, but for "", copied from agents/,
 // and wait.log, and a directory to add to the call's. wait.log is for the
 // cases that run a long command: Claude Code refuses a foreground sleep, so
 // they tail it.
-func prepare(scratch string, role, subagent agent.Role) error {
+func prepare(scratch string, profiles ...string) error {
 	agents := filepath.Join(scratch, "work", ".claude", "agents")
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		return err
@@ -99,15 +99,15 @@ func prepare(scratch string, role, subagent agent.Role) error {
 	if err := os.WriteFile(filepath.Join(scratch, "work", "wait.log"), nil, 0o644); err != nil {
 		return err
 	}
-	for _, name := range []agent.Role{role, subagent} {
+	for _, name := range profiles {
 		if name == "" {
 			continue
 		}
-		profile, err := os.ReadFile(filepath.Join(root, "agents", string(name)+".md"))
+		profile, err := os.ReadFile(filepath.Join(root, "agents", name+".md"))
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(agents, string(name)+".md"), profile, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(agents, name+".md"), profile, 0o644); err != nil {
 			return err
 		}
 	}
@@ -143,7 +143,8 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 				steps[k].do = func(*claude.Call) error { return runCall(i + 1) }
 			}
 		}
-		if err := steer(claude.New(claude.Config{Run: c.start, Flags: flags}), spec, steps, rc.calls[i].refused, end); err != nil {
+		config := claude.Config{Run: withFlags(c.start, flags), Roles: map[agent.Role]claude.Options{rc.role: rc.roleOptions()}}
+		if err := steer(claude.New(config), spec, steps, rc.calls[i].refused, end); err != nil {
 			return fmt.Errorf("call %d: %w", i+1, err)
 		}
 		calls[i] = recording{
@@ -161,6 +162,15 @@ func (rc recordedCase) run(scratch string, claudeFor func(call int) claude.Runne
 		}
 	}
 	return calls, nil
+}
+
+// withFlags is run, with flags added to the end of each command line it's
+// given.
+func withFlags(run claude.Runner, flags []string) claude.Runner {
+	return func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+		cmd.Args = append(cmd.Args, flags...)
+		return run(cmd, g)
+	}
 }
 
 // A file is one file of a recording.
