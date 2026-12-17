@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -64,6 +66,46 @@ func readAs[R any](next func(R) stepMove) reading {
 		}
 		return returned{next: next(*ret.Result)}, nil
 	}
+}
+
+// end is how a call ended, from its last return (nil when no turn ended) and
+// crash, why its process didn't exit of its own accord, if it didn't; and for a
+// return crew takes, what it takes from it. A usage limit or the agent's own
+// error is how the call ended, whatever its process did next. Short of those,
+// a call is cut short when no turn ended, or when its process didn't exit of
+// its own accord: a later turn's return would have replaced the last one. Where
+// the agent gave no reason, the reason says where its output is.
+func (read reading) end(last *agent.Return, crash error, output string) (CallEnded, returned) {
+	ended := CallEnded{Exited: crash == nil}
+	seeOutput := " (its output is in " + output + ")"
+	if last == nil {
+		why := "it exited before a turn ended"
+		if crash != nil {
+			why += ": " + crash.Error()
+		}
+		ended.Outcome, ended.Why = callCutShort, why+seeOutput
+		return ended, returned{}
+	}
+	ended.Turns, ended.Usage = last.Turns, last.Usage
+	limit, limited := errors.AsType[agent.UsageLimit](last.Err)
+	switch {
+	case limited:
+		ended.Outcome, ended.Until = callUsageLimited, limit.Until
+	case last.Err != nil && !errors.Is(last.Err, agent.ErrNoResult):
+		// A fresh call never meets agent.ErrCannotResume, so it isn't told apart.
+		ended.Outcome, ended.Why = callFailed, cmp.Or(last.Err.Error(), "the agent gave no reason"+seeOutput)
+	case crash != nil:
+		ended.Outcome, ended.Why = callCutShort, "it didn't exit of its own accord after a turn ended: "+crash.Error()+seeOutput
+	default:
+		got, err := read.take(*last)
+		if err != nil {
+			ended.Outcome, ended.Why = callRefused, err.Error()
+			return ended, returned{}
+		}
+		ended.Outcome, ended.Result = callReturned, last.Result
+		return ended, got
+	}
+	return ended, returned{}
 }
 
 // take is what crew takes from a call's return, read as its step's. Its error

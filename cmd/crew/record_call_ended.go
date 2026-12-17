@@ -15,7 +15,9 @@ import (
 type CallEnded struct {
 	Call    string      `json:"call"` // the called record
 	Outcome CallOutcome `json:"outcome"`
-	Why     string      `json:"why,omitempty"` // every reason crew refused the return, or the agent's error
+	// Why is every reason crew refused the return, the agent's error, or how
+	// the call was cut short or failed to start.
+	Why string `json:"why,omitempty"`
 	// Until is when the usage limit that ended the call lifts, if the agent
 	// said. No call starts for the project before then.
 	Until time.Time `json:"until,omitzero"`

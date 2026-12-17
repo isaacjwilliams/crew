@@ -16,8 +16,9 @@ import (
 // makes the move its return leads to, as read decodes it. Every call starts a
 // fresh session, and has no deadline: a step runs for as long as its work does.
 //
-// A call that gives no return to read gets no end on record, so no other call
-// starts beside what it may have left running (current).
+// A call that makes no move has its end on record only once nothing it started
+// runs, so no other call starts beside what it left. What a call that returned
+// leaves running, a refused return's included, is left alone.
 func (d driver) call(at Record, step worker.Caller, read reading) error {
 	asks := step.Call()
 	called := &Called{
@@ -56,64 +57,75 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 		Output:  filepath.Join(runs, id+".jsonl"),
 		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + id, Dir: d.task.Worktree()},
 	}
-	ret, err := d.run(spec)
+	ended, got, err := d.run(spec, read)
 	if err != nil {
-		if output, statErr := os.Stat(spec.Output); statErr == nil && output.Size() > 0 {
-			err = fmt.Errorf("%w (its output is in %s)", err, spec.Output)
-		}
 		return fail("%s stays at %s, with no end on record for its call %s: %v", d.task.ID(), step.Name(), id, err)
 	}
-
-	ended := CallEnded{Call: id, Turns: ret.Turns, Usage: ret.Usage, Exited: true}
-	got, err := read.take(ret)
-	if err != nil {
-		ended.Outcome, ended.Why = callRefused, err.Error()
-		return d.refuse(step, ended)
+	ended.Call = id
+	if ended.Outcome == callReturned {
+		return d.move(step, ended, got)
 	}
-	ended.Outcome, ended.Result = callReturned, ret.Result
-	return d.move(step, ended, got)
+	if ended.Outcome != callRefused {
+		left, err := endCallGroup(spec.Group, stopGrace)
+		if err == nil && len(left) > 0 {
+			err = fmt.Errorf("processes %v still run", left)
+		}
+		if err != nil {
+			return fail("%s stays at %s, with no end on record for its call %s, since crew couldn't end all it started: %v", d.task.ID(), step.Name(), id, err)
+		}
+	}
+	return d.stay(step, ended)
 }
 
-// run starts the call spec describes, waits until it exits, and gives its last
-// return. It fails when the call gave none: it didn't start, its turn never
-// ended, or ended with the agent's own error, or crew can't read what it did.
-// It fails too when the call didn't exit of its own accord, which may have cut
-// off a later turn, whose return would replace the last one here.
-func (d driver) run(spec agent.Spec) (agent.Return, error) {
+// endCallGroup ends every process in a call's group, as proc.Group.End does. A
+// test swaps it for a group with a process that won't end, which no test can
+// start.
+var endCallGroup = proc.Group.End
+
+// run starts the call spec describes, waits until it exits, and says how it
+// ended (reading.end), with what crew takes from its return. It fails, with no
+// end, when crew can't read what the call did.
+func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
 	call, err := d.agent.Start(spec)
 	if err != nil {
-		return agent.Return{}, fmt.Errorf("it didn't start: %w", err)
+		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
 	last, crash, err := lastReturn(d.agent, call, spec)
-	switch {
-	case err != nil:
-		err = fmt.Errorf("crew can't read what it did: %w", err)
-	case last == nil:
-		err = errors.New("it exited before a turn ended")
-	case last.Err != nil && !errors.Is(last.Err, agent.ErrNoResult):
-		err = fmt.Errorf("its last turn ended in an error: %w", last.Err)
-	}
-	if crash != nil {
-		err = errors.Join(err, fmt.Errorf("it didn't exit of its own accord: %w", crash))
-	}
 	if err != nil {
-		return agent.Return{}, err
+		return CallEnded{}, returned{}, fmt.Errorf("crew can't read what it did: %w (its output is in %s)", err, spec.Output)
 	}
-	return *last, nil
+	ended, got := read.end(last, crash, spec.Output)
+	return ended, got, nil
 }
 
-// refuse records the end of step's call, whose return crew refused, and fails
-// with the reason.
-func (d driver) refuse(step worker.Caller, ended CallEnded) error {
-	err := d.write("refused "+step.Name()+"'s return", func(add func(Payload) Record) error {
+// stay records the end of step's call, which makes no move, and fails with how
+// it ended.
+func (d driver) stay(step worker.Caller, ended CallEnded) error {
+	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
 		return nil
 	})
-	why := ended.Why
+	how := howItEnded(ended)
 	if err != nil {
-		why += fmt.Sprintf(" (and crew couldn't record that: %v)", err)
+		how += fmt.Sprintf(" (and crew couldn't record that: %v)", err)
 	}
-	return fail("%s stays at %s, since crew refused its call's return: %s", d.task.ID(), step.Name(), why)
+	return fail("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
+}
+
+// howItEnded says how a call that made no move ended, for the driver's error.
+func howItEnded(ended CallEnded) string {
+	switch ended.Outcome {
+	case callRefused:
+		return "crew refused its call's return: " + ended.Why
+	case callUsageLimited:
+		if ended.Until.IsZero() {
+			return "its call reached a usage limit"
+		}
+		return "its call reached a usage limit, which lifts at " + ended.Until.Local().Format(logTime)
+	case callFailed:
+		return "its call failed: " + ended.Why
+	}
+	return "its call was cut short: " + ended.Why
 }
 
 // move records the end of step's call, its question if it asked one, and the
