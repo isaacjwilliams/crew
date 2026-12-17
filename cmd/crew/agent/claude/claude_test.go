@@ -50,7 +50,7 @@ func TestANewSessionTakesItsIDAndAResumeNamesIt(t *testing.T) {
 
 // Each kind of call crew makes runs with its own role's options, and with no
 // other role's: a worker's settings, say, never reach the judge. The values
-// are main's for each kind (the summary's, crew observe's, the gardener's and
+// are main's for each kind (the summary's, the gardener's and
 // the misses agent's, the review eval's, a worker's), with placeholder paths.
 func TestEachCallRunsWithItsOwnRolesOptionsAndNoOthers(t *testing.T) {
 	const readonly, gardening, worker = "/crew/config/readonly-settings.json", `{"gardener":1}`, `{"worker":1}`
