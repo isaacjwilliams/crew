@@ -298,3 +298,26 @@ func endsItsTurn(t *testing.T) claude.Runner {
 	}
 	return inputReplay{output: output}.run
 }
+
+// Only go test -race can fail this one: it reads a capture while its call's
+// Wait sets the exit status, as run does after a call steer gave up on.
+func TestACaptureCanBeReadWhileItsCallIsStillExiting(t *testing.T) {
+	c := &capture{run: func(*exec.Cmd, proc.Group) (io.WriteCloser, func() error, error) {
+		return nil, func() error { return claude.ExitStatus(1) }, nil
+	}}
+	output, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	cmd := exec.Command("claude")
+	cmd.Stdout = output
+	_, wait, err := c.start(cmd, proc.Group{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error)
+	go func() { waited <- wait() }()
+	c.recording("", "")
+	<-waited
+}
