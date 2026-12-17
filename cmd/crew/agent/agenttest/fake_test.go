@@ -155,16 +155,23 @@ func TestAStartThatFailsLeavesNoSessionAndNoOutcomeTaken(t *testing.T) {
 	}
 }
 
-func TestARefusedStartLeavesTheOutputItWasGiven(t *testing.T) {
+// A new call under a session the Fake has runs nothing, and exits with an
+// error. The Contract's A15 holds it to saying why.
+func TestANewCallInASessionInUseRunsNothing(t *testing.T) {
 	f := agenttest.New()
-	f.Then(agenttest.Returns(`{"answer":"yes"}`))
 	spec, call := start(t, f)
 	finish(t, f, spec, call)
-	if _, err := f.Start(spec); err == nil {
-		t.Fatal("Start started a second call in a session that has one")
+	spec.Output = filepath.Join(t.TempDir(), "again.out")
+	again, err := f.Start(spec)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if events, _, err := f.Read(spec, 0); err != nil || len(events) != 1 {
-		t.Errorf("the first call's output holds %+v (%v), not its turn's end", events, err)
+	err, events := finish(t, f, spec, again)
+	if err == nil {
+		t.Error("the call exited with no error")
+	}
+	if slices.ContainsFunc(events, func(e agent.Event) bool { _, ok := e.(agent.TurnEnded); return ok }) {
+		t.Errorf("the call wrote %+v, ending a turn", events)
 	}
 }
 
