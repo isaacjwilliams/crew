@@ -409,11 +409,12 @@ func TestClaudeKeepsTheContract(t *testing.T) {
 	}
 }
 
-// The checks about how crew reads a call's output (A10 to A12) show little if
-// they find it all there at once. Their replays hand it over as a live call
-// would: over many reads, some of them ending mid-line.
+// A10 and A12 check how crew reads a call's output, but would also pass if they
+// found it all there at once. Their replays hand it over as a live call would:
+// over many reads, some of them ending mid-line. A11 needs no case here: it fails
+// when its output is all there at once.
 func TestAContractReplayIsReadInPieces(t *testing.T) {
-	for _, o := range []string{"A10", "A11", "A12"} {
+	for _, o := range []string{"A10", "A12"} {
 		t.Run(o, func(t *testing.T) {
 			cc := contractCaseFor(t, o)
 			recorded, err := readRecordings(cc.dir)
