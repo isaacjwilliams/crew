@@ -486,23 +486,18 @@ func TestAWorkerSchemaIsHeldInsideEachItem(t *testing.T) {
 // background command: Haiku, with no tools and nothing of the user's.
 var summarizer = claude.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}
 
-// A call with no schema, run with the summary's options, gives the agent's
-// answer in its result line's result text: that's the turn's message.
-func TestATurnWithNoSchemaReturnsItsAnswerAsTheMessage(t *testing.T) {
+// With the summary's options and no schema, Claude Code completes the turn, and
+// gives the agent's answer as its result line's text.
+func TestClaudeCodeAnswersInTextWithTheSummarysOptions(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/no-schema", role: agent.Summarizer, options: &summarizer,
 		// the summary's prompt, as crew writes it for go test ./...
 		calls: []callCase{{noSchema: true, prompt: `In at most eight words, say what this shell command does, as a plain phrase with no full stop, ` +
 			`such as "runs the Rails test suite" or "writes the release notes to a file". ` +
 			"Answer with the phrase alone, on one line.\n\n<command>\ngo test ./...\n</command>\n"}},
 	})[0]
-	var said string
-	for _, l := range r.lines(t) {
-		if l.Type == "result" {
-			said = l.Result
-		}
-	}
-	if got := r.last(t).Message; said == "" || got != said {
-		t.Errorf("got the message %q, want the result line's %q", got, said)
+	lines := r.lines(t)
+	if l := lines[len(lines)-1]; l.Type != "result" || l.TerminalReason != "completed" || l.Result == "" || l.StructuredOutput != nil {
+		t.Errorf("the last line is a %s line that ended %q with the text %q and the result %s, want a completed result with text alone", l.Type, l.TerminalReason, l.Result, l.StructuredOutput)
 	}
 }
 
