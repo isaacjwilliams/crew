@@ -61,10 +61,8 @@ func (o *FindingOutcome) check() error {
 }
 
 // checkVerdict says what's wrong with the author's part of an outcome record:
-// it gives all of it or none, and the severity and the outcome both go with the
-// verdict. AutomatedReview.Clean rests on that: a must fix the author agrees
-// with but settles as not a defect would leave the review clean, and so would a
-// fix to one it disputes.
+// it gives all of it or none, its severity goes with its verdict, and the
+// outcome goes with its severity.
 func (o *FindingOutcome) checkVerdict() error {
 	switch {
 	case (o.Verdict == "") != (o.Severity == ""):
@@ -79,10 +77,26 @@ func (o *FindingOutcome) checkVerdict() error {
 		return fmt.Errorf("'%s' isn't a severity crew knows: give one of %s", o.Severity, orList(severities))
 	case !slices.Contains(o.Verdict.severities(), o.Severity):
 		return fmt.Errorf("the verdict '%s' goes with the severity %s, not %s", o.Verdict, orList(o.Verdict.severities()), o.Severity)
-	case !slices.Contains(o.Verdict.outcomes(), o.Kind):
-		return fmt.Errorf("the verdict '%s' goes with the outcome %s, not '%s'", o.Verdict, orList(o.Verdict.outcomes()), o.Kind)
+	case !slices.Contains(o.fitting(), o.Kind):
+		return fmt.Errorf("with the author's severity %s, the outcome is %s, not '%s'", o.Severity, orList(o.fitting()), o.Kind)
 	}
 	return nil
+}
+
+// fitting are the outcomes that go with the author's severity, by the rules in
+// implementer.md's "Workflow: automated review", step 2. A must fix or should
+// fix is either fixed or put to the user, since AutomatedReview.Clean counts
+// only fixes and would miss one settled any other way.
+func (o *FindingOutcome) fitting() []Outcome {
+	switch {
+	case o.Severity == SeverityDisputed || o.Severity == SeverityUncertain:
+		return []Outcome{OutcomeLeftForUser}
+	case o.Severity == SeverityNitpick:
+		return []Outcome{OutcomeFixed, OutcomeLeftForUser, OutcomeProposal, OutcomeRecorded}
+	case o.Severity == SeverityFixLater || o.PreExisting:
+		return []Outcome{OutcomeFixed, OutcomeLeftForUser, OutcomeProposal}
+	}
+	return []Outcome{OutcomeFixed, OutcomeLeftForUser}
 }
 
 // checkAmong says which label the author kept that its finding doesn't carry,

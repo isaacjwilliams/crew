@@ -310,20 +310,6 @@ func (v Verdict) severities() []Severity {
 	return nil
 }
 
-// outcomes are those a finding with the verdict can have. The user settles one
-// the author isn't sure of. None is withdrawn: only its reviewer does that.
-func (v Verdict) outcomes() []Outcome {
-	switch v {
-	case VerdictAgree:
-		return []Outcome{OutcomeFixed, OutcomeProposal, OutcomeRecorded, OutcomeLeftForUser}
-	case VerdictDisagree:
-		return []Outcome{OutcomeNotADefect, OutcomeLeftForUser}
-	case VerdictUncertain:
-		return []Outcome{OutcomeLeftForUser}
-	}
-	return nil
-}
-
 // agreed is the finding's severity with its labels, as its Agreed severity
 // line starts: what crew migrate read from that line.
 func (f Finding) agreed() string {

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -24,19 +26,43 @@ func TestOutcomeRecordRefusals(t *testing.T) {
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"disputed"}`:     "the verdict 'agree' goes with the severity must fix, should fix, fix later or nitpick, not disputed",
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"disagree","severity":"must fix"}`:  "the verdict 'disagree' goes with the severity disputed, not must fix",
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"uncertain","severity":"disputed"}`: "the verdict 'uncertain' goes with the severity uncertain, not disputed",
-
-		`"outcome":{"finding":"aaaaaaaa","kind":"withdrawn","text":"withdrawn","verdict":"agree","severity":"must fix"}`:            "the verdict 'agree' goes with the outcome fixed, proposal, recorded or left for the user, not 'withdrawn'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"not a defect","text":"not a defect","verdict":"agree","severity":"must fix"}`:      "the verdict 'agree' goes with the outcome fixed, proposal, recorded or left for the user, not 'not a defect'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","text":"fixed","verdict":"disagree","severity":"disputed"}`:                 "the verdict 'disagree' goes with the outcome not a defect or left for the user, not 'fixed'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"proposal","text":"proposal","verdict":"disagree","severity":"disputed"}`:           "the verdict 'disagree' goes with the outcome not a defect or left for the user, not 'proposal'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"disagree","severity":"disputed"}`:           "the verdict 'disagree' goes with the outcome not a defect or left for the user, not 'recorded'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"withdrawn","text":"withdrawn","verdict":"disagree","severity":"disputed"}`:         "the verdict 'disagree' goes with the outcome not a defect or left for the user, not 'withdrawn'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","text":"fixed","verdict":"uncertain","severity":"uncertain"}`:               "the verdict 'uncertain' goes with the outcome left for the user, not 'fixed'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"proposal","text":"proposal","verdict":"uncertain","severity":"uncertain"}`:         "the verdict 'uncertain' goes with the outcome left for the user, not 'proposal'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"uncertain","severity":"uncertain"}`:         "the verdict 'uncertain' goes with the outcome left for the user, not 'recorded'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"withdrawn","text":"withdrawn","verdict":"uncertain","severity":"uncertain"}`:       "the verdict 'uncertain' goes with the outcome left for the user, not 'withdrawn'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"not a defect","text":"not a defect","verdict":"uncertain","severity":"uncertain"}`: "the verdict 'uncertain' goes with the outcome left for the user, not 'not a defect'",
 	})
+}
+
+// TestOutcomeGoesWithTheAuthorsSeverity tries every outcome with each severity
+// the author can give: the ones that go with it, and the rest refused.
+func TestOutcomeGoesWithTheAuthorsSeverity(t *testing.T) {
+	for _, tt := range []struct {
+		verdict     Verdict
+		severity    Severity
+		preExisting bool
+		kinds       []Outcome
+		list        string
+	}{
+		{VerdictAgree, SeverityMustFix, false, []Outcome{OutcomeFixed, OutcomeLeftForUser}, "fixed or left for the user"},
+		{VerdictAgree, SeverityShouldFix, false, []Outcome{OutcomeFixed, OutcomeLeftForUser}, "fixed or left for the user"},
+		{VerdictAgree, SeverityMustFix, true, []Outcome{OutcomeFixed, OutcomeLeftForUser, OutcomeProposal}, "fixed, left for the user or proposal"},
+		{VerdictAgree, SeverityShouldFix, true, []Outcome{OutcomeFixed, OutcomeLeftForUser, OutcomeProposal}, "fixed, left for the user or proposal"},
+		{VerdictAgree, SeverityFixLater, false, []Outcome{OutcomeFixed, OutcomeLeftForUser, OutcomeProposal}, "fixed, left for the user or proposal"},
+		{VerdictAgree, SeverityNitpick, false, []Outcome{OutcomeFixed, OutcomeLeftForUser, OutcomeProposal, OutcomeRecorded}, "fixed, left for the user, proposal or recorded"},
+		{VerdictDisagree, SeverityDisputed, false, []Outcome{OutcomeLeftForUser}, "left for the user"},
+		{VerdictUncertain, SeverityUncertain, false, []Outcome{OutcomeLeftForUser}, "left for the user"},
+	} {
+		for _, kind := range outcomes {
+			o := FindingOutcome{Finding: "f1", Kind: kind, Text: string(kind), Verdict: tt.verdict, Severity: tt.severity, PreExisting: tt.preExisting}
+			want := ""
+			if !slices.Contains(tt.kinds, kind) {
+				want = fmt.Sprintf("with the author's severity %s, the outcome is %s, not '%s'", tt.severity, tt.list, kind)
+			}
+			got := ""
+			if err := o.check(); err != nil {
+				got = err.Error()
+			}
+			if got != want {
+				t.Errorf("%s, pre-existing %v, %s: %q, want %q", tt.severity, tt.preExisting, kind, got, want)
+			}
+		}
+	}
 }
 
 // The author may keep any label its finding carries, whatever the verdict, and
@@ -44,7 +70,7 @@ func TestOutcomeRecordRefusals(t *testing.T) {
 func TestOutcomeKeepsOnlyItsFindingsLabels(t *testing.T) {
 	const review = `{"id":"a1000001","at":"2026-11-25T10:00:00Z","by":"crew x","automated_review":{"number":1,"reviewers":["claude"],"finding_count":1}}
 {"id":"a1000002","at":"2026-11-25T10:00:00Z","by":"crew x","finding":{"review":"a1000001","number":1,"title":"T","severity":"must fix"}}
-{"id":"a1000003","at":"2026-11-25T10:00:00Z","by":"crew x","outcome":{"finding":"a1000002","kind":"recorded","text":"recorded","verdict":"agree","severity":"must fix",`
+{"id":"a1000003","at":"2026-11-25T10:00:00Z","by":"crew x","outcome":{"finding":"a1000002","kind":"left for the user","text":"left for the user","verdict":"agree","severity":"must fix",`
 	for label, want := range map[string]string{
 		`"flipped":true`:      "it keeps the label flipped, which its finding, a1000002, doesn't carry",
 		`"pre_existing":true`: "it keeps the label pre-existing, which its finding, a1000002, doesn't carry",
