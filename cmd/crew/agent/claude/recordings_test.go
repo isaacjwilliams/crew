@@ -221,9 +221,12 @@ func TestNewSessionRunsUnderTheIDCrewChose(t *testing.T) {
 		t.Fatalf("not started as a new session under %s: %q", r.Session, r.Args)
 	}
 	assertSession(t, r, r.Session)
-	if got := r.last(t).Turns; got != 3 {
-		t.Errorf("got %d turns, want the result line's 3", got)
-	}
+
+	t.Run("its turns are the result line's", func(t *testing.T) {
+		if got := r.last(t).Turns; got != 3 {
+			t.Errorf("got %d turns, want 3", got)
+		}
+	})
 }
 
 func TestResumeRunsUnderTheSessionItNamed(t *testing.T) {
