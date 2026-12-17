@@ -21,9 +21,8 @@ type CallEnded struct {
 	// said. No call starts for the project before then.
 	Until time.Time `json:"until,omitzero"`
 	Turns int       `json:"turns"`
-	// Usage is the call's own share of its session's spend, kept apart by
-	// model, so a step's cost is the sum of its calls'. Its Context is the
-	// last request's size.
+	// Usage is the call's own share of its session's spend, so a step's cost
+	// is the sum of its calls'.
 	Usage  agent.Usage     `json:"usage"`
 	Exited bool            `json:"exited,omitempty"` // its process exited of its own accord, so a resume restores its spend
 	Result json.RawMessage `json:"result,omitempty"` // what the call returned, once crew's checks passed

@@ -83,18 +83,24 @@ func TestRecordsReadAndWriteAsTheyAlwaysHave(t *testing.T) {
 }
 
 // dumpRecord is everything a record holds, in one line: its id, at and by, and
-// its payload with the value of each of its fields. json.RawMessage goes by
-// another name from Go 1.27 on, so it's always written by its older one.
+// its payload with the value of each of its fields.
 func dumpRecord(r Record) string {
-	out := r.ID + " " + r.At.Format(time.RFC3339Nano) + " " + r.By
-	v := reflect.ValueOf(r)
+	return r.ID + " " + r.At.Format(time.RFC3339Nano) + " " + r.By + " " + dumpPayload(r.Payload)
+}
+
+// dumpPayload is a payload as %#v prints it, but with raw JSON as its text:
+// %#v prints its bytes, under a type name that changed in Go 1.27.
+func dumpPayload(p Payload) string {
+	v := reflect.Indirect(reflect.ValueOf(p))
+	var fields []string
 	for i := range v.NumField() {
-		f := v.Field(i)
-		if (f.Kind() == reflect.Pointer || f.Kind() == reflect.Interface) && !f.IsNil() {
-			out += fmt.Sprintf(" %#v", reflect.Indirect(reflect.ValueOf(f.Interface())).Interface())
+		value := fmt.Sprintf("%#v", v.Field(i).Interface())
+		if raw, ok := v.Field(i).Interface().(json.RawMessage); ok {
+			value = fmt.Sprintf("%q", string(raw))
 		}
+		fields = append(fields, v.Type().Field(i).Name+":"+value)
 	}
-	return strings.ReplaceAll(out, "jsontext.Value", "json.RawMessage")
+	return v.Type().String() + "{" + strings.Join(fields, ", ") + "}"
 }
 
 // checkRefusals reads, for each case, a task's records whose second line is the
