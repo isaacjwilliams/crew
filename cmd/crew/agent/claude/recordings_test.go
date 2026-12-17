@@ -208,6 +208,11 @@ func TestRecordingsArePublic(t *testing.T) {
 	}
 }
 
+// The tests from here on check what Claude Code itself writes, and what crew
+// reads from it. They leave out what a replayed check of the agent Contract
+// already asserts (contract_test.go): that a resume remembers what its session
+// was told, say.
+
 func TestNewSessionRunsUnderTheIDCrewChose(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/new-session", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + `Return the reply "ready".`,
@@ -549,6 +554,7 @@ func TestClaudeCodeCantResumeASessionItCantFind(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/resume-unknown", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		resume: true, refused: true, prompt: task + `Return the reply "resumed".`,
 	}}})[0]
+	// crew reads ErrCannotResume from these words: the Contract's A13.
 	why := "No conversation found with session ID: " + r.Session
 	output, err := os.ReadFile(r.output)
 	if err != nil {

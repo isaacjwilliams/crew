@@ -417,9 +417,11 @@ func TestAContractReplayIsReadInPieces(t *testing.T) {
 	for _, o := range []string{"A10", "A11", "A12"} {
 		t.Run(o, func(t *testing.T) {
 			_, reads := readsOf(t, o)
+			// carriedOn counts the reads that got whole lines past those an
+			// earlier read got, and endedMidLine those that left half a line.
 			var carriedOn, endedMidLine int
 			for _, r := range reads {
-				if r.from > 0 && r.next > r.from { // whole lines past those of an earlier read
+				if r.from > 0 && r.next > r.from {
 					carriedOn++
 				}
 				if r.size > r.next {
@@ -444,9 +446,10 @@ func TestA11sReplayEndsTheTurnOnceTheToolCallIsRead(t *testing.T) {
 		t.Fatal("no read got a tool call")
 	}
 	raw, lines := splitLines(output)
-	before := bytes.Join(raw[:lastTurnEnd(lines)[0]], nil)
-	if size := reads[i].size; size > int64(len(before)) {
-		t.Errorf("the tool call was read once %d bytes were written, and the turn's end starts at byte %d", size, len(before))
+	endsTurn := lastTurnEnd(lines)[0]
+	start := len(bytes.Join(raw[:endsTurn], nil))
+	if size := reads[i].size; size > int64(start) {
+		t.Errorf("the tool call was read once %d bytes were written, and the turn's end starts at byte %d", size, start)
 	}
 }
 
