@@ -105,11 +105,7 @@ func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := newRecord("test", nil)
-	r.Payload = &Stepped{Step: step.Name(), Move: "dispatch", Data: data}
-	if err := task.AddRecords(r); err != nil {
-		t.Fatal(err)
-	}
+	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: "dispatch", Data: data}})
 	if err := f.commitLedger("a task at " + step.Name()); err != nil {
 		t.Fatal(err)
 	}
@@ -425,10 +421,9 @@ func TestDriverStopsWhenItCantCommit(t *testing.T) {
 	for name, c := range map[string]struct {
 		duringTheCall bool
 		says          string
-		calls         int
 	}{
-		"a call": {false, "no call started for " + testTask + "'s step observing, since crew couldn't record it: ", 0},
-		"a move": {true, "but crew couldn't record the move from observing: ", 1},
+		"a call": {false, "no call started for " + testTask + "'s step observing, since crew couldn't record it: "},
+		"a move": {true, "but crew couldn't record the move from observing: "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -442,8 +437,8 @@ func TestDriverStopsWhenItCantCommit(t *testing.T) {
 			if err := f.driveWith(task, a); err == nil || !strings.HasSuffix(err.Error(), c.says+refused.why) {
 				t.Errorf("the driver says %v, want it to end %s", err, c.says+refused.why)
 			}
-			if len(a.started) != c.calls {
-				t.Errorf("the driver started %d calls, want %d", len(a.started), c.calls)
+			if started := len(a.started) > 0; started != c.duringTheCall {
+				t.Errorf("the driver started a call: %v, want %v", started, c.duringTheCall)
 			}
 		})
 	}

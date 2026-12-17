@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
@@ -85,7 +84,7 @@ func (d driver) run(spec agent.Spec) (agent.Return, error) {
 	if err != nil {
 		return agent.Return{}, fmt.Errorf("it didn't start: %w", err)
 	}
-	last, crash, err := d.follow(spec, call)
+	last, crash, err := lastReturn(d.agent, call, spec)
 	switch {
 	case err != nil:
 		err = fmt.Errorf("crew can't read what it did: %w", err)
@@ -101,51 +100,6 @@ func (d driver) run(spec agent.Spec) (agent.Return, error) {
 		return agent.Return{}, err
 	}
 	return *last, nil
-}
-
-// How often follow looks for what a call has done.
-const followEvery = 100 * time.Millisecond
-
-// follow waits until the call exits. last is its last return, if a turn ended:
-// background work can start a turn after one that returned. crash is why the
-// call didn't exit of its own accord, if it didn't. err is why crew can't read
-// what the call did.
-//
-// A call exits only once its input closes. follow closes it once a turn has
-// ended and no background work runs, since the driver sends the call no
-// messages, and at once when it can't read what the call does.
-func (d driver) follow(spec agent.Spec, call agent.Call) (last *agent.Return, crash, err error) {
-	exited := make(chan error, 1)
-	go func() { exited <- call.Wait() }()
-	var offset int64
-	background := false
-	// catchUp takes in what the call has done since it last did.
-	catchUp := func() error {
-		events, next, err := d.agent.Read(spec, offset)
-		offset = next
-		for _, e := range events {
-			switch e := e.(type) {
-			case agent.Background:
-				background = len(e.Running) > 0
-			case agent.TurnEnded:
-				last = &e.Return
-			}
-		}
-		return err
-	}
-	for {
-		select {
-		case crash := <-exited:
-			err := catchUp()
-			return last, crash, err
-		case <-time.After(followEvery):
-		}
-		if err := catchUp(); err != nil || last != nil && !background {
-			if err := call.CloseInput(); err != nil {
-				d.warn("couldn't close the input of %s's call: %v", d.task.ID(), err)
-			}
-		}
-	}
 }
 
 // refuse records the end of step's call, whose return crew refused, and fails
