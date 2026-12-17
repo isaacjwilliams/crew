@@ -62,6 +62,32 @@ func TestEachCheckFailsWhenItsPromiseIsBroken(t *testing.T) {
 
 func newFake() agent.Agent { return agenttest.New() }
 
+// A check doesn't wait out its time on a call that has exited, whether it's
+// waiting for the call's turn to end (A14) or for the pid of a command the call
+// runs (A6).
+func TestACheckFailsOnceItsCallHasExited(t *testing.T) {
+	t.Parallel()
+	requireGroups(t)
+	for _, check := range agent.Contract {
+		if check.Obligation != "A14" && check.Obligation != "A6" {
+			continue
+		}
+		t.Run(check.Obligation, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err := check.Run(ctx, func() agent.Agent {
+				f := agenttest.New()
+				f.Then(agenttest.Exits())
+				return f
+			}, t.TempDir())
+			if want := "the call exited too soon"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("got %v, want an error saying %q", err, want)
+			}
+		})
+	}
+}
+
 // brokenFakes makes, for each check in the Contract, by its name, fakes that
 // each break a part of the check's promise, by the part they break.
 func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
