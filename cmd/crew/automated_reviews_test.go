@@ -436,6 +436,7 @@ func TestTypedReviewTextDecidesNothing(t *testing.T) {
 // enums in worker/results.go copy crew's lists, which package worker can't
 // import.
 func TestWorkerSchemasTakeCrewsWords(t *testing.T) {
+	// The author may give a finding any severity that goes with one of the verdicts.
 	var authorSeverities []Severity
 	for _, v := range verdicts {
 		authorSeverities = append(authorSeverities, v.severities()...)

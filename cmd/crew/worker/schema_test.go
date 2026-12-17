@@ -160,11 +160,11 @@ func filled(t reflect.Type, text string) reflect.Value {
 	switch t.Kind() {
 	case reflect.Struct:
 		for i := range t.NumField() {
-			text := text
+			fieldText := text
 			if _, words, ok := strings.Cut(t.Field(i).Tag.Get("jsonschema"), "enum="); ok {
-				text, _, _ = strings.Cut(words, ",")
+				fieldText, _, _ = strings.Cut(words, ",")
 			}
-			v.Field(i).Set(filled(t.Field(i).Type, text))
+			v.Field(i).Set(filled(t.Field(i).Type, fieldText))
 		}
 	case reflect.Slice:
 		v.Set(reflect.Append(v, filled(t.Elem(), text)))

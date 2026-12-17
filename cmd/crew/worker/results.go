@@ -86,10 +86,11 @@ type (
 		From string `json:"from"` // the commits the reviewers read, in full
 		Head string `json:"head"`
 		Fork string `json:"fork"`
-		// Reviewers ran, and Failed are those of them that didn't report.
-		Reviewers []string  `json:"reviewers" jsonschema:"enum=claude,enum=codex"`
-		Failed    []string  `json:"failed,omitempty" jsonschema:"enum=claude,enum=codex"`
-		Findings  []Finding `json:"findings"` // in the order the review numbers them; none: nothing wrong
+		// Reviewers are those that ran.
+		Reviewers []string `json:"reviewers" jsonschema:"enum=claude,enum=codex"`
+		// Failed are the reviewers that didn't report.
+		Failed   []string  `json:"failed,omitempty" jsonschema:"enum=claude,enum=codex"`
+		Findings []Finding `json:"findings"` // in the order the review numbers them; none: nothing wrong
 	}
 	Finding struct {
 		// Each reviewer's report is recorded as it is, with the severity it gave.
