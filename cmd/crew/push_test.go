@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -32,6 +33,71 @@ func (f testCrew) ledgerOrigin(t *testing.T) {
 	}
 	home.git("add", "from-here")
 	home.git("commit", "-qm", "from here")
+}
+
+// refuseCommits makes git refuse every commit in the home, with words of its own.
+func (f testCrew) refuseCommits(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
+	hook := filepath.Join(f.Home, ".git", "hooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'no commits today' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// uncommittable is what keeps the ledger from being committed, by name: what
+// breaks the home so, and what a command warns.
+var uncommittable = map[string]struct {
+	breaks func(t *testing.T, f testCrew)
+	warns  func(home string) string
+}{
+	"git refuses the commit": {
+		breaks: func(t *testing.T, f testCrew) { f.refuseCommits(t) },
+		warns:  func(string) string { return "ledger commit failed (continuing)" },
+	},
+	"git can't stage the ledger": {
+		breaks: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "", ".git", "index.lock") },
+		warns:  func(string) string { return "ledger commit failed (continuing)" },
+	},
+	"the home is inside another repo": {
+		breaks: func(t *testing.T, f testCrew) {
+			if err := os.RemoveAll(filepath.Join(f.Home, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			runIn(t, filepath.Dir(f.Home), "git", "init", "-q")
+		},
+		warns: func(home string) string { return home + " is not its own git repo; not committing" },
+	},
+	"git can't read the home's repo": {
+		breaks: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "[broken\n", ".git", "config") },
+		warns:  func(home string) string { return home + " is not its own git repo; not committing" },
+	},
+}
+
+// uncommittableHome is a home with a change to its ledger that breaks keeps
+// from being committed.
+func uncommittableHome(t *testing.T, breaks func(*testing.T, testCrew)) testCrew {
+	t.Helper()
+	f := newTestCrew(t, "git")
+	f.inProcess = true
+	writeFile(t, f.Crew, "changed\n", "projects", "p", "memory.md")
+	breaks(t, f)
+	return f
+}
+
+func TestCommitWarnsWhenTheLedgerIsntCommitted(t *testing.T) {
+	for name, c := range uncommittable {
+		t.Run(name, func(t *testing.T) {
+			f := uncommittableHome(t, c.breaks)
+			f.commit("change the memory")
+			if want := []string{c.warns(f.Home)}; !slices.Equal(f.warnings, want) {
+				t.Errorf("warned %q, want %q", f.warnings, want)
+			}
+		})
+	}
 }
 
 // holdEachFetch holds each fetch from the home's origin until the test lets
