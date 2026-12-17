@@ -304,18 +304,19 @@ func (o FindingOutcome) fixedIn() string {
 // whyLeft is why the finding was left for the user, in a few words. What the
 // author made of it comes before whether the reviews disagreed about it.
 func (f Finding) whyLeft() string {
-	words := f.Outcome.words()
+	why := f.Outcome.words()
+	if f.Flipped {
+		why = "reviews disagreed about it"
+	}
 	switch {
 	case f.StillOpen():
 		return "still open from an earlier review"
 	case f.Severity == SeverityDisputed:
-		return strings.TrimSuffix("disputed, "+words, ", ")
+		return strings.TrimSuffix("disputed, "+why, ", ")
 	case f.Severity == SeverityUncertain:
 		return "couldn't be settled"
-	case f.Flipped:
-		return "reviews disagreed about it"
 	}
-	return words
+	return why
 }
 
 // words are what the outcome says after its kind. crew outcome takes an outcome
