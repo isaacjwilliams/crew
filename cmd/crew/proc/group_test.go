@@ -426,7 +426,7 @@ func TestParseCgroupProcs(t *testing.T) {
 
 // A Mac's ps and lsof give a directory with its links resolved, so the group
 // looks for that one.
-func TestRealDir(t *testing.T) {
+func TestOwnDir(t *testing.T) {
 	real, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -435,11 +435,14 @@ func TestRealDir(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	if got := (Group{Dir: link}).realDir(); got != real {
-		t.Errorf("realDir of a link = %q, want %q", got, real)
+	if got := (Group{Dir: link}).ownDir(); got != real {
+		t.Errorf("ownDir of a link = %q, want %q", got, real)
 	}
-	if got := (Group{Dir: filepath.Join(real, "gone")}).realDir(); got != "" {
-		t.Errorf("realDir of a directory that has gone = %q, want none", got)
+	if got := (Group{Dir: filepath.Join(real, "gone")}).ownDir(); got != "" {
+		t.Errorf("ownDir of a directory that has gone = %q, want none", got)
+	}
+	if got := (Group{Dir: real, SharedDir: true}).ownDir(); got != "" {
+		t.Errorf("ownDir of a directory others work in = %q, want none", got)
 	}
 }
 

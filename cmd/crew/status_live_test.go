@@ -1572,15 +1572,15 @@ func TestLiveStatusNamesAnUndescribedCommandByItsSummaryOnceItsIn(t *testing.T) 
 		answers   bool
 		summarize string // what the strip names the command by once claude is done
 	}{
-		{"claude answers", "writes the worker's notes to a file\n", true, backgroundNote("writes the worker's notes to a file")},
-		{"claude answers nothing", "\n", true, firstLine},
+		{"claude answers", recordedSummary(t), true, backgroundNote(summaryRecorded)},
+		{"claude fails", "", true, firstLine},
 		{"claude never answers", "", false, firstLine},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := statusLedger(t)
 			waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+background("b2", "Serve the app")+turnEnd)
 			f := fakesOf(c)
-			f.claude.PrintSays = tc.says
+			f.claude.StreamSays = tc.says
 			held := make(chan struct{})
 			answer := sync.OnceFunc(func() { close(held) })
 			t.Cleanup(answer)

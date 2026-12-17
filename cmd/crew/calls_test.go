@@ -227,8 +227,7 @@ func TestASignalThatEndsCrewEndsItsCallsInFlight(t *testing.T) {
 }
 
 // A call made with a context ends, with what it started, once the context is
-// done, as a kill ends it: crew status's summary calls end so as the view
-// quits.
+// done, as a kill ends it.
 func TestACallEndsWithItsContext(t *testing.T) {
 	pidsFile := filepath.Join(t.TempDir(), "pids")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -831,6 +830,62 @@ func TestEndEndsTheCallsInFlight(t *testing.T) {
 		if processRuns(pid) {
 			t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
 		}
+	}
+}
+
+// crew's exit ends a call in a group whose limit says it ends with crew, with
+// all it started, what left its process group included.
+func TestEndEndsACallInAGroupThatEndsWithCrew(t *testing.T) {
+	requireGroups(t)
+	ours := calls
+	calls = newInFlight()
+	t.Cleanup(func() { calls = ours })
+	g := testGroup(t, "ends-with-crew")
+	cmd, pidsFile := claudeInGroup(t, g, "-p")
+	if _, err := cmd.StdinPipe(); err != nil { // held open, so the call doesn't end on its own
+		t.Fatal(err)
+	}
+	if _, err := (tools{}).startInGroup(cmd, g, limit{endsWithCrew: true}); err != nil {
+		t.Fatal(err)
+	}
+	pids := waitForPids(t, pidsFile) // the call, and the sleep it started
+	killAtCleanup(t, pids...)
+	go cmd.Wait() // reaps the call, as wait does
+
+	calls.end()
+
+	for _, pid := range pids {
+		if processRuns(pid) {
+			t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
+		}
+	}
+}
+
+// A call's scratch directory goes when its caller removes it, and end removes
+// those crew is still using.
+func TestEndRemovesTheScratchDirectoriesLeft(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	f := newInFlight()
+	removed, remove, err := f.scratchDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, _, err := f.scratchDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, &Crew{Home: left}, "an answer\n", "output")
+
+	remove()
+	if _, err := os.Stat(removed); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat of the directory removed gave %v, want it gone", err)
+	}
+	if _, err := os.Stat(left); err != nil {
+		t.Errorf("the other call's directory went with it: %v", err)
+	}
+	f.end()
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat of the directory left as crew ended gave %v, want it gone", err)
 	}
 }
 

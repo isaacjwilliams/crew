@@ -21,8 +21,8 @@ package main
 // a password, a passphrase or a new host key: it fails at once, with its own
 // error. Nor does it get Ctrl-C or a hangup from the terminal: crew ends its
 // calls in flight as it exits, whether its command is done or a signal ends it
-// (main). A call in a group isn't one of them: it runs on after crew, until
-// its input closes, its group ends or its limit stops it.
+// (main). A call in a group is one of them only when its limit says so
+// (endsWithCrew).
 
 import (
 	"bytes"
@@ -52,6 +52,9 @@ type limit struct {
 	// grace is how long the call has after TERM, before KILL: stopGrace
 	// unless it says otherwise.
 	grace time.Duration
+	// endsWithCrew: a call in a group ends as crew does, as every other call
+	// always does. Without it, a call in a group outlives crew (startInGroup).
+	endsWithCrew bool
 }
 
 // The limits of crew's calls to claude, gh, wt, codex, rex and tmux, by what
@@ -268,10 +271,10 @@ func startWithin(cmd *exec.Cmd, l limit) (*call, error) {
 // once. The zero limit is none. A stop, at the limit or by a kill, ends every
 // process in g, so l's stopAlone makes no difference.
 //
-// The call isn't a call in flight, so it outlives crew's exit and signals.
-// Three things end it: its input closing, g ending, or its limit. The crew
-// process that started it keeps the limit, so if that process exits first,
-// the call has no limit.
+// Unless l says the call ends with crew, it isn't a call in flight, so it
+// outlives crew's exit and signals. Three things end it: its input closing, g
+// ending, or its limit. The crew process that started it keeps the limit, so
+// if that process exits first, the call has no limit.
 //
 // To write to the call as it runs, take cmd.StdinPipe() before this: the pipe
 // closes when this crew process exits. For output that must outlive this
@@ -305,7 +308,7 @@ func begin(cmd *exec.Cmd, l limit, group *proc.Group) (*call, error) {
 		// cmd's process alone, and leave what it started running.
 		cmd.Cancel = func() error { c.kill(); return nil }
 	}
-	if c.group != nil {
+	if c.group != nil && !l.endsWithCrew {
 		// Not a call in flight: crew's exit doesn't end it (startInGroup).
 		err = cmd.Start()
 	} else {
@@ -425,16 +428,20 @@ func endGroup(pgid int, grace time.Duration) {
 	}
 }
 
-// inFlight is the calls running, so crew can end them on its way out (end):
-// all but those in a group, which outlive crew (startInGroup).
+// inFlight is what crew clears up on its way out (end): the calls running, all
+// but those in a group that outlive crew (startInGroup), and the directories
+// that hold the files of calls still being made or read (scratchDir).
 type inFlight struct {
-	mu    sync.Mutex
-	calls map[*call]bool
+	mu      sync.Mutex
+	calls   map[*call]bool
+	scratch map[string]bool
 }
 
 var calls = newInFlight()
 
-func newInFlight() *inFlight { return &inFlight{calls: map[*call]bool{}} }
+func newInFlight() *inFlight {
+	return &inFlight{calls: map[*call]bool{}, scratch: map[string]bool{}}
+}
 
 // start starts c's command as a call in flight.
 func (f *inFlight) start(c *call) error {
@@ -454,10 +461,30 @@ func (f *inFlight) done(c *call) {
 	delete(f.calls, c)
 }
 
-// end ends the calls in flight, for crew on its way out, and returns once all
-// of them are over, with their names, sorted. It never unlocks f, on purpose:
-// from then on start and done block until crew exits, so no call starts, no
-// caller goes on from a call end ended, and a second end blocks too.
+// scratchDir makes a temporary directory for the files of a call that ends
+// with crew, and gives back what removes it. A signal that ends crew runs no
+// deferred remove, so end removes the directories left.
+func (f *inFlight) scratchDir() (dir string, remove func(), err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	dir, err = os.MkdirTemp("", "crew-call-")
+	if err != nil {
+		return "", nil, err
+	}
+	f.scratch[dir] = true
+	return dir, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		os.RemoveAll(dir)
+		delete(f.scratch, dir)
+	}, nil
+}
+
+// end ends the calls in flight, for crew on its way out, then removes the
+// scratch directories left, and returns with the calls' names, sorted. It never
+// unlocks f, on purpose: from then on start, done and scratchDir block until
+// crew exits, so no call starts, no caller goes on from a call end ended, and a
+// second end blocks too.
 func (f *inFlight) end() (names []string) {
 	f.mu.Lock() // never unlocked
 	var ended sync.WaitGroup
@@ -466,6 +493,9 @@ func (f *inFlight) end() (names []string) {
 		ended.Go(c.end)
 	}
 	ended.Wait()
+	for dir := range f.scratch {
+		os.RemoveAll(dir)
+	}
 	slices.Sort(names)
 	return names
 }

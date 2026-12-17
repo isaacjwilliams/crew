@@ -87,6 +87,47 @@ func TestAWorkingJobWhoseTurnEnded(t *testing.T) {
 	}
 }
 
+// claude runs in crew's own environment, but for what a session crew was
+// started from sets for itself, with this home's bin/ first on PATH.
+func TestClaudeRunsInCrewsEnvironmentWithoutItsSessions(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	inALeadsSession(t)
+	checkClaudesEnv(t, c, c.claude("agents").Env)
+}
+
+// inALeadsSession gives t the environment of a command that a lead's Claude
+// Code session runs.
+func inALeadsSession(t *testing.T) {
+	t.Helper()
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("CREW_PROJECT", "p")
+	t.Setenv("CREW_LEAD_FINGERPRINT", "started")
+}
+
+// checkClaudesEnv fails t unless env is crew's own without what a lead's
+// session sets for itself, and with c's bin/ first on PATH. env may hold more.
+func checkClaudesEnv(t *testing.T, c *Crew, env []string) {
+	t.Helper()
+	dropped := []string{"CLAUDECODE", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT"}
+	for _, e := range env {
+		if name, _, _ := strings.Cut(e, "="); slices.Contains(dropped, name) {
+			t.Errorf("claude's environment holds %s, want it dropped", e)
+		}
+	}
+	for _, e := range os.Environ() {
+		name, value, _ := strings.Cut(e, "=")
+		if slices.Contains(dropped, name) {
+			continue
+		}
+		if name == "PATH" {
+			e = "PATH=" + c.path("bin") + string(os.PathListSeparator) + value
+		}
+		if !slices.Contains(env, e) {
+			t.Errorf("claude's environment has no %s", e)
+		}
+	}
+}
+
 // Stopping jobs waits about 10 seconds in all for their processes to close,
 // then gives up on those still open.
 func TestStopJobsGivesUpAfterTenSeconds(t *testing.T) {

@@ -5,32 +5,27 @@ package main
 
 import (
 	"context"
-	"os"
 	"strings"
 	"sync"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
 // summaryCommandLimit is how many characters of a command the summary call
 // is given: its start says what it does, and the rest only costs time.
 const summaryCommandLimit = 4000
 
-// commandSummary is a few words on what command does, from Haiku, or "" when none can
-// be had: claude isn't installed, or the call fails, answers nothing or is
-// stopped by ctx. The call can't act on the command: it has no tools, built-in
-// or MCP, saves no session, and runs in safe mode away from any repo, so none
-// of the user's or a project's customizations (CLAUDE.md, plugins, hooks, MCP
-// servers) reaches it.
+// commandSummary is a few words on what command does, from a Summarizer, or ""
+// when none can be had: the agent isn't installed, or the call fails, answers
+// nothing or is stopped by ctx. The call can't act on the command: its role
+// gives it no tools and none of the user's customizations, and answer asks it
+// away from any repo, so none of a project's reach it either.
 func (c *Crew) commandSummary(ctx context.Context, command string) string {
-	// --tools and --disallowedTools take lists, so each is followed by
-	// another flag, never by the prompt.
-	cmd := c.claudeContext(ctx, "-p", "--model", "haiku", "--safe-mode", "--tools", "", "--disallowedTools", "mcp__*",
-		"--strict-mcp-config", "--no-session-persistence", summaryPrompt(command))
-	cmd.Dir = os.TempDir()
-	out, err := c.tools.output(cmd, summaryLimit)
+	summary, err := c.answer(ctx, question{role: agent.Summarizer, prompt: summaryPrompt(command)}, summaryLimit)
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(summary)
 }
 
 // summaryPrompt asks for a few words on what command does.
@@ -44,7 +39,7 @@ func summaryPrompt(command string) string {
 }
 
 // summarizer asks for the live view's summaries, each in a call of its own
-// that ends when the view does, so no claude process outlives it.
+// that ends when the view does, so none of its processes outlives it.
 type summarizer struct {
 	summarize func(ctx context.Context, command string) string
 	ctx       context.Context

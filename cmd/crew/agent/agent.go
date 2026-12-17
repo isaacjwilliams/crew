@@ -107,8 +107,8 @@ type Spec struct {
 	// agent's own format. Only Read decodes it.
 	Output string
 	// Group holds every process the call starts, the agent's own included, so
-	// ending the group ends them all. The call works in its Dir: the task's
-	// worktree.
+	// ending the group ends them all. The call works in its Dir, such as
+	// the task's worktree.
 	Group proc.Group
 }
 
