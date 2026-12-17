@@ -82,9 +82,11 @@ func contractCaseFor(t *testing.T, o string) contractCase {
 	return contractCase{}
 }
 
-// agent is one of the check's agents: it runs claude with run, on Haiku.
+// agent is one of the check's agents: it runs claude with run, on Haiku. The
+// checks start their calls with no role, so cc.flags are all the options they
+// run with.
 func (cc contractCase) agent(run claude.Runner) *claude.Agent {
-	return claude.New(claude.Config{Run: run, Flags: cc.flags, Light: "haiku"})
+	return claude.New(claude.Config{Run: withFlags(run, cc.flags), Light: "haiku"})
 }
 
 // record runs the check with run in claude's place, in a scratch directory,
@@ -375,15 +377,15 @@ type reader struct {
 	rp *replay
 }
 
-func (a reader) Read(output string, offset int64) ([]agent.Event, int64, error) {
-	info, err := os.Stat(output)
+func (a reader) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+	info, err := os.Stat(spec.Output)
 	if err != nil {
 		return nil, offset, err
 	}
-	events, next, err := a.Agent.Read(output, offset)
+	events, next, err := a.Agent.Read(spec, offset)
 	// The read got to the end of the file as it was, past a half line that
 	// next stops short of.
-	a.rp.update(func() { a.rp.read[output] = max(a.rp.read[output], info.Size()) })
+	a.rp.update(func() { a.rp.read[spec.Output] = max(a.rp.read[spec.Output], info.Size()) })
 	return events, next, err
 }
 
@@ -533,6 +535,7 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		{"A5", 1, every("command_lifecycle", ""), drop, "the turn ended before the message"},
 		{"A7", 1, lastTurnEnd, replace(`"finished"`, `"started"`), `not the answer "finished"`},
 		{"A13", 1, lastTurnEnd, replace(`No conversation found`, `No session found`), "not ErrCannotResume"},
+		{"A14", 1, lastTurnEnd, replace(`"result":"otter"`, `"result":"badger"`), `the message "badger"`},
 		{"A1", 1, every("result", "success"), replace(`"answer":"\w+"`, `"answer":"no"`), `not the answer "ok"`},
 		{"A3", 1, lastTurnEnd, replace(`"answer":"ok"`, `"answer":"no"`), `not the answer "ok"`},
 	} {

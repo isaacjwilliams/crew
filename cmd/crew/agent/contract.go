@@ -41,7 +41,6 @@ type Check struct {
 var Contract = []Check{
 	check("A1", "a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far", checkResult),
 	check("A2", "a call that can't meet its schema returns no result", checkNoResult),
-	check("A14", "a call with no schema returns its answer as its message, with no result and no error", checkNoSchema),
 	check("A3", "a resumed call carries on its session", checkResume),
 	check("A4", "a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
 	check("A5", "a message sent into a running call is taken in", checkTaken),
@@ -53,6 +52,7 @@ var Contract = []Check{
 	check("A11", "a call's events can be read before its turn ends", checkBeforeTurnEnds),
 	check("A12", "a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
 	check("A13", "a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else", checkCannotResume),
+	check("A14", "a call with no schema returns its answer as its message, with no result and no error", checkNoSchema),
 }
 
 // Contract: agent/A1
