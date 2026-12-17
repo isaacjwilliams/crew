@@ -32,7 +32,7 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 		return err
 	}
 	defer held.Close()
-	d := driver{c, t, a, prompt}
+	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
 	for {
 		at, step, err := d.current()
 		if err != nil {
@@ -97,7 +97,7 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 	}
 	var added []Record
 	err = change(func(p Payload) Record {
-		r := newRecord("drive", append(records, added...))
+		r := newRecord("crew drive", append(records, added...))
 		r.Payload = p
 		added = append(added, r)
 		return r

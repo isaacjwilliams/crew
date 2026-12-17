@@ -252,6 +252,8 @@ func (HandingOver) baseChecked()       {}
 // each works on the head the judging step before it read, so a rebase inside
 // it would move the head under the findings or failed checks it was given.
 
+// The steps that wait on someone, then the two that end a task.
+
 func (SizeQuestion) resting() {}
 func (Blocked) resting()      {}
 func (SplitChosen) resting()  {}

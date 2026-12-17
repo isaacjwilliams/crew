@@ -131,7 +131,8 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec) (last *agent.Re
 				last = &e.Return
 			}
 		}
-		if err != nil || last != nil && !background {
+		done := last != nil && !background
+		if done || err != nil {
 			call.CloseInput()
 		}
 	}
