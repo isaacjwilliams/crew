@@ -73,6 +73,18 @@ func TestSchemaNeedsEachLabelOfAnOutcome(t *testing.T) {
 	}
 }
 
+// TestSchemaTakesAFindingThatRepeatsAnother checks that a reviewer's finding
+// can name the earlier one it repeats, and needn't.
+func TestSchemaTakesAFindingThatRepeatsAnother(t *testing.T) {
+	schema := Schema[Reviewed]()
+	for _, repeats := range []string{`,"repeats":"1.2"`, ``} {
+		ret := `{"result":{"from":"a","head":"b","fork":"a","reviewers":["claude"],"findings":[{"reviewer":"claude","severity":"must fix","title":"T"` + repeats + `}]}}`
+		if err := agenttest.MeetsSchema(schema, []byte(ret)); err != nil {
+			t.Errorf("the schema refuses %s: %v", ret, err)
+		}
+	}
+}
+
 // TestEachCallsSchemaTakesTheResultItsMovesTake checks each call's schema
 // against the moves out of its step, which take the call's result: a result
 // of the type they take, with every field set, meets it, and one with none of
