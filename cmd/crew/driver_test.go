@@ -544,11 +544,7 @@ func TestDriverRecordsNoEndForACallThatLeftAProcessThatWontEnd(t *testing.T) {
 // driver started again starts no call.
 func wantNoEndKept(t *testing.T, f testCrew, task Task, err error, why string) {
 	t.Helper()
-	records := recordsAfter(t, task, 1)
-	if len(records) != 1 || records[0].Called() == nil {
-		t.Fatalf("the call left %+v, want only its start", records)
-	}
-	id := records[0].ID
+	id := onlyStarted(t, task)
 	want := testTask + " stays at observing, with no end on record for its call " + id + ", since crew couldn't end all it started: " + why
 	if err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("the driver says %v, want %s…", err, want)
@@ -559,6 +555,17 @@ func wantNoEndKept(t *testing.T, f testCrew, task Task, err error, why string) {
 	if want := testTask + "'s call " + id + " has no end on record, and crew can't pick one up yet"; err == nil || err.Error() != want {
 		t.Errorf("started again, the driver says %v, want %s", err, want)
 	}
+}
+
+// onlyStarted checks that the task's only call has its start on record and no
+// end, and gives back its ID.
+func onlyStarted(t *testing.T, task Task) string {
+	t.Helper()
+	records := recordsAfter(t, task, 1)
+	if len(records) != 1 || records[0].Called() == nil {
+		t.Fatalf("the call left %+v, want only its start", records)
+	}
+	return records[0].ID
 }
 
 // A call crew can't read keeps its task's driver until it exits, and has no
@@ -585,11 +592,7 @@ func TestDriverWaitsForACallItCantRead(t *testing.T) {
 	if a.running {
 		t.Error("the driver let go of the task while its call ran")
 	}
-	records := recordsAfter(t, task, 1)
-	if len(records) != 1 || records[0].Called() == nil {
-		t.Fatalf("the call left %+v, want only its start", records)
-	}
-	id := records[0].ID
+	id := onlyStarted(t, task)
 	want := testTask + " stays at observing, with no end on record for its call " + id + ": crew can't read what it did: a line that isn't JSON (its output is in " +
 		f.path("runs", "p", testTask, id+".jsonl") + ")"
 	if err == nil || err.Error() != want {
