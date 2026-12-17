@@ -26,8 +26,8 @@ import (
 // exits with the recorded call's exit status. A refused call exits once it has
 // written its output, as a refusal can beat the prompt: it never waits on
 // crew. A pause between the halves shows whether a result hangs on when the
-// output is written. Tests of recording also play it in claude's place. To replay a Contract check, which reads as it
-// goes, use a checkReplay.
+// output is written. Tests of recording also play it in claude's place. To
+// replay a Contract check, which reads as it goes, use a checkReplay.
 type inputReplay struct {
 	output  string // the path of the recorded call's output
 	exit    int

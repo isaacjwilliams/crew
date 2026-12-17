@@ -139,10 +139,10 @@ func prepare(scratch string, profiles ...string) error {
 }
 
 // run runs rc's calls, in one session, in scratch, each with the player
-// playerFor gives it. A call that a step of another starts runs then, and not again
-// in its turn. It returns what crew sent each call and where its output went.
-// When a call fails, it returns only the calls started by then, so stale can
-// check what crew did send them.
+// playerFor gives it. A call that a step of another starts runs then, and not
+// again in its turn. It returns what crew sent each call and where its output
+// went. When a call fails, it returns only the calls started by then, so stale
+// can check what crew did send them.
 // Only real Claude Code reads what prepare puts in scratch: an inputReplay
 // reads nothing there, so stale replays in an empty one.
 func (rc recordedCase) run(scratch string, playerFor func(call int) player) ([]recording, error) {
