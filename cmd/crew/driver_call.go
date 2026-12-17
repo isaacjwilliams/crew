@@ -12,14 +12,9 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// noLimit is the deadline of a call's background work. A worker's step has no
-// limit, so it's longer than any work should take. With none set, the agent's
-// own short one would stop work that a turn starts once the input has closed.
-const noLimit = 7 * 24 * time.Hour
-
 // call runs the call of step, which the task entered at the record at, and
 // makes the move its return leads to, as read decodes it. Every call starts a
-// fresh session.
+// fresh session, and has no deadline: a step runs for as long as its work does.
 func (d driver) call(at Record, step worker.Caller, read reading) error {
 	asks := step.Call()
 	called := &Called{
@@ -48,16 +43,15 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	d.printf("%s: call %s for %s\n", d.task.ID(), id, step.Name())
 
 	spec := agent.Spec{
-		Role:     called.Role,
-		Session:  called.Session,
-		Prompt:   d.prompt(step),
-		Schema:   asks.Schema,
-		Model:    called.Model,
-		Effort:   called.Effort,
-		Dirs:     []string{d.Home},
-		Deadline: noLimit,
-		Output:   filepath.Join(runs, id+".jsonl"),
-		Group:    proc.Group{Name: "crew-call-" + d.task.ID() + "-" + id, Dir: d.task.Worktree()},
+		Role:    called.Role,
+		Session: called.Session,
+		Prompt:  d.prompt(step),
+		Schema:  asks.Schema,
+		Model:   called.Model,
+		Effort:  called.Effort,
+		Dirs:    []string{d.Home},
+		Output:  filepath.Join(runs, id+".jsonl"),
+		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + id, Dir: d.task.Worktree()},
 	}
 	running, err := d.agent.Start(spec)
 	if err != nil {

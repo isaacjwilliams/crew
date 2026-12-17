@@ -310,7 +310,7 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		}
 		step := records[len(records)-2].Stepped().Step
 		want := agent.Spec{Role: called.Role, Session: called.Session, Prompt: testPrompt(step), Model: called.Model, Effort: called.Effort,
-			Schema: spec.Schema, Dirs: []string{f.Home}, Deadline: noLimit, Output: f.path("runs", "p", testTask, r.ID+".jsonl"),
+			Schema: spec.Schema, Dirs: []string{f.Home}, Output: f.path("runs", "p", testTask, r.ID+".jsonl"),
 			Group: proc.Group{Name: "crew-call-" + testTask + "-" + r.ID, Dir: task.Worktree()}}
 		if !reflect.DeepEqual(spec, want) {
 			t.Errorf("the call started from %+v, want %+v", spec, want)

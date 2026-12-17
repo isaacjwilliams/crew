@@ -26,10 +26,11 @@ func TestEnvDropsCLAUDECODEAndSetsTheDeadline(t *testing.T) {
 	}
 }
 
-// With no deadline, Claude Code's own ceiling holds: 0 would have it wait forever.
-func TestEnvLeavesTheCeilingAloneWithNoDeadline(t *testing.T) {
-	if got := env([]string{"HOME=/h"}, agent.Spec{}); !slices.Equal(got, []string{"HOME=/h"}) {
-		t.Errorf("got %q", got)
+// At a ceiling of 0, Claude Code waits for background work however long it takes.
+func TestEnvSetsNoCeilingWithNoDeadline(t *testing.T) {
+	want := []string{"HOME=/h", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0"}
+	if got := env([]string{"HOME=/h"}, agent.Spec{}); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
