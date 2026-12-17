@@ -38,7 +38,7 @@ func (l Line) events(spec agent.Spec) []agent.Event {
 			running = append(running, t.Description)
 		}
 		return []agent.Event{agent.Background{Running: running}}
-	case l.Type == "":
+	case l.Type == "": // stderr's, as ReadLines says
 		return []agent.Event{agent.Stderr{Line: l.Stderr}}
 	case l.EndsTurn():
 		return []agent.Event{agent.TurnEnded{Return: l.returned(spec)}}

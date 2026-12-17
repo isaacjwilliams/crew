@@ -85,6 +85,7 @@ func cmdObserve(c *Crew, args []string) error {
 		stderr:   os.Stderr,
 	}, limit{})
 	if err != nil {
+		// crew observe exits as claude did, for a script that runs it.
 		code := 1
 		var exit exitCoder
 		if errors.As(err, &exit) {

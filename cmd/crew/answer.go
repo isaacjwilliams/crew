@@ -103,6 +103,7 @@ func answerOf(a agent.Agent, q question) (string, error) {
 		return "", err
 	}
 	last, err := lastReturn(a, call, spec, q.stderr)
+	// One message a person can read: why the turn failed, then how the call ended.
 	if last.Err != nil && err != nil {
 		return "", fmt.Errorf("%w (%w)", last.Err, err)
 	}
