@@ -103,12 +103,10 @@ func answerOf(a agent.Agent, q question) (string, error) {
 		return "", err
 	}
 	last, err := lastReturn(a, call, spec, q.stderr)
-	switch {
-	case last.Err != nil && err != nil:
+	if last.Err != nil && err != nil {
 		return "", fmt.Errorf("%w (%w)", last.Err, err)
-	case last.Err != nil:
-		return "", last.Err
-	case err != nil:
+	}
+	if err := cmp.Or(last.Err, err); err != nil {
 		return "", err
 	}
 	return last.Message, nil
