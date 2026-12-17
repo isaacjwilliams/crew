@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -28,8 +30,8 @@ type reading func(json.RawMessage) (returned, error)
 
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt. These three are enough to run a
-// task through several steps, to a question.
+// records its result becomes and its prompt. The ones here are enough to run a
+// task through several moves, to a question.
 func readingOf(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Observing:
@@ -64,6 +66,27 @@ func readAs[R any](next func(R) stepMove) reading {
 		}
 		return returned{next: next(*ret.Result)}, nil
 	}
+}
+
+// end is how a call whose last return is ret ended and, for one crew accepts,
+// what crew takes from it.
+func (read reading) end(ret agent.Return) (CallEnded, returned) {
+	ended := CallEnded{Turns: ret.Turns, Usage: ret.Usage}
+	if limit, ok := errors.AsType[agent.UsageLimit](ret.Err); ok {
+		ended.Outcome, ended.Until = callUsageLimited, limit.Until
+		return ended, returned{}
+	}
+	if ret.Err != nil && !errors.Is(ret.Err, agent.ErrNoResult) {
+		ended.Outcome, ended.Why = callFailed, cmp.Or(ret.Err.Error(), "the agent gave no reason")
+		return ended, returned{}
+	}
+	got, err := read.take(ret)
+	if err != nil {
+		ended.Outcome, ended.Why = callRefused, err.Error()
+		return ended, returned{}
+	}
+	ended.Outcome, ended.Result = callReturned, ret.Result
+	return ended, got
 }
 
 // take is what crew takes from a call's return, read as its step's. Its error
