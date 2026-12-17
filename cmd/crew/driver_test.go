@@ -237,48 +237,35 @@ func TestDriverRunsATaskUntilItWaits(t *testing.T) {
 }
 
 // A question a call returns is asked as crew ask would ask it, and the task
-// waits on it.
+// waits on it. Who it's for in each case is TestAskedOnWorksOutWhoAsksAndWhoItWaitsOn's.
 func TestDriverAsksACallsQuestion(t *testing.T) {
-	for name, c := range map[string]struct {
-		task func(*testing.T, testCrew) Task
-		want Question
-	}{
-		"outside a goal": {
-			func(t *testing.T, f testCrew) Task { return f.task(t) },
-			Question{Kind: QuestionWorker, Asker: "worker", For: "user"}},
-		"in a goal": {
-			func(t *testing.T, f testCrew) Task { _, task := f.goalTask(t); return task },
-			Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.enter(t, c.task(t, f), worker.Observing{})
-			a := watched(t, agenttest.Returns(asks))
-			if err := f.driveWith(task, a); err != nil {
-				t.Fatal(err)
-			}
-			records := recordsAfter(t, task, 2)
-			if len(records) != 3 || records[1].Question() == nil || records[2].Stepped() == nil {
-				t.Fatalf("the call left %+v, want its end, its question and a move", records)
-			}
-			question, want := records[1], c.want
-			want.Text = "Keep the old flag?\nI'd drop it."
-			if got := *question.Question(); got != want {
-				t.Errorf("the question on record is %+v, want %+v", got, want)
-			}
-			if step, err := records[2].Stepped().Load(); err != nil || !reflect.DeepEqual(step, worker.Blocked{Question: question.ID, Then: worker.Observing{}}) {
-				t.Errorf("the task is in %#v, %v, want it blocked on question %s", step, err, question.ID)
-			}
-			if item := strings.Join(question.questionItem(), "\n"); !strings.Contains(ledgerFiles(t, task), questionsHeading+"\n\n"+item+"\n") {
-				t.Errorf("the task file doesn't list the question under Open questions as\n%s\n%s", item, ledgerFiles(t, task))
-			}
-			if !logged(task, question.askedLine()) {
-				t.Errorf("the Log doesn't say %q", question.askedLine())
-			}
-			if len(a.started) != 1 {
-				t.Errorf("the driver started %d calls, want none after the question", len(a.started))
-			}
-		})
+	f := newTestCrew(t, "git")
+	_, task := f.goalTask(t)
+	f.enter(t, task, worker.Observing{})
+	a := watched(t, agenttest.Returns(asks))
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	records := recordsAfter(t, task, 2)
+	if len(records) != 3 || records[1].Question() == nil || records[2].Stepped() == nil {
+		t.Fatalf("the call left %+v, want its end, its question and a move", records)
+	}
+	question := records[1]
+	want := Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Keep the old flag?\nI'd drop it."}
+	if got := *question.Question(); got != want {
+		t.Errorf("the question on record is %+v, want %+v", got, want)
+	}
+	if step, err := records[2].Stepped().Load(); err != nil || !reflect.DeepEqual(step, worker.Blocked{Question: question.ID, Then: worker.Observing{}}) {
+		t.Errorf("the task is in %#v, %v, want it blocked on question %s", step, err, question.ID)
+	}
+	if item := strings.Join(question.questionItem(), "\n"); !strings.Contains(ledgerFiles(t, task), questionsHeading+"\n\n"+item+"\n") {
+		t.Errorf("the task file doesn't list the question under Open questions as\n%s\n%s", item, ledgerFiles(t, task))
+	}
+	if !logged(task, question.askedLine()) {
+		t.Errorf("the Log doesn't say %q", question.askedLine())
+	}
+	if len(a.started) != 1 {
+		t.Errorf("the driver started %d calls, want none after the question", len(a.started))
 	}
 }
 
