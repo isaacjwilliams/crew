@@ -290,14 +290,16 @@ func TestAReplayWrittenSlowlyEndsAsOneWrittenAtOnce(t *testing.T) {
 	}
 	rc := aCase(t)
 	rc.limit = 100 * time.Millisecond
-	replay := func(pause time.Duration) []recording {
-		calls, err := rc.run(t.TempDir(), func(int) player { return &inputReplay{output: output, pause: pause} })
+	replay := func(name string, beforeRest func()) []recording {
+		calls, err := rc.run(t.TempDir(), func(int) player { return &inputReplay{output: output, beforeRest: beforeRest} })
 		if err != nil {
-			t.Fatalf("with a pause of %s: %v", pause, err)
+			t.Fatalf("%s: %v", name, err)
 		}
 		return calls
 	}
-	if d := firstDifference(replay(0), replay(300*time.Millisecond)); d != "" {
+	atOnce := replay("written at once", nil)
+	slowly := replay("written slowly", func() { time.Sleep(300 * time.Millisecond) })
+	if d := firstDifference(atOnce, slowly); d != "" {
 		t.Error(d)
 	}
 }

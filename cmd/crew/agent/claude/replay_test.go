@@ -22,18 +22,20 @@ import (
 
 // An inputReplay replays one call of a recordedCase, to see what input crew
 // gives it: it takes whatever crew sends, for the recording to be compared
-// with afterwards. It writes the call's recorded output, its first line and
-// then, after pause, the rest. Then it waits for crew to close its stdin, and
-// exits with the recorded call's exit status. A refused call exits once it has
-// written its output, as a refusal can beat the prompt: it never waits on
-// crew. A pause between the halves shows whether a result hangs on when the
-// output is written. Tests of recording also play it in claude's place. To
-// replay a Contract check, which reads as it goes, use a checkReplay.
+// with afterwards. It writes the call's recorded output: its first line, then,
+// once beforeRest returns, the rest. Then it waits for crew to close its stdin,
+// and exits with the recorded call's exit status. A refused call exits once it
+// has written its output, as a refusal can beat the prompt: it never waits on
+// crew. A test can hold the rest back with beforeRest, to see whether a result
+// hangs on when the output is written. Tests of recording also play it in
+// claude's place. To replay a Contract check, which reads as it goes, use a
+// checkReplay.
 type inputReplay struct {
 	output  string // the path of the recorded call's output
 	exit    int
 	refused bool
-	pause   time.Duration
+	// beforeRest, if set, runs once the first line is written.
+	beforeRest func()
 	standIn
 }
 
@@ -60,7 +62,9 @@ func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func()
 		first := bytes.IndexByte(output, '\n') + 1
 		_, err := out.Write(output[:first])
 		if err == nil {
-			time.Sleep(r.pause)
+			if r.beforeRest != nil {
+				r.beforeRest()
+			}
 			_, err = out.Write(output[first:])
 		}
 		if !r.refused {
@@ -450,7 +454,7 @@ func TestAStandInIsOverdueOnlyWhileItWaits(t *testing.T) {
 }
 
 // An inputReplay waits on crew only once its whole output is written, so steer,
-// looking then, sees all of it however slowly it was written.
+// looking then, sees all of it however late the rest comes.
 func TestAnInputReplayWaitsOnceItsWholeOutputIsWritten(t *testing.T) {
 	dir := t.TempDir()
 	recorded := filepath.Join(dir, "recorded")
@@ -466,11 +470,19 @@ func TestAnInputReplayWaitsOnceItsWholeOutputIsWritten(t *testing.T) {
 	defer output.Close()
 	cmd := exec.Command("claude")
 	cmd.Stdout = output
-	r := &inputReplay{output: recorded, pause: 50 * time.Millisecond}
+	held, release := make(chan struct{}), make(chan struct{})
+	r := &inputReplay{output: recorded, beforeRest: func() { close(held); <-release }}
 	stdin, wait, err := r.start(cmd, proc.Group{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	<-held
+	select {
+	case <-r.look():
+		t.Error("it waits on crew with the rest of its output held back")
+	default:
+	}
+	close(release)
 	<-r.look()
 	if got, err := os.ReadFile(output.Name()); err != nil || string(got) != written {
 		t.Errorf("once it waits, the output holds %q (%v), want %q", got, err, written)
