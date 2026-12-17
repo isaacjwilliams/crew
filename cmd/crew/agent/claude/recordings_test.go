@@ -208,6 +208,11 @@ func TestRecordingsArePublic(t *testing.T) {
 	}
 }
 
+// The tests from here on check what Claude Code itself writes, and what crew
+// reads from it. They leave out what a replayed check of the agent Contract
+// already asserts (contract_test.go): that a resume remembers what its session
+// was told, say.
+
 func TestNewSessionRunsUnderTheIDCrewChose(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/new-session", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + `Return the reply "ready".`,
@@ -217,17 +222,14 @@ func TestNewSessionRunsUnderTheIDCrewChose(t *testing.T) {
 	}
 	assertSession(t, r, r.Session)
 
-	t.Run("returns its result", func(t *testing.T) {
-		ret := r.last(t)
-		if string(ret.Result) != `{"reply":"ready"}` || ret.Err != nil || ret.Session != r.Session || ret.Turns != 3 {
-			t.Errorf("got %+v, want the reply \"ready\" in session %s after 3 turns", ret, r.Session)
+	t.Run("its turns are the result line's", func(t *testing.T) {
+		if got := r.last(t).Turns; got != 3 {
+			t.Errorf("got %d turns, want 3", got)
 		}
 	})
 }
 
-// A resume carries on its first call's conversation: it returns the word only
-// the first call was given.
-func TestResumeCarriesOnTheConversationOfTheSessionItNamed(t *testing.T) {
+func TestResumeRunsUnderTheSessionItNamed(t *testing.T) {
 	rs := recorded(t, recordedCase{dir: "testdata/resume", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + `Remember the word "lantern", and return the reply "noted".`,
 	}, {
@@ -238,17 +240,7 @@ func TestResumeCarriesOnTheConversationOfTheSessionItNamed(t *testing.T) {
 	if flagValue(resumed.Args, "--resume") != first.Session {
 		t.Fatalf("not started as a resume of %s: %q", first.Session, resumed.Args)
 	}
-	result := assertSession(t, resumed, first.Session)
-	const word = "lantern"
-	if !bytes.Contains(first.stdin, []byte(word)) || bytes.Contains(resumed.stdin, []byte(word)) {
-		t.Fatalf("the first call should be given %q, and the resume not", word)
-	}
-	var returned struct {
-		Reply string `json:"reply"`
-	}
-	if err := json.Unmarshal(result.StructuredOutput, &returned); err != nil || returned.Reply != word {
-		t.Errorf("the resume returned %s, want the reply %q", result.StructuredOutput, word)
-	}
+	assertSession(t, resumed, first.Session)
 
 	// The result line's top-level usage is its turn's main thread: input 6,
 	// cache write 9964 and cache read 55525. Its last request sent less.
@@ -262,15 +254,10 @@ func TestResumeCarriesOnTheConversationOfTheSessionItNamed(t *testing.T) {
 	// total_cost_usd, the first call's included; its top-level usage has only
 	// the resume's turn: input 2, cache write 263, cache read 32766, output 135.
 	t.Run("the resume's usage is the session's", func(t *testing.T) {
-		before, after := first.last(t).Usage, resumed.last(t).Usage
+		got := resumed.last(t).Usage.Models
 		want := map[string]agent.Spend{"claude-haiku-5-5": {Input: 8, CacheWrite: 10227, CacheRead: 88291, Output: 287, Dollars: 0.00307261}}
-		if !maps.Equal(after.Models, want) {
-			t.Errorf("got %+v, want %+v", after.Models, want)
-		}
-		for model, b := range before.Models {
-			if a := after.Models[model]; a.Input < b.Input || a.CacheWrite < b.CacheWrite || a.CacheRead < b.CacheRead || a.Output < b.Output || a.Dollars < b.Dollars {
-				t.Errorf("%s spent %+v by the resume's end, less than the first call's %+v", model, a, b)
-			}
+		if !maps.Equal(got, want) {
+			t.Errorf("got %+v, want %+v", got, want)
 		}
 	})
 }
@@ -321,11 +308,9 @@ func TestAMessageWhileAToolRunsIsTakenInOnceItEnds(t *testing.T) {
 				if e.ID == id {
 					seen = append(seen, "taken")
 				}
-			case agent.TurnEnded:
-				seen = append(seen, "turn ends")
 			}
 		}
-		if want := []string{"tool runs", "tool ends", "taken", "turn ends"}; !slices.Equal(seen, want) {
+		if want := []string{"tool runs", "tool ends", "taken"}; !slices.Equal(seen, want) {
 			t.Errorf("got %q, want %q", seen, want)
 		}
 	})
@@ -437,17 +422,12 @@ func TestAnInterruptedCall(t *testing.T) {
 // The result line says success, with no error, but its structured_output is
 // null: terminal_reason "completed", and in result the agent's reason, that
 // the schema's minimum and maximum can't both hold.
-func TestATurnThatCantMeetTheSchemaReturnsNoResult(t *testing.T) {
+func TestATurnThatCantMeetTheSchemaSaysWhy(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/no-result", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + "Return a result that meets the schema.",
 		schema: `{"type":"object","properties":{"n":{"type":"integer","minimum":5,"maximum":3}},"required":["n"],"additionalProperties":false}`,
 	}}})[0]
-	t.Run("returns no result", func(t *testing.T) {
-		if ret := r.last(t); !errors.Is(ret.Err, agent.ErrNoResult) || ret.Result != nil {
-			t.Errorf("got %+v, want no result", ret)
-		}
-	})
-	t.Run("says why", func(t *testing.T) {
+	t.Run("in its message", func(t *testing.T) {
 		if got := r.last(t).Message; !strings.Contains(got, "which no integer satisfies") {
 			t.Errorf("got the message %q, want the agent's reason", got)
 		}
@@ -509,24 +489,18 @@ func TestAWorkerSchemaIsHeldInsideEachItem(t *testing.T) {
 // background command: Haiku, with no tools and nothing of the user's.
 var summarizer = claude.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}
 
-// A call with no schema, run with the summary's options, ends its turn with no
-// result and no error: the agent's answer is the message, as the result line's
-// result text has it.
-func TestATurnWithNoSchemaReturnsItsAnswerAsTheMessage(t *testing.T) {
+// With the summary's options and no schema, Claude Code completes the turn, and
+// gives the agent's answer as its result line's text.
+func TestClaudeCodeAnswersInTextWithTheSummarysOptions(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/no-schema", role: agent.Summarizer, options: &summarizer,
 		// the summary's prompt, as crew writes it for go test ./...
 		calls: []callCase{{noSchema: true, prompt: `In at most eight words, say what this shell command does, as a plain phrase with no full stop, ` +
 			`such as "runs the Rails test suite" or "writes the release notes to a file". ` +
 			"Answer with the phrase alone, on one line.\n\n<command>\ngo test ./...\n</command>\n"}},
 	})[0]
-	var said string
-	for _, l := range r.lines(t) {
-		if l.Type == "result" {
-			said = l.Result
-		}
-	}
-	if ret := r.last(t); ret.Err != nil || ret.Result != nil || said == "" || ret.Message != said {
-		t.Errorf("got %+v, want no result, no error and the message %q", ret, said)
+	lines := r.lines(t)
+	if l := lines[len(lines)-1]; l.Type != "result" || l.TerminalReason != "completed" || l.Result == "" || l.StructuredOutput != nil {
+		t.Errorf("the last line is a %s line that ended %q with the text %q and the result %s, want a completed result with text alone", l.Type, l.TerminalReason, l.Result, l.StructuredOutput)
 	}
 }
 
@@ -578,9 +552,21 @@ func TestClaudeCodeCantResumeASessionItCantFind(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/resume-unknown", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		resume: true, refused: true, prompt: task + `Return the reply "resumed".`,
 	}}})[0]
-	want := []agent.Event{agent.TurnEnded{Return: agent.Return{Session: r.Session, Usage: agent.Usage{Models: map[string]agent.Spend{}}, Err: agent.ErrCannotResume}}}
-	if got := r.events(t); !reflect.DeepEqual(got, want) {
-		t.Errorf("got %+v, want %+v", got, want)
+	// crew reads ErrCannotResume from these words: the Contract's A13.
+	why := "No conversation found with session ID: " + r.Session
+	output, err := os.ReadFile(r.output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stderr, _, _ := strings.Cut(string(output), "\n"); stderr != why {
+		t.Errorf("stderr says %q, want %q", stderr, why)
+	}
+	lines := r.lines(t)
+	if l := lines[len(lines)-1]; l.Type != "result" || !slices.Equal(l.Errors, []string{why}) {
+		t.Errorf("the last line is a %s line with the errors %q, want a result with only %q", l.Type, l.Errors, why)
+	}
+	if ret := r.last(t); ret.Session != r.Session || ret.Turns != 0 {
+		t.Errorf("returned %d turns in session %q, want none in %s", ret.Turns, ret.Session, r.Session)
 	}
 	if r.Exit != 1 {
 		t.Errorf("claude exited %d, not 1", r.Exit)
@@ -663,8 +649,8 @@ func sentID(t *testing.T, r recording, field string) string {
 }
 
 // assertSession checks that r's output has an init line and a completed
-// result, both naming session, and returns the result.
-func assertSession(t *testing.T, r recording, session string) claude.Line {
+// result, both naming session.
+func assertSession(t *testing.T, r recording, session string) {
 	t.Helper()
 	var init, result *claude.Line
 	for _, l := range r.lines(t) {
@@ -681,7 +667,6 @@ func assertSession(t *testing.T, r recording, session string) claude.Line {
 	if init.SessionID != session || result.SessionID != session {
 		t.Errorf("the init line names the session %q and the result %q, not %s", init.SessionID, result.SessionID, session)
 	}
-	return *result
 }
 
 // sessionOf is the session a call's command line starts or resumes.
