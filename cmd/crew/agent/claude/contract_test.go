@@ -417,17 +417,17 @@ func TestAContractReplayIsReadInPieces(t *testing.T) {
 	for _, o := range []string{"A10", "A11", "A12"} {
 		t.Run(o, func(t *testing.T) {
 			_, reads := readsOf(t, o)
-			var gotLines, endedMidLine int
+			var carriedOn, endedMidLine int
 			for _, r := range reads {
-				if r.next > r.from {
-					gotLines++
+				if r.from > 0 && r.next > r.from { // whole lines past those of an earlier read
+					carriedOn++
 				}
 				if r.size > r.next {
 					endedMidLine++
 				}
 			}
-			if gotLines < 2 || endedMidLine == 0 {
-				t.Errorf("of %d reads, %d got whole lines and %d ended mid-line, want at least 2 and 1", len(reads), gotLines, endedMidLine)
+			if carriedOn == 0 || endedMidLine == 0 {
+				t.Errorf("of %d reads, %d got lines past an earlier read's and %d ended mid-line, want some of each", len(reads), carriedOn, endedMidLine)
 			}
 		})
 	}
@@ -443,16 +443,10 @@ func TestA11sReplayEndsTheTurnOnceTheToolCallIsRead(t *testing.T) {
 	if i < 0 {
 		t.Fatal("no read got a tool call")
 	}
-	var turnEnd int64 // where the line that ends the turn starts
-	for _, line := range bytes.SplitAfter(output, []byte("\n")) {
-		var l claude.Line
-		if json.Unmarshal(line, &l) == nil && l.EndsTurn() {
-			break
-		}
-		turnEnd += int64(len(line))
-	}
-	if size := reads[i].size; size > turnEnd {
-		t.Errorf("the tool call was read once %d bytes were written, and the turn's end starts at byte %d", size, turnEnd)
+	raw, lines := splitLines(output)
+	before := bytes.Join(raw[:lastTurnEnd(lines)[0]], nil)
+	if size := reads[i].size; size > int64(len(before)) {
+		t.Errorf("the tool call was read once %d bytes were written, and the turn's end starts at byte %d", size, len(before))
 	}
 }
 
@@ -650,6 +644,16 @@ func every(typ, subtype string) pick {
 	}
 }
 
+// splitLines is each line of output, as written and as crew decodes it.
+func splitLines(output []byte) (raw [][]byte, lines []claude.Line) {
+	raw = bytes.SplitAfter(output, []byte("\n"))
+	lines = make([]claude.Line, len(raw))
+	for k := range raw {
+		json.Unmarshal(raw[k], &lines[k]) // stderr reads as no line of any type
+	}
+	return raw, lines
+}
+
 // replace changes what pattern matches in a line to with.
 func replace(pattern, with string) func([]byte) []byte {
 	re := regexp.MustCompile(pattern)
@@ -667,11 +671,7 @@ func alter(t *testing.T, output string, pick pick, change func([]byte) []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := bytes.SplitAfter(b, []byte("\n"))
-	lines := make([]claude.Line, len(raw))
-	for k := range raw {
-		json.Unmarshal(raw[k], &lines[k]) // stderr reads as no line of any type
-	}
+	raw, lines := splitLines(b)
 	picked := pick(lines)
 	if len(picked) == 0 {
 		t.Fatalf("%s holds no line to change", output)
