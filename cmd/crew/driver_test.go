@@ -314,25 +314,33 @@ func TestDriverRefusesAReturn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
-			from, _ := git(f.Home, "rev-parse", "HEAD")
-			a := watched(t, c.outcome)
-			err := f.driveWith(task, a)
-			if want := testTask + " stays at observing, since crew refused its call's return: " + c.why; err == nil || err.Error() != want {
-				t.Errorf("the driver says %v, want %s", err, want)
-			}
-			if got, want := f.recordCommits(t, task, from), []string{"called ", "call_ended "}; !slices.Equal(got, want) {
-				t.Fatalf("the ledger commits added %q, want %q", got, want)
-			}
-			records := recordsAfter(t, task, 1)
-			got := *records[1].CallEnded()
-			got.Turns, got.Usage = 0, agent.Usage{}
-			if want := (CallEnded{Call: records[0].ID, Outcome: callRefused, Why: c.why, Exited: true}); !reflect.DeepEqual(got, want) {
-				t.Errorf("the call ended %+v, want %+v", got, want)
-			}
-			if len(a.started) != 1 {
-				t.Errorf("the driver started %d calls, want 1", len(a.started))
-			}
+			f.wantRefused(t, task, worker.Observing{}, c.outcome, c.why)
 		})
+	}
+}
+
+// wantRefused runs the driver on task, in step, whose one call has outcome, and
+// checks that crew refuses its return for why, and records only the call and
+// its end.
+func (f testCrew) wantRefused(t *testing.T, task Task, step worker.Step, outcome agenttest.Outcome, why string) {
+	t.Helper()
+	from, _ := git(f.Home, "rev-parse", "HEAD")
+	a := watched(t, outcome)
+	err := f.driveWith(task, a)
+	if want := testTask + " stays at " + step.Name() + ", since crew refused its call's return: " + why; err == nil || err.Error() != want {
+		t.Errorf("the driver says %v, want %s", err, want)
+	}
+	if got, want := f.recordCommits(t, task, from), []string{"called ", "call_ended "}; !slices.Equal(got, want) {
+		t.Fatalf("the ledger commits added %q, want %q", got, want)
+	}
+	records := recordsAfter(t, task, 0)
+	called, ended := records[len(records)-2], *records[len(records)-1].CallEnded()
+	ended.Turns, ended.Usage = 0, agent.Usage{}
+	if want := (CallEnded{Call: called.ID, Outcome: callRefused, Why: why, Exited: true}); !reflect.DeepEqual(ended, want) {
+		t.Errorf("the call ended %+v, want %+v", ended, want)
+	}
+	if len(a.started) != 1 {
+		t.Errorf("the driver started %d calls, want 1", len(a.started))
 	}
 }
 
