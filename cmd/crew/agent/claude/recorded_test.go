@@ -48,15 +48,15 @@ func (rc recordedCase) current(t *testing.T, remake bool, play func() player) ([
 	if err := rc.check(root); err != nil {
 		return nil, err
 	}
-	return current(t, rc.dir, rc.stale(t), rc.record, remake, play)
+	return current(t, rc.dir, rc.stale(t), func() error { return rc.record(play) }, remake)
 }
 
 // current is the recordings in dir. stale says why they aren't current. When
-// they aren't and remake is set, record makes them again, with run in claude's
-// place. run starts with none of the environment's CLAUDE* variables but the
-// account's (withoutSession). Without remake, the error says why, and names the
-// command that records them: t's test, with -record.
-func current[P any](t *testing.T, dir string, stale staleness, record func(P) error, remake bool, play P) ([]recording, error) {
+// they aren't and remake is set, record makes them again, with none of the
+// environment's CLAUDE* variables but the account's (withoutSession). Without
+// remake, the error says why, and names the command that records them: t's
+// test, with -record.
+func current(t *testing.T, dir string, stale staleness, record func() error, remake bool) ([]recording, error) {
 	if stale.why != "" {
 		if !remake {
 			advice := "If that's intended, record it again"
@@ -66,7 +66,7 @@ func current[P any](t *testing.T, dir string, stale staleness, record func(P) er
 			return nil, fmt.Errorf("%s: %s\n%s, from the repo's root, with:\n  go test %s -run '^%s$' -record", dir, stale.why, advice, pkg, t.Name())
 		}
 		withoutSession(t)
-		if err := record(play); err != nil {
+		if err := record(); err != nil {
 			return nil, fmt.Errorf("recording %s: %w", dir, err)
 		}
 	}
@@ -293,7 +293,7 @@ func TestRecordGivesTheCallItsRoleAndSubagentProfiles(t *testing.T) {
 	rc.subagent = agent.Observer
 	started := false
 	rc.record(func() player {
-		return notStarting(func(cmd *exec.Cmd) error {
+		return &notStarting{why: func(cmd *exec.Cmd) error {
 			started = true
 			for _, name := range []agent.Role{rc.role, rc.subagent} {
 				want, err := os.ReadFile(filepath.Join(root, "agents", string(name)+".md"))
@@ -305,7 +305,7 @@ func TestRecordGivesTheCallItsRoleAndSubagentProfiles(t *testing.T) {
 				}
 			}
 			return errors.New("not started")
-		})
+		}}
 	})
 	if !started {
 		t.Error("claude wasn't started")
@@ -330,10 +330,10 @@ func TestClaudeStartsWithTheAccountAndNotTheSession(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "session")
 	var env []string
 	aCase(t).current(t, true, func() player {
-		return notStarting(func(cmd *exec.Cmd) error {
+		return &notStarting{why: func(cmd *exec.Cmd) error {
 			env = cmd.Env
 			return errors.New("not started")
-		})
+		}}
 	})
 	for _, e := range []string{"CLAUDE_CONFIG_DIR=/config", "CLAUDE_CODE_OAUTH_TOKEN=token"} {
 		if !slices.Contains(env, e) {
@@ -350,26 +350,24 @@ func aCase(t *testing.T) recordedCase {
 	return recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
 }
 
-// notStarting stands in for a claude that doesn't start, for the reason it
-// gives each call's command, which mustn't be nil. Since no call starts, steer
-// never looks at one or ends it.
-type notStarting func(cmd *exec.Cmd) error
-
-func (why notStarting) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
-	return nil, nil, why(cmd)
+// notStarting stands in for a claude that doesn't start, for the reason why
+// gives each call's command, which mustn't be nil.
+type notStarting struct {
+	why func(cmd *exec.Cmd) error
+	standIn
 }
 
-func (notStarting) look() <-chan struct{}      { return nil }
-func (notStarting) overdue(time.Duration) bool { return false }
-func (notStarting) end(proc.Group) error       { return nil }
+func (p *notStarting) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+	return nil, nil, p.why(cmd)
+}
 
 // notStarted stands in for a claude that mustn't start.
 func notStarted(t *testing.T) func() player {
 	return func() player {
-		return notStarting(func(*exec.Cmd) error {
+		return &notStarting{why: func(*exec.Cmd) error {
 			t.Fatal("started claude")
 			return nil
-		})
+		}}
 	}
 }
 

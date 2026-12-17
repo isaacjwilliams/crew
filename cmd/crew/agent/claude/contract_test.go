@@ -111,7 +111,7 @@ func (cc contractCase) record(run claude.Runner) error {
 // when it isn't current. Its error is the check's, or says how the recording
 // differs from what crew sends and how to record it.
 func (cc contractCase) keeps(t *testing.T, remake bool) error {
-	recorded, err := current(t, cc.dir, cc.stale(t), cc.record, remake, startClaude)
+	recorded, err := current(t, cc.dir, cc.stale(t), func() error { return cc.record(startClaude) }, remake)
 	if err != nil {
 		return err
 	}

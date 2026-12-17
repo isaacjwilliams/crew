@@ -46,6 +46,12 @@ func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func()
 	if err != nil {
 		return nil, nil, err
 	}
+	var stdin io.WriteCloser = inputReplayRefusedStdin{}
+	exit := func() error { return claude.ExitStatus(r.exit) }
+	if !r.refused {
+		in := inputReplayStdin{make(chan struct{}), &r.standIn}
+		stdin, exit = in, func() error { <-in.closed; return exitOf(r.exit) }
+	}
 	written := make(chan error, 1)
 	go func() {
 		defer out.Close()
@@ -60,21 +66,11 @@ func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func()
 		}
 		written <- err
 	}()
-	if r.refused {
-		return inputReplayRefusedStdin{}, func() error {
-			if err := <-written; err != nil {
-				return err
-			}
-			return claude.ExitStatus(r.exit)
-		}, nil
-	}
-	stdin := inputReplayStdin{make(chan struct{}), r}
 	return stdin, func() error {
 		if err := <-written; err != nil {
 			return err
 		}
-		<-stdin.closed
-		return exitOf(r.exit)
+		return exit()
 	}, nil
 }
 
@@ -154,14 +150,14 @@ func exitOf(code int) error {
 // inputReplayStdin is the stdin of an inputReplay's call: it takes what crew
 // writes, and tells when crew closes it.
 type inputReplayStdin struct {
-	closed chan struct{}
-	replay *inputReplay
+	closed  chan struct{}
+	standIn *standIn
 }
 
 func (inputReplayStdin) Write(b []byte) (int, error) { return len(b), nil }
 
 func (in inputReplayStdin) Close() error {
-	in.replay.stopWaiting()
+	in.standIn.stopWaiting()
 	close(in.closed)
 	return nil
 }
