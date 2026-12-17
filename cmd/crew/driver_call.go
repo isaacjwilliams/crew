@@ -99,8 +99,8 @@ func (d driver) follow(spec agent.Spec, call agent.Call) (ret agent.Return, exit
 	go func() { done <- call.Wait() }()
 	var offset int64
 	returned, background := false, false
-	// read takes in what the call has done since the last read.
-	read := func() error {
+	// catchUp takes in what the call has done since it last did.
+	catchUp := func() error {
 		events, next, err := d.agent.Read(spec, offset)
 		offset = next
 		for _, e := range events {
@@ -116,7 +116,7 @@ func (d driver) follow(spec agent.Spec, call agent.Call) (ret agent.Return, exit
 	for {
 		select {
 		case waitErr := <-done:
-			if err := read(); err != nil {
+			if err := catchUp(); err != nil {
 				return ret, false, err
 			}
 			if !returned {
@@ -125,7 +125,7 @@ func (d driver) follow(spec agent.Spec, call agent.Call) (ret agent.Return, exit
 			return ret, waitErr == nil, nil
 		case <-time.After(followEvery):
 		}
-		err := read()
+		err := catchUp()
 		if err != nil || returned && !background {
 			if closeErr := call.CloseInput(); closeErr != nil {
 				d.warn("couldn't close the input of %s's call: %v", d.task.ID(), closeErr)
