@@ -19,7 +19,7 @@ type CallEnded struct {
 	// the call was cut short or failed to start.
 	Why string `json:"why,omitempty"`
 	// Until is when the usage limit that ended the call lifts, if the agent
-	// said. No call starts for the project before then.
+	// said. Nothing waits for it yet: the driver started again calls at once.
 	Until time.Time `json:"until,omitzero"`
 	Turns int       `json:"turns"` // the agent's count, as agent.Return gives it
 	// Usage is what this call spent, so a step's cost is the sum of its calls'.
