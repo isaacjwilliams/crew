@@ -1,11 +1,13 @@
 package main
 
-// The calls that ask one question, as the live view's summary does: crew puts
-// it to its agent, waits for the call to end and takes the answer.
+// The calls that ask one question, as crew observe and the live view's summary
+// do: crew puts it to its agent, waits for the call to end and takes the answer.
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -23,6 +25,7 @@ import (
 func (c *Crew) agent(ctx context.Context, l limit) agent.Agent {
 	return claudecode.New(claudecode.Config{
 		Roles: map[agent.Role]claudecode.Options{
+			agent.Observer:   {Profile: "casual-observer", PermissionMode: "default", DenyPrompts: true, Settings: c.path("config/readonly-settings.json")},
 			agent.Summarizer: {Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true},
 		},
 		Run: func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
@@ -53,6 +56,12 @@ const readEvery = 100 * time.Millisecond
 type question struct {
 	role   agent.Role // who answers it
 	prompt string
+	// checkout is the repo's directory the question is about, where the agent
+	// works: "" when it's about no code.
+	checkout string
+	// stderr gets what the agent's program writes to its stderr, as it writes
+	// it, whether or not it answers: nil drops it.
+	stderr io.Writer
 }
 
 // answer asks q in a call with limit l, and gives back the answer as answerOf
@@ -81,10 +90,11 @@ func answerOf(a agent.Agent, q question) (string, error) {
 		Output:  filepath.Join(dir, "output"),
 		Group: proc.Group{
 			Name: "crew-call-" + session,
-			// A question is about no code, so it's asked away from any repo,
-			// where no project's instructions reach it.
-			Dir: os.TempDir(),
-			// The call only works there: nothing else there is its to end.
+			// A question about no code is asked away from any repo, where no
+			// project's instructions reach it.
+			Dir: cmp.Or(q.checkout, os.TempDir()),
+			// The call only works there: nothing else there, the user's editor
+			// say, is its to end.
 			SharedDir: true,
 		},
 	}
@@ -92,8 +102,13 @@ func answerOf(a agent.Agent, q question) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	last, err := lastReturn(a, call, spec)
-	if err := errors.Join(last.Err, err); err != nil {
+	last, err := lastReturn(a, call, spec, q.stderr)
+	switch {
+	case last.Err != nil && err != nil:
+		return "", fmt.Errorf("%w (%w)", last.Err, err)
+	case last.Err != nil:
+		return "", last.Err
+	case err != nil:
 		return "", err
 	}
 	return last.Message, nil
@@ -102,8 +117,9 @@ func answerOf(a agent.Agent, q question) (string, error) {
 // lastReturn follows the call spec started until it exits, and gives back what
 // its last turn returned, and the call's own error. It closes the call's input
 // once a turn has ended, which is when an agent with no more to do exits. What
-// the call wrote just before it exited is read after it has.
-func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec) (agent.Return, error) {
+// the call wrote just before it exited is read after it has. Each line of the
+// call's stderr goes to stderr, unless that's nil.
+func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, stderr io.Writer) (agent.Return, error) {
 	exited := make(chan error, 1)
 	go func() { exited <- call.Wait() }()
 	last := agent.Return{Err: errors.New("the call exited before its turn ended")}
@@ -119,9 +135,14 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec) (agent.Return, 
 		events, next, readErr := a.Read(spec, offset)
 		offset = next
 		for _, e := range events {
-			if ended, ok := e.(agent.TurnEnded); ok {
-				last = ended.Return
+			switch e := e.(type) {
+			case agent.TurnEnded:
+				last = e.Return
 				call.CloseInput()
+			case agent.Stderr:
+				if stderr != nil {
+					fmt.Fprintln(stderr, e.Line)
+				}
 			}
 		}
 		if !running {

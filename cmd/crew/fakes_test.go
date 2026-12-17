@@ -437,7 +437,7 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	var err error
 	switch cmd.Args[0] {
 	case "claude":
-		known, err = f.claude.run(cmd, l, stdout, stderr)
+		known, err = f.claude.run(cmd, l, stdout)
 	case "gh":
 		known, err = f.gh.run(cmd.Args[1:], cmd.Dir, cmd.Stdin, stdout, stderr)
 	case "codex":
@@ -564,19 +564,20 @@ type fakeClaude struct {
 	StandIn func(dir string)
 	// Prints is every `-p` run's arguments, in order, and PrintDirs, PrintEnvs
 	// and PrintLimits the directory, environment and limit each ran with. Each
-	// prints PrintSays, writes PrintWarns to stderr and exits with PrintExit.
+	// prints PrintSays and exits with PrintExit.
 	Prints      [][]string
 	PrintDirs   []string
 	PrintEnvs   [][]string
 	PrintLimits []limit
 	PrintSays   string
-	PrintWarns  string
 	PrintExit   int
 	// StreamSays is all that a `-p` run which takes its messages on its input,
 	// as the agent's calls do, writes to its output: a recording of Claude
-	// Code's. The run exits with PrintExit once its input closes, or at once
-	// when StreamSays is empty. StreamHeard is what the last one read there.
+	// Code's, and what it says on its stderr, which goes there too. The run
+	// exits with PrintExit once its input closes, or at once when StreamSays is
+	// empty or StreamDies is set. StreamHeard is what the last one read there.
 	StreamSays, StreamHeard string
+	StreamDies              bool
 	// OnStreamWait, when a test sets it, runs as crew starts to wait for such a
 	// run, which is running by then.
 	OnStreamWait func()
@@ -602,7 +603,7 @@ func (c *fakeClaude) job(id string) *fakeJob {
 	return nil
 }
 
-func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout, stderr io.Writer) (bool, error) {
+func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout io.Writer) (bool, error) {
 	args := cmd.Args[1:]
 	if _, ok := match(args, "agents", "--json", "--all"); ok {
 		switch {
@@ -633,7 +634,6 @@ func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout, stderr io.Writer) (bool
 	}
 	if slices.Contains(args, "-p") {
 		c.recordPrint(cmd, args, l)
-		fmt.Fprint(stderr, c.PrintWarns)
 		fmt.Fprint(stdout, c.PrintSays)
 		return true, c.printExit()
 	}
@@ -685,7 +685,7 @@ func (c *fakeClaude) start(cmd *exec.Cmd, args []string, l limit) (running, erro
 		return nil, err
 	}
 	s := &fakeStream{input: cmd.Stdin.(*os.File), onWait: c.OnStreamWait, exit: c.printExit()}
-	if c.StreamSays != "" {
+	if c.StreamSays != "" && !c.StreamDies {
 		s.heard = &c.StreamHeard
 	}
 	return s, nil

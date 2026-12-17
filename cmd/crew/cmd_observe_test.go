@@ -3,62 +3,67 @@ package main
 import (
 	"errors"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 )
 
 // crew observe starts the casual observer, with the read-only settings and no
-// limit, on the change from base in the directory it's given. It's no session
-// of a project's, so it names none.
+// limit, on the change from base in the directory it's given.
 func TestObserveRunsTheObserverOnTheChange(t *testing.T) {
 	f := newTestCrew(t, "git")
+	inALeadsSession(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CREW_PROJECT", "p")
-	if _, err := runCrew(t, f.Crew, "observe", dir, "--base", "origin/main"); err != nil {
-		t.Fatal(err)
-	}
 	claude := &f.fakes.claude
-	want := []string{"-p", "--agent", "casual-observer", "--permission-mode", "default", "--permission-prompts", "none",
-		"--settings", f.path("config/readonly-settings.json"), "Review the change origin/main...HEAD in this repository."}
-	if !reflect.DeepEqual(claude.Prints, [][]string{want}) {
-		t.Fatalf("claude ran with %q, want %q once", claude.Prints, want)
+	claude.StreamSays = recordedSummary(t)
+	crewPrints(t, f.Crew, "observe", dir, "--base", "origin/main")
+	if len(claude.Prints) != 1 {
+		t.Fatalf("claude ran with %q, want it run once", claude.Prints)
 	}
-	if claude.PrintDirs[0] != dir || claude.PrintLimits[0] != (limit{}) {
-		t.Errorf("the observer ran in %q with the limit %+v, want %q and none", claude.PrintDirs[0], claude.PrintLimits[0], dir)
+	args := claude.Prints[0]
+	options := args[slices.Index(args, "--session-id")+2:] // what comes before is how crew speaks with any call
+	want := []string{"--agent", "casual-observer", "--permission-mode", "default", "--permission-prompts", "none",
+		"--settings", f.path("config/readonly-settings.json")}
+	if !slices.Equal(options, want) {
+		t.Errorf("the observer ran with %q, want %q", options, want)
 	}
-	if env := claude.PrintEnvs[0]; slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, "CREW_PROJECT=") }) {
-		t.Errorf("the observer's environment names a project: %q", env)
+	if prompt := `"Review the change origin/main...HEAD in this repository."`; !strings.Contains(claude.StreamHeard, prompt) {
+		t.Errorf("the observer was asked %q, want %s", claude.StreamHeard, prompt)
 	}
+	if claude.PrintDirs[0] != dir {
+		t.Errorf("the observer ran in %q, want %q", claude.PrintDirs[0], dir)
+	}
+	if got := claude.PrintLimits[0]; got.after != 0 {
+		t.Errorf("the observer has %s, want no limit", got)
+	}
+	checkClaudesEnv(t, f.Crew, claude.PrintEnvs[0])
 }
 
 // crew observe prints the observer's report, below what claude wrote to
 // stderr.
 func TestObservePrintsTheObserversReport(t *testing.T) {
 	f := newTestCrew(t, "git")
-	f.fakes.claude.PrintWarns = "Your sign-in ends soon.\n"
-	f.fakes.claude.PrintSays = "Nothing to dig into.\n"
-	if got, want := crewPrints(t, f.Crew, "observe", t.TempDir()), "Your sign-in ends soon.\nNothing to dig into."; got != want {
+	f.fakes.claude.StreamSays = "Your sign-in ends soon.\n" + recordedSummary(t)
+	if got, want := crewPrints(t, f.Crew, "observe", t.TempDir()), "Your sign-in ends soon.\n"+summaryRecorded; got != want {
 		t.Errorf("observe printed %q, want %q", got, want)
 	}
 }
 
-// When the observer fails, crew observe exits with its exit code, and claude's
-// words say why.
+// When the observer fails, crew observe passes on what claude wrote to stderr,
+// and exits with claude's exit code.
 func TestObserveFailsAsTheObserverDid(t *testing.T) {
 	f := newTestCrew(t, "git")
-	f.fakes.claude.PrintWarns = "Error: not logged in\n"
-	f.fakes.claude.PrintExit = 3
+	claude := &f.fakes.claude
+	claude.StreamSays, claude.StreamDies, claude.PrintExit = "Error: not logged in\n", true, 3
 	printed, err := runCrew(t, f.Crew, "observe", t.TempDir())
 	if want := "Error: not logged in\n"; printed != want {
 		t.Errorf("observe printed %q, want %q", printed, want)
 	}
 	var exit *exitError
-	if !errors.As(err, &exit) || exit.code != 3 || exit.msg != "" {
-		t.Errorf("observe returned %#v, want exit 3 with no message of crew's", err)
+	if want := (exitError{3, "the observer didn't finish: the call exited before its turn ended (exit status 3)"}); !errors.As(err, &exit) || *exit != want {
+		t.Errorf("observe returned %#v, want %#v", err, want)
 	}
 }

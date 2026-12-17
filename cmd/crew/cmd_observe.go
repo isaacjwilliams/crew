@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
 func init() {
@@ -74,8 +78,20 @@ func cmdObserve(c *Crew, args []string) error {
 			base = "origin/" + p.DefaultBranch()
 		}
 	}
-	cmd := c.claude("-p", "--agent", "casual-observer", "--permission-mode", "default", "--permission-prompts", "none",
-		"--settings", c.path("config/readonly-settings.json"), "Review the change "+base+"...HEAD in this repository.")
-	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
-	return quietly(c.tools.runAtTerminal(cmd))
+	report, err := c.answer(context.Background(), question{
+		role:     agent.Observer,
+		prompt:   "Review the change " + base + "...HEAD in this repository.",
+		checkout: dir,
+		stderr:   os.Stderr,
+	}, limit{})
+	if err != nil {
+		code := 1
+		var exit exitCoder
+		if errors.As(err, &exit) {
+			code = exit.ExitCode()
+		}
+		return &exitError{code, "the observer didn't finish: " + err.Error()}
+	}
+	fmt.Println(report)
+	return nil
 }

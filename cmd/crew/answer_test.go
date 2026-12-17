@@ -57,7 +57,7 @@ func TestAnswerOfSaysWhyThereIsNone(t *testing.T) {
 		want    string
 	}{
 		{"its turn failed", agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}), "API Error: 529 Overloaded"},
-		{"it crashed mid-turn", agenttest.Exits(), "the call exited before its turn ended\nthe agent exited in the middle of its turn"},
+		{"it crashed mid-turn", agenttest.Exits(), "the call exited before its turn ended (the agent exited in the middle of its turn)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
