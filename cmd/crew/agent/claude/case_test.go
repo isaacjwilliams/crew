@@ -78,6 +78,13 @@ const (
 	turnEnds
 )
 
+func (t trigger) String() string {
+	if t == commandRuns {
+		return "a command to start running"
+	}
+	return "a turn to end"
+}
+
 func (t trigger) shows(l claude.Line) bool {
 	if t == commandRuns {
 		return l.Type == "system" && l.Subtype == "task_started"

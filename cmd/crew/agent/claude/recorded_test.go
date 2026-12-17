@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,16 +54,16 @@ func (rc recordedCase) current(t *testing.T, remake bool, run claude.Runner) ([]
 // current is the recordings in dir. stale says why they aren't current. When
 // they aren't and remake is set, record makes them again, with run in claude's
 // place. run starts with none of the environment's CLAUDE* variables but the
-// account's (withoutSession). Without remake, the error names the command that
-// records them: t's test, with -record.
+// account's (withoutSession). Without remake, the error says why, and names the
+// command that records them: t's test, with -record.
 func current(t *testing.T, dir string, stale staleness, record func(run claude.Runner) error, remake bool, run claude.Runner) ([]recording, error) {
 	if stale.why != "" {
 		if !remake {
-			advice := "Record it"
-			if stale.inDoubt {
-				advice = "Either the recording is out of date, or crew misread the output. If the recording is out of date, record it"
+			advice := "If that's intended, record it again"
+			if stale.missing {
+				advice = "Record it"
 			}
-			return nil, fmt.Errorf("%s %s\n%s, from the repo's root, with:\n\tgo test %s -run '^%s$' -record", dir, stale.why, advice, pkg, t.Name())
+			return nil, fmt.Errorf("%s: %s\n%s, from the repo's root, with:\n  go test %s -run '^%s$' -record", dir, stale.why, advice, pkg, t.Name())
 		}
 		withoutSession(t)
 		if err := record(run); err != nil {
@@ -119,67 +120,55 @@ func TestCurrentRefusesAModelOtherThanHaiku(t *testing.T) {
 func TestAMissingRecordingFailsWithTheCommandThatRecordsIt(t *testing.T) {
 	rc := aCase(t)
 	_, err := rc.current(t, false, notStarted(t))
-	want := rc.dir + " has no recording\nRecord it, from the repo's root, with:\n" +
-		"\tgo test ./cmd/crew/agent/claude -run '^TestAMissingRecordingFailsWithTheCommandThatRecordsIt$' -record"
+	want := rc.dir + ": has no recording\nRecord it, from the repo's root, with:\n" +
+		"  go test ./cmd/crew/agent/claude -run '^TestAMissingRecordingFailsWithTheCommandThatRecordsIt$' -record"
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}
 }
 
-// The message is what crew sends the call now and what the recording holds.
-func TestAnOutOfDateRecordingFailsWithWhatCrewNowSends(t *testing.T) {
+// The message is what differs in what crew now sends the call, and the command
+// that records it again, for when the difference is meant.
+func TestARecordingThatDiffersFailsWithWhatDiffersAndTheCommandThatRecordsIt(t *testing.T) {
 	rc := aCase(t)
 	if err := rc.record(endsItsTurn(t)); err != nil {
 		t.Fatal(err)
 	}
 	rc.calls[0].prompt = "q"
 	_, err := rc.current(t, false, notStarted(t))
-	want := rc.dir + " is out of date: crew sends call 1 a different stdin\n" +
-		`     now: {"type":"user","message":{"role":"user","content":"q"}}` + "\n" +
-		`recorded: {"type":"user","message":{"role":"user","content":"p"}}` + "\n" +
-		"Record it, from the repo's root, with:\n" +
-		"\tgo test ./cmd/crew/agent/claude -run '^TestAnOutOfDateRecordingFailsWithWhatCrewNowSends$' -record"
+	want := rc.dir + ": crew's messages to claude in call 1 differ from the recording\n  changed:\n" +
+		`    recorded: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"p\"}}\n"` + "\n" +
+		`         now: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"q\"}}\n"` + "\n" +
+		"If that's intended, record it again, from the repo's root, with:\n" +
+		"  go test ./cmd/crew/agent/claude -run '^TestARecordingThatDiffersFailsWithWhatDiffersAndTheCommandThatRecordsIt$' -record"
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}
 }
 
-// A failure in doubt leads with what failed, and offers the command that
-// records for one of its two causes only. -record still records it again.
-func TestAFailureInDoubtGivesAnOutOfDateRecordingAsOneCause(t *testing.T) {
-	doubt := staleness{why: "failed", inDoubt: true}
-	recording := false
-	record := func(claude.Runner) error { recording = true; return nil }
-	_, err := current(t, "c", doubt, record, false, notStarted(t))
-	want := "c failed\nEither the recording is out of date, or crew misread the output. " +
-		"If the recording is out of date, record it, from the repo's root, with:\n" +
-		"\tgo test ./cmd/crew/agent/claude -run '^TestAFailureInDoubtGivesAnOutOfDateRecordingAsOneCause$' -record"
-	if err == nil || err.Error() != want || recording {
-		t.Errorf("got %v (recorded: %v), want %q", err, recording, want)
-	}
-	if _, err := current(t, t.TempDir(), doubt, record, true, notStarted(t)); err != nil || !recording {
-		t.Errorf("got %v (recorded: %v), want it recorded again", err, recording)
-	}
-}
-
-// A replay crew can't follow to its end leaves the cause in doubt, unless crew
-// sent what the recording doesn't hold.
-func TestAReplayThatFailsIsInDoubtUnlessCrewSentWhatIsUnrecorded(t *testing.T) {
+// A replay that can't be followed to its end says what it was waiting for, and
+// what differs in what crew sent. Replayed, it doesn't show the output the
+// recording holds.
+func TestAReplayThatFailsSaysWhatItWaitedForAndWhatWasNotSent(t *testing.T) {
 	// The recording's one turn starts no command.
 	never := step{when: commandRuns, do: send("more")}
-	const timedOut = "call 1: it took longer than 100ms"
+	const waited = "call 1: it took longer than 100ms, waiting for a command to start running, for step 1 of 1"
 	for _, tc := range []struct {
-		name    string
-		change  func(*recordedCase)
-		starts  string
-		inDoubt bool
+		name   string
+		change func(*recordedCase)
+		want   string
 	}{
 		{"a step whose trigger never shows", func(rc *recordedCase) { rc.calls[0].steps = []step{never} },
-			"failed to replay: " + timedOut, true},
+			"replaying it failed: " + waited},
 		{"a changed prompt too", func(rc *recordedCase) { rc.calls[0].prompt, rc.calls[0].steps = "q", []step{never} },
-			"is out of date: crew sends call 1 a different stdin", false},
+			"crew's messages to claude in call 1 differ from the recording\n  changed:\n" +
+				`    recorded: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"p\"}}\n"` + "\n" +
+				`         now: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"q\"}}\n"` + "\n" +
+				"Replaying it failed: " + waited},
 		{"a step sends a message the recording lacks", func(rc *recordedCase) { rc.calls[0].steps = []step{{when: turnEnds, do: send("more")}} },
-			"is out of date: crew sends call 1 a different stdin", false},
+			"crew's messages to claude in call 1 differ from the recording\n  added: " +
+				strconv.Quote(`{"type":"user","uuid":"<id>","message":{"role":"user","content":"more"}}`+"\n") +
+				"\nReplaying it failed: call 1: it took longer than 100ms, waiting for a turn to end, to close its input"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Two calls: the replay fails on the first, and never starts the second.
@@ -190,9 +179,8 @@ func TestAReplayThatFailsIsInDoubtUnlessCrewSentWhatIsUnrecorded(t *testing.T) {
 			}
 			rc.limit = 100 * time.Millisecond
 			tc.change(&rc)
-			got := rc.stale(t)
-			if got.inDoubt != tc.inDoubt || !strings.HasPrefix(got.why, tc.starts) || !strings.Contains(got.why, timedOut) {
-				t.Errorf("got %+v, want it to start %q, say %q, and be in doubt: %v", got, tc.starts, timedOut, tc.inDoubt)
+			if got := rc.stale(t); got.why != tc.want || got.missing {
+				t.Errorf("got %+v, want %q", got, tc.want)
 			}
 		})
 	}

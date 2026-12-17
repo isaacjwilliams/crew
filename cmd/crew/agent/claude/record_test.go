@@ -50,7 +50,14 @@ func (rc recordedCase) record(run claude.Runner) error {
 		if err := prepare(scratch, rc.roleOptions().Profile, string(rc.subagent)); err != nil {
 			return nil, err
 		}
-		return rc.run(scratch, func(int) claude.Runner { return run }, endGroup)
+		calls, err := rc.run(scratch, func(int) claude.Runner { return run }, endGroup)
+		var failed callFailed
+		if errors.As(err, &failed) {
+			// The scratch directory is removed, and with it all of the call's output
+			// but its end: here it's real Claude Code's, which no recording holds.
+			err = fmt.Errorf("%w; its output ends:\n%s", err, tail(failed.output))
+		}
+		return calls, err
 	})
 }
 
@@ -270,6 +277,18 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, limit t
 	}
 	var offset int64
 	closed, cut, ran := false, false, false
+	all := len(steps)
+	// waitingFor says what the call hasn't done that steer is waiting for.
+	waitingFor := func() string {
+		switch {
+		case len(steps) > 0:
+			return fmt.Sprintf("%s, for step %d of %d", steps[0].when, all-len(steps)+1, all)
+		case !closed:
+			return "a turn to end, to close its input"
+		default:
+			return "the call to exit, its input closed"
+		}
+	}
 	follow := func() error {
 		lines, next, err := claude.ReadLines(spec.Output, offset)
 		offset = next
@@ -329,12 +348,12 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, limit t
 				err = errors.New("it exited before its turn ended")
 			}
 			if err != nil {
-				return fmt.Errorf("%w; its output ends:\n%s", err, tail(spec.Output))
+				return callFailed{err, spec.Output}
 			}
 			return nil
 		case <-giveUp:
 			spec.Group.End(5 * time.Second)
-			return fmt.Errorf("it took longer than %s; its output ends:\n%s", limit, tail(spec.Output))
+			return callFailed{fmt.Errorf("it took longer than %s, waiting for %s", limit, waitingFor()), spec.Output}
 		case <-poll.C:
 			if err := follow(); err != nil {
 				return err
@@ -342,6 +361,14 @@ func steer(a *claude.Agent, spec agent.Spec, steps []step, refused bool, limit t
 		}
 	}
 }
+
+// callFailed is how a call failed, as steer saw it, and where its output is.
+type callFailed struct {
+	error
+	output string
+}
+
+func (f callFailed) Unwrap() error { return f.error }
 
 // capture is a runner that starts claude with run, and keeps its command
 // line, where its output goes, what's written to its stdin and its exit
@@ -393,7 +420,8 @@ func (t tee) Write(b []byte) (int, error) {
 	return t.WriteCloser.Write(b)
 }
 
-// tail is the end of a call's output, for an error to show.
+// tail is the end of a call's output, for an error to show when the recording
+// isn't there to hold it.
 func tail(output string) string {
 	b, _ := os.ReadFile(output)
 	return string(b[max(0, len(b)-2000):])
