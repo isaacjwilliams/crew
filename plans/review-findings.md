@@ -48,7 +48,7 @@ This phase waits on the cutover.
 | 16 | The tick calls its steps directly and hears from each what it did. [The state machine replaces it for workers](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the tick's other steps (sync, feedback, cleanup, goal dispatch) | 7 | the cutover, 22 | to do |
 | 17 | The e2e suite is cut down to what needs crew as a process, each other case moving to the narrowest layer that covers it with no behaviour tested twice; what remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the cutover, 4, 22, 23, 16 (for the tick's cases) | to do |
 | 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | the cutover, 4 | to do |
-| 18 | Prompt rules that matter have a behavioural check, and `crew review-eval` is run | 9 | the cutover, 4 | to do |
+| 18 | Prompt rules that matter have a behavioural check | 9 | the cutover, 4 | to do |
 | [SM 11](worker-state-machine.md#migration-plan) | Costs per step | none | the cutover | to do |
 | 13 | A task's transition is one write that either lands whole or not at all, and a session is on record before it starts. [The state machine takes in](worker-state-machine.md#167-and-the-review-plan) a move's records and a session on record before it starts, at the cutover. Left: every other command's writes | 2 | the cutover | to do |
 | 14 | The legal status transitions are stated in one place and every command goes through it. [The state machine replaces it for the tasks it holds](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the lead's statuses (draft, ready, abandoned) | 6 | the cutover | to do |
@@ -300,13 +300,13 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 **Where.**
 
 - `tests/guard.sh` is 534 lines; 184 contain `grep -q`, most of them a sentence searched for in a prompt, such as the check for "Push after every commit". Such a check fails when wording changes and passes whatever the agent does.
-- `crew review-eval` (`cmd_review_eval.go`) is the one behavioural eval. The maintainer reports that it has never been run; the repo can't show that, so it is not checked here.
+- `crew review-eval`, the one behavioural eval, was removed unused on 2026-12-17: the maintainer evaluates review through leads instead.
 - `ARCHITECTURE.md` says of itself, under "Live verification": "the lead, implementer, gardener and misses agent haven't been run end to end against a real model. Do a smoke test with a tiny task after any significant change."
 - `lead.md` quotes the implementer's step numbers (first-run step 5 for the security review and step 9 for automated review), so renumbering one file breaks another's instructions. `tests/guard.sh` covers some of these by regex.
 
 **What it costs.** Regressions in what an agent does show up in real work, noticed by the user. Not measured: how often.
 
-**The rule.** A prompt rule that matters is checked by what the agent does, and the behavioural eval is run.
+**The rule.** A prompt rule that matters is checked by what the agent does.
 
 **Settled by** item 18, which waits for the Contract: the Contract says which rules matter.
 

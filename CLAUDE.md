@@ -71,8 +71,6 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - **The exceptions still open.** Don't copy them:
     - crew decides from front-matter keys, which agents can edit, `status` above all. The proposal "Task files hold only context: retire front matter and crew's copies of recorded facts" is to end that.
     - `Task.ReviewRuns` (`review_runs.go`) reads review steps' counts from Log lines. Only its test calls it.
-    - `lastFullEval` (`cmd_review_eval.go`) reads earlier `crew review-eval` reports back, to compare a new run with the last full one.
-    - `splitQuote` (`cmd_review_eval.go`) tells the user's request in a `## Goal` from the objective by its `> ` lines.
     - `questions.go` and `askOnce` (`cmd_feedback.go`) find a question's item under Open questions by the `(question <id>)` ending it: to tick or annotate it, and to see whether it still needs writing.
     - `userChecks` (`record_user_check.go`) finds the criterion a user check covers by the words of the criterion's first line.
     - `crew migrate` reads old prose on purpose, to turn it into records.
