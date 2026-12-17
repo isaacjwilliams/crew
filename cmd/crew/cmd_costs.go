@@ -29,8 +29,6 @@ const (
 	stepLead     = "Lead sessions"
 	stepGoalLead = "Goal-lead sessions"
 	stepGardener = "Gardener"
-	// crew review-eval's reviewer reruns, and the agents they start.
-	stepReviewEval = "Review eval"
 	// The agents a lead or goal lead starts, apart from brief reviews.
 	stepLeadAgents     = "Lead's agents"
 	stepGoalLeadAgents = "Goal leads' agents"
@@ -41,7 +39,7 @@ const (
 // agents its worker started, then the spend that's no task's.
 var (
 	taskSteps   = []string{stepBriefReview, stepWorker, stepExhale, stepPrePRReview, stepSecurityReview, stepAutomatedReview}
-	sharedSteps = []string{stepLead, stepLeadAgents, stepGoalLead, stepGoalLeadAgents, stepGardener, stepReviewEval, stepOther}
+	sharedSteps = []string{stepLead, stepLeadAgents, stepGoalLead, stepGoalLeadAgents, stepGardener, stepOther}
 )
 
 var (
@@ -173,7 +171,6 @@ func (c *Crew) transcriptOwners() (map[string]owner, map[string]Task, error) {
 	tasks := map[string]Task{}
 	for _, p := range projects {
 		owners[transcriptFolder(gardenerCheckout(p))] = owner{step: stepGardener, project: p.Name}
-		owners[transcriptFolder(evalCheckout(p))] = owner{step: stepReviewEval, project: p.Name}
 		for _, g := range c.goals(p.Name) {
 			owners[transcriptFolder(goalCheckout(p, g))] = owner{step: stepGoalLead, project: p.Name}
 		}
@@ -715,7 +712,7 @@ func (r costReport) print(w io.Writer) {
 	fmt.Fprintf(w, "Spend from %s to %s, at API rates, from this machine's transcripts:\n\n",
 		r.from.Format("2006-01-02"), r.to.Format("2006-01-02"))
 	if r.project != "" {
-		fmt.Fprintf(w, "Only project %s's: its tasks, goal leads, gardener and review eval, and the sessions of leads started for it alone and their agents.\n\n", r.project)
+		fmt.Fprintf(w, "Only project %s's: its tasks, goal leads, and gardener, and the sessions of leads started for it alone and their agents.\n\n", r.project)
 	}
 	// A step has a row when something was spent on it in the range, or it has
 	// a median.

@@ -8,7 +8,7 @@ end
 # The names of the free-form files crew show file finds.
 function __crew_free_files
     set -l h (crew config CREW_HOME 2>/dev/null); or return
-    set -l files $h/reports/* $h/logs/* $h/news/*.log $h/projects/*/review-eval/*
+    set -l files $h/reports/* $h/logs/* $h/news/*.log
     path filter -f $files | path basename
 end
 complete -c crew -n "__crew_showing ''" -a "task proposal goal memory memory-suggestions file"
@@ -16,4 +16,4 @@ complete -c crew -n "__crew_showing '' task" -a "(__crew_tasks)"
 complete -c crew -n "__crew_showing proposal" -a "(__crew_proposals --any-status)"
 complete -c crew -n "__crew_showing goal" -a "(__crew_goals)"
 complete -c crew -n "__crew_showing file" -a "(__crew_free_files)"
-complete -c crew -n "__crew_showing memory memory-suggestions file" -l project -x -d 'Of this project' -a "(__crew_projects)"
+complete -c crew -n "__crew_showing memory memory-suggestions" -l project -x -d 'Of this project' -a "(__crew_projects)"

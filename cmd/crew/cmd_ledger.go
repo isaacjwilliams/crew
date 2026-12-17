@@ -164,7 +164,7 @@ var showKinds = []showKind{
 	{word: "goal", arg: "GOAL", find: ledgerKind("goals"), show: shownDoc},
 	{word: "memory", project: true, find: projectFile("memory.md")},
 	{word: "memory-suggestions", project: true, find: projectFile(suggestionsFile), show: shownSuggestions},
-	{word: "file", arg: "NAME", project: true, find: (*Crew).resolveFile},
+	{word: "file", arg: "NAME", find: func(c *Crew, arg, _ string) (string, error) { return c.resolveFile(arg) }},
 }
 
 // ledgerKind finds a task, goal or proposal, as resolve does.
@@ -238,10 +238,9 @@ its ID and whether it was kept or declined, and why`,
 	addHelp(helpEntry{
 		section: helpReading,
 		order:   60,
-		usage:   `crew show file NAME [--project P]`,
+		usage:   `crew show file NAME`,
 		text: `Print a file in the home's reports/ or logs/, a
-news/<date>.log, or a project's review-eval
-report, by its name or a unique part of it`,
+or a news/<date>.log, by its name or a unique part of it`,
 	})
 }
 

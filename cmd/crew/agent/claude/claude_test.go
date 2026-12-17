@@ -49,17 +49,16 @@ func TestANewSessionTakesItsIDAndAResumeNamesIt(t *testing.T) {
 }
 
 // Each kind of call crew makes runs with its own role's options, and with no
-// other role's: a worker's settings, say, never reach the judge. The values
-// are main's for each kind (the summary's, the gardener's and
-// the misses agent's, the review eval's, a worker's), with placeholder paths.
+// other role's: a worker's settings, say, never reach the summarizer. The
+// values are main's for each kind (the summary's, the gardener's and the misses
+// agent's, a reviewer's, a worker's), with placeholder paths.
 func TestEachCallRunsWithItsOwnRolesOptionsAndNoOthers(t *testing.T) {
-	const readonly, gardening, worker = "/crew/config/readonly-settings.json", `{"gardener":1}`, `{"worker":1}`
+	const reviewing, gardening, worker = "/crew/reviewer-settings.json", `{"gardener":1}`, `{"worker":1}`
 	config := Config{Roles: map[agent.Role]Options{
 		agent.Summarizer:  {Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true},
 		agent.Gardener:    {Profile: "gardener", PermissionMode: "acceptEdits", DenyPrompts: true, Settings: gardening, MaxTurns: 400},
 		agent.Misses:      {Profile: "misses", PermissionMode: "acceptEdits", DenyPrompts: true, Settings: gardening, MaxTurns: 400},
-		agent.Reviewer:    {Profile: "reviewer", PermissionMode: "auto", DenyPrompts: true, Settings: readonly},
-		agent.Judge:       {NoTools: true, DenyPrompts: true},
+		agent.Reviewer:    {Profile: "reviewer", PermissionMode: "auto", DenyPrompts: true, Settings: reviewing},
 		agent.Implementer: {Profile: "implementer", PermissionMode: "auto", Autocompact: "400k", Settings: worker},
 	}}
 	base := []string{"claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -76,8 +75,7 @@ func TestEachCallRunsWithItsOwnRolesOptionsAndNoOthers(t *testing.T) {
 		{agent.Misses, []string{"/crew"}, []string{"--agent", "misses", "--add-dir", "/crew",
 			"--permission-mode", "acceptEdits", "--permission-prompts", "none", "--settings", gardening, "--max-turns", "400"}},
 		{agent.Reviewer, []string{"/logs", "/rubrics"}, []string{"--agent", "reviewer", "--add-dir", "/logs", "/rubrics",
-			"--permission-mode", "auto", "--permission-prompts", "none", "--settings", readonly}},
-		{agent.Judge, nil, []string{"--permission-prompts", "none", "--tools", ""}},
+			"--permission-mode", "auto", "--permission-prompts", "none", "--settings", reviewing}},
 		{agent.Implementer, nil, []string{"--agent", "implementer", "--permission-mode", "auto", "--autocompact", "400k", "--settings", worker}},
 	} {
 		var ran []string
@@ -103,8 +101,8 @@ func TestStartRefusesARoleWithNoOptions(t *testing.T) {
 		return nil, nil, nil
 	}
 	config := Config{Run: run, Roles: map[agent.Role]Options{agent.Implementer: {Profile: "implementer"}}}
-	_, err := New(config).Start(agent.Spec{Role: agent.Judge, Output: filepath.Join(t.TempDir(), "output"), Group: proc.Group{Name: "g"}})
-	if want := "claude has no options for the role judge"; err == nil || err.Error() != want {
+	_, err := New(config).Start(agent.Spec{Role: agent.Summarizer, Output: filepath.Join(t.TempDir(), "output"), Group: proc.Group{Name: "g"}})
+	if want := "claude has no options for the role summarizer"; err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}
 }

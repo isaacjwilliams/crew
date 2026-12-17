@@ -69,14 +69,12 @@ const (
 	// proposes fixes for what the user's reviews found after automated review.
 	Gardener Role = "gardener"
 	Misses   Role = "misses"
-	// Reviewer is an automated review's reviewer, the review eval's rerun of
-	// one included, and nothing else: it loads the whole review rubric.
+	// Reviewer is an automated review's reviewer, and nothing else: it loads
+	// the whole review rubric.
 	Reviewer Role = "reviewer"
-	// Judge says whether the review eval's rerun found what a person found,
-	// and Summarizer says in a few words what a background command does, for
-	// the live view. Neither loads an agent definition: each call's prompt
-	// carries its instructions, and the role chooses only what it may do.
-	Judge      Role = "judge"
+	// Summarizer says in a few words what a background command does, for the
+	// live view. It loads no agent definition: the call's prompt carries its
+	// instructions, and the role chooses only what it may do.
 	Summarizer Role = "summarizer"
 )
 

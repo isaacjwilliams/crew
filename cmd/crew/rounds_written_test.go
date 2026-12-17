@@ -294,7 +294,7 @@ func TestRoundLinesEditedByHandDecideNothing(t *testing.T) {
 	})
 }
 
-// checksTheMergedTask: what crew stats, the misses agent and crew review-eval
+// checksTheMergedTask: what crew stats and the misses agent
 // read from the task's rounds once its PR has merged.
 func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 	if err := h.task.SetStatus(Merged, "crew sync"); err != nil {
@@ -339,53 +339,6 @@ func (h *roundsHistory) checksTheMergedTask(t *testing.T) {
 	}
 	if !slices.Equal(sorted, wantSorted) {
 		t.Errorf("the misses agent gets\n%q\nwant\n%q", sorted, wantSorted)
-	}
-
-	cases, err := evalCases([]Task{h.task})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, c := range cases {
-		got = append(got, fmt.Sprintf("%s, review %d: %s", c.id, c.review.Number, c.miss))
-	}
-	wantCases := []string{
-		"001-task/round-2/review-900, review 1: Please split this.\n\n### Round 99\n- [ ] CI failed on cccc333: test",
-		"001-task/round-2/comment-111, review 1: On `src/search.ts:42`: Rename `f`.\nIt says nothing.",
-		"001-task/round-2/comment-115, review 1: Keep the cutover dates.\nThanks.",
-		"001-task/round-7/comment-132, review 1: On `src/search.ts:40`: Still `f` here.",
-		"001-task/round-8/comment-150, review 2: Sent twice, recorded once.",
-		"001-task/round-10/comment-160, review 2: Name it for the domain.",
-	}
-	if !slices.Equal(got, wantCases) {
-		t.Errorf("crew review-eval's cases are\n%q\nwant\n%q", got, wantCases)
-	}
-
-	// A review's briefing quotes the comments of the rounds before it, by the
-	// same rule: review 1 came between rounds 1 and 2, and review 2 between
-	// rounds 7 and 8.
-	reviews, err := h.task.AutomatedReviews()
-	if err != nil {
-		t.Fatal(err)
-	}
-	round1 := "#### Round 1\n\n> Before any review."
-	wantQuoted := []string{
-		round1,
-		round1 + "\n\n" +
-			"#### Round 2\n\n> Please split this.\n> \n> ### Round 99\n> - [ ] CI failed on cccc333: test\n\n" +
-			"> Rename `f`.\n> It says nothing.\n\n> Keep the cutover dates.\n> Thanks.\n\n" +
-			"#### Round 7\n\n> Still `f` here.",
-	}
-	for i, want := range wantQuoted {
-		briefing, err := evalBriefing(h.task, reviews[i], "/root", 1, "commits")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, quoted, _ := strings.Cut(briefing, "### The user's review comments\n\n")
-		quoted, _, _ = strings.Cut(quoted, "\n\n### Commits")
-		if quoted != want {
-			t.Errorf("review %d's briefing quotes\n%q\nwant\n%q", reviews[i].Number, quoted, want)
-		}
 	}
 }
 

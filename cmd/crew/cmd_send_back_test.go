@@ -297,29 +297,3 @@ func TestMissesRunListsATakeInThroughALeadAsItsGitHubTwin(t *testing.T) {
 		}
 	})
 }
-
-// crew review-eval takes the words the lead passed on after an automated
-// review as a case, as it takes a comment on the PR.
-func TestReviewEvalTakesASendBackAsACase(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := takeInsHistory(t)
-		h.merged(t)
-		cases, err := evalCases([]Task{h.task})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got []string
-		for _, c := range cases {
-			got = append(got, fmt.Sprintf("%s, review %d: %s", c.id, c.review.Number, c.miss))
-		}
-		want := []string{
-			"001-task/round-2/comment-101, review 1: Please do back off on retries in this PR after all.",
-			"001-task/round-3/comment-102, review 1: Fix the trailing newline here too.",
-			"001-task/round-3/note-1, review 1: The user decided automated review 1's finding 2 (The flag's name says nothing): take the fix. Act on it, record it on the finding, and hand over again.",
-			"001-task/round-4/note-2, review 1: The user decided automated review 1's finding 4 (A 404 is retried): fix it in this PR. Act on it, record it on the finding, and hand over again.",
-		}
-		if !slices.Equal(got, want) {
-			t.Errorf("crew review-eval's cases are\n%q\nwant\n%q", got, want)
-		}
-	})
-}

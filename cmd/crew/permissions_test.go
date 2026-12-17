@@ -51,7 +51,6 @@ func launchPermissions(t *testing.T) map[string]*object {
 		"goal lead": built(c.goalLeadSettings(p)),
 		"worker":    built(c.workerSettings(p)),
 		"gardener":  read("config/gardener-settings.json"), // and the misses agent
-		"read-only": read("config/readonly-settings.json"), // crew review-eval's reviewer
 	}
 }
 
@@ -200,7 +199,7 @@ func TestNoSessionAllowsAForcePushToAnotherRefOrAWriteOrAProgram(t *testing.T) {
 		"git grep --open-files-in-pager=sh x",
 		"git fetch --upload-pack='sh -c x' origin",
 	} {
-		for _, s := range []string{"lead", "goal lead", "worker", "gardener", "read-only"} {
+		for _, s := range []string{"lead", "goal lead", "worker", "gardener"} {
 			v := permissionFor(sessions[s], line)
 			t.Logf("%-9s | %-100s | %s", s, line, v)
 			if strings.HasPrefix(v, "allowed") {

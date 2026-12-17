@@ -3224,22 +3224,19 @@ check "show refuses a type word without its argument, and --project where it doe
   '! crew show task 2>/dev/null && ! crew show file 2>/dev/null && ! crew show memory x 2>/dev/null && ! crew show proposal "$SP" --project "$PJ" 2>/dev/null'
 # crew show file: the free-form files crew and its agents write, by a part of their name.
 NEWS=$L/news/$(date +%F).log; PR2=$L/projects/$P2
-RE=$PD/review-eval/2025-03-04-050607.md; RE2=$PR2/review-eval/2025-03-04-050607.md
-mkdir -p "$L/reports/batch" "$L/logs" "$PD/review-eval" "$PR2/review-eval"
+mkdir -p "$L/reports/batch" "$L/logs"
 for f in "$L/reports/standup.md" "$L/reports/plan.md" "$L/reports/sprint-a.md" "$L/reports/batch/inner.md" "$L/logs/hook-output.log" \
-  "$L/logs/plan-b.log" "$L/logs/sprint-b.log" "$PD/review-eval/2025-01-02-030405.md" "$RE" "$RE2"; do
+  "$L/logs/plan-b.log" "$L/logs/sprint-b.log"; do
   echo "${f#"$L"/}" >"$f"
 done
-check "show file finds a file in the home's reports/ and logs/, and in a project's review-eval/" \
-  'shows "$L/reports/standup.md" file standup && shows "$L/logs/hook-output.log" file hook-out && shows "$PD/review-eval/2025-01-02-030405.md" file 2025-01-02'
+check "show file finds a file in the home's reports/ and logs/" \
+  'shows "$L/reports/standup.md" file standup && shows "$L/logs/hook-output.log" file hook-out'
 check "show file finds the day's news log, not the proposal of the same date" '[[ -f $NEWS ]] && shows "$NEWS" file "$(date +%F)" && shows "$NEWS" file "$(date +%F).log"'
 check "show file leaves out files in subdirectories" '! crew show file inner 2>/dev/null'
 check "a file's full name, with or without its extension, wins over a part of another's" 'shows "$L/reports/plan.md" file plan && shows "$L/reports/plan.md" file plan.md && shows "$L/logs/plan-b.log" file plan-b'
 out=$(crew show file sprint 2>&1 >/dev/null); st=$?
 check "a part of more than one file's name lists them, and shows none" \
   '((st == 1)) && [[ $out == *"ambiguous:"*"reports/sprint-a.md"* && $out == *"logs/sprint-b.log"* && -z $(crew show file sprint 2>/dev/null) ]]'
-check "show file looks in the default project first, then every project, or in --project's" \
-  'shows "$RE" file 2025-03-04 && ! (cd "$HOME" && crew show file 2025-03-04 2>/dev/null) && (cd "$HOME" && shows "$RE2" file 2025-03-04 --project "$P2") && shows "$L/reports/standup.md" file standup --project "$P2"'
 # Fish completes the type words, then only what each kind takes.
 if command -v fish >/dev/null; then
   completes() { fish --no-config -c "source $L/fish/completions/crew.fish; complete -C '$1'" | cut -f1 | sort -u; }  # the words fish offers for a command line
@@ -3264,14 +3261,13 @@ if command -v fish >/dev/null; then
   fi
   crew decline "$S3" --why "Only a test." >/dev/null
   crew decline "$S4" --why "Only a test." --project "$P2" >/dev/null
-  check "fish completes nothing but file names and --project after file" \
-    '[[ $(completes "crew show file ") == "$(cd "$L" && find reports logs news/*.log projects/*/review-eval -maxdepth 1 -type f -printf "%f\n" 2>/dev/null | sort -u)" && $(completes "crew show file -") == --project ]]'
+  check "fish completes nothing but file names after file" \
+    '[[ $(completes "crew show file ") == "$(cd "$L" && find reports logs news/*.log -maxdepth 1 -type f -printf "%f\n" 2>/dev/null | sort -u)" ]]'
   check "fish still completes crew goal and crew memory as it did" \
     '[[ $(completes "crew goal ") == "$(printf "%s\n" new start note cap followup done abandon path | sort)" && $(completes "crew goal path ") == "$goal_ids" &&
        $(completes "crew goal new -") == *--max-in-flight*--project* && $(completes "crew memory -") == "$(printf "%s\n" --hook --project | sort)" ]]'
 else echo "  (skipped fish completions: fish not installed)"; fi
-rm -r "$L/reports/standup.md" "$L/reports/plan.md" "$L/reports/sprint-a.md" "$L/reports/batch" "$L/logs/hook-output.log" "$L/logs/plan-b.log" "$L/logs/sprint-b.log" \
-  "$PD/review-eval" "$PR2/review-eval"
+rm -r "$L/reports/standup.md" "$L/reports/plan.md" "$L/reports/sprint-a.md" "$L/reports/batch" "$L/logs/hook-output.log" "$L/logs/plan-b.log" "$L/logs/sprint-b.log"
 
 # MCP servers for one project: its mcp.json, expanded into its git-ignored
 # mcp.local.json, which its workers and goal leads start with.
@@ -3579,7 +3575,7 @@ check "without the project's clone, stats says it didn't check for reverts, and 
 
 # crew costs: each transcript folder is charged to the step the ledger gives it,
 # by the folder's name: the lead's, a task's worktree, a goal's checkout, the
-# gardener's and review-eval's, and any other folder is no part of crew's. A million output
+# gardener's, and any other folder is no part of crew's. A million output
 # tokens of Opus cost $20. 001 merged in the range, begun after the transcripts
 # are complete, so its median counts it.
 WRS=$(crew config WORK_ROOT)/stats
@@ -3597,14 +3593,13 @@ costs_session "$L/lead" 2026-11-05T13:00:00Z 50000
 costs_session "$WRS/001-stats-one" 2026-11-06T12:00:00Z 500000
 costs_session "$WRS/_goal-001-costs-goal" 2026-11-06T12:00:00Z 100000
 costs_session "$WRS/_gardener" 2026-11-06T12:00:00Z 150000
-costs_session "$WRS/_eval" 2026-11-06T12:00:00Z 50000
 costs_session "$SB/elsewhere" 2026-11-06T12:00:00Z 150000
 head=$(git -C "$L" rev-parse @); dirty=$(git -C "$L" status --porcelain)
 out=$(crew costs --from 2026-11-05 --to 2026-11-06 2>&1); st=$?; rows=$(tr -s ' ' <<<"$out")
-check "costs charges a task's worktree, the lead's, a goal's, the gardener's and review-eval's sessions to their steps, and any other folder's to other sessions" \
-  '((st == 0)) && [[ $rows == *" Worker sessions \$10 50%"* && $rows == *" Lead sessions \$1.00 5%"* && $rows == *" Goal-lead sessions \$2.00 10%"* && $rows == *" Gardener \$3.00 15%"* && $rows == *" Review eval \$1.00 5%"* && $rows == *" Other Claude Code sessions \$3.00 15%"* && $rows == *" All \$20 100%"* ]]'
+check "costs charges a task's worktree, the lead's, a goal's, the gardener's sessions to their steps, and any other folder's to other sessions" \
+  '((st == 0)) && [[ $rows == *" Worker sessions \$10 53%"* && $rows == *" Lead sessions \$1.00 5.3%"* && $rows == *" Goal-lead sessions \$2.00 11%"* && $rows == *" Gardener \$3.00 16%"* && $rows == *" Other Claude Code sessions \$3.00 16%"* && $rows == *" All \$19 100%"* ]]'
 check "costs gives a step's median per task, over the tasks that merged in the range" \
-  '[[ $rows == *" Worker sessions \$10 50% 1 \$10"* && $rows == *" All \$20 100% 1 \$10"* && $out == *"those begun since 2026-11-05 "* ]]'
+  '[[ $rows == *" Worker sessions \$10 53% 1 \$10"* && $rows == *" All \$19 100% 1 \$10"* && $out == *"those begun since 2026-11-05 "* ]]'
 check "costs changes nothing in the home" '[[ $(git -C "$L" rev-parse @) == "$head" && $(git -C "$L" status --porcelain) == "$dirty" ]]'
 check "costs refuses a date it can't read, and a last day before the first" \
   '[[ $(crew costs --from 11/05 2>&1) == *"--from takes a date, YYYY-MM-DD, not '"'"'11/05'"'"'"* && $(crew costs --from 2026-11-06 --to 2026-11-05 2>&1) == *"--to 2026-11-05 is before --from 2026-11-06"* ]]'
@@ -3614,7 +3609,7 @@ check "costs refuses a date it can't read, and a last day before the first" \
 # review. 090 has one; 091's only round after its review reports red CI; 092 has
 # one but merged before the cursor. 001, merged earlier on, has comments after its
 # third review too, recorded seconds after it: its reviews are taken out, so these
-# fixtures and review-eval's below are the only tasks with comments to sort.
+# fixtures are the only tasks with comments to sort.
 clear_review "$F1"
 MT=$PD/tasks
 for t in 090-misses-one 091-misses-ci 092-misses-old; do sed 's/^status: .*/status: merged/' "$L/templates/task.md" >"$MT/$t.md"; done
@@ -3663,90 +3658,6 @@ check "when the gardener fails, the misses agent still runs and moves its own cu
 MP=$(crew propose "Name things for the domain" --source misses --project "$PJ")
 check "crew propose takes --source misses, and names the misses agent as its author" \
   '[[ $(crew get "$MP" source) == misses && $(section "$MP" "## Log") == *"proposed by the misses agent"* ]]'
-
-# crew review-eval, over a merged task whose automated review read the PR's two
-# commits. Round 1, before the review, has a comment of the user's; round 2,
-# after it, has two: each is a case, and so is the fix task naming it. The PR's
-# commits are only on origin's refs/pull/77/head, as after a squash merge.
-git clone -q "$SB/remote.git" "$SB/pr77" 2>/dev/null
-(cd "$SB/pr77" && echo a >a.go && git add -A && git commit -qm "Add a" && echo b >b.go && git add -A &&
-  git commit -qm $'Add b\n\n## Why\nb is needed' && git push -q origin HEAD:refs/pull/77/head)
-EF=$(git -C "$SB/pr77" rev-parse HEAD~2) EH=$(git -C "$SB/pr77" rev-parse HEAD)
-ET=$PD/tasks/095-eval-one.md EX=$PD/tasks/096-eval-fix.md
-sed -e 's/^status: .*/status: merged/' -e "s/^project: .*/project: $PJ/" -e 's/^kind: .*/kind: build/' -e 's/^base: .*/base: main/' -e 's|^pr:.*|pr: https://github.com/isaac/webapp/pull/77|' \
-  -e '/^## Goal$/a > Make it fast' \
-  -e '/^## Review rounds$/a ### Round 1 — 2026-11-10 09:00 (PR #77)\n\n**Conversation comments**\n- [x] comment 3 — [link](u3)\n  > an earlier wish\n\n### Round 2 — 2026-11-10 13:00 (PR #77)\n\n**Conversation comments**\n- [x] comment 5 — [link](u5)\n  > b.go has no test\n\n**Inline comments**\n- [x] `a.go:1` — comment 6 — [link](u6)\n  > why is a.go here?' \
-  "$L/templates/task.md" >"$ET"
-round_at "$ET" "2026-11-10 09:00" 1 '{"comments": [{"kind": "comment", "id": "3", "url": "u3", "text": "an earlier wish"}]}'
-review_at "$ET" "2026-11-10 10:00" 1 0 "$EF..$EH"
-round_at "$ET" "2026-11-10 13:00" 2 '{"comments": [{"kind": "comment", "id": "5", "url": "u5", "text": "b.go has no test"}, {"kind": "inline comment", "id": "6", "path": "a.go", "line": 1, "url": "u6", "text": "why is a.go here?"}]}'
-sed -e 's/^status: .*/status: merged/' -e "s/^project: .*/project: $PJ/" -e 's/^kind: .*/kind: fix/' -e 's/^fixes:.*/fixes: 095-eval-one/' -e 's/^title: .*/title: Fix the b race/' "$L/templates/task.md" >"$EX"
-crew commit "review eval fixtures" >/dev/null
-EW=$(crew config WORK_ROOT --project "$PJ")/$PJ/_eval
-judged() { grep -c -- '^claude -p --tools  --permission-prompts none ' <<<"$1"; }
-echo "b.go has no test" >"$HOME/judge-finds"
-n=$(calls)
-out=$(crew review-eval --project "$PJ" 2>&1); st=$?
-call=$(since "$n"); EV=$(ls "$PD"/review-eval/*.md); EB=$(ls "$L"/logs/review-eval-"$PJ"-*/095-eval-one-review-1.briefing.md)
-check "crew review-eval reruns the reviewer once for the review's three cases, on its range, in its own checkout of the PR's head fetched from origin" \
-  '((st == 0)) && [[ $(grep -c -- "--agent reviewer " <<<"$call") == 1 && $call == *"Review \`$EF..HEAD\` in \`$EW\`"* && $call == *"--settings $L/config/readonly-settings.json "* && $(git -C "$EW" rev-parse HEAD) == "$EH" ]]'
-check "the briefing has the skill's headings and the user's words from before the review, and none of the misses" \
-  '[[ $(head -1 "$EB") == "Code review" && $(grep "^## " "$EB" | tr "\n" ,) == "## Scope,## How to verify,## Hard constraints,## Stated intent," ]] &&
-   grep -qx "> Make it fast" "$EB" && grep -qx "> an earlier wish" "$EB" && grep -qx "#### Why" "$EB" && ! grep -q "b.go has no test\|why is a.go here\|b race" "$EB"'
-check "a judge weighs each case's miss, with an inline comment's place and the user's earlier words, against the report" \
-  '[[ $(judged "$call") == 3 && $call == *"## The miss"*"b.go has no test"*"## The brief, and what the user had said before the review"*"> an earlier wish"*"## The report"*"A stub finding"* && $call == *"On \`a.go:1\`: why is a.go here?"* && $call == *"Fix the b race"* ]]'
-check "the report gives each case's verdict and range, the totals and what was tested, and is committed" \
-  '[[ $(grep -c "^- \`095-eval-one/" "$EV") == 3 ]] && grep -qF -- "- \`095-eval-one/round-2/comment-5\` **found** — \`${EF:0:7}..${EH:0:7}\` — b.go has no test — #### 1. [should fix] A stub finding" "$EV" &&
-   grep -qF -- "- \`095-eval-one/round-2/comment-6\` **missed** — \`${EF:0:7}..${EH:0:7}\` — On \`a.go:1\`: why is a.go here?" "$EV" && grep -qF -- "- \`095-eval-one/fix-096-eval-fix\` **missed**" "$EV" && grep -qx "Found 1 of 3 misses." "$EV" &&
-   grep -qF -- "- Rubric: \`$L/.claude/skills/pr-review/rubric.md\` (" "$EV" && grep -qF -- "- Reviewer: \`$HOME/.claude/agents/reviewer.md\` (" "$EV" && grep -qx -- "- Claude Code: 2.1.296" "$EV" && grep -qx -- "- Cases: all" "$EV" &&
-   [[ $out == *"Found 1 of 3 misses. Report: $EV"* && $(git -C "$L" log -1 --format=%s) == "review eval $PJ (3 cases)" && -z $(git -C "$L" status --porcelain -- projects) ]]'
-# A second run, against another rubric, finds the other comment instead.
-mv "$EV" "$PD/review-eval/2026-11-14-090000.md" && crew commit "an earlier eval" >/dev/null
-echo "why is a.go here?" >"$HOME/judge-finds"; echo "Look harder." >"$SB/rubric.md"
-n=$(calls)
-out=$(crew review-eval --project "$PJ" --rubric "$SB/rubric.md" 2>&1); st=$?
-call=$(since "$n"); EV=$(ls "$PD"/review-eval/*.md | tail -1); EV2=$(basename "$EV")
-check "a second run compares verdicts on the cases both runs have, and says the rubric changed" \
-  '((st == 0)) && grep -q "^Compared with the last full run, \`2026-11-14-090000.md\`: 1 now found, 1 now missed, of 3 shared case(s); 0 new case(s). Since then: the rubric changed (.* → .*); the reviewer'"'"'s prompt is the same; Claude Code is the same.$" "$EV" &&
-   [[ $out == *"1 now found, 1 now missed"* ]]'
-check "--rubric has the reviewer follow that rubric, and the report names it" \
-  '[[ $call == *"Follow the rubric at \`$SB/rubric.md\`"* ]] && grep -qF -- "- Rubric: \`$SB/rubric.md\` (" "$EV"'
-sleep 1; n=$(calls)   # a report is named for the second its run started
-out=$(crew review-eval --project "$PJ" --limit 1 2>&1); st=$?
-call=$(since "$n")
-check "--limit 1 runs only the first case, and its report says so" \
-  '((st == 0)) && [[ $(grep -c -- "--agent reviewer " <<<"$call") == 1 && $(judged "$call") == 1 && $out == *"Found 0 of 1 misses."* ]] && grep -qx -- "- Cases: --limit 1" "$(ls "$PD"/review-eval/*.md | tail -1)"'
-# A pause, or a new rubric or reviewer from crew upgrade, during a review stops
-# the run: it starts no more sessions, and its report is never a baseline.
-sleep 1; echo "$PD/paused" >"$HOME/reviewer-writes"; n=$(calls)
-out=$(crew review-eval --project "$PJ" 2>&1); st=$?
-rm "$PD/paused"; call=$(since "$n"); EV=$(ls "$PD"/review-eval/*.md | tail -1)
-check "a pause while the reviewer runs stops the run: no judge starts, and the report says it was cut short" \
-  '((st == 0)) && [[ $(grep -c -- "--agent reviewer " <<<"$call") == 1 && $(judged "$call") == 0 ]] && grep -qx -- "- Cases: all, cut short: the project was paused" "$EV" &&
-   grep -qx "Found 0 of 0 misses. Not run: 3." "$EV" && grep -qF -- "- \`095-eval-one/fix-096-eval-fix\` **not run** — \`${EF:0:7}..${EH:0:7}\` — Fix the b race — the project was paused" "$EV"'
-sleep 1; echo "$SB/rubric.md" >"$HOME/reviewer-writes"; n=$(calls)
-out=$(crew review-eval --project "$PJ" --rubric "$SB/rubric.md" 2>&1); st=$?
-call=$(since "$n")
-check "a rubric that changes while the reviewer runs stops the run the same way" \
-  '((st == 0)) && [[ $(judged "$call") == 0 ]] && grep -qx -- "- Cases: all, cut short: the rubric changed" "$(ls "$PD"/review-eval/*.md | tail -1)"'
-sleep 1; echo reviewer >"$HOME/fail-agent"; n=$(calls)
-out=$(crew review-eval --task 095-eval-one 2>&1); st=$?
-rm "$HOME/fail-agent"; call=$(since "$n"); EV=$(ls "$PD"/review-eval/*.md | tail -1)
-check "when the reviewer fails, its cases aren't run or judged, and the report says so and compares with the last full run, not a cut-short one" \
-  '((st == 0)) && [[ $(judged "$call") == 0 ]] && grep -q "^Compared with the last full run, \`$EV2\`" "$EV" && grep -qF -- "- \`095-eval-one/round-2/comment-5\` **not run** — \`${EF:0:7}..${EH:0:7}\` — b.go has no test — the reviewer exited with 1; see 095-eval-one-review-1.report.log" "$EV" && grep -qx "Found 0 of 0 misses. Not run: 3." "$EV"'
-n=$(calls)
-out=$(crew review-eval --project "$P2" --task 095-eval-one 2>&1); st=$?
-check "--task looks for the task in the project --project names" \
-  '((st == 1)) && [[ $out == *"--task '"'"'095-eval-one'"'"' doesn'"'"'t match exactly one task in $P2"* && $(calls) == "$n" ]]'
-printf -- '---\nby: crew pause\n---\n' >"$PD/paused"
-out=$(crew review-eval --project "$PJ" 2>&1); st=$?
-rm "$PD/paused"
-check "a paused project's review eval waits, starting nothing" '((st == 4)) && [[ $out == *"$PJ is paused"* && $(calls) == "$n" ]]'
-out=$(flock "$L/.crew-eval-$PJ.lock" crew review-eval --project "$PJ" 2>&1); st=$?
-check "a second review eval of a project refuses while one runs" '((st == 1)) && [[ $out == *"a review eval of $PJ is running already"* && $(calls) == "$n" ]]'
-out=$(crew review-eval --project "$PJ" --task 090-misses-one 2>&1); st=$?
-check "with no cases, crew review-eval says so, starts no session and writes no report" \
-  '((st == 0)) && [[ $out == "$PJ: no cases yet: none of its merged tasks has a comment of yours after an automated review, or a fix naming it" && $(calls) == "$n" && $(ls "$PD"/review-eval | wc -l) == 6 ]]'
 
 # What the lead's hook tells each session (news.go), with lines of news from workers'
 # statuses: NA is in one project, NB in the other.

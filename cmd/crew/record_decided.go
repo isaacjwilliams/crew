@@ -10,7 +10,7 @@ import (
 // Decided, a decided record, is a decision about a task, made on the day of its
 // record, and whose call it was. crew decide writes it, and crew migrate wrote
 // one for each item typed under Decisions before. The user's decisions brief
-// the automated review's reviewers (crew user-decisions, crew review-eval).
+// the automated review's reviewers (crew user-decisions).
 type Decided struct {
 	Text string `json:"text"`
 	// One of decisionCalls, or "" on a decision crew migrate moved from a
