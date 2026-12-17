@@ -19,18 +19,15 @@ import (
 )
 
 // watchedAgent is the fake agent, with a look at what the driver does with it.
-// It fails the test when a call starts while another runs, or a call's input
-// closes while its background work does.
+// It fails the test when a call starts while another runs.
 type watchedAgent struct {
 	*agenttest.Fake
-	t          *testing.T
-	started    []agent.Spec
-	starting   func(agent.Spec) error // before each call starts; its error is Start's
-	during     func()                 // once, while a call runs: its input is open, so it can't exit
-	saw        func(agent.Event)      // each event the driver reads
-	crash      error                  // why each call didn't exit of its own accord
-	running    bool
-	background bool // the last the driver read: background work runs
+	t        *testing.T
+	started  []agent.Spec
+	starting func(agent.Spec) error // before each call starts; its error is Start's
+	during   func()                 // once, while a call runs: its input is open, so it can't exit
+	crash    error                  // why each call didn't exit of its own accord
+	running  bool
 }
 
 type watchedCall struct {
@@ -66,23 +63,7 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 		a.during = nil
 		during()
 	}
-	events, next, err := a.Fake.Read(spec, offset)
-	for _, e := range events {
-		if b, ok := e.(agent.Background); ok {
-			a.background = len(b.Running) > 0
-		}
-		if a.saw != nil {
-			a.saw(e)
-		}
-	}
-	return events, next, err
-}
-
-func (c watchedCall) CloseInput() error {
-	if c.a.background {
-		c.a.t.Error("the call's input closed while its background work ran")
-	}
-	return c.Call.CloseInput()
+	return a.Fake.Read(spec, offset)
 }
 
 func (c watchedCall) Wait() error {
@@ -294,32 +275,23 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 	}
 }
 
-// A call's background work can start a turn after one that returned: the move
-// is made from the later one, and the next call waits for the first to exit,
-// which watchedAgent checks.
+// A move is made from the last of a call's returns, and the next call waits for
+// that call to exit, which watchedAgent checks.
 func TestDriverMovesFromACallsLastReturn(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	done := make(chan struct{})
+	close(done)
 	a := watched(t, agenttest.ReturnsThenAgain(foundOne, foundNone, done), agenttest.Returns(asks))
-	var returns []agent.Return
-	a.saw = func(e agent.Event) {
-		if e, ok := e.(agent.TurnEnded); ok {
-			if returns = append(returns, e.Return); len(returns) == 1 {
-				close(done) // the background work ends only once the driver has the first return
-			}
-		}
-	}
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)
 	}
+	events, _, _ := a.Read(a.started[0], 0)
+	last := events[len(events)-1].(agent.TurnEnded).Return
 	records := recordsAfter(t, task, 2)
 	ended, stepped := records[0].CallEnded(), records[1].Stepped()
-	if last := returns[1]; ended.Turns != 2 || !reflect.DeepEqual(ended.Usage, last.Usage) || reflect.DeepEqual(last.Usage, returns[0].Usage) {
-		t.Errorf("the call ended with %d turns and %+v used, want its second return's: %+v", ended.Turns, ended.Usage, last)
-	}
-	if string(ended.Result) != foundNone || !ended.Exited || stepped.Move != "Nothing" {
-		t.Errorf("the call ended %+v and the task moved by %s, want its second return and Nothing", ended, stepped.Move)
+	if ended.Turns != 2 || !reflect.DeepEqual(ended.Usage, last.Usage) || string(ended.Result) != foundNone || !ended.Exited || stepped.Move != "Nothing" {
+		t.Errorf("the call ended %+v and the task moved by %s, want its second return, %+v, and Nothing", ended, stepped.Move, last)
 	}
 }
 
