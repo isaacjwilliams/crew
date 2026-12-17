@@ -56,7 +56,6 @@ func TestEachCallRunsWithItsOwnRolesOptionsAndNoOthers(t *testing.T) {
 	const readonly, gardening, worker = "/crew/config/readonly-settings.json", `{"gardener":1}`, `{"worker":1}`
 	config := Config{Roles: map[agent.Role]Options{
 		agent.Summarizer:  {Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true},
-		agent.Observer:    {Profile: "casual-observer", PermissionMode: "default", DenyPrompts: true, Settings: readonly},
 		agent.Gardener:    {Profile: "gardener", PermissionMode: "acceptEdits", DenyPrompts: true, Settings: gardening, MaxTurns: 400},
 		agent.Misses:      {Profile: "misses", PermissionMode: "acceptEdits", DenyPrompts: true, Settings: gardening, MaxTurns: 400},
 		agent.Reviewer:    {Profile: "reviewer", PermissionMode: "auto", DenyPrompts: true, Settings: readonly},
@@ -72,8 +71,6 @@ func TestEachCallRunsWithItsOwnRolesOptionsAndNoOthers(t *testing.T) {
 	}{
 		{agent.Summarizer, nil, []string{"--model", "haiku",
 			"--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--safe-mode", "--no-session-persistence"}},
-		{agent.Observer, nil, []string{"--agent", "casual-observer",
-			"--permission-mode", "default", "--permission-prompts", "none", "--settings", readonly}},
 		{agent.Gardener, []string{"/crew"}, []string{"--agent", "gardener", "--add-dir", "/crew",
 			"--permission-mode", "acceptEdits", "--permission-prompts", "none", "--settings", gardening, "--max-turns", "400"}},
 		{agent.Misses, []string{"/crew"}, []string{"--agent", "misses", "--add-dir", "/crew",
