@@ -65,7 +65,7 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	}
 
 	ended := CallEnded{Call: id, Turns: ret.Turns, Usage: ret.Usage, Exited: true}
-	got, err := read.take(ret)
+	got, err := d.check(step, ret, read)
 	if err != nil {
 		ended.Outcome, ended.Why = callRefused, err.Error()
 		return d.refuse(step, ended)
