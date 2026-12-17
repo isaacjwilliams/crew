@@ -14,7 +14,8 @@
      listed.
 
      crew's passSummary (cmd/crew/pass_summary.go) makes the same summary from the same records,
-     though nothing calls it yet: change it with these rules.
+     though nothing calls it yet: change it with these rules. It also shows the author's severity
+     beside the reviewer's where an outcome record's verdict changed it, which none does yet.
 
      <N> counts every review in this pass, including one whose reviewers failed. When the record
      has a "Summary posted" line before this pass's reviews, open instead of the line below with

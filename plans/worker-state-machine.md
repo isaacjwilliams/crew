@@ -691,6 +691,7 @@ type (
 		Title       string `json:"title"`
 		Flipped     bool   `json:"flipped,omitempty"` // an earlier review settled it as not a defect and this one holds it at must or should fix; crew works it out from the earlier reviews' records
 		PreExisting bool   `json:"pre_existing,omitempty"`
+		Repeats     string `json:"repeats,omitempty"` // the earlier finding its reviewer marked it a repeat of, as "<review>.<finding>"
 	}
 	// ReviewAddressed is what AddressingReview returns: the author's verdict and
 	// the outcome of each finding.
@@ -699,10 +700,13 @@ type (
 		Diagnosis string    `json:"diagnosis,omitempty"` // see the review pass: when crew requires it
 	}
 	Outcome struct {
-		Finding  int    `json:"finding"`  // its number in the review, from 1
-		Verdict  string `json:"verdict"`  // agree, disagree or uncertain, as the skill's step 7 has it
-		Severity string `json:"severity"` // the severity the author holds it at once it has judged it: what every reader of a finding's severity takes
-		Outcome  string `json:"outcome"`  // in implementer.md's words: "fixed in <sha>", "left for the user: …"
+		Finding     int    `json:"finding"`      // its number in the review, from 1
+		Verdict     string `json:"verdict"`      // agree, disagree or uncertain, as the skill's step 7 has it
+		Severity    string `json:"severity"`     // the severity the author holds it at once it has judged it: what every reader of a finding's severity takes
+		Flipped     bool   `json:"flipped"`      // whether the author keeps its flipped label; every label is required, so none is dropped by being left out
+		PreExisting bool   `json:"pre_existing"` // whether the author keeps its pre-existing label
+		Repeat      bool   `json:"repeat"`       // whether the author keeps its mark as a repeat of an earlier finding
+		Outcome     string `json:"outcome"`      // in implementer.md's words: "fixed in <sha>", "left for the user: …"
 	}
 	Answered struct {
 		Replies     []Reply    `json:"replies"`
@@ -750,7 +754,7 @@ type (
 
 ### Results that crew records
 
-`GatheringEvidence`, `SecurityReviewing`, `Reviewing` and `AddressingReview` return what goal 002's records hold, and crew writes the records from the return, in the same commit as the move: [The steps](#the-steps) names the records each step's return gives, and `Answering`'s gives a `user_decided` for each of the user's decisions on findings left for them. The `outcome` record gains the author's `Verdict` and `Severity`; the `finding` keeps the reviewers' own severity, so both judgments stay on record, and every reader takes one effective severity, the outcome's when there is one and the finding's otherwise (`Finding.agreed()` becomes that rule, and `Clean()`, `crew show`'s lines, the pass summary and the statistics will all call it: today it renders the finding's own severity, and only `reviewLines` calls it), with the reviewers' own severity kept beside it, so a should fix the author lowers with evidence doesn't spend another review. The record kinds are goal 002's, with the `outcome`'s new fields above and the `security_review`'s text [below](#results-that-crew-records). The bigger change is who writes them. Goal 002 has the worker write them as it goes, with `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`. I looked for a reason to keep that, and none holds:
+`GatheringEvidence`, `SecurityReviewing`, `Reviewing` and `AddressingReview` return what goal 002's records hold, and crew writes the records from the return, in the same commit as the move: [The steps](#the-steps) names the records each step's return gives, and `Answering`'s gives a `user_decided` for each of the user's decisions on findings left for them. The `outcome` record gains the author's `Verdict` and `Severity`; the `finding` keeps the reviewers' own severity, so both judgments stay on record, and every reader takes one effective severity, the outcome's when there is one and the finding's otherwise (`recordedFinding.judged` is that rule, applied once, where a finding is read with its outcome, so `Clean()`, `crew show`'s lines, the pass summary and the statistics all take it; the labels the author kept go the same way), with the reviewers' own severity kept beside it, so a should fix the author lowers with evidence doesn't spend another review. The record kinds are goal 002's, with the `outcome`'s new fields above and the `security_review`'s text [below](#results-that-crew-records). The bigger change is who writes them. Goal 002 has the worker write them as it goes, with `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`. I looked for a reason to keep that, and none holds:
 
 - **"A call that's stopped or cut short keeps what it recorded."** It keeps it anyway. A stopped call is released, and a cut-short one runs again, each resuming the same session, whose transcript holds what the call had done (L9, L14). The work is lost only when `sessionFor` starts the next call afresh: on another host, with another model, or cold. That's rare ([Measurements](#measurements): work lost when a call stops partway). The costly loss would be a review, whose reviewers would run again. This plan once judged a step boundary between a review and its outcomes not worth its cost; Isaac's rule for steps settled it the other way ([decided](#whats-decided-and-whats-a-sketch), 2026-12-12), so crew records a review's findings before any fix ([Stops partway](#stops-partway)). Because the reviewers are side calls, the boundary isn't the worker's.
 - **"Evidence builds up criterion by criterion over a long call."** crew decides from the evidence only once it's whole, at the move. Until then it's the call's work in progress, and the transcript holds it.

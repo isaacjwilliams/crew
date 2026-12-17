@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,32 @@ func TestTaskWithRecordsReviews(t *testing.T) {
 		textReview + "\n" + recordedText + "\n## Log\n- x\n"
 	if got, err := taskWithRecords(task.Path); err != nil || got != want {
 		t.Errorf("taskWithRecords =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A finding's line shows the severity and labels the author gave it, with the
+// reviewer's beside them when they differ.
+func TestReviewLinesShowTheAuthorsSeverity(t *testing.T) {
+	var rs testRecords
+	review := AutomatedReview{Number: 1, From: "f0", Fork: "f0", Head: "h1", Reviewers: []string{reviewerClaude}}
+	ids := rs.review(t, "2026-12-01 10:00", review,
+		testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "a nil map"}},
+		testFinding{Finding: Finding{Severity: SeverityMustFix, Flipped: true, Title: "a race"}},
+		testFinding{Finding: Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "a leak"}},
+		testFinding{Finding: Finding{Severity: SeverityNitpick, Title: "a name"}})
+	at := "2026-12-01 11:00"
+	rs.judge(t, at, ids[0], "left for the user", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed})
+	rs.judge(t, at, ids[1], "left for the user", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed, Flipped: true})
+	rs.judge(t, at, ids[2], "fixed in abc1234", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityShouldFix})
+	rs.judge(t, at, ids[3], "fixed in abc1234", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityNitpick})
+	want := []string{
+		"  - 1.1 [disputed; its reviewer said must fix] a nil map: left for the user",
+		"  - 1.2 [flipped: disputed; its reviewer said flipped: must fix] a race: left for the user",
+		"  - 1.3 [should fix; its reviewer said pre-existing: should fix] a leak: fixed in abc1234",
+		"  - 1.4 [nitpick] a name: fixed in abc1234",
+	}
+	if got := reviewLines(reviewRecords(rs))[1:]; !slices.Equal(got, want) {
+		t.Errorf("reviewLines =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

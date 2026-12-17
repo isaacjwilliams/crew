@@ -37,13 +37,7 @@ func recordedReviews(records []Record) []AutomatedReview {
 		review := *rr.AutomatedReview()
 		review.At = rr.At
 		for _, f := range rr.findings {
-			finding := *f.Finding()
-			finding.ID = f.ID
-			if f.outcome != nil {
-				finding.Outcome = *f.outcome.Outcome()
-			}
-			finding.Decided = f.decided != nil
-			review.Findings = append(review.Findings, finding)
+			review.Findings = append(review.Findings, f.judged())
 		}
 		reviews = append(reviews, review)
 	}
@@ -67,6 +61,29 @@ type recordedFinding struct {
 	Record
 	reviewNumber     int
 	outcome, decided *Record
+}
+
+// judged is the finding with what followed it: its outcome, and whether the
+// user decided it. When the outcome has the author's verdict, the author's
+// severity and the labels it kept replace the reviewer's, so code that reads a
+// finding from here needs no rule of its own for whose to take.
+func (f recordedFinding) judged() Finding {
+	finding := *f.Finding()
+	finding.ID, finding.ReviewerSeverity, finding.Decided = f.ID, finding.Severity, f.decided != nil
+	if f.outcome == nil {
+		return finding
+	}
+	o := *f.outcome.Outcome()
+	finding.Outcome = o
+	if o.Verdict == "" {
+		return finding
+	}
+	finding.Severity, finding.Flipped, finding.PreExisting = o.Severity, o.Flipped, o.PreExisting
+	if !o.Repeat {
+		finding.Repeats = "" // the author says it isn't a repeat of that one
+	}
+	finding.Split = false // the author's verdict settles what the reviewers split on
+	return finding
 }
 
 // reviewRecords pairs each review record in records with its findings', and
@@ -205,7 +222,9 @@ func (r AutomatedReview) noneReported() bool { return len(r.Failed) == len(r.Rev
 // review agreed on and the labels on it, then what the worker did about it. It
 // is also the payload of a finding record, which holds what the review agreed
 // on and names the review's record. What the worker did, and the user's
-// decision, are records of their own (FindingOutcome, UserDecided).
+// decision, are records of their own (FindingOutcome, UserDecided). Read with
+// them (recordedFinding.judged), its severity and labels are the author's once
+// the author has given a verdict.
 type Finding struct {
 	ID       string   `json:"-"`      // the ID of its own record, which recordedReviews sets
 	Review   string   `json:"review"` // the ID of its review's record
@@ -223,6 +242,10 @@ type Finding struct {
 	// stands.
 	Repeats string `json:"repeats,omitempty"`
 
+	// ReviewerSeverity is the severity the review agreed on, even when Severity
+	// is the author's. recordedFinding.judged sets it: it's empty on a record's
+	// own Finding, whose Severity is the reviewer's.
+	ReviewerSeverity Severity `json:"-"`
 	// Outcome is what the worker did about it. Until it's recorded, its Kind
 	// is OutcomeOpen.
 	Outcome FindingOutcome `json:"-"`
@@ -247,9 +270,44 @@ const (
 
 var severities = []Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick, SeverityWithdrawn, SeverityDisputed, SeverityUncertain}
 
+// heldSeverities are those a finding can be held at.
+var heldSeverities = []Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick}
+
 // held: a reviewer holds the finding at the severity, so it can carry labels.
-func (s Severity) held() bool {
-	return slices.Contains([]Severity{SeverityMustFix, SeverityShouldFix, SeverityFixLater, SeverityNitpick}, s)
+func (s Severity) held() bool { return slices.Contains(heldSeverities, s) }
+
+// besideReviewers is a finding's severity in force, with the one its reviewer
+// gave beside it when they differ.
+func besideReviewers(inForce, reviewers string) string {
+	if inForce == reviewers {
+		return inForce
+	}
+	return inForce + "; its reviewer said " + reviewers
+}
+
+// A Verdict is what the author makes of a finding, having checked it against
+// the code.
+type Verdict string
+
+const (
+	VerdictAgree     Verdict = "agree"
+	VerdictDisagree  Verdict = "disagree"
+	VerdictUncertain Verdict = "uncertain"
+)
+
+var verdicts = []Verdict{VerdictAgree, VerdictDisagree, VerdictUncertain}
+
+// severities are those the author can give a finding with the verdict.
+func (v Verdict) severities() []Severity {
+	switch v {
+	case VerdictAgree:
+		return heldSeverities
+	case VerdictDisagree:
+		return []Severity{SeverityDisputed}
+	case VerdictUncertain:
+		return []Severity{SeverityUncertain}
+	}
+	return nil
 }
 
 // agreed is the finding's severity with its labels, as its Agreed severity

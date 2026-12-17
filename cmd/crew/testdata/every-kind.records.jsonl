@@ -53,3 +53,9 @@
 {"id":"a0000035","at":"2026-11-25T10:51:00Z","by":"crew drive","call_ended":{"call":"a0000034","outcome":"cannot_resume","turns":0,"usage":{"models":null,"context":0}}}
 {"id":"a0000036","at":"2026-11-25T10:52:00Z","by":"crew drive","called":{"step":"a000002c","session":"b2d4","fresh":true,"worker":true,"host":"tower"}}
 {"id":"a0000037","at":"2026-11-25T10:53:00Z","by":"crew drive","call_ended":{"call":"a0000036","outcome":"usage_limited","turns":1,"usage":{"models":null,"context":0}}}
+{"id":"a0000038","at":"2026-11-25T10:54:00Z","by":"crew drive","finding":{"review":"a0000029","number":2,"title":"Old repeat","severity":"must fix","pre_existing":true,"repeats":"a0000013"}}
+{"id":"a0000039","at":"2026-11-25T10:55:00Z","by":"crew drive","outcome":{"finding":"a0000038","kind":"fixed","text":"fixed in abc1234","verdict":"agree","severity":"nitpick","pre_existing":true,"repeat":true}}
+{"id":"a000003a","at":"2026-11-25T10:56:00Z","by":"crew drive","outcome":{"finding":"a0000016","kind":"left for the user","text":"left for the user: verdict changed since review 1","verdict":"disagree","severity":"disputed","flipped":true}}
+{"id":"a000003b","at":"2026-11-25T10:57:00Z","by":"crew drive","outcome":{"finding":"a0000012","kind":"left for the user","text":"left for the user","verdict":"uncertain","severity":"uncertain"}}
+{"id":"a000003c","at":"2026-11-25T10:58:00Z","by":"crew outcome","outcome":{"finding":"a0000013","kind":"fixed","in_description":true,"text":"fixed in the PR description"}}
+{"id":"a000003d","at":"2026-11-25T10:59:00Z","by":"crew outcome","outcome":{"finding":"a000002a","kind":"left for the user","still_open_from":2,"text":"left for the user: still open from review 2"}}
