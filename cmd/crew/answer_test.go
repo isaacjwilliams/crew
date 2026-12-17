@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -85,6 +87,60 @@ func TestAnswerOfEndsACallItCantRead(t *testing.T) {
 	_, err := answerOf(unreadable{agenttest.New()}, question{prompt: "- Say exactly: hi"})
 	if !errors.Is(err, errUnreadable) {
 		t.Errorf("the error is %v, want the read's", err)
+	}
+}
+
+// scripted is an agent with one call, which exits once its input closes. Each
+// read gives the next of reads, and one past the last ends a call left open.
+type scripted struct {
+	agent.Agent
+	agent.Call
+	reads       [][]agent.Event
+	read        int
+	closed      chan struct{}
+	closedAfter int // how many reads its input closed after
+}
+
+func (a *scripted) Read(_ agent.Spec, offset int64) ([]agent.Event, int64, error) {
+	a.read++
+	if a.read > len(a.reads) {
+		return nil, offset, a.CloseInput()
+	}
+	return a.reads[a.read-1], offset, nil
+}
+
+func (a *scripted) CloseInput() error {
+	if a.closedAfter == 0 {
+		a.closedAfter = a.read
+		close(a.closed)
+	}
+	return nil
+}
+
+func (a *scripted) Wait() error { <-a.closed; return nil }
+
+// A call's input closes once a turn has ended and no background work runs. The
+// last turn's return counts, even one that ends after that.
+func TestLastReturnWaitsForBackgroundWork(t *testing.T) {
+	working, idle := agent.Background{Running: []string{"run the suite"}}, agent.Background{}
+	first, second := agent.TurnEnded{Return: agent.Return{Turns: 1}}, agent.TurnEnded{Return: agent.Return{Turns: 2}}
+	for name, c := range map[string]struct {
+		reads       [][]agent.Event
+		closedAfter int
+		want        agent.TurnEnded
+	}{
+		"it ends with no other turn": {[][]agent.Event{{}, {working}, {first}, {}, {idle}}, 5, first},
+		"it starts another turn":     {[][]agent.Event{{working, first}, {idle}, {second}}, 2, second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { // the call's exit comes before the next poll
+				a := &scripted{reads: c.reads, closed: make(chan struct{})}
+				last, _, _ := lastReturn(a, a, agent.Spec{})
+				if a.closedAfter != c.closedAfter || !reflect.DeepEqual(last, &c.want.Return) {
+					t.Errorf("the input closed after %d reads and the call returned %+v, want %d and %+v", a.closedAfter, last, c.closedAfter, c.want)
+				}
+			})
+		})
 	}
 }
 

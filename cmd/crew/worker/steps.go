@@ -28,8 +28,7 @@ const (
 	SideSession
 )
 
-// A Call is the agent call a step makes. The driver adds the step's prompt and
-// its deadline.
+// A Call is the agent call a step makes. The driver adds the step's prompt.
 type Call struct {
 	Role    agent.Role
 	Session Session
@@ -48,6 +47,13 @@ type Caller interface {
 type BaseChecked interface {
 	Step
 	baseChecked()
+}
+
+// Resting is a step in which crew has nothing to run: the task waits on someone
+// outside crew, or has ended.
+type Resting interface {
+	Step
+	resting()
 }
 
 // ongoing is embedded in every step but the two that end a task, Delivered
@@ -245,3 +251,13 @@ func (HandingOver) baseChecked()       {}
 // FixingEvidence, AddressingReview and AddressingSecurity aren't BaseChecked:
 // each works on the head the judging step before it read, so a rebase inside
 // it would move the head under the findings or failed checks it was given.
+
+// The steps that wait on someone, then the two that end a task.
+
+func (SizeQuestion) resting() {}
+func (Blocked) resting()      {}
+func (SplitChosen) resting()  {}
+func (Stopped) resting()      {}
+func (WithUser) resting()     {}
+func (Delivered) resting()    {}
+func (Abandoned) resting()    {}
