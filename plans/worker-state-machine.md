@@ -542,7 +542,9 @@ The `-p` runs crew has today ([Why `claude -p`](#why-claude--p-not---bg)) move o
 // A Check is one promise every implementation keeps. go test runs each against
 // agenttest's fake; crew doctor runs each against Claude Code, on Haiku.
 type Check struct {
-	Name string // what it promises, as crew doctor prints it
+	Obligation string   // its line in contract/agent/README.md
+	Name       string   // what it promises, as crew doctor prints it
+	Commands   []string // the commands its calls run
 	// Each Agent newAgent makes shares nothing in memory with the others, so a
 	// check can read a call through an Agent that didn't start it.
 	Run func(ctx context.Context, newAgent func() Agent, dir string) error
@@ -1623,8 +1625,8 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 | L4: `--session-id <uuid>` starts a fresh session with that ID | holds. An ID already in use is refused before any model call: `Session ID … is already in use` |
 | L5: a `-p` call exits only once its subagents and background commands are done | holds: a real call stayed up 41 s past its closed stdin and took a turn as each task finished. The docs ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)) say: once the turn ends and stdin closes, `-p` waits for background commands the main conversation started until each exits or hits its time limit, for background subagents and workflows until each finishes or a 10-minute idle cap passes (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), and for Monitor watches; background work that starts another turn ends with that turn's result. Two gaps the docs name: a subagent's command that went to the background at its timeout can let `-p` exit first, and `-p` doesn't wait for MCP servers' background work |
 | L6: whether `claude agents` lists `-p` sessions | not needed: `crew attach` takes agent view's place for workers, and agent view refuses `--bg` with `-p` |
-| L7: PostToolUse hooks fire in `-p` (`crew commit --hook`) | to check live |
-| L8: skills (`/pr-review`, `/simplify`, `/security-review`) run in `-p`; do `-p`'s `usage` and `total_cost_usd` include subagents? | skills: to check live. Usage: `usage` doesn't include subagents; `total_cost_usd` and `modelUsage` do |
+| L7: PostToolUse hooks fire in `-p` (`crew commit --hook`) | holds (2.1.349): the hook's `additionalContext` reaches the turn |
+| L8: skills (`/pr-review`, `/simplify`, `/security-review`) run in `-p`; do `-p`'s `usage` and `total_cost_usd` include subagents? | skills: a project's skill loads and runs (2.1.349). Usage: `usage` doesn't include subagents; `total_cost_usd` and `modelUsage` do |
 | L9: SIGTERM to a `-p` run leaves its transcript resumable | checked by the docs ([headless.md, "Stop a run with SIGTERM"](https://code.claude.com/docs/en/headless#stop-a-run-with-sigterm)): it exits 143 with no result, ends the process tree of any Bash command running, runs SessionEnd hooks, and leaves the session resumable with the cut turn as it was. To end the turn first, send SIGINT or the interrupt request, which a stop does |
 | L10: what a `-p` run returns at a usage limit | to check live |
 | L11, on a Mac: a `claude -p` process keeps the worktree as its own working directory whatever its Bash tool `cd`s to, so the Mac's group finds it by its working directory | still unchecked: it needs a Mac. Linux predicts it holds: the process kept its directory after a Bash `cd /`. On Linux the cgroup holds it wherever it works |
@@ -1655,7 +1657,7 @@ Read from this machine's worker transcripts (goal leads left out) and its ledger
 | the model running steps | main-thread worker requests: 62,713 on Opus, 9,981 on Sonnet (86% Opus) | crew's own steps leave the model entirely; the observer stays on Sonnet; restack conflicts stay on Sonnet |
 | the casual observer | 293 runs, all Sonnet, median 58k weighted, first-request context median 13k | the same agent and model, as a fresh `-p` session. Its start may cost more than a subagent's (a session's own system prompt and tools); to measure in item 7a |
 | worker turns ending with background work still running | 1,877 of 3,672 (51%) | none should: a call returns when its work is done (L5). The 8-minute stall rule and its nudges go |
-| `crew doctor`'s live checks | (none today) | about ten short calls on Haiku, run at once, each sending about 20k tokens of system prompt and tools. Measured with a trivial call held to a schema on 2026-12-03 (list prices): one took 3.1 s and $0.0014 with the prompt cached; ten at once took 5 s and $0.0041; with nothing cached, $0.003 to $0.004 a call. The checks that wait on a running command take as long as it runs, so a run is expected to take 20 to 30 s |
+| `crew doctor`'s live checks | (none today) | 19 checks, in about 20 short calls on Haiku, run at once, each sending about 20k tokens of system prompt and tools. Measured with a trivial call held to a schema on 2026-12-03 (list prices): one took 3.1 s and $0.0014 with the prompt cached; ten at once took 5 s and $0.0041; with nothing cached, $0.003 to $0.004 a call. The checks that wait on a running command take as long as it runs, so a run is expected to take 20 to 30 s |
 | total worker spend in the window | 1,599M weighted: dispatched sessions 1,435M (90%), picking up 158M (10%), restacks 5.2M (0.3%) | |
 
 So, from the rows above, the design's call boundaries cost about what it saves in deterministic work, fresh sessions after restacks (26k a task) and clean restacks (11k a task). Against today the net is close to even, within a few percent of a task's cost either way. Against goal 002 as it stands, where workers record evidence and reviews with commands, it also saves what those commands would cost: 5% to 23% of the median task. What it buys is that crew knows where every task is, and checks each step's result before it moves on.
