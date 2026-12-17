@@ -201,11 +201,9 @@ func (a *Agent) args(spec agent.Spec, options Options) []string {
 	return append(args, options.flags()...)
 }
 
-// commandLimit is the most time a call may give one command, in the background
-// or the foreground: half a workday (Isaac, 2026-12-17). A command given no
-// time keeps Claude Code's default, 30 minutes in the background and 2 in the
-// foreground. The call itself has no limit, so a longer job is several
-// commands, one after another.
+// commandLimit is the most time a call may give one command: half a workday.
+// A command given no time keeps Claude Code's default. The call itself has no
+// limit, so a longer job is several commands, one after another.
 const commandLimit = 4 * time.Hour
 
 // env is the call's environment: base, without CLAUDECODE, which a Claude Code
