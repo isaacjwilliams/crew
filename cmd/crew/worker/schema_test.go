@@ -100,7 +100,7 @@ func TestEachCallsSchemaTakesTheResultItsMovesTake(t *testing.T) {
 			t.Errorf("%s's moves take %d result types, not one: %v", c.Name(), len(results), results)
 			continue
 		}
-		ret, err := json.Marshal(map[string]any{"result": filled(results[0]).Interface()})
+		ret, err := json.Marshal(map[string]any{"result": filled(results[0], "text").Interface()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,20 +153,25 @@ func dollarKeyword(v any) string {
 }
 
 // filled is a value of type t with every field set, and one item in every
-// slice, as an agent's result has.
-func filled(t reflect.Type) reflect.Value {
+// slice, as an agent's result has. A string in it is text, or the first word
+// of its field's enum.
+func filled(t reflect.Type, text string) reflect.Value {
 	v := reflect.New(t).Elem()
 	switch t.Kind() {
 	case reflect.Struct:
 		for i := range t.NumField() {
-			v.Field(i).Set(filled(t.Field(i).Type))
+			text := text
+			if _, words, ok := strings.Cut(t.Field(i).Tag.Get("jsonschema"), "enum="); ok {
+				text, _, _ = strings.Cut(words, ",")
+			}
+			v.Field(i).Set(filled(t.Field(i).Type, text))
 		}
 	case reflect.Slice:
-		v.Set(reflect.Append(v, filled(t.Elem())))
+		v.Set(reflect.Append(v, filled(t.Elem(), text)))
 	case reflect.Pointer:
-		v.Set(filled(t.Elem()).Addr())
+		v.Set(filled(t.Elem(), text).Addr())
 	case reflect.String:
-		v.SetString("text")
+		v.SetString(text)
 	case reflect.Int:
 		v.SetInt(1)
 	case reflect.Bool:
