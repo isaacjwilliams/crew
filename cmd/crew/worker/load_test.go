@@ -8,35 +8,61 @@ import (
 )
 
 // steps holds each step with its own data, and each step another goes back to
-// with a nested step of its own.
-var steps = []Step{
-	Implementing{}, Exhaling{}, CheckingSize{}, ProposingSplit{},
-	SizeQuestion{Plan: plan},
-	Observing{}, AddressingObserver{}, SecurityReviewing{}, AddressingSecurity{},
-	GatheringEvidence{ReviewOwed: true}, FixingEvidence{ReviewOwed: true}, OpeningPR{},
-	Reviewing{Review: 2}, AddressingReview{Review: 2},
-	HandingOver{}, WithUser{}, MergingBase{}, FixingCI{}, Answering{},
-	Restacking{Target: "abc123"}, ResolvingRestack{},
-	JudgingResolution{Then: GatheringEvidence{}}, Retargeting{Base: "main"},
-	Resolving{Then: Reviewing{Review: 2}},
-	Blocked{Question: "q1", Then: Resolving{Then: GatheringEvidence{}}},
-	SplitChosen{},
-	Stopped{Then: AddressingReview{Review: 2}},
-	Trying{}, Delivered{}, Abandoned{},
+// with a nested step of its own, beside the name and data a stepped record
+// stores for it. Records are never rewritten, so a stored name or field never
+// changes.
+var steps = []struct {
+	step       Step
+	name, data string
+}{
+	{Implementing{}, "implementing", ``},
+	{Exhaling{}, "exhaling", ``},
+	{CheckingSize{}, "checking-size", ``},
+	{ProposingSplit{}, "proposing-split", ``},
+	{SizeQuestion{Plan: plan}, "size-question", `{"plan":{"pieces":[{"title":"Types","commits":["abc123"],"builds_on":""}]}}`},
+	{Observing{}, "observing", ``},
+	{AddressingObserver{}, "addressing-observer", ``},
+	{SecurityReviewing{}, "security-reviewing", ``},
+	{AddressingSecurity{}, "addressing-security", ``},
+	{GatheringEvidence{ReviewOwed: true}, "gathering-evidence", `{"review_owed":true}`},
+	{FixingEvidence{ReviewOwed: true}, "fixing-evidence", `{"review_owed":true}`},
+	{OpeningPR{}, "opening-pr", ``},
+	{Reviewing{Review: 2}, "reviewing", `{"review":2}`},
+	{AddressingReview{Review: 2}, "addressing-review", `{"review":2}`},
+	{HandingOver{}, "handing-over", ``},
+	{WithUser{}, "with-user", ``},
+	{MergingBase{}, "merging-base", ``},
+	{FixingCI{}, "fixing-ci", ``},
+	{Answering{}, "answering", ``},
+	{Restacking{Target: "abc123"}, "restacking", `{"target":"abc123"}`},
+	{ResolvingRestack{}, "resolving-restack", ``},
+	{JudgingResolution{Then: GatheringEvidence{}}, "judging-resolution", `{"then":{"step":"gathering-evidence"}}`},
+	{Retargeting{Base: "main"}, "retargeting", `{"base":"main"}`},
+	{Resolving{Then: Reviewing{Review: 2}}, "resolving", `{"then":{"step":"reviewing","data":{"review":2}}}`},
+	{Blocked{Question: "q1", Then: Resolving{Then: GatheringEvidence{}}}, "blocked",
+		`{"question":"q1","then":{"step":"resolving","data":{"then":{"step":"gathering-evidence"}}}}`},
+	{SplitChosen{}, "split-chosen", ``},
+	{Stopped{Then: AddressingReview{Review: 2}}, "stopped", `{"then":{"step":"addressing-review","data":{"review":2}}}`},
+	{Trying{}, "trying", ``},
+	{Delivered{}, "delivered", ``},
+	{Abandoned{}, "abandoned", ``},
 }
 
-func TestEveryStepLoadsBackAsItself(t *testing.T) {
-	for _, s := range steps {
-		data, err := Data(s)
+func TestEveryStepIsStoredAndLoadsBackAsItself(t *testing.T) {
+	for _, c := range steps {
+		data, err := Data(c.step)
 		if err != nil {
-			t.Fatalf("Data(%#v): %v", s, err)
+			t.Fatalf("Data(%#v): %v", c.step, err)
 		}
-		got, err := Load(s.Name(), data)
+		if c.step.Name() != c.name || string(data) != c.data {
+			t.Errorf("%#v is stored as %q %s, want %q %s", c.step, c.step.Name(), data, c.name, c.data)
+		}
+		got, err := Load(c.name, json.RawMessage(c.data))
 		if err != nil {
-			t.Fatalf("Load(%q, %s): %v", s.Name(), data, err)
+			t.Fatalf("Load(%q, %s): %v", c.name, c.data, err)
 		}
-		if !reflect.DeepEqual(got, s) {
-			t.Errorf("Load(%q, %s) = %#v, want %#v", s.Name(), data, got, s)
+		if !reflect.DeepEqual(got, c.step) {
+			t.Errorf("Load(%q, %s) = %#v, want %#v", c.name, c.data, got, c.step)
 		}
 	}
 }
@@ -47,8 +73,8 @@ func TestStepsHasEveryStep(t *testing.T) {
 	pkg := checkedPackage(t)
 	step := pkg.Scope().Lookup("Step").Type().Underlying().(*types.Interface)
 	listed := map[string]bool{}
-	for _, s := range steps {
-		listed[reflect.TypeOf(s).Name()] = true
+	for _, c := range steps {
+		listed[reflect.TypeOf(c.step).Name()] = true
 	}
 	for _, name := range pkg.Scope().Names() {
 		o, ok := pkg.Scope().Lookup(name).(*types.TypeName)

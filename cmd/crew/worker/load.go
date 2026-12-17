@@ -30,7 +30,7 @@ func Data(s Step) (json.RawMessage, error) {
 }
 
 // everyStep holds one of each step, for Load to find by its name. A step
-// missing here fails TestEveryStepLoadsBackAsItself.
+// missing here fails TestEveryStepIsStoredAndLoadsBackAsItself.
 var everyStep = []Step{
 	Implementing{}, Exhaling{}, CheckingSize{}, ProposingSplit{}, SizeQuestion{},
 	Observing{}, AddressingObserver{}, SecurityReviewing{}, AddressingSecurity{},
