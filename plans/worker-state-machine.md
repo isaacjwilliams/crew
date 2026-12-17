@@ -1320,7 +1320,7 @@ type Called struct {
 // CallEnded: how a call ended, and what it cost.
 type CallEnded struct {
 	Call    string          `json:"call"`    // the called record's ID
-	Outcome string          `json:"outcome"` // returned, refused, cut_short, usage_limited, cannot_resume, failed, timed_out, stopped
+	Outcome string          `json:"outcome"` // returned, refused, cut_short, usage_limited, cannot_resume, failed, stopped
 	Why     string          `json:"why,omitempty"`
 	Until   time.Time       `json:"until,omitzero"` // when the usage limit that ended the call lifts, if the return says
 	Turns   int             `json:"turns"`

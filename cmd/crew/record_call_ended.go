@@ -40,12 +40,11 @@ const (
 	callUsageLimited CallOutcome = "usage_limited" // at a usage limit, which holds the project's calls
 	callCannotResume CallOutcome = "cannot_resume" // the agent can't resume the session: the next call starts afresh
 	callFailed       CallOutcome = "failed"        // with any other error from the agent, in Why
-	callTimedOut     CallOutcome = "timed_out"     // past its step's deadline
 	callStopped      CallOutcome = "stopped"       // the user stopped the task
 )
 
 var callOutcomes = []CallOutcome{callReturned, callRefused, callCutShort, callUsageLimited, callCannotResume,
-	callFailed, callTimedOut, callStopped}
+	callFailed, callStopped}
 
 func init() { registerPayload("call_ended", &CallEnded{}) }
 
