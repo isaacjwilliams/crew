@@ -408,14 +408,7 @@ var driverWrites = map[string]struct {
 // let the ledger be written again.
 var driverWriteFailures = map[string]func(*testing.T, testCrew, Task) (why string, repair func()){
 	"a write": func(t *testing.T, _ testCrew, task Task) (string, func()) {
-		t.Cleanup(func() { rename = os.Rename })
-		rename = func(old, new string) error {
-			if new == task.RecordsPath() {
-				rename = os.Rename
-				return errors.New("the write didn't land")
-			}
-			return os.Rename(old, new)
-		}
+		failWrite(t, task.RecordsPath(), 1)
 		return "the write didn't land", func() {}
 	},
 	"the staging": func(t *testing.T, f testCrew, _ Task) (string, func()) {
@@ -428,10 +421,24 @@ var driverWriteFailures = map[string]func(*testing.T, testCrew, Task) (why strin
 	},
 }
 
-// failWrite drives the task, with the driver's write made to fail at failure,
-// and checks that the driver goes no further than the write and says why. It
-// gives back the task's ledger files as they were just before the write.
-func (f testCrew) failWrite(t *testing.T, task Task, write, failure string) (before string) {
+// failWrite has the nth ledger write to path fail, with "the write didn't land".
+func failWrite(t *testing.T, path string, n int) {
+	t.Cleanup(func() { rename = os.Rename })
+	writes := 0
+	rename = func(old, new string) error {
+		if new == path {
+			if writes++; writes == n {
+				return errors.New("the write didn't land")
+			}
+		}
+		return os.Rename(old, new)
+	}
+}
+
+// driveFailingWrite drives the task, with the driver's write made to fail at
+// failure, and checks that the driver goes no further than the write and says
+// why. It gives back the task's ledger files as they were just before the write.
+func (f testCrew) driveFailingWrite(t *testing.T, task Task, write, failure string) (before string) {
 	t.Helper()
 	w := driverWrites[write]
 	a := watched(t, w.outcome)
@@ -466,7 +473,7 @@ func TestDriverLeavesNothingOfAWriteItCantMake(t *testing.T) {
 			t.Run(write+" at "+failure, func(t *testing.T) {
 				f := newTestCrew(t, "git")
 				task := f.taskAt(t, worker.Observing{})
-				before := f.failWrite(t, task, write, failure)
+				before := f.driveFailingWrite(t, task, write, failure)
 
 				if now := ledgerFiles(t, task); now != before {
 					t.Errorf("the task's files are\n%s\nwant them as they were\n%s", now, before)
@@ -496,7 +503,7 @@ func TestDriverStartedAgainDoesNoWorkTwice(t *testing.T) {
 		t.Run(write, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
-			f.failWrite(t, task, write, "the commit")
+			f.driveFailingWrite(t, task, write, "the commit")
 
 			again := watched(t, agenttest.Returns(asks))
 			err := f.driveWith(task, again)
@@ -525,16 +532,7 @@ func TestDriverSaysWhenItCantPutAFileBack(t *testing.T) {
 	a := watched(t, agenttest.Returns(foundOne))
 	a.during = func() {
 		uncommittable["git refuses the commit"].breaks(t, f)
-		t.Cleanup(func() { rename = os.Rename })
-		writes := 0
-		rename = func(old, new string) error {
-			if new == task.RecordsPath() {
-				if writes++; writes == 2 { // the move's own write is the first
-					return errors.New("the write didn't land")
-				}
-			}
-			return os.Rename(old, new)
-		}
+		failWrite(t, task.RecordsPath(), 2) // the move's own write is the first
 	}
 	err := f.driveWith(task, a)
 	want := testTask + " goes no further: its call " + recordsAfter(t, task, 1)[0].ID +

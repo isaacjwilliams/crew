@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"slices"
 	"time"
@@ -96,13 +95,26 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 	if err := d.lock(); err != nil {
 		return err
 	}
-	records, err := d.task.Records()
+	before, err := d.files()
 	if err != nil {
 		return err
 	}
-	before, err := readTaskFiles(d.task)
+	wrote, err := d.apply(change)
+	if err == nil {
+		err = d.commitLedger("drive " + d.task.ID() + ": " + msg)
+	}
 	if err != nil {
-		return err
+		return errors.Join(err, d.putBack(before, wrote))
+	}
+	return nil
+}
+
+// apply makes the change to the task's ledger files, and gives what they hold
+// then, or nothing when the change fails.
+func (d driver) apply(change func(add func(Payload) Record) error) ([][]byte, error) {
+	records, err := d.task.Records()
+	if err != nil {
+		return nil, err
 	}
 	var added []Record
 	err = change(func(p Payload) Record {
@@ -114,58 +126,50 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 	if err == nil {
 		err = d.task.AddRecords(added...)
 	}
-	var wrote taskFiles
-	if err == nil {
-		wrote, err = readTaskFiles(d.task)
-	}
-	if err == nil {
-		err = d.commitLedger("drive " + d.task.ID() + ": " + msg)
-	}
 	if err != nil {
-		return errors.Join(err, before.putBack(wrote))
+		return nil, err
 	}
-	return nil
+	return d.files()
 }
 
-// taskFiles are what a task's ledger files held, by path: its task file and
-// its records file.
-type taskFiles map[string][]byte
+// paths are the task's ledger files, which the driver writes: its task file
+// and its records file.
+func (d driver) paths() []string { return []string{d.task.Path, d.task.RecordsPath()} }
 
-func readTaskFiles(t Task) (taskFiles, error) {
-	c := taskFiles{}
-	for _, path := range []string{t.Path, t.RecordsPath()} {
+// files are what each of paths holds now.
+func (d driver) files() ([][]byte, error) {
+	var files [][]byte
+	for _, path := range d.paths() {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		c[path] = b
+		files = append(files, b)
 	}
-	return c, nil
+	return files, nil
 }
 
-// putBack writes each file crew changed back as it was. A file that no longer
-// holds what crew wrote to it (wrote) was changed by someone else while crew
-// committed, since edits to a task file don't take the ledger lock: crew leaves
-// it as it is, so as not to lose their change, and says so. With no wrote, crew
-// stopped before the commit, and what each file holds now is crew's.
-func (was taskFiles) putBack(wrote taskFiles) error {
+// putBack writes each of paths back as it was (before). With no wrote, the
+// change failed before the commit, and nothing but crew has touched the files
+// since. With it, the commit failed, and someone may have edited the task file
+// meanwhile, without the ledger lock: a file that no longer holds what crew
+// wrote to it crew leaves as it is, so as not to lose their change, and says so.
+func (d driver) putBack(before, wrote [][]byte) error {
 	var errs []error
-	for _, path := range slices.Sorted(maps.Keys(was)) {
-		then := was[path]
-		now, err := os.ReadFile(path)
-		if err == nil {
-			ours, ok := wrote[path]
-			if !ok {
-				ours = now
-			}
-			switch {
-			case bytes.Equal(ours, then):
+	for i, path := range d.paths() {
+		var err error
+		if wrote != nil {
+			if bytes.Equal(wrote[i], before[i]) {
 				continue // crew didn't change it
-			case !bytes.Equal(now, ours):
-				err = errors.New("someone changed it while crew committed")
-			default:
-				err = replaceFile(path, then)
 			}
+			var now []byte
+			now, err = os.ReadFile(path)
+			if err == nil && !bytes.Equal(now, wrote[i]) {
+				err = errors.New("someone changed it while crew committed")
+			}
+		}
+		if err == nil {
+			err = replaceFile(path, before[i])
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("crew couldn't put %s back as it was: %w", path, err))
