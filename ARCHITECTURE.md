@@ -26,7 +26,8 @@ Fewest elements comes last, so each piece a split adds has to pay for itself by 
      - one comment for each commit CI went red on after the worker handed its PR over, saying why and what it did (`crew ci-summary`), edited rather than posted twice for the same commit;
      - each comment above, and each PR body, begins with a line saying Claude posted it through crew, with crew's logo from the public repo;
      - 👀 and 🚀 reactions to the user's own review comments (`crew react`): picked up, and being changed;
-     - two lines in `.git/info/exclude`, which is local to the clone.
+     - two lines in `.git/info/exclude`, which is local to the clone;
+     - a copy of origin's branches under `refs/crew/origin/`, also local to the clone, which the worker driver fetches to check that a call's work is on origin, so the clone's own `refs/remotes/origin/` stays as its config has it.
 2. **The ledger is the single source of truth, it's plain text, and it's pushed to the person's private remote.**
    - Every change is committed at once and pushed in the background, normally within seconds, so another machine can take over with what this one knew. A push that fails is retried by the next commit, and by every `crew tick`.
    - Agents never rely on their conversation for state. The lead is effectively stateless: it reads the ledger before it acts, so any new session can take over.
