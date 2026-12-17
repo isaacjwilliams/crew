@@ -1339,14 +1339,14 @@ Task `301-example` (risk low, pre-PR review on, `AUTO_REVIEWS` 2, `pr_mode` read
 {"at":"09:00","status":{"to":"ready"}}
 {"at":"09:02","stepped":{"step":"implementing","move":"dispatch"}}                        # s1
 {"at":"09:02","called":{"step":"s1","role":"implementer","session":"7f3a…","fresh":true,"worker":true,"model":"opus","host":"tower"}}  # c1
-{"at":"09:41","call_ended":{"call":"c1","outcome":"returned","turns":96,"usage":{"context":131000,"dollars":4.10, …}}}
+{"at":"09:41","call_ended":{"call":"c1","outcome":"returned","turns":96,"usage":{"context":131000,"models":{"…":{"dollars":4.10, …}}}}}
 {"at":"09:41","stepped":{"step":"exhaling","move":"Implemented"}}                         # s2
 {"at":"09:41","called":{"step":"s2","role":"implementer","session":"7f3a…","worker":true,"model":"opus","host":"tower"}}  # c2
-{"at":"09:48","call_ended":{"call":"c2","outcome":"returned","turns":9,"usage":{"dollars":0.61, …}}}
+{"at":"09:48","call_ended":{"call":"c2","outcome":"returned","turns":9,"usage":{"models":{"…":{"dollars":0.61, …}}}}}
 {"at":"09:48","stepped":{"step":"checking-size","move":"Exhaled"}}                        # s3
 {"at":"09:48","stepped":{"step":"observing","move":"Under"}}                              # s4
 {"at":"09:48","called":{"step":"s4","role":"casual-observer","session":"a91c…","fresh":true,"model":"light","host":"tower"}}  # c3
-{"at":"09:51","call_ended":{"call":"c3","outcome":"returned","turns":14,"usage":{"dollars":0.12, …}}}
+{"at":"09:51","call_ended":{"call":"c3","outcome":"returned","turns":14,"usage":{"models":{"…":{"dollars":0.12, …}}}}}
 {"at":"09:51","stepped":{"step":"addressing-observer","move":"Found"}}                    # s5: the observer found something
 {"at":"09:51","called":{"step":"s5","session":"7f3a…","worker":true, …}}                  # c4
 {"at":"09:58","call_ended":{"call":"c4","outcome":"returned", …}}
@@ -1359,16 +1359,16 @@ Task `301-example` (risk low, pre-PR review on, `AUTO_REVIEWS` 2, `pr_mode` read
 {"at":"10:10","stepped":{"step":"opening-pr","move":"AllHeld"}}                           # s8
 {"at":"10:10","called":{"step":"s8","session":"7f3a…","worker":true, …}}                  # c6
 {"at":"10:11","call_ended":{"call":"c6","outcome":"returned", …}}                         # crew opens the PR, sets pr
-{"at":"10:11","stepped":{"step":"reviewing","move":"Opened","data":{"Review":1}}}         # s9: a pass starts
+{"at":"10:11","stepped":{"step":"reviewing","move":"Opened","data":{"review":1}}}         # s9: a pass starts
 {"at":"10:11","called":{"step":"s9","role":"reviewer","session":"d3e1…","fresh":true,"model":"opus","host":"tower"}}  # c7, a side call
 {"at":"10:30","call_ended":{"call":"c7","outcome":"returned", …}}
 {"at":"10:30","automated_review":{"number":1, …}}                                         # crew's, from the return: before any fix
 {"at":"10:30","finding":{"review":1,"n":1,"severity":"should fix", …}}
-{"at":"10:30","stepped":{"step":"addressing-review","move":"Found","data":{"Review":1}}}  # s10
+{"at":"10:30","stepped":{"step":"addressing-review","move":"Found","data":{"review":1}}}  # s10
 {"at":"10:30","called":{"step":"s10","session":"7f3a…","worker":true, …}}                 # c8
 {"at":"10:38","call_ended":{"call":"c8","outcome":"returned", …}}
 {"at":"10:38","outcome":{"finding":"1.1","outcome":"fixed in 9d0e5a1"}}                  # crew's, from the return
-{"at":"10:38","stepped":{"step":"reviewing","move":"ReviewAgain","data":{"Review":2}}}    # s11
+{"at":"10:38","stepped":{"step":"reviewing","move":"ReviewAgain","data":{"review":2}}}    # s11
 {"at":"10:38","called":{"step":"s11","role":"reviewer","session":"41b8…","fresh":true, …}}  # c9
 {"at":"10:53","call_ended":{"call":"c9","outcome":"returned", …}}
 {"at":"10:53","automated_review":{"number":2, …}}                                         # no findings: crew posts the summary
