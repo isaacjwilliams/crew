@@ -2,17 +2,71 @@ package worker
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
 
 	"github.com/invopop/jsonschema"
 )
 
 // Return is what every call gives back: its step's result, or a question that
 // stops the task until someone answers it. Exactly one is to be set. The
-// schema can't say so, so the driver that runs the steps will check it when
-// it decodes a return.
+// schema can't say so, so ParseReturn checks it.
 type Return[R any] struct {
 	Result   *R     `json:"result,omitempty"`
 	Question string `json:"question,omitempty"` // with its options and a recommendation
+}
+
+// ParseReturn reads what a call returned. A return that holds both a result and
+// a question, or neither, is refused, but still comes with its error, so the
+// caller can check the rest of it and give every reason at once.
+func ParseReturn[R any](b []byte) (Return[R], error) {
+	var r Return[R]
+	if err := decode(b, &r); err != nil {
+		return r, fmt.Errorf("it isn't what the step asks for: %w", err)
+	}
+	switch asked := strings.TrimSpace(r.Question) != ""; {
+	case r.Result != nil && asked:
+		return r, errors.New("it holds both a result and a question")
+	case r.Result == nil && !asked:
+		return r, errors.New("it holds neither a result nor a question")
+	}
+	return r, nil
+}
+
+// A Commit is a commit a result names, in full. crew checks that origin has
+// each one, so every field that names a commit is a Commit.
+type Commit string
+
+// Commits are the commits the result names, in any of its fields.
+func (r Return[R]) Commits() []Commit {
+	if r.Result == nil {
+		return nil
+	}
+	return commitsIn(reflect.ValueOf(*r.Result))
+}
+
+func commitsIn(v reflect.Value) []Commit {
+	if c, ok := v.Interface().(Commit); ok {
+		return []Commit{c}
+	}
+	var commits []Commit
+	switch v.Kind() {
+	case reflect.Struct:
+		for _, field := range v.Fields() {
+			commits = append(commits, commitsIn(field)...)
+		}
+	case reflect.Slice:
+		for i := range v.Len() {
+			commits = append(commits, commitsIn(v.Index(i))...)
+		}
+	case reflect.Pointer:
+		if !v.IsNil() {
+			commits = commitsIn(v.Elem())
+		}
+	}
+	return commits
 }
 
 // Schema is the JSON Schema a call whose result is an R is held to: its
@@ -35,7 +89,7 @@ func Schema[R any]() []byte {
 // Results: one type for each step that makes a call, held to its schema.
 type (
 	Implemented struct {
-		Head    string `json:"head"`    // the commit the worker says it pushed
+		Head    Commit `json:"head"`    // the commit the worker says it pushed
 		Summary string `json:"summary"` // for the Log
 	}
 	Exhaled struct {
@@ -62,13 +116,13 @@ type (
 	}
 	Evidence struct {
 		Criterion int    `json:"criterion"` // its number, from 1
-		Commit    string `json:"commit"`    // the commit its check ran on, in full
+		Commit    Commit `json:"commit"`    // the commit its check ran on, in full
 		Held      bool   `json:"held"`      // its check held, or it's a user check that a user_check record allows
 		Ran       bool   `json:"ran"`       // false only for a user check
 		Shows     string `json:"shows"`     // what ran and what it showed; or why it can't run, and what to try
 	}
 	Fixed struct { // what FixingEvidence returns
-		Head    string `json:"head"`
+		Head    Commit `json:"head"`
 		Summary string `json:"summary"`
 	}
 	PRText struct {
@@ -79,9 +133,9 @@ type (
 		Notes     string `json:"notes"`
 	}
 	Reviewed struct { // what Reviewing returns, which crew records before any fix
-		From      string    `json:"from"` // the commits the reviewers read, in full
-		Head      string    `json:"head"`
-		Fork      string    `json:"fork"`
+		From      Commit    `json:"from"` // the commits the reviewers read, in full
+		Head      Commit    `json:"head"`
+		Fork      Commit    `json:"fork"`
 		Reviewers []string  `json:"reviewers"`        // claude, and codex when it ran
 		Failed    []string  `json:"failed,omitempty"` // those that didn't report
 		Findings  []Finding `json:"findings"`         // in the order the review numbers them; none: nothing wrong
@@ -125,7 +179,7 @@ type (
 		Done         string `json:"done"`
 	}
 	Resolved struct {
-		Head string `json:"head"`
+		Head Commit `json:"head"`
 	}
 	// ResolutionJudged is what JudgingResolution returns, which crew posts on
 	// the PR. NeedsReview picks the move.
@@ -140,7 +194,7 @@ type (
 	}
 	Piece struct {
 		Title    string   `json:"title"`
-		Commits  []string `json:"commits"`
+		Commits  []Commit `json:"commits"`
 		BuildsOn string   `json:"builds_on"`
 	}
 	Concluded struct {
