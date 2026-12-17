@@ -68,13 +68,17 @@ func readAs[R any](next func(R) stepMove) reading {
 	}
 }
 
-// end is how a call ended, from its last return (nil when no turn ended) and
-// crash, why its process didn't exit of its own accord, if it didn't; and for a
-// return crew takes, what it takes from it. A usage limit or the agent's own
-// error is how the call ended, whatever its process did next. Short of those,
-// a call is cut short when no turn ended, or when its process didn't exit of
-// its own accord: a later turn's return would have replaced the last one. Where
-// the agent gave no reason, the reason says where its output is.
+// end says how a call ended, from its last return (nil when no turn ended) and
+// crash (why its process didn't exit of its own accord, nil if it did), and
+// what crew takes from a return it doesn't refuse. The first that holds:
+//   - no turn ended: the call was cut short;
+//   - the last turn ended at a usage limit or in the agent's error: that,
+//     whatever the process did next;
+//   - the process didn't exit of its own accord: cut short too, since a later
+//     turn might have replaced the last return;
+//   - otherwise crew takes the return, or refuses it.
+//
+// Where the agent gave no reason, the reason names the call's output.
 func (read reading) end(last *agent.Return, crash error, output string) (CallEnded, returned) {
 	ended := CallEnded{Exited: crash == nil}
 	seeOutput := " (its output is in " + output + ")"
@@ -92,7 +96,8 @@ func (read reading) end(last *agent.Return, crash error, output string) (CallEnd
 	case limited:
 		ended.Outcome, ended.Until = callUsageLimited, limit.Until
 	case last.Err != nil && !errors.Is(last.Err, agent.ErrNoResult):
-		// A fresh call never meets agent.ErrCannotResume, so it isn't told apart.
+		// A fresh call never meets agent.ErrCannotResume, so it counts as the
+		// agent's error like any other.
 		ended.Outcome, ended.Why = callFailed, cmp.Or(last.Err.Error(), "the agent gave no reason"+seeOutput)
 	case crash != nil:
 		ended.Outcome, ended.Why = callCutShort, "it didn't exit of its own accord after a turn ended: "+crash.Error()+seeOutput

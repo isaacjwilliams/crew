@@ -62,10 +62,13 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 		return fail("%s stays at %s, with no end on record for its call %s: %v", d.task.ID(), step.Name(), id, err)
 	}
 	ended.Call = id
-	if ended.Outcome == callReturned {
+	switch ended.Outcome {
+	case callReturned:
 		return d.move(step, ended, got)
-	}
-	if ended.Outcome != callRefused {
+	case callRefused:
+		// A refused return is a return all the same: what its call left
+		// running runs on, as what a call that moves left does.
+	default:
 		left, err := endCallGroup(spec.Group, stopGrace)
 		if err == nil && len(left) > 0 {
 			err = fmt.Errorf("processes %v still run", left)
@@ -83,8 +86,9 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 var endCallGroup = proc.Group.End
 
 // run starts the call spec describes, waits until it exits, and says how it
-// ended (reading.end), with what crew takes from its return. It fails, with no
-// end, when crew can't read what the call did.
+// ended (reading.end), with what crew takes from its return. A call that can't
+// start has ended too: it failed. run fails only when crew can't read what the
+// call did, since then it can't say how the call ended.
 func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
 	call, err := d.agent.Start(spec)
 	if err != nil {
@@ -124,8 +128,10 @@ func howItEnded(ended CallEnded) string {
 		return "its call reached a usage limit, which lifts at " + ended.Until.Local().Format(logTime)
 	case callFailed:
 		return "its call failed: " + ended.Why
+	case callCutShort:
+		return "its call was cut short: " + ended.Why
 	}
-	return "its call was cut short: " + ended.Why
+	return "its call ended " + string(ended.Outcome)
 }
 
 // move records the end of step's call, its question if it asked one, and the
