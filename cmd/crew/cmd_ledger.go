@@ -239,8 +239,8 @@ its ID and whether it was kept or declined, and why`,
 		section: helpReading,
 		order:   60,
 		usage:   `crew show file NAME`,
-		text: `Print a file in the home's reports/ or logs/, a
-or a news/<date>.log, by its name or a unique part of it`,
+		text: `Print a file in the home's reports/ or logs/, or a
+news/<date>.log, by its name or a unique part of it`,
 	})
 }
 
