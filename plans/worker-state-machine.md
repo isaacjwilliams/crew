@@ -466,7 +466,7 @@ type Return struct {
 	Session string
 	Turns   int
 	Usage   Usage
-	Err     error // nil, ErrInterrupted, ErrNoResult, a UsageLimit or a Failed
+	Err     error // nil, ErrInterrupted, ErrNoResult, ErrCannotResume, a UsageLimit or a Failed
 }
 
 // Usage is tokens, and what the agent says they cost, kept apart by the model
@@ -490,6 +490,8 @@ type Spend struct {
 var (
 	ErrInterrupted = errors.New("the turn was interrupted")
 	ErrNoResult    = errors.New("the turn ended without a result that meets the schema")
+	// ErrCannotResume: resuming the session again won't help, so start a fresh one.
+	ErrCannotResume = errors.New("the agent can't resume that session")
 )
 
 // UsageLimit: the account behind the agent reached a limit. No call can
@@ -508,7 +510,7 @@ func (f Failed) Error() string { return f.Why }
 - **Sending a message** is `Call.Send`; a `Taken` event says it arrived. **Interrupting** is `Call.Interrupt`; the turn ends with `ErrInterrupted` in its return.
 - **Ending** is `Call.CloseInput`, which lets the call finish its work and exit. Ending it at once, with everything it started, is crew's, through `Spec.Group`: the implementation's one obligation there is to run every process inside the group, so `Group.End` reaches them all.
 - **Events** come from `Read`, never from the call: the driver, a driver taking over from a dead one and `crew attach` all follow the run file with it. The run file stays in the agent's own format, so it's kept whole for a person to read.
-- **The return** is a `TurnEnded`'s `Return`: the result as JSON, the session, the turns, the usage with its cost in dollars, and an error of one of four kinds. A call that exits with no `TurnEnded` is crew's `cut_short`, whatever the agent.
+- **The return** is a `TurnEnded`'s `Return`: the result as JSON, the session, the turns, the usage with its cost in dollars, and an error of one of five kinds. A call that exits with no `TurnEnded` is crew's `cut_short`, whatever the agent.
 
 The records hold only crew's words: `called` holds the role, model and effort crew asked for, the session, and the call's ID, which names the run file and the group; `call_ended` holds the outcome, an `agent.Usage` and the result. None holds a line of Claude Code's output. There's no field naming the implementation until there's a second one.
 
@@ -520,7 +522,7 @@ The records hold only crew's words: `called` holds the role, model and effort cr
 | the run file's format (stream-json lines) | `claude.Read`, its only reader | `crew attach` and the driver read events; the `called` record names the file and never reads it |
 | `coldResume`'s cache rule (idle past an hour, with 100k tokens of context) | `claude.Cold` | `sessionFor` passes the idle time from `call_ended`'s time and the context from its `Usage.Context`, so it no longer reads a transcript |
 | the session fingerprint (`fingerprint`, of the launch flags and the agent file) | `claude.Fingerprint` | the `called` record keeps it as a string crew only compares |
-| the result line's fields, `is_error` and `subtype`, which result lines are empty, and what a usage limit looks like (L10) | `claude.Read`, into `Return` and the four error kinds | `call_ended`'s outcome is crew's word for the error's kind |
+| the result line's fields, `is_error` and `subtype`, which result lines are empty, and what a usage limit looks like (L10) | `claude.Read`, into `Return` and the five error kinds | `call_ended`'s outcome is crew's word for the error's kind |
 | the prices: `apiRates` and the cache-write multipliers | package `claude`, which fills each model's `Dollars` from its `modelUsage` `costUSD`, Claude Code's own figure at list price; `crew costs` reads the table from there for the sessions it still prices from transcripts | costs per step add `Dollars` from `call_ended` |
 | the settings, the MCP config, the permission mode and the lean settings (`lean.go`) | `claude.Config`, built once in `c.agent()` | `Spec` has no field for them |
 | agent profiles: `--agent implementer`, `--agent casual-observer`, and the files under `agents/` | `claude.Start` maps `agent.Role` to the profile's name, and passes no `--agent` for no role | steps name a role, or none (`JudgingResolution`), whose instructions are all in its prompt: a role loads its profile whole, so a step picks one for its instructions; the profiles stay Claude Code files, which `crew install` installs. Claude-only for now |
@@ -1362,12 +1364,12 @@ Task `301-example` (risk low, pre-PR review on, `AUTO_REVIEWS` 2, `pr_mode` read
 {"at":"10:11","stepped":{"step":"reviewing","move":"Opened","data":{"review":1}}}         # s9: a pass starts
 {"at":"10:11","called":{"step":"s9","role":"reviewer","session":"d3e1…","fresh":true,"model":"opus","host":"tower"}}  # c7, a side call
 {"at":"10:30","call_ended":{"call":"c7","outcome":"returned", …}}
-{"at":"10:30","automated_review":{"number":1, …}}                                         # crew's, from the return: before any fix
-{"at":"10:30","finding":{"review":1,"n":1,"severity":"should fix", …}}
+{"at":"10:30","automated_review":{"number":1, …}}                                         # r1: crew's, from the return, before any fix
+{"at":"10:30","finding":{"review":"r1","number":1,"severity":"should fix", …}}            # f1
 {"at":"10:30","stepped":{"step":"addressing-review","move":"Found","data":{"review":1}}}  # s10
 {"at":"10:30","called":{"step":"s10","session":"7f3a…","worker":true, …}}                 # c8
 {"at":"10:38","call_ended":{"call":"c8","outcome":"returned", …}}
-{"at":"10:38","outcome":{"finding":"1.1","outcome":"fixed in 9d0e5a1"}}                  # crew's, from the return
+{"at":"10:38","outcome":{"finding":"f1","kind":"fixed","text":"fixed in 9d0e5a1"}}        # crew's, from the return
 {"at":"10:38","stepped":{"step":"reviewing","move":"ReviewAgain","data":{"review":2}}}    # s11
 {"at":"10:38","called":{"step":"s11","role":"reviewer","session":"41b8…","fresh":true, …}}  # c9
 {"at":"10:53","call_ended":{"call":"c9","outcome":"returned", …}}
@@ -1385,7 +1387,7 @@ Task `301-example` (risk low, pre-PR review on, `AUTO_REVIEWS` 2, `pr_mode` read
 That afternoon the user leaves two comments, and `crew feedback` records round 1.
 
 ```jsonl
-{"at":"14:20","round":{"n":1,"comments":["c-881","c-882"], …}}                            # goal 002's round record
+{"at":"14:20","round":{"number":1,"comments":[{"id":"881", …},{"id":"882", …}], …}}       # goal 002's round record
 {"at":"14:21","stepped":{"step":"answering","move":"Comments","round":1}}                 # s16; crew reacted 👀
 {"at":"14:21","called":{"step":"s16","session":"b2d4…","fresh":true,"worker":true, …}}    # c11, cold: see below
 {"at":"14:33","call_ended":{"call":"c11","outcome":"returned", …}}                        # crew posts the two replies
