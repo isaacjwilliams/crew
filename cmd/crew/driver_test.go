@@ -355,10 +355,12 @@ func TestDriverRefusesAReturn(t *testing.T) {
 
 // A call that ends without a return makes no move, and its record says how it
 // ended. The task stays at its step, and the driver started again makes the
-// step's next call.
+// step's next call. Which ending a call's return and exit come to is
+// TestAReadingSaysHowACallEnded's; here, each ending as the driver records and
+// says it.
 func TestDriverRecordsHowACallWithNoReturnEnded(t *testing.T) {
 	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
-	const output = "(its output is in OUTPUT)"
+	const overloaded = "API Error: 529 Overloaded"
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
 		start   error // why it couldn't start
@@ -371,32 +373,17 @@ func TestDriverRecordsHowACallWithNoReturnEnded(t *testing.T) {
 			says: "its call reached a usage limit, which lifts at " + until.Local().Format(logTime)},
 		"a usage limit of no known time, then a bad exit": {outcome: agenttest.EndsWith(agent.UsageLimit{}), exit: crashes,
 			want: CallEnded{Outcome: callUsageLimited}, says: "its call reached a usage limit"},
-		"the agent's error": {outcome: agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}),
-			want: CallEnded{Outcome: callFailed, Why: "API Error: 529 Overloaded", Exited: true}, says: "its call failed: "},
-		"the agent's error, then a bad exit": {outcome: agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}), exit: crashes,
-			want: CallEnded{Outcome: callFailed, Why: "API Error: 529 Overloaded"}, says: "its call failed: "},
-		"the agent's error, with no reason": {outcome: agenttest.EndsWith(agent.Failed{}),
-			want: CallEnded{Outcome: callFailed, Why: "the agent gave no reason " + output, Exited: true}, says: "its call failed: "},
+		"the agent's error": {outcome: agenttest.EndsWith(agent.Failed{Why: overloaded}),
+			want: CallEnded{Outcome: callFailed, Why: overloaded, Exited: true}, says: "its call failed: " + overloaded},
 		"a call that can't start": {start: errors.New("claude isn't installed"),
-			want: CallEnded{Outcome: callFailed, Why: "it didn't start: claude isn't installed"}, says: "its call failed: "},
-		"no turn ended, then a bad exit": {outcome: agenttest.Exits(),
-			want: CallEnded{Outcome: callCutShort, Why: "it exited before a turn ended: the agent exited in the middle of its turn " + output},
-			says: "its call was cut short: "},
-		"no turn ended, then an exit of its own accord": {outcome: agenttest.Exits(), exit: exitsCleanly,
-			want: CallEnded{Outcome: callCutShort, Why: "it exited before a turn ended " + output, Exited: true},
-			says: "its call was cut short: "},
+			want: CallEnded{Outcome: callFailed, Why: "it didn't start: claude isn't installed"},
+			says: "its call failed: it didn't start: claude isn't installed"},
+		"no turn ended": {outcome: agenttest.Exits(),
+			want: CallEnded{Outcome: callCutShort, Why: "it exited before a turn ended: the agent exited in the middle of its turn (its output is in OUTPUT)"},
+			says: "its call was cut short: it exited before a turn ended: the agent exited in the middle of its turn (its output is in OUTPUT)"},
 		"a bad exit after a result": {outcome: agenttest.Returns(foundNone), exit: crashes,
-			want: CallEnded{Outcome: callCutShort, Why: "it didn't exit of its own accord after a turn ended: signal: killed " + output},
-			says: "its call was cut short: "},
-		"a bad exit after a question": {outcome: agenttest.Returns(asks), exit: crashes,
-			want: CallEnded{Outcome: callCutShort, Why: "it didn't exit of its own accord after a turn ended: signal: killed " + output},
-			says: "its call was cut short: "},
-		"a bad exit after a return crew would refuse": {outcome: agenttest.Returns(foundAndAsks), exit: crashes,
-			want: CallEnded{Outcome: callCutShort, Why: "it didn't exit of its own accord after a turn ended: signal: killed " + output},
-			says: "its call was cut short: "},
-		"a bad exit after no result": {outcome: agenttest.GivesUp("waiting for the tests"), exit: crashes,
-			want: CallEnded{Outcome: callCutShort, Why: "it didn't exit of its own accord after a turn ended: signal: killed " + output},
-			says: "its call was cut short: "},
+			want: CallEnded{Outcome: callCutShort, Why: "it didn't exit of its own accord after a turn ended: signal: killed (its output is in OUTPUT)"},
+			says: "its call was cut short: it didn't exit of its own accord after a turn ended: signal: killed (its output is in OUTPUT)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -412,9 +399,10 @@ func TestDriverRecordsHowACallWithNoReturnEnded(t *testing.T) {
 				t.Fatalf("the call left %+v, want its start and its end", records[1:])
 			}
 			at, call := records[0], records[1]
+			output := f.path("runs", "p", testTask, call.ID+".jsonl")
 			want := c.want
 			want.Call = call.ID
-			want.Why = strings.ReplaceAll(want.Why, "OUTPUT", f.path("runs", "p", testTask, call.ID+".jsonl"))
+			want.Why = strings.ReplaceAll(want.Why, "OUTPUT", output)
 			if c.start == nil {
 				events, _, _ := a.Read(a.started[0], 0)
 				for _, e := range events {
@@ -426,10 +414,7 @@ func TestDriverRecordsHowACallWithNoReturnEnded(t *testing.T) {
 			if got := *records[2].CallEnded(); !reflect.DeepEqual(got, want) {
 				t.Errorf("the call ended %+v, want %+v", got, want)
 			}
-			says := testTask + " stays at observing, since " + c.says
-			if c.want.Why != "" {
-				says += want.Why
-			}
+			says := testTask + " stays at observing, since " + strings.ReplaceAll(c.says, "OUTPUT", output)
 			if err == nil || err.Error() != says {
 				t.Errorf("the driver says %v, want %s", err, says)
 			}
@@ -440,6 +425,61 @@ func TestDriverRecordsHowACallWithNoReturnEnded(t *testing.T) {
 			}
 			if next := recordsAfter(t, task, 3); len(again.started) != 1 || next[0].Called() == nil || next[0].Called().Step != at.ID {
 				t.Errorf("started again, the driver made %d calls, the first on record as %+v, want one for step %s", len(again.started), next[0], at.ID)
+			}
+		})
+	}
+}
+
+// A usage limit or the agent's error is how a call ended, whatever its process
+// did next. Short of those, a call is cut short when no turn ended, or when its
+// process didn't exit of its own accord; otherwise crew takes its return or
+// refuses it, as TestDriverRefusesAReturn checks.
+func TestAReadingSaysHowACallEnded(t *testing.T) {
+	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
+	usage := agent.Usage{Models: map[string]agent.Spend{"a-model": {Input: 3, Output: 5, Dollars: 0.01}}, Context: 8}
+	const (
+		turns  = 2
+		see    = " (its output is in run.jsonl)"
+		notOwn = "it didn't exit of its own accord after a turn ended: signal: killed" + see
+		noTurn = "it exited before a turn ended"
+	)
+	turn := func(err error, result string) *agent.Return {
+		return &agent.Return{Err: err, Result: []byte(result), Turns: turns, Usage: usage}
+	}
+	for name, c := range map[string]struct {
+		last  *agent.Return
+		crash error
+		want  CallEnded
+	}{
+		"no turn ended, then an exit of its own accord": {want: CallEnded{Outcome: callCutShort, Why: noTurn + see, Exited: true}},
+		"no turn ended, then a bad exit":                {crash: killed, want: CallEnded{Outcome: callCutShort, Why: noTurn + ": signal: killed" + see}},
+		"a usage limit": {last: turn(agent.UsageLimit{Until: until}, ""),
+			want: CallEnded{Outcome: callUsageLimited, Until: until, Turns: turns, Usage: usage, Exited: true}},
+		"a usage limit, then a bad exit": {last: turn(agent.UsageLimit{}, ""), crash: killed,
+			want: CallEnded{Outcome: callUsageLimited, Turns: turns, Usage: usage}},
+		"the agent's error": {last: turn(agent.Failed{Why: "API Error: 529 Overloaded"}, ""),
+			want: CallEnded{Outcome: callFailed, Why: "API Error: 529 Overloaded", Turns: turns, Usage: usage, Exited: true}},
+		"the agent's error, then a bad exit": {last: turn(agent.Failed{Why: "API Error: 529 Overloaded"}, ""), crash: killed,
+			want: CallEnded{Outcome: callFailed, Why: "API Error: 529 Overloaded", Turns: turns, Usage: usage}},
+		"the agent's error, with no reason": {last: turn(agent.Failed{}, ""),
+			want: CallEnded{Outcome: callFailed, Why: "the agent gave no reason" + see, Turns: turns, Usage: usage, Exited: true}},
+		"a bad exit after a result": {last: turn(nil, foundNone), crash: killed,
+			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+		"a bad exit after a question": {last: turn(nil, asks), crash: killed,
+			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+		"a bad exit after a return crew would refuse": {last: turn(nil, foundAndAsks), crash: killed,
+			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+		"a bad exit after no result": {last: turn(agent.ErrNoResult, ""), crash: killed,
+			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+		"a result, then an exit of its own accord": {last: turn(nil, foundNone),
+			want: CallEnded{Outcome: callReturned, Result: []byte(foundNone), Turns: turns, Usage: usage, Exited: true}},
+		"no result, then an exit of its own accord": {last: turn(agent.ErrNoResult, ""),
+			want: CallEnded{Outcome: callRefused, Why: agent.ErrNoResult.Error(), Turns: turns, Usage: usage, Exited: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _ := readingOf(worker.Observing{}).end(c.last, c.crash, "run.jsonl")
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("the call ended %+v, want %+v", got, c.want)
 			}
 		})
 	}
