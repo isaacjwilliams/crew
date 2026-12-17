@@ -64,6 +64,21 @@ func Returns(result string) Outcome { return Outcome{step{kind: returnStep, arg:
 // agent.ErrCannotResume: a resume of a session the Fake doesn't have is.
 func EndsWith(err error) Outcome { return Outcome{step{kind: endStep, err: err}} }
 
+// GivesUp ends the turn with no result, and reason as the agent's last words.
+func GivesUp(reason string) Outcome {
+	return Outcome{step{kind: endStep, arg: reason, err: agent.ErrNoResult}}
+}
+
+// ReturnsThenAgain returns first while background work runs. When the work ends,
+// a turn of its own returns second, as when an agent takes in what the work did.
+// The work outlasts the first turn by long enough (workTime) for a driver that
+// doesn't wait for it to close the call's input. Then no second turn comes.
+func ReturnsThenAgain(first, second string) Outcome {
+	return Outcome{step{kind: returnStep, arg: first, later: second}}
+}
+
+const workTime = 500 * time.Millisecond
+
 // Exits makes the call exit without ending its turn, as an agent that crashes
 // would.
 func Exits() Outcome { return Outcome{step{kind: exitStep}} }
@@ -155,6 +170,7 @@ type call struct {
 	background map[string]string // the commands running in the background, by ID
 	pids       map[string]int    // each command's pid, once it has started
 	abandoned  map[string]bool   // commands to kill once they've started
+	later      string            // the result the turn that background work leads to returns, or ""
 	tools      int               // how many tool calls the call has made
 	body       io.WriteCloser    // the input of the process that runs commands in the group, once it has started
 	writeErr   error             // the first write to the output that failed
@@ -343,16 +359,30 @@ func (c *call) take(s step) error {
 		c.update(func(ss *session) { ss.remembered = s.arg })
 	case returnStep:
 		c.turn.result = json.RawMessage(s.arg)
+		if s.later != "" {
+			c.later = s.later
+			c.startWork()
+		}
 	case answerStep:
 		c.turn.result, _ = json.Marshal(map[string]string{"answer": s.arg})
 	case returnRememberedStep:
 		c.update(func(ss *session) { c.turn.result, _ = json.Marshal(map[string]string{"answer": ss.remembered}) })
 	case endStep:
-		c.turn.steps, c.turn.err = nil, s.err
+		c.turn.steps, c.turn.err, c.turn.said = nil, s.err, s.arg
 	case exitStep:
 		return errors.New("the agent exited in the middle of its turn")
 	}
 	return nil
+}
+
+// startWork starts background work that runs no command, so it needs no group,
+// and ends by itself after workTime.
+func (c *call) startWork() {
+	id := c.toolCall("command", "background work")
+	c.background[id] = "background work"
+	c.write(agent.ToolDone{ID: id, Output: "started in the background"})
+	c.write(agent.Background{Running: c.running()})
+	time.AfterFunc(workTime, func() { c.tell(ended{id: id}) })
 }
 
 // toolCall writes a tool call, and returns its ID.
@@ -378,6 +408,10 @@ func (c *call) commandEnded(e ended) {
 	case inBackground:
 		delete(c.background, e.id)
 		c.write(agent.Background{Running: c.running()})
+		if c.later != "" && c.turn == nil && !c.lastInput {
+			c.begin([]step{{kind: returnStep, arg: c.later}}, 0)
+			c.later = ""
+		}
 	}
 }
 

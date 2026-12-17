@@ -119,6 +119,63 @@ func TestEndsWithEachKindOfError(t *testing.T) {
 	}
 }
 
+func TestGivesUpWithAReason(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.GivesUp("the branch is gone"))
+	spec, call := start(t, f)
+	err, events := finish(t, f, spec, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := agent.TurnEnded{Return: agent.Return{Err: agent.ErrNoResult, Message: "the branch is gone", Session: "a-session", Turns: 1}}
+	if len(events) != 1 || !sameReturn(events[0], ended) {
+		t.Errorf("the call wrote %+v, not just its turn's end with the reason", events)
+	}
+}
+
+func TestReturnsAgainOnceItsBackgroundWorkEnds(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		waits    bool // for the background work to end, before it closes the input
+		returned []string
+	}{
+		{"the input closes after the work ends", true, []string{`{"answer":"first"}`, `{"answer":"second"}`}},
+		{"the input closes while the work runs", false, []string{`{"answer":"first"}`}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := agenttest.New()
+			f.Then(agenttest.ReturnsThenAgain(`{"answer":"first"}`, `{"answer":"second"}`))
+			spec, call := start(t, f)
+			for c.waits {
+				events, _, err := f.Read(spec, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if slices.ContainsFunc(events, func(e agent.Event) bool {
+					b, ok := e.(agent.Background)
+					return ok && len(b.Running) == 0
+				}) {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			err, events := finish(t, f, spec, call)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var returned []string
+			for _, e := range events {
+				if e, ok := e.(agent.TurnEnded); ok {
+					returned = append(returned, string(e.Return.Result))
+				}
+			}
+			if !slices.Equal(returned, c.returned) {
+				t.Errorf("the call returned %q, want %q", returned, c.returned)
+			}
+		})
+	}
+}
+
 func TestExitsWithoutEndingItsTurn(t *testing.T) {
 	f := agenttest.New()
 	f.Then(agenttest.Exits())
