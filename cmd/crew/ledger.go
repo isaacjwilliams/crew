@@ -243,6 +243,11 @@ func (d Doc) AppendToSection(heading, text string) error {
 	if err != nil {
 		return err
 	}
+	return d.writeLines(appendToSection(ls, heading, text))
+}
+
+// appendToSection is AppendToSection on a file's lines.
+func appendToSection(ls []string, heading, text string) []string {
 	var out []string
 	on, done := false, false
 	put := func() {
@@ -259,13 +264,13 @@ func (d Doc) AppendToSection(heading, text string) error {
 		}
 	}
 	if !on {
-		return d.InsertBefore("## Log", heading+"\n\n"+text)
+		return insertBefore(ls, "## Log", heading+"\n\n"+text)
 	}
 	if !done {
 		out = append(out, "")
 		put()
 	}
-	return d.writeLines(out)
+	return out
 }
 
 // ReplaceSection replaces a section's body with text, keeping a blank line
@@ -315,12 +320,15 @@ func splitLines(text string) []string {
 }
 
 // writeLines rewrites the file, each line ending in a newline.
-func (d Doc) writeLines(ls []string) error {
+func (d Doc) writeLines(ls []string) error { return replaceFile(d.Path, linesText(ls)) }
+
+// linesText is a file's text made of lines ls.
+func linesText(ls []string) []byte {
 	var b strings.Builder
 	for _, l := range ls {
 		b.WriteString(l + "\n")
 	}
-	return replaceFile(d.Path, []byte(b.String()))
+	return []byte(b.String())
 }
 
 // replaceFile writes a ledger file in one step, so a write that fails partway
