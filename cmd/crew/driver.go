@@ -39,15 +39,16 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 		if err != nil {
 			return err
 		}
-		if waits(step) {
+		if _, resting := step.(worker.Resting); resting {
 			c.printf("%s is at %s, where crew has nothing to run\n", t.ID(), step.Name())
 			return nil
 		}
-		caller, ok := step.(worker.Caller)
-		if !ok || readingOf(caller) == nil {
+		caller, calls := step.(worker.Caller)
+		read := readingOf(step)
+		if !calls || read == nil {
 			return fail("crew can't run %s's step %s yet", t.ID(), step.Name())
 		}
-		if err := d.call(at, caller); err != nil {
+		if err := d.call(at, caller, read); err != nil {
 			return err
 		}
 	}
@@ -61,16 +62,6 @@ func (c *Crew) driverLock(t Task) (*os.File, error) {
 		return nil, notYet("another driver is running %s already", t.ID())
 	}
 	return held, err
-}
-
-// waits says whether a task in step waits on someone outside crew, or has ended.
-func waits(step worker.Step) bool {
-	switch step.(type) {
-	case worker.SizeQuestion, worker.Blocked, worker.SplitChosen, worker.Stopped, worker.WithUser,
-		worker.Delivered, worker.Abandoned:
-		return true
-	}
-	return false
 }
 
 // current is the step the task is in, and the record that says so. It refuses
@@ -101,9 +92,10 @@ func (d driver) current() (Record, worker.Step, error) {
 }
 
 // write makes one change to the task's ledger files and commits it, under the
-// ledger lock. When either fails it puts the files back as they were, so no one
+// ledger lock: the records change adds, and whatever it writes in the task
+// file. When either fails it puts the files back as they were, so no one
 // decides from a change that isn't committed.
-func (d driver) write(msg string, change func(records []Record) error) error {
+func (d driver) write(msg string, change func(add func(Payload) Record) error) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
@@ -120,7 +112,17 @@ func (d driver) write(msg string, change func(records []Record) error) error {
 		}
 		before[path] = b
 	}
-	if err = change(records); err == nil {
+	var added []Record
+	err = change(func(p Payload) Record {
+		r := newRecord("drive", append(records, added...))
+		r.Payload = p
+		added = append(added, r)
+		return r
+	})
+	if err == nil {
+		err = d.task.AddRecords(added...)
+	}
+	if err == nil {
 		err = d.commitLedger("drive " + d.task.ID() + ": " + msg)
 	}
 	if err == nil {

@@ -14,8 +14,9 @@ import (
 )
 
 // call runs the call of step, which the task entered at the record at, and
-// makes the move its return leads to. Every call starts a fresh session.
-func (d driver) call(at Record, step worker.Caller) error {
+// makes the move its return leads to, as read decodes it. Every call starts a
+// fresh session.
+func (d driver) call(at Record, step worker.Caller, read reading) error {
 	asks := step.Call()
 	called := &Called{
 		Step:        at.ID,
@@ -33,11 +34,9 @@ func (d driver) call(at Record, step worker.Caller) error {
 		return err
 	}
 	var id string
-	err := d.write("call for "+step.Name(), func(records []Record) error {
-		r := newRecord("drive", records)
-		r.Payload = called
-		id = r.ID
-		return d.task.AddRecords(r)
+	err := d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+		id = add(called).ID
+		return nil
 	})
 	if err != nil {
 		return fail("no call started for %s's step %s, since crew couldn't record it: %v", d.task.ID(), step.Name(), err)
@@ -76,7 +75,7 @@ func (d driver) call(at Record, step worker.Caller) error {
 	case ret.Err != nil && !errors.Is(ret.Err, agent.ErrNoResult):
 		ended.Outcome, ended.Why = callFailed, cmp.Or(ret.Err.Error(), "the agent gave no reason")
 	default:
-		got, refusals := d.check(ret, readingOf(step))
+		got, refusals := d.check(ret, read)
 		if len(refusals) == 0 {
 			ended.Outcome, ended.Result = callReturned, ret.Result
 			return d.move(step, ended, got)
@@ -142,10 +141,9 @@ func (d driver) follow(spec agent.Spec, call agent.Call) (ret agent.Return, exit
 
 // stay records a call that makes no move, and fails with how it ended.
 func (d driver) stay(step worker.Caller, ended *CallEnded) error {
-	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(records []Record) error {
-		r := newRecord("drive", records)
-		r.Payload = ended
-		return d.task.AddRecords(r)
+	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
+		add(ended)
+		return nil
 	})
 	why := string(ended.Outcome)
 	if ended.Why != "" {
@@ -165,35 +163,22 @@ func (d driver) move(step worker.Caller, ended *CallEnded, got returned) error {
 		return err
 	}
 	next := got.next
-	err = d.write("from "+step.Name(), func(records []Record) error {
-		var rs []Record
-		add := func(p Payload) Record {
-			r := newRecord("drive", append(records, rs...))
-			r.Payload = p
-			rs = append(rs, r)
-			return r
-		}
+	err = d.write("from "+step.Name(), func(add func(Payload) Record) error {
 		add(ended)
-		var asked []Record
 		if got.question != "" {
 			q := workersQuestion(d.task)
 			q.Text = got.question
-			asked = append(asked, add(&q))
-			next = stepMove{"Asked", worker.Asked(step, asked[0].ID)}
+			asked := add(&q)
+			if err := errors.Join(d.task.listQuestions(asked), d.task.Log(asked.askedLine())); err != nil {
+				return err
+			}
+			next = stepMove{"Asked", worker.Asked(step, asked.ID)}
 		}
 		data, err := worker.Data(next.to)
 		if err != nil {
 			return err
 		}
 		add(&Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data})
-		if err := d.task.AddRecords(rs...); err != nil {
-			return err
-		}
-		for _, q := range asked {
-			if err := errors.Join(d.task.listQuestions(q), d.task.Log(q.askedLine())); err != nil {
-				return err
-			}
-		}
 		return nil
 	})
 	if err != nil {

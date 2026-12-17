@@ -30,7 +30,7 @@ type reading func(json.RawMessage) (returned, error)
 // step it can't run yet. Each step is added here with its own checks, the
 // records its result becomes and its prompt. These four are enough to run a
 // task through several steps, to a question of either kind.
-func readingOf(step worker.Caller) reading {
+func readingOf(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.ProposingSplit:
 		return readAs(func(r worker.SplitPlan) stepMove { return stepMove{"Proposed", s.Proposed(r)} })
