@@ -2,17 +2,36 @@ package worker
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/invopop/jsonschema"
 )
 
 // Return is what every call gives back: its step's result, or a question that
 // stops the task until someone answers it. Exactly one is to be set. The
-// schema can't say so, so the driver that runs the steps will check it when
-// it decodes a return.
+// schema can't say so, so ParseReturn checks it.
 type Return[R any] struct {
 	Result   *R     `json:"result,omitempty"`
 	Question string `json:"question,omitempty"` // with its options and a recommendation
+}
+
+// ParseReturn reads what a call returned. A return it refuses still comes with
+// the error, read as far as it goes, so the caller can check the rest of it and
+// give every reason at once.
+func ParseReturn[R any](b []byte) (Return[R], error) {
+	var r Return[R]
+	if err := decode(b, &r); err != nil {
+		return r, fmt.Errorf("it isn't what the step asks for: %w", err)
+	}
+	switch asked := strings.TrimSpace(r.Question) != ""; {
+	case r.Result != nil && asked:
+		return r, errors.New("it holds both a result and a question")
+	case r.Result == nil && !asked:
+		return r, errors.New("it holds neither a result nor a question")
+	}
+	return r, nil
 }
 
 // Schema is the JSON Schema a call whose result is an R is held to: its

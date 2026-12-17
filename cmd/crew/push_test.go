@@ -4,7 +4,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,6 +34,78 @@ func (f testCrew) ledgerOrigin(t *testing.T) {
 	}
 	home.git("add", "from-here")
 	home.git("commit", "-qm", "from here")
+}
+
+// uncommittable is what keeps the ledger from being committed, by name: what
+// breaks the home so, and the reason, in git's words or crew's, that a caller
+// which can't go on without the commit gets.
+var uncommittable = map[string]struct {
+	breaks func(t *testing.T, f testCrew)
+	why    string
+}{
+	"git refuses the commit": {
+		breaks: func(t *testing.T, f testCrew) {
+			gitHook(t, f.Home, "pre-commit", "echo 'no commits today' >&2; exit 1")
+		},
+		why: "git commit: exit status 1: no commits today",
+	},
+	"git can't stage the ledger": {
+		breaks: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "", ".git", "index.lock") },
+		why:    "index.lock': File exists.",
+	},
+	"the home is inside another repo": {
+		breaks: func(t *testing.T, f testCrew) {
+			if err := os.RemoveAll(filepath.Join(f.Home, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			runIn(t, filepath.Dir(f.Home), "git", "init", "-q")
+		},
+		why: "isn't its own git repo: git takes it as part of ",
+	},
+	"git can't read the home's repo": {
+		breaks: func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "[broken\n", ".git", "config") },
+		why:    "isn't a git repo that git can read: fatal: bad config line 1 in file ",
+	},
+}
+
+// uncommittableHome is a home with a change to its ledger that breaks keeps
+// from being committed.
+func uncommittableHome(t *testing.T, breaks func(*testing.T, testCrew)) testCrew {
+	t.Helper()
+	f := newTestCrew(t, "git")
+	f.inProcess = true
+	writeFile(t, f.Crew, "changed\n", "projects", "p", "memory.md")
+	breaks(t, f)
+	return f
+}
+
+func TestCommitWarnsWhenTheLedgerIsntCommitted(t *testing.T) {
+	for name, want := range map[string]string{
+		"git refuses the commit":          "ledger commit failed (continuing)",
+		"the home is inside another repo": "HOME is not its own git repo; not committing",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := uncommittableHome(t, uncommittable[name].breaks)
+			f.commit("change the memory")
+			if want := []string{strings.Replace(want, "HOME", f.Home, 1)}; !slices.Equal(f.warnings, want) {
+				t.Errorf("warned %q, want %q", f.warnings, want)
+			}
+		})
+	}
+}
+
+func TestCommitLedgerSaysWhyTheLedgerIsntCommitted(t *testing.T) {
+	for name, c := range uncommittable {
+		t.Run(name, func(t *testing.T) {
+			f := uncommittableHome(t, c.breaks)
+			if err := f.commitLedger("change the memory"); err == nil || !strings.Contains(err.Error(), c.why) {
+				t.Errorf("commitLedger = %v, want it to say %q", err, c.why)
+			}
+			if len(f.warnings) > 0 {
+				t.Errorf("commitLedger warned %q, which is its caller's to say", f.warnings)
+			}
+		})
+	}
 }
 
 // holdEachFetch holds each fetch from the home's origin until the test lets

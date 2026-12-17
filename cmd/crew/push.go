@@ -6,22 +6,39 @@ package main
 // the foreground, which catches anything a background push missed.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 )
 
-// commit commits the ledger, and nothing else in the home, then starts a push in
-// the background. It never fails the command. It commits only when the home is
-// its own repo: in a home inside another repo, it would commit to that one.
+// commit commits the ledger as commitLedger does, and never fails the command:
+// it only warns when it can't.
 func (c *Crew) commit(msg string) {
-	if ownRepo(c.Home) != nil {
+	switch err := c.commitLedger(msg); {
+	case errors.Is(err, errHomeRepo):
 		c.warn("%s is not its own git repo; not committing", c.Home)
-		return
+	case err != nil:
+		c.warn("ledger commit failed (continuing)")
+	}
+}
+
+// errHomeRepo is commitLedger's error, with the reason, when ownRepo refuses the
+// home. commit has a warning of its own for it.
+var errHomeRepo = errors.New("crew can't use the home as a git repo of its own")
+
+// commitLedger commits the ledger, and nothing else in the home, then starts a
+// push in the background. It's for a caller that can't go on without the commit:
+// its error says why there's none. It commits only when the home is its own
+// repo: in a home inside another repo, it would commit to that one.
+func (c *Crew) commitLedger(msg string) error {
+	if err := ownRepo(c.Home); err != nil {
+		return fmt.Errorf("%w: %w", errHomeRepo, err)
 	}
 	var paths []string
 	for _, p := range statePaths {
@@ -30,20 +47,26 @@ func (c *Crew) commit(msg string) {
 		}
 	}
 	if len(paths) == 0 {
-		return
+		return nil
 	}
-	if !gitOK(c.Home, append([]string{"add", "-A", "--"}, paths...)...) {
-		c.warn("ledger commit failed (continuing)")
-		return
+	gitOnLedger := func(command string, options ...string) error {
+		args := slices.Concat([]string{command}, options, []string{"--"}, paths)
+		if out, err := gitCombined(c.Home, args...); err != nil {
+			return fmt.Errorf("git %s: %w: %s", command, err, strings.TrimSpace(string(out)))
+		}
+		return nil
 	}
-	if gitOK(c.Home, append([]string{"diff", "--cached", "--quiet", "--"}, paths...)...) {
-		return
+	if err := gitOnLedger("add", "-A"); err != nil {
+		return err
 	}
-	if !gitOK(c.Home, append([]string{"commit", "-qm", msg, "--"}, paths...)...) {
-		c.warn("ledger commit failed (continuing)")
-		return
+	if gitOnLedger("diff", "--cached", "--quiet") == nil {
+		return nil // nothing changed
+	}
+	if err := gitOnLedger("commit", "-qm", msg); err != nil {
+		return err
 	}
 	c.pushSoon()
+	return nil
 }
 
 // ledgerPushed reports whether origin has every ledger commit this machine has.
