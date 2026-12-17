@@ -33,16 +33,12 @@ import (
 // live run by crew doctor.
 var liveOnly = []string{"A6", "A8", "A9"}
 
-// notReplayedYet are the checks about how crew reads a call's output. A
-// replay can show them, but they have no recordings yet.
-var notReplayedYet = []string{"A10", "A11", "A12"}
-
-// replayedChecks are the checks replayed here, by their obligations.
+// replayedChecks are the checks a replay can show, by their obligations.
 func replayedChecks() []string {
 	var replayed []string
 	for _, check := range agent.Contract {
-		if o := check.Obligation; !slices.Contains(liveOnly, o) && !slices.Contains(notReplayedYet, o) {
-			replayed = append(replayed, o)
+		if !slices.Contains(liveOnly, check.Obligation) {
+			replayed = append(replayed, check.Obligation)
 		}
 	}
 	return replayed
@@ -184,7 +180,7 @@ func asFarAs(recorded, now []recording) []recording {
 // t's.
 func (cc contractCase) replay(t *testing.T, recorded []recording) *replay {
 	t.Helper()
-	rp := &replay{recorded: recorded, read: map[string]int64{}}
+	rp := &replay{recorded: recorded, reads: map[string][]read{}}
 	rp.changed = sync.NewCond(&rp.mu)
 	ctx, cancel := context.WithTimeout(context.Background(), cc.limit)
 	defer cancel()
@@ -204,10 +200,23 @@ type replay struct {
 	err      error // the check's
 
 	mu      sync.Mutex
-	changed *sync.Cond       // told of each read, and of each change to a call's input
-	starts  int              // the calls the check has started, any the recording doesn't hold included
-	calls   []*replayedCall  // those the recording holds
-	read    map[string]int64 // how far into each output file the check has read
+	changed *sync.Cond        // told of each read, and of each change to a call's input
+	starts  int               // the calls the check has started, any the recording doesn't hold included
+	calls   []*replayedCall   // those the recording holds
+	reads   map[string][]read // the check's reads of each output file, in order
+}
+
+// A read is one the check made of a call's output file.
+type read struct {
+	from, next int64 // where it started, and where the next one starts
+	size       int64 // the file's size as it began: past next, when the file ended mid-line
+	events     []agent.Event
+}
+
+// hasRead says whether the check has read output up to size. Ask it with the
+// replay locked.
+func (rp *replay) hasRead(output string, size int64) bool {
+	return slices.ContainsFunc(rp.reads[output], func(r read) bool { return r.size >= size })
 }
 
 // A replayedCall is one call of a replay.
@@ -294,7 +303,7 @@ func (rp *replay) deliver(c *replayedCall, out *os.File, output []byte) error {
 				return err
 			}
 			written += int64(len(half))
-			rp.await(func() bool { return rp.read[c.output] >= written || c.closed })
+			rp.await(func() bool { return rp.hasRead(c.output, written) || c.closed })
 		}
 	}
 	rp.await(func() bool { return c.closed })
@@ -371,7 +380,7 @@ func (in input) Close() error {
 }
 
 // reader is a replayed check's agent: Claude Code's, which tells the replay
-// how far each read got.
+// of each read.
 type reader struct {
 	*claude.Agent
 	rp *replay
@@ -383,14 +392,14 @@ func (a reader) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error
 		return nil, offset, err
 	}
 	events, next, err := a.Agent.Read(spec, offset)
-	// The read got to the end of the file as it was, past a half line that
-	// next stops short of.
-	a.rp.update(func() { a.rp.read[spec.Output] = max(a.rp.read[spec.Output], info.Size()) })
+	a.rp.update(func() {
+		a.rp.reads[spec.Output] = append(a.rp.reads[spec.Output], read{from: offset, next: next, size: info.Size(), events: events})
+	})
 	return events, next, err
 }
 
-// Claude Code's implementation keeps each promise of the Contract that is
-// replayed here.
+// Claude Code's implementation keeps each promise of the Contract that a
+// replay can show.
 func TestClaudeKeepsTheContract(t *testing.T) {
 	for _, o := range replayedChecks() {
 		t.Run(o, func(t *testing.T) {
@@ -399,6 +408,72 @@ func TestClaudeKeepsTheContract(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The checks about how crew reads a call's output (A10 to A12) show little if
+// they find it all there at once. Their replays hand it over as a live call
+// would: over many reads, some of them ending mid-line.
+func TestAContractReplayIsReadInPieces(t *testing.T) {
+	for _, o := range []string{"A10", "A11", "A12"} {
+		t.Run(o, func(t *testing.T) {
+			_, reads := readsOf(t, o)
+			var gotLines, endedMidLine int
+			for _, r := range reads {
+				if r.next > r.from {
+					gotLines++
+				}
+				if r.size > r.next {
+					endedMidLine++
+				}
+			}
+			if gotLines < 2 || endedMidLine == 0 {
+				t.Errorf("of %d reads, %d got whole lines and %d ended mid-line, want at least 2 and 1", len(reads), gotLines, endedMidLine)
+			}
+		})
+	}
+}
+
+// A11's replay writes no part of the line that ends the turn until the check
+// has read the tool call before it.
+func TestA11sReplayEndsTheTurnOnceTheToolCallIsRead(t *testing.T) {
+	output, reads := readsOf(t, "A11")
+	i := slices.IndexFunc(reads, func(r read) bool {
+		return slices.ContainsFunc(r.events, func(e agent.Event) bool { _, ok := e.(agent.ToolCall); return ok })
+	})
+	if i < 0 {
+		t.Fatal("no read got a tool call")
+	}
+	var turnEnd int64 // where the line that ends the turn starts
+	for _, line := range bytes.SplitAfter(output, []byte("\n")) {
+		var l claude.Line
+		if json.Unmarshal(line, &l) == nil && l.EndsTurn() {
+			break
+		}
+		turnEnd += int64(len(line))
+	}
+	if size := reads[i].size; size > turnEnd {
+		t.Errorf("the tool call was read once %d bytes were written, and the turn's end starts at byte %d", size, turnEnd)
+	}
+}
+
+// readsOf replays the check whose obligation is o, which starts one call and
+// must pass. It returns the call's whole output and the check's reads of it.
+func readsOf(t *testing.T, o string) ([]byte, []read) {
+	t.Helper()
+	cc := contractCaseFor(t, o)
+	recorded, err := readRecordings(cc.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := cc.replay(t, recorded)
+	if rp.err != nil {
+		t.Fatalf("the check failed: %v", rp.err)
+	}
+	output, err := os.ReadFile(rp.calls[0].output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return output, rp.reads[rp.calls[0].output]
 }
 
 // Each check's recording is out of date once crew sends a call other input
