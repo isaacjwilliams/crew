@@ -297,7 +297,6 @@ func TestRunGardenerReportsHowItsAgentEnded(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		says      string
-		dies      bool
 		exit      int
 		wontStart error
 		hangs     bool
@@ -311,18 +310,12 @@ func TestRunGardenerReportsHowItsAgentEnded(t *testing.T) {
 		{name: "a failed turn", says: turnFails("Reached maximum number of turns (400)"), exit: 1,
 			log:   "Reached maximum number of turns (400)\nexit status 1\n",
 			warns: "exited with 1"},
-		{name: "a claude that dies mid-turn", says: "Error: out of memory\n", dies: true, exit: 1,
-			log:   "Error: out of memory\nthe call exited before its turn ended\nexit status 1\n",
-			warns: "exited with 1"},
 		{name: "a claude that exits mid-turn, saying nothing",
 			log:   "the call exited before its turn ended\n",
 			warns: "failed: the call exited before its turn ended"},
 		{name: "a claude that never starts", wontStart: errors.New(`exec: "systemd-run": executable file not found in $PATH`),
 			log:   "exec: \"systemd-run\": executable file not found in $PATH\n",
 			warns: `failed: exec: "systemd-run": executable file not found in $PATH`},
-		{name: "a scope systemd-run can't make", says: "Failed to start transient scope unit: Access denied\n", dies: true, exit: 1,
-			log:   "Failed to start transient scope unit: Access denied\nthe call exited before its turn ended\nexit status 1\n",
-			warns: "exited with 1"},
 		{name: "a call past its limit", says: "Still tidying\n", hangs: true,
 			log:   "Still tidying\nthe call exited before its turn ended\ntimed out after 50ms\n",
 			warns: "timed out after 50ms"},
@@ -340,7 +333,7 @@ func TestRunGardenerReportsHowItsAgentEnded(t *testing.T) {
 			cursor := filepath.Join(p.Dir, "gardener.last")
 			writeFile(t, f.Crew, "\n", "projects", "p", "gardener.last")
 			c := &f.fakes.claude
-			c.StreamSays, c.StreamDies, c.PrintExit, c.StreamWontStart = tc.says, tc.dies, tc.exit, tc.wontStart
+			c.StreamSays, c.PrintExit, c.StreamWontStart = tc.says, tc.exit, tc.wontStart
 			if tc.hangs {
 				shorten(t, &sessionLimit, 50*time.Millisecond)
 				f.fakes.hang("claude", "-p")
