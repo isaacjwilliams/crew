@@ -53,6 +53,7 @@ var Contract = []Check{
 	check("A12", "a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
 	check("A13", "a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else", checkCannotResume),
 	check("A14", "a call with no schema returns its answer as its message, with no result and no error", checkNoSchema),
+	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
 }
 
 // Contract: agent/A1
@@ -454,8 +455,54 @@ func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) e
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	if len(r.events) != 1 {
-		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", r.heard())
+	// A resume that can't be made may say why in diagnostics (A15). They
+	// aren't work, so only other events count here.
+	if did := slices.DeleteFunc(slices.Clone(r.events), isDiagnostic); len(did) != 1 {
+		return fmt.Errorf("a resume the agent can't make did more than end its turn: %s", describe(did))
+	}
+	return nil
+}
+
+// Contract: agent/A15
+//
+// The check needs a call that has something to say about itself, whatever the
+// agent: the agent refuses a new session under the ID of one that has already
+// run, so its call can only say why. Whether such a call exits with an error, as
+// Claude Code's does, is no promise of the Contract's yet, so the check reads
+// what it said and not how it exited.
+func checkDiagnostic(ctx context.Context, newAgent func() Agent, dir string) error {
+	a := newAgent()
+	first, err := begin(a, dir, "", answerSchema, answers("ok"))
+	if err != nil {
+		return err
+	}
+	defer first.end()
+	if _, err := first.turn(ctx); err != nil {
+		return err
+	}
+	if err := first.finish(ctx); err != nil {
+		return err
+	}
+	spec := specIn(dir, answerSchema, answers("again"))
+	spec.Session = first.spec.Session
+	r, err := start(a, spec)
+	if err != nil {
+		return fmt.Errorf("a new session under an ID in use didn't start a call that could say why: %w", err)
+	}
+	defer r.end()
+	if err := r.call.CloseInput(); err != nil {
+		return err
+	}
+	wait(ctx, r.call)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("a new session under an ID in use didn't exit: %w", err)
+	}
+	if err := r.read(); err != nil {
+		return err
+	}
+	saysWhy := func(e Event) bool { d, ok := e.(Diagnostic); return ok && d.Text != "" }
+	if !slices.ContainsFunc(r.events, saysWhy) {
+		return fmt.Errorf("a new session under an ID in use gave no diagnostic of why: %s", describe(r.events))
 	}
 	return nil
 }
@@ -494,10 +541,19 @@ type run struct {
 // begin starts a call in dir that takes steps, in a group of its own: in a fresh
 // session, or resuming session when it isn't "".
 func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) {
+	spec := specIn(dir, schema, steps...)
+	if session != "" {
+		spec.Session, spec.Resume = session, true
+	}
+	return start(a, spec)
+}
+
+// specIn is the spec of a call in dir that takes steps, in a fresh session and
+// a group of its own.
+func specIn(dir, schema string, steps ...string) Spec {
 	name := "crew-check-" + rand.Text()
-	spec := Spec{
-		Session:  session,
-		Resume:   session != "",
+	return Spec{
+		Session:  NewUUID(),
 		Prompt:   prompt("", steps...),
 		Schema:   []byte(schema),
 		Model:    Light,
@@ -505,9 +561,10 @@ func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) 
 		Output:   filepath.Join(dir, name+".out"),
 		Group:    proc.Group{Name: name, Dir: dir},
 	}
-	if !spec.Resume {
-		spec.Session = NewUUID()
-	}
+}
+
+// start starts the call spec describes.
+func start(a Agent, spec Spec) (*run, error) {
 	call, err := a.Start(spec)
 	if err != nil {
 		return nil, err
@@ -639,6 +696,11 @@ func describe(events []Event) string {
 
 func isTurnEnded(e Event) bool {
 	_, ok := e.(TurnEnded)
+	return ok
+}
+
+func isDiagnostic(e Event) bool {
+	_, ok := e.(Diagnostic)
 	return ok
 }
 

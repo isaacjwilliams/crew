@@ -18,13 +18,16 @@ type Agent interface {
 	// Start starts a call and sends it spec.Prompt. The call runs on after
 	// whatever started it has gone: only its input closing, or its group
 	// ending, ends it. A resume the agent can't make is no error here: the
-	// call's turn ends with ErrCannotResume.
+	// call's turn ends with ErrCannotResume. Nor is a new session under an ID
+	// already in use: the agent refuses it once the call has started, and the
+	// call says why in a Diagnostic.
 	Start(spec Spec) (Call, error)
 	// Read decodes the output of the call spec started, from offset on, into
 	// events, and says where the next read starts. It reads only spec and the
 	// call's Output file, so it works whoever started the call, while the call
 	// runs or after it has ended. A line the call is still writing is left for
-	// the next read.
+	// the next read. Whatever the call says besides the agent's own output
+	// comes back as Diagnostic events, in order among the rest.
 	Read(spec Spec, offset int64) (events []Event, next int64, err error)
 	// Cold says whether resuming a session idle that long, whose last request
 	// sent contextTokens, would cost more than starting a fresh one.
@@ -129,6 +132,10 @@ type (
 	// Background is what runs in the background now, each by its description:
 	// none once it has all ended.
 	Background struct{ Running []string }
+	// Diagnostic is something said about the call rather than by its agent:
+	// a warning beside its answer, or why the agent, or what starts it,
+	// couldn't run.
+	Diagnostic struct{ Text string }
 	// TurnEnded ends each turn. A later turn's return replaces an earlier one's.
 	TurnEnded struct{ Return Return }
 )
@@ -138,6 +145,7 @@ func (ToolCall) event()   {}
 func (ToolDone) event()   {}
 func (Taken) event()      {}
 func (Background) event() {}
+func (Diagnostic) event() {}
 func (TurnEnded) event()  {}
 
 // Return is what a turn gives back.
