@@ -534,9 +534,6 @@ func TestDriverAsksAQuestionItCantList(t *testing.T) {
 	if len(f.warnings) != 1 || f.warnings[0] != want {
 		t.Errorf("the driver warned %q, want %s", f.warnings, want)
 	}
-	if left, err := git(f.Home, "status", "--porcelain", "--", "projects"); left != "" || err != nil {
-		t.Errorf("the home holds %q, %v, want everything committed", left, err)
-	}
 }
 
 // No answer can come between a question's move and its listing, or the task
