@@ -389,7 +389,8 @@ func TestRunGardenerLogsWhatsSaidAsItsSaid(t *testing.T) {
 	logged := make(chan struct{})
 	f.fakes.claude.StreamSays = "Still tidying\n" + turnEnds("tidied two files")
 	f.fakes.claude.OnStreamWait = func() { <-logged }
-	watchTerminal(t)
+	printed := watchTerminal(t)
+	defer printed()
 	ended := make(chan error, 1)
 	go func() { ended <- f.runAgent(p, f.repo, agent.Gardener, "tidying", "Tend the repo.") }()
 	defer func() { <-ended }()
