@@ -309,7 +309,7 @@ A driver runs only while its task has a move to make, so an idle crew runs no pr
 
 ### Why `claude -p`, not `--bg`
 
-`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for the gardener and the review eval. `-p` was chosen for those benefits ([decided](#whats-decided-and-whats-a-sketch)).
+`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for the gardener. `-p` was chosen for those benefits ([decided](#whats-decided-and-whats-a-sketch)).
 
 ### What `-p` costs the user
 
@@ -1614,7 +1614,7 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 
 | Behaviour | Checked |
 |---|---|
-| `claude -p` prints the final message on stdout; `--agent` works with it | checked: Assumptions, "launch options and settings" (`claude -p --agent reviewer`) |
+| `claude -p` prints the final message on stdout; `--agent` works with it | not checked: crew's one `claude -p --agent` run, the gardener's, sends stdout only to a log |
 | `--permission-mode auto` works for `claude -p` | checked: Assumptions, "launch options and settings" |
 | SessionStart hooks fire in `claude -p` | checked: Assumptions, "hooks" |
 | a `-p` reply is written to the transcript with `entrypoint` `sdk-cli`; subagents' transcripts sit under `subagents/` with their `toolUseId` | checked: Assumptions, "transcripts" |

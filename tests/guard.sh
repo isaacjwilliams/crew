@@ -328,22 +328,19 @@ done
 for f in "$LS" "$C/worker-settings.json"; do
   check "${f#"$REPO_DIR"/} commits the agent's ledger edits after each Edit, Write or Bash call" "jq -e >/dev/null '.hooks.PostToolUse[] | select(.matcher == \"Edit|Write|NotebookEdit|Bash\") | .hooks[0].command == \"\\\"\${CREW_HOME:-\$HOME/crew}/bin/crew\\\" commit --hook\"' $f"
 done
-for f in "$LS" "$C/worker-settings.json" "$C/gardener-settings.json" "$C/readonly-settings.json"; do
+for f in "$LS" "$C/worker-settings.json" "$C/gardener-settings.json"; do
   # Bash(git -C * show *) would also approve git -C . -c core.pager=<script> show.
   check "${f#"$REPO_DIR"/}: no allow rule has a * before the subcommand, where it would let any option through" \
     "jq -e >/dev/null '[.permissions.allow[] | select(test(\"^Bash\\\\(.*\\\\* [^)]\"))] == []' $f"
 done
-# --- project memory loads at every session start for the agents crew starts, but not for crew review-eval's reviewer
+# --- project memory loads at every session start for the agents crew starts
 for f in "$LS" "$C/worker-settings.json" "$C/gardener-settings.json"; do
   check "${f#"$REPO_DIR"/} loads project memory when a session starts, resumes or compacts (no matcher)" \
     "jq -e >/dev/null '.hooks.SessionStart | length == 1 and (.[0] | has(\"matcher\") | not) and .[0].hooks[0].command == \"\\\"\${CREW_HOME:-\$HOME/crew}/bin/crew\\\" memory --hook\"' $f"
 done
-check "readonly-settings.json, crew review-eval's, has no hooks" "jq -e >/dev/null '.hooks == null' $C/readonly-settings.json"
 GARDENER_CREW='["Bash(crew remember *)","Bash(crew show memory-suggestions)","Bash(crew show memory-suggestions *)","Bash(crew show task *)"]'
 check "the gardener may suggest project memory, and read the suggestions and the task files with crew show" \
   "jq -e >/dev/null --argjson g '$GARDENER_CREW' '.permissions.allow | contains(\$g)' $C/gardener-settings.json"
-check "the gardener's allow list is the read-only one, plus crew remember, crew show task and crew show memory-suggestions" \
-  "[[ \$(jq -c --argjson g '$GARDENER_CREW' '.permissions.allow - \$g' $C/gardener-settings.json) == \"\$(jq -c .permissions.allow $C/readonly-settings.json)\" ]]"
 # --- the misses agent: the gardener's powers, its own job
 MS=$A/misses.md
 check "misses.md names the six places a miss is fixed" \
@@ -366,7 +363,7 @@ check "a session in the home's lead/ runs as the lead" "jq -e >/dev/null '.agent
 check "the lead's settings leave the permission mode to LEAD_PERMISSION_MODE" "jq -e >/dev/null '.permissions.defaultMode == null' $LS"
 check "a goal lead gets the lead's settings without their agent" "grep -qF 'lead/.claude/settings.json' <<<\"\$SRC\" && grep -qF 'lead.del(\"agent\")' <<<\"\$SRC\""
 # A background session has nobody to answer a network prompt.
-for f in worker gardener readonly; do
+for f in worker gardener; do
   check "$f: network left open" "jq -e >/dev/null '.permissions.allow | index(\"WebFetch(domain:*)\")' $C/$f-settings.json"
 done
 check "lead and workers default to auto mode" \
@@ -584,13 +581,6 @@ check "worker-settings.json denies Agent(brief-reviewer) (brief review belongs t
 SK=$REPO_DIR/.claude/skills/pr-review
 check "the pr-review skill is where --add-dir <home> loads it, and names its rubric by its own folder" \
   "[[ -f $SK/SKILL.md && -f $SK/rubric.md ]] && grep -q '\"--add-dir\", c.Home' <<<\"\$SRC\" && grep -qF '\${CLAUDE_SKILL_DIR}/rubric.md' $SK/SKILL.md && ! grep -q '~/.claude/skills' $SK/*.md"
-check "crew review-eval's briefing has SKILL.md step 3's first line and headings, in its order" \
-  "h=\$(awk '/^## 3\\. Write the briefing/ {w=1; next} /^## 4\\./ {w=0} w && /^### .## .*.\$/ {gsub(/^### .|.\$/, \"\"); printf \"%s\\\"%s\\\"\", s, \$0; s=\", \"}' $SK/SKILL.md) && [[ -n \$h ]] &&
-   grep -qF \"var briefingHeadings = []string{\$h}\" <<<\"\$SRC\" && grep -q '^.Code review.\\. Then exactly these four' $SK/SKILL.md && grep -qF 'b.WriteString(\"Code review\\n\")' <<<\"\$SRC\""
-check "crew review-eval prompts the reviewer as SKILL.md step 4 does" \
-  "grep -qF \"> Review \\\`<from sha>..HEAD\\\` in \\\`<review root>\\\`. Use the scope exactly as given; don't widen it or reconstruct it.\" $SK/SKILL.md &&
-   grep -qF '> Follow the rubric at \`\${CLAUDE_SKILL_DIR}/rubric.md\` and the briefing at \`<briefing path>\`.' $SK/SKILL.md &&
-   grep -qF \"Use the scope exactly as given; don't widen it or reconstruct it. Follow the rubric at \\\`%s\\\` and the briefing at \\\`%s\\\`.\" <<<\"\$SRC\""
 check "workers can run pr-review through the Skill tool" "grep -qx 'name: pr-review' $SK/SKILL.md && ! grep -q '^disable-model-invocation' $SK/SKILL.md"
 check "pr-review reviews and never fixes: no step commits, pushes or posts" "! grep -qE 'git (commit|push)|gh pr (comment|edit|ready)|crew (reply|review-summary)' $SK/SKILL.md"
 check "the shipped rubric is generic: it names no framework" "! grep -qiE 'rails|django|laravel|react|active ?record|active storage|action text' $SK/rubric.md"

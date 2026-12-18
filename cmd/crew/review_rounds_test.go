@@ -81,7 +81,7 @@ func TestReviewRounds(t *testing.T) {
 
 // crew migrate records a task's older rounds after any crew recorded before it
 // ran, so the records' order isn't the rounds'. ReviewRounds gives them in
-// round order, as the briefings quote them and review-eval takes its cases.
+// round order, as the briefings quote them.
 func TestReviewRoundsInRoundOrderAfterCrewMigrate(t *testing.T) {
 	task := learnTask(t, "## Review rounds\n\n## Log\n")
 	recordedRound(t, task, "crew feedback", "2026-11-12 10:00", Round{Number: 3, PR: "12", Comments: []UserComment{convo("9", "third")}})
@@ -100,8 +100,7 @@ func TestReviewRoundsInRoundOrderAfterCrewMigrate(t *testing.T) {
 	}
 }
 
-// The misses run and review-eval's briefings place a round against a review by
-// one rule: a round recorded before the review, to the second, came before it;
+// The misses run places a round against a review by one rule: a round recorded before the review, to the second, came before it;
 // one in the same second or later came after it. A round crew migrate recorded
 // from its heading knows only its minute, so it came after any review in that
 // minute.
@@ -139,28 +138,18 @@ func TestRoundsPlacedAgainstAReview(t *testing.T) {
 			if len(comments) != 1 || comments[0].Review.Number != want {
 				t.Errorf("the misses run pairs the round's comment with %+v, want review %d", comments, want)
 			}
-
-			briefing, err := evalBriefing(task, reviews[1], "/work/_eval", 1, "----- h2\nA commit")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if quoted := strings.Contains(briefing, "> the point"); quoted == c.after {
-				t.Errorf("review 2's briefing quotes the round: %v, want %v", quoted, !c.after)
-			}
 		})
 	}
 }
 
-// What crew reads from a task's rounds, and the briefings review-eval builds
-// from them, come from the round records, so editing the rounds' text by hand
-// changes none of it.
+// What crew reads from a task's rounds comes from the round records, so editing the rounds' text by
+// hand changes none of it.
 func TestRoundTextEditedByHandChangesNothing(t *testing.T) {
 	task := commentedTask(t)
 	type read struct {
-		Rounds    []ReviewRound
-		Feedback  int
-		After     []CommentAfterReview
-		Briefings []string
+		Rounds   []ReviewRound
+		Feedback int
+		After    []CommentAfterReview
 	}
 	readAll := func() read {
 		t.Helper()
@@ -179,19 +168,9 @@ func TestRoundTextEditedByHandChangesNothing(t *testing.T) {
 		if r.After, err = task.CommentsAfterReview(reviews); err != nil {
 			t.Fatal(err)
 		}
-		for _, rv := range reviews {
-			b, err := evalBriefing(task, rv, "/work/_eval", 1, "----- h1\nA commit")
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.Briefings = append(r.Briefings, b)
-		}
 		return r
 	}
 	before := readAll()
-	if !strings.Contains(before.Briefings[1], "> too early") {
-		t.Fatalf("review 2's briefing quotes no round: %q", before.Briefings[1])
-	}
 
 	// Every round's heading renumbered and moved to another day, an item taken
 	// out, a quoted line changed, and a comment, red CI and a request typed in.

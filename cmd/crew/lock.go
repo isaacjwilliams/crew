@@ -7,7 +7,6 @@ package main
 //	.crew-tick.lock  one crew tick at a time
 //	.crew-push.lock  one ledger push at a time
 //	.crew-upgrade.lock  one crew upgrade at a time
-//	.crew-eval-<p>.lock  one crew review-eval of project p at a time
 //	.crew-evidence-<p>.lock  one crew evidence of project p at a time
 //	.crew-news.lock  writing a line of news, or reading it for a lead (lockNews)
 //	.crew-worktree-<p>-<task>.lock  one crew command in a task's worktree, or editing its PR, at a time (worktreeLock)

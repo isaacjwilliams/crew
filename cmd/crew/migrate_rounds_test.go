@@ -53,8 +53,7 @@ func recordedRound(t *testing.T, task Task, by, at string, round Round) {
 	}
 }
 
-// roundFacts is what each of the task's round records holds, and each
-// comment's case for crew review-eval.
+// roundFacts is what each of the task's round records holds.
 func roundFacts(t *testing.T, task Task) []string {
 	t.Helper()
 	records, err := task.readRecords()
