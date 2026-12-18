@@ -33,9 +33,10 @@ type recordedCase struct {
 	// hooks is the hooks setting every call starts with, as JSON: "" for
 	// none.
 	hooks string
-	// limit is how long each call may take before it's given up on: 0 for
-	// callLimit, or inputReplayLimit when stale replays it. Tests of stale
-	// shorten it.
+	// limit is how long each call may take before it's given up on, as its
+	// player counts time: 0 for callLimit. A stand-in is given up on only once
+	// it would wait forever, so in a replay's failure the limit only names the
+	// wait.
 	limit time.Duration
 }
 

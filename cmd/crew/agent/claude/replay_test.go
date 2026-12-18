@@ -2,7 +2,6 @@ package claude_test
 
 import (
 	"bytes"
-	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -11,8 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
@@ -22,17 +23,18 @@ import (
 // gives it: it takes whatever crew sends, for the recording to be compared
 // with afterwards. It writes the call's recorded output at once and, once crew
 // closes its stdin, exits with the recorded call's exit status. With the output
-// written before run returns, steer finds each of its steps' triggers already
+// written before start returns, steer finds each of its steps' triggers already
 // there. A refused call has exited already, as a refusal can beat the prompt.
-// Tests of recording also run it in claude's place. To replay a Contract
+// Tests of recording also play it in claude's place. To replay a Contract
 // check, which reads as it goes, use a checkReplay.
 type inputReplay struct {
 	output  string // the path of the recorded call's output
 	exit    int
 	refused bool
+	standIn
 }
 
-func (r inputReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
 	output, err := os.ReadFile(r.output)
 	if err != nil {
 		return nil, nil, err
@@ -43,12 +45,80 @@ func (r inputReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() er
 	if r.refused {
 		return inputReplayRefusedStdin{}, func() error { return claude.ExitStatus(r.exit) }, nil
 	}
-	stdin := inputReplayStdin{make(chan struct{})}
+	r.startWaiting()
+	stdin := inputReplayStdin{make(chan struct{}), &r.standIn}
 	return stdin, func() error {
 		<-stdin.closed
 		return exitOf(r.exit)
 	}, nil
 }
+
+// A standIn keeps the time of a stand-in for claude, which runs no process:
+// its time passes only while it waits on crew. It's busy until it has written
+// its output, then waits on crew (for good, if it never exits), and exits once
+// crew closes its input. A refused call never waits: it has exited already.
+// Steer looks at the output once the stand-in waits, and acts on it. A
+// stand-in that still waits after that would wait forever, as steer won't act
+// again: longer than any limit.
+type standIn struct {
+	mu    sync.Mutex
+	state standInState
+	// waited is closed once the stand-in waits. It's made when first needed,
+	// so that a standIn's zero value is busy.
+	waited chan struct{}
+}
+
+type standInState int
+
+const (
+	busy standInState = iota
+	waiting
+	exiting
+)
+
+// startWaiting says the stand-in has written all it will until crew closes its
+// input.
+func (s *standIn) startWaiting() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state = waiting
+	close(s.waits())
+}
+
+// stopWaiting says crew has closed the stand-in's input: it's exiting.
+func (s *standIn) stopWaiting() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state = exiting
+}
+
+// waits is the channel closed once the stand-in waits. s.mu must be held.
+func (s *standIn) waits() chan struct{} {
+	if s.waited == nil {
+		s.waited = make(chan struct{})
+	}
+	return s.waited
+}
+
+// look is once the stand-in waits: until then, it may still write. An exiting
+// stand-in has nothing more to show, so it's never: steer waits for the exit.
+func (s *standIn) look() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == exiting {
+		return nil
+	}
+	return s.waits()
+}
+
+func (s *standIn) overdue(time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state == waiting
+}
+
+// end ends nothing: a stand-in has no process to end.
+func (*standIn) end(proc.Group) error { return nil }
 
 // exitOf is what Wait gets from a claude that exited with code.
 func exitOf(code int) error {
@@ -60,10 +130,18 @@ func exitOf(code int) error {
 
 // inputReplayStdin is the stdin of an inputReplay's call: it takes what crew
 // writes, and tells when crew closes it.
-type inputReplayStdin struct{ closed chan struct{} }
+type inputReplayStdin struct {
+	closed  chan struct{}
+	standIn *standIn
+}
 
 func (inputReplayStdin) Write(b []byte) (int, error) { return len(b), nil }
-func (in inputReplayStdin) Close() error             { close(in.closed); return nil }
+
+func (in inputReplayStdin) Close() error {
+	in.standIn.stopWaiting()
+	close(in.closed)
+	return nil
+}
 
 // inputReplayRefusedStdin is the stdin of an inputReplay's refused call, which
 // has exited already: as a pipe whose reader has gone, it takes nothing, and
@@ -93,12 +171,9 @@ func (rc recordedCase) stale(t *testing.T) staleness {
 	case len(recorded) != len(rc.calls):
 		return wrongCount(len(recorded), "the case makes", len(rc.calls))
 	}
-	// An inputReplay runs no process: closing its input, as a cut does first, is
-	// all that ends it.
-	rc.limit = cmp.Or(rc.limit, inputReplayLimit)
-	now, err := rc.run(t.TempDir(), func(i int) claude.Runner {
-		return inputReplay{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}.run
-	}, func(proc.Group) error { return nil })
+	now, err := rc.run(t.TempDir(), func(i int) player {
+		return &inputReplay{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}
+	})
 	// now holds the calls crew started before the replay failed. A message it
 	// hadn't sent by then shows as not sent, beside why the replay failed.
 	why := firstDifference(recorded[:len(now)], now)
@@ -319,6 +394,32 @@ func quoted(items []string) string {
 }
 
 var plain = regexp.MustCompile(`^[\w./:=@%+,-]+$`)
+
+// A stand-in's time passes only while it waits on crew: steer looks at its
+// output once it waits, and only then is it overdue, whatever the limit. Once
+// its input closes, it has nothing more to show, and it's never overdue.
+func TestAStandInIsOverdueOnlyWhileItWaits(t *testing.T) {
+	var s standIn
+	looks := func() bool {
+		select {
+		case <-s.look():
+			return true
+		default:
+			return false
+		}
+	}
+	if looks() || s.overdue(0) {
+		t.Errorf("busy: steer looks %t, overdue %t; want neither", looks(), s.overdue(0))
+	}
+	s.startWaiting()
+	if !looks() || !s.overdue(time.Hour) {
+		t.Errorf("waiting: steer looks %t, overdue %t; want both", looks(), s.overdue(time.Hour))
+	}
+	s.stopWaiting()
+	if s.look() != nil || s.overdue(0) {
+		t.Errorf("exiting: look %v, overdue %t; want no look and not overdue", s.look(), s.overdue(0))
+	}
+}
 
 // What differs sets aside hides no other change to the command line: a change
 // to any argument, the session's and the scratch directory's included, is
