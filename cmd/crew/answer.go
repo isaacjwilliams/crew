@@ -4,8 +4,10 @@ package main
 // it to its agent, waits for the call to end and takes the answer.
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -48,11 +50,22 @@ func (c *Crew) agent(ctx context.Context, l limit) agent.Agent {
 // readEvery is how often lastReturn reads a call's output while the call runs.
 const readEvery = 100 * time.Millisecond
 
-// question is one thing crew asks an agent, in a call of its own. It says only
-// what's asked: how the call runs is answer's to choose.
+// question is one thing crew asks an agent, in a call of its own. It says what's
+// asked, where, and where the agent's diagnostics go: how the call runs is
+// answer's to choose.
 type question struct {
 	role   agent.Role // who answers it
 	prompt string
+	// checkout is the repo's directory the question is about, where the agent
+	// works: "" when it's about no code.
+	checkout string
+	// home is crew's home when the agent works in it too, reading crew's
+	// instructions and writing to the ledger: "" when it doesn't.
+	home string
+	// diagnostics gets each line said about the call rather than by its agent
+	// (claude's warnings, say, or why it couldn't run), as the call says it,
+	// whether or not it answers: nil drops them.
+	diagnostics io.Writer
 }
 
 // answer asks q in a call with limit l, and gives back the answer as answerOf
@@ -81,18 +94,22 @@ func answerOf(a agent.Agent, q question) (string, error) {
 		Output:  filepath.Join(dir, "output"),
 		Group: proc.Group{
 			Name: "crew-call-" + session,
-			// A question is about no code, so it's asked away from any repo,
-			// where no project's instructions reach it.
-			Dir: os.TempDir(),
-			// The call only works there: nothing else there is its to end.
+			// A question about no code is asked away from any repo, where no
+			// project's instructions reach it.
+			Dir: cmp.Or(q.checkout, os.TempDir()),
+			// The call only works there: nothing else there, the user's editor
+			// say, is its to end.
 			SharedDir: true,
 		},
+	}
+	if q.home != "" {
+		spec.Dirs = []string{q.home}
 	}
 	call, err := a.Start(spec)
 	if err != nil {
 		return "", err
 	}
-	last, crash, err := lastReturn(a, call, spec)
+	last, crash, err := lastReturn(a, call, spec, q.diagnostics)
 	if last == nil {
 		last = &agent.Return{Err: errors.New("the call exited before its turn ended")}
 	}
@@ -110,7 +127,8 @@ func answerOf(a agent.Agent, q question) (string, error) {
 // A call exits only once its input closes. lastReturn closes it once a turn has
 // ended and no background work runs, and at once when it can't read what the
 // call does. What the call wrote just before it exited is read after it has.
-func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec) (last *agent.Return, crash, err error) {
+// Each Diagnostic's line goes to diagnostics as it's read, unless that's nil.
+func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.Writer) (last *agent.Return, crash, err error) {
 	exited := make(chan error, 1)
 	go func() { exited <- call.Wait() }()
 	var offset int64
@@ -129,6 +147,10 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec) (last *agent.Re
 				background = len(e.Running) > 0
 			case agent.TurnEnded:
 				last = &e.Return
+			case agent.Diagnostic:
+				if diagnostics != nil {
+					fmt.Fprintln(diagnostics, e.Text)
+				}
 			}
 		}
 		done := last != nil && !background

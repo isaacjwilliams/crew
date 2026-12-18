@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -48,7 +50,81 @@ func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	if want := (proc.Group{Name: first.Group.Name, Dir: os.TempDir(), SharedDir: true}); first.Group != want {
 		t.Errorf("the call's group is %+v, want %+v", first.Group, want)
 	}
+	if first.Dirs != nil {
+		t.Errorf("the call may use %q too, want no directory but its own", first.Dirs)
+	}
 	nothingLeftIn(t, os.TempDir())
+}
+
+// A question about a checkout is asked there, and one whose agent works in
+// crew's home may use that too.
+func TestAnswerOfAsksInTheQuestionsCheckout(t *testing.T) {
+	a := &specsSeen{Fake: agenttest.New()}
+	checkout, home := t.TempDir(), t.TempDir()
+	if _, err := answerOf(a, question{prompt: "- Say exactly: hi", checkout: checkout, home: home}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.specs[0].Group.Dir; got != checkout {
+		t.Errorf("the call works in %q, want the checkout, %q", got, checkout)
+	}
+	if got := a.specs[0].Dirs; !slices.Equal(got, []string{home}) {
+		t.Errorf("the call may also use %q, want crew's home, %q", got, home)
+	}
+}
+
+// warning is an agent, the one call it starts, and the diagnostics of the
+// question put to it. The call warns at its start, and can't exit until the
+// diagnostics have the warning.
+type warning struct {
+	*agenttest.Fake
+	agent.Call
+	warned      bool
+	diagnostics bytes.Buffer
+	heard       chan struct{} // closed once the diagnostics have the warning
+}
+
+func (w *warning) Start(spec agent.Spec) (agent.Call, error) {
+	var err error
+	w.Call, err = w.Fake.Start(spec)
+	return w, err
+}
+
+func (w *warning) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+	events, next, err := w.Fake.Read(spec, offset)
+	if !w.warned {
+		w.warned = true
+		events = append([]agent.Event{agent.Diagnostic{Text: "Your sign-in ends soon."}}, events...)
+	}
+	return events, next, err
+}
+
+func (w *warning) Write(b []byte) (int, error) {
+	if w.diagnostics.Len() == 0 {
+		defer close(w.heard)
+	}
+	return w.diagnostics.Write(b)
+}
+
+func (w *warning) Wait() error {
+	select {
+	case <-w.heard:
+		return w.Call.Wait()
+	case <-time.After(10 * time.Second):
+		return errors.New("the diagnostics got no warning while the call ran")
+	}
+}
+
+// A question's diagnostics get what's said about the call while the call still
+// runs, and the answer leaves it out.
+func TestAnswerOfPassesDiagnosticsOnWhileTheCallRuns(t *testing.T) {
+	w := &warning{Fake: agenttest.New(), heard: make(chan struct{})}
+	got, err := answerOf(w, question{prompt: "- Say exactly: hi", diagnostics: w})
+	if got != "hi" || err != nil {
+		t.Errorf("answerOf = %q, %v; want the agent's answer", got, err)
+	}
+	if want := "Your sign-in ends soon.\n"; w.diagnostics.String() != want {
+		t.Errorf("the diagnostics got %q, want %q", &w.diagnostics, want)
+	}
 }
 
 // A call that gives no answer gives its reason instead.
@@ -135,7 +211,7 @@ func TestLastReturnWaitsForBackgroundWork(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { // the call's exit comes before the next poll
 				a := &scripted{reads: c.reads, closed: make(chan struct{})}
-				last, _, _ := lastReturn(a, a, agent.Spec{})
+				last, _, _ := lastReturn(a, a, agent.Spec{}, nil)
 				if a.closedAfter != c.closedAfter || !reflect.DeepEqual(last, &c.want.Return) {
 					t.Errorf("the input closed after %d reads and the call returned %+v, want %d and %+v", a.closedAfter, last, c.closedAfter, c.want)
 				}
