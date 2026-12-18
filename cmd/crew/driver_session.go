@@ -61,3 +61,31 @@ func sessionCalls(records []Record, session string) map[string]bool {
 	}
 	return calls
 }
+
+// spentAlone is what a call in session spent on its own, from totals, the
+// session's as the call ended. Those count the session's earlier calls that
+// exited of their own accord (agent.Usage), so what their records hold comes
+// off, model by model; a model the call spent nothing on is left out. Totals of
+// zero, as a crash's may be, say nothing: the call records no usage, and what
+// it spent falls to the session's next call.
+func spentAlone(records []Record, session string, totals agent.Usage) agent.Usage {
+	if totals.Total() == (agent.Spend{}) {
+		return agent.Usage{}
+	}
+	inSession := sessionCalls(records, session)
+	earlier := map[string]agent.Spend{}
+	for _, r := range records {
+		if e := r.CallEnded(); e != nil && inSession[e.Call] && e.Exited {
+			for model, s := range e.Usage.Models {
+				earlier[model] = earlier[model].Plus(s)
+			}
+		}
+	}
+	alone := agent.Usage{Models: map[string]agent.Spend{}, Context: totals.Context}
+	for model, s := range totals.Models {
+		if own := s.Minus(earlier[model]); own.Input+own.CacheWrite+own.CacheRead+own.Output > 0 {
+			alone.Models[model] = own
+		}
+	}
+	return alone
+}

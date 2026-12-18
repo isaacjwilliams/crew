@@ -5,6 +5,8 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -395,6 +397,103 @@ func hold(t *testing.T, a *agenttest.Fake, session string) {
 	if err := call.Wait(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Each call_ended record holds what its own call spent, per model, though the
+// agent reports its session's totals: those count an earlier call only once it
+// exited of its own accord, and totals of zero say nothing. The worker calls
+// here are refused, cut short, or ask, each in turn: each later one resumes the
+// session.
+func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
+	nothingLeftRunning(t)
+	prompt := len(testPrompt(worker.AddressingObserver{}.Name()))
+	own := func(result string) agent.Spend { return agenttest.Spent(prompt, len(result)) }
+	only := func(result string) map[string]agent.Spend { return map[string]agent.Spend{"opus": own(result)} }
+	for name, c := range map[string]struct {
+		outcomes []agenttest.Outcome
+		want     []map[string]agent.Spend // each call's, in turn
+	}{
+		"the second of three calls killed after it returned": {
+			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsThenDies(foundNone), agenttest.Returns(asks)},
+			[]map[string]agent.Spend{only(foundOne), only(foundNone), only(asks)},
+		},
+		"calls on two models, one of them used by only one call": {
+			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsAfterSubagent(agent.Light, "looked", foundNone), agenttest.Returns(asks)},
+			[]map[string]agent.Spend{only(foundOne), {"opus": own(foundNone), agent.Light: agenttest.Spent(0, len("looked"))}, only(asks)},
+		},
+		"a call whose totals came back all zero": {
+			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsWithNoUsage(foundNone), agenttest.Returns(asks)},
+			[]map[string]agent.Spend{only(foundOne), nil, {"opus": own(foundNone).Plus(own(asks))}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.AddressingObserver{}, "model: opus")
+			a := watched(t, c.outcomes...)
+			for range c.outcomes {
+				if f.driveWith(task, a) == nil { // the task waits on its question
+					break
+				}
+			}
+			if spent := spentByCall(t, task); !sameSpends(spent, c.want) {
+				t.Errorf("the calls' ends hold %+v, want %+v", spent, c.want)
+			}
+		})
+	}
+}
+
+// A fresh worker session counts none of the session it replaced: nothing of
+// that is taken off what its first call spent.
+func TestDriverTakesNothingOfAReplacedSessionOffItsSuccessor(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.AddressingObserver{}, "model: opus", "effort: high")
+	a := watched(t, agenttest.Returns(addressed), agenttest.Returns(asks), agenttest.Returns(asks))
+	if err := f.driveWith(task, a); err != nil { // to security-reviewing, a side call, and its question
+		t.Fatal(err)
+	}
+	if err := task.Set("effort", "low"); err != nil {
+		t.Fatal(err)
+	}
+	f.enter(t, task, worker.AddressingObserver{})
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if a.started[2].Resume || a.started[2].Session == a.started[0].Session {
+		t.Fatalf("the worker call after the effort changed resumed session %s, want a fresh one", a.started[2].Session)
+	}
+	prompt := func(step worker.Step) int { return len(testPrompt(step.Name())) }
+	want := []map[string]agent.Spend{
+		{"opus": agenttest.Spent(prompt(worker.AddressingObserver{}), len(addressed))},
+		{"opus": agenttest.Spent(prompt(worker.SecurityReviewing{}), len(asks))},
+		{"opus": agenttest.Spent(prompt(worker.AddressingObserver{}), len(asks))},
+	}
+	if spent := spentByCall(t, task); !sameSpends(spent, want) {
+		t.Errorf("the calls' ends hold %+v, want %+v", spent, want)
+	}
+}
+
+// spentByCall is what each of the task's call_ended records holds, in turn.
+func spentByCall(t *testing.T, task Task) []map[string]agent.Spend {
+	t.Helper()
+	var spent []map[string]agent.Spend
+	for _, r := range recordsAfter(t, task, 0) {
+		if e := r.CallEnded(); e != nil {
+			spent = append(spent, e.Usage.Models)
+		}
+	}
+	return spent
+}
+
+// sameSpends is whether got and want hold the same models, with the same
+// tokens and dollars to within a rounding error.
+func sameSpends(got, want []map[string]agent.Spend) bool {
+	return slices.EqualFunc(got, want, func(g, w map[string]agent.Spend) bool {
+		return maps.EqualFunc(g, w, func(g, w agent.Spend) bool {
+			dollars := math.Abs(g.Dollars-w.Dollars) < 1e-12
+			g.Dollars, w.Dollars = 0, 0
+			return g == w && dollars
+		})
+	})
 }
 
 // A move is made from the last of a call's returns, and the next call waits for
