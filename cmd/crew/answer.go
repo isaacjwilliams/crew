@@ -104,7 +104,8 @@ func answerOf(a agent.Agent, q question) (string, error) {
 
 // lastReturn follows the call spec started until it exits. last is what its
 // last turn returned, or nil if none ended: background work can start a turn
-// after one that returned. crash is why the call didn't exit of its own accord,
+// after one that returned. Totals of zero, as a crash's may be, say nothing, so
+// last keeps the usage of the turn before such a turn, if one ended. crash is why the call didn't exit of its own accord,
 // if it didn't. err is why crew can't read what the call did.
 //
 // A call exits only once its input closes. lastReturn closes it once a turn has
@@ -128,6 +129,9 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec) (last *agent.Re
 			case agent.Background:
 				background = len(e.Running) > 0
 			case agent.TurnEnded:
+				if last != nil && e.Return.Usage.Total() == (agent.Spend{}) {
+					e.Return.Usage = last.Usage
+				}
 				last = &e.Return
 			}
 		}
