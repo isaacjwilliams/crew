@@ -1,6 +1,7 @@
 package claude_test
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -289,15 +290,23 @@ func TestAReplayWrittenSlowlyEndsAsOneWrittenAtOnce(t *testing.T) {
 	}
 	rc := aCase(t)
 	rc.limit = 100 * time.Millisecond
-	replay := func(name string, beforeRest func()) []recording {
-		calls, err := rc.run(t.TempDir(), func(int) player { return &inputReplay{output: output, beforeRest: beforeRest} })
+	replay := func(name string, write func(io.Writer, []byte) error) []recording {
+		calls, err := rc.run(t.TempDir(), func(int) player { return &inputReplay{output: output, write: write} })
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		return calls
 	}
 	atOnce := replay("written at once", nil)
-	slowly := replay("written slowly", func() { time.Sleep(300 * time.Millisecond) })
+	slowly := replay("written slowly", func(out io.Writer, output []byte) error {
+		first := bytes.IndexByte(output, '\n') + 1
+		if _, err := out.Write(output[:first]); err != nil {
+			return err
+		}
+		time.Sleep(300 * time.Millisecond)
+		_, err := out.Write(output[first:])
+		return err
+	})
 	if d := firstDifference(atOnce, slowly); d != "" {
 		t.Error(d)
 	}

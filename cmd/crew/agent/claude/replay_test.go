@@ -22,20 +22,19 @@ import (
 
 // An inputReplay replays one call of a recordedCase, to see what input crew
 // gives it: it takes whatever crew sends, for the recording to be compared
-// with afterwards. It writes the call's recorded output: its first line, then,
-// once beforeRest returns, the rest. Then it waits for crew to close its stdin,
-// and exits with the recorded call's exit status. A refused call exits once it
-// has written its output, as a refusal can beat the prompt: it never waits on
-// crew. A test can hold the rest back with beforeRest, to see whether a result
-// hangs on when the output is written. Tests of recording also play it in
-// claude's place. To replay a Contract check, which reads as it goes, use a
-// checkReplay.
+// with afterwards. It writes the call's recorded output, then waits for crew to
+// close its stdin, and exits with the recorded call's exit status. A refused
+// call exits once it has written its output, as a refusal can beat the prompt:
+// it never waits on crew. A test can write the output itself, with write, to
+// see whether a result hangs on when the output is written. Tests of recording
+// also play it in claude's place. To replay a Contract check, which reads as it
+// goes, use a checkReplay.
 type inputReplay struct {
 	output  string // the path of the recorded call's output
 	exit    int
 	refused bool
-	// beforeRest, if set, runs once the first line is written.
-	beforeRest func()
+	// write, if set, writes the output in its place.
+	write func(out io.Writer, output []byte) error
 	standIn
 }
 
@@ -56,17 +55,14 @@ func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func()
 		in := inputReplayStdin{make(chan struct{}), &r.standIn}
 		stdin, exit = in, func() error { <-in.closed; return exitOf(r.exit) }
 	}
+	write := r.write
+	if write == nil {
+		write = func(out io.Writer, output []byte) error { _, err := out.Write(output); return err }
+	}
 	written := make(chan error, 1)
 	go func() {
 		defer out.Close()
-		first := bytes.IndexByte(output, '\n') + 1
-		_, err := out.Write(output[:first])
-		if err == nil {
-			if r.beforeRest != nil {
-				r.beforeRest()
-			}
-			_, err = out.Write(output[first:])
-		}
+		err := write(out, output)
 		if !r.refused {
 			r.startWaiting()
 		}
@@ -454,7 +450,7 @@ func TestAStandInIsOverdueOnlyWhileItWaits(t *testing.T) {
 }
 
 // An inputReplay waits on crew only once its whole output is written, so steer,
-// looking then, sees all of it however late the rest comes.
+// looking then, sees all of it however late it comes.
 func TestAnInputReplayWaitsOnceItsWholeOutputIsWritten(t *testing.T) {
 	dir := t.TempDir()
 	recorded := filepath.Join(dir, "recorded")
@@ -470,19 +466,20 @@ func TestAnInputReplayWaitsOnceItsWholeOutputIsWritten(t *testing.T) {
 	defer output.Close()
 	cmd := exec.Command("claude")
 	cmd.Stdout = output
-	held, release := make(chan struct{}), make(chan struct{})
-	r := &inputReplay{output: recorded, beforeRest: func() { close(held); <-release }}
+	r := &inputReplay{output: recorded}
+	r.write = func(out io.Writer, output []byte) error {
+		select {
+		case <-r.look():
+			t.Error("it waits on crew before its output is written")
+		default:
+		}
+		_, err := out.Write(output)
+		return err
+	}
 	stdin, wait, err := r.start(cmd, proc.Group{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-held
-	select {
-	case <-r.look():
-		t.Error("it waits on crew with the rest of its output held back")
-	default:
-	}
-	close(release)
 	<-r.look()
 	if got, err := os.ReadFile(output.Name()); err != nil || string(got) != written {
 		t.Errorf("once it waits, the output holds %q (%v), want %q", got, err, written)
