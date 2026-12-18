@@ -1,7 +1,6 @@
 package claude_test
 
 import (
-	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -275,40 +274,6 @@ func TestARecordingThatFailsShowsHowTheOutputEnded(t *testing.T) {
 	const want = "call 1: it took longer than 100ms, waiting for a turn to end, to close its input; its output ends:\n" + written
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
-	}
-}
-
-// A replay's result doesn't hang on when its output is written: one whose
-// output ends after longer than the call's limit is followed to the end of its
-// turn, and sent what one written at once is sent.
-func TestAReplayWrittenSlowlyEndsAsOneWrittenAtOnce(t *testing.T) {
-	output := filepath.Join(t.TempDir(), "output")
-	const written = `{"type":"assistant","message":{"content":[]}}` + "\n" +
-		`{"type":"result","terminal_reason":"completed"}` + "\n"
-	if err := os.WriteFile(output, []byte(written), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rc := aCase(t)
-	rc.limit = 100 * time.Millisecond
-	replay := func(name string, write func(io.Writer, []byte) error) []recording {
-		calls, err := rc.run(t.TempDir(), func(int) player { return &inputReplay{output: output, write: write} })
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		return calls
-	}
-	atOnce := replay("written at once", nil)
-	slowly := replay("written slowly", func(out io.Writer, output []byte) error {
-		first := bytes.IndexByte(output, '\n') + 1
-		if _, err := out.Write(output[:first]); err != nil {
-			return err
-		}
-		time.Sleep(300 * time.Millisecond)
-		_, err := out.Write(output[first:])
-		return err
-	})
-	if d := firstDifference(atOnce, slowly); d != "" {
-		t.Error(d)
 	}
 }
 

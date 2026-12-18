@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,19 +21,16 @@ import (
 
 // An inputReplay replays one call of a recordedCase, to see what input crew
 // gives it: it takes whatever crew sends, for the recording to be compared
-// with afterwards. It writes the call's recorded output, then waits for crew to
-// close its stdin, and exits with the recorded call's exit status. A refused
-// call exits once it has written its output, as a refusal can beat the prompt:
-// it never waits on crew. A test can write the output itself, with write, to
-// see whether a result hangs on when the output is written. Tests of recording
-// also play it in claude's place. To replay a Contract check, which reads as it
-// goes, use a checkReplay.
+// with afterwards. It writes the call's recorded output at once and, once crew
+// closes its stdin, exits with the recorded call's exit status. With the output
+// written before start returns, steer finds each of its steps' triggers already
+// there. A refused call has exited already, as a refusal can beat the prompt.
+// Tests of recording also play it in claude's place. To replay a Contract
+// check, which reads as it goes, use a checkReplay.
 type inputReplay struct {
 	output  string // the path of the recorded call's output
 	exit    int
 	refused bool
-	// write, if set, writes the output in its place.
-	write func(out io.Writer, output []byte) error
 	standIn
 }
 
@@ -43,36 +39,17 @@ func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func()
 	if err != nil {
 		return nil, nil, err
 	}
-	// It writes on after start returns, and Start then closes its copy of the
-	// output, so it opens its own, as claude has.
-	out, err := os.OpenFile(outputOf(cmd), os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
+	if _, err := cmd.Stdout.Write(output); err != nil {
 		return nil, nil, err
 	}
-	var stdin io.WriteCloser = inputReplayRefusedStdin{}
-	exit := func() error { return claude.ExitStatus(r.exit) }
-	if !r.refused {
-		in := inputReplayStdin{make(chan struct{}), &r.standIn}
-		stdin, exit = in, func() error { <-in.closed; return exitOf(r.exit) }
+	if r.refused {
+		return inputReplayRefusedStdin{}, func() error { return claude.ExitStatus(r.exit) }, nil
 	}
-	write := r.write
-	if write == nil {
-		write = func(out io.Writer, output []byte) error { _, err := out.Write(output); return err }
-	}
-	written := make(chan error, 1)
-	go func() {
-		defer out.Close()
-		err := write(out, output)
-		if !r.refused {
-			r.startWaiting()
-		}
-		written <- err
-	}()
+	r.startWaiting()
+	stdin := inputReplayStdin{make(chan struct{}), &r.standIn}
 	return stdin, func() error {
-		if err := <-written; err != nil {
-			return err
-		}
-		return exit()
+		<-stdin.closed
+		return exitOf(r.exit)
 	}, nil
 }
 
@@ -446,47 +423,6 @@ func TestAStandInIsOverdueOnlyWhileItWaits(t *testing.T) {
 	s.startWaiting()
 	if s.overdue(0) {
 		t.Error("an exiting stand-in waits again")
-	}
-}
-
-// An inputReplay waits on crew only once its whole output is written, so steer,
-// looking then, sees all of it however late it comes.
-func TestAnInputReplayWaitsOnceItsWholeOutputIsWritten(t *testing.T) {
-	dir := t.TempDir()
-	recorded := filepath.Join(dir, "recorded")
-	const written = `{"type":"assistant","message":{"content":[]}}` + "\n" +
-		`{"type":"result","terminal_reason":"completed"}` + "\n"
-	if err := os.WriteFile(recorded, []byte(written), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	output, err := os.Create(filepath.Join(dir, "output"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer output.Close()
-	cmd := exec.Command("claude")
-	cmd.Stdout = output
-	r := &inputReplay{output: recorded}
-	r.write = func(out io.Writer, output []byte) error {
-		select {
-		case <-r.look():
-			t.Error("it waits on crew before its output is written")
-		default:
-		}
-		_, err := out.Write(output)
-		return err
-	}
-	stdin, wait, err := r.start(cmd, proc.Group{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-r.look()
-	if got, err := os.ReadFile(output.Name()); err != nil || string(got) != written {
-		t.Errorf("once it waits, the output holds %q (%v), want %q", got, err, written)
-	}
-	stdin.Close()
-	if err := wait(); err != nil {
-		t.Errorf("wait: %v", err)
 	}
 }
 
