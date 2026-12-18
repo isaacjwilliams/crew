@@ -359,6 +359,25 @@ func TestASubagentOnAnotherModelSpendsUnderIt(t *testing.T) {
 	}
 }
 
+// The fake's sessions go cold as Claude Code's do: idle past an hour, with a
+// context of 100,000 tokens or more.
+func TestASessionIsColdIdlePastAnHourWithABigContext(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		idle   time.Duration
+		tokens int
+		want   bool
+	}{
+		{"just past the hour, at 100k", time.Hour + time.Second, 100_000, true},
+		{"an hour to the second, with a big context", time.Hour, 150_000, false},
+		{"idle for hours, just under 100k", 9 * time.Hour, 99_999, false},
+	} {
+		if got := agenttest.New().Cold(c.idle, c.tokens); got != c.want {
+			t.Errorf("%s: Cold = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // A session's totals count an earlier call only once it has exited of its own
 // accord, as agent.Usage has it: a call that died after its turn ended is left
 // out, and one whose turn reported totals of zero is counted.
