@@ -572,12 +572,8 @@ func TestClaudeCodeCantResumeASessionItCantFind(t *testing.T) {
 	}}})[0]
 	// crew reads ErrCannotResume from these words: the Contract's A13.
 	why := "No conversation found with session ID: " + r.Session
-	output, err := os.ReadFile(r.output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stderr, _, _ := strings.Cut(string(output), "\n"); stderr != why {
-		t.Errorf("stderr says %q, want %q", stderr, why)
+	if events := r.events(t); len(events) != 2 || events[0] != (agent.Diagnostic{Text: why}) {
+		t.Errorf("got %+v, want %q as a diagnostic, then the turn's end", events, why)
 	}
 	lines := r.lines(t)
 	if l := lines[len(lines)-1]; l.Type != "result" || !slices.Equal(l.Errors, []string{why}) {
@@ -620,7 +616,7 @@ func TestANewSessionUnderAnIDInUseEndsNoTurn(t *testing.T) {
 	}, {
 		refused: true, prompt: task + `Return the reply "ready".`,
 	}}})[1]
-	assertRefusedWithNoTurn(t, refused, "Error: Session ID "+refused.Session+" is already in use.\n")
+	assertRefusedWithNoTurn(t, refused, "Error: Session ID "+refused.Session+" is already in use.")
 }
 
 // Claude Code refuses a resume whose schema names draft 2020-12 on stderr
@@ -632,18 +628,19 @@ func TestAResumeRefusedForItsSchemaEndsNoTurn(t *testing.T) {
 		resume: true, refused: true, prompt: task + `Return the reply "resumed".`,
 		schema: `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"reply":{"type":"string"}},"required":["reply"],"additionalProperties":false}`,
 	}}})[1]
-	assertRefusedWithNoTurn(t, refused, `Error: --json-schema is not a valid JSON Schema: no schema with key or ref "https://json-schema.org/draft/2020-12/schema"`+"\n")
+	assertRefusedWithNoTurn(t, refused, `Error: --json-schema is not a valid JSON Schema: no schema with key or ref "https://json-schema.org/draft/2020-12/schema"`)
 }
 
 // assertRefusedWithNoTurn checks that r's output is only why Claude Code
-// refused it, that Read makes nothing of it, and that claude exited 1.
+// refused it, a line, that Read gives that line as its one event, a
+// diagnostic, and that claude exited 1.
 func assertRefusedWithNoTurn(t *testing.T, r recording, why string) {
 	t.Helper()
-	if output, _ := os.ReadFile(r.output); string(output) != why {
-		t.Errorf("the output is %q, want only %q", output, why)
+	if output, _ := os.ReadFile(r.output); string(output) != why+"\n" {
+		t.Errorf("the output is %q, want only %q", output, why+"\n")
 	}
-	if events := r.events(t); len(events) != 0 {
-		t.Errorf("got %+v, want no event", events)
+	if events, want := r.events(t), []agent.Event{agent.Diagnostic{Text: why}}; !slices.Equal(events, want) {
+		t.Errorf("got %+v, want %+v", events, want)
 	}
 	if r.Exit != 1 {
 		t.Errorf("claude exited %d, not 1", r.Exit)

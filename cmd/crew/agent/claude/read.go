@@ -38,6 +38,8 @@ func (l Line) events(spec agent.Spec) []agent.Event {
 			running = append(running, t.Description)
 		}
 		return []agent.Event{agent.Background{Running: running}}
+	case l.Type == "": // none of Claude Code's JSON: see Line.Diagnostic
+		return []agent.Event{agent.Diagnostic{Text: l.Diagnostic}}
 	case l.EndsTurn():
 		return []agent.Event{agent.TurnEnded{Return: l.returned(spec)}}
 	}

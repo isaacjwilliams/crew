@@ -9,6 +9,10 @@ import (
 
 // A Line is one line of a call's output, decoded as far as crew reads it.
 type Line struct {
+	// Diagnostic is the line as written when it's none of Claude Code's JSON:
+	// what claude, or what starts it, wrote to stderr. It has no Type then.
+	Diagnostic string `json:"-"`
+
 	Type      string `json:"type"`
 	Subtype   string `json:"subtype"`
 	SessionID string `json:"session_id"`
@@ -89,8 +93,8 @@ type modelUsage struct {
 
 // ReadLines decodes the whole lines of output from offset on, and returns the
 // offset after the last of them: a line still being written waits for the
-// next read. A line that isn't JSON, which Claude Code writes to stderr,
-// decodes to a Line with no Type.
+// next read. Every line of Claude Code's JSON has a type: a line without one
+// is a Diagnostic.
 func ReadLines(output string, offset int64) ([]Line, int64, error) {
 	f, err := os.Open(output)
 	if err != nil {
@@ -111,7 +115,10 @@ func ReadLines(output string, offset int64) ([]Line, int64, error) {
 			return lines, offset, nil
 		}
 		var l Line
-		json.Unmarshal(b[:end], &l) // stderr's lines aren't JSON: they stay a Line with no Type
+		json.Unmarshal(b[:end], &l)
+		if l.Type == "" {
+			l = Line{Diagnostic: string(b[:end])}
+		}
 		lines = append(lines, l)
 		b, offset = b[end+1:], offset+int64(end)+1
 	}
