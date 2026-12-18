@@ -13,31 +13,35 @@ import (
 )
 
 // call runs the call of step, which the task entered at the record at, and
-// makes the move its return leads to, as read decodes it. Every call starts a
-// fresh session, and has no deadline: a step runs for as long as its work does.
+// makes the move its return leads to, as read decodes it. The call runs in the
+// session sessionFor chooses, and has no deadline: a step runs for as long as
+// its work does.
 //
 // A call that makes no move has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
 // leaves running, a refused return's included, is left alone.
 func (d driver) call(at Record, step worker.Caller, read reading) error {
 	asks := step.Call()
+	records, err := d.task.Records()
+	if err != nil {
+		return fail("%v", err)
+	}
 	called := &Called{
 		Step:        at.ID,
 		Role:        asks.Role,
-		Session:     agent.NewUUID(),
-		Fresh:       true,
 		Worker:      asks.Session == worker.WorkerSession,
 		Model:       cmp.Or(asks.Model, d.task.Model()),
 		Effort:      d.task.Effort(),
 		Fingerprint: d.agent.Fingerprint(asks.Role),
 		Host:        d.Host,
 	}
+	called.Session, called.Fresh = d.sessionFor(records, *called)
 	runs := d.path("runs", d.task.Project(), d.task.ID())
 	if err := os.MkdirAll(runs, 0o755); err != nil {
 		return err
 	}
 	var id string
-	err := d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+	err = d.write("call for "+step.Name(), func(add func(Payload) Record) error {
 		id = add(called).ID
 		return nil
 	})
@@ -51,6 +55,7 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 		Session: called.Session,
 		Prompt:  d.prompt(step),
 		Schema:  asks.Schema,
+		Resume:  !called.Fresh,
 		Model:   called.Model,
 		Effort:  called.Effort,
 		Dirs:    []string{d.Home},
