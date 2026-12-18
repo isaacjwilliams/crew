@@ -517,30 +517,6 @@ func TestDriverSaysWhenItCantPutAFileBack(t *testing.T) {
 	}
 }
 
-// Someone may edit the task file without the ledger lock, after the driver
-// wrote to it. When the commit fails, the driver keeps their edit, and says it
-// left the file as it is.
-func TestDriverKeepsAnEditMadeAfterItWrote(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Observing{})
-	a := watched(t, agenttest.Returns(asks)) // a question's move writes the task file too
-	var records []byte
-	a.during = func() {
-		records, _ = os.ReadFile(task.RecordsPath())
-		gitHook(t, f.Home, "pre-commit", "echo '- a note meanwhile' >>'"+task.Path+"'; echo 'no commits today' >&2; exit 1")
-	}
-	err := f.driveWith(task, a)
-	if want := "\ncrew left " + task.Path + " as it is: someone changed it after crew wrote it"; err == nil || !strings.HasSuffix(err.Error(), want) {
-		t.Errorf("the driver says %v, want it to end %s", err, want)
-	}
-	if now, _ := os.ReadFile(task.Path); !strings.HasSuffix(string(now), "\n- a note meanwhile\n") {
-		t.Error("the note made while the driver committed is gone")
-	}
-	if now, _ := os.ReadFile(task.RecordsPath()); string(now) != string(records) {
-		t.Errorf("the records are\n%s\nwant them put back as\n%s", now, records)
-	}
-}
-
 // A move that writes only the records leaves the task file to whoever edits
 // it, when the move fails.
 func TestDriverLeavesAFileItDidntWrite(t *testing.T) {
@@ -559,15 +535,17 @@ func TestDriverLeavesAFileItDidntWrite(t *testing.T) {
 	}
 }
 
-// Someone may edit the task file the moment after the driver wrote to it. When
-// the move fails, the driver keeps their edit, and says it left the file as it
-// is.
-func TestDriverKeepsAnEditMadeJustAfterItWrote(t *testing.T) {
+// Someone may edit the task file without the ledger lock, the moment after the
+// driver wrote to it. When the move fails, the driver keeps their edit, says it
+// left the file as it is, and puts back the records.
+func TestDriverKeepsAnEditMadeAfterItWrote(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks)) // a question's move writes the task file, then the records
+	var records []byte
 	a.during = func() {
-		failWrite(t, task.RecordsPath(), 1)
+		records, _ = os.ReadFile(task.RecordsPath())
+		uncommittable["git refuses the commit"].breaks(t, f)
 		afterWrite(t, task.Path, func() { addNote(t, task) })
 	}
 	err := f.driveWith(task, a)
@@ -576,6 +554,9 @@ func TestDriverKeepsAnEditMadeJustAfterItWrote(t *testing.T) {
 	}
 	if now, _ := os.ReadFile(task.Path); !strings.HasSuffix(string(now), " — a note meanwhile\n") {
 		t.Error("the note made just after the driver wrote is gone")
+	}
+	if now, _ := os.ReadFile(task.RecordsPath()); string(now) != string(records) {
+		t.Errorf("the records are\n%s\nwant them put back as\n%s", now, records)
 	}
 }
 
