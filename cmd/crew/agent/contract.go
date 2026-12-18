@@ -54,6 +54,7 @@ var Contract = []Check{
 	check("A13", "a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else", checkCannotResume),
 	check("A14", "a call with no schema returns its answer as its message, with no result and no error", checkNoSchema),
 	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
+	check("A16", "a call works in its group's directory", checkDirectory),
 }
 
 // Contract: agent/A1
@@ -499,6 +500,29 @@ func checkDiagnostic(ctx context.Context, newAgent func() Agent, dir string) err
 	saysWhy := func(e Event) bool { d, ok := e.(Diagnostic); return ok && d.Text != "" }
 	if !slices.ContainsFunc(r.events, saysWhy) {
 		return fmt.Errorf("a new session under an ID in use gave no diagnostic of why: %s", describe(r.events))
+	}
+	return nil
+}
+
+// Contract: agent/A16
+//
+// The command names both itself and the file it writes by paths relative to
+// where it runs, so the file is in dir only if the call runs it there. The check
+// looks for the file rather than asking the agent where it is.
+func checkDirectory(ctx context.Context, newAgent func() Agent, dir string) error {
+	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 0 worked.pid"), answers("ok"))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	if _, err := r.turn(ctx); err != nil {
+		return err
+	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dir, "worked.pid")); err != nil {
+		return fmt.Errorf("the call's command didn't run in its group's directory: %w", err)
 	}
 	return nil
 }

@@ -32,7 +32,7 @@ import (
 // or a process that the agent's own command makes, and a replay runs no
 // command. They're left to a live run by crew doctor, still to be built, so no
 // test shows yet that Claude Code passes them.
-var liveOnly = []string{"A6", "A8", "A9"}
+var liveOnly = []string{"A6", "A8", "A9", "A16"}
 
 // replayedChecks are the checks a replay can show, by their obligations.
 func replayedChecks() []string {

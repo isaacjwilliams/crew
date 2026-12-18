@@ -21,6 +21,7 @@ Each obligation has a check that runs against any implementation, in a scratch d
 - **A13** A call that resumes a session the agent can't resume ends its only turn saying the session can't be resumed, and does nothing else.
 - **A14** In a call with no schema, a turn that ends of its own accord ends with no error and no result, and returns the agent's answer as text.
 - **A15** A call's events also hold what's said about the call besides its agent's own output, each as a diagnostic: a warning beside its answer, say, or why the agent, or what starts it, couldn't run. A new session under an ID already in use is one: the agent refuses it once its call has started, and the call's events say why.
+- **A16** A call works in its group's directory: what it runs, runs there.
 
 The code these obligations speak for is listed below.
 

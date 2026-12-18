@@ -225,6 +225,12 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 			})}),
 			"Start still starts": func() agent.Agent { return &startRefuser{Fake: agenttest.New(), started: map[string]bool{}} },
 		},
+		"a call works in its group's directory": {
+			"its directory": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Group.Dir = t.TempDir()
+				return spec
+			}}),
+		},
 	}
 }
 
