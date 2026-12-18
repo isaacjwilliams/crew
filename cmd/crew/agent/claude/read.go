@@ -18,8 +18,8 @@ func (a *Agent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error
 	lines, next, err := ReadLines(spec.Output, offset)
 	var events []agent.Event
 	// limit is what the last rate_limit_event before the line being read
-	// said. Until a line from offset on says it, it's known only once a failed
-	// turn's end has looked for it before offset.
+	// said. Only a failed turn's end needs it, so the lines before offset are
+	// read for it only then, and only when no line since offset has said it.
 	var limit rateLimit
 	known := false
 	for _, l := range lines {
@@ -27,10 +27,11 @@ func (a *Agent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error
 		case l.Type == "rate_limit_event":
 			limit, known = l.RateLimitInfo, true
 		case l.EndsTurn() && l.IsError && !known:
-			if limit, err = lastRateLimit(spec.Output, offset); err != nil {
+			before, err := lastRateLimit(spec.Output, offset)
+			if err != nil {
 				return nil, offset, err
 			}
-			known = true
+			limit, known = before, true
 		}
 		events = append(events, l.events(spec, limit)...)
 	}
@@ -157,7 +158,7 @@ func (l Line) returned(spec agent.Spec, limit rateLimit) agent.Return {
 		// The turn failed while the account's requests were refused. Its
 		// result says so too, with a 429, but so does a short server
 		// throttle that isn't the account's limit.
-		r.Err = agent.UsageLimit{Until: limit.lifts()}
+		r.Err = agent.UsageLimit{Until: limit.until()}
 	default:
 		r.Err = agent.Failed{Why: l.why()}
 	}
@@ -183,9 +184,9 @@ func (l Line) why() string {
 	return fmt.Sprintf("the turn ended %s (%s)", l.Subtype, l.TerminalReason)
 }
 
-// lifts is when the limit lifts: zero when the line doesn't say, as a
+// until is when the limit lifts: zero when the line doesn't say, as a
 // rejection for want of usage credits doesn't.
-func (r rateLimit) lifts() time.Time {
+func (r rateLimit) until() time.Time {
 	if r.ResetsAt == 0 {
 		return time.Time{}
 	}

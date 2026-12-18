@@ -79,7 +79,7 @@ func TestWhatStartsClaudeSaysComesBackAsADiagnostic(t *testing.T) {
 // its rate-limit line, or its first line when it has none, and the second made
 // by an Agent that didn't make the first, as another reader of a running call
 // would. Both give the same events, and the turn's end returns want.
-func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimit(t *testing.T) {
+func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimitWhereverAReadStarts(t *testing.T) {
 	const (
 		// The account's own line on 2026-12-14, at a warning: quoted in
 		// 423-usage-limit-output-spike's report.
