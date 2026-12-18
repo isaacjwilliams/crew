@@ -51,8 +51,8 @@ var Contract = []Check{
 	check("A10", "reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
 	check("A11", "a call's events can be read before its turn ends", checkBeforeTurnEnds),
 	check("A12", "a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
-	check("A13", "a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else", checkCannotResume),
-	check("A14", "a call with no schema returns its answer as its message, with no result and no error", checkNoSchema),
+	check("A13", "a resume the agent can't make ends its only turn saying the session can't be resumed, and does nothing else", checkCannotResume),
+	check("A14", "a call with no schema returns its answer as text, with no result and no error", checkNoSchema),
 	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
 	check("A16", "a call works in its group's directory", checkDirectory),
 }
@@ -508,7 +508,8 @@ func checkDiagnostic(ctx context.Context, newAgent func() Agent, dir string) err
 //
 // The command names both itself and the file it writes by paths relative to
 // where it runs, so the file is in dir only if the call runs it there. The check
-// looks for the file rather than asking the agent where it is.
+// looks for the file rather than asking the agent where it is. hold waits no time
+// here: it is only what writes the file.
 func checkDirectory(ctx context.Context, newAgent func() Agent, dir string) error {
 	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 0 worked.pid"), answers("ok"))
 	if err != nil {
