@@ -106,8 +106,10 @@ func (d driver) write(msg string, change func(*ledgerChange) error) error {
 	}
 	if err == nil {
 		msg = "drive " + d.task.ID() + ": " + msg
+		head := d.head()
 		err = d.commitLedger(msg)
-		if err != nil && d.committed() {
+		if err != nil && d.head() != head {
+			// git made the commit, then failed: a post-commit hook ran too long, say.
 			d.warn("git failed after it committed %q: %v", msg, err)
 			return nil
 		}
@@ -170,11 +172,12 @@ func (d driver) putBack(wrote []fileWrite) error {
 	return errors.Join(errs...)
 }
 
-// committed reports whether git committed the change before it failed, when a
-// post-commit hook ran too long, say: the home's HEAD holds the task's records
-// as they are. Only a command holding the ledger lock writes them.
-func (d driver) committed() bool {
-	return gitOK(d.Home, "diff", "--quiet", "HEAD", "--", d.task.RecordsPath())
+// head is the commit the home's HEAD names, or "" before the first. crew's
+// commands commit there only under the ledger lock, which write holds, so a
+// HEAD that moved during write's commit is that commit.
+func (d driver) head() string {
+	head, _ := git(d.Home, "rev-parse", "-q", "--verify", "HEAD")
+	return head
 }
 
 // putBackFile writes w's file back as it was before. It leaves a file that no

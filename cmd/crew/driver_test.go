@@ -619,6 +619,30 @@ func TestDriverCarriesOnWhenGitFailsAfterItCommits(t *testing.T) {
 	}
 }
 
+// A commit git refused isn't taken as made, even when git doesn't track the
+// task's records, so its work tree and HEAD agree that there are none.
+func TestDriverPutsBackRecordsGitDoesntTrack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(asks))
+	var before string
+	a.during = func() {
+		for _, args := range [][]string{{"rm", "-q", "--cached", "--", task.RecordsPath()}, {"commit", "-qm", "untrack the records"}} {
+			if out, err := gitCombined(f.Home, args...); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+		}
+		before = ledgerFiles(t, task)
+		uncommittable["git refuses the commit"].breaks(t, f)
+	}
+	if err := f.driveWith(task, a); err == nil {
+		t.Error("the driver made the move git refused to commit")
+	}
+	if now := ledgerFiles(t, task); now != before {
+		t.Errorf("the task's files are\n%s\nwant them as they were\n%s", now, before)
+	}
+}
+
 func TestOneDriverRunsATask(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
