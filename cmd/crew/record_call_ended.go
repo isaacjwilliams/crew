@@ -10,8 +10,8 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
-// CallEnded, a call_ended record, says how a call ended and what it cost. It's
-// written with the move the call's return makes, in the same commit.
+// CallEnded, a call_ended record, says how a call ended and what it cost. When
+// the call's return makes a move, both are written in the same commit.
 type CallEnded struct {
 	Call    string      `json:"call"` // the called record
 	Outcome CallOutcome `json:"outcome"`

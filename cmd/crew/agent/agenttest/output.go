@@ -19,6 +19,7 @@ type line struct {
 	ToolDone   *agent.ToolDone   `json:"tool_done,omitempty"`
 	Taken      *agent.Taken      `json:"taken,omitempty"`
 	Background *agent.Background `json:"background,omitempty"`
+	Diagnostic *agent.Diagnostic `json:"diagnostic,omitempty"`
 	TurnEnded  *turnEnded        `json:"turn_ended,omitempty"`
 }
 
@@ -50,6 +51,8 @@ func encode(e agent.Event) line {
 		return line{Taken: &e}
 	case agent.Background:
 		return line{Background: &e}
+	case agent.Diagnostic:
+		return line{Diagnostic: &e}
 	case agent.TurnEnded:
 		r := e.Return
 		return line{TurnEnded: &turnEnded{Result: r.Result, Session: r.Session, Turns: r.Turns, Usage: r.Usage, Error: encodeErr(r.Err), Message: r.Message}}
@@ -86,6 +89,8 @@ func decode(l line) (agent.Event, error) {
 		return *l.Taken, nil
 	case l.Background != nil:
 		return *l.Background, nil
+	case l.Diagnostic != nil:
+		return *l.Diagnostic, nil
 	case l.TurnEnded != nil:
 		t := l.TurnEnded
 		err, decodeErr := t.Error.decode()

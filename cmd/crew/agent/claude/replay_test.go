@@ -2,6 +2,7 @@ package claude_test
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -16,18 +17,21 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// replayer stands in for claude: it writes a recorded call's output at once
-// and, once crew closes its stdin, exits with the recorded call's exit status.
-// With the output written before run returns, steer finds each of its steps'
-// triggers already there. A refused call has exited already, as a refusal
-// can beat the prompt.
-type replayer struct {
+// An inputReplay replays one call of a recordedCase, to see what input crew
+// gives it: it takes whatever crew sends, for the recording to be compared
+// with afterwards. It writes the call's recorded output at once and, once crew
+// closes its stdin, exits with the recorded call's exit status. With the output
+// written before run returns, steer finds each of its steps' triggers already
+// there. A refused call has exited already, as a refusal can beat the prompt.
+// Tests of recording also run it in claude's place. To replay a Contract
+// check, which reads as it goes, use a checkReplay.
+type inputReplay struct {
 	output  string // the path of the recorded call's output
 	exit    int
 	refused bool
 }
 
-func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+func (r inputReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
 	output, err := os.ReadFile(r.output)
 	if err != nil {
 		return nil, nil, err
@@ -36,9 +40,9 @@ func (r replayer) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 		return nil, nil, err
 	}
 	if r.refused {
-		return exited{}, func() error { return claude.ExitStatus(r.exit) }, nil
+		return inputReplayRefusedStdin{}, func() error { return claude.ExitStatus(r.exit) }, nil
 	}
-	stdin := closer{make(chan struct{})}
+	stdin := inputReplayStdin{make(chan struct{})}
 	return stdin, func() error {
 		<-stdin.closed
 		return exitOf(r.exit)
@@ -53,43 +57,75 @@ func exitOf(code int) error {
 	return nil
 }
 
-// closer is a replayer's stdin: it takes what crew writes, and tells when crew
-// closes it.
-type closer struct{ closed chan struct{} }
+// inputReplayStdin is the stdin of an inputReplay's call: it takes what crew
+// writes, and tells when crew closes it.
+type inputReplayStdin struct{ closed chan struct{} }
 
-func (closer) Write(b []byte) (int, error) { return len(b), nil }
-func (c closer) Close() error              { close(c.closed); return nil }
+func (inputReplayStdin) Write(b []byte) (int, error) { return len(b), nil }
+func (in inputReplayStdin) Close() error             { close(in.closed); return nil }
 
-// exited is the stdin of a claude that has exited already: as a pipe whose
-// reader has gone, it takes nothing, and closes.
-type exited struct{}
+// inputReplayRefusedStdin is the stdin of an inputReplay's refused call, which
+// has exited already: as a pipe whose reader has gone, it takes nothing, and
+// closes.
+type inputReplayRefusedStdin struct{}
 
-func (exited) Write([]byte) (int, error) { return 0, syscall.EPIPE }
-func (exited) Close() error              { return nil }
+func (inputReplayRefusedStdin) Write([]byte) (int, error) { return 0, syscall.EPIPE }
+func (inputReplayRefusedStdin) Close() error              { return nil }
+
+// A staleness says why a recording isn't current. Its zero value says it is.
+type staleness struct {
+	why string
+	// inDoubt says an out-of-date recording is only one possible cause of why:
+	// crew may have misread the output, which recording again wouldn't mend.
+	inDoubt bool
+}
 
 // stale says why rc's recording isn't current: it's missing, or what crew
 // sends one of rc's calls today isn't what the recording holds. It replays rc's
 // calls as record runs them, with the recorded outputs in claude's place, to
-// see what crew sends. It's "" when the recording is current.
-func (rc recordedCase) stale(t *testing.T) string {
-	recorded, err := readRecordings(rc.dir)
+// see what crew sends. A replay crew can't follow to its end, with nothing sent
+// that the recording doesn't hold, leaves that in doubt.
+func (rc recordedCase) stale(t *testing.T) staleness {
+	recorded, unjudged := recordingToJudge(rc.dir)
+	switch {
+	case unjudged.why != "":
+		return unjudged
+	case len(recorded) != len(rc.calls):
+		return wrongCount(len(recorded), "the case makes", len(rc.calls))
+	}
+	// An inputReplay runs no process: closing its input, as a cut does first, is
+	// all that ends it.
+	rc.limit = cmp.Or(rc.limit, inputReplayLimit)
+	now, err := rc.run(t.TempDir(), func(i int) claude.Runner {
+		return inputReplay{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}.run
+	}, func(proc.Group) error { return nil })
+	if err == nil {
+		return staleness{why: outOfDate(recorded, now)}
+	}
+	// now holds the calls crew started before the replay failed.
+	if why := outOfDateSoFar(recorded[:len(now)], now); why != "" {
+		return staleness{why: fmt.Sprintf("%s\nReplaying it failed: %v", why, err)}
+	}
+	return staleness{why: fmt.Sprintf("failed to replay: %v", err), inDoubt: true}
+}
+
+// recordingToJudge is the recording in dir, for a case of either kind to judge
+// whether it's current. When there's none to judge, it says why.
+func recordingToJudge(dir string) ([]recording, staleness) {
+	recorded, err := readRecordings(dir)
 	switch {
 	case err != nil:
-		return fmt.Sprintf("can't be read: %v", err)
+		return nil, staleness{why: fmt.Sprintf("can't be read: %v", err)}
 	case len(recorded) == 0:
-		return "has no recording"
-	case len(recorded) != len(rc.calls):
-		return fmt.Sprintf("is out of date: it holds %d calls, and the case makes %d", len(recorded), len(rc.calls))
+		return nil, staleness{why: "has no recording"}
 	}
-	// A replayer runs no process: closing its input, as a cut does first, is
-	// all that ends it.
-	now, err := rc.run(t.TempDir(), func(i int) claude.Runner {
-		return replayer{output: recorded[i].output, exit: recorded[i].Exit, refused: rc.calls[i].refused}.run
-	}, func(proc.Group) error { return nil })
-	if err != nil {
-		return fmt.Sprintf("is out of date: replaying it, %v", err)
-	}
-	return outOfDate(recorded, now)
+	return recorded, staleness{}
+}
+
+// wrongCount says that a recording holds another number of calls than a case of
+// either kind has: has says how the case came by its number.
+func wrongCount(held int, has string, calls int) staleness {
+	return staleness{why: fmt.Sprintf("is out of date: it holds %d calls, and %s %d", held, has, calls)}
 }
 
 // outOfDate says how what crew sent a call this run (now) differs from what
@@ -102,6 +138,24 @@ func outOfDate(recorded, now []recording) string {
 		}
 	}
 	return ""
+}
+
+// asFarAs is recorded, with each call's stdin cut to as many lines as crew sent
+// that call this run (now).
+func asFarAs(recorded, now []recording) []recording {
+	cut := slices.Clone(recorded)
+	for i := range cut {
+		lines := bytes.SplitAfter(cut[i].stdin, []byte("\n"))
+		sent := bytes.Count(now[i].stdin, []byte("\n"))
+		cut[i].stdin = bytes.Join(lines[:min(sent, len(lines))], nil)
+	}
+	return cut
+}
+
+// outOfDateSoFar is outOfDate for calls crew may not have finished sending: it
+// takes no line crew hasn't sent yet as a difference.
+func outOfDateSoFar(recorded, now []recording) string {
+	return outOfDate(asFarAs(recorded, now), now)
 }
 
 // ids are what differs on every run in a stdin line: a message's uuid and an

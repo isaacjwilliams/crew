@@ -3,7 +3,6 @@ package claude_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -44,11 +43,11 @@ func replayedChecks() []string {
 	return replayed
 }
 
-// contractLimit is how long a check may take while it's recorded, and
-// replayLimit while it's replayed.
+// checkRecordLimit is how long a check may take while it's recorded, and
+// checkReplayLimit while it's replayed.
 const (
-	contractLimit = 6 * time.Minute
-	replayLimit   = 30 * time.Second
+	checkRecordLimit = 6 * time.Minute
+	checkReplayLimit = 30 * time.Second
 )
 
 // A contractCase is one of the Contract's checks, and its recording in dir.
@@ -71,7 +70,7 @@ func contractCaseFor(t *testing.T, o string) contractCase {
 	}
 	for _, check := range agent.Contract {
 		if check.Obligation == o {
-			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags, limit: replayLimit}
+			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags, limit: checkReplayLimit}
 		}
 	}
 	t.Fatalf("the Contract has no check %s", o)
@@ -85,31 +84,27 @@ func (cc contractCase) agent(run claude.Runner) *claude.Agent {
 	return claude.New(claude.Config{Run: withFlags(run, cc.flags), Light: "haiku"})
 }
 
-// record runs the check with run in claude's place, in a scratch directory,
-// and writes each call it started to cc.dir (writeRecording). It writes
-// nothing unless the check passes.
+// record runs the check, with run in claude's place, and writes each call it
+// started to cc.dir. It writes nothing unless the check passes.
 func (cc contractCase) record(run claude.Runner) error {
-	scratch, err := os.MkdirTemp("", "crew-contract-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(scratch)
-	var calls []*capture
-	capturing := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-		c := &capture{run: run}
-		calls = append(calls, c)
-		return c.start(cmd, g)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), contractLimit)
-	defer cancel()
-	if err := cc.check.Run(ctx, func() agent.Agent { return cc.agent(capturing) }, scratch); err != nil {
-		return fmt.Errorf("the check failed: %w", err)
-	}
-	var rs []recording
-	for _, c := range calls {
-		rs = append(rs, c.recording(sessionOf(c.args), scratch))
-	}
-	return writeRecording(cc.dir, rs)
+	return recordIn(cc.dir, func(scratch string) ([]recording, error) {
+		var calls []*capture
+		capturing := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+			c := &capture{run: run}
+			calls = append(calls, c)
+			return c.start(cmd, g)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), checkRecordLimit)
+		defer cancel()
+		if err := cc.check.Run(ctx, func() agent.Agent { return cc.agent(capturing) }, scratch); err != nil {
+			return nil, fmt.Errorf("the check failed: %w", err)
+		}
+		var rs []recording
+		for _, c := range calls {
+			rs = append(rs, c.recording(sessionOf(c.args), scratch))
+		}
+		return rs, nil
+	})
 }
 
 // keeps runs cc's check on its recording, which remake lets it record again
@@ -126,100 +121,106 @@ func (cc contractCase) keeps(t *testing.T, remake bool) error {
 	return nil
 }
 
-// stale says why cc's recording isn't current: it's missing, or crew sends
-// one of the check's calls other input than the recording holds, or starts a
-// call it doesn't hold. A check that passes has sent all the recording holds.
-// One that fails on what it read stopped early, so what it sent is held
-// against as much of the recording: its failure on what crew still sends is a
-// promise broken, which recording again wouldn't mend. One that ran out of
-// time is held against all the input of the calls it started. Where it sent
-// less, the replay was keeping output back for a message crew no longer sends
-// by then, and the check may have waited on that output. A reason gives the
-// check's failure with it, since a promise broken can end the same way.
-func (cc contractCase) stale(t *testing.T) string {
-	recorded, err := readRecordings(cc.dir)
-	switch {
-	case err != nil:
-		return fmt.Sprintf("can't be read: %v", err)
-	case len(recorded) == 0:
-		return "has no recording"
+// stale says why cc's recording isn't current: it's missing, or crew sends one
+// of the check's calls other input than the recording holds, or the check
+// starts another number of calls. It replays the check to see what crew sends.
+func (cc contractCase) stale(t *testing.T) staleness {
+	recorded, unjudged := recordingToJudge(cc.dir)
+	if unjudged.why != "" {
+		return unjudged
 	}
 	rp := cc.replay(t, recorded)
 	now := rp.sent() // never longer than recorded: run refuses a call the recording lacks
 	held := recorded[:len(now)]
-	if rp.err != nil && !errors.Is(rp.err, context.DeadlineExceeded) {
-		held = asFarAs(held, now)
+	timedOut := errors.Is(rp.err, context.DeadlineExceeded)
+	// A check that ran out of time short of a message, with nothing else amiss,
+	// was waiting for output the replay kept back until crew sent it. crew may
+	// no longer send it, or may have misread what it waits for before sending
+	// it.
+	if timedOut && rp.starts <= len(recorded) && outOfDateSoFar(held, now) == "" {
+		if short := shortfall(held, now); short != "" {
+			return staleness{why: fmt.Sprintf("failed its check: %v\n%s", rp.err, short), inDoubt: true}
+		}
 	}
-	if why := outOfDate(held, now); why != "" {
+	// A check that passed or ran out of time is held against all the input of
+	// the calls it started. One that failed on what it read stopped early, so
+	// it's held only to what it sent: its failure on that is a promise broken,
+	// which recording again wouldn't mend.
+	why := outOfDate(held, now)
+	if rp.err != nil && !timedOut {
+		why = outOfDateSoFar(held, now)
+	}
+	if why != "" {
 		if rp.err != nil {
 			why += fmt.Sprintf("\nThe check failed on it: %v", rp.err)
 		}
-		return why
+		return staleness{why: why}
 	}
 	// Only a check that failed may start fewer calls than the recording holds.
 	// One that ran out of time has read all the output of those it started.
 	if rp.starts > len(recorded) || rp.err == nil && rp.starts < len(recorded) {
-		return fmt.Sprintf("is out of date: it holds %d calls, and the check started %d", len(recorded), rp.starts)
+		return wrongCount(len(recorded), "the check started", rp.starts)
+	}
+	return staleness{}
+}
+
+// shortfall names the first call crew sent fewer lines of stdin than its
+// recording holds.
+func shortfall(recorded, now []recording) string {
+	for i := range recorded {
+		held, sent := bytes.Count(recorded[i].stdin, []byte("\n")), bytes.Count(now[i].stdin, []byte("\n"))
+		if sent < held {
+			return fmt.Sprintf("crew sent call %d only %d of the %d lines of stdin its recording holds", i+1, sent, held)
+		}
 	}
 	return ""
 }
 
-// asFarAs is recorded, with each call's stdin cut to as many lines as crew sent
-// that call this run (now).
-func asFarAs(recorded, now []recording) []recording {
-	cut := slices.Clone(recorded)
-	for i := range cut {
-		lines := bytes.SplitAfter(cut[i].stdin, []byte("\n"))
-		sent := bytes.Count(now[i].stdin, []byte("\n"))
-		cut[i].stdin = bytes.Join(lines[:min(sent, len(lines))], nil)
-	}
-	return cut
-}
-
 // replay runs the check with recorded in claude's place, in a directory of
 // t's.
-func (cc contractCase) replay(t *testing.T, recorded []recording) *replay {
+func (cc contractCase) replay(t *testing.T, recorded []recording) *checkReplay {
 	t.Helper()
-	rp := &replay{recorded: recorded, reads: map[string][]read{}}
+	rp := &checkReplay{recorded: recorded, reads: map[string][]checkReplayRead{}}
 	rp.changed = sync.NewCond(&rp.mu)
 	ctx, cancel := context.WithTimeout(context.Background(), cc.limit)
 	defer cancel()
-	rp.err = cc.check.Run(ctx, func() agent.Agent { return reader{cc.agent(rp.run), rp} }, t.TempDir())
+	rp.err = cc.check.Run(ctx, func() agent.Agent { return checkReplayAgent{cc.agent(rp.run), rp} }, t.TempDir())
 	return rp
 }
 
-// A replay is one of the Contract's checks, run with recorded calls in
-// claude's place. Where a replayer writes a call's whole output at once, a
-// replay hands it over as a live call would: half a line at a time, each half
-// only once the check has read the half before it. So the check reads it over
-// many reads, some of them ending mid-line. A line that names a message crew
-// sent waits until crew sends it, and names it by this run's id. Once the
-// call's input closes, the rest of its output goes in at once.
-type replay struct {
+// A checkReplay replays the calls of one of the Contract's checks, for the
+// check to pass or fail on as it would live. Where an inputReplay writes a
+// call's whole output at once, this hands it over as a live call would: half a
+// line at a time, each half only once the check has read the half before it. So
+// the check reads it over many reads, some of them ending mid-line. A line that
+// names a message crew sent waits until crew sends it, and names it by this
+// run's id. Once the call's input closes, the rest of its output goes in at
+// once.
+type checkReplay struct {
 	recorded []recording
 	err      error // the check's
 
 	mu      sync.Mutex
-	changed *sync.Cond        // told of each read, and of each change to a call's input
-	starts  int               // the calls the check has started, any the recording doesn't hold included
-	calls   []*replayedCall   // those the recording holds
-	reads   map[string][]read // the check's reads of each output file, in order
+	changed *sync.Cond                   // told of each read, and of each change to a call's input
+	starts  int                          // the calls the check has started, any the recording doesn't hold included
+	calls   []*checkReplayCall           // those the recording holds
+	reads   map[string][]checkReplayRead // the check's reads of each output file, in order
 }
 
-// A read is one the check made of a call's output file.
-type read struct {
+// A checkReplayRead is a read the check made of a call's output file.
+type checkReplayRead struct {
 	from, next int64 // where it started, and where the next one starts
 	size       int64 // the file's size as it began: past next, when the file ended mid-line
 }
 
 // hasRead says whether the check has read output up to size. Ask it with the
 // replay locked.
-func (rp *replay) hasRead(output string, size int64) bool {
-	return slices.ContainsFunc(rp.reads[output], func(r read) bool { return r.size >= size })
+func (rp *checkReplay) hasRead(output string, size int64) bool {
+	return slices.ContainsFunc(rp.reads[output], func(r checkReplayRead) bool { return r.size >= size })
 }
 
-// A replayedCall is one call of a replay.
-type replayedCall struct {
+// A checkReplayCall is one call of a checkReplay.
+type checkReplayCall struct {
 	recorded recording
 	sent     sent   // what crew sent it this run
 	output   string // its output file, this run
@@ -232,7 +233,7 @@ type replayedCall struct {
 }
 
 // update changes the replay with f, and wakes whatever awaits the change.
-func (rp *replay) update(f func()) {
+func (rp *checkReplay) update(f func()) {
 	rp.mu.Lock()
 	defer rp.mu.Unlock()
 	f()
@@ -240,7 +241,7 @@ func (rp *replay) update(f func()) {
 }
 
 // await waits until done holds, which it asks with the replay locked.
-func (rp *replay) await(done func() bool) {
+func (rp *checkReplay) await(done func() bool) {
 	rp.mu.Lock()
 	defer rp.mu.Unlock()
 	for !done() {
@@ -250,7 +251,7 @@ func (rp *replay) await(done func() bool) {
 
 // run starts the check's next call, in place of claude: it delivers the
 // recorded call's output, and exits as it did once its input has closed.
-func (rp *replay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
 	var i int
 	rp.update(func() { i, rp.starts = rp.starts, rp.starts+1 })
 	if i >= len(rp.recorded) {
@@ -268,7 +269,7 @@ func (rp *replay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 	}
 	args := proc.Unwrap(cmd.Args)
 	session := sessionOf(args)
-	c := &replayedCall{
+	c := &checkReplayCall{
 		recorded: recorded,
 		sent:     sent{call: call{Session: session, Scratch: cmd.Dir, Args: args}},
 		output:   out.Name(),
@@ -280,7 +281,7 @@ func (rp *replay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 		defer out.Close()
 		delivered <- rp.deliver(c, out, output)
 	}()
-	return input{rp, c}, func() error {
+	return checkReplayStdin{rp, c}, func() error {
 		if err := <-delivered; err != nil {
 			return err
 		}
@@ -290,7 +291,7 @@ func (rp *replay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error
 
 // deliver writes output, the recorded call's, into out, as replay says, and
 // returns once the call's input has closed.
-func (rp *replay) deliver(c *replayedCall, out *os.File, output []byte) error {
+func (rp *checkReplay) deliver(c *checkReplayCall, out *os.File, output []byte) error {
 	var written int64
 	for _, line := range bytes.SplitAfter(output, []byte("\n")) {
 		// A closed input ends each wait: the check is done with the call.
@@ -311,7 +312,7 @@ func (rp *replay) deliver(c *replayedCall, out *os.File, output []byte) error {
 
 // asThisRun is line, one of the recorded call's output, with this run's
 // values in place of the recorded ones (swaps).
-func (rp *replay) asThisRun(c *replayedCall, line []byte) []byte {
+func (rp *checkReplay) asThisRun(c *checkReplayCall, line []byte) []byte {
 	rp.mu.Lock()
 	defer rp.mu.Unlock()
 	for was, is := range c.swaps {
@@ -323,7 +324,7 @@ func (rp *replay) asThisRun(c *replayedCall, line []byte) []byte {
 // needs is how many of the recorded call's stdin lines crew must have sent
 // before line, one of its output's, can go out: those up to the last whose id
 // line names.
-func (c *replayedCall) needs(line []byte) int {
+func (c *checkReplayCall) needs(line []byte) int {
 	needs := 0
 	for k, sent := range bytes.SplitAfter(c.recorded.stdin, []byte("\n")) {
 		if id := idOf(sent); id != nil && bytes.Contains(line, id) {
@@ -337,7 +338,7 @@ func (c *replayedCall) needs(line []byte) int {
 // recording holds, in their order, or the recording is out of date. So the id
 // of each whole line that has come in stands in, from then on, for that of the
 // recorded line in its place.
-func (c *replayedCall) take(b []byte) {
+func (c *checkReplayCall) take(b []byte) {
 	c.sent.stdin = append(c.sent.stdin, b...)
 	sent := bytes.SplitAfter(c.sent.stdin, []byte("\n"))
 	recorded := bytes.SplitAfter(c.recorded.stdin, []byte("\n"))
@@ -352,7 +353,7 @@ func (c *replayedCall) take(b []byte) {
 }
 
 // sent is what crew sent each call this run, in the order it started them.
-func (rp *replay) sent() []recording {
+func (rp *checkReplay) sent() []recording {
 	rp.mu.Lock()
 	defer rp.mu.Unlock()
 	var now []recording
@@ -362,39 +363,62 @@ func (rp *replay) sent() []recording {
 	return now
 }
 
-// input is a replayed call's stdin.
-type input struct {
-	rp *replay
-	c  *replayedCall
+// checkReplayStdin is the stdin of a checkReplay's call: it keeps what crew
+// writes, and tells the replay of it.
+type checkReplayStdin struct {
+	rp *checkReplay
+	c  *checkReplayCall
 }
 
-func (in input) Write(b []byte) (int, error) {
+func (in checkReplayStdin) Write(b []byte) (int, error) {
 	in.rp.update(func() { in.c.take(b) })
 	return len(b), nil
 }
 
-func (in input) Close() error {
+func (in checkReplayStdin) Close() error {
 	in.rp.update(func() { in.c.closed = true })
 	return nil
 }
 
-// reader is a replayed check's agent: Claude Code's, which tells the replay
-// of each read.
-type reader struct {
+// checkReplayAgent is the agent of a checkReplay's check: Claude Code's, which
+// tells the replay of each read.
+type checkReplayAgent struct {
 	*claude.Agent
-	rp *replay
+	rp *checkReplay
 }
 
-func (a reader) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+func (a checkReplayAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
 	info, err := os.Stat(spec.Output)
 	if err != nil {
 		return nil, offset, err
 	}
 	events, next, err := a.Agent.Read(spec, offset)
 	a.rp.update(func() {
-		a.rp.reads[spec.Output] = append(a.rp.reads[spec.Output], read{from: offset, next: next, size: info.Size()})
+		a.rp.reads[spec.Output] = append(a.rp.reads[spec.Output], checkReplayRead{from: offset, next: next, size: info.Size()})
 	})
 	return events, next, err
+}
+
+// Recording a check writes what it sent each of its calls, so the new
+// recording is current. A check that fails writes nothing: here A2, whose one
+// call's claude exits non-zero.
+func TestRecordingAContractCheckWritesWhatItSent(t *testing.T) {
+	cc := contractCaseFor(t, "A2")
+	recorded := cc.dir
+	cc.dir = filepath.Join(t.TempDir(), "c")
+	err := cc.record(inputReplay{output: recorded + "/1.output", exit: 1}.run)
+	if err == nil || !strings.HasPrefix(err.Error(), "the check failed: ") {
+		t.Errorf("got %v, want the check to fail", err)
+	}
+	if _, err := os.Stat(cc.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s was written: %v", cc.dir, err)
+	}
+	if err := cc.record(inputReplay{output: recorded + "/1.output"}.run); err != nil {
+		t.Fatal(err)
+	}
+	if why := cc.stale(t).why; why != "" {
+		t.Errorf("the recording %s", why)
+	}
 }
 
 // Claude Code's implementation keeps each promise of the Contract that a
@@ -452,7 +476,7 @@ func TestAContractRecordingIsOutOfDateWhenCrewSendsOtherInput(t *testing.T) {
 			cc := contractCaseFor(t, o)
 			cc.flags = append(cc.flags, "--debug")
 			want := "is out of date: crew sends call 1 a different command line"
-			if why := cc.stale(t); !strings.HasPrefix(why, want) {
+			if why := cc.stale(t).why; !strings.HasPrefix(why, want) {
 				t.Errorf("got %q, want %q", why, want)
 			}
 		})
@@ -467,7 +491,7 @@ func TestAContractRecordingThatCantBeReadSaysWhy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cc.dir, "1.json"), []byte("not JSON"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if why := cc.stale(t); !strings.HasPrefix(why, "can't be read: "+cc.dir) {
+	if why := cc.stale(t).why; !strings.HasPrefix(why, "can't be read: "+cc.dir) {
 		t.Errorf("got %q, want it to say the recording can't be read, and why", why)
 	}
 }
@@ -492,7 +516,7 @@ func TestAContractRecordingIsOutOfDateWhenItsCheckStartsAnotherCall(t *testing.T
 		t.Fatal(err)
 	}
 	want := "is out of date: it holds 1 calls, and the check started 2"
-	if why := cc.stale(t); why != want {
+	if why := cc.stale(t).why; why != want {
 		t.Errorf("got %q, want %q", why, want)
 	}
 }
@@ -511,26 +535,33 @@ func TestAContractRecordingIsOutOfDateWhenItsCheckStartsOneCallFewer(t *testing.
 		}
 	}
 	want := "is out of date: it holds 3 calls, and the check started 2"
-	if why := cc.stale(t); why != want {
+	if why := cc.stale(t).why; why != want {
 		t.Errorf("got %q, want %q", why, want)
 	}
 }
 
-// A recording is out of date when it holds a message crew no longer sends, and
-// its check waits in vain for the output that follows the message. Its reason
-// gives the check's failure too.
-func TestAContractRecordingIsOutOfDateWhenCrewHoldsBackAMessage(t *testing.T) {
+// A check that runs out of time short of a message its recording holds leaves
+// two causes open: crew no longer sends the message, or crew misread the line
+// it waits for before sending it. A crew that also sends other input than the
+// recording holds is out of date for certain.
+func TestAContractCheckShortOfAMessageLeavesItsCauseInDoubt(t *testing.T) {
 	cc := contractCaseFor(t, "A5")
 	cc.limit = time.Second
 	run := cc.check.Run
 	cc.check.Run = func(ctx context.Context, newAgent func() agent.Agent, dir string) error {
 		return run(ctx, func() agent.Agent { return silent{newAgent()} }, dir)
 	}
-	why := cc.stale(t)
-	for _, want := range []string{"is out of date: crew sends call 1 a different stdin", "\nThe check failed on it: waited in vain"} {
-		if !strings.Contains(why, want) {
-			t.Errorf("got %q, want it to say %q", why, want)
-		}
+	got := cc.stale(t)
+	const starts, ends = "failed its check: waited in vain: context deadline exceeded", "\ncrew sent call 1 only 1 of the 2 lines of stdin its recording holds"
+	if !got.inDoubt || !strings.HasPrefix(got.why, starts) || !strings.HasSuffix(got.why, ends) {
+		t.Errorf("got %+v, want it in doubt, from %q to %q", got, starts, ends)
+	}
+
+	cc.flags = append(cc.flags, "--debug")
+	got = cc.stale(t)
+	const certain = "is out of date: crew sends call 1 a different command line"
+	if got.inDoubt || !strings.HasPrefix(got.why, certain) || !strings.Contains(got.why, "\nThe check failed on it: waited in vain") {
+		t.Errorf("got %+v, want %q with the check's failure, and no doubt", got, certain)
 	}
 }
 
@@ -579,6 +610,7 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		{"A7", 1, lastTurnEnd, replace(`"finished"`, `"started"`), `not the answer "finished"`},
 		{"A13", 1, lastTurnEnd, replace(`No conversation found`, `No session found`), "not ErrCannotResume"},
 		{"A14", 1, lastTurnEnd, replace(`"result":"otter"`, `"result":"badger"`), `the message "badger"`},
+		{"A15", 2, diagnostics, drop, "gave no diagnostic of why"},
 		{"A1", 1, every("result", "success"), replace(`"answer":"\w+"`, `"answer":"no"`), `not the answer "ok"`},
 		{"A3", 1, lastTurnEnd, replace(`"answer":"ok"`, `"answer":"no"`), `not the answer "ok"`},
 	} {
@@ -618,6 +650,17 @@ func every(typ, subtype string) pick {
 	}
 }
 
+// diagnostics picks each line that isn't Claude Code's JSON.
+func diagnostics(lines []claude.Line) []int {
+	var picked []int
+	for k, l := range lines {
+		if l.Type == "" {
+			picked = append(picked, k)
+		}
+	}
+	return picked
+}
+
 // replace changes what pattern matches in a line to with.
 func replace(pattern, with string) func([]byte) []byte {
 	re := regexp.MustCompile(pattern)
@@ -636,9 +679,9 @@ func alter(t *testing.T, output string, pick pick, change func([]byte) []byte) {
 		t.Fatal(err)
 	}
 	raw := bytes.SplitAfter(b, []byte("\n"))
-	lines := make([]claude.Line, len(raw))
-	for k := range raw {
-		json.Unmarshal(raw[k], &lines[k]) // stderr reads as no line of any type
+	lines, _, err := claude.ReadLines(output, 0) // lines[k] is raw[k]: only raw has what follows the last newline
+	if err != nil {
+		t.Fatal(err)
 	}
 	picked := pick(lines)
 	if len(picked) == 0 {

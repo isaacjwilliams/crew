@@ -3,6 +3,7 @@ package claude
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -45,5 +46,21 @@ func TestATurnThatRanNothingForAnotherReasonFails(t *testing.T) {
 	ended, ok := events[0].(agent.TurnEnded)
 	if failed := (agent.Failed{}); !ok || !errors.As(ended.Return.Err, &failed) || failed.Why != "Session is locked" {
 		t.Errorf("got %+v, want it failed, with why", events[0])
+	}
+}
+
+// What starts claude writes to the call's output too, and Read passes its
+// words on as a diagnostic: here systemd-run's, which couldn't make the call's
+// scope, so claude never ran.
+func TestWhatStartsClaudeSaysComesBackAsADiagnostic(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "output")
+	why := "Failed to connect to user scope bus via local transport: No such file or directory"
+	write(t, output, why+"\n")
+	events, _, err := New(Config{}).Read(agent.Spec{Output: output}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []agent.Event{agent.Diagnostic{Text: why}}; !slices.Equal(events, want) {
+		t.Errorf("got %+v, want %+v", events, want)
 	}
 }

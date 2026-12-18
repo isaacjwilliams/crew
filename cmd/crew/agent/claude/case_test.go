@@ -33,6 +33,10 @@ type recordedCase struct {
 	// hooks is the hooks setting every call starts with, as JSON: "" for
 	// none.
 	hooks string
+	// limit is how long each call may take before it's given up on: 0 for
+	// callLimit, or inputReplayLimit when stale replays it. Tests of stale
+	// shorten it.
+	limit time.Duration
 }
 
 // A callCase is one of a case's calls. Once its steps are all taken, its

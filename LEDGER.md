@@ -36,6 +36,7 @@ The coordination state for the crew: the `lead`, `implementer` workers, `casual-
   reports/               free-form notes the lead keeps
   host                   the machine that runs the crew; `crew host up` claims it
   logs/                  gardener, misses and review eval runs, Worktrunk hook output and background pushes (not committed)
+  runs/                  what each call the driver makes writes, a file a call, by project and task (not committed); no command starts the driver yet
 ```
 
 `<project>` is `<owner>-<repo>` from the `origin` remote.

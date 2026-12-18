@@ -92,43 +92,49 @@ func answerOf(a agent.Agent, q question) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	last, err := lastReturn(a, call, spec)
-	if err := errors.Join(last.Err, err); err != nil {
+	last, crash, err := lastReturn(a, call, spec)
+	if last == nil {
+		last = &agent.Return{Err: errors.New("the call exited before its turn ended")}
+	}
+	if err := errors.Join(last.Err, err, crash); err != nil {
 		return "", err
 	}
 	return last.Message, nil
 }
 
-// lastReturn follows the call spec started until it exits, and gives back what
-// its last turn returned, and the call's own error. It closes the call's input
-// once a turn has ended, which is when an agent with no more to do exits. What
-// the call wrote just before it exited is read after it has.
-func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec) (agent.Return, error) {
+// lastReturn follows the call spec started until it exits. last is what its
+// last turn returned, or nil if none ended: background work can start a turn
+// after one that returned. crash is why the call didn't exit of its own accord,
+// if it didn't. err is why crew can't read what the call did.
+//
+// A call exits only once its input closes. lastReturn closes it once a turn has
+// ended and no background work runs, and at once when it can't read what the
+// call does. What the call wrote just before it exited is read after it has.
+func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec) (last *agent.Return, crash, err error) {
 	exited := make(chan error, 1)
 	go func() { exited <- call.Wait() }()
-	last := agent.Return{Err: errors.New("the call exited before its turn ended")}
 	var offset int64
-	for {
-		var waitErr error
-		running := true
+	background := false
+	for running := true; running; {
 		select {
-		case waitErr = <-exited:
+		case crash = <-exited:
 			running = false
 		case <-time.After(readEvery):
 		}
-		events, next, readErr := a.Read(spec, offset)
-		offset = next
+		var events []agent.Event
+		events, offset, err = a.Read(spec, offset)
 		for _, e := range events {
-			if ended, ok := e.(agent.TurnEnded); ok {
-				last = ended.Return
-				call.CloseInput()
+			switch e := e.(type) {
+			case agent.Background:
+				background = len(e.Running) > 0
+			case agent.TurnEnded:
+				last = &e.Return
 			}
 		}
-		if !running {
-			return last, errors.Join(readErr, waitErr)
-		}
-		if readErr != nil {
-			call.CloseInput() // no turn's end can be read, so nothing else would
+		done := last != nil && !background
+		if done || err != nil {
+			call.CloseInput()
 		}
 	}
+	return last, crash, err
 }
