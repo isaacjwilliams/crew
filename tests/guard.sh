@@ -354,8 +354,8 @@ check "misses.md writes at most three proposals, source misses, citing every com
 check "misses.md marks a taste-file or rubric proposal as the user's to make, as lead.md and LEDGER.md expect" \
   "grep -qF 'Target: <file>. A change for you to make, not a task in this project.' $MS && grep -qF 'Target: <file>. A change for you to make, not a task in this project.' $REPO_DIR/LEDGER.md && grep -qF 'Proposal section starts \`Target: <file>.\`' $A/lead.md"
 GD=$REPO_DIR/cmd/crew/cmd_gardener.go
-check "crew gardener launches its agents from one call site, which takes the agent's name" \
-  "[[ \$(grep -c '\"--agent\"' $GD) == 1 ]] && grep -q '\"--agent\", agent,' $GD"
+check "crew gardener asks its agents from one call site, which takes the agent's role" \
+  "[[ \$(grep -c 'c.answer(' $GD) == 1 ]] && grep -q 'question{role: role,' $GD"
 check "the gardener's unit, its plist and crew help name the misses agent too" \
   "grep -q '^Description=.*misses agent' $REPO_DIR/systemd/crew-gardener.service && grep -q 'misses agent' $REPO_DIR/launchd/crew-gardener.plist && grep -A3 'usage: *\`crew gardener \[' $REPO_DIR/cmd/crew/cmd_gardener.go | grep -q 'misses agent'"
 check "lead.md names the misses agent among the proposals' writers" "grep -q 'the misses agent (\`misses\`' $A/lead.md"
