@@ -54,11 +54,12 @@ func (r *inputReplay) start(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func()
 }
 
 // A standIn keeps the time of a stand-in for claude, which runs no process:
-// its time passes only while it waits on crew. It's busy while it writes, it
-// waits once it has written all it will until crew closes its input (or for
-// good), and it exits once crew closes its input. Steer looks at the output
-// once the stand-in waits, and acts on it. A stand-in that still waits after
-// that would wait forever, as steer won't act again: longer than any limit.
+// its time passes only while it waits on crew. It's busy until it has written
+// its output, then waits on crew (for good, if it never exits), and exits once
+// crew closes its input. A refused call never waits: it has exited already.
+// Steer looks at the output once the stand-in waits, and acts on it. A
+// stand-in that still waits after that would wait forever, as steer won't act
+// again: longer than any limit.
 type standIn struct {
 	mu    sync.Mutex
 	state standInState
@@ -76,14 +77,12 @@ const (
 )
 
 // startWaiting says the stand-in has written all it will until crew closes its
-// input. One that's exiting already doesn't wait.
+// input.
 func (s *standIn) startWaiting() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state == busy {
-		s.state = waiting
-		close(s.waits())
-	}
+	s.state = waiting
+	close(s.waits())
 }
 
 // stopWaiting says crew has closed the stand-in's input: it's exiting.
@@ -419,10 +418,6 @@ func TestAStandInIsOverdueOnlyWhileItWaits(t *testing.T) {
 	s.stopWaiting()
 	if s.look() != nil || s.overdue(0) {
 		t.Errorf("exiting: look %v, overdue %t; want no look and not overdue", s.look(), s.overdue(0))
-	}
-	s.startWaiting()
-	if s.overdue(0) {
-		t.Error("an exiting stand-in waits again")
 	}
 }
 
