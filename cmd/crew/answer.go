@@ -19,16 +19,12 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// agent is the agent that answers q: Claude Code, with the options q's role
-// runs with. It starts the call through crew's tools with limit l, and kills it
-// once ctx is done.
-func (c *Crew) agent(ctx context.Context, l limit, q question) (agent.Agent, error) {
-	options, err := c.options(q)
-	if err != nil {
-		return nil, err
-	}
+// agent is the agent that answers for role: Claude Code, with options. It
+// starts the call through crew's tools with limit l, and kills it once ctx is
+// done.
+func (c *Crew) agent(ctx context.Context, l limit, role agent.Role, options claudecode.Options) agent.Agent {
 	return claudecode.New(claudecode.Config{
-		Roles: map[agent.Role]claudecode.Options{q.role: options},
+		Roles: map[agent.Role]claudecode.Options{role: options},
 		Run: func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
 			cmd.Env = c.claudeEnv(cmd.Env)
 			stdin, err := cmd.StdinPipe() // before the start, as exec asks
@@ -46,34 +42,35 @@ func (c *Crew) agent(ctx context.Context, l limit, q question) (agent.Agent, err
 				return call.wait()
 			}, nil
 		},
-	}), nil
+	})
 }
 
-// options are what Claude Code runs q's call with, by its role.
-func (c *Crew) options(q question) (claudecode.Options, error) {
+// options are what Claude Code runs q's call with, by its role, and dirs the
+// directories the agent may use besides its checkout.
+func (c *Crew) options(q question) (options claudecode.Options, dirs []string, err error) {
 	switch q.role {
 	case agent.Summarizer:
-		return claudecode.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}, nil
+		return claudecode.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}, nil, nil
 	case agent.Gardener, agent.Misses:
-		// Each tends the project's repo and ledger on its own, with nobody to
-		// ask, as config/gardener-settings.json allows, in at most the
-		// project's GARDENER_MAX_TURNS.
+		// Each tends the project's repo and its ledger in crew's home on its
+		// own, with nobody to ask, as config/gardener-settings.json allows,
+		// in at most the project's GARDENER_MAX_TURNS.
 		settings, err := readSettings(c.path("config/gardener-settings.json"))
 		if err != nil {
-			return claudecode.Options{}, err
+			return claudecode.Options{}, nil, err
 		}
 		turns, err := intSetting(q.project.Settings, "GARDENER_MAX_TURNS")
 		if err != nil {
-			return claudecode.Options{}, err
+			return claudecode.Options{}, nil, err
 		}
 		if turns < 1 { // Claude Code would take 0 as no limit
-			return claudecode.Options{}, fail("GARDENER_MAX_TURNS must be 1 or more, not %d", turns)
+			return claudecode.Options{}, nil, fail("GARDENER_MAX_TURNS must be 1 or more, not %d", turns)
 		}
 		// Each role is named for its profile in agents/.
 		return claudecode.Options{Profile: string(q.role), PermissionMode: "acceptEdits", DenyPrompts: true,
-			MaxTurns: turns, Settings: c.sessionSettings(settings, q.project)}, nil
+			MaxTurns: turns, Settings: c.sessionSettings(settings, q.project)}, []string{c.Home}, nil
 	}
-	return claudecode.Options{}, fmt.Errorf("crew asks no questions of the role %s", q.role)
+	return claudecode.Options{}, nil, fmt.Errorf("crew asks no questions of the role %s", q.role)
 }
 
 // readEvery is how often lastReturn reads a call's output while the call runs.
@@ -89,9 +86,6 @@ type question struct {
 	// checkout is the repo's directory the question is about, where the agent
 	// works: "" when it's about no code.
 	checkout string
-	// home is crew's home when the agent works in it too, reading crew's
-	// instructions and writing to the ledger: "" when it doesn't.
-	home string
 	// project is the project the question is about, whose settings shape the
 	// call: nil for none.
 	project *Project
@@ -106,18 +100,18 @@ type question struct {
 // waits for its answer, or removes its output.
 func (c *Crew) answer(ctx context.Context, q question, l limit) (string, error) {
 	l.endsWithCrew = true
-	a, err := c.agent(ctx, l, q)
+	options, dirs, err := c.options(q)
 	if err != nil {
 		return "", err
 	}
-	return answerOf(a, q)
+	return answerOf(c.agent(ctx, l, q.role, options), q, dirs)
 }
 
-// answerOf puts q to agent a, and gives back the answer once the call has
-// exited: "" when there's an error, whether its turn failed or the call did.
-// Each call has a session and a group of its own, and its output is kept only
-// while it runs.
-func answerOf(a agent.Agent, q question) (string, error) {
+// answerOf puts q to agent a, which may use dirs besides q's checkout, and
+// gives back the answer once the call has exited: "" when there's an error,
+// whether its turn failed or the call did. Each call has a session and a group
+// of its own, and its output is kept only while it runs.
+func answerOf(a agent.Agent, q question, dirs []string) (string, error) {
 	dir, remove, err := calls.scratchDir()
 	if err != nil {
 		return "", err
@@ -129,6 +123,7 @@ func answerOf(a agent.Agent, q question) (string, error) {
 		Session: session,
 		Prompt:  q.prompt,
 		Output:  filepath.Join(dir, "output"),
+		Dirs:    dirs,
 		Group: proc.Group{
 			Name: "crew-call-" + session,
 			// A question about no code is asked away from any repo, where no
@@ -138,9 +133,6 @@ func answerOf(a agent.Agent, q question) (string, error) {
 			// say, is its to end.
 			SharedDir: true,
 		},
-	}
-	if q.home != "" { // a directory the agent works in, beside its own
-		spec.Dirs = []string{q.home}
 	}
 	call, err := a.Start(spec)
 	if err != nil {

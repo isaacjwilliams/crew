@@ -274,7 +274,7 @@ func (c *Crew) runAgent(p *Project, checkout string, role agent.Role, doing, pro
 	if err != nil {
 		return err
 	}
-	q := question{role: role, prompt: prompt, project: p, checkout: checkout, home: c.Home, diagnostics: log}
+	q := question{role: role, prompt: prompt, project: p, checkout: checkout, diagnostics: log}
 	said, err := c.answer(context.Background(), q, sessionLimit)
 	if err != nil {
 		said = err.Error()

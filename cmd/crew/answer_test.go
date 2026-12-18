@@ -13,6 +13,7 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
@@ -36,7 +37,7 @@ func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	a := &specsSeen{Fake: agenttest.New()}
 	q := question{role: agent.Summarizer, prompt: "- Say exactly: Let me see.\n- Say exactly: runs the tests"}
 	for range 2 {
-		if got, err := answerOf(a, q); got != "runs the tests" || err != nil {
+		if got, err := answerOf(a, q, nil); got != "runs the tests" || err != nil {
 			t.Errorf("answerOf = %q, %v; want the agent's last words", got, err)
 		}
 	}
@@ -56,19 +57,47 @@ func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	nothingLeftIn(t, os.TempDir())
 }
 
-// A question about a checkout is asked there, and one whose agent works in
-// crew's home may use that too.
+// A question about a checkout is asked there, and the agent may use the
+// directories it's given too.
 func TestAnswerOfAsksInTheQuestionsCheckout(t *testing.T) {
 	a := &specsSeen{Fake: agenttest.New()}
-	checkout, home := t.TempDir(), t.TempDir()
-	if _, err := answerOf(a, question{prompt: "- Say exactly: hi", checkout: checkout, home: home}); err != nil {
+	checkout, also := t.TempDir(), t.TempDir()
+	if _, err := answerOf(a, question{prompt: "- Say exactly: hi", checkout: checkout}, []string{also}); err != nil {
 		t.Fatal(err)
 	}
 	if got := a.specs[0].Group.Dir; got != checkout {
 		t.Errorf("the call works in %q, want the checkout, %q", got, checkout)
 	}
-	if got := a.specs[0].Dirs; !slices.Equal(got, []string{home}) {
-		t.Errorf("the call may also use %q, want crew's home, %q", got, home)
+	if got := a.specs[0].Dirs; !slices.Equal(got, []string{also}) {
+		t.Errorf("the call may also use %q, want %q", got, also)
+	}
+}
+
+// The gardener and the misses agent each run as their own profile, tending the
+// project's checkout and crew's home with nobody to ask, as the gardener's
+// settings allow, in at most the project's GARDENER_MAX_TURNS.
+func TestOptionsLetTheTendingRolesWorkAlone(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, `{"permissions": {"allow": ["Bash(git log *)"]}}`+"\n", "config", "gardener-settings.json")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Settings["GARDENER_MAX_TURNS"] = "7"
+	settings, err := readSettings(f.path("config/gardener-settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []agent.Role{agent.Gardener, agent.Misses} {
+		options, dirs, err := f.options(question{role: role, project: p})
+		want := claudecode.Options{Profile: string(role), PermissionMode: "acceptEdits", DenyPrompts: true,
+			MaxTurns: 7, Settings: f.sessionSettings(settings, p)}
+		if err != nil || !reflect.DeepEqual(options, want) {
+			t.Errorf("%s's options are %+v, %v; want %+v", role, options, err, want)
+		}
+		if !slices.Equal(dirs, []string{f.Home}) {
+			t.Errorf("%s may also use %q, want crew's home, %q", role, dirs, f.Home)
+		}
 	}
 }
 
@@ -118,7 +147,7 @@ func (w *warning) Wait() error {
 // runs, and the answer leaves it out.
 func TestAnswerOfPassesDiagnosticsOnWhileTheCallRuns(t *testing.T) {
 	w := &warning{Fake: agenttest.New(), heard: make(chan struct{})}
-	got, err := answerOf(w, question{prompt: "- Say exactly: hi", diagnostics: w})
+	got, err := answerOf(w, question{prompt: "- Say exactly: hi", diagnostics: w}, nil)
 	if got != "hi" || err != nil {
 		t.Errorf("answerOf = %q, %v; want the agent's answer", got, err)
 	}
@@ -141,7 +170,7 @@ func TestAnswerOfSaysWhyThereIsNone(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
 			a := agenttest.New()
 			a.Then(tc.outcome)
-			got, err := answerOf(a, question{prompt: "- Say exactly: hi"})
+			got, err := answerOf(a, question{prompt: "- Say exactly: hi"}, nil)
 			if got != "" || err == nil || err.Error() != tc.want {
 				t.Errorf("answerOf = %q, %v; want nothing, and the error %q", got, err, tc.want)
 			}
@@ -160,7 +189,7 @@ func (unreadable) Read(agent.Spec, int64) ([]agent.Event, int64, error) { return
 // A call whose output can't be read is told to finish, so it can't run on with
 // nothing following it.
 func TestAnswerOfEndsACallItCantRead(t *testing.T) {
-	_, err := answerOf(unreadable{agenttest.New()}, question{prompt: "- Say exactly: hi"})
+	_, err := answerOf(unreadable{agenttest.New()}, question{prompt: "- Say exactly: hi"}, nil)
 	if !errors.Is(err, errUnreadable) {
 		t.Errorf("the error is %v, want the read's", err)
 	}
