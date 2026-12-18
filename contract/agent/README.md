@@ -20,7 +20,7 @@ Each obligation is a check in `agent.Contract` that runs against any implementat
 - **A12** A reader that didn't start a call reads the same events from its output as the one that did.
 - **A13** A call that resumes a session the agent can't resume ends its only turn with `ErrCannotResume`, and does nothing else.
 - **A14** In a call with no schema, a turn that ends of its own accord ends with no error and no result, and the agent's answer is its `Message`.
-- **A15** Among a call's events, `Read` returns what's said about the call besides its agent's own output, each as a `Diagnostic` event: a warning beside its answer, say, or why the agent, or what starts it, couldn't run. A new session under an ID already in use is one: the agent refuses the session, but starting its call is no error, and the call's events say why it was refused.
+- **A15** Among a call's events, `Read` returns what's said about the call besides its agent's own output, each as a `Diagnostic` event: a warning beside its answer, say, or why the agent, or what starts it, couldn't run. A new session under an ID already in use is one: the agent refuses it once its call has started, and the call's events say why.
 
 The Go code these obligations speak for is below.
 
