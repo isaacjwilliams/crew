@@ -375,8 +375,7 @@ func TestRunGardenerReportsHowItsAgentEnded(t *testing.T) {
 }
 
 // What's said about the gardener's call reaches its log while the call runs,
-// not only once it has ended. The call hangs, so only its limit ends it: words
-// in the log before the limit is up were written while it ran.
+// not only once it has ended: the call can't end until its words are there.
 func TestRunGardenerLogsWhatsSaidAsItsSaid(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
@@ -387,29 +386,22 @@ func TestRunGardenerLogsWhatsSaidAsItsSaid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.fakes.claude.StreamSays = "Still tidying\n"
-	f.fakes.hang("claude", "-p")
-	shorten(t, &sessionLimit, time.Second)
+	logged := make(chan struct{})
+	f.fakes.claude.StreamSays = "Still tidying\n" + turnEnds("tidied two files")
+	f.fakes.claude.OnStreamWait = func() { <-logged }
 	watchTerminal(t)
 	ended := make(chan error, 1)
-	callEndsAfter := time.Now().Add(sessionLimit.after) // the call starts after this
 	go func() { ended <- f.runAgent(p, f.repo, agent.Gardener, "tidying", "Tend the repo.") }()
 	defer func() { <-ended }()
+	defer close(logged)
 
-	for {
-		running := time.Now().Before(callEndsAfter) // before the log is read
+	for giveUp := time.Now().Add(10 * time.Second); time.Now().Before(giveUp); time.Sleep(10 * time.Millisecond) {
 		logs, _ := filepath.Glob(f.path("logs", "gardener-p-*.log"))
 		if len(logs) == 1 {
 			if b, _ := os.ReadFile(logs[0]); strings.HasPrefix(string(b), "Still tidying\n") {
-				if !running {
-					t.Fatal("the log held what the call said only once the call could have ended")
-				}
 				return
 			}
 		}
-		if !running {
-			t.Fatal("the log never held what the call said")
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
+	t.Error("the log never held what the call said while it ran")
 }
