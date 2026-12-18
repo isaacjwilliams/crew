@@ -229,7 +229,7 @@ func TestRunGardenerWithNoNewCommits(t *testing.T) {
 
 // crew gardener --all asks each project's gardener with that project's own
 // options: its turn limit, its CREW_PROJECT, its checkout, and the hour's
-// limit. The call's environment is claude's for crew, with what the agent
+// limit. Each call may use crew's home too. The call's environment is claude's for crew, with what the agent
 // interface and the call's group add.
 func TestGardenerAllAsksEachProjectWithItsOwnOptions(t *testing.T) {
 	f := newTestCrew(t, "git")
@@ -256,8 +256,8 @@ func TestGardenerAllAsksEachProjectWithItsOwnOptions(t *testing.T) {
 		}
 		args, settings := run.Prints[i], f.sessionSettings(gardener, p)
 		if flagValue(args, "--agent") != "gardener" || flagValue(args, "--max-turns") != map[string]string{"p": "400", "q": "7"}[name] ||
-			flagValue(args, "--settings") != settings {
-			t.Errorf("%s's gardener ran with %q, want it run as the gardener with %s's turns and settings, %q", name, args, name, settings)
+			flagValue(args, "--settings") != settings || flagValue(args, "--add-dir") != f.Home {
+			t.Errorf("%s's gardener ran with %q, want it run as the gardener, with crew's home and %s's turns and settings, %q", name, args, name, settings)
 		}
 		if dir := run.PrintDirs[i]; dir != gardenerCheckout(p) {
 			t.Errorf("%s's gardener ran in %q, want its checkout, %q", name, dir, gardenerCheckout(p))
