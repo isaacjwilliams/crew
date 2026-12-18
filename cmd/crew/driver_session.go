@@ -64,10 +64,15 @@ func sessionCalls(records []Record, session string) map[string]bool {
 
 // spentAlone is what a call in session spent on its own, from totals, the
 // session's as the call ended. Those count the session's earlier calls that
-// exited of their own accord (agent.Usage), so what their records hold comes
-// off, model by model; a model the call spent nothing on is left out. Totals of
-// zero, as a crash's may be, say nothing: the call records no usage, and what
-// it spent falls to the session's next call.
+// exited of their own accord (see agent.Usage), so what their records hold
+// comes off, model by model; a model the call spent nothing on is left out.
+// Totals of zero, as a crash's may be, say nothing: the call records no usage,
+// and what it spent falls to the session's next call.
+//
+// Say call A exits after spending 10 tokens, and B reports totals of 25: B
+// records 15. If B is killed rather than exit, C's totals leave B out: C
+// reports 30 and records 20. If B reports totals of zero instead, it records
+// nothing, and C, reporting 45, records 35, its own 20 and B's 15.
 func spentAlone(records []Record, session string, totals agent.Usage) agent.Usage {
 	if totals.Total().Tokens() == 0 {
 		return agent.Usage{}

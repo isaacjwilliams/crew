@@ -326,6 +326,9 @@ func TestDriverChoosesEachCallsSession(t *testing.T) {
 		}
 		return p
 	}
+	// securityReview is a side call in the worker's own role, as
+	// SecurityReviewing's is, so only Called.Worker tells it apart.
+	securityReview := func(change ...func(*Called)) past { return side(agent.Implementer, change...) }
 	elsewhere := func(c *Called) { c.Host = "elsewhere" }
 	lowEffort := func(c *Called) { c.Effort = "low" }
 	for name, c := range map[string]struct {
@@ -342,13 +345,13 @@ func TestDriverChoosesEachCallsSession(t *testing.T) {
 		"one whose effort changed":                {[]past{byWorker(5*time.Minute, large, lowEffort)}, worker.AddressingObserver{}, false},
 		"one whose fingerprint changed":           {[]past{byWorker(5*time.Minute, large, func(c *Called) { c.Fingerprint = "an older implementer" })}, worker.AddressingObserver{}, false},
 		"one the agent couldn't resume":           {[]past{{ours, 5 * time.Minute, large, callCannotResume}}, worker.AddressingObserver{}, false},
-		"one cold by its own last call, though a side call ended a minute ago": {[]past{byWorker(3*time.Hour, large), side(agent.Implementer)}, worker.AddressingObserver{}, false},
-		"one warm by its own last call, after a side call":                     {[]past{byWorker(5*time.Minute, large), side(agent.Observer, elsewhere)}, worker.AddressingObserver{}, true},
-		"one whose last call, with no usage, ended minutes ago":                {[]past{byWorker(3*time.Hour, large), byWorker(5*time.Minute, 0)}, worker.AddressingObserver{}, true},
-		"one whose last call, with no usage, ended hours ago":                  {[]past{byWorker(5*time.Hour, large), byWorker(2*time.Hour, 0)}, worker.AddressingObserver{}, false},
-		"one after a security review on another host":                          {[]past{byWorker(5*time.Minute, large), side(agent.Implementer, elsewhere)}, worker.AddressingObserver{}, true},
-		"one after a security review with another effort":                      {[]past{byWorker(5*time.Minute, large), side(agent.Implementer, lowEffort)}, worker.AddressingObserver{}, true},
-		"a side call beside a warm worker session":                             {[]past{byWorker(5*time.Minute, large)}, worker.Observing{}, false},
+		"one cold by its own last call, though a security review ended a minute ago": {[]past{byWorker(3*time.Hour, large), securityReview()}, worker.AddressingObserver{}, false},
+		"one warm by its own last call, after a side call":                           {[]past{byWorker(5*time.Minute, large), side(agent.Observer, elsewhere)}, worker.AddressingObserver{}, true},
+		"one whose last call, with no usage, ended minutes ago":                      {[]past{byWorker(3*time.Hour, large), byWorker(5*time.Minute, 0)}, worker.AddressingObserver{}, true},
+		"one whose last call, with no usage, ended hours ago":                        {[]past{byWorker(5*time.Hour, large), byWorker(2*time.Hour, 0)}, worker.AddressingObserver{}, false},
+		"one after a security review on another host":                                {[]past{byWorker(5*time.Minute, large), securityReview(elsewhere)}, worker.AddressingObserver{}, true},
+		"one after a security review with another effort":                            {[]past{byWorker(5*time.Minute, large), securityReview(lowEffort)}, worker.AddressingObserver{}, true},
+		"a side call beside a warm worker session":                                   {[]past{byWorker(5*time.Minute, large)}, worker.Observing{}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")

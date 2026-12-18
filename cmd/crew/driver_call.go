@@ -35,6 +35,7 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 		Fingerprint: d.agent.Fingerprint(asks.Role),
 		Host:        d.Host,
 	}
+	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(records, *called)
 	runs := d.path("runs", d.task.Project(), d.task.ID())
 	if err := os.MkdirAll(runs, 0o755); err != nil {
