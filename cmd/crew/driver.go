@@ -6,7 +6,6 @@ package main
 // starts it yet: plans/worker-state-machine.md says when one will.
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -86,11 +85,12 @@ func (d driver) current() (Record, worker.Step, error) {
 	return at, step, err
 }
 
-// write makes one change to the task's ledger files and commits it, under the
-// ledger lock. When it can't, it puts back what the change wrote, so nothing of
-// it is left to land with another command's commit. A change writes its files
-// through edit: write puts back no other.
-func (d driver) write(msg string, change func(*ledgerChange) error) error {
+// write records what change adds to the task, and commits it, under the
+// ledger lock. When it can't, it puts the records back as they were, so nothing
+// of them is left to land with another command's commit. It writes nothing
+// else: crew decides from records alone, so lines for people come after the
+// commit (list).
+func (d driver) write(msg string, change func(add func(Payload) Record) error) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
@@ -99,104 +99,51 @@ func (d driver) write(msg string, change func(*ledgerChange) error) error {
 	if err != nil {
 		return err
 	}
-	c := &ledgerChange{records: records}
-	err = change(c)
-	if err == nil {
-		err = c.edit(d.task.RecordsPath(), func(lines []byte) ([]byte, error) { return appendRecords(lines, c.added...) })
-	}
-	if err == nil {
-		msg = "drive " + d.task.ID() + ": " + msg
-		head := d.head()
-		err = d.commitLedger(msg)
-		if err != nil && d.head() != head {
-			// git made the commit, then failed: a post-commit hook ran too long, say.
-			d.warn("git failed after it committed %q: %v", msg, err)
-			return nil
-		}
-	}
+	var added []Record
+	err = change(func(p Payload) Record {
+		r := newRecord("crew drive", append(records, added...))
+		r.Payload = p
+		added = append(added, r)
+		return r
+	})
 	if err != nil {
-		return errors.Join(err, d.putBack(c.wrote))
+		return err
 	}
-	return nil
-}
-
-// A ledgerChange is one of the driver's writes as it's made: the records it
-// adds, and each file it has written so far.
-type ledgerChange struct {
-	records []Record // the task's records, the ones added included
-	added   []Record
-	wrote   []fileWrite
-}
-
-// A fileWrite is what a file held before the change wrote to it, and what the
-// change left there.
-type fileWrite struct {
-	path          string
-	before, after []byte
-}
-
-// add adds a record of p to the change.
-func (c *ledgerChange) add(p Payload) Record {
-	r := newRecord("crew drive", c.records)
-	r.Payload = p
-	c.records = append(c.records, r)
-	c.added = append(c.added, r)
-	return r
-}
-
-// edit writes to path what change makes of the file's text. It keeps the text
-// from before and what it wrote, so the put-back knows exactly what was crew's.
-func (c *ledgerChange) edit(path string, change func([]byte) ([]byte, error)) error {
+	path := d.task.RecordsPath()
 	before, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	after, err := change(before)
-	if err == nil {
-		err = replaceFile(path, after) // which leaves the file as it was when it fails
+	if err := d.task.AddRecords(added...); err != nil {
+		return err // AddRecords leaves the file as it was
 	}
-	if err != nil {
+	if err := d.commitWrite(msg); err != nil {
+		if putBack := replaceFile(path, before); putBack != nil {
+			err = errors.Join(err, fmt.Errorf("crew couldn't put %s back as it was: %w", path, putBack))
+		}
 		return err
 	}
-	c.wrote = append(c.wrote, fileWrite{path, before, after})
 	return nil
 }
 
-// putBack writes each file back as it was before the change wrote to it, the
-// latest write first.
-func (d driver) putBack(wrote []fileWrite) error {
-	var errs []error
-	for _, w := range slices.Backward(wrote) {
-		errs = append(errs, d.putBackFile(w))
+// commitWrite commits the ledger for one of the driver's writes, which holds
+// the ledger lock.
+func (d driver) commitWrite(msg string) error {
+	msg = "drive " + d.task.ID() + ": " + msg
+	head := d.head()
+	err := d.commitLedger(msg)
+	if err != nil && d.head() != head {
+		// git made the commit, then failed: a post-commit hook ran too long, say.
+		d.warn("git failed after it committed %q: %v", msg, err)
+		return nil
 	}
-	return errors.Join(errs...)
+	return err
 }
 
 // head is the commit the home's HEAD names, or "" before the first. crew's
-// commands commit there only under the ledger lock, which write holds, so a
-// HEAD that moved during write's commit is that commit.
+// commands commit there only under the ledger lock, which the driver holds
+// while it commits, so a HEAD that moved during its commit is that commit.
 func (d driver) head() string {
 	head, _ := git(d.Home, "rev-parse", "-q", "--verify", "HEAD")
 	return head
-}
-
-// putBackFile writes w's file back as it was before. It leaves a file that no
-// longer holds what crew wrote there: someone edited it, without the ledger
-// lock, and putting it back would lose their edit.
-func (d driver) putBackFile(w fileWrite) error {
-	if bytes.Equal(w.after, w.before) {
-		return nil // there's nothing to put back
-	}
-	now, err := os.ReadFile(w.path)
-	switch {
-	case err != nil:
-	case !bytes.Equal(now, w.after):
-		return fmt.Errorf("crew left %s as it is: someone changed it after crew wrote it", w.path)
-	default:
-		err = replaceFile(w.path, w.before)
-	}
-	if err != nil {
-		return fmt.Errorf("crew couldn't put %s back as it was: %w", w.path, err)
-	}
-	return nil
 }

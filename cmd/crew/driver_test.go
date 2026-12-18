@@ -400,7 +400,7 @@ var driverWrites = map[string]struct {
 	"a call":                    {agenttest.Returns(foundOne), false, "no call started for " + testTask + "'s step observing, since crew couldn't record it: "},
 	"a call's end with no move": {agenttest.Returns(foundAndAsks), true, "since crew refused its call's return: it holds both a result and a question (and crew couldn't record that: "},
 	"a move":                    {agenttest.Returns(foundOne), true, "but crew couldn't record the move from observing: "},
-	"a question's move":         {agenttest.Returns(asks), true, "but crew couldn't record the move from observing: "}, // it writes the task file too
+	"a question's move":         {agenttest.Returns(asks), true, "but crew couldn't record the move from observing: "},
 }
 
 // driverWriteFailures make the driver's next write fail, at a write or at the
@@ -470,8 +470,7 @@ func TestDriverStopsAtAWriteItCantMake(t *testing.T) {
 }
 
 // The driver puts back what it wrote of a write it can't make, so nothing of it
-// is left to land with another command's commit. A question's move writes both
-// the task's files: the task file, then the records.
+// is left to land with another command's commit.
 func TestDriverPutsBackAWriteItCantMake(t *testing.T) {
 	for failure := range driverWriteFailures {
 		t.Run("at "+failure, func(t *testing.T) {
@@ -499,8 +498,8 @@ func TestDriverStartedAgainStartsTheCallItCouldntRecord(t *testing.T) {
 	}
 }
 
-// When the driver can't put a file back either, it says so too.
-func TestDriverSaysWhenItCantPutAFileBack(t *testing.T) {
+// When the driver can't put the records back either, it says so too.
+func TestDriverSaysWhenItCantPutTheRecordsBack(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(foundOne))
@@ -517,68 +516,26 @@ func TestDriverSaysWhenItCantPutAFileBack(t *testing.T) {
 	}
 }
 
-// A move that writes only the records leaves the task file to whoever edits
-// it, when the move fails.
-func TestDriverLeavesAFileItDidntWrite(t *testing.T) {
+// A question's item and Log line come after its move is committed. When the
+// driver can't write them, the question is still asked, and the driver warns.
+func TestDriverAsksAQuestionItCantList(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
-	a := watched(t, agenttest.Returns(foundOne))
-	a.during = func() {
-		failWrite(t, task.RecordsPath(), 1)
-		afterWrite(t, task.RecordsPath(), func() { addNote(t, task) })
+	a := watched(t, agenttest.Returns(asks))
+	a.during = func() { failWrite(t, task.Path, 1) }
+	if err := f.driveWith(task, a); err != nil {
+		t.Errorf("the driver says %v, want it to make the move", err)
 	}
-	if err := f.driveWith(task, a); err == nil || !strings.HasSuffix(err.Error(), "the write didn't land") {
-		t.Errorf("the driver says %v, want it to say the write didn't land, and no more", err)
+	records := recordsAfter(t, task, 1)
+	if len(records) != 4 || records[2].Question() == nil || records[3].Stepped().Step != "blocked" {
+		t.Fatalf("the call left %+v, want its end, its question and a move to blocked", records[1:])
 	}
-	if now, _ := os.ReadFile(task.Path); !strings.HasSuffix(string(now), " — a note meanwhile\n") {
-		t.Error("the note made while the driver wrote is gone")
+	want := "crew couldn't list question " + records[2].ID + " in " + task.Path + ": the write didn't land"
+	if len(f.warnings) != 1 || f.warnings[0] != want {
+		t.Errorf("the driver warned %q, want %s", f.warnings, want)
 	}
-}
-
-// Someone may edit the task file without the ledger lock, the moment after the
-// driver wrote to it. When the move fails, the driver keeps their edit, says it
-// left the file as it is, and puts back the records.
-func TestDriverKeepsAnEditMadeAfterItWrote(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Observing{})
-	a := watched(t, agenttest.Returns(asks)) // a question's move writes the task file, then the records
-	var records []byte
-	a.during = func() {
-		records, _ = os.ReadFile(task.RecordsPath())
-		uncommittable["git refuses the commit"].breaks(t, f)
-		afterWrite(t, task.Path, func() { addNote(t, task) })
-	}
-	err := f.driveWith(task, a)
-	if want := "\ncrew left " + task.Path + " as it is: someone changed it after crew wrote it"; err == nil || !strings.HasSuffix(err.Error(), want) {
-		t.Errorf("the driver says %v, want it to end %s", err, want)
-	}
-	if now, _ := os.ReadFile(task.Path); !strings.HasSuffix(string(now), " — a note meanwhile\n") {
-		t.Error("the note made just after the driver wrote is gone")
-	}
-	if now, _ := os.ReadFile(task.RecordsPath()); string(now) != string(records) {
-		t.Errorf("the records are\n%s\nwant them put back as\n%s", now, records)
-	}
-}
-
-// afterWrite runs then once, just after the next ledger write to path, whether
-// or not that write landed.
-func afterWrite(t *testing.T, path string, then func()) {
-	t.Cleanup(func() { rename = os.Rename })
-	inner := rename
-	rename = func(old, new string) error {
-		err := inner(old, new)
-		if new == path {
-			rename = inner
-			then()
-		}
-		return err
-	}
-}
-
-// addNote logs a note in the task file, as someone without the ledger lock would.
-func addNote(t *testing.T, task Task) {
-	if err := task.Log("a note meanwhile"); err != nil {
-		t.Fatal(err)
+	if left, err := git(f.Home, "status", "--porcelain", "--", "projects"); left != "" || err != nil {
+		t.Errorf("the home holds %q, %v, want everything committed", left, err)
 	}
 }
 
@@ -588,7 +545,8 @@ func TestDriverCarriesOnWhenGitFailsAfterItCommits(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks)) // a question's move, after which the task waits
-	a.during = func() { gitHook(t, f.Home, "post-commit", "kill -9 $PPID") }
+	// The hook kills the move's commit, and lets the question's listing commit.
+	a.during = func() { gitHook(t, f.Home, "post-commit", `[ -e "$0.ran" ] && exit; : >"$0.ran"; kill -9 $PPID`) }
 	if err := f.driveWith(task, a); err != nil {
 		t.Errorf("the driver says %v, want it to make the move", err)
 	}

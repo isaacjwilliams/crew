@@ -36,8 +36,8 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 		return err
 	}
 	var id string
-	err := d.write("call for "+step.Name(), func(c *ledgerChange) error {
-		id = c.add(called).ID
+	err := d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+		id = add(called).ID
 		return nil
 	})
 	if err != nil {
@@ -105,8 +105,8 @@ func (d driver) run(spec agent.Spec) (agent.Return, error) {
 // refuse records the end of step's call, whose return crew refused, and fails
 // with the reason.
 func (d driver) refuse(step worker.Caller, ended CallEnded) error {
-	err := d.write("refused "+step.Name()+"'s return", func(c *ledgerChange) error {
-		c.add(&ended)
+	err := d.write("refused "+step.Name()+"'s return", func(add func(Payload) Record) error {
+		add(&ended)
 		return nil
 	})
 	why := ended.Why
@@ -117,23 +117,20 @@ func (d driver) refuse(step worker.Caller, ended CallEnded) error {
 }
 
 // move records the end of step's call, its question if it asked one, and the
-// step the task enters, in one commit.
+// step the task enters, in one commit. It lists the question after that commit.
 func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
 	next := got.next
-	err := d.write("from "+step.Name(), func(c *ledgerChange) error {
+	var asked Record
+	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
 		head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
 		if err != nil {
 			return err
 		}
-		c.add(&ended)
+		add(&ended)
 		if got.question != "" {
 			q := workersQuestion(d.task)
 			q.Text = got.question
-			asked := c.add(&q)
-			err := c.edit(d.task.Path, func(text []byte) ([]byte, error) { return listedAndLogged(text, asked), nil })
-			if err != nil {
-				return err
-			}
+			asked = add(&q)
 			// A question makes the same move from every step. It names the
 			// question's record, so it can't be made any sooner.
 			next = stepMove{"Asked", worker.Asked(step, asked.ID)}
@@ -142,19 +139,36 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
 		if err != nil {
 			return err
 		}
-		c.add(&Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data})
+		add(&Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data})
 		return nil
 	})
 	if err != nil {
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
 	}
+	if got.question != "" {
+		d.list(asked)
+	}
 	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
 	return nil
 }
 
-// listedAndLogged is a task file's text with the question asked listed under
-// Open questions, as listQuestions lists it, and logged, as Log logs it.
-func listedAndLogged(text []byte, asked Record) []byte {
-	ls := appendToSection(splitLines(string(text)), questionsHeading, questionItems(asked))
-	return linesText(append(ls, logLine(asked.askedLine())))
+// list writes a question the driver has recorded under Open questions, and in
+// the Log, and commits them. They're for people: crew show lists an open
+// question from its record when its item is missing, so list only warns when
+// it can't.
+func (d driver) list(asked Record) {
+	defer d.unlock()
+	err := d.lock()
+	if err == nil {
+		err = d.task.listQuestions(asked)
+	}
+	if err == nil {
+		err = d.task.Log(asked.askedLine())
+	}
+	if err == nil {
+		err = d.commitWrite("list question " + asked.ID)
+	}
+	if err != nil {
+		d.warn("crew couldn't list question %s in %s: %v", asked.ID, d.task.Path, err)
+	}
 }
