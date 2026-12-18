@@ -1,9 +1,13 @@
 package claude
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -62,5 +66,90 @@ func TestWhatStartsClaudeSaysComesBackAsADiagnostic(t *testing.T) {
 	}
 	if want := []agent.Event{agent.Diagnostic{Text: why}}; !slices.Equal(events, want) {
 		t.Errorf("got %+v, want %+v", events, want)
+	}
+}
+
+// Claude Code says how close the account is to its usage limit on
+// rate_limit_event lines. No recording holds one (recording takes them out),
+// and no account reaches its limit on cue, so these outputs are written by
+// hand, each line in a shape Claude Code wrote or documents, named beside it.
+//
+// Each output is read whole, and in two reads, the first of them ending after
+// its rate-limit line, or its first line when it has none, and the second made
+// by an Agent that didn't make the first, as another reader of a running call
+// would. Both give the same events, and the turn's end returns want.
+func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimit(t *testing.T) {
+	const (
+		// The account's own line on 2026-12-14, at a warning: quoted in
+		// 423-usage-limit-output-spike's report.
+		warning = `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1797321600,"rateLimitType":"seven_day","utilization":0.89,` +
+			`"overageStatus":"allowed","overageResetsAt":1798761600,"isUsingOverage":false,"surpassedThreshold":0.75,` +
+			`"unifiedWindows":{"seven_day":{"utilization":0.89,"resetsAt":1797321600,"status":"allowed_warning","surpassedThreshold":0.75}},"overageEnabled":true},"session_id":"s"}`
+		// That line past the weekly window's limit, with paid extra usage
+		// covering the overflow: the window is rejected, but the top-level
+		// status, which says whether requests are refused, isn't. The SDK's
+		// field description says "A rejected window alone does not mean
+		// requests are refused; the top-level status says whether they are."
+		overage = `{"type":"rate_limit_event","rate_limit_info":{"status":"%s","resetsAt":1797321600,"rateLimitType":"seven_day","utilization":1,` +
+			`"overageStatus":"allowed","overageResetsAt":1798761600,"isUsingOverage":true,` +
+			`"unifiedWindows":{"seven_day":{"utilization":1,"resetsAt":1797321600,"status":"rejected"}},"overageEnabled":true},"session_id":"s"}`
+		// A turn's text and its end with a result, as the recordings hold
+		// them (testdata/contract-a1), trimmed.
+		said     = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"parent_tool_use_id":null,"session_id":"s"}`
+		returned = `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"terminal_reason":"completed","api_error_status":null,` +
+			`"result":"{\"answer\":\"ok\"}","structured_output":{"answer":"ok"},"session_id":"s"}`
+		// A turn ended by an API error, from a real run on 2026-12-17 that
+		// couldn't connect, quoted in 423's report.
+		refused       = "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"
+		refusedSaid   = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + refused + `"}],"context_management":null},"parent_tool_use_id":null,"session_id":"s","error":"server_error","is_api_error_message":true,"api_error":"connection_failed"}`
+		refusedResult = `{"type":"result","subtype":"success","is_error":true,"num_turns":1,"terminal_reason":"api_error","api_error_status":null,"api_error":"connection_failed","result":"` + refused + `","session_id":"s"}`
+		// The same lines at a short server throttle, a 429 that isn't the
+		// account's limit, in errors.md's words for it. They carry the error
+		// and status a usage limit's do: agent-sdk/typescript.md says "A 429
+		// against your quota is 'rate_limit'", and api_error_status is "the
+		// HTTP status code of the API error that terminated the conversation".
+		throttled       = "API Error: Server is temporarily limiting requests (not your usage limit)"
+		throttledSaid   = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + throttled + `"}],"context_management":null},"parent_tool_use_id":null,"session_id":"s","error":"rate_limit","is_api_error_message":true}`
+		throttledResult = `{"type":"result","subtype":"success","is_error":true,"num_turns":1,"terminal_reason":"api_error","api_error_status":429,"result":"` + throttled + `","session_id":"s"}`
+	)
+	answered := agent.Return{Result: json.RawMessage(`{"answer":"ok"}`)}
+	for _, c := range []struct {
+		name        string
+		first, then []string // the output, as the split read's two reads find it
+		want        agent.Return
+	}{
+		{"a warning", []string{warning}, []string{said, returned}, answered},
+		{"a rejected window, paid for", []string{fmt.Sprintf(overage, "allowed")}, []string{said, returned}, answered},
+		{"a rejected window, paid for, at a warning", []string{fmt.Sprintf(overage, "allowed_warning")}, []string{said, returned}, answered},
+		{"a 429 with no rate-limit line", []string{throttledSaid}, []string{throttledResult}, agent.Return{Err: agent.Failed{Why: throttled}}},
+		{"a refused connection", []string{refusedSaid}, []string{refusedResult}, agent.Return{Err: agent.Failed{Why: refused}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			spec := agent.Spec{Schema: []byte(`{"type":"object"}`), Output: output}
+			first := strings.Join(c.first, "\n") + "\n"
+			write(t, output, first)
+			events, offset, err := New(Config{}).Read(spec, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, output, first+strings.Join(c.then, "\n")+"\n")
+			rest, _, err := New(Config{}).Read(spec, offset)
+			if err != nil {
+				t.Fatal(err)
+			}
+			whole, _, err := New(Config{}).Read(spec, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if split := append(events, rest...); !reflect.DeepEqual(split, whole) {
+				t.Errorf("read in two, the output gave %+v, and read whole, %+v", split, whole)
+			}
+			want := c.want
+			want.Session, want.Turns, want.Usage = "s", 1, agent.Usage{Models: map[string]agent.Spend{}}
+			if ended, ok := whole[len(whole)-1].(agent.TurnEnded); !ok || !reflect.DeepEqual(ended.Return, want) {
+				t.Errorf("the output ended with %+v, want the turn's end with %+v", whole[len(whole)-1], want)
+			}
+		})
 	}
 }
