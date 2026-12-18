@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -64,6 +66,51 @@ func readAs[R any](next func(R) stepMove) reading {
 		}
 		return returned{next: next(*ret.Result)}, nil
 	}
+}
+
+// end says how a call ended, from its last return (nil when no turn ended) and
+// crash (why its process didn't exit of its own accord, nil if it did), and
+// what crew takes from a return it doesn't refuse. The first that holds:
+//   - no turn ended: the call was cut short;
+//   - the last turn ended at a usage limit or in the agent's error: that,
+//     whatever the process did next;
+//   - the process didn't exit of its own accord: cut short too, since a later
+//     turn might have replaced the last return;
+//   - otherwise crew takes the return, or refuses it.
+//
+// Where the agent gave no reason, the reason names the call's output.
+func (read reading) end(last *agent.Return, crash error, output string) (CallEnded, returned) {
+	ended := CallEnded{Exited: crash == nil}
+	seeOutput := " (its output is in " + output + ")"
+	if last == nil {
+		why := "it exited before a turn ended"
+		if crash != nil {
+			why += ": " + crash.Error()
+		}
+		ended.Outcome, ended.Why = callCutShort, why+seeOutput
+		return ended, returned{}
+	}
+	ended.Turns, ended.Usage = last.Turns, last.Usage
+	limit, limited := errors.AsType[agent.UsageLimit](last.Err)
+	switch {
+	case limited:
+		ended.Outcome, ended.Until = callUsageLimited, limit.Until
+	case last.Err != nil && !errors.Is(last.Err, agent.ErrNoResult):
+		// A fresh call never meets agent.ErrCannotResume, so it counts as the
+		// agent's error like any other.
+		ended.Outcome, ended.Why = callFailed, cmp.Or(last.Err.Error(), "the agent gave no reason"+seeOutput)
+	case crash != nil:
+		ended.Outcome, ended.Why = callCutShort, "it didn't exit of its own accord after a turn ended: "+crash.Error()+seeOutput
+	default:
+		got, err := read.take(*last)
+		if err != nil {
+			ended.Outcome, ended.Why = callRefused, err.Error()
+			return ended, returned{}
+		}
+		ended.Outcome, ended.Result = callReturned, last.Result
+		return ended, got
+	}
+	return ended, returned{}
 }
 
 // take is what crew takes from a call's return, read as its step's. Its error

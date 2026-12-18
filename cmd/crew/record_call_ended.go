@@ -15,9 +15,11 @@ import (
 type CallEnded struct {
 	Call    string      `json:"call"` // the called record
 	Outcome CallOutcome `json:"outcome"`
-	Why     string      `json:"why,omitempty"` // every reason crew refused the return, or the agent's error
+	// Why is every reason crew refused the return, the agent's error, or how
+	// the call was cut short or failed to start.
+	Why string `json:"why,omitempty"`
 	// Until is when the usage limit that ended the call lifts, if the agent
-	// said. No call starts for the project before then.
+	// said. Nothing waits for it yet: the driver started again calls at once.
 	Until time.Time `json:"until,omitzero"`
 	Turns int       `json:"turns"` // the agent's count, as agent.Return gives it
 	// Usage is what this call spent, so a step's cost is the sum of its calls'.
@@ -37,7 +39,7 @@ const (
 	callReturned     CallOutcome = "returned"      // with a return crew's checks passed
 	callRefused      CallOutcome = "refused"       // with a return crew's checks refused, for Why
 	callCutShort     CallOutcome = "cut_short"     // before it was done: for a pause, say, or its process died
-	callUsageLimited CallOutcome = "usage_limited" // at a usage limit, which holds the project's calls
+	callUsageLimited CallOutcome = "usage_limited" // at a usage limit, which lifts at Until if the agent said when
 	callCannotResume CallOutcome = "cannot_resume" // the agent can't resume the session: the next call starts afresh
 	callFailed       CallOutcome = "failed"        // with any other error from the agent, in Why
 	callTimedOut     CallOutcome = "timed_out"     // past its step's deadline

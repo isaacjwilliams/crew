@@ -26,7 +26,8 @@ import (
 //
 // Sessions live in the Fake's memory, so only the Fake that started a session
 // can resume it. Any Fake reads any call's output, which is the Fake's own JSON
-// lines.
+// lines. A new session under an ID the Fake has starts a call that runs
+// nothing: it says why, as a Diagnostic, and exits with an error.
 //
 // A call runs its commands in its group, through one process it starts there
 // before it reports its first command. So it learns that its group ended only
@@ -107,19 +108,20 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, ok := f.sessions[spec.Session]
-	if !spec.Resume && ok {
-		return nil, fmt.Errorf("there's a session %s already", spec.Session)
-	}
 	out, err := os.Create(spec.Output)
 	if err != nil {
 		return nil, err
 	}
 	c := &call{f: f, spec: spec, out: out, happenings: make(chan any), exited: make(chan struct{})}
-	if spec.Resume && !ok {
-		c.refuse()
+	switch {
+	case spec.Resume && !ok: // a session it can't resume, as A13 has it
+		c.refuse(agent.TurnEnded{Return: agent.Return{Session: spec.Session, Err: agent.ErrCannotResume}}, nil)
 		return c, nil
-	}
-	if !ok {
+	case !spec.Resume && ok: // a new session under an ID in use, as A15 has it
+		why := fmt.Sprintf("there's a session %s already", spec.Session)
+		c.refuse(agent.Diagnostic{Text: why}, errors.New(why))
+		return c, nil
+	case !ok:
 		s = &session{}
 		f.sessions[spec.Session] = s
 	}
@@ -131,13 +133,13 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	return c, nil
 }
 
-// refuse ends a call that resumes a session the Fake doesn't have, which it
-// can't resume: its one turn ends at once with agent.ErrCannotResume, having
-// run nothing, and it exits.
-func (c *call) refuse() {
-	c.write(agent.TurnEnded{Return: agent.Return{Session: c.spec.Session, Err: agent.ErrCannotResume}})
-	// As in run, an output that couldn't be written is the call's error.
-	c.err = c.writeErr
+// refuse ends a call the Fake can't start, having run nothing: it writes why,
+// and exits with err. A resume of a session the Fake doesn't have says why in
+// its one turn's end, with agent.ErrCannotResume, and exits with no error.
+func (c *call) refuse(why agent.Event, err error) {
+	c.write(why)
+	// As in run, an output that couldn't be written is the call's error too.
+	c.err = errors.Join(err, c.writeErr)
 	c.out.Close()
 	close(c.exited)
 }
