@@ -75,10 +75,10 @@ func TestWhatStartsClaudeSaysComesBackAsADiagnostic(t *testing.T) {
 // and no account reaches its limit on cue, so these outputs are written by
 // hand, each line in a shape Claude Code wrote or documents, named beside it.
 //
-// Each output is read whole, and in two reads, the first of them ending after
-// its rate-limit line, or its first line when it has none, and the second made
-// by an Agent that didn't make the first, as another reader of a running call
-// would. Both give the same events, and the turn's end returns want.
+// Each output is read whole, and in two reads split after its first lines, the
+// second made by an Agent that didn't make the first, as another reader of a
+// running call would. Both give the same events, and the turn's end returns
+// want.
 func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimitWhereverAReadStarts(t *testing.T) {
 	const (
 		// The account's own line on 2026-12-14, at a warning: quoted in
@@ -105,6 +105,10 @@ func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimitWhereverAReadStarts(t 
 		// usage is exhausted, and the session cannot continue until the user
 		// buys usage credits" (agent-sdk/typescript.md): no lift time.
 		noCredits = `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","errorCode":"credits_required","isUsingOverage":false},"session_id":"s"}`
+		// The rejected line once the limit has lifted, with the next window's
+		// lift time.
+		lifted = `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797926400,"rateLimitType":"seven_day","utilization":0.01,` +
+			`"isUsingOverage":false,"unifiedWindows":{"seven_day":{"utilization":0.01,"resetsAt":1797926400,"status":"allowed"}},"overageEnabled":false},"session_id":"s"}`
 		// A turn's text and its end with a result, as the recordings hold
 		// them (testdata/contract-a1), trimmed.
 		said     = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"parent_tool_use_id":null,"session_id":"s"}`
@@ -137,11 +141,14 @@ func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimitWhereverAReadStarts(t 
 	}{
 		{"a rejection", []string{rejected}, []string{limitedSaid, limitedResult}, agent.Return{Err: agent.UsageLimit{Until: time.Unix(1797321600, 0)}}},
 		{"a rejection for want of credits", []string{noCredits}, []string{limitedSaid, limitedResult}, agent.Return{Err: agent.UsageLimit{}}},
+		{"a rejection after a warning", []string{warning, rejected}, []string{limitedSaid, limitedResult}, agent.Return{Err: agent.UsageLimit{Until: time.Unix(1797321600, 0)}}},
 		{"a warning", []string{warning}, []string{said, returned}, answered},
+		{"a 429 at a warning", []string{warning}, []string{throttledSaid, throttledResult}, agent.Return{Err: agent.Failed{Why: throttled}}},
 		{"a rejected window, paid for", []string{fmt.Sprintf(overage, "allowed")}, []string{said, returned}, answered},
 		{"a rejected window, paid for, at a warning", []string{fmt.Sprintf(overage, "allowed_warning")}, []string{said, returned}, answered},
+		{"a refused connection at a rejected window, paid for", []string{fmt.Sprintf(overage, "allowed")}, []string{refusedSaid, refusedResult}, agent.Return{Err: agent.Failed{Why: refused}}},
+		{"a 429 once a rejection has lifted", []string{rejected}, []string{lifted, throttledSaid, throttledResult}, agent.Return{Err: agent.Failed{Why: throttled}}},
 		{"a 429 with no rate-limit line", []string{throttledSaid}, []string{throttledResult}, agent.Return{Err: agent.Failed{Why: throttled}}},
-		{"a refused connection", []string{refusedSaid}, []string{refusedResult}, agent.Return{Err: agent.Failed{Why: refused}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			output := filepath.Join(t.TempDir(), "output")
