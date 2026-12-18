@@ -539,6 +539,34 @@ func TestDriverAsksAQuestionItCantList(t *testing.T) {
 	}
 }
 
+// No answer can come between a question's move and its listing, or the task
+// file would show a settled question unchecked: the driver lists the question
+// under the ledger lock it took for the move.
+func TestDriverListsAQuestionUnderItsMovesLock(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(asks))
+	var moved, listed *os.File
+	a.during = func() {
+		t.Cleanup(func() { rename = os.Rename })
+		rename = func(old, new string) error {
+			switch new {
+			case task.RecordsPath():
+				moved = f.ledgerLock
+			case task.Path:
+				listed = f.ledgerLock
+			}
+			return os.Rename(old, new)
+		}
+	}
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if moved == nil || listed != moved {
+		t.Errorf("the driver listed the question under lock %p, want the move's, %p", listed, moved)
+	}
+}
+
 // git may fail after it has committed, when a post-commit hook runs too long.
 // The driver takes the write as made, and carries on.
 func TestDriverCarriesOnWhenGitFailsAfterItCommits(t *testing.T) {

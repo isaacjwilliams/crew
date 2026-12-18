@@ -86,15 +86,21 @@ func (d driver) current() (Record, worker.Step, error) {
 }
 
 // write records what change adds to the task, and commits it, under the
-// ledger lock. When it can't, it puts the records back as they were, so nothing
-// of them is left to land with another command's commit. It writes nothing
-// else: crew decides from records alone, so lines for people come after the
-// commit (list).
+// ledger lock (record).
 func (d driver) write(msg string, change func(add func(Payload) Record) error) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
 	}
+	return d.record(msg, change)
+}
+
+// record records what change adds to the task, and commits it. Call it with
+// the ledger lock held. When it can't, it puts the records back as they were,
+// so nothing of them is left to land with another command's commit. It writes
+// nothing else: crew decides from records alone, so lines for people come
+// after the commit (list).
+func (d driver) record(msg string, change func(add func(Payload) Record) error) error {
 	records, err := d.task.Records()
 	if err != nil {
 		return err
