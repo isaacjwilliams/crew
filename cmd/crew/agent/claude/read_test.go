@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
@@ -93,6 +94,17 @@ func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimit(t *testing.T) {
 		overage = `{"type":"rate_limit_event","rate_limit_info":{"status":"%s","resetsAt":1797321600,"rateLimitType":"seven_day","utilization":1,` +
 			`"overageStatus":"allowed","overageResetsAt":1798761600,"isUsingOverage":true,` +
 			`"unifiedWindows":{"seven_day":{"utilization":1,"resetsAt":1797321600,"status":"rejected"}},"overageEnabled":true},"session_id":"s"}`
+		// The warning's line at the limit: the SDK's rate_limit_info has
+		// status "allowed" | "allowed_warning" | "rejected", resetsAt and
+		// errorCode "credits_required" (agent-sdk/typescript.md), and the
+		// SDK's field description says "resetsAt is unix epoch seconds".
+		rejected = `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1797321600,"rateLimitType":"seven_day","utilization":1,` +
+			`"overageStatus":"rejected","isUsingOverage":false,` +
+			`"unifiedWindows":{"seven_day":{"utilization":1,"resetsAt":1797321600,"status":"rejected"}},"overageEnabled":false},"session_id":"s"}`
+		// "the rejection is from a claude.ai subscription whose included
+		// usage is exhausted, and the session cannot continue until the user
+		// buys usage credits" (agent-sdk/typescript.md): no lift time.
+		noCredits = `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","errorCode":"credits_required","isUsingOverage":false},"session_id":"s"}`
 		// A turn's text and its end with a result, as the recordings hold
 		// them (testdata/contract-a1), trimmed.
 		said     = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"parent_tool_use_id":null,"session_id":"s"}`
@@ -111,6 +123,11 @@ func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimit(t *testing.T) {
 		throttled       = "API Error: Server is temporarily limiting requests (not your usage limit)"
 		throttledSaid   = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + throttled + `"}],"context_management":null},"parent_tool_use_id":null,"session_id":"s","error":"rate_limit","is_api_error_message":true}`
 		throttledResult = `{"type":"result","subtype":"success","is_error":true,"num_turns":1,"terminal_reason":"api_error","api_error_status":429,"result":"` + throttled + `","session_id":"s"}`
+		// The same lines at the account's limit, in errors.md's words for
+		// it, which the person reading them sees.
+		limited       = "You've hit your weekly limit · resets Mon 12:00am"
+		limitedSaid   = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + limited + `"}],"context_management":null},"parent_tool_use_id":null,"session_id":"s","error":"rate_limit","is_api_error_message":true}`
+		limitedResult = `{"type":"result","subtype":"success","is_error":true,"num_turns":1,"terminal_reason":"api_error","api_error_status":429,"result":"` + limited + `","session_id":"s"}`
 	)
 	answered := agent.Return{Result: json.RawMessage(`{"answer":"ok"}`)}
 	for _, c := range []struct {
@@ -118,6 +135,8 @@ func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimit(t *testing.T) {
 		first, then []string // the output, as the split read's two reads find it
 		want        agent.Return
 	}{
+		{"a rejection", []string{rejected}, []string{limitedSaid, limitedResult}, agent.Return{Err: agent.UsageLimit{Until: time.Unix(1797321600, 0)}}},
+		{"a rejection for want of credits", []string{noCredits}, []string{limitedSaid, limitedResult}, agent.Return{Err: agent.UsageLimit{}}},
 		{"a warning", []string{warning}, []string{said, returned}, answered},
 		{"a rejected window, paid for", []string{fmt.Sprintf(overage, "allowed")}, []string{said, returned}, answered},
 		{"a rejected window, paid for, at a warning", []string{fmt.Sprintf(overage, "allowed_warning")}, []string{said, returned}, answered},
