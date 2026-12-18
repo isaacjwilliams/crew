@@ -19,14 +19,16 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// agent is the agent that does crew's work: Claude Code, with the options each
-// role's calls run with. It starts each call through crew's tools with limit l,
-// and kills it once ctx is done.
-func (c *Crew) agent(ctx context.Context, l limit) agent.Agent {
+// agent is the agent that answers q: Claude Code, with the options q's role
+// runs with. It starts the call through crew's tools with limit l, and kills it
+// once ctx is done.
+func (c *Crew) agent(ctx context.Context, l limit, q question) (agent.Agent, error) {
+	options, err := c.options(q)
+	if err != nil {
+		return nil, err
+	}
 	return claudecode.New(claudecode.Config{
-		Roles: map[agent.Role]claudecode.Options{
-			agent.Summarizer: {Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true},
-		},
+		Roles: map[agent.Role]claudecode.Options{q.role: options},
 		Run: func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
 			cmd.Env = c.claudeEnv(cmd.Env)
 			stdin, err := cmd.StdinPipe() // before the start, as exec asks
@@ -44,7 +46,33 @@ func (c *Crew) agent(ctx context.Context, l limit) agent.Agent {
 				return call.wait()
 			}, nil
 		},
-	})
+	}), nil
+}
+
+// options are what Claude Code runs q's call with, by its role.
+func (c *Crew) options(q question) (claudecode.Options, error) {
+	switch q.role {
+	case agent.Summarizer:
+		return claudecode.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}, nil
+	case agent.Gardener, agent.Misses:
+		// Each tends the project's repo and ledger on its own, with nobody to
+		// ask, as config/gardener-settings.json allows, in at most the
+		// project's GARDENER_MAX_TURNS.
+		settings, err := readSettings(c.path("config/gardener-settings.json"))
+		if err != nil {
+			return claudecode.Options{}, err
+		}
+		turns, err := intSetting(q.project.Settings, "GARDENER_MAX_TURNS")
+		if err != nil {
+			return claudecode.Options{}, err
+		}
+		if turns < 1 {
+			return claudecode.Options{}, fail("GARDENER_MAX_TURNS must be 1 or more, not %d", turns)
+		}
+		return claudecode.Options{Profile: string(q.role), PermissionMode: "acceptEdits", DenyPrompts: true,
+			MaxTurns: turns, Settings: c.sessionSettings(settings, q.project)}, nil
+	}
+	return claudecode.Options{}, fmt.Errorf("crew asks no questions of the role %s", q.role)
 }
 
 // readEvery is how often lastReturn reads a call's output while the call runs.
@@ -62,6 +90,9 @@ type question struct {
 	// home is crew's home when the agent works in it too, reading crew's
 	// instructions and writing to the ledger: "" when it doesn't.
 	home string
+	// project is the project the question is about, whose settings shape the
+	// call: nil for none.
+	project *Project
 	// diagnostics gets each line said about the call rather than by its agent
 	// (claude's warnings, say, or why it couldn't run), as the call says it,
 	// whether or not it answers: nil drops them.
@@ -73,7 +104,11 @@ type question struct {
 // waits for its answer, or removes its output.
 func (c *Crew) answer(ctx context.Context, q question, l limit) (string, error) {
 	l.endsWithCrew = true
-	return answerOf(c.agent(ctx, l), q)
+	a, err := c.agent(ctx, l, q)
+	if err != nil {
+		return "", err
+	}
+	return answerOf(a, q)
 }
 
 // answerOf puts q to agent a, and gives back the answer once the call has

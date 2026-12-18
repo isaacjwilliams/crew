@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Stub `claude` for tests. Never talks to a model. State lives in $HOME:
-#   $HOME/claude-calls.log   every invocation
+#   $HOME/claude-calls.log   every invocation, and after it the prompt of one that takes it on stdin
 #   $HOME/agents.json        what `claude agents --json` returns; --bg adds or updates a job
 #   $HOME/fail-resume        if present, `--resume … --bg` fails
 #   $HOME/fail-resume-late   if present, `--resume … --bg` starts a job that ends `failed`
-#   $HOME/fail-agent         if present, `-p --agent <the agent it names>` fails
+#   $HOME/fail-agent         if present, `-p --agent <the agent it names>` exits 1 before its turn ends
 #   $HOME/placeholder-session  if present, the next `claude agents` after a resume shows
 #                            the resumed job under a new session ID, as a process does
 #                            before it has loaded the session
@@ -146,8 +146,15 @@ case ${1:-} in
         --arg id "$id" --arg s "$session" --arg st "$state" --argjson pid "$pid" --arg stat "$status" --arg cwd "$PWD" --arg name "${name:-untitled session}"
       if [[ -f $HOME/placeholder-session && $session == "$resume" ]]; then echo "$id" >"$HOME/placeholder-pending"; fi
       printf 'backgrounded · \e[36m%s\e[39m · stub\n' "$id"
-    elif [[ -f $HOME/fail-agent && " $* " == *" --agent $(cat "$HOME/fail-agent") "* ]]; then
-      echo "stub claude -p failed"; exit 1
+    elif [[ " $* " == *" --input-format stream-json "* ]]; then
+      # A call through crew's agent interface: its prompt is the first line on stdin, and it
+      # ends its turn with a result line.
+      read -r first; prompt=$(jq -r .message.content <<<"$first")
+      echo "prompt $prompt" >>"$HOME/claude-calls.log"
+      if [[ -f $HOME/fail-agent && " $* " == *" --agent $(cat "$HOME/fail-agent") "* ]]; then
+        echo "stub claude -p failed"; exit 1
+      fi
+      jq -cn --arg r "stub claude -p ok" '{type: "result", subtype: "success", num_turns: 1, terminal_reason: "completed", result: $r, session_id: "stub"}'
     else
       echo "stub claude -p ok"
     fi ;;
