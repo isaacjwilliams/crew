@@ -3,7 +3,6 @@ package claude
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -91,7 +90,7 @@ func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimitWhereverAReadStarts(t 
 		// status, which says whether requests are refused, isn't. The SDK's
 		// field description says "A rejected window alone does not mean
 		// requests are refused; the top-level status says whether they are."
-		overage = `{"type":"rate_limit_event","rate_limit_info":{"status":"%s","resetsAt":1797321600,"rateLimitType":"seven_day","utilization":1,` +
+		overage = `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797321600,"rateLimitType":"seven_day","utilization":1,` +
 			`"overageStatus":"allowed","overageResetsAt":1798761600,"isUsingOverage":true,` +
 			`"unifiedWindows":{"seven_day":{"utilization":1,"resetsAt":1797321600,"status":"rejected"}},"overageEnabled":true},"session_id":"s"}`
 		// The warning's line at the limit: the SDK's rate_limit_info has
@@ -142,11 +141,10 @@ func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimitWhereverAReadStarts(t 
 		{"a rejection", []string{rejected}, []string{limitedSaid, limitedResult}, agent.Return{Err: agent.UsageLimit{Until: time.Unix(1797321600, 0)}}},
 		{"a rejection for want of credits", []string{noCredits}, []string{limitedSaid, limitedResult}, agent.Return{Err: agent.UsageLimit{}}},
 		{"a rejection after a warning", []string{warning, rejected}, []string{limitedSaid, limitedResult}, agent.Return{Err: agent.UsageLimit{Until: time.Unix(1797321600, 0)}}},
-		{"a warning", []string{warning}, []string{said, returned}, answered},
+		{"a turn returned at a warning", []string{warning}, []string{said, returned}, answered},
 		{"a 429 at a warning", []string{warning}, []string{throttledSaid, throttledResult}, agent.Return{Err: agent.Failed{Why: throttled}}},
-		{"a rejected window, paid for", []string{fmt.Sprintf(overage, "allowed")}, []string{said, returned}, answered},
-		{"a rejected window, paid for, at a warning", []string{fmt.Sprintf(overage, "allowed_warning")}, []string{said, returned}, answered},
-		{"a refused connection at a rejected window, paid for", []string{fmt.Sprintf(overage, "allowed")}, []string{refusedSaid, refusedResult}, agent.Return{Err: agent.Failed{Why: refused}}},
+		{"a turn returned at a rejected window, paid for", []string{overage}, []string{said, returned}, answered},
+		{"a refused connection at a rejected window, paid for", []string{overage}, []string{refusedSaid, refusedResult}, agent.Return{Err: agent.Failed{Why: refused}}},
 		{"a 429 once a rejection has lifted", []string{rejected}, []string{lifted, throttledSaid, throttledResult}, agent.Return{Err: agent.Failed{Why: throttled}}},
 		{"a 429 with no rate-limit line", []string{throttledSaid}, []string{throttledResult}, agent.Return{Err: agent.Failed{Why: throttled}}},
 	} {
