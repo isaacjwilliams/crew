@@ -37,7 +37,7 @@ Everything lives in one private git repo of yours, your **crew home**, cloned to
 
 - **Linux** on x86_64 or aarch64, or **macOS 13 Ventura or later** on Apple silicon or Intel (Claude Code needs 13; crew's own binary runs on 12). Linux is the reference; see [On a Mac](#on-a-mac) for what differs there.
 - **Packages:** on CachyOS, `sudo pacman -S --needed git github-cli curl`; on a Mac, with [Homebrew](https://brew.sh), `brew install git gh` (macOS comes with curl). crew needs git 2.40 or later, which `crew doctor` checks. Any shell will do. If you use fish, crew installs tab completion for it.
-- **systemd 254 or later, on Linux**, with a user manager your terminal can reach (`systemctl --user status` shows it), for `crew status`'s summaries of background commands. Without it, the view shows the commands themselves.
+- **systemd 254 or later, on Linux**, with a user manager crew can reach (`systemctl --user status` shows it), for the gardener and the misses agent, and for `crew status`'s summaries of background commands. Without it, `crew gardener` fails with systemd-run's reason, and the view shows the commands themselves.
 - **No Go.** `crew` is one binary, which `~/crew/bin/crew` downloads from the release for your home's version the first time it runs, into `~/crew/bin/release/`.
 - **Claude Code 2.1.293 or later**: run `claude update`. The crew relies on background sessions (agent view), automatic `AGENTS.md` loading, `--permission-prompts`, and a `haiku` model that runs in auto mode.
 - **GitHub CLI signed in**: run `gh auth login`. Workers push and open PRs as you.
@@ -836,7 +836,7 @@ Set these in `config/crew.env`; the defaults below come from `config/defaults.en
 | `WORKTREE_COPY` | empty | Gitignored files copied into each new worktree |
 | `WORKTREE_TOOL` | `git` | How task worktrees are created and removed: `git` or `worktrunk` (runs the repo's `wt` hooks). Usually set per project |
 | `GARDENER_LOOKBACK` | `14 days ago` | First-run range for a project |
-| `GARDENER_MAX_TURNS` | 400 | Turn limit for a gardener run, and for the misses agent's: the gardener reads every open proposal each week |
+| `GARDENER_MAX_TURNS` | 400 | Turn limit for a gardener run, and for the misses agent's, 1 or more: the gardener reads every open proposal each week |
 | `WRAP_UP_SECONDS` | 180 | How long `crew pause` and `crew upgrade` give workers and goal leads mid-turn to note where they are and end their turn, before they stop them. Crew-wide: `config/crew.env` only |
 
 Per-project overrides go in `projects/<project>/project.env`. `crew config` shows the effective values, and `crew config --task <task>` those a task's worker gets. Per-project additions to the worker settings go in `projects/<project>/worker-settings.json`.
