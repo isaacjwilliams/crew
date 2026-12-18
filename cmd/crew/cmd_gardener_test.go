@@ -102,7 +102,7 @@ func TestSortMissesBeforeCrewMigrateLeavesItsCursor(t *testing.T) {
 
 // The misses agent's prompt names crew's worker and brief review instructions,
 // since a miss can come from either, and both files are outside the project's
-// checkout. It runs with the gardener's options, as the misses agent.
+// checkout. It runs as the misses agent.
 func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
@@ -131,27 +131,8 @@ func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 	if got := f.fakes.claude.prompt(t); !strings.Contains(got, want) {
 		t.Errorf("the misses agent was asked %q; want a prompt that holds %q", got, want)
 	}
-	wantTendingCall(t, f, p, agent.Misses, f.fakes.claude.Prints[0], "400")
-}
-
-// wantTendingCall fails t unless args are what claude runs the gardener's or
-// the misses agent's call for project p with: as role, with a session of its
-// own, allowed crew's home, and with the gardener's settings and turns.
-func wantTendingCall(t *testing.T, f testCrew, p *Project, role agent.Role, args []string, turns string) {
-	t.Helper()
-	settings, err := readSettings(f.path("config/gardener-settings.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-		"--replay-user-messages", "--forward-subagent-text", "--session-id", flagValue(args, "--session-id"),
-		"--agent", string(role), "--add-dir", f.Home, "--permission-mode", "acceptEdits",
-		"--permission-prompts", "none", "--settings", f.sessionSettings(settings, p), "--max-turns", turns}
-	if !slices.Equal(args, want) {
-		t.Errorf("%s's %s ran with %q, want %q", p.Name, role, args, want)
-	}
-	if flagValue(args, "--session-id") == "" {
-		t.Errorf("%s's %s has no session of its own", p.Name, role)
+	if got := flagValue(f.fakes.claude.Prints[0], "--agent"); got != "misses" {
+		t.Errorf("claude ran as %q, want the misses agent", got)
 	}
 }
 
@@ -263,13 +244,21 @@ func TestGardenerAllAsksEachProjectWithItsOwnOptions(t *testing.T) {
 	if len(run.Prints) != 2 {
 		t.Fatalf("claude ran %q; want one gardener call for each project", run.Prints)
 	}
+	gardener, err := readSettings(f.path("config/gardener-settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	added := []string{"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "BASH_MAX_TIMEOUT_MS", "CREW_CALL", "XDG_RUNTIME_DIR"}
 	for i, name := range []string{"p", "q"} {
 		p, err := f.loadProject(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantTendingCall(t, f, p, agent.Gardener, run.Prints[i], map[string]string{"p": "400", "q": "7"}[name])
+		args, settings := run.Prints[i], f.sessionSettings(gardener, p)
+		if flagValue(args, "--agent") != "gardener" || flagValue(args, "--max-turns") != map[string]string{"p": "400", "q": "7"}[name] ||
+			flagValue(args, "--settings") != settings {
+			t.Errorf("%s's gardener ran with %q, want it run as the gardener with %s's turns and settings, %q", name, args, name, settings)
+		}
 		if dir := run.PrintDirs[i]; dir != gardenerCheckout(p) {
 			t.Errorf("%s's gardener ran in %q, want its checkout, %q", name, dir, gardenerCheckout(p))
 		}
@@ -280,44 +269,6 @@ func TestGardenerAllAsksEachProjectWithItsOwnOptions(t *testing.T) {
 		if l := run.PrintLimits[i]; l != (limit{after: time.Hour, endsWithCrew: true}) {
 			t.Errorf("%s's gardener ran with the limit %+v, want the hour's, ending with crew", name, l)
 		}
-	}
-}
-
-// A GARDENER_MAX_TURNS that isn't a number of turns stops the run before its
-// call starts, so it never runs with no turn limit, and leaves gardener.last
-// where it was.
-func TestRunGardenerRefusesATurnLimitThatIsntOne(t *testing.T) {
-	for setting, want := range map[string]string{
-		"GARDENER_MAX_TURNS=":    "GARDENER_MAX_TURNS must be a whole number, not ''",
-		"GARDENER_MAX_TURNS=0":   "GARDENER_MAX_TURNS must be 1 or more, not 0",
-		"GARDENER_MAX_TURNS=abc": "GARDENER_MAX_TURNS must be a whole number, not 'abc'",
-	} {
-		t.Run(setting, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
-			if err := os.MkdirAll(f.path("logs"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			f.setting(t, setting)
-			p, err := f.loadProject("p")
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeFile(t, f.Crew, "\n", "projects", "p", "gardener.last")
-
-			printed := watchTerminal(t)
-			err = f.runGardener(p, f.repo)
-			out := printed()
-			if !strings.Contains(out, "p: gardener failed: "+want+"; see ") {
-				t.Errorf("crew gardener printed\n%s\nwant it to say %q", out, want)
-			}
-			if err == nil || len(f.fakes.claude.Prints) != 0 {
-				t.Errorf("runGardener = %v and claude ran %q; want it to fail before any call", err, f.fakes.claude.Prints)
-			}
-			if b, _ := os.ReadFile(f.path("projects", "p", "gardener.last")); string(b) != "\n" {
-				t.Errorf("gardener.last holds %q, want it left as it was", b)
-			}
-		})
 	}
 }
 

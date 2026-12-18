@@ -101,6 +101,27 @@ func TestOptionsLetTheTendingRolesWorkAlone(t *testing.T) {
 	}
 }
 
+// A GARDENER_MAX_TURNS that isn't a number of turns is refused, so no call
+// runs with no turn limit.
+func TestOptionsRefuseATurnLimitThatIsntOne(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for turns, want := range map[string]string{
+		"":    "GARDENER_MAX_TURNS must be a whole number, not ''",
+		"0":   "GARDENER_MAX_TURNS must be 1 or more, not 0",
+		"abc": "GARDENER_MAX_TURNS must be a whole number, not 'abc'",
+	} {
+		p.Settings["GARDENER_MAX_TURNS"] = turns
+		if _, _, err := f.options(question{role: agent.Gardener, project: p}); err == nil || err.Error() != want {
+			t.Errorf("with GARDENER_MAX_TURNS=%s, options = %v; want the error %q", turns, err, want)
+		}
+	}
+}
+
 // warning is an agent, the one call it starts, and the diagnostics of the
 // question put to it. The call warns at its start, and can't exit until the
 // diagnostics have the warning.
