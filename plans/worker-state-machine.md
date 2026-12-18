@@ -46,7 +46,7 @@ Some of this doc binds whoever builds the goal's items, and the rest shows one w
   - A call is on record (`called`) before its process starts.
   - When a call or crew stops partway, nothing is sent twice and nothing is lost.
   - Every action on GitHub is safe to repeat.
-- **The records** `stepped`, `called`, `call_ended`, `pushed` and `evidence_committed`, and what each answers ([Where a task is](#where-a-task-is)).
+- **The records** `stepped`, `called`, `call_ended` and `evidence_committed`, and what each answers ([Where a task is](#where-a-task-is)).
 - **The migration plan**, with its one migration, M1.
 
 **A sketch.** The builder of each item may change these:
@@ -93,7 +93,7 @@ Every other step runs on the worktree and on origin's refs as crew last fetched 
 
 Any failed git or `gh` call is a wait: crew doesn't read git's words to tell an outage from another refusal. One refused push is more than a wait: when a fetch shows origin's branch at a commit the branch here never held (one its reflog doesn't reach), someone else pushed to it. crew never pushes past their commits. The task waits as for any wait, and the tick's news names the branch at once, without waiting for [the bound](#when-origin-is-out-of-reach). Once a person brings those commits into the branch here, or takes them off origin, the next push goes through.
 
-**Who pushes.** crew pushes a task's branch whenever it holds commits origin lacks, whatever step the task is in: each driver before it exits, and tick by starting a driver for any task whose branch holds them. A spike's branch is never pushed, and nothing below counts its commits. crew's clone of the evidence repo is pushed the same way. Whether to push is worked out from git, as `crew host down`'s check of unpushed commits is today, never stored. Whenever crew finds origin's branch at the head here, because its own push went through or the worker pushed, it writes a `pushed` record with that commit, unless the newest one names it already. Only a machine that takes over reads them (below). After a rebase, crew pushes with git's `--force-with-lease --force-if-includes`, which refuses unless origin's branch is a commit the branch here has held, so a fetch that brought someone else's commits can't let the push past them. A failed push holds up no move out of a step that doesn't need origin. So once origin takes pushes, the work reaches it within a tick. Meanwhile a return is checked against the branch here ([The steps](#the-steps)), and whether origin has its commits decides nothing.
+**Who pushes.** crew pushes a task's branch whenever it holds commits origin lacks, whatever step the task is in: each driver before it exits, and tick by starting a driver for any task whose branch holds them. A spike's branch is never pushed, and nothing below counts its commits. crew's clone of the evidence repo is pushed the same way. Whether to push is worked out from git, as `crew host down`'s check of unpushed commits is today, never stored. After a rebase, crew pushes with git's `--force-with-lease --force-if-includes`, which refuses unless origin's branch is a commit the branch here has held, so a fetch that brought someone else's commits can't let the push past them. A failed push holds up no move out of a step that doesn't need origin. So once origin takes pushes, the work reaches it within a tick. Meanwhile a return is checked against the branch here ([The steps](#the-steps)), and whether origin has its commits decides nothing.
 
 The worker may still push as it goes, so a machine lost mid-call loses less. crew checks none of those pushes, and the prompt says a refused one is crew's to retry.
 
@@ -107,7 +107,7 @@ The worker may still push as it goes, so a machine lost mid-call loses less. cre
 
 **Stops partway.** Work committed here survives a pause, a crash or a reboot in the worktree, and the next driver pushes it. `crew host down` still refuses while a task's branch holds commits origin lacks, and now while the evidence clone does too; `--force` still leaves them behind.
 
-**Another machine.** When a machine is lost, the one that takes over (`crew host up --take`) makes each worktree from origin's branch. A task lost work when a record written after its newest `pushed` record names a commit that origin's branch doesn't hold and that isn't the newest `pushed` record's own (a `stepped` record's `Head`, or the `Head` of a `call_ended` that returned), or when an `evidence_committed` record names a commit the evidence repo lacks. Only records written since the task's last `WorkLost` count, so lost evidence that was gathered again sends nothing back twice. A rebase that reached origin doesn't look like lost work: whoever pushed it, crew writes a `pushed` record once it finds origin at the rebased head, and the records before it aren't read. For each such task it takes over, `crew host up --take` makes the outside move `WorkLost` once, back to the step that made the oldest lost commit: the step whose call returned it, the step a `stepped` record moved out of, or the step the task was in when `evidence_committed` was written. That step's call starts fresh, told which commits were lost, and a return the step kept while it waited is dropped. Say `Implementing` made A and B, `Exhaling` made C, and origin got only A, from the worker's own push: the `call_ended` of `Implementing` names B, which origin doesn't hold, so the task goes back to `Implementing`. A stop or a question stands: a `Stopped` or `Blocked` task keeps waiting, and `WorkLost` sets only the step it goes back to (its `Then`). A `SizeQuestion` or `SplitChosen` task isn't moved, and the takeover tells the lead which commits it lost. A task that has ended isn't taken over, so it's never moved. The records written since stay as history, and the steps that run again write newer ones, which replace them where records replace. The ledger reaches its own origin apart from the branch, so a takeover can see one further along than the other. When the ledger is behind, its records end about where origin's branch does, and nothing goes back. When the branch is ahead because a rebase of work origin never had reached origin just before the machine was lost, and its `pushed` record didn't reach the ledger's origin, the takeover takes the rebased-away commits for lost work, and the step that made them runs again. That's accepted: in doubt the takeover goes back, which costs a call and loses nothing.
+**Another machine.** When a machine is lost, the one that takes over (`crew host up --take`) makes each worktree from origin's branch, and looks for work that stayed behind. It reads a task's records back from the newest, twice, each time until it reaches a commit its remote holds: the heads named by `stepped` records and by `call_ended` records that returned, against origin's branch, and the commits named by `evidence_committed` records, against the evidence repo. Every commit it read before that point is missing, and the step that made it is the one the `stepped` record moved out of, the one whose call returned, or the one the task was in when the evidence was committed. A task with missing commits makes the outside move `Lost` into `LostWork`, whatever step it was in, and the takeover tells the lead which commits are missing and which step made each. `LostWork` waits for a person: `crew release TASK [--to STEP] [NOTE]` sends it back to the step it was in, or to one of the steps the takeover named, and that step's next call starts fresh with the missing commits and the note at the top of its prompt. Say `Implementing` made A and B, `Exhaling` made C, the task was in `Reviewing`, and origin got only A, from the worker's own push: the lead hears that B was made by `Implementing` and C by `Exhaling`, and the person sends the task back to `Implementing`. The ledger reaches its own origin apart from the branch, so the two can disagree. When the ledger is behind, the newest head it names is one origin's branch holds, and nothing is missing. When a rebase reached origin but its records didn't reach the ledger's origin, the commits it replaced read as missing: the person sees the rebased work on origin's branch and sends the task back to the step it was in. Either way the cost is a person's look at each task the lost machine held work for, and the calls that make the missing work again.
 
 ## The steps
 
@@ -144,6 +144,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `Resolving` | changes code | session | the head is on the base; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence gathered before the hand-over and CI check it, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `Blocked` | waits | crew records the question with `crew ask`'s code; the status follows from the step | an `answered` record on the question | |
 | `Stopped` | waits: nothing restarts it, and its status is needs-input ("stopped by you") | | | |
+| `LostWork` | waits: a person picks the step it goes back to, and its status is needs-input ("lost work with <host>") | | | |
 | `Trying` | changes code, thrown away; its conclusion is a report, not a judgment of the branch | session, a new one at dispatch; the time box is the call's deadline. crew records `concluded` from the return | nothing pushed: origin has no branch for it; a conclusion | the report and the conclusion: a spike's answer is its judgment |
 | `Delivered`, `Abandoned` | ends the task | | | |
 
@@ -345,7 +346,7 @@ Today's `proc.go`, `proc_linux.go` and `proc_darwin.go` (`stopProcessesIn`, for 
 2. reads the task's step from its records, and asks the step what it needs: a check of crew's own, or a call;
 3. listens on the task's control socket, `runs/<project>/<task>/drive.sock`, for the commands `crew attach`, `crew followup`, `crew stop` and `crew release` send (see [How commands reach the driver](#how-commands-reach-the-driver)), and writes a line to `runs/<project>/<task>/drive.log` for each thing it does. `runs/` is a new folder in the home, gitignored like `logs/`;
 4. for a call: writes the `called` record and commits, then starts the call through `agent.Agent` in the call's group, with no terminal, in the task's worktree, its output to the run file and its input from the driver. It writes the prompt, then waits in one loop over the call's output, the socket and the ledger (every 30 seconds, for a pause, an abandon or a merge), so a command is acted on as it comes and never in the middle of a move;
-5. reads the return, makes crew's checks, does the step's own work (post the replies, open the PR) and pushes the branch when origin lacks some of it, then makes the move: `call_ended`, the records the step's work wrote, a `pushed` record when origin's branch is now at the head, and the next `stepped` record, in one commit (item 13's "a transition is one write"). When that work waits on origin, `call_ended` goes first, on its own ([the wait](#when-origin-is-out-of-reach)), and so does a `pushed` record that came with no move;
+5. reads the return, makes crew's checks, does the step's own work (post the replies, open the PR) and pushes the branch when origin lacks some of it, then makes the move: `call_ended`, the records the step's work wrote and the next `stepped` record, in one commit (item 13's "a transition is one write"). When that work waits on origin, `call_ended` goes first, on its own ([the wait](#when-origin-is-out-of-reach));
 6. carries on with the next step until the task waits on someone outside crew (the user, the lead, a parent task, CI), the user stops it, or a step waits on origin ([When origin is out of reach](#when-origin-is-out-of-reach)), then exits.
 
 A driver runs only while its task has a move to make, so an idle crew runs no process for its workers: there's no worker daemon either. Goal leads keep `--bg`, and Claude Code's daemon with it (see [Rules the design changes](#rules-the-design-changes)). systemd's `KillMode=process` and launchd's `AbandonProcessGroup` already let a process a tick started outlive the tick (Assumptions, "systemd and launchd"), and on Linux a call runs in a scope of its own besides. If the driver dies, the next tick sees a `called` record with no `call_ended` and a free lock, and starts a driver that ends the call if it still runs, then picks up from the run file (see [Stops partway](#stops-partway)).
@@ -376,7 +377,7 @@ A driver runs only while its task has a move to make, so an idle crew runs no pr
 
 If the turn doesn't end in time, crew ends the group anyway: SIGTERM leaves the session resumable (L9). No process is held for a stopped task: one wouldn't survive a reboot, and every table would need a case for it. Nothing restarts a `Stopped` task on its own: only a release changes it. A stop that comes while crew runs a step of its own holds the task at its next call: crew makes the step's move (it takes seconds), then enters `Stopped` instead of starting the call. If the task reaches a wait first (`WithUser`, a question), there's nothing to stop, and the reply says so.
 
-**Release** (`crew release TASK [NOTE]`, or `r`). `Stopped.Released`, with "the user stopped your last call" and the note at the top of the call's prompt.
+**Release** (`crew release TASK [NOTE]`, or `r`). `Stopped.Released`, with "the user stopped your last call" and the note at the top of the call's prompt. For a task in `LostWork`, `LostWork.Released`, to the step `--to` names or the one it was in ([When origin is out of reach](#when-origin-is-out-of-reach)).
 
 **Notes** (`crew followup TASK --note TEXT`, or `n`). `crew followup` hands the note to the driver ([decided](#whats-decided-and-whats-a-sketch)). If a call runs and its input is open, the driver sends the note into the call (`Call.Send`), and Claude Code takes it in (L13). The note counts as delivered when the call takes it in (a `Taken` event, L13), and the `followed_up` record names the call it reached. Otherwise the note waits, at the top of the step's next call's prompt, and `followed_up` says so. A task in `WithUser` takes a note as a round from the lead (`WithUser.Comments`), as `crew review` is.
 
@@ -913,6 +914,13 @@ type (
 		once
 		Then Caller
 	}
+	// LostWork holds a task whose work a lost machine took with it, until a
+	// person picks the step it goes back to. Then is the step it was in.
+	LostWork struct {
+		once
+		Missing []LostCommit // each commit origin lacks, and the step that made it
+		Then    Step
+	}
 	// Trying is a spike's one call.
 	Trying    struct{ once }
 	Delivered struct{} // merged, or a spike concluded
@@ -1112,6 +1120,11 @@ func (b Blocked) Answered(string) Caller { return b.Then }
 // step's call runs again, resuming the session, with the note on top.
 func (s Stopped) Released(note string) Caller { return s.Then }
 
+// Outside: crew release, with --to naming one of the steps that made the
+// missing commits, or without it for the step the task was in. That step's
+// next call starts fresh, with the missing commits and the note on top.
+func (LostWork) Released(to Step, note string) Step { return to }
+
 func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the return has a conclusion, and nothing is pushed
 
 // Asked stops a step on a question: one its call returned in place of a
@@ -1134,10 +1147,8 @@ func Stop[S Caller](s S) Stopped { return Stopped{Then: s} }
 
 // once and withPR (Step types) carry three more outside moves:
 //   once.Abandon   → Abandoned: the lead abandons the task
-//   once.WorkLost  → the step that made the oldest commit origin lacks, made
-//                    once by crew host up --take (When origin is out of
-//                    reach); from Stopped or Blocked, the same wait, with
-//                    that step as its Then
+//   once.Lost      → LostWork: crew host up --take finds commits the task
+//                    made that origin lacks (When origin is out of reach)
 //   withPR.Merged  → Delivered: GitHub says merged (pr_state, from crew sync)
 ```
 
@@ -1185,8 +1196,8 @@ exit 1
 
 - **Reading a step back from its record.** A `stepped` record stores the step's name and its fields; `load` turns the name into a type with a `switch` and unmarshals the fields into it. A name it doesn't know (a newer crew wrote it, say) is refused, as records are today. Types don't survive a file.
 - **Which of a step's moves to make.** The choice rests on values, as each move's comment says ([Move methods](#move-methods)). The driver's `switch` on the result picks the method; the method fixes the target.
-- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked`, `SplitChosen` and `Stopped` come before and after the PR, and so do `SecurityReviewing`, `AddressingSecurity`, `GatheringEvidence` and `FixingEvidence`, which a task comes back to with its PR open after a refused hand-over or a conflict with its base; so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
-- **Where `WorkLost` goes back to.** Any step can lose work with a machine, and the step it goes back to is read from a `stepped` record, so its type is known only at run time.
+- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked`, `SplitChosen`, `Stopped` and `LostWork` come before and after the PR, and so do `SecurityReviewing`, `AddressingSecurity`, `GatheringEvidence` and `FixingEvidence`, which a task comes back to with its PR open after a refused hand-over or a conflict with its base; so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
+- **Where `LostWork` goes back to.** A task can lose work in any step, and the step a person sends it back to is read from a `stepped` record, so its type is known only at run time.
 - **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
 - **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
 - **The rules around dispatch:** paused, `MAX_WORKERS`, a goal's slots, dependencies and go-aheads stay where they are, in `dispatchChecks`. They decide whether `Implementing` starts at all, from values.
@@ -1260,7 +1271,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 |---|---|---|
 | draft, ready | `status` records, the lead's | the same: they come before the machine |
 | working | `status` record, from dispatch, followup, restack | worked out from the step: any first-run step, `Trying`, `Resolving` and `JudgingResolution` before hand-over |
-| needs-input | `status` record, from the worker or tick's "waiting on you" | worked out: `Blocked`, `SizeQuestion`, `SplitChosen`, and `Stopped` ("stopped by you") |
+| needs-input | `status` record, from the worker or tick's "waiting on you" | worked out: `Blocked`, `SizeQuestion`, `SplitChosen`, `Stopped` ("stopped by you") and `LostWork` ("lost work with <host>") |
 | pr-open | `status` record, from `crew hand-over` | worked out: `WithUser` |
 | addressing-feedback | `status` record, from followup | worked out: any step after the first hand-over but `WithUser` and the questions |
 | merged | `status` record, from `crew sync` | worked out: `Delivered`, from a merge |
@@ -1335,7 +1346,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 
 ## Where a task is
 
-Five record kinds, written only by crew, in the task's records file like the others:
+Four record kinds, written only by crew, in the task's records file like the others:
 
 ```go
 // Stepped: the task entered a step. Written by the move, in the same commit as
@@ -1377,14 +1388,6 @@ type CallEnded struct {
 	Exited  bool            `json:"exited,omitempty"` // its process exited normally, so a resume restores its spend
 	Result  json.RawMessage `json:"result,omitempty"` // the return, once crew's checks pass
 	Head    string          `json:"head,omitempty"`   // the branch's head when the call returned, in full
-}
-
-// Pushed: origin's branch is at the task's head here, whether crew's push or
-// the worker's put it there. Written with the move it came with, or on its own
-// when it came with none. Only a machine that takes over reads it (When origin
-// is out of reach).
-type Pushed struct {
-	Head string `json:"head"` // the commit origin's branch is at, in full
 }
 
 // EvidenceCommitted: crew evidence committed a file to crew's clone of the
@@ -1517,7 +1520,7 @@ Crew may have died after some of the step's work on GitHub, so the next driver m
 | `gh pr ready`, `gh pr edit --base` | the same state twice is no change |
 | a crew rebase or merge | it starts from the branch here, and pushes with `--force-with-lease --force-if-includes`, so only over commits the branch here has held; a push refused because origin moved holds up only what needs origin, as [the wait](#when-origin-is-out-of-reach) says |
 | rerunning CI | crew reruns a run's failed jobs only while the run is on its first attempt (`gh run view --json attempt`), so at most once per run |
-| the records | a move's records, its `call_ended` and its `stepped` are one commit, written together or not at all. That includes the evidence, the review and its outcomes a call returned. The exceptions are a wait on origin, whose `call_ended` goes first, and a push that comes with no move, whose `pushed` goes on its own ([the wait](#when-origin-is-out-of-reach)) |
+| the records | a move's records, its `call_ended` and its `stepped` are one commit, written together or not at all. That includes the evidence, the review and its outcomes a call returned. The exception is a wait on origin, whose `call_ended` goes first ([the wait](#when-origin-is-out-of-reach)) |
 
 Per kind of move:
 
@@ -1549,15 +1552,15 @@ One release cuts over ([decided](#whats-decided-and-whats-a-sketch)). The driver
 | 3a | The agent connection | package `agent`: the interface, its events, returns and errors, the contract's checks, and `agenttest.Fake`, which passes them | ~600 | none |
 | 3b | Process groups | package `proc`: `Group` on Linux (a systemd scope) and on a Mac (a process group, the marker and the worktree), with tests on real processes; today's `proc*.go` move into it | ~500 | none |
 | 3c | Claude Code's implementation | package `agent/claude`: the flags, stream-json, `Read`, `Cold`, `Fingerprint`, the prices, the error kinds and `claude.Config`, tested on fixtures of its output; Claude Code's own checks; `crew doctor` runs the contract | ~900 | none |
-| 4 | The machine's types | the `worker` package's step types, their names, `load`, their results' schemas (invopop/jsonschema), the `stepped`, `called`, `call_ended`, `pushed` and `evidence_committed` record kinds, and the moves' table test | ~700 | none |
-| 5 | The driver | `crew drive`'s loop, unregistered: the driver lock, the socket, the ledger read, stops partway, crew's checks of a result, the retry limit, and crew's own steps (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver` with its refresh of the PR body's Evidence), crew's push and its `pushed` record, the evidence clone's push, the waits on origin, and the move `WorkLost` ([When origin is out of reach](#when-origin-is-out-of-reach)) | ~1,150: it may split at crew's own steps | none |
+| 4 | The machine's types | the `worker` package's step types, their names, `load`, their results' schemas (invopop/jsonschema), the `stepped`, `called`, `call_ended` and `evidence_committed` record kinds, and the moves' table test | ~700 | none |
+| 5 | The driver | `crew drive`'s loop, unregistered: the driver lock, the socket, the ledger read, stops partway, crew's checks of a result, the retry limit, and crew's own steps (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver` with its refresh of the PR body's Evidence), crew's push, the evidence clone's push, and the waits on origin ([When origin is out of reach](#when-origin-is-out-of-reach)) | ~1,150: it may split at crew's own steps | none |
 | 6a | Rounds: conflicts and CI | `WithUser`'s `Conflict` and `CIRed` moves, `FixingCI`, `Resolving`, and `JudgingResolution` with its verdict on the PR, before the hand-over and after it; `staleReview` goes | ~600 | none |
 | 6b | Rounds: comments and review requests | `Answering` (with a split asked for on the PR), `Reviewing` and `AddressingReview` for a requested pass, `GatheringEvidence.AllHeldNoPR` and `FixingEvidence`; crew posts replies (tagged per comment, so a second run posts none) and summaries, and records the evidence, the review with its findings' outcomes, and the user's decisions from the returns ([Results that crew records](#results-that-crew-records)) | ~1,100: it may split at `Reviewing` | none |
 | 7a | The first run, to the PR | `Implementing` to `OpeningPR` as calls and crew's steps: the judging steps (`Observing`, `SecurityReviewing`, `GatheringEvidence`) each with the fixing step that follows (`AddressingObserver`, `AddressingSecurity`, `FixingEvidence`), the `security_review` recorded from the judging return, and the step prompts as new files: `implementer.md` stays as it is until the cutover (review-plan item 20) | ~1,050: it may split at the observer | none |
 | 7b | The first run: automated review and hand-over | `Reviewing`'s pass and `AddressingReview`, the pass's endings and the PR's list of fixes no review read ([A review pass](#a-review-pass)), the first `HandingOver` and `gh pr ready` | ~700 | none |
 | 7c | Spikes | `Trying` and its conclusion | ~300 | none |
 | 8 | Watching and steering | `crew attach`'s live view (its model and keys), the socket's client, and stop, release and notes in the driver | ~600 | none |
-| 9a | The cutover | register `crew drive`, `crew stop` and `crew release`; `crew attach` and `crew followup` switch to the driver; dispatch and tick start drivers; pause and stand-down go through the socket; `crew status` shows steps and waits on origin, the tick's news a fault that doesn't clear, and `crew doctor` whether origin and `gh` answer; `crew host up --take` makes `WorkLost`, `crew host down` counts the evidence clone's unpushed commits and no spike's, and `crew evidence` merges origin into its clone and writes `evidence_committed` ([When origin is out of reach](#when-origin-is-out-of-reach)); `implementer.md` shrinks to what applies to every step, `agents/reviewer.md` loses its rebuttal-round text, and `lead.md` loses its busy-worker and `SendMessage` advice; the pr-review skill is retired with the recording commands in 10b (its step 6 goes with it, and `AUTO_REVIEW_REBUTTALS` in 10b), since its step 8 records through them and its round text no longer matches the reviewer's profile: a manual review is `crew review`, which runs `Reviewing` through the driver; `crew nudge` goes. After it, nothing starts or resumes a worker with `--bg` | ~1000: it may split at the prompts | M1 ([below](#the-upgrade)) |
+| 9a | The cutover | register `crew drive`, `crew stop` and `crew release`; `crew attach` and `crew followup` switch to the driver; dispatch and tick start drivers; pause and stand-down go through the socket; `crew status` shows steps and waits on origin, the tick's news a fault that doesn't clear, and `crew doctor` whether origin and `gh` answer; `crew host up --take` makes `Lost` and `crew release --to` takes a task out of `LostWork`, `crew host down` counts the evidence clone's unpushed commits and no spike's, and `crew evidence` merges origin into its clone and writes `evidence_committed` ([When origin is out of reach](#when-origin-is-out-of-reach)); `implementer.md` shrinks to what applies to every step, `agents/reviewer.md` loses its rebuttal-round text, and `lead.md` loses its busy-worker and `SendMessage` advice; the pr-review skill is retired with the recording commands in 10b (its step 6 goes with it, and `AUTO_REVIEW_REBUTTALS` in 10b), since its step 8 records through them and its round text no longer matches the reviewer's profile: a manual review is `crew review`, which runs `Reviewing` through the driver; `crew nudge` goes. After it, nothing starts or resumes a worker with `--bg` | ~1000: it may split at the prompts | M1 ([below](#the-upgrade)) |
 | 9b | The rules | ARCHITECTURE.md's principles, Sessions, Main flows and Assumptions, CLAUDE.md, LEDGER.md and SETUP.md say what the machine does | docs only | none |
 | 10a | Delete the old path | `stalled`, `markInterrupted`, `readBackground`, followup's resume path, the restack note and its `tests/guard.sh` check, the readers of the keys [Keys and other facts](#keys-and-other-facts) marks retired, and the pause hook | ~700, mostly deletion | none |
 | 10b | Delete the recording commands | `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`, with their tests and completions, the `pr-review` skill and `AUTO_REVIEW_REBUTTALS`: after the cutover crew records what they did from the steps' returns | ~1,900, all deletion. It's past `MAX_PR_LINES`, which counts deletions; whole files deleted read quickly, so I'd take it whole when the split question comes | none |
@@ -1651,8 +1654,8 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 | Principle 2: "Task files hold … the worker's identifiers" | ARCHITECTURE.md | records hold them; the keys are retired (M1) |
 | Principle 5: "`MAX_WORKERS` limits concurrent sessions" | ARCHITECTURE.md | it limits tasks with a call running |
 | Principle 6: what workers may do on GitHub | ARCHITECTURE.md | the shorter list in the CLAUDE.md row below |
-| Principle 1's footprints: "task branches pushed under `BRANCH_PREFIX`, after every commit"; Worker first run: it "pushes after each one, so its work is never only on one machine"; Hosting and failover: "workers push their branch after every commit" | ARCHITECTURE.md | crew pushes a task's branch whenever origin lacks some of it (a spike's never), and the worker may push as it goes. While origin is out of reach, committed work stays on this machine until origin takes pushes, and a lost machine sends its tasks back to the step that made the work origin lacks ([When origin is out of reach](#when-origin-is-out-of-reach)) |
-| Hosting and failover: a task's worktree is made again "from its pushed branch, or from its base if it never pushed", and handing over on purpose "is refused while a task has unpushed commits" | ARCHITECTURE.md | kept, and host down counts the evidence clone's unpushed commits too; a task taken over goes back to the step that made the work origin never got (`WorkLost`) |
+| Principle 1's footprints: "task branches pushed under `BRANCH_PREFIX`, after every commit"; Worker first run: it "pushes after each one, so its work is never only on one machine"; Hosting and failover: "workers push their branch after every commit" | ARCHITECTURE.md | crew pushes a task's branch whenever origin lacks some of it (a spike's never), and the worker may push as it goes. While origin is out of reach, committed work stays on this machine until origin takes pushes, and a lost machine's tasks with work origin lacks wait for a person to pick the step each goes back to ([When origin is out of reach](#when-origin-is-out-of-reach)) |
+| Hosting and failover: a task's worktree is made again "from its pushed branch, or from its base if it never pushed", and handing over on purpose "is refused while a task has unpushed commits" | ARCHITECTURE.md | kept, and host down counts the evidence clone's unpushed commits too; a task taken over that held work origin never got waits in `LostWork` for a person to pick where it goes back to |
 | Stacked tasks and Stacks: a fresh session once "git has refused the push for 10 ticks" | ARCHITECTURE.md, CLAUDE.md | goes: a refused push is a wait on origin, and past the bound the lead hears of it |
 | Sessions, `crew tick`, Pausing, Worker first run, Review feedback, Stacked tasks | ARCHITECTURE.md, How it's built and Main flows | rewritten for the driver and the steps |
 | "`crew tick` only runs other `crew` commands" | CLAUDE.md | kept: tick starts `crew drive` |
