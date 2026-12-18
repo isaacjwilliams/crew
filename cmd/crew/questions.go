@@ -76,16 +76,11 @@ func (t Task) ask(by string, qs ...Question) ([]Record, error) {
 
 // listQuestions writes the item of each question record under Open questions.
 func (t Task) listQuestions(questions ...Record) error {
-	return t.AppendToSection(questionsHeading, questionItems(questions...))
-}
-
-// questionItems are the items of question records, as listQuestions writes them.
-func questionItems(questions ...Record) string {
 	var lines []string
 	for _, q := range questions {
 		lines = append(lines, q.questionItem()...)
 	}
-	return strings.Join(lines, "\n") + "\n"
+	return t.AppendToSection(questionsHeading, strings.Join(lines, "\n")+"\n")
 }
 
 // questionItem is a question as an unchecked item under Open questions: its

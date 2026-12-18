@@ -407,25 +407,17 @@ func (d Doc) AddRecords(rs ...Record) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if lines, err = appendRecords(lines, rs...); err != nil {
-		return err
-	}
-	return replaceFile(d.RecordsPath(), lines)
-}
-
-// appendRecords is AddRecords on a records file's lines.
-func appendRecords(lines []byte, rs ...Record) ([]byte, error) {
 	for _, r := range rs {
 		if err := r.check(); err != nil {
-			return nil, err
+			return err
 		}
 		b, err := json.Marshal(r)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		lines = append(append(lines, b...), '\n')
 	}
-	return lines, nil
+	return replaceFile(d.RecordsPath(), lines)
 }
 
 // ledgerFormat is the format of the ledger this crew reads, which a project
