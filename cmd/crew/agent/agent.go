@@ -72,14 +72,12 @@ const (
 	// proposes fixes for what the user's reviews found after automated review.
 	Gardener Role = "gardener"
 	Misses   Role = "misses"
-	// Reviewer is an automated review's reviewer, the review eval's rerun of
-	// one included, and nothing else: it loads the whole review rubric.
+	// Reviewer is an automated review's reviewer, and nothing else: it loads
+	// the whole review rubric.
 	Reviewer Role = "reviewer"
-	// Judge says whether the review eval's rerun found what a person found,
-	// and Summarizer says in a few words what a background command does, for
-	// the live view. Neither loads an agent definition: each call's prompt
-	// carries its instructions, and the role chooses only what it may do.
-	Judge      Role = "judge"
+	// Summarizer says in a few words what a background command does, for the
+	// live view. It loads no agent definition: the call's prompt carries its
+	// instructions, and the role chooses only what it may do.
 	Summarizer Role = "summarizer"
 )
 
@@ -104,8 +102,11 @@ type Spec struct {
 	// Dirs are the directories the call may use besides its group's Dir, where
 	// it works: crew's home, say.
 	Dirs []string
-	// Deadline is how long background work may run on after a turn ends.
-	Deadline time.Duration
+	// BackgroundWait is how long the call waits, idle, for background work
+	// once a turn has ended: with none, it waits as long as the work takes,
+	// as a step's call does. A call that must end soon, such as the agent
+	// contract's checks, sets one.
+	BackgroundWait time.Duration
 	// Output is the file the call writes what it does to, as it does it, in the
 	// agent's own format. Only Read decodes it.
 	Output string

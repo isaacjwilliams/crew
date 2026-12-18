@@ -315,10 +315,9 @@ func TestSkillRecordsAReview(t *testing.T) {
 	for _, cm := range comments {
 		after = append(after, fmt.Sprintf("round %d after review %d", cm.Round, cm.Review.Number))
 	}
-	last, _ := lastReviewedRange(reviews)
-	got := fmt.Sprintf("awaits review %v, newest %d, stale %v, comments after a review %q, last range %d %s..%s",
-		awaited, newest.Number, strings.Contains(staleReview(task, newest, f.repo), "your branch no longer holds"), after, last.Number, last.Fork, last.Head)
-	if want := fmt.Sprintf(`awaits review false, newest 2, stale true, comments after a review ["round 1 after review 2"], last range 2 %s..%s`, c[0], c[3]); got != want {
+	got := fmt.Sprintf("awaits review %v, newest %d, stale %v, comments after a review %q",
+		awaited, newest.Number, strings.Contains(staleReview(task, newest, f.repo), "your branch no longer holds"), after)
+	if want := `awaits review false, newest 2, stale true, comments after a review ["round 1 after review 2"]`; got != want {
 		t.Errorf("crew decides:\n%s\nwant:\n%s", got, want)
 	}
 }

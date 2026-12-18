@@ -549,13 +549,13 @@ func begin(a Agent, dir, session, schema string, steps ...string) (*run, error) 
 func specIn(dir, schema string, steps ...string) Spec {
 	name := "crew-check-" + rand.Text()
 	return Spec{
-		Session:  NewUUID(),
-		Prompt:   prompt("", steps...),
-		Schema:   []byte(schema),
-		Model:    Light,
-		Deadline: time.Minute,
-		Output:   filepath.Join(dir, name+".out"),
-		Group:    proc.Group{Name: name, Dir: dir},
+		Session:        NewUUID(),
+		Prompt:         prompt("", steps...),
+		Schema:         []byte(schema),
+		Model:          Light,
+		BackgroundWait: time.Minute,
+		Output:         filepath.Join(dir, name+".out"),
+		Group:          proc.Group{Name: name, Dir: dir},
 	}
 }
 

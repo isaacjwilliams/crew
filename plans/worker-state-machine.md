@@ -145,7 +145,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `Blocked` | waits | crew records the question with `crew ask`'s code; the status follows from the step | an `answered` record on the question | |
 | `Stopped` | waits: nothing restarts it, and its status is needs-input ("stopped by you") | | | |
 | `LostWork` | waits: a person picks the step it goes back to, and its status is needs-input ("lost work with <host>") | | | |
-| `Trying` | changes code, thrown away; its conclusion is a report, not a judgment of the branch | session, a new one at dispatch; the time box is the call's deadline. crew records `concluded` from the return | nothing pushed: origin has no branch for it; a conclusion | the report and the conclusion: a spike's answer is its judgment |
+| `Trying` | changes code, thrown away; its conclusion is a report, not a judgment of the branch | session, a new one at dispatch; the time box is in the call's prompt, and crew sets the call no limit (Isaac, 2026-12-11). crew records `concluded` from the return | nothing pushed: origin has no branch for it; a conclusion | the report and the conclusion: a spike's answer is its judgment |
 | `Delivered`, `Abandoned` | ends the task | | | |
 
 ### Where implementer.md's steps go
@@ -237,7 +237,7 @@ A pass goes on through `AddressingReview.ReviewAgain`, and through `GatheringEvi
 
 ### How a call runs
 
-A call is one `claude -p` run, started by crew through [the agent connection](#the-agent-connection) and run to its end. This is what its Claude Code implementation runs, in a sketch that rests on the live checks; nothing outside that implementation sees these flags. Item 2's spike ran them with a scratch `--agent` and `--settings`, and all it tried held. It didn't try `--autocompact`, `--add-dir`, `--effort`, crew's real profile and settings, or `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`:
+A call is one `claude -p` run, started by crew through [the agent connection](#the-agent-connection) and run to its end. This is what its Claude Code implementation runs, in a sketch that rests on the live checks; nothing outside that implementation sees these flags. Item 2's spike ran them with a scratch `--agent` and `--settings`, and all it tried held. It didn't try `--autocompact`, `--add-dir`, `--effort`, crew's real profile and settings, `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` or `BASH_MAX_TIMEOUT_MS`:
 
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose \
@@ -276,7 +276,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 
   `Schema[Exhaled]()` gives, in the scratch module below: `{"properties":{"result":{"properties":{"raised":{"type":"integer"},"taken":{"type":"integer"},"kept":{"type":"string"}},"additionalProperties":false,"type":"object","required":["raised","taken","kept"]},"question":{"type":"string"}},"additionalProperties":false,"type":"object"}`. That exactly one of `result` and `question` is set stays crew's check, at decode.
 - **The session.** crew chooses a fresh session's ID before it starts (`--session-id`, L4), so the `called` record names the session before there is one (review-plan item 13's "a session is on record before it starts"). Whether a worker call resumes the task's worker session or starts it afresh is one function, `sessionFor`, over the `called` and `call_ended` records: afresh when there's none yet, it can't be resumed, the last call ran on another host, the model, effort or fingerprint (`Agent.Fingerprint`) changed, or it's cold (`Agent.Cold`, which for Claude Code is today's `coldResume` rule: [What's Claude Code's](#whats-claude-codes-and-where-it-lives-now)). A side session (the observer, the security review, the reviewers, a restack's conflict) is always fresh, and no later call resumes it.
-- **The end of a call.** The driver closes the call's stdin (`Call.CloseInput`) once it has a return (a `TurnEnded`), every message it sent has been taken in (`Taken`), and no background task is running (the newest `background_tasks_changed`, L15). It checks again at each later event, since no further result may come. A closed stdin tells a `-p` run that no more input comes: it exits once the background work it started is done ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)). The implementation sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` to the step's deadline, so the run's 10-minute idle cap doesn't drop a background subagent's result.
+- **The end of a call.** The driver closes the call's stdin (`Call.CloseInput`) once it has a return (a `TurnEnded`), every message it sent has been taken in (`Taken`), and no background task is running (the newest `background_tasks_changed`, L15). It checks again at each later event, since no further result may come. A closed stdin tells a `-p` run that no more input comes: it exits once the background work it started is done ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)). No step's call has a deadline, a spike's included: it runs as long as its work does (Isaac, 2026-12-11). So the implementation sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` to 0, and the run waits for a background subagent or workflow however long it takes, where its 10-minute idle cap would drop the result. A Monitor watch and a single command keep limits of their own, which [ARCHITECTURE.md's assumptions about a call](../ARCHITECTURE.md#claude-code-a-call-through-the-agent-interface) give. The agent may give a command up to 4 hours (`BASH_MAX_TIMEOUT_MS`), half a workday, past which the worker has to shorten it (Isaac, 2026-12-17); a call may run several such commands, one after another.
 - **The return** is the run file's last `result` line that isn't empty. Claude Code ends each turn with one, holding `structured_output` (the result, held to the schema) and the fields L1 lists, which `Read` turns into an `agent.Return`. crew reads it from the run file, not a pipe, so it survives crew stopping first.
   - Background work can start another turn after a result (headless.md), so a later result replaces an earlier one.
   - Some `result` lines are empty: 0 turns, no `terminal_reason`, `structured_output: null` and no `result` text. They come after a background notification that needs no turn, and first in a resume after the group was ended. `Read` skips them, so one never replaces a real return. A hook that blocks a prompt answers with 0 turns too, but with its message in `result`; that one isn't skipped, and is a `Failed` with the message as its `Why`.
@@ -353,7 +353,7 @@ A driver runs only while its task has a move to make, so an idle crew runs no pr
 
 ### Why `claude -p`, not `--bg`
 
-`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for the gardener and the review eval. `-p` was chosen for those benefits ([decided](#whats-decided-and-whats-a-sketch)).
+`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for the gardener. `-p` was chosen for those benefits ([decided](#whats-decided-and-whats-a-sketch)).
 
 ### What `-p` costs the user
 
@@ -467,17 +467,17 @@ const Light = "light"
 
 // A Spec is everything a call starts from.
 type Spec struct {
-	Role     Role
-	Session  string // the session's ID: one crew chose for a new session, or one to resume
-	Resume   bool
-	Prompt   string        // the call's first message
-	Schema   []byte        // the JSON Schema its result is held to
-	Model    string        // the task's model, Light, or "" for the agent's default
-	Effort   string        // "" for the agent's default
-	Dirs     []string      // other directories it may use besides Group.Dir, where it works: crew's home
-	Deadline time.Duration // how long its background work may run on after its turn
-	Output   string        // the file its output goes to: the run file
-	Group    proc.Group
+	Role           Role
+	Session        string // the session's ID: one crew chose for a new session, or one to resume
+	Resume         bool
+	Prompt         string        // the call's first message
+	Schema         []byte        // the JSON Schema its result is held to
+	Model          string        // the task's model, Light, or "" for the agent's default
+	Effort         string        // "" for the agent's default
+	Dirs           []string      // other directories it may use besides Group.Dir, where it works: crew's home
+	BackgroundWait time.Duration // how long it waits, idle, for background work after its turn: 0, as for every step, waits as long as the work takes
+	Output         string        // the file its output goes to: the run file
+	Group          proc.Group
 }
 
 // An Event is one thing a call did, as crew attach shows it and the driver
@@ -562,7 +562,7 @@ The records hold only crew's words: `called` holds the role, model and effort cr
 
 | Claude Code's | Where it lives now | What keeps it out of the machine and the records |
 |---|---|---|
-| `claude -p`'s flags, stream-json in and out, the interrupt request, `--replay-user-messages`, `command_lifecycle` and the message's `uuid`, `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | `claude.Start` and its `Call` | `Spec` in, events out |
+| `claude -p`'s flags, stream-json in and out, the interrupt request, `--replay-user-messages`, `command_lifecycle` and the message's `uuid`, `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`, `BASH_MAX_TIMEOUT_MS` | `claude.Start` and its `Call` | `Spec` in, events out |
 | the run file's format (stream-json lines) | `claude.Read`, its only reader | `crew attach` and the driver read events; the `called` record names the file and never reads it |
 | `coldResume`'s cache rule (idle past an hour, with 100k tokens of context) | `claude.Cold` | `sessionFor` passes the idle time from `call_ended`'s time and the context from its `Usage.Context`, so it no longer reads a transcript |
 | the session fingerprint (`fingerprint`, of the launch flags and the agent file) | `claude.Fingerprint` | the `called` record keeps it as a string crew only compares |
@@ -652,8 +652,7 @@ const (
 )
 
 // A Call is one agent call a step makes, through agent.Agent, run to its end
-// by crew. The driver adds the step's prompt, its result's schema and its
-// deadline (a spike's is its time box).
+// by crew. The driver adds the step's prompt and its result's schema.
 type Call struct {
 	Role    agent.Role
 	Session Session
@@ -966,7 +965,7 @@ Elsewhere in this plan a move is named, never restated.
 // Two outside moves enter the machine from ready, when crew dispatch's checks
 // pass (paused, slots, dependencies, go-ahead, from the ledger):
 //   dispatch          → Implementing, a new worker session: kind isn't spike
-//   dispatch a spike  → Trying, a new worker session, with a deadline: kind is spike
+//   dispatch a spike  → Trying, a new worker session: kind is spike
 
 func (s Implementing) Implemented(Implemented) Exhaling { return Exhaling{} }
 
@@ -1353,7 +1352,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | it waits on origin, or holds work origin lacks | `crew host down`'s check of unpushed commits | git, and the record the wait began at ([When origin is out of reach](#when-origin-is-out-of-reach)) |
 | it waits on background work (`readBackground`) | the transcript's task notifications | the newest `Background` event read from the run file (Claude Code's `background_tasks_changed`, L15), which [the end of a call](#how-a-call-runs) waits on |
 | a task the user stopped | (nothing today) | `Stopped`, with a `call_ended` `stopped`; `crew status` shows "stopped by you" |
-| quiet for `stallAfter` | the transcript | goes with the nudge. A call past its step's deadline is ended and run again once |
+| quiet for `stallAfter` | the transcript | goes with the nudge. No step's call has a deadline, so none is ended for running long |
 | resume or fresh (`coldResume`) | `claude agents` and the transcript | `Agent.Cold`, given the time since the last `call_ended` and its `Usage.Context` ([How a call runs](#how-a-call-runs)) |
 | workers running, for `MAX_WORKERS` | `runningWorkers(c.agents())` | tasks with a call running, from the records ([Rules the design changes](#rules-the-design-changes)) |
 
@@ -1393,7 +1392,7 @@ type Called struct {
 // CallEnded: how a call ended, and what it cost.
 type CallEnded struct {
 	Call    string          `json:"call"`    // the called record's ID
-	Outcome string          `json:"outcome"` // returned, refused, cut_short, usage_limited, cannot_resume, failed, timed_out, stopped
+	Outcome string          `json:"outcome"` // returned, refused, cut_short, usage_limited, cannot_resume, failed, stopped
 	Why     string          `json:"why,omitempty"`
 	Until   time.Time       `json:"until,omitzero"` // when the usage limit that ended the call lifts, if the return says
 	Turns   int             `json:"turns"`
@@ -1699,7 +1698,7 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 
 | Behaviour | Checked |
 |---|---|
-| `claude -p` prints the final message on stdout; `--agent` works with it | checked: Assumptions, "launch options and settings" (`claude -p --agent reviewer`) |
+| `claude -p` prints the final message on stdout; `--agent` works with it | not checked: crew's one `claude -p --agent` run, the gardener's, sends stdout only to a log |
 | `--permission-mode auto` works for `claude -p` | checked: Assumptions, "launch options and settings" |
 | SessionStart hooks fire in `claude -p` | checked: Assumptions, "hooks" |
 | a `-p` reply is written to the transcript with `entrypoint` `sdk-cli`; subagents' transcripts sit under `subagents/` with their `toolUseId` | checked: Assumptions, "transcripts" |
