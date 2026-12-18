@@ -107,7 +107,7 @@ The worker may still push as it goes, so a machine lost mid-call loses less. cre
 
 **Stops partway.** Work committed here survives a pause, a crash or a reboot in the worktree, and the next driver pushes it. `crew host down` still refuses while a task's branch holds commits origin lacks, and now while the evidence clone does too; `--force` still leaves them behind.
 
-**Another machine.** When a machine is lost, the one that takes over (`crew host up --take`) makes each worktree from origin's branch, and looks for work that stayed behind. It reads a task's records back from the newest, twice, each time until it reaches a commit its remote holds: the heads named by `stepped` records and by `call_ended` records that returned, against origin's branch, and the commits named by `evidence_committed` records, against the evidence repo. Every commit it read before that point is missing, and the step that made it is the one the `stepped` record moved out of, the one whose call returned, or the one the task was in when the evidence was committed. A task with missing commits makes the outside move `Lost` into `LostWork`, whatever step it was in, and the takeover tells the lead which commits are missing and which step made each. `LostWork` waits for a person: `crew release TASK [--to STEP] [NOTE]` sends it back to the step it was in, or to one of the steps the takeover named, and that step's next call starts fresh with the missing commits and the note at the top of its prompt. Say `Implementing` made A and B, `Exhaling` made C, the task was in `Reviewing`, and origin got only A, from the worker's own push: the lead hears that B was made by `Implementing` and C by `Exhaling`, and the person sends the task back to `Implementing`. The ledger reaches its own origin apart from the branch, so the two can disagree. When the ledger is behind, the newest head it names is one origin's branch holds, and nothing is missing. When a rebase reached origin but its records didn't reach the ledger's origin, the commits it replaced read as missing: the person sees the rebased work on origin's branch and sends the task back to the step it was in. Either way the cost is a person's look at each task the lost machine held work for, and the calls that make the missing work again.
+**Another machine.** When a machine is lost, the one that takes over (`crew host up --take`) makes each worktree from origin's branch, and looks for work that stayed behind. It reads a task's records back from the newest, twice: the heads named by `stepped` records and by `call_ended` records that returned, against origin's branch, and the commits named by `evidence_committed` records, against the evidence repo. Each read stops at the first commit its remote holds, or at the task's newest `stepped` record into `LostWork`, since an earlier takeover reported what came before it. Every commit read before that point is missing. The step that made one is named by the oldest record that names it: the step whose call a `call_ended` ended, the step a `stepped` record moved out of, or the step the task was in when the evidence was committed. A task with missing commits makes the outside move `Lost` into `LostWork`, whatever step it was in, and the takeover tells the lead which commits are missing and which step made each. `LostWork` waits for a person: `crew release TASK [--to STEP] [NOTE]` sends it back to the step it was in, or to one of the steps the takeover named, and that step's next call starts fresh with the missing commits and the note at the top of its prompt. Say `Implementing` made A and B, `Exhaling` made C, the task was in `Reviewing`, and origin got only A, from the worker's own push: the lead hears that B was made by `Implementing` and C by `Exhaling`, and the person sends the task back to `Implementing`. The ledger reaches its own origin apart from the branch, so the two can disagree. When the ledger is behind, the newest head it names is one origin's branch holds, and nothing is missing. When a rebase reached origin but its records didn't reach the ledger's origin, the commits it replaced read as missing: the person sees the rebased work on origin's branch and sends the task back to the step it was in. Either way the cost is a person's look at each task the lost machine held work for, and the calls that make the missing work again.
 
 ## The steps
 
@@ -918,7 +918,8 @@ type (
 	// person picks the step it goes back to. Then is the step it was in.
 	LostWork struct {
 		once
-		Missing []LostCommit // each commit origin lacks, and the step that made it
+		Host    string       // the machine that was lost
+		Missing []LostCommit // each commit its remote lacks, and the step that made it
 		Then    Step
 	}
 	// Trying is a spike's one call.
@@ -1145,10 +1146,15 @@ func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
 // everything it started. Only a step that makes a call can be passed in.
 func Stop[S Caller](s S) Stopped { return Stopped{Then: s} }
 
-// once and withPR (Step types) carry three more outside moves:
+// Lost holds a task whose work a lost machine took with it, from whatever
+// step it was in. Outside: crew host up --take finds commits the task made
+// that its remotes lack (When origin is out of reach).
+func Lost(s Step, host string, missing []LostCommit) LostWork {
+	return LostWork{Host: host, Missing: missing, Then: s}
+}
+
+// once and withPR (Step types) carry two more outside moves:
 //   once.Abandon   → Abandoned: the lead abandons the task
-//   once.Lost      → LostWork: crew host up --take finds commits the task
-//                    made that origin lacks (When origin is out of reach)
 //   withPR.Merged  → Delivered: GitHub says merged (pr_state, from crew sync)
 ```
 
