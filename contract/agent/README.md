@@ -1,6 +1,6 @@
 # Agent
 
-The agent connection is the one way crew starts an agent call, steers it, follows what it does and reads back what it returned. Nothing in it names an agent. Each agent crew can run is an implementation of its own, and every one keeps these obligations.
+The agent connection is the one way crew starts an agent call, steers it, follows what it does and reads back what it returned. Crew starts each call with a group: the directory the call works in, and the means to end every process it starts. Nothing in it names an agent. Each agent crew can run is an implementation of its own, and every one keeps these obligations.
 
 Each obligation has a check that runs against any implementation, in a scratch directory, with prompts any agent can follow, and that fails against an agent that breaks the obligation. A promise belongs in this contract only when a check can make it happen against any agent, with at most the implementation's help in setting up what the check needs, such as letting its commands run. What crew relies on beyond that belongs in that agent's own checks.
 
