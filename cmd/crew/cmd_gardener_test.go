@@ -229,8 +229,8 @@ func TestRunGardenerWithNoNewCommits(t *testing.T) {
 
 // crew gardener --all asks each project's gardener with that project's own
 // options: its turn limit, its CREW_PROJECT, its checkout, and the hour's
-// limit. Each call may use crew's home too. The call's environment is claude's for crew, with what the agent
-// interface and the call's group add.
+// limit. Each call may use crew's home too. The call's environment is claude's
+// for crew, with what the agent interface and the call's group add.
 func TestGardenerAllAsksEachProjectWithItsOwnOptions(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
