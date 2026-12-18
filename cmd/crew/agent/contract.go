@@ -53,7 +53,7 @@ var Contract = []Check{
 	check("A12", "a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
 	check("A13", "a resume the agent can't make ends its only turn with ErrCannotResume, and does nothing else", checkCannotResume),
 	check("A14", "a call with no schema returns its answer as its message, with no result and no error", checkNoSchema),
-	check("A15", "a call passes on what's said besides its agent's output, such as why a new session under an ID in use can't run", checkDiagnostic),
+	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
 }
 
 // Contract: agent/A1
@@ -462,8 +462,8 @@ func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) e
 // Contract: agent/A15
 //
 // The check needs a call that has something to say about itself, whatever the
-// agent: a new session under the ID of one that has already run can't run, so
-// its call can only say why. Whether such a call exits with an error, as
+// agent: the agent refuses a new session under the ID of one that has already
+// run, so its call can only say why. Whether such a call exits with an error, as
 // Claude Code's does, is no promise of the Contract's yet, so the check reads
 // what it said and not how it exited.
 func checkDiagnostic(ctx context.Context, newAgent func() Agent, dir string) error {
