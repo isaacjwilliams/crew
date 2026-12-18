@@ -70,12 +70,12 @@ crew's own steps merge, rebase and check without judgment, and the waits neither
 
 Every step, what kind it is, how it runs, and what crew checks of its result before it moves on. "Session" is the worker's session, `WorkerSession` ([Steps, calls and returns](#steps-calls-and-returns)): resumed, or started afresh by `sessionFor` ([How a call runs](#how-a-call-runs)). "Side" is a `SideSession`. "crew" is crew's own code, with no model. A call runs on the task's `model` unless its row names another ([Measurements](#measurements) has which models run worker requests today). A step is entered by the moves in [Move methods](#move-methods), and the list is a sketch ([What's decided](#whats-decided-and-whats-a-sketch)).
 
-For every call, crew checks that the return decodes into its result type (a worker call's into a `Return`, with exactly one of a result and a question), that the worktree is clean, and that every commit it names is on origin. The table adds what each step's call is checked for beyond that. "On the agent's word" is what crew can't see for itself, and why.
+For every call, crew checks that the return decodes into its result type (a worker call's into a `Return`, with exactly one of a result and a question), that the worktree is clean, that origin has the worktree's commits (a spike's stay off origin), and that every commit it names is on origin. The table adds what each step's call is checked for beyond that. "On the agent's word" is what crew can't see for itself, and why.
 
 | Step | Kind | How it runs | crew checks | On the agent's word |
 |---|---|---|---|---|
 | `Implementing` | changes code | session, a new one at dispatch; role `implementer` | the head the return names is origin's; for a fix, a test commit before the fix commit, and pin commits before the change | that the pinned tests passed and the fix's test failed first, and that the project's checks pass: what they are and how to run them is the project's AGENTS.md, which crew doesn't parse. CI checks the PR later. Reading, setup and the plan leave nothing to check |
-| `Exhaling` | changes code, with its own small judgment about its own edits | session: `/simplify`, with its agents on Sonnet | pushed; `Taken` > 0 means a new commit | `Raised` and `Kept`: `/simplify`'s changes that were reverted leave no trace |
+| `Exhaling` | changes code, with its own small judgment about its own edits | session: `/simplify`, with its agents on Sonnet | `Taken` > 0 means a new commit | `Raised` and `Kept`: `/simplify`'s changes that were reverted leave no trace |
 | `CheckingSize` | crew's own | crew: the branch's insertions plus deletions against `MAX_PR_LINES` | | |
 | `ProposingSplit` | changes no code, and judges nothing: it returns a plan | session | each piece's commits are on the branch; the pieces cover the branch's commits | that each piece is one concern: judgment |
 | `SizeQuestion` | waits | crew asks the question (`crew ask --split`'s record) | an `answered` record on it | |
@@ -630,11 +630,15 @@ type Return[R any] struct {
 	Question string `json:"question,omitempty"` // with its options and a recommendation
 }
 
+// A Commit is a commit a result names, in full. crew checks that origin has
+// each one, so every field that names a commit is a Commit.
+type Commit string
+
 // Results: one type for each step that makes a call. crew gives the call the
 // type's JSON schema, and decodes the return into it.
 type (
 	Implemented struct {
-		Head    string `json:"head"`    // the commit the worker says it pushed
+		Head    Commit `json:"head"`    // the commit the worker says it pushed
 		Summary string `json:"summary"` // for the Log
 	}
 	Exhaled struct {
@@ -661,13 +665,13 @@ type (
 	}
 	Evidence struct {
 		Criterion int    `json:"criterion"` // its number, from 1
-		Commit    string `json:"commit"`    // the commit its check ran on, in full
+		Commit    Commit `json:"commit"`    // the commit its check ran on, in full
 		Held      bool   `json:"held"`      // its check held; true for a user check that a user_check record allows (Ran false)
 		Ran       bool   `json:"ran"`       // false only for a user check
 		Shows     string `json:"shows"`     // what ran and what it showed; or why it can't run, and what to try
 	}
 	Fixed struct { // what FixingEvidence returns
-		Head    string `json:"head"`
+		Head    Commit `json:"head"`
 		Summary string `json:"summary"`
 	}
 	PRText struct {
@@ -678,9 +682,9 @@ type (
 		Notes     string `json:"notes"`
 	}
 	Reviewed struct { // what Reviewing returns, which crew records before any fix
-		From      string    `json:"from"` // the commits the reviewers read, in full
-		Head      string    `json:"head"`
-		Fork      string    `json:"fork"`
+		From      Commit    `json:"from"` // the commits the reviewers read, in full
+		Head      Commit    `json:"head"`
+		Fork      Commit    `json:"fork"`
 		Reviewers []string  `json:"reviewers"`        // claude, and codex when it ran
 		Failed    []string  `json:"failed,omitempty"` // those that didn't report
 		Findings  []Finding `json:"findings"`         // in the order the review numbers them; none: nothing wrong
@@ -728,7 +732,7 @@ type (
 		Done         string `json:"done"`
 	}
 	Resolved struct {
-		Head string `json:"head"`
+		Head Commit `json:"head"`
 	}
 	// ResolutionJudged is JudgingResolution's verdict, which crew posts on the
 	// PR. NeedsReview picks the move.
@@ -743,7 +747,7 @@ type (
 	}
 	Piece struct {
 		Title    string   `json:"title"`
-		Commits  []string `json:"commits"`
+		Commits  []Commit `json:"commits"`
 		BuildsOn string   `json:"builds_on"`
 	}
 	Concluded struct {

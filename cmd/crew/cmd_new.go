@@ -901,7 +901,7 @@ func handOverReport(_ *Crew, t Task) (func() error, error) {
 			return fail("%s has no conclusion recorded: record it with crew conclude %s \"<the conclusion, in a line>\", then hand over again", t.ID(), t.ID())
 		}
 		if wt := t.Worktree(); wt != "" && isDir(wt) {
-			if out, _ := git(wt, "status", "--porcelain"); out != "" {
+			if out, _ := uncommitted(wt); out != "" {
 				return fail("%s has changes that aren't committed: commit or delete them, so it can be cleaned up, then hand over again", wt)
 			}
 		}
