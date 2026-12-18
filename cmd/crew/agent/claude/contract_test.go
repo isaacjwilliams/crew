@@ -108,15 +108,15 @@ func (cc contractCase) record(run claude.Runner) error {
 }
 
 // keeps runs cc's check on its recording, which remake lets it record again
-// when it isn't current. Its error is the check's, or says why the recording
-// isn't current and how to record it.
+// when it isn't current. Its error is the check's, or says how the recording
+// differs from what crew sends and how to record it.
 func (cc contractCase) keeps(t *testing.T, remake bool) error {
 	recorded, err := current(t, cc.dir, cc.stale(t), cc.record, remake, startClaude)
 	if err != nil {
 		return err
 	}
-	if err := cc.replay(t, recorded).err; err != nil {
-		return fmt.Errorf("%s: %w", cc.check.Name, err)
+	if rp := cc.replay(t, recorded); rp.err != nil {
+		return fmt.Errorf("%s: %w", cc.check.Name, rp.failure())
 	}
 	return nil
 }
@@ -132,27 +132,16 @@ func (cc contractCase) stale(t *testing.T) staleness {
 	rp := cc.replay(t, recorded)
 	now := rp.sent() // never longer than recorded: run refuses a call the recording lacks
 	held := recorded[:len(now)]
-	timedOut := errors.Is(rp.err, context.DeadlineExceeded)
-	// A check that ran out of time short of a message, with nothing else amiss,
-	// was waiting for output the replay kept back until crew sent it. crew may
-	// no longer send it, or may have misread what it waits for before sending
-	// it.
-	if timedOut && rp.starts <= len(recorded) && outOfDateSoFar(held, now) == "" {
-		if short := shortfall(held, now); short != "" {
-			return staleness{why: fmt.Sprintf("failed its check: %v\n%s", rp.err, short), inDoubt: true}
-		}
+	// A check that passed or ran out of time is held to all the input of the
+	// calls it started. One that failed on what it read stopped early, so it's
+	// held only to what it sent: its failure on that is a promise broken, which
+	// recording again wouldn't mend.
+	if rp.err != nil && !errors.Is(rp.err, context.DeadlineExceeded) {
+		held = asFarAs(held, now)
 	}
-	// A check that passed or ran out of time is held against all the input of
-	// the calls it started. One that failed on what it read stopped early, so
-	// it's held only to what it sent: its failure on that is a promise broken,
-	// which recording again wouldn't mend.
-	why := outOfDate(held, now)
-	if rp.err != nil && !timedOut {
-		why = outOfDateSoFar(held, now)
-	}
-	if why != "" {
+	if why := firstDifference(held, now); why != "" {
 		if rp.err != nil {
-			why += fmt.Sprintf("\nThe check failed on it: %v", rp.err)
+			why += fmt.Sprintf("\nThe check failed: %v", rp.failure())
 		}
 		return staleness{why: why}
 	}
@@ -162,18 +151,6 @@ func (cc contractCase) stale(t *testing.T) staleness {
 		return wrongCount(len(recorded), "the check started", rp.starts)
 	}
 	return staleness{}
-}
-
-// shortfall names the first call crew sent fewer lines of stdin than its
-// recording holds.
-func shortfall(recorded, now []recording) string {
-	for i := range recorded {
-		held, sent := bytes.Count(recorded[i].stdin, []byte("\n")), bytes.Count(now[i].stdin, []byte("\n"))
-		if sent < held {
-			return fmt.Sprintf("crew sent call %d only %d of the %d lines of stdin its recording holds", i+1, sent, held)
-		}
-	}
-	return ""
 }
 
 // replay runs the check with recorded in claude's place, in a directory of
@@ -230,6 +207,9 @@ type checkReplayCall struct {
 	swaps  map[string]string
 	lines  int // the whole stdin lines crew has sent
 	closed bool
+	// waitedUnclosed says the check began waiting for the call to exit while
+	// its input was open.
+	waitedUnclosed bool
 }
 
 // update changes the replay with f, and wakes whatever awaits the change.
@@ -282,6 +262,7 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 		delivered <- rp.deliver(c, out, output)
 	}()
 	return checkReplayStdin{rp, c}, func() error {
+		rp.update(func() { c.waitedUnclosed = !c.closed })
 		if err := <-delivered; err != nil {
 			return err
 		}
@@ -335,7 +316,7 @@ func (c *checkReplayCall) needs(line []byte) int {
 }
 
 // take adds b to what crew has sent the call. crew sends a call the lines its
-// recording holds, in their order, or the recording is out of date. So the id
+// recording holds, in their order, or it differs from the recording. So the id
 // of each whole line that has come in stands in, from then on, for that of the
 // recorded line in its place.
 func (c *checkReplayCall) take(b []byte) {
@@ -350,6 +331,20 @@ func (c *checkReplayCall) take(b []byte) {
 			c.swaps[string(was)] = string(is)
 		}
 	}
+}
+
+// failure is the check's error, with what the check couldn't say of its calls:
+// those whose input was open when it waited for them to exit.
+func (rp *checkReplay) failure() error {
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	err := rp.err
+	for i, c := range rp.calls {
+		if c.waitedUnclosed {
+			err = fmt.Errorf("%w\ncall %d's input hadn't been closed when the check began waiting for the call to exit", err, i+1)
+		}
+	}
+	return err
 }
 
 // sent is what crew sent each call this run, in the order it started them.
@@ -468,14 +463,14 @@ func TestAContractReplayIsReadInPieces(t *testing.T) {
 	}
 }
 
-// Each check's recording is out of date once crew sends a call other input
-// than it holds: here, one more flag.
-func TestAContractRecordingIsOutOfDateWhenCrewSendsOtherInput(t *testing.T) {
+// Each check's recording differs from what crew sends once crew sends a call
+// other input than it holds: here, one more flag.
+func TestAContractRecordingDiffersWhenCrewSendsOtherInput(t *testing.T) {
 	for _, o := range replayedChecks() {
 		t.Run(o, func(t *testing.T) {
 			cc := contractCaseFor(t, o)
 			cc.flags = append(cc.flags, "--debug")
-			want := "is out of date: crew sends call 1 a different command line"
+			want := "crew's command line for call 1 differs from the recording\n  added: --debug"
 			if why := cc.stale(t).why; !strings.HasPrefix(why, want) {
 				t.Errorf("got %q, want %q", why, want)
 			}
@@ -483,8 +478,8 @@ func TestAContractRecordingIsOutOfDateWhenCrewSendsOtherInput(t *testing.T) {
 	}
 }
 
-// A recording that can't be read isn't called out of date: its reason says
-// what stopped the reading (readRecordings).
+// A recording that can't be read says what stopped the reading
+// (readRecordings).
 func TestAContractRecordingThatCantBeReadSaysWhy(t *testing.T) {
 	cc := contractCaseFor(t, "A1")
 	cc.dir = t.TempDir()
@@ -508,22 +503,22 @@ func (cc contractCase) copied(t *testing.T) contractCase {
 	return cc
 }
 
-// A recording is out of date when the check starts a call it doesn't hold.
-func TestAContractRecordingIsOutOfDateWhenItsCheckStartsAnotherCall(t *testing.T) {
+// A recording doesn't match when the check starts a call it doesn't hold.
+func TestAContractRecordingMismatchesWhenItsCheckStartsAnotherCall(t *testing.T) {
 	cc := contractCaseFor(t, "A3").copied(t)
 	// A recording's calls end at the first with no .json (readRecordings).
 	if err := os.Remove(filepath.Join(cc.dir, "2.json")); err != nil {
 		t.Fatal(err)
 	}
-	want := "is out of date: it holds 1 calls, and the check started 2"
+	want := "the recording holds 1 calls, and the check started 2"
 	if why := cc.stale(t).why; why != want {
 		t.Errorf("got %q, want %q", why, want)
 	}
 }
 
-// A recording is out of date when it holds a call the check passes without
+// A recording doesn't match when it holds a call the check passes without
 // starting.
-func TestAContractRecordingIsOutOfDateWhenItsCheckStartsOneCallFewer(t *testing.T) {
+func TestAContractRecordingMismatchesWhenItsCheckStartsOneCallFewer(t *testing.T) {
 	cc := contractCaseFor(t, "A3").copied(t)
 	for _, ext := range []string{".json", ".stdin", ".output"} {
 		second, err := os.ReadFile(filepath.Join(cc.dir, "2"+ext))
@@ -534,34 +529,34 @@ func TestAContractRecordingIsOutOfDateWhenItsCheckStartsOneCallFewer(t *testing.
 			t.Fatal(err)
 		}
 	}
-	want := "is out of date: it holds 3 calls, and the check started 2"
+	want := "the recording holds 3 calls, and the check started 2"
 	if why := cc.stale(t).why; why != want {
 		t.Errorf("got %q, want %q", why, want)
 	}
 }
 
-// A check that runs out of time short of a message its recording holds leaves
-// two causes open: crew no longer sends the message, or crew misread the line
-// it waits for before sending it. A crew that also sends other input than the
-// recording holds is out of date for certain.
-func TestAContractCheckShortOfAMessageLeavesItsCauseInDoubt(t *testing.T) {
+// A check that runs out of time short of a message its recording holds says
+// which message, and what it waited for. A crew that also sends other input
+// than the recording holds says so too.
+func TestAContractCheckShortOfAMessageSaysWhichMessageWasNotSent(t *testing.T) {
 	cc := contractCaseFor(t, "A5")
 	cc.limit = time.Second
 	run := cc.check.Run
 	cc.check.Run = func(ctx context.Context, newAgent func() agent.Agent, dir string) error {
 		return run(ctx, func() agent.Agent { return silent{newAgent()} }, dir)
 	}
+	const starts = "crew's messages to claude in call 1 differ from the recording\n  not sent: \"{"
+	const waited = "\nThe check failed: waited in vain for the message "
 	got := cc.stale(t)
-	const starts, ends = "failed its check: waited in vain: context deadline exceeded", "\ncrew sent call 1 only 1 of the 2 lines of stdin its recording holds"
-	if !got.inDoubt || !strings.HasPrefix(got.why, starts) || !strings.HasSuffix(got.why, ends) {
-		t.Errorf("got %+v, want it in doubt, from %q to %q", got, starts, ends)
+	if got.missing || !strings.HasPrefix(got.why, starts) || !strings.Contains(got.why, waited) {
+		t.Errorf("got %+v, want it to start %q and say %q", got, starts, waited)
 	}
 
 	cc.flags = append(cc.flags, "--debug")
 	got = cc.stale(t)
-	const certain = "is out of date: crew sends call 1 a different command line"
-	if got.inDoubt || !strings.HasPrefix(got.why, certain) || !strings.Contains(got.why, "\nThe check failed on it: waited in vain") {
-		t.Errorf("got %+v, want %q with the check's failure, and no doubt", got, certain)
+	const also = "crew's command line for call 1 differs from the recording\n  added: --debug\ncrew's messages to claude in call 1 differ"
+	if got.missing || !strings.HasPrefix(got.why, also) {
+		t.Errorf("got %+v, want it to start %q", got, also)
 	}
 }
 
@@ -577,21 +572,54 @@ type silentCall struct{ agent.Call }
 
 func (silentCall) Send(string) (string, error) { return "unsent", nil }
 
+// A check that waits in vain for a call to exit says so, and that the call's
+// input was open when it began to wait: here A1's call, whose input never
+// closes.
+func TestAContractCheckSaysWhenItWaitedForACallWhoseInputWasOpen(t *testing.T) {
+	cc := contractCaseFor(t, "A1")
+	cc.limit = time.Second
+	run := cc.check.Run
+	cc.check.Run = func(ctx context.Context, newAgent func() agent.Agent, dir string) error {
+		return run(ctx, func() agent.Agent { return unclosable{newAgent()} }, dir)
+	}
+	recorded, err := readRecordings(cc.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "waited in vain for the call to exit: context deadline exceeded\ncall 1's input hadn't been closed when the check began waiting for the call to exit"
+	if err := cc.replay(t, recorded).failure(); err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+}
+
+// unclosable is an agent whose calls never close their input.
+type unclosable struct{ agent.Agent }
+
+func (a unclosable) Start(spec agent.Spec) (agent.Call, error) {
+	call, err := a.Agent.Start(spec)
+	return unclosableCall{call}, err
+}
+
+type unclosableCall struct{ agent.Call }
+
+func (unclosableCall) CloseInput() error { return nil }
+
 // A check that waits in vain on all the output of the calls it started has
-// failed, and its recording isn't called out of date for the call it never got
-// to: here A3's first call never ends its turn.
+// failed, and says what it waited for, but not that its recording differs from
+// what crew sends, nor how to record it: here A3's first call never ends its
+// turn.
 func TestAContractCheckFailsOnARecordingWithoutTheLineItWaitsFor(t *testing.T) {
 	cc := contractCaseFor(t, "A3").copied(t)
 	cc.limit = time.Second
 	alter(t, filepath.Join(cc.dir, "1.output"), lastTurnEnd, drop)
-	want := "waited in vain: context deadline exceeded"
-	if err := cc.keeps(t, false); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "out of date") {
-		t.Errorf("got %v, want an error saying %q, and not that the recording is out of date", err, want)
+	want := "waited in vain for the turn to end: context deadline exceeded"
+	if err := cc.keeps(t, false); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "-record") {
+		t.Errorf("got %v, want an error saying %q, and not how to record", err, want)
 	}
 }
 
 // A check whose promise lies in Claude Code's output fails on a recording that
-// breaks it, and the recording isn't called out of date for it. That holds for
+// breaks it, and says nothing of its recording differing. That holds for
 // a promise broken early too (the last two), where the check stops before it
 // has sent all the recording holds.
 func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
@@ -603,7 +631,7 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		want       string
 	}{
 		{"A1", 1, lastTurnEnd, replace(`"costUSD":[0-9.e-]+`, `"costUSD":0`), "the second turn's usage isn't the total of both turns"},
-		{"A2", 1, lastTurnEnd, replace(`^\{`, `{"structured_output":{"n":4},`), `a turn whose result can't meet its schema returned {"n":4}`},
+		{"A2", 1, lastTurnEnd, replace(`^\{`, `{"structured_output":{"n":4},`), `not ErrNoResult and no result`},
 		{"A3", 2, lastTurnEnd, replace(`PELICAN`, `PENGUIN`), `not the answer "PELICAN"`},
 		{"A4", 1, every("system", "background_tasks_changed"), drop, "no event showed background work"},
 		{"A5", 1, every("command_lifecycle", ""), drop, "the turn ended before the message"},
