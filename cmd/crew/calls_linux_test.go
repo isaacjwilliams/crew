@@ -7,6 +7,9 @@ import (
 	"testing"
 )
 
+// groupTools are the commands crew runs a group with.
+var groupTools = []string{"systemd-run", "systemctl"}
+
 // requireGroups skips a test on real groups where the user's systemd can't be
 // reached, as on a CI runner whose user has no systemd of their own. It runs
 // systemd-run itself rather than a group's Command, so a broken Command fails

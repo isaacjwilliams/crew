@@ -2,7 +2,7 @@
 
 The agent connection is the one interface through which the worker machine starts an agent call, steers it, follows what it does and reads back what it returned: `agent.Agent` and `agent.Call`, in `cmd/crew/agent`. Nothing in it names an agent. Each agent crew can run is an implementation of its own, and every one keeps these obligations.
 
-Each obligation is a check in `agent.Contract` that runs against any implementation, in a scratch directory, with prompts any agent can follow. `agenttest.Fake` passes every check in `go test`, and each check fails against copies of the fake that each break a part of its obligation. Claude Code's implementation, `cmd/crew/agent/claude`, passes A1 to A5, A7 and A10 to A14 in `go test` too, each replayed from a recording of the check run against real Claude Code on Haiku. A6, A8 and A9 wait on files and processes the agent's own commands make, which a replay doesn't run: they're left to a live run by `crew doctor`, still to be built. What one agent alone promises, such as its hooks firing, belongs to that agent's own checks.
+Each obligation is a check in `agent.Contract` that runs against any implementation, in a scratch directory, with prompts any agent can follow. `agenttest.Fake` passes every check in `go test`, and each check fails against copies of the fake that each break a part of its obligation. Claude Code's implementation, `cmd/crew/agent/claude`, passes A1 to A5, A7 and A10 to A15 in `go test` too, each replayed from a recording of the check run against real Claude Code on Haiku. A6, A8 and A9 wait on files and processes the agent's own commands make, which a replay doesn't run: they're left to a live run by `crew doctor`, still to be built. What one agent alone promises, such as its hooks firing, belongs to that agent's own checks.
 
 ## Obligations
 
@@ -20,6 +20,7 @@ Each obligation is a check in `agent.Contract` that runs against any implementat
 - **A12** A reader that didn't start a call reads the same events from its output as the one that did.
 - **A13** A call that resumes a session the agent can't resume ends its only turn with `ErrCannotResume`, and does nothing else.
 - **A14** In a call with no schema, a turn that ends of its own accord ends with no error and no result, and the agent's answer is its `Message`.
+- **A15** Among a call's events, `Read` returns what's said about the call besides its agent's own output, each as a `Diagnostic` event: a warning beside its answer, say, or why the agent, or what starts it, couldn't run. A new session under an ID already in use is one: the agent refuses it once its call has started, and the call's events say why.
 
 The Go code these obligations speak for is below.
 

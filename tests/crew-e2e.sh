@@ -1248,8 +1248,6 @@ crew set 9 status merged
 out=$(crew sync)
 check "sync reports the child of a merged parent" '[[ $out == *"010-season-admin: needs a restack, 009-season-model merged"* ]]'
 check "cleanup of a merged parent leaves its stack workable" 'crew cleanup 9 >/dev/null && ! git show-ref --verify --quiet refs/heads/agent/season-model'
-crew observe 10 >/dev/null
-check "observe falls back to base_sha when the parent's branch is gone" 'grep -q "Review the change $T9b...HEAD" "$HOME/claude-calls.log"'
 # GitHub moved 10's PR to main itself when it deleted 9's branch, and this clone, fetching without
 # pruning, still has that branch.
 git update-ref refs/remotes/origin/agent/season-model "$T9b"; echo main >"$HOME/gh-pr-base-22"
@@ -1836,8 +1834,6 @@ rm -rf "$WT17"; git -C "$SB/webapp" worktree prune; git -C "$SB/webapp" branch -
 setstate "done" null; crew followup "$F17" --note "carry on" >/dev/null 2>&1
 check "a task whose branch never reached origin starts over from its base, and says so" '[[ $(git -C "$WT17" rev-parse HEAD) == $(git rev-parse origin/main) && $(crew get "$F17" base_sha) == $(git rev-parse origin/main) ]] && grep -q "started over: agent/never-pushed was never pushed from another machine" "$F17"'
 crew set "$F17" worktree "/elsewhere/x"; rm -rf "$WT17"; git -C "$SB/webapp" worktree prune
-out=$(crew observe "$F17" 2>&1)
-check "observe has nothing to do for a worktree that isn't here" '[[ $out == *"nothing to observe"* ]]'
 crew set "$F16" status abandoned >/dev/null; crew set "$F16" worktree "/elsewhere/y"; rm -rf "$WT16"; git -C "$SB/webapp" worktree prune
 out=$(crew cleanup "$F16" 2>&1)
 check "cleanup of a task whose worktree isn't here just clears it" '[[ $out == *"cleaned up"* && -z $(crew get "$F16" worktree) ]]'
@@ -3036,9 +3032,6 @@ check "the gardener runs with its own settings, which load project memory, and i
   '[[ $(given_settings) == "$(jq -c . "$L/config/gardener-settings.json")" ]] && session_env "$P2" && ! has_pause_hook'
 (cd "$HOME" && CREW_PROJECT=$P2 crew gardener --project "$PJ" >/dev/null 2>&1)
 check "the gardener of another project gets that project" 'session_env "$PJ"'
-(cd "$SB/shop" && CREW_PROJECT=$P2 crew observe >/dev/null 2>&1)
-check "crew observe runs with the read-only settings and no project, so its observer gets no project memory" \
-  '[[ $(cat "$HOME/claude-settings.last") == "$L/config/readonly-settings.json" && $(grep -- "--agent casual-observer" "$HOME/claude-env.log" | tail -1) == "unset claude "* ]]'
 check "gardener takes --project, not a bare project name" '! crew gardener "$P2" 2>/dev/null'
 
 # A task can wait on one in another project, named <project>/<task>: tick holds

@@ -238,13 +238,13 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
   - Some `result` lines are empty: 0 turns, no `terminal_reason`, `structured_output: null` and no `result` text. They come after a background notification that needs no turn, and first in a resume after the group was ended. `Read` skips them, so one never replaces a real return. A hook that blocks a prompt answers with 0 turns too, but with its message in `result`; that one isn't skipped, and is a `Failed` with the message as its `Why`.
   - A turn with `terminal_reason: completed` and a null `structured_output` is `ErrNoResult`, whatever `is_error` says, since that's what a schema the agent can't meet gives (L2). The agent's reason is in the line's `result` text.
   - Usage comes from that same line's `modelUsage`: each model's tokens and its `costUSD`, kept apart by model, which add up to `total_cost_usd` (L1 and L8 say what each field covers). A resumed call starts from what Claude Code saved of the earlier calls' spend, and it saves that only when a process exits normally ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking), 2.1.277). So `Return.Usage` holds the session's totals, and the driver records the call's share in `call_ended`: those totals less what the session's earlier calls that exited normally recorded. `usage`'s `iterations[-1]` is the last request, whose input, cache write and cache read are `Usage.Context`.
-    - A call cut short records no usage, so any of its spend that Claude Code saved falls to the next call. What a resume restores after `Group.End` isn't checked.
+    - A call cut short before any turn ended records no usage, so any of its spend that Claude Code saved falls to the next call. What a resume restores after `Group.End` isn't checked.
     - A result whose totals are all zero, as a crash's may be (the same page), says nothing. The driver keeps the totals of the `TurnEnded` before it, and with none the call records no usage.
 - **The group.** Every process the call starts runs in the call's group, `crew-call-<task>-<call>`, so crew can end them all ([below](#ending-a-call-and-everything-it-started)).
 
 ### Ending a call and everything it started
 
-A stop, a pause, a merge or an abandon ends a call and everything it started: its background commands, its subagents, its MCP servers, a dev server it left running. Each call runs in a group of its own, and ending the group ends them all. The group is one small type in package `cmd/crew/proc`, whose methods `group_linux.go` and `group_darwin.go` each define, as `services_linux.go` and `services_darwin.go` do for services, so callers never branch on the system. A Go interface type would have one implementation in each build, so it would add nothing.
+A stop, a pause, a merge or an abandon ends a call and everything it started: its background commands, its subagents, its MCP servers, a dev server it left running. So does a call's end with no return crew can use: a usage limit, the agent's error, a call that didn't start or one cut short. What a call that returned leaves running is left alone. Each call runs in a group of its own, and ending the group ends them all. The group is one small type in package `cmd/crew/proc`, whose methods `group_linux.go` and `group_darwin.go` each define, as `services_linux.go` and `services_darwin.go` do for services, so callers never branch on the system. A Go interface type would have one implementation in each build, so it would add nothing.
 
 ```go
 // A Group holds every process a call starts, so crew can end them all at once.
@@ -309,7 +309,7 @@ A driver runs only while its task has a move to make, so an idle crew runs no pr
 
 ### Why `claude -p`, not `--bg`
 
-`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for `crew observe`, the gardener and the review eval. `-p` was chosen for those benefits ([decided](#whats-decided-and-whats-a-sketch)).
+`claude --bg` returns nothing to crew: today crew learns that a turn ended from `claude agents --json` and the transcript's `turn_duration` entry, and what the worker did from what it wrote with crew commands. Isaac wants the state tracking built in, and with `--bg` it can't be. `claude -p` returns when the call ends, with a result held to a schema, its usage and its cost. crew already runs `-p` for the gardener and the review eval. `-p` was chosen for those benefits ([decided](#whats-decided-and-whats-a-sketch)).
 
 ### What `-p` costs the user
 
@@ -1439,6 +1439,8 @@ The driver commits twice for each call: `called`, before the process starts; the
 
 A driver that dies mid-call closes the call's stdin with it, which ends the call as L17 found, so its return usually reaches the run file and the first row applies; if it exits without one, the third does. A note the driver sent counts as delivered only if the run file holds its `Taken`; otherwise the next driver puts it in the next call's prompt, so a note is never lost and never sent twice.
 
+When a call ends with no return crew can use while its driver lives, the driver ends the call's group before it records the end, whatever the call's process did. If it can't, the `called` record stays open, as in the third row.
+
 So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none.
 
 Crew may have died after some of the step's work on GitHub, so the next driver may do it again. Every piece of it is safe to run twice:
@@ -1499,7 +1501,7 @@ One release cuts over ([decided](#whats-decided-and-whats-a-sketch)). The driver
 | 10a | Delete the old path | `stalled`, `markInterrupted`, `readBackground`, followup's resume path, the restack note and its `tests/guard.sh` check, the readers of the keys [Keys and other facts](#keys-and-other-facts) marks retired, and the pause hook | ~700, mostly deletion | none |
 | 10b | Delete the recording commands | `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`, with their tests and completions, the `pr-review` skill and `AUTO_REVIEW_REBUTTALS`: after the cutover crew records what they did from the steps' returns | ~1,900, all deletion. It's past `MAX_PR_LINES`, which counts deletions; whole files deleted read quickly, so I'd take it whole when the split question comes | none |
 | 11 | Costs per step | `crew costs` and `crew stats` group `call_ended` usage by step (076, 075) | ~400 | none |
-| 12 | The other calls | `crew observe`, the gardener and the review eval start their calls through `agent.Agent`, so nothing else in crew runs `claude -p` | ~400, any time after 3c | none |
+| 12 | The other calls | The gardener and the review eval start their calls through `agent.Agent`, so nothing else in crew runs `claude -p` | ~400, any time after 3c | none |
 
 **What Isaac's four decisions of 2026-12-02 change here.** Not the plan's shape: the same items in the same order, one cutover, one migration. Item 3 splits in three, because the agent connection, the process groups and Claude Code's implementation each stand on their own and together pass `MAX_PR_LINES`; the record kinds move to item 4, beside the types they store. Item 8 shrinks by about 300 lines with no take-over, kill or held call. Item 12 is new. In all, the goal grows from about 9,200 lines in 14 PRs to about 10,800 in 17, 17% more. Most of the growth is the interface's own weight: its contract, its fake and the mapping between crew's types and Claude Code's.
 

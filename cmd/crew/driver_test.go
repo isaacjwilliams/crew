@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"go/parser"
@@ -12,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -26,8 +26,9 @@ type watchedAgent struct {
 	t        *testing.T
 	started  []agent.Spec
 	starting func(agent.Spec) error // before each call starts; its error is Start's
-	during   func()                 // once, while a call runs: its input is open, so it can't exit
-	crash    error                  // why each call didn't exit of its own accord
+	during   func()                 // once, while a call runs, before a read
+	readErr  error                  // why crew can't read any call
+	exit     func(error) error      // what each call's Wait gives, from what the fake's gave
 	running  bool
 }
 
@@ -64,14 +65,28 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 		a.during = nil
 		during()
 	}
-	return a.Fake.Read(spec, offset)
+	events, next, err := a.Fake.Read(spec, offset)
+	if a.readErr != nil {
+		return nil, offset, a.readErr
+	}
+	return events, next, err
 }
 
 func (c watchedCall) Wait() error {
 	err := c.Call.Wait()
 	c.a.running = false
-	return cmp.Or(err, c.a.crash)
+	if c.a.exit != nil {
+		return c.a.exit(err)
+	}
+	return err
 }
+
+// The ways a watched call exits, for watchedAgent.exit.
+var (
+	killed = errors.New("signal: killed")
+	// crashes says the call didn't exit of its own accord, however it exited.
+	crashes = func(error) error { return killed }
+)
 
 // taskAt is a task whose newest record says it's in step, in a committed ledger.
 func (f testCrew) taskAt(t *testing.T, step worker.Step, fields ...string) Task {
@@ -495,63 +510,309 @@ func TestASpikesCommitsNeedntBeOnOrigin(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Trying{})
 	gitRepo{t, task.Worktree()}.commit("tried")
-	read := readAs(func(r worker.Concluded) stepMove { return stepMove{"Concluded", worker.Trying{}.Concluded(r)} })
-	ret := agent.Return{Result: json.RawMessage(`{"result":{"conclusion":"yes"}}`)}
-	if _, err := (driver{Crew: f.Crew, task: task}).check(worker.Trying{}, ret, read); err != nil {
-		t.Errorf("crew refuses a spike's return: %v", err)
+	concluded := CallEnded{Outcome: callReturned, Result: json.RawMessage(`{"result":{"conclusion":"yes"}}`)}
+	if ended := (driver{Crew: f.Crew, task: task}).check(worker.Trying{}, concluded, returned{}); ended.Outcome != callReturned {
+		t.Errorf("crew refuses a spike's return: %s", ended.Why)
 	}
 }
 
-// A call with no return to read makes no move and has no end on record, so a
-// driver started again starts no call beside what it may have left running.
-func TestDriverStopsAtACallThatGivesNoReturn(t *testing.T) {
-	killed := errors.New("signal: killed")
-	const crashed = "it didn't exit of its own accord: signal: killed"
+// A call that ends without a return makes no move, and its record says how it
+// ended. The task stays at its step, and the driver started again makes the
+// step's next call. Which ending a call's return and exit come to is
+// TestAReadingSaysHowACallEnded's; here, each ending as the driver records and
+// says it.
+func TestDriverRecordsHowACallWithNoReturnEnded(t *testing.T) {
+	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
+	const overloaded = "API Error: 529 Overloaded"
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
 		start   error // why it couldn't start
-		crash   error
-		why     string
-		silent  bool // it left no output
+		exit    func(error) error
+		want    CallEnded // with the turns and usage of the agent's last return, when it gave one
+		says    string    // how the driver says it ended
 	}{
-		"it can't start":                {start: errors.New("claude isn't installed"), why: "it didn't start: claude isn't installed", silent: true},
-		"the agent's error":             {outcome: agenttest.EndsWith(agent.Failed{Why: "529 Overloaded"}), why: "its last turn ended in an error: 529 Overloaded"},
-		"a usage limit":                 {outcome: agenttest.EndsWith(agent.UsageLimit{}), why: "its last turn ended in an error: usage limit reached"},
-		"a usage limit and a crash":     {outcome: agenttest.EndsWith(agent.UsageLimit{}), crash: killed, why: "its last turn ended in an error: usage limit reached\n" + crashed},
-		"an exit before its turn ended": {outcome: agenttest.Exits(), why: "it exited before a turn ended\nit didn't exit of its own accord: the agent exited in the middle of its turn", silent: true},
-		"a crash after a result":        {outcome: agenttest.Returns(foundNone), crash: killed, why: crashed},
-		"a crash after a question":      {outcome: agenttest.Returns(asks), crash: killed, why: crashed},
-		"a crash after a bad return":    {outcome: agenttest.Returns(foundAndAsks), crash: killed, why: crashed},
-		"a crash after no result":       {outcome: agenttest.GivesUp("waiting for the tests"), crash: killed, why: crashed},
+		"a usage limit": {outcome: agenttest.EndsWith(agent.UsageLimit{Until: until}),
+			want: CallEnded{Outcome: callUsageLimited, Until: until, Exited: true},
+			says: "its call reached a usage limit, which lifts at " + until.Local().Format(logTime)},
+		"a usage limit of no known time, then a bad exit": {outcome: agenttest.EndsWith(agent.UsageLimit{}), exit: crashes,
+			want: CallEnded{Outcome: callUsageLimited}, says: "its call reached a usage limit"},
+		"the agent's error": {outcome: agenttest.EndsWith(agent.Failed{Why: overloaded}),
+			want: CallEnded{Outcome: callFailed, Why: overloaded, Exited: true}, says: "its call failed: " + overloaded},
+		"a call that can't start": {start: errors.New("claude isn't installed"),
+			want: CallEnded{Outcome: callFailed, Why: "it didn't start: claude isn't installed"},
+			says: "its call failed: it didn't start: claude isn't installed"},
+		"no turn ended": {outcome: agenttest.Exits(),
+			want: CallEnded{Outcome: callCutShort, Why: "it exited before a turn ended: the agent exited in the middle of its turn (its output is in OUTPUT)"},
+			says: "its call was cut short: it exited before a turn ended: the agent exited in the middle of its turn (its output is in OUTPUT)"},
+		"a bad exit after a result": {outcome: agenttest.Returns(foundNone), exit: crashes,
+			want: CallEnded{Outcome: callCutShort, Why: "it didn't exit of its own accord after a turn ended: signal: killed (its output is in OUTPUT)"},
+			says: "its call was cut short: it didn't exit of its own accord after a turn ended: signal: killed (its output is in OUTPUT)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
 			task := f.taskAt(t, worker.Observing{})
 			a := watched(t, c.outcome)
-			a.crash = c.crash
+			a.exit = c.exit
 			a.starting = func(agent.Spec) error { return c.start }
 			err := f.driveWith(task, a)
 
-			records := recordsAfter(t, task, 1)
-			if len(records) != 1 || records[0].Called() == nil {
-				t.Fatalf("the call left %+v, want only its start", records)
+			records := recordsAfter(t, task, 0)
+			if len(records) != 3 || records[1].Called() == nil || records[2].CallEnded() == nil {
+				t.Fatalf("the call left %+v, want its start and its end", records[1:])
 			}
-			id := records[0].ID
-			want := testTask + " stays at observing, with no end on record for its call " + id + ": " + c.why
-			if !c.silent {
-				want += " (its output is in " + f.path("runs", "p", testTask, id+".jsonl") + ")"
+			at, call := records[0], records[1]
+			output := f.path("runs", "p", testTask, call.ID+".jsonl")
+			want := c.want
+			want.Call = call.ID
+			want.Why = strings.ReplaceAll(want.Why, "OUTPUT", output)
+			if c.start == nil {
+				events, _, _ := a.Read(a.started[0], 0)
+				for _, e := range events {
+					if ended, ok := e.(agent.TurnEnded); ok {
+						want.Turns, want.Usage = ended.Return.Turns, ended.Return.Usage
+					}
+				}
 			}
-			if err == nil || err.Error() != want {
-				t.Errorf("the driver says %v, want %s", err, want)
+			if got := *records[2].CallEnded(); !reflect.DeepEqual(got, want) {
+				t.Errorf("the call ended %+v, want %+v", got, want)
+			}
+			says := testTask + " stays at observing, since " + strings.ReplaceAll(c.says, "OUTPUT", output)
+			if err == nil || err.Error() != says {
+				t.Errorf("the driver says %v, want %s", err, says)
 			}
 
-			again := watched(t)
-			again.starting = func(agent.Spec) error { t.Error("started again, the driver starts a call"); return nil }
-			err = f.driveWith(task, again)
-			if want := testTask + "'s call " + id + " has no end on record, and crew can't pick one up yet"; err == nil || err.Error() != want {
-				t.Errorf("started again, the driver says %v, want %s", err, want)
+			again := watched(t, agenttest.Returns(asks))
+			if err := f.driveWith(task, again); err != nil {
+				t.Fatalf("started again, the driver says %v", err)
+			}
+			if next := recordsAfter(t, task, 3); len(again.started) != 1 || next[0].Called() == nil || next[0].Called().Step != at.ID {
+				t.Errorf("started again, the driver made %d calls, the first on record as %+v, want one for step %s", len(again.started), next[0], at.ID)
 			}
 		})
+	}
+}
+
+// A usage limit or the agent's error is how a call ended, whatever its process
+// did next. Short of those, a call is cut short when no turn ended, or when its
+// process didn't exit of its own accord; otherwise crew takes its return or
+// refuses it, as TestDriverRefusesAReturn checks.
+func TestAReadingSaysHowACallEnded(t *testing.T) {
+	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
+	usage := agent.Usage{Models: map[string]agent.Spend{"a-model": {Input: 3, Output: 5, Dollars: 0.01}}, Context: 8}
+	const (
+		turns  = 2
+		see    = " (its output is in run.jsonl)"
+		notOwn = "it didn't exit of its own accord after a turn ended: signal: killed" + see
+		noTurn = "it exited before a turn ended"
+	)
+	turn := func(err error, result string) *agent.Return {
+		return &agent.Return{Err: err, Result: []byte(result), Turns: turns, Usage: usage}
+	}
+	for name, c := range map[string]struct {
+		last  *agent.Return
+		crash error
+		want  CallEnded
+	}{
+		"no turn ended, then an exit of its own accord": {want: CallEnded{Outcome: callCutShort, Why: noTurn + see, Exited: true}},
+		"no turn ended, then a bad exit":                {crash: killed, want: CallEnded{Outcome: callCutShort, Why: noTurn + ": signal: killed" + see}},
+		"a usage limit": {last: turn(agent.UsageLimit{Until: until}, ""),
+			want: CallEnded{Outcome: callUsageLimited, Until: until, Turns: turns, Usage: usage, Exited: true}},
+		"a usage limit, then a bad exit": {last: turn(agent.UsageLimit{}, ""), crash: killed,
+			want: CallEnded{Outcome: callUsageLimited, Turns: turns, Usage: usage}},
+		"the agent's error": {last: turn(agent.Failed{Why: "API Error: 529 Overloaded"}, ""),
+			want: CallEnded{Outcome: callFailed, Why: "API Error: 529 Overloaded", Turns: turns, Usage: usage, Exited: true}},
+		"the agent's error, then a bad exit": {last: turn(agent.Failed{Why: "API Error: 529 Overloaded"}, ""), crash: killed,
+			want: CallEnded{Outcome: callFailed, Why: "API Error: 529 Overloaded", Turns: turns, Usage: usage}},
+		"the agent's error, with no reason": {last: turn(agent.Failed{}, ""),
+			want: CallEnded{Outcome: callFailed, Why: "the agent gave no reason" + see, Turns: turns, Usage: usage, Exited: true}},
+		"a bad exit after a result": {last: turn(nil, foundNone), crash: killed,
+			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+		"a bad exit after a question": {last: turn(nil, asks), crash: killed,
+			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+		"a bad exit after a return crew would refuse": {last: turn(nil, foundAndAsks), crash: killed,
+			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+		"a bad exit after no result": {last: turn(agent.ErrNoResult, ""), crash: killed,
+			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+		"a result, then an exit of its own accord": {last: turn(nil, foundNone),
+			want: CallEnded{Outcome: callReturned, Result: []byte(foundNone), Turns: turns, Usage: usage, Exited: true}},
+		"no result, then an exit of its own accord": {last: turn(agent.ErrNoResult, ""),
+			want: CallEnded{Outcome: callRefused, Why: agent.ErrNoResult.Error(), Turns: turns, Usage: usage, Exited: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _ := readingOf(worker.Observing{}).end(c.last, c.crash, "run.jsonl")
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("the call ended %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+// nothingLeftRunning has the driver find nothing running in a call's group,
+// with no systemd to ask.
+func nothingLeftRunning(t *testing.T) {
+	was := endCallGroup
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
+	t.Cleanup(func() { endCallGroup = was })
+}
+
+// What a call that made no move left running is ended before its end goes on
+// record, however its process exited, and no other call starts beside it.
+func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
+	for name, c := range map[string]struct {
+		outcome agenttest.Outcome
+		exit    func(error) error
+		ends    CallOutcome
+	}{
+		"its process died": {agenttest.Returns(foundNone), crashes, callCutShort},
+		"it ended with an error and exited by itself": {agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}), nil, callFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			task := f.taskAt(t, worker.Observing{})
+			a := watched(t, c.outcome)
+			a.exit = c.exit
+			a.during = func() {
+				group := a.started[0].Group
+				detached := group.Command(sleepPath, "600")
+				if err := detached.Start(); err != nil {
+					t.Fatal(err)
+				}
+				go detached.Wait()
+				t.Cleanup(func() { group.End(0) })
+				for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+					if pids, _ := group.Running(); len(pids) > 0 {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("the call's group never held the process it started")
+					}
+				}
+			}
+			ends := endCallGroup
+			ended := false
+			endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
+				if records := recordsAfter(t, task, 2); len(records) > 0 {
+					t.Errorf("the call's end went on record before its group ended: %+v", records)
+				}
+				left, err := ends(g, grace)
+				if pids, err := g.Running(); err != nil || len(pids) > 0 {
+					t.Errorf("processes %v still run once the call's group has ended (%v)", pids, err)
+				}
+				ended = true
+				return left, err
+			}
+			t.Cleanup(func() { endCallGroup = ends })
+
+			if err := f.driveWith(task, a); err == nil {
+				t.Error("the driver says nothing")
+			}
+			if !ended {
+				t.Error("the driver didn't end the call's group")
+			}
+			if records := recordsAfter(t, task, 2); len(records) != 1 || records[0].CallEnded().Outcome != c.ends {
+				t.Errorf("the call left %+v, want its end, %s", records, c.ends)
+			}
+			if len(a.started) != 1 {
+				t.Errorf("the agent got %d calls, want 1", len(a.started))
+			}
+		})
+	}
+}
+
+// allowGroups lets a test with a testCrew, whose PATH holds git alone, run real
+// groups. It skips the test where they can't run.
+func allowGroups(t *testing.T) {
+	t.Helper()
+	t.Setenv("PATH", goTestPath)
+	requireGroups(t)
+	onlyOnPath(t, append([]string{"git"}, groupTools...)...)
+}
+
+// A call's end stays off the record while crew can't be sure nothing it
+// started still runs: when End leaves a process, or fails. No test can start a
+// process End leaves, since every process dies at a SIGKILL, so End is swapped
+// here.
+func TestDriverRecordsNoEndForACallItCouldntEndAllOf(t *testing.T) {
+	for name, c := range map[string]struct {
+		left []int
+		err  error
+		why  string
+	}{
+		"a process that won't end": {left: []int{42}, why: "processes [42] still run"},
+		"an End that fails":        {err: errors.New("systemd is gone"), why: "systemd is gone"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			ends := endCallGroup
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return c.left, c.err }
+			t.Cleanup(func() { endCallGroup = ends })
+			task := f.taskAt(t, worker.Observing{})
+			err := f.driveWith(task, watched(t, agenttest.Exits()))
+			wantNoEndKept(t, f, task, err, c.why)
+		})
+	}
+}
+
+// wantNoEndKept checks that the task's only call has no end on record, since
+// crew couldn't end all it started, for the reason that starts why, and that the
+// driver started again starts no call.
+func wantNoEndKept(t *testing.T, f testCrew, task Task, err error, why string) {
+	t.Helper()
+	id := onlyStarted(t, task)
+	want := testTask + " stays at observing, with no end on record for its call " + id + ", since crew couldn't end all it started: " + why
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("the driver says %v, want %s…", err, want)
+	}
+	again := watched(t)
+	again.starting = func(agent.Spec) error { t.Error("started again, the driver starts a call"); return nil }
+	err = f.driveWith(task, again)
+	if want := testTask + "'s call " + id + " has no end on record, and crew can't pick one up yet"; err == nil || err.Error() != want {
+		t.Errorf("started again, the driver says %v, want %s", err, want)
+	}
+}
+
+// onlyStarted checks that the task's only call has its start on record and no
+// end, and gives back its ID.
+func onlyStarted(t *testing.T, task Task) string {
+	t.Helper()
+	records := recordsAfter(t, task, 1)
+	if len(records) != 1 || records[0].Called() == nil {
+		t.Fatalf("the call left %+v, want only its start", records)
+	}
+	return records[0].ID
+}
+
+// A call crew can't read keeps its task's driver until it exits, and has no
+// end on record, so crew learns how it ended from its output.
+func TestDriverWaitsForACallItCantRead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	working := make(chan struct{})
+	a := watched(t, agenttest.ReturnsThenAgain(foundOne, foundNone, working))
+	a.readErr = errors.New("a line that isn't JSON")
+	a.during = func() { // at the read that fails first
+		a.during = func() { // at a read after it, while the call works on
+			if !a.running {
+				t.Error("the call exited while it worked on")
+			}
+			err := f.another().driveWith(task, watched(t))
+			if want := "another driver is running " + testTask + " already"; err == nil || err.Error() != want {
+				t.Errorf("a second driver says %v while the call runs, want %s", err, want)
+			}
+			close(working)
+		}
+	}
+	err := f.driveWith(task, a)
+	if a.running {
+		t.Error("the driver let go of the task while its call ran")
+	}
+	id := onlyStarted(t, task)
+	want := testTask + " stays at observing, with no end on record for its call " + id + ": crew can't read what it did: a line that isn't JSON (its output is in " +
+		f.path("runs", "p", testTask, id+".jsonl") + ")"
+	if err == nil || err.Error() != want {
+		t.Errorf("the driver says %v, want %s", err, want)
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,6 +73,52 @@ func readAs[R any](next func(R) stepMove) reading {
 	}
 }
 
+// end says how a call ended, from its last return (nil when no turn ended) and
+// crash (why its process didn't exit of its own accord, nil if it did), and
+// what crew takes from its return: a return it refuses still gives the commits
+// it names, for check. The first that holds:
+//   - no turn ended: the call was cut short;
+//   - the last turn ended at a usage limit or in the agent's error: that,
+//     whatever the process did next;
+//   - the process didn't exit of its own accord: cut short too, since a later
+//     turn might have replaced the last return;
+//   - otherwise crew takes the return, or refuses it.
+//
+// Where the agent gave no reason, the reason names the call's output.
+func (read reading) end(last *agent.Return, crash error, output string) (CallEnded, returned) {
+	ended := CallEnded{Exited: crash == nil}
+	seeOutput := " (its output is in " + output + ")"
+	if last == nil {
+		why := "it exited before a turn ended"
+		if crash != nil {
+			why += ": " + crash.Error()
+		}
+		ended.Outcome, ended.Why = callCutShort, why+seeOutput
+		return ended, returned{}
+	}
+	ended.Turns, ended.Usage = last.Turns, last.Usage
+	limit, limited := errors.AsType[agent.UsageLimit](last.Err)
+	switch {
+	case limited:
+		ended.Outcome, ended.Until = callUsageLimited, limit.Until
+	case last.Err != nil && !errors.Is(last.Err, agent.ErrNoResult):
+		// A fresh call never meets agent.ErrCannotResume, so it counts as the
+		// agent's error like any other.
+		ended.Outcome, ended.Why = callFailed, cmp.Or(last.Err.Error(), "the agent gave no reason"+seeOutput)
+	case crash != nil:
+		ended.Outcome, ended.Why = callCutShort, "it didn't exit of its own accord after a turn ended: "+crash.Error()+seeOutput
+	default:
+		got, err := read.take(*last)
+		if err != nil {
+			ended.Outcome, ended.Why = callRefused, err.Error()
+			return ended, got
+		}
+		ended.Outcome, ended.Result = callReturned, last.Result
+		return ended, got
+	}
+	return ended, returned{}
+}
+
 // take is what crew takes from a call's return, read as its step's. Its error
 // says why crew refuses the return: in the agent's own words, when its turn
 // ended with no result that meets the schema. A return it refuses may still
@@ -86,18 +133,28 @@ func (read reading) take(ret agent.Return) (returned, error) {
 	return returned{}, fmt.Errorf("%w: %s", ret.Err, ret.Message)
 }
 
-// check is what crew takes from the return of step's call, as read reads it,
-// or every reason crew refuses it, all at once: take's, and that the call's
-// work is safe on origin.
-func (d driver) check(step worker.Caller, ret agent.Return, read reading) (returned, error) {
-	got, err := read.take(ret)
-	wt := d.task.Worktree()
-	err = errors.Join(err, clean(wt))
-	// A spike's commits stay off origin, and its result names none.
-	if _, spike := step.(worker.Trying); spike {
-		return got, err
+// check is how step's call ended once crew has checked that the work of a
+// call that returned is safe on origin. A return that fails a check is
+// refused, with every reason at once: take's first, if it refused it too. A
+// call that didn't return ended as it did.
+func (d driver) check(step worker.Caller, ended CallEnded, got returned) CallEnded {
+	if ended.Outcome != callReturned && ended.Outcome != callRefused {
+		return ended
 	}
-	return got, errors.Join(err, onOrigin(wt, got.commits))
+	wt := d.task.Worktree()
+	err := clean(wt)
+	// A spike's commits stay off origin, and its result names none.
+	if _, spike := step.(worker.Trying); !spike {
+		err = errors.Join(err, onOrigin(wt, got.commits))
+	}
+	if err == nil {
+		return ended
+	}
+	if ended.Outcome == callRefused {
+		err = errors.Join(errors.New(ended.Why), err)
+	}
+	ended.Outcome, ended.Why, ended.Result = callRefused, err.Error(), nil
+	return ended
 }
 
 // clean checks that the worktree wt has no uncommitted changes.

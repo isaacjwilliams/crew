@@ -333,12 +333,12 @@ for f in "$LS" "$C/worker-settings.json" "$C/gardener-settings.json" "$C/readonl
   check "${f#"$REPO_DIR"/}: no allow rule has a * before the subcommand, where it would let any option through" \
     "jq -e >/dev/null '[.permissions.allow[] | select(test(\"^Bash\\\\(.*\\\\* [^)]\"))] == []' $f"
 done
-# --- project memory loads at every session start for the agents crew starts, but not for crew observe's casual observer
+# --- project memory loads at every session start for the agents crew starts, but not for crew review-eval's reviewer
 for f in "$LS" "$C/worker-settings.json" "$C/gardener-settings.json"; do
   check "${f#"$REPO_DIR"/} loads project memory when a session starts, resumes or compacts (no matcher)" \
     "jq -e >/dev/null '.hooks.SessionStart | length == 1 and (.[0] | has(\"matcher\") | not) and .[0].hooks[0].command == \"\\\"\${CREW_HOME:-\$HOME/crew}/bin/crew\\\" memory --hook\"' $f"
 done
-check "readonly-settings.json, crew observe's, has no hooks" "jq -e >/dev/null '.hooks == null' $C/readonly-settings.json"
+check "readonly-settings.json, crew review-eval's, has no hooks" "jq -e >/dev/null '.hooks == null' $C/readonly-settings.json"
 GARDENER_CREW='["Bash(crew remember *)","Bash(crew show memory-suggestions)","Bash(crew show memory-suggestions *)","Bash(crew show task *)"]'
 check "the gardener may suggest project memory, and read the suggestions and the task files with crew show" \
   "jq -e >/dev/null --argjson g '$GARDENER_CREW' '.permissions.allow | contains(\$g)' $C/gardener-settings.json"
