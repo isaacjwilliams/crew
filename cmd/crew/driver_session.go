@@ -41,14 +41,14 @@ func endOf(records []Record, call string) (Record, bool) {
 // its calls to report one gave it. A call that ends with no usage reports none.
 func lastContext(records []Record, session string) int {
 	inSession := sessionCalls(records, session)
-	last, _ := newest(records, func(r Record) bool {
+	last, ok := newest(records, func(r Record) bool {
 		e := r.CallEnded()
 		return e != nil && inSession[e.Call] && e.Usage.Context > 0
 	})
-	if e := last.CallEnded(); e != nil {
-		return e.Usage.Context
+	if !ok {
+		return 0
 	}
-	return 0
+	return last.CallEnded().Usage.Context
 }
 
 // sessionCalls are the IDs of the calls on record in session.
@@ -69,7 +69,7 @@ func sessionCalls(records []Record, session string) map[string]bool {
 // zero, as a crash's may be, say nothing: the call records no usage, and what
 // it spent falls to the session's next call.
 func spentAlone(records []Record, session string, totals agent.Usage) agent.Usage {
-	if totals.Total() == (agent.Spend{}) {
+	if totals.Total().Tokens() == 0 {
 		return agent.Usage{}
 	}
 	inSession := sessionCalls(records, session)
@@ -83,7 +83,7 @@ func spentAlone(records []Record, session string, totals agent.Usage) agent.Usag
 	}
 	alone := agent.Usage{Models: map[string]agent.Spend{}, Context: totals.Context}
 	for model, s := range totals.Models {
-		if own := s.Minus(earlier[model]); own.Input+own.CacheWrite+own.CacheRead+own.Output > 0 {
+		if own := s.Minus(earlier[model]); own.Tokens() > 0 {
 			alone.Models[model] = own
 		}
 	}
