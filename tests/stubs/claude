@@ -147,8 +147,8 @@ case ${1:-} in
       if [[ -f $HOME/placeholder-session && $session == "$resume" ]]; then echo "$id" >"$HOME/placeholder-pending"; fi
       printf 'backgrounded · \e[36m%s\e[39m · stub\n' "$id"
     elif [[ " $* " == *" --input-format stream-json "* ]]; then
-      # A call through crew's agent interface: its prompt is the first line on stdin, and it
-      # ends its turn with a result line.
+      # A call through crew's agent interface, which passes this flag (cmd/crew/agent/claude):
+      # its prompt is the first line on stdin, and it ends its turn with a result line.
       read -r first; prompt=$(jq -r .message.content <<<"$first")
       echo "prompt $prompt" >>"$HOME/claude-calls.log"
       if [[ -f $HOME/fail-agent && " $* " == *" --agent $(cat "$HOME/fail-agent") "* ]]; then

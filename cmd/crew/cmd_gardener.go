@@ -294,7 +294,7 @@ func (c *Crew) runAgent(p *Project, checkout string, role agent.Role, doing, pro
 	case errors.As(err, &exited):
 		ended = fmt.Sprintf("exited with %d", exited.ExitCode())
 	default:
-		why, _, _ := strings.Cut(err.Error(), "\n")
+		why, _, _ := strings.Cut(err.Error(), "\n") // the log holds the rest
 		ended = "failed: " + why
 	}
 	warn("%s: %s %s; see %s", p.Name, role, ended, logf)

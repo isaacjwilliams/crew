@@ -66,9 +66,10 @@ func (c *Crew) options(q question) (claudecode.Options, error) {
 		if err != nil {
 			return claudecode.Options{}, err
 		}
-		if turns < 1 {
+		if turns < 1 { // Claude Code would take 0 as no limit
 			return claudecode.Options{}, fail("GARDENER_MAX_TURNS must be 1 or more, not %d", turns)
 		}
+		// Each role is named for its profile in agents/.
 		return claudecode.Options{Profile: string(q.role), PermissionMode: "acceptEdits", DenyPrompts: true,
 			MaxTurns: turns, Settings: c.sessionSettings(settings, q.project)}, nil
 	}
@@ -80,7 +81,8 @@ const readEvery = 100 * time.Millisecond
 
 // question is one thing crew asks an agent, in a call of its own. It says what's
 // asked, where, and where the agent's diagnostics go: how the call runs is
-// answer's to choose.
+// answer's to choose. The answer may be only the agent's last words, when what
+// it was asked for is work: the gardener's is the proposals it writes.
 type question struct {
 	role   agent.Role // who answers it
 	prompt string
@@ -137,7 +139,7 @@ func answerOf(a agent.Agent, q question) (string, error) {
 			SharedDir: true,
 		},
 	}
-	if q.home != "" {
+	if q.home != "" { // a directory the agent works in, beside its own
 		spec.Dirs = []string{q.home}
 	}
 	call, err := a.Start(spec)

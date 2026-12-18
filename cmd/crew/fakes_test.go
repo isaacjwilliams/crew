@@ -576,8 +576,9 @@ type fakeClaude struct {
 	// as the agent's calls do, writes to its output: a recording of Claude
 	// Code's, and what it says on its stderr, which goes there too. The run
 	// exits with PrintExit once its input closes, at once when StreamSays is
-	// empty, or once it has read its prompt when StreamDies is set, as a run
-	// in a synctest bubble must. StreamHeard is what the last one read there.
+	// empty, or once it has read its prompt when StreamDies is set. A test in
+	// a synctest bubble needs that: the fake's read of its input holds the
+	// bubble's clock still, so crew never gets to close it. StreamHeard is what the last one read there.
 	// A hung run (fakes.hang) never exits: its limit or a kill ends it.
 	StreamSays, StreamHeard string
 	StreamDies              bool
