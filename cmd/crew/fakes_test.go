@@ -565,13 +565,12 @@ type fakeClaude struct {
 	// the session.
 	StandIn func(dir string)
 	// Prints is every `-p` run's arguments, in order, and PrintDirs, PrintEnvs
-	// and PrintLimits the directory, environment and limit each ran with. Each
-	// prints PrintSays and exits with PrintExit.
+	// and PrintLimits the directory, environment and limit each ran with.
+	// PrintExit is how each exits (see StreamSays).
 	Prints      [][]string
 	PrintDirs   []string
 	PrintEnvs   [][]string
 	PrintLimits []limit
-	PrintSays   string
 	PrintExit   int
 	// StreamSays is all that a `-p` run which takes its messages on its input,
 	// as the agent's calls do, writes to its output: a recording of Claude
@@ -637,11 +636,6 @@ func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout io.Writer) (bool, error)
 	if _, ok := match(args, "--version"); ok {
 		fmt.Fprintln(stdout, "2.1.300 (Claude Code)")
 		return true, nil
-	}
-	if slices.Contains(args, "-p") {
-		c.recordPrint(cmd, args, l)
-		fmt.Fprint(stdout, c.PrintSays)
-		return true, c.printExit()
 	}
 	return false, nil
 }

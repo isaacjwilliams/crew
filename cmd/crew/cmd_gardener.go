@@ -287,14 +287,17 @@ func (c *Crew) runAgent(p *Project, checkout string, role agent.Role, doing, pro
 	}
 	var stopped timedOut
 	var exited exitCoder
+	var ended string
 	switch {
 	case errors.As(err, &stopped):
-		warn("%s: %s %v; see %s", p.Name, role, stopped, logf)
+		ended = stopped.Error()
 	case errors.As(err, &exited):
-		warn("%s: %s exited with %d; see %s", p.Name, role, exited.ExitCode(), logf)
+		ended = fmt.Sprintf("exited with %d", exited.ExitCode())
 	default:
-		warn("%s: %s failed: %s; see %s", p.Name, role, strings.SplitN(err.Error(), "\n", 2)[0], logf)
+		why, _, _ := strings.Cut(err.Error(), "\n")
+		ended = "failed: " + why
 	}
+	warn("%s: %s %s; see %s", p.Name, role, ended, logf)
 	return exitQuietly(1)
 }
 
