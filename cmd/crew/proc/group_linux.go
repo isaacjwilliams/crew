@@ -55,7 +55,7 @@ func (g Group) controlGroup() (string, error) {
 	cmd := exec.Command("systemctl", "--user", "show", "--property", "ControlGroup", "--value", g.unit())
 	cmd.Env = userSystemd()
 	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	out, err := outputWithin(cmd, lookLimit)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w: %s", strings.Join(cmd.Args, " "), err, strings.TrimSpace(stderr.String()))
 	}
