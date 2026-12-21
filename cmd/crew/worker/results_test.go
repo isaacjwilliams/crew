@@ -2,6 +2,7 @@ package worker
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -37,6 +38,26 @@ func TestParseReturnRefusals(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, c.read) {
 			t.Errorf("%s: ParseReturn read %+v, want %+v", name, got, c.read)
+		}
+	}
+}
+
+// Every result type that names a commit, with each field it names one in.
+func TestCommitsAreEveryCommitAResultNames(t *testing.T) {
+	pieces := &SplitPlan{Pieces: []Piece{{Title: "Types", Commits: []Commit{"a", "b"}, BuildsOn: ""}, {Title: "Docs", Commits: []Commit{"c"}, BuildsOn: "Types"}}}
+	for name, c := range map[string]struct{ got, want []Commit }{
+		"Implemented's head":             {Return[Implemented]{Result: &Implemented{Head: "a", Summary: "b"}}.Commits(), []Commit{"a"}},
+		"Fixed's head":                   {Return[Fixed]{Result: &Fixed{Head: "a", Summary: "b"}}.Commits(), []Commit{"a"}},
+		"Resolved's head":                {Return[Resolved]{Result: &Resolved{Head: "a"}}.Commits(), []Commit{"a"}},
+		"each evidence's commit":         {Return[Gathered]{Result: &Gathered{Evidence: []Evidence{{Commit: "a", Shows: "b"}, {Commit: "c"}}}}.Commits(), []Commit{"a", "c"}},
+		"Reviewed's from, head and fork": {Return[Reviewed]{Result: &Reviewed{From: "a", Head: "b", Fork: "c", Reviewers: []string{"claude"}}}.Commits(), []Commit{"a", "b", "c"}},
+		"each piece's commits":           {Return[SplitPlan]{Result: pieces}.Commits(), []Commit{"a", "b", "c"}},
+		"an answer's split's":            {Return[Answered]{Result: &Answered{Split: pieces}}.Commits(), []Commit{"a", "b", "c"}},
+		"an answer with no split":        {Return[Answered]{Result: &Answered{Replies: []Reply{{Comment: "a", Text: "b"}}}}.Commits(), nil},
+		"a question":                     {Return[Implemented]{Question: "Which?"}.Commits(), nil},
+	} {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("%s: the result names %q, want %q", name, c.got, c.want)
 		}
 	}
 }

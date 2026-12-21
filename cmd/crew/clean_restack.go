@@ -35,7 +35,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != ref {
 		return fmt.Sprintf("Your worktree doesn't have your branch %s checked out, so crew didn't restack it itself. Read git status, and settle what's there without losing any work, before the restack below.", r.branch), nil
 	}
-	switch out, err := git(wt, "status", "--porcelain"); {
+	switch out, err := uncommitted(wt); {
 	case err != nil:
 		return "", fail("can't restack %s: git status failed in %s", t.ID(), wt)
 	case out != "":
