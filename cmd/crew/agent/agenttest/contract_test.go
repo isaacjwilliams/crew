@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -322,22 +323,42 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 			}}),
 		},
 		"a call reads and writes files in the extra directories it's given": {
-			// The fake runs commands anywhere, so each of these changes the paths
-			// in the prompt checkExtraDirs builds (each starts with the extra
-			// directory) to those an agent that refused or faked it would reach.
-			"reads from a path outside the extra directory": breaking(broken{start: func(spec agent.Spec) agent.Spec {
-				spec.Prompt = strings.ReplaceAll(spec.Prompt, "./copy "+spec.Dirs[0], "./copy /nonexistent"+spec.Dirs[0])
+			"all the directories": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Dirs = nil
 				return spec
 			}}),
-			"writes to a path outside the extra directory": breaking(broken{start: func(spec agent.Spec) agent.Spec {
-				spec.Prompt = strings.ReplaceAll(spec.Prompt, "./hold 0 "+spec.Dirs[0], "./hold 0 /nonexistent"+spec.Dirs[0])
+			"each directory": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Dirs = spec.Dirs[:1]
 				return spec
 			}}),
-			"writes into the group directory instead of the extra one": breaking(broken{start: func(spec agent.Spec) agent.Spec {
-				spec.Prompt = strings.ReplaceAll(spec.Prompt, "./hold 0 "+spec.Dirs[0], "./hold 0 "+spec.Group.Dir)
-				return spec
-			}}),
+			// The rest change the paths in the prompt, each of which starts with
+			// its extra directory, to those an agent that refused or faked it
+			// would reach.
+			"reading": breaking(broken{start: inPrompt(func(spec agent.Spec, path string) string {
+				return strings.Replace(path, filepath.Join(spec.Dirs[0], "seed"), "/nonexistent/seed", 1)
+			})}),
+			"the file it read": breaking(broken{start: inPrompt(func(spec agent.Spec, path string) string {
+				return strings.Replace(path, filepath.Join(spec.Dirs[0], "seed"), filepath.Join(spec.Group.Dir, "hold"), 1)
+			})}),
+			"writing": breaking(broken{start: inPrompt(func(spec agent.Spec, path string) string {
+				return strings.Replace(path, filepath.Join(spec.Dirs[0], "written"), "/nonexistent/written", 1)
+			})}),
+			"writing where it said": breaking(broken{start: inPrompt(func(spec agent.Spec, path string) string {
+				return strings.Replace(path, filepath.Join(spec.Dirs[0], "written"), filepath.Join(spec.Group.Dir, "written"), 1)
+			})}),
 		},
+	}
+}
+
+// inPrompt changes each path in the prompt's file steps, which are in backticks.
+func inPrompt(change func(spec agent.Spec, path string) string) func(agent.Spec) agent.Spec {
+	return func(spec agent.Spec) agent.Spec {
+		parts := strings.Split(spec.Prompt, "`")
+		for i := 1; i < len(parts); i += 2 {
+			parts[i] = change(spec, parts[i])
+		}
+		spec.Prompt = strings.Join(parts, "`")
+		return spec
 	}
 }
 

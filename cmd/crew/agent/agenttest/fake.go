@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -33,7 +34,8 @@ import (
 // before it reports its first command. So it learns that its group ended only
 // through that process: a call that has reported no command never learns it.
 // A call's usage is kept under the model its Spec names, whatever that is.
-// Fake ignores a Spec's Role, Effort, Dirs and BackgroundWait.
+// Fake ignores a Spec's Role, Effort and BackgroundWait. Its file steps, which
+// stand for an agent's own file tools, reach only its group's Dir and the Dirs.
 type Fake struct {
 	mu       sync.Mutex // guards sessions, what's in them, and next
 	sessions map[string]*session
@@ -373,12 +375,59 @@ func (c *call) take(s step) error {
 		c.turn.result, _ = json.Marshal(map[string]string{"answer": s.arg})
 	case returnRememberedStep:
 		c.update(func(ss *session) { c.turn.result, _ = json.Marshal(map[string]string{"answer": ss.remembered}) })
+	case readIntoStep:
+		paths := quoted(s.arg)
+		c.fileTool(s.arg, func() error { return c.copyFile(paths[0], paths[1]) })
+	case writeFileStep:
+		paths := quoted(s.arg)
+		word, _, _ := strings.Cut(s.arg, " to the file ")
+		c.fileTool(s.arg, func() error { return c.writeFile(paths[0], word) })
 	case endStep:
 		c.turn.steps, c.turn.err, c.turn.said = nil, s.err, s.arg
 	case exitStep:
 		return errors.New("the agent exited in the middle of its turn")
 	}
 	return nil
+}
+
+// fileTool runs a file step as a tool call, which fails when use does.
+func (c *call) fileTool(input string, use func() error) {
+	id := c.toolCall("file", input)
+	err := use()
+	done := agent.ToolDone{ID: id, Output: "done"}
+	if err != nil {
+		done.Output, done.Failed = err.Error(), true
+	}
+	c.write(done)
+}
+
+// reach says whether the call may use path: it's in the group's Dir or in one
+// of the Dirs.
+func (c *call) reach(path string) error {
+	for _, dir := range append([]string{c.spec.Group.Dir}, c.spec.Dirs...) {
+		if rel, err := filepath.Rel(dir, path); err == nil && filepath.IsLocal(rel) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s is outside the directories the call may use", path)
+}
+
+func (c *call) copyFile(src, dst string) error {
+	if err := errors.Join(c.reach(src), c.reach(dst)); err != nil {
+		return err
+	}
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, b, 0o644)
+}
+
+func (c *call) writeFile(path, text string) error {
+	if err := c.reach(path); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(text), 0o644)
 }
 
 // startSubagent starts a background subagent, which works until done is closed.

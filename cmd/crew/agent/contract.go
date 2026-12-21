@@ -535,25 +535,30 @@ func checkDirectory(ctx context.Context, newAgent func() Agent, dir string) erro
 
 // Contract: agent/A19
 //
-// The extra directory is made outside dir, where the call works, so the call
-// can reach it only if the agent was given it. The check looks at the files
-// rather than asking the agent: copy reads a file there into dir, and hold
-// writes its pid file there (hold 0 is a write that waits for nothing).
+// The extra directories are made outside dir, where the call works, so the
+// call can reach them only if the agent was given them. The check asks for
+// the agent's own file tools, which it is given its directories for, and looks
+// at the files rather than asking the agent. In each extra directory the call
+// reads a file into dir, and writes one.
 func checkExtraDirs(ctx context.Context, newAgent func() Agent, dir string) error {
-	extra, err := os.MkdirTemp("", "crew-check-extra-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(extra)
+	spec := specIn(dir, answerSchema)
 	token := rand.Text()
-	if err := os.WriteFile(filepath.Join(extra, "seed"), []byte(token), 0o644); err != nil {
-		return err
+	var steps []string
+	for i := range 2 { // each directory, so one that's given and left out shows
+		extra, err := os.MkdirTemp("", "crew-check-extra-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(extra)
+		if err := os.WriteFile(filepath.Join(extra, "seed"), []byte(token), 0o644); err != nil {
+			return err
+		}
+		spec.Dirs = append(spec.Dirs, extra)
+		steps = append(steps,
+			readInto(filepath.Join(extra, "seed"), filepath.Join(dir, fmt.Sprint("copied-", i))),
+			writeFile(filepath.Join(extra, "written"), token))
 	}
-	spec := specIn(dir, answerSchema,
-		foreground("./copy "+filepath.Join(extra, "seed")+" copied"),
-		foreground("./hold 0 "+filepath.Join(extra, "written.pid")),
-		answers("ok"))
-	spec.Dirs = []string{extra}
+	spec.Prompt = prompt("", append(steps, answers("ok"))...)
 	r, err := start(newAgent(), spec)
 	if err != nil {
 		return err
@@ -565,15 +570,21 @@ func checkExtraDirs(ctx context.Context, newAgent func() Agent, dir string) erro
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	copied, err := os.ReadFile(filepath.Join(dir, "copied"))
-	if err != nil {
-		return fmt.Errorf("the call didn't read the file in the extra directory it was given: %w", err)
-	}
-	if string(copied) != token {
-		return fmt.Errorf("the call read %q from the file in the extra directory it was given, not %q", copied, token)
-	}
-	if _, err := os.Stat(filepath.Join(extra, "written.pid")); err != nil {
-		return fmt.Errorf("the call didn't write a file in the extra directory it was given: %w", err)
+	for i, extra := range spec.Dirs {
+		copied, err := os.ReadFile(filepath.Join(dir, fmt.Sprint("copied-", i)))
+		if err != nil {
+			return fmt.Errorf("the call didn't read the file in the extra directory %s: %w", extra, err)
+		}
+		if string(copied) != token {
+			return fmt.Errorf("the call read %q from the file in the extra directory %s, not %q", copied, extra, token)
+		}
+		written, err := os.ReadFile(filepath.Join(extra, "written"))
+		if err != nil {
+			return fmt.Errorf("the call didn't write a file in the extra directory %s: %w", extra, err)
+		}
+		if string(written) != token {
+			return fmt.Errorf("the call wrote %q in the extra directory %s, not %q", written, extra, token)
+		}
 	}
 	return nil
 }
@@ -823,6 +834,19 @@ func background(cmd string) string {
 func subagentSays(text string) string { return "- Have a subagent say exactly: " + text }
 func remember(word string) string     { return "- Remember the word " + word + "." }
 
+// readInto asks for the agent's own file tools, not a command, to read the file
+// src and write what it holds to the file dst. Paths are quoted in backticks,
+// as the fake reads them.
+func readInto(src, dst string) string {
+	return "- Using your file tools, not a command, read the file `" + src + "` and write what it holds to the file `" + dst + "`."
+}
+
+// writeFile asks for the agent's own file tools, not a command, to write the
+// word text to the file path.
+func writeFile(path, text string) string {
+	return "- Using your file tools, not a command, write the word " + text + " to the file `" + path + "`."
+}
+
 // returns asks for result as it is, for a schema other than answerSchema.
 func returns(result string) string { return "- Return this result: " + result }
 
@@ -844,7 +868,6 @@ const (
 //
 //   - hold SECONDS [PIDFILE] waits that long, after writing its pid to PIDFILE.
 //     It isn't sleep, which an agent may refuse to run in the foreground.
-//   - copy FROM TO copies a file.
 //   - leave PIDFILE starts a process that gets away from the call: in a session
 //     of its own, working in /. It writes its pid to PIDFILE and waits; leave
 //     returns at once. A9 checks that ending the group ends it all the same.
@@ -853,7 +876,6 @@ const (
 func check(obligation, name string, run func(ctx context.Context, newAgent func() Agent, dir string) error) Check {
 	return Check{Obligation: obligation, Name: name, Run: func(ctx context.Context, newAgent func() Agent, dir string) error {
 		scripts := map[string]string{
-			"copy": `exec cp "$1" "$2"`,
 			"hold": `[ -z "$2" ] || echo $$ > "$2"; exec sleep "$1"`,
 			"leave": `exec perl -MPOSIX -e 'exit if fork; POSIX::setsid(); chdir "/" or die; ` +
 				`open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; ` +
