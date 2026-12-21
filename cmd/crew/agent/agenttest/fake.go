@@ -110,6 +110,7 @@ func (f *Fake) Cold(time.Duration, int) bool { return false }
 func (f *Fake) Fingerprint(role agent.Role) string {
 	instructions, err := f.instructions(role)
 	if err != nil {
+		// Fingerprint returns no error, so the fingerprint says what went wrong.
 		return fmt.Sprintf("%s, whose instructions can't be read: %v", role, err)
 	}
 	if instructions == "" {
@@ -135,6 +136,7 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The instructions' steps come first, each on a line of its own.
 	steps, err := parse(instructions + "\n" + spec.Prompt)
 	if err != nil {
 		return nil, err

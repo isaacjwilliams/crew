@@ -86,7 +86,7 @@ func contractCaseFor(t *testing.T, o string) contractCase {
 // as their options.
 func (cc contractCase) implementation(run claude.Runner, dir string) agent.Implementation {
 	profiles := filepath.Join(dir, ".claude", "agents")
-	roles := map[agent.Role]claude.Options{}
+	roles := map[agent.Role]claude.Options{} // every agent's, so each sees what Instruct adds
 	return agent.Implementation{
 		New: func() agent.Agent {
 			return claude.New(claude.Config{Run: withFlags(run, cc.flags), Roles: roles, Profiles: profiles, Light: "haiku"})
