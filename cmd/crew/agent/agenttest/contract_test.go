@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -374,15 +375,45 @@ func TestARefusalOfAnUnknownModelIsAFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	refusing := fake(func() agent.Agent { return &broken{Fake: agenttest.New(), read: refusals} })
+	if err := contractCheck(t, "A21").Run(ctx, refusing, t.TempDir()); err != nil {
+		t.Error(err)
+	}
+}
+
+// A21's check is the one that ends on a failed turn, so it waits for the call to
+// exit itself: a recording of it keeps the exit only once the call has exited.
+func TestTheFailureCheckWaitsForTheCallToExit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var exited atomic.Bool
+	slowToExit := fake(func() agent.Agent {
+		return &broken{Fake: agenttest.New(), call: func(c agent.Call, _ agent.Spec) agent.Call {
+			return brokenCall{Call: c, wait: func() error {
+				err := c.Wait()
+				time.Sleep(100 * time.Millisecond)
+				exited.Store(true)
+				return err
+			}}
+		}}
+	})
+	if err := contractCheck(t, "A21").Run(ctx, slowToExit, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if !exited.Load() {
+		t.Error("the check passed before the call exited")
+	}
+}
+
+// contractCheck is the Contract's check of obligation.
+func contractCheck(t *testing.T, obligation string) agent.Check {
+	t.Helper()
 	for _, check := range agent.Contract {
-		if check.Obligation == "A21" {
-			if err := check.Run(ctx, refusing, t.TempDir()); err != nil {
-				t.Error(err)
-			}
-			return
+		if check.Obligation == obligation {
+			return check
 		}
 	}
-	t.Fatal("the Contract has no check A21")
+	t.Fatalf("the Contract has no check %s", obligation)
+	return agent.Check{}
 }
 
 // runsOn runs every call on model, whichever model it asks for.

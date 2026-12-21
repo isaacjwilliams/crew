@@ -593,12 +593,12 @@ func checkFailure(ctx context.Context, impl Implementation, dir string) error {
 		return fmt.Errorf("a call asking for a model the agent doesn't have didn't start a call that could say why: %w", err)
 	}
 	defer r.end()
-	ended, exit, err := r.turnOrExit(ctx)
+	exit, err := r.exit(ctx)
 	if err != nil {
 		return err
 	}
-	if ended != nil {
-		return wantFailure(ended.Return.Err)
+	if i := slices.IndexFunc(r.events, isTurnEnded); i >= 0 {
+		return wantFailure(r.events[i].(TurnEnded).Return.Err)
 	}
 	if exit == nil {
 		return fmt.Errorf("a call asking for a model the agent doesn't have exited with no error and ended no turn: %s", describe(r.events))
@@ -610,30 +610,29 @@ func checkFailure(ctx context.Context, impl Implementation, dir string) error {
 	return nil
 }
 
-// turnOrExit reads on until the call's turn ends or the call exits, whichever
-// comes first. ended is the turn's end; when there's none, the call has exited,
-// and exit is how.
-func (r *run) turnOrExit(ctx context.Context) (ended *TurnEnded, exit error, err error) {
+// exit reads on until the call exits, closing its input once its turn ends,
+// and returns how it exited. A call refused before its turn may exit with
+// its input still open.
+func (r *run) exit(ctx context.Context) (exit error, err error) {
 	exited := make(chan error, 1)
 	go func() { exited <- r.call.Wait() }()
+	closed := false
 	for {
-		gone, exit := false, error(nil)
 		select {
 		case <-ctx.Done():
-			return nil, nil, fmt.Errorf("waited in vain for the turn to end or the call to exit: %w, with %s", ctx.Err(), r.heard())
-		case exit = <-exited:
-			gone = true
+			return nil, fmt.Errorf("waited in vain for the call to exit: %w, with %s", ctx.Err(), r.heard())
+		case exit := <-exited:
+			return exit, r.read()
 		case <-time.After(poll):
 		}
 		if err := r.read(); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		if i := slices.IndexFunc(r.events, isTurnEnded); i >= 0 {
-			e := r.events[i].(TurnEnded)
-			return &e, nil, nil
-		}
-		if gone {
-			return nil, exit, nil
+		if !closed && slices.ContainsFunc(r.events, isTurnEnded) {
+			if err := r.call.CloseInput(); err != nil {
+				return nil, err
+			}
+			closed = true
 		}
 	}
 }
