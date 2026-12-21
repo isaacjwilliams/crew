@@ -176,8 +176,12 @@ func TestLiveChecksFinishWhenOneFailsAndOneHangs(t *testing.T) {
 	took := time.Since(began)
 	out := printed()
 
-	if want := "  FAIL fails — it broke\n  FAIL " + hangs.name + " — timed out after 3s\n  ok   passes\n"; out != want {
-		t.Errorf("doctor printed:\n%s\nwant:\n%s", out, want)
+	// The hung check's line says it timed out, then what its call said.
+	lines := strings.SplitAfter(out, "\n")
+	timedOut := "  FAIL " + hangs.name + " — timed out after 3s: "
+	if len(lines) != 4 || lines[0] != "  FAIL fails — it broke\n" || lines[2] != "  ok   passes\n" ||
+		!strings.HasPrefix(lines[1], timedOut) || len(lines[1]) <= len(timedOut)+1 {
+		t.Errorf("doctor printed:\n%s\nwant the failing check's line, then %q and its call's error, then the passing check's", out, timedOut)
 	}
 	// The limit, and the moments it takes to end the hung call's group.
 	if took > 10*time.Second {

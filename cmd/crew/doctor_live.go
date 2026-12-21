@@ -117,10 +117,11 @@ func (d *doctor) runLive(checks []liveCheck, within time.Duration) {
 	for i, check := range checks {
 		err := <-results[i]
 		hint := ""
-		if errors.Is(err, context.DeadlineExceeded) {
-			hint = fmt.Sprintf("timed out after %s", within)
-		} else if err != nil {
+		if err != nil {
 			hint = cutWithEllipsis(oneLine(err.Error()), 300)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			hint = fmt.Sprintf("timed out after %s: %s", within, hint)
 		}
 		d.check(check.name, err == nil, hint)
 	}
