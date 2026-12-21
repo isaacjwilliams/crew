@@ -35,12 +35,16 @@ type Check struct {
 	Run func(ctx context.Context, impl Implementation, dir string) error
 }
 
-// An Implementation is what the checks run against: a way to make its agents,
-// and what they need it to tell them about itself.
+// An Implementation is an agent the Contract's checks run against: how to make
+// one, and the help it gives the checks in setting up what they need.
 type Implementation struct {
-	// New makes an agent. Each one shares nothing in memory with the others,
-	// as two crew processes would.
+	// New makes an agent. Each shares nothing in memory with the others, as
+	// two crew processes would.
 	New func() Agent
+	// Instruct makes crew give role instructions, which are steps in the
+	// checks' forms, in place of any it gave the role before: the agents New
+	// makes from then on start the role's calls with them.
+	Instruct func(role Role, instructions string) error
 	// Model is a model the agent has that is neither its default nor its
 	// light one. A20 asks for it, so a call that ran on either of those
 	// instead shows in its usage.
@@ -64,11 +68,11 @@ var Contract = []Check{
 	check("A2", "a call that can't meet its schema returns no result", checkNoResult),
 	check("A3", "a resumed call carries on its session", checkResume),
 	check("A4", "a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
-	check("A5", "a message sent into a running call is taken in", checkTaken),
+	check("A5", "a message sent into a call is taken in, under its ID, and one sent after its turn ended starts another", checkTaken),
 	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt),
 	check("A7", "a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
 	check("A8", "a call exits only once its background work is done", checkBackground),
-	check("A9", "ending a call's group leaves nothing it started running", checkGroup),
+	check("A9", "ending a call's group leaves nothing it started running, and the call exits with an error", checkGroup),
 	check("A10", "reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
 	check("A11", "a call's events can be read before its turn ends", checkBeforeTurnEnds),
 	check("A12", "a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
@@ -76,6 +80,7 @@ var Contract = []Check{
 	check("A14", "a call with no schema returns its answer as text, with no result and no error", checkNoSchema),
 	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
 	check("A16", "a call works in its group's directory", checkDirectory),
+	check("A18", "a role's fingerprint changes when, and only when, the instructions crew gives the role change, and a fresh call of the role starts with them", checkFingerprint),
 	check("A20", "a call runs on the model it asks for", checkModel),
 	check("A21", "a failure the agent reports comes back as a failure, in its words", checkFailure),
 }
@@ -265,15 +270,8 @@ func checkTaken(ctx context.Context, impl Implementation, dir string) error {
 	if err != nil {
 		return err
 	}
-	e, err := r.until(ctx, fmt.Sprintf("the message %s to be taken in, or the turn to end", id), func(e Event) bool {
-		_, ended := e.(TurnEnded)
-		return ended || e == Taken{ID: id}
-	})
-	if err != nil {
+	if err := wantTaken(ctx, r, id, "sent while the tool ran"); err != nil {
 		return err
-	}
-	if _, ended := e.(TurnEnded); ended {
-		return fmt.Errorf("the turn ended before the message %s was taken in", id)
 	}
 	ret, err := r.turn(ctx)
 	if err != nil {
@@ -282,7 +280,39 @@ func checkTaken(ctx context.Context, impl Implementation, dir string) error {
 	if err := wantAnswer(ret, "noted"); err != nil {
 		return err
 	}
+	// The call's turn has ended: a message now starts another.
+	id, err = r.call.Send(prompt("", answers("again")))
+	if err != nil {
+		return err
+	}
+	if err := wantTaken(ctx, r, id, "sent after the turn ended"); err != nil {
+		return err
+	}
+	ret, err = r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := wantAnswer(ret, "again"); err != nil {
+		return err
+	}
 	return r.finish(ctx)
+}
+
+// wantTaken reads on until the message sent under id is taken in, which must
+// happen before the turn it falls in ends. sent says when it was sent, for the
+// error.
+func wantTaken(ctx context.Context, r *run, id, sent string) error {
+	e, err := r.until(ctx, fmt.Sprintf("the message %s to be taken in, or the turn to end", id), func(e Event) bool {
+		_, ended := e.(TurnEnded)
+		return ended || e == Taken{ID: id}
+	})
+	if err != nil {
+		return err
+	}
+	if _, ended := e.(TurnEnded); ended {
+		return fmt.Errorf("the turn ended before the message %s (%s) was taken in", id, sent)
+	}
+	return nil
 }
 
 // Contract: agent/A6
@@ -391,9 +421,13 @@ func checkGroup(ctx context.Context, impl Implementation, dir string) error {
 	if running := stillAlive(pids); len(running) > 0 {
 		return fmt.Errorf("ending the group left %v of the commands %v running", running, pids)
 	}
-	wait(ctx, r.call) // the call was ended, so it exits with an error
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("the call didn't exit once its group ended: %w", err)
+	// The group was ended, so the call exits with an error.
+	err = wait(ctx, r.call)
+	if ctx.Err() != nil {
+		return fmt.Errorf("the call didn't exit once its group ended: %w", ctx.Err())
+	}
+	if err == nil {
+		return errors.New("the call exited with no error, though its group was ended")
 	}
 	return nil
 }
@@ -553,6 +587,63 @@ func checkDirectory(ctx context.Context, impl Implementation, dir string) error 
 		return fmt.Errorf("the call's command didn't run in its group's directory: %w", err)
 	}
 	return nil
+}
+
+// Contract: agent/A18
+//
+// What crew gives a role is the implementation's business, so the check gives
+// it through Instruct: instructions to remember a word. A fresh call of the
+// role, asked for the word, shows which instructions it started with. Each
+// fingerprint comes from an agent of its own, as a later crew process would
+// take it, and the one before the first call comes from the agent that starts
+// it, as crew records it.
+//
+// Instructions stand for everything crew gives a role: how its settings and
+// its subagents reach a call is the implementation's own, so no check can
+// change them in every agent. Nor can one change the user's setup, or know
+// which of a directory's files an agent loads, so those parts of A18 belong in
+// each implementation's own checks too. What each call asks for itself can't
+// change a fingerprint: Fingerprint is given only the role.
+func checkFingerprint(ctx context.Context, impl Implementation, dir string) error {
+	const role = Implementer
+	if err := impl.Instruct(role, remember("PELICAN")); err != nil {
+		return err
+	}
+	a := impl.New()
+	started := a.Fingerprint(role)
+	if err := askInstructed(ctx, a, role, dir, "PELICAN"); err != nil {
+		return err
+	}
+	if now := impl.New().Fingerprint(role); now != started {
+		return fmt.Errorf("the fingerprint of %s went from %q to %q while its instructions stayed the same", role, started, now)
+	}
+	if err := impl.Instruct(role, remember("OTTER")); err != nil {
+		return err
+	}
+	if now := impl.New().Fingerprint(role); now == started {
+		return fmt.Errorf("the fingerprint of %s stayed %q when its instructions changed", role, now)
+	}
+	return askInstructed(ctx, impl.New(), role, dir, "OTTER")
+}
+
+// askInstructed starts a fresh call of role, which must answer with word, the
+// one the role's instructions told it to remember.
+func askInstructed(ctx context.Context, a Agent, role Role, dir, word string) error {
+	spec := specIn(dir, answerSchema, returnRemembered)
+	spec.Role = role
+	r, err := start(a, spec)
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := wantAnswer(ret, word); err != nil {
+		return fmt.Errorf("a fresh call of %s didn't start with the instructions it was last given: %w", role, err)
+	}
+	return r.finish(ctx)
 }
 
 // Contract: agent/A20

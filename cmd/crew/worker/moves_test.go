@@ -98,7 +98,7 @@ var moves = []move{
 	{FixingCI{}, "Stop", Stop(FixingCI{}), Stopped{Then: FixingCI{}}},
 }
 
-var plan = SplitPlan{Pieces: []Piece{{Title: "Types", Commits: []string{"abc123"}}}}
+var plan = SplitPlan{Pieces: []Piece{{Title: "Types", Commits: []Commit{"abc123"}}}}
 
 func TestMoves(t *testing.T) {
 	for _, m := range moves {

@@ -56,7 +56,7 @@ func TestANewSessionTakesItsIDAndAResumeNamesIt(t *testing.T) {
 // values are each kind's options (the summary's, the gardener's and the misses
 // agent's, a reviewer's, a worker's), with placeholder paths.
 func TestEachCallRunsWithItsOwnRolesOptionsAndNoOthers(t *testing.T) {
-	const reviewing, gardening, worker = "/crew/reviewer-settings.json", `{"gardener":1}`, `{"worker":1}`
+	const reviewing, gardening, worker = `{"reviewer":1}`, `{"gardener":1}`, `{"worker":1}`
 	config := Config{Roles: map[agent.Role]Options{
 		agent.Summarizer:  {Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true},
 		agent.Gardener:    {Profile: "gardener", PermissionMode: "acceptEdits", DenyPrompts: true, Settings: gardening, MaxTurns: 400},

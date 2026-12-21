@@ -326,6 +326,12 @@ func gitCombined(dir string, args ...string) ([]byte, error) {
 	return combinedOutputWithin(cmd, gitLimitOf(args))
 }
 
+// uncommitted is what git status lists in dir that isn't committed, untracked
+// files included, whatever status.showUntrackedFiles says.
+func uncommitted(dir string) (string, error) {
+	return git(dir, "status", "--porcelain", "--untracked-files=normal")
+}
+
 // ownRepo fails unless dir is the top of a git work tree that git can read.
 // git looks for a repository from dir upwards, so a directory inside another
 // work tree would be read as that one.
