@@ -86,6 +86,11 @@ func (cc contractCase) agent(run claude.Runner) *claude.Agent {
 	return claude.New(claude.Config{Run: withFlags(run, cc.flags), Light: "haiku"})
 }
 
+// implementation is Claude Code's implementation, whose agents newAgent makes.
+func (cc contractCase) implementation(newAgent func() agent.Agent) agent.Implementation {
+	return agent.Implementation{New: newAgent}
+}
+
 // record runs the check, with run in claude's place, and writes each call it
 // started to cc.dir. It writes nothing unless the check passes.
 func (cc contractCase) record(run claude.Runner) error {
@@ -98,7 +103,7 @@ func (cc contractCase) record(run claude.Runner) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), checkRecordLimit)
 		defer cancel()
-		if err := cc.check.Run(ctx, func() agent.Agent { return cc.agent(capturing) }, scratch); err != nil {
+		if err := cc.check.Run(ctx, cc.implementation(func() agent.Agent { return cc.agent(capturing) }), scratch); err != nil {
 			return nil, fmt.Errorf("the check failed: %w", err)
 		}
 		var rs []recording
@@ -163,7 +168,7 @@ func (cc contractCase) replay(t *testing.T, recorded []recording) *checkReplay {
 	rp.changed = sync.NewCond(&rp.mu)
 	ctx, cancel := context.WithTimeout(context.Background(), cc.limit)
 	defer cancel()
-	rp.err = cc.check.Run(ctx, func() agent.Agent { return checkReplayAgent{cc.agent(rp.run), rp} }, t.TempDir())
+	rp.err = cc.check.Run(ctx, cc.implementation(func() agent.Agent { return checkReplayAgent{cc.agent(rp.run), rp} }), t.TempDir())
 	return rp
 }
 
@@ -544,8 +549,10 @@ func TestAContractCheckShortOfAMessageSaysWhichMessageWasNotSent(t *testing.T) {
 	cc := contractCaseFor(t, "A5")
 	cc.limit = time.Second
 	run := cc.check.Run
-	cc.check.Run = func(ctx context.Context, newAgent func() agent.Agent, dir string) error {
-		return run(ctx, func() agent.Agent { return silent{newAgent()} }, dir)
+	cc.check.Run = func(ctx context.Context, impl agent.Implementation, dir string) error {
+		newAgent := impl.New
+		impl.New = func() agent.Agent { return silent{newAgent()} }
+		return run(ctx, impl, dir)
 	}
 	const starts = "crew's messages to claude in call 1 differ from the recording\n  not sent: \"{"
 	const waited = "\nThe check failed: waited in vain for the message "
@@ -581,8 +588,10 @@ func TestAContractCheckSaysWhenItWaitedForACallWhoseInputWasOpen(t *testing.T) {
 	cc := contractCaseFor(t, "A1")
 	cc.limit = time.Second
 	run := cc.check.Run
-	cc.check.Run = func(ctx context.Context, newAgent func() agent.Agent, dir string) error {
-		return run(ctx, func() agent.Agent { return unclosable{newAgent()} }, dir)
+	cc.check.Run = func(ctx context.Context, impl agent.Implementation, dir string) error {
+		newAgent := impl.New
+		impl.New = func() agent.Agent { return unclosable{newAgent()} }
+		return run(ctx, impl, dir)
 	}
 	recorded, err := readRecordings(cc.dir)
 	if err != nil {

@@ -29,10 +29,17 @@ import (
 type Check struct {
 	Obligation string // the obligation it checks, as contract/agent/README.md tags it: "A1"
 	Name       string // what it promises, as crew doctor prints it
-	// Run checks the promise in dir, a scratch directory of its own. Each agent
-	// newAgent makes shares nothing in memory with the others, as two crew
-	// processes would.
-	Run func(ctx context.Context, newAgent func() Agent, dir string) error
+	// Run checks the promise against impl, in dir, a scratch directory of its
+	// own.
+	Run func(ctx context.Context, impl Implementation, dir string) error
+}
+
+// An Implementation is what the checks run against: a way to make its agents,
+// and what they need it to tell them about itself.
+type Implementation struct {
+	// New makes an agent. Each one shares nothing in memory with the others,
+	// as two crew processes would.
+	New func() Agent
 }
 
 // Contract is every Check, in the order crew doctor prints them. Each runs in a
@@ -60,8 +67,8 @@ var Contract = []Check{
 // Contract: agent/A1
 // The first turn says more than the second, so a usage of one turn alone would
 // be less on the second turn than on the first.
-func checkResult(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema,
+func checkResult(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", answerSchema,
 		say("This sentence is here to give the first turn more to say than the second one has."),
 		answers("ok"))
 	if err != nil {
@@ -98,8 +105,8 @@ func checkResult(ctx context.Context, newAgent func() Agent, dir string) error {
 }
 
 // Contract: agent/A2
-func checkNoResult(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", impossibleSchema, returns(`{"n":4}`))
+func checkNoResult(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", impossibleSchema, returns(`{"n":4}`))
 	if err != nil {
 		return err
 	}
@@ -115,8 +122,8 @@ func checkNoResult(ctx context.Context, newAgent func() Agent, dir string) error
 }
 
 // Contract: agent/A14
-func checkNoSchema(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", "", say("otter"))
+func checkNoSchema(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", "", say("otter"))
 	if err != nil {
 		return err
 	}
@@ -134,8 +141,8 @@ func checkNoSchema(ctx context.Context, newAgent func() Agent, dir string) error
 // Contract: agent/A3
 // The first call says more than the resumed one, so a usage of the resumed
 // call alone would be less than the first call's.
-func checkResume(ctx context.Context, newAgent func() Agent, dir string) error {
-	a := newAgent()
+func checkResume(ctx context.Context, impl Implementation, dir string) error {
+	a := impl.New()
 	r, err := begin(a, dir, "", answerSchema,
 		say("This sentence is here to give the first call more to say than the resumed one has."),
 		remember("PELICAN"), answers("ok"))
@@ -180,8 +187,8 @@ func countsAll(later, earlier Usage) error {
 }
 
 // Contract: agent/A4
-func checkEvents(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema,
+func checkEvents(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", answerSchema,
 		say("Starting."),
 		foreground("./hold 1"),
 		subagentSays("Hello from the subagent."),
@@ -229,8 +236,8 @@ func checkEvents(ctx context.Context, newAgent func() Agent, dir string) error {
 }
 
 // Contract: agent/A5
-func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 5"), answers("done"))
+func checkTaken(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", answerSchema, foreground("./hold 5"), answers("done"))
 	if err != nil {
 		return err
 	}
@@ -263,8 +270,8 @@ func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
 }
 
 // Contract: agent/A6
-func checkInterrupt(ctx context.Context, newAgent func() Agent, dir string) error {
-	a := newAgent()
+func checkInterrupt(ctx context.Context, impl Implementation, dir string) error {
+	a := impl.New()
 	// The command is a list, so hold runs as a child of the shell that runs
 	// the command: the interrupt has to end more than the process it started.
 	r, err := begin(a, dir, "", answerSchema, remember("OTTER"),
@@ -298,8 +305,8 @@ func checkInterrupt(ctx context.Context, newAgent func() Agent, dir string) erro
 }
 
 // Contract: agent/A7
-func checkInputClosed(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 2"), answers("finished"))
+func checkInputClosed(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", answerSchema, foreground("./hold 2"), answers("finished"))
 	if err != nil {
 		return err
 	}
@@ -321,8 +328,8 @@ func checkInputClosed(ctx context.Context, newAgent func() Agent, dir string) er
 }
 
 // Contract: agent/A8
-func checkBackground(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema, background("./hold 2; touch held"), answers("started"))
+func checkBackground(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", answerSchema, background("./hold 2; touch held"), answers("started"))
 	if err != nil {
 		return err
 	}
@@ -340,8 +347,8 @@ func checkBackground(ctx context.Context, newAgent func() Agent, dir string) err
 }
 
 // Contract: agent/A9
-func checkGroup(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema,
+func checkGroup(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", answerSchema,
 		background("./hold 300 background.pid"),
 		foreground("./leave left.pid"),
 		foreground("./hold 300 foreground.pid"),
@@ -376,14 +383,14 @@ func checkGroup(ctx context.Context, newAgent func() Agent, dir string) error {
 }
 
 // Contract: agent/A10
-func checkPieces(ctx context.Context, newAgent func() Agent, dir string) error {
-	a := newAgent()
+func checkPieces(ctx context.Context, impl Implementation, dir string) error {
+	a := impl.New()
 	return readsInPieces(ctx, a, a, dir)
 }
 
 // Contract: agent/A11
-func checkBeforeTurnEnds(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema, say("Working."), foreground("./hold 3"), answers("ok"))
+func checkBeforeTurnEnds(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", answerSchema, say("Working."), foreground("./hold 3"), answers("ok"))
 	if err != nil {
 		return err
 	}
@@ -401,8 +408,8 @@ func checkBeforeTurnEnds(ctx context.Context, newAgent func() Agent, dir string)
 }
 
 // Contract: agent/A12
-func checkOtherReader(ctx context.Context, newAgent func() Agent, dir string) error {
-	return readsInPieces(ctx, newAgent(), newAgent(), dir)
+func checkOtherReader(ctx context.Context, impl Implementation, dir string) error {
+	return readsInPieces(ctx, impl.New(), impl.New(), dir)
 }
 
 // readsInPieces starts a call with a and follows it with reader, a read at a
@@ -440,8 +447,8 @@ func readsInPieces(ctx context.Context, a, reader Agent, dir string) error {
 // Contract: agent/A13
 //
 // No call has started the session it resumes, so no agent can resume it.
-func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, NewUUID(), answerSchema, answers("ok"))
+func checkCannotResume(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, NewUUID(), answerSchema, answers("ok"))
 	if err != nil {
 		return err
 	}
@@ -471,8 +478,8 @@ func checkCannotResume(ctx context.Context, newAgent func() Agent, dir string) e
 // run, so its call can only say why. Whether such a call exits with an error, as
 // Claude Code's does, is no promise of the Contract's yet, so the check reads
 // what it said and not how it exited.
-func checkDiagnostic(ctx context.Context, newAgent func() Agent, dir string) error {
-	a := newAgent()
+func checkDiagnostic(ctx context.Context, impl Implementation, dir string) error {
+	a := impl.New()
 	first, err := begin(a, dir, "", answerSchema, answers("ok"))
 	if err != nil {
 		return err
@@ -514,8 +521,8 @@ func checkDiagnostic(ctx context.Context, newAgent func() Agent, dir string) err
 // where it runs, so the file is in dir only if the call runs it there. The check
 // looks for the file rather than asking the agent where it is. hold waits no time
 // here: it is only what writes the file.
-func checkDirectory(ctx context.Context, newAgent func() Agent, dir string) error {
-	r, err := begin(newAgent(), dir, "", answerSchema, foreground("./hold 0 worked.pid"), answers("ok"))
+func checkDirectory(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", answerSchema, foreground("./hold 0 worked.pid"), answers("ok"))
 	if err != nil {
 		return err
 	}
@@ -803,8 +810,8 @@ const (
 //     returns at once. A9 checks that ending the group ends it all the same.
 //     It runs perl, since sh has no way to start a session that works on
 //     Linux and a Mac.
-func check(obligation, name string, run func(ctx context.Context, newAgent func() Agent, dir string) error) Check {
-	return Check{Obligation: obligation, Name: name, Run: func(ctx context.Context, newAgent func() Agent, dir string) error {
+func check(obligation, name string, run func(ctx context.Context, impl Implementation, dir string) error) Check {
+	return Check{Obligation: obligation, Name: name, Run: func(ctx context.Context, impl Implementation, dir string) error {
 		scripts := map[string]string{
 			"hold": `[ -z "$2" ] || echo $$ > "$2"; exec sleep "$1"`,
 			"leave": `exec perl -MPOSIX -e 'exit if fork; POSIX::setsid(); chdir "/" or die; ` +
@@ -816,6 +823,6 @@ func check(obligation, name string, run func(ctx context.Context, newAgent func(
 				return err
 			}
 		}
-		return run(ctx, newAgent, dir)
+		return run(ctx, impl, dir)
 	}}
 }
