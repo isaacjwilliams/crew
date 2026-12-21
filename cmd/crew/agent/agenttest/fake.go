@@ -29,8 +29,9 @@ import (
 // lines. A new session under an ID the Fake has starts a call that runs
 // nothing: it says why, as a Diagnostic, and exits with an error.
 //
-// A call runs its commands in its group, through one process it starts there
-// before it reports its first command. So it learns that its group ended only
+// Each call runs in a process of its own (process.go), so it runs on after the
+// process that started it has gone. It runs its commands in its group, through
+// one more process it starts there before it reports its first command. So it learns that its group ended only
 // through that process: a call that has reported no command never learns it.
 // A call's usage is kept under the model its Spec names, whatever that is.
 // Fake ignores a Spec's Role, Effort, Dirs and BackgroundWait.
@@ -46,9 +47,9 @@ func New() *Fake {
 }
 
 type session struct {
-	remembered string // the word a step asked it to remember
-	turns      int
-	usage      agent.Usage
+	Remembered string      `json:"remembered"` // the word a step asked it to remember
+	Turns      int         `json:"turns"`
+	Usage      agent.Usage `json:"usage"`
 }
 
 // An Outcome is how a call's first turn goes: its one step, in place of the
@@ -101,36 +102,53 @@ func (f *Fake) Cold(time.Duration, int) bool       { return false }
 func (f *Fake) Fingerprint(role agent.Role) string { return string(role) }
 
 func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
-	steps, err := parse(spec.Prompt)
-	if err != nil {
+	if _, err := parse(spec.Prompt); err != nil {
 		return nil, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := os.WriteFile(spec.Output, nil, 0o666); err != nil {
+		return nil, err
+	}
 	s, ok := f.sessions[spec.Session]
-	out, err := os.Create(spec.Output)
+	start := callStart{Spec: spec}
+	keep := func(session) {}
+	var first *Outcome
+	switch {
+	case spec.Resume && !ok: // a session it can't resume, as A13 has it
+		start.Refusal = &refusal{Why: encode(agent.TurnEnded{Return: agent.Return{Session: spec.Session, Err: agent.ErrCannotResume}})}
+	case !spec.Resume && ok: // a new session under an ID in use, as A15 has it
+		why := fmt.Sprintf("there's a session %s already", spec.Session)
+		start.Refusal = &refusal{Why: encode(agent.Diagnostic{Text: why}), Err: why}
+	default:
+		if !ok {
+			s = &session{}
+		}
+		start.Session = *s
+		keep = func(news session) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			*s = news
+		}
+		if len(f.next) > 0 {
+			first = &f.next[0]
+			start.First = &sentStep{Kind: first.step.kind, Arg: first.step.arg, Err: encodeErr(first.step.err), Later: first.step.later}
+		}
+	}
+	p, err := startProcess(start, keep)
 	if err != nil {
 		return nil, err
 	}
-	c := &call{f: f, spec: spec, out: out, happenings: make(chan any), exited: make(chan struct{})}
-	switch {
-	case spec.Resume && !ok: // a session it can't resume, as A13 has it
-		c.refuse(agent.TurnEnded{Return: agent.Return{Session: spec.Session, Err: agent.ErrCannotResume}}, nil)
-		return c, nil
-	case !spec.Resume && ok: // a new session under an ID in use, as A15 has it
-		why := fmt.Sprintf("there's a session %s already", spec.Session)
-		c.refuse(agent.Diagnostic{Text: why}, errors.New(why))
-		return c, nil
-	case !ok:
-		s = &session{}
+	if start.Refusal == nil {
 		f.sessions[spec.Session] = s
 	}
-	if len(f.next) > 0 {
-		steps, f.next = []step{f.next[0].step}, f.next[1:]
+	if first != nil {
+		f.next = f.next[1:]
+		if first.step.done != nil {
+			go p.subagentDone(first.step.done)
+		}
 	}
-	c.session = s
-	go c.run(steps, len(spec.Prompt))
-	return c, nil
+	return p, nil
 }
 
 // refuse ends a call the Fake can't start, having run nothing: it writes why,
@@ -144,24 +162,18 @@ func (c *call) refuse(why agent.Event, err error) {
 	close(c.exited)
 }
 
-// A call is one Start's call. Its goroutine, run, is the agent: it alone takes
-// steps, writes the output and changes the call's state. Everything else tells
-// it what happened, through happenings.
+// A call is one Start's call, in its own process (process.go). Its goroutine,
+// run, is the agent: it alone takes steps, writes the output and changes the
+// call's state. Everything else tells it what happened, through happenings.
 type call struct {
-	f          *Fake
-	spec       agent.Spec
-	session    *session
-	out        *os.File
-	happenings chan any // a message, interrupt, inputClosed, started, ended or bodyExited
-	exited     chan struct{}
-	err        error // why the call exited, once exited is closed
-
-	// mu guards inputClosed and sent. Send and CloseInput hold it while they
-	// tell the call, so the call hears of each message Send accepts before it
-	// hears that the input closed.
-	mu          sync.Mutex
-	inputClosed bool
-	sent        int // how many messages were sent
+	spec         agent.Spec
+	session      session
+	news         *json.Encoder // where the session goes each time it changes
+	out          *os.File
+	happenings   chan any      // a message, interrupt, inputClosed, started, ended or bodyExited
+	subagentDone chan struct{} // closed once ReturnsThenAgain's subagent is done
+	exited       chan struct{}
+	err          error // why the call exited, once exited is closed
 
 	// Only run uses these.
 	turn       *turn
@@ -202,43 +214,6 @@ type turn struct {
 	result json.RawMessage
 	err    error
 	said   string // the agent's last words: the turn's Message, unless it returns a result
-}
-
-var errExited = errors.New("the call has exited")
-
-func (c *call) Send(text string) (string, error) {
-	steps, err := parse(text)
-	if err != nil {
-		return "", err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.inputClosed {
-		return "", errors.New("the call's input is closed")
-	}
-	c.sent++
-	id := fmt.Sprintf("message-%d", c.sent)
-	return id, c.tell(message{id: id, steps: steps, size: len(text)})
-}
-
-func (c *call) Interrupt() error { return c.tell(interrupt{}) }
-
-func (c *call) CloseInput() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.inputClosed {
-		return nil
-	}
-	c.inputClosed = true
-	if err := c.tell(inputClosed{}); err != errExited { // an exited call's input is closed already
-		return err
-	}
-	return nil
-}
-
-func (c *call) Wait() error {
-	<-c.exited
-	return c.err
 }
 
 // tell hands what happened to the call's goroutine.
@@ -362,7 +337,7 @@ func (c *call) take(s step) error {
 		c.write(agent.Said{Agent: id, Text: s.arg})
 		c.write(agent.ToolDone{ID: id, Output: s.arg})
 	case rememberStep:
-		c.update(func(ss *session) { ss.remembered = s.arg })
+		c.update(func(ss *session) { ss.Remembered = s.arg })
 	case returnStep:
 		c.turn.result = json.RawMessage(s.arg)
 		if s.later != "" {
@@ -372,7 +347,7 @@ func (c *call) take(s step) error {
 	case answerStep:
 		c.turn.result, _ = json.Marshal(map[string]string{"answer": s.arg})
 	case returnRememberedStep:
-		c.update(func(ss *session) { c.turn.result, _ = json.Marshal(map[string]string{"answer": ss.remembered}) })
+		c.update(func(ss *session) { c.turn.result, _ = json.Marshal(map[string]string{"answer": ss.Remembered}) })
 	case endStep:
 		c.turn.steps, c.turn.err, c.turn.said = nil, s.err, s.arg
 	case exitStep:
@@ -452,10 +427,10 @@ func (c *call) endTurn() {
 		}
 	}
 	c.update(func(s *session) {
-		s.turns++
-		total := s.usage.Total()
-		s.usage.Context = total.Input + total.Output
-		ret.Turns, ret.Usage = s.turns, agent.Usage{Models: maps.Clone(s.usage.Models), Context: s.usage.Context}
+		s.Turns++
+		total := s.Usage.Total()
+		s.Usage.Context = total.Input + total.Output
+		ret.Turns, ret.Usage = s.Turns, agent.Usage{Models: maps.Clone(s.Usage.Models), Context: s.Usage.Context}
 	})
 	c.write(agent.TurnEnded{Return: ret})
 	c.turn = nil
@@ -466,18 +441,18 @@ func (c *call) endTurn() {
 func (c *call) spend(tokens agent.Spend) {
 	tokens.Dollars = float64(3*tokens.Input+15*tokens.Output) / 1e6
 	c.update(func(s *session) {
-		if s.usage.Models == nil {
-			s.usage.Models = map[string]agent.Spend{}
+		if s.Usage.Models == nil {
+			s.Usage.Models = map[string]agent.Spend{}
 		}
-		s.usage.Models[c.spec.Model] = s.usage.Models[c.spec.Model].Plus(tokens)
+		s.Usage.Models[c.spec.Model] = s.Usage.Models[c.spec.Model].Plus(tokens)
 	})
 }
 
-// update changes the call's session.
+// update changes the call's session, and sends it back to the Fake that
+// started the call, if that Fake is still there.
 func (c *call) update(change func(*session)) {
-	c.f.mu.Lock()
-	defer c.f.mu.Unlock()
-	change(c.session)
+	change(&c.session)
+	c.news.Encode(c.session)
 }
 
 // write writes an event to the output, in two pieces with a pause between, so

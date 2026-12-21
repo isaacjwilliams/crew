@@ -1,0 +1,263 @@
+package agenttest
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+)
+
+// A Fake's call runs in a process of its own, as a real agent's does, so it
+// runs on after the process that started it has gone (the Contract's A17).
+// That process is the program the Fake runs in, run again with callEnv set:
+// this package's init makes it the call before the program's own main runs.
+//
+// The process that started the call sends it a callStart, then an order a
+// line, as JSON. The call sends back its session each time it changes, so the
+// Fake that started it can resume it. When the process that started it goes,
+// the call's input closes, and a subagent ReturnsThenAgain started is done,
+// since nothing is left to say so.
+
+const callEnv = "AGENTTEST_CALL"
+
+func init() {
+	if os.Getenv(callEnv) != "" {
+		os.Unsetenv(callEnv) // the call's commands are no calls
+		os.Exit(serveCall())
+	}
+}
+
+// callStart is what a call's process needs to start.
+type callStart struct {
+	Spec    agent.Spec `json:"spec"`
+	Session session    `json:"session"`           // the session as the call finds it
+	First   *sentStep  `json:"first,omitempty"`   // the Outcome that takes the place of the prompt's steps
+	Refusal *refusal   `json:"refusal,omitempty"` // why the call runs nothing, when it runs nothing
+}
+
+// sentStep is an Outcome's step, as its call's process gets it.
+type sentStep struct {
+	Kind  kind     `json:"kind"`
+	Arg   string   `json:"arg,omitempty"`
+	Err   *failure `json:"err,omitempty"`
+	Later string   `json:"later,omitempty"` // the subagent's done is its own order
+}
+
+// refusal is how a call the Fake can't start ends, having run nothing: it
+// writes why, and exits with the error Err holds, if any.
+type refusal struct {
+	Why line   `json:"why"`
+	Err string `json:"err,omitempty"`
+}
+
+// An order is one thing the process that started a call tells it.
+type order struct {
+	Send         *sent `json:"send,omitempty"`
+	Interrupt    bool  `json:"interrupt,omitempty"`
+	CloseInput   bool  `json:"close_input,omitempty"`
+	SubagentDone bool  `json:"subagent_done,omitempty"` // the test closed ReturnsThenAgain's done
+}
+
+type sent struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// callProcess is a call, as the process that started it holds it.
+type callProcess struct {
+	// mu guards inputClosed, sent and the call's input. Send and CloseInput
+	// hold it while they tell the call, so the call hears of each message Send
+	// accepts before it hears that the input closed.
+	mu          sync.Mutex
+	inputClosed bool
+	sent        int // how many messages were sent
+	orders      *json.Encoder
+
+	exited chan struct{}
+	err    error // why the call exited, once exited is closed
+}
+
+var errExited = errors.New("the call has exited")
+
+// startProcess starts the process that runs the call start describes, and
+// passes each change to its session to keep.
+func startProcess(start callStart, keep func(session)) (*callProcess, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	news, newsWriter, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(self)
+	cmd.Env = append(os.Environ(), callEnv+"=1")
+	cmd.ExtraFiles = []*os.File{newsWriter} // the call's fd 3
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	input, err := cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	newsWriter.Close()
+	if err != nil {
+		news.Close()
+		return nil, err
+	}
+	p := &callProcess{orders: json.NewEncoder(input), exited: make(chan struct{})}
+	p.orders.Encode(start) // a call that couldn't read it says so as it exits
+	go func() {
+		sessions := json.NewDecoder(news)
+		for {
+			var s session
+			if sessions.Decode(&s) != nil {
+				break
+			}
+			keep(s)
+		}
+		news.Close()
+		p.err = cmd.Wait()
+		if why := strings.TrimSpace(stderr.String()); p.err != nil && why != "" {
+			p.err = errors.New(why)
+		}
+		close(p.exited)
+	}()
+	return p, nil
+}
+
+func (p *callProcess) Send(text string) (string, error) {
+	if _, err := parse(text); err != nil {
+		return "", err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.inputClosed {
+		return "", errors.New("the call's input is closed")
+	}
+	p.sent++
+	id := fmt.Sprintf("message-%d", p.sent)
+	return id, p.order(order{Send: &sent{ID: id, Text: text}})
+}
+
+func (p *callProcess) Interrupt() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.order(order{Interrupt: true})
+}
+
+func (p *callProcess) CloseInput() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.inputClosed {
+		return nil
+	}
+	p.inputClosed = true
+	if err := p.order(order{CloseInput: true}); err != errExited { // an exited call's input is closed already
+		return err
+	}
+	return nil
+}
+
+func (p *callProcess) Wait() error {
+	<-p.exited
+	return p.err
+}
+
+// subagentDone tells the call its subagent is done once done is closed.
+func (p *callProcess) subagentDone(done <-chan struct{}) {
+	select {
+	case <-done:
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.order(order{SubagentDone: true})
+	case <-p.exited:
+	}
+}
+
+// order sends the call an order, with mu held. It can't reach a call that has
+// exited.
+func (p *callProcess) order(o order) error {
+	select {
+	case <-p.exited:
+		return errExited
+	default:
+	}
+	if p.orders.Encode(o) != nil {
+		return errExited
+	}
+	return nil
+}
+
+// serveCall is the call's process: it runs the call it's sent, and returns the
+// status it exits with. Why the call exited, if with an error, is all it
+// writes to its stderr.
+func serveCall() int {
+	syscall.CloseOnExec(3) // the call's commands don't hold its news open
+	orders := json.NewDecoder(os.Stdin)
+	var start callStart
+	if err := orders.Decode(&start); err != nil {
+		fmt.Fprintf(os.Stderr, "the call's process was sent no start: %v", err)
+		return 1
+	}
+	out, err := os.OpenFile(start.Spec.Output, os.O_WRONLY, 0)
+	if err != nil {
+		fmt.Fprint(os.Stderr, err)
+		return 1
+	}
+	c := &call{spec: start.Spec, session: start.Session, news: json.NewEncoder(os.NewFile(3, "news")), out: out,
+		happenings: make(chan any), subagentDone: make(chan struct{}), exited: make(chan struct{})}
+	if r := start.Refusal; r != nil {
+		why, _ := decode(r.Why)
+		var err error
+		if r.Err != "" {
+			err = errors.New(r.Err)
+		}
+		c.refuse(why, err)
+	} else {
+		steps, _ := parse(start.Spec.Prompt) // Start read them already
+		if f := start.First; f != nil {
+			err, _ := f.Err.decode()
+			steps = []step{{kind: f.Kind, arg: f.Arg, err: err, later: f.Later, done: c.subagentDone}}
+		}
+		go c.listen(orders)
+		c.run(steps, len(start.Spec.Prompt))
+	}
+	if c.err != nil {
+		fmt.Fprint(os.Stderr, c.err)
+		return 1
+	}
+	return 0
+}
+
+// listen tells the call each order it's sent, until the process that started
+// it has gone.
+func (c *call) listen(orders *json.Decoder) {
+	var once sync.Once
+	subagentIsDone := func() { once.Do(func() { close(c.subagentDone) }) }
+	for {
+		var o order
+		if orders.Decode(&o) != nil {
+			break
+		}
+		switch {
+		case o.Send != nil:
+			steps, _ := parse(o.Send.Text) // Send read them already
+			c.tell(message{id: o.Send.ID, steps: steps, size: len(o.Send.Text)})
+		case o.Interrupt:
+			c.tell(interrupt{})
+		case o.CloseInput:
+			c.tell(inputClosed{})
+		case o.SubagentDone:
+			subagentIsDone()
+		}
+	}
+	c.tell(inputClosed{})
+	subagentIsDone()
+}
