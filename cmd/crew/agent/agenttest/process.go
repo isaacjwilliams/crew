@@ -73,17 +73,38 @@ func Again(env, value string) (*exec.Cmd, error) {
 type callStart struct {
 	Spec    agent.Spec `json:"spec"`
 	Session session    `json:"session"`           // the session as the call finds it
-	First   *sentStep  `json:"first,omitempty"`   // the Outcome that takes the place of the prompt's steps
+	First   []sentStep `json:"first,omitempty"`   // the Outcome's steps, which take the place of the prompt's
 	Refusal *refusal   `json:"refusal,omitempty"` // why the call runs nothing, when it runs nothing
 }
 
 // sentStep is an Outcome's step, as its call's process gets it. A step can't
 // cross as it is: its err is an error, and its done a channel the test closes.
 type sentStep struct {
-	Kind  kind     `json:"kind"`
-	Arg   string   `json:"arg,omitempty"`
-	Err   *failure `json:"err,omitempty"`
-	Later string   `json:"later,omitempty"` // the subagent's done is its own order
+	Kind    kind     `json:"kind"`
+	Arg     string   `json:"arg,omitempty"`
+	Err     *failure `json:"err,omitempty"`
+	Later   string   `json:"later,omitempty"` // the subagent's done is its own order
+	Model   string   `json:"model,omitempty"`
+	NoUsage bool     `json:"no_usage,omitempty"`
+	Dies    bool     `json:"dies,omitempty"`
+}
+
+// sendSteps is an Outcome's steps, as they cross to its call's process.
+func sendSteps(steps []step) []sentStep {
+	sent := make([]sentStep, len(steps))
+	for i, s := range steps {
+		sent[i] = sentStep{Kind: s.kind, Arg: s.arg, Err: encodeErr(s.err), Later: s.later,
+			Model: s.model, NoUsage: s.noUsage, Dies: s.dies}
+	}
+	return sent
+}
+
+// step is the step s was sent for, with done in place of the channel the test
+// closes.
+func (s sentStep) step(done <-chan struct{}) step {
+	err, _ := s.Err.decode()
+	return step{kind: s.Kind, arg: s.Arg, err: err, later: s.Later, done: done,
+		model: s.Model, noUsage: s.NoUsage, dies: s.Dies}
 }
 
 // refusal is how a call the Fake can't start ends, having run nothing: it
@@ -257,9 +278,11 @@ func serveCall() int {
 		c.refuse(why, err)
 	} else {
 		steps, _ := parse(start.Spec.Prompt) // Start read them already
-		if f := start.First; f != nil {
-			err, _ := f.Err.decode()
-			steps = []step{{kind: f.Kind, arg: f.Arg, err: err, later: f.Later, done: c.subagentDone}}
+		if start.First != nil {
+			steps = make([]step, len(start.First))
+			for i, s := range start.First {
+				steps[i] = s.step(c.subagentDone)
+			}
 		}
 		go c.listen(orders)
 		c.run(steps, len(start.Spec.Prompt))
