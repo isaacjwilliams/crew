@@ -22,6 +22,12 @@ type step struct {
 	// sets them.
 	later string
 	done  <-chan struct{}
+	// model, if not "", is the model a subagentStep's subagent runs on, in
+	// place of the call's. Only an Outcome sets it.
+	model string
+	// Only an Outcome sets these on a returnStep. With noUsage, its turn
+	// reports totals of zero; with dies, the call dies once its turn ends.
+	noUsage, dies bool
 }
 
 type kind int
