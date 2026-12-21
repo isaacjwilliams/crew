@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
@@ -105,7 +106,9 @@ func TestDoctorWithAgentsRunsEachOfClaudeCodesChecks(t *testing.T) {
 		t.Errorf("the checks started %d calls, want one for each of %d checks", len(f.fakes.claude.Prints), len(checks))
 	}
 	for i, args := range f.fakes.claude.Prints {
-		if model := args[slices.Index(args, "--model")+1]; model != "haiku" {
+		// A21's call asks for a model no agent has, which Claude Code refuses
+		// before it runs one.
+		if model := args[slices.Index(args, "--model")+1]; model != "haiku" && model != agent.UnknownModel {
 			t.Errorf("a call ran on %q: %q", model, args)
 		}
 		if l := f.fakes.claude.PrintLimits[i]; l != (limit{endsWithCrew: true}) {
