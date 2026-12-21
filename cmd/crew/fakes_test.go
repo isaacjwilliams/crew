@@ -6,7 +6,9 @@ package main
 // output. Git stays real: the fakes run it on the test's repos.
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -478,12 +480,12 @@ func (f *fakes) start(cmd *exec.Cmd, l limit) (running, error) {
 	f.hold(line)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record(line)
+	hangs := f.record(line)
 	if len(line) > 1 && line[0] == "codex" && line[1] == "exec" {
 		return f.codex.start(cmd)
 	}
 	if len(line) > 1 && line[0] == "claude" && line[1] == "-p" {
-		return f.claude.start(cmd, line[1:], l)
+		return f.claude.start(cmd, line[1:], l, hangs)
 	}
 	f.misses = append(f.misses, fmt.Sprintf("%q", line))
 	return nil, fakeExit(127)
@@ -563,19 +565,25 @@ type fakeClaude struct {
 	// the session.
 	StandIn func(dir string)
 	// Prints is every `-p` run's arguments, in order, and PrintDirs, PrintEnvs
-	// and PrintLimits the directory, environment and limit each ran with. Each
-	// prints PrintSays and exits with PrintExit.
+	// and PrintLimits the directory, environment and limit each ran with.
+	// PrintExit is how each exits (see StreamSays).
 	Prints      [][]string
 	PrintDirs   []string
 	PrintEnvs   [][]string
 	PrintLimits []limit
-	PrintSays   string
 	PrintExit   int
 	// StreamSays is all that a `-p` run which takes its messages on its input,
 	// as the agent's calls do, writes to its output: a recording of Claude
-	// Code's. The run exits with PrintExit once its input closes, or at once
-	// when StreamSays is empty. StreamHeard is what the last one read there.
+	// Code's, and what it says on its stderr, which goes there too. The run
+	// exits with PrintExit once its input closes, at once when StreamSays is
+	// empty, or once it has read its prompt when StreamDies is set. A test in
+	// a synctest bubble needs that: the fake's read of its input holds the
+	// bubble's clock still, so crew never gets to close it. StreamHeard is what the last one read there.
+	// A hung run (fakes.hang) never exits: its limit or a kill ends it.
 	StreamSays, StreamHeard string
+	StreamDies              bool
+	// StreamWontStart, when it's set, is why such a run can't start.
+	StreamWontStart error
 	// OnStreamWait, when a test sets it, runs as crew starts to wait for such a
 	// run, which is running by then.
 	OnStreamWait func()
@@ -630,11 +638,6 @@ func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout io.Writer) (bool, error)
 		fmt.Fprintln(stdout, "2.1.300 (Claude Code)")
 		return true, nil
 	}
-	if slices.Contains(args, "-p") {
-		c.recordPrint(cmd, args, l)
-		fmt.Fprint(stdout, c.PrintSays)
-		return true, c.printExit()
-	}
 	return false, nil
 }
 
@@ -657,8 +660,15 @@ func (c *fakeClaude) printExit() error {
 type fakeStream struct {
 	input  *os.File // the end of its input it reads
 	heard  *string  // where what it reads goes; nil when it exits at once
+	dies   bool     // it reads only its prompt
 	onWait func()   // runs as a wait for it starts, unless it's nil
 	exit   error
+	// hangs makes it run until its limit, as crew's runner ends a call that
+	// runs past it, or until it's killed.
+	hangs  bool
+	limit  limit
+	killed chan struct{}
+	kills  sync.Once
 }
 
 func (s *fakeStream) wait() error {
@@ -666,27 +676,61 @@ func (s *fakeStream) wait() error {
 	if s.onWait != nil {
 		s.onWait()
 	}
-	if s.heard != nil {
+	if s.hangs {
+		var past <-chan time.Time
+		if s.limit.after > 0 {
+			past = time.After(s.limit.after)
+		}
+		select {
+		case <-past:
+			return timedOut{s.limit}
+		case <-s.killed:
+			return errors.New("signal: killed")
+		}
+	}
+	switch {
+	case s.heard != nil && s.dies:
+		*s.heard, _ = bufio.NewReader(s.input).ReadString('\n') // there once the call has started
+	case s.heard != nil:
 		b, _ := io.ReadAll(s.input) // until the input closes, or a kill closes it here
 		*s.heard = string(b)
 	}
 	return s.exit
 }
 
-func (s *fakeStream) kill() { s.input.Close() }
+func (s *fakeStream) kill() {
+	s.kills.Do(func() { close(s.killed) })
+	s.input.Close()
+}
 
 // start begins a `-p` run of cmd, claude with args, that takes its messages on
 // its input.
-func (c *fakeClaude) start(cmd *exec.Cmd, args []string, l limit) (running, error) {
+func (c *fakeClaude) start(cmd *exec.Cmd, args []string, l limit, hangs bool) (running, error) {
 	c.recordPrint(cmd, args, l)
+	if c.StreamWontStart != nil {
+		return nil, c.StreamWontStart
+	}
 	if _, err := io.WriteString(cmd.Stdout, c.StreamSays); err != nil {
 		return nil, err
 	}
-	s := &fakeStream{input: cmd.Stdin.(*os.File), onWait: c.OnStreamWait, exit: c.printExit()}
+	s := &fakeStream{input: cmd.Stdin.(*os.File), onWait: c.OnStreamWait, exit: c.printExit(),
+		dies: c.StreamDies, hangs: hangs, limit: l, killed: make(chan struct{})}
 	if c.StreamSays != "" {
 		s.heard = &c.StreamHeard
 	}
 	return s, nil
+}
+
+// prompt is the first message the last run that took its messages on its
+// input read there: its prompt.
+func (c *fakeClaude) prompt(t *testing.T) string {
+	t.Helper()
+	first, _, _ := strings.Cut(c.StreamHeard, "\n")
+	var m struct{ Message struct{ Content string } }
+	if err := json.Unmarshal([]byte(first), &m); err != nil {
+		t.Fatalf("claude read no prompt: %q", c.StreamHeard)
+	}
+	return m.Message.Content
 }
 
 // recordedSummary is what Claude Code wrote, asked for a summary of go test

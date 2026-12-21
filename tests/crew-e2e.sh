@@ -3365,7 +3365,8 @@ setstate "done" null
 jobstate "$(crew get "$PT" worker_job)" working 4242 busy; jobstate "$(gget "$GPF" lead_job)" working 4242 busy; jobstate "$(crew get "$PI" worker_job)" idle 4242
 echo "WRAP_UP_SECONDS=60" >>"$L/config/crew.env"
 n=$(calls)
-out=$(timeout 3 crew pause --project "$PJ" 2>&1)
+# timeout can't run the crew function above, so name the crew on PATH (shellcheck SC2033).
+out=$(timeout 3 "$(type -P crew)" pause --project "$PJ" 2>&1)
 check "crew pause marks the project paused by crew pause, on this host, and commits the mark" \
   '[[ $(sed -n "s/^by: //p" "$MARK") == "crew pause" && $(sed -n "s/^host: //p" "$MARK") == tower && -z $(git -C "$L" status --porcelain -- projects) && $(git -C "$L" log -1 --format=%s -- "$MARK") == "pause $PJ" ]]'
 check "it waits for the sessions mid-turn to wrap up, naming them" '[[ $out == *"paused $PJ"*"waiting up to 1 minute for 2 session(s) to wrap up: $TPT, goal $TGP"* ]]'
@@ -3477,7 +3478,7 @@ check "crew pause fails when a session doesn't stop, names it, and logs nothing 
 rm -f "$HOME/stop-noop"; crew resume --project "$PJ" >/dev/null
 sed -i 's/^WRAP_UP_SECONDS=0$/WRAP_UP_SECONDS=60/' "$L/config/crew.env"
 setstate "done" null; jobstate "$(crew get "$PT" worker_job)" working 4242 busy; n=$(calls)
-timeout 20 crew pause --project "$PJ" >"$HOME/pause.out" 2>&1 &
+timeout 20 "$(type -P crew)" pause --project "$PJ" >"$HOME/pause.out" 2>&1 &
 pid=$!
 for _ in {1..50}; do [[ -e $MARK ]] && break; sleep 0.1; done
 crew resume --project "$PJ" >/dev/null; wait "$pid"; st=$?

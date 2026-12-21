@@ -7,6 +7,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -82,13 +83,22 @@ func (d driver) current() (Record, worker.Step, error) {
 	return at, step, err
 }
 
-// write makes one change to the task's ledger files and commits it, under the
-// ledger lock: the records change adds, and whatever it writes in the task file.
+// write records what change adds to the task, and commits it, under the
+// ledger lock (record).
 func (d driver) write(msg string, change func(add func(Payload) Record) error) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
 	}
+	return d.record(msg, change)
+}
+
+// record records what change adds to the task, and commits it. Call it with
+// the ledger lock held. When it can't, it puts the records back as they were,
+// so nothing of them is left to land with another command's commit. It writes
+// nothing else: crew decides from records alone, so lines for people come
+// after the commit (list).
+func (d driver) record(msg string, change func(add func(Payload) Record) error) error {
 	records, err := d.task.Records()
 	if err != nil {
 		return err
@@ -103,8 +113,41 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 	if err != nil {
 		return err
 	}
-	if err := d.task.AddRecords(added...); err != nil {
+	path := d.task.RecordsPath()
+	before, err := os.ReadFile(path)
+	if err != nil {
 		return err
 	}
-	return d.commitLedger("drive " + d.task.ID() + ": " + msg)
+	if err := d.task.AddRecords(added...); err != nil {
+		return err // AddRecords leaves the file as it was
+	}
+	if err := d.commitWrite(msg); err != nil {
+		if putBack := replaceFile(path, before); putBack != nil {
+			err = errors.Join(err, fmt.Errorf("crew couldn't put %s back as it was: %w", path, putBack))
+		}
+		return err
+	}
+	return nil
+}
+
+// commitWrite commits the ledger for one of the driver's writes, which holds
+// the ledger lock.
+func (d driver) commitWrite(msg string) error {
+	msg = "drive " + d.task.ID() + ": " + msg
+	head := d.head()
+	err := d.commitLedger(msg)
+	if err != nil && d.head() != head {
+		// git made the commit, then failed: a post-commit hook ran too long, say.
+		d.warn("git failed after it committed %q: %v", msg, err)
+		return nil
+	}
+	return err
+}
+
+// head is the commit the home's HEAD names, or "" before the first. crew's
+// commands commit there only under the ledger lock, which the driver holds
+// while it commits, so a HEAD that moved during its commit is that commit.
+func (d driver) head() string {
+	head, _ := git(d.Home, "rev-parse", "-q", "--verify", "HEAD")
+	return head
 }

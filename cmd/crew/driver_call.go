@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -100,7 +99,7 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
-	last, crash, err := lastReturn(d.agent, call, spec)
+	last, crash, err := lastReturn(d.agent, call, spec, nil)
 	if err != nil {
 		return CallEnded{}, returned{}, fmt.Errorf("crew can't read what it did: %w (its output is in %s)", err, spec.Output)
 	}
@@ -141,36 +140,60 @@ func howItEnded(ended CallEnded) string {
 }
 
 // move records the end of step's call, its question if it asked one, and the
-// step the task enters, in one commit.
+// step the task enters, in one commit. It lists the question after that commit,
+// under the same ledger lock, so no answer can settle the question before its
+// item is written.
 func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
+	defer d.unlock()
 	next := got.next
-	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
-		head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
-		if err != nil {
-			return err
-		}
-		add(&ended)
-		if got.question != "" {
-			q := workersQuestion(d.task)
-			q.Text = got.question
-			asked := add(&q)
-			if err := errors.Join(d.task.listQuestions(asked), d.task.Log(asked.askedLine())); err != nil {
+	var asked Record
+	err := d.lock()
+	if err == nil {
+		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
+			head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
+			if err != nil {
 				return err
 			}
-			// A question makes the same move from every step. It names the
-			// question's record, so it can't be made any sooner.
-			next = stepMove{"Asked", worker.Asked(step, asked.ID)}
-		}
-		data, err := worker.Data(next.to)
-		if err != nil {
-			return err
-		}
-		add(&Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data})
-		return nil
-	})
+			add(&ended)
+			if got.question != "" {
+				q := workersQuestion(d.task)
+				q.Text = got.question
+				asked = add(&q)
+				// A question makes the same move from every step. It names the
+				// question's record, so it can't be made any sooner.
+				next = stepMove{"Asked", worker.Asked(step, asked.ID)}
+			}
+			data, err := worker.Data(next.to)
+			if err != nil {
+				return err
+			}
+			add(&Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data})
+			return nil
+		})
+	}
 	if err != nil {
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
 	}
+	if got.question != "" {
+		d.list(asked)
+	}
 	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
 	return nil
+}
+
+// list writes a question the driver has recorded under Open questions, and in
+// the Log, and commits them. Call it with the ledger lock held. They're for
+// people: crew show lists an open question from its record when its item is
+// missing, so list only warns when it can't.
+func (d driver) list(asked Record) {
+	err := d.task.listQuestions(asked)
+	if err == nil {
+		err = d.task.Log(asked.askedLine())
+	}
+	if err == nil {
+		err = d.commitWrite("list question " + asked.ID)
+	}
+	if err != nil {
+		d.warn("crew couldn't list question %s in %s: %v", asked.ID, d.task.Path, err)
+	}
 }

@@ -29,7 +29,7 @@ This phase waits on nothing. The records migration finishes beside it, with its 
 
 ### Phase B: once the records migration has finished
 
-This phase waits on the records migration's last release, v0.36.0. [SM 12](worker-state-machine.md#migration-plan) runs any time after [SM 3c](worker-state-machine.md#migration-plan). Item 20 is no step of its own: it is done when the cutover is.
+This phase waits on the records migration's last release, v0.36.0. Item 20 is no step of its own: it is done when the cutover is.
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
@@ -37,7 +37,6 @@ This phase waits on the records migration's last release, v0.36.0. [SM 12](worke
 | [SM 3a to 8](worker-state-machine.md#migration-plan) | The machine, built but not yet in use | none | the migration, [SM 2](worker-state-machine.md#migration-plan); for [SM 5](worker-state-machine.md#migration-plan), also 7 | to do |
 | [SM 9a, 9b, 10a and 10b](worker-state-machine.md#migration-plan) | The cutover | none | [SM 3a to 8](worker-state-machine.md#migration-plan) | to do |
 | 20 | The implementer's profile holds what applies to every task, and loads each procedure when its phase begins. [The state machine does all of it](worker-state-machine.md#167-and-the-review-plan), at [SM 7a and 9a](worker-state-machine.md#migration-plan) | the addition (from Codex, not a finding) | [SM 7a and 9a](worker-state-machine.md#migration-plan) | to do |
-| [SM 12](worker-state-machine.md#migration-plan) | The other calls | none | [SM 3c](worker-state-machine.md#migration-plan) | to do |
 
 ### Phase C: after the cutover
 
@@ -78,6 +77,7 @@ These wait on nothing. The build work each calls for is added to this list.
 | 21 | `crew contract` checks that a repo keeps its Contract, for any project | none | nothing | done (#134) |
 | 22 | The tools seam and the Go fakes: every `claude`, `gh`, `wt` and `codex` command goes through a `tools` value, so the followup and new sync tests need nothing on PATH but `git` (see [item 11's answer](#the-tool-seam-item-11s-answer)) | 8 (first half) | nothing | done (#146) |
 | [SM 2](worker-state-machine.md#migration-plan) | Spike: `claude -p` for worker calls | none | nothing | answered ([below](#what-claude--p-does-sm-2s-answer)) |
+| [SM 12](worker-state-machine.md#migration-plan) | The other calls | none | [SM 3c](worker-state-machine.md#migration-plan) | done (#309) |
 
 ### Why this order
 
