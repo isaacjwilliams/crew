@@ -30,8 +30,8 @@ import (
 type Check struct {
 	Obligation string // the obligation it checks, as contract/agent/README.md tags it: "A1"
 	Name       string // what it promises, as crew doctor prints it
-	// Commands are the commands its prompts run, for an agent that has to be
-	// allowed to run each.
+	// Commands are the commands its prompts run, hold among them, for an
+	// agent that has to be allowed to run each.
 	Commands []string
 	// Run checks the promise in dir, a scratch directory of its own. Each agent
 	// newAgent makes shares nothing in memory with the others, as two crew
@@ -576,7 +576,9 @@ type run struct {
 	offset int64   // where the next read starts
 	seen   int     // how many of events until has looked at
 	// exited is closed once the call has exited, and exitErr is then its
-	// Wait's error.
+	// Wait's error. The check learns of the exit a moment after the call's
+	// last output and the close of its input: so a wait takes one more look
+	// once it has exited, and a refusal of input waits a moment for the exit.
 	exited  chan struct{}
 	exitErr error
 }

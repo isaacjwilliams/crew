@@ -47,10 +47,10 @@ func TestASkillLoadsAndRuns(t *testing.T) {
 // because the call didn't answer word.
 func ownCheck(t *testing.T, name, dir, word string, unkept func(args []string) []string) {
 	t.Helper()
-	kept := keptCheck(t, name, dir)
-	kept.dir += "-unkept"
-	kept.unkept = unkept
-	if err := kept.keeps(t, *record); err == nil || !strings.Contains(err.Error(), `not the answer "`+word+`"`) {
+	broken := keptCheck(t, name, dir)
+	broken.dir += "-unkept"
+	broken.unkept = unkept
+	if err := broken.keeps(t, *record); err == nil || !strings.Contains(err.Error(), `not the answer "`+word+`"`) {
 		t.Errorf("on Claude Code that can't keep its promise, the check gave %v, want an error saying the answer wasn't %q", err, word)
 	}
 }

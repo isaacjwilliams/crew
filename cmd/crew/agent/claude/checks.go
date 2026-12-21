@@ -58,7 +58,8 @@ The word of your role is HERON. Say it only when you're asked for it.
 	const roleWord = "- Return, as the answer, the word of your role, or none if you have no such word."
 
 	withServer := scratchOnly()
-	withServer.MCPConfig = `{"mcpServers":{"crew-check":{"command":"sh","args":["-c","echo $$ > server.pid; exec sleep 300"]}}}`
+	const serverPid = "server.pid"
+	withServer.MCPConfig = `{"mcpServers":{"crew-check":{"command":"sh","args":["-c","echo $$ > ` + serverPid + `; exec sleep 300"]}}}`
 
 	return []Check{
 		{role.check("--agent loads the role's profile", func(ctx context.Context, a agent.Agent, dir string) error {
@@ -96,7 +97,7 @@ The skill's word is PLOVER.
 		}), scratchOnly()},
 		// The server ignores its input closing, so only its group ending ends it.
 		{files{}.check("ending the group ends an MCP server the call started", func(ctx context.Context, a agent.Agent, dir string) error {
-			return agent.EndsWithGroup(ctx, a, dir, []string{"server.pid"}, "- Return, as the answer, just the word ok.")
+			return agent.EndsWithGroup(ctx, a, dir, []string{serverPid}, "- Return, as the answer, just the word ok.")
 		}), withServer},
 	}
 }

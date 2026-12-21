@@ -51,7 +51,7 @@ type Options struct {
 	Profile        string   // the agent profile the call runs as (--agent): "" for none
 	Model          string   // the model, when the call's spec names none (--model)
 	SettingSources string   // the only settings files to load, of user, project and local (--setting-sources)
-	StrictMCP      bool     // no MCP servers but MCPConfig's (--strict-mcp-config)
+	StrictMCP      bool     // no MCP servers but MCPConfig's, whose tools stay usable (--strict-mcp-config)
 	PermissionMode string   // --permission-mode
 	Autocompact    string   // the context size a session compacts at: auto or a token count like 400k (--autocompact)
 	DenyPrompts    bool     // refuse whatever would ask for permission (--permission-prompts none)
