@@ -40,28 +40,16 @@ func (d driver) syncWithOrigin() {
 // branchIsTheDrivers says whether the driver may move the task's branch, here
 // or on origin. A spike's stays off origin. An ended task's is no longer
 // crew's: GitHub deletes a merged PR's branch, and a push would bring it back.
-// And while the newest call has no end on record, what it started may still be
-// working in the worktree. When crew can't read the records, the branch stays
-// as it is: the driver's first step reports why.
+// And current refuses a task whose newest call has no end on record, since what
+// the call started may still be working in the worktree. Whatever current
+// refuses, the branch stays as it is, and the driver's first step reports why.
 func (d driver) branchIsTheDrivers() bool {
 	if d.task.Kind() == KindSpike {
 		return false
 	}
-	records, err := d.task.Records()
-	if err != nil {
-		return false
-	}
-	at, ok := newest(records, func(r Record) bool { return r.Stepped() != nil })
-	if !ok {
-		return false
-	}
-	step, err := at.Stepped().Load()
-	if _, ongoing := step.(worker.Ongoing); err != nil || !ongoing {
-		return false
-	}
-	last, called := newest(records, func(r Record) bool { return r.Called() != nil })
-	_, ended := endOf(records, last.ID)
-	return !called || ended
+	_, step, _, err := d.current()
+	_, ongoing := step.(worker.Ongoing)
+	return err == nil && ongoing
 }
 
 // branchOnOrigin brings the task's branch here and origin's to the same
