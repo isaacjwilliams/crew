@@ -228,6 +228,7 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				return e
 			})}),
 			"taken in after the turn": breaking(broken{read: eachEvent(afterTheFirstTaken(func(agent.Taken) agent.Event { return nil }))}),
+			"the turn it starts":      breaking(broken{read: eachEvent(secondTurnAnswers("other"))}),
 			"under its ID": breaking(broken{read: eachEvent(afterTheFirstTaken(func(e agent.Taken) agent.Event {
 				e.ID += "-other"
 				return e
@@ -349,6 +350,24 @@ func afterTheFirstTaken(change func(agent.Taken) agent.Event) func(agent.Event) 
 			return e
 		}
 		return change(t)
+	}
+}
+
+// secondTurnAnswers changes the answer the second turn's end returns.
+func secondTurnAnswers(answer string) func(agent.Event) agent.Event {
+	var mu sync.Mutex
+	turns := 0
+	return func(e agent.Event) agent.Event {
+		ended, ok := e.(agent.TurnEnded)
+		if !ok {
+			return e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if turns++; turns == 2 {
+			ended.Return.Result = []byte(fmt.Sprintf(`{"answer":%q}`, answer))
+		}
+		return ended
 	}
 }
 

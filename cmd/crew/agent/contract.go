@@ -264,10 +264,15 @@ func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := r.until(ctx, fmt.Sprintf("the message %s, sent after the turn ended, to be taken in", id), func(e Event) bool {
-		return e == Taken{ID: id}
-	}); err != nil {
+	e, err = r.until(ctx, fmt.Sprintf("the message %s, sent after the turn ended, to be taken in, or its turn to end", id), func(e Event) bool {
+		_, ended := e.(TurnEnded)
+		return ended || e == Taken{ID: id}
+	})
+	if err != nil {
 		return err
+	}
+	if _, ended := e.(TurnEnded); ended {
+		return fmt.Errorf("the turn the message %s started ended before it was taken in", id)
 	}
 	ret, err = r.turn(ctx)
 	if err != nil {
