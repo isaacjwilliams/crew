@@ -126,6 +126,10 @@ func (l Line) returned(spec agent.Spec) agent.Return {
 		// The result text holds only the result again, as JSON: the agent's
 		// last words aren't on the line.
 		r.Result = l.StructuredOutput
+	case l.TerminalReason == "completed" && l.IsError:
+		// A turn that couldn't meet its schema ends so with is_error false,
+		// so this is a failure the agent reports, in its words.
+		r.Err = agent.Failed{Why: l.why()}
 	case l.TerminalReason == "completed":
 		// The turn ended of its own accord with no result, and its result
 		// text is the agent's last words. With a schema, that means it

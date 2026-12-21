@@ -50,6 +50,7 @@ type Line struct {
 	// A result line ends a turn.
 	NumTurns         int             `json:"num_turns"`
 	TerminalReason   string          `json:"terminal_reason"`
+	IsError          bool            `json:"is_error"` // the turn ended in an error the agent reports
 	StructuredOutput json.RawMessage `json:"structured_output"`
 	Result           string          `json:"result"` // the agent's last words, or what stopped it
 	Errors           []string        `json:"errors"`

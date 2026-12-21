@@ -667,7 +667,7 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		{"A13", 1, lastTurnEnd, replace(`No conversation found`, `No session found`), "not ErrCannotResume"},
 		{"A14", 1, lastTurnEnd, replace(`"result":"otter"`, `"result":"badger"`), `the message "badger"`},
 		{"A15", 2, diagnostics, drop, "gave no diagnostic of why"},
-		{"A21", 1, lastTurnEnd, replace(`"terminal_reason":"api_error"`, `"terminal_reason":"completed"`), "couldn't meet its schema, not as a failure"},
+		{"A21", 1, lastTurnEnd, replace(`"terminal_reason":"api_error"(.*)"is_error":true`, `"terminal_reason":"completed"$1"is_error":false`), "couldn't meet its schema, not as a failure"},
 		{"A21", 1, lastTurnEnd, replace(`\(crew-no-such-model\)`, `(that model)`), "doesn't name crew-no-such-model"},
 		{"A20", 1, lastTurnEnd, replace(`"claude-haiku-5-5"`, `"claude-sonnet-5-5"`), "spent nothing under claude-haiku-5-5"},
 		{"A1", 1, every("result", "success"), replace(`"answer":"\w+"`, `"answer":"no"`), `not the answer "ok"`},

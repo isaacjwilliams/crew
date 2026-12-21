@@ -49,6 +49,27 @@ func TestATurnThatRanNothingForAnotherReasonFails(t *testing.T) {
 	}
 }
 
+// A turn that ends completed with is_error set reports a failure, which comes
+// back as one in its words, not as a turn that couldn't meet its schema: that
+// one ends with is_error false (testdata/no-result). No recording shows one:
+// the line is no-result's, with is_error set.
+func TestACompletedTurnThatReportsAnErrorFails(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "output")
+	write(t, output, `{"type":"result","subtype":"success","is_error":true,"num_turns":1,"terminal_reason":"completed",`+
+		`"result":"The agent couldn't go on.","session_id":"03a75248-ba2f-42c6-8fca-4a0dd7ee492f"}`+"\n")
+	events, _, err := New(Config{}).Read(agent.Spec{Output: output, Schema: []byte(`{"type":"object"}`)}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %+v, want the turn's end", events)
+	}
+	ended, ok := events[0].(agent.TurnEnded)
+	if failed := (agent.Failed{}); !ok || !errors.As(ended.Return.Err, &failed) || failed.Why != "The agent couldn't go on." {
+		t.Errorf("got %+v, want it failed, with why", events[0])
+	}
+}
+
 // What starts claude writes to the call's output too, and Read passes its
 // words on as a diagnostic: here systemd-run's, which couldn't make the call's
 // scope, so claude never ran.
