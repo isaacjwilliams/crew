@@ -31,8 +31,9 @@ import (
 //
 // Each call runs in a process of its own (process.go), so it runs on after the
 // process that started it has gone. It runs its commands in its group, through
-// one more process it starts there before it reports its first command. So it learns that its group ended only
-// through that process: a call that has reported no command never learns it.
+// one more process it starts there before it reports its first command. So it
+// learns that its group ended only through that process: a call that has
+// reported no command never learns it.
 // A call's usage is kept under the model its Spec names, whatever that is.
 // Fake ignores a Spec's Role, Effort, Dirs and BackgroundWait.
 type Fake struct {
@@ -449,7 +450,8 @@ func (c *call) spend(tokens agent.Spend) {
 }
 
 // update changes the call's session, and sends it back to the Fake that
-// started the call, if that Fake is still there.
+// started the call. Once that Fake has gone, nothing reads it, and the call
+// carries on all the same.
 func (c *call) update(change func(*session)) {
 	change(&c.session)
 	c.news.Encode(c.session)

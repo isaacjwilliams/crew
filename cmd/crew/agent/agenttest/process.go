@@ -50,17 +50,19 @@ func init() {
 // StarterCommand is a process that starts a call with a Fake of its own
 // (agent.Starter).
 func (f *Fake) StarterCommand() (*exec.Cmd, error) {
-	return again(starterEnv)
+	return Again(starterEnv, "1")
 }
 
-// again is the command that runs this program again, with env set.
-func again(env string) (*exec.Cmd, error) {
+// Again is the command that runs this program again, with env set to value.
+// A test's TestMain, or a package's init, reads env to make that run serve a
+// process other than the tests: an agent.Starter's, say.
+func Again(env, value string) (*exec.Cmd, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(self)
-	cmd.Env = append(os.Environ(), env+"=1")
+	cmd.Env = append(os.Environ(), env+"="+value)
 	return cmd, nil
 }
 
@@ -119,7 +121,7 @@ var errExited = errors.New("the call has exited")
 // startProcess starts the process that runs the call start describes, and
 // passes each change to its session to keep.
 func startProcess(start callStart, keep func(session)) (*callProcess, error) {
-	cmd, err := again(callEnv)
+	cmd, err := Again(callEnv, "1")
 	if err != nil {
 		return nil, err
 	}

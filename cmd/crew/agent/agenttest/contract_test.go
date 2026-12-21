@@ -177,13 +177,7 @@ const (
 )
 
 func (b brokenStarter) StarterCommand() (*exec.Cmd, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.Command(self)
-	cmd.Env = append(os.Environ(), brokenStarterEnv+"="+b.ends)
-	return cmd, nil
+	return agenttest.Again(brokenStarterEnv, b.ends)
 }
 
 // serveBrokenStarter is a brokenStarter's process, whose call's group ends as

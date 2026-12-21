@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
@@ -44,13 +45,7 @@ type liveAgent struct{ *claude.Agent }
 const liveStarterEnv = "CREW_LIVE_STARTER"
 
 func (liveAgent) StarterCommand() (*exec.Cmd, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.Command(self)
-	cmd.Env = append(os.Environ(), liveStarterEnv+"=1")
-	return cmd, nil
+	return agenttest.Again(liveStarterEnv, "1")
 }
 
 func TestMain(m *testing.M) {
