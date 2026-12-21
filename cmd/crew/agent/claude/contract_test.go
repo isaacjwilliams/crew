@@ -469,6 +469,26 @@ func TestRecordingAContractCheckWritesWhatItSent(t *testing.T) {
 	}
 }
 
+// Recording A18 writes the profile each of its calls found as it started:
+// the second call's, written after the first started, included. So the new
+// recording is current.
+func TestRecordingAContractCheckWritesTheProfileEachCallFound(t *testing.T) {
+	cc := contractCaseFor(t, "A18")
+	recorded := cc.dir
+	cc.dir = filepath.Join(t.TempDir(), "c")
+	calls := 0
+	play := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+		calls++
+		return (&inputReplay{output: fmt.Sprintf("%s/%d.output", recorded, calls)}).start(cmd, g)
+	}
+	if err := cc.record(play); err != nil {
+		t.Fatal(err)
+	}
+	if why := cc.stale(t).why; why != "" {
+		t.Errorf("the recording %s", why)
+	}
+}
+
 // Claude Code's implementation keeps each promise of the Contract that a
 // replay can show.
 func TestClaudeKeepsTheContract(t *testing.T) {
