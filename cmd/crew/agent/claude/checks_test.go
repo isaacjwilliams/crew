@@ -69,9 +69,9 @@ func TestACheckRecordingDiffersWhenItsCheckGivesOtherFiles(t *testing.T) {
 	}
 }
 
-// Recording a check keeps the files it gives Claude Code, so the recording
-// is current for the check that made it.
-func TestRecordingACheckKeepsTheFilesItGivesClaudeCode(t *testing.T) {
+// Recording a check writes what it sent each of its calls and the files it
+// gave Claude Code, so the new recording is current.
+func TestRecordingACheckWritesWhatItSentAndTheFilesItGave(t *testing.T) {
 	cc := keptCheck(t, "a skill loads and runs", "skill")
 	recorded, err := readRecordings(cc.dir)
 	if err != nil {

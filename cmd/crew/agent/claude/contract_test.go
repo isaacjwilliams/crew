@@ -416,10 +416,9 @@ func (a checkReplayAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, in
 	return events, next, err
 }
 
-// Recording a check writes what it sent each of its calls, so the new
-// recording is current. A check that fails writes nothing: here A2, whose one
+// A check that fails while it's recorded writes nothing: here A2, whose one
 // call's claude exits non-zero.
-func TestRecordingAContractCheckWritesWhatItSent(t *testing.T) {
+func TestRecordingAFailingCheckWritesNothing(t *testing.T) {
 	cc := contractCaseFor(t, "A2")
 	recorded := cc.dir
 	cc.dir = filepath.Join(t.TempDir(), "c")
@@ -429,12 +428,6 @@ func TestRecordingAContractCheckWritesWhatItSent(t *testing.T) {
 	}
 	if _, err := os.Stat(cc.dir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("%s was written: %v", cc.dir, err)
-	}
-	if err := cc.record((&inputReplay{output: recorded + "/1.output"}).start); err != nil {
-		t.Fatal(err)
-	}
-	if why := cc.stale(t).why; why != "" {
-		t.Errorf("the recording %s", why)
 	}
 }
 
