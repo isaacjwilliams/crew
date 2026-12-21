@@ -32,7 +32,7 @@ func waitOn(out []byte, err error) wait { return wait{whatGitSaid(string(out), e
 // and the next driver tries again.
 func (d driver) syncWithOrigin() {
 	if d.branchIsTheDrivers() {
-		d.noteWait("the branch isn't on origin", d.branchOnOrigin())
+		d.noteWait("the branch isn't level with origin", d.branchOnOrigin())
 	}
 	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
 }

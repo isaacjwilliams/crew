@@ -178,8 +178,9 @@ func (d driver) retake(step worker.Caller, ended CallEnded, read reading) error 
 }
 
 // move records the end of step's call, unless it's on record already (kept),
-// its question if it asked one, and the step the task enters, in one commit. It lists the question after that commit, under the same ledger
-// lock, so no answer can settle the question before its item is written.
+// its question if it asked one, and the step the task enters, in one commit.
+// It lists the question after that commit, under the same ledger lock, so no
+// answer can settle the question before its item is written.
 func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept bool) error {
 	defer d.unlock()
 	next := got.next

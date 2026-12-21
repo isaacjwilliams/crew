@@ -180,8 +180,8 @@ func TestDriverPushesOnceOriginTakesPushes(t *testing.T) {
 	if f.originsBranch(t) != before {
 		t.Fatalf("origin's branch moved, though it was out of reach")
 	}
-	if log := f.driveLog(t); !strings.Contains(log, "the branch isn't on origin: ") || !strings.Contains(log, "gone") {
-		t.Errorf("drive.log holds\n%s\nwant why the branch isn't on origin, in git's words", log)
+	if log := f.driveLog(t); !strings.Contains(log, "the branch isn't level with origin: ") || !strings.Contains(log, "gone") {
+		t.Errorf("drive.log holds\n%s\nwant why the branch isn't level with origin, in git's words", log)
 	}
 
 	f.reconnect(wt)
