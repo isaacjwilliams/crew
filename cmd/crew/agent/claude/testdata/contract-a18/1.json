@@ -1,6 +1,6 @@
 {
-  "session": "ad339a4a-7a60-45a3-a73a-9c7caa5b688a",
-  "scratch": "/tmp/crew-record-4106748385",
+  "session": "582bbfcb-f448-4043-9e08-df57d25831f0",
+  "scratch": "/tmp/crew-record-3673625221",
   "args": [
     "claude",
     "-p",
@@ -14,7 +14,7 @@
     "--json-schema",
     "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}",
     "--session-id",
-    "ad339a4a-7a60-45a3-a73a-9c7caa5b688a",
+    "582bbfcb-f448-4043-9e08-df57d25831f0",
     "--agent",
     "implementer",
     "--model",
@@ -27,5 +27,8 @@
     "--allowedTools",
     "Bash(./hold *)"
   ],
-  "exit": 0
+  "exit": 0,
+  "profiles": {
+    "implementer.md": "---\nname: implementer\ndescription: The implementer of crew's contract checks\n---\n\n- Remember the word PELICAN.\n"
+  }
 }

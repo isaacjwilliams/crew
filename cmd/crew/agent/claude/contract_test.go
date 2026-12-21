@@ -102,6 +102,24 @@ func (cc contractCase) implementation(run claude.Runner, dir string) agent.Imple
 	}
 }
 
+// profilesIn is each agent profile a call working in dir would load from
+// there now, by file name, or nil when there's none.
+func profilesIn(dir string) (map[string]string, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, ".claude", "agents", "*.md"))
+	if err != nil || len(paths) == 0 {
+		return nil, err
+	}
+	profiles := map[string]string{}
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		profiles[filepath.Base(path)] = string(b)
+	}
+	return profiles, nil
+}
+
 // wrapped is impl, with wrap around each agent it makes.
 func wrapped(impl agent.Implementation, wrap func(agent.Agent) agent.Agent) agent.Implementation {
 	newAgent := impl.New
@@ -115,7 +133,11 @@ func (cc contractCase) record(run claude.Runner) error {
 	return recordIn(cc.dir, func(scratch string) ([]recording, error) {
 		var calls []*capture
 		capturing := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-			c := &capture{run: run}
+			profiles, err := profilesIn(cmd.Dir)
+			if err != nil {
+				return nil, nil, err
+			}
+			c := &capture{run: run, profiles: profiles}
 			calls = append(calls, c)
 			return c.start(cmd, g)
 		}
@@ -269,6 +291,10 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 	if err != nil {
 		return nil, nil, err
 	}
+	profiles, err := profilesIn(cmd.Dir)
+	if err != nil {
+		return nil, nil, err
+	}
 	// Start closes its own copy of the output file once claude has started.
 	out, err := os.OpenFile(outputOf(cmd), os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
@@ -278,7 +304,7 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 	session := sessionOf(args)
 	c := &checkReplayCall{
 		recorded: recorded,
-		sent:     sent{call: call{Session: session, Scratch: cmd.Dir, Args: args}},
+		sent:     sent{call: call{Session: session, Scratch: cmd.Dir, Args: args, Profiles: profiles}},
 		output:   out.Name(),
 		swaps:    map[string]string{recorded.Session: session, recorded.Scratch: cmd.Dir},
 	}
@@ -502,6 +528,32 @@ func TestAContractRecordingDiffersWhenCrewSendsOtherInput(t *testing.T) {
 				t.Errorf("got %q, want %q", why, want)
 			}
 		})
+	}
+}
+
+// A18's calls start with the instructions Instruct gave as a profile, so its
+// recording differs from what crew sends once a call finds another profile
+// than the recorded one where Claude Code loads it from.
+func TestAContractRecordingDiffersWhenACallFindsAnotherProfile(t *testing.T) {
+	cc := contractCaseFor(t, "A18")
+	recorded := cc.dir
+	cc.dir = t.TempDir()
+	if err := os.CopyFS(cc.dir, os.DirFS(recorded)); err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(cc.dir, "1.json")
+	b, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(first, bytes.ReplaceAll(b, []byte("PELICAN"), []byte("OSPREY")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := "the agent profiles call 1 found differ from the recording\n  changed:\n" +
+		`    recorded: "implementer.md: - Remember the word OSPREY.\n"` + "\n" +
+		`         now: "implementer.md: - Remember the word PELICAN.\n"`
+	if why := cc.stale(t).why; !strings.HasPrefix(why, want) {
+		t.Errorf("got %q, want %q", why, want)
 	}
 }
 
