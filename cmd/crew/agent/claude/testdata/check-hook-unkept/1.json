@@ -1,6 +1,6 @@
 {
-  "session": "2397de59-ea85-4211-950a-40d38ac242f3",
-  "scratch": "/tmp/crew-record-1044500724",
+  "session": "2f9c435a-53c6-4387-b565-78d83429ff2e",
+  "scratch": "/tmp/crew-record-1018169864",
   "args": [
     "claude",
     "-p",
@@ -14,7 +14,7 @@
     "--json-schema",
     "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}",
     "--session-id",
-    "2397de59-ea85-4211-950a-40d38ac242f3",
+    "2f9c435a-53c6-4387-b565-78d83429ff2e",
     "--model",
     "haiku",
     "--setting-sources",
@@ -25,5 +25,9 @@
     "--allowedTools",
     "Bash(echo *)"
   ],
-  "exit": 0
+  "exit": 0,
+  "files": {
+    ".claude/hook.json": "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"The hook's word is MAGPIE.\"}}",
+    ".claude/settings.json": "{\"hooks\":{\"PostToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"cat .claude/hook.json\"}]}]}}"
+  }
 }

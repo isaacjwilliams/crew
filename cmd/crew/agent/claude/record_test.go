@@ -36,6 +36,9 @@ type call struct {
 	Scratch string   `json:"scratch"` // the directory the case ran in
 	Args    []string `json:"args"`    // the command line, as the call's group was given it
 	Exit    int      `json:"exit"`    // claude's exit status
+	// Files are what a check's call had in its directory's .claude for Claude
+	// Code to load, as it started: each file's content, by its path there.
+	Files map[string]string `json:"files,omitempty"`
 }
 
 // record runs rc's calls, each with a player that play makes, and writes them
@@ -435,14 +438,15 @@ type capture struct {
 	args   []string
 	output string
 	stdin  bytes.Buffer
-	exit   atomic.Int32 // a call steer gave up on may be setting it still
+	exit   atomic.Int32      // a call steer gave up on may be setting it still
+	files  map[string]string // a check's call's, as call.Files says
 }
 
 // recording is what the call captured, as a recording of a call in session
 // that made what it made under scratch.
 func (c *capture) recording(session, scratch string) recording {
 	return recording{
-		sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: int(c.exit.Load())}, stdin: c.stdin.Bytes()},
+		sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: int(c.exit.Load()), Files: c.files}, stdin: c.stdin.Bytes()},
 		output: c.output,
 	}
 }

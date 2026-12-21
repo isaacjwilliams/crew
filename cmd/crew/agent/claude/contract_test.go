@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,7 +87,11 @@ func (cc checkCase) record(run claude.Runner) error {
 	return recordIn(cc.dir, func(scratch string) ([]recording, error) {
 		var calls []*capture
 		capturing := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-			c := &capture{run: run}
+			files, err := projectFiles(cmd.Dir)
+			if err != nil {
+				return nil, nil, err
+			}
+			c := &capture{run: run, files: files}
 			if cc.unkept != nil {
 				c.run = func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
 					cmd.Args = cc.unkept(cmd.Args)
@@ -250,11 +255,15 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 	if err != nil {
 		return nil, nil, err
 	}
+	files, err := projectFiles(cmd.Dir)
+	if err != nil {
+		return nil, nil, err
+	}
 	args := proc.Unwrap(cmd.Args)
 	session := sessionOf(args)
 	c := &checkReplayCall{
 		recorded: recorded,
-		sent:     sent{call: call{Session: session, Scratch: cmd.Dir, Args: args}},
+		sent:     sent{call: call{Session: session, Scratch: cmd.Dir, Args: args, Files: files}},
 		output:   out.Name(),
 		swaps:    map[string]string{recorded.Session: session, recorded.Scratch: cmd.Dir},
 	}
@@ -270,6 +279,31 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 		}
 		return exitOf(recorded.Exit)
 	}, nil
+}
+
+// projectFiles are the files in dir's .claude, which Claude Code loads as the
+// project's: each one's content, by its path in dir. They're none when dir has
+// no .claude.
+func projectFiles(dir string) (map[string]string, error) {
+	var files map[string]string
+	err := filepath.WalkDir(filepath.Join(dir, ".claude"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if files == nil {
+			files = map[string]string{}
+		}
+		files[strings.TrimPrefix(path, dir+string(filepath.Separator))] = string(b)
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return files, err
 }
 
 // deliver writes output, the recorded call's, into out, as replay says, and

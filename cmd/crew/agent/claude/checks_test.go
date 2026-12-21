@@ -1,11 +1,14 @@
 package claude_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -46,6 +49,24 @@ func TestASkillLoadsAndRuns(t *testing.T) {
 	ownCheck(t, "a skill loads and runs", "skill", "PLOVER", func(args []string) []string {
 		return append(args, "--disable-slash-commands")
 	})
+}
+
+// A check's recording differs from what crew sends once the check gives Claude
+// Code other files to load than the recording holds.
+func TestACheckRecordingDiffersWhenItsCheckGivesOtherFiles(t *testing.T) {
+	cc := keptCheck(t, "a skill loads and runs", "skill").copied(t)
+	path := filepath.Join(cc.dir, "1.json")
+	recorded, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Replace(recorded, []byte("PLOVER"), []byte("PIPIT"), 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := "the files crew gave claude to load in call 1 differ from the recording"
+	if why := cc.stale(t).why; !strings.HasPrefix(why, want) || !strings.Contains(why, "PIPIT") {
+		t.Errorf("got %q, want %q, quoting the recorded line", why, want)
+	}
 }
 
 // The MCP server's check, which no replay can show, starts its call with a

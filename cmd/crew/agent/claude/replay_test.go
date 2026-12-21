@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -243,10 +244,11 @@ func idOf(line []byte) []byte {
 }
 
 // differs says how what crew sent call n differs from what it sent the
-// recorded one: a command line and messages block each, for each that
-// differs, and "" when neither does. It sets aside only what differs on every
-// run: the session ID, the scratch directory and the stdin lines' ids. (The
-// group name never reaches claude's command line.)
+// recorded one: a block each for its command line, its messages and the files
+// it was given to load, for each that differs, and "" when none does. It sets
+// aside only what differs on every run: the session ID, the scratch directory
+// and the stdin lines' ids. (The group name never reaches claude's command
+// line.)
 func differs(n int, recorded, now sent) string {
 	args := func(r sent) []string {
 		var out []string
@@ -267,7 +269,22 @@ func differs(n int, recorded, now sent) string {
 	if d := listDiffers(messages(recorded), messages(now), "not sent"); d != "" {
 		blocks = append(blocks, fmt.Sprintf("crew's messages to claude in call %d differ from the recording%s", n, d))
 	}
+	if d := listDiffers(fileLines(recorded.Files), fileLines(now.Files), "gone"); d != "" {
+		blocks = append(blocks, fmt.Sprintf("the files crew gave claude to load in call %d differ from the recording%s", n, d))
+	}
 	return strings.Join(blocks, "\n")
+}
+
+// fileLines are each line of files, sorted by path, each led by its file's
+// path.
+func fileLines(files map[string]string) []string {
+	var lines []string
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		for line := range strings.Lines(files[path]) {
+			lines = append(lines, path+": "+strings.TrimSuffix(line, "\n"))
+		}
+	}
+	return lines
 }
 
 // listDiffers lists, a line each and indented, what was added to a list of
