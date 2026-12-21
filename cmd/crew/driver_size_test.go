@@ -221,7 +221,7 @@ func TestDriverStartedAgainChecksTheSizeOnce(t *testing.T) {
 func TestDriverRefusesAMaxPRLinesItCantRead(t *testing.T) {
 	for setting, want := range map[string]string{
 		"lots": "MAX_PR_LINES must be a whole number, not 'lots'",
-		"-1":   "MAX_PR_LINES can't be below 0, not -1",
+		"-1":   "MAX_PR_LINES must be 0 or more, not -1",
 	} {
 		t.Run(setting, func(t *testing.T) {
 			f := newTestCrew(t, "git")

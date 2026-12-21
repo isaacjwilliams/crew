@@ -22,7 +22,7 @@ func (d driver) checkSize(s worker.CheckingSize) (stepMove, error) {
 		return stepMove{}, fail("%s stays at %s: %v", d.task.ID(), s.Name(), err)
 	}
 	if limit < 0 {
-		return stepMove{}, fail("%s stays at %s: MAX_PR_LINES can't be below 0, not %d", d.task.ID(), s.Name(), limit)
+		return stepMove{}, fail("%s stays at %s: MAX_PR_LINES must be 0 or more, not %d", d.task.ID(), s.Name(), limit)
 	}
 	if limit == 0 {
 		return stepMove{"Skipped", s.Skipped()}, nil
