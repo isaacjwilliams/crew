@@ -412,6 +412,8 @@ func (c *call) reach(path string) error {
 	return fmt.Errorf("%s is outside the directories the call may use", path)
 }
 
+// The file steps end what they write with a newline, as a model's file tool
+// may, so a check must not depend on how a file ends.
 func (c *call) copyFile(src, dst string) error {
 	if err := errors.Join(c.reach(src), c.reach(dst)); err != nil {
 		return err
@@ -420,14 +422,14 @@ func (c *call) copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, b, 0o644)
+	return os.WriteFile(dst, append(b, '\n'), 0o644)
 }
 
 func (c *call) writeFile(path, text string) error {
 	if err := c.reach(path); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(text), 0o644)
+	return os.WriteFile(path, []byte(text+"\n"), 0o644)
 }
 
 // startSubagent starts a background subagent, which works until done is closed.
