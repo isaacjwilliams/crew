@@ -58,9 +58,9 @@ func (d driver) branchIsTheDrivers() bool {
 //     elsewhere, say), crew fast-forwards the branch here to it;
 //   - when origin's is at a commit the branch here never held, someone else
 //     pushed it: crew pushes nothing over it, and waits;
-//   - when origin has no such branch though the task's PR was opened from it,
-//     someone deleted it, as GitHub does when a PR merges: crew doesn't bring
-//     it back, and waits;
+//   - when origin has no such branch and the task's records show its PR
+//     opened (prOpened), crew doesn't bring it back, and waits: GitHub deletes
+//     a merged PR's branch before crew records the merge;
 //   - otherwise crew pushes, with a lease on origin's branch as the fetch
 //     found it, so a push made since is never lost.
 //
