@@ -135,10 +135,10 @@ func (read reading) take(ret agent.Return) (returned, error) {
 
 // check is how a call ended once crew has checked its return's work: nothing
 // the call did is left uncommitted, the worktree is on the task's branch, and
-// that branch here holds every commit the result names. Whether origin has them decides nothing, so origin
-// out of reach refuses no return. A return that fails a check is refused, with
-// every reason at once: take's first, if it refused it too. A call that didn't
-// return ended as it did.
+// that branch here holds every commit the result names. Whether origin has
+// them decides nothing, so origin out of reach refuses no return. A return
+// that fails a check is refused, with every reason at once: take's first, if
+// it refused it too. A call that didn't return ended as it did.
 func (d driver) check(ended CallEnded, got returned) CallEnded {
 	if ended.Outcome != callReturned && ended.Outcome != callRefused {
 		return ended

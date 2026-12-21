@@ -395,9 +395,8 @@ func cutOff(wt gitRepo) {
 
 // The checks every return has to pass, whatever its step: nothing the call did
 // is left uncommitted, the worktree is on the task's branch, and the return
-// names only commits that branch holds. Each
-// case readies the worktree, and gives the call's return and the reasons crew
-// refuses it for.
+// names only commits that branch holds. Each case readies the worktree, and
+// gives the call's return and the reasons crew refuses it for.
 func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 	const dirty = "the worktree has uncommitted changes"
 	const namesHEAD = `it names "HEAD" as a commit, which isn't a full SHA`
@@ -420,6 +419,12 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 				wt.t.Fatal(err)
 			}
 			return foundNone, []string{"crew couldn't check that the worktree is clean: exit status 128"}
+		}},
+		"a HEAD git can't read": {worker.Observing{}, func(wt gitRepo) (string, []string) {
+			if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "HEAD"), []byte("ref: refs/heads/a..b\n"), 0o644); err != nil {
+				wt.t.Fatal(err)
+			}
+			return foundNone, []string{"crew couldn't check that the worktree is on the task's branch: exit status 128"}
 		}},
 		"a commit the branch doesn't hold, in a split's piece": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			stray := strayCommit(wt)
