@@ -23,10 +23,13 @@ import (
 const lookLimit = 10 * time.Second
 
 // outputWithin is cmd's stdout, as exec.Cmd.Output gives it, unless cmd hasn't
-// exited after limit: then it's killed, and outputWithin says so.
+// exited after limit: then it's killed, and outputWithin says so. It takes a
+// command its caller has made, with what that caller sets on it, which
+// exec.CommandContext can't give a time limit afterwards.
 func outputWithin(cmd *exec.Cmd, limit time.Duration) ([]byte, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
+	cmd.WaitDelay = time.Second // in case something it started holds its output open
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
