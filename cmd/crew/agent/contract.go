@@ -81,7 +81,7 @@ func checkResult(ctx context.Context, newAgent func() Agent, dir string) error {
 	if spent := first.Usage.Total(); first.Turns < 1 || spent.Output < 1 || spent.Dollars <= 0 {
 		return fmt.Errorf("the turn returned no turns, no output tokens or no cost: %+v", first)
 	}
-	if _, err := r.call.Send(prompt("", answers("again"))); err != nil {
+	if _, err := r.send(prompt("", answers("again"))); err != nil {
 		return err
 	}
 	second, err := r.turn(ctx)
@@ -238,7 +238,7 @@ func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
 	if _, err := next[ToolCall](ctx, r, "a tool call"); err != nil {
 		return err
 	}
-	id, err := r.call.Send(prompt("A change of plan: once the command has ended, take this step in place of returning done.", answers("noted")))
+	id, err := r.send(prompt("A change of plan: once the command has ended, take this step in place of returning done.", answers("noted")))
 	if err != nil {
 		return err
 	}
@@ -273,11 +273,11 @@ func checkInterrupt(ctx context.Context, newAgent func() Agent, dir string) erro
 		return err
 	}
 	defer r.end()
-	pid, err := waitForPid(ctx, filepath.Join(dir, "interrupted.pid"))
+	pid, err := r.pid(ctx, "interrupted.pid")
 	if err != nil {
 		return err
 	}
-	if err := r.call.Interrupt(); err != nil {
+	if err := r.refused("before the check could interrupt it", r.call.Interrupt()); err != nil {
 		return err
 	}
 	ret, err := r.turn(ctx)
@@ -312,7 +312,7 @@ func checkInputClosed(ctx context.Context, newAgent func() Agent, dir string) er
 	}
 	ret, err := next[TurnEnded](ctx, r, "the turn to end")
 	if err != nil {
-		return fmt.Errorf("the call exited without saying whether it finished its turn: %s", r.heard())
+		return fmt.Errorf("the call didn't say whether it finished its turn: %w", err)
 	}
 	if errors.Is(ret.Return.Err, ErrInterrupted) {
 		return nil
@@ -352,7 +352,7 @@ func checkGroup(ctx context.Context, newAgent func() Agent, dir string) error {
 	defer r.end()
 	var pids []int
 	for _, file := range []string{"background.pid", "left.pid", "foreground.pid"} {
-		pid, err := waitForPid(ctx, filepath.Join(dir, file))
+		pid, err := r.pid(ctx, file)
 		if err != nil {
 			return err
 		}
@@ -368,7 +368,7 @@ func checkGroup(ctx context.Context, newAgent func() Agent, dir string) error {
 	if running := stillAlive(pids); len(running) > 0 {
 		return fmt.Errorf("ending the group left %v of the commands %v running", running, pids)
 	}
-	wait(ctx, r.call) // the call was ended, so it exits with an error
+	r.wait(ctx) // the call was ended, so it exits with an error
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("the call didn't exit once its group ended: %w", err)
 	}
@@ -494,7 +494,7 @@ func checkDiagnostic(ctx context.Context, newAgent func() Agent, dir string) err
 	if err := r.call.CloseInput(); err != nil {
 		return err
 	}
-	wait(ctx, r.call)
+	r.wait(ctx)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("a new session under an ID in use didn't exit: %w", err)
 	}
@@ -561,6 +561,10 @@ type run struct {
 	events []Event // every event read so far
 	offset int64   // where the next read starts
 	seen   int     // how many of events until has looked at
+	// exited is closed once the call has exited, and exitErr is then its
+	// Wait's error.
+	exited  chan struct{}
+	exitErr error
 }
 
 // begin starts a call in dir that takes steps, in a group of its own: in a fresh
@@ -594,7 +598,12 @@ func start(a Agent, spec Spec) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &run{reader: a, spec: spec, call: call}, nil
+	r := &run{reader: a, spec: spec, call: call, exited: make(chan struct{})}
+	go func() {
+		defer close(r.exited)
+		r.exitErr = call.Wait()
+	}()
+	return r, nil
 }
 
 // read reads what the call has written since the last read.
@@ -618,10 +627,10 @@ func (r *run) heard() string {
 }
 
 // until reads on until an event that want takes, after those it has already
-// looked at, and returns it. what names the event, for the error when ctx
-// ends first.
+// looked at, and returns it. It fails when ctx ends first, or once the call has
+// exited without one. what names the event, for the error.
 func (r *run) until(ctx context.Context, what string, want func(Event) bool) (Event, error) {
-	for {
+	for exited := false; ; {
 		for r.seen < len(r.events) {
 			e := r.events[r.seen]
 			r.seen++
@@ -629,9 +638,16 @@ func (r *run) until(ctx context.Context, what string, want func(Event) bool) (Ev
 				return e, nil
 			}
 		}
+		switch {
+		case ctx.Err() != nil:
+			return nil, fmt.Errorf("waited in vain for %s: %w, with %s", what, ctx.Err(), r.heard())
+		case exited:
+			return nil, r.exitedEarly("while the check waited for " + what)
+		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("waited in vain for %s: %w, with %s", what, ctx.Err(), r.heard())
+		case <-r.exited:
+			exited = true // what it wrote before it exited is still to read
 		case <-time.After(poll):
 		}
 		if err := r.read(); err != nil {
@@ -659,13 +675,35 @@ func (r *run) turn(ctx context.Context) (Return, error) {
 	return e.Return, err
 }
 
+// send sends text into the call as a message, and returns the message's ID.
+func (r *run) send(text string) (string, error) {
+	id, err := r.call.Send(text)
+	return id, r.refused("before the check could send it a message", err)
+}
+
+// refused is err, a call's refusal to take what the check sent, or nil when
+// err is. When the call refused because it had exited, it says that instead,
+// and why. Its input closes as it exits, so it may refuse a moment before Wait
+// returns: refused gives Wait that moment.
+func (r *run) refused(when string, err error) error {
+	if err == nil {
+		return nil
+	}
+	select {
+	case <-r.exited:
+		return r.exitedEarly(when)
+	case <-time.After(time.Second):
+		return err
+	}
+}
+
 // finish closes the call's input, waits for it to exit, and reads the rest of
 // its output.
 func (r *run) finish(ctx context.Context) error {
 	if err := r.call.CloseInput(); err != nil {
 		return err
 	}
-	if err := wait(ctx, r.call); err != nil {
+	if err := r.wait(ctx); err != nil {
 		return err
 	}
 	return r.read()
@@ -677,19 +715,33 @@ func (r *run) end() {
 	r.spec.Group.End(5 * time.Second)
 }
 
-// wait waits for call to exit, for as long as ctx lets it.
-func wait(ctx context.Context, call Call) error {
-	exited := make(chan error, 1)
-	go func() { exited <- call.Wait() }()
+// wait waits for the call to exit, for as long as ctx lets it.
+func (r *run) wait(ctx context.Context) error {
 	select {
-	case err := <-exited:
-		if err != nil {
-			return fmt.Errorf("the call exited with an error: %w", err)
+	case <-r.exited:
+		if r.exitErr != nil {
+			return fmt.Errorf("the call exited with an error: %w", r.exitErr)
 		}
 		return nil
 	case <-ctx.Done():
 		return fmt.Errorf("waited in vain for the call to exit: %w", ctx.Err())
 	}
+}
+
+// exitedEarly is the error of a check whose call exited when it shouldn't
+// have: when says when that was. It says how the call exited, and the last
+// line the call wrote, which may say why.
+func (r *run) exitedEarly(when string) error {
+	how := "with no error"
+	if r.exitErr != nil {
+		how = fmt.Sprintf("with the error %q", r.exitErr)
+	}
+	wrote := "it wrote nothing"
+	output, _ := os.ReadFile(r.spec.Output) // a call may exit before it has made its output
+	if lines := strings.Split(strings.TrimSpace(string(output)), "\n"); lines[len(lines)-1] != "" {
+		wrote = "the last line it wrote was: " + lines[len(lines)-1]
+	}
+	return fmt.Errorf("the call exited %s, %s, and %s", when, how, wrote)
 }
 
 // poll is how often a check reads a call's output for more.
@@ -729,15 +781,24 @@ func isDiagnostic(e Event) bool {
 	return ok
 }
 
-// waitForPid reads the pid a command wrote to file, once it has.
-func waitForPid(ctx context.Context, file string) (int, error) {
-	for {
-		if b, err := os.ReadFile(file); err == nil && bytes.HasSuffix(b, []byte("\n")) {
+// pid reads the pid a process of the call wrote to file, in the call's
+// directory, once it has. It fails when ctx ends first, or once the call has
+// exited without one.
+func (r *run) pid(ctx context.Context, file string) (int, error) {
+	for exited := false; ; {
+		if b, err := os.ReadFile(filepath.Join(r.spec.Group.Dir, file)); err == nil && bytes.HasSuffix(b, []byte("\n")) {
 			return strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		switch {
+		case ctx.Err() != nil:
+			return 0, fmt.Errorf("no command wrote %s: %w", file, ctx.Err())
+		case exited:
+			return 0, r.exitedEarly("while the check waited for a command to write " + file)
 		}
 		select {
 		case <-ctx.Done():
-			return 0, fmt.Errorf("no command wrote %s: %w", filepath.Base(file), ctx.Err())
+		case <-r.exited:
+			exited = true // the file may have been written as it exited
 		case <-time.After(poll):
 		}
 	}

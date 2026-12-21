@@ -124,24 +124,120 @@ func TestAContractCheckSaysWhichWaitItGaveUpOn(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var check *agent.Check
-			for i := range agent.Contract {
-				if agent.Contract[i].Obligation == tc.obligation {
-					check = &agent.Contract[i]
-				}
-			}
-			if check == nil {
-				t.Fatalf("no check has the obligation %s", tc.obligation)
-			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			broke := tc.agent
-			err := check.Run(ctx, func() agent.Agent { b := broke; b.Fake = agenttest.New(); return &b }, t.TempDir())
+			err := checkFor(t, tc.obligation).Run(ctx, func() agent.Agent { b := broke; b.Fake = agenttest.New(); return &b }, t.TempDir())
 			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
 				t.Errorf("got %v, want it to start %q", err, tc.want)
 			}
 		})
 	}
+}
+
+// A check whose call exits before what the check waits for fails as soon as it
+// has, long before its time is up, and says how the call exited. One whose call
+// runs until its time is up says that instead.
+func TestACheckFailsAsSoonAsItsCallExits(t *testing.T) {
+	t.Parallel()
+	requireGroups(t)
+	exits := func() agent.Agent { f := agenttest.New(); f.Then(agenttest.Exits()); return f }
+	exitsFirst := func() agent.Agent {
+		return &broken{Fake: agenttest.New(), call: func(c agent.Call, spec agent.Spec) agent.Call {
+			return exitingCall{Call: c, spec: spec}
+		}}
+	}
+	const crashed = `, with the error "the agent exited in the middle of its turn", and it wrote nothing`
+	for _, tc := range []struct {
+		name, obligation string
+		agent            func() agent.Agent
+		want             string
+	}{
+		{"waiting for an event", "A14", exits, "the call exited while the check waited for the turn to end" + crashed},
+		{"waiting for a pid", "A6", exits, "the call exited while the check waited for a command to write interrupted.pid" + crashed},
+		{"before a message is sent", "A1", exitsFirst, "the call exited before the check could send it a message, with no error, and the last line it wrote was: "},
+		{"before an interrupt is sent", "A6", exitsFirst, `the call exited before the check could interrupt it, with the error "the call's group ended: `},
+		{"mid-turn, once its input has closed", "A7", func() agent.Agent {
+			return &broken{Fake: agenttest.New(), call: func(c agent.Call, spec agent.Spec) agent.Call {
+				return brokenCall{Call: c, closeInput: func() error {
+					err := c.CloseInput()
+					spec.Group.End(time.Second)
+					return err
+				}}
+			}}
+		}, "the call exited with an error: the call's group ended: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const limit = time.Minute
+			ctx, cancel := context.WithTimeout(context.Background(), limit)
+			defer cancel()
+			began := time.Now()
+			err := checkFor(t, tc.obligation).Run(ctx, tc.agent, t.TempDir())
+			took := time.Since(began)
+			t.Logf("failed after %v with: %v", took.Round(time.Millisecond), err)
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Errorf("got %v, want it to start %q", err, tc.want)
+			}
+			if took > limit/10 {
+				t.Errorf("the check took %v to fail, of the %v it had", took, limit)
+			}
+		})
+	}
+	t.Run("held open until its time is up", func(t *testing.T) {
+		t.Parallel()
+		const limit = 2 * time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		f := agenttest.New()
+		f.Then(agenttest.Holds())
+		began := time.Now()
+		err := checkFor(t, "A14").Run(ctx, func() agent.Agent { return f }, t.TempDir())
+		took := time.Since(began)
+		t.Logf("failed after %v with: %v", took.Round(time.Millisecond), err)
+		const want = "waited in vain for the turn to end: context deadline exceeded"
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("got %v, want it to start %q", err, want)
+		}
+		if took < limit {
+			t.Errorf("the check failed after %v, before its %v were up", took, limit)
+		}
+	})
+}
+
+// checkFor is the Contract's check of obligation.
+func checkFor(t *testing.T, obligation string) agent.Check {
+	t.Helper()
+	for _, check := range agent.Contract {
+		if check.Obligation == obligation {
+			return check
+		}
+	}
+	t.Fatalf("no check has the obligation %s", obligation)
+	return agent.Check{}
+}
+
+// An exitingCall exits, ending its group, before it takes a message or an
+// interrupt.
+type exitingCall struct {
+	agent.Call
+	spec agent.Spec
+}
+
+func (c exitingCall) Send(text string) (string, error) {
+	c.exit()
+	return c.Call.Send(text)
+}
+
+func (c exitingCall) Interrupt() error {
+	c.exit()
+	return c.Call.Interrupt()
+}
+
+func (c exitingCall) exit() {
+	c.spec.Group.End(time.Second)
+	c.Call.CloseInput()
+	c.Call.Wait()
 }
 
 func newFake() agent.Agent { return agenttest.New() }
