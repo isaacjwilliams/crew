@@ -69,6 +69,36 @@ func TestACheckRecordingDiffersWhenItsCheckGivesOtherFiles(t *testing.T) {
 	}
 }
 
+// Recording a check keeps the files it gives Claude Code, so the recording
+// is current for the check that made it.
+func TestRecordingACheckKeepsTheFilesItGivesClaudeCode(t *testing.T) {
+	cc := keptCheck(t, "a skill loads and runs", "skill")
+	recorded, err := readRecordings(cc.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Claude Code in the recording's place, answering in the session it's given.
+	run := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+		output, err := os.ReadFile(recorded[0].output)
+		if err != nil {
+			return nil, nil, err
+		}
+		output = bytes.ReplaceAll(output, []byte(recorded[0].Session), []byte(sessionOf(proc.Unwrap(cmd.Args))))
+		path := filepath.Join(t.TempDir(), "1.output")
+		if err := os.WriteFile(path, output, 0o644); err != nil {
+			return nil, nil, err
+		}
+		return (&inputReplay{output: path}).start(cmd, g)
+	}
+	cc.dir = filepath.Join(t.TempDir(), "c")
+	if err := cc.record(run); err != nil {
+		t.Fatal(err)
+	}
+	if why := cc.stale(t).why; why != "" {
+		t.Errorf("the recording %s", why)
+	}
+}
+
 // The MCP server's check, which no replay can show, starts its call with a
 // server that writes the pid the check waits for.
 func TestTheMCPServersCheckStartsAServer(t *testing.T) {
