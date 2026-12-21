@@ -250,7 +250,7 @@ ask lead /tmp/x                               # 0: scratch
 
 ### Ending what's left in a worktree
 
-On a Mac, `crew cleanup` and a process group find processes with `/bin/ps` and `/usr/sbin/lsof`. They assume `ps` shows `??` for no terminal and a state starting `Z` for a zombie, and `lsof` writes `p<pid>` and `n<directory>` lines and lists what it can even when it exits 1. Each has 10 seconds to answer, or crew gives up on ending the group. A group reads each process's environment from the sysctl `kern.procargs2`; the tests on real processes in CI's macOS job check that layout.
+On a Mac, `crew cleanup` and a process group find processes with `/bin/ps` and `/usr/sbin/lsof`. They assume `ps` shows `??` for no terminal and a state starting `Z` for a zombie, and `lsof` writes `p<pid>` and `n<directory>` lines and lists what it can even when it exits 1. Each has 10 seconds to answer: past that, crew gives up on the listing, leaves running what it couldn't list, and says so. A group reads each process's environment from the sysctl `kern.procargs2`; the tests on real processes in CI's macOS job check that layout.
 
 ```sh
 time /bin/ps -A -o pid=,ppid=,pgid=,tty=,stat= | head -20
