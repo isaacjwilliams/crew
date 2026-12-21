@@ -68,9 +68,9 @@ func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
 	breaks := brokenFakes(t)
 	for _, tc := range []struct{ obligation, part, want string }{
 		{"A4", "its tool calls", "no event showed a tool call: "},
-		{"A5", "taken in", "the turn ended before the message message-1 was taken in"},
-		{"A5", "taken in after the turn", "the turn ended before the message message-2 was taken in"},
-		{"A5", "under its ID", "the turn ended before the message message-2 was taken in"},
+		{"A5", "taken in", "the turn ended before the message message-1 (sent while the tool ran) was taken in"},
+		{"A5", "taken in after the turn", "the turn ended before the message message-2 (sent after the turn ended) was taken in"},
+		{"A5", "under its ID", "the turn ended before the message message-2 (sent after the turn ended) was taken in"},
 		{"A2", "no result", `a turn whose result can't meet its schema returned the error <nil> and the result "{\"n\":4}", not ErrNoResult and no result`},
 	} {
 		t.Run(tc.obligation+": "+tc.part, func(t *testing.T) {

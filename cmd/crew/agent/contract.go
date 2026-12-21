@@ -242,7 +242,7 @@ func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := wantTaken(ctx, r, id); err != nil {
+	if err := wantTaken(ctx, r, id, "sent while the tool ran"); err != nil {
 		return err
 	}
 	ret, err := r.turn(ctx)
@@ -257,7 +257,7 @@ func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := wantTaken(ctx, r, id); err != nil {
+	if err := wantTaken(ctx, r, id, "sent after the turn ended"); err != nil {
 		return err
 	}
 	ret, err = r.turn(ctx)
@@ -271,8 +271,9 @@ func checkTaken(ctx context.Context, newAgent func() Agent, dir string) error {
 }
 
 // wantTaken reads on until the message sent under id is taken in, which must
-// happen before the turn it falls in ends.
-func wantTaken(ctx context.Context, r *run, id string) error {
+// happen before the turn it falls in ends. sent says when it was sent, for the
+// error.
+func wantTaken(ctx context.Context, r *run, id, sent string) error {
 	e, err := r.until(ctx, fmt.Sprintf("the message %s to be taken in, or the turn to end", id), func(e Event) bool {
 		_, ended := e.(TurnEnded)
 		return ended || e == Taken{ID: id}
@@ -281,7 +282,7 @@ func wantTaken(ctx context.Context, r *run, id string) error {
 		return err
 	}
 	if _, ended := e.(TurnEnded); ended {
-		return fmt.Errorf("the turn ended before the message %s was taken in", id)
+		return fmt.Errorf("the turn ended before the message %s (%s) was taken in", id, sent)
 	}
 	return nil
 }
