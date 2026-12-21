@@ -58,9 +58,6 @@ func (d driver) branchIsTheDrivers() bool {
 //     elsewhere, say), crew fast-forwards the branch here to it;
 //   - when origin's is at a commit the branch here never held, someone else
 //     pushed it: crew pushes nothing over it, and waits;
-//   - when origin has no such branch and the task's records show its PR
-//     opened (prOpened), crew doesn't bring it back, and waits: GitHub deletes
-//     a merged PR's branch before crew records the merge;
 //   - otherwise crew pushes, with a lease on origin's branch as the fetch
 //     found it, so a push made since is never lost.
 //
@@ -80,13 +77,7 @@ func (d driver) branchOnOrigin() error {
 	case there == here:
 		return nil
 	case there == "":
-		opened, err := d.prOpened()
-		if err != nil {
-			return err
-		}
-		if opened {
-			return wait{fmt.Sprintf("origin has no branch %s, though the task's PR was opened from it: someone deleted it, as GitHub does when a PR merges", branch)}
-		}
+		// Origin has no such branch: crew pushes it.
 	case gitOK(wt, "merge-base", "--is-ancestor", here, there):
 		return fastForward(wt, branch, there)
 	case !held(wt, branch, there):
@@ -114,28 +105,6 @@ func fastForward(wt, branch, commit string) error {
 		return fmt.Errorf("crew couldn't fast-forward %s to origin's: %s", branch, whatGitSaid(string(out), err))
 	}
 	return nil
-}
-
-// prOpened says whether the task's PR has been opened: whether the task left
-// OpeningPR by its Opened or NoReview move, which its work makes only once the
-// PR is open. A task with pr_mode none never opens one.
-func (d driver) prOpened() (bool, error) {
-	records, err := d.task.Records()
-	if err != nil {
-		return false, err
-	}
-	from := ""
-	for _, r := range records {
-		s := r.Stepped()
-		if s == nil {
-			continue
-		}
-		if from == (worker.OpeningPR{}).Name() && (s.Move == "Opened" || s.Move == "NoReview") {
-			return true, nil
-		}
-		from = s.Step
-	}
-	return false, nil
 }
 
 // held says whether the branch, in the worktree wt's repo, holds commit now or

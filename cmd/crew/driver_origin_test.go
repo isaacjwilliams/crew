@@ -49,12 +49,7 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 			wt.commit("unpushed", "a.txt", "a")
 			return watched(t)
 		}},
-		"a branch origin never had": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
-			runIn(t, f.origin, "git", "branch", "-D", testBranch)
-			wt.commit("unpushed", "a.txt", "a")
-			return watched(t, agenttest.Returns(`{"result":{}}`))
-		}},
-		"a branch origin never had, for a task that opens no PR": {worker.WithUser{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+		"a branch origin never had": {worker.WithUser{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
 			runIn(t, f.origin, "git", "branch", "-D", testBranch)
 			wt.commit("unpushed", "a.txt", "a")
 			return watched(t)
@@ -128,41 +123,22 @@ func TestDriverNeverPushesASpike(t *testing.T) {
 	}
 }
 
-// Once origin's branch is gone, as GitHub deletes a PR's when it merges, it
-// stays gone: for a task that has ended, and for one whose PR was opened, in
-// whatever step it's in when crew has yet to record the merge.
-func TestDriverBringsBackNoBranchOriginDeleted(t *testing.T) {
-	for name, ready := range map[string]func(t *testing.T, f testCrew) Task{
-		"delivered": func(t *testing.T, f testCrew) Task { return f.taskAt(t, worker.Delivered{}) },
-		"abandoned": func(t *testing.T, f testCrew) Task { return f.taskAt(t, worker.Abandoned{}) },
-		"with the user, its PR open": func(t *testing.T, f testCrew) Task {
-			return f.enter(t, f.prOpened(t), worker.WithUser{})
-		},
-		"blocked gathering evidence again, its PR open": func(t *testing.T, f testCrew) Task {
-			return f.enter(t, f.prOpened(t), worker.Blocked{Question: "q1", Then: worker.GatheringEvidence{}})
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
+// An ended task's branch is no longer crew's: once origin's is gone, as GitHub
+// deletes a merged PR's, it stays gone.
+func TestDriverLeavesAnEndedTasksBranchAlone(t *testing.T) {
+	for _, step := range []worker.Step{worker.Delivered{}, worker.Abandoned{}} {
+		t.Run(step.Name(), func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := ready(t, f)
+			task := f.taskAt(t, step)
 			runIn(t, f.origin, "git", "branch", "-q", "-D", testBranch)
 			if err := f.driveWith(task, watched(t)); err != nil {
 				t.Fatal(err)
 			}
 			if at := f.originsBranch(t); at != "" {
-				t.Errorf("origin has the branch again, at %s, though the task's PR was opened from it", at)
+				t.Errorf("origin has the branch again, at %s, though the task is %s", at, step.Name())
 			}
 		})
 	}
-}
-
-// prOpened is a task that has opened its PR: it left OpeningPR by the move
-// that does.
-func (f testCrew) prOpened(t *testing.T) Task {
-	t.Helper()
-	task := f.taskAt(t, worker.OpeningPR{})
-	add(t, task, Record{Payload: &Stepped{Step: worker.Reviewing{Review: 1}.Name(), Move: "Opened"}})
-	return task
 }
 
 // While a call has no end on record, what it started may still be working in
