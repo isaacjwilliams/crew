@@ -124,9 +124,10 @@ func evidenceClone(p *Project) string { return filepath.Join(p.WorkRoot(), p.Nam
 
 // evidenceLock takes the lock on project's evidence clone, waiting up to 2
 // minutes for it: one command uses the clone at a time. Close the file to let
-// it go.
+// it go. It waits through the tools, so a test can act while a command waits
+// for the lock.
 func (c *Crew) evidenceLock(project string) (*os.File, error) {
-	lock, err := flock(c.path(".crew-evidence-"+project+".lock"), 2*time.Minute, time.Sleep)
+	lock, err := flock(c.path(".crew-evidence-"+project+".lock"), 2*time.Minute, c.tools.sleep)
 	if errors.Is(err, errLocked) {
 		return nil, fail("another crew command has held %s's evidence clone for 2 minutes; try again", project)
 	}

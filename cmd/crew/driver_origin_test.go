@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -323,6 +324,44 @@ func TestDriverPushesTheEvidenceClone(t *testing.T) {
 	}
 	if at := gitOut(t, remote, "rev-parse", "main"); at != published {
 		t.Errorf("the evidence repo's main is at %s, want the clone's commit %s", at, published)
+	}
+}
+
+// crew evidence may change the clone while it holds the lock: here it moves
+// the evidence repo's default branch to trunk. The driver, waiting for the
+// lock meanwhile, pushes the clone's commit to trunk, not main.
+func TestDriverReadsTheEvidenceCloneUnderItsLock(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.ProposingSplit{})
+	remote, clone := f.evidenceRepo(t)
+	onMain := gitOut(t, remote, "rev-parse", "main")
+	clone.commit(testTask+": shot.png", "shot.png", "PNG")
+	lock, err := f.evidenceLock("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	f.fakes.change(func() {
+		f.fakes.onSleep = func(time.Duration) {
+			once.Do(func() {
+				runIn(t, remote, "git", "branch", "trunk", "main")
+				runIn(t, remote, "git", "symbolic-ref", "HEAD", "refs/heads/trunk")
+				clone.git("fetch", "-q", "origin")
+				clone.git("remote", "set-head", "origin", "trunk")
+				clone.git("checkout", "-q", "-B", "trunk", "origin/trunk")
+				clone.commit(testTask+": other.png", "other.png", "PNG")
+				lock.Close()
+			})
+		}
+	})
+	if err := (driver{Crew: f.Crew, task: task}).evidenceOnOrigin(); err != nil {
+		t.Fatal(err)
+	}
+	if at, want := gitOut(t, remote, "rev-parse", "trunk"), clone.git("rev-parse", "HEAD"); at != want {
+		t.Errorf("the evidence repo's trunk is at %s, want the clone's commit %s", at, want)
+	}
+	if at := gitOut(t, remote, "rev-parse", "main"); at != onMain {
+		t.Errorf("the evidence repo's main moved to %s, though the clone's default branch is trunk", at)
 	}
 }
 
