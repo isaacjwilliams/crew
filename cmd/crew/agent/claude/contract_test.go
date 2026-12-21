@@ -59,36 +59,53 @@ type contractCase struct {
 	// flags go on each of the check's calls: isolated, and allowed to run
 	// hold, the command the checks' prompts run (agent.Contract).
 	flags []string
+	// light is the model the check's calls run on when they ask for
+	// agent.Light.
+	light string
 	// limit is how long a replay of the check may take.
 	limit time.Duration
 }
 
+// The checks' calls ask for agent.Light, which runs them on Haiku. A20's one
+// call asks for Haiku by name instead, so it would run on Sonnet if it asked
+// for agent.Light, or for no model, in its place.
+const (
+	modelCheck = "A20"
+	// otherModel is the light and default model in A20's case.
+	otherModel = "sonnet"
+)
+
 // contractCaseFor is the case of the check whose obligation is o.
 func contractCaseFor(t *testing.T, o string) contractCase {
 	t.Helper()
-	flags, err := isolated("", "Bash(./hold *)")
+	settings, light := map[string]any{}, "haiku"
+	if o == modelCheck {
+		settings["model"], light = otherModel, otherModel
+	}
+	flags, err := isolated("Bash(./hold *)", settings)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, check := range agent.Contract {
 		if check.Obligation == o {
-			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags, limit: checkReplayLimit}
+			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags, light: light, limit: checkReplayLimit}
 		}
 	}
 	t.Fatalf("the Contract has no check %s", o)
 	return contractCase{}
 }
 
-// agent is one of the check's agents: it runs claude with run, on Haiku. The
-// checks start their calls with no role, so cc.flags are all the options they
-// run with.
+// agent is one of the check's agents: it runs claude with run. The checks
+// start their calls with no role, so cc.flags are all the options they run
+// with.
 func (cc contractCase) agent(run claude.Runner) *claude.Agent {
-	return claude.New(claude.Config{Run: withFlags(run, cc.flags), Light: "haiku"})
+	return claude.New(claude.Config{Run: withFlags(run, cc.flags), Light: cc.light})
 }
 
 // implementation is Claude Code's implementation, whose agents newAgent makes.
+// The model it names is Haiku, which keeps its spend under its full name.
 func (cc contractCase) implementation(newAgent func() agent.Agent) agent.Implementation {
-	return agent.Implementation{New: newAgent}
+	return agent.Implementation{New: newAgent, Model: agent.Model{Name: "haiku", InUsage: "claude-haiku-5-5"}}
 }
 
 // record runs the check, with run in claude's place, and writes each call it
@@ -650,6 +667,7 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		{"A13", 1, lastTurnEnd, replace(`No conversation found`, `No session found`), "not ErrCannotResume"},
 		{"A14", 1, lastTurnEnd, replace(`"result":"otter"`, `"result":"badger"`), `the message "badger"`},
 		{"A15", 2, diagnostics, drop, "gave no diagnostic of why"},
+		{"A20", 1, lastTurnEnd, replace(`"claude-haiku-5-5"`, `"claude-sonnet-5-5"`), "spent nothing under claude-haiku-5-5"},
 		{"A1", 1, every("result", "success"), replace(`"answer":"\w+"`, `"answer":"no"`), `not the answer "ok"`},
 		{"A3", 1, lastTurnEnd, replace(`"answer":"ok"`, `"answer":"no"`), `not the answer "ok"`},
 	} {

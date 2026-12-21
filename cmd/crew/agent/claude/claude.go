@@ -37,9 +37,9 @@ type Config struct {
 	Profiles  string
 	Subagents []string
 	// Light is the model a call runs on when its spec asks for agent.Light:
-	// lightModel when "", as for crew's own steps. Every call the contract's
-	// checks start asks for agent.Light, so a run of them on Haiku sets it
-	// to "haiku".
+	// lightModel when "", as for crew's own steps. The contract's checks
+	// start their calls on agent.Light, so a run of them on Haiku sets it to
+	// "haiku".
 	Light string
 }
 

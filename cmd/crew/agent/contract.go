@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -40,7 +41,16 @@ type Implementation struct {
 	// New makes an agent. Each one shares nothing in memory with the others,
 	// as two crew processes would.
 	New func() Agent
+	// Model is a model the agent has, other than those a call runs on when it
+	// asks for none and when it asks for Light, so that A20 shows a call that
+	// ran on one of those in its place.
+	Model Model
 }
+
+// A Model is a model by the name a call asks for it with, as Spec.Model, and
+// by the name a call's usage keeps its spend under. They may differ: an agent
+// may run "haiku" and report its spend under the model's full name.
+type Model struct{ Name, InUsage string }
 
 // Contract is every Check, in the order crew doctor prints them. Each runs in a
 // directory that holds the commands its prompts run, hold and leave: check, at
@@ -62,6 +72,7 @@ var Contract = []Check{
 	check("A14", "a call with no schema returns its answer as text, with no result and no error", checkNoSchema),
 	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
 	check("A16", "a call works in its group's directory", checkDirectory),
+	check("A20", "a call runs on the model it asks for", checkModel),
 }
 
 // Contract: agent/A1
@@ -537,6 +548,29 @@ func checkDirectory(ctx context.Context, impl Implementation, dir string) error 
 		return fmt.Errorf("the call's command didn't run in its group's directory: %w", err)
 	}
 	return nil
+}
+
+// Contract: agent/A20
+func checkModel(ctx context.Context, impl Implementation, dir string) error {
+	spec := specIn(dir, answerSchema, answers("ok"))
+	spec.Model = impl.Model.Name
+	r, err := start(impl.New(), spec)
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := wantAnswer(ret, "ok"); err != nil {
+		return err
+	}
+	if ret.Usage.Models[impl.Model.InUsage].Output < 1 {
+		return fmt.Errorf("a call that asked for the model %s spent nothing under %s, its name in usage, but spent under %q",
+			impl.Model.Name, impl.Model.InUsage, slices.Sorted(maps.Keys(ret.Usage.Models)))
+	}
+	return r.finish(ctx)
 }
 
 // askRemembered resumes session in a new call, which must answer with word, the

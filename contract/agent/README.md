@@ -2,7 +2,7 @@
 
 The agent connection is the one way crew starts an agent call, steers it, follows what it does and reads back what it returned. Crew starts each call with a group: the directory the call works in, and the means to end every process it starts. Nothing in it names an agent. Each agent crew can run is an implementation of its own, and every one keeps these obligations.
 
-Each obligation has a check that runs against any implementation, in a scratch directory, with prompts any agent can follow, and that fails against an agent that breaks the obligation. A promise belongs in this contract only when a check can make it happen against any agent, with at most the implementation's help in setting up what the check needs, such as letting its commands run. What crew relies on beyond that belongs in that agent's own checks.
+Each obligation has a check that runs against any implementation, in a scratch directory, with prompts any agent can follow, and that fails against an agent that breaks the obligation. A promise belongs in this contract only when a check can make it happen against any agent, with at most the implementation's help in setting up what the check needs, such as letting its commands run, or naming a model it has. What crew relies on beyond that belongs in that agent's own checks.
 
 ## Obligations
 
@@ -22,6 +22,7 @@ Each obligation has a check that runs against any implementation, in a scratch d
 - **A14** In a call with no schema, a turn that ends of its own accord ends with no error and no result, and returns the agent's answer as text.
 - **A15** A call's events also hold what's said about the call besides its agent's own output, each as a diagnostic: a warning beside its answer, say, or why the agent, or what starts it, couldn't run. A new session under an ID already in use is one: the agent refuses it once its call has started, and the call's events say why.
 - **A16** A call works in its group's directory: what it runs, runs there.
+- **A20** A call runs on the model it asks for, and its usage shows that model's spend.
 
 The code these obligations speak for is listed below.
 

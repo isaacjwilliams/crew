@@ -147,9 +147,10 @@ func TestAContractCheckSaysWhichWaitItGaveUpOn(t *testing.T) {
 func newFake() agent.Agent { return agenttest.New() }
 
 // fake is the implementation whose agents newAgent makes: the fake, or a
-// broken copy of it.
+// broken copy of it. The fake runs any model a call asks for, and
+// keeps a model's spend under the name a call asks for it by.
 func fake(newAgent func() agent.Agent) agent.Implementation {
-	return agent.Implementation{New: newAgent}
+	return agent.Implementation{New: newAgent, Model: agent.Model{Name: "otter-1", InUsage: "otter-1"}}
 }
 
 // brokenFakes makes, for each check in the Contract, by its name, fakes that
@@ -327,7 +328,20 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				return spec
 			}}),
 		},
+		"a call runs on the model it asks for": {
+			"not another model": breaking(runsOn("otter-2")),
+			"not its default":   breaking(runsOn("")),
+			"not its light one": breaking(runsOn(agent.Light)),
+		},
 	}
+}
+
+// runsOn runs every call on model, whichever model it asks for.
+func runsOn(model string) broken {
+	return broken{start: func(spec agent.Spec) agent.Spec {
+		spec.Model = model
+		return spec
+	}}
 }
 
 // usageOfEachTurnAlone changes the usage a turn's end reports, the session's
