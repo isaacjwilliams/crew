@@ -15,7 +15,6 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
-	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 func TestFakeKeepsTheContract(t *testing.T) {
@@ -77,7 +76,7 @@ func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
 		{"A17", withoutStarter, "the agent has no StarterCommand, so no process of the check's own can start its call"},
 		{"A17", asItExits, "once the process that started the call exited of its own accord: waited in vain for the turn to end: "},
 		{"A17", whenTERMed, "once the process that started the call was ended by TERM: waited in vain for the turn to end: "},
-		{"A17", aWhileAfterItExits, "once the process that started the call exited of its own accord: waited in vain for the turn to end: "},
+		{"A17", onceItsTurnHasEnded, "once the process that started the call exited of its own accord: waited in vain for the process that started the call to exit: "},
 	} {
 		t.Run(tc.obligation+": "+tc.part, func(t *testing.T) {
 			t.Parallel()
@@ -163,18 +162,21 @@ func TestMain(m *testing.M) {
 }
 
 // A brokenStarter's process starts a call, as the Fake's does, and ends the
-// call's group as it goes: as it exits, a while after it's told to exit, or
-// when it's TERMed. So the call ends with the process that started it.
+// call's group as it goes, so the call ends with the process that started it.
+// It goes when it's TERMed, as it exits, or, told to exit, once the call's
+// turn has ended. A17's check holds the call's command until the process has
+// gone, so it waits in vain for that last one to go; a check that let the
+// command end on its own would pass it.
 type brokenStarter struct {
 	*agenttest.Fake
-	ends string // asItExits, aWhileAfterItExits or whenTERMed
+	ends string // asItExits, onceItsTurnHasEnded or whenTERMed
 }
 
 const (
-	withoutStarter     = "without a StarterCommand"
-	asItExits          = "as it exits"
-	aWhileAfterItExits = "a while after it exits"
-	whenTERMed         = "when TERMed"
+	withoutStarter      = "without a StarterCommand"
+	asItExits           = "as it exits"
+	onceItsTurnHasEnded = "once its turn has ended"
+	whenTERMed          = "when TERMed"
 	// brokenStarterEnv makes this test program a brokenStarter's process, and
 	// says when it ends the call.
 	brokenStarterEnv = "AGENTTEST_BROKEN_STARTER"
@@ -187,9 +189,9 @@ func (b brokenStarter) StarterCommand() (*exec.Cmd, error) {
 // serveBrokenStarter is a brokenStarter's process, whose call's group ends as
 // ends says. It returns the process's exit status.
 func serveBrokenStarter(ends string) int {
-	groups := make(chan proc.Group, 1)
+	specs := make(chan agent.Spec, 1)
 	f := &broken{Fake: agenttest.New(), start: func(spec agent.Spec) agent.Spec {
-		groups <- spec.Group
+		specs <- spec
 		return spec
 	}}
 	if ends == whenTERMed {
@@ -197,7 +199,7 @@ func serveBrokenStarter(ends string) int {
 		signal.Notify(terms, syscall.SIGTERM)
 		go func() {
 			<-terms
-			(<-groups).End(time.Second)
+			(<-specs).Group.End(time.Second)
 			os.Exit(1)
 		}()
 	}
@@ -206,17 +208,33 @@ func serveBrokenStarter(ends string) int {
 		return 1
 	}
 	switch ends {
-	case aWhileAfterItExits:
-		// Long enough for a command that ends on its own within a couple of
-		// seconds to have ended its turn before the call does: A17's check
-		// holds its command until this process has gone, so it fails this
-		// starter all the same.
-		time.Sleep(3 * time.Second)
-		fallthrough
+	case onceItsTurnHasEnded:
+		spec := <-specs
+		awaitTurnEnd(f.Fake, spec)
+		spec.Group.End(time.Second)
 	case asItExits:
-		(<-groups).End(time.Second)
+		(<-specs).Group.End(time.Second)
 	}
 	return 0
+}
+
+// awaitTurnEnd returns once the output of spec's call shows its turn has
+// ended, or can't be read.
+func awaitTurnEnd(f *agenttest.Fake, spec agent.Spec) {
+	var offset int64
+	for {
+		events, next, err := f.Read(spec, offset)
+		if err != nil {
+			return
+		}
+		for _, e := range events {
+			if _, ok := e.(agent.TurnEnded); ok {
+				return
+			}
+		}
+		offset = next
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // brokenFakes makes, for each check in the Contract, by its name, fakes that
@@ -395,10 +413,10 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 			}}),
 		},
 		"a call runs on after the process that started it has gone": {
-			withoutStarter:     func() agent.Agent { return struct{ agent.Agent }{agenttest.New()} }, // hides the Fake's StarterCommand
-			asItExits:          func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: asItExits} },
-			aWhileAfterItExits: func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: aWhileAfterItExits} },
-			whenTERMed:         func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: whenTERMed} },
+			withoutStarter:      func() agent.Agent { return struct{ agent.Agent }{agenttest.New()} }, // hides the Fake's StarterCommand
+			asItExits:           func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: asItExits} },
+			onceItsTurnHasEnded: func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: onceItsTurnHasEnded} },
+			whenTERMed:          func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: whenTERMed} },
 		},
 	}
 }
