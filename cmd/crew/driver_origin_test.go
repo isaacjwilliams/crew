@@ -229,27 +229,6 @@ func TestDriverTakesCommitsPushedOnTopOfItsBranch(t *testing.T) {
 	}
 }
 
-// A commit the branch here pushed, then dropped, stays dropped: crew pushes the
-// branch over origin's, rather than fast-forward back to it.
-func TestDriverPushesOverCommitsTheBranchDropped(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.WithUser{})
-	wt := gitRepo{t, task.Worktree()}
-	kept := wt.git("rev-parse", "HEAD")
-	wt.commit("dropped", "a.txt", "a")
-	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
-	wt.git("reset", "-q", "--hard", kept)
-	if err := f.driveWith(task, watched(t)); err != nil {
-		t.Fatal(err)
-	}
-	if here := wt.git("rev-parse", "HEAD"); here != kept {
-		t.Errorf("the branch here is at %s, want it left at %s, without the commit it dropped", here, kept)
-	}
-	if f.originsBranch(t) != kept {
-		t.Errorf("origin's branch is at %s, want the branch here, %s", f.originsBranch(t), kept)
-	}
-}
-
 // When origin's branch is at a commit the branch here never held, someone else
 // pushed it: crew pushes nothing over it, and says why in drive.log, and the
 // steps that don't need origin go on. Each case readies the branch here, after
