@@ -394,12 +394,14 @@ func cutOff(wt gitRepo) {
 }
 
 // The checks every return has to pass, whatever its step: nothing the call did
-// is left uncommitted, and it names only commits the task's branch holds. Each
+// is left uncommitted, the worktree is on the task's branch, and the return
+// names only commits that branch holds. Each
 // case readies the worktree, and gives the call's return and the reasons crew
 // refuses it for.
 func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 	const dirty = "the worktree has uncommitted changes"
 	const namesHEAD = `it names "HEAD" as a commit, which isn't a full SHA`
+	const notOnBranch = "the worktree isn't on the task's branch, " + testBranch
 	offBranch := func(commit string) string { return "it names commit " + commit + ", which isn't on the task's branch" }
 	for name, c := range map[string]struct {
 		step  worker.Step
@@ -437,6 +439,16 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 		"HEAD and a commit the branch doesn't hold": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			stray := strayCommit(wt)
 			return splitNaming("HEAD", stray), []string{namesHEAD, offBranch(stray)}
+		}},
+		"the worktree on another branch": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
+			wt.git("switch", "--quiet", "-c", "other")
+			other := wt.commit("other")
+			return splitNaming(other), []string{notOnBranch, offBranch(other)}
+		}},
+		"a detached HEAD": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
+			wt.git("switch", "--quiet", "--detach")
+			detached := wt.commit("detached")
+			return splitNaming(detached), []string{notOnBranch, offBranch(detached)}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

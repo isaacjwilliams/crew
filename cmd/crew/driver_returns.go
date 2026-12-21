@@ -134,8 +134,8 @@ func (read reading) take(ret agent.Return) (returned, error) {
 }
 
 // check is how a call ended once crew has checked its return's work: nothing
-// the call did is left uncommitted, and the task's branch here holds every
-// commit its result names. Whether origin has them decides nothing, so origin
+// the call did is left uncommitted, the worktree is on the task's branch, and
+// that branch here holds every commit the result names. Whether origin has them decides nothing, so origin
 // out of reach refuses no return. A return that fails a check is refused, with
 // every reason at once: take's first, if it refused it too. A call that didn't
 // return ended as it did.
@@ -143,10 +143,10 @@ func (d driver) check(ended CallEnded, got returned) CallEnded {
 	if ended.Outcome != callReturned && ended.Outcome != callRefused {
 		return ended
 	}
-	wt := d.task.Worktree()
-	err := clean(wt)
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	err := errors.Join(clean(wt), onBranch(wt, branch))
 	for _, commit := range got.commits {
-		err = errors.Join(err, branchHas(wt, commit))
+		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
 	if err == nil {
 		return ended
@@ -170,18 +170,35 @@ func clean(wt string) error {
 	return nil
 }
 
-// branchHas checks that commit is a full SHA, and that the task's branch,
-// checked out in the worktree wt, holds it. A name like HEAD is a commit to
-// git too, but which one depends on where git looks. Both git commands answer
-// no with exit status 1: rev-parse for a commit git doesn't know, merge-base
-// for one the branch doesn't hold.
-func branchHas(wt string, commit worker.Commit) error {
+// onBranch checks that the worktree wt has the task's branch checked out, so
+// the head crew records is the branch's. symbolic-ref exits with status 1 for
+// a detached HEAD, which is on no branch.
+func onBranch(wt, branch string) error {
+	head, err := git(wt, "symbolic-ref", "--quiet", "HEAD")
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		head, err = "", nil
+	}
+	if err != nil {
+		return fmt.Errorf("crew couldn't check that the worktree is on the task's branch: %w", err)
+	}
+	if head != "refs/heads/"+branch {
+		return fmt.Errorf("the worktree isn't on the task's branch, %s", branch)
+	}
+	return nil
+}
+
+// branchHas checks that commit is a full SHA, and that the task's branch, in
+// the worktree wt's repo, holds it. A name like HEAD is a commit to git too,
+// but which one depends on where git looks. Both git commands answer no with
+// exit status 1: rev-parse for a commit git doesn't know, merge-base for one
+// the branch doesn't hold.
+func branchHas(wt, branch string, commit worker.Commit) error {
 	if !fullSHA.MatchString(string(commit)) {
 		return fmt.Errorf("it names %q as a commit, which isn't a full SHA", commit)
 	}
 	_, err := git(wt, "rev-parse", "--verify", "--quiet", string(commit)+"^{commit}")
 	if err == nil {
-		_, err = git(wt, "merge-base", "--is-ancestor", string(commit), "HEAD")
+		_, err = git(wt, "merge-base", "--is-ancestor", string(commit), "refs/heads/"+branch)
 	}
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
 		return fmt.Errorf("it names commit %s, which isn't on the task's branch", commit)
