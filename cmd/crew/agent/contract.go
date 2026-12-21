@@ -40,6 +40,10 @@ type Implementation struct {
 	// New makes an agent. Each shares nothing in memory with the others, as
 	// two crew processes would.
 	New func() Agent
+	// Instruct makes crew give role instructions, which are steps in the
+	// checks' forms, in place of any it gave the role before: the agents New
+	// makes from then on start the role's calls with them.
+	Instruct func(role Role, instructions string) error
 }
 
 // Contract is every Check, in the order crew doctor prints them. Each runs in a
@@ -62,6 +66,7 @@ var Contract = []Check{
 	check("A14", "a call with no schema returns its answer as text, with no result and no error", checkNoSchema),
 	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
 	check("A16", "a call works in its group's directory", checkDirectory),
+	check("A18", "a role's fingerprint changes when, and only when, the instructions crew gives the role change, and a fresh call of the role starts with them", checkFingerprint),
 }
 
 // Contract: agent/A1
@@ -537,6 +542,56 @@ func checkDirectory(ctx context.Context, impl Implementation, dir string) error 
 		return fmt.Errorf("the call's command didn't run in its group's directory: %w", err)
 	}
 	return nil
+}
+
+// Contract: agent/A18
+//
+// What crew gives a role is the implementation's business, so the check gives
+// it through Instruct: instructions to remember a word. A fresh call of the
+// role, asked for the word, shows which instructions it started with. Each
+// fingerprint comes from an agent of its own, as a later crew process would
+// take it, and the one before the first call comes from the agent that starts
+// it, as crew records it.
+func checkFingerprint(ctx context.Context, impl Implementation, dir string) error {
+	const role = Implementer
+	if err := impl.Instruct(role, remember("PELICAN")); err != nil {
+		return err
+	}
+	a := impl.New()
+	started := a.Fingerprint(role)
+	if err := askInstructed(ctx, a, role, dir, "PELICAN"); err != nil {
+		return err
+	}
+	if now := impl.New().Fingerprint(role); now != started {
+		return fmt.Errorf("the fingerprint of %s went from %q to %q while its instructions stayed the same", role, started, now)
+	}
+	if err := impl.Instruct(role, remember("OTTER")); err != nil {
+		return err
+	}
+	if now := impl.New().Fingerprint(role); now == started {
+		return fmt.Errorf("the fingerprint of %s stayed %q when its instructions changed", role, now)
+	}
+	return askInstructed(ctx, impl.New(), role, dir, "OTTER")
+}
+
+// askInstructed starts a fresh call of role, which must answer with word, the
+// one the role's instructions told it to remember.
+func askInstructed(ctx context.Context, a Agent, role Role, dir, word string) error {
+	spec := specIn(dir, answerSchema, returnRemembered)
+	spec.Role = role
+	r, err := start(a, spec)
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := wantAnswer(ret, word); err != nil {
+		return fmt.Errorf("a fresh call of %s didn't start with the instructions it was last given: %w", role, err)
+	}
+	return r.finish(ctx)
 }
 
 // askRemembered resumes session in a new call, which must answer with word, the

@@ -79,11 +79,27 @@ func contractCaseFor(t *testing.T, o string) contractCase {
 	return contractCase{}
 }
 
-// agent is one of the check's agents: it runs claude with run, on Haiku. The
-// checks start their calls with no role, so cc.flags are all the options they
-// run with.
-func (cc contractCase) agent(run claude.Runner) *claude.Agent {
-	return claude.New(claude.Config{Run: withFlags(run, cc.flags), Light: "haiku"})
+// implementation is Claude Code's, for a check run in dir: its agents run
+// claude with run, on Haiku, with cc.flags on each call. It gives a role
+// instructions as the role's profile, in dir's .claude/agents, where Claude
+// Code loads it from, and runs the role's calls with nothing but that profile
+// as their options.
+func (cc contractCase) implementation(run claude.Runner, dir string) agent.Implementation {
+	profiles := filepath.Join(dir, ".claude", "agents")
+	roles := map[agent.Role]claude.Options{}
+	return agent.Implementation{
+		New: func() agent.Agent {
+			return claude.New(claude.Config{Run: withFlags(run, cc.flags), Roles: roles, Profiles: profiles, Light: "haiku"})
+		},
+		Instruct: func(role agent.Role, instructions string) error {
+			roles[role] = claude.Options{Profile: string(role)}
+			if err := os.MkdirAll(profiles, 0o755); err != nil {
+				return err
+			}
+			profile := fmt.Sprintf("---\nname: %s\ndescription: The %s of crew's contract checks\n---\n\n%s\n", role, role, instructions)
+			return os.WriteFile(filepath.Join(profiles, string(role)+".md"), []byte(profile), 0o644)
+		},
+	}
 }
 
 // record runs the check, with run in claude's place, and writes each call it
@@ -98,7 +114,7 @@ func (cc contractCase) record(run claude.Runner) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), checkRecordLimit)
 		defer cancel()
-		if err := cc.check.Run(ctx, agent.Implementation{New: func() agent.Agent { return cc.agent(capturing) }}, scratch); err != nil {
+		if err := cc.check.Run(ctx, cc.implementation(capturing, scratch), scratch); err != nil {
 			return nil, fmt.Errorf("the check failed: %w", err)
 		}
 		var rs []recording
@@ -163,7 +179,11 @@ func (cc contractCase) replay(t *testing.T, recorded []recording) *checkReplay {
 	rp.changed = sync.NewCond(&rp.mu)
 	ctx, cancel := context.WithTimeout(context.Background(), cc.limit)
 	defer cancel()
-	rp.err = cc.check.Run(ctx, agent.Implementation{New: func() agent.Agent { return checkReplayAgent{cc.agent(rp.run), rp} }}, t.TempDir())
+	dir := t.TempDir()
+	impl := cc.implementation(rp.run, dir)
+	newAgent := impl.New
+	impl.New = func() agent.Agent { return checkReplayAgent{newAgent(), rp} }
+	rp.err = cc.check.Run(ctx, impl, dir)
 	return rp
 }
 
@@ -380,7 +400,7 @@ func (in checkReplayStdin) Close() error {
 // checkReplayAgent is the agent of a checkReplay's check: Claude Code's, which
 // tells the replay of each read.
 type checkReplayAgent struct {
-	*claude.Agent
+	agent.Agent
 	rp *checkReplay
 }
 

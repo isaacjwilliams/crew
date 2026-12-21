@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -33,8 +34,14 @@ import (
 // before it reports its first command. So it learns that its group ended only
 // through that process: a call that has reported no command never learns it.
 // A call's usage is kept under the model its Spec names, whatever that is.
-// Fake ignores a Spec's Role, Effort, Dirs and BackgroundWait.
+// Fake ignores a Spec's Effort, Dirs and BackgroundWait, and its Role but for
+// the instructions Roles holds.
 type Fake struct {
+	// Roles is a directory that holds the instructions crew gives each role,
+	// in a file named after the role: steps, which a call of the role takes
+	// before its prompt's. "" is none, as is a role with no file.
+	Roles string
+
 	mu       sync.Mutex // guards sessions, what's in them, and next
 	sessions map[string]*session
 	next     []Outcome
@@ -97,11 +104,38 @@ func (f *Fake) Then(outcome Outcome) {
 	f.next = append(f.next, outcome)
 }
 
-func (f *Fake) Cold(time.Duration, int) bool       { return false }
-func (f *Fake) Fingerprint(role agent.Role) string { return string(role) }
+func (f *Fake) Cold(time.Duration, int) bool { return false }
+
+// Fingerprint is role's name, and the instructions crew gives it.
+func (f *Fake) Fingerprint(role agent.Role) string {
+	instructions, err := f.instructions(role)
+	if err != nil {
+		return fmt.Sprintf("%s, whose instructions can't be read: %v", role, err)
+	}
+	if instructions == "" {
+		return string(role)
+	}
+	return string(role) + ":\n" + instructions
+}
+
+// instructions are the instructions crew gives role, as Roles holds them.
+func (f *Fake) instructions(role agent.Role) (string, error) {
+	if f.Roles == "" || role == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(filepath.Join(f.Roles, string(role)))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	return string(b), err
+}
 
 func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
-	steps, err := parse(spec.Prompt)
+	instructions, err := f.instructions(spec.Role)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := parse(instructions + "\n" + spec.Prompt)
 	if err != nil {
 		return nil, err
 	}
