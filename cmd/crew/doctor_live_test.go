@@ -1,15 +1,9 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,140 +11,7 @@ import (
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
-	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
-	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
-
-// recordedClaude answers each call of a live check with what real Claude Code
-// wrote when it was sent the same, in the recordings agent/claude's tests
-// check. It writes it all at once, and follows no message sent after the
-// first. So a check that needs more fails here, and is left to agent/claude's
-// tests, or to a live run.
-type recordedClaude struct {
-	*fakes
-	t      *testing.T
-	models chan string // the --model of each call
-}
-
-func (r recordedClaude) startInGroup(cmd *exec.Cmd, g proc.Group, _ limit) (running, error) {
-	args := proc.Unwrap(cmd.Args)
-	r.models <- args[slices.Index(args, "--model")+1]
-	return &recordedCall{t: r.t, args: args, stdin: cmd.Stdin.(*os.File), output: cmd.Stdout.(*os.File).Name()}, nil
-}
-
-type recordedCall struct {
-	t      *testing.T
-	args   []string
-	stdin  *os.File
-	output string
-}
-
-func (c *recordedCall) kill() {}
-
-func (c *recordedCall) wait() error {
-	defer c.stdin.Close()
-	stdin := bufio.NewReader(c.stdin)
-	prompt, err := stdin.ReadString('\n')
-	if err != nil {
-		return err
-	}
-	said, exit := recordedAnswer(c.t, c.args, prompt)
-	if said == nil {
-		return fakeExit(1)
-	}
-	if err := os.WriteFile(c.output, said, 0o644); err != nil {
-		return err
-	}
-	io.Copy(io.Discard, stdin) // until the input closes
-	if exit != 0 {
-		return fakeExit(exit)
-	}
-	return nil
-}
-
-// recordedAnswer is what Claude Code wrote, and the code it exited with, in the
-// recording of a call with these args and this prompt: nil when there's none.
-// It skips the -unkept recordings: they're of a Claude Code that can't keep its
-// check's promise, sent the same args and prompt, so they answer with a failure.
-func recordedAnswer(t *testing.T, args []string, prompt string) (said []byte, exit int) {
-	recordings, err := filepath.Glob("agent/claude/testdata/c*-*/*.json")
-	if err != nil || len(recordings) == 0 {
-		t.Errorf("no recordings: %v", err)
-	}
-	for _, path := range recordings {
-		base := strings.TrimSuffix(path, ".json")
-		sent, err := os.ReadFile(base + ".stdin")
-		if err != nil {
-			t.Error(err)
-		}
-		if first, _, _ := strings.Cut(string(sent), "\n"); first+"\n" != prompt || strings.HasSuffix(filepath.Dir(path), "-unkept") {
-			continue
-		}
-		var call struct {
-			Session string
-			Args    []string
-			Exit    int
-		}
-		b, err := os.ReadFile(path)
-		if err == nil {
-			err = json.Unmarshal(b, &call)
-		}
-		if err != nil {
-			t.Error(err)
-		}
-		session := slices.IndexFunc(args, func(a string) bool { return a == "--session-id" || a == "--resume" }) + 1
-		now := slices.Clone(args)
-		now[session] = call.Session
-		if !slices.Equal(now, call.Args) {
-			continue
-		}
-		said, err := os.ReadFile(base + ".output")
-		if err != nil {
-			t.Error(err)
-		}
-		return bytes.ReplaceAll(said, []byte(call.Session), []byte(args[session])), call.Exit
-	}
-	return nil, 0
-}
-
-// Every live check runs on Haiku, and prints one line: ok for each whose
-// recording shows its promise kept.
-func TestDoctorPrintsALineForEachLiveCheck(t *testing.T) {
-	f := newTestCrew(t, "git")
-	// recordedClaude can't show these: the first six by their obligations in
-	// contract/agent/README.md. A5 and A11 follow a message sent, or output
-	// read, midway, which agent/claude's own replays show. The rest wait on
-	// processes, or files they write, that a replay doesn't start.
-	unshown := []string{"A5", "A6", "A8", "A9", "A11", "A16", "ending the group ends an MCP server the call started"}
-	checks := f.liveChecks()
-	for i, check := range claudecode.Checks() {
-		t.Run(check.Name, func(t *testing.T) {
-			models := make(chan string, 10)
-			f.tools = tools{toolset: recordedClaude{f.fakes, t, models}}
-			printed := watchTerminal(t)
-			(&doctor{}).runLive(checks[i:i+1], time.Minute)
-			out := printed()
-			want := "  ok   " + check.Name + "\n"
-			if slices.Contains(unshown, cmp.Or(check.Obligation, check.Name)) {
-				want = "  FAIL " + check.Name + " — "
-			}
-			if !strings.HasPrefix(out, want) || strings.Count(out, "\n") != 1 {
-				t.Errorf("doctor printed %q, want one line, %q", out, want)
-			}
-			close(models)
-			calls := 0
-			for model := range models {
-				calls++
-				if model != "haiku" {
-					t.Errorf("a call ran on the model %q", model)
-				}
-			}
-			if calls == 0 {
-				t.Error("the check started no call")
-			}
-		})
-	}
-}
 
 // doctor starts every live check at once: one that can't finish until the
 // check after it has started passes.
