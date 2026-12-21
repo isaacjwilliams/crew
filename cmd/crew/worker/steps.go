@@ -68,6 +68,12 @@ type Ongoing interface {
 	Abandon() Abandoned
 }
 
+// AfterPR is a step that comes only after the task's PR is open.
+type AfterPR interface {
+	Ongoing
+	Merged() Delivered
+}
+
 // withPR is embedded in every step that comes only after the PR is open, and
 // gives each Merged: only those can merge.
 type withPR struct{ ongoing }

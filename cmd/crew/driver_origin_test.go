@@ -48,10 +48,10 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 			wt.commit("unpushed", "a.txt", "a")
 			return watched(t)
 		}},
-		"a branch origin never had": {worker.WithUser{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+		"a branch origin never had": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
 			runIn(t, f.origin, "git", "branch", "-D", testBranch)
 			wt.commit("unpushed", "a.txt", "a")
-			return watched(t)
+			return watched(t, agenttest.Returns(`{"result":{}}`))
 		}},
 		"a rebase of commits origin has": {worker.WithUser{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
 			wt.commit("pushed", "a.txt", "a")
@@ -122,11 +122,16 @@ func TestDriverNeverPushesASpike(t *testing.T) {
 	}
 }
 
-// An ended task's branch is no longer crew's: once origin's is gone, as GitHub
-// deletes a merged PR's, it stays gone.
-func TestDriverLeavesAnEndedTasksBranchAlone(t *testing.T) {
-	for _, step := range []worker.Step{worker.Delivered{}, worker.Abandoned{}} {
-		t.Run(step.Name(), func(t *testing.T) {
+// Once origin's branch is gone, as GitHub deletes a PR's when it merges, it
+// stays gone: for a task that has ended, and for one whose PR was opened, even
+// before crew has recorded the merge.
+func TestDriverBringsBackNoBranchOriginDeleted(t *testing.T) {
+	for name, step := range map[string]worker.Step{
+		"delivered":                           worker.Delivered{},
+		"abandoned":                           worker.Abandoned{},
+		"a PR merged before crew recorded it": worker.WithUser{},
+	} {
+		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, step)
 			runIn(t, f.origin, "git", "branch", "-q", "-D", testBranch)

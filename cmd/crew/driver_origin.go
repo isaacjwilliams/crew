@@ -58,6 +58,9 @@ func (d driver) branchIsTheDrivers() bool {
 //     elsewhere, say), crew fast-forwards the branch here to it;
 //   - when origin's is at a commit the branch here never held, someone else
 //     pushed it: crew pushes nothing over it, and waits;
+//   - when origin has no such branch though the task's PR was opened from it,
+//     GitHub deleted it, as it does when a PR merges or closes: crew doesn't
+//     bring it back, and waits;
 //   - otherwise crew pushes, with a lease on origin's branch as the fetch
 //     found it, so a push made since is never lost.
 //
@@ -76,9 +79,17 @@ func (d driver) branchOnOrigin() error {
 	switch {
 	case there == here:
 		return nil
-	case there != "" && gitOK(wt, "merge-base", "--is-ancestor", here, there):
+	case there == "":
+		opened, err := d.prOpened()
+		if err != nil {
+			return err
+		}
+		if opened {
+			return wait{fmt.Sprintf("origin has no branch %s, though the task's PR was opened from it: someone deleted it, as GitHub does when a PR merges or closes", branch)}
+		}
+	case gitOK(wt, "merge-base", "--is-ancestor", here, there):
 		return fastForward(wt, branch, there)
-	case there != "" && !held(wt, branch, there):
+	case !held(wt, branch, there):
 		return wait{fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there)}
 	}
 	p, err := d.loadProject(d.task.Project())
@@ -103,6 +114,24 @@ func fastForward(wt, branch, commit string) error {
 		return fmt.Errorf("crew couldn't fast-forward %s to origin's: %s", branch, whatGitSaid(string(out), err))
 	}
 	return nil
+}
+
+// prOpened says whether the task has been in a step that comes only after its
+// PR is open: from then on, origin's branch is the PR's.
+func (d driver) prOpened() (bool, error) {
+	records, err := d.task.Records()
+	if err != nil {
+		return false, err
+	}
+	_, opened := newest(records, func(r Record) bool {
+		if r.Stepped() == nil {
+			return false
+		}
+		step, err := r.Stepped().Load()
+		_, after := step.(worker.AfterPR)
+		return err == nil && after
+	})
+	return opened, nil
 }
 
 // held says whether the branch, in the worktree wt's repo, holds commit now or
