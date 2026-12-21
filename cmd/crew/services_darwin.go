@@ -51,7 +51,7 @@ func disableServices() {
 // serviceEnabled: crew host up has turned the job on here, which for launchd
 // means it's loaded (launchctl print).
 func (t tools) serviceEnabled(job string) bool {
-	return t.run(exec.Command("/bin/launchctl", "print", target(job)), statusReadLimit) == nil
+	return t.run(exec.Command("/bin/launchctl", "print", target(job)), askLimit) == nil
 }
 
 // readTickService is what launchd says of crew tick's job: whether it's
