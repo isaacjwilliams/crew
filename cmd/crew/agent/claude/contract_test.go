@@ -102,6 +102,13 @@ func (cc contractCase) implementation(run claude.Runner, dir string) agent.Imple
 	}
 }
 
+// wrapped is impl, with wrap around each agent it makes.
+func wrapped(impl agent.Implementation, wrap func(agent.Agent) agent.Agent) agent.Implementation {
+	newAgent := impl.New
+	impl.New = func() agent.Agent { return wrap(newAgent()) }
+	return impl
+}
+
 // record runs the check, with run in claude's place, and writes each call it
 // started to cc.dir. It writes nothing unless the check passes.
 func (cc contractCase) record(run claude.Runner) error {
@@ -180,9 +187,7 @@ func (cc contractCase) replay(t *testing.T, recorded []recording) *checkReplay {
 	ctx, cancel := context.WithTimeout(context.Background(), cc.limit)
 	defer cancel()
 	dir := t.TempDir()
-	impl := cc.implementation(rp.run, dir)
-	newAgent := impl.New
-	impl.New = func() agent.Agent { return checkReplayAgent{newAgent(), rp} }
+	impl := wrapped(cc.implementation(rp.run, dir), func(a agent.Agent) agent.Agent { return checkReplayAgent{a, rp} })
 	rp.err = cc.check.Run(ctx, impl, dir)
 	return rp
 }
@@ -565,9 +570,7 @@ func TestAContractCheckShortOfAMessageSaysWhichMessageWasNotSent(t *testing.T) {
 	cc.limit = time.Second
 	run := cc.check.Run
 	cc.check.Run = func(ctx context.Context, impl agent.Implementation, dir string) error {
-		newAgent := impl.New
-		impl.New = func() agent.Agent { return silent{newAgent()} }
-		return run(ctx, impl, dir)
+		return run(ctx, wrapped(impl, func(a agent.Agent) agent.Agent { return silent{a} }), dir)
 	}
 	const starts = "crew's messages to claude in call 1 differ from the recording\n  not sent: \"{"
 	const waited = "\nThe check failed: waited in vain for the message "
@@ -604,9 +607,7 @@ func TestAContractCheckSaysWhenItWaitedForACallWhoseInputWasOpen(t *testing.T) {
 	cc.limit = time.Second
 	run := cc.check.Run
 	cc.check.Run = func(ctx context.Context, impl agent.Implementation, dir string) error {
-		newAgent := impl.New
-		impl.New = func() agent.Agent { return unclosable{newAgent()} }
-		return run(ctx, impl, dir)
+		return run(ctx, wrapped(impl, func(a agent.Agent) agent.Agent { return unclosable{a} }), dir)
 	}
 	recorded, err := readRecordings(cc.dir)
 	if err != nil {
