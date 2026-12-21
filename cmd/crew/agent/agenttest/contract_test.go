@@ -333,7 +333,7 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 }
 
 // afterTheFirstTaken changes each Taken but the first, the one for a message
-// sent while a tool runs, and leaves the rest of the events as they are.
+// sent while a tool runs (A5's check sends one more, after the turn ends), and leaves the rest of the events as they are.
 func afterTheFirstTaken(change func(agent.Taken) agent.Event) func(agent.Event) agent.Event {
 	var mu sync.Mutex
 	taken := 0

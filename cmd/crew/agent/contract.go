@@ -385,10 +385,13 @@ func checkGroup(ctx context.Context, newAgent func() Agent, dir string) error {
 	if running := stillAlive(pids); len(running) > 0 {
 		return fmt.Errorf("ending the group left %v of the commands %v running", running, pids)
 	}
-	if err := wait(ctx, r.call); err == nil {
-		return errors.New("the call exited with no error, though its group was ended")
-	} else if ctx.Err() != nil {
+	// The group was ended, so the call exits with an error.
+	err = wait(ctx, r.call)
+	if ctx.Err() != nil {
 		return fmt.Errorf("the call didn't exit once its group ended: %w", ctx.Err())
+	}
+	if err == nil {
+		return errors.New("the call exited with no error, though its group was ended")
 	}
 	return nil
 }
