@@ -5,6 +5,7 @@ package agenttest
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,9 +34,12 @@ import (
 // A call runs its commands in its group, through one process it starts there
 // before it reports its first command. So it learns that its group ended only
 // through that process: a call that has reported no command never learns it.
-// A call's usage is kept under the model its Spec names, whatever that is.
-// Fake ignores a Spec's Role, Effort and BackgroundWait. Its file steps, which
-// stand for an agent's own file tools, reach only its group's Dir and the Dirs.
+// A call's usage is kept under the model its Spec names, whatever that is, and
+// a subagent's under its own when an Outcome gives it one. A session's totals
+// count its earlier calls only once they exited of their own accord, as
+// agent.Usage has it. Fake ignores a Spec's Role, Effort and BackgroundWait.
+// Its file steps, which stand for an agent's own file tools, reach only its
+// group's Dir and the Dirs.
 type Fake struct {
 	mu       sync.Mutex // guards sessions, what's in them, and next
 	sessions map[string]*session
@@ -50,27 +54,48 @@ func New() *Fake {
 type session struct {
 	remembered string // the word a step asked it to remember
 	turns      int
-	usage      agent.Usage
+	saved      map[string]agent.Spend // what its calls that exited of their own accord spent, by model
 }
 
-// An Outcome is how a call's first turn goes: its one step, in place of the
-// steps its prompt lists. ReturnsThenAgain's is also how the turn after it goes.
-// The functions below make one.
-type Outcome struct{ step step }
+// An Outcome is how a call's first turn goes: its steps, in place of those its
+// prompt lists. ReturnsThenAgain's is also how the turn after it goes. The
+// functions below make one.
+type Outcome struct{ steps []step }
 
 // Returns ends the turn with result, which is held to the call's schema as any
 // result is.
-func Returns(result string) Outcome { return Outcome{step{kind: returnStep, arg: result}} }
+func Returns(result string) Outcome { return Outcome{[]step{{kind: returnStep, arg: result}}} }
+
+// ReturnsAfterSubagent has a subagent on model say says, then ends the turn
+// with result, as Returns does. What the subagent spends is under model.
+func ReturnsAfterSubagent(model, says, result string) Outcome {
+	return Outcome{[]step{{kind: subagentStep, arg: says, model: model}, {kind: returnStep, arg: result}}}
+}
+
+// ReturnsWithNoUsage ends the turn with result, as Returns does, but the turn
+// reports totals of zero, as Claude Code's may after a crash. What the call
+// spent still counts in its session's later totals, once it exits of its own
+// accord.
+func ReturnsWithNoUsage(result string) Outcome {
+	return Outcome{[]step{{kind: returnStep, arg: result, noUsage: true}}}
+}
+
+// ReturnsThenDies ends the turn with result, as Returns does, and then the call
+// dies rather than exit of its own accord, as one killed once it returned
+// would. So its session's later totals leave out what it spent.
+func ReturnsThenDies(result string) Outcome {
+	return Outcome{[]step{{kind: returnStep, arg: result, dies: true}}}
+}
 
 // EndsWith ends the turn with err: agent.ErrInterrupted, agent.ErrNoResult,
 // an agent.UsageLimit, or an agent.Failed, which any other error is read back
 // as. A turn it ends has run, so it's no way to end one with
 // agent.ErrCannotResume: a resume of a session the Fake doesn't have is.
-func EndsWith(err error) Outcome { return Outcome{step{kind: endStep, err: err}} }
+func EndsWith(err error) Outcome { return Outcome{[]step{{kind: endStep, err: err}}} }
 
 // GivesUp ends the turn with no result, and reason as the agent's last words.
 func GivesUp(reason string) Outcome {
-	return Outcome{step{kind: endStep, arg: reason, err: agent.ErrNoResult}}
+	return Outcome{[]step{{kind: endStep, arg: reason, err: agent.ErrNoResult}}}
 }
 
 // ReturnsThenAgain returns first while a background subagent works, until the
@@ -78,17 +103,17 @@ func GivesUp(reason string) Outcome {
 // takes in what the subagent did. That turn comes whether or not the call's
 // input is closed by then: the call exits only after it.
 func ReturnsThenAgain(first, second string, done <-chan struct{}) Outcome {
-	return Outcome{step{kind: returnStep, arg: first, later: second, done: done}}
+	return Outcome{[]step{{kind: returnStep, arg: first, later: second, done: done}}}
 }
 
 // Exits makes the call exit without ending its turn, as an agent that crashes
 // would.
-func Exits() Outcome { return Outcome{step{kind: exitStep}} }
+func Exits() Outcome { return Outcome{[]step{{kind: exitStep}}} }
 
 // Holds runs a command in the foreground that never ends, so the call keeps
 // running until its group ends.
 func Holds() Outcome {
-	return Outcome{step{kind: foregroundStep, arg: "while :; do sleep 60; done"}}
+	return Outcome{[]step{{kind: foregroundStep, arg: "while :; do sleep 60; done"}}}
 }
 
 // Then makes the next call the Fake starts take outcome in its first turn.
@@ -99,7 +124,12 @@ func (f *Fake) Then(outcome Outcome) {
 	f.next = append(f.next, outcome)
 }
 
-func (f *Fake) Cold(time.Duration, int) bool       { return false }
+// Cold is Claude Code's rule, with its numbers: a session is cold once it has
+// been idle over an hour with a context of 100,000 tokens or more.
+func (f *Fake) Cold(idle time.Duration, contextTokens int) bool {
+	return idle > time.Hour && contextTokens >= 100_000
+}
+
 func (f *Fake) Fingerprint(role agent.Role) string { return string(role) }
 
 func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
@@ -124,11 +154,11 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 		c.refuse(agent.Diagnostic{Text: why}, errors.New(why))
 		return c, nil
 	case !ok:
-		s = &session{}
+		s = &session{saved: map[string]agent.Spend{}}
 		f.sessions[spec.Session] = s
 	}
 	if len(f.next) > 0 {
-		steps, f.next = []step{f.next[0].step}, f.next[1:]
+		steps, f.next = f.next[0].steps, f.next[1:]
 	}
 	c.session = s
 	go c.run(steps, len(spec.Prompt))
@@ -167,16 +197,18 @@ type call struct {
 
 	// Only run uses these.
 	turn       *turn
-	inbox      []message         // messages sent, not yet taken in
-	lastInput  bool              // whether inbox holds the last of the input
-	foreground string            // the ID of the command the turn waits for, or ""
-	background map[string]string // the commands and subagents running in the background, by ID
-	pids       map[string]int    // each command's pid, once it has started
-	abandoned  map[string]bool   // commands to kill once they've started
-	later      string            // what the turn after the background work is to return, or ""
-	tools      int               // how many tool calls the call has made
-	body       io.WriteCloser    // the input of the process that runs commands in the group, once it has started
-	writeErr   error             // the first write to the output that failed
+	inbox      []message              // messages sent, not yet taken in
+	lastInput  bool                   // whether inbox holds the last of the input
+	foreground string                 // the ID of the command the turn waits for, or ""
+	background map[string]string      // the commands and subagents running in the background, by ID
+	pids       map[string]int         // each command's pid, once it has started
+	abandoned  map[string]bool        // commands to kill once they've started
+	later      string                 // what the turn after the background work is to return, or ""
+	spent      map[string]agent.Spend // what the call has spent, by model
+	dead       bool                   // whether the call dies now, its turn having ended
+	tools      int                    // how many tool calls the call has made
+	body       io.WriteCloser         // the input of the process that runs commands in the group, once it has started
+	writeErr   error                  // the first write to the output that failed
 }
 
 type (
@@ -204,6 +236,9 @@ type turn struct {
 	result json.RawMessage
 	err    error
 	said   string // the agent's last words: the turn's Message, unless it returns a result
+	// noUsage has the turn report totals of zero, and dies has the call die
+	// once the turn ends.
+	noUsage, dies bool
 }
 
 var errExited = errors.New("the call has exited")
@@ -256,11 +291,18 @@ func (c *call) tell(happening any) error {
 // run is the call, from its first turn's steps until it exits.
 // size is the prompt's length, which the fake counts as input tokens.
 func (c *call) run(first []step, size int) {
-	c.background, c.pids, c.abandoned = map[string]string{}, map[string]int{}, map[string]bool{}
+	c.background, c.pids, c.abandoned, c.spent = map[string]string{}, map[string]int{}, map[string]bool{}, map[string]agent.Spend{}
 	c.begin(first, size)
 	c.err = c.act()
 	if c.err == nil {
 		c.err = c.writeErr
+	}
+	if c.err == nil { // so the session's later totals count what this call spent
+		c.update(func(s *session) {
+			for model, spend := range c.spent {
+				s.saved[model] = s.saved[model].Plus(spend)
+			}
+		})
 	}
 	c.out.Close()
 	close(c.exited)
@@ -271,6 +313,9 @@ func (c *call) act() error {
 	for c.writeErr == nil {
 		if err := c.advance(); err != nil {
 			return err
+		}
+		if c.dead {
+			return errors.New("the agent was killed once its turn had ended")
 		}
 		if c.turn == nil && len(c.inbox) > 0 {
 			c.begin(c.takeIn(), 0)
@@ -328,7 +373,7 @@ func (c *call) advance() error {
 
 func (c *call) begin(steps []step, size int) {
 	c.turn = &turn{steps: steps}
-	c.spend(agent.Spend{Input: size})
+	c.spend("", size, 0)
 }
 
 // takeIn takes in the first message waiting, and returns its steps.
@@ -336,13 +381,13 @@ func (c *call) takeIn() []step {
 	m := c.inbox[0]
 	c.inbox = c.inbox[1:]
 	c.write(agent.Taken{ID: m.id})
-	c.spend(agent.Spend{Input: m.size})
+	c.spend("", m.size, 0)
 	return m.steps
 }
 
 // take takes one step of the turn.
 func (c *call) take(s step) error {
-	c.spend(agent.Spend{Output: len(s.arg)})
+	c.spend(s.model, 0, len(s.arg))
 	switch s.kind {
 	case sayStep:
 		c.write(agent.Said{Text: s.arg})
@@ -366,7 +411,7 @@ func (c *call) take(s step) error {
 	case rememberStep:
 		c.update(func(ss *session) { ss.remembered = s.arg })
 	case returnStep:
-		c.turn.result = json.RawMessage(s.arg)
+		c.turn.result, c.turn.noUsage, c.turn.dies = json.RawMessage(s.arg), s.noUsage, s.dies
 		if s.later != "" {
 			c.later = s.later
 			c.startSubagent(s.done)
@@ -504,24 +549,43 @@ func (c *call) endTurn() {
 	}
 	c.update(func(s *session) {
 		s.turns++
-		total := s.usage.Total()
-		s.usage.Context = total.Input + total.Output
-		ret.Turns, ret.Usage = s.turns, agent.Usage{Models: maps.Clone(s.usage.Models), Context: s.usage.Context}
+		ret.Turns, ret.Usage = s.turns, c.totals(s)
 	})
 	c.write(agent.TurnEnded{Return: ret})
+	c.dead = c.turn.dies
 	c.turn = nil
 }
 
-// spend adds tokens to what the call's model has spent in its session, at
-// $3 a million input tokens and $15 a million output tokens.
-func (c *call) spend(tokens agent.Spend) {
-	tokens.Dollars = float64(3*tokens.Input+15*tokens.Output) / 1e6
-	c.update(func(s *session) {
-		if s.usage.Models == nil {
-			s.usage.Models = map[string]agent.Spend{}
+// totals is the usage the call's turn reports: what the call has spent, with
+// what its session saved before it. A turn with noUsage reports each model at
+// zero.
+func (c *call) totals(s *session) agent.Usage {
+	u := agent.Usage{Models: maps.Clone(s.saved)}
+	for model, spend := range c.spent {
+		u.Models[model] = u.Models[model].Plus(spend)
+	}
+	if c.turn.noUsage {
+		for model := range u.Models {
+			u.Models[model] = agent.Spend{}
 		}
-		s.usage.Models[c.spec.Model] = s.usage.Models[c.spec.Model].Plus(tokens)
-	})
+		return u
+	}
+	total := u.Total()
+	u.Context = total.Input + total.Output
+	return u
+}
+
+// Spent is what the Fake charges for tokens: $3 a million input tokens and
+// $15 a million output tokens.
+func Spent(input, output int) agent.Spend {
+	return agent.Spend{Input: input, Output: output, Dollars: float64(3*input+15*output) / 1e6}
+}
+
+// spend adds tokens to what the call has spent on model, or on its own model
+// when model is "".
+func (c *call) spend(model string, input, output int) {
+	model = cmp.Or(model, c.spec.Model)
+	c.spent[model] = c.spent[model].Plus(Spent(input, output))
 }
 
 // update changes the call's session.

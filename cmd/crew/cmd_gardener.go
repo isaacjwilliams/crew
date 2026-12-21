@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
 func init() {
@@ -147,7 +150,7 @@ func (c *Crew) runGardener(p *Project, wt string) error {
 	}
 	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nTasks directory: %s\nProposal template: %s\nCommit range to review: %s\nMost lines a PR may change: %s\nToday's date: %s\nFollow your process and write proposals only into the proposals directory.",
 		p.Name, filepath.Join(p.Dir, "proposals"), filepath.Join(p.Dir, "tasks"), c.path("templates/proposal.md"), promptRange, maxLines, time.Now().Format("2006-01-02"))
-	if err := c.runAgent(p, wt, "gardener", activity, prompt); err != nil {
+	if err := c.runAgent(p, wt, agent.Gardener, activity, prompt); err != nil {
 		return err
 	}
 	return c.advance(lastFile, head, "gardener "+p.Name+" ("+commitNote+")")
@@ -181,7 +184,7 @@ func (c *Crew) sortMisses(p *Project, wt string) error {
 	}
 	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nProposal template: %s\nCrew's review rubric: %s\nCrew's worker instructions: %s\nCrew's brief review instructions: %s\nToday's date: %s\nTasks to read, and the comments to sort in each:\n%sFollow your process and write proposals only into the proposals directory.",
 		p.Name, filepath.Join(p.Dir, "proposals"), c.path("templates/proposal.md"), c.path(".claude/skills/pr-review/rubric.md"), c.path("agents/implementer.md"), c.path("agents/brief-reviewer.md"), time.Now().Format("2006-01-02"), list.String())
-	if err := c.runAgent(p, wt, "misses", fmt.Sprintf("sorting your comments on %d merged task(s)", len(tasks)), prompt); err != nil {
+	if err := c.runAgent(p, wt, agent.Misses, fmt.Sprintf("sorting your comments on %d merged task(s)", len(tasks)), prompt); err != nil {
 		return err
 	}
 	return c.advance(lastFile, newest.Format(time.RFC3339), fmt.Sprintf("misses %s (%d tasks)", p.Name, len(tasks)))
@@ -260,40 +263,42 @@ func missesSince(p *Project, wt, lastFile string) (time.Time, error) {
 	return since, nil
 }
 
-// runAgent runs agent once in wt, with config/gardener-settings.json, and
-// writes its output to a log of its own. doing says what the run is for. When
-// the run fails, it warns with the agent's exit code, or that the run timed out.
-func (c *Crew) runAgent(p *Project, wt, agent, doing, prompt string) error {
-	settings, err := readSettings(c.path("config/gardener-settings.json"))
-	if err != nil {
-		return err
-	}
-	logf := c.path("logs", agent+"-"+p.Name+"-"+time.Now().Format("20060102-1504")+".log")
+// runAgent asks role's agent prompt about checkout, the project's, and writes
+// what it says to a log of its own: what's said about its call as it's said,
+// then its answer, or why there's none. doing says what the run is for. When
+// the call gives no answer, it warns how it ended.
+func (c *Crew) runAgent(p *Project, checkout string, role agent.Role, doing, prompt string) error {
+	logf := c.path("logs", string(role)+"-"+p.Name+"-"+time.Now().Format("20060102-1504")+".log")
 	fmt.Printf("%s: %s — log: %s\n", p.Name, doing, logf)
 	log, err := os.Create(logf)
 	if err != nil {
 		return err
 	}
-	cmd := c.claude("-p", "--add-dir", c.Home, "--agent", agent, "--permission-mode", "acceptEdits",
-		"--permission-prompts", "none", "--max-turns", p.Settings["GARDENER_MAX_TURNS"],
-		"--settings", c.sessionSettings(settings, p), prompt)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = wt, log, log
-	runErr := c.tools.run(cmd, sessionLimit)
+	q := question{role: role, prompt: prompt, project: p, checkout: checkout, diagnostics: log}
+	said, err := c.answer(context.Background(), q, sessionLimit)
+	if err != nil {
+		said = err.Error()
+	}
+	fmt.Fprintln(log, said)
 	log.Close()
 	tailTo(os.Stdout, logf, 15)
-	if errors.As(runErr, new(timedOut)) {
-		warn("%s: %s %v; see %s", p.Name, agent, runErr, logf)
-		return exitQuietly(1)
-	} else if runErr != nil {
-		rc := 127 // claude didn't start
-		var x exitCoder
-		if errors.As(runErr, &x) {
-			rc = x.ExitCode()
-		}
-		warn("%s: %s exited with %d; see %s", p.Name, agent, rc, logf)
-		return exitQuietly(1)
+	if err == nil {
+		return nil
 	}
-	return nil
+	var stopped timedOut
+	var exited exitCoder
+	var ended string
+	switch {
+	case errors.As(err, &stopped):
+		ended = stopped.Error()
+	case errors.As(err, &exited):
+		ended = fmt.Sprintf("exited with %d", exited.ExitCode())
+	default:
+		why, _, _ := strings.Cut(err.Error(), "\n") // the log holds the rest
+		ended = "failed: " + why
+	}
+	warn("%s: %s %s; see %s", p.Name, role, ended, logf)
+	return exitQuietly(1)
 }
 
 // advance records a finished run: it writes cursor into file, and commits the

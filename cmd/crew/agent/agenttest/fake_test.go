@@ -344,6 +344,77 @@ func TestAResumeOnAnotherModelKeepsEachModelsSpendApart(t *testing.T) {
 	}
 }
 
+// A subagent's spend is under the model it runs on, beside the call's own.
+func TestASubagentOnAnotherModelSpendsUnderIt(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.ReturnsAfterSubagent(agent.Light, "looked", `{"answer":"yes"}`))
+	spec, call := start(t, f)
+	_, events := finish(t, f, spec, call)
+	want := map[string]agent.Spend{
+		"":          agenttest.Spent(len(spec.Prompt), len(`{"answer":"yes"}`)),
+		agent.Light: agenttest.Spent(0, len("looked")),
+	}
+	if got := lastUsage(t, events).Models; !reflect.DeepEqual(got, want) {
+		t.Errorf("the call's usage holds %+v, want %+v", got, want)
+	}
+}
+
+// The fake's sessions go cold as Claude Code's do: idle past an hour, with a
+// context of 100,000 tokens or more.
+func TestASessionIsColdIdlePastAnHourWithABigContext(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		idle   time.Duration
+		tokens int
+		want   bool
+	}{
+		{"just past the hour, at 100k", time.Hour + time.Second, 100_000, true},
+		{"an hour to the second, with a big context", time.Hour, 150_000, false},
+		{"idle for hours, just under 100k", 9 * time.Hour, 99_999, false},
+	} {
+		if got := agenttest.New().Cold(c.idle, c.tokens); got != c.want {
+			t.Errorf("%s: Cold = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A session's totals count an earlier call only once it has exited of its own
+// accord, as agent.Usage has it: a call that died after its turn ended is left
+// out, and one whose turn reported totals of zero is counted.
+func TestASessionsTotalsCountTheCallsThatExitedOfTheirOwnAccord(t *testing.T) {
+	const yes, no = `{"answer":"yes"}`, `{"answer":"no, not at all"}`
+	f := agenttest.New()
+	f.Then(agenttest.Returns(yes))
+	spec, call := start(t, f)
+	finish(t, f, spec, call)
+	first := agenttest.Spent(len(spec.Prompt), len(yes))
+
+	resume := func(outcome agenttest.Outcome) (error, agent.Usage) {
+		f.Then(outcome)
+		spec := spec
+		spec.Resume, spec.Output = true, filepath.Join(t.TempDir(), "resume.out")
+		call, err := f.Start(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err, events := finish(t, f, spec, call)
+		return err, lastUsage(t, events)
+	}
+	own := agenttest.Spent(len(spec.Prompt), len(no))
+	if err, usage := resume(agenttest.ReturnsThenDies(no)); err == nil || usage.Models[""] != first.Plus(own) {
+		t.Errorf("a call that dies after it returns exited with %v and reported %+v, want an error and %+v", err, usage.Models, first.Plus(own))
+	}
+	if _, usage := resume(agenttest.Returns(no)); usage.Models[""] != first.Plus(own) {
+		t.Errorf("the call after one that died reported %+v, want the first call's and its own, %+v", usage.Models, first.Plus(own))
+	}
+	if err, usage := resume(agenttest.ReturnsWithNoUsage(no)); err != nil || usage.Models[""] != (agent.Spend{}) {
+		t.Errorf("a call with no usage exited with %v and reported %+v, want no error and \"\" at zero", err, usage.Models)
+	}
+	if _, usage := resume(agenttest.Returns(no)); usage.Models[""] != first.Plus(own).Plus(own).Plus(own) {
+		t.Errorf("the call after one with no usage reported %+v, want what each call but the one that died spent", usage.Models)
+	}
+}
+
 // lastUsage is the usage of the last turn's end among events.
 func lastUsage(t *testing.T, events []agent.Event) agent.Usage {
 	t.Helper()
