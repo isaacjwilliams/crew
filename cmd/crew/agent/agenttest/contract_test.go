@@ -258,7 +258,7 @@ func implementation(t *testing.T, newAgent func(roles string) agent.Agent) agent
 		Instruct: func(role agent.Role, instructions string) error {
 			return os.WriteFile(filepath.Join(roles, string(role)), []byte(instructions), 0o644)
 		},
-		Model: agent.Model{Name: "otter-1", InUsage: "otter-1"},
+		Model: agent.Model{Name: "otter-1", UsagePrefix: "otter-1"},
 	}
 }
 

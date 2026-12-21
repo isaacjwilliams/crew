@@ -56,10 +56,10 @@ type Implementation struct {
 }
 
 // A Model is a model by two names: Name, which a call asks for it by as
-// Spec.Model, and InUsage, which a call's usage keeps its spend under. They
-// may differ: an agent may run "haiku" and report its spend under the model's
-// full name.
-type Model struct{ Name, InUsage string }
+// Spec.Model, and UsagePrefix, which starts the name a call's usage keeps its
+// spend under. They may differ: an agent may run "haiku" and report its spend
+// under the full name of whichever Haiku that is now.
+type Model struct{ Name, UsagePrefix string }
 
 // UnknownModel is a model no agent has. A21's call asks for it.
 const UnknownModel = "crew-no-such-model"
@@ -674,9 +674,15 @@ func checkModel(ctx context.Context, impl Implementation, dir string) error {
 	if err := wantAnswer(ret, "ok"); err != nil {
 		return err
 	}
-	if ret.Usage.Models[impl.Model.InUsage].Output < 1 {
-		return fmt.Errorf("a call that asked for the model %s spent nothing under %s, its name in usage, but spent under %q",
-			impl.Model.Name, impl.Model.InUsage, slices.Sorted(maps.Keys(ret.Usage.Models)))
+	output := 0
+	for name, spend := range ret.Usage.Models {
+		if strings.HasPrefix(name, impl.Model.UsagePrefix) {
+			output += spend.Output
+		}
+	}
+	if output < 1 {
+		return fmt.Errorf("a call that asked for the model %s spent nothing under a name that starts with %s, but spent under %q",
+			impl.Model.Name, impl.Model.UsagePrefix, slices.Sorted(maps.Keys(ret.Usage.Models)))
 	}
 	return r.finish(ctx)
 }
