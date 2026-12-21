@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -38,9 +39,14 @@ import (
 // A call's usage is kept under the model its Spec names, whatever that is, and
 // a subagent's under its own when an Outcome gives it one. A session's totals
 // count its earlier calls only once they exited of their own accord, as
-// agent.Usage has it. Fake ignores a Spec's Role, Effort, Dirs and
-// BackgroundWait.
+// agent.Usage has it. Fake ignores a Spec's Effort, Dirs and BackgroundWait,
+// and its Role but for the instructions Roles holds.
 type Fake struct {
+	// Roles is a directory that holds the instructions crew gives each role,
+	// in a file named after the role: steps, which a call of the role takes
+	// before its prompt's. "" is none, as is a role with no file.
+	Roles string
+
 	mu       sync.Mutex // guards sessions, what's in them, and next
 	sessions map[string]*session
 	next     []Outcome
@@ -130,10 +136,39 @@ func (f *Fake) Cold(idle time.Duration, contextTokens int) bool {
 	return idle > time.Hour && contextTokens >= 100_000
 }
 
-func (f *Fake) Fingerprint(role agent.Role) string { return string(role) }
+// Fingerprint is role's name, and the instructions crew gives it.
+func (f *Fake) Fingerprint(role agent.Role) string {
+	instructions, err := f.instructions(role)
+	if err != nil {
+		// Fingerprint returns no error, so the fingerprint says what went wrong.
+		return fmt.Sprintf("%s, whose instructions can't be read: %v", role, err)
+	}
+	if instructions == "" {
+		return string(role)
+	}
+	return string(role) + ":\n" + instructions
+}
+
+// instructions are the instructions crew gives role, as Roles holds them.
+func (f *Fake) instructions(role agent.Role) (string, error) {
+	if f.Roles == "" || role == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(filepath.Join(f.Roles, string(role)))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	return string(b), err
+}
 
 func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
-	if _, err := parse(spec.Prompt); err != nil {
+	instructions, err := f.instructions(spec.Role)
+	if err != nil {
+		return nil, err
+	}
+	// The instructions' steps come first, each on a line of its own.
+	steps, err := parse(instructions + "\n" + spec.Prompt)
+	if err != nil {
 		return nil, err
 	}
 	f.mu.Lock()
@@ -152,13 +187,11 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	if !ok {
 		s = &session{Saved: map[string]agent.Spend{}}
 	}
-	start := callStart{Spec: spec, Session: *s}
-	var first *Outcome
-	if len(f.next) > 0 {
-		first = &f.next[0]
-		start.First = sendSteps(first.steps)
+	scripted := len(f.next) > 0
+	if scripted {
+		steps = f.next[0].steps
 	}
-	p, err := startProcess(start, func(news session) {
+	p, err := startProcess(callStart{Spec: spec, Session: *s, Steps: sendSteps(steps)}, func(news session) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		*s = news
@@ -167,12 +200,12 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 		return nil, err
 	}
 	f.sessions[spec.Session] = s
-	if first != nil {
+	if scripted {
 		f.next = f.next[1:]
-		for _, s := range first.steps {
-			if s.done != nil {
-				go p.subagentDone(s.done)
-			}
+	}
+	for _, step := range steps {
+		if step.done != nil {
+			go p.subagentDone(step.done)
 		}
 	}
 	return p, nil

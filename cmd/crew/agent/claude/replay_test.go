@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -243,8 +244,8 @@ func idOf(line []byte) []byte {
 }
 
 // differs says how what crew sent call n differs from what it sent the
-// recorded one: a command line and messages block each, for each that
-// differs, and "" when neither does. It sets aside only what differs on every
+// recorded one: a command line, messages and profiles block each, for each
+// that differs, and "" when none does. It sets aside only what differs on every
 // run: the session ID, the scratch directory and the stdin lines' ids. (The
 // group name never reaches claude's command line.)
 func differs(n int, recorded, now sent) string {
@@ -260,12 +261,26 @@ func differs(n int, recorded, now sent) string {
 		lines := strings.SplitAfter(ids.ReplaceAllString(string(r.stdin), `"$1":"<id>"`), "\n")
 		return slices.DeleteFunc(lines, func(l string) bool { return l == "" })
 	}
+	profiles := func(r sent) []string {
+		var lines []string
+		for _, name := range slices.Sorted(maps.Keys(r.Profiles)) {
+			for _, l := range strings.SplitAfter(r.Profiles[name], "\n") {
+				if l != "" {
+					lines = append(lines, name+": "+l)
+				}
+			}
+		}
+		return lines
+	}
 	var blocks []string
 	if d := listDiffers(args(recorded), args(now), "dropped"); d != "" {
 		blocks = append(blocks, fmt.Sprintf("crew's command line for call %d differs from the recording%s", n, d))
 	}
 	if d := listDiffers(messages(recorded), messages(now), "not sent"); d != "" {
 		blocks = append(blocks, fmt.Sprintf("crew's messages to claude in call %d differ from the recording%s", n, d))
+	}
+	if d := listDiffers(profiles(recorded), profiles(now), "gone"); d != "" {
+		blocks = append(blocks, fmt.Sprintf("the agent profiles call %d found differ from the recording%s", n, d))
 	}
 	return strings.Join(blocks, "\n")
 }
@@ -475,6 +490,7 @@ func TestDiffersShowsEachDifferenceAndNothingElse(t *testing.T) {
 	}
 	id := `,"uuid":"c3b0a0ad-9d4c-4b4e-8f6c-0d1a3f2b1e11"`
 	base := sentWith([]string{"-p", "--model", "haiku", "--session-id", "0000-session", "--json-schema", schema, "--setting-sources", "project"}, line("p", ""), line("more", id))
+	base.Profiles = map[string]string{"implementer.md": "---\nname: implementer\n---\n\nRemember PELICAN.\n"}
 	with := func(change func(*sent)) sent {
 		now := base
 		now.Args = slices.Clone(base.Args)
@@ -505,6 +521,15 @@ func TestDiffersShowsEachDifferenceAndNothingElse(t *testing.T) {
 				`         now: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"q\"}}\n"`},
 		{"a message never sent", with(func(s *sent) { s.stdin = []byte(line("p", "")) }),
 			"crew's messages to claude in call 2 differ from the recording\n  not sent: " + strconv.Quote(line("more", `,"uuid":"<id>"`))},
+		{"a changed profile", with(func(s *sent) {
+			s.Profiles = map[string]string{"implementer.md": "---\nname: implementer\n---\n\nRemember OTTER.\n"}
+		}),
+			"the agent profiles call 2 found differ from the recording\n  changed:\n" +
+				`    recorded: "implementer.md: Remember PELICAN.\n"` + "\n" +
+				`         now: "implementer.md: Remember OTTER.\n"`},
+		{"a profile not found", with(func(s *sent) { s.Profiles = nil }),
+			"the agent profiles call 2 found differ from the recording\n  gone: " +
+				`"implementer.md: ---\n" "implementer.md: name: implementer\n" "implementer.md: ---\n" "implementer.md: \n" "implementer.md: Remember PELICAN.\n"`},
 	} {
 		if got := differs(2, base, tc.now); got != tc.want {
 			t.Errorf("%s:\ngot:\n%s\nwant:\n%s", tc.name, got, tc.want)

@@ -73,11 +73,11 @@ func Again(env, value string) (*exec.Cmd, error) {
 type callStart struct {
 	Spec    agent.Spec `json:"spec"`
 	Session session    `json:"session"`           // the session as the call finds it
-	First   []sentStep `json:"first,omitempty"`   // the Outcome's steps, which take the place of the prompt's
+	Steps   []sentStep `json:"steps,omitempty"`   // its first turn's: the role's instructions' and the prompt's, or an Outcome's
 	Refusal *refusal   `json:"refusal,omitempty"` // why the call runs nothing, when it runs nothing
 }
 
-// sentStep is an Outcome's step, as its call's process gets it. A step can't
+// sentStep is a step of a call's first turn, as its process gets it. A step can't
 // cross as it is: its err is an error, and its done a channel the test closes.
 type sentStep struct {
 	Kind    kind     `json:"kind"`
@@ -89,7 +89,7 @@ type sentStep struct {
 	Dies    bool     `json:"dies,omitempty"`
 }
 
-// sendSteps is an Outcome's steps, as they cross to its call's process.
+// sendSteps is a call's first steps, as they cross to its process.
 func sendSteps(steps []step) []sentStep {
 	sent := make([]sentStep, len(steps))
 	for i, s := range steps {
@@ -277,12 +277,9 @@ func serveCall() int {
 		}
 		c.refuse(why, err)
 	} else {
-		steps, _ := parse(start.Spec.Prompt) // Start read them already
-		if start.First != nil {
-			steps = make([]step, len(start.First))
-			for i, s := range start.First {
-				steps[i] = s.step(c.subagentDone)
-			}
+		steps := make([]step, len(start.Steps))
+		for i, s := range start.Steps {
+			steps[i] = s.step(c.subagentDone)
 		}
 		go c.listen(orders)
 		c.run(steps, len(start.Spec.Prompt))

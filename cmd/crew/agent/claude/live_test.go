@@ -30,7 +30,9 @@ func TestClaudeKeepsTheLiveContract(t *testing.T) {
 			cc := contractCaseFor(t, o)
 			ctx, cancel := context.WithTimeout(context.Background(), checkLiveLimit)
 			defer cancel()
-			if err := cc.check.Run(ctx, func() agent.Agent { return liveAgent{cc.agent(startClaude)} }, t.TempDir()); err != nil {
+			dir := t.TempDir()
+			impl := wrapped(cc.implementation(startClaude, dir), func(a agent.Agent) agent.Agent { return liveAgent{a.(*claude.Agent)} })
+			if err := cc.check.Run(ctx, impl, dir); err != nil {
 				t.Error(err)
 			}
 		})
@@ -56,12 +58,12 @@ func TestMain(m *testing.M) {
 }
 
 // serveLiveStarter is a liveAgent's process to start a call: it starts claude
-// with startClaude, with the flags the live checks' calls have. It returns the
-// process's exit status.
+// with startClaude, on Haiku, with the flags the live checks' calls have. It
+// returns the process's exit status.
 func serveLiveStarter() int {
 	flags, err := liveFlags()
 	if err == nil {
-		err = agent.ServeStarter(contractCase{flags: flags}.agent(startClaude))
+		err = agent.ServeStarter(claude.New(claude.Config{Run: withFlags(startClaude, flags), Light: "haiku"}))
 	}
 	if err != nil {
 		fmt.Fprint(os.Stderr, err)
