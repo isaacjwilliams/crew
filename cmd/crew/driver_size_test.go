@@ -122,16 +122,16 @@ var sizeMoves = map[string]struct {
 	limit     string
 	lines     int
 	questions func(t *testing.T, task Task)
-	move      string
+	move, to  string
 }{
-	"within the limit":  {lines: 3, move: "Under"},
-	"at the limit":      {lines: 4, move: "Under"},
-	"past the limit":    {lines: 5, move: "Over"},
-	"MAX_PR_LINES of 0": {limit: "0", lines: 5, move: "Skipped"},
+	"within the limit":  {lines: 3, move: "Under", to: "observing"},
+	"at the limit":      {lines: 4, move: "Under", to: "observing"},
+	"past the limit":    {lines: 5, move: "Over", to: "proposing-split"},
+	"MAX_PR_LINES of 0": {limit: "0", lines: 5, move: "Skipped", to: "observing"},
 	"past the limit, with a split question answered": {
 		lines:     5,
 		questions: func(t *testing.T, task Task) { questionOn(t, task, QuestionSplit, "Review it anyway.") },
-		move:      "Under",
+		move:      "Under", to: "observing",
 	},
 	"past the limit, with the split question open and another answered": {
 		lines: 5,
@@ -139,7 +139,7 @@ var sizeMoves = map[string]struct {
 			questionOn(t, task, QuestionWorker, "Yes.")
 			questionOn(t, task, QuestionSplit, "")
 		},
-		move: "Over",
+		move: "Over", to: "proposing-split",
 	},
 }
 
@@ -154,8 +154,8 @@ func TestCheckSizeMoves(t *testing.T) {
 				c.questions(t, task)
 			}
 			next, err := driver{Crew: f.Crew, task: task}.checkSize(worker.CheckingSize{})
-			if err != nil || next.name != c.move {
-				t.Errorf("the size check moves %s (%v), want %s", next.name, err, c.move)
+			if err != nil || next.name != c.move || next.to.Name() != c.to {
+				t.Errorf("the size check moves %+v (%v), want %s to %s", next, err, c.move, c.to)
 			}
 		})
 	}
