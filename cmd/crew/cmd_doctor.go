@@ -58,13 +58,20 @@ func cmdDoctor(c *Crew, args []string) error {
 	if len(words) > 0 {
 		return usage(use)
 	}
-	setup := c.checkSetup()
-	if !withAgents {
-		c.remindToCheckAgents()
-		return setup
+	if withAgents {
+		return c.doctorWithAgents(c.liveChecks())
 	}
-	// Both print their lines; when both fail, doctor reports its setup's failure.
-	agents := c.checkAgents(c.liveChecks())
+	setup := c.checkSetup()
+	c.remindToCheckAgents()
+	return setup
+}
+
+// doctorWithAgents checks doctor's setup, then runs the live checks, and fails
+// when either fails. Both print their lines; when both fail, it reports the
+// setup's failure.
+func (c *Crew) doctorWithAgents(checks []liveCheck) error {
+	setup := c.checkSetup()
+	agents := c.checkAgents(checks)
 	if setup != nil {
 		return setup
 	}

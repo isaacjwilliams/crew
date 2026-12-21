@@ -193,3 +193,18 @@ func TestDoctorChecksTheServicesTurnedOn(t *testing.T) {
 		}
 	}
 }
+
+// With the flag, doctor fails when its setup does, though every live check
+// passed.
+func TestDoctorWithAgentsFailsWhenItsSetupFails(t *testing.T) {
+	f := newTestCrew(t, "git")
+	printed := watchTerminal(t)
+	err := f.doctorWithAgents([]liveCheck{passingCheck})
+	out := printed()
+	if !strings.Contains(out, "Some required checks failed.\n") || !strings.HasSuffix(out, "Claude Code's checks passed.\n") {
+		t.Fatalf("doctor printed:\n%s\nwant its setup to fail and the live checks to pass", out)
+	}
+	if exitCode(err) != 1 {
+		t.Errorf("it exited %d (%v), want 1", exitCode(err), err)
+	}
+}
