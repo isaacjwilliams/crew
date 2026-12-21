@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -77,8 +76,7 @@ func (d driver) current() (Record, worker.Step, error) {
 		return Record{}, nil, fail("%s is in no step", d.task.ID())
 	}
 	last, called := newest(records, func(r Record) bool { return r.Called() != nil })
-	endsLast := func(r Record) bool { e := r.CallEnded(); return e != nil && e.Call == last.ID }
-	if called && !slices.ContainsFunc(records, endsLast) {
+	if _, ended := endOf(records, last.ID); called && !ended {
 		return Record{}, nil, fail("%s's call %s has no end on record, and crew can't pick one up yet", d.task.ID(), last.ID)
 	}
 	step, err := at.Stepped().Load()

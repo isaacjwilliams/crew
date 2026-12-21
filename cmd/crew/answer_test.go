@@ -270,6 +270,24 @@ func TestLastReturnWaitsForBackgroundWork(t *testing.T) {
 	}
 }
 
+// A turn whose totals are all zero says nothing of what the call spent, so the
+// call keeps the totals of the turn before it.
+func TestLastReturnKeepsTheTotalsBeforeATurnWithNone(t *testing.T) {
+	spent := agent.Usage{Models: map[string]agent.Spend{"opus": {Input: 40, Output: 7, Dollars: 0.5}}, Context: 47}
+	none := agent.Usage{Models: map[string]agent.Spend{"opus": {}}}
+	working, idle := agent.Background{Running: []string{"run the suite"}}, agent.Background{}
+	first := agent.TurnEnded{Return: agent.Return{Turns: 1, Usage: spent}}
+	second := agent.TurnEnded{Return: agent.Return{Turns: 2, Usage: none}}
+	synctest.Test(t, func(t *testing.T) {
+		a := &scripted{reads: [][]agent.Event{{working, first}, {idle}, {second}}, closed: make(chan struct{})}
+		last, _, _ := lastReturn(a, a, agent.Spec{}, nil)
+		want := agent.Return{Turns: 2, Usage: spent}
+		if !reflect.DeepEqual(last, &want) {
+			t.Errorf("the call returned %+v, want %+v", last, want)
+		}
+	})
+}
+
 // A call still running when its context is done is killed then, not at its
 // limit: quitting the live view waits for its summaries to end.
 func TestAnswerKillsItsCallOnceItsContextIsDone(t *testing.T) {
