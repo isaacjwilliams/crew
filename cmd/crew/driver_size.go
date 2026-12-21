@@ -17,10 +17,12 @@ func (d driver) checkSize(s worker.CheckingSize) (stepMove, error) {
 	if err != nil {
 		return stepMove{}, err
 	}
-	setting := p.Settings["MAX_PR_LINES"]
-	limit, err := strconv.Atoi(setting)
-	if err != nil || limit < 0 {
-		return stepMove{}, fail("%s stays at %s: MAX_PR_LINES is %q, which isn't a number of lines", d.task.ID(), s.Name(), setting)
+	limit, err := intSetting(p.Settings, "MAX_PR_LINES")
+	if err != nil {
+		return stepMove{}, fail("%s stays at %s: %v", d.task.ID(), s.Name(), err)
+	}
+	if limit < 0 {
+		return stepMove{}, fail("%s stays at %s: MAX_PR_LINES can't be below 0, not %d", d.task.ID(), s.Name(), limit)
 	}
 	if limit == 0 {
 		return stepMove{"Skipped", s.Skipped()}, nil
