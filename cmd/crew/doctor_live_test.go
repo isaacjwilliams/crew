@@ -152,6 +152,28 @@ func TestDoctorPrintsALineForEachLiveCheck(t *testing.T) {
 	}
 }
 
+// doctor starts every live check at once: one that can't finish until the
+// check after it has started passes.
+func TestLiveChecksRunAtOnce(t *testing.T) {
+	newTestCrew(t, "git")
+	started := make(chan struct{})
+	waits := liveCheck{"waits for the next", func(ctx context.Context, _ string) error {
+		select {
+		case <-started:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	starts := liveCheck{"starts", func(context.Context, string) error { close(started); return nil }}
+
+	printed := watchTerminal(t)
+	(&doctor{}).runLive([]liveCheck{waits, starts}, 5*time.Second)
+	if out, want := printed(), "  ok   waits for the next\n  ok   starts\n"; out != want {
+		t.Errorf("doctor printed:\n%s\nwant:\n%s", out, want)
+	}
+}
+
 // A check that fails and one whose call hangs, started as doctor starts its
 // calls, leave the others to finish. The one that hangs fails at the checks'
 // time limit, and nothing is left of any: no process, no scratch directory.
