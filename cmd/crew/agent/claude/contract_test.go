@@ -95,7 +95,7 @@ func checkFlags() ([]string, error) {
 // They're apart from checkFlags because a recording holds the flags it was
 // made with.
 func liveFlags() ([]string, error) {
-	return isolated("", "Bash(./hold *)", "Bash(touch held)", "Bash(./leave *)", "Bash(./await *)")
+	return isolated("", "Bash(./hold *)", "Bash(echo held)", "Bash(touch held)", "Bash(./leave *)", "Bash(./await *)")
 }
 
 // agent is one of the check's agents: it runs claude with run, on Haiku. The
