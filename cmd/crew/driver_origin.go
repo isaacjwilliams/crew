@@ -65,13 +65,16 @@ func (d driver) branchIsTheDrivers() bool {
 }
 
 // branchOnOrigin brings the task's branch here and origin's to the same
-// commit, after a fetch:
-//   - when origin's holds every commit the branch here has (pushed from
-//     elsewhere, say), crew fast-forwards the branch here to it;
-//   - when origin's is at a commit the branch here never held, someone else
-//     pushed it: crew pushes nothing over it, and waits;
-//   - otherwise crew pushes, with a lease on origin's branch as the fetch
-//     found it, so a push made since is never lost.
+// commit, after a fetch. When origin's is at a commit the branch here never
+// held, someone else pushed it:
+//   - when it holds every commit the branch here has, they pushed on top of
+//     it, and crew fast-forwards the branch here to it;
+//   - otherwise the branches have diverged: crew pushes nothing over it, and
+//     waits.
+//
+// Otherwise crew pushes, with a lease on origin's branch as the fetch found
+// it, so a push made since is never lost. That pushes over a commit the branch
+// here held and no longer holds, as after a rebase here or a reset.
 //
 // A git command that fails is a wait too.
 func (d driver) branchOnOrigin() error {
@@ -88,9 +91,10 @@ func (d driver) branchOnOrigin() error {
 	switch {
 	case there == here:
 		return nil
-	case there != "" && gitOK(wt, "merge-base", "--is-ancestor", here, there):
-		return fastForward(wt, branch, there)
 	case there != "" && !held(wt, branch, there):
+		if gitOK(wt, "merge-base", "--is-ancestor", here, there) {
+			return fastForward(wt, branch, there)
+		}
 		return wait{fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there)}
 	}
 	p, err := d.loadProject(d.task.Project())
