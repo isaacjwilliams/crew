@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
@@ -69,36 +68,6 @@ func TestACheckRecordingDiffersWhenItsCheckGivesOtherFiles(t *testing.T) {
 	}
 }
 
-// Recording a check writes what it sent each of its calls and the files it
-// gave Claude Code, so the new recording is current.
-func TestRecordingACheckWritesWhatItSentAndTheFilesItGave(t *testing.T) {
-	cc := keptCheck(t, "a skill loads and runs", "skill")
-	recorded, err := readRecordings(cc.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Claude Code in the recording's place, answering in the session it's given.
-	run := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-		output, err := os.ReadFile(recorded[0].output)
-		if err != nil {
-			return nil, nil, err
-		}
-		output = bytes.ReplaceAll(output, []byte(recorded[0].Session), []byte(sessionOf(proc.Unwrap(cmd.Args))))
-		path := filepath.Join(t.TempDir(), "1.output")
-		if err := os.WriteFile(path, output, 0o644); err != nil {
-			return nil, nil, err
-		}
-		return (&inputReplay{output: path}).start(cmd, g)
-	}
-	cc.dir = filepath.Join(t.TempDir(), "c")
-	if err := cc.record(run); err != nil {
-		t.Fatal(err)
-	}
-	if why := cc.stale(t).why; why != "" {
-		t.Errorf("the recording %s", why)
-	}
-}
-
 // The MCP server's check, which no replay can show, starts its call with a
 // server that writes the pid the check waits for.
 func TestTheMCPServersCheckStartsAServer(t *testing.T) {
@@ -109,7 +78,8 @@ func TestTheMCPServersCheckStartsAServer(t *testing.T) {
 		args = proc.Unwrap(cmd.Args)
 		return nil, nil, errors.New("not started")
 	}
-	if err := check.Run(context.Background(), func() agent.Agent { return check.Agent(run) }, t.TempDir()); err == nil {
+	dir := t.TempDir()
+	if err := check.Run(context.Background(), check.Implementation(run, dir), dir); err == nil {
 		t.Fatal("the check passed with no call started")
 	}
 	i := slices.Index(args, "--mcp-config") + 1

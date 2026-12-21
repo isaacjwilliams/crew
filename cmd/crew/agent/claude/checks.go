@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -15,10 +16,28 @@ type Check struct {
 	Options Options
 }
 
-// Agent is an agent for c's Run to check: Claude Code, started by run, on
-// Haiku. A check names no role for its calls, so c.Options are no role's.
-func (c Check) Agent(run Runner) *Agent {
-	return New(Config{Run: run, Roles: map[agent.Role]Options{"": c.Options}, Light: "haiku"})
+// Implementation is Claude Code's, for c's Run to check in dir: its agents
+// run claude with run, on Haiku, each call with c.Options. It gives a role
+// instructions as the role's profile, in dir's .claude/agents, where Claude
+// Code loads it from, and runs the role's calls as that profile.
+func (c Check) Implementation(run Runner, dir string) agent.Implementation {
+	profiles := filepath.Join(dir, ".claude", "agents")
+	roles := map[agent.Role]Options{"": c.Options} // every agent's, so each sees what Instruct adds
+	return agent.Implementation{
+		New: func() agent.Agent {
+			return New(Config{Run: run, Roles: roles, Profiles: profiles, Light: "haiku"})
+		},
+		Instruct: func(role agent.Role, instructions string) error {
+			o := c.Options
+			o.Profile = string(role)
+			roles[role] = o
+			if err := os.MkdirAll(profiles, 0o755); err != nil {
+				return err
+			}
+			profile := fmt.Sprintf("---\nname: %s\ndescription: The %s of crew's contract checks\n---\n\n%s\n", role, role, instructions)
+			return os.WriteFile(filepath.Join(profiles, string(role)+".md"), []byte(profile), 0o644)
+		},
+	}
 }
 
 // Checks is every Check: the agent interface's contract, then what crew relies
@@ -108,7 +127,7 @@ type files map[string]string
 
 // check is the check called name, which writes fs before it runs.
 func (fs files) check(name string, run func(ctx context.Context, a agent.Agent, dir string) error) agent.Check {
-	return agent.Check{Name: name, Run: func(ctx context.Context, newAgent func() agent.Agent, dir string) error {
+	return agent.Check{Name: name, Run: func(ctx context.Context, impl agent.Implementation, dir string) error {
 		for path, content := range fs {
 			path = filepath.Join(dir, path)
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -118,6 +137,6 @@ func (fs files) check(name string, run func(ctx context.Context, a agent.Agent, 
 				return err
 			}
 		}
-		return run(ctx, newAgent(), dir)
+		return run(ctx, impl.New(), dir)
 	}}
 }

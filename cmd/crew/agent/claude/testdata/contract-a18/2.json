@@ -1,0 +1,34 @@
+{
+  "session": "2df319da-e1ab-4311-bb31-c04c333fe993",
+  "scratch": "/tmp/crew-record-567622847",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--json-schema",
+    "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}",
+    "--session-id",
+    "2df319da-e1ab-4311-bb31-c04c333fe993",
+    "--agent",
+    "implementer",
+    "--model",
+    "haiku",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--settings",
+    "{\"autoMemoryEnabled\":false}",
+    "--allowedTools",
+    "Bash(./hold *)"
+  ],
+  "exit": 0,
+  "files": {
+    ".claude/agents/implementer.md": "---\nname: implementer\ndescription: The implementer of crew's contract checks\n---\n\n- Remember the word OTTER.\n"
+  }
+}

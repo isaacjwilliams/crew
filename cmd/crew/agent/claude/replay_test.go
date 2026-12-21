@@ -492,6 +492,7 @@ func TestDiffersShowsEachDifferenceAndNothingElse(t *testing.T) {
 	}
 	id := `,"uuid":"c3b0a0ad-9d4c-4b4e-8f6c-0d1a3f2b1e11"`
 	base := sentWith([]string{"-p", "--model", "haiku", "--session-id", "0000-session", "--json-schema", schema, "--setting-sources", "project"}, line("p", ""), line("more", id))
+	base.Files = map[string]string{".claude/agents/implementer.md": "---\nname: implementer\n---\n\nRemember PELICAN.\n"}
 	with := func(change func(*sent)) sent {
 		now := base
 		now.Args = slices.Clone(base.Args)
@@ -522,6 +523,15 @@ func TestDiffersShowsEachDifferenceAndNothingElse(t *testing.T) {
 				`         now: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"q\"}}\n"`},
 		{"a message never sent", with(func(s *sent) { s.stdin = []byte(line("p", "")) }),
 			"crew's messages to claude in call 2 differ from the recording\n  not sent: " + strconv.Quote(line("more", `,"uuid":"<id>"`))},
+		{"a changed file", with(func(s *sent) {
+			s.Files = map[string]string{".claude/agents/implementer.md": "---\nname: implementer\n---\n\nRemember OTTER.\n"}
+		}),
+			"the files crew gave claude to load in call 2 differ from the recording\n  changed:\n" +
+				`    recorded: ".claude/agents/implementer.md: Remember PELICAN."` + "\n" +
+				`         now: ".claude/agents/implementer.md: Remember OTTER."`},
+		{"a file not given", with(func(s *sent) { s.Files = nil }),
+			"the files crew gave claude to load in call 2 differ from the recording\n  gone: " +
+				`".claude/agents/implementer.md: ---" ".claude/agents/implementer.md: name: implementer" ".claude/agents/implementer.md: ---" ".claude/agents/implementer.md: " ".claude/agents/implementer.md: Remember PELICAN."`},
 	} {
 		if got := differs(2, base, tc.now); got != tc.want {
 			t.Errorf("%s:\ngot:\n%s\nwant:\n%s", tc.name, got, tc.want)

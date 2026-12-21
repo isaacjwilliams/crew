@@ -55,7 +55,7 @@ type Options struct {
 	PermissionMode string   // --permission-mode
 	Autocompact    string   // the context size a session compacts at: auto or a token count like 400k (--autocompact)
 	DenyPrompts    bool     // refuse whatever would ask for permission (--permission-prompts none)
-	Settings       string   // a settings file, or settings as JSON (--settings)
+	Settings       string   // settings as JSON (--settings), never a file, whose changes Fingerprint wouldn't see
 	AllowedTools   []string // permission rules for what a call may do without asking (--allowedTools)
 	MCPConfig      string   // MCP servers to start, as a file or as JSON (--mcp-config)
 	MaxTurns       int      // the most turns a call may take (--max-turns)

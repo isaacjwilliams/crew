@@ -737,7 +737,7 @@ func pickUpPrompt(t Task, project, wt string, newRound bool) string {
 		prompt = fmt.Sprintf("You are picking up review rounds on task %s in project %s, which already has work on its branch.\nTask file: %s\nWorktree (your working directory): %s\nStart from the rounds named below and the task file's Goal, Acceptance criteria, Out of scope and Decisions: you judge the rounds against them. crew show %s prints the file with its decisions. Don't read the whole task file or review the branch first; read the rest only as far as the rounds, or the rest of this message, need.",
 			t.ID(), project, t.Path, wt, t.Path)
 	}
-	if out, _ := git(wt, "status", "--porcelain"); out != "" {
+	if out, _ := uncommitted(wt); out != "" {
 		prompt += "\n" + uncommittedChanges
 	}
 	return prompt

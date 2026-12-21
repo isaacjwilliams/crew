@@ -80,6 +80,13 @@ func contractCaseFor(t *testing.T, o string) checkCase {
 	return checkCase{}
 }
 
+// wrapped is impl, with wrap around each agent it makes.
+func wrapped(impl agent.Implementation, wrap func(agent.Agent) agent.Agent) agent.Implementation {
+	newAgent := impl.New
+	impl.New = func() agent.Agent { return wrap(newAgent()) }
+	return impl
+}
+
 // record runs the check, with run in claude's place, and writes each call it
 // started to cc.dir. It writes nothing unless the check passes, or for an
 // unkept case, fails.
@@ -103,7 +110,7 @@ func (cc checkCase) record(run claude.Runner) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), checkRecordLimit)
 		defer cancel()
-		err := cc.check.Run(ctx, func() agent.Agent { return cc.check.Agent(capturing) }, scratch)
+		err := cc.check.Run(ctx, cc.check.Implementation(capturing, scratch), scratch)
 		switch {
 		case err != nil && cc.unkept == nil:
 			return nil, fmt.Errorf("the check failed: %w", err)
@@ -172,7 +179,9 @@ func (cc checkCase) replay(t *testing.T, recorded []recording) *checkReplay {
 	rp.changed = sync.NewCond(&rp.mu)
 	ctx, cancel := context.WithTimeout(context.Background(), cc.limit)
 	defer cancel()
-	rp.err = cc.check.Run(ctx, func() agent.Agent { return checkReplayAgent{cc.check.Agent(rp.run), rp} }, t.TempDir())
+	dir := t.TempDir()
+	impl := wrapped(cc.check.Implementation(rp.run, dir), func(a agent.Agent) agent.Agent { return checkReplayAgent{a, rp} })
+	rp.err = cc.check.Run(ctx, impl, dir)
 	return rp
 }
 
@@ -400,7 +409,7 @@ func (in checkReplayStdin) Close() error {
 // checkReplayAgent is the agent of a checkReplay's check: Claude Code's, which
 // tells the replay of each read.
 type checkReplayAgent struct {
-	*claude.Agent
+	agent.Agent
 	rp *checkReplay
 }
 
@@ -428,6 +437,26 @@ func TestRecordingAFailingCheckWritesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(cc.dir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("%s was written: %v", cc.dir, err)
+	}
+}
+
+// Recording a check writes what it sent each of its calls and the files each
+// found to load as it started: A18's second call's profile, written after the
+// first call started, included. So the new recording is current.
+func TestRecordingACheckWritesWhatItSentAndTheFilesEachCallFound(t *testing.T) {
+	cc := contractCaseFor(t, "A18")
+	recorded := cc.dir
+	cc.dir = filepath.Join(t.TempDir(), "c")
+	calls := 0
+	play := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+		calls++
+		return (&inputReplay{output: fmt.Sprintf("%s/%d.output", recorded, calls)}).start(cmd, g)
+	}
+	if err := cc.record(play); err != nil {
+		t.Fatal(err)
+	}
+	if why := cc.stale(t).why; why != "" {
+		t.Errorf("the recording %s", why)
 	}
 }
 
@@ -557,8 +586,8 @@ func TestAContractCheckShortOfAMessageSaysWhichMessageWasNotSent(t *testing.T) {
 	cc := contractCaseFor(t, "A5")
 	cc.limit = time.Second
 	run := cc.check.Run
-	cc.check.Run = func(ctx context.Context, newAgent func() agent.Agent, dir string) error {
-		return run(ctx, func() agent.Agent { return silent{newAgent()} }, dir)
+	cc.check.Run = func(ctx context.Context, impl agent.Implementation, dir string) error {
+		return run(ctx, wrapped(impl, func(a agent.Agent) agent.Agent { return silent{a} }), dir)
 	}
 	const starts = "crew's messages to claude in call 1 differ from the recording\n  not sent: \"{"
 	const waited = "\nThe check failed: waited in vain for the message "
