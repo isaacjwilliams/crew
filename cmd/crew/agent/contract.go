@@ -48,7 +48,7 @@ var Contract = []Check{
 	check("A3", "a resumed call carries on its session", checkResume),
 	check("A4", "a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
 	check("A5", "a message sent into a running call is taken in", checkTaken),
-	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt),
+	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt, "echo"),
 	check("A7", "a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
 	check("A8", "a call exits only once its background work is done", checkBackground, "touch"),
 	check("A9", "ending a call's group leaves nothing it started running", checkGroup, "./leave"),
