@@ -31,8 +31,8 @@ import (
 // contract/agent/README.md. Claude Code's implementation passes every other
 // check in go test (TestClaudeKeepsTheContract). Each of these waits on a file
 // or a process that the agent's own command makes, and a replay runs no
-// command. They're left to a live run by crew doctor, still to be built, so no
-// test shows yet that Claude Code passes them.
+// command. They're left to crew doctor --with-agents, which runs every check
+// live, so no test shows that Claude Code passes them.
 var liveOnly = []string{"A6", "A8", "A9", "A16"}
 
 // replayedChecks are the checks a replay can show, by their obligations.

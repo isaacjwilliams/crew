@@ -87,9 +87,12 @@ Apple's git is older than the 2.40 crew needs, so Homebrew's has to come first o
 sw_vers -productVersion
 command -v curl git
 ~/crew/bin/crew doctor
+~/crew/bin/crew doctor --with-agents
 ```
 
 **Pass:** the version is 13 or later, `curl` is `/usr/bin/curl`, and `crew doctor` ends `Required checks passed.` Among its lines, git passes the 2.40 check, and under `Enabled services` both `crew-tick` and `crew-gardener` find every tool.
+
+`crew doctor --with-agents` ends `Claude Code's checks passed.`, with every line under `Claude Code, in calls on Haiku` ok. If "ending a call's group leaves nothing it started running" or "ending the group ends an MCP server the call started" fails, crew can't find a call's processes on a Mac: see [Finding a call's processes](#finding-a-calls-processes-l11-and-l16).
 
 ### A tick reaches GitHub and the Keychain
 
