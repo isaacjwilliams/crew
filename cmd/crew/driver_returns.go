@@ -20,11 +20,16 @@ type stepMove struct {
 }
 
 // returned is what crew takes from a call's return: the question it asks or,
-// with none, the move its result leads to.
+// with none, the move its result leads to, and the work its step does with the
+// result before that move.
 type returned struct {
 	question string
 	next     stepMove
 	commits  []worker.Commit // every commit its result names
+	// work is the step's own work with the result, nil when it has none. It
+	// may need origin or GitHub, and fails with a wait when it can't reach
+	// them: the move is then made later, from the result on record.
+	work func(driver) error
 }
 
 // A reading decodes a step's return, or says why it isn't one.
@@ -35,8 +40,9 @@ type reading func(json.RawMessage) (returned, error)
 // records its result becomes and its prompt. The ones here are enough to run a
 // task through several moves, to a question. ProposingSplit's own checks of its
 // pieces are still to come, but its pieces name commits, which the checks every
-// return has to pass (check) read.
-func readingOf(step worker.Step) reading {
+// return has to pass (check) read. Tests swap it, to run steps whose readings
+// are still to come.
+var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.ProposingSplit:
 		return readAs(func(r worker.SplitPlan) stepMove { return stepMove{"Proposed", s.Proposed(r)} })

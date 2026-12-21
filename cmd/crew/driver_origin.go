@@ -128,6 +128,23 @@ func (d driver) evidenceOnOrigin() error {
 	return nil
 }
 
+// gh runs gh in the project's clone, for a step's work that needs GitHub, and
+// returns what it printed. A gh that fails is a wait, with what gh said.
+func (d driver) gh(args ...string) (string, error) {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return "", err
+	}
+	var said bytes.Buffer
+	cmd := p.gh(args...)
+	cmd.Stderr = &said
+	out, err := p.tools.output(cmd, ghLimitOf(args))
+	if err != nil {
+		return "", waitOn(said.Bytes(), err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // noteWait writes in drive.log why crew couldn't bring what to origin, and says
 // where it wrote it. err is nil when it could.
 func (d driver) noteWait(what string, err error) {
