@@ -53,7 +53,7 @@ Running `crew host up` here moves the crew to this Mac. To check [failover](#fai
 
 ### Turning the jobs on
 
-crew turns a job on with `launchctl enable`, which it assumes wins over the plist's `Disabled`, then `bootstrap`.
+crew turns a job on with `launchctl enable`, which it assumes wins over the plist's `Disabled`, then `bootstrap`. It asks whether a job is loaded with `launchctl print gui/<uid>/<job>`, run in a session of its own, as `crew doctor` and `crew install` ask too, and assumes that answers as it does from your shell.
 
 ```sh
 ~/crew/bin/crew host up    # add --take if another machine runs the crew
@@ -90,7 +90,7 @@ command -v curl git
 ~/crew/bin/crew doctor --with-agents
 ```
 
-**Pass:** the version is 13 or later, `curl` is `/usr/bin/curl`, and `crew doctor` prints `Required checks passed.` Among its lines, git passes the 2.40 check, and under `Enabled services` both `crew-tick` and `crew-gardener` find every tool.
+**Pass:** the version is 13 or later, `curl` is `/usr/bin/curl`, and `crew doctor` prints `Required checks passed.` Among its lines, git passes the 2.40 check, and under `Enabled services` both `crew-tick` and `crew-gardener` find every tool. Both have to be listed there: a job missing from that list is one crew asked launchd about and was told isn't loaded.
 
 `crew doctor --with-agents` ends `Claude Code's checks passed.`, with every line under `Claude Code, in calls on Haiku` ok. If "ending a call's group leaves nothing it started running" or "ending the group ends an MCP server the call started" fails, crew can't find a call's processes on a Mac: see [Finding a call's processes](#finding-a-calls-processes-l11-and-l16).
 
