@@ -5,6 +5,8 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -271,7 +273,7 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		if called.Step != at.ID {
 			t.Errorf("the call is on record for step %s, want %s, the task's newest", called.Step, at.ID)
 		}
-		want := agent.Spec{Role: called.Role, Session: called.Session, Prompt: testPrompt(at.Stepped().Step), Model: called.Model, Effort: called.Effort,
+		want := agent.Spec{Role: called.Role, Session: called.Session, Resume: !called.Fresh, Prompt: testPrompt(at.Stepped().Step), Model: called.Model, Effort: called.Effort,
 			Schema: spec.Schema, Dirs: []string{f.Home}, Output: f.path("runs", "p", testTask, r.ID+".jsonl"),
 			Group: proc.Group{Name: "crew-call-" + testTask + "-" + r.ID, Dir: task.Worktree()}}
 		if !reflect.DeepEqual(spec, want) {
@@ -292,6 +294,209 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 	if !slices.Equal(calls, want) {
 		t.Errorf("the calls on record are %+v, want %+v", calls, want)
 	}
+}
+
+// A worker call resumes the worker session while that session's own last call
+// leaves it warm and unchanged, and every other call starts a fresh session.
+// The fake agent's Cold is Claude Code's rule: idle over an hour with a context
+// of 100,000 tokens or more.
+func TestDriverChoosesEachCallsSession(t *testing.T) {
+	const worked, large, small = "the-worker-session", 150_000, 2_000
+	type past struct {
+		call    Called
+		ago     time.Duration // how long ago it ended
+		context int           // the context its usage gave, or 0 for no usage
+		outcome CallOutcome
+	}
+	ours := Called{Role: agent.Implementer, Session: worked, Fresh: true, Worker: true, Model: "opus", Effort: "high",
+		Fingerprint: string(agent.Implementer), Host: "here"}
+	byWorker := func(ago time.Duration, context int, change ...func(*Called)) past {
+		p := past{ours, ago, context, callReturned}
+		for _, c := range change {
+			c(&p.call)
+		}
+		return p
+	}
+	// side is a side call that ended a minute ago, with a large context.
+	side := func(role agent.Role, change ...func(*Called)) past {
+		p := past{Called{Role: role, Session: agent.NewUUID(), Fresh: true, Model: "opus", Effort: "high",
+			Fingerprint: string(role), Host: "here"}, time.Minute, large, callReturned}
+		for _, c := range change {
+			c(&p.call)
+		}
+		return p
+	}
+	// securityReview is a side call in the worker's own role, as
+	// SecurityReviewing's is, so only Called.Worker tells it apart.
+	securityReview := func(change ...func(*Called)) past { return side(agent.Implementer, change...) }
+	elsewhere := func(c *Called) { c.Host = "elsewhere" }
+	lowEffort := func(c *Called) { c.Effort = "low" }
+	for name, c := range map[string]struct {
+		past    []past
+		step    worker.Step
+		resumes bool
+	}{
+		"the task's first call":                   {nil, worker.AddressingObserver{}, false},
+		"a warm worker session":                   {[]past{byWorker(5*time.Minute, large)}, worker.AddressingObserver{}, true},
+		"a cold one":                              {[]past{byWorker(3*time.Hour, large)}, worker.AddressingObserver{}, false},
+		"one idle for hours with a small context": {[]past{byWorker(3*time.Hour, small)}, worker.AddressingObserver{}, true},
+		"one whose last call ran on another host": {[]past{byWorker(5*time.Minute, large, elsewhere)}, worker.AddressingObserver{}, false},
+		"one whose model changed":                 {[]past{byWorker(5*time.Minute, large, func(c *Called) { c.Model = "sonnet" })}, worker.AddressingObserver{}, false},
+		"one whose effort changed":                {[]past{byWorker(5*time.Minute, large, lowEffort)}, worker.AddressingObserver{}, false},
+		"one whose fingerprint changed":           {[]past{byWorker(5*time.Minute, large, func(c *Called) { c.Fingerprint = "an older implementer" })}, worker.AddressingObserver{}, false},
+		"one the agent couldn't resume":           {[]past{{ours, 5 * time.Minute, large, callCannotResume}}, worker.AddressingObserver{}, false},
+		"one cold by its own last call, though a security review ended a minute ago": {[]past{byWorker(3*time.Hour, large), securityReview()}, worker.AddressingObserver{}, false},
+		"one warm by its own last call, after a side call":                           {[]past{byWorker(5*time.Minute, large), side(agent.Observer, elsewhere)}, worker.AddressingObserver{}, true},
+		"one whose last call, with no usage, ended minutes ago":                      {[]past{byWorker(3*time.Hour, large), byWorker(5*time.Minute, 0)}, worker.AddressingObserver{}, true},
+		"one whose last call, with no usage, ended hours ago":                        {[]past{byWorker(5*time.Hour, large), byWorker(2*time.Hour, 0)}, worker.AddressingObserver{}, false},
+		"one after a security review on another host":                                {[]past{byWorker(5*time.Minute, large), securityReview(elsewhere)}, worker.AddressingObserver{}, true},
+		"one after a security review with another effort":                            {[]past{byWorker(5*time.Minute, large), securityReview(lowEffort)}, worker.AddressingObserver{}, true},
+		"a side call beside a warm worker session":                                   {[]past{byWorker(5*time.Minute, large)}, worker.Observing{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Observing{}, "model: opus", "effort: high")
+			stepped := recordsAfter(t, task, 0)[0].ID
+			for _, p := range c.past {
+				called := p.call
+				called.Step = stepped
+				at := time.Now().Add(-p.ago)
+				id := add(t, task, Record{At: at, Payload: &called}).ID
+				ended := &CallEnded{Call: id, Outcome: p.outcome, Exited: true, Usage: agent.Usage{Context: p.context}}
+				if p.outcome == callReturned {
+					ended.Result = json.RawMessage(asks)
+				}
+				add(t, task, Record{At: at, Payload: ended})
+			}
+			f.enter(t, task, c.step)
+			a := watched(t)
+			hold(t, a.Fake, worked)
+			a.Then(agenttest.Returns(asks))
+
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			records := recordsAfter(t, task, 0)
+			called, _ := newest(records, func(r Record) bool { return r.Called() != nil })
+			spec := a.started[0]
+			if resumed := spec.Session == worked && spec.Resume; resumed != c.resumes || called.Called().Session != spec.Session || called.Called().Fresh == resumed {
+				t.Errorf("the call started in session %s with Resume %v, on record as %+v; want it to resume %s: %v",
+					spec.Session, spec.Resume, *called.Called(), worked, c.resumes)
+			}
+		})
+	}
+}
+
+// hold has the agent hold session, as one an earlier call started.
+func hold(t *testing.T, a *agenttest.Fake, session string) {
+	t.Helper()
+	dir := t.TempDir()
+	call, err := a.Start(agent.Spec{Session: session, Prompt: testPrompt("earlier"), Output: filepath.Join(dir, "earlier.jsonl"),
+		Group: proc.Group{Name: "crew-test-" + session, Dir: dir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call.CloseInput()
+	if err := call.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each call_ended record holds what its own call spent, per model, though the
+// agent reports its session's totals: those count an earlier call only once it
+// exited of its own accord, and totals of zero say nothing. The worker calls
+// here are refused, cut short, or ask, each in turn: each later one resumes the
+// session.
+func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
+	nothingLeftRunning(t)
+	prompt := len(testPrompt(worker.AddressingObserver{}.Name()))
+	own := func(result string) agent.Spend { return agenttest.Spent(prompt, len(result)) }
+	only := func(result string) map[string]agent.Spend { return map[string]agent.Spend{"opus": own(result)} }
+	for name, c := range map[string]struct {
+		outcomes []agenttest.Outcome
+		want     []map[string]agent.Spend // each call's, in turn
+	}{
+		"the second of three calls killed after it returned": {
+			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsThenDies(foundNone), agenttest.Returns(asks)},
+			[]map[string]agent.Spend{only(foundOne), only(foundNone), only(asks)},
+		},
+		"calls on two models, one of them used by only one call": {
+			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsAfterSubagent(agent.Light, "looked", foundNone), agenttest.Returns(asks)},
+			[]map[string]agent.Spend{only(foundOne), {"opus": own(foundNone), agent.Light: agenttest.Spent(0, len("looked"))}, only(asks)},
+		},
+		"a call whose totals came back all zero": {
+			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsWithNoUsage(foundNone), agenttest.Returns(asks)},
+			[]map[string]agent.Spend{only(foundOne), nil, {"opus": own(foundNone).Plus(own(asks))}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.AddressingObserver{}, "model: opus")
+			a := watched(t, c.outcomes...)
+			for range c.outcomes {
+				if f.driveWith(task, a) == nil { // the task waits on its question
+					break
+				}
+			}
+			if spent := spentByCall(t, task); !sameSpends(spent, c.want) {
+				t.Errorf("the calls' ends hold %+v, want %+v", spent, c.want)
+			}
+		})
+	}
+}
+
+// A fresh worker session counts none of the session it replaced: nothing of
+// that is taken off what its first call spent.
+func TestDriverTakesNothingOfAReplacedSessionOffItsSuccessor(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.AddressingObserver{}, "model: opus", "effort: high")
+	a := watched(t, agenttest.Returns(addressed), agenttest.Returns(asks), agenttest.Returns(asks))
+	if err := f.driveWith(task, a); err != nil { // to security-reviewing, a side call, and its question
+		t.Fatal(err)
+	}
+	if err := task.Set("effort", "low"); err != nil {
+		t.Fatal(err)
+	}
+	f.enter(t, task, worker.AddressingObserver{})
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if a.started[2].Resume || a.started[2].Session == a.started[0].Session {
+		t.Fatalf("the worker call after the effort changed resumed session %s, want a fresh one", a.started[2].Session)
+	}
+	prompt := func(step worker.Step) int { return len(testPrompt(step.Name())) }
+	want := []map[string]agent.Spend{
+		{"opus": agenttest.Spent(prompt(worker.AddressingObserver{}), len(addressed))},
+		{"opus": agenttest.Spent(prompt(worker.SecurityReviewing{}), len(asks))},
+		{"opus": agenttest.Spent(prompt(worker.AddressingObserver{}), len(asks))},
+	}
+	if spent := spentByCall(t, task); !sameSpends(spent, want) {
+		t.Errorf("the calls' ends hold %+v, want %+v", spent, want)
+	}
+}
+
+// spentByCall is what each of the task's call_ended records holds, in turn.
+func spentByCall(t *testing.T, task Task) []map[string]agent.Spend {
+	t.Helper()
+	var spent []map[string]agent.Spend
+	for _, r := range recordsAfter(t, task, 0) {
+		if e := r.CallEnded(); e != nil {
+			spent = append(spent, e.Usage.Models)
+		}
+	}
+	return spent
+}
+
+// sameSpends is whether got and want hold the same models, with the same
+// tokens and dollars to within a rounding error.
+func sameSpends(got, want []map[string]agent.Spend) bool {
+	return slices.EqualFunc(got, want, func(g, w map[string]agent.Spend) bool {
+		return maps.EqualFunc(g, w, func(g, w agent.Spend) bool {
+			dollars := math.Abs(g.Dollars-w.Dollars) < 1e-12
+			g.Dollars, w.Dollars = 0, 0
+			return g == w && dollars
+		})
+	})
 }
 
 // A move is made from the last of a call's returns, and the next call waits for

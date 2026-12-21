@@ -102,8 +102,8 @@ func (read reading) end(last *agent.Return, crash error, output string) (CallEnd
 	case limited:
 		ended.Outcome, ended.Until = callUsageLimited, limit.Until
 	case last.Err != nil && !errors.Is(last.Err, agent.ErrNoResult):
-		// A fresh call never meets agent.ErrCannotResume, so it counts as the
-		// agent's error like any other.
+		// The driver doesn't yet end a call with callCannotResume:
+		// agent.ErrCannotResume counts as the agent's error like any other.
 		ended.Outcome, ended.Why = callFailed, cmp.Or(last.Err.Error(), "the agent gave no reason"+seeOutput)
 	case crash != nil:
 		ended.Outcome, ended.Why = callCutShort, "it didn't exit of its own accord after a turn ended: "+crash.Error()+seeOutput
