@@ -45,10 +45,10 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 			return nil
 		case worker.CheckingSize:
 			next, err := d.checkSize(s)
-			if err == nil {
-				err = d.ownMove(s, next)
-			}
 			if err != nil {
+				return err
+			}
+			if err := d.ownMove(s, next); err != nil {
 				return err
 			}
 			continue
