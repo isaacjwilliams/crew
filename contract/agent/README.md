@@ -23,6 +23,7 @@ Each obligation has a check that runs against any implementation, in a scratch d
 - **A15** A call's events also hold what's said about the call besides its agent's own output, each as a diagnostic: a warning beside its answer, say, or why the agent, or what starts it, couldn't run. A new session under an ID already in use is one: the agent refuses it once its call has started, and the call's events say why.
 - **A16** A call works in its group's directory: what it runs, runs there.
 - **A20** A call runs on the model it asks for, and its usage shows that model's spend.
+- **A21** A failure the agent reports comes back as a failure, in the agent's own words, and never as an answer or a turn that couldn't meet its schema. A call that asks for a model the agent doesn't have is one: the turn ends failed, or the agent refuses the call before its turn starts, with a diagnostic and an error exit. Either way its reason names the model.
 
 The code these obligations speak for is listed below.
 

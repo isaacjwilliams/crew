@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -333,6 +334,50 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 			"not its default":   breaking(runsOn("")),
 			"not its light one": breaking(runsOn(agent.Light)),
 		},
+		"a failure the agent reports comes back as a failure, in its words": {
+			"not another model": breaking(runsOn("otter-2")),
+			"the model in its reason": breaking(broken{read: failures(func(agent.Failed) agent.Event {
+				return agent.TurnEnded{Return: agent.Return{Err: agent.Failed{Why: "there's no such model"}}}
+			})}),
+			"not disguised": breaking(broken{read: failures(func(agent.Failed) agent.Event {
+				return agent.TurnEnded{Return: agent.Return{Err: agent.ErrNoResult}}
+			})}),
+			"a refusal's error exit": breaking(broken{read: refusals, call: func(c agent.Call, _ agent.Spec) agent.Call {
+				return brokenCall{Call: c, wait: func() error { c.Wait(); return nil }}
+			}}),
+			"the model in a refusal's diagnostic": breaking(broken{read: failures(func(agent.Failed) agent.Event {
+				return agent.Diagnostic{Text: "there's no such model"}
+			})}),
+		},
+	}
+}
+
+// failures reads as the fake does, then puts change's event in place of each
+// turn's end whose error is an agent.Failed.
+func failures(change func(agent.Failed) agent.Event) func(*agenttest.Fake, agent.Spec, int64) ([]agent.Event, int64, error) {
+	return eachEvent(func(e agent.Event) agent.Event {
+		var failed agent.Failed
+		if ended, ok := e.(agent.TurnEnded); ok && errors.As(ended.Return.Err, &failed) {
+			return change(failed)
+		}
+		return e
+	})
+}
+
+// refusals turns each failed turn into a refusal before the turn starts: a
+// diagnostic that says why the turn failed, and no turn. The fake's call
+// exits with an error all the same.
+var refusals = failures(func(f agent.Failed) agent.Event { return agent.Diagnostic{Text: f.Why} })
+
+// An agent may refuse a call on a model it doesn't have before its turn
+// starts, rather than end the turn failed, so long as it exits with an error.
+func TestARefusalOfAnUnknownModelIsAFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	refusing := fake(func() agent.Agent { return &broken{Fake: agenttest.New(), read: refusals} })
+	a21 := agent.Contract[slices.IndexFunc(agent.Contract, func(c agent.Check) bool { return c.Obligation == "A21" })]
+	if err := a21.Run(ctx, refusing, t.TempDir()); err != nil {
+		t.Error(err)
 	}
 }
 
