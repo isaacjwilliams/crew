@@ -63,10 +63,11 @@ func cmdDoctor(c *Crew, args []string) error {
 		c.remindToCheckAgents()
 		return setup
 	}
-	if agents := c.checkAgents(c.liveChecks()); setup == nil {
-		return agents
+	agents := c.checkAgents(c.liveChecks())
+	if setup != nil {
+		return setup
 	}
-	return setup
+	return agents
 }
 
 // checkSetup checks dependencies, versions, trust and settings, and fails when
