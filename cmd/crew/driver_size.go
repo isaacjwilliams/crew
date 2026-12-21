@@ -45,11 +45,12 @@ func (d driver) checkSize(s worker.CheckingSize) (stepMove, error) {
 }
 
 // branchSize is the lines t's branch changes: their insertions plus deletions
-// at the worktree's head, since it forked from its base as origin had it when
-// crew last fetched. So it counts commits origin's branch lacks, not the
-// base's commits after the fork, and needs no origin to count them. It reads
-// --numstat, not the --shortstat the worker reads, since git translates
-// --shortstat's words. A binary file counts no lines in either.
+// in every commit from where it forked from its base, as origin had the base
+// when crew last fetched, to the worktree's head. That's pushed and unpushed
+// commits alike, never the base's commits after the fork, and it needs no
+// origin to count them. It reads --numstat, not the --shortstat the worker
+// reads, since git translates --shortstat's words. A binary file counts no
+// lines in either.
 func branchSize(t Task) (int, error) {
 	out, err := git(t.Worktree(), "diff", "--numstat", "refs/remotes/origin/"+t.Base()+"...HEAD")
 	if err != nil {
