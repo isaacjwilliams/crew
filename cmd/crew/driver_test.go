@@ -415,6 +415,12 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 			wt.write("left.txt", "")
 			return asks, []string{dirty}
 		}},
+		"a worktree git can't read": {worker.Observing{}, func(wt gitRepo) (string, []string) {
+			if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index"), []byte("not an index"), 0o644); err != nil {
+				wt.t.Fatal(err)
+			}
+			return foundNone, []string{"crew couldn't check that the worktree is clean: exit status 128"}
+		}},
 		"a commit the branch doesn't hold, in a split's piece": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			stray := strayCommit(wt)
 			return splitNaming(wt.git("rev-parse", "HEAD"), stray), []string{offBranch(stray)}
