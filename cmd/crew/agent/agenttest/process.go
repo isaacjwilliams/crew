@@ -18,6 +18,8 @@ import (
 // runs on after the process that started it has gone (the Contract's A17).
 // That process is the program the Fake runs in, run again with callEnv set:
 // this package's init makes it the call before the program's own main runs.
+// The process a Fake's StarterCommand starts is the program run again too,
+// with starterEnv set.
 //
 // The process that started the call sends it a callStart, then an order a
 // line, as JSON. The call sends back its session each time it changes, so the
@@ -25,13 +27,41 @@ import (
 // the call's input closes, and a subagent ReturnsThenAgain started is done,
 // since nothing is left to say so.
 
-const callEnv = "AGENTTEST_CALL"
+const (
+	callEnv    = "AGENTTEST_CALL"
+	starterEnv = "AGENTTEST_STARTER"
+)
 
 func init() {
-	if os.Getenv(callEnv) != "" {
+	switch {
+	case os.Getenv(callEnv) != "":
 		os.Unsetenv(callEnv) // the call's commands are no calls
 		os.Exit(serveCall())
+	case os.Getenv(starterEnv) != "":
+		os.Unsetenv(starterEnv)
+		if err := agent.ServeStarter(New()); err != nil {
+			fmt.Fprint(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
+}
+
+// StarterCommand is a process that starts a call with a Fake of its own
+// (agent.Starter).
+func (f *Fake) StarterCommand() (*exec.Cmd, error) {
+	return again(starterEnv)
+}
+
+// again is the command that runs this program again, with env set.
+func again(env string) (*exec.Cmd, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(self)
+	cmd.Env = append(os.Environ(), env+"=1")
+	return cmd, nil
 }
 
 // callStart is what a call's process needs to start.
@@ -89,7 +119,7 @@ var errExited = errors.New("the call has exited")
 // startProcess starts the process that runs the call start describes, and
 // passes each change to its session to keep.
 func startProcess(start callStart, keep func(session)) (*callProcess, error) {
-	self, err := os.Executable()
+	cmd, err := again(callEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -97,8 +127,6 @@ func startProcess(start callStart, keep func(session)) (*callProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(self)
-	cmd.Env = append(os.Environ(), callEnv+"=1")
 	cmd.ExtraFiles = []*os.File{newsWriter} // the call's fd 3
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

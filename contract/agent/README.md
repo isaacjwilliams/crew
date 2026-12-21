@@ -22,6 +22,7 @@ Each obligation has a check that runs against any implementation, in a scratch d
 - **A14** In a call with no schema, a turn that ends of its own accord ends with no error and no result, and returns the agent's answer as text.
 - **A15** A call's events also hold what's said about the call besides its agent's own output, each as a diagnostic: a warning beside its answer, say, or why the agent, or what starts it, couldn't run. A new session under an ID already in use is one: the agent refuses it once its call has started, and the call's events say why.
 - **A16** A call works in its group's directory: what it runs, runs there.
+- **A17** A call runs on after the process that started it has gone, whether that process exits of its own accord or is ended by a TERM sent to it alone, not to its process group. Its input closes then, so its turn ends as A7 has it, as a reader that didn't start the call reads it. The implementation's help here is a command for a process of the check's own, which starts the call and then goes.
 
 The code these obligations speak for is listed below.
 
@@ -29,5 +30,6 @@ The code these obligations speak for is listed below.
 cmd/crew/agent.Agent
 cmd/crew/agent.Call
 cmd/crew/agent.Contract
+cmd/crew/agent.Starter
 cmd/crew/agent/agenttest.Fake
 ```

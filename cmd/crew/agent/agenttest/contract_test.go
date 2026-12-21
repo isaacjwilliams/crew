@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 func TestFakeKeepsTheContract(t *testing.T) {
@@ -69,6 +74,8 @@ func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
 	for _, tc := range []struct{ obligation, part, want string }{
 		{"A4", "its tool calls", "no event showed a tool call: "},
 		{"A2", "no result", `a turn whose result can't meet its schema returned the error <nil> and the result "{\"n\":4}", not ErrNoResult and no result`},
+		{"A17", asItExits, "once the process that started the call exited of its own accord: waited in vain for the turn to end: "},
+		{"A17", whenTERMed, "once the process that started the call was ended by TERM: waited in vain for the turn to end: "},
 	} {
 		t.Run(tc.obligation+": "+tc.part, func(t *testing.T) {
 			t.Parallel()
@@ -145,6 +152,66 @@ func TestAContractCheckSaysWhichWaitItGaveUpOn(t *testing.T) {
 }
 
 func newFake() agent.Agent { return agenttest.New() }
+
+func TestMain(m *testing.M) {
+	if ends := os.Getenv(brokenStarterEnv); ends != "" {
+		os.Exit(serveBrokenStarter(ends))
+	}
+	os.Exit(m.Run())
+}
+
+// A brokenStarter's process starts a call, as the Fake's does, and ends the
+// call's group as it goes: as it exits, or when it's TERMed. So the call ends
+// with the process that started it.
+type brokenStarter struct {
+	*agenttest.Fake
+	ends string // asItExits or whenTERMed
+}
+
+const (
+	asItExits  = "as it exits"
+	whenTERMed = "when TERMed"
+	// brokenStarterEnv makes this test program a brokenStarter's process, and
+	// says when it ends the call.
+	brokenStarterEnv = "AGENTTEST_BROKEN_STARTER"
+)
+
+func (b brokenStarter) StarterCommand() (*exec.Cmd, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(self)
+	cmd.Env = append(os.Environ(), brokenStarterEnv+"="+b.ends)
+	return cmd, nil
+}
+
+// serveBrokenStarter is a brokenStarter's process, whose call's group ends as
+// ends says. It returns the process's exit status.
+func serveBrokenStarter(ends string) int {
+	groups := make(chan proc.Group, 1)
+	f := &broken{Fake: agenttest.New(), start: func(spec agent.Spec) agent.Spec {
+		groups <- spec.Group
+		return spec
+	}}
+	if ends == whenTERMed {
+		terms := make(chan os.Signal, 1)
+		signal.Notify(terms, syscall.SIGTERM)
+		go func() {
+			<-terms
+			(<-groups).End(time.Second)
+			os.Exit(1)
+		}()
+	}
+	if err := agent.ServeStarter(f); err != nil {
+		fmt.Fprint(os.Stderr, err)
+		return 1
+	}
+	if ends == asItExits {
+		(<-groups).End(time.Second)
+	}
+	return 0
+}
 
 // brokenFakes makes, for each check in the Contract, by its name, fakes that
 // each break a part of the check's promise, by the part they break.
@@ -320,6 +387,10 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				spec.Group.Dir = t.TempDir()
 				return spec
 			}}),
+		},
+		"a call runs on after the process that started it has gone": {
+			asItExits:  func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: asItExits} },
+			whenTERMed: func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: whenTERMed} },
 		},
 	}
 }

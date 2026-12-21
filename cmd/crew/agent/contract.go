@@ -7,13 +7,16 @@ package agent
 // than in a test file.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -55,6 +58,7 @@ var Contract = []Check{
 	check("A14", "a call with no schema returns its answer as text, with no result and no error", checkNoSchema),
 	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
 	check("A16", "a call works in its group's directory", checkDirectory),
+	check("A17", "a call runs on after the process that started it has gone", checkOutlivesStarter),
 }
 
 // Contract: agent/A1
@@ -530,6 +534,152 @@ func checkDirectory(ctx context.Context, newAgent func() Agent, dir string) erro
 		return fmt.Errorf("the call's command didn't run in its group's directory: %w", err)
 	}
 	return nil
+}
+
+// Contract: agent/A17
+// A process of the check's own starts each call, through the agent's
+// StarterCommand, and goes while the call runs its command: the first time of
+// its own accord, the second time ended by a TERM sent to it alone. Each time,
+// the call's input closes as that process goes, so the call ends its turn as
+// A7 has it, and the check reads that turn's end from its output.
+func checkOutlivesStarter(ctx context.Context, newAgent func() Agent, dir string) error {
+	a, ok := newAgent().(Starter)
+	if !ok {
+		return errors.New("the agent has no StarterCommand, so no process of the check's own can start its call")
+	}
+	for _, way := range []struct {
+		what string
+		goes func(*starter) error
+	}{
+		{"exited of its own accord", (*starter).exit},
+		{"was ended by TERM", (*starter).term},
+	} {
+		if err := outlivesStarter(ctx, a, dir, way.goes); err != nil {
+			return fmt.Errorf("once the process that started the call %s: %w", way.what, err)
+		}
+	}
+	return nil
+}
+
+// outlivesStarter has a process of a's start a call in dir, has the process go
+// as goes says once the call is running its command, and then reads the call's
+// turn to its end.
+func outlivesStarter(ctx context.Context, a Starter, dir string, goes func(*starter) error) error {
+	spec := specIn(dir, answerSchema, foreground("./hold 2"), answers("finished"))
+	defer spec.Group.End(5 * time.Second)
+	s, err := startFrom(ctx, a, spec)
+	if err != nil {
+		return err
+	}
+	defer s.end()
+	r := &run{reader: a, spec: spec} // a didn't start the call: s did
+	if _, err := next[ToolCall](ctx, r, "a tool call"); err != nil {
+		return err
+	}
+	if err := goes(s); err != nil {
+		return err
+	}
+	if err := s.gone(ctx); err != nil {
+		return err
+	}
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if errors.Is(ret.Err, ErrInterrupted) {
+		return nil
+	}
+	return wantAnswer(ret, "finished")
+}
+
+// A starter is a process of a check's own that has started a call
+// (Starter).
+type starter struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	exited chan struct{} // closed once the process has exited
+}
+
+// startFrom starts a process of a's that starts the call spec describes, and
+// returns once the process says it has.
+func startFrom(ctx context.Context, a Starter, spec Spec) (*starter, error) {
+	cmd, err := a.StarterCommand()
+	if err != nil {
+		return nil, err
+	}
+	in, err := json.Marshal(spec)
+	if err != nil {
+		return nil, err
+	}
+	// The process's stderr is a file, so waiting for it waits for nothing the
+	// call may hold open.
+	stderr, err := os.Create(spec.Output + ".starter")
+	if err != nil {
+		return nil, err
+	}
+	defer stderr.Close()
+	said, stdout, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer said.Close()
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	stdin, err := cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	stdout.Close()
+	if err != nil {
+		return nil, err
+	}
+	s := &starter{cmd: cmd, stdin: stdin, exited: make(chan struct{})}
+	go func() {
+		cmd.Wait()
+		close(s.exited)
+	}()
+	started := make(chan error, 1)
+	go func() {
+		line, err := bufio.NewReader(said).ReadString('\n')
+		if err == nil && line != "started\n" {
+			err = fmt.Errorf("it said %q", line)
+		}
+		started <- err
+	}()
+	stdin.Write(append(in, '\n')) // a process that can't read it says so
+	select {
+	case err = <-started:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if err != nil {
+		s.end()
+		why, _ := os.ReadFile(stderr.Name())
+		return nil, fmt.Errorf("the process that was to start the call didn't say it had: %w, with stderr %q", err, why)
+	}
+	return s, nil
+}
+
+// exit closes the process's stdin, which tells it to exit.
+func (s *starter) exit() error { return s.stdin.Close() }
+
+// term sends the process a TERM, to it alone.
+func (s *starter) term() error { return s.cmd.Process.Signal(syscall.SIGTERM) }
+
+// gone waits for the process to exit, for as long as ctx lets it.
+func (s *starter) gone(ctx context.Context) error {
+	select {
+	case <-s.exited:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waited in vain for the process that started the call to exit: %w", ctx.Err())
+	}
+}
+
+// end ends the process, however the check went, and waits for it to exit.
+func (s *starter) end() {
+	s.stdin.Close()
+	s.cmd.Process.Kill()
+	<-s.exited
 }
 
 // askRemembered resumes session in a new call, which must answer with word, the
