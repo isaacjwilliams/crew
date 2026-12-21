@@ -118,23 +118,30 @@ func TestDoctorWithAgentsRunsEachOfClaudeCodesChecks(t *testing.T) {
 }
 
 // Plain doctor starts no call. It prints and exits as its setup checks do, and
-// then reminds you of the live checks unless they last all passed on the
-// version of Claude Code installed now.
-func TestPlainDoctorRemindsOfTheLiveChecksUntilTheyPassOnThisVersion(t *testing.T) {
+// then reminds you of the live checks unless they last all passed with the
+// versions of Claude Code and crew installed now.
+func TestPlainDoctorRemindsOfTheLiveChecksUntilTheyPassOnTheseVersions(t *testing.T) {
 	never := "Claude Code's checks have never all passed on this machine.\n"
+	otherClaude := "Claude Code's checks last all passed on 2.1.300, not on 2.1.333.\n"
+	otherCrew := "Claude Code's checks last all passed with crew 0.40.0, not with 0.41.0.\n"
 	run := "Run crew doctor --with-agents to check, in calls on Haiku, what crew relies on it for.\n"
 	for _, tc := range []struct {
-		name, passedOn, reminder string
+		name     string
+		passed   checkedVersions
+		reminder string
 	}{
-		{"never run", "", never + run},
-		{"passed on this version", "2.1.333", ""},
-		{"passed on another", "2.1.300", "Claude Code's checks last all passed on 2.1.300, not on 2.1.333.\n" + run},
+		{"never run", checkedVersions{}, never + run},
+		{"passed on these versions", checkedVersions{"2.1.333", "0.41.0"}, ""},
+		{"passed on another Claude Code", checkedVersions{"2.1.300", "0.41.0"}, otherClaude + run},
+		{"passed with another crew", checkedVersions{"2.1.333", "0.40.0"}, otherCrew + run},
+		{"passed on another of each", checkedVersions{"2.1.300", "0.40.0"}, otherClaude + otherCrew + run},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			f.fakes.claude.Version = "2.1.333"
-			if tc.passedOn != "" {
-				if err := rememberPassedOn(tc.passedOn); err != nil {
+			writeFile(t, f.Crew, "0.41.0\n", "VERSION")
+			if tc.passed != (checkedVersions{}) {
+				if err := rememberPassedWith(tc.passed); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -161,22 +168,24 @@ func TestPlainDoctorRemindsOfTheLiveChecksUntilTheyPassOnThisVersion(t *testing.
 
 // Only a run in which every live check passed quiets the reminder: a run with
 // a failure leaves it as it was.
-func TestTheLiveChecksRememberOnlyAVersionTheyAllPassedOn(t *testing.T) {
+func TestTheLiveChecksRememberOnlyVersionsTheyAllPassedOn(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.fakes.claude.Version = "2.1.333"
+	writeFile(t, f.Crew, "0.41.0\n", "VERSION")
 
 	printed := watchTerminal(t)
 	f.checkAgents([]liveCheck{passingCheck, failingCheck})
 	printed()
-	if _, err := os.Stat(passedOnFile()); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a run with a failure kept a version: %v", err)
+	if _, err := os.Stat(passedWithFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a run with a failure kept versions: %v", err)
 	}
 
 	printed = watchTerminal(t)
 	f.checkAgents([]liveCheck{passingCheck})
 	printed()
-	if b, err := os.ReadFile(passedOnFile()); string(b) != "2.1.333\n" {
-		t.Errorf("a run that passed kept %q (%v), want 2.1.333", b, err)
+	want := checkedVersions{claude: "2.1.333", crew: "0.41.0"}
+	if got, passed := lastPassedWith(); !passed || got != want {
+		t.Errorf("a run that passed kept %+v (%v), want %+v", got, passed, want)
 	}
 }
 

@@ -2,8 +2,8 @@ package main
 
 // crew doctor --with-agents: what crew relies on its agent for, checked on the
 // installed Claude Code with real calls on Haiku. Plain crew doctor makes no
-// call: it reminds you to run them until they've all passed on the version of
-// Claude Code installed now.
+// call: it reminds you to run them until they've all passed with the versions
+// of Claude Code and crew installed now.
 
 import (
 	"context"
@@ -49,9 +49,9 @@ func (c *Crew) liveChecks() []liveCheck {
 }
 
 // checkAgents runs checks, the live checks of the installed Claude Code, and
-// fails when any does. When none does, it remembers the version they passed on.
+// fails when any does. When none does, it remembers what they passed with.
 func (c *Crew) checkAgents(checks []liveCheck) error {
-	version, _ := c.tools.version("claude")
+	now := c.installedVersions()
 	fmt.Printf("Claude Code, in calls on Haiku (done within %s)\n", liveChecksWithin)
 	d := &doctor{ok: true}
 	d.runLive(checks, liveChecksLimit)
@@ -60,47 +60,74 @@ func (c *Crew) checkAgents(checks []liveCheck) error {
 		return exitQuietly(1)
 	}
 	fmt.Println("Claude Code's checks passed.")
-	if version != "" { // no version to remember them by
-		if err := rememberPassedOn(version); err != nil {
+	if now.claude != "" { // no version to remember them by
+		if err := rememberPassedWith(now); err != nil {
 			warn("couldn't remember that Claude Code's checks passed: %v", err)
 		}
 	}
 	return nil
 }
 
-// rememberPassedOn keeps version as the one the live checks last all passed on.
-func rememberPassedOn(version string) error {
-	path := passedOnFile()
+// checkedVersions are the versions the live checks depend on: Claude Code's,
+// which they check, and crew's, whose upgrades can add a check or change one.
+// Claude Code's is empty when it isn't installed or doesn't say.
+type checkedVersions struct{ claude, crew string }
+
+// installedVersions are the versions of Claude Code and crew installed now.
+func (c *Crew) installedVersions() checkedVersions {
+	claude, _ := c.tools.version("claude")
+	return checkedVersions{claude: claude, crew: c.crewVersion()}
+}
+
+// rememberPassedWith keeps passed as what the live checks last all passed with:
+// Claude Code's version on the first line, crew's on the second.
+func rememberPassedWith(passed checkedVersions) error {
+	path := passedWithFile()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(version+"\n"), 0o644)
+	return os.WriteFile(path, []byte(passed.claude+"\n"+passed.crew+"\n"), 0o644)
+}
+
+// lastPassedWith is what the live checks last all passed with, and false when
+// they never have.
+func lastPassedWith() (checkedVersions, bool) {
+	b, err := os.ReadFile(passedWithFile())
+	versions := strings.Fields(string(b))
+	if err != nil || len(versions) != 2 {
+		return checkedVersions{}, false
+	}
+	return checkedVersions{claude: versions[0], crew: versions[1]}, true
 }
 
 // remindToCheckAgents says to run the live checks, unless they last all passed
-// on the version of Claude Code installed now.
+// with the versions of Claude Code and crew installed now.
 func (c *Crew) remindToCheckAgents() {
-	version, _ := c.tools.version("claude")
-	if version == "" { // not installed, which doctor has said, or no version to compare
+	now := c.installedVersions()
+	if now.claude == "" { // not installed, which doctor has said, or no version to compare
 		return
 	}
-	b, err := os.ReadFile(passedOnFile())
-	last := strings.TrimSpace(string(b))
+	last, passed := lastPassedWith()
 	switch {
-	case err != nil:
+	case !passed:
 		fmt.Println("Claude Code's checks have never all passed on this machine.")
-	case last != version:
-		fmt.Printf("Claude Code's checks last all passed on %s, not on %s.\n", last, version)
-	default:
+	case last == now:
 		return
+	default:
+		if last.claude != now.claude {
+			fmt.Printf("Claude Code's checks last all passed on %s, not on %s.\n", last.claude, now.claude)
+		}
+		if last.crew != now.crew {
+			fmt.Printf("Claude Code's checks last all passed with crew %s, not with %s.\n", last.crew, now.crew)
+		}
 	}
 	fmt.Println("Run crew doctor --with-agents to check, in calls on Haiku, what crew relies on it for.")
 }
 
-// passedOnFile is the file that holds the version of Claude Code the live checks
-// last all passed on. Each machine has its own Claude Code, so it's kept with
-// what's this machine's own.
-func passedOnFile() string {
+// passedWithFile is the file that holds what the live checks last all passed
+// with. Each machine has its own Claude Code, so it's kept with what's this
+// machine's own.
+func passedWithFile() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(machineState(home), "claude-checks-passed")
 }
