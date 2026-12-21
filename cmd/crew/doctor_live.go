@@ -17,8 +17,9 @@ import (
 	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
-// liveChecksLimit is how long the live checks have, all running at once. The
-// slowest waits half a minute on commands it has Claude Code run.
+// liveChecksLimit is how long the live checks have, all running at once: about
+// three times as long as a run is expected to take, so that only a check that
+// hangs reaches it.
 const liveChecksLimit = 90 * time.Second
 
 // liveChecksWithin is the time doctor says they're done within: their limit,
