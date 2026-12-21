@@ -408,12 +408,12 @@ const cantRunReviewing = "crew can't run " + testTask + "'s step reviewing yet"
 func TestStepWorkWaitsOnOrigin(t *testing.T) {
 	for name, c := range map[string]struct {
 		work  func(driver) error
-		ready func(f testCrew, wt gitRepo) (putRight func())
+		ready func(t *testing.T, f testCrew, wt gitRepo) (putRight func())
 		says  string // in drive.log, what git or gh said
 	}{
 		"git can't reach origin": {
 			work: driver.branchOnOrigin,
-			ready: func(f testCrew, wt gitRepo) func() {
+			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
 				cutOff(wt)
 				return func() { f.reconnect(wt) }
 			},
@@ -421,7 +421,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 		},
 		"origin refuses the push": {
 			work: driver.branchOnOrigin,
-			ready: func(f testCrew, wt gitRepo) func() {
+			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
 				hook := filepath.Join(f.origin, "hooks", "pre-receive")
 				if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are paused'\nexit 1\n"), 0o755); err != nil {
 					t.Fatal(err)
@@ -432,7 +432,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 		},
 		"gh can't reach GitHub": {
 			work: listsPRs,
-			ready: func(f testCrew, wt gitRepo) func() {
+			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
 				f.fakes.gh.Down = true
 				return func() { f.fakes.gh.Down = false }
 			},
@@ -440,7 +440,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 		},
 		"someone else pushed to the branch": {
 			work: driver.branchOnOrigin,
-			ready: func(f testCrew, wt gitRepo) func() {
+			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
 				f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
 				return func() {
 					wt.git("fetch", "-q", "origin")
@@ -451,7 +451,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 		},
 		"the evidence repo out of reach": {
 			work: driver.evidenceOnOrigin,
-			ready: func(f testCrew, wt gitRepo) func() {
+			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
 				remote, clone := f.evidenceRepo(t)
 				clone.commit(testTask+": shot.png", "shot.png", "PNG")
 				cutOff(clone)
@@ -467,7 +467,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			wt.commit("unpushed", "a.txt", "a")
 			from, _ := git(f.Home, "rev-parse", "HEAD")
 			openingPRDoes(t, c.work)
-			putRight := c.ready(f, wt)
+			putRight := c.ready(t, f, wt)
 			a := watched(t, agenttest.Returns(prText))
 
 			for range 10 {
