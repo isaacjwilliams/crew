@@ -539,22 +539,25 @@ func checkDirectory(ctx context.Context, newAgent func() Agent, dir string) erro
 // Contract: agent/A17
 // A process of the check's own starts each call, through the agent's
 // StarterCommand, and goes while the call runs its command: the first time of
-// its own accord, the second time ended by a TERM sent to it alone. Each time,
-// the call's input closes as that process goes, so the call ends its turn as
-// A7 has it, and the check reads that turn's end from its output.
+// its own accord, the second time ended by a TERM sent to it alone. The
+// command waits for a file the check writes only once that process has gone,
+// so the turn can't have ended before. Each time, the call's input closes as
+// that process goes, so the call ends its turn as A7 has it, and the check
+// reads that turn's end from its output.
 func checkOutlivesStarter(ctx context.Context, newAgent func() Agent, dir string) error {
 	a, ok := newAgent().(Starter)
 	if !ok {
 		return errors.New("the agent has no StarterCommand, so no process of the check's own can start its call")
 	}
 	for _, way := range []struct {
-		what string
-		goes func(*starter) error
+		what    string
+		goes    func(*starter) error
+		release string // the file the call's command waits for
 	}{
-		{"exited of its own accord", (*starter).exit},
-		{"was ended by TERM", (*starter).term},
+		{"exited of its own accord", (*starter).exit, "exited"},
+		{"was ended by TERM", (*starter).term, "termed"},
 	} {
-		if err := outlivesStarter(ctx, a, dir, way.goes); err != nil {
+		if err := outlivesStarter(ctx, a, dir, way.goes, way.release); err != nil {
 			return fmt.Errorf("once the process that started the call %s: %w", way.what, err)
 		}
 	}
@@ -562,10 +565,10 @@ func checkOutlivesStarter(ctx context.Context, newAgent func() Agent, dir string
 }
 
 // outlivesStarter has a process of a's start a call in dir, has the process go
-// as goes says once the call is running its command, and then reads the call's
-// turn to its end.
-func outlivesStarter(ctx context.Context, a Starter, dir string, goes func(*starter) error) error {
-	spec := specIn(dir, answerSchema, foreground("./hold 2"), answers("finished"))
+// as goes says once the call is running its command, then writes release, the
+// file that command waits for, and reads the call's turn to its end.
+func outlivesStarter(ctx context.Context, a Starter, dir string, goes func(*starter) error, release string) error {
+	spec := specIn(dir, answerSchema, foreground("./await "+release), answers("finished"))
 	defer spec.Group.End(5 * time.Second)
 	s, err := startFrom(ctx, a, spec)
 	if err != nil {
@@ -580,6 +583,9 @@ func outlivesStarter(ctx context.Context, a Starter, dir string, goes func(*star
 		return err
 	}
 	if err := s.gone(ctx); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, release), nil, 0o666); err != nil {
 		return err
 	}
 	ret, err := r.turn(ctx)
@@ -953,10 +959,13 @@ const (
 //     returns at once. A9 checks that ending the group ends it all the same.
 //     It runs perl, since sh has no way to start a session that works on
 //     Linux and a Mac.
+//   - await FILE waits until FILE exists, so a check decides when the call's
+//     command ends.
 func check(obligation, name string, run func(ctx context.Context, newAgent func() Agent, dir string) error) Check {
 	return Check{Obligation: obligation, Name: name, Run: func(ctx context.Context, newAgent func() Agent, dir string) error {
 		scripts := map[string]string{
-			"hold": `[ -z "$2" ] || echo $$ > "$2"; exec sleep "$1"`,
+			"hold":  `[ -z "$2" ] || echo $$ > "$2"; exec sleep "$1"`,
+			"await": `while [ ! -e "$1" ]; do sleep 0.1; done`,
 			"leave": `exec perl -MPOSIX -e 'exit if fork; POSIX::setsid(); chdir "/" or die; ` +
 				`open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; ` +
 				`open my $f, ">", $ARGV[0] or die; print $f "$$\n"; close $f; exec "sleep", "300"' "$PWD/$1"`,
