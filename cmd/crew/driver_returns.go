@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -23,6 +24,7 @@ type stepMove struct {
 type returned struct {
 	question string
 	next     stepMove
+	commits  []worker.Commit // every commit its result names
 }
 
 // A reading decodes a step's return, or says why it isn't one.
@@ -31,9 +33,13 @@ type reading func(json.RawMessage) (returned, error)
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
 // records its result becomes and its prompt. The ones here are enough to run a
-// task through several moves, to a question.
+// task through several moves, to a question. ProposingSplit's own checks of its
+// pieces are still to come, but its pieces name commits, which the checks every
+// return has to pass (check) read.
 func readingOf(step worker.Step) reading {
 	switch s := step.(type) {
+	case worker.ProposingSplit:
+		return readAs(func(r worker.SplitPlan) stepMove { return stepMove{"Proposed", s.Proposed(r)} })
 	case worker.Observing:
 		return readAs(func(r worker.Observed) stepMove {
 			if len(r.Findings) > 0 {
@@ -55,22 +61,22 @@ func readingOf(step worker.Step) reading {
 }
 
 // readAs reads a return whose result is an R, and makes next's move from it.
+// A return it refuses still gives the commits it names, so they're checked too.
 func readAs[R any](next func(R) stepMove) reading {
 	return func(b json.RawMessage) (returned, error) {
 		ret, err := worker.ParseReturn[R](b)
-		if err != nil {
-			return returned{}, err
+		got := returned{question: strings.TrimSpace(ret.Question), commits: ret.Commits()}
+		if err == nil && ret.Result != nil {
+			got.next = next(*ret.Result)
 		}
-		if ret.Result == nil {
-			return returned{question: strings.TrimSpace(ret.Question)}, nil
-		}
-		return returned{next: next(*ret.Result)}, nil
+		return got, err
 	}
 }
 
 // end says how a call ended, from its last return (nil when no turn ended) and
 // crash (why its process didn't exit of its own accord, nil if it did), and
-// what crew takes from a return it doesn't refuse. The first that holds:
+// what crew takes from its return: a return it refuses still gives the commits
+// it names, for check. The first that holds:
 //   - no turn ended: the call was cut short;
 //   - the last turn ended at a usage limit or in the agent's error: that,
 //     whatever the process did next;
@@ -105,7 +111,7 @@ func (read reading) end(last *agent.Return, crash error, output string) (CallEnd
 		got, err := read.take(*last)
 		if err != nil {
 			ended.Outcome, ended.Why = callRefused, err.Error()
-			return ended, returned{}
+			return ended, got
 		}
 		ended.Outcome, ended.Result = callReturned, last.Result
 		return ended, got
@@ -115,7 +121,8 @@ func (read reading) end(last *agent.Return, crash error, output string) (CallEnd
 
 // take is what crew takes from a call's return, read as its step's. Its error
 // says why crew refuses the return: in the agent's own words, when its turn
-// ended with no result that meets the schema.
+// ended with no result that meets the schema. A return it refuses may still
+// name commits, and check checks those too.
 func (read reading) take(ret agent.Return) (returned, error) {
 	if ret.Err == nil {
 		return read(ret.Result)
@@ -124,4 +131,80 @@ func (read reading) take(ret agent.Return) (returned, error) {
 		return returned{}, ret.Err
 	}
 	return returned{}, fmt.Errorf("%w: %s", ret.Err, ret.Message)
+}
+
+// check is how a call ended once crew has checked its return's work: nothing
+// the call did is left uncommitted, the worktree is on the task's branch, and
+// that branch here holds every commit the result names. Whether origin has
+// them decides nothing, so origin out of reach refuses no return. A return
+// that fails a check is refused, with every reason at once: take's first, if
+// it refused it too. A call that didn't return ended as it did.
+func (d driver) check(ended CallEnded, got returned) CallEnded {
+	if ended.Outcome != callReturned && ended.Outcome != callRefused {
+		return ended
+	}
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	err := errors.Join(clean(wt), onBranch(wt, branch))
+	for _, commit := range got.commits {
+		err = errors.Join(err, branchHas(wt, branch, commit))
+	}
+	if err == nil {
+		return ended
+	}
+	if ended.Outcome == callRefused {
+		err = errors.Join(errors.New(ended.Why), err)
+	}
+	ended.Outcome, ended.Why, ended.Result = callRefused, err.Error(), nil
+	return ended
+}
+
+// clean checks that the worktree wt has no uncommitted changes.
+func clean(wt string) error {
+	out, err := uncommitted(wt)
+	if err != nil {
+		return fmt.Errorf("crew couldn't check that the worktree is clean: %w", err)
+	}
+	if out != "" {
+		return errors.New("the worktree has uncommitted changes")
+	}
+	return nil
+}
+
+// onBranch checks that the worktree wt has the task's branch checked out, so
+// the head crew records is the branch's. symbolic-ref exits with status 1 for
+// a detached HEAD, which is on no branch.
+func onBranch(wt, branch string) error {
+	head, err := git(wt, "symbolic-ref", "--quiet", "HEAD")
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		head, err = "", nil
+	}
+	if err != nil {
+		return fmt.Errorf("crew couldn't check that the worktree is on the task's branch: %w", err)
+	}
+	if head != "refs/heads/"+branch {
+		return fmt.Errorf("the worktree isn't on the task's branch, %s", branch)
+	}
+	return nil
+}
+
+// branchHas checks that commit is a full SHA, and that the task's branch, in
+// the worktree wt's repo, holds it. A name like HEAD is a commit to git too,
+// but which one depends on where git looks. Both git commands answer no with
+// exit status 1: rev-parse for a commit git doesn't know, merge-base for one
+// the branch doesn't hold.
+func branchHas(wt, branch string, commit worker.Commit) error {
+	if !fullSHA.MatchString(string(commit)) {
+		return fmt.Errorf("it names %q as a commit, which isn't a full SHA", commit)
+	}
+	_, err := git(wt, "rev-parse", "--verify", "--quiet", string(commit)+"^{commit}")
+	if err == nil {
+		_, err = git(wt, "merge-base", "--is-ancestor", string(commit), "refs/heads/"+branch)
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		return fmt.Errorf("it names commit %s, which isn't on the task's branch", commit)
+	}
+	if err != nil {
+		return fmt.Errorf("crew couldn't check that the task's branch holds commit %s: %w", commit, err)
+	}
+	return nil
 }

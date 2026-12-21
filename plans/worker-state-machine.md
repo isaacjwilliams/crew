@@ -113,7 +113,7 @@ The worker may still push as it goes, so a machine lost mid-call loses less. cre
 
 Every step, what kind it is, how it runs, and what crew checks of its result before it moves on. "Session" is the worker's session, `WorkerSession` ([Steps, calls and returns](#steps-calls-and-returns)): resumed, or started afresh by `sessionFor` ([How a call runs](#how-a-call-runs)). "Side" is a `SideSession`. "crew" is crew's own code, with no model. A call runs on the task's `model` unless its row names another ([Measurements](#measurements) has which models run worker requests today). A step is entered by the moves in [Move methods](#move-methods), and the list is a sketch ([What's decided](#whats-decided-and-whats-a-sketch)).
 
-For every call, crew checks that the return decodes into its result type (a worker call's into a `Return`, with exactly one of a result and a question), that the worktree is clean, and that every commit it names is on the task's branch here: whether origin has them yet decides nothing ([When origin is out of reach](#when-origin-is-out-of-reach)). The table adds what each step's call is checked for beyond that. "On the agent's word" is what crew can't see for itself, and why.
+For every call, crew checks that the return decodes into its result type (a worker call's into a `Return`, with exactly one of a result and a question), that the worktree is clean and on the task's branch, and that every commit it names is on the task's branch here: whether origin has them yet decides nothing ([When origin is out of reach](#when-origin-is-out-of-reach)). The table adds what each step's call is checked for beyond that. "On the agent's word" is what crew can't see for itself, and why.
 
 | Step | Kind | How it runs | crew checks | On the agent's word |
 |---|---|---|---|---|
@@ -673,11 +673,15 @@ type Return[R any] struct {
 	Question string `json:"question,omitempty"` // with its options and a recommendation
 }
 
+// A Commit is a commit a result names, in full. crew checks that the task's
+// branch here holds each one, so every field that names a commit is a Commit.
+type Commit string
+
 // Results: one type for each step that makes a call. crew gives the call the
 // type's JSON schema, and decodes the return into it.
 type (
 	Implemented struct {
-		Head    string `json:"head"`    // the branch's head when the worker returned
+		Head    Commit `json:"head"`    // the branch's head when the worker returned
 		Summary string `json:"summary"` // for the Log
 	}
 	Exhaled struct {
@@ -704,13 +708,13 @@ type (
 	}
 	Evidence struct {
 		Criterion int    `json:"criterion"` // its number, from 1
-		Commit    string `json:"commit"`    // the commit its check ran on, in full
+		Commit    Commit `json:"commit"`    // the commit its check ran on, in full
 		Held      bool   `json:"held"`      // its check held; true for a user check that a user_check record allows (Ran false)
 		Ran       bool   `json:"ran"`       // false only for a user check
 		Shows     string `json:"shows"`     // what ran and what it showed; or why it can't run, and what to try
 	}
 	Fixed struct { // what FixingEvidence returns
-		Head    string `json:"head"`
+		Head    Commit `json:"head"`
 		Summary string `json:"summary"`
 	}
 	PRText struct {
@@ -721,9 +725,9 @@ type (
 		Notes     string `json:"notes"`
 	}
 	Reviewed struct { // what Reviewing returns, which crew records before any fix
-		From      string    `json:"from"` // the commits the reviewers read, in full
-		Head      string    `json:"head"`
-		Fork      string    `json:"fork"`
+		From      Commit    `json:"from"` // the commits the reviewers read, in full
+		Head      Commit    `json:"head"`
+		Fork      Commit    `json:"fork"`
 		Reviewers []string  `json:"reviewers"`        // claude, and codex when it ran
 		Failed    []string  `json:"failed,omitempty"` // those that didn't report
 		Findings  []Finding `json:"findings"`         // in the order the review numbers them; none: nothing wrong
@@ -771,7 +775,7 @@ type (
 		Done         string `json:"done"`
 	}
 	Resolved struct {
-		Head string `json:"head"`
+		Head Commit `json:"head"`
 	}
 	// ResolutionJudged is JudgingResolution's verdict, which crew posts on the
 	// PR. NeedsReview picks the move.
@@ -786,7 +790,7 @@ type (
 	}
 	Piece struct {
 		Title    string   `json:"title"`
-		Commits  []string `json:"commits"`
+		Commits  []Commit `json:"commits"`
 		BuildsOn string   `json:"builds_on"`
 	}
 	Concluded struct {

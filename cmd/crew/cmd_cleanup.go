@@ -247,7 +247,7 @@ func (p *Project) dropBranchWithoutCommits(t Task, branch string) {
 // firstDirty is the first of the worktrees that has uncommitted changes.
 func firstDirty(dirs []string) string {
 	for _, dir := range dirs {
-		if out, _ := git(dir, "status", "--porcelain"); out != "" {
+		if out, _ := uncommitted(dir); out != "" {
 			return dir
 		}
 	}
