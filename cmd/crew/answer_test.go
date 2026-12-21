@@ -1,16 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
@@ -34,7 +37,7 @@ func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	a := &specsSeen{Fake: agenttest.New()}
 	q := question{role: agent.Summarizer, prompt: "- Say exactly: Let me see.\n- Say exactly: runs the tests"}
 	for range 2 {
-		if got, err := answerOf(a, q); got != "runs the tests" || err != nil {
+		if got, err := answerOf(a, q, nil); got != "runs the tests" || err != nil {
 			t.Errorf("answerOf = %q, %v; want the agent's last words", got, err)
 		}
 	}
@@ -48,7 +51,130 @@ func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	if want := (proc.Group{Name: first.Group.Name, Dir: os.TempDir(), SharedDir: true}); first.Group != want {
 		t.Errorf("the call's group is %+v, want %+v", first.Group, want)
 	}
+	if first.Dirs != nil {
+		t.Errorf("the call may use %q too, want no directory but its own", first.Dirs)
+	}
 	nothingLeftIn(t, os.TempDir())
+}
+
+// A question about a checkout is asked there, and the agent may use the
+// directories it's given too.
+func TestAnswerOfAsksInTheQuestionsCheckout(t *testing.T) {
+	a := &specsSeen{Fake: agenttest.New()}
+	checkout, also := t.TempDir(), t.TempDir()
+	if _, err := answerOf(a, question{prompt: "- Say exactly: hi", checkout: checkout}, []string{also}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.specs[0].Group.Dir; got != checkout {
+		t.Errorf("the call works in %q, want the checkout, %q", got, checkout)
+	}
+	if got := a.specs[0].Dirs; !slices.Equal(got, []string{also}) {
+		t.Errorf("the call may also use %q, want %q", got, also)
+	}
+}
+
+// The gardener and the misses agent each run as their own profile, tending the
+// project's checkout and crew's home with nobody to ask, as the gardener's
+// settings allow, in at most the project's GARDENER_MAX_TURNS.
+func TestOptionsLetTheTendingRolesWorkAlone(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, `{"permissions": {"allow": ["Bash(git log *)"]}}`+"\n", "config", "gardener-settings.json")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Settings["GARDENER_MAX_TURNS"] = "7"
+	settings, err := readSettings(f.path("config/gardener-settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []agent.Role{agent.Gardener, agent.Misses} {
+		options, dirs, err := f.options(question{role: role, project: p})
+		want := claudecode.Options{Profile: string(role), PermissionMode: "acceptEdits", DenyPrompts: true,
+			MaxTurns: 7, Settings: f.sessionSettings(settings, p)}
+		if err != nil || !reflect.DeepEqual(options, want) {
+			t.Errorf("%s's options are %+v, %v; want %+v", role, options, err, want)
+		}
+		if !slices.Equal(dirs, []string{f.Home}) {
+			t.Errorf("%s may also use %q, want crew's home, %q", role, dirs, f.Home)
+		}
+	}
+}
+
+// A GARDENER_MAX_TURNS that isn't a number of turns is refused, so no call
+// runs with no turn limit.
+func TestOptionsRefuseATurnLimitThatIsntOne(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for turns, want := range map[string]string{
+		"":    "GARDENER_MAX_TURNS must be a whole number, not ''",
+		"0":   "GARDENER_MAX_TURNS must be 1 or more, not 0",
+		"abc": "GARDENER_MAX_TURNS must be a whole number, not 'abc'",
+	} {
+		p.Settings["GARDENER_MAX_TURNS"] = turns
+		if _, _, err := f.options(question{role: agent.Gardener, project: p}); err == nil || err.Error() != want {
+			t.Errorf("with GARDENER_MAX_TURNS=%s, options = %v; want the error %q", turns, err, want)
+		}
+	}
+}
+
+// warning is an agent, the one call it starts, and the diagnostics of the
+// question put to it. The call warns at its start, and can't exit until the
+// diagnostics have the warning.
+type warning struct {
+	*agenttest.Fake
+	agent.Call
+	warned      bool
+	diagnostics bytes.Buffer
+	heard       chan struct{} // closed once the diagnostics have the warning
+}
+
+func (w *warning) Start(spec agent.Spec) (agent.Call, error) {
+	var err error
+	w.Call, err = w.Fake.Start(spec)
+	return w, err
+}
+
+func (w *warning) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+	events, next, err := w.Fake.Read(spec, offset)
+	if !w.warned {
+		w.warned = true
+		events = append([]agent.Event{agent.Diagnostic{Text: "Your sign-in ends soon."}}, events...)
+	}
+	return events, next, err
+}
+
+func (w *warning) Write(b []byte) (int, error) {
+	if w.diagnostics.Len() == 0 {
+		defer close(w.heard)
+	}
+	return w.diagnostics.Write(b)
+}
+
+func (w *warning) Wait() error {
+	select {
+	case <-w.heard:
+		return w.Call.Wait()
+	case <-time.After(10 * time.Second):
+		return errors.New("the diagnostics got no warning while the call ran")
+	}
+}
+
+// A question's diagnostics get what's said about the call while the call still
+// runs, and the answer leaves it out.
+func TestAnswerOfPassesDiagnosticsOnWhileTheCallRuns(t *testing.T) {
+	w := &warning{Fake: agenttest.New(), heard: make(chan struct{})}
+	got, err := answerOf(w, question{prompt: "- Say exactly: hi", diagnostics: w}, nil)
+	if got != "hi" || err != nil {
+		t.Errorf("answerOf = %q, %v; want the agent's answer", got, err)
+	}
+	if want := "Your sign-in ends soon.\n"; w.diagnostics.String() != want {
+		t.Errorf("the diagnostics got %q, want %q", &w.diagnostics, want)
+	}
 }
 
 // A call that gives no answer gives its reason instead.
@@ -65,7 +191,7 @@ func TestAnswerOfSaysWhyThereIsNone(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
 			a := agenttest.New()
 			a.Then(tc.outcome)
-			got, err := answerOf(a, question{prompt: "- Say exactly: hi"})
+			got, err := answerOf(a, question{prompt: "- Say exactly: hi"}, nil)
 			if got != "" || err == nil || err.Error() != tc.want {
 				t.Errorf("answerOf = %q, %v; want nothing, and the error %q", got, err, tc.want)
 			}
@@ -84,7 +210,7 @@ func (unreadable) Read(agent.Spec, int64) ([]agent.Event, int64, error) { return
 // A call whose output can't be read is told to finish, so it can't run on with
 // nothing following it.
 func TestAnswerOfEndsACallItCantRead(t *testing.T) {
-	_, err := answerOf(unreadable{agenttest.New()}, question{prompt: "- Say exactly: hi"})
+	_, err := answerOf(unreadable{agenttest.New()}, question{prompt: "- Say exactly: hi"}, nil)
 	if !errors.Is(err, errUnreadable) {
 		t.Errorf("the error is %v, want the read's", err)
 	}
@@ -135,13 +261,31 @@ func TestLastReturnWaitsForBackgroundWork(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { // the call's exit comes before the next poll
 				a := &scripted{reads: c.reads, closed: make(chan struct{})}
-				last, _, _ := lastReturn(a, a, agent.Spec{})
+				last, _, _ := lastReturn(a, a, agent.Spec{}, nil)
 				if a.closedAfter != c.closedAfter || !reflect.DeepEqual(last, &c.want.Return) {
 					t.Errorf("the input closed after %d reads and the call returned %+v, want %d and %+v", a.closedAfter, last, c.closedAfter, c.want)
 				}
 			})
 		})
 	}
+}
+
+// A turn whose totals are all zero says nothing of what the call spent, so the
+// call keeps the totals of the turn before it.
+func TestLastReturnKeepsTheTotalsBeforeATurnWithNone(t *testing.T) {
+	spent := agent.Usage{Models: map[string]agent.Spend{"opus": {Input: 40, Output: 7, Dollars: 0.5}}, Context: 47}
+	none := agent.Usage{Models: map[string]agent.Spend{"opus": {}}}
+	working, idle := agent.Background{Running: []string{"run the suite"}}, agent.Background{}
+	first := agent.TurnEnded{Return: agent.Return{Turns: 1, Usage: spent}}
+	second := agent.TurnEnded{Return: agent.Return{Turns: 2, Usage: none}}
+	synctest.Test(t, func(t *testing.T) {
+		a := &scripted{reads: [][]agent.Event{{working, first}, {idle}, {second}}, closed: make(chan struct{})}
+		last, _, _ := lastReturn(a, a, agent.Spec{}, nil)
+		want := agent.Return{Turns: 2, Usage: spent}
+		if !reflect.DeepEqual(last, &want) {
+			t.Errorf("the call returned %+v, want %+v", last, want)
+		}
+	})
 }
 
 // A call still running when its context is done is killed then, not at its

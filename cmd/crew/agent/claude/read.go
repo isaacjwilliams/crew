@@ -5,26 +5,44 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
 // Read decodes the output of the call spec started, from offset on, into
-// crew's events. Each line stands on its own, read with spec, so it reads the
-// same whoever started the call, and wherever a read starts.
+// crew's events. Each line is read with spec, and a failed turn's end also with
+// the last rate_limit_event line before it, even one before offset: so the
+// output reads the same whoever started the call, and wherever a read starts.
 func (a *Agent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
 	lines, next, err := ReadLines(spec.Output, offset)
 	var events []agent.Event
+	// limit is what the last rate_limit_event before the line being read
+	// said. Only a failed turn's end needs it, so the lines before offset are
+	// read for it only then, and only when no line since offset has said it.
+	var limit rateLimit
+	known := false
 	for _, l := range lines {
-		events = append(events, l.events(spec)...)
+		switch {
+		case l.Type == "rate_limit_event":
+			limit, known = l.RateLimitInfo, true
+		case l.EndsTurn() && l.IsError && !known:
+			before, err := lastRateLimit(spec.Output, offset)
+			if err != nil {
+				return nil, offset, err
+			}
+			limit, known = before, true
+		}
+		events = append(events, l.events(spec, limit)...)
 	}
 	return events, next, err
 }
 
-// events is what l tells crew of the call spec started. Most lines tell it
-// nothing: the echo of a message crew sent, say, whose command_lifecycle
-// "started" line gives its Taken.
-func (l Line) events(spec agent.Spec) []agent.Event {
+// events is what l tells crew of the call spec started, read with limit, the
+// last rate_limit_event before it. Most lines tell it nothing: the echo of a
+// message crew sent, say, whose command_lifecycle "started" line gives its
+// Taken.
+func (l Line) events(spec agent.Spec, limit rateLimit) []agent.Event {
 	switch {
 	case l.Type == "assistant":
 		return l.said()
@@ -41,7 +59,7 @@ func (l Line) events(spec agent.Spec) []agent.Event {
 	case l.Type == "": // none of Claude Code's JSON: see Line.Diagnostic
 		return []agent.Event{agent.Diagnostic{Text: l.Diagnostic}}
 	case l.EndsTurn():
-		return []agent.Event{agent.TurnEnded{Return: l.returned(spec)}}
+		return []agent.Event{agent.TurnEnded{Return: l.returned(spec, limit)}}
 	}
 	return nil
 }
@@ -116,8 +134,8 @@ func (l Line) hasResult() bool {
 }
 
 // returned is what a result line says the turn of the call spec started gave
-// back.
-func (l Line) returned(spec agent.Spec) agent.Return {
+// back, read with limit, the last rate_limit_event before it.
+func (l Line) returned(spec agent.Spec, limit rateLimit) agent.Return {
 	r := agent.Return{Session: l.SessionID, Turns: l.NumTurns, Usage: l.usage()}
 	switch {
 	case l.TerminalReason == "aborted_tools" || l.TerminalReason == "aborted_streaming":
@@ -140,6 +158,11 @@ func (l Line) returned(spec agent.Spec) agent.Return {
 		}
 	case l.cannotResume():
 		r.Err = agent.ErrCannotResume
+	case l.IsError && limit.Status == "rejected":
+		// The turn failed while the account's requests were refused. Its
+		// result says so too, with a 429, but so does a short server
+		// throttle that isn't the account's limit.
+		r.Err = agent.UsageLimit{Until: limit.until()}
 	default:
 		r.Err = agent.Failed{Why: l.why()}
 	}
@@ -163,6 +186,15 @@ func (l Line) why() string {
 		return strings.Join(l.Errors, "; ")
 	}
 	return fmt.Sprintf("the turn ended %s (%s)", l.Subtype, l.TerminalReason)
+}
+
+// until is when the limit lifts: zero when the line doesn't say, as a
+// rejection for want of usage credits doesn't.
+func (r rateLimit) until() time.Time {
+	if r.ResetsAt == 0 {
+		return time.Time{}
+	}
+	return time.Unix(r.ResetsAt, 0)
 }
 
 // usage is the session's spend so far, by model, and the size of the last

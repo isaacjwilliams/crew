@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 )
 
 // A Line is one line of a call's output, decoded as far as crew reads it.
@@ -47,10 +48,14 @@ type Line struct {
 		RequestID string `json:"request_id"`
 	} `json:"response"`
 
+	// A rate_limit_event line says how near the account is to its usage
+	// limit.
+	RateLimitInfo rateLimit `json:"rate_limit_info"`
+
 	// A result line ends a turn.
+	IsError          bool            `json:"is_error"`
 	NumTurns         int             `json:"num_turns"`
 	TerminalReason   string          `json:"terminal_reason"`
-	IsError          bool            `json:"is_error"` // the turn ended in an error the agent reports
 	StructuredOutput json.RawMessage `json:"structured_output"`
 	Result           string          `json:"result"` // the agent's last words, or what stopped it
 	Errors           []string        `json:"errors"`
@@ -81,6 +86,14 @@ type block struct {
 	IsError   bool            `json:"is_error"`
 }
 
+// rateLimit is what a rate_limit_event line says of the account's usage limit.
+// Only its top-level status says whether requests are refused: a window under
+// unifiedWindows may be rejected while paid extra usage covers it.
+type rateLimit struct {
+	Status   string `json:"status"`   // allowed, allowed_warning or rejected
+	ResetsAt int64  `json:"resetsAt"` // when it lifts, in Unix seconds; 0 when it doesn't say
+}
+
 // modelUsage is one model's spend, with agent.Spend's fields under Claude
 // Code's names: the same fields in the same order, so agent.Spend(m) converts
 // one.
@@ -109,18 +122,46 @@ func ReadLines(output string, offset int64) ([]Line, int64, error) {
 	if err != nil {
 		return nil, offset, err
 	}
+	lines, n := decode(b)
+	return lines, offset + int64(n), nil
+}
+
+// lastRateLimit is what the last rate_limit_event line in output before offset
+// said, or nothing when there's none.
+func lastRateLimit(output string, offset int64) (rateLimit, error) {
+	f, err := os.Open(output)
+	if err != nil {
+		return rateLimit{}, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, offset))
+	if err != nil {
+		return rateLimit{}, err
+	}
+	lines, _ := decode(b)
+	for _, l := range slices.Backward(lines) {
+		if l.Type == "rate_limit_event" {
+			return l.RateLimitInfo, nil
+		}
+	}
+	return rateLimit{}, nil
+}
+
+// decode decodes the whole lines in b, and says how many bytes they take.
+func decode(b []byte) ([]Line, int) {
 	var lines []Line
+	n := 0
 	for {
-		end := bytes.IndexByte(b, '\n')
+		end := bytes.IndexByte(b[n:], '\n')
 		if end < 0 {
-			return lines, offset, nil
+			return lines, n
 		}
 		var l Line
-		json.Unmarshal(b[:end], &l)
+		json.Unmarshal(b[n:n+end], &l)
 		if l.Type == "" {
-			l = Line{Diagnostic: string(b[:end])}
+			l = Line{Diagnostic: string(b[n : n+end])}
 		}
 		lines = append(lines, l)
-		b, offset = b[end+1:], offset+int64(end)+1
+		n += end + 1
 	}
 }
