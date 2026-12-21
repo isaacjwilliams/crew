@@ -322,17 +322,18 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 			}}),
 		},
 		"a call reads and writes files in the extra directories it's given": {
-			// The fake runs commands anywhere, so each of these changes the
-			// prompt's paths to what an agent that refused or faked it would reach.
-			"reading": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+			// The fake runs commands anywhere, so each of these changes the paths
+			// in the prompt checkExtraDirs builds (each starts with the extra
+			// directory) to those an agent that refused or faked it would reach.
+			"reads from a path outside the extra directory": breaking(broken{start: func(spec agent.Spec) agent.Spec {
 				spec.Prompt = strings.ReplaceAll(spec.Prompt, "./copy "+spec.Dirs[0], "./copy /nonexistent"+spec.Dirs[0])
 				return spec
 			}}),
-			"writing": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+			"writes to a path outside the extra directory": breaking(broken{start: func(spec agent.Spec) agent.Spec {
 				spec.Prompt = strings.ReplaceAll(spec.Prompt, "./hold 0 "+spec.Dirs[0], "./hold 0 /nonexistent"+spec.Dirs[0])
 				return spec
 			}}),
-			"writing for real": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+			"writes into the group directory instead of the extra one": breaking(broken{start: func(spec agent.Spec) agent.Spec {
 				spec.Prompt = strings.ReplaceAll(spec.Prompt, "./hold 0 "+spec.Dirs[0], "./hold 0 "+spec.Group.Dir)
 				return spec
 			}}),

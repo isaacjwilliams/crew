@@ -538,7 +538,7 @@ func checkDirectory(ctx context.Context, newAgent func() Agent, dir string) erro
 // The extra directory is made outside dir, where the call works, so the call
 // can reach it only if the agent was given it. The check looks at the files
 // rather than asking the agent: copy reads a file there into dir, and hold
-// writes its pid file there.
+// writes its pid file there (hold 0 is a write that waits for nothing).
 func checkExtraDirs(ctx context.Context, newAgent func() Agent, dir string) error {
 	extra, err := os.MkdirTemp("", "crew-check-extra-")
 	if err != nil {
@@ -565,8 +565,12 @@ func checkExtraDirs(ctx context.Context, newAgent func() Agent, dir string) erro
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "copied")); err != nil || string(b) != token {
-		return fmt.Errorf("the call didn't read the file in the extra directory it was given: it copied %q, not %q (%v)", b, token, err)
+	copied, err := os.ReadFile(filepath.Join(dir, "copied"))
+	if err != nil {
+		return fmt.Errorf("the call didn't read the file in the extra directory it was given: %w", err)
+	}
+	if string(copied) != token {
+		return fmt.Errorf("the call read %q from the file in the extra directory it was given, not %q", copied, token)
 	}
 	if _, err := os.Stat(filepath.Join(extra, "written.pid")); err != nil {
 		return fmt.Errorf("the call didn't write a file in the extra directory it was given: %w", err)
