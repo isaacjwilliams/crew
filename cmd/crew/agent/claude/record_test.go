@@ -36,6 +36,10 @@ type call struct {
 	Scratch string   `json:"scratch"` // the directory the case ran in
 	Args    []string `json:"args"`    // the command line, as the call's group was given it
 	Exit    int      `json:"exit"`    // claude's exit status
+	// Profiles are the agent profiles the call found in its directory as it
+	// started, by file name: only a Contract check's call takes them, as
+	// instructions reach its calls through them (contractCase.implementation).
+	Profiles map[string]string `json:"profiles,omitempty"`
 }
 
 // record runs rc's calls, each with a player that play makes, and writes them
@@ -431,18 +435,19 @@ func (f callFailed) Unwrap() error { return f.error }
 // line, where its output goes, what's written to its stdin and its exit
 // status.
 type capture struct {
-	run    claude.Runner
-	args   []string
-	output string
-	stdin  bytes.Buffer
-	exit   atomic.Int32 // a call steer gave up on may be setting it still
+	run      claude.Runner
+	profiles map[string]string // as the call started, when its case takes them
+	args     []string
+	output   string
+	stdin    bytes.Buffer
+	exit     atomic.Int32 // a call steer gave up on may be setting it still
 }
 
 // recording is what the call captured, as a recording of a call in session
 // that made what it made under scratch.
 func (c *capture) recording(session, scratch string) recording {
 	return recording{
-		sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: int(c.exit.Load())}, stdin: c.stdin.Bytes()},
+		sent:   sent{call: call{Session: session, Scratch: scratch, Args: c.args, Exit: int(c.exit.Load()), Profiles: c.profiles}, stdin: c.stdin.Bytes()},
 		output: c.output,
 	}
 }
