@@ -52,54 +52,59 @@ const (
 	checkReplayLimit = 30 * time.Second
 )
 
-// A contractCase is one of the Contract's checks, and its recording in dir.
-type contractCase struct {
+// A checkCase is one of the checks of Claude Code (claude.Checks), and its
+// recording in dir.
+type checkCase struct {
 	dir   string
-	check agent.Check
-	// flags go on each of the check's calls: isolated, and allowed to run
-	// hold, the command the checks' prompts run (agent.Contract).
-	flags []string
+	check claude.Check
+	// unkept, for a recording of Claude Code that can't keep the check's
+	// promise, changes the command line claude runs with for the check's nth
+	// call, from 1, so that it doesn't load or fire what the check gives it.
+	// The recording holds the command line crew sent, as a replay of it
+	// compares.
+	unkept func(n int, args []string) []string
 	// limit is how long a replay of the check may take.
 	limit time.Duration
 }
 
-// contractCaseFor is the case of the check whose obligation is o.
-func contractCaseFor(t *testing.T, o string) contractCase {
+// contractCaseFor is the case of the Contract's check whose obligation is o.
+func contractCaseFor(t *testing.T, o string) checkCase {
 	t.Helper()
-	flags, err := isolated("", "Bash(./hold *)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, check := range agent.Contract {
+	for _, check := range claude.Checks() {
 		if check.Obligation == o {
-			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags, limit: checkReplayLimit}
+			return checkCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, limit: checkReplayLimit}
 		}
 	}
 	t.Fatalf("the Contract has no check %s", o)
-	return contractCase{}
-}
-
-// agent is one of the check's agents: it runs claude with run, on Haiku. The
-// checks start their calls with no role, so cc.flags are all the options they
-// run with.
-func (cc contractCase) agent(run claude.Runner) *claude.Agent {
-	return claude.New(claude.Config{Run: withFlags(run, cc.flags), Light: "haiku"})
+	return checkCase{}
 }
 
 // record runs the check, with run in claude's place, and writes each call it
-// started to cc.dir. It writes nothing unless the check passes.
-func (cc contractCase) record(run claude.Runner) error {
+// started to cc.dir. It writes nothing unless the check passes, or for an
+// unkept case, fails.
+func (cc checkCase) record(run claude.Runner) error {
 	return recordIn(cc.dir, func(scratch string) ([]recording, error) {
 		var calls []*capture
 		capturing := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
 			c := &capture{run: run}
 			calls = append(calls, c)
+			if cc.unkept != nil {
+				n := len(calls)
+				c.run = func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+					cmd.Args = cc.unkept(n, cmd.Args)
+					return run(cmd, g)
+				}
+			}
 			return c.start(cmd, g)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), checkRecordLimit)
 		defer cancel()
-		if err := cc.check.Run(ctx, func() agent.Agent { return cc.agent(capturing) }, scratch); err != nil {
+		err := cc.check.Run(ctx, func() agent.Agent { return cc.check.Agent(capturing) }, scratch)
+		switch {
+		case err != nil && cc.unkept == nil:
 			return nil, fmt.Errorf("the check failed: %w", err)
+		case err == nil && cc.unkept != nil:
+			return nil, errors.New("the check passed on Claude Code that can't keep its promise")
 		}
 		var rs []recording
 		for _, c := range calls {
@@ -112,7 +117,7 @@ func (cc contractCase) record(run claude.Runner) error {
 // keeps runs cc's check on its recording, which remake lets it record again
 // when it isn't current. Its error is the check's, or says how the recording
 // differs from what crew sends and how to record it.
-func (cc contractCase) keeps(t *testing.T, remake bool) error {
+func (cc checkCase) keeps(t *testing.T, remake bool) error {
 	recorded, err := current(t, cc.dir, cc.stale(t), func() error { return cc.record(startClaude) }, remake)
 	if err != nil {
 		return err
@@ -126,7 +131,7 @@ func (cc contractCase) keeps(t *testing.T, remake bool) error {
 // stale says why cc's recording isn't current: it's missing, or crew sends one
 // of the check's calls other input than the recording holds, or the check
 // starts another number of calls. It replays the check to see what crew sends.
-func (cc contractCase) stale(t *testing.T) staleness {
+func (cc checkCase) stale(t *testing.T) staleness {
 	recorded, unjudged := recordingToJudge(cc.dir)
 	if unjudged.why != "" {
 		return unjudged
@@ -157,13 +162,13 @@ func (cc contractCase) stale(t *testing.T) staleness {
 
 // replay runs the check with recorded in claude's place, in a directory of
 // t's.
-func (cc contractCase) replay(t *testing.T, recorded []recording) *checkReplay {
+func (cc checkCase) replay(t *testing.T, recorded []recording) *checkReplay {
 	t.Helper()
 	rp := &checkReplay{recorded: recorded, reads: map[string][]checkReplayRead{}}
 	rp.changed = sync.NewCond(&rp.mu)
 	ctx, cancel := context.WithTimeout(context.Background(), cc.limit)
 	defer cancel()
-	rp.err = cc.check.Run(ctx, func() agent.Agent { return checkReplayAgent{cc.agent(rp.run), rp} }, t.TempDir())
+	rp.err = cc.check.Run(ctx, func() agent.Agent { return checkReplayAgent{cc.check.Agent(rp.run), rp} }, t.TempDir())
 	return rp
 }
 
@@ -471,8 +476,8 @@ func TestAContractRecordingDiffersWhenCrewSendsOtherInput(t *testing.T) {
 	for _, o := range replayedChecks() {
 		t.Run(o, func(t *testing.T) {
 			cc := contractCaseFor(t, o)
-			cc.flags = append(cc.flags, "--debug")
-			want := "crew's command line for call 1 differs from the recording\n  added: --debug"
+			cc.check.Options.SafeMode = true
+			want := "crew's command line for call 1 differs from the recording\n  added: --safe-mode"
 			if why := cc.stale(t).why; !strings.HasPrefix(why, want) {
 				t.Errorf("got %q, want %q", why, want)
 			}
@@ -495,7 +500,7 @@ func TestAContractRecordingThatCantBeReadSaysWhy(t *testing.T) {
 
 // copied is cc with a copy of its recording, in a directory of t's, for a test
 // to change.
-func (cc contractCase) copied(t *testing.T) contractCase {
+func (cc checkCase) copied(t *testing.T) checkCase {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS(cc.dir)); err != nil {
@@ -554,9 +559,9 @@ func TestAContractCheckShortOfAMessageSaysWhichMessageWasNotSent(t *testing.T) {
 		t.Errorf("got %+v, want it to start %q and say %q", got, starts, waited)
 	}
 
-	cc.flags = append(cc.flags, "--debug")
+	cc.check.Options.SafeMode = true
 	got = cc.stale(t)
-	const also = "crew's command line for call 1 differs from the recording\n  added: --debug\ncrew's messages to claude in call 1 differ"
+	const also = "crew's command line for call 1 differs from the recording\n  added: --safe-mode\ncrew's messages to claude in call 1 differ"
 	if got.missing || !strings.HasPrefix(got.why, also) {
 		t.Errorf("got %+v, want it to start %q", got, also)
 	}
