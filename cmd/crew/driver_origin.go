@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // A wait is work that needs origin or GitHub, which crew couldn't do: what git
@@ -23,16 +25,43 @@ func (w wait) Error() string { return w.said }
 // waitOn is the wait for a git or gh command that failed, from its output.
 func waitOn(out []byte, err error) wait { return wait{whatGitSaid(string(out), err)} }
 
-// syncWithOrigin brings the task's branch and crew's clone of the evidence
-// repo level with origin, as far as it can: the driver does this before its
-// first step and whenever it exits. A spike's branch stays off origin.
-// Whatever stops it, a wait or another error, holds up no step: it goes in
-// drive.log, and the next driver tries again.
+// syncWithOrigin brings crew's clone of the evidence repo, and the task's
+// branch when it's the driver's to move, level with origin, as far as it can:
+// the driver does this before its first step and whenever it exits. Whatever
+// stops it, a wait or another error, holds up no step: it goes in drive.log,
+// and the next driver tries again.
 func (d driver) syncWithOrigin() {
-	if d.task.Kind() != KindSpike {
+	if d.branchIsTheDrivers() {
 		d.noteWait("the branch isn't on origin", d.branchOnOrigin())
 	}
 	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
+}
+
+// branchIsTheDrivers says whether the driver may move the task's branch, here
+// or on origin. A spike's stays off origin. An ended task's is no longer
+// crew's: GitHub deletes a merged PR's branch, and a push would bring it back.
+// And while the newest call has no end on record, what it started may still be
+// working in the worktree. When crew can't read the records, the branch stays
+// as it is: the driver's first step reports why.
+func (d driver) branchIsTheDrivers() bool {
+	if d.task.Kind() == KindSpike {
+		return false
+	}
+	records, err := d.task.Records()
+	if err != nil {
+		return false
+	}
+	at, ok := newest(records, func(r Record) bool { return r.Stepped() != nil })
+	if !ok {
+		return false
+	}
+	step, err := at.Stepped().Load()
+	if _, ongoing := step.(worker.Ongoing); err != nil || !ongoing {
+		return false
+	}
+	last, called := newest(records, func(r Record) bool { return r.Called() != nil })
+	_, ended := endOf(records, last.ID)
+	return !called || ended
 }
 
 // branchOnOrigin brings the task's branch here and origin's to the same

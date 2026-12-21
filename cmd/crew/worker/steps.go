@@ -61,6 +61,13 @@ type Resting interface {
 // Abandon.
 type ongoing struct{}
 
+// Ongoing is a step the task hasn't ended in: every step but Delivered and
+// Abandoned.
+type Ongoing interface {
+	Step
+	Abandon() Abandoned
+}
+
 // withPR is embedded in every step that comes only after the PR is open, and
 // gives each Merged: only those can merge.
 type withPR struct{ ongoing }

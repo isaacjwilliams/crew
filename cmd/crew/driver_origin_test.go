@@ -8,9 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -68,6 +70,7 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 			return a
 		}},
 		"a call failed, having committed work": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+			nothingLeftRunning(t)
 			a := watched(t, agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}))
 			a.during = func() { wt.commit("the call's", "a.txt", "a") }
 			return a
@@ -117,6 +120,46 @@ func TestDriverNeverPushesASpike(t *testing.T) {
 	}
 	if f.originsBranch(t) != before {
 		t.Errorf("origin's branch moved to %s, though the task is a spike", f.originsBranch(t))
+	}
+}
+
+// An ended task's branch is no longer crew's: once origin's is gone, as GitHub
+// deletes a merged PR's, it stays gone.
+func TestDriverLeavesAnEndedTasksBranchAlone(t *testing.T) {
+	for _, step := range []worker.Step{worker.Delivered{}, worker.Abandoned{}} {
+		t.Run(step.Name(), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			runIn(t, f.origin, "git", "branch", "-q", "-D", testBranch)
+			if err := f.driveWith(task, watched(t)); err != nil {
+				t.Fatal(err)
+			}
+			if at := f.originsBranch(t); at != "" {
+				t.Errorf("origin has the branch again, at %s, though the task is %s", at, step.Name())
+			}
+		})
+	}
+}
+
+// While a call has no end on record, what it started may still be working in
+// the worktree, so no driver moves the branch: not the call's own as it exits,
+// nor the next. Here the call leaves a process crew can't end, and commits
+// pushed on top of the branch from elsewhere wait for it.
+func TestDriverMovesNoBranchUnderACallWithNoEnd(t *testing.T) {
+	f := newTestCrew(t, "git")
+	ends := endCallGroup
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
+	t.Cleanup(func() { endCallGroup = ends })
+	task := f.taskAt(t, worker.Observing{})
+	wt := gitRepo{t, task.Worktree()}
+	here := wt.git("rev-parse", "HEAD")
+	a := watched(t, agenttest.Exits())
+	a.during = func() { f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs") }
+
+	err := f.driveWith(task, a)
+	wantNoEndKept(t, f, task, err, "processes [42] still run")
+	if now := wt.git("rev-parse", "HEAD"); now != here {
+		t.Errorf("the branch here moved to %s under a call with no end, from %s", now, here)
 	}
 }
 
