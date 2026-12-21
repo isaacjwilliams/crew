@@ -74,6 +74,7 @@ func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
 	for _, tc := range []struct{ obligation, part, want string }{
 		{"A4", "its tool calls", "no event showed a tool call: "},
 		{"A2", "no result", `a turn whose result can't meet its schema returned the error <nil> and the result "{\"n\":4}", not ErrNoResult and no result`},
+		{"A17", withoutStarter, "the agent has no StarterCommand, so no process of the check's own can start its call"},
 		{"A17", asItExits, "once the process that started the call exited of its own accord: waited in vain for the turn to end: "},
 		{"A17", whenTERMed, "once the process that started the call was ended by TERM: waited in vain for the turn to end: "},
 	} {
@@ -169,8 +170,9 @@ type brokenStarter struct {
 }
 
 const (
-	asItExits  = "as it exits"
-	whenTERMed = "when TERMed"
+	withoutStarter = "without a StarterCommand"
+	asItExits      = "as it exits"
+	whenTERMed     = "when TERMed"
 	// brokenStarterEnv makes this test program a brokenStarter's process, and
 	// says when it ends the call.
 	brokenStarterEnv = "AGENTTEST_BROKEN_STARTER"
@@ -383,8 +385,9 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 			}}),
 		},
 		"a call runs on after the process that started it has gone": {
-			asItExits:  func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: asItExits} },
-			whenTERMed: func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: whenTERMed} },
+			withoutStarter: func() agent.Agent { return struct{ agent.Agent }{agenttest.New()} }, // hides the Fake's StarterCommand
+			asItExits:      func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: asItExits} },
+			whenTERMed:     func() agent.Agent { return brokenStarter{Fake: agenttest.New(), ends: whenTERMed} },
 		},
 	}
 }
