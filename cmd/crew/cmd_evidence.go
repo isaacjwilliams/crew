@@ -128,7 +128,7 @@ func evidenceClone(p *Project) string { return filepath.Join(p.WorkRoot(), p.Nam
 func (c *Crew) evidenceLock(project string) (*os.File, error) {
 	lock, err := flock(c.path(".crew-evidence-"+project+".lock"), 2*time.Minute, time.Sleep)
 	if errors.Is(err, errLocked) {
-		return nil, fail("another crew command has used %s's evidence clone for 2 minutes; try again", project)
+		return nil, fail("another crew command has held %s's evidence clone for 2 minutes; try again", project)
 	}
 	return lock, err
 }

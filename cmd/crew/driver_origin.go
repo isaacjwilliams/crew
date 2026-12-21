@@ -25,8 +25,9 @@ func waitOn(out []byte, err error) wait { return wait{whatGitSaid(string(out), e
 
 // syncWithOrigin brings the task's branch and crew's clone of the evidence
 // repo level with origin, as far as it can: the driver does this before its
-// first step and whenever it exits. A spike's branch stays off origin. What
-// it can't do it writes in drive.log, and the next driver tries again.
+// first step and whenever it exits. A spike's branch stays off origin.
+// Whatever stops it, a wait or another error, holds up no step: it goes in
+// drive.log, and the next driver tries again.
 func (d driver) syncWithOrigin() {
 	if d.task.Kind() != KindSpike {
 		d.noteWait("the branch isn't on origin", d.branchOnOrigin())
@@ -68,7 +69,8 @@ func (d driver) branchOnOrigin() error {
 		return err
 	}
 	var said bytes.Buffer
-	if err := d.forcePush(p, d.task, wt, branch, "", there, &said); err != nil {
+	const branchHere = "" // what forcePush pushes when it's given no commit
+	if err := d.forcePush(p, d.task, wt, branch, branchHere, there, &said); err != nil {
 		return waitOn(said.Bytes(), err)
 	}
 	return nil

@@ -107,6 +107,9 @@ func (d driver) current() (Record, worker.Step, *CallEnded, error) {
 	if called && !ended {
 		return Record{}, nil, nil, fail("%s's call %s has no end on record, and crew can't pick one up yet", d.task.ID(), last.ID)
 	}
+	// A call that returned and made its move recorded its end in the move's
+	// commit, so a returned end with no move after it was kept: its step's
+	// work waited (take).
 	var kept *CallEnded
 	if called && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned {
 		kept = end.CallEnded()
