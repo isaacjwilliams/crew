@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -564,6 +565,8 @@ type fakeClaude struct {
 	// the session runs in: the test can start a process there to stand in for
 	// the session.
 	StandIn func(dir string)
+	// Version is the version `claude --version` says, 2.1.300 when it's unset.
+	Version string
 	// Prints is every `-p` run's arguments, in order, and PrintDirs, PrintEnvs
 	// and PrintLimits the directory, environment and limit each ran with.
 	// PrintExit is how each exits (see StreamSays).
@@ -635,7 +638,7 @@ func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout io.Writer) (bool, error)
 		return true, c.launch(args, cmd.Dir, stdout)
 	}
 	if _, ok := match(args, "--version"); ok {
-		fmt.Fprintln(stdout, "2.1.300 (Claude Code)")
+		fmt.Fprintln(stdout, cmp.Or(c.Version, "2.1.300"), "(Claude Code)")
 		return true, nil
 	}
 	return false, nil
@@ -922,6 +925,9 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	}
 	if _, ok := match(args, "config", "get", "browser"); ok {
 		fmt.Fprintln(stdout, g.Browser)
+		return true, nil
+	}
+	if _, ok := match(args, "auth", "status"); ok {
 		return true, nil
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")

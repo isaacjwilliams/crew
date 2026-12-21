@@ -60,6 +60,7 @@ func cmdDoctor(c *Crew, args []string) error {
 	}
 	setup := c.checkSetup()
 	if !withAgents {
+		c.remindToCheckAgents()
 		return setup
 	}
 	if agents := c.checkAgents(c.liveChecks()); setup == nil {

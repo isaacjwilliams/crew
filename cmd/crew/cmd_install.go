@@ -62,7 +62,8 @@ func onShellPath(dir string) bool {
 }
 
 // machineState is where crew keeps what's this machine's own, in home: what
-// crew install shipped, and its backups.
+// crew install shipped, its backups, and the version of Claude Code crew
+// doctor's live checks last all passed on.
 func machineState(home string) string { return filepath.Join(home, ".local/share/agent-crew") }
 
 // installer is one run of crew install.
