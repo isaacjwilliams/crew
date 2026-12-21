@@ -61,7 +61,7 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 		return fail("%s stays at %s, with no end on record for its call %s: %v", d.task.ID(), step.Name(), id, err)
 	}
 	ended.Call = id
-	ended = d.check(step, ended, got)
+	ended = d.check(ended, got)
 	switch ended.Outcome {
 	case callReturned:
 		return d.move(step, ended, got)

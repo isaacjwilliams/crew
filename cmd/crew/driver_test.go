@@ -369,9 +369,9 @@ func splitNaming(commits ...string) string {
 	return `{"result":{"pieces":[{"title":"Docs","commits":` + string(b) + `,"builds_on":""}]}}`
 }
 
-// unpushedCommit is a commit only the worktree's repo holds, beside its branch.
-func unpushedCommit(wt gitRepo) string {
-	return wt.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "unpushed")
+// strayCommit is a commit the worktree's repo holds that isn't on its branch.
+func strayCommit(wt gitRepo) string {
+	return wt.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "stray")
 }
 
 // corruptCommit names an object in the worktree's repo that git can't read, so
@@ -388,131 +388,88 @@ func corruptCommit(wt gitRepo) string {
 	return name
 }
 
+// cutOff puts the worktree's origin out of reach.
+func cutOff(wt gitRepo) {
+	wt.git("remote", "set-url", "origin", filepath.Join(filepath.Dir(wt.repo), "gone"))
+}
+
 // The checks every return has to pass, whatever its step: nothing the call did
-// can be lost, and it names no commit only this machine has. Each case readies
-// the worktree, and gives the call's return and the reasons crew refuses it for.
-func TestDriverRefusesWorkThatIsntOnOrigin(t *testing.T) {
+// is left uncommitted, and it names only commits the task's branch holds. Each
+// case readies the worktree, and gives the call's return and the reasons crew
+// refuses it for.
+func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 	const dirty = "the worktree has uncommitted changes"
 	const namesHEAD = `it names "HEAD" as a commit, which isn't a full SHA`
-	notOnOrigin := func(commit string) string { return "it names commit " + commit + ", which isn't on origin" }
-	// cutOff puts origin out of reach, and gives the reason crew can't check it.
-	cutOff := func(wt gitRepo) string {
-		gone := filepath.Join(filepath.Dir(wt.repo), "gone")
-		wt.git("remote", "set-url", "origin", gone)
-		return "crew couldn't fetch origin to check that it has the work: fatal: '" + gone + "' does not appear to be a git repository"
-	}
+	offBranch := func(commit string) string { return "it names commit " + commit + ", which isn't on the task's branch" }
 	for name, c := range map[string]struct {
 		step  worker.Step
-		ready func(t *testing.T, f testCrew, wt gitRepo) (ret string, why []string)
+		ready func(wt gitRepo) (ret string, why []string)
 	}{
-		"uncommitted changes": {worker.Observing{}, func(t *testing.T, _ testCrew, wt gitRepo) (string, []string) {
+		"uncommitted changes": {worker.Observing{}, func(wt gitRepo) (string, []string) {
 			wt.write("left.txt", "")
 			return foundNone, []string{dirty}
 		}},
-		"an unpushed commit, with a result that names none": {worker.Observing{}, func(_ *testing.T, _ testCrew, wt gitRepo) (string, []string) {
-			wt.commit("unpushed")
-			return foundNone, []string{"the worktree has 1 commit that origin doesn't"}
+		"uncommitted changes, with a question": {worker.Observing{}, func(wt gitRepo) (string, []string) {
+			wt.write("left.txt", "")
+			return asks, []string{dirty}
 		}},
-		"unpushed commits, with a question": {worker.Observing{}, func(_ *testing.T, _ testCrew, wt gitRepo) (string, []string) {
-			wt.commit("unpushed")
-			wt.commit("unpushed too")
-			return asks, []string{"the worktree has 2 commits that origin doesn't"}
+		"a commit the branch doesn't hold, in a split's piece": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
+			stray := strayCommit(wt)
+			return splitNaming(wt.git("rev-parse", "HEAD"), stray), []string{offBranch(stray)}
 		}},
-		"an unpushed commit in a split's piece": {worker.ProposingSplit{}, func(_ *testing.T, _ testCrew, wt gitRepo) (string, []string) {
-			unpushed := unpushedCommit(wt)
-			return splitNaming(wt.git("rev-parse", "HEAD"), unpushed), []string{notOnOrigin(unpushed)}
-		}},
-		"a commit only a branch deleted on origin held": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) (string, []string) {
-			deleted := unpushedCommit(wt)
-			wt.git("push", "-q", "origin", deleted+":refs/heads/deleted")
-			if err := refreshOrigin(wt.repo); err != nil { // an earlier call's check saw the branch
-				t.Fatal(err)
-			}
-			runIn(t, f.origin, "git", "branch", "-q", "-D", "deleted")
-			return splitNaming(deleted), []string{notOnOrigin(deleted)}
-		}},
-		"a worktree commit only a branch deleted on origin held": {worker.Observing{}, func(t *testing.T, f testCrew, wt gitRepo) (string, []string) {
-			wt.commit("pushed, then deleted")
-			wt.git("push", "-q", "origin", "HEAD:refs/heads/deleted")
-			if err := refreshOrigin(wt.repo); err != nil { // an earlier call's check saw the branch
-				t.Fatal(err)
-			}
-			runIn(t, f.origin, "git", "branch", "-q", "-D", "deleted")
-			return foundNone, []string{"the worktree has 1 commit that origin doesn't"}
-		}},
-		"a commit git doesn't know": {worker.ProposingSplit{}, func(*testing.T, testCrew, gitRepo) (string, []string) {
+		"a commit git doesn't know": {worker.ProposingSplit{}, func(gitRepo) (string, []string) {
 			unknown := strings.Repeat("0123456789", 4)
-			return splitNaming(unknown), []string{notOnOrigin(unknown)}
+			return splitNaming(unknown), []string{offBranch(unknown)}
 		}},
-		"a commit git can't read": {worker.ProposingSplit{}, func(_ *testing.T, _ testCrew, wt gitRepo) (string, []string) {
+		"a commit git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			corrupt := corruptCommit(wt)
-			return splitNaming(corrupt), []string{"crew couldn't check that origin has commit " + corrupt + ": exit status 128"}
+			return splitNaming(corrupt), []string{"crew couldn't check that the task's branch holds commit " + corrupt + ": exit status 128"}
 		}},
-		"HEAD given as a commit": {worker.ProposingSplit{}, func(*testing.T, testCrew, gitRepo) (string, []string) {
+		"HEAD given as a commit": {worker.ProposingSplit{}, func(gitRepo) (string, []string) {
 			return splitNaming("HEAD"), []string{namesHEAD}
 		}},
-		"origin out of reach": {worker.Observing{}, func(_ *testing.T, _ testCrew, wt gitRepo) (string, []string) {
-			return foundNone, []string{cutOff(wt)}
-		}},
-		"every reason at once": {worker.ProposingSplit{}, func(t *testing.T, _ testCrew, wt gitRepo) (string, []string) {
-			unpushed := wt.commit("unpushed")
+		"every reason at once": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
+			stray := strayCommit(wt)
 			wt.write("left.txt", "")
-			return strings.TrimSuffix(splitNaming(unpushed), "}") + `,"question":"Which?"}`,
-				[]string{"it holds both a result and a question", dirty, "the worktree has 1 commit that origin doesn't", notOnOrigin(unpushed)}
+			return strings.TrimSuffix(splitNaming(stray), "}") + `,"question":"Which?"}`,
+				[]string{"it holds both a result and a question", dirty, offBranch(stray)}
 		}},
-		"HEAD given while origin is out of reach": {worker.ProposingSplit{}, func(_ *testing.T, _ testCrew, wt gitRepo) (string, []string) {
-			return splitNaming("HEAD"), []string{namesHEAD, cutOff(wt)}
+		"HEAD and a commit the branch doesn't hold": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
+			stray := strayCommit(wt)
+			return splitNaming("HEAD", stray), []string{namesHEAD, offBranch(stray)}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, c.step)
-			ret, why := c.ready(t, f, gitRepo{t, task.Worktree()})
+			ret, why := c.ready(gitRepo{t, task.Worktree()})
 			f.wantRefused(t, task, c.step, agenttest.Returns(ret), strings.Join(why, "\n"))
 		})
 	}
 }
 
-// A return naming commits it pushed makes its move.
-func TestDriverTakesWorkThatIsOnOrigin(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.ProposingSplit{})
-	wt := gitRepo{t, task.Worktree()}
-	pushed := wt.commit("pushed")
-	wt.git("push", "-q", "origin", "HEAD")
-	if err := f.driveWith(task, watched(t, agenttest.Returns(splitNaming(pushed)))); err != nil {
-		t.Fatal(err)
-	}
-	records := recordsAfter(t, task, 0)
-	if moved := records[len(records)-1].Stepped(); moved == nil || moved.Step != "size-question" {
-		t.Errorf("the call left %+v, want a move to size-question", records[len(records)-1])
-	}
-}
-
-// crew checks origin against branches it fetches into a namespace of its own,
-// so the clone's remote-tracking refs stay as its config has them: here one
-// that a fetch of origin's branches with --prune would delete.
-func TestCheckingOriginLeavesTheClonesRemoteRefs(t *testing.T) {
-	f := newTestCrew(t, "git")
-	wt := gitRepo{t, f.taskAt(t, worker.Observing{}).Worktree()}
-	wt.git("update-ref", "refs/remotes/origin/pr/1", "HEAD")
-	if err := onOrigin(wt.repo, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := git(wt.repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/pr/1"); err != nil {
-		t.Error("checking origin deleted the clone's refs/remotes/origin/pr/1")
-	}
-}
-
-// A spike's own commits stay off origin. The driver can't run a spike's step
-// yet, so this checks its return as the driver will.
-func TestASpikesCommitsNeedntBeOnOrigin(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Trying{})
-	gitRepo{t, task.Worktree()}.commit("tried")
-	concluded := CallEnded{Outcome: callReturned, Result: json.RawMessage(`{"result":{"conclusion":"yes"}}`)}
-	if ended := (driver{Crew: f.Crew, task: task}).check(worker.Trying{}, concluded, returned{}); ended.Outcome != callReturned {
-		t.Errorf("crew refuses a spike's return: %s", ended.Why)
+// Whether origin has a return's commits decides nothing, so a return naming
+// commits only the branch here holds makes its move, even with origin out of
+// reach.
+func TestDriverTakesWorkOriginLacks(t *testing.T) {
+	for name, ready := range map[string]func(gitRepo){
+		"origin lacks its commits": func(gitRepo) {},
+		"origin out of reach":      cutOff,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.ProposingSplit{})
+			wt := gitRepo{t, task.Worktree()}
+			unpushed := wt.commit("unpushed")
+			ready(wt)
+			if err := f.driveWith(task, watched(t, agenttest.Returns(splitNaming(unpushed)))); err != nil {
+				t.Fatal(err)
+			}
+			records := recordsAfter(t, task, 0)
+			if moved := records[len(records)-1].Stepped(); moved == nil || moved.Step != "size-question" {
+				t.Errorf("the call left %+v, want a move to size-question", records[len(records)-1])
+			}
+		})
 	}
 }
 

@@ -133,19 +133,20 @@ func (read reading) take(ret agent.Return) (returned, error) {
 	return returned{}, fmt.Errorf("%w: %s", ret.Err, ret.Message)
 }
 
-// check is how step's call ended once crew has checked that the work of a
-// call that returned is safe on origin. A return that fails a check is
-// refused, with every reason at once: take's first, if it refused it too. A
-// call that didn't return ended as it did.
-func (d driver) check(step worker.Caller, ended CallEnded, got returned) CallEnded {
+// check is how a call ended once crew has checked its return's work: nothing
+// the call did is left uncommitted, and the task's branch here holds every
+// commit its result names. Whether origin has them decides nothing, so origin
+// out of reach refuses no return. A return that fails a check is refused, with
+// every reason at once: take's first, if it refused it too. A call that didn't
+// return ended as it did.
+func (d driver) check(ended CallEnded, got returned) CallEnded {
 	if ended.Outcome != callReturned && ended.Outcome != callRefused {
 		return ended
 	}
 	wt := d.task.Worktree()
 	err := clean(wt)
-	// A spike's commits stay off origin, and its result names none.
-	if _, spike := step.(worker.Trying); !spike {
-		err = errors.Join(err, onOrigin(wt, got.commits))
+	for _, commit := range got.commits {
+		err = errors.Join(err, branchHas(wt, commit))
 	}
 	if err == nil {
 		return ended
@@ -169,86 +170,24 @@ func clean(wt string) error {
 	return nil
 }
 
-// onOrigin checks that origin has the worktree wt's commits, and each commit
-// in named. Its error gives every reason a check fails, and a check it can't
-// make is one.
-func onOrigin(wt string, named []worker.Commit) error {
-	full, errs := fullSHAs(named)
-	if err := refreshOrigin(wt); err != nil {
-		return errors.Join(append(errs, err)...)
+// branchHas checks that commit is a full SHA, and that the task's branch,
+// checked out in the worktree wt, holds it. A name like HEAD is a commit to
+// git too, but which one depends on where git looks. Both git commands answer
+// no with exit status 1: rev-parse for a commit git doesn't know, merge-base
+// for one the branch doesn't hold.
+func branchHas(wt string, commit worker.Commit) error {
+	if !fullSHA.MatchString(string(commit)) {
+		return fmt.Errorf("it names %q as a commit, which isn't a full SHA", commit)
 	}
-	errs = append(errs, pushed(wt))
-	for _, commit := range full {
-		errs = append(errs, originHas(wt, commit))
-	}
-	return errors.Join(errs...)
-}
-
-// fullSHAs are the commits in named given as a full SHA, and a reason for each
-// one that isn't: HEAD, say, is a commit to git too, and which one it is
-// depends on where git looks.
-func fullSHAs(named []worker.Commit) ([]worker.Commit, []error) {
-	var full []worker.Commit
-	var errs []error
-	for _, commit := range named {
-		if fullSHA.MatchString(string(commit)) {
-			full = append(full, commit)
-		} else {
-			errs = append(errs, fmt.Errorf("it names %q as a commit, which isn't a full SHA", commit))
-		}
-	}
-	return full, errs
-}
-
-// originBranches is where crew keeps its own copy of origin's branches, for
-// the checks below. It's crew's, not the clone's refs/remotes/origin, so a
-// fetch there leaves the user's remote-tracking refs as their config has them.
-const originBranches = "refs/crew/origin"
-
-// refreshOrigin brings originBranches up to date with every branch on origin.
-// --prune, so a branch deleted on origin no longer counts.
-func refreshOrigin(wt string) error {
-	out, err := gitCombined(wt, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:"+originBranches+"/*")
-	if err == nil {
-		return nil
-	}
-	said, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	if said == "" {
-		said = err.Error()
-	}
-	return fmt.Errorf("crew couldn't fetch origin to check that it has the work: %s", said)
-}
-
-// pushed checks that origin has every commit of the worktree wt.
-func pushed(wt string) error {
-	unpushed, err := git(wt, "rev-list", "HEAD", "--not", "--glob="+originBranches)
-	if err != nil {
-		return fmt.Errorf("crew couldn't check that origin has the worktree's commits: %w", err)
-	}
-	if n := len(strings.Fields(unpushed)); n > 0 {
-		return fmt.Errorf("the worktree has %s that origin doesn't", plural(n, "commit"))
-	}
-	return nil
-}
-
-// originHas checks that one of origin's branches holds commit. Once origin is
-// fetched, a commit git doesn't know isn't on origin either: rev-parse exits 1
-// for it.
-func originHas(wt string, commit worker.Commit) error {
-	missing := fmt.Errorf("it names commit %s, which isn't on origin", commit)
 	_, err := git(wt, "rev-parse", "--verify", "--quiet", string(commit)+"^{commit}")
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
-		return missing
-	}
-	branches := ""
 	if err == nil {
-		branches, err = git(wt, "for-each-ref", "--contains", string(commit), originBranches)
+		_, err = git(wt, "merge-base", "--is-ancestor", string(commit), "HEAD")
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		return fmt.Errorf("it names commit %s, which isn't on the task's branch", commit)
 	}
 	if err != nil {
-		return fmt.Errorf("crew couldn't check that origin has commit %s: %w", commit, err)
-	}
-	if branches == "" {
-		return missing
+		return fmt.Errorf("crew couldn't check that the task's branch holds commit %s: %w", commit, err)
 	}
 	return nil
 }

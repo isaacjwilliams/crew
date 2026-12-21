@@ -36,7 +36,7 @@ func ParseReturn[R any](b []byte) (Return[R], error) {
 }
 
 // A Commit is a commit a result names, which the agent must give in full.
-// crew checks that it is, and that origin has it. Commits finds a result's
+// crew checks that it is, and that the task's branch here holds it. Commits finds a result's
 // commits by this type, so every field that names a commit is a Commit: one
 // typed as a plain string would go unchecked.
 type Commit string
@@ -96,7 +96,7 @@ func Schema[R any]() []byte {
 // package main, whose TestWorkerSchemasTakeCrewsWords fails when the two differ).
 type (
 	Implemented struct {
-		Head    Commit `json:"head"`    // the commit the worker says it pushed
+		Head    Commit `json:"head"`    // the branch's head when the worker returned
 		Summary string `json:"summary"` // for the Log
 	}
 	Exhaled struct {
