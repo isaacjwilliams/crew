@@ -5,7 +5,6 @@ package main
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,12 +37,7 @@ type Agents []Agent
 
 // claude is the claude CLI, run in its own environment (claudeEnv).
 func (c *Crew) claude(args ...string) *exec.Cmd {
-	return c.claudeContext(context.Background(), args...)
-}
-
-// claudeContext is claude, killed when ctx is done.
-func (c *Crew) claudeContext(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd := exec.Command("claude", args...)
 	cmd.Env = c.claudeEnv(os.Environ())
 	return cmd
 }

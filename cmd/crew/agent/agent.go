@@ -198,6 +198,15 @@ func (s Spend) Plus(o Spend) Spend {
 		Output: s.Output + o.Output, Dollars: s.Dollars + o.Dollars}
 }
 
+// Tokens is how many tokens s counts, of every kind.
+func (s Spend) Tokens() int { return s.Input + s.CacheWrite + s.CacheRead + s.Output }
+
+// Minus is s without o.
+func (s Spend) Minus(o Spend) Spend {
+	return Spend{Input: s.Input - o.Input, CacheWrite: s.CacheWrite - o.CacheWrite, CacheRead: s.CacheRead - o.CacheRead,
+		Output: s.Output - o.Output, Dollars: s.Dollars - o.Dollars}
+}
+
 var (
 	ErrInterrupted = errors.New("the turn was interrupted")
 	ErrNoResult    = errors.New("the turn ended without a result that meets the schema")

@@ -270,6 +270,9 @@ func TestMissesRunListsATakeInThroughALeadAsItsGitHubTwin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// It ends once it has answered: in the bubble, a call that waits for
+		// its input to close would hold the clock still, and so crew's poll.
+		h.fakes.claude.StreamSays, h.fakes.claude.StreamDies = turnEnds("sorted them"), true
 
 		if err := h.sortMisses(p, h.repo); err != nil {
 			t.Fatal(err)
@@ -284,7 +287,7 @@ func TestMissesRunListsATakeInThroughALeadAsItsGitHubTwin(t *testing.T) {
 			"  - round 3, after automated review 1: comment 102\n" + // finding 3, already on main
 			"  - round 3, after automated review 1: note 1\n" + // finding 2, left for later
 			"  - round 4, after automated review 1: note 2\n" // finding 4, already on main
-		if prompt := run[0][len(run[0])-1]; !strings.Contains(prompt, want) {
+		if prompt := h.fakes.claude.prompt(t); !strings.Contains(prompt, want) {
 			t.Errorf("the misses agent's prompt is\n%s\nwant it to hold\n%s", prompt, want)
 		}
 		for _, item := range []struct {
