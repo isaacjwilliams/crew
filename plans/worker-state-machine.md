@@ -542,7 +542,9 @@ The `-p` runs crew has today ([Why `claude -p`](#why-claude--p-not---bg)) move o
 // A Check is one promise every implementation keeps. go test runs each against
 // agenttest's fake; crew doctor runs each against Claude Code, on Haiku.
 type Check struct {
-	Name string // what it promises, as crew doctor prints it
+	Obligation string   // its line in contract/agent/README.md
+	Name       string   // what it promises, as crew doctor prints it
+	Commands   []string // the commands its calls run
 	// Each Agent newAgent makes shares nothing in memory with the others, so a
 	// check can read a call through an Agent that didn't start it.
 	Run func(ctx context.Context, newAgent func() Agent, dir string) error
@@ -1628,8 +1630,8 @@ A restack session cut short by the pause needs nothing: `restackReason` is worke
 | L4: `--session-id <uuid>` starts a fresh session with that ID | holds. An ID already in use is refused before any model call: `Session ID … is already in use` |
 | L5: a `-p` call exits only once its subagents and background commands are done | holds: a real call stayed up 41 s past its closed stdin and took a turn as each task finished. The docs ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)) say: once the turn ends and stdin closes, `-p` waits for background commands the main conversation started until each exits or hits its time limit, for background subagents and workflows until each finishes or a 10-minute idle cap passes (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), and for Monitor watches; background work that starts another turn ends with that turn's result. Two gaps the docs name: a subagent's command that went to the background at its timeout can let `-p` exit first, and `-p` doesn't wait for MCP servers' background work |
 | L6: whether `claude agents` lists `-p` sessions | not needed: `crew attach` takes agent view's place for workers, and agent view refuses `--bg` with `-p` |
-| L7: PostToolUse hooks fire in `-p` (`crew commit --hook`) | to check live |
-| L8: skills (`/pr-review`, `/simplify`, `/security-review`) run in `-p`; do `-p`'s `usage` and `total_cost_usd` include subagents? | skills: to check live. Usage: `usage` doesn't include subagents; `total_cost_usd` and `modelUsage` do |
+| L7: PostToolUse hooks fire in `-p` (`crew commit --hook`) | holds (2.1.349): the hook's `additionalContext` reaches the turn |
+| L8: skills (`/pr-review`, `/simplify`, `/security-review`) run in `-p`; do `-p`'s `usage` and `total_cost_usd` include subagents? | skills: a project's skill loads and runs (2.1.349). Usage: `usage` doesn't include subagents; `total_cost_usd` and `modelUsage` do |
 | L9: SIGTERM to a `-p` run leaves its transcript resumable | checked by the docs ([headless.md, "Stop a run with SIGTERM"](https://code.claude.com/docs/en/headless#stop-a-run-with-sigterm)): it exits 143 with no result, ends the process tree of any Bash command running, runs SessionEnd hooks, and leaves the session resumable with the cut turn as it was. To end the turn first, send SIGINT or the interrupt request, which a stop does |
 | L10: what a `-p` run returns at a usage limit | to check live |
 | L11, on a Mac: a `claude -p` process keeps the worktree as its own working directory whatever its Bash tool `cd`s to, so the Mac's group finds it by its working directory | still unchecked: it needs a Mac. Linux predicts it holds: the process kept its directory after a Bash `cd /`. On Linux the cgroup holds it wherever it works |
