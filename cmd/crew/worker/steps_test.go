@@ -44,20 +44,6 @@ func TestWhichStepsRest(t *testing.T) {
 	}
 }
 
-func TestWhichStepsComeAfterThePR(t *testing.T) {
-	var got []string
-	for _, c := range steps {
-		if _, after := c.step.(AfterPR); after {
-			got = append(got, c.name)
-		}
-	}
-	want := []string{"reviewing", "addressing-review", "handing-over", "with-user", "merging-base", "fixing-ci", "answering",
-		"restacking", "resolving-restack", "judging-resolution", "retargeting"}
-	if !slices.Equal(got, want) {
-		t.Errorf("the steps that come after the PR are %q, want %q", got, want)
-	}
-}
-
 func TestOnlyDeliveredAndAbandonedEnd(t *testing.T) {
 	for _, c := range steps {
 		_, ongoing := c.step.(Ongoing)

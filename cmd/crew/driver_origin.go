@@ -59,8 +59,8 @@ func (d driver) branchIsTheDrivers() bool {
 //   - when origin's is at a commit the branch here never held, someone else
 //     pushed it: crew pushes nothing over it, and waits;
 //   - when origin has no such branch though the task's PR was opened from it,
-//     GitHub deleted it, as it does when a PR merges or closes: crew doesn't
-//     bring it back, and waits;
+//     someone deleted it, as GitHub does when a PR merges: crew doesn't bring
+//     it back, and waits;
 //   - otherwise crew pushes, with a lease on origin's branch as the fetch
 //     found it, so a push made since is never lost.
 //
@@ -85,7 +85,7 @@ func (d driver) branchOnOrigin() error {
 			return err
 		}
 		if opened {
-			return wait{fmt.Sprintf("origin has no branch %s, though the task's PR was opened from it: someone deleted it, as GitHub does when a PR merges or closes", branch)}
+			return wait{fmt.Sprintf("origin has no branch %s, though the task's PR was opened from it: someone deleted it, as GitHub does when a PR merges", branch)}
 		}
 	case gitOK(wt, "merge-base", "--is-ancestor", here, there):
 		return fastForward(wt, branch, there)
@@ -116,22 +116,26 @@ func fastForward(wt, branch, commit string) error {
 	return nil
 }
 
-// prOpened says whether the task has been in a step that comes only after its
-// PR is open: from then on, origin's branch is the PR's.
+// prOpened says whether the task's PR has been opened: whether the task left
+// OpeningPR by its Opened or NoReview move, which its work makes only once the
+// PR is open. A task with pr_mode none never opens one.
 func (d driver) prOpened() (bool, error) {
 	records, err := d.task.Records()
 	if err != nil {
 		return false, err
 	}
-	_, opened := newest(records, func(r Record) bool {
-		if r.Stepped() == nil {
-			return false
+	from := ""
+	for _, r := range records {
+		s := r.Stepped()
+		if s == nil {
+			continue
 		}
-		step, err := r.Stepped().Load()
-		_, after := step.(worker.AfterPR)
-		return err == nil && after
-	})
-	return opened, nil
+		if from == (worker.OpeningPR{}).Name() && (s.Move == "Opened" || s.Move == "NoReview") {
+			return true, nil
+		}
+		from = s.Step
+	}
+	return false, nil
 }
 
 // held says whether the branch, in the worktree wt's repo, holds commit now or
