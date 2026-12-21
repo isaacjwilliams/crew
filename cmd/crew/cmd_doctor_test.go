@@ -1,11 +1,9 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -38,17 +36,14 @@ func TestPlainDoctorRemindsOfTheLiveChecksUntilTheyPassOnThisVersion(t *testing.
 		name, passedOn, reminder string
 	}{
 		{"never run", "", never + run},
-		{"passed on this version", "2.1.333\n", ""},
-		{"passed on another", "2.1.300\n", "Claude Code's checks last all passed on 2.1.300, not on 2.1.333.\n" + run},
+		{"passed on this version", "2.1.333", ""},
+		{"passed on another", "2.1.300", "Claude Code's checks last all passed on 2.1.300, not on 2.1.333.\n" + run},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			f.fakes.claude.Version = "2.1.333"
 			if tc.passedOn != "" {
-				if err := os.MkdirAll(filepath.Dir(passedOn()), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(passedOn(), []byte(tc.passedOn), 0o644); err != nil {
+				if err := rememberPassedOn(tc.passedOn); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -78,18 +73,16 @@ func TestPlainDoctorRemindsOfTheLiveChecksUntilTheyPassOnThisVersion(t *testing.
 func TestTheLiveChecksRememberOnlyAVersionTheyAllPassedOn(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.fakes.claude.Version = "2.1.333"
-	passes := liveCheck{"passes", func(context.Context, string) error { return nil }}
-	fails := liveCheck{"fails", func(context.Context, string) error { return errors.New("it broke") }}
 
 	printed := watchTerminal(t)
-	f.checkAgents([]liveCheck{passes, fails})
+	f.checkAgents([]liveCheck{passingCheck, failingCheck})
 	printed()
 	if _, err := os.Stat(passedOn()); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a run with a failure kept a version: %v", err)
 	}
 
 	printed = watchTerminal(t)
-	f.checkAgents([]liveCheck{passes})
+	f.checkAgents([]liveCheck{passingCheck})
 	printed()
 	if b, err := os.ReadFile(passedOn()); string(b) != "2.1.333\n" {
 		t.Errorf("a run that passed kept %q (%v), want 2.1.333", b, err)

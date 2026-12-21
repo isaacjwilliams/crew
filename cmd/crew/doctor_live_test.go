@@ -68,10 +68,10 @@ func (c *recordedCall) wait() error {
 	return nil
 }
 
-// recordedAnswer is what Claude Code wrote, and exited with, when it was run
-// with args and sent prompt, as if in the session args name: nil when no
-// recording holds that. A recording of Claude Code without what a check needs
-// (-unkept) was run with the same, and isn't one of them.
+// recordedAnswer is what Claude Code wrote, and the code it exited with, in the
+// recording of a call with these args and this prompt: nil when there's none.
+// It skips the -unkept recordings: they're of a Claude Code that can't keep its
+// check's promise, sent the same args and prompt, so they answer with a failure.
 func recordedAnswer(t *testing.T, args []string, prompt string) (said []byte, exit int) {
 	recordings, err := filepath.Glob("agent/claude/testdata/c*-*/*.json")
 	if err != nil || len(recordings) == 0 {
@@ -168,11 +168,7 @@ func TestLiveChecksFinishWhenOneFailsAndOneHangs(t *testing.T) {
 	// the call, and echoes the prompt but never ends its turn.
 	f.tools = tools{toolset: claudeStoodIn{pidsFile: pidsFile}}
 	hangs := f.liveChecks()[slices.IndexFunc(agent.Contract, func(c agent.Check) bool { return c.Obligation == "A14" })]
-	checks := []liveCheck{
-		{"fails", func(context.Context, string) error { return errors.New("it broke") }},
-		hangs,
-		{"passes", func(context.Context, string) error { return nil }},
-	}
+	checks := []liveCheck{failingCheck, hangs, passingCheck}
 
 	printed := watchTerminal(t)
 	began := time.Now()
@@ -204,20 +200,25 @@ func TestLiveChecksFinishWhenOneFailsAndOneHangs(t *testing.T) {
 	}
 }
 
+// Two live checks that settle at once, for tests of what doctor does with
+// their results.
+var (
+	passingCheck = liveCheck{"passes", func(context.Context, string) error { return nil }}
+	failingCheck = liveCheck{"fails", func(context.Context, string) error { return errors.New("it broke") }}
+)
+
 // With the flag, doctor fails when any live check fails, and passes as plain
 // doctor does when none does.
 func TestDoctorFailsWhenALiveCheckFails(t *testing.T) {
 	f := newTestCrew(t, "git")
-	passes := liveCheck{"passes", func(context.Context, string) error { return nil }}
-	fails := liveCheck{"fails", func(context.Context, string) error { return errors.New("it broke") }}
 	for _, tc := range []struct {
 		name   string
 		checks []liveCheck
 		last   string
 		exit   int
 	}{
-		{"none fails", []liveCheck{passes}, "Claude Code's checks passed.", 0},
-		{"one fails", []liveCheck{passes, fails}, "Some of Claude Code's checks failed.", 1},
+		{"none fails", []liveCheck{passingCheck}, "Claude Code's checks passed.", 0},
+		{"one fails", []liveCheck{passingCheck, failingCheck}, "Some of Claude Code's checks failed.", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			printed := watchTerminal(t)

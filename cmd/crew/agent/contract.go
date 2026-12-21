@@ -4,8 +4,8 @@ package agent
 // against any of them. contract/agent/README.md states each one; the tag above
 // each check names it there. agenttest's tests run them against its fake, and
 // crew doctor --with-agents runs them against a real agent, so they live here
-// rather than in a test file. An agent's own checks can build on two of them: Ask and
-// EndsWithGroup.
+// rather than in a test file. An agent's own checks can build on two of them:
+// Ask and EndsWithGroup.
 
 import (
 	"bytes"

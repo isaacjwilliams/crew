@@ -67,10 +67,11 @@ func (c *Crew) checkAgents(checks []liveCheck) error {
 
 // rememberPassedOn keeps version as the one the live checks last all passed on.
 func rememberPassedOn(version string) error {
-	if err := os.MkdirAll(filepath.Dir(passedOn()), 0o755); err != nil {
+	path := passedOn()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(passedOn(), []byte(version+"\n"), 0o644)
+	return os.WriteFile(path, []byte(version+"\n"), 0o644)
 }
 
 // remindToCheckAgents says to run the live checks, unless they last all passed
