@@ -94,9 +94,8 @@ var (
 	failingCheck = liveCheck{"fails", func(context.Context, string) error { return errors.New("it broke") }}
 )
 
-// With the flag, doctor fails when any live check fails, and passes as plain
-// doctor does when none does.
-func TestDoctorFailsWhenALiveCheckFails(t *testing.T) {
+// The live checks fail together when any one fails, and pass when none does.
+func TestLiveChecksFailWhenOneFails(t *testing.T) {
 	f := newTestCrew(t, "git")
 	for _, tc := range []struct {
 		name   string
@@ -115,7 +114,7 @@ func TestDoctorFailsWhenALiveCheckFails(t *testing.T) {
 				t.Errorf("it exited %d (%v), want %d", exitCode(err), err, tc.exit)
 			}
 			if lines := strings.Split(strings.TrimSpace(out), "\n"); lines[len(lines)-1] != tc.last {
-				t.Errorf("doctor printed:\n%s\nwant it to end %q", out, tc.last)
+				t.Errorf("the live checks printed:\n%s\nwant them to end %q", out, tc.last)
 			}
 		})
 	}

@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -30,14 +32,53 @@ func TestDoctorRefusesAnOptionItDoesntKnow(t *testing.T) {
 	}
 }
 
+// installed gives f's home what crew install, crew project add and Claude
+// Code's trust prompt would, so that every required setup check passes.
+func installed(t *testing.T, f testCrew) {
+	t.Helper()
+	onlyOnPath(t, "git", "curl")
+	home, _ := os.UserHomeDir()
+	writeFile(t, f.Crew, version+"\n", "VERSION")
+	for _, name := range linkedCommands {
+		writeFile(t, f.Crew, "", "bin", name)
+		if err := os.MkdirAll(filepath.Join(home, ".local/bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(f.path("bin", name), filepath.Join(home, ".local/bin", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, f.Crew, "", "bin", "crew-guard")
+	if err := os.Chmod(f.path("bin", "crew-guard"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"lead/.claude/settings.json", "config/worker-settings.json", "config/gardener-settings.json"} {
+		shipped, err := os.ReadFile(filepath.Join("../..", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, f.Crew, string(shipped), file)
+	}
+	writeFile(t, f.Crew, "{}\n", "lead", ".claude", "settings.local.json")
+	writeFile(t, f.Crew, fmt.Sprintln(ledgerFormat), "projects", "p", "ledger-format")
+	writeFile(t, f.Crew, "REPO="+f.repo+"\n", "projects", "p", "local.env")
+	trust := `{"projects": {"` + f.Settings["WORK_ROOT"] + `": {"hasTrustDialogAccepted": true}}}`
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(trust), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // With the flag, doctor checks its setup, then runs each of Claude Code's
 // checks, in order, with calls on Haiku that end with crew, and prints a line
-// for each. Their calls fail here, so doctor fails.
+// for each. Their calls fail here, so doctor fails, though its setup passed.
 func TestDoctorWithAgentsRunsEachOfClaudeCodesChecks(t *testing.T) {
 	f := newTestCrew(t, "git")
+	installed(t, f)
 	f.fakes.claude.StreamWontStart = errors.New("no Claude Code here")
 	printed := watchTerminal(t)
-	f.checkSetup()
+	if err := f.checkSetup(); err != nil {
+		t.Fatalf("the setup checks failed:\n%s", printed())
+	}
 	setup := printed()
 
 	printed = watchTerminal(t)
