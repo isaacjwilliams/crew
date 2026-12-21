@@ -77,14 +77,14 @@ func TestTheLiveChecksRememberOnlyAVersionTheyAllPassedOn(t *testing.T) {
 	printed := watchTerminal(t)
 	f.checkAgents([]liveCheck{passingCheck, failingCheck})
 	printed()
-	if _, err := os.Stat(passedOn()); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(passedOnFile()); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a run with a failure kept a version: %v", err)
 	}
 
 	printed = watchTerminal(t)
 	f.checkAgents([]liveCheck{passingCheck})
 	printed()
-	if b, err := os.ReadFile(passedOn()); string(b) != "2.1.333\n" {
+	if b, err := os.ReadFile(passedOnFile()); string(b) != "2.1.333\n" {
 		t.Errorf("a run that passed kept %q (%v), want 2.1.333", b, err)
 	}
 }

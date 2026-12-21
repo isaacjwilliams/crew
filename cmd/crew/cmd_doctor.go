@@ -63,6 +63,7 @@ func cmdDoctor(c *Crew, args []string) error {
 		c.remindToCheckAgents()
 		return setup
 	}
+	// Both print their lines; when both fail, doctor reports its setup's failure.
 	agents := c.checkAgents(c.liveChecks())
 	if setup != nil {
 		return setup
