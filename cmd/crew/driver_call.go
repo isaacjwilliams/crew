@@ -144,10 +144,6 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
 	err := d.lock()
 	if err == nil {
 		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
-			head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
-			if err != nil {
-				return err
-			}
 			add(&ended)
 			if got.question != "" {
 				q := workersQuestion(d.task)
@@ -157,11 +153,11 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
 				// question's record, so it can't be made any sooner.
 				next = stepMove{"Asked", worker.Asked(step, asked.ID)}
 			}
-			data, err := worker.Data(next.to)
+			stepped, err := d.stepped(next)
 			if err != nil {
 				return err
 			}
-			add(&Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data})
+			add(stepped)
 			return nil
 		})
 	}
@@ -173,6 +169,19 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
 	}
 	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
 	return nil
+}
+
+// stepped is the record of next's move, made at the worktree's head.
+func (d driver) stepped(next stepMove) (*Stepped, error) {
+	head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	data, err := worker.Data(next.to)
+	if err != nil {
+		return nil, err
+	}
+	return &Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data}, nil
 }
 
 // list writes a question the driver has recorded under Open questions, and in
