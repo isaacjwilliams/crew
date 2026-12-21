@@ -151,8 +151,9 @@ func held(wt, branch, commit string) bool {
 // commits origin's default branch lacks, as the clone last saw it: a push
 // moves the clone's view of origin too. A project with no clone has nothing
 // to push. It reads the clone under its lock, since crew evidence may replace
-// the clone, or change its default branch, while it holds the lock. A push that's refused because origin moved waits too: bringing
-// origin's commits into the clone is crew evidence's to do.
+// the clone, or change its default branch, while it holds the lock. A push
+// that's refused because origin moved waits too: bringing origin's commits
+// into the clone is crew evidence's to do.
 func (d driver) evidenceOnOrigin() error {
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
