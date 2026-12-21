@@ -1047,6 +1047,8 @@ func (s fakeServices) run(args []string, stdout io.Writer) (known bool, err erro
 		if !slices.Contains(s.enabled, filepath.Base(args[len(args)-1])) {
 			return true, fakeExit(1)
 		}
+	case len(args) == 7 && slices.Equal(args[:3], []string{"systemctl", "--user", "show"}) && slices.Equal(args[4:], []string{"-p", "Environment", "--value"}):
+		out = "\n" // a unit that sets no Environment
 	default:
 		return false, nil
 	}

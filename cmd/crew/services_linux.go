@@ -119,7 +119,7 @@ func (c *Crew) runTimersTick() error {
 // directory to it.
 func (c *Crew) servicePath(unit string) (service, path, fix string) {
 	service = strings.TrimSuffix(unit, filepath.Ext(unit)) + ".service"
-	out, _ := exec.Command("systemctl", "--user", "show", service, "-p", "Environment", "--value").Output()
+	out, _ := c.tools.output(exec.Command("systemctl", "--user", "show", service, "-p", "Environment", "--value"), askLimit)
 	for _, kv := range strings.Fields(string(out)) {
 		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
 			path = v
