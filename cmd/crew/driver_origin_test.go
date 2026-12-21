@@ -228,6 +228,30 @@ func lastStep(t *testing.T, task Task) string {
 	return at.Stepped().Step
 }
 
+// Commits the branch here dropped come back from origin, which still has them:
+// origin's branch holds every commit the branch here has, so crew fast-forwards
+// rather than push over origin's.
+func TestDriverTakesBackCommitsTheBranchDropped(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.WithUser{})
+	wt := gitRepo{t, task.Worktree()}
+	dropped := wt.commit("pushed", "a.txt", "a")
+	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+	wt.git("reset", "-q", "--hard", "HEAD~")
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Fatal(err)
+	}
+	if here := wt.git("rev-parse", "HEAD"); here != dropped {
+		t.Errorf("the branch here is at %s, want the commit it dropped, %s", here, dropped)
+	}
+	if at := f.originsBranch(t); at != dropped {
+		t.Errorf("origin's branch is at %s, want the commit it had, %s", at, dropped)
+	}
+	if b, err := os.ReadFile(filepath.Join(wt.repo, "a.txt")); err != nil || string(b) != "a" {
+		t.Errorf("the worktree's a.txt holds %q, %v; want the dropped commit's", b, err)
+	}
+}
+
 // Commits pushed to origin's branch from elsewhere, on top of the branch here,
 // come here, and the worktree with them, whether or not a fetch here has seen
 // them already.
