@@ -165,11 +165,15 @@ func (r recording) last(t *testing.T) agent.Return {
 
 // Every model a recording names is Haiku, whichever case it records: the
 // init line's, each assistant message's, and each in a result's usage, which
-// counts subagents' models too. The one exception is subagentOnSonnet's
-// subagent: its messages, and the usage that holds its spend, may name
-// Sonnet.
+// counts subagents' models too. There are two exceptions. subagentOnSonnet's
+// subagent's messages, and the usage that holds its spend, may name Sonnet.
+// And the call of A21's case asks for agent.UnknownModel, which runs nothing:
+// its init line names that model, and its one message, which Claude Code
+// writes itself, names "<synthetic>".
 func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
+	unknownModelCase := contractCaseFor(t, "A21").dir
 	for dir, recorded := range everyRecording(t) {
+		unknown := dir == unknownModelCase
 		for i, r := range recorded {
 			for _, l := range r.lines(t) {
 				for m := range l.ModelUsage {
@@ -177,10 +181,10 @@ func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 						t.Errorf("%s call %d's usage names the model %q", dir, i+1, m)
 					}
 				}
-				if l.Type == "system" && l.Subtype == "init" && !haiku(l.Model) {
+				if l.Type == "system" && l.Subtype == "init" && !haiku(l.Model) && !(unknown && l.Model == agent.UnknownModel) {
 					t.Errorf("%s call %d runs on the model %q", dir, i+1, l.Model)
 				}
-				if l.Type != "assistant" || l.Message == nil {
+				if l.Type != "assistant" || l.Message == nil || (unknown && l.Message.Model == "<synthetic>") {
 					continue
 				}
 				// A message with a parent tool call is a subagent's.

@@ -115,21 +115,22 @@ const replySchema = `{"type":"object","properties":{"reply":{"type":"string"}},"
 // summary's options needs them too: safe mode alone still has the init line
 // list the user's plugins, by their paths.
 func (rc recordedCase) flags() ([]string, error) {
-	return isolated(rc.hooks, "Bash(timeout *)")
+	settings := map[string]any{}
+	if rc.hooks != "" {
+		settings["hooks"] = json.RawMessage(rc.hooks)
+	}
+	return isolated("Bash(timeout *)", settings)
 }
 
 // isolated are flags that keep this machine's Claude Code setup out of a
 // recording: only the call's directory's settings and agents load, so none
 // of the user's CLAUDE.md, plugins, skills, agents or hooks, and no MCP
 // server; and with no auto memory, the output names no memory directory in
-// the user's home. hooks is the hooks setting, as JSON ("" for none). allow is
-// the one permission rule the calls run under: in -p, a tool that would ask is
-// refused.
-func isolated(hooks, allow string) ([]string, error) {
-	settings := map[string]any{"autoMemoryEnabled": false}
-	if hooks != "" {
-		settings["hooks"] = json.RawMessage(hooks)
-	}
+// the user's home. allow is the one permission rule the calls run under: in
+// -p, a tool that would ask is refused. settings are the calls' own, such as
+// hooks: isolated adds to them.
+func isolated(allow string, settings map[string]any) ([]string, error) {
+	settings["autoMemoryEnabled"] = false
 	b, err := json.Marshal(settings)
 	if err != nil {
 		return nil, err
