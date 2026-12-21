@@ -55,6 +55,7 @@ var Contract = []Check{
 	check("A14", "a call with no schema returns its answer as text, with no result and no error", checkNoSchema),
 	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
 	check("A16", "a call works in its group's directory", checkDirectory),
+	check("A19", "a call reads and writes files in the extra directories it's given", checkExtraDirs),
 }
 
 // Contract: agent/A1
@@ -532,6 +533,47 @@ func checkDirectory(ctx context.Context, newAgent func() Agent, dir string) erro
 	return nil
 }
 
+// Contract: agent/A19
+//
+// The extra directory is made outside dir, where the call works, so the call
+// can reach it only if the agent was given it. The check looks at the files
+// rather than asking the agent: copy reads a file there into dir, and hold
+// writes its pid file there.
+func checkExtraDirs(ctx context.Context, newAgent func() Agent, dir string) error {
+	extra, err := os.MkdirTemp("", "crew-check-extra-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(extra)
+	token := rand.Text()
+	if err := os.WriteFile(filepath.Join(extra, "seed"), []byte(token), 0o644); err != nil {
+		return err
+	}
+	spec := specIn(dir, answerSchema,
+		foreground("./copy "+filepath.Join(extra, "seed")+" copied"),
+		foreground("./hold 0 "+filepath.Join(extra, "written.pid")),
+		answers("ok"))
+	spec.Dirs = []string{extra}
+	r, err := start(newAgent(), spec)
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	if _, err := r.turn(ctx); err != nil {
+		return err
+	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "copied")); err != nil || string(b) != token {
+		return fmt.Errorf("the call didn't read the file in the extra directory it was given: it copied %q, not %q (%v)", b, token, err)
+	}
+	if _, err := os.Stat(filepath.Join(extra, "written.pid")); err != nil {
+		return fmt.Errorf("the call didn't write a file in the extra directory it was given: %w", err)
+	}
+	return nil
+}
+
 // askRemembered resumes session in a new call, which must answer with word, the
 // one the session was told to remember, in the same session.
 func askRemembered(ctx context.Context, a Agent, dir, session, word string) (Return, error) {
@@ -798,6 +840,7 @@ const (
 //
 //   - hold SECONDS [PIDFILE] waits that long, after writing its pid to PIDFILE.
 //     It isn't sleep, which an agent may refuse to run in the foreground.
+//   - copy FROM TO copies a file.
 //   - leave PIDFILE starts a process that gets away from the call: in a session
 //     of its own, working in /. It writes its pid to PIDFILE and waits; leave
 //     returns at once. A9 checks that ending the group ends it all the same.
@@ -806,6 +849,7 @@ const (
 func check(obligation, name string, run func(ctx context.Context, newAgent func() Agent, dir string) error) Check {
 	return Check{Obligation: obligation, Name: name, Run: func(ctx context.Context, newAgent func() Agent, dir string) error {
 		scripts := map[string]string{
+			"copy": `exec cp "$1" "$2"`,
 			"hold": `[ -z "$2" ] || echo $$ > "$2"; exec sleep "$1"`,
 			"leave": `exec perl -MPOSIX -e 'exit if fork; POSIX::setsid(); chdir "/" or die; ` +
 				`open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; ` +
