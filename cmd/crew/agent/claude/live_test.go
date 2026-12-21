@@ -61,7 +61,7 @@ func TestMain(m *testing.M) {
 // with startClaude, on Haiku, with the flags the live checks' calls have. It
 // returns the process's exit status.
 func serveLiveStarter() int {
-	flags, err := liveFlags()
+	flags, err := isolated(map[string]any{}, liveAllowed...)
 	if err == nil {
 		err = agent.ServeStarter(claude.New(claude.Config{Run: withFlags(startClaude, flags), Light: "haiku"}))
 	}

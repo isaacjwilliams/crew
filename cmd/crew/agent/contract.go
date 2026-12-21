@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,7 +48,20 @@ type Implementation struct {
 	// checks' forms, in place of any it gave the role before: the agents New
 	// makes from then on start the role's calls with them.
 	Instruct func(role Role, instructions string) error
+	// Model is a model the agent has that is neither its default nor its
+	// light one. A20 asks for it, so a call that ran on either of those
+	// instead shows in its usage.
+	Model Model
 }
+
+// A Model is a model by two names: Name, which a call asks for it by as
+// Spec.Model, and InUsage, which a call's usage keeps its spend under. They
+// may differ: an agent may run "haiku" and report its spend under the model's
+// full name.
+type Model struct{ Name, InUsage string }
+
+// UnknownModel is a model no agent has. A21's call asks for it.
+const UnknownModel = "crew-no-such-model"
 
 // Contract is every Check, in the order crew doctor prints them. Each runs in a
 // directory that holds the commands its prompts run, hold and leave: check, at
@@ -71,6 +85,8 @@ var Contract = []Check{
 	check("A16", "a call works in its group's directory", checkDirectory),
 	check("A17", "a call runs on after the process that started it has gone", checkOutlivesStarter),
 	check("A18", "a role's fingerprint changes when, and only when, the instructions crew gives the role change, and a fresh call of the role starts with them", checkFingerprint),
+	check("A20", "a call runs on the model it asks for", checkModel),
+	check("A21", "a failure the agent reports comes back as a failure, in its words", checkFailure),
 }
 
 // Contract: agent/A1
@@ -784,6 +800,105 @@ func askInstructed(ctx context.Context, a Agent, role Role, dir, word string) er
 		return fmt.Errorf("a fresh call of %s didn't start with the instructions it was last given: %w", role, err)
 	}
 	return r.finish(ctx)
+}
+
+// Contract: agent/A20
+func checkModel(ctx context.Context, impl Implementation, dir string) error {
+	spec := specIn(dir, answerSchema, answers("ok"))
+	spec.Model = impl.Model.Name
+	r, err := start(impl.New(), spec)
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := wantAnswer(ret, "ok"); err != nil {
+		return err
+	}
+	if ret.Usage.Models[impl.Model.InUsage].Output < 1 {
+		return fmt.Errorf("a call that asked for the model %s spent nothing under %s, its name in usage, but spent under %q",
+			impl.Model.Name, impl.Model.InUsage, slices.Sorted(maps.Keys(ret.Usage.Models)))
+	}
+	return r.finish(ctx)
+}
+
+// Contract: agent/A21
+//
+// No agent has the model the call asks for, so only the agent can say why the
+// call fails. Its reason must name the model, and it may give it either way:
+//   - the turn ends with an agent.Failed;
+//   - the agent refuses the call before its turn starts, as A15's call is
+//     refused: with a diagnostic, and an error exit.
+func checkFailure(ctx context.Context, impl Implementation, dir string) error {
+	spec := specIn(dir, answerSchema, answers("ok"))
+	spec.Model = UnknownModel
+	r, err := start(impl.New(), spec)
+	if err != nil {
+		return fmt.Errorf("a call asking for a model the agent doesn't have didn't start a call that could say why: %w", err)
+	}
+	defer r.end()
+	exit, err := r.exit(ctx)
+	if err != nil {
+		return err
+	}
+	if i := slices.IndexFunc(r.events, isTurnEnded); i >= 0 {
+		return wantFailure(r.events[i].(TurnEnded).Return.Err)
+	}
+	if exit == nil {
+		return fmt.Errorf("a call asking for a model the agent doesn't have exited with no error and ended no turn: %s", describe(r.events))
+	}
+	namesModel := func(e Event) bool { d, ok := e.(Diagnostic); return ok && strings.Contains(d.Text, UnknownModel) }
+	if !slices.ContainsFunc(r.events, namesModel) {
+		return fmt.Errorf("a call asking for a model the agent doesn't have was refused with no diagnostic naming %s: %s", UnknownModel, describe(r.events))
+	}
+	return nil
+}
+
+// exit reads on until the call exits, closing its input once its turn ends,
+// and returns how it exited. A call refused before its turn may exit with
+// its input still open.
+func (r *run) exit(ctx context.Context) (exit error, err error) {
+	exited := make(chan error, 1)
+	go func() { exited <- r.call.Wait() }()
+	closed := false
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("waited in vain for the call to exit: %w, with %s", ctx.Err(), r.heard())
+		case exit := <-exited:
+			return exit, r.read()
+		case <-time.After(poll):
+		}
+		if err := r.read(); err != nil {
+			return nil, err
+		}
+		if !closed && slices.ContainsFunc(r.events, isTurnEnded) {
+			if err := r.call.CloseInput(); err != nil {
+				return nil, err
+			}
+			closed = true
+		}
+	}
+}
+
+// wantFailure says what's wrong when err, the error that ended the turn of
+// A21's call, isn't a failure whose reason names the model the call asked for.
+func wantFailure(err error) error {
+	var failed Failed
+	switch {
+	case err == nil:
+		return errors.New("a call asking for a model the agent doesn't have came back as an answer, not as a failure")
+	case errors.Is(err, ErrNoResult):
+		return errors.New("a call asking for a model the agent doesn't have came back as a turn that couldn't meet its schema, not as a failure")
+	case !errors.As(err, &failed):
+		return fmt.Errorf("a call asking for a model the agent doesn't have ended its turn with %v, not as a failure", err)
+	case !strings.Contains(failed.Why, UnknownModel):
+		return fmt.Errorf("a call asking for a model the agent doesn't have failed with a reason that doesn't name %s: %q", UnknownModel, failed.Why)
+	}
+	return nil
 }
 
 // askRemembered resumes session in a new call, which must answer with word, the

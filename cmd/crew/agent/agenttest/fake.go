@@ -37,10 +37,12 @@ import (
 // learns that its group ended only through that process: a call that has
 // reported no command never learns it.
 // A call's usage is kept under the model its Spec names, whatever that is, and
-// a subagent's under its own when an Outcome gives it one. A session's totals
-// count its earlier calls only once they exited of their own accord, as
-// agent.Usage has it. Fake ignores a Spec's Effort, Dirs and BackgroundWait,
-// and its Role but for the instructions Roles holds.
+// a subagent's under its own when an Outcome gives it one, unless the Spec
+// names agent.UnknownModel. A call on that runs nothing: its one turn ends
+// failed, saying there's no such model, and it exits with an error. A
+// session's totals count its earlier calls only once they exited of their own
+// accord, as agent.Usage has it. Fake ignores a Spec's Effort, Dirs and
+// BackgroundWait, and its Role but for the instructions Roles holds.
 type Fake struct {
 	// Roles is a directory that holds the instructions crew gives each role,
 	// in a file named after the role: steps, which a call of the role takes
@@ -220,13 +222,17 @@ func refusalOf(spec agent.Spec, has bool) *refusal {
 	case !spec.Resume && has: // a new session under an ID in use, as A15 has it
 		why := fmt.Sprintf("there's a session %s already", spec.Session)
 		return &refusal{Why: encode(agent.Diagnostic{Text: why}), Err: why}
+	case spec.Model == agent.UnknownModel: // as A21 has it
+		why := agent.Failed{Why: "there's no model " + spec.Model}
+		return &refusal{Why: encode(agent.TurnEnded{Return: agent.Return{Session: spec.Session, Err: why}}), Err: why.Why}
 	}
 	return nil
 }
 
 // refuse ends a call the Fake can't start, having run nothing: it writes why,
 // and exits with err. A resume of a session the Fake doesn't have says why in
-// its one turn's end, with agent.ErrCannotResume, and exits with no error.
+// its one turn's end, with agent.ErrCannotResume, and exits with no error. A
+// call on agent.UnknownModel says why in its one turn's end too.
 func (c *call) refuse(why agent.Event, err error) {
 	c.write(why)
 	// As in run, an output that couldn't be written is the call's error too.

@@ -57,58 +57,70 @@ const (
 type contractCase struct {
 	dir   string
 	check agent.Check
-	// flags go on each of the check's calls (checkFlags, or liveFlags for a
-	// live-only check).
+	// flags go on each of the check's calls: isolated, and allowed to run what
+	// its prompts run (checkAllowed, or liveAllowed for a live-only check).
 	flags []string
+	// light is the model the check's calls run on when they ask for
+	// agent.Light.
+	light string
 	// limit is how long a replay of the check may take.
 	limit time.Duration
 }
 
+// The checks' calls ask for agent.Light, which runs them on Haiku. A20's one
+// call asks for Haiku by name instead, so it would run on Sonnet if it asked
+// for agent.Light, or for no model, in its place.
+const (
+	modelCheck = "A20"
+	// otherModel is the light and default model in A20's case.
+	otherModel = "sonnet"
+)
+
 // contractCaseFor is the case of the check whose obligation is o.
 func contractCaseFor(t *testing.T, o string) contractCase {
 	t.Helper()
-	flagsFor := checkFlags
-	if slices.Contains(liveOnly, o) {
-		flagsFor = liveFlags
+	settings, light := map[string]any{}, "haiku"
+	if o == modelCheck {
+		settings["model"], light = otherModel, otherModel
 	}
-	flags, err := flagsFor()
+	allow := checkAllowed
+	if slices.Contains(liveOnly, o) {
+		allow = liveAllowed
+	}
+	flags, err := isolated(settings, allow...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, check := range agent.Contract {
 		if check.Obligation == o {
-			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags, limit: checkReplayLimit}
+			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags, light: light, limit: checkReplayLimit}
 		}
 	}
 	t.Fatalf("the Contract has no check %s", o)
 	return contractCase{}
 }
 
-// checkFlags are the flags on each call of a replayed check: isolated, and
-// allowed to run hold, the one command their prompts run (agent.Contract).
-func checkFlags() ([]string, error) {
-	return isolated("", "Bash(./hold *)")
-}
+// checkAllowed are the commands a replayed check's calls may run: hold, the
+// one their prompts run (agent.Contract).
+var checkAllowed = []string{"Bash(./hold *)"}
 
-// liveFlags are the flags on each call of a live-only check (liveOnly): as
-// checkFlags, and allowed to run the other commands those checks' prompts run.
-// They're apart from checkFlags because a recording holds the flags it was
-// made with.
-func liveFlags() ([]string, error) {
-	return isolated("", "Bash(./hold *)", "Bash(echo held)", "Bash(touch held)", "Bash(./leave *)", "Bash(./await *)")
-}
+// liveAllowed are the commands a live-only check's calls (liveOnly) may run: as
+// checkAllowed, and the other commands those checks' prompts run. They're apart
+// from checkAllowed because a recording holds the flags it was made with.
+var liveAllowed = []string{"Bash(./hold *)", "Bash(echo held)", "Bash(touch held)", "Bash(./leave *)", "Bash(./await *)"}
 
 // implementation is Claude Code's, for a check run in dir: its agents run
-// claude with run, on Haiku, with cc.flags on each call. It gives a role
-// instructions as the role's profile, in dir's .claude/agents, where Claude
-// Code loads it from, and runs the role's calls with nothing but that profile
-// as their options.
+// claude with run, on cc.light when a call asks for agent.Light, with cc.flags
+// on each call. It gives a role instructions as the role's profile, in dir's
+// .claude/agents, where Claude Code loads it from, and runs the role's calls
+// with nothing but that profile as their options. The model it names is
+// Haiku, which keeps its spend under its full name.
 func (cc contractCase) implementation(run claude.Runner, dir string) agent.Implementation {
 	profiles := filepath.Join(dir, ".claude", "agents")
 	roles := map[agent.Role]claude.Options{} // every agent's, so each sees what Instruct adds
 	return agent.Implementation{
 		New: func() agent.Agent {
-			return claude.New(claude.Config{Run: withFlags(run, cc.flags), Roles: roles, Profiles: profiles, Light: "haiku"})
+			return claude.New(claude.Config{Run: withFlags(run, cc.flags), Roles: roles, Profiles: profiles, Light: cc.light})
 		},
 		Instruct: func(role agent.Role, instructions string) error {
 			roles[role] = claude.Options{Profile: string(role)}
@@ -118,6 +130,7 @@ func (cc contractCase) implementation(run claude.Runner, dir string) agent.Imple
 			profile := fmt.Sprintf("---\nname: %s\ndescription: The %s of crew's contract checks\n---\n\n%s\n", role, role, instructions)
 			return os.WriteFile(filepath.Join(profiles, string(role)+".md"), []byte(profile), 0o644)
 		},
+		Model: agent.Model{Name: "haiku", InUsage: "claude-haiku-5-5"},
 	}
 }
 
@@ -757,6 +770,9 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		{"A13", 1, lastTurnEnd, replace(`No conversation found`, `No session found`), "not ErrCannotResume"},
 		{"A14", 1, lastTurnEnd, replace(`"result":"otter"`, `"result":"badger"`), `the message "badger"`},
 		{"A15", 2, diagnostics, drop, "gave no diagnostic of why"},
+		{"A21", 1, lastTurnEnd, replace(`"terminal_reason":"api_error"(.*)"is_error":true`, `"terminal_reason":"completed"$1"is_error":false`), "couldn't meet its schema, not as a failure"},
+		{"A21", 1, lastTurnEnd, replace(`\(crew-no-such-model\)`, `(that model)`), "doesn't name crew-no-such-model"},
+		{"A20", 1, lastTurnEnd, replace(`"claude-haiku-5-5"`, `"claude-sonnet-5-5"`), "spent nothing under claude-haiku-5-5"},
 		{"A1", 1, every("result", "success"), replace(`"answer":"\w+"`, `"answer":"no"`), `not the answer "ok"`},
 		{"A3", 1, lastTurnEnd, replace(`"answer":"ok"`, `"answer":"no"`), `not the answer "ok"`},
 	} {

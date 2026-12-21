@@ -38,9 +38,19 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 		if err != nil {
 			return err
 		}
-		if _, resting := step.(worker.Resting); resting {
+		switch s := step.(type) {
+		case worker.Resting:
 			c.printf("%s is at %s, where crew has nothing to run\n", t.ID(), step.Name())
 			return nil
+		case worker.CheckingSize:
+			next, err := d.checkSize(s)
+			if err != nil {
+				return err
+			}
+			if err := d.ownMove(s, next); err != nil {
+				return err
+			}
+			continue
 		}
 		caller, calls := step.(worker.Caller)
 		read := readingOf(step)
@@ -81,6 +91,25 @@ func (d driver) current() (Record, worker.Step, error) {
 	}
 	step, err := at.Stepped().Load()
 	return at, step, err
+}
+
+// ownMove records next, the move crew made itself out of step, which makes no
+// call, in a commit of its own. A driver stopped before that commit has moved
+// nothing, so the next one makes the move again from git and the records.
+func (d driver) ownMove(step worker.Step, next stepMove) error {
+	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
+		stepped, err := d.stepped(next)
+		if err != nil {
+			return err
+		}
+		add(stepped)
+		return nil
+	})
+	if err != nil {
+		return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
+	}
+	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
+	return nil
 }
 
 // write records what change adds to the task, and commits it, under the
