@@ -57,7 +57,8 @@ const (
 type contractCase struct {
 	dir   string
 	check agent.Check
-	// flags go on each of the check's calls (checkFlags).
+	// flags go on each of the check's calls (checkFlags, or liveFlags for a
+	// live-only check).
 	flags []string
 	// limit is how long a replay of the check may take.
 	limit time.Duration
@@ -66,10 +67,11 @@ type contractCase struct {
 // contractCaseFor is the case of the check whose obligation is o.
 func contractCaseFor(t *testing.T, o string) contractCase {
 	t.Helper()
-	flags, err := checkFlags()
+	flagsFor := checkFlags
 	if slices.Contains(liveOnly, o) {
-		flags, err = liveFlags()
+		flagsFor = liveFlags
 	}
+	flags, err := flagsFor()
 	if err != nil {
 		t.Fatal(err)
 	}
