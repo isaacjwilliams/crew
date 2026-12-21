@@ -32,6 +32,9 @@ const (
 	starterEnv = "AGENTTEST_STARTER"
 )
 
+// init runs before the program's own main or TestMain, so any program that
+// imports this package can be run again as a call or a starter. Nothing but
+// this package sets callEnv or starterEnv.
 func init() {
 	switch {
 	case os.Getenv(callEnv) != "":
@@ -74,7 +77,8 @@ type callStart struct {
 	Refusal *refusal   `json:"refusal,omitempty"` // why the call runs nothing, when it runs nothing
 }
 
-// sentStep is an Outcome's step, as its call's process gets it.
+// sentStep is an Outcome's step, as its call's process gets it. A step can't
+// cross as it is: its err is an error, and its done a channel the test closes.
 type sentStep struct {
 	Kind  kind     `json:"kind"`
 	Arg   string   `json:"arg,omitempty"`
@@ -91,13 +95,13 @@ type refusal struct {
 
 // An order is one thing the process that started a call tells it.
 type order struct {
-	Send         *sent `json:"send,omitempty"`
-	Interrupt    bool  `json:"interrupt,omitempty"`
-	CloseInput   bool  `json:"close_input,omitempty"`
-	SubagentDone bool  `json:"subagent_done,omitempty"` // the test closed ReturnsThenAgain's done
+	Send         *sentMessage `json:"send,omitempty"`
+	Interrupt    bool         `json:"interrupt,omitempty"`
+	CloseInput   bool         `json:"close_input,omitempty"`
+	SubagentDone bool         `json:"subagent_done,omitempty"` // the test closed ReturnsThenAgain's done
 }
 
-type sent struct {
+type sentMessage struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
 }
@@ -119,7 +123,8 @@ type callProcess struct {
 var errExited = errors.New("the call has exited")
 
 // startProcess starts the process that runs the call start describes, and
-// passes each change to its session to keep.
+// passes each change to its session to keep. A refused call changes no
+// session, so it needs no keep.
 func startProcess(start callStart, keep func(session)) (*callProcess, error) {
 	cmd, err := Again(callEnv, "1")
 	if err != nil {
@@ -173,7 +178,7 @@ func (p *callProcess) Send(text string) (string, error) {
 	}
 	p.sent++
 	id := fmt.Sprintf("message-%d", p.sent)
-	return id, p.order(order{Send: &sent{ID: id, Text: text}})
+	return id, p.order(order{Send: &sentMessage{ID: id, Text: text}})
 }
 
 func (p *callProcess) Interrupt() error {

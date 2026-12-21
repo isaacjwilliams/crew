@@ -112,37 +112,31 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 		return nil, err
 	}
 	s, ok := f.sessions[spec.Session]
-	start := callStart{Spec: spec}
-	keep := func(session) {}
-	var first *Outcome
-	switch {
-	case spec.Resume && !ok: // a session it can't resume, as A13 has it
-		start.Refusal = &refusal{Why: encode(agent.TurnEnded{Return: agent.Return{Session: spec.Session, Err: agent.ErrCannotResume}})}
-	case !spec.Resume && ok: // a new session under an ID in use, as A15 has it
-		why := fmt.Sprintf("there's a session %s already", spec.Session)
-		start.Refusal = &refusal{Why: encode(agent.Diagnostic{Text: why}), Err: why}
-	default:
-		if !ok {
-			s = &session{}
+	if r := refusalOf(spec, ok); r != nil {
+		p, err := startProcess(callStart{Spec: spec, Refusal: r}, nil)
+		if err != nil {
+			return nil, err
 		}
-		start.Session = *s
-		keep = func(news session) {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			*s = news
-		}
-		if len(f.next) > 0 {
-			first = &f.next[0]
-			start.First = &sentStep{Kind: first.step.kind, Arg: first.step.arg, Err: encodeErr(first.step.err), Later: first.step.later}
-		}
+		return p, nil
 	}
-	p, err := startProcess(start, keep)
+	if !ok {
+		s = &session{}
+	}
+	start := callStart{Spec: spec, Session: *s}
+	var first *Outcome
+	if len(f.next) > 0 {
+		first = &f.next[0]
+		start.First = &sentStep{Kind: first.step.kind, Arg: first.step.arg, Err: encodeErr(first.step.err), Later: first.step.later}
+	}
+	p, err := startProcess(start, func(news session) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		*s = news
+	})
 	if err != nil {
 		return nil, err
 	}
-	if start.Refusal == nil {
-		f.sessions[spec.Session] = s
-	}
+	f.sessions[spec.Session] = s
 	if first != nil {
 		f.next = f.next[1:]
 		if first.step.done != nil {
@@ -150,6 +144,19 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 		}
 	}
 	return p, nil
+}
+
+// refusalOf is why the Fake can't start the call spec asks for, or nil when it
+// can. has says whether the Fake has spec's session.
+func refusalOf(spec agent.Spec, has bool) *refusal {
+	switch {
+	case spec.Resume && !has: // a session it can't resume, as A13 has it
+		return &refusal{Why: encode(agent.TurnEnded{Return: agent.Return{Session: spec.Session, Err: agent.ErrCannotResume}})}
+	case !spec.Resume && has: // a new session under an ID in use, as A15 has it
+		why := fmt.Sprintf("there's a session %s already", spec.Session)
+		return &refusal{Why: encode(agent.Diagnostic{Text: why}), Err: why}
+	}
+	return nil
 }
 
 // refuse ends a call the Fake can't start, having run nothing: it writes why,

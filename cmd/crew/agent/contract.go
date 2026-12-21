@@ -586,7 +586,7 @@ func outlivesStarter(ctx context.Context, a Starter, dir string, goes func(*star
 	if err != nil {
 		return err
 	}
-	if errors.Is(ret.Err, ErrInterrupted) {
+	if errors.Is(ret.Err, ErrInterrupted) { // its input closed mid-turn, as A7 allows
 		return nil
 	}
 	return wantAnswer(ret, "finished")
