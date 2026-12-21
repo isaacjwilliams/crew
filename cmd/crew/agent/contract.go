@@ -555,9 +555,10 @@ func checkDirectory(ctx context.Context, impl Implementation, dir string) error 
 //
 // Instructions stand for everything crew gives a role: how its settings and
 // its subagents reach a call is the implementation's own, so no check can
-// change them in every agent. What each call asks for itself, and what's in
-// its directory or the user's setup, can't change a fingerprint: Fingerprint
-// is given only the role.
+// change them in every agent. Nor can one change the user's setup, or know
+// which of a directory's files an agent loads, so those parts of A18 belong in
+// each implementation's own checks too. What each call asks for itself can't
+// change a fingerprint: Fingerprint is given only the role.
 func checkFingerprint(ctx context.Context, impl Implementation, dir string) error {
 	const role = Implementer
 	if err := impl.Instruct(role, remember("PELICAN")); err != nil {
