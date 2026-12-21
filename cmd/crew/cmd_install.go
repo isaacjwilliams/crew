@@ -193,7 +193,7 @@ func cmdInstall(c *Crew, args []string) error {
 		}
 		var off []string
 		for _, s := range crewServices {
-			if !serviceEnabled(s) {
+			if !in.tools.serviceEnabled(s) {
 				off = append(off, s)
 			}
 		}

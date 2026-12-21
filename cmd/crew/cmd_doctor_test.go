@@ -176,3 +176,20 @@ func TestTheLiveChecksRememberOnlyAVersionTheyAllPassedOn(t *testing.T) {
 		t.Errorf("a run that passed kept %q (%v), want 2.1.333", b, err)
 	}
 }
+
+// doctor checks what each service crew host up turned on can find, and only
+// those, as the system's service manager reports them.
+func TestDoctorChecksTheServicesTurnedOn(t *testing.T) {
+	f := newTestCrew(t, "git")
+	on := crewServices[0]
+	f.fakes.services.enabled = []string{on}
+	printed := watchTerminal(t)
+	f.checkSetup()
+	out := printed()
+	for _, s := range crewServices {
+		service, _, _ := f.servicePath(s)
+		if checked := strings.Contains(out, service+" finds git"); checked != (s == on) {
+			t.Errorf("doctor checked %s's tools: %v, want %v; it printed:\n%s", s, checked, s == on, out)
+		}
+	}
+}

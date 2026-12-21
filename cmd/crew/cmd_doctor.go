@@ -198,7 +198,7 @@ func (c *Crew) checkSetup() error {
 	// shell finds through its config (mise, nvm, ...) can be missing there.
 	fmt.Println("Enabled services")
 	for _, s := range crewServices {
-		if !serviceEnabled(s) {
+		if !c.tools.serviceEnabled(s) {
 			continue
 		}
 		service, path, fix := c.servicePath(s)

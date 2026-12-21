@@ -34,8 +34,8 @@ func systemctlNow(action string) {
 
 // serviceEnabled: crew host up has turned the unit on here (systemctl
 // is-enabled).
-func serviceEnabled(unit string) bool {
-	return exec.Command("systemctl", "--user", "is-enabled", "--quiet", unit).Run() == nil
+func (t tools) serviceEnabled(unit string) bool {
+	return t.run(exec.Command("systemctl", "--user", "is-enabled", "--quiet", unit), statusReadLimit) == nil
 }
 
 // readTickService is what systemd says of crew tick's units: whether the
