@@ -220,13 +220,18 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				return e
 			})}),
 		},
-		"a message sent into a running call is taken in": {
+		"a message sent into a call is taken in, under its ID, and one sent after its turn ended starts another": {
 			"taken in": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
 				if _, ok := e.(agent.Taken); ok {
 					return nil
 				}
 				return e
 			})}),
+			"taken in after the turn": breaking(broken{read: eachEvent(afterTheFirstTaken(func(agent.Taken) agent.Event { return nil }))}),
+			"under its ID": breaking(broken{read: eachEvent(afterTheFirstTaken(func(e agent.Taken) agent.Event {
+				e.ID += "-other"
+				return e
+			}))}),
 		},
 		"an interrupt ends the turn and what it was running, and a call resuming the session carries on from it": {
 			"the turn": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
@@ -251,11 +256,14 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				return brokenCall{Call: c, wait: func() error { return nil }}
 			}}),
 		},
-		"ending a call's group leaves nothing it started running": {
+		"ending a call's group leaves nothing it started running, and the call exits with an error": {
 			"nothing running": breaking(broken{start: func(spec agent.Spec) agent.Spec {
 				spec.Group.Name += "-elsewhere"
 				t.Cleanup(func() { spec.Group.End(time.Second) })
 				return spec
+			}}),
+			"exits with an error": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
+				return brokenCall{Call: c, wait: func() error { c.Wait(); return nil }}
 			}}),
 		},
 		"reading a running call's output in pieces gives the same events as reading it whole": {
@@ -321,6 +329,26 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 				return spec
 			}}),
 		},
+	}
+}
+
+// afterTheFirstTaken changes each Taken but the first, the one for a message
+// sent while a tool runs, and leaves the rest of the events as they are.
+func afterTheFirstTaken(change func(agent.Taken) agent.Event) func(agent.Event) agent.Event {
+	var mu sync.Mutex
+	taken := 0
+	return func(e agent.Event) agent.Event {
+		t, ok := e.(agent.Taken)
+		if !ok {
+			return e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		taken++
+		if taken == 1 {
+			return e
+		}
+		return change(t)
 	}
 }
 
