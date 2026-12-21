@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -382,25 +381,20 @@ func TestARefusalOfAnUnknownModelIsAFailure(t *testing.T) {
 
 // A21's check is the one that ends on a failed turn, so it waits for the call to
 // exit itself: a recording of it keeps the exit only once the call has exited.
+// Here the call never exits, so the check can only give up waiting.
 func TestTheFailureCheckWaitsForTheCallToExit(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	var exited atomic.Bool
-	slowToExit := fake(func() agent.Agent {
+	never := make(chan struct{})
+	defer close(never)
+	neverExits := fake(func() agent.Agent {
 		return &broken{Fake: agenttest.New(), call: func(c agent.Call, _ agent.Spec) agent.Call {
-			return brokenCall{Call: c, wait: func() error {
-				err := c.Wait()
-				time.Sleep(100 * time.Millisecond)
-				exited.Store(true)
-				return err
-			}}
+			return brokenCall{Call: c, wait: func() error { <-never; return nil }}
 		}}
 	})
-	if err := contractCheck(t, "A21").Run(ctx, slowToExit, t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	if !exited.Load() {
-		t.Error("the check passed before the call exited")
+	err := contractCheck(t, "A21").Run(ctx, neverExits, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "waited in vain for the call to exit") {
+		t.Errorf("got %v, want the check to wait for the call to exit", err)
 	}
 }
 
