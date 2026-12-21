@@ -21,7 +21,7 @@ func TestFakeKeepsTheContract(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			if err := check.Run(ctx, newFake, t.TempDir()); err != nil {
+			if err := check.Run(ctx, agent.Implementation{New: newFake}, t.TempDir()); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -49,7 +49,7 @@ func TestEachCheckFailsWhenItsPromiseIsBroken(t *testing.T) {
 					t.Parallel()
 					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 					defer cancel()
-					if err := check.Run(ctx, broken, t.TempDir()); err == nil {
+					if err := check.Run(ctx, agent.Implementation{New: broken}, t.TempDir()); err == nil {
 						t.Fatal("the check passed a fake that breaks its promise")
 					} else {
 						t.Log(err)
@@ -78,7 +78,7 @@ func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
-				if err := check.Run(ctx, breaks[check.Name][tc.part], t.TempDir()); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				if err := check.Run(ctx, agent.Implementation{New: breaks[check.Name][tc.part]}, t.TempDir()); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
 					t.Errorf("got %v, want it to start %q", err, tc.want)
 				}
 			}
@@ -93,7 +93,7 @@ func TestACheckThatReadsNoEventsFromWrittenOutputSaysSo(t *testing.T) {
 	blind := &broken{read: eachEvent(func(agent.Event) agent.Event { return nil })}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	err := agent.Contract[0].Run(ctx, func() agent.Agent { b := *blind; b.Fake = agenttest.New(); return &b }, t.TempDir())
+	err := agent.Contract[0].Run(ctx, agent.Implementation{New: func() agent.Agent { b := *blind; b.Fake = agenttest.New(); return &b }}, t.TempDir())
 	const want = "waited in vain for the turn to end: context deadline exceeded, with no events, though the call has written "
 	if err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("got %v, want it to start %q", err, want)
@@ -136,7 +136,7 @@ func TestAContractCheckSaysWhichWaitItGaveUpOn(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			broke := tc.agent
-			err := check.Run(ctx, func() agent.Agent { b := broke; b.Fake = agenttest.New(); return &b }, t.TempDir())
+			err := check.Run(ctx, agent.Implementation{New: func() agent.Agent { b := broke; b.Fake = agenttest.New(); return &b }}, t.TempDir())
 			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
 				t.Errorf("got %v, want it to start %q", err, tc.want)
 			}
