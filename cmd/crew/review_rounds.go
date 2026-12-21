@@ -21,10 +21,8 @@ type ReviewRound struct {
 }
 
 // after: the round was recorded in the same second as automated review rv, or
-// later. The misses run and review-eval's briefings both place a round by this
-// one rule. A round crew migrate
-// recorded knows only its minute, so it counts as after a review in that
-// minute.
+// later. The misses run places a round by this rule. A round crew migrate recorded
+// knows only its minute, so it counts as after a review in that minute.
 func (r ReviewRound) after(rv AutomatedReview) bool {
 	reviewed := rv.At
 	if r.toTheMinute {

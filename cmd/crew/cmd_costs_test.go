@@ -697,7 +697,7 @@ func TestCostsForAProjectReportsItsSpendAndWhatItLeftOut(t *testing.T) {
 	}
 }
 
-// The folders of a project's gardener, review eval, goal leads and tasks are
+// The folders of a project's gardener, goal leads and tasks are
 // owned by it, and the lead's folder by no project: a lead's sessions belong to
 // a project by their names.
 func TestTranscriptOwnersBelongToTheirProject(t *testing.T) {
@@ -710,7 +710,6 @@ func TestTranscriptOwnersBelongToTheirProject(t *testing.T) {
 	}
 	for folder, want := range map[string]owner{
 		transcriptFolder(filepath.Join(f.work, "p", "_gardener")):   {step: stepGardener, project: "p"},
-		transcriptFolder(filepath.Join(f.work, "p", "_eval")):       {step: stepReviewEval, project: "p"},
 		transcriptFolder(filepath.Join(f.work, "p", "_goal-001-g")): {step: stepGoalLead, project: "p"},
 		transcriptFolder(filepath.Join(f.work, "p", testTask)):      {stepWorker, "p/" + testTask, "p"},
 		transcriptFolder(f.path("lead")):                            {step: stepLead},

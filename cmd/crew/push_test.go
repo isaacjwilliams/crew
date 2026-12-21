@@ -108,6 +108,16 @@ func TestCommitLedgerSaysWhyTheLedgerIsntCommitted(t *testing.T) {
 	}
 }
 
+func TestCommitLedgerLeavesNothingStagedWhenGitRefusesTheCommit(t *testing.T) {
+	f := uncommittableHome(t, uncommittable["git refuses the commit"].breaks)
+	if err := f.commitLedger("change the memory"); err == nil {
+		t.Fatal("commitLedger committed, despite the hook")
+	}
+	if staged, err := git(f.Home, "diff", "--cached", "--name-only"); staged != "" || err != nil {
+		t.Errorf("commitLedger left %q staged, %v, want nothing", staged, err)
+	}
+}
+
 // holdEachFetch holds each fetch from the home's origin until the test lets
 // it go: the nth's started waits until it has begun, or crew has ended
 // (done), and reports which; release lets it go.

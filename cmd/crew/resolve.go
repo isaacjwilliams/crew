@@ -215,14 +215,10 @@ func (c *Crew) resolveInProject(kind, arg, project string) (string, error) {
 	return "", fail("no %s matches '%s'%s", strings.TrimSuffix(kind, "s"), arg, where)
 }
 
-// freeFiles are the free-form files a user reads, for a project or every project
-// when it's empty: those directly inside the home's reports/ and logs/, each
-// news/<date>.log, and those directly inside the project's review-eval/.
-func (c *Crew) freeFiles(project string) []string {
-	if project == "" {
-		project = "*"
-	}
-	globs := []string{c.path("reports", "*"), c.path("logs", "*"), c.path("news", "*.log"), c.path("projects", project, "review-eval", "*")}
+// freeFiles are the free-form files a user reads: those directly inside the
+// home's reports/ and logs/, and each news/<date>.log.
+func (c *Crew) freeFiles() []string {
+	globs := []string{c.path("reports", "*"), c.path("logs", "*"), c.path("news", "*.log")}
 	var files []string
 	for _, g := range globs {
 		matches, _ := filepath.Glob(g)
@@ -260,36 +256,23 @@ func resolveName(arg string, files []string) (string, []string) {
 	return "", matches
 }
 
-// resolveFile finds a free-form file (freeFiles): a path, or what resolveName
-// takes. It looks in the home's folders and those of project, or of the
-// default project first, then all of them.
-func (c *Crew) resolveFile(arg, project string) (string, error) {
+// resolveFile finds a free-form file (freeFiles): a path, or a name
+// resolveName takes.
+func (c *Crew) resolveFile(arg string) (string, error) {
 	if isFile(arg) {
 		return c.realPath(arg)
 	}
-	var scopes []string
-	if project == "" {
-		scopes = c.searchOrder()
-	} else {
-		p, err := c.scope(project, false)
-		if err != nil {
-			return "", err
-		}
-		scopes = []string{p}
+	f, matches := resolveName(arg, c.freeFiles())
+	if f != "" {
+		return f, nil
 	}
-	for _, p := range scopes {
-		f, matches := resolveName(arg, c.freeFiles(p))
-		if f != "" {
-			return f, nil
+	if len(matches) > 1 {
+		s := `"` + arg + `" is ambiguous:`
+		for _, m := range matches {
+			rel, _ := filepath.Rel(c.Home, m)
+			s += "\n  " + rel
 		}
-		if len(matches) > 1 {
-			s := `"` + arg + `" is ambiguous:`
-			for _, m := range matches {
-				rel, _ := filepath.Rel(c.Home, m)
-				s += "\n  " + rel
-			}
-			return "", fail("%s", s)
-		}
+		return "", fail("%s", s)
 	}
 	return "", fail("no file matches '%s'", arg)
 }

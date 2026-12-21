@@ -29,7 +29,7 @@ This phase waits on nothing. The records migration finishes beside it, with its 
 
 ### Phase B: once the records migration has finished
 
-This phase waits on the records migration's last release, v0.36.0. [SM 12](worker-state-machine.md#migration-plan) runs any time after [SM 3c](worker-state-machine.md#migration-plan). Item 20 is no step of its own: it is done when the cutover is.
+This phase waits on the records migration's last release, v0.36.0. Item 20 is no step of its own: it is done when the cutover is.
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
@@ -37,7 +37,6 @@ This phase waits on the records migration's last release, v0.36.0. [SM 12](worke
 | [SM 3a to 8](worker-state-machine.md#migration-plan) | The machine, built but not yet in use | none | the migration, [SM 2](worker-state-machine.md#migration-plan); for [SM 5](worker-state-machine.md#migration-plan), also 7 | to do |
 | [SM 9a, 9b, 10a and 10b](worker-state-machine.md#migration-plan) | The cutover | none | [SM 3a to 8](worker-state-machine.md#migration-plan) | to do |
 | 20 | The implementer's profile holds what applies to every task, and loads each procedure when its phase begins. [The state machine does all of it](worker-state-machine.md#167-and-the-review-plan), at [SM 7a and 9a](worker-state-machine.md#migration-plan) | the addition (from Codex, not a finding) | [SM 7a and 9a](worker-state-machine.md#migration-plan) | to do |
-| [SM 12](worker-state-machine.md#migration-plan) | The other calls | none | [SM 3c](worker-state-machine.md#migration-plan) | to do |
 
 ### Phase C: after the cutover
 
@@ -48,7 +47,7 @@ This phase waits on the cutover.
 | 16 | The tick calls its steps directly and hears from each what it did. [The state machine replaces it for workers](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the tick's other steps (sync, feedback, cleanup, goal dispatch) | 7 | the cutover, 22 | to do |
 | 17 | The e2e suite is cut down to what needs crew as a process, each other case moving to the narrowest layer that covers it with no behaviour tested twice; what remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the cutover, 4, 22, 23, 16 (for the tick's cases) | to do |
 | 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | the cutover, 4 | to do |
-| 18 | Prompt rules that matter have a behavioural check, and `crew review-eval` is run | 9 | the cutover, 4 | to do |
+| 18 | Prompt rules that matter have a behavioural check | 9 | the cutover, 4 | to do |
 | [SM 11](worker-state-machine.md#migration-plan) | Costs per step | none | the cutover | to do |
 | 13 | A task's transition is one write that either lands whole or not at all, and a session is on record before it starts. [The state machine takes in](worker-state-machine.md#167-and-the-review-plan) a move's records and a session on record before it starts, at the cutover. Left: every other command's writes | 2 | the cutover | to do |
 | 14 | The legal status transitions are stated in one place and every command goes through it. [The state machine replaces it for the tasks it holds](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the lead's statuses (draft, ready, abandoned) | 6 | the cutover | to do |
@@ -78,6 +77,7 @@ These wait on nothing. The build work each calls for is added to this list.
 | 21 | `crew contract` checks that a repo keeps its Contract, for any project | none | nothing | done (#134) |
 | 22 | The tools seam and the Go fakes: every `claude`, `gh`, `wt` and `codex` command goes through a `tools` value, so the followup and new sync tests need nothing on PATH but `git` (see [item 11's answer](#the-tool-seam-item-11s-answer)) | 8 (first half) | nothing | done (#146) |
 | [SM 2](worker-state-machine.md#migration-plan) | Spike: `claude -p` for worker calls | none | nothing | answered ([below](#what-claude--p-does-sm-2s-answer)) |
+| [SM 12](worker-state-machine.md#migration-plan) | The other calls | none | [SM 3c](worker-state-machine.md#migration-plan) | done (#309) |
 
 ### Why this order
 
@@ -209,7 +209,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 - The guard (`guard.go`) special-cases only `memory.md`, `mcp.json`, `mcp.local.json`, `ledger-format` and `*.records.jsonl` under `projects/`. #119 added the last two. Every other file there, `project.env` and `worker-settings.json` among them, is open to every role. `worker-settings.json` is merged into every later worker's settings, and `WORKER_PERMISSION_MODE` from `project.env` is passed to `--permission-mode`. Not measured: whether any later value is validated; none was found.
 - `config/worker-settings.json` allows `git push --force-with-lease *` and `--force-with-lease=*`, so it applies to any ref. Only `git push --force *` and `-f *` are denied. `implementer.md` and SETUP.md say the lease must name the commit it expects, and allow rules skip the classifier that would check that.
 - `crew evidence` (`cmd_evidence.go`) checks only that each file is a file. Any readable path goes into the evidence repo under any task, and that repo's file header says nothing in it is ever deleted or rewritten.
-- `config/gardener-settings.json` and `config/readonly-settings.json` allow `sort *`, `uniq *`, `git diff *`, `git log *`, `git show *`, `git grep *` and `WebFetch(domain:*)`. Not measured: whether Claude Code lets `sort -o`, `git diff --output` or `git grep -O` through these patterns; the review read the rules and did not run them.
+- `config/gardener-settings.json` allows `sort *`, `uniq *`, `git diff *`, `git log *`, `git show *`, `git grep *` and `WebFetch(domain:*)`. Not measured: whether Claude Code lets `sort -o`, `git diff --output` or `git grep -O` through these patterns; the review read the rules and did not run them.
 - Not measured: the reviewers also found that every worker can read the whole home, other projects' tasks and `local.env` included, because the home is added with `--add-dir`.
 
 **What it costs.** A worker led astray by what it reads can clear a gate the docs say only the user or lead can clear, or can publish a file from the machine it runs on. A commit with injected instructions, read by the unattended gardener, can edit `worker-settings.json` and have every later worker run a hook. How likely any of this is depends on how a model behaves; the review found no case of a worker taking it.
@@ -300,13 +300,13 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 **Where.**
 
 - `tests/guard.sh` is 534 lines; 184 contain `grep -q`, most of them a sentence searched for in a prompt, such as the check for "Push after every commit". Such a check fails when wording changes and passes whatever the agent does.
-- `crew review-eval` (`cmd_review_eval.go`) is the one behavioural eval. The maintainer reports that it has never been run; the repo can't show that, so it is not checked here.
+- `crew review-eval`, the one behavioural eval, was removed unused on 2026-12-17: the maintainer evaluates review through leads instead.
 - `ARCHITECTURE.md` says of itself, under "Live verification": "the lead, implementer, gardener and misses agent haven't been run end to end against a real model. Do a smoke test with a tiny task after any significant change."
 - `lead.md` quotes the implementer's step numbers (first-run step 5 for the security review and step 9 for automated review), so renumbering one file breaks another's instructions. `tests/guard.sh` covers some of these by regex.
 
 **What it costs.** Regressions in what an agent does show up in real work, noticed by the user. Not measured: how often.
 
-**The rule.** A prompt rule that matters is checked by what the agent does, and the behavioural eval is run.
+**The rule.** A prompt rule that matters is checked by what the agent does.
 
 **Settled by** item 18, which waits for the Contract: the Contract says which rules matter.
 

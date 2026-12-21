@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -223,33 +222,6 @@ func TestASignalThatEndsCrewEndsItsCallsInFlight(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// A call made with a context ends, with what it started, once the context is
-// done, as a kill ends it.
-func TestACallEndsWithItsContext(t *testing.T) {
-	pidsFile := filepath.Join(t.TempDir(), "pids")
-	ctx, cancel := context.WithCancel(context.Background())
-	ran := make(chan error)
-	go func() {
-		ran <- runWithin(exec.CommandContext(ctx, "sh", "-c", `sleep 600 & echo $$ $! > "$1"; wait`, "sh", pidsFile), limit{after: time.Hour})
-	}()
-	pids := waitForPids(t, pidsFile)
-	killAtCleanup(t, pids...)
-	cancel()
-	select {
-	case err := <-ran:
-		if err == nil || errors.As(err, new(timedOut)) {
-			t.Errorf("the call gave %v, want it ended", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the call still runs 10s after its context was done")
-	}
-	for _, pid := range pids {
-		if processRuns(pid) {
-			t.Errorf("process %d (of the call, the sleep it started) still runs", pid)
-		}
 	}
 }
 

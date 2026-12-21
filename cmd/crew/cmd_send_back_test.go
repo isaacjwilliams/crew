@@ -270,6 +270,9 @@ func TestMissesRunListsATakeInThroughALeadAsItsGitHubTwin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// It ends once it has answered: in the bubble, a call that waits for
+		// its input to close would hold the clock still, and so crew's poll.
+		h.fakes.claude.StreamSays, h.fakes.claude.StreamDies = turnEnds("sorted them"), true
 
 		if err := h.sortMisses(p, h.repo); err != nil {
 			t.Fatal(err)
@@ -284,7 +287,7 @@ func TestMissesRunListsATakeInThroughALeadAsItsGitHubTwin(t *testing.T) {
 			"  - round 3, after automated review 1: comment 102\n" + // finding 3, already on main
 			"  - round 3, after automated review 1: note 1\n" + // finding 2, left for later
 			"  - round 4, after automated review 1: note 2\n" // finding 4, already on main
-		if prompt := run[0][len(run[0])-1]; !strings.Contains(prompt, want) {
+		if prompt := h.fakes.claude.prompt(t); !strings.Contains(prompt, want) {
 			t.Errorf("the misses agent's prompt is\n%s\nwant it to hold\n%s", prompt, want)
 		}
 		for _, item := range []struct {
@@ -294,32 +297,6 @@ func TestMissesRunListsATakeInThroughALeadAsItsGitHubTwin(t *testing.T) {
 			if !itemNames(t, h.task, item.round, item.name) {
 				t.Errorf("round %d has no line naming %s, for the misses agent to find", item.round, item.name)
 			}
-		}
-	})
-}
-
-// crew review-eval takes the words the lead passed on after an automated
-// review as a case, as it takes a comment on the PR.
-func TestReviewEvalTakesASendBackAsACase(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := takeInsHistory(t)
-		h.merged(t)
-		cases, err := evalCases([]Task{h.task})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got []string
-		for _, c := range cases {
-			got = append(got, fmt.Sprintf("%s, review %d: %s", c.id, c.review.Number, c.miss))
-		}
-		want := []string{
-			"001-task/round-2/comment-101, review 1: Please do back off on retries in this PR after all.",
-			"001-task/round-3/comment-102, review 1: Fix the trailing newline here too.",
-			"001-task/round-3/note-1, review 1: The user decided automated review 1's finding 2 (The flag's name says nothing): take the fix. Act on it, record it on the finding, and hand over again.",
-			"001-task/round-4/note-2, review 1: The user decided automated review 1's finding 4 (A 404 is retried): fix it in this PR. Act on it, record it on the finding, and hand over again.",
-		}
-		if !slices.Equal(got, want) {
-			t.Errorf("crew review-eval's cases are\n%q\nwant\n%q", got, want)
 		}
 	})
 }

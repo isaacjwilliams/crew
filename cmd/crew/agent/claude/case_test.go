@@ -33,9 +33,10 @@ type recordedCase struct {
 	// hooks is the hooks setting every call starts with, as JSON: "" for
 	// none.
 	hooks string
-	// limit is how long each call may take before it's given up on: 0 for
-	// callLimit, or inputReplayLimit when stale replays it. Tests of stale
-	// shorten it.
+	// limit is how long each call may take before it's given up on, as its
+	// player counts time: 0 for callLimit. A stand-in is given up on only once
+	// it would wait forever, so in a replay's failure the limit only names the
+	// wait.
 	limit time.Duration
 }
 
@@ -77,6 +78,13 @@ const (
 	commandRuns trigger = iota
 	turnEnds
 )
+
+func (t trigger) String() string {
+	if t == commandRuns {
+		return "a command to start running"
+	}
+	return "a turn to end"
+}
 
 func (t trigger) shows(l claude.Line) bool {
 	if t == commandRuns {
@@ -145,16 +153,16 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 		schema = []byte(cmp.Or(rc.calls[i].schema, replySchema))
 	}
 	return agent.Spec{
-		Role:     rc.role,
-		Session:  session,
-		Resume:   rc.calls[i].resume,
-		Prompt:   rc.calls[i].prompt,
-		Schema:   schema,
-		Model:    rc.model,
-		Dirs:     []string{filepath.Join(scratch, "home")},
-		Deadline: time.Minute,
-		Output:   filepath.Join(scratch, fmt.Sprintf("%d.output", i+1)),
-		Group:    proc.Group{Name: "crew-record-" + rand.Text(), Dir: filepath.Join(scratch, "work")},
+		Role:           rc.role,
+		Session:        session,
+		Resume:         rc.calls[i].resume,
+		Prompt:         rc.calls[i].prompt,
+		Schema:         schema,
+		Model:          rc.model,
+		Dirs:           []string{filepath.Join(scratch, "home")},
+		BackgroundWait: time.Minute,
+		Output:         filepath.Join(scratch, fmt.Sprintf("%d.output", i+1)),
+		Group:          proc.Group{Name: "crew-record-" + rand.Text(), Dir: filepath.Join(scratch, "work")},
 	}
 }
 

@@ -76,6 +76,7 @@ isolate_home() {
   [[ $(command -v wt) == "$TESTS_DIR/stubs/wt" ]] || { echo "refusing to run: stub wt isn't first on PATH" >&2; exit 2; }
   [[ $(command -v curl) == "$TESTS_DIR/stubs/curl" ]] || { echo "refusing to run: stub curl isn't first on PATH" >&2; exit 2; }
   [[ $(command -v codex) == "$TESTS_DIR/stubs/codex" ]] || { echo "refusing to run: stub codex isn't first on PATH" >&2; exit 2; }
+  [[ $(command -v systemd-run) == "$TESTS_DIR/stubs/systemd-run" ]] || { echo "refusing to run: stub systemd-run isn't first on PATH" >&2; exit 2; }
   [[ $(command -v crew) == "$TESTS_DIR/stubs/crew" ]] || { echo "refusing to run: stub crew isn't first on PATH" >&2; exit 2; }
 }
 
