@@ -385,8 +385,10 @@ type Agent interface {
 	// Cold says resuming a session idle that long, with context tokens at its
 	// last request, would cost more than starting a fresh one.
 	Cold(idle time.Duration, contextTokens int) bool
-	// Fingerprint changes when what role loads changes (its instructions, its
-	// settings), so crew doesn't resume a session that started with others.
+	// Fingerprint changes whenever a fresh call of role would start with
+	// other instructions or settings from crew than a session of the role
+	// started with, so crew doesn't resume a session that started with
+	// others. Obligation A18 says what counts.
 	Fingerprint(role Role) string
 }
 
@@ -546,6 +548,12 @@ type Check struct {
 	// Each Agent impl.New makes shares nothing in memory with the others, so
 	// a check can read a call through an Agent that didn't start it.
 	Run func(ctx context.Context, impl Implementation, dir string) error
+}
+
+// An Implementation is an agent as the checks run it.
+type Implementation struct {
+	New      func() Agent                               // makes an agent
+	Instruct func(role Role, instructions string) error // gives role the instructions a check chooses
 }
 
 // Contract is every Check, in the order crew doctor prints them.
