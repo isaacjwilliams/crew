@@ -93,7 +93,7 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
-	last, crash, err := lastReturn(d.agent, call, spec)
+	last, crash, err := lastReturn(d.agent, call, spec, nil)
 	if err != nil {
 		return CallEnded{}, returned{}, fmt.Errorf("crew can't read what it did: %w (its output is in %s)", err, spec.Output)
 	}
