@@ -57,3 +57,13 @@ func TestWhichStepsComeAfterThePR(t *testing.T) {
 		t.Errorf("the steps that come after the PR are %q, want %q", got, want)
 	}
 }
+
+func TestOnlyDeliveredAndAbandonedEnd(t *testing.T) {
+	for _, c := range steps {
+		_, ongoing := c.step.(Ongoing)
+		ends := c.name == "delivered" || c.name == "abandoned"
+		if ongoing == ends {
+			t.Errorf("%s is ongoing: %v, want %v", c.name, ongoing, !ends)
+		}
+	}
+}
