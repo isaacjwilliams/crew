@@ -68,8 +68,9 @@ type Ongoing interface {
 	Abandon() Abandoned
 }
 
-// withPR is embedded in every step that comes only after the PR is open, and
-// gives each Merged: only those can merge.
+// withPR is embedded in every step a task's PR can merge from, and gives each
+// Merged. A task with pr_mode none reaches two of them, HandingOver and
+// WithUser, with no PR.
 type withPR struct{ ongoing }
 
 // The first run.
