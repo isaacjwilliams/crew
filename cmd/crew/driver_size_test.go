@@ -57,114 +57,133 @@ func questionOn(t *testing.T, task Task, kind QuestionKind, answer string) {
 	}
 }
 
-// The size check's cases, each a branch, and the questions on its task, under
-// a MAX_PR_LINES of 4 unless it says otherwise. Every commit the branch adds
-// is one origin's branch lacks, but where it says otherwise.
-var sizeChecks = map[string]struct {
-	limit  string
-	branch func(t *testing.T, f testCrew, wt gitRepo, task Task)
+// The branches whose size branchSize counts, each with that size. Every
+// commit is one origin's branch lacks, but where it says otherwise.
+var branchSizes = map[string]struct {
+	branch func(t *testing.T, f testCrew, wt gitRepo)
 	size   int
-	move   string
 }{
-	"within the limit": {
-		branch: func(t *testing.T, _ testCrew, wt gitRepo, _ Task) { wt.commit("three", "a.txt", linesOf(3)) },
-		size:   3, move: "Under",
+	"insertions": {
+		branch: func(t *testing.T, _ testCrew, wt gitRepo) { wt.commit("three", "a.txt", linesOf(3)) },
+		size:   3,
 	},
-	"at the limit, its deletions counted": {
-		branch: func(t *testing.T, f testCrew, wt gitRepo, _ Task) {
+	"deletions too": {
+		branch: func(t *testing.T, f testCrew, wt gitRepo) {
 			f.basedOn(t, wt, "a.txt", linesOf(6))
 			wt.commit("two for two", "a.txt", "new 1\nnew 2\n"+strings.Join(strings.SplitAfter(linesOf(6), "\n")[2:], ""))
 		},
-		size: 4, move: "Under",
+		size: 4,
 	},
-	"past the limit, with commits origin has and commits it lacks": {
-		branch: func(t *testing.T, _ testCrew, wt gitRepo, _ Task) {
+	"commits origin has and commits it lacks": {
+		branch: func(t *testing.T, _ testCrew, wt gitRepo) {
 			wt.commit("two", "a.txt", linesOf(2))
 			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
 			wt.commit("three more", "b.txt", linesOf(3))
 		},
-		size: 5, move: "Over",
+		size: 5,
 	},
 	"a base that moved after the fork": {
-		branch: func(t *testing.T, f testCrew, wt gitRepo, _ Task) {
+		branch: func(t *testing.T, f testCrew, wt gitRepo) {
 			wt.commit("three", "a.txt", linesOf(3))
 			f.pushFromElsewhere(t, "main", "base.txt", linesOf(10))
 			wt.git("fetch", "-q", "origin")
 		},
-		size: 3, move: "Under",
+		size: 3,
 	},
 	"origin out of reach, as last fetched": {
-		branch: func(t *testing.T, f testCrew, wt gitRepo, _ Task) {
+		branch: func(t *testing.T, f testCrew, wt gitRepo) {
 			wt.commit("three", "a.txt", linesOf(3))
 			f.pushFromElsewhere(t, "main", "base.txt", linesOf(10))
 			wt.git("remote", "set-url", "origin", f.origin+"-gone")
 		},
-		size: 3, move: "Under",
-	},
-	"MAX_PR_LINES of 0": {
-		limit:  "0",
-		branch: func(t *testing.T, _ testCrew, wt gitRepo, _ Task) { wt.commit("five", "a.txt", linesOf(5)) },
-		size:   5, move: "Skipped",
-	},
-	"past the limit, with a split question answered": {
-		branch: func(t *testing.T, _ testCrew, wt gitRepo, task Task) {
-			wt.commit("five", "a.txt", linesOf(5))
-			questionOn(t, task, QuestionSplit, "Review it anyway.")
-		},
-		size: 5, move: "Under",
-	},
-	"past the limit, with the split question open and another answered": {
-		branch: func(t *testing.T, _ testCrew, wt gitRepo, task Task) {
-			wt.commit("five", "a.txt", linesOf(5))
-			questionOn(t, task, QuestionWorker, "Yes.")
-			questionOn(t, task, QuestionSplit, "")
-		},
-		size: 5, move: "Over",
+		size: 3,
 	},
 }
 
-// The driver checks the size with no call, counting what the worker counts,
-// and commits its move before it goes on: past the limit to ProposingSplit,
-// which it can't run yet, and otherwise to Observing, whose call it starts.
-func TestDriverChecksTheBranchsSize(t *testing.T) {
-	for name, c := range sizeChecks {
+// branchSize counts what the worker counts.
+func TestBranchSizeIsTheWorkersMeasure(t *testing.T) {
+	for name, c := range branchSizes {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			wt := gitRepo{t, task.Worktree()}
+			c.branch(t, f, wt)
+			got, err := branchSize(task)
+			if worker := workersMeasure(t, wt); err != nil || got != c.size || worker != c.size {
+				t.Errorf("crew counts %d lines (%v) and the worker %d, want %d", got, err, worker, c.size)
+			}
+		})
+	}
+}
+
+// checkSize's moves, each for a branch of so many lines, and the questions on
+// its task, under a MAX_PR_LINES of 4 unless it says otherwise.
+var sizeMoves = map[string]struct {
+	limit     string
+	lines     int
+	questions func(t *testing.T, task Task)
+	move      string
+}{
+	"within the limit":  {lines: 3, move: "Under"},
+	"at the limit":      {lines: 4, move: "Under"},
+	"past the limit":    {lines: 5, move: "Over"},
+	"MAX_PR_LINES of 0": {limit: "0", lines: 5, move: "Skipped"},
+	"past the limit, with a split question answered": {
+		lines:     5,
+		questions: func(t *testing.T, task Task) { questionOn(t, task, QuestionSplit, "Review it anyway.") },
+		move:      "Under",
+	},
+	"past the limit, with the split question open and another answered": {
+		lines: 5,
+		questions: func(t *testing.T, task Task) {
+			questionOn(t, task, QuestionWorker, "Yes.")
+			questionOn(t, task, QuestionSplit, "")
+		},
+		move: "Over",
+	},
+}
+
+func TestCheckSizeMoves(t *testing.T) {
+	for name, c := range sizeMoves {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			f.setting(t, "MAX_PR_LINES="+cmp.Or(c.limit, "4"))
 			task := f.task(t)
-			wt := gitRepo{t, task.Worktree()}
-			c.branch(t, f, wt, task)
-			f.enter(t, task, worker.CheckingSize{})
-			at := recordsAfter(t, task, 0)
-			checking := at[len(at)-1]
-			from, _ := git(f.Home, "rev-parse", "HEAD")
-
-			if got, err := branchSize(task); err != nil || got != c.size || workersMeasure(t, wt) != c.size {
-				t.Errorf("crew counts %d lines (%v) and the worker %d, want %d", got, err, workersMeasure(t, wt), c.size)
+			gitRepo{t, task.Worktree()}.commit("lines", "a.txt", linesOf(c.lines))
+			if c.questions != nil {
+				c.questions(t, task)
 			}
-			a := watched(t, agenttest.Returns(asks))
-			err := f.driveWith(task, a)
-			if c.move == "Over" {
-				if want := "crew can't run " + testTask + "'s step proposing-split yet"; err == nil || err.Error() != want {
-					t.Errorf("the driver says %v, want %s", err, want)
-				}
-			} else if err != nil {
-				t.Errorf("the driver says %v, want it to go on to the observer's call", err)
-			}
-
-			after := recordsAfter(t, task, len(at))
-			if len(after) == 0 || after[0].Stepped() == nil || after[0].Stepped().Move != c.move {
-				t.Fatalf("the first record after the size check is %+v, want the move %s", after, c.move)
-			}
-			for _, r := range after {
-				if r.Called() != nil && r.Called().Step == checking.ID {
-					t.Errorf("call %s names the size check's step, %s", r.ID, checking.ID)
-				}
-			}
-			if commits := f.recordCommits(t, task, from); len(commits) == 0 || commits[0] != "stepped " {
-				t.Errorf("the ledger commits added %q, want the move first, on its own", commits)
+			next, err := driver{Crew: f.Crew, task: task}.checkSize(worker.CheckingSize{})
+			if err != nil || next.name != c.move {
+				t.Errorf("the size check moves %s (%v), want %s", next.name, err, c.move)
 			}
 		})
+	}
+}
+
+// The driver makes the size check's move with no call, and commits it before
+// it goes on to the next step's call.
+func TestDriverCommitsTheSizeChecksMoveFirst(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.CheckingSize{})
+	at := recordsAfter(t, task, 0)
+	checking := at[len(at)-1]
+	from, _ := git(f.Home, "rev-parse", "HEAD")
+
+	if err := f.driveWith(task, watched(t, agenttest.Returns(asks))); err != nil {
+		t.Fatal(err)
+	}
+	after := recordsAfter(t, task, len(at))
+	if len(after) == 0 || after[0].Stepped() == nil || after[0].Stepped().Move != "Under" {
+		t.Fatalf("the first record after the size check is %+v, want the move Under", after)
+	}
+	for _, r := range after {
+		if r.Called() != nil && r.Called().Step == checking.ID {
+			t.Errorf("call %s names the size check's step, %s", r.ID, checking.ID)
+		}
+	}
+	if commits := f.recordCommits(t, task, from); len(commits) < 2 || commits[0] != "stepped " {
+		t.Errorf("the ledger commits added %q, want the move first, on its own, then the next step's", commits)
 	}
 }
 
