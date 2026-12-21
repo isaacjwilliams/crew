@@ -173,6 +173,7 @@ func (r recording) last(t *testing.T) agent.Return {
 func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 	unknownModelCase := contractCaseFor(t, "A21").dir
 	for dir, recorded := range everyRecording(t) {
+		unknown := dir == unknownModelCase
 		for i, r := range recorded {
 			for _, l := range r.lines(t) {
 				for m := range l.ModelUsage {
@@ -180,11 +181,10 @@ func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 						t.Errorf("%s call %d's usage names the model %q", dir, i+1, m)
 					}
 				}
-				unknown := dir == unknownModelCase
 				if l.Type == "system" && l.Subtype == "init" && !haiku(l.Model) && !(unknown && l.Model == agent.UnknownModel) {
 					t.Errorf("%s call %d runs on the model %q", dir, i+1, l.Model)
 				}
-				if l.Type != "assistant" || l.Message == nil || unknown && l.Message.Model == "<synthetic>" {
+				if l.Type != "assistant" || l.Message == nil || (unknown && l.Message.Model == "<synthetic>") {
 					continue
 				}
 				// A message with a parent tool call is a subagent's.

@@ -141,7 +141,7 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 
 // refuse ends a call the Fake can't start, having run nothing: it writes why,
 // and exits with err. A resume of a session the Fake doesn't have says why in
-// its one turn's end, with agent.ErrCannotResume, and exits with no error; a
+// its one turn's end, with agent.ErrCannotResume, and exits with no error. A
 // call on agent.UnknownModel says why in its one turn's end too.
 func (c *call) refuse(why agent.Event, err error) {
 	c.write(why)

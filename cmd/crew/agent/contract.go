@@ -592,15 +592,15 @@ func checkFailure(ctx context.Context, impl Implementation, dir string) error {
 		return fmt.Errorf("a call asking for a model the agent doesn't have didn't start a call that could say why: %w", err)
 	}
 	defer r.end()
-	exited := make(chan error, 1)
+	exited := make(chan error, 1) // nil once the call has exited
 	go func() { exited <- r.call.Wait() }()
-	running, exit := true, error(nil)
-	for running && !slices.ContainsFunc(r.events, isTurnEnded) {
+	var exit error
+	for exited != nil && !slices.ContainsFunc(r.events, isTurnEnded) {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("a call asking for a model the agent doesn't have neither ended its turn nor exited: %w, with %s", ctx.Err(), r.heard())
 		case exit = <-exited:
-			running = false
+			exited = nil
 		case <-time.After(poll):
 		}
 		if err := r.read(); err != nil {

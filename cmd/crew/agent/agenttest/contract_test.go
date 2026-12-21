@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -375,10 +374,15 @@ func TestARefusalOfAnUnknownModelIsAFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	refusing := fake(func() agent.Agent { return &broken{Fake: agenttest.New(), read: refusals} })
-	a21 := agent.Contract[slices.IndexFunc(agent.Contract, func(c agent.Check) bool { return c.Obligation == "A21" })]
-	if err := a21.Run(ctx, refusing, t.TempDir()); err != nil {
-		t.Error(err)
+	for _, check := range agent.Contract {
+		if check.Obligation == "A21" {
+			if err := check.Run(ctx, refusing, t.TempDir()); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 	}
+	t.Fatal("the Contract has no check A21")
 }
 
 // runsOn runs every call on model, whichever model it asks for.
