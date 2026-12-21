@@ -28,7 +28,7 @@ func TestClaudeKeepsTheLiveContract(t *testing.T) {
 	for _, o := range liveOnly {
 		t.Run(o, func(t *testing.T) {
 			cc := contractCaseFor(t, o)
-			ctx, cancel := context.WithTimeout(context.Background(), checkRecordLimit)
+			ctx, cancel := context.WithTimeout(context.Background(), checkLiveLimit)
 			defer cancel()
 			if err := cc.check.Run(ctx, func() agent.Agent { return liveAgent{cc.agent(startClaude)} }, t.TempDir()); err != nil {
 				t.Error(err)
