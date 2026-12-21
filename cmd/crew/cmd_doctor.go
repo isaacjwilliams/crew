@@ -41,13 +41,36 @@ func init() {
 	addHelp(helpEntry{
 		section: helpSetup,
 		order:   120,
-		usage:   `crew doctor`,
-		text:    `Check dependencies, versions, trust and settings`,
+		usage:   `crew doctor [--with-agents]`,
+		text:    `Check dependencies, versions, trust and settings; --with-agents also checks, in calls on Haiku, what crew relies on Claude Code for`,
 	})
 }
 
-// crew doctor: dependencies, versions, trust and settings.
+// crew doctor [--with-agents]: dependencies, versions, trust and settings, and
+// with --with-agents, the promises of the installed Claude Code (liveChecks).
 func cmdDoctor(c *Crew, args []string) error {
+	const use = "crew doctor [--with-agents]"
+	var withAgents bool
+	words, err := parseArgs(args, nil, map[string]*bool{"--with-agents": &withAgents}, use)
+	if err != nil {
+		return err
+	}
+	if len(words) > 0 {
+		return usage(use)
+	}
+	setup := c.checkSetup()
+	if !withAgents {
+		return setup
+	}
+	if agents := c.checkAgents(c.liveChecks()); setup == nil {
+		return agents
+	}
+	return setup
+}
+
+// checkSetup checks dependencies, versions, trust and settings, and fails when
+// a required check does.
+func (c *Crew) checkSetup() error {
 	d := &doctor{ok: true}
 	home, _ := os.UserHomeDir()
 	fmt.Printf("crew %s at %s\n", c.crewVersion(), c.Home)
