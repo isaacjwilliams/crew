@@ -56,10 +56,10 @@ func TestMain(m *testing.M) {
 }
 
 // serveLiveStarter is a liveAgent's process to start a call: it starts claude
-// with startClaude, with the flags the checks' calls have. It returns the
+// with startClaude, with the flags the live checks' calls have. It returns the
 // process's exit status.
 func serveLiveStarter() int {
-	flags, err := checkFlags()
+	flags, err := liveFlags()
 	if err == nil {
 		err = agent.ServeStarter(contractCase{flags: flags}.agent(startClaude))
 	}

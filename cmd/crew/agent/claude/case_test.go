@@ -122,10 +122,10 @@ func (rc recordedCase) flags() ([]string, error) {
 // recording: only the call's directory's settings and agents load, so none
 // of the user's CLAUDE.md, plugins, skills, agents or hooks, and no MCP
 // server; and with no auto memory, the output names no memory directory in
-// the user's home. hooks is the hooks setting, as JSON ("" for none). allow is
-// the one permission rule the calls run under: in -p, a tool that would ask is
-// refused.
-func isolated(hooks, allow string) ([]string, error) {
+// the user's home. hooks is the hooks setting, as JSON ("" for none). allow
+// holds the permission rules the calls run under: in -p, a tool that would ask
+// is refused.
+func isolated(hooks string, allow ...string) ([]string, error) {
 	settings := map[string]any{"autoMemoryEnabled": false}
 	if hooks != "" {
 		settings["hooks"] = json.RawMessage(hooks)
@@ -134,8 +134,8 @@ func isolated(hooks, allow string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []string{"--setting-sources", "project", "--strict-mcp-config", "--settings", string(b),
-		"--allowedTools", allow}, nil
+	return append([]string{"--setting-sources", "project", "--strict-mcp-config", "--settings", string(b),
+		"--allowedTools"}, allow...), nil
 }
 
 // roleOptions are the options the case's role runs with.

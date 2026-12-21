@@ -46,8 +46,8 @@ func replayedChecks() []string {
 	return replayed
 }
 
-// checkRecordLimit is how long a check may take while it's recorded, and
-// checkReplayLimit while it's replayed.
+// checkRecordLimit is how long a check may take against real Claude Code,
+// recorded or not, and checkReplayLimit while it's replayed.
 const (
 	checkRecordLimit = 6 * time.Minute
 	checkReplayLimit = 30 * time.Second
@@ -57,8 +57,7 @@ const (
 type contractCase struct {
 	dir   string
 	check agent.Check
-	// flags go on each of the check's calls: isolated, and allowed to run
-	// hold, the command the checks' prompts run (agent.Contract).
+	// flags go on each of the check's calls (checkFlags).
 	flags []string
 	// limit is how long a replay of the check may take.
 	limit time.Duration
@@ -68,6 +67,9 @@ type contractCase struct {
 func contractCaseFor(t *testing.T, o string) contractCase {
 	t.Helper()
 	flags, err := checkFlags()
+	if slices.Contains(liveOnly, o) {
+		flags, err = liveFlags()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,9 +82,18 @@ func contractCaseFor(t *testing.T, o string) contractCase {
 	return contractCase{}
 }
 
-// checkFlags are the flags on each of the checks' calls (contractCase).
+// checkFlags are the flags on each call of a replayed check: isolated, and
+// allowed to run hold, the one command their prompts run (agent.Contract).
 func checkFlags() ([]string, error) {
 	return isolated("", "Bash(./hold *)")
+}
+
+// liveFlags are the flags on each call of a live-only check (liveOnly): as
+// checkFlags, and allowed to run the other commands those checks' prompts run.
+// They're apart from checkFlags because a recording holds the flags it was
+// made with.
+func liveFlags() ([]string, error) {
+	return isolated("", "Bash(./hold *)", "Bash(touch held)", "Bash(./leave *)", "Bash(./await *)")
 }
 
 // agent is one of the check's agents: it runs claude with run, on Haiku. The
