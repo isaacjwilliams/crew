@@ -31,8 +31,8 @@ import (
 // check in go test (TestClaudeKeepsTheContract). Each of A6, A8, A9 and A16
 // waits on a file or a process that the agent's own command makes, and a replay
 // runs no command; A17 starts its calls from a process of its own, which a
-// replay can't stand in for. They're left to a live run by crew doctor, still
-// to be built, so no test shows yet that Claude Code passes them.
+// replay can't stand in for. TestClaudeKeepsTheLiveContract runs them live,
+// under -live alone.
 var liveOnly = []string{"A6", "A8", "A9", "A16", "A17"}
 
 // replayedChecks are the checks a replay can show, by their obligations.
@@ -67,7 +67,7 @@ type contractCase struct {
 // contractCaseFor is the case of the check whose obligation is o.
 func contractCaseFor(t *testing.T, o string) contractCase {
 	t.Helper()
-	flags, err := isolated("", "Bash(./hold *)")
+	flags, err := checkFlags()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +78,11 @@ func contractCaseFor(t *testing.T, o string) contractCase {
 	}
 	t.Fatalf("the Contract has no check %s", o)
 	return contractCase{}
+}
+
+// checkFlags are the flags on each of the checks' calls (contractCase).
+func checkFlags() ([]string, error) {
+	return isolated("", "Bash(./hold *)")
 }
 
 // agent is one of the check's agents: it runs claude with run, on Haiku. The
