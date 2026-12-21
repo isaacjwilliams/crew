@@ -17,7 +17,7 @@ import (
 // the pid of a server, and a replay starts no server.
 
 func TestARoleProfileIsLoaded(t *testing.T) {
-	ownCheck(t, "--agent loads the role's profile", "profile", "HERON", func(_ int, args []string) []string {
+	ownCheck(t, "--agent loads the role's profile", "profile", "HERON", func(args []string) []string {
 		return withoutFlag(args, "--agent")
 	})
 }
@@ -31,13 +31,13 @@ func TestAResumedCallKeepsItsRole(t *testing.T) {
 }
 
 func TestAPostToolUseHookFires(t *testing.T) {
-	ownCheck(t, "a PostToolUse hook fires", "hook", "MAGPIE", func(_ int, args []string) []string {
+	ownCheck(t, "a PostToolUse hook fires", "hook", "MAGPIE", func(args []string) []string {
 		return withSetting(t, args, "disableAllHooks", true)
 	})
 }
 
 func TestASkillLoadsAndRuns(t *testing.T) {
-	ownCheck(t, "a skill loads and runs", "skill", "PLOVER", func(_ int, args []string) []string {
+	ownCheck(t, "a skill loads and runs", "skill", "PLOVER", func(args []string) []string {
 		return append(args, "--disable-slash-commands")
 	})
 }
@@ -45,7 +45,7 @@ func TestASkillLoadsAndRuns(t *testing.T) {
 // ownCheck replays the check called name on its two recordings, which dir
 // names. It passes the first, and fails the second, which unkept records,
 // because the call didn't answer word.
-func ownCheck(t *testing.T, name, dir, word string, unkept func(n int, args []string) []string) {
+func ownCheck(t *testing.T, name, dir, word string, unkept func(args []string) []string) {
 	t.Helper()
 	kept := keptCheck(t, name, dir)
 	kept.dir += "-unkept"
@@ -59,11 +59,12 @@ func ownCheck(t *testing.T, name, dir, word string, unkept func(n int, args []st
 // Code keeping its promise, which it passes. It returns the check's case.
 func keptCheck(t *testing.T, name, dir string) checkCase {
 	t.Helper()
-	i := slices.IndexFunc(claude.Checks(), func(c claude.Check) bool { return c.Name == name })
+	checks := claude.Checks()
+	i := slices.IndexFunc(checks, func(c claude.Check) bool { return c.Name == name })
 	if i < 0 {
 		t.Fatalf("there's no check called %q", name)
 	}
-	cc := checkCase{dir: "testdata/check-" + dir, check: claude.Checks()[i], limit: checkReplayLimit}
+	cc := checkCase{dir: "testdata/check-" + dir, check: checks[i], limit: checkReplayLimit}
 	if err := cc.keeps(t, *record); err != nil {
 		t.Error(err)
 	}

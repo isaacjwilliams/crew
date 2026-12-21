@@ -658,12 +658,7 @@ func (r *run) until(ctx context.Context, what string, want func(Event) bool) (Ev
 		case exited:
 			return nil, r.exitedEarly("while the check waited for " + what)
 		}
-		select {
-		case <-ctx.Done():
-		case <-r.exited:
-			exited = true // what it wrote before it exited is still to read
-		case <-time.After(poll):
-		}
+		exited = r.pause(ctx) // what it wrote before it exited is still to read
 		if err := r.read(); err != nil {
 			return nil, err
 		}
@@ -809,12 +804,20 @@ func (r *run) pid(ctx context.Context, file string) (int, error) {
 		case exited:
 			return 0, r.exitedEarly("while the check waited for a command to write " + file)
 		}
-		select {
-		case <-ctx.Done():
-		case <-r.exited:
-			exited = true // the file may have been written as it exited
-		case <-time.After(poll):
-		}
+		exited = r.pause(ctx) // the file may have been written as it exited
+	}
+}
+
+// pause waits a moment, or less once the call exits or ctx ends. It says
+// whether the call has exited.
+func (r *run) pause(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-r.exited:
+		return true
+	case <-time.After(poll):
+		return false
 	}
 }
 

@@ -58,11 +58,11 @@ type checkCase struct {
 	dir   string
 	check claude.Check
 	// unkept, for a recording of Claude Code that can't keep the check's
-	// promise, changes the command line claude runs with for the check's nth
-	// call, from 1, so that it doesn't load or fire what the check gives it.
+	// promise, changes the command line claude runs with for each of the
+	// check's calls, so that it doesn't load or fire what the check gives it.
 	// The recording holds the command line crew sent, as a replay of it
 	// compares.
-	unkept func(n int, args []string) []string
+	unkept func(args []string) []string
 	// limit is how long a replay of the check may take.
 	limit time.Duration
 }
@@ -87,14 +87,13 @@ func (cc checkCase) record(run claude.Runner) error {
 		var calls []*capture
 		capturing := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
 			c := &capture{run: run}
-			calls = append(calls, c)
 			if cc.unkept != nil {
-				n := len(calls)
 				c.run = func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-					cmd.Args = cc.unkept(n, cmd.Args)
+					cmd.Args = cc.unkept(cmd.Args)
 					return run(cmd, g)
 				}
 			}
+			calls = append(calls, c)
 			return c.start(cmd, g)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), checkRecordLimit)
