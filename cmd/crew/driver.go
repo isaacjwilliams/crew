@@ -69,8 +69,7 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 			err = d.call(at, caller, read)
 		}
 		if w, waits := errors.AsType[wait](err); waits {
-			log := d.note("%s waits on origin or GitHub: %s", step.Name(), w)
-			c.printf("%s waits at %s on origin or GitHub; %s says why\n", t.ID(), step.Name(), log)
+			d.noteWait(step.Name()+" waits on origin or GitHub", w)
 			return nil
 		}
 		if err != nil {

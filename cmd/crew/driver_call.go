@@ -70,7 +70,7 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	ended = d.check(ended, got)
 	switch ended.Outcome {
 	case callReturned:
-		return d.take(step, ended, got)
+		return d.take(step, ended, got, false)
 	case callRefused:
 		// A refused return is a return all the same: what its call left
 		// running runs on, as what a call that moves left does.
@@ -143,32 +143,23 @@ func howItEnded(ended CallEnded) string {
 // take does the work of step's call's return, which passed crew's checks, then
 // makes its move. When the work fails, a wait above all, it makes no move: the
 // call's end is kept on record, on its own, and the next driver does the work
-// and makes the move from it, with no new call (retake).
-func (d driver) take(step worker.Caller, ended CallEnded, got returned) error {
+// and makes the move from it, with no new call (retake). kept says whether a
+// driver before this one has kept it already.
+func (d driver) take(step worker.Caller, ended CallEnded, got returned, kept bool) error {
 	if got.work != nil && got.question == "" {
-		if err := got.work(d); err != nil {
-			return d.keep(step, ended, err)
+		if why := got.work(d); why != nil {
+			if kept {
+				return why
+			}
+			return d.keep(step, ended, why)
 		}
 	}
-	return d.move(step, ended, got)
-}
-
-// retake does the work of step's call, which returned, and makes its move, from
-// its return kept on record: a driver before this one couldn't do the work.
-func (d driver) retake(step worker.Caller, ended CallEnded, read reading) error {
-	got, err := read(ended.Result)
-	if err != nil {
-		return fail("%s stays at %s: crew can't read the return of its call %s again: %v", d.task.ID(), step.Name(), ended.Call, err)
-	}
-	return d.take(step, ended, got)
+	return d.move(step, ended, got, kept)
 }
 
 // keep records the end of step's call, which returned but whose work failed
-// with why, unless a driver before this one has, and fails with why.
+// with why, and fails with why.
 func (d driver) keep(step worker.Caller, ended CallEnded, why error) error {
-	if d.ended(ended.Call) {
-		return why
-	}
 	err := d.write(step.Name()+"'s call returned; its work waits", func(add func(Payload) Record) error {
 		add(&ended)
 		return nil
@@ -179,28 +170,28 @@ func (d driver) keep(step worker.Caller, ended CallEnded, why error) error {
 	return why
 }
 
-// ended says whether the call's end is on record.
-func (d driver) ended(call string) bool {
-	records, err := d.task.Records()
+// retake does the work of step's call, which returned, and makes its move, from
+// its return kept on record: a driver before this one couldn't do the work.
+func (d driver) retake(step worker.Caller, ended CallEnded, read reading) error {
+	got, err := read(ended.Result)
 	if err != nil {
-		return false
+		return fail("%s stays at %s: crew can't read the return of its call %s again: %v", d.task.ID(), step.Name(), ended.Call, err)
 	}
-	_, ok := endOf(records, call)
-	return ok
+	return d.take(step, ended, got, true)
 }
 
 // move records the end of step's call, unless a driver before this one kept
 // it, its question if it asked one, and the step the task enters, in one
 // commit. It lists the question after that commit, under the same ledger
 // lock, so no answer can settle the question before its item is written.
-func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
+func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept bool) error {
 	defer d.unlock()
 	next := got.next
 	var asked Record
 	err := d.lock()
 	if err == nil {
 		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
-			if !d.ended(ended.Call) {
+			if !kept {
 				add(&ended)
 			}
 			if got.question != "" {
