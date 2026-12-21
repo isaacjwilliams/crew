@@ -122,7 +122,7 @@ func (cc checkCase) keeps(t *testing.T, remake bool) error {
 		return err
 	}
 	if rp := cc.replay(t, recorded); rp.err != nil {
-		return fmt.Errorf("%s: %w", cc.check.Name, rp.failure())
+		return fmt.Errorf("%s: %w", cc.check.Name, rp.err)
 	}
 	return nil
 }
@@ -147,7 +147,7 @@ func (cc checkCase) stale(t *testing.T) staleness {
 	}
 	if why := firstDifference(held, now); why != "" {
 		if rp.err != nil {
-			why += fmt.Sprintf("\nThe check failed: %v", rp.failure())
+			why += fmt.Sprintf("\nThe check failed: %v", rp.err)
 		}
 		return staleness{why: why}
 	}
@@ -213,9 +213,6 @@ type checkReplayCall struct {
 	swaps  map[string]string
 	lines  int // the whole stdin lines crew has sent
 	closed bool
-	// waitedUnclosed says the check began waiting for the call to exit while
-	// its input was open.
-	waitedUnclosed bool
 }
 
 // update changes the replay with f, and wakes whatever awaits the change.
@@ -268,7 +265,6 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 		delivered <- rp.deliver(c, out, output)
 	}()
 	return checkReplayStdin{rp, c}, func() error {
-		rp.update(func() { c.waitedUnclosed = !c.closed })
 		if err := <-delivered; err != nil {
 			return err
 		}
@@ -337,20 +333,6 @@ func (c *checkReplayCall) take(b []byte) {
 			c.swaps[string(was)] = string(is)
 		}
 	}
-}
-
-// failure is the check's error, with what the check couldn't say of its calls:
-// those whose input was open when it waited for them to exit.
-func (rp *checkReplay) failure() error {
-	rp.mu.Lock()
-	defer rp.mu.Unlock()
-	err := rp.err
-	for i, c := range rp.calls {
-		if c.waitedUnclosed {
-			err = fmt.Errorf("%w\ncall %d's input hadn't been closed when the check began waiting for the call to exit", err, i+1)
-		}
-	}
-	return err
 }
 
 // sent is what crew sent each call this run, in the order it started them.
@@ -577,38 +559,6 @@ func (a silent) Start(spec agent.Spec) (agent.Call, error) {
 type silentCall struct{ agent.Call }
 
 func (silentCall) Send(string) (string, error) { return "unsent", nil }
-
-// A check that waits in vain for a call to exit says so, and that the call's
-// input was open when it began to wait: here A1's call, whose input never
-// closes.
-func TestAContractCheckSaysWhenItWaitedForACallWhoseInputWasOpen(t *testing.T) {
-	cc := contractCaseFor(t, "A1")
-	cc.limit = time.Second
-	run := cc.check.Run
-	cc.check.Run = func(ctx context.Context, newAgent func() agent.Agent, dir string) error {
-		return run(ctx, func() agent.Agent { return unclosable{newAgent()} }, dir)
-	}
-	recorded, err := readRecordings(cc.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "waited in vain for the call to exit: context deadline exceeded\ncall 1's input hadn't been closed when the check began waiting for the call to exit"
-	if err := cc.replay(t, recorded).failure(); err == nil || err.Error() != want {
-		t.Errorf("got %v, want %q", err, want)
-	}
-}
-
-// unclosable is an agent whose calls never close their input.
-type unclosable struct{ agent.Agent }
-
-func (a unclosable) Start(spec agent.Spec) (agent.Call, error) {
-	call, err := a.Agent.Start(spec)
-	return unclosableCall{call}, err
-}
-
-type unclosableCall struct{ agent.Call }
-
-func (unclosableCall) CloseInput() error { return nil }
 
 // A check that waits in vain on all the output of the calls it started has
 // failed, and says what it waited for, but not that its recording differs from
