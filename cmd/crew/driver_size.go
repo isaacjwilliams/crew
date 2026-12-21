@@ -46,10 +46,10 @@ func (d driver) checkSize(s worker.CheckingSize) (stepMove, error) {
 	return stepMove{"Under", s.Under()}, nil
 }
 
-// branchSize is the lines t's branch changes: their insertions plus deletions
-// in every commit from where it forked from its base, as origin had the base
-// when crew last fetched, to the worktree's head. That's pushed and unpushed
-// commits alike, never the base's commits after the fork, and it needs no
+// branchSize is the lines t's branch changes: the insertions plus deletions
+// in one diff, from its fork point on its base, as origin had the base when
+// crew last fetched, to the worktree's head. Its commits count whether they're
+// pushed or not, the base's commits after the fork never do, and it needs no
 // origin to count them. It reads --numstat, not the --shortstat the worker
 // reads, since git translates --shortstat's words. A binary file counts no
 // lines in either.
