@@ -1,12 +1,18 @@
 package claude_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // Claude Code's own checks (claude.Checks), each replayed on two recordings of
@@ -40,6 +46,34 @@ func TestASkillLoadsAndRuns(t *testing.T) {
 	ownCheck(t, "a skill loads and runs", "skill", "PLOVER", func(args []string) []string {
 		return append(args, "--disable-slash-commands")
 	})
+}
+
+// The MCP server's check, which no replay can show, starts its call with a
+// server that writes the pid the check waits for.
+func TestTheMCPServersCheckStartsAServer(t *testing.T) {
+	checks := claude.Checks()
+	check := checks[slices.IndexFunc(checks, func(c claude.Check) bool { return c.Name == "ending the group ends an MCP server the call started" })]
+	var args []string
+	run := func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+		args = proc.Unwrap(cmd.Args)
+		return nil, nil, errors.New("not started")
+	}
+	if err := check.Run(context.Background(), func() agent.Agent { return check.Agent(run) }, t.TempDir()); err == nil {
+		t.Fatal("the check passed with no call started")
+	}
+	i := slices.Index(args, "--mcp-config") + 1
+	if i == 0 || i == len(args) {
+		t.Fatalf("the call ran %q, with no --mcp-config", args)
+	}
+	var config struct {
+		MCPServers map[string]struct{ Args []string } `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(args[i]), &config); err != nil {
+		t.Fatal(err)
+	}
+	if server, ok := config.MCPServers["crew-check"]; !ok || !strings.Contains(strings.Join(server.Args, " "), "> server.pid") {
+		t.Errorf("the call's MCP config is %s, want a server crew-check that writes its pid to server.pid", args[i])
+	}
 }
 
 // ownCheck replays the check called name on its two recordings, which dir
