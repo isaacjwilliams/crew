@@ -10,11 +10,11 @@ Each obligation has a check that runs against any implementation, in a scratch d
 - **A2** A call that can't meet its schema ends its turn saying it has no result that meets the schema, and returns no result.
 - **A3** A call that resumes a session carries it on, in the same session, and its usage counts the earlier calls', for each model.
 - **A4** A call's events show its text, its tool calls and their ends, a subagent's text under the tool call that started it, and background work starting and ending.
-- **A5** A message sent into a call while a tool runs is given an ID, and is taken in under that ID before the turn ends.
+- **A5** A message sent into a call is given an ID, and is taken in under that ID: one sent while a tool runs before the turn ends, and one sent after the turn has ended before it starts a new turn.
 - **A6** An interrupt ends the turn, and what it was running, and the turn says it was interrupted. A call resuming the session carries on from what the interrupted turn did.
 - **A7** A call whose input closes mid-turn ends that turn before it exits: with its result, or saying it was interrupted.
 - **A8** A call whose input has closed exits only once its background work has ended.
-- **A9** Ending a call's group leaves nothing it started running: a background command, a command in a session of its own, or one that left the directory. The call then exits.
+- **A9** Ending a call's group leaves nothing it started running: a background command, a command in a session of its own, or one that left the directory. The call then exits with an error; a call that exits of its own accord exits with none.
 - **A10** Reading a running call's output a piece at a time, each read starting where the last ended, gives the same events as one read of the whole output after the call exits: none twice, none half-read.
 - **A11** A call's events can be read as it runs, before its turn ends.
 - **A12** A reader that didn't start a call reads the same events from its output as the one that did.

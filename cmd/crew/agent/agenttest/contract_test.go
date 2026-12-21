@@ -71,6 +71,9 @@ func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
 	breaks := brokenFakes(t)
 	for _, tc := range []struct{ obligation, part, want string }{
 		{"A4", "its tool calls", "no event showed a tool call: "},
+		{"A5", "taken in", "the turn ended before the message message-1 (sent while the tool ran) was taken in"},
+		{"A5", "taken in after the turn", "the turn ended before the message message-2 (sent after the turn ended) was taken in"},
+		{"A5", "under its ID", "the turn ended before the message message-2 (sent after the turn ended) was taken in"},
 		{"A2", "no result", `a turn whose result can't meet its schema returned the error <nil> and the result "{\"n\":4}", not ErrNoResult and no result`},
 	} {
 		t.Run(tc.obligation+": "+tc.part, func(t *testing.T) {
@@ -243,13 +246,19 @@ func brokenFakes(t *testing.T) map[string]map[string]func(roles string) agent.Ag
 				return e
 			})}),
 		},
-		"a message sent into a running call is taken in": {
+		"a message sent into a call is taken in, under its ID, and one sent after its turn ended starts another": {
 			"taken in": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
 				if _, ok := e.(agent.Taken); ok {
 					return nil
 				}
 				return e
 			})}),
+			"taken in after the turn": breaking(broken{read: eachEvent(afterTheFirstTaken(func(agent.Taken) agent.Event { return nil }))}),
+			"the turn it starts":      breaking(broken{read: eachEvent(secondTurnAnswers("other"))}),
+			"under its ID": breaking(broken{read: eachEvent(afterTheFirstTaken(func(e agent.Taken) agent.Event {
+				e.ID += "-other"
+				return e
+			}))}),
 		},
 		"an interrupt ends the turn and what it was running, and a call resuming the session carries on from it": {
 			"the turn": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
@@ -274,11 +283,14 @@ func brokenFakes(t *testing.T) map[string]map[string]func(roles string) agent.Ag
 				return brokenCall{Call: c, wait: func() error { return nil }}
 			}}),
 		},
-		"ending a call's group leaves nothing it started running": {
+		"ending a call's group leaves nothing it started running, and the call exits with an error": {
 			"nothing running": breaking(broken{start: func(spec agent.Spec) agent.Spec {
 				spec.Group.Name += "-elsewhere"
 				t.Cleanup(func() { spec.Group.End(time.Second) })
 				return spec
+			}}),
+			"exits with an error": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
+				return brokenCall{Call: c, wait: func() error { c.Wait(); return nil }}
 			}}),
 		},
 		"reading a running call's output in pieces gives the same events as reading it whole": {
@@ -349,6 +361,44 @@ func brokenFakes(t *testing.T) map[string]map[string]func(roles string) agent.Ag
 			"only when":                     breaking(broken{fingerprint: fingerprintOfEachAsking()}),
 			"a fresh call starts with them": func(roles string) agent.Agent { return firstInstructions{fakeIn(roles)} },
 		},
+	}
+}
+
+// afterTheFirstTaken changes each Taken but the first, the one for a message
+// sent while a tool runs (A5's check sends one more, after the turn ends), and leaves the rest of the events as they are.
+func afterTheFirstTaken(change func(agent.Taken) agent.Event) func(agent.Event) agent.Event {
+	var mu sync.Mutex
+	taken := 0
+	return func(e agent.Event) agent.Event {
+		t, ok := e.(agent.Taken)
+		if !ok {
+			return e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		taken++
+		if taken == 1 {
+			return e
+		}
+		return change(t)
+	}
+}
+
+// secondTurnAnswers changes the answer the second turn's end returns.
+func secondTurnAnswers(answer string) func(agent.Event) agent.Event {
+	var mu sync.Mutex
+	turns := 0
+	return func(e agent.Event) agent.Event {
+		ended, ok := e.(agent.TurnEnded)
+		if !ok {
+			return e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if turns++; turns == 2 {
+			ended.Return.Result = []byte(fmt.Sprintf(`{"answer":%q}`, answer))
+		}
+		return ended
 	}
 }
 

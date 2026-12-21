@@ -54,11 +54,11 @@ var Contract = []Check{
 	check("A2", "a call that can't meet its schema returns no result", checkNoResult),
 	check("A3", "a resumed call carries on its session", checkResume),
 	check("A4", "a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
-	check("A5", "a message sent into a running call is taken in", checkTaken),
+	check("A5", "a message sent into a call is taken in, under its ID, and one sent after its turn ended starts another", checkTaken),
 	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt),
 	check("A7", "a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
 	check("A8", "a call exits only once its background work is done", checkBackground),
-	check("A9", "ending a call's group leaves nothing it started running", checkGroup),
+	check("A9", "ending a call's group leaves nothing it started running, and the call exits with an error", checkGroup),
 	check("A10", "reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
 	check("A11", "a call's events can be read before its turn ends", checkBeforeTurnEnds),
 	check("A12", "a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
@@ -254,15 +254,8 @@ func checkTaken(ctx context.Context, impl Implementation, dir string) error {
 	if err != nil {
 		return err
 	}
-	e, err := r.until(ctx, fmt.Sprintf("the message %s to be taken in, or the turn to end", id), func(e Event) bool {
-		_, ended := e.(TurnEnded)
-		return ended || e == Taken{ID: id}
-	})
-	if err != nil {
+	if err := wantTaken(ctx, r, id, "sent while the tool ran"); err != nil {
 		return err
-	}
-	if _, ended := e.(TurnEnded); ended {
-		return fmt.Errorf("the turn ended before the message %s was taken in", id)
 	}
 	ret, err := r.turn(ctx)
 	if err != nil {
@@ -271,7 +264,39 @@ func checkTaken(ctx context.Context, impl Implementation, dir string) error {
 	if err := wantAnswer(ret, "noted"); err != nil {
 		return err
 	}
+	// The call's turn has ended: a message now starts another.
+	id, err = r.call.Send(prompt("", answers("again")))
+	if err != nil {
+		return err
+	}
+	if err := wantTaken(ctx, r, id, "sent after the turn ended"); err != nil {
+		return err
+	}
+	ret, err = r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := wantAnswer(ret, "again"); err != nil {
+		return err
+	}
 	return r.finish(ctx)
+}
+
+// wantTaken reads on until the message sent under id is taken in, which must
+// happen before the turn it falls in ends. sent says when it was sent, for the
+// error.
+func wantTaken(ctx context.Context, r *run, id, sent string) error {
+	e, err := r.until(ctx, fmt.Sprintf("the message %s to be taken in, or the turn to end", id), func(e Event) bool {
+		_, ended := e.(TurnEnded)
+		return ended || e == Taken{ID: id}
+	})
+	if err != nil {
+		return err
+	}
+	if _, ended := e.(TurnEnded); ended {
+		return fmt.Errorf("the turn ended before the message %s (%s) was taken in", id, sent)
+	}
+	return nil
 }
 
 // Contract: agent/A6
@@ -380,9 +405,13 @@ func checkGroup(ctx context.Context, impl Implementation, dir string) error {
 	if running := stillAlive(pids); len(running) > 0 {
 		return fmt.Errorf("ending the group left %v of the commands %v running", running, pids)
 	}
-	wait(ctx, r.call) // the call was ended, so it exits with an error
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("the call didn't exit once its group ended: %w", err)
+	// The group was ended, so the call exits with an error.
+	err = wait(ctx, r.call)
+	if ctx.Err() != nil {
+		return fmt.Errorf("the call didn't exit once its group ended: %w", ctx.Err())
+	}
+	if err == nil {
+		return errors.New("the call exited with no error, though its group was ended")
 	}
 	return nil
 }
