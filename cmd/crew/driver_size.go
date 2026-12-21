@@ -29,6 +29,8 @@ func (d driver) checkSize(s worker.CheckingSize) (stepMove, error) {
 	if err != nil {
 		return stepMove{}, fail("%v", err)
 	}
+	// The answer chose to go on at this size, so the check doesn't ask again.
+	// It's checked first: once it's answered, the size decides nothing.
 	if slices.ContainsFunc(ofKind(questions, QuestionSplit), func(q Item) bool { return !q.Open() }) {
 		return stepMove{"Under", s.Under()}, nil
 	}
