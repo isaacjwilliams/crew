@@ -2,7 +2,7 @@
 
 The agent connection is the one way crew starts an agent call, steers it, follows what it does and reads back what it returned. Crew starts each call with a group: the directory the call works in, and the means to end every process it starts. Nothing in it names an agent. Each agent crew can run is an implementation of its own, and every one keeps these obligations.
 
-Each obligation has a check that runs against any implementation, in a scratch directory, with prompts any agent can follow, and that fails against an agent that breaks the obligation. A promise belongs in this contract only when a check can make it happen against any agent, with at most the implementation's help in setting up what the check needs, such as letting its commands run, or giving a role the instructions a check chooses. What crew relies on beyond that belongs in that agent's own checks.
+Each obligation has a check that runs against any implementation, in a scratch directory, with prompts any agent can follow, and that fails against an agent that breaks the obligation. A promise belongs in this contract only when a check can make it happen against any agent, with at most the implementation's help in setting up what the check needs, such as letting its commands run, giving a role the instructions a check chooses, or naming a model it has. What crew relies on beyond that belongs in that agent's own checks.
 
 ## Obligations
 
@@ -24,6 +24,8 @@ Each obligation has a check that runs against any implementation, in a scratch d
 - **A16** A call works in its group's directory: what it runs, runs there.
 - **A18** A role's fingerprint, taken when a session of the role starts and again later, changes whenever a fresh call of the role would now start with other instructions or settings from crew than the session started with: the role's own, or those of the subagents it may run. It stays the same while those are unchanged, whatever the call's working directory or the user's own setup holds, and whatever each call asks for itself, such as its model, its effort and its prompt.
 - **A19** A call may read files in each extra directory it's given besides the one it works in, and write files there.
+- **A20** A call runs on the model it asks for, and its usage shows that model's spend.
+- **A21** A failure the agent reports comes back as a failure, in the agent's own words, and never as an answer or a turn that couldn't meet its schema. A call that asks for a model the agent doesn't have is one: the turn ends failed, or the agent refuses the call before its turn starts, with a diagnostic and an error exit. Either way its reason names the model.
 
 The code these obligations speak for is listed below.
 

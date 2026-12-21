@@ -151,9 +151,11 @@ func TestAContractCheckSaysWhichWaitItGaveUpOn(t *testing.T) {
 	}
 }
 
-// implementation is the Implementation whose agents newAgent makes, each reading the
-// instructions crew gives a role from the same directory of t's. It gives a
-// role instructions by writing them there.
+// implementation is the Implementation whose agents newAgent makes: the fake,
+// or a broken copy of it, each reading the instructions crew gives a role
+// from the same directory of t's. It gives a role instructions by writing
+// them there. The fake runs any model a call asks for, and keeps a model's
+// spend under the name a call asks for it by.
 func implementation(t *testing.T, newAgent func(roles string) agent.Agent) agent.Implementation {
 	roles := t.TempDir()
 	return agent.Implementation{
@@ -161,6 +163,7 @@ func implementation(t *testing.T, newAgent func(roles string) agent.Agent) agent
 		Instruct: func(role agent.Role, instructions string) error {
 			return os.WriteFile(filepath.Join(roles, string(role)), []byte(instructions), 0o644)
 		},
+		Model: agent.Model{Name: "otter-1", InUsage: "otter-1"},
 	}
 }
 
@@ -403,6 +406,26 @@ func brokenFakes(t *testing.T) map[string]map[string]func(roles string) agent.Ag
 			"only when":                     breaking(broken{fingerprint: fingerprintOfEachAsking()}),
 			"a fresh call starts with them": func(roles string) agent.Agent { return firstInstructions{fakeIn(roles)} },
 		},
+		"a call runs on the model it asks for": {
+			"not another model": breaking(runsOn("otter-2")),
+			"not its default":   breaking(runsOn("")),
+			"not its light one": breaking(runsOn(agent.Light)),
+		},
+		"a failure the agent reports comes back as a failure, in its words": {
+			"not another model": breaking(runsOn("otter-2")),
+			"the model in its reason": breaking(broken{read: failures(func(agent.Failed) agent.Event {
+				return agent.TurnEnded{Return: agent.Return{Err: agent.Failed{Why: "there's no such model"}}}
+			})}),
+			"not disguised": breaking(broken{read: failures(func(agent.Failed) agent.Event {
+				return agent.TurnEnded{Return: agent.Return{Err: agent.ErrNoResult}}
+			})}),
+			"a refusal's error exit": breaking(broken{read: refusals, call: func(c agent.Call, _ agent.Spec) agent.Call {
+				return brokenCall{Call: c, wait: func() error { c.Wait(); return nil }}
+			}}),
+			"the model in a refusal's diagnostic": breaking(broken{read: failures(func(agent.Failed) agent.Event {
+				return agent.Diagnostic{Text: "there's no such model"}
+			})}),
+		},
 	}
 }
 
@@ -454,6 +477,73 @@ func inPrompt(change func(spec agent.Spec, path string) string) func(agent.Spec)
 		spec.Prompt = strings.Join(parts, "`")
 		return spec
 	}
+}
+
+// failures reads as the fake does, then puts change's event in place of each
+// turn's end whose error is an agent.Failed.
+func failures(change func(agent.Failed) agent.Event) func(*agenttest.Fake, agent.Spec, int64) ([]agent.Event, int64, error) {
+	return eachEvent(func(e agent.Event) agent.Event {
+		var failed agent.Failed
+		if ended, ok := e.(agent.TurnEnded); ok && errors.As(ended.Return.Err, &failed) {
+			return change(failed)
+		}
+		return e
+	})
+}
+
+// refusals turns each failed turn into a refusal before the turn starts: a
+// diagnostic that says why the turn failed, and no turn. The fake's call
+// exits with an error all the same.
+var refusals = failures(func(f agent.Failed) agent.Event { return agent.Diagnostic{Text: f.Why} })
+
+// An agent may refuse a call on a model it doesn't have before its turn
+// starts, rather than end the turn failed, so long as it exits with an error.
+func TestARefusalOfAnUnknownModelIsAFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	refusing := implementation(t, func(roles string) agent.Agent { return &broken{Fake: fakeIn(roles), read: refusals} })
+	if err := contractCheck(t, "A21").Run(ctx, refusing, t.TempDir()); err != nil {
+		t.Error(err)
+	}
+}
+
+// A21's check is the one that ends on a failed turn, so it waits for the call to
+// exit itself: a recording of it keeps the exit only once the call has exited.
+// Here the call never exits, so the check can only give up waiting.
+func TestTheFailureCheckWaitsForTheCallToExit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	never := make(chan struct{})
+	defer close(never)
+	neverExits := implementation(t, func(roles string) agent.Agent {
+		return &broken{Fake: fakeIn(roles), call: func(c agent.Call, _ agent.Spec) agent.Call {
+			return brokenCall{Call: c, wait: func() error { <-never; return nil }}
+		}}
+	})
+	err := contractCheck(t, "A21").Run(ctx, neverExits, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "waited in vain for the call to exit") {
+		t.Errorf("got %v, want the check to wait for the call to exit", err)
+	}
+}
+
+// contractCheck is the Contract's check of obligation.
+func contractCheck(t *testing.T, obligation string) agent.Check {
+	t.Helper()
+	for _, check := range agent.Contract {
+		if check.Obligation == obligation {
+			return check
+		}
+	}
+	t.Fatalf("the Contract has no check %s", obligation)
+	return agent.Check{}
+}
+
+// runsOn runs every call on model, whichever model it asks for.
+func runsOn(model string) broken {
+	return broken{start: func(spec agent.Spec) agent.Spec {
+		spec.Model = model
+		return spec
+	}}
 }
 
 // usageOfEachTurnAlone changes the usage a turn's end reports, the session's
