@@ -41,16 +41,20 @@ type Implementation struct {
 	// New makes an agent. Each one shares nothing in memory with the others,
 	// as two crew processes would.
 	New func() Agent
-	// Model is a model the agent has, other than those a call runs on when it
-	// asks for none and when it asks for Light, so that A20 shows a call that
-	// ran on one of those in its place.
+	// Model is a model the agent has that is neither its default nor its
+	// light one. A20 asks for it, so a call that ran on either of those
+	// instead shows in its usage.
 	Model Model
 }
 
-// A Model is a model by the name a call asks for it with, as Spec.Model, and
-// by the name a call's usage keeps its spend under. They may differ: an agent
-// may run "haiku" and report its spend under the model's full name.
+// A Model is a model by two names: Name, which a call asks for it by as
+// Spec.Model, and InUsage, which a call's usage keeps its spend under. They
+// may differ: an agent may run "haiku" and report its spend under the model's
+// full name.
 type Model struct{ Name, InUsage string }
+
+// UnknownModel is a model no agent has. A21's call asks for it.
+const UnknownModel = "crew-no-such-model"
 
 // Contract is every Check, in the order crew doctor prints them. Each runs in a
 // directory that holds the commands its prompts run, hold and leave: check, at
@@ -574,16 +578,13 @@ func checkModel(ctx context.Context, impl Implementation, dir string) error {
 	return r.finish(ctx)
 }
 
-// UnknownModel is a model no agent has. A21's call asks for it.
-const UnknownModel = "crew-no-such-model"
-
 // Contract: agent/A21
 //
 // No agent has the model the call asks for, so only the agent can say why the
-// call fails. It may end the turn failed, or refuse the call before its turn
-// starts, as A15's call is refused: with a diagnostic, and an error exit. Either
-// way, its reason names the model. How the call exits after a failed turn is no
-// part of the promise.
+// call fails. Its reason must name the model, and it may give it either way:
+//   - the turn ends with an agent.Failed;
+//   - the agent refuses the call before its turn starts, as A15's call is
+//     refused: with a diagnostic, and an error exit.
 func checkFailure(ctx context.Context, impl Implementation, dir string) error {
 	spec := specIn(dir, answerSchema, answers("ok"))
 	spec.Model = UnknownModel
@@ -592,23 +593,12 @@ func checkFailure(ctx context.Context, impl Implementation, dir string) error {
 		return fmt.Errorf("a call asking for a model the agent doesn't have didn't start a call that could say why: %w", err)
 	}
 	defer r.end()
-	exited := make(chan error, 1) // nil once the call has exited
-	go func() { exited <- r.call.Wait() }()
-	var exit error
-	for exited != nil && !slices.ContainsFunc(r.events, isTurnEnded) {
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("a call asking for a model the agent doesn't have neither ended its turn nor exited: %w, with %s", ctx.Err(), r.heard())
-		case exit = <-exited:
-			exited = nil
-		case <-time.After(poll):
-		}
-		if err := r.read(); err != nil {
-			return err
-		}
+	ended, exit, err := r.turnOrExit(ctx)
+	if err != nil {
+		return err
 	}
-	if i := slices.IndexFunc(r.events, isTurnEnded); i >= 0 {
-		return wantFailure(r.events[i].(TurnEnded).Return.Err)
+	if ended != nil {
+		return wantFailure(ended.Return.Err)
 	}
 	if exit == nil {
 		return fmt.Errorf("a call asking for a model the agent doesn't have exited with no error and ended no turn: %s", describe(r.events))
@@ -618,6 +608,34 @@ func checkFailure(ctx context.Context, impl Implementation, dir string) error {
 		return fmt.Errorf("a call asking for a model the agent doesn't have was refused with no diagnostic naming %s: %s", UnknownModel, describe(r.events))
 	}
 	return nil
+}
+
+// turnOrExit reads on until the call's turn ends or the call exits, whichever
+// comes first. ended is the turn's end; when there's none, the call has exited,
+// and exit is how.
+func (r *run) turnOrExit(ctx context.Context) (ended *TurnEnded, exit error, err error) {
+	exited := make(chan error, 1)
+	go func() { exited <- r.call.Wait() }()
+	for {
+		gone, exit := false, error(nil)
+		select {
+		case <-ctx.Done():
+			return nil, nil, fmt.Errorf("waited in vain for the turn to end or the call to exit: %w, with %s", ctx.Err(), r.heard())
+		case exit = <-exited:
+			gone = true
+		case <-time.After(poll):
+		}
+		if err := r.read(); err != nil {
+			return nil, nil, err
+		}
+		if i := slices.IndexFunc(r.events, isTurnEnded); i >= 0 {
+			e := r.events[i].(TurnEnded)
+			return &e, nil, nil
+		}
+		if gone {
+			return nil, exit, nil
+		}
+	}
 }
 
 // wantFailure says what's wrong when err, the error that ended the turn of
