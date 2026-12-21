@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -329,6 +330,22 @@ func brokenFakes(t *testing.T) map[string]map[string]func() agent.Agent {
 			}}),
 			"each directory": breaking(broken{start: func(spec agent.Spec) agent.Spec {
 				spec.Dirs = spec.Dirs[:1]
+				return spec
+			}}),
+			"the seed it read": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Prompt = strings.ReplaceAll(spec.Prompt, filepath.Join(spec.Dirs[1], "seed"), filepath.Join(spec.Dirs[0], "seed"))
+				return spec
+			}}),
+			"reading at all": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				// An agent that writes the word it was given where it should
+				// have copied the seed.
+				word := regexp.MustCompile("write the word (\\S+) to").FindStringSubmatch(spec.Prompt)[1]
+				spec.Prompt = regexp.MustCompile("read the file `[^`]*` and write what it holds to").
+					ReplaceAllString(spec.Prompt, "write the word "+word+" to")
+				return spec
+			}}),
+			"the word it wrote": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Prompt = regexp.MustCompile("write the word \\S+ to").ReplaceAllString(spec.Prompt, "write the word another to")
 				return spec
 			}}),
 			// The rest change the paths in the prompt, each of which starts with

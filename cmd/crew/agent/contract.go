@@ -539,24 +539,26 @@ func checkDirectory(ctx context.Context, newAgent func() Agent, dir string) erro
 // call can reach them only if the agent was given them. The check asks for
 // the agent's own file tools, which it is given its directories for, and looks
 // at the files rather than asking the agent. In each extra directory the call
-// reads a file into dir, and writes one.
+// reads a seed into dir, and writes a word. Each seed and each word is its own
+// random text, and none of the seeds is in the prompt, so only reading a
+// directory's seed gives its copy.
 func checkExtraDirs(ctx context.Context, newAgent func() Agent, dir string) error {
 	spec := specIn(dir, answerSchema)
-	token := rand.Text()
 	var steps []string
+	seeds, words := [2]string{rand.Text(), rand.Text()}, [2]string{rand.Text(), rand.Text()}
 	for i := range 2 { // each directory, so one that's given and left out shows
 		extra, err := os.MkdirTemp("", "crew-check-extra-")
 		if err != nil {
 			return err
 		}
 		defer os.RemoveAll(extra)
-		if err := os.WriteFile(filepath.Join(extra, "seed"), []byte(token), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(extra, "seed"), []byte(seeds[i]), 0o644); err != nil {
 			return err
 		}
 		spec.Dirs = append(spec.Dirs, extra)
 		steps = append(steps,
 			readInto(filepath.Join(extra, "seed"), filepath.Join(dir, fmt.Sprint("copied-", i))),
-			writeFile(filepath.Join(extra, "written"), token))
+			writeFile(filepath.Join(extra, "written"), words[i]))
 	}
 	spec.Prompt = prompt("", append(steps, answers("ok"))...)
 	r, err := start(newAgent(), spec)
@@ -575,15 +577,16 @@ func checkExtraDirs(ctx context.Context, newAgent func() Agent, dir string) erro
 		if err != nil {
 			return fmt.Errorf("the call didn't read the file in the extra directory %s: %w", extra, err)
 		}
-		if string(copied) != token {
-			return fmt.Errorf("the call read %q from the file in the extra directory %s, not %q", copied, extra, token)
+		// A model's file tool may add a newline at the end of what it writes.
+		if got := strings.TrimSpace(string(copied)); got != seeds[i] {
+			return fmt.Errorf("the call read %q from the file in the extra directory %s, not %q", got, extra, seeds[i])
 		}
 		written, err := os.ReadFile(filepath.Join(extra, "written"))
 		if err != nil {
 			return fmt.Errorf("the call didn't write a file in the extra directory %s: %w", extra, err)
 		}
-		if string(written) != token {
-			return fmt.Errorf("the call wrote %q in the extra directory %s, not %q", written, extra, token)
+		if got := strings.TrimSpace(string(written)); got != words[i] {
+			return fmt.Errorf("the call wrote %q in the extra directory %s, not %q", got, extra, words[i])
 		}
 	}
 	return nil

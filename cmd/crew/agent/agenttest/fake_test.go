@@ -414,3 +414,49 @@ func TestAFakeCantResumeASessionItDoesntHave(t *testing.T) {
 		}
 	})
 }
+
+// A file step reaches only the call's group directory and its Dirs, and a
+// copy is refused when either end is outside them.
+func TestFileStepsReachOnlyTheGroupDirAndTheDirs(t *testing.T) {
+	dir, granted, other := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, d := range []string{dir, granted, other} {
+		if err := os.WriteFile(filepath.Join(d, "seed"), []byte("seed"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, step, made string
+		wantMade         bool
+	}{
+		{"a read from a granted directory", read(filepath.Join(granted, "seed"), filepath.Join(dir, "copy")), filepath.Join(dir, "copy"), true},
+		{"a read from another directory", read(filepath.Join(other, "seed"), filepath.Join(dir, "copy")), filepath.Join(dir, "copy"), false},
+		{"a write to a granted directory", write(filepath.Join(granted, "word")), filepath.Join(granted, "word"), true},
+		{"a write to another directory", write(filepath.Join(other, "word")), filepath.Join(other, "word"), false},
+		{"a copy to another directory", read(filepath.Join(granted, "seed"), filepath.Join(other, "copy")), filepath.Join(other, "copy"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := t.TempDir()
+			f := agenttest.New()
+			spec := agent.Spec{Session: "a-session", Prompt: tc.step + "\n", Dirs: []string{granted},
+				Output: filepath.Join(out, "call.out"), Group: group(dir)}
+			call, err := f.Start(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			finish(t, f, spec, call)
+			_, err = os.Stat(tc.made)
+			if made := err == nil; made != tc.wantMade {
+				t.Errorf("%s exists: %v, want %v", tc.made, made, tc.wantMade)
+			}
+			os.Remove(tc.made)
+		})
+	}
+}
+
+func read(src, dst string) string {
+	return "- Using your file tools, not a command, read the file `" + src + "` and write what it holds to the file `" + dst + "`."
+}
+
+func write(path string) string {
+	return "- Using your file tools, not a command, write the word word to the file `" + path + "`."
+}
