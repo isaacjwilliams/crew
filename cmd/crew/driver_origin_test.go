@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -377,8 +376,10 @@ const cantRunReviewing = "crew can't run " + testTask + "'s step reviewing yet"
 
 // A step's work that needs origin or GitHub, when git or gh fails, makes no
 // move: its call's end, with the result, is committed on its own, and what git
-// or gh said goes in drive.log. Once they answer, the next driver does the work
-// and makes the move from that result, with no new call. Each case gives the
+// or gh said goes in drive.log. A wait is nobody's failure: however many
+// drivers find it, none refuses the return or makes another call. Once git and
+// gh answer, the next driver does the work and makes the move from that
+// result. Each case gives the
 // step's work, and readies what it needs to fail, returning how to put it
 // right.
 func TestStepWorkWaitsOnOrigin(t *testing.T) {
@@ -394,6 +395,17 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 				return func() { f.reconnect(wt) }
 			},
 			says: "gone",
+		},
+		"origin refuses the push": {
+			work: driver.branchOnOrigin,
+			ready: func(f testCrew, wt gitRepo) func() {
+				hook := filepath.Join(f.origin, "hooks", "pre-receive")
+				if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are paused'\nexit 1\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				return func() { os.Remove(hook) }
+			},
+			says: "pushes are paused",
 		},
 		"gh can't reach GitHub": {
 			work: listsPRs,
@@ -435,8 +447,10 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			putRight := c.ready(f, wt)
 			a := watched(t, agenttest.Returns(prText))
 
-			if err := f.driveWith(task, a); err != nil {
-				t.Fatalf("a driver whose step waits = %v, want no failure", err)
+			for range 10 {
+				if err := f.driveWith(task, a); err != nil {
+					t.Fatalf("a driver whose step waits = %v, want no failure", err)
+				}
 			}
 			if commits := f.recordCommits(t, task, from); !slices.Equal(commits, []string{"called ", "call_ended "}) {
 				t.Errorf("the ledger commits added %q, want the call and its end, each on its own", commits)
@@ -454,50 +468,11 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 				t.Errorf("the next driver = %v, want the move into reviewing made, then %q", err, cantRunReviewing)
 			}
 			if len(a.started) != 1 {
-				t.Errorf("the drivers started %d calls, want the one whose return waited", len(a.started))
+				t.Errorf("eleven drivers started %d calls, want the one whose return waited", len(a.started))
 			}
 			if commits := f.recordCommits(t, task, from); !slices.Equal(commits, []string{"called ", "call_ended ", "stepped "}) {
 				t.Errorf("the ledger commits added %q, want the move made last, with no record but its own", commits)
 			}
 		})
-	}
-}
-
-// A wait is nobody's failure: however many drivers find origin out of reach,
-// none refuses the return or makes another call, and once origin answers, the
-// move is made from the one return.
-func TestAWaitIsNoFailure(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.OpeningPR{})
-	wt := gitRepo{t, task.Worktree()}
-	made := wt.commit("unpushed", "a.txt", "a")
-	openingPRDoes(t, driver.branchOnOrigin)
-	cutOff(wt)
-	a := watched(t, agenttest.Returns(prText))
-	for range 10 {
-		if err := f.driveWith(task, a); err != nil {
-			t.Fatalf("a driver with origin out of reach = %v, want a wait", err)
-		}
-	}
-	f.reconnect(wt)
-	if err := f.driveWith(task, a); err == nil || err.Error() != cantRunReviewing {
-		t.Errorf("the driver with origin back = %v, want the move into reviewing made, then %q", err, cantRunReviewing)
-	}
-
-	var kinds []string
-	for _, r := range recordsAfter(t, task, 1) {
-		kinds = append(kinds, payloadKeys[reflect.TypeOf(r.Payload)])
-		if end := r.CallEnded(); end != nil && end.Outcome != callReturned {
-			t.Errorf("a call ended %s: %s", end.Outcome, end.Why)
-		}
-	}
-	if want := []string{"called", "call_ended", "stepped"}; !slices.Equal(kinds, want) {
-		t.Errorf("eleven drivers recorded %q, want %q", kinds, want)
-	}
-	if len(a.started) != 1 {
-		t.Errorf("eleven drivers started %d calls, want one", len(a.started))
-	}
-	if f.originsBranch(t) != made {
-		t.Errorf("origin's branch is at %s, want the work the step pushed, %s", f.originsBranch(t), made)
 	}
 }
