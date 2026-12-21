@@ -543,9 +543,9 @@ The `-p` runs crew has today ([Why `claude -p`](#why-claude--p-not---bg)) move o
 // agenttest's fake; crew doctor runs each against Claude Code, on Haiku.
 type Check struct {
 	Name string // what it promises, as crew doctor prints it
-	// Each Agent newAgent makes shares nothing in memory with the others, so a
-	// check can read a call through an Agent that didn't start it.
-	Run func(ctx context.Context, newAgent func() Agent, dir string) error
+	// Each Agent impl.New makes shares nothing in memory with the others, so
+	// a check can read a call through an Agent that didn't start it.
+	Run func(ctx context.Context, impl Implementation, dir string) error
 }
 
 // Contract is every Check, in the order crew doctor prints them.
