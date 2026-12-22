@@ -139,9 +139,9 @@ func refusalTold(why string) string {
 	return "crew refused this step's last return:\n" + why + "\n\nPut that right, then return again."
 }
 
-// answerTold tells a call what was asked at its step, and the answer.
+// answerTold tells a call what was asked at its step, and the answer to act on.
 func answerTold(question, answer string) string {
-	return "A question was asked at this step:\n" + question + "\n\nThe answer:\n" + answer
+	return "A question was asked at this step:\n" + question + "\n\nThe answer:\n" + answer + "\n\nCarry on with the step from there, then return."
 }
 
 // answersTold are the questions asked from the step the task is in, each with
