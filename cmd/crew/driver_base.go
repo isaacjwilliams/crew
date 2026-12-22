@@ -23,8 +23,8 @@ import (
 // that runs again carries on from the last one's work, and from why crew
 // refused it.
 //
-// What has to wait for origin or GitHub is left for the next base check, except
-// in HandingOver, which waits for it.
+// What crew couldn't read or do on origin or GitHub is left for the next base
+// check, except in HandingOver, which waits for all of it.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
 	if len(callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID })) > 0 {
 		return false, nil
@@ -38,12 +38,11 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		return false, err
 	}
 	defer held.Close()
-	leftStep, err = d.putOnBase(p, step, baseJustSet(place.records, place.at))
-	w, waits := errors.AsType[wait](err)
-	if _, handingOver := step.(worker.HandingOver); waits && !handingOver {
-		d.noteWait("the next base check has more to do", w)
-		return false, nil
+	leftStep, undone, err := d.putOnBase(p, step, baseJustSet(place.records, place.at))
+	if _, handingOver := step.(worker.HandingOver); handingOver && undone != nil && !leftStep && err == nil {
+		return false, wait{undone.Error()}
 	}
+	d.noteWait("the next base check has more to do", undone)
 	return leftStep, err
 }
 
@@ -55,70 +54,73 @@ func baseJustSet(records []Record, at Record) bool {
 }
 
 // putOnBase is checkBase's work on the branch and the PR. It goes by origin and
-// GitHub as they are now, or as crew last read them when they don't answer. The
-// error is a wait when something is left for the next base check. baseSet says
-// the lead has just set the task's base (baseJustSet).
-func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (leftStep bool, err error) {
-	unfetched, err := d.readBases(p)
+// GitHub as they are now, or as crew last read them when they don't answer.
+// undone is what it couldn't read or do there, and why. baseSet says the lead
+// has just set the task's base (baseJustSet).
+func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (leftStep bool, undone, err error) {
+	unread, unfetched, err := d.readBases(p)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	behind := d.catchUp()
-	d.noteWait("the branch hasn't caught up with origin's", behind)
+	undone = errors.Join(unread, unfetched, d.catchUp())
 
 	defer d.unlock()
 	if err := d.lock(); err != nil {
-		return false, err
+		return false, undone, err
 	}
 	if err := d.noteRestacked(p); err != nil {
-		return false, err
+		return false, undone, err
 	}
 	off, err := d.offBase(p, d.task)
 	if err != nil {
-		return false, err
+		return false, undone, err
 	}
 	t, r, idx := d.task, off.rebase, d.branches(p.Name)
 	base := idx.effectiveBase(t)
 	parentMerged := base != t.Base()
 	switch {
 	case off.abandoned != "":
-		return true, d.askBase(step, off.abandoned)
+		return true, undone, d.askBase(step, off.abandoned)
 	case r.reason != "" && parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
 		// A rebase now would drop the parent's work from the branch.
-		return false, wait{fmt.Sprintf("%s, and crew couldn't fetch the merge to rebase onto it", r.reason)}
+		return false, errors.Join(undone, fmt.Errorf("%s, and crew couldn't fetch the merge to rebase onto it", r.reason)), nil
 	case off.astray, r.reason != "" && baseSet:
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment. A base
 		// the lead has just set to another task's branch leaves it stacked, not astray.
 		if idx.restackTarget(t, p.Repo()) == "" {
-			return false, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", base, t.ID())
+			return false, undone, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", base, t.ID())
 		}
-		return true, d.conflicted(step, fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", base, t.Get("base_sha")))
+		return true, undone, d.conflicted(step, fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", base, t.Get("base_sha")))
 	case r.reason != "":
 		stop, err := d.rebaseHere(off)
 		if err != nil {
-			return false, err
+			return false, undone, err
 		}
 		if stop.why != "" {
 			why := fmt.Sprintf("%s, and %s", r.reason, stop.why)
 			if stop.detail != "" {
 				why += ": " + stop.detail
 			}
-			return true, d.conflicted(step, why)
+			return true, undone, d.conflicted(step, why)
 		}
 	}
 	d.unlock()
 	if unfetched == nil {
-		unpushed := d.pushBranch()
-		d.noteWait("the branch isn't level with origin", unpushed)
+		undone = errors.Join(undone, d.pushBranch())
 	}
-	return false, d.retargetToBase(p)
+	err = d.retargetToBase(p)
+	if w, waits := errors.AsType[wait](err); waits {
+		return false, errors.Join(undone, w), nil
+	}
+	return false, undone, err
 }
 
 // readBases records what GitHub says of the PRs of the task and its parent, and
 // where the branch starts on the parent's, after a fetch. What it can't read
-// stays as crew last read it, and unfetched says why the fetch failed.
-func (d driver) readBases(p *Project) (unfetched, err error) {
+// stays as crew last read it: unread says why for the PRs, and unfetched for
+// origin.
+func (d driver) readBases(p *Project) (unread, unfetched, err error) {
 	note := func(onGitHub, parentOnGitHub *gitHubPR) error {
 		defer d.unlock()
 		if err := d.lock(); err != nil {
@@ -130,13 +132,11 @@ func (d driver) readBases(p *Project) (unfetched, err error) {
 	// drops that commit from the parent's branch when the parent has been rebased
 	// since, so note base_sha first.
 	if err := note(nil, nil); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	onGitHub, parentOnGitHub, unread := d.readTaskPRs(p, d.task)
-	d.noteWait("the base check goes by the PRs as crew last read them", unread)
 	unfetched = d.fetch()
-	d.noteWait("the base check goes by origin as last fetched", unfetched)
-	return unfetched, note(onGitHub, parentOnGitHub)
+	return unread, unfetched, note(onGitHub, parentOnGitHub)
 }
 
 // noteRestacked records the task's base when the branch has been moved onto it
