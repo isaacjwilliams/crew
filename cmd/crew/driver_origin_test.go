@@ -124,18 +124,27 @@ func TestDriverNeverPushesASpike(t *testing.T) {
 }
 
 // An ended task's branch is no longer crew's: once origin's is gone, as GitHub
-// deletes a merged PR's, it stays gone.
+// deletes a merged PR's, it stays gone. That's so from the user's merge on,
+// before the task has made its last move.
 func TestDriverLeavesAnEndedTasksBranchAlone(t *testing.T) {
-	for _, step := range []worker.Step{worker.Delivered{}, worker.Abandoned{}} {
-		t.Run(step.Name(), func(t *testing.T) {
+	for name, c := range map[string]struct {
+		step worker.Step
+		to   Status
+	}{
+		"delivered":   {worker.Delivered{}, Merged},
+		"abandoned":   {worker.Abandoned{}, Abandoned},
+		"just merged": {worker.Observing{}, Merged},
+	} {
+		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, step)
+			task := f.taskAt(t, c.step)
+			add(t, task, Record{Payload: &StatusChanged{To: c.to}})
 			runIn(t, f.origin, "git", "branch", "-q", "-D", testBranch)
 			if err := f.driveWith(task, watched(t)); err != nil {
 				t.Fatal(err)
 			}
 			if at := f.originsBranch(t); at != "" {
-				t.Errorf("origin has the branch again, at %s, though the task is %s", at, step.Name())
+				t.Errorf("origin has the branch again, at %s, though the task is %s", at, name)
 			}
 		})
 	}

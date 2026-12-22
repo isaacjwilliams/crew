@@ -49,7 +49,7 @@ func (d driver) branchIsTheDrivers() bool {
 	}
 	p, err := d.current()
 	_, ongoing := p.step.(worker.Ongoing)
-	return err == nil && ongoing && p.open == nil
+	return err == nil && ongoing && p.over == nil && p.open == nil
 }
 
 // branchOnOrigin brings the task's branch here and origin's to the same

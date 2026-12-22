@@ -63,8 +63,8 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 }
 
 // advance does what the task's place calls for: it picks up a call another
-// driver left, makes crew's own move, takes a kept return or runs the step's
-// call. rests is whether there's nothing to do there.
+// driver left, ends a task that's over, makes crew's own move, takes a kept
+// return or runs the step's call. rests is whether there's nothing to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
 		if err := d.pickUp(p); err != nil {
@@ -72,6 +72,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		}
 		d.syncWithOrigin() // with the branch the driver's again
 		return false, nil
+	}
+	if p.over != nil {
+		return false, d.ownMove(p.step, p.over.next)
 	}
 	// Before the check for a resting step: a Blocked one rests only until its
 	// question is answered.
@@ -121,6 +124,9 @@ type taskPlace struct {
 	records []Record // all the task's
 	at      Record   // the one that says which step
 	step    worker.Step
+	// over is set once the user has merged or abandoned the task, until the
+	// move that ends it is made.
+	over *taskEnd
 	// open is the task's newest call while it has no end on record. The driver
 	// that made it is gone: this one holds the lock. Something the call started
 	// may still run, and no other call can start beside it.
@@ -153,7 +159,33 @@ func (d driver) current() (taskPlace, error) {
 		p.kept = end.CallEnded()
 	}
 	p.step, err = at.Stepped().Load()
+	if _, ongoing := p.step.(worker.Ongoing); ongoing {
+		p.over = endOfTask(records)
+	}
 	return p, err
+}
+
+// A taskEnd is how the user ended a task.
+type taskEnd struct {
+	why  string   // in crew's words
+	next stepMove // the move it makes, from any step
+}
+
+// endOfTask is how the user ended the task, by its newest status, or nil while
+// it goes on. A PR can merge in a step the machine gives no Merged move, such as
+// one that waits on a question: the task is delivered all the same.
+func endOfTask(records []Record) *taskEnd {
+	history := statusHistory(records)
+	if len(history) == 0 {
+		return nil
+	}
+	switch history[len(history)-1].StatusChanged().To {
+	case Merged:
+		return &taskEnd{"the task was merged", stepMove{"Merged", worker.Delivered{}}}
+	case Abandoned:
+		return &taskEnd{"the task was abandoned", stepMove{"Abandon", worker.Abandoned{}}}
+	}
+	return nil
 }
 
 // crewsMove is the move crew makes itself out of step, with no call, or nil

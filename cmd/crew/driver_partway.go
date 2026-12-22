@@ -4,6 +4,7 @@ package main
 // record (plans/worker-state-machine.md, "Stops partway").
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
@@ -35,7 +36,7 @@ func (d driver) pickUp(p taskPlace) error {
 		spec.Schema = step.Call().Schema
 	}
 	var said callOutput
-	reason, err := d.untilDone(p, spec, &said)
+	reason, err := d.untilDone(spec, &said)
 	if err == nil {
 		err = endAll(spec.Group)
 	}
@@ -47,11 +48,8 @@ func (d driver) pickUp(p taskPlace) error {
 	}
 	switch {
 	case reason != nil && (reason.whatever || !said.done()):
-		ended := CallEnded{Outcome: reason.outcome, Why: reason.why}
-		if said.last != nil {
-			ended.Turns, ended.Usage = said.last.Turns, said.last.Usage
-		}
-		return d.finish(p, call, ended, returned{})
+		last := cmp.Or(said.last, &agent.Return{})
+		return d.finish(p, call, reason.end(last.Turns, last.Usage), returned{})
 	case said.last == nil:
 		return d.finish(p, call, CallEnded{Outcome: callCutShort, Died: true,
 			Why: "its driver stopped before it returned" + seeOutput(spec)}, returned{})
@@ -71,9 +69,26 @@ type endReason struct {
 	whatever bool // the call makes no move even when it's done
 }
 
+// end is how a call ends for the reason, after its turns and its session's
+// usage so far.
+func (r endReason) end(turns int, usage agent.Usage) CallEnded {
+	return CallEnded{Outcome: r.outcome, Why: r.why, Turns: turns, Usage: usage}
+}
+
+// reason is why crew ends a call of a task that's over.
+func (e taskEnd) reason() endReason { return endReason{callCutShort, e.why, true} }
+
 // reasonToEnd is why crew should end the task's call now, or nil when it
 // shouldn't. A paused project's call still makes its move if it's done.
-func (d driver) reasonToEnd(p taskPlace) (*endReason, error) {
+func (d driver) reasonToEnd() (*endReason, error) {
+	p, err := d.current()
+	if err != nil {
+		return nil, err
+	}
+	if p.over != nil {
+		reason := p.over.reason()
+		return &reason, nil
+	}
 	if _, stopped := p.step.(worker.Stopped); stopped {
 		return &endReason{callStopped, "the user stopped the task", true}, nil
 	}
@@ -92,16 +107,17 @@ func (d driver) reasonToEnd(p taskPlace) (*endReason, error) {
 // work that has just ended may start another turn, and the call may exit.
 var settleFor = 10 * time.Second
 
-// lookEvery is how often the driver looks at a call it only watches.
+// lookEvery is how often the driver looks at a call that another driver left,
+// and whether the task of its own call is over.
 var lookEvery = time.Second
 
 // untilDone waits while the call spec started, which another driver left, still
 // works on what it returned: said keeps what it wrote. It doesn't wait for a
 // call that has returned nothing yet, for what a call that's done left running,
 // a dev server say, or for one crew has a reason to end, which it gives back.
-func (d driver) untilDone(p taskPlace, spec agent.Spec, said *callOutput) (*endReason, error) {
+func (d driver) untilDone(spec agent.Spec, said *callOutput) (*endReason, error) {
 	for ; ; time.Sleep(lookEvery) {
-		reason, err := d.reasonToEnd(p)
+		reason, err := d.reasonToEnd()
 		if reason != nil || err != nil {
 			return reason, err
 		}

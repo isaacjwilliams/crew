@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
@@ -55,6 +56,9 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		call = add(called)
 		return nil
 	})
+	if errors.Is(err, errTaskOver) {
+		return nil // drive looks again, and ends the task
+	}
 	if held, is := errors.AsType[heldBack](err); is {
 		return held
 	}
@@ -68,6 +72,9 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	ended, got, err := d.run(spec, read)
 	if err != nil {
 		return d.noEnd(step, call, err)
+	}
+	if now, err := d.current(); err == nil && now.over != nil {
+		ended, got = now.over.reason().end(ended.Turns, ended.Usage), returned{}
 	}
 	// A refused return is a return all the same: what its call left running
 	// runs on beside the step's next call, which may still use it.
@@ -133,9 +140,19 @@ type heldBack struct{ why string }
 
 func (h heldBack) Error() string { return h.why }
 
+// errTaskOver is why no call may start for a task the user has just ended.
+var errTaskOver = errors.New("the task is over")
+
 // mayCall says whether a call may start now. Ask it with the ledger lock held,
 // so nothing changes between the answer and the call's record.
 func (d driver) mayCall() error {
+	now, err := d.current()
+	if err != nil {
+		return err
+	}
+	if now.over != nil {
+		return errTaskOver
+	}
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
 		return err
@@ -157,19 +174,43 @@ var endCallGroup = proc.Group.End
 
 // run starts the call spec describes, waits until it exits, and says how it
 // ended (reading.end), with what crew takes from its return. A call that can't
-// start has ended too: it failed. run fails only when crew can't read what the
+// start has ended too: it failed. If the user merges or abandons the task
+// meanwhile, run ends the call. run fails only when crew can't read what the
 // call did, since then it can't say how the call ended.
 func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
 	call, err := d.agent.Start(spec)
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
+	stopWatching := d.endOnceOver(spec.Group)
 	last, crash, err := lastReturn(d.agent, call, spec, nil)
+	stopWatching()
 	if err != nil {
 		return CallEnded{}, returned{}, cantRead(spec, err)
 	}
 	ended, got := read.end(last, crash, spec)
 	return ended, got, nil
+}
+
+// endOnceOver ends everything a call started once the user has merged or
+// abandoned its task, until the function it gives back is called. When it can't
+// look, or something won't end, it tries again at its next look.
+func (d driver) endOnceOver(g proc.Group) (stop func()) {
+	exited, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-exited:
+				return
+			case <-time.After(lookEvery):
+			}
+			if now, err := d.current(); err == nil && now.over != nil {
+				endAll(g)
+			}
+		}
+	}()
+	return func() { close(exited); <-stopped }
 }
 
 func cantRead(spec agent.Spec, err error) error {
@@ -314,10 +355,11 @@ func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, ne
 	return nil
 }
 
-// stepped is the record of next's move, made at the worktree's head.
+// stepped is the record of next's move, made at the worktree's head. A move
+// that ends the task needs no worktree: crew cleanup may have removed it.
 func (d driver) stepped(next stepMove) (*Stepped, error) {
 	head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
-	if err != nil {
+	if _, ongoing := next.to.(worker.Ongoing); err != nil && ongoing {
 		return nil, err
 	}
 	data, err := worker.Data(next.to)
