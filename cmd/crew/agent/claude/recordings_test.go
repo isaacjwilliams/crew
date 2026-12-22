@@ -529,7 +529,8 @@ func TestClaudeCodeAnswersInTextWithTheSummarysOptions(t *testing.T) {
 // A call cut while a background command runs leaves the command in its
 // session. The resume reports it stopped, then writes an empty result: 0
 // turns, no terminal_reason, a null structured_output and no result text.
-// Only the resume's own turn ends after that.
+// Only the resume's own turn ends after that. Both open with an init line, so
+// the empty result says that no turn is under way after all.
 func TestAnEmptyResultEndsNoTurn(t *testing.T) {
 	rs := recorded(t, recordedCase{dir: "testdata/empty-result", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + "Start this command with Bash, with run_in_background set to true: timeout 120 tail -f wait.log\n" +
@@ -549,6 +550,15 @@ func TestAnEmptyResultEndsNoTurn(t *testing.T) {
 	returns := resumed.returns(t)
 	if results != 2 || len(returns) != 1 || string(returns[0].Result) != `{"reply":"resumed"}` {
 		t.Errorf("got %+v from %d result lines, want only the reply \"resumed\" from 2", returns, results)
+	}
+	var inTurn []bool
+	for _, e := range resumed.events(t) {
+		if e, ok := e.(agent.InTurn); ok {
+			inTurn = append(inTurn, e.Now)
+		}
+	}
+	if want := []bool{true, false, true}; !slices.Equal(inTurn, want) {
+		t.Errorf("the events say a turn was under way %v, want %v", inTurn, want)
 	}
 }
 

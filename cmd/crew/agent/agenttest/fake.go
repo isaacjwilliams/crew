@@ -397,6 +397,7 @@ func (c *call) advance() error {
 
 func (c *call) begin(steps []step, size int) {
 	c.turn = &turn{steps: steps}
+	c.write(agent.InTurn{Now: true})
 	c.spend("", size, 0)
 }
 

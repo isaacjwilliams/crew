@@ -50,6 +50,8 @@ func (l Line) events(spec agent.Spec, limit rateLimit) []agent.Event {
 		return l.toolsDone()
 	case l.Type == "command_lifecycle" && l.State == "started":
 		return []agent.Event{agent.Taken{ID: l.CommandUUID}}
+	case l.Type == "system" && l.Subtype == "init":
+		return []agent.Event{agent.InTurn{Now: true}}
 	case l.Type == "system" && l.Subtype == "background_tasks_changed":
 		var running []string
 		for _, t := range l.Tasks {
@@ -60,6 +62,8 @@ func (l Line) events(spec agent.Spec, limit rateLimit) []agent.Event {
 		return []agent.Event{agent.Diagnostic{Text: l.Diagnostic}}
 	case l.EndsTurn():
 		return []agent.Event{agent.TurnEnded{Return: l.returned(spec, limit)}}
+	case l.Type == "result": // an empty one
+		return []agent.Event{agent.InTurn{Now: false}}
 	}
 	return nil
 }

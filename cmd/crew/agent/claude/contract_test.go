@@ -647,6 +647,7 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		{"A1", 1, lastTurnEnd, replace(`"costUSD":[0-9.e-]+`, `"costUSD":0`), "the second turn's usage isn't the total of both turns"},
 		{"A2", 1, lastTurnEnd, replace(`^\{`, `{"structured_output":{"n":4},`), `not ErrNoResult and no result`},
 		{"A3", 2, lastTurnEnd, replace(`PELICAN`, `PENGUIN`), `not the answer "PELICAN"`},
+		{"A4", 1, every("system", "init"), drop, "no event showed its turn starting"},
 		{"A4", 1, every("system", "background_tasks_changed"), drop, "no event showed background work"},
 		{"A5", 1, every("command_lifecycle", ""), drop, "the turn ended before the message"},
 		{"A7", 1, lastTurnEnd, replace(`"finished"`, `"started"`), `not the answer "finished"`},

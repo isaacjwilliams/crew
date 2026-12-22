@@ -78,7 +78,7 @@ var Contract = []Check{
 	check("A1", "a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far", checkResult),
 	check("A2", "a call that can't meet its schema returns no result", checkNoResult),
 	check("A3", "a resumed call carries on its session", checkResume),
-	check("A4", "a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
+	check("A4", "a call's events show its turn starting, its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
 	check("A5", "a message sent into a call is taken in, under its ID, and one sent after its turn ended starts another", checkTaken),
 	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt, "echo"),
 	check("A7", "a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
@@ -239,9 +239,11 @@ func checkEvents(ctx context.Context, impl Implementation, dir string) error {
 		return err
 	}
 	calls := map[string]bool{} // the IDs of the call's own tool calls
-	var said, called, done, subagentSaid, running, ended bool
+	var started, said, called, done, subagentSaid, running, ended bool
 	for _, e := range r.events {
 		switch e := e.(type) {
+		case InTurn:
+			started = started || e.Now && !said
 		case Said:
 			said = said || e.Agent == "" && strings.Contains(e.Text, "Starting")
 			subagentSaid = subagentSaid || calls[e.Agent] && strings.Contains(e.Text, "Hello from the subagent")
@@ -259,7 +261,7 @@ func checkEvents(ctx context.Context, impl Implementation, dir string) error {
 		what string
 		seen bool
 	}{
-		{"its text", said}, {"a tool call", called}, {"a tool call ending", done}, {"a subagent's text", subagentSaid},
+		{"its turn starting", started}, {"its text", said}, {"a tool call", called}, {"a tool call ending", done}, {"a subagent's text", subagentSaid},
 		{"background work starting", running}, {"background work ending", ended},
 	} {
 		if !part.seen {
