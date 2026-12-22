@@ -144,7 +144,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `Retargeting` | crew's own | crew: `gh pr edit --base`, and `base` | the PR's base is the task's base | |
 | `Resolving` | changes code | session | the head is on the base; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence gathered before the hand-over and CI check it, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `Blocked` | waits | crew records the question with `crew ask`'s code; the status follows from the step | an `answered` record on the question | |
-| `BaseQuestion` | waits | crew records the question: a step's base check, as it starts, found the task's parent abandoned, or its PR on another branch than its base while its branch doesn't start on its base either. The status follows from the step | an `answered` record on the question. The lead settles the base first (`crew set <task> base`), since the step checks it again | |
+| `BaseQuestion` | waits | crew asks the lead, in a `question` record of its own kind: a step's base check, as it starts, found the task's parent abandoned, or its PR on another branch than its base while its branch doesn't start on its base either. The status follows from the step | an `answered` record on the question. The lead settles the base first (`crew set <task> base`), since the step checks it again | |
 | `Stopped` | waits: nothing restarts it, and its status is needs-input ("stopped by you") | | | |
 | `LostWork` | waits: a person picks the step it goes back to, and its status is needs-input ("lost work with <host>") | | | |
 | `Trying` | changes code, thrown away; its conclusion is a report, not a judgment of the branch | session, a new one at dispatch; the time box is in the call's prompt, and crew sets the call no limit (Isaac, 2026-12-11). crew records `concluded` from the return | nothing pushed: origin has no branch for it; a conclusion | the report and the conclusion: a spike's answer is its judgment |
@@ -1174,10 +1174,9 @@ func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: qu
 
 // Conflicted sends a step whose base check, as it starts, found a rebase crew
 // can't make itself to Resolving, which comes back to it once the head is on
-// the base: the rebase conflicts or would change the branch's own work, the
-// worktree is off its branch or holds changes in the way, or origin's branch
-// holds commits the branch here never had. The stepped record's why says which.
-// Only a step that checks its base can be passed in.
+// the base: the rebase conflicts, would change the branch's own work, or the
+// worktree is off its branch or holds changes in the way. The stepped record's
+// why says which. Only a step that checks its base can be passed in.
 func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
 
 // AskedBase stops a step whose base check, as it starts, found no base to put

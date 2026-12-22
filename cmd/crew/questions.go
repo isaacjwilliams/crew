@@ -311,6 +311,8 @@ func (q Question) about() string {
 		return "stalled worker"
 	case QuestionRedCI:
 		return "red CI on " + q.Head
+	case QuestionBase:
+		return "unsettled base"
 	}
 	return string(q.Kind)
 }

@@ -44,6 +44,18 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 		if err != nil {
 			return err
 		}
+		if s, ok := step.(worker.BaseChecked); ok && kept == nil {
+			moved, err := d.checkBase(s)
+			if d.waits(step, err) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if moved {
+				continue
+			}
+		}
 		switch s := step.(type) {
 		case worker.Resting:
 			c.printf("%s is at %s, where crew has nothing to run\n", t.ID(), step.Name())
@@ -53,7 +65,7 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 			if err != nil {
 				return err
 			}
-			if err := d.ownMove(s, next); err != nil {
+			if err := d.ownMove(s, next, ""); err != nil {
 				return err
 			}
 			continue
@@ -68,14 +80,23 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 		} else {
 			err = d.call(at, caller, read)
 		}
-		if w, waits := errors.AsType[wait](err); waits {
-			d.noteWait(step.Name()+" waits on origin or GitHub", w)
+		if d.waits(step, err) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 	}
+}
+
+// waits says whether err is step's wait on origin or GitHub, and notes it when
+// it is.
+func (d driver) waits(step worker.Step, err error) bool {
+	w, waits := errors.AsType[wait](err)
+	if waits {
+		d.noteWait(step.Name()+" waits on origin or GitHub", w)
+	}
+	return waits
 }
 
 // driverLock takes t's driver lock, without waiting: one driver runs a task at
@@ -120,13 +141,15 @@ func (d driver) current() (Record, worker.Step, *CallEnded, error) {
 
 // ownMove records next, the move crew made itself out of step, which makes no
 // call, in a commit of its own. A driver stopped before that commit has moved
-// nothing, so the next one makes the move again from git and the records.
-func (d driver) ownMove(step worker.Step, next stepMove) error {
+// nothing, so the next one makes the move again from git and the records. why
+// is what the step it enters has to know, if anything.
+func (d driver) ownMove(step worker.Step, next stepMove, why string) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
 		stepped, err := d.stepped(next)
 		if err != nil {
 			return err
 		}
+		stepped.Why = why
 		add(stepped)
 		return nil
 	})

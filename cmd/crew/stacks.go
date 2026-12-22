@@ -370,6 +370,21 @@ func (idx Branches) rebaseFor(t, parent Task, repo string) (rebase, error) {
 	return r, nil
 }
 
+// restackedOnto is where t's branch starts on its effective base, when a
+// rebase has put it there already but t's base and base_sha don't say so yet.
+// It's empty while the branch still starts where base_sha says: then the two
+// branches share only what base_sha's history holds, or the branch has
+// base_sha among its own commits since.
+func (idx Branches) restackedOnto(t Task, repo string) string {
+	branch, baseSHA := "refs/heads/"+t.Branch(), t.Get("base_sha")
+	in := func(commit, tip string) bool { return gitOK(repo, "merge-base", "--is-ancestor", commit, tip) }
+	shared, err := git(repo, "merge-base", "refs/remotes/origin/"+idx.effectiveBase(t), branch)
+	if err != nil || baseSHA == "" || in(shared, baseSHA) || (in(baseSHA, branch) && !in(baseSHA, shared)) {
+		return ""
+	}
+	return shared
+}
+
 // steps tells a worker to run the rebase, then what it does next, and how to
 // push the result. then is a clause that follows "then", such as
 // `follow your restack workflow`.

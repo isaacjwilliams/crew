@@ -4,13 +4,15 @@ import "errors"
 
 // Restack, a restack record, is a clean restack crew has started: the rebase
 // it makes of the task's branch, on a detached HEAD, and what it records once
-// origin has the result. crew restack writes it under the ledger lock before
-// the rebase starts, and a restack_ended record settles it. While it's open,
-// no session starts in the task's worktree (launchSession), and the next crew
-// restack finishes it (finishCutShort), so a restack crew was stopped in is
-// never lost and never made twice.
+// that's done. crew restack writes it, and so does the driver's base check
+// (driver.checkBase), under the ledger lock before the rebase starts, and a
+// restack_ended record settles it. While it's open, no session starts in the
+// task's worktree (launchSession), and the next crew restack finishes it
+// (finishCutShort), or the next base check does (driver.settleRebase), so a
+// restack crew was stopped in is never lost and never made twice.
 //
-// It holds no rebased commit: once origin's branch holds Onto, origin has the
+// crew restack records the task's new base once origin has the rebase, and the
+// driver once the branch here does. A restack holds no rebased commit: once origin's branch holds Onto, origin has the
 // rebase, and the branch here moves to origin's tip.
 type Restack struct {
 	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
@@ -44,9 +46,10 @@ func (r *Restack) check() error {
 func (*Restack) adds() string { return kindRestack }
 
 // RestackEnded, a restack_ended record, settles a Restack: origin has its
-// rebase (Pushed), or it ended with no push, with the branch where it was.
-// When there was no push because git refused it, Refused holds what git said:
-// a pre-push hook's words, say. crew restack writes it.
+// rebase (Pushed), or it ended with no push. crew restack then leaves the
+// branch where it was; the driver may have moved the branch here, which its
+// next push takes to origin. When there was no push because git refused crew
+// restack's, Refused holds what git said: a pre-push hook's words, say.
 type RestackEnded struct {
 	Restack string `json:"restack"` // the Restack record's ID
 	Pushed  bool   `json:"pushed,omitempty"`
