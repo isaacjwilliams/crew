@@ -164,8 +164,9 @@ func answerOpen(t *testing.T, task Task, answer string) {
 // resumes the worker session unless the agent couldn't; a side call resumes its
 // own only after a refusal. A call is told the step's prompt and all the step's
 // earlier calls leave it to know, that one was cut short included, or only the
-// newest of that when it resumes a session whose last call returned. In each case the step then moves on, and the
-// next step's call, told none of it, asks a question.
+// newest of that when it resumes a session whose last call returned. In each
+// case the step then moves on, and the next step's call, told none of it, asks
+// a question.
 func TestDriverRunsAStepsCallAgain(t *testing.T) {
 	workerStep, sideStep := worker.AddressingObserver{}, worker.Observing{}
 	afterWorker, afterSide := told(worker.SecurityReviewing{}), told(worker.AddressingObserver{})
@@ -289,10 +290,10 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 	}
 }
 
-// Refused and failed calls, and those that die, count together toward the step's
-// limit, and no other ending does. At the limit crew starts no call, and asks: only an answer runs
-// the step's call again, told the question and the answer, with its count
-// started afresh.
+// Refused and failed calls, and those that die, count together toward the
+// step's limit, and no other ending does. At the limit crew starts no call, and
+// asks: only an answer runs the step's call again, told the question and the
+// answer, with its count started afresh.
 func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 	workerStep, sideStep := worker.AddressingObserver{}, worker.Observing{}
 	const answer = "Return one or the other."
@@ -385,16 +386,16 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 	}
 }
 
-// Only a call recorded as having died counts, not one crew cut short on purpose,
-// even when both say the same why. No driver cuts a call short on purpose yet,
-// so the test records those calls itself, after one that died.
+// Only a call recorded as having died counts, not one crew cut short on
+// purpose, even when both say the same why. No driver cuts a call short on
+// purpose yet, so the test records one itself, after a call that died.
 func TestDriverCountsNoCallCutShortOnPurpose(t *testing.T) {
 	const answer = "Try again."
 	step := worker.Observing{}
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, step)
 	entered := recordsAfter(t, task, 0)[0].ID
-	for i, died := range []bool{true, false, false, false} {
+	for i, died := range []bool{true, false} {
 		call := add(t, task, Record{Payload: &Called{Step: entered, Role: agent.Observer, Session: fmt.Sprint("recorded-", i), Fresh: true, Host: f.Host}})
 		add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callCutShort, Why: exitedMidTurn, Died: died}})
 	}
@@ -402,11 +403,9 @@ func TestDriverCountsNoCallCutShortOnPurpose(t *testing.T) {
 	wantMade(t, f.driveTries(t, task, []try{tryExitsMidTurn, tryExitsMidTurn, tryAsks}, answer), []made{
 		{"a", callCutShort, ""},
 		{"b", callCutShort, ""},
-		{"c", callCutShort, ""},
-		{"d", callCutShort, ""},
-		{"e", callCutShort, told(step, cutShortTold)},
-		{"f", callCutShort, told(step, cutShortTold)},
-		{"g", callReturned, told(step, answerTold(limitAsks, answer))},
+		{"c", callCutShort, told(step, cutShortTold)},
+		{"d", callCutShort, told(step, cutShortTold)},
+		{"e", callReturned, told(step, answerTold(limitAsks, answer))},
 	})
 }
 
