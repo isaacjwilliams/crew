@@ -114,13 +114,13 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 	if err != nil {
 		return CallEnded{}, returned{}, fmt.Errorf("crew can't read what it did: %w (its output is in %s)", err, spec.Output)
 	}
-	ended, got := read.end(last, crash, spec.Output)
+	ended, got := read.end(last, crash, spec)
 	return ended, got, nil
 }
 
 // stay records the end of step's call, which makes no move. When the call was
-// refused or failed, the step's next call can follow at once; otherwise stay
-// fails with how the call ended.
+// refused, failed or couldn't resume its session, the step's next call can
+// follow at once; otherwise stay fails with how the call ended.
 func (d driver) stay(step worker.Caller, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
@@ -128,8 +128,10 @@ func (d driver) stay(step worker.Caller, ended CallEnded) error {
 	})
 	how := howItEnded(ended)
 	if err != nil {
-		how += fmt.Sprintf(" (and crew couldn't record that: %v)", err)
-	} else if ended.Outcome == callRefused || ended.Outcome == callFailed {
+		return fail("%s stays at %s, since %s (and crew couldn't record that: %v)", d.task.ID(), step.Name(), how, err)
+	}
+	switch ended.Outcome {
+	case callRefused, callFailed, callCannotResume:
 		d.printf("%s stays at %s, since %s\n", d.task.ID(), step.Name(), how)
 		return nil
 	}
@@ -148,6 +150,8 @@ func howItEnded(ended CallEnded) string {
 		return "its call reached a usage limit, which lifts at " + ended.Until.Local().Format(logTime)
 	case callFailed:
 		return "its call failed: " + ended.Why
+	case callCannotResume:
+		return "its call did nothing: " + ended.Why
 	case callCutShort:
 		return "its call was cut short: " + ended.Why
 	}

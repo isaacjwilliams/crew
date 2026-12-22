@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -37,7 +38,9 @@ func answeredWith(question, answer string) string {
 // A try is what the agent does with one call.
 type try struct {
 	outcome agenttest.Outcome
-	dirty   bool // it leaves the worktree with uncommitted changes
+	dirty   bool  // it leaves the worktree with uncommitted changes
+	start   error // why it can't start
+	forgets bool  // the agent has lost every session, so it can't resume one
 }
 
 // The tries most cases are made of.
@@ -46,6 +49,8 @@ var (
 	tryRefusedDirty = try{outcome: agenttest.GivesUp(""), dirty: true}
 	tryFails        = try{outcome: agenttest.EndsWith(agent.Failed{Why: overloaded})}
 	tryLimited      = try{outcome: agenttest.EndsWith(agent.UsageLimit{})}
+	tryNotStarted   = try{start: errors.New("claude isn't installed")}
+	tryCannotResume = try{forgets: true}
 	tryAsks         = try{outcome: agenttest.Returns(asks)}
 	tryAddressed    = try{outcome: agenttest.Returns(addressed)}
 	tryFound        = try{outcome: agenttest.Returns(foundOne)}
@@ -81,8 +86,12 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 		} else if err := os.RemoveAll(left); err != nil {
 			t.Fatal(err)
 		}
-		a.Then(next.outcome)
-		return nil
+		if next.forgets {
+			a.Fake = agenttest.New()
+		} else if next.start == nil {
+			a.Then(next.outcome)
+		}
+		return next.start
 	}
 	for {
 		err := f.driveWith(task, a)
@@ -100,7 +109,8 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 	return callsMade(t, task, a)
 }
 
-// callsMade are the calls on the task's records, with the prompts a got.
+// callsMade are the calls on the task's records, with the prompts a got. A call
+// that couldn't start has none.
 func callsMade(t *testing.T, task Task, a *watchedAgent) []made {
 	t.Helper()
 	records := recordsAfter(t, task, 0)
@@ -141,10 +151,11 @@ func answerOpen(t *testing.T, task Task, answer string) {
 	add(t, task, Record{Payload: &Answered{Question: open[0].ID, Text: answer}})
 }
 
-// A refused or failed call runs again at once, and an answered question runs
-// the step's call again, each told what the step's earlier calls leave it to
-// know. A worker call always resumes the worker session; a side call resumes
-// its own only after a refusal. In each case the step then moves on, and the
+// A refused or failed call, and one that couldn't resume its session, runs again
+// at once, and an answered question runs the step's call again, each told what
+// the step's earlier calls leave it to know. A worker call resumes the worker
+// session unless the agent couldn't; a side call resumes its own only after a
+// refusal. In each case the step then moves on, and the
 // next step's call, told none of it, asks a question.
 func TestDriverRunsAStepsCallAgain(t *testing.T) {
 	workerStep, sideStep := worker.AddressingObserver{}, worker.Observing{}
@@ -196,6 +207,24 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 			{"c", callReturned, told(sideStep, answered)},
 			{"d", callReturned, afterSide},
 		}},
+		"a worker call refused, whose session is gone": {workerStep, []try{tryRefusedDirty, tryCannotResume, tryAddressed, tryAsks}, nil, []made{
+			{"a", callRefused, told(workerStep)},
+			{"a", callCannotResume, told(workerStep, refusedFor(noResultDirty))},
+			{"b", callReturned, told(workerStep, refusedFor(noResultDirty))},
+			{"c", callReturned, afterWorker},
+		}},
+		"a side call refused, whose session is gone": {sideStep, []try{tryRefusedDirty, tryCannotResume, tryFound, tryAsks}, nil, []made{
+			{"a", callRefused, told(sideStep)},
+			{"a", callCannotResume, told(sideStep, refusedFor(noResultDirty))},
+			{"b", callReturned, told(sideStep, refusedFor(noResultDirty))},
+			{"c", callReturned, afterSide},
+		}},
+		"a worker call answered, whose session is gone": {workerStep, []try{tryAsks, tryCannotResume, tryAddressed, tryAsks}, []string{"Drop it."}, []made{
+			{"a", callReturned, told(workerStep)},
+			{"a", callCannotResume, told(workerStep, answered)},
+			{"b", callReturned, told(workerStep, answered)},
+			{"c", callReturned, afterWorker},
+		}},
 		"a call answered twice": {workerStep, []try{tryAsks, {outcome: agenttest.Returns(`{"question":"Rename it?"}`)}, tryAddressed, tryAsks}, []string{"Drop it.", "No."}, []made{
 			{"a", callReturned, told(workerStep)},
 			{"a", callReturned, told(workerStep, answered)},
@@ -225,6 +254,7 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 	const answer = "Return one or the other."
 	workerAsks, sideAsks := atLimit(workerStep, refusedLast), atLimit(sideStep, refusedLast)
 	mixedAsks := atLimit(sideStep, refusedLast+"\n"+failedLast)
+	unstartedAsks := atLimit(workerStep, "The last call to fail ended with:\nit didn't start: claude isn't installed")
 	for name, c := range map[string]struct {
 		step  worker.Step
 		tries []try
@@ -250,6 +280,20 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 			{"c", callRefused, told(sideStep, answeredWith(mixedAsks, answer))},
 			{"c", callRefused, told(sideStep, answeredWith(mixedAsks, answer), refusedFor(noResult))},
 			{"c", callReturned, told(sideStep, answeredWith(mixedAsks, answer), refusedFor(noResult))},
+		}},
+		"calls that couldn't start": {workerStep, []try{tryNotStarted, tryNotStarted, tryNotStarted, tryCannotResume, tryAsks}, unstartedAsks, []made{
+			{"a", callFailed, ""},
+			{"a", callFailed, ""},
+			{"a", callFailed, ""},
+			{"a", callCannotResume, told(workerStep, answeredWith(unstartedAsks, answer))},
+			{"b", callReturned, told(workerStep, answeredWith(unstartedAsks, answer))},
+		}},
+		"a session that couldn't be resumed, which doesn't count": {sideStep, []try{tryRefused, tryCannotResume, tryRefused, tryRefused, tryAsks}, sideAsks, []made{
+			{"a", callRefused, told(sideStep)},
+			{"a", callCannotResume, told(sideStep, refusedFor(noResult))},
+			{"b", callRefused, told(sideStep, refusedFor(noResult))},
+			{"b", callRefused, told(sideStep, refusedFor(noResult))},
+			{"c", callReturned, told(sideStep, answeredWith(sideAsks, answer))},
 		}},
 		"usage limits, which don't count": {sideStep, []try{tryRefused, tryLimited, tryLimited, tryRefused, tryLimited, tryRefused, tryAsks}, sideAsks, []made{
 			{"a", callRefused, told(sideStep)},

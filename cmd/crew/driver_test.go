@@ -823,8 +823,8 @@ func TestDriverStopsWhenACallIsLimitedOrCutShort(t *testing.T) {
 	}
 }
 
-// A usage limit or the agent's error is how a call ended, whatever its process
-// did next. Short of those, a call is cut short when no turn ended, or when its
+// A usage limit, a session the agent couldn't resume or another of its errors is
+// how a call ended, whatever its process did next. Short of those, a call is cut short when no turn ended, or when its
 // process didn't exit of its own accord; otherwise crew takes its return or
 // refuses it, as TestDriverRefusesAReturn checks.
 func TestAReadingSaysHowACallEnded(t *testing.T) {
@@ -840,9 +840,10 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 		return &agent.Return{Err: err, Result: []byte(result), Turns: turns, Usage: usage}
 	}
 	for name, c := range map[string]struct {
-		last  *agent.Return
-		crash error
-		want  CallEnded
+		resume bool
+		last   *agent.Return
+		crash  error
+		want   CallEnded
 	}{
 		"no turn ended, then an exit of its own accord": {want: CallEnded{Outcome: callCutShort, Why: noTurn + see, Exited: true}},
 		"no turn ended, then a bad exit":                {crash: killed, want: CallEnded{Outcome: callCutShort, Why: noTurn + ": signal: killed" + see}},
@@ -856,6 +857,12 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 			want: CallEnded{Outcome: callFailed, Why: "API Error: 529 Overloaded", Turns: turns, Usage: usage}},
 		"the agent's error, with no reason": {last: turn(agent.Failed{}, ""),
 			want: CallEnded{Outcome: callFailed, Why: "the agent gave no reason" + see, Turns: turns, Usage: usage, Exited: true}},
+		"a resume the agent can't make": {resume: true, last: turn(agent.ErrCannotResume, ""),
+			want: CallEnded{Outcome: callCannotResume, Why: agent.ErrCannotResume.Error(), Turns: turns, Usage: usage, Exited: true}},
+		"the same, then a bad exit": {resume: true, last: turn(agent.ErrCannotResume, ""), crash: killed,
+			want: CallEnded{Outcome: callCannotResume, Why: agent.ErrCannotResume.Error(), Turns: turns, Usage: usage}},
+		"a fresh call that says it can't resume": {last: turn(agent.ErrCannotResume, ""),
+			want: CallEnded{Outcome: callFailed, Why: agent.ErrCannotResume.Error(), Turns: turns, Usage: usage, Exited: true}},
 		"a bad exit after a result": {last: turn(nil, foundNone), crash: killed,
 			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
 		"a bad exit after a question": {last: turn(nil, asks), crash: killed,
@@ -870,7 +877,7 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 			want: CallEnded{Outcome: callRefused, Why: agent.ErrNoResult.Error(), Turns: turns, Usage: usage, Exited: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, _ := readingOf(worker.Observing{}).end(c.last, c.crash, "run.jsonl")
+			got, _ := readingOf(worker.Observing{}).end(c.last, c.crash, agent.Spec{Resume: c.resume, Output: "run.jsonl"})
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("the call ended %+v, want %+v", got, c.want)
 			}
