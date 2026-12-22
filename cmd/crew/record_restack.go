@@ -12,8 +12,9 @@ import "errors"
 // restack crew was stopped in is never lost and never made twice.
 //
 // crew restack records the task's new base once origin has the rebase, and the
-// driver once the branch here does. A restack holds no rebased commit: once origin's branch holds Onto, origin has the
-// rebase, and the branch here moves to origin's tip.
+// driver once the branch here does. A restack holds no rebased commit: once
+// origin's branch holds Onto, origin has the rebase, and the branch here moves
+// to origin's tip.
 type Restack struct {
 	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
 	Branch   string `json:"branch"`             // the task's branch

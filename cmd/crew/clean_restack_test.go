@@ -529,12 +529,10 @@ func TestACleanRestackThatGitStopsStartsASession(t *testing.T) {
 	}
 }
 
-// A rebase drops merge commits, and with them a change made in a merge alone:
-// crew pushes no rebase that lost one, and starts a session that's told so,
-// with the branch where it was.
-func TestACleanRestackThatWouldDropAMergesChangeStartsASession(t *testing.T) {
-	f, _, _ := handedOverOnAParent(t)
-	f.workers("done", false)
+// changeInAMerge gives the task's branch, and origin's, a merge commit with a
+// change of its own, which a rebase drops.
+func (f testCrew) changeInAMerge(t *testing.T) {
+	t.Helper()
 	wt := gitRepo{t, f.worktree()}
 	wt.git("switch", "-q", "-c", "side")
 	wt.commit("side", "side.go", "package a // on the side\n")
@@ -544,6 +542,15 @@ func TestACleanRestackThatWouldDropAMergesChangeStartsASession(t *testing.T) {
 	wt.git("add", "merged.go")
 	wt.git("commit", "-qm", "merge side")
 	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+}
+
+// A rebase drops merge commits, and with them a change made in a merge alone:
+// crew pushes no rebase that lost one, and starts a session that's told so,
+// with the branch where it was.
+func TestACleanRestackThatWouldDropAMergesChangeStartsASession(t *testing.T) {
+	f, _, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	f.changeInAMerge(t)
 	parentMoves[0].move(t, f)
 	before := f.branchState(t)
 

@@ -175,7 +175,6 @@ func TestBaseCheckGoesOnWhileOriginRefusesTheRebase(t *testing.T) {
 			old, pushed := task.Get("base_sha"), f.originsBranch(t)
 			onto, base := m.move(t, f)
 			hook := filepath.Join(f.origin, "hooks", "pre-receive")
-			gitHook(t, f.repo, "post-commit", "exit 0") // lets hooks run
 			if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are paused'\nexit 1\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -320,15 +319,7 @@ var hardRebases = map[string]struct {
 		parentMoves[0].move(t, f)
 	}, "Your worktree doesn't have your branch " + testBranch + " checked out"},
 	"a change made in a merge": {func(t *testing.T, f testCrew) {
-		wt := gitRepo{t, f.worktree()}
-		wt.git("switch", "-q", "-c", "side")
-		wt.commit("side", "side.go", "package a // on the side\n")
-		wt.git("switch", "-q", testBranch)
-		wt.git("merge", "-q", "--no-ff", "--no-commit", "side")
-		wt.write("merged.go", "package a // made in the merge\n")
-		wt.git("add", "merged.go")
-		wt.git("commit", "-qm", "merge side")
-		wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+		f.changeInAMerge(t)
 		parentMoves[0].move(t, f)
 	}, "crew tried this restack itself, and the rebase changed your branch's work"},
 }
@@ -494,7 +485,7 @@ func (f testCrew) wantAsked(t *testing.T, task Task, asks string) {
 // A rebase loses no commit: one that only origin's branch has comes here
 // first, and one that only the branch here has reaches origin with it.
 func TestBaseCheckRebasesCommitsFromBothSides(t *testing.T) {
-	for name, make := range map[string]func(t *testing.T, f testCrew){
+	for name, unsettle := range map[string]func(t *testing.T, f testCrew){
 		"only origin has it": func(t *testing.T, f testCrew) { f.pushFromElsewhere(t, testBranch, "more.go", "package a // more\n") },
 		"only the branch here has it": func(t *testing.T, f testCrew) {
 			gitRepo{t, f.worktree()}.commit("more", "more.go", "package a // more\n")
@@ -502,7 +493,7 @@ func TestBaseCheckRebasesCommitsFromBothSides(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := atABaseCheck(t, worker.Observing{}, true)
-			make(t, f)
+			unsettle(t, f)
 			onto, base := parentMoves[1].move(t, f)
 			f.wantGoesOn(t, task)
 			if files := (gitRepo{t, f.worktree()}).git("diff", "--name-only", onto, testBranch); files != "more.go\npage.go\nsort.go" {

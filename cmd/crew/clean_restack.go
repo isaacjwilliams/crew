@@ -207,7 +207,6 @@ func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error 
 	}
 	if refused != nil {
 		warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), base, refused)
-		return nil
 	}
 	return nil
 }
