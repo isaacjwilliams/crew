@@ -83,8 +83,13 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 	return nil
 }
 
-// moveAnswered is the move back into a step whose question was answered.
-const moveAnswered = "Answered"
+// The moves back into a step: its question was answered, or a call settled the
+// conflict its base check had sent to Resolving.
+const (
+	moveAnswered   = "Answered"
+	moveConflicted = "Conflicted"
+	moveResolved   = "Resolved"
+)
 
 // answered is the move out of a step that waits on the question with the ID
 // question, once it's answered: to back(answer), the step it was asked from.
@@ -167,10 +172,14 @@ func answerTold(question, answer string) string {
 
 // answersTold are the questions asked from the step the task is in, each with
 // its answer, oldest first. Each answer entered the step again, from the Blocked
-// entry before it. A question about the task's base is passed over: what
-// its answer means for the step is in the base the lead set, not in its text. A
-// new way back into a step, through Resolving or Stopped say, has to be passed
-// over here too, or the answers before it are lost.
+// entry before it. Two other ways back into the step are passed over, so the
+// answers before them still count:
+//   - a question about the task's base: what its answer means for the step is in
+//     the base the lead set, not in its text;
+//   - a conflict its base check sent to Resolving, with whatever was asked there.
+//
+// A new way back, through Stopped say, has to be passed over here too, or the
+// answers before it are lost.
 func answersTold(records []Record) ([]string, error) {
 	var entries []Record
 	for _, r := range records {
@@ -179,8 +188,16 @@ func answersTold(records []Record) ([]string, error) {
 		}
 	}
 	var told []string
-	// Before an answered entry come the one that waited, then the one that asked.
-	for i := len(entries) - 1; i > 0 && entries[i].Stepped().Move == moveAnswered; i -= 2 {
+	for i := len(entries) - 1; i > 0; i-- {
+		if entries[i].Stepped().Move == moveResolved {
+			for i > 0 && entries[i].Stepped().Move != moveConflicted {
+				i--
+			}
+			continue // at the entry the conflict left
+		}
+		if entries[i].Stepped().Move != moveAnswered {
+			break
+		}
 		step, err := entries[i-1].Stepped().Load()
 		if err != nil {
 			return nil, err
@@ -190,10 +207,11 @@ func answersTold(records []Record) ([]string, error) {
 			question, answer, _ := answerTo(records, waited.Question) // the move answered it
 			told = append(told, answerTold(question, answer))
 		case worker.BaseQuestion:
-			// Nothing to tell. The answers before it still count.
+			// Nothing to tell.
 		default:
 			return nil, fmt.Errorf("its record %s was answered out of %s, which asked nothing", entries[i].ID, step.Name())
 		}
+		i-- // past the entry that waited, to the one that asked
 	}
 	slices.Reverse(told)
 	return told, nil

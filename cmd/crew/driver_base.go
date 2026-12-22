@@ -226,7 +226,7 @@ func (d driver) moveOnto(rs *Restack, rebased string) error {
 // conflicted moves the task from step to have its branch moved by a call, which
 // why tells what it faces. It lets go of the ledger lock.
 func (d driver) conflicted(step worker.BaseChecked, why string) error {
-	return d.ownMove(step, stepMove{"Conflicted", worker.Conflicted(step)}, why)
+	return d.ownMove(step, stepMove{moveConflicted, worker.Conflicted(step)}, why)
 }
 
 // askBase asks the lead what the task's base should be, now that parent, which
