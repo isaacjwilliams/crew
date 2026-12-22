@@ -173,7 +173,7 @@ func (s Stopped) Released(note string) Caller { return s.Then }
 func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the return has a conclusion, and nothing is pushed
 
 // Asked stops a step on a question: one its call returned in place of a
-// result, or crew's own to the lead at a retry limit, before the step's call.
+// result, or crew's own once too many of its calls were refused or failed.
 // The answer resumes that same step. Only a step that makes a call can ask.
 // question is the ID of the question's record.
 func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: question, Then: s} }

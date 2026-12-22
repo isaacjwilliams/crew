@@ -16,6 +16,8 @@ import (
 // session sessionFor chooses, and has no deadline: a step runs for as long as
 // its work does.
 //
+// A step that has had its tries gets no call: crew asks what to do instead.
+//
 // A call that makes no move has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
 // leaves running, a refused return's included, is left alone.
@@ -25,7 +27,11 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	prompt, err := d.callPrompt(records, step)
+	tried := triesAt(records, at)
+	if tried.count >= maxTries {
+		return d.askAtLimit(step, tried)
+	}
+	prompt, err := d.callPrompt(records, step, tried)
 	if err != nil {
 		return fail("%s stays at %s: %v", d.task.ID(), step.Name(), err)
 	}
@@ -112,8 +118,9 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 	return ended, got, nil
 }
 
-// stay records the end of step's call, which makes no move, and fails with how
-// it ended.
+// stay records the end of step's call, which makes no move. When the call was
+// refused or failed, the step's next call can follow at once; otherwise stay
+// fails with how the call ended.
 func (d driver) stay(step worker.Caller, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
@@ -122,11 +129,14 @@ func (d driver) stay(step worker.Caller, ended CallEnded) error {
 	how := howItEnded(ended)
 	if err != nil {
 		how += fmt.Sprintf(" (and crew couldn't record that: %v)", err)
+	} else if ended.Outcome == callRefused || ended.Outcome == callFailed {
+		d.printf("%s stays at %s, since %s\n", d.task.ID(), step.Name(), how)
+		return nil
 	}
 	return fail("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
 }
 
-// howItEnded says how a call that made no move ended, for the driver's error.
+// howItEnded says how a call that made no move ended.
 func howItEnded(ended CallEnded) string {
 	switch ended.Outcome {
 	case callRefused:
@@ -181,24 +191,41 @@ func (d driver) retake(step worker.Caller, ended CallEnded, read reading) error 
 	return d.move(step, ended, got, true)
 }
 
-// move records the end of step's call, unless it's on record already (kept),
-// its question if it asked one, and the step the task enters, in one commit.
-// It lists the question after that commit, under the same ledger lock, so no
-// answer can settle the question before its item is written.
+// move makes the move the return of step's call leads to, with the call's end
+// unless that's on record already (kept).
 func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept bool) error {
+	end := &ended
+	if kept {
+		end = nil
+	}
+	var question *Question
+	if got.question != "" {
+		q := workersQuestion(d.task)
+		q.Text = got.question
+		question = &q
+	}
+	if err := d.leave(step, end, question, got.next); err != nil {
+		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
+	}
+	return nil
+}
+
+// leave records how the task leaves step, in one commit: the end of the step's
+// call, if there's one to record, and next's move, or, when there's a question,
+// the question and the move to waiting on it. It lists the question after that
+// commit, under the same ledger lock, so no answer can settle the question
+// before its item is written.
+func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, next stepMove) error {
 	defer d.unlock()
-	next := got.next
 	var asked Record
 	err := d.lock()
 	if err == nil {
 		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
-			if !kept {
-				add(&ended)
+			if end != nil {
+				add(end)
 			}
-			if got.question != "" {
-				q := workersQuestion(d.task)
-				q.Text = got.question
-				asked = add(&q)
+			if question != nil {
+				asked = add(question)
 				// A question makes the same move from every step. It names the
 				// question's record, so it can't be made any sooner.
 				next = stepMove{"Asked", worker.Asked(step, asked.ID)}
@@ -212,9 +239,9 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		})
 	}
 	if err != nil {
-		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
+		return err
 	}
-	if got.question != "" {
+	if question != nil {
 		d.list(asked)
 	}
 	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())

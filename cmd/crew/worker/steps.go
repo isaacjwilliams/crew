@@ -24,7 +24,8 @@ const (
 	// WorkerSession is the task's worker session. crew resumes it, or starts
 	// it afresh when it can't or shouldn't resume it.
 	WorkerSession Session = iota
-	// SideSession is a fresh session that no later call resumes.
+	// SideSession is a fresh session of the call's own. Only the step's next
+	// call resumes it, and only when crew refused this one's return.
 	SideSession
 )
 

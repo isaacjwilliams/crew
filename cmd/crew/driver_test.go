@@ -297,7 +297,9 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 }
 
 // A worker call resumes the worker session while that session's own last call
-// leaves it warm and unchanged, and every other call starts a fresh session.
+// leaves it warm and unchanged. A side call resumes the session of its step's
+// last call by the same rules, if crew refused that call, and otherwise starts a
+// fresh one. Fresh or not, it's told why crew refused the last.
 // The fake agent's Cold is Claude Code's rule: idle over an hour with a context
 // of 100,000 tokens or more.
 func TestDriverChoosesEachCallsSession(t *testing.T) {
@@ -331,9 +333,19 @@ func TestDriverChoosesEachCallsSession(t *testing.T) {
 	securityReview := func(change ...func(*Called)) past { return side(agent.Implementer, change...) }
 	elsewhere := func(c *Called) { c.Host = "elsewhere" }
 	lowEffort := func(c *Called) { c.Effort = "low" }
+	light := func(c *Called) { c.Model = agent.Light }
+	other := func(c *Called) { c.Session = "a-side-session" }
+	resumed := func(c *Called) { c.Fresh = false }
+	// refusedSide is an Observing call in the session worked, which crew refused.
+	refusedSide := func(ago time.Duration, change ...func(*Called)) past {
+		inWorked := func(c *Called) { c.Session = worked }
+		p := side(agent.Observer, append([]func(*Called){inWorked, light}, change...)...)
+		p.ago, p.outcome = ago, callRefused
+		return p
+	}
 	for name, c := range map[string]struct {
 		past    []past
-		step    worker.Step
+		step    worker.Step // nil when the past calls are its own step's
 		resumes bool
 	}{
 		"the task's first call":                   {nil, worker.AddressingObserver{}, false},
@@ -352,6 +364,11 @@ func TestDriverChoosesEachCallsSession(t *testing.T) {
 		"one after a security review on another host":                                {[]past{byWorker(5*time.Minute, large), securityReview(elsewhere)}, worker.AddressingObserver{}, true},
 		"one after a security review with another effort":                            {[]past{byWorker(5*time.Minute, large), securityReview(lowEffort)}, worker.AddressingObserver{}, true},
 		"a side call beside a warm worker session":                                   {[]past{byWorker(5*time.Minute, large)}, worker.Observing{}, false},
+		"one after a side call refused, then run again":                              {[]past{byWorker(5*time.Minute, large), refusedSide(time.Minute, other), refusedSide(time.Minute, other, resumed)}, worker.AddressingObserver{}, true},
+		"a side call crew refused":                                                   {[]past{refusedSide(5 * time.Minute)}, nil, true},
+		"a side call crew refused, gone cold":                                        {[]past{refusedSide(3 * time.Hour)}, nil, false},
+		"a side call crew refused on another host":                                   {[]past{refusedSide(5*time.Minute, elsewhere)}, nil, false},
+		"a side call crew refused in an earlier step":                                {[]past{refusedSide(5 * time.Minute)}, worker.Observing{}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -366,9 +383,14 @@ func TestDriverChoosesEachCallsSession(t *testing.T) {
 				if p.outcome == callReturned {
 					ended.Result = json.RawMessage(asks)
 				}
+				if p.outcome == callRefused {
+					ended.Why = noResult
+				}
 				add(t, task, Record{At: at, Payload: ended})
 			}
-			f.enter(t, task, c.step)
+			if c.step != nil {
+				f.enter(t, task, c.step)
+			}
 			a := watched(t)
 			hold(t, a.Fake, worked)
 			a.Then(agenttest.Returns(asks))
@@ -382,6 +404,9 @@ func TestDriverChoosesEachCallsSession(t *testing.T) {
 			if resumed := spec.Session == worked && spec.Resume; resumed != c.resumes || called.Called().Session != spec.Session || called.Called().Fresh == resumed {
 				t.Errorf("the call started in session %s with Resume %v, on record as %+v; want it to resume %s: %v",
 					spec.Session, spec.Resume, *called.Called(), worked, c.resumes)
+			}
+			if c.step == nil && spec.Prompt != told(worker.Observing{}, refusedFor(noResult)) {
+				t.Errorf("the call was told %q, want it told why crew refused the last one", spec.Prompt)
 			}
 		})
 	}
@@ -404,34 +429,56 @@ func hold(t *testing.T, a *agenttest.Fake, session string) {
 
 // Each call_ended record holds what its own call spent, per model, though the
 // agent reports its session's totals: those count an earlier call only once it
-// exited of its own accord, and totals of zero say nothing. The worker calls
-// here are refused, cut short, or ask, each in turn: each later one resumes the
-// session.
+// exited of its own accord, and totals of zero say nothing. The calls here are
+// refused, cut short, or ask, each in turn: each later one resumes the session.
 func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 	nothingLeftRunning(t)
-	prompt := len(testPrompt(worker.AddressingObserver{}.Name()))
-	own := func(result string) agent.Spend { return agenttest.Spent(prompt, len(result)) }
-	only := func(result string) map[string]agent.Spend { return map[string]agent.Spend{"opus": own(result)} }
+	first := len(testPrompt(worker.AddressingObserver{}.Name()))
+	rerun := first + len(refusedFor(noResult))
+	side := len(testPrompt(worker.Observing{}.Name()))
+	sideRerun := side + len(refusedFor("it holds both a result and a question"))
+	own := func(prompt int, result string) agent.Spend { return agenttest.Spent(prompt, len(result)) }
+	only := func(prompt int, result string) map[string]agent.Spend {
+		return map[string]agent.Spend{"opus": own(prompt, result)}
+	}
+	looked := agenttest.Spent(0, len("looked"))
 	for name, c := range map[string]struct {
+		step     worker.Step
 		outcomes []agenttest.Outcome
 		want     []map[string]agent.Spend // each call's, in turn
 	}{
 		"the second of three calls killed after it returned": {
+			worker.AddressingObserver{},
 			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsThenDies(foundNone), agenttest.Returns(asks)},
-			[]map[string]agent.Spend{only(foundOne), only(foundNone), only(asks)},
+			[]map[string]agent.Spend{only(first, foundOne), only(rerun, foundNone), only(rerun, asks)},
 		},
 		"calls on two models, one of them used by only one call": {
+			worker.AddressingObserver{},
 			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsAfterSubagent(agent.Light, "looked", foundNone), agenttest.Returns(asks)},
-			[]map[string]agent.Spend{only(foundOne), {"opus": own(foundNone), agent.Light: agenttest.Spent(0, len("looked"))}, only(asks)},
+			[]map[string]agent.Spend{only(first, foundOne), {"opus": own(rerun, foundNone), agent.Light: looked}, only(rerun, asks)},
 		},
 		"a call whose totals came back all zero": {
+			worker.AddressingObserver{},
 			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsWithNoUsage(foundNone), agenttest.Returns(asks)},
-			[]map[string]agent.Spend{only(foundOne), nil, {"opus": own(foundNone).Plus(own(asks))}},
+			[]map[string]agent.Spend{only(first, foundOne), nil, {"opus": own(rerun, foundNone).Plus(own(rerun, asks))}},
+		},
+		"a side call refused twice, each of its calls on two models": {
+			worker.Observing{},
+			[]agenttest.Outcome{
+				agenttest.ReturnsAfterSubagent("opus", "looked", foundAndAsks),
+				agenttest.ReturnsAfterSubagent("opus", "looked again", foundAndAsks),
+				agenttest.ReturnsAfterSubagent("opus", "looked", asks),
+			},
+			[]map[string]agent.Spend{
+				{agent.Light: own(side, foundAndAsks), "opus": looked},
+				{agent.Light: own(sideRerun, foundAndAsks), "opus": agenttest.Spent(0, len("looked again"))},
+				{agent.Light: own(sideRerun, asks), "opus": looked},
+			},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.AddressingObserver{}, "model: opus")
+			task := f.taskAt(t, c.step, "model: opus")
 			a := watched(t, c.outcomes...)
 			for range c.outcomes {
 				if f.driveWith(task, a) == nil { // the task waits on its question
@@ -540,28 +587,36 @@ func TestDriverRefusesAReturn(t *testing.T) {
 	}
 }
 
-// wantRefused runs the driver on task, in step, whose one call has outcome, and
-// checks that crew refuses its return for why, and records only the call and
-// its end.
+// wantRefused runs the driver on task, in step, whose first call has outcome,
+// and checks that crew refuses its return for why, with a record of its end
+// alone. No other call can start, so the driver stops there, by asking at the
+// step's limit unless it can't make that move either.
 func (f testCrew) wantRefused(t *testing.T, task Task, step worker.Step, outcome agenttest.Outcome, why string) {
 	t.Helper()
 	from, _ := git(f.Home, "rev-parse", "HEAD")
+	before := len(recordsAfter(t, task, 0))
+	nothingLeftRunning(t)
 	a := watched(t, outcome)
-	err := f.driveWith(task, a)
-	if want := testTask + " stays at " + step.Name() + ", since crew refused its call's return: " + why; err == nil || err.Error() != want {
-		t.Errorf("the driver says %v, want %s", err, want)
+	a.starting = onlyOneStarts(a)
+	f.driveWith(task, a)
+	if got, want := f.recordCommits(t, task, from), []string{"called ", "call_ended "}; len(got) < 2 || !slices.Equal(got[:2], want) {
+		t.Fatalf("the ledger commits added %q, want %q first", got, want)
 	}
-	if got, want := f.recordCommits(t, task, from), []string{"called ", "call_ended "}; !slices.Equal(got, want) {
-		t.Fatalf("the ledger commits added %q, want %q", got, want)
-	}
-	records := recordsAfter(t, task, 0)
-	called, ended := records[len(records)-2], *records[len(records)-1].CallEnded()
+	records := recordsAfter(t, task, before)
+	called, ended := records[0], *records[1].CallEnded()
 	ended.Turns, ended.Usage = 0, agent.Usage{}
 	if want := (CallEnded{Call: called.ID, Outcome: callRefused, Why: why, Exited: true}); !reflect.DeepEqual(ended, want) {
 		t.Errorf("the call ended %+v, want %+v", ended, want)
 	}
-	if len(a.started) != 1 {
-		t.Errorf("the driver started %d calls, want 1", len(a.started))
+}
+
+// onlyOneStarts has a's first call start, and no other.
+func onlyOneStarts(a *watchedAgent) func(agent.Spec) error {
+	return func(agent.Spec) error {
+		if len(a.started) > 0 {
+			return errors.New("only one call starts here")
+		}
+		return nil
 	}
 }
 
@@ -701,17 +756,15 @@ func TestDriverTakesWorkOriginLacks(t *testing.T) {
 	}
 }
 
-// A call that ends without a return makes no move, and its record says how it
-// ended. The task stays at its step, and the driver started again makes the
-// step's next call. Which ending a call's return and exit come to is
+// A usage limit, or a call cut short, stops the driver where it is, with how the
+// call ended on record. The task stays at its step, and the driver started again
+// makes the step's next call. Which ending a call's return and exit come to is
 // TestAReadingSaysHowACallEnded's; here, each ending as the driver records and
 // says it.
-func TestDriverRecordsHowACallWithNoReturnEnded(t *testing.T) {
+func TestDriverStopsWhenACallIsLimitedOrCutShort(t *testing.T) {
 	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
-	const overloaded = "API Error: 529 Overloaded"
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
-		start   error // why it couldn't start
 		exit    func(error) error
 		want    CallEnded // with the turns and usage of the agent's last return, when it gave one
 		says    string    // how the driver says it ended
@@ -721,11 +774,6 @@ func TestDriverRecordsHowACallWithNoReturnEnded(t *testing.T) {
 			says: "its call reached a usage limit, which lifts at " + until.Local().Format(logTime)},
 		"a usage limit of no known time, then a bad exit": {outcome: agenttest.EndsWith(agent.UsageLimit{}), exit: crashes,
 			want: CallEnded{Outcome: callUsageLimited}, says: "its call reached a usage limit"},
-		"the agent's error": {outcome: agenttest.EndsWith(agent.Failed{Why: overloaded}),
-			want: CallEnded{Outcome: callFailed, Why: overloaded, Exited: true}, says: "its call failed: " + overloaded},
-		"a call that can't start": {start: errors.New("claude isn't installed"),
-			want: CallEnded{Outcome: callFailed, Why: "it didn't start: claude isn't installed"},
-			says: "its call failed: it didn't start: claude isn't installed"},
 		"no turn ended": {outcome: agenttest.Exits(),
 			want: CallEnded{Outcome: callCutShort, Why: "it exited before a turn ended: the agent exited in the middle of its turn (its output is in OUTPUT)"},
 			says: "its call was cut short: it exited before a turn ended: the agent exited in the middle of its turn (its output is in OUTPUT)"},
@@ -739,7 +787,6 @@ func TestDriverRecordsHowACallWithNoReturnEnded(t *testing.T) {
 			task := f.taskAt(t, worker.Observing{})
 			a := watched(t, c.outcome)
 			a.exit = c.exit
-			a.starting = func(agent.Spec) error { return c.start }
 			err := f.driveWith(task, a)
 
 			records := recordsAfter(t, task, 0)
@@ -751,12 +798,10 @@ func TestDriverRecordsHowACallWithNoReturnEnded(t *testing.T) {
 			want := c.want
 			want.Call = call.ID
 			want.Why = strings.ReplaceAll(want.Why, "OUTPUT", output)
-			if c.start == nil {
-				events, _, _ := a.Read(a.started[0], 0)
-				for _, e := range events {
-					if ended, ok := e.(agent.TurnEnded); ok {
-						want.Turns, want.Usage = ended.Return.Turns, ended.Return.Usage
-					}
+			events, _, _ := a.Read(a.started[0], 0)
+			for _, e := range events {
+				if ended, ok := e.(agent.TurnEnded); ok {
+					want.Turns, want.Usage = ended.Return.Turns, ended.Return.Usage
 				}
 			}
 			if got := *records[2].CallEnded(); !reflect.DeepEqual(got, want) {
@@ -858,6 +903,7 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 			task := f.taskAt(t, worker.Observing{})
 			a := watched(t, c.outcome)
 			a.exit = c.exit
+			a.starting = onlyOneStarts(a)
 			a.during = func() {
 				group := a.started[0].Group
 				detached := group.Command(sleepPath, "600")
@@ -878,6 +924,9 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 			ends := endCallGroup
 			ended := false
 			endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
+				if ended {
+					return nil, nil // for a call that couldn't start
+				}
 				if records := recordsAfter(t, task, 2); len(records) > 0 {
 					t.Errorf("the call's end went on record before its group ended: %+v", records)
 				}
@@ -890,17 +939,12 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 			}
 			t.Cleanup(func() { endCallGroup = ends })
 
-			if err := f.driveWith(task, a); err == nil {
-				t.Error("the driver says nothing")
-			}
+			f.driveWith(task, a)
 			if !ended {
 				t.Error("the driver didn't end the call's group")
 			}
-			if records := recordsAfter(t, task, 2); len(records) != 1 || records[0].CallEnded().Outcome != c.ends {
-				t.Errorf("the call left %+v, want its end, %s", records, c.ends)
-			}
-			if len(a.started) != 1 {
-				t.Errorf("the agent got %d calls, want 1", len(a.started))
+			if records := recordsAfter(t, task, 2); len(records) == 0 || records[0].CallEnded().Outcome != c.ends {
+				t.Errorf("the call left %+v, want its end, %s, first", records, c.ends)
 			}
 		})
 	}
