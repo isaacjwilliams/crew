@@ -52,6 +52,10 @@ type Implementation struct {
 	// checks' forms, in place of any it gave the role before: the agents New
 	// makes from then on start the role's calls with them.
 	Instruct func(role Role, instructions string) error
+	// StarterCommand is the command, not yet started, for a process that
+	// starts a call and may go before the call ends, as crew's own may: it
+	// runs ServeStarter with an agent like New's. A17 needs it.
+	StarterCommand func() (*exec.Cmd, error)
 	// Model is a model the agent has that is neither its default nor its
 	// light one. A20 asks for it, so a call that ran on either of those
 	// instead shows in its usage.
@@ -606,7 +610,7 @@ func checkDirectory(ctx context.Context, impl Implementation, dir string) error 
 }
 
 // Contract: agent/A17
-// A process of the check's own starts each call, through the agent's
+// A process of the check's own starts each call, through impl's
 // StarterCommand, and goes while the call runs its command: the first time of
 // its own accord, the second time ended by a TERM sent to it alone. The
 // command waits for a file the check writes only once that process has gone,
@@ -614,9 +618,8 @@ func checkDirectory(ctx context.Context, impl Implementation, dir string) error 
 // that process goes, so the call ends its turn as A7 has it, and the check
 // reads that turn's end from its output.
 func checkOutlivesStarter(ctx context.Context, impl Implementation, dir string) error {
-	a, ok := impl.New().(Starter)
-	if !ok {
-		return errors.New("the agent has no StarterCommand, so no process of the check's own can start its call")
+	if impl.StarterCommand == nil {
+		return errors.New("the implementation has no StarterCommand, so no process of the check's own can start its call")
 	}
 	for _, way := range []struct {
 		what    string
@@ -626,27 +629,28 @@ func checkOutlivesStarter(ctx context.Context, impl Implementation, dir string) 
 		{"exited of its own accord", (*starter).exit, "exited"},
 		{"was ended by TERM", (*starter).term, "termed"},
 	} {
-		if err := outlivesStarter(ctx, a, dir, way.goes, way.release); err != nil {
+		if err := outlivesStarter(ctx, impl, dir, way.goes, way.release); err != nil {
 			return fmt.Errorf("once the process that started the call %s: %w", way.what, err)
 		}
 	}
 	return nil
 }
 
-// outlivesStarter has a process of a's start a call in dir, has the process go
-// as goes says once the call is running its command, then writes release, the
-// file that command waits for, and reads the call's turn to its end.
-func outlivesStarter(ctx context.Context, a Starter, dir string, goes func(*starter) error, release string) error {
+// outlivesStarter has impl's starter process start a call in dir, has the
+// process go as goes says once the call is running its command, then writes
+// release, the file that command waits for, and reads the call's turn to its
+// end.
+func outlivesStarter(ctx context.Context, impl Implementation, dir string, goes func(*starter) error, release string) error {
 	spec := specIn(dir, answerSchema, foreground("./await "+release), answers("finished"))
 	defer spec.Group.End(5 * time.Second)
-	s, err := startFrom(ctx, a, spec)
+	s, err := startFrom(ctx, impl, spec)
 	if err != nil {
 		return err
 	}
 	defer s.end()
-	// a didn't start the call, s did, so r has no call or exit to wait for: it
-	// only reads the call's output.
-	r := &run{reader: a, spec: spec}
+	// s started the call, so r has no call or exit to wait for: it only reads
+	// the call's output.
+	r := &run{reader: impl.New(), spec: spec}
 	if _, err := next[ToolCall](ctx, r, "a tool call"); err != nil {
 		return err
 	}
@@ -669,18 +673,36 @@ func outlivesStarter(ctx context.Context, a Starter, dir string, goes func(*star
 	return wantAnswer(ret, "finished")
 }
 
+// ServeStarter is a starter process's work. It reads a Spec, as JSON, from its
+// stdin, starts that call with a, and says "started" on its stdout. Then it
+// waits for its stdin to close, and returns, leaving the call to run on.
+func ServeStarter(a Agent) error {
+	var spec Spec
+	if err := json.NewDecoder(os.Stdin).Decode(&spec); err != nil {
+		return fmt.Errorf("can't read the call's spec: %w", err)
+	}
+	if _, err := a.Start(spec); err != nil {
+		return err
+	}
+	if _, err := fmt.Println("started"); err != nil {
+		return err
+	}
+	_, err := io.Copy(io.Discard, os.Stdin)
+	return err
+}
+
 // A starter is a process of a check's own that has started a call
-// (Starter).
+// (ServeStarter).
 type starter struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	exited chan struct{} // closed once the process has exited
 }
 
-// startFrom starts a process of a's that starts the call spec describes, and
-// returns once the process says it has.
-func startFrom(ctx context.Context, a Starter, spec Spec) (*starter, error) {
-	cmd, err := a.StarterCommand()
+// startFrom starts impl's starter process, which starts the call spec
+// describes, and returns once the process says it has.
+func startFrom(ctx context.Context, impl Implementation, spec Spec) (*starter, error) {
+	cmd, err := impl.StarterCommand()
 	if err != nil {
 		return nil, err
 	}

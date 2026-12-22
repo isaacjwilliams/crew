@@ -27,7 +27,7 @@ func TestFakeKeepsTheContract(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			if err := check.Run(ctx, implementation(t, newFake), t.TempDir()); err != nil {
+			if err := check.Run(ctx, implementation(t), t.TempDir()); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -78,7 +78,7 @@ func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
 		{"A5", "taken in after the turn", "the turn ended before the message message-2 (sent after the turn ended) was taken in"},
 		{"A5", "under its ID", "the turn ended before the message message-2 (sent after the turn ended) was taken in"},
 		{"A2", "no result", `a turn whose result can't meet its schema returned the error <nil> and the result "{\"n\":4}", not ErrNoResult and no result`},
-		{"A17", withoutStarter, "the agent has no StarterCommand, so no process of the check's own can start its call"},
+		{"A17", withoutStarter, "the implementation has no StarterCommand, so no process of the check's own can start its call"},
 		{"A17", asItExits, "once the process that started the call exited of its own accord: waited in vain for the turn to end: "},
 		{"A17", whenTERMed, "once the process that started the call was ended by TERM: waited in vain for the turn to end: "},
 		{"A17", onceItsTurnHasEnded, "once the process that started the call exited of its own accord: waited in vain for the process that started the call to exit: "},
@@ -253,29 +253,36 @@ func (c exitingCall) exit() {
 	c.Call.Wait()
 }
 
-// implementation is the Implementation whose agents newAgent makes: the fake,
-// or a broken copy of it, each reading the instructions crew gives a role
-// from the same directory of t's. It gives a role instructions by writing
-// them there. The fake runs any model a call asks for, and keeps a model's
-// spend under the name a call asks for it by.
-func implementation(t *testing.T, newAgent func(roles string) agent.Agent) agent.Implementation {
+// implementation is the fake's Implementation, changed by each of breakages.
+// Its agents each read the instructions crew gives a role from the same
+// directory of t's. It gives a role instructions by writing them there. The
+// fake runs any model a call asks for, and keeps a model's spend under the name
+// a call asks for it by.
+func implementation(t *testing.T, breakages ...breakage) agent.Implementation {
 	roles := t.TempDir()
-	return agent.Implementation{
-		New: func() agent.Agent { return newAgent(roles) },
+	impl := agent.Implementation{
+		New: func() agent.Agent { f := agenttest.New(); f.Roles = roles; return f },
 		Instruct: func(role agent.Role, instructions string) error {
 			return os.WriteFile(filepath.Join(roles, string(role)), []byte(instructions), 0o644)
 		},
-		Model: agent.Model{Name: "otter-1", UsagePrefix: "otter-1"},
+		StarterCommand: agenttest.StarterCommand,
+		Model:          agent.Model{Name: "otter-1", UsagePrefix: "otter-1"},
 	}
+	for _, breaks := range breakages {
+		breaks(&impl)
+	}
+	return impl
 }
 
-func newFake(roles string) agent.Agent { return fakeIn(roles) }
+// A breakage changes the fake's Implementation so that it breaks a promise.
+type breakage func(*agent.Implementation)
 
-// fakeIn is a Fake that reads the instructions crew gives a role from roles.
-func fakeIn(roles string) *agenttest.Fake {
-	f := agenttest.New()
-	f.Roles = roles
-	return f
+// agents has New make each agent from the fake it would have made.
+func agents(from func(*agenttest.Fake) agent.Agent) breakage {
+	return func(impl *agent.Implementation) {
+		newFake := impl.New
+		impl.New = func() agent.Agent { return from(newFake().(*agenttest.Fake)) }
+	}
 }
 
 func TestMain(m *testing.M) {
@@ -285,15 +292,16 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// A brokenStarter's process starts a call, as the Fake's does, and ends the
-// call's group as it goes, so the call ends with the process that started it.
-// It goes when it's TERMed, as it exits, or, told to exit, once the call's
-// turn has ended. A17's check holds the call's command until the process has
-// gone, so it waits in vain for that last one to go; a check that let the
-// command end on its own would pass it.
-type brokenStarter struct {
-	*agenttest.Fake
-	ends string // asItExits, onceItsTurnHasEnded or whenTERMed
+// brokenStarter has the process that starts a call end the call's group as it
+// goes, so the call ends with the process that started it. ends says when:
+// whenTERMed, asItExits, or, told to exit, onceItsTurnHasEnded. A17's check
+// holds the call's command until the process has gone, so it waits in vain for
+// that last one to go; a check that let the command end on its own would pass
+// it.
+func brokenStarter(ends string) breakage {
+	return func(impl *agent.Implementation) {
+		impl.StarterCommand = func() (*exec.Cmd, error) { return agenttest.Again(brokenStarterEnv, ends) }
+	}
 }
 
 const (
@@ -305,10 +313,6 @@ const (
 	// says when it ends the call.
 	brokenStarterEnv = "AGENTTEST_BROKEN_STARTER"
 )
-
-func (b brokenStarter) StarterCommand() (*exec.Cmd, error) {
-	return agenttest.Again(brokenStarterEnv, b.ends)
-}
 
 // serveBrokenStarter is a brokenStarter's process, whose call's group ends as
 // ends says. It returns the process's exit status.
@@ -361,13 +365,13 @@ func awaitTurnEnd(f *agenttest.Fake, spec agent.Spec) {
 	}
 }
 
-// brokenFakes makes, for each check in the Contract, by its name, fakes that
+// brokenFakes is, for each check in the Contract, by its name, breakages that
 // each break a part of the check's promise, by the part they break.
-func brokenFakes(t *testing.T) map[string]map[string]func(roles string) agent.Agent {
-	breaking := func(b broken) func(roles string) agent.Agent {
-		return func(roles string) agent.Agent { b.Fake = fakeIn(roles); return &b }
+func brokenFakes(t *testing.T) map[string]map[string]breakage {
+	breaking := func(b broken) breakage {
+		return agents(func(f *agenttest.Fake) agent.Agent { b.Fake = f; return &b })
 	}
-	return map[string]map[string]func(roles string) agent.Agent{
+	return map[string]map[string]breakage{
 		"a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far": {
 			"the session it returns": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
 				if e, ok := e.(agent.TurnEnded); ok {
@@ -499,7 +503,7 @@ func brokenFakes(t *testing.T) map[string]map[string]func(roles string) agent.Ag
 			}}),
 		},
 		"a reader that didn't start a call reads the same events as the one that did": {
-			"another reader": func(roles string) agent.Agent { return &forgetful{Fake: fakeIn(roles), started: map[string]bool{}} },
+			"another reader": agents(func(f *agenttest.Fake) agent.Agent { return &forgetful{Fake: f, started: map[string]bool{}} }),
 		},
 		"a resume the agent can't make ends its only turn saying the session can't be resumed, and does nothing else": {
 			"ErrCannotResume": breaking(broken{start: func(spec agent.Spec) agent.Spec {
@@ -537,7 +541,7 @@ func brokenFakes(t *testing.T) map[string]map[string]func(roles string) agent.Ag
 				}
 				return e
 			})}),
-			"Start still starts": func(roles string) agent.Agent { return &startRefuser{Fake: fakeIn(roles), started: map[string]bool{}} },
+			"Start still starts": agents(func(f *agenttest.Fake) agent.Agent { return &startRefuser{Fake: f, started: map[string]bool{}} }),
 		},
 		"a call works in its group's directory": {
 			"its directory": breaking(broken{start: func(spec agent.Spec) agent.Spec {
@@ -546,15 +550,15 @@ func brokenFakes(t *testing.T) map[string]map[string]func(roles string) agent.Ag
 			}}),
 		},
 		"a call runs on after the process that started it has gone": {
-			withoutStarter:      func(roles string) agent.Agent { return struct{ agent.Agent }{fakeIn(roles)} }, // hides the Fake's StarterCommand
-			asItExits:           func(roles string) agent.Agent { return brokenStarter{Fake: fakeIn(roles), ends: asItExits} },
-			onceItsTurnHasEnded: func(roles string) agent.Agent { return brokenStarter{Fake: fakeIn(roles), ends: onceItsTurnHasEnded} },
-			whenTERMed:          func(roles string) agent.Agent { return brokenStarter{Fake: fakeIn(roles), ends: whenTERMed} },
+			withoutStarter:      func(impl *agent.Implementation) { impl.StarterCommand = nil },
+			asItExits:           brokenStarter(asItExits),
+			onceItsTurnHasEnded: brokenStarter(onceItsTurnHasEnded),
+			whenTERMed:          brokenStarter(whenTERMed),
 		},
 		"a role's fingerprint changes when, and only when, the instructions crew gives the role change, and a fresh call of the role starts with them": {
 			"changes":                       breaking(broken{fingerprint: func(_ *agenttest.Fake, role agent.Role) string { return string(role) }}),
 			"only when":                     breaking(broken{fingerprint: fingerprintOfEachAsking()}),
-			"a fresh call starts with them": func(roles string) agent.Agent { return firstInstructions{fakeIn(roles)} },
+			"a fresh call starts with them": agents(func(f *agenttest.Fake) agent.Agent { return firstInstructions{f} }),
 		},
 		"a call runs on the model it asks for": {
 			"not another model": breaking(runsOn("otter-2")),
@@ -639,7 +643,7 @@ var refusals = failures(func(f agent.Failed) agent.Event { return agent.Diagnost
 func TestARefusalOfAnUnknownModelIsAFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	refusing := implementation(t, func(roles string) agent.Agent { return &broken{Fake: fakeIn(roles), read: refusals} })
+	refusing := implementation(t, agents(func(f *agenttest.Fake) agent.Agent { return &broken{Fake: f, read: refusals} }))
 	if err := contractCheck(t, "A21").Run(ctx, refusing, t.TempDir()); err != nil {
 		t.Error(err)
 	}
@@ -653,11 +657,11 @@ func TestTheFailureCheckWaitsForTheCallToExit(t *testing.T) {
 	defer cancel()
 	never := make(chan struct{})
 	defer close(never)
-	neverExits := implementation(t, func(roles string) agent.Agent {
-		return &broken{Fake: fakeIn(roles), call: func(c agent.Call, _ agent.Spec) agent.Call {
+	neverExits := implementation(t, agents(func(f *agenttest.Fake) agent.Agent {
+		return &broken{Fake: f, call: func(c agent.Call, _ agent.Spec) agent.Call {
 			return brokenCall{Call: c, wait: func() error { <-never; return nil }}
 		}}
-	})
+	}))
 	err := contractCheck(t, "A21").Run(ctx, neverExits, t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "waited in vain for the call to exit") {
 		t.Errorf("got %v, want the check to wait for the call to exit", err)

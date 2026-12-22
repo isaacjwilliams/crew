@@ -38,7 +38,7 @@ type liveCheck struct {
 
 // liveChecks are Claude Code's checks, with calls that end with crew. A17's
 // calls are the exception: a process of the check's own starts each, and the
-// call must outlive it (liveAgent).
+// call must outlive it (starterCommand).
 func (c *Crew) liveChecks() []liveCheck {
 	// A check ends its own calls when its time is up, so nothing else needs to.
 	// They end with crew too, so a Ctrl-C leaves none running.
@@ -47,36 +47,30 @@ func (c *Crew) liveChecks() []liveCheck {
 	for _, check := range claudecode.Checks() {
 		checks = append(checks, liveCheck{check.Name, func(ctx context.Context, dir string) error {
 			impl := check.Implementation(runner, dir)
-			newAgent := impl.New
-			impl.New = func() agent.Agent { return liveAgent{newAgent(), check.Obligation, dir} }
+			impl.StarterCommand = func() (*exec.Cmd, error) { return starterCommand(check.Obligation, dir) }
 			return check.Run(ctx, impl, dir)
 		}})
 	}
 	return checks
 }
 
-// liveAgent is the agent the check of obligation runs against in dir. Its
-// process to start a call (agent.Starter) is crew, run again in dir as crew
-// doctor --starter <obligation> (serveStarter).
-type liveAgent struct {
-	agent.Agent
-	obligation, dir string
-}
-
-func (a liveAgent) StarterCommand() (*exec.Cmd, error) {
+// starterCommand is the command for the process that starts a call for the
+// check of obligation in dir: crew, run again there as crew doctor --starter
+// <obligation> (serveStarter).
+func starterCommand(obligation, dir string) (*exec.Cmd, error) {
 	crew, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(crew, "doctor", "--starter", a.obligation)
-	cmd.Dir = a.dir
+	cmd := exec.Command(crew, "doctor", "--starter", obligation)
+	cmd.Dir = dir
 	return cmd, nil
 }
 
-// serveStarter is a liveAgent's process to start a call: it starts the call
-// as the check of obligation does in this process's directory, through crew's
-// own runner, with no limit and not ending with crew (startInGroup), so the
-// call outlives this process. A Ctrl-C to doctor ends this process too, which
+// serveStarter is starterCommand's process: it starts the call as the check of
+// obligation does in this process's directory, through crew's own runner, with
+// no limit and not ending with crew (startInGroup), so the call outlives this
+// process. A Ctrl-C to doctor ends this process too, which
 // leaves A17's call running until Claude Code's timeout for its command ends it.
 func (c *Crew) serveStarter(obligation string) error {
 	dir, err := os.Getwd()

@@ -35,6 +35,5 @@ The code these obligations speak for is listed below.
 cmd/crew/agent.Agent
 cmd/crew/agent.Call
 cmd/crew/agent.Contract
-cmd/crew/agent.Starter
 cmd/crew/agent/agenttest.Fake
 ```

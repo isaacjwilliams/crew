@@ -18,8 +18,8 @@ import (
 // runs on after the process that started it has gone (the Contract's A17).
 // That process is the program the Fake runs in, run again with callEnv set:
 // this package's init makes it the call before the program's own main runs.
-// The process a Fake's StarterCommand starts is the program run again too,
-// with starterEnv set.
+// The process StarterCommand starts is the program run again too, with
+// starterEnv set.
 //
 // The process that started the call sends it a callStart, then an order a
 // line, as JSON. The call sends back its session each time it changes, so the
@@ -50,15 +50,15 @@ func init() {
 	}
 }
 
-// StarterCommand is a process that starts a call with a Fake of its own
-// (agent.Starter).
-func (f *Fake) StarterCommand() (*exec.Cmd, error) {
+// StarterCommand is the command for a process that starts a call with a Fake of
+// its own (agent.Implementation.StarterCommand).
+func StarterCommand() (*exec.Cmd, error) {
 	return Again(starterEnv, "1")
 }
 
 // Again is the command that runs this program again, with env set to value.
 // A test's TestMain, or a package's init, reads env to make that run serve a
-// process other than the tests: an agent.Starter's, say.
+// process other than the tests: one that starts a call, say.
 func Again(env, value string) (*exec.Cmd, error) {
 	self, err := os.Executable()
 	if err != nil {
