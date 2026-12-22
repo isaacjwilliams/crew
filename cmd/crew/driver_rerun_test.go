@@ -373,15 +373,15 @@ func TestDriverSaysHowACallItRunsAgainEnded(t *testing.T) {
 	}
 }
 
-// Whatever the wording, a call is told each reason, question and answer, and the
-// limit's question names the step and holds the last reasons of each kind.
+// Whatever the wording, a call is told each reason, question and answer, and what
+// to do about it, and the limit's question names the step and holds the last reasons of each kind.
 func TestWhatCallsAndTheLimitsQuestionSay(t *testing.T) {
 	for name, c := range map[string]struct {
 		text  string
 		holds []string
 	}{
-		"a refusal":              {refusalTold(noResultDirty), []string{noResultDirty}},
-		"an answer":              {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it."}},
+		"a refusal":              {refusalTold(noResultDirty), []string{noResultDirty, "Put that right", "return"}},
+		"an answer":              {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it.", "Carry on with the step", "return"}},
 		"a question of refusals": {tries{count: 3, refused: noResultDirty}.question("observing"), []string{"3", "observing", noResultDirty}},
 		"a question of both":     {tries{count: 3, refused: noResult, failed: overloaded}.question("observing"), []string{"3", "observing", noResult, overloaded}},
 	} {
