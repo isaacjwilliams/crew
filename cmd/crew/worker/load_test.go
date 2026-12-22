@@ -57,7 +57,7 @@ func TestEveryStepIsStoredAndLoadsBackAsItself(t *testing.T) {
 			t.Fatalf("Data(%#v): %v", c.step, err)
 		}
 		if c.step.Name() != c.name || string(data) != c.data {
-			t.Errorf("%#v is stored as %q %s, want %q %s: %s. Keep what's stored, whatever it's called in Go.", c.step, c.step.Name(), data, c.name, c.data, onFile)
+			t.Errorf("%#v is stored as %q with the data %q, want %q with %q: %s. Keep what's stored, whatever it's called in Go.", c.step, c.step.Name(), data, c.name, c.data, onFile)
 		}
 		got, err := Load(c.name, json.RawMessage(c.data))
 		if err != nil {
