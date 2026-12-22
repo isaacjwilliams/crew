@@ -535,7 +535,7 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 		return err
 	}
 	due, err := retargetDue(p, t, base, again)
-	pr := t.PR()
+	status, pr := t.Status(), t.PR()
 	c.unlock()
 	if err != nil || !due {
 		return err
@@ -547,7 +547,7 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 		return fail("retargeted %s's PR to %s, but couldn't record it: %v", t.ID(), base, err)
 	}
 	defer c.unlock()
-	if !recordRetarget(t, pr, base, reason) {
+	if !recordRetarget(t, status, pr, base, reason) {
 		fmt.Printf("%s's PR targets %s now; the task changed meanwhile, so crew recorded nothing of it\n", t.ID(), base)
 		return nil
 	}
@@ -561,10 +561,10 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 // that's GitHub's base now, and as retarget_sent. retarget_sent is the task's
 // base, not the PR's: moving the task to yet another branch, even while GitHub
 // answered, is a new retarget. It records nothing, and returns false, when the
-// task has left pr-open or has another PR by now. Call it with the ledger lock
-// held.
-func recordRetarget(t Task, pr, base, reason string) bool {
-	if t.Status() != PROpen || t.PR() != pr {
+// task has left status or has another PR by now: status and pr are what it had
+// when crew asked GitHub. Call it with the ledger lock held.
+func recordRetarget(t Task, status Status, pr, base, reason string) bool {
+	if t.Status() != status || t.PR() != pr {
 		return false
 	}
 	t.Set("retarget_sent", base)
