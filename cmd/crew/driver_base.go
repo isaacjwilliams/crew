@@ -15,7 +15,7 @@ import (
 
 // checkBase puts the task's branch, and its PR, on the task's base before step,
 // which place is at, starts. When it can't, it moves the task out of step
-// instead, and moved is true:
+// instead, and leftStep is true:
 //   - Conflicted, for a move of the branch that needs judgment;
 //   - AskedBase, when only the lead can say what the base is.
 //
@@ -25,7 +25,7 @@ import (
 //
 // What has to wait for origin or GitHub is left for the next base check, except
 // in HandingOver, which waits for it.
-func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (moved bool, err error) {
+func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
 	if len(callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID })) > 0 {
 		return false, nil
 	}
@@ -38,13 +38,13 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (moved bool,
 		return false, err
 	}
 	defer held.Close()
-	moved, err = d.putOnBase(p, step, baseJustSet(place.records, place.at))
+	leftStep, err = d.putOnBase(p, step, baseJustSet(place.records, place.at))
 	w, waits := errors.AsType[wait](err)
 	if _, handingOver := step.(worker.HandingOver); waits && !handingOver {
 		d.noteWait("the next base check has more to do", w)
 		return false, nil
 	}
-	return moved, err
+	return leftStep, err
 }
 
 // baseJustSet says whether at, the task's newest step, was entered by the
@@ -58,12 +58,13 @@ func baseJustSet(records []Record, at Record) bool {
 // GitHub as they are now, or as crew last read them when they don't answer. The
 // error is a wait when something is left for the next base check. baseSet says
 // the lead has just set the task's base (baseJustSet).
-func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (moved bool, err error) {
+func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (leftStep bool, err error) {
 	unfetched, err := d.readBases(p)
 	if err != nil {
 		return false, err
 	}
-	d.noteWait("the branch hasn't caught up with origin's", d.catchUp())
+	behind := d.catchUp()
+	d.noteWait("the branch hasn't caught up with origin's", behind)
 
 	defer d.unlock()
 	if err := d.lock(); err != nil {
@@ -86,6 +87,9 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (mo
 		// A rebase now would drop the parent's work from the branch.
 		return false, wait{fmt.Sprintf("%s, and crew couldn't fetch the merge to rebase onto it", r.reason)}
 	case off.astray, r.reason != "" && baseSet:
+		// The branch has to leave the commits it was built on, an abandoned
+		// parent's say, and its own work may need them: that takes judgment. A base
+		// the lead has just set to another task's branch leaves it stacked, not astray.
 		if idx.restackTarget(t, p.Repo()) == "" {
 			return false, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", base, t.ID())
 		}
@@ -105,7 +109,8 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (mo
 	}
 	d.unlock()
 	if unfetched == nil {
-		d.noteWait("the branch isn't level with origin", d.pushBranch())
+		unpushed := d.pushBranch()
+		d.noteWait("the branch isn't level with origin", unpushed)
 	}
 	return false, d.retargetToBase(p)
 }
@@ -122,7 +127,7 @@ func (d driver) readBases(p *Project) (unfetched, err error) {
 		return d.noteBases(p, d.task, onGitHub, parentOnGitHub, "crew drive")
 	}
 	// A call may have moved the branch onto its parent's newest commit. The fetch
-	// drops the parent's branch when origin has deleted it, so note that first.
+	// drops the parent's branch when origin has deleted it, so note base_sha first.
 	if err := note(nil, nil); err != nil {
 		return nil, err
 	}
@@ -180,8 +185,8 @@ func (d driver) rebaseHere(off offBase) (stop rebaseStop, err error) {
 	if err != nil {
 		return rebaseStop{}, fail("can't rebase %s: can't record it: %v", t.ID(), err)
 	}
-	pushLater := func(string) error { return nil } // putOnBase pushes, once the branch here has moved
-	rebased, stop, err := r.run(t, wt, tip, pushLater)
+	noPush := func(string) error { return nil } // putOnBase pushes, once the branch here has moved
+	rebased, stop, err := r.run(t, wt, tip, noPush)
 	if _, left := errors.AsType[leftOffBranch](err); left {
 		return rebaseStop{}, err
 	}
@@ -218,19 +223,19 @@ func (d driver) moveOnto(rs *Restack, rebased string) error {
 }
 
 // conflicted moves the task from step to have its branch moved by a call, which
-// why tells what it faces. Call it with the ledger lock held.
+// why tells what it faces. It lets go of the ledger lock.
 func (d driver) conflicted(step worker.BaseChecked, why string) error {
 	return d.ownMove(step, stepMove{"Conflicted", worker.Conflicted(step)}, why)
 }
 
 // askBase asks the lead what the task's base should be, now that parent, which
 // it's stacked on, was abandoned, and moves the task from step to wait on the
-// answer.
+// answer. It lets go of the ledger lock.
 func (d driver) askBase(step worker.BaseChecked, parent string) error {
 	q := Question{Kind: QuestionBase, Asker: "crew", For: "lead", Text: fmt.Sprintf(
 		"%s, the task this branch is stacked on, was abandoned, so the branch has nowhere to move. What should its base be? Set it with `crew set %s base <branch>` before you answer.", parent, d.task.ID())}
-	waits := func(question string) stepMove { return stepMove{"AskedBase", worker.AskedBase(step, question)} }
-	if err := d.leave(step, nil, &q, waits); err != nil {
+	askedBase := func(question string) stepMove { return stepMove{"AskedBase", worker.AskedBase(step, question)} }
+	if err := d.leave(step, nil, &q, askedBase); err != nil {
 		return fail("%s goes no further: crew couldn't record its question about the task's base: %v", d.task.ID(), err)
 	}
 	return nil

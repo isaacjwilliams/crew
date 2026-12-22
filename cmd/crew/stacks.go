@@ -380,18 +380,24 @@ func (idx Branches) restackedOnto(t Task, repo string) string {
 	if stacked && parent.Status() != Merged {
 		return ""
 	}
-	in := func(commit, tip string) bool { return gitOK(repo, "merge-base", "--is-ancestor", commit, tip) }
-	left := baseSHA == "" || !in(baseSHA, branch) // base_sha, if there is one, no longer says where the branch starts
-	shared, err := git(repo, "merge-base", "refs/remotes/origin/"+idx.effectiveBase(t), branch)
-	switch {
-	case err != nil:
+	start, err := git(repo, "merge-base", "refs/remotes/origin/"+idx.effectiveBase(t), branch)
+	if err != nil {
 		return ""
-	case !stacked && left:
-		return shared
-	// The branch belongs on its parent's merge, which base_sha's history doesn't
-	// hold. A merge commit holds base_sha, so a branch on one may too.
-	case stacked && baseSHA != "" && !in(shared, baseSHA) && (left || in(baseSHA, shared)):
-		return shared
+	}
+	isAncestor := func(commit, of string) bool { return gitOK(repo, "merge-base", "--is-ancestor", commit, of) }
+	leftBaseSHA := baseSHA == "" || !isAncestor(baseSHA, branch)
+	if !stacked {
+		if leftBaseSHA {
+			return start
+		}
+		return ""
+	}
+	// The parent merged. The branch is on the merge when it starts on a commit the
+	// parent's branch never had, and holds none of the parent's commits but those
+	// the base holds too: a squash merge brings none there, a merge commit all.
+	startsPastParent := baseSHA != "" && !isAncestor(start, baseSHA)
+	if startsPastParent && (leftBaseSHA || isAncestor(baseSHA, start)) {
+		return start
 	}
 	return ""
 }

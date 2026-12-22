@@ -75,7 +75,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return true, nil
 	}
 	if s, checks := p.step.(worker.BaseChecked); checks {
-		if moved, err := d.checkBase(p, s); err != nil || moved {
+		if leftStep, err := d.checkBase(p, s); err != nil || leftStep {
 			return false, err
 		}
 	}

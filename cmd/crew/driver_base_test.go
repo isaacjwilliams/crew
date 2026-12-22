@@ -438,7 +438,7 @@ func TestAStepStartsOnceItsRebaseIsSettled(t *testing.T) {
 		},
 		"on what a parent merged into": func(t *testing.T, f testCrew) (string, string) {
 			f.pushFromElsewhere(t, "main", "page.go", "package a // main pages its own way\n")
-			return parentMoves[1].move(t, f)
+			return parentMoves[1].move(t, f) // squash-merged into main
 		},
 		"on a merge commit": func(t *testing.T, f testCrew) (string, string) {
 			f.pushFromElsewhere(t, "main", "page.go", "package a // main pages its own way\n")
@@ -560,9 +560,9 @@ func (f testCrew) wantAsked(t *testing.T, task Task) {
 	}
 }
 
-// checkBase makes one base check of the task, as observing starts, with no
+// passBaseCheck makes one base check of the task, as observing starts, with no
 // fetch before it: origin may have moved since the driver began.
-func (f testCrew) checkBase(t *testing.T, task Task) {
+func (f testCrew) passBaseCheck(t *testing.T, task Task) {
 	t.Helper()
 	f.enter(t, task, worker.Observing{})
 	d := driver{Crew: f.Crew, task: task}
@@ -570,8 +570,8 @@ func (f testCrew) checkBase(t *testing.T, task Task) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := d.checkBase(place, place.step.(worker.BaseChecked)); moved || err != nil {
-		t.Fatalf("the base check moved the task (%v), and says %v; want neither", moved, err)
+	if leftStep, err := d.checkBase(place, place.step.(worker.BaseChecked)); leftStep || err != nil {
+		t.Fatalf("the base check moved the task (%v), and says %v; want neither", leftStep, err)
 	}
 }
 
@@ -587,8 +587,8 @@ func TestBaseCheckRebasesCommitsFromBothSides(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
 			unsettle(t, f)
-			onto, base := parentMoves[1].move(t, f)
-			f.checkBase(t, task)
+			onto, base := parentMoves[1].move(t, f) // squash-merged into main
+			f.passBaseCheck(t, task)
 			if files := (gitRepo{t, f.worktree()}).git("diff", "--name-only", onto, testBranch); files != "more.go\npage.go\nsort.go" {
 				t.Errorf("over %s the branch changes\n%s\nwant more.go, page.go and sort.go", onto, files)
 			}
@@ -605,7 +605,7 @@ func TestBaseCheckNeverPushesOverSomeoneElsesCommits(t *testing.T) {
 	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n")
 	gitRepo{t, f.worktree()}.commit("ours", "ours.go", "package a // ours\n")
 	theirs := f.originsBranch(t)
-	onto, base := parentMoves[1].move(t, f)
+	onto, base := parentMoves[1].move(t, f) // squash-merged into main
 	f.wantStarts(t, task, worker.Observing{})
 	if files := (gitRepo{t, f.worktree()}).git("diff", "--name-only", onto, testBranch); files != "ours.go\npage.go\nsort.go" || task.Base() != base {
 		t.Errorf("on %s, over %s the branch changes\n%s\nwant ours.go, page.go and sort.go, on %s", task.Base(), onto, files, base)
@@ -623,11 +623,11 @@ func TestBaseCheckNeverPushesOverSomeoneElsesCommits(t *testing.T) {
 func TestBaseCheckFollowsAParentThatMergedSinceTheLastFetch(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
 	wt, old := gitRepo{t, f.worktree()}, task.Get("base_sha")
-	parentTip, _ := parentMoves[2].move(t, f)
+	parentTip, _ := parentMoves[2].move(t, f) // rebased
 	wt.git("fetch", "-q", "origin")
 	wt.git("rebase", "-q", "--onto", parentTip, old)
-	onto, base := parentMoves[1].move(t, f)
-	f.checkBase(t, task)
+	onto, base := parentMoves[1].move(t, f) // squash-merged into main
+	f.passBaseCheck(t, task)
 	f.wantOn(t, task, onto, base, parentTip+" "+old, 1)
 }
 
@@ -642,7 +642,7 @@ func TestBaseCheckLeavesAMergeItCantFetch(t *testing.T) {
 				f, task := baseCheckedTask(t, true)
 				old, wt := task.Get("base_sha"), gitRepo{t, f.worktree()}
 				cutOff(wt)
-				onto, base := parentMoves[1].move(t, f)
+				onto, base := parentMoves[1].move(t, f) // squash-merged into main
 				if recorded {
 					f.fakes.gh.Down = true
 				} else {
