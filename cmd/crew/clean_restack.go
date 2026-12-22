@@ -266,6 +266,20 @@ func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err 
 	return true, nil
 }
 
+// onOrigin is origin's tip of the branch, as last fetched, and whether it holds
+// the commit rs moved onto: whether the push of rs went through.
+func (rs *Restack) onOrigin(repo string) (tip string, pushed bool) {
+	tip, _ = git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+rs.Branch)
+	return tip, tip != "" && gitOK(repo, "merge-base", "--is-ancestor", rs.Onto, tip)
+}
+
+// reattach checks the branch out again, at tip, where it is, when crew was
+// stopped while the worktree wt was off it, on a detached HEAD.
+func (rs *Restack) reattach(wt, tip string) bool {
+	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
+	return on != "" || switchTo(wt, "refs/heads/"+rs.Branch, tip, rs.Branch)
+}
+
 // recordBase records in t's file, whose lines are ls, that its branch is on
 // rs's new base (restackKeys), and logs line.
 func (rs *Restack) recordBase(t Task, ls []string, line string) error {
@@ -322,13 +336,9 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 	// Neither the worktree's HEAD nor the branch here says whether the push
 	// went through: a worktree made again starts from the branch here, which
 	// may be older than origin's.
-	tip, _ := git(p.Repo(), "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+rs.Branch)
-	pushed := tip != "" && gitOK(p.Repo(), "merge-base", "--is-ancestor", rs.Onto, tip)
-	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
-	if detached := on == ""; !pushed && detached {
-		if !switchTo(wt, "refs/heads/"+rs.Branch, rs.From, rs.Branch) {
-			return fail("crew was stopped in %s's restack before its push went through, and couldn't check %s out again: run git switch %s in %s", t.ID(), rs.Branch, rs.Branch, wt)
-		}
+	tip, pushed := rs.onOrigin(p.Repo())
+	if !pushed && !rs.reattach(wt, rs.From) {
+		return fail("crew was stopped in %s's restack before its push went through, and couldn't check %s out again: run git switch %s in %s", t.ID(), rs.Branch, rs.Branch, wt)
 	}
 	if err := c.lock(); err != nil {
 		return err

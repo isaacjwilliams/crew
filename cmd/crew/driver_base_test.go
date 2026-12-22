@@ -623,13 +623,9 @@ func TestBaseCheckFinishesARebaseItWasStoppedIn(t *testing.T) {
 // rebase.
 func TestBaseCheckMakesARebaseItWasStoppedInTheMiddleOf(t *testing.T) {
 	f, task := atABaseCheck(t, worker.Observing{}, true)
-	old, wt := task.Get("base_sha"), gitRepo{t, f.worktree()}
+	wt := gitRepo{t, f.worktree()}
 	onto, base := parentMoves[0].move(t, f)
-	wt.git("fetch", "-q", "origin")
-	add(t, task, Record{Payload: &Restack{Reason: parentTask + " moved", Branch: testBranch, From: wt.git("rev-parse", "HEAD"),
-		Base: base, Cut: old, Onto: onto, NewBase: base}})
-	wt.git("switch", "-q", "--detach")
-	gitOK(wt.repo, "rebase", "--onto", onto, old, "--exec", "false") // stops after the first commit
+	f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
 	f.wantGoesOn(t, task)
 	if on := wt.git("symbolic-ref", "HEAD"); on != "refs/heads/"+testBranch || task.Get("base_sha") != onto {
 		t.Errorf("the worktree is on %s, and base_sha is %s; want the task's branch, and %s", on, task.Get("base_sha"), onto)
@@ -638,6 +634,27 @@ func TestBaseCheckMakesARebaseItWasStoppedInTheMiddleOf(t *testing.T) {
 		t.Errorf("crew began %d rebases, want the one stopped and one more", n)
 	}
 	f.wantOnOrigin(t, base)
+}
+
+// crew restack records no base until origin has its rebase. Stopped just after
+// the push, it left the rebase on origin alone: the next base check takes it
+// from there, and makes no other.
+func TestBaseCheckTakesARebaseOnlyOriginHas(t *testing.T) {
+	for _, m := range parentMoves[:2] {
+		t.Run(m.name, func(t *testing.T) {
+			f, task := atABaseCheck(t, worker.Observing{}, true)
+			old := task.Get("base_sha")
+			onto, base := m.move(t, f)
+			f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+			pushed := f.originsBranch(t)
+			f.wantGoesOn(t, task)
+			f.wantRebased(t, task, onto, base, old)
+			f.wantOnOrigin(t, base)
+			if at := f.originsBranch(t); at != pushed {
+				t.Errorf("origin's branch moved to %s, want it left at %s", at, pushed)
+			}
+		})
+	}
 }
 
 // Stopped before the commit of a move that stops its step, the next base check

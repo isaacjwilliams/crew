@@ -34,9 +34,6 @@ func (d driver) checkBase(step worker.BaseChecked) (moved bool, err error) {
 		return false, err
 	}
 	defer held.Close()
-	if err := d.settleRebase(); err != nil {
-		return false, err
-	}
 	onGitHub, parentOnGitHub, err := d.readTaskPRs(p, d.task)
 	d.noteWait("the base check goes by the PRs as crew last read them", err)
 	unfetched := d.fetch()
@@ -45,6 +42,9 @@ func (d driver) checkBase(step worker.BaseChecked) (moved bool, err error) {
 		// A parent GitHub says has merged is left for the next check: its merge
 		// may not be in origin's base as last fetched, for a rebase to go onto.
 		parentOnGitHub = nil
+	}
+	if err := d.settleRebase(); err != nil {
+		return false, err
 	}
 	behind := d.catchUp()
 	d.noteWait("the branch hasn't caught up with origin's", behind)
@@ -89,9 +89,11 @@ func (d driver) checkBase(step worker.BaseChecked) (moved bool, err error) {
 	return false, nil
 }
 
-// settleRebase ends a rebase an earlier base check was stopped in: it puts the
-// worktree back on the branch, wherever the branch got to. The check then
-// finds from git whether the rebase is still due.
+// settleRebase ends a rebase crew was stopped in, by an earlier base check or
+// crew restack. crew restack may have pushed the rebase before it moved the
+// branch here: then the branch moves to origin's. Otherwise it stays where it
+// got to. Either way the worktree is on it again, and the check finds from git
+// whether a rebase is still due.
 func (d driver) settleRebase() error {
 	records, err := d.task.Records()
 	if err != nil {
@@ -101,16 +103,24 @@ func (d driver) settleRebase() error {
 	if !open {
 		return nil
 	}
-	wt, branch := d.task.Worktree(), stopped.Restack().Branch
+	rs, wt := stopped.Restack(), d.task.Worktree()
 	gitOK(wt, "rebase", "--abort")
-	if on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); on == "" {
-		tip, _ := git(wt, "rev-parse", "refs/heads/"+branch)
-		if !switchTo(wt, "refs/heads/"+branch, tip, branch) {
-			return fail("crew was stopped in %s's rebase, and couldn't check %s out again: run git switch %s in %s", d.task.ID(), branch, branch, wt)
-		}
+	here, there, err := d.tips()
+	if err != nil {
+		return err
+	}
+	_, pushed := rs.onOrigin(wt)
+	var settled bool
+	if pushed && here == rs.From {
+		settled = switchTo(wt, "refs/heads/"+rs.Branch, there, "-C", rs.Branch, there)
+	} else {
+		settled = rs.reattach(wt, here)
+	}
+	if !settled {
+		return fail("crew was stopped in %s's rebase, and couldn't check %s out again: read git status in %s", d.task.ID(), rs.Branch, wt)
 	}
 	return d.write("rebase settled", func(add func(Payload) Record) error {
-		add(&RestackEnded{Restack: stopped.ID})
+		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed})
 		return nil
 	})
 }
