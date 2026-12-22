@@ -223,9 +223,10 @@ func (o *FindingOutcome) fitting() []Outcome {
 	return []Outcome{OutcomeFixed, OutcomeLeftForUser}
 }
 
-// checkAmong says which label the author kept that its finding doesn't carry,
-// or that it dropped the repeat label of a finding still open from an earlier
-// review.
+// checkAmong says which label the author kept that its finding doesn't carry.
+// Of a finding still open from an earlier review, it says that the review named
+// isn't earlier than the finding's own, or that the author dropped its repeat
+// label.
 func (o *FindingOutcome) checkAmong(byID map[string]Record) error {
 	f := byID[o.Finding].Finding() // readRecords has checked that it's there
 	for _, label := range []struct {
@@ -238,6 +239,12 @@ func (o *FindingOutcome) checkAmong(byID map[string]Record) error {
 	} {
 		if label.kept && !label.carried {
 			return fmt.Errorf("it keeps the label %s, which its finding, %s, doesn't carry", label.name, o.Finding)
+		}
+	}
+	if o.StillOpenFrom > 0 {
+		// readRecords has checked that each finding names a review.
+		if n := byID[f.Review].AutomatedReview().Number; o.StillOpenFrom >= n {
+			return fmt.Errorf("it's still open from review %d, but its finding, %s, is in review %d, and only one from an earlier review is still open", o.StillOpenFrom, o.Finding, n)
 		}
 	}
 	if o.Verdict != "" && o.StillOpenFrom > 0 && f.Repeats != "" && !o.Repeat {

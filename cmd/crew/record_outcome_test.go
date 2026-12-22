@@ -175,9 +175,39 @@ func TestOutcomeKeepsOnlyItsFindingsLabels(t *testing.T) {
 	}
 }
 
+// An outcome can only be still open from a review before its finding's own,
+// whether it's told in fields or in words.
+func TestStillOpenOutcomeNamesAnEarlierReview(t *testing.T) {
+	byID := map[string]Record{
+		"r2": {ID: "r2", Payload: &AutomatedReview{Number: 2}},
+		"f1": {ID: "f1", Payload: &Finding{Review: "r2", Severity: SeverityMustFix}},
+	}
+	for from, want := range map[int]string{
+		1: "",
+		2: "it's still open from review 2, but its finding, f1, is in review 2, and only one from an earlier review is still open",
+		9: "it's still open from review 9, but its finding, f1, is in review 2, and only one from an earlier review is still open",
+	} {
+		stillOpen := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Handling: worker.Handling{StillOpenFrom: from}}
+		returned := stillOpen
+		returned.Verdict, returned.Severity = VerdictAgree, SeverityMustFix
+		for _, o := range []FindingOutcome{stillOpen, returned} {
+			got := ""
+			if err := o.checkAmong(byID); err != nil {
+				got = err.Error()
+			}
+			if got != want {
+				t.Errorf("still open from review %d, verdict %q: %q, want %q", from, o.Verdict, got, want)
+			}
+		}
+	}
+}
+
 // A finding that's still open from an earlier review is a repeat of one there.
 func TestStillOpenOutcomeKeepsTheRepeatLabel(t *testing.T) {
-	byID := map[string]Record{"f1": {ID: "f1", Payload: &Finding{Severity: SeverityMustFix, Repeats: "f0"}}}
+	byID := map[string]Record{
+		"r2": {ID: "r2", Payload: &AutomatedReview{Number: 2}},
+		"f1": {ID: "f1", Payload: &Finding{Review: "r2", Severity: SeverityMustFix, Repeats: "f0"}},
+	}
 	o := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Handling: worker.Handling{StillOpenFrom: 1}, Verdict: VerdictAgree, Severity: SeverityMustFix}
 	want := "it's still open from an earlier review, but doesn't keep the label repeat, which its finding, f1, carries"
 	if err := o.checkAmong(byID); err == nil || err.Error() != want {
