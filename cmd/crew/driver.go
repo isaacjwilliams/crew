@@ -70,7 +70,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if next != nil {
 		return false, d.ownMove(p.step, *next)
 	}
-	if _, rests := p.step.(worker.Resting); rests {
+	if _, ok := p.step.(worker.Resting); ok {
 		d.printf("%s is at %s, where crew has nothing to run\n", d.task.ID(), p.step.Name())
 		return true, nil
 	}

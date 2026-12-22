@@ -175,7 +175,7 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.
 		case <-time.After(readEvery):
 		}
 		err = said.read(a, spec, diagnostics)
-		if said.returned() || err != nil {
+		if said.turnsOver() || err != nil {
 			call.CloseInput()
 		}
 	}
@@ -189,9 +189,9 @@ type callOutput struct {
 	background bool          // background work runs, which may start another turn
 }
 
-// returned is whether a turn has ended, and no background work runs that may
+// turnsOver is whether a turn has ended, and no background work runs that may
 // start another.
-func (o callOutput) returned() bool { return o.last != nil && !o.background }
+func (o callOutput) turnsOver() bool { return o.last != nil && !o.background }
 
 // read reads what the call spec started has written since the last read. Each
 // Diagnostic's line goes to diagnostics, unless that's nil.

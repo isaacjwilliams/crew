@@ -43,7 +43,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if err != nil {
 		return fail("%s stays at %s: %v", d.task.ID(), step.Name(), err)
 	}
-	if err := os.MkdirAll(d.runs(), 0o755); err != nil {
+	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
 		return err
 	}
 	var call Record
@@ -72,10 +72,12 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	return d.finish(p, call, ended, got)
 }
 
-// runs is where the output of the task's calls goes.
-func (d driver) runs() string { return d.path("runs", d.task.Project(), d.task.ID()) }
+// runsDir holds the output of the task's calls, and its drive.log.
+func (d driver) runsDir() string { return d.path("runs", d.task.Project(), d.task.ID()) }
 
-// spec is what the call on record runs as, but for its prompt and its schema.
+// spec is what the call on record runs as, but for its prompt and its schema. It
+// comes from the record alone, so a driver that didn't start the call can find
+// its output and its processes too.
 func (d driver) spec(call Record) agent.Spec {
 	called := call.Called()
 	return agent.Spec{
@@ -85,13 +87,14 @@ func (d driver) spec(call Record) agent.Spec {
 		Model:   called.Model,
 		Effort:  called.Effort,
 		Dirs:    []string{d.Home},
-		Output:  filepath.Join(d.runs(), call.ID+".jsonl"),
+		Output:  filepath.Join(d.runsDir(), call.ID+".jsonl"),
 		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: d.task.Worktree()},
 	}
 }
 
 // finish checks what a call that has ended did, and makes the move its return
-// leads to, or records that it makes none.
+// leads to, or records that it makes none. Unless the call returned, refused or
+// not, everything it started must have ended by now (endAll).
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
 	ended = d.check(ended, got)
@@ -106,8 +109,8 @@ func (d driver) noEnd(step worker.Step, call Record, why error) error {
 	return fail("%s stays at %s, with no end on record for its call %s, since %v", d.task.ID(), step.Name(), call.ID, why)
 }
 
-// endAll ends everything a call started, and fails when something still runs or
-// it can't tell.
+// endAll ends everything a call started (endCallGroup), and fails when something
+// still runs or it can't tell.
 func endAll(g proc.Group) error {
 	left, err := endCallGroup(g, stopGrace)
 	if err == nil && len(left) > 0 {
