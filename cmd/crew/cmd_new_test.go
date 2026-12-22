@@ -721,6 +721,7 @@ func TestOffBase(t *testing.T) {
 		{"unstacked, off its base with its PR elsewhere", "main", r.parent, "agent/parent", Abandoned, PROpen, offBase{astray: true, retarget: "PR targets agent/parent, not main"}},
 		{"on its parent", "agent/parent", r.parent, "agent/parent", PROpen, PROpen, offBase{}},
 		{"moved off an abandoned parent onto that one's own", "agent/grand", r.parent, "agent/grand", Abandoned, PROpen, offBase{astray: true}},
+		{"moved off a live parent onto that one's own, with its PR still there", "agent/grand", r.parent, "agent/parent", PROpen, PROpen, offBase{astray: true, retarget: "PR targets agent/parent, not agent/grand"}},
 		{"on an abandoned parent", "agent/parent", r.parent, "agent/parent", Abandoned, PROpen, offBase{abandoned: "002-parent"}},
 		{"on a parent that merged into an abandoned one", "agent/parent", r.parent, "agent/parent", Merged, Abandoned, offBase{abandoned: "001-grand"}},
 	} {

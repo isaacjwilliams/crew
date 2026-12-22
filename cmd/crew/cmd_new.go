@@ -804,8 +804,9 @@ func (c *Crew) offBase(p *Project, t Task) (offBase, error) {
 	}
 	var err error
 	off.rebase, err = idx.rebaseFor(t, parent, repo)
-	// Moved off an abandoned parent onto that parent's own, the branch holds its
-	// new parent's latest commit already, beside the abandoned one's.
+	// The branch can hold its parent's latest commit and commits the parent lacks:
+	// an old parent's, once the task moved to that one's own base, or commits the
+	// parent's branch has since dropped.
 	off.astray = err == nil && off.rebase.reason == "" && idx.restackTarget(t, repo) != "" && !startsOnBase(t, repo)
 	return off, err
 }
