@@ -44,19 +44,19 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 		if err != nil {
 			return err
 		}
-		switch s := step.(type) {
-		case worker.Resting:
-			c.printf("%s is at %s, where crew has nothing to run\n", t.ID(), step.Name())
-			return nil
-		case worker.CheckingSize:
-			next, err := d.checkSize(s)
-			if err != nil {
-				return err
-			}
-			if err := d.ownMove(s, next); err != nil {
+		next, err := d.crewsMove(step)
+		if err != nil {
+			return err
+		}
+		if next != nil {
+			if err := d.ownMove(step, *next); err != nil {
 				return err
 			}
 			continue
+		}
+		if _, rests := step.(worker.Resting); rests {
+			c.printf("%s is at %s, where crew has nothing to run\n", t.ID(), step.Name())
+			return nil
 		}
 		caller, calls := step.(worker.Caller)
 		read := readingOf(step)
@@ -116,6 +116,19 @@ func (d driver) current() (Record, worker.Step, *CallEnded, error) {
 	}
 	step, err := at.Stepped().Load()
 	return at, step, kept, err
+}
+
+// crewsMove is the move crew makes itself out of step, with no call, or nil
+// when it has none to make.
+func (d driver) crewsMove(step worker.Step) (*stepMove, error) {
+	switch s := step.(type) {
+	case worker.CheckingSize:
+		next, err := d.checkSize(s)
+		return &next, err
+	case worker.Blocked:
+		return d.answered(s)
+	}
+	return nil, nil
 }
 
 // ownMove records next, the move crew made itself out of step, which makes no

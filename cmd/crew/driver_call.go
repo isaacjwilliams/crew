@@ -25,6 +25,10 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	if err != nil {
 		return fail("%v", err)
 	}
+	prompt, err := d.callPrompt(records, step)
+	if err != nil {
+		return fail("%s stays at %s: %v", d.task.ID(), step.Name(), err)
+	}
 	called := &Called{
 		Step:        at.ID,
 		Role:        asks.Role,
@@ -53,7 +57,7 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	spec := agent.Spec{
 		Role:    called.Role,
 		Session: called.Session,
-		Prompt:  d.prompt(step),
+		Prompt:  prompt,
 		Schema:  asks.Schema,
 		Resume:  !called.Fresh,
 		Model:   called.Model,
