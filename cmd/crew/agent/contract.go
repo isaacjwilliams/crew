@@ -72,8 +72,8 @@ type Model struct{ Name, UsagePrefix string }
 const UnknownModel = "crew-no-such-model"
 
 // Contract is every Check, in the order crew doctor prints them. Each runs in a
-// directory that holds the commands its prompts run, hold and leave: check, at
-// the end of this file, writes them.
+// directory that holds the commands its prompts run: check, at the end of this
+// file, writes them.
 var Contract = []Check{
 	check("A1", "a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far", checkResult),
 	check("A2", "a call that can't meet its schema returns no result", checkNoResult),
