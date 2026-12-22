@@ -206,42 +206,42 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 			{"c", callReturned, afterSide},
 		}},
 		"a worker call that dies": {workerStep, []try{tryExitsMidTurn, tryAddressed, tryAsks}, nil, []made{
-			{"a", callCutShort, told(workerStep)},
+			{"a", callDied, told(workerStep)},
 			{"a", callReturned, told(workerStep, cutShortTold)},
 			{"b", callReturned, afterWorker},
 		}},
 		"a side call that dies": {sideStep, []try{tryExitsMidTurn, tryFound, tryAsks}, nil, []made{
-			{"a", callCutShort, told(sideStep)},
+			{"a", callDied, told(sideStep)},
 			{"b", callReturned, told(sideStep, cutShortTold)},
 			{"c", callReturned, afterSide},
 		}},
 		"a worker call refused, then dying after a turn": {workerStep, []try{tryRefusedDirty, tryDies, tryAddressed, tryAsks}, nil, []made{
 			{"a", callRefused, told(workerStep)},
-			{"a", callCutShort, refusalTold(noResultDirty)},
+			{"a", callDied, refusalTold(noResultDirty)},
 			{"a", callReturned, told(workerStep, refusalTold(noResultDirty), cutShortTold)},
 			{"b", callReturned, afterWorker},
 		}},
 		"a side call refused, then dying after a turn": {sideStep, []try{tryRefusedDirty, tryDies, tryFound, tryAsks}, nil, []made{
 			{"a", callRefused, told(sideStep)},
-			{"a", callCutShort, refusalTold(noResultDirty)},
+			{"a", callDied, refusalTold(noResultDirty)},
 			{"b", callReturned, told(sideStep, refusalTold(noResultDirty), cutShortTold)},
 			{"c", callReturned, afterSide},
 		}},
 		"a side call that dies, then failed": {sideStep, []try{tryDies, tryFails, tryFound, tryAsks}, nil, []made{
-			{"a", callCutShort, told(sideStep)},
+			{"a", callDied, told(sideStep)},
 			{"b", callFailed, told(sideStep, cutShortTold)},
 			{"c", callReturned, told(sideStep, cutShortTold)},
 			{"d", callReturned, afterSide},
 		}},
 		"a worker call answered, then dying": {workerStep, []try{tryAsks, tryExitsMidTurn, tryAddressed, tryAsks}, []string{"Drop it."}, []made{
 			{"a", callReturned, told(workerStep)},
-			{"a", callCutShort, answered},
+			{"a", callDied, answered},
 			{"a", callReturned, told(workerStep, answered, cutShortTold)},
 			{"b", callReturned, afterWorker},
 		}},
 		"a side call answered, then dying": {sideStep, []try{tryAsks, tryExitsMidTurn, tryFound, tryAsks}, []string{"Drop it."}, []made{
 			{"a", callReturned, told(sideStep)},
-			{"b", callCutShort, told(sideStep, answered)},
+			{"b", callDied, told(sideStep, answered)},
 			{"c", callReturned, told(sideStep, answered, cutShortTold)},
 			{"d", callReturned, afterSide},
 		}},
@@ -355,15 +355,15 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 			{"e", callReturned, told(sideStep, answerTold(sideAsks, answer))},
 		}},
 		"calls that all die, then a count started afresh": {workerStep, []try{tryDies, tryDies, tryExitsMidTurn, tryDies, tryDies, tryAsks}, allDiedAsks, []made{
-			{"a", callCutShort, told(workerStep)},
-			{"a", callCutShort, told(workerStep, cutShortTold)},
-			{"a", callCutShort, told(workerStep, cutShortTold)},
-			{"a", callCutShort, told(workerStep, answerTold(allDiedAsks, answer))},
-			{"a", callCutShort, told(workerStep, answerTold(allDiedAsks, answer), cutShortTold)},
+			{"a", callDied, told(workerStep)},
+			{"a", callDied, told(workerStep, cutShortTold)},
+			{"a", callDied, told(workerStep, cutShortTold)},
+			{"a", callDied, told(workerStep, answerTold(allDiedAsks, answer))},
+			{"a", callDied, told(workerStep, answerTold(allDiedAsks, answer), cutShortTold)},
 			{"a", callReturned, told(workerStep, answerTold(allDiedAsks, answer), cutShortTold)},
 		}},
 		"a call that dies, one refused and one failed": {sideStep, []try{tryExitsMidTurn, tryRefused, tryFails, tryAsks}, allKindsAsks, []made{
-			{"a", callCutShort, told(sideStep)},
+			{"a", callDied, told(sideStep)},
 			{"b", callRefused, told(sideStep, cutShortTold)},
 			{"b", callFailed, refusalTold(noResult)},
 			{"c", callReturned, told(sideStep, answerTold(allKindsAsks, answer))},
@@ -395,16 +395,16 @@ func TestDriverCountsNoCallCutShortOnPurpose(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, step)
 	entered := recordsAfter(t, task, 0)[0].ID
-	for i, died := range []bool{true, false} {
+	for i, outcome := range []CallOutcome{callDied, callCutShort} {
 		call := add(t, task, Record{Payload: &Called{Step: entered, Role: agent.Observer, Session: fmt.Sprint("recorded-", i), Fresh: true, Host: f.Host}})
-		add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callCutShort, Why: exitedMidTurn, Died: died}})
+		add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: outcome, Why: exitedMidTurn}})
 	}
 	limitAsks := tries{count: 3, died: exitedMidTurn}.question(step.Name())
 	wantMade(t, f.driveTries(t, task, []try{tryExitsMidTurn, tryExitsMidTurn, tryAsks}, answer), []made{
-		{"a", callCutShort, ""},
+		{"a", callDied, ""},
 		{"b", callCutShort, ""},
-		{"c", callCutShort, told(step, cutShortTold)},
-		{"d", callCutShort, told(step, cutShortTold)},
+		{"c", callDied, told(step, cutShortTold)},
+		{"d", callDied, told(step, cutShortTold)},
 		{"e", callReturned, told(step, answerTold(limitAsks, answer))},
 	})
 }
@@ -451,7 +451,7 @@ func TestDriverSaysHowACallItRunsAgainEnded(t *testing.T) {
 		"crew refused its call's return: " + noResult,
 		"its call did nothing: " + agent.ErrCannotResume.Error(),
 		"its call failed: " + overloaded,
-		"its call was cut short: " + exitedMidTurn,
+		"its call died: " + exitedMidTurn,
 	} {
 		if line := testTask + " stays at observing, since " + how + "\n"; !strings.Contains(withoutPaths(string(says)), line) {
 			t.Errorf("the driver printed\n%s\nwithout %q", says, line)

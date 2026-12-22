@@ -120,7 +120,7 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 }
 
 // stay records the end of step's call, which makes no move. When the call was
-// refused, failed, was cut short or couldn't resume its session, stay returns
+// refused, failed, died or couldn't resume its session, stay returns
 // nil, so drive's loop makes the step's next call; otherwise it fails with how
 // the call ended.
 func (d driver) stay(step worker.Caller, ended CallEnded) error {
@@ -134,7 +134,7 @@ func (d driver) stay(step worker.Caller, ended CallEnded) error {
 	}
 	stays := fail("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
 	switch ended.Outcome {
-	case callRefused, callFailed, callCutShort, callCannotResume:
+	case callRefused, callFailed, callDied, callCannotResume:
 		d.printf("%v\n", stays)
 		return nil
 	}
@@ -155,8 +155,8 @@ func howItEnded(ended CallEnded) string {
 		return "its call failed: " + ended.Why
 	case callCannotResume:
 		return "its call did nothing: " + ended.Why
-	case callCutShort:
-		return "its call was cut short: " + ended.Why
+	case callDied:
+		return "its call died: " + ended.Why
 	}
 	return "its call ended " + string(ended.Outcome)
 }

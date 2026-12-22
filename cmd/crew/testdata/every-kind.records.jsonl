@@ -59,5 +59,3 @@
 {"id":"a000003b","at":"2026-11-25T10:57:00Z","by":"crew drive","outcome":{"finding":"a0000012","kind":"left for the user","text":"left for the user","verdict":"uncertain","severity":"uncertain"}}
 {"id":"a000003c","at":"2026-11-25T10:58:00Z","by":"crew outcome","outcome":{"finding":"a0000013","kind":"fixed","in_description":true,"text":"fixed in the PR description"}}
 {"id":"a000003d","at":"2026-11-25T10:59:00Z","by":"crew outcome","outcome":{"finding":"a000002a","kind":"left for the user","still_open_from":2,"text":"left for the user: still open from review 2"}}
-{"id":"a000003e","at":"2026-11-25T11:00:00Z","by":"crew drive","called":{"step":"a000002c","session":"b2d4","fresh":false,"worker":true,"host":"tower"}}
-{"id":"a000003f","at":"2026-11-25T11:01:00Z","by":"crew drive","call_ended":{"call":"a000003e","outcome":"cut_short","why":"it exited before a turn ended","died":true,"turns":0,"usage":{"models":null,"context":0}}}

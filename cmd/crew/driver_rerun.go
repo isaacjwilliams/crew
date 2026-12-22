@@ -24,7 +24,7 @@ type tries struct {
 	refused  string // every reason crew refused the last return it refused
 	failed   string // why the last call to fail did
 	died     string // how the last call to die did
-	cutShort bool   // whether a call was cut short, counted or not, since crew last refused a return
+	cutShort bool   // whether a call died or crew cut one short, since crew last refused a return
 }
 
 // triesAt are the tries of the step entered at the record at.
@@ -45,12 +45,12 @@ func triesAt(records []Record, at Record) tries {
 		case callFailed:
 			tried.count++
 			tried.failed = e.Why
+		case callDied:
+			tried.count++
+			tried.died = e.Why
+			tried.cutShort = true
 		case callCutShort:
 			tried.cutShort = true
-			if e.Died {
-				tried.count++
-				tried.died = e.Why
-			}
 		}
 	}
 	return tried
@@ -155,8 +155,8 @@ func refusalTold(why string) string {
 	return "crew refused this step's last return:\n" + why + "\n\nPut that right, then return again."
 }
 
-// cutShortTold tells a call that one before it was cut short, so what that one
-// did may be there already.
+// cutShortTold tells a call that one before it was cut short, by its death or by
+// crew, so what that one did may be there already.
 const cutShortTold = "A call of this step was cut short. Carry on from the branch and the task file, then return."
 
 // answerTold tells a call what was asked at its step, and the answer to act on.
