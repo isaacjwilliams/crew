@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // doctor refuses what it doesn't know before it checks anything, so a
@@ -71,11 +73,13 @@ func installed(t *testing.T, f testCrew) {
 
 // With the flag, doctor checks its setup, then runs each of Claude Code's
 // checks, in order, with calls on Haiku that end with crew, and prints a line
-// for each. Their calls fail here, so doctor fails, though its setup passed.
+// for each. A17's calls are started by crew run again, as their starter. Their
+// calls fail here, so doctor fails, though its setup passed.
 func TestDoctorWithAgentsRunsEachOfClaudeCodesChecks(t *testing.T) {
 	f := newTestCrew(t, "git")
 	installed(t, f)
 	f.fakes.claude.StreamWontStart = errors.New("no Claude Code here")
+	starters := recordSteps(t)
 	printed := watchTerminal(t)
 	if err := f.checkSetup(); err != nil {
 		t.Fatalf("the setup checks failed:\n%s", printed())
@@ -102,8 +106,11 @@ func TestDoctorWithAgentsRunsEachOfClaudeCodesChecks(t *testing.T) {
 	if exitCode(err) != 1 {
 		t.Errorf("crew doctor --with-agents exited %d (%v), want 1", exitCode(err), err)
 	}
-	if len(f.fakes.claude.Prints) < len(checks) {
-		t.Errorf("the checks started %d calls, want one for each of %d checks", len(f.fakes.claude.Prints), len(checks))
+	if got := starters(); !slices.Equal(got, []string{"doctor --starter A17"}) {
+		t.Errorf("crew ran again as %q, want once as A17's starter", got)
+	}
+	if want := len(checks) - 1; len(f.fakes.claude.Prints) < want {
+		t.Errorf("the checks started %d calls in doctor, want one for each of the %d checks but A17", len(f.fakes.claude.Prints), want)
 	}
 	for i, args := range f.fakes.claude.Prints {
 		// A21's call asks for a model no agent has, which Claude Code refuses
@@ -114,6 +121,44 @@ func TestDoctorWithAgentsRunsEachOfClaudeCodesChecks(t *testing.T) {
 		if l := f.fakes.claude.PrintLimits[i]; l != (limit{endsWithCrew: true}) {
 			t.Errorf("a call ran with the limit %+v, want one that ends it with crew", l)
 		}
+	}
+}
+
+// As A17's starter, crew starts the call its input describes as A17's check
+// does, through crew's runner, with a limit that lets it outlive crew, and says
+// it has.
+func TestDoctorsStarterStartsA17sCallToOutliveIt(t *testing.T) {
+	f := newTestCrew(t, "git")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	spec, err := json.Marshal(agent.Spec{Prompt: "go on", Output: filepath.Join(dir, "call.jsonl"),
+		Group: proc.Group{Name: "crew-test-starter", Dir: dir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin, in, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Write(spec)
+	in.Close()
+	was := os.Stdin
+	os.Stdin = stdin
+	t.Cleanup(func() { os.Stdin = was; stdin.Close() })
+
+	printed := watchTerminal(t)
+	err = cmdDoctor(f.Crew, []string{"--starter", "A17"})
+	if out := printed(); err != nil || out != "started\n" {
+		t.Fatalf("the starter printed %q and returned %v, want it to say it started the call", out, err)
+	}
+	if len(f.fakes.claude.Prints) != 1 {
+		t.Fatalf("the starter started %d calls, want 1", len(f.fakes.claude.Prints))
+	}
+	if args := f.fakes.claude.Prints[0]; !slices.Contains(args, "Bash(./await *)") {
+		t.Errorf("the call ran %q, want it allowed A17's command", args)
+	}
+	if l := f.fakes.claude.PrintLimits[0]; l != (limit{}) {
+		t.Errorf("the call ran with the limit %v, ending with crew: %t; want neither, so it outlives the starter", l, l.endsWithCrew)
 	}
 }
 

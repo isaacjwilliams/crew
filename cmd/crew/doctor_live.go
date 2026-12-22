@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
@@ -34,7 +36,9 @@ type liveCheck struct {
 	run  func(ctx context.Context, dir string) error
 }
 
-// liveChecks are Claude Code's checks, with calls that end with crew.
+// liveChecks are Claude Code's checks, with calls that end with crew. A17's
+// calls are the exception: a process of the check's own starts each, and the
+// call must outlive it (liveAgent).
 func (c *Crew) liveChecks() []liveCheck {
 	// A check ends its own calls when its time is up, so nothing else needs to.
 	// They end with crew too, so a Ctrl-C leaves none running.
@@ -42,10 +46,50 @@ func (c *Crew) liveChecks() []liveCheck {
 	var checks []liveCheck
 	for _, check := range claudecode.Checks() {
 		checks = append(checks, liveCheck{check.Name, func(ctx context.Context, dir string) error {
-			return check.Run(ctx, check.Implementation(runner, dir), dir)
+			impl := check.Implementation(runner, dir)
+			newAgent := impl.New
+			impl.New = func() agent.Agent { return liveAgent{newAgent(), check.Obligation, dir} }
+			return check.Run(ctx, impl, dir)
 		}})
 	}
 	return checks
+}
+
+// liveAgent is the agent the check of obligation runs against in dir. Its
+// process to start a call (agent.Starter) is crew, run again in dir as crew
+// doctor --starter <obligation> (serveStarter).
+type liveAgent struct {
+	agent.Agent
+	obligation, dir string
+}
+
+func (a liveAgent) StarterCommand() (*exec.Cmd, error) {
+	crew, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(crew, "doctor", "--starter", a.obligation)
+	cmd.Dir = a.dir
+	return cmd, nil
+}
+
+// serveStarter is a liveAgent's process to start a call: it starts the call
+// as the check of obligation does in this process's directory, through crew's
+// own runner, with no limit and not ending with crew (startInGroup), so the
+// call outlives this process. A Ctrl-C to doctor ends this process too, which
+// leaves A17's call running until Claude Code's timeout for its command ends it.
+func (c *Crew) serveStarter(obligation string) error {
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	for _, check := range claudecode.Checks() {
+		if check.Obligation == obligation {
+			runner := c.claudeRunner(context.Background(), limit{})
+			return agent.ServeStarter(check.Implementation(runner, dir).New())
+		}
+	}
+	return fail("Claude Code has no check %s", obligation)
 }
 
 // checkAgents runs checks, the live checks of the installed Claude Code, and
