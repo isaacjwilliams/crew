@@ -4,9 +4,10 @@ package main
 // commands write. crew ask opens a worker's question or split proposal, or a
 // lead's on a draft it parks; crew feedback opens a collaborator's PR comment
 // for the user, crew ci-fix red CI past MAX_CI_FIXES, crew nudge a stalled
-// worker for the lead, and the driver a step that has had its tries. crew
-// hand-on leaves a question for the user, and crew answer settles one with its
-// answer; crew settle settles a nudge question once the worker moves on.
+// worker for the lead, and the driver a step that has had its tries, or a task
+// whose parent was abandoned. crew hand-on leaves a question for the user, and
+// crew answer settles one with its answer; crew settle settles a nudge question
+// once the worker moves on.
 //
 // crew decides from these records alone. Each question is also an item under
 // Open questions, for people reading the task file: crew writes it with the
@@ -313,6 +314,8 @@ func (q Question) about() string {
 		return "red CI on " + q.Head
 	case QuestionRetryLimit:
 		return "step out of tries"
+	case QuestionBase:
+		return "unsettled base"
 	}
 	return string(q.Kind)
 }
