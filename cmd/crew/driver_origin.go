@@ -96,20 +96,24 @@ func (d driver) tips() (here, there string, err error) {
 // when origin's holds every commit it has and more.
 func (d driver) catchUp() error {
 	here, there, err := d.tips()
-	if err != nil || there == "" || there == here || !gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", here, there) {
+	if err != nil || there == here || !d.originHolds(here) {
 		return err
 	}
 	return fastForward(d.task.Worktree(), d.task.Branch(), there)
 }
 
-// pushBranch pushes the task's branch when origin's, as last fetched, is at
-// another commit, unless the branch here never held that commit. Call catchUp
-// first: without it, pushBranch says of a branch that's only behind origin's
-// that someone else pushed it.
+// originHolds says whether origin's copy of the task's branch, as last fetched,
+// holds commit. It's false when origin has no such branch.
+func (d driver) originHolds(commit string) bool {
+	return gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", commit, "refs/remotes/origin/"+d.task.Branch())
+}
+
+// pushBranch pushes the task's branch when origin's, as last fetched, lacks
+// commits it has, unless origin's is at a commit the branch here never held.
 func (d driver) pushBranch() error {
 	wt, branch := d.task.Worktree(), d.task.Branch()
 	here, there, err := d.tips()
-	if err != nil || there == here {
+	if err != nil || d.originHolds(here) {
 		return err
 	}
 	if there != "" && !held(wt, branch, there) {
