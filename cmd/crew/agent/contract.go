@@ -8,14 +8,17 @@ package agent
 // Ask and EndsWithGroup.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -49,6 +52,10 @@ type Implementation struct {
 	// checks' forms, in place of any it gave the role before: the agents New
 	// makes from then on start the role's calls with them.
 	Instruct func(role Role, instructions string) error
+	// StarterCommand is the command, not yet started, for a process that
+	// starts a call and may go before the call ends, as crew's own may: it
+	// runs ServeStarter with an agent like New's. A17 needs it.
+	StarterCommand func() (*exec.Cmd, error)
 	// Model is a model the agent has that is neither its default nor its
 	// light one. A20 asks for it, so a call that ran on either of those
 	// instead shows in its usage.
@@ -65,8 +72,8 @@ type Model struct{ Name, UsagePrefix string }
 const UnknownModel = "crew-no-such-model"
 
 // Contract is every Check, in the order crew doctor prints them. Each runs in a
-// directory that holds the commands its prompts run, hold and leave: check, at
-// the end of this file, writes them.
+// directory that holds the commands its prompts run: check, at the end of this
+// file, writes them.
 var Contract = []Check{
 	check("A1", "a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far", checkResult),
 	check("A2", "a call that can't meet its schema returns no result", checkNoResult),
@@ -84,6 +91,7 @@ var Contract = []Check{
 	check("A14", "a call with no schema returns its answer as text, with no result and no error", checkNoSchema),
 	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
 	check("A16", "a call works in its group's directory", checkDirectory),
+	check("A17", "a call runs on after the process that started it has gone", checkOutlivesStarter, "./await"),
 	check("A18", "a role's fingerprint changes when, and only when, the instructions crew gives the role change, and a fresh call of the role starts with them", checkFingerprint),
 	check("A20", "a call runs on the model it asks for", checkModel),
 	check("A21", "a failure the agent reports comes back as a failure, in its words", checkFailure),
@@ -601,6 +609,178 @@ func checkDirectory(ctx context.Context, impl Implementation, dir string) error 
 	return nil
 }
 
+// Contract: agent/A17
+// A process of the check's own starts each call, through impl's
+// StarterCommand, and goes while the call runs its command: the first time of
+// its own accord, the second time ended by a TERM sent to it alone. The
+// command waits for a file the check writes only once that process has gone,
+// so the turn can't have ended before. Each time, the call's input closes as
+// that process goes, so the call ends its turn as A7 has it, and the check
+// reads that turn's end from its output.
+func checkOutlivesStarter(ctx context.Context, impl Implementation, dir string) error {
+	if impl.StarterCommand == nil {
+		return errors.New("the implementation has no StarterCommand, so no process of the check's own can start its call")
+	}
+	for _, way := range []struct {
+		what    string
+		goes    func(*starter) error
+		release string // the file the call's command waits for
+	}{
+		{"exited of its own accord", (*starter).exit, "exited"},
+		{"was ended by TERM", (*starter).term, "termed"},
+	} {
+		if err := outlivesStarter(ctx, impl, dir, way.goes, way.release); err != nil {
+			return fmt.Errorf("once the process that started the call %s: %w", way.what, err)
+		}
+	}
+	return nil
+}
+
+// outlivesStarter has impl's starter process start a call in dir, has the
+// process go as goes says once the call is running its command, then writes
+// release, the file that command waits for, and reads the call's turn to its
+// end.
+func outlivesStarter(ctx context.Context, impl Implementation, dir string, goes func(*starter) error, release string) error {
+	spec := specIn(dir, answerSchema, foreground("./await "+release), answers("finished"))
+	defer spec.Group.End(5 * time.Second)
+	s, err := startFrom(ctx, impl, spec)
+	if err != nil {
+		return err
+	}
+	defer s.end()
+	// s started the call, so r has no call or exit to wait for: it only reads
+	// the call's output.
+	r := &run{reader: impl.New(), spec: spec}
+	if _, err := next[ToolCall](ctx, r, "a tool call"); err != nil {
+		return err
+	}
+	if err := goes(s); err != nil {
+		return err
+	}
+	if err := s.gone(ctx); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, release), nil, 0o666); err != nil {
+		return err
+	}
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return err
+	}
+	if errors.Is(ret.Err, ErrInterrupted) { // its input closed mid-turn, as A7 allows
+		return nil
+	}
+	return wantAnswer(ret, "finished")
+}
+
+// ServeStarter is a starter process's work. It reads a Spec, as JSON, from its
+// stdin, starts that call with a, and says "started" on its stdout. Then it
+// waits for its stdin to close, and returns, leaving the call to run on.
+func ServeStarter(a Agent) error {
+	var spec Spec
+	if err := json.NewDecoder(os.Stdin).Decode(&spec); err != nil {
+		return fmt.Errorf("can't read the call's spec: %w", err)
+	}
+	if _, err := a.Start(spec); err != nil {
+		return err
+	}
+	if _, err := fmt.Println("started"); err != nil {
+		return err
+	}
+	_, err := io.Copy(io.Discard, os.Stdin)
+	return err
+}
+
+// A starter is a process of a check's own that has started a call
+// (ServeStarter).
+type starter struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	exited chan struct{} // closed once the process has exited
+}
+
+// startFrom starts impl's starter process, which starts the call spec
+// describes, and returns once the process says it has.
+func startFrom(ctx context.Context, impl Implementation, spec Spec) (*starter, error) {
+	cmd, err := impl.StarterCommand()
+	if err != nil {
+		return nil, err
+	}
+	in, err := json.Marshal(spec)
+	if err != nil {
+		return nil, err
+	}
+	// The process's stderr is a file, so waiting for it waits for nothing the
+	// call may hold open.
+	stderr, err := os.Create(spec.Output + ".starter")
+	if err != nil {
+		return nil, err
+	}
+	defer stderr.Close()
+	said, stdout, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer said.Close()
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	stdin, err := cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	stdout.Close()
+	if err != nil {
+		return nil, err
+	}
+	s := &starter{cmd: cmd, stdin: stdin, exited: make(chan struct{})}
+	go func() {
+		cmd.Wait()
+		close(s.exited)
+	}()
+	started := make(chan error, 1)
+	go func() {
+		line, err := bufio.NewReader(said).ReadString('\n')
+		if err == nil && line != "started\n" {
+			err = fmt.Errorf("it said %q", line)
+		}
+		started <- err
+	}()
+	stdin.Write(append(in, '\n')) // a process that can't read it says so
+	select {
+	case err = <-started:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if err != nil {
+		s.end()
+		why, _ := os.ReadFile(stderr.Name())
+		return nil, fmt.Errorf("the process that was to start the call didn't say it had: %w, with stderr %q", err, why)
+	}
+	return s, nil
+}
+
+// exit closes the process's stdin, which tells it to exit.
+func (s *starter) exit() error { return s.stdin.Close() }
+
+// term sends the process a TERM, to it alone.
+func (s *starter) term() error { return s.cmd.Process.Signal(syscall.SIGTERM) }
+
+// gone waits for the process to exit, for as long as ctx lets it.
+func (s *starter) gone(ctx context.Context) error {
+	select {
+	case <-s.exited:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waited in vain for the process that started the call to exit: %w", ctx.Err())
+	}
+}
+
+// end ends the process, however the check went, and waits for it to exit.
+func (s *starter) end() {
+	s.stdin.Close()
+	s.cmd.Process.Kill()
+	<-s.exited
+}
+
 // Contract: agent/A18
 //
 // What crew gives a role is the implementation's business, so the check gives
@@ -1097,12 +1277,15 @@ const (
 //     returns at once. A9 checks that ending the group ends it all the same.
 //     It runs perl, since sh has no way to start a session that works on
 //     Linux and a Mac.
+//   - await FILE waits until FILE exists, so a check decides when the call's
+//     command ends.
 //
 // commands are those its prompts run besides hold.
 func check(obligation, name string, run func(ctx context.Context, impl Implementation, dir string) error, commands ...string) Check {
 	return Check{Obligation: obligation, Name: name, Commands: append([]string{"./hold"}, commands...), Run: func(ctx context.Context, impl Implementation, dir string) error {
 		scripts := map[string]string{
-			"hold": `[ -z "$2" ] || echo $$ > "$2"; exec sleep "$1"`,
+			"hold":  `[ -z "$2" ] || echo $$ > "$2"; exec sleep "$1"`,
+			"await": `while [ ! -e "$1" ]; do sleep 0.1; done`,
 			"leave": `exec perl -MPOSIX -e 'exit if fork; POSIX::setsid(); chdir "/" or die; ` +
 				`open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; ` +
 				`open my $f, ">", $ARGV[0] or die; print $f "$$\n"; close $f; exec "sleep", "300"' "$PWD/$1"`,
