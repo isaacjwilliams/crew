@@ -1043,7 +1043,7 @@ func TestDriverWaitsForACallItCantRead(t *testing.T) {
 		t.Error("the driver let go of the task while its call ran")
 	}
 	id := onlyStarted(t, task)
-	want := testTask + " stays at observing, with no end on record for its call " + id + ": crew can't read what it did: a line that isn't JSON (its output is in " +
+	want := testTask + " stays at observing, with no end on record for its call " + id + ", since crew can't read what it did: a line that isn't JSON (its output is in " +
 		f.path("runs", "p", testTask, id+".jsonl") + ")"
 	if err == nil || err.Error() != want {
 		t.Errorf("the driver says %v, want %s", err, want)

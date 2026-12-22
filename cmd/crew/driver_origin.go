@@ -47,9 +47,12 @@ func (d driver) branchIsTheDrivers() bool {
 	if d.task.Kind() == KindSpike {
 		return false
 	}
-	_, step, _, err := d.current()
-	_, ongoing := step.(worker.Ongoing)
-	return err == nil && ongoing
+	p, err := d.current()
+	if err != nil {
+		return false
+	}
+	_, ongoing := p.step.(worker.Ongoing)
+	return ongoing
 }
 
 // branchOnOrigin brings the task's branch here and origin's to the same
@@ -211,7 +214,7 @@ func (d driver) noteWait(what string, why error) {
 	if why == nil {
 		return
 	}
-	log := d.path("runs", d.task.Project(), d.task.ID(), "drive.log")
+	log := filepath.Join(d.runsDir(), "drive.log")
 	f, err := openLog(log)
 	if err == nil {
 		_, err = fmt.Fprintf(f, "%s %s: %s\n", time.Now().Format(logTime), what, strings.TrimRight(why.Error(), "\n"))
