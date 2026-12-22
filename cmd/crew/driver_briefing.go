@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -49,11 +50,12 @@ None recorded.
 // of its commits are new to them.
 func reviewScope(t Task, r reviewRange) (string, error) {
 	commits := func(from string) (string, error) {
-		n, err := git(t.Worktree(), "rev-list", "--count", from+".."+r.Head)
-		if n == "1" {
-			return "1 commit", err
+		out, err := git(t.Worktree(), "rev-list", "--count", from+".."+r.Head)
+		if err != nil {
+			return "", err
 		}
-		return n + " commits", err
+		n, err := strconv.Atoi(out)
+		return plural(n, "commit"), err
 	}
 	change, err := commits(r.Fork)
 	if err != nil {
@@ -119,9 +121,9 @@ func statedIntent(p *Project, t Task, r reviewRange) (string, error) {
 		body = "The PR's body isn't recorded."
 	}
 	parts = append(parts,
-		"### Pull request\n\n"+title+"\n\n"+demoteHeadings(strings.TrimSpace(body)),
-		"### Commits\n\n"+demoteHeadings(messages))
-	return strings.Join(parts, "\n\n"), nil
+		"### Pull request\n\n"+title+"\n\n"+strings.TrimSpace(body),
+		"### Commits\n\n"+messages)
+	return demoteHeadings(strings.Join(parts, "\n\n")), nil
 }
 
 // userRequest is the user's words that t's Goal quotes, as written: each quoted
@@ -164,20 +166,16 @@ func userComments(rounds []ReviewRound) string {
 // wrote the PR's text holds. It's false when there's no such call on record, as
 // for a PR a worker opened itself.
 func prTitle(records []Record) (string, bool) {
-	opening := map[string]bool{} // the OpeningPR steps and their calls, by record ID
+	steps := map[string]bool{}
 	for _, r := range records {
 		if s := r.Stepped(); s != nil && s.Step == (worker.OpeningPR{}).Name() {
-			opening[r.ID] = true
+			steps[r.ID] = true
 		}
 	}
-	for _, r := range records {
-		if c := r.Called(); c != nil && opening[c.Step] {
-			opening[r.ID] = true
-		}
-	}
+	calls := callsOn(records, func(c *Called) bool { return steps[c.Step] })
 	ended, ok := newest(records, func(r Record) bool {
 		e := r.CallEnded()
-		return e != nil && opening[e.Call] && e.Outcome == callReturned
+		return e != nil && calls[e.Call] && e.Outcome == callReturned
 	})
 	if !ok {
 		return "", false

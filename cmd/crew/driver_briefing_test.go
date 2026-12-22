@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -72,13 +71,12 @@ func TestReviewBriefing(t *testing.T) {
 	}
 	task, wt := f.task(t), gitRepo{t, f.worktree()}
 	withText(t, task, briefedTask)
-	at := func(day, hour int) time.Time { return time.Date(2026, 12, day, hour, 0, 0, 0, time.Local) }
-	decide := func(at time.Time, call, text string) {
-		add(t, task, Record{At: at, Payload: &Decided{Text: text, Call: call}})
+	decide := func(at, call, text string) {
+		add(t, task, Record{At: localTime(t, at), Payload: &Decided{Text: text, Call: call}})
 	}
-	decide(at(19, 9), "user", "Cache per user")
-	decide(at(19, 9), "lead", "Use Redis")
-	decide(at(19, 9), "worker", "Split the reader out")
+	decide("2026-12-19 09:00", "user", "Cache per user")
+	decide("2026-12-19 09:00", "lead", "Use Redis")
+	decide("2026-12-19 09:00", "worker", "Split the reader out")
 	returnedCall(t, task, worker.OpeningPR{}, worker.Return[worker.PRText]{Result: &worker.PRText{Title: "Cache search results"}})
 	add(t, task, Record{Payload: &PRBody{Text: "Search is slow.\n\n## Risk\n\nMedium."}})
 	fork := wt.git("rev-parse", "HEAD")
@@ -127,8 +125,8 @@ func TestReviewBriefing(t *testing.T) {
 		"- 2026-12-19 — Cache per user (user)",
 		"----- "+first+"\nAdd a cache\n\n#### Why\n\nIt was slow."))
 
-	add(t, task, Record{At: at(20, 12), Payload: &AutomatedReview{Number: 1, Fork: fork, From: fork, Head: first, Reviewers: []string{reviewerClaude}}})
-	decide(at(20, 15), "user", "Cache per team\nafter all") // on the day of the review
+	add(t, task, Record{At: localTime(t, "2026-12-20 12:00"), Payload: &AutomatedReview{Number: 1, Fork: fork, From: fork, Head: first, Reviewers: []string{reviewerClaude}}})
+	decide("2026-12-20 15:00", "user", "Cache per team\n## Why\nPeople share.") // on the day of the review
 	recordRounds(t, task,
 		testRound{"2026-12-20 16:00", Round{Number: 1, Comments: []UserComment{
 			{Kind: reviewSummary, ID: "5", State: "changes_requested"},
@@ -142,7 +140,7 @@ func TestReviewBriefing(t *testing.T) {
 	check(want(
 		fmt.Sprintf("`%s..HEAD`, 3 commits from the fork point `%s` on `main` to HEAD, `%s`.", fork, fork, third),
 		fmt.Sprintf("`%s..HEAD`, 2 commits since the head of review 1.", first),
-		"- 2026-12-19 — Cache per user (user)\n- 2026-12-20 — Cache per team\n  after all (user)\n\n"+
+		"- 2026-12-19 — Cache per user (user)\n- 2026-12-20 — Cache per team\n  #### Why\n  People share. (user)\n\n"+
 			"### The user's review comments\n\n"+
 			"#### Round 1\n\n> Why?\n> \n> ## Really\n\n> Name it Results.\n\n"+
 			"#### Round 3\n\n> Ship it soon.",

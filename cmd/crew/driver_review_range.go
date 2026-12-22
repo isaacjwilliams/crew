@@ -42,16 +42,18 @@ func nextReviewRange(t Task) (reviewRange, error) {
 	if i < 0 {
 		return whole, nil
 	}
-	// commit is a recorded commit's full SHA: crew migrate recorded some short.
-	// It's "" for one that's gone, or that a review was migrated without, and
-	// git finds "" on no branch.
-	commit := func(sha string) string {
-		id, _ := git(wt, "rev-parse", "--verify", "--quiet", sha+"^{commit}")
-		return id
-	}
-	last := commit(reviews[i].Head)
-	if last == head || commit(reviews[i].Fork) != fork || !gitOK(wt, "merge-base", "--is-ancestor", last, head) {
+	last := reviews[i]
+	// staleReview passes a review recorded without a range; there's no head to
+	// start from in one.
+	if last.Fork == "" || staleReview(t, last, wt) != "" {
 		return whole, nil
 	}
-	return reviewRange{Fork: fork, From: last, Head: head, Since: reviews[i].Number}, nil
+	from, err := git(wt, "rev-parse", last.Head+"^{commit}") // crew migrate recorded some short
+	if err != nil {
+		return reviewRange{}, fail("crew can't read the head of %s's review %d: %v", t.ID(), last.Number, err)
+	}
+	if from == head {
+		return whole, nil
+	}
+	return reviewRange{Fork: fork, From: from, Head: head, Since: last.Number}, nil
 }
