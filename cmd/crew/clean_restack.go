@@ -43,7 +43,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if err != nil {
 		return "", fail("can't restack %s: git rev-parse HEAD failed in %s", t.ID(), wt)
 	}
-	push, err := addRestackRecord(t, &Restack{Reason: r.reason, Branch: r.branch, From: tip, Base: t.Base(), Cut: r.baseSHA, Onto: r.onto, NewBase: r.newBase, Retarget: retargetTo})
+	push, err := addRestackRecord(t, r.record(t, tip, retargetTo))
 	if err != nil {
 		return "", fail("can't restack %s: can't record the restack: %v", t.ID(), err)
 	}
@@ -113,6 +113,12 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	}
 	fmt.Printf("%s restacked onto %s, with no session\n", t.ID(), r.newBase)
 	return "", nil
+}
+
+// record is the record of r, about to be made of t's branch, which is at tip.
+// retargetTo is the branch t's PR moves to after it, if it moves.
+func (r rebase) record(t Task, tip, retargetTo string) *Restack {
+	return &Restack{Reason: r.reason, Branch: r.branch, From: tip, Base: t.Base(), Cut: r.baseSHA, Onto: r.onto, NewBase: r.newBase, Retarget: retargetTo}
 }
 
 // inTheWay is what stops crew from running r itself in the worktree wt, as a
@@ -194,21 +200,34 @@ func (r rebase) run(t Task, wt, tip string) (rebased, faces string, err error) {
 // and returns holding it again, unless it fails because it couldn't take it
 // back. A retarget GitHub refused stays due, for crew tick to try again.
 func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error {
-	status, pr := t.Status(), t.PR()
 	c.commit("restack " + p.Name + "/" + t.ID())
-	c.unlock()
-	refused := p.retargetPR(pr, base)
-	if err := c.lock(); err != nil {
+	refused, err := c.retargetUnlocked(p, t, reason, base)
+	if err != nil {
 		return fail("restacked %s, but couldn't record its PR's retarget: %v. crew tick makes it again", t.ID(), err)
 	}
 	if refused != nil {
 		warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), base, refused)
 		return nil
 	}
-	// A task whose status or PR changed meanwhile gets nothing recorded: the
-	// restack has already said what it did.
-	recordRetarget(t, status, pr, base, reason)
 	return nil
+}
+
+// retargetUnlocked points t's PR at base, and records it. It lets go of the
+// ledger lock while GitHub answers, and returns holding it again, unless err
+// says it couldn't take it back. refused is what gh said when it failed, and
+// then nothing is recorded. Nor is anything for a task whose status or PR
+// changed meanwhile.
+func (c *Crew) retargetUnlocked(p *Project, t Task, reason, base string) (refused, err error) {
+	status, pr := t.Status(), t.PR()
+	c.unlock()
+	refused = p.retargetPR(pr, base)
+	if err := c.lock(); err != nil {
+		return refused, err
+	}
+	if refused == nil {
+		recordRetarget(t, status, pr, base, reason)
+	}
+	return refused, nil
 }
 
 // finishRestack records what the push of a restack made true, once origin has
@@ -242,15 +261,24 @@ func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err 
 		t.Log(line + ", but the task changed meanwhile, so crew recorded no new base")
 		return false, nil
 	}
+	if err := rs.recordBase(t, ls, line); err != nil {
+		return false, cantRecord(err)
+	}
+	return true, nil
+}
+
+// recordBase records in t's file, whose lines are ls, that its branch is on
+// rs's new base (restackKeys), and logs line.
+func (rs *Restack) recordBase(t Task, ls []string, line string) error {
 	for _, kv := range restackKeys(ls, rs) {
 		ls = setKey(ls, kv[0], kv[1])
 	}
 	if err := t.writeLines(ls); err != nil {
-		return false, cantRecord(err)
+		return err
 	}
 	t.Touch()
 	t.Log(line)
-	return true, nil
+	return nil
 }
 
 // taskAsFound says whether the task, whose file's lines are ls, is as the
@@ -317,7 +345,7 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 }
 
 // restackKeys is the keys, and their values, that a clean restack records in
-// the task's file, whose lines are ls, once origin has it, all in one write.
+// the task's file, whose lines are ls, once it's made, all in one write.
 //   - base and base_sha move together: a task with one of them moved and not
 //     the other has no restack due and isn't on its base, so nothing would
 //     finish the restack.

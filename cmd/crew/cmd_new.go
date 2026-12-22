@@ -681,7 +681,8 @@ func (e prBodyEdit) write() error {
 // readTaskPRs reads the PRs refuseOffBase places a task by, before crew takes
 // the lock, so a slow network doesn't hold up other crew commands: the task's
 // own and its parent's, as GitHub has them now (the parent's may have merged
-// since crew sync looked), each nil when there's none to read. Fetch origin
+// since crew sync looked), each nil when there's none to read. When it can't
+// read the parent's, it returns the task's own beside the error. Fetch origin
 // after it, so a merge GitHub reported is in the refs a rebase is planned from.
 func (c *Crew) readTaskPRs(p *Project, t Task) (*gitHubPR, *gitHubPR, error) {
 	var onGitHub, parentOnGitHub *gitHubPR
@@ -695,7 +696,7 @@ func (c *Crew) readTaskPRs(p *Project, t Task) (*gitHubPR, *gitHubPR, error) {
 	if parent, ok := c.branches(p.Name).parentOf(t); ok && parent.Status().InFlight() && parent.PR() != "" {
 		read, err := p.readPR(parent.PR(), ghLimit)
 		if err != nil {
-			return nil, nil, fail("couldn't read %s's PR: gh pr view %s failed", parent.ID(), parent.PR())
+			return onGitHub, nil, fail("couldn't read %s's PR: gh pr view %s failed", parent.ID(), parent.PR())
 		}
 		parentOnGitHub = &read
 	}
