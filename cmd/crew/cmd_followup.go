@@ -527,7 +527,7 @@ func cmdRestack(c *Crew, args []string) error {
 // retarget is still due and crew tick tries again.
 //
 // crew restack holds the task's worktree lock, so no other retarget of the PR
-// runs while GitHub answers without the ledger lock (retargetUnlocked).
+// runs while GitHub answers without the ledger lock (retargetAndRecord).
 func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	base := t.Base()
 	if err := c.lock(); err != nil {
@@ -538,7 +538,7 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	if err != nil || !due {
 		return err
 	}
-	recorded, refused, err := c.retargetUnlocked(p, t, reason, base)
+	recorded, refused, err := c.retargetAndRecord(p, t, reason, base)
 	switch {
 	case refused != nil:
 		return fail("couldn't retarget %s's PR to %s: %v", t.ID(), base, refused)
@@ -554,17 +554,17 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	return nil
 }
 
-// retargetUnlocked points t's PR at base, and records it: as pr_base, since
+// retargetAndRecord points t's PR at base, and records it: as pr_base, since
 // that's GitHub's base now, and as retarget_sent. retarget_sent is the task's
 // base, not the PR's: moving the task to yet another branch, even while GitHub
 // answered, is a new retarget. When gh fails, it records nothing, and refused is
 // what gh said. It also records nothing when the task's status or PR changed
-// meanwhile.
+// meanwhile. Which statuses a task may be retargeted in is the caller's to say.
 //
 // Call it with the ledger lock held. It lets go of the lock while GitHub
 // answers, and returns holding it again, unless err says it couldn't take it
 // back.
-func (c *Crew) retargetUnlocked(p *Project, t Task, reason, base string) (recorded bool, refused, err error) {
+func (c *Crew) retargetAndRecord(p *Project, t Task, reason, base string) (recorded bool, refused, err error) {
 	status, pr := t.Status(), t.PR()
 	c.unlock()
 	refused = p.retargetPR(pr, base)

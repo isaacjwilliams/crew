@@ -103,8 +103,9 @@ func (d driver) catchUp() error {
 }
 
 // pushBranch pushes the task's branch when origin's, as last fetched, is at
-// another commit, unless the branch here never held that commit. The branch
-// here has caught up with origin's (catchUp).
+// another commit, unless the branch here never held that commit. Call catchUp
+// first: without it, pushBranch says of a branch that's only behind origin's
+// that someone else pushed it.
 func (d driver) pushBranch() error {
 	wt, branch := d.task.Worktree(), d.task.Branch()
 	here, there, err := d.tips()

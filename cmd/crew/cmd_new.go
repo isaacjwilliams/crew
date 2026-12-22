@@ -682,8 +682,9 @@ func (e prBodyEdit) write() error {
 // the lock, so a slow network doesn't hold up other crew commands: the task's
 // own and its parent's, as GitHub has them now (the parent's may have merged
 // since crew sync looked), each nil when there's none to read. When it can't
-// read the parent's, it returns the task's own beside the error. Fetch origin
-// after it, so a merge GitHub reported is in the refs a rebase is planned from.
+// read the parent's, it returns the task's own beside the error, for a caller
+// that can go on without the parent's. Fetch origin after it, so a merge GitHub
+// reported is in the refs a rebase is planned from.
 func (c *Crew) readTaskPRs(p *Project, t Task) (*gitHubPR, *gitHubPR, error) {
 	var onGitHub, parentOnGitHub *gitHubPR
 	if t.PR() != "" {
@@ -776,7 +777,9 @@ func (c *Crew) noteBases(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR,
 }
 
 // offBase is how a task's branch or PR is off the task's base. The zero offBase
-// is a task with nothing to move.
+// is a task with nothing to move. At most one of abandoned, rebase and astray is
+// set, and it's settled before the retarget: one may be due beside a rebase, and
+// always is when astray.
 type offBase struct {
 	abandoned string // the parent's ID, when it was abandoned: the branch has nowhere to move
 	rebase    rebase // what moves the branch, when that's what is due

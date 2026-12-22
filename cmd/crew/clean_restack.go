@@ -51,7 +51,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	// any point, the process killed included, leaves the branch where it was, so
 	// the restack is still due.
 	rebased, faces, err := r.run(t, wt, tip)
-	if _, off := errors.AsType[offBranch](err); off {
+	if _, left := errors.AsType[leftOffBranch](err); left {
 		return "", err // the restack stays open, for the next crew restack to put the worktree back
 	}
 	if err != nil || faces != "" {
@@ -123,21 +123,21 @@ func (r rebase) inTheWay(t Task, wt string) (string, error) {
 	return "", nil
 }
 
-// An offBranch is a rebase that failed and left the worktree off its branch,
+// A leftOffBranch is a rebase that failed and left the worktree off its branch,
 // since crew couldn't check the branch out again.
-type offBranch struct{ error }
+type leftOffBranch struct{ error }
 
 // run makes r's rebase of t's branch, which is at tip, in the worktree wt. It
 // runs on a detached HEAD, so the branch stays where it is: run leaves HEAD
 // detached on the result, rebased, for the caller to move the branch to. When
 // git can't make the rebase on its own, or it would change the branch's work,
 // faces is what a session settling it is told. Whenever run gives no rebased, it
-// has checked the branch out again, where it was, unless err is an offBranch.
+// has checked the branch out again, where it was, unless err is a leftOffBranch.
 func (r rebase) run(t Task, wt, tip string) (rebased, faces string, err error) {
 	back := func() bool { return switchTo(wt, "refs/heads/"+r.branch, tip, r.branch) }
 	if !switchTo(wt, "", tip, "--detach") {
 		if !back() {
-			return "", "", offBranch{fail("can't restack %s: git switch --detach failed in %s, and crew couldn't check the branch out again: read git status there", t.ID(), wt)}
+			return "", "", leftOffBranch{fail("can't restack %s: git switch --detach failed in %s, and crew couldn't check the branch out again: read git status there", t.ID(), wt)}
 		}
 		return "", "", fail("can't restack %s: git switch --detach failed in %s", t.ID(), wt)
 	}
@@ -149,7 +149,7 @@ func (r rebase) run(t Task, wt, tip string) (rebased, faces string, err error) {
 		conflicts, _ := git(wt, "diff", "--name-only", "--diff-filter=U")
 		gitOK(wt, "rebase", "--abort")
 		if !back() {
-			return "", "", offBranch{fail("crew's rebase of %s stopped, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)}
+			return "", "", leftOffBranch{fail("crew's rebase of %s stopped, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)}
 		}
 		var stopped string
 		if conflicts != "" {
@@ -162,7 +162,7 @@ func (r rebase) run(t Task, wt, tip string) (rebased, faces string, err error) {
 	rebased, err = git(wt, "rev-parse", "HEAD")
 	if err != nil {
 		if !back() {
-			return "", "", offBranch{fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase, and crew couldn't check the branch out again: read git status there", t.ID(), wt)}
+			return "", "", leftOffBranch{fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase, and crew couldn't check the branch out again: read git status there", t.ID(), wt)}
 		}
 		return "", "", fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase", t.ID(), wt)
 	}
@@ -171,7 +171,7 @@ func (r rebase) run(t Task, wt, tip string) (rebased, faces string, err error) {
 	// by the check the hand-over makes of the evidence.
 	if kept, err := (branchWork{since: r.onto, tip: rebased}).unchangedSince(wt, branchWork{since: r.baseSHA, tip: tip}); err != nil || !kept {
 		if !back() {
-			return "", "", offBranch{fail("crew's rebase of %s changed its work, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)}
+			return "", "", leftOffBranch{fail("crew's rebase of %s changed its work, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)}
 		}
 		if err != nil {
 			return "", "", fail("can't restack %s: %v", t.ID(), err)
@@ -189,7 +189,7 @@ func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error 
 	c.commit("restack " + p.Name + "/" + t.ID())
 	// Whether the retarget was recorded makes no difference here: the restack
 	// has already said what it did.
-	_, refused, err := c.retargetUnlocked(p, t, reason, base)
+	_, refused, err := c.retargetAndRecord(p, t, reason, base)
 	if err != nil {
 		return fail("restacked %s, but couldn't record its PR's retarget: %v. crew tick makes it again", t.ID(), err)
 	}
@@ -324,7 +324,7 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 }
 
 // restackKeys is the keys, and their values, that a clean restack records in
-// the task's file, whose lines are ls, once it's made, all in one write.
+// the task's file, whose lines are ls, once origin has it, all in one write.
 //   - base and base_sha move together: a task with one of them moved and not
 //     the other has no restack due and isn't on its base, so nothing would
 //     finish the restack.
