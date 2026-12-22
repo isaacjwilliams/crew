@@ -675,8 +675,14 @@ check "the skill, rubric and reviewer name a later review's two scopes, and whic
   "grep -q '^- \*\*the change\*\*, .<fork sha>..HEAD.' $SK/SKILL.md && grep -q '^- \*\*the new commits\*\*, .<from sha>..HEAD.' $SK/SKILL.md && grep -q '^- \*\*Reading\*\*: the reviewers read the new commits' $SK/SKILL.md && grep -q '^- \*\*Deriving intent\*\*: from the new commits' $SK/SKILL.md && grep -q '^- \*\*Comparing with stated intent\*\*: whether the new commits serve the stated intent of the change' $SK/SKILL.md && grep -q '^- \*\*The .pre-existing. tag\*\* (steps 5 and 7): against the fork point' $SK/SKILL.md && grep -q '^- \*\*the change\*\*: ' $SK/rubric.md && grep -q '^- \*\*the new commits\*\*: what you review' $SK/rubric.md && grep -q 'is not a divergence' $SK/rubric.md && grep -q 'A defect from an earlier commit of the change is the change.s own' $SK/rubric.md && grep -q 'the change, everything the PR does, and the new commits' $A/reviewer.md"
 check "the briefing keeps exactly its four headings: the earlier reviews are a file of their own" \
   "[[ \$(grep -o '^### .## [^\`]*.\$' $SK/SKILL.md | tr '\n' '|') == '### \`## Scope\`|### \`## How to verify\`|### \`## Hard constraints\`|### \`## Stated intent\`|' ]] && grep -q 'write .earlier-reviews.md. beside the briefing' $SK/SKILL.md && grep -q 'They go in a file of their own, not in the' $SK/SKILL.md"
-check "crew's own briefing has the skill's first line and headings, and the reviewer stops at its last" \
-  "B=$REPO_DIR/cmd/crew/driver_briefing.go; [[ \$(grep '^## ' \$B) == \$(sed -n 's/^### .\(## [^\`]*\).\$/\1/p' $SK/SKILL.md) ]] && grep -q 'return .Code review\$' \$B && grep -q '^.Code review.\. Then exactly these four' $SK/SKILL.md && grep -q 'its sections up to .## Stated intent.\. Stop there' $A/reviewer.md"
+# cmd/crew/driver_briefing.go writes the briefing in a raw string, each heading on a line of its own.
+BRIEFING=$REPO_DIR/cmd/crew/driver_briefing.go
+check "crew's own briefing has the skill's headings, in its order" \
+  "[[ \$(grep '^## ' $BRIEFING) == \$(sed -n 's/^### .\(## [^\`]*\).\$/\1/p' $SK/SKILL.md) ]]"
+check "crew's own briefing starts with the skill's first line" \
+  "grep -q 'return .Code review\$' $BRIEFING && grep -q '^.Code review.\. Then exactly these four' $SK/SKILL.md"
+check "the reviewer stops at the briefing's stated intent" \
+  "grep -q 'its sections up to .## Stated intent.\. Stop there' $A/reviewer.md"
 # The awk reads the first fenced block after "**The earlier reviews.**": its only "- " lines are Range, Finding,
 # Agreed severity, Outcome and a withdrawn finding's Round reply.
 check "the earlier-reviews file quotes only each finding's heading, Finding, agreed severity, outcome and the user's decision, and a withdrawn one's withdrawing reply, from the second review on" \

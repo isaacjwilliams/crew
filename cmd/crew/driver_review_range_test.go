@@ -93,7 +93,7 @@ func TestNextReviewRange(t *testing.T) {
 			b.fork = b.wt.git("rev-parse", "origin/main")
 			b.first = b.wt.commit("first", "a.txt", "first\n")
 			from, since := setUp(t, b)
-			want := reviewRange{Fork: b.wt.git("merge-base", "origin/"+b.task.Base(), "HEAD"), From: from, Head: b.wt.git("rev-parse", "HEAD"), Since: since}
+			want := reviewRange{Fork: b.wt.git("merge-base", "origin/"+b.task.Base(), "HEAD"), From: from, Head: b.wt.git("rev-parse", "HEAD"), SinceReview: since}
 			if got, err := nextReviewRange(b.task); err != nil || got != want {
 				t.Errorf("range %+v, %v; want %+v", got, err, want)
 			}

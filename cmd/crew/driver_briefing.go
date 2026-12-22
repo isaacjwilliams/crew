@@ -12,12 +12,16 @@ import (
 // reviewBriefing is what t's reviewers read before the change, as step 3 of the
 // pr-review skill has it: the commits r names, then, last, the change's stated
 // intent. A reviewer stops at that heading until it has read the code, so no
-// "#" or "##" heading comes after it (tests/guard.sh checks that the headings
-// are the skill's). The intent is in the user's own words and the change's. The
-// rest of the task file is the lead's or the worker's, and stays out, so a
-// reviewer doesn't take on their view of the change. It's all from the ledger
-// and git, so a review never waits on GitHub. It says the working tree is
-// clean, which is for its caller to check.
+// "#" or "##" heading comes after it. The intent is in the user's own words and
+// the change's. The rest of the task file is the lead's or the worker's, and
+// stays out, so a reviewer doesn't take on their view of the change. The PR's
+// body goes in as published, though, and its Evidence list, where it has one,
+// names the acceptance criteria. It's all from the ledger and git, so a review
+// never waits on GitHub. It says the working tree is clean, which is for its
+// caller to check.
+//
+// tests/guard.sh reads the first line and the headings from this source, to
+// check they're the skill's: keep each on a line of its own, unindented.
 func reviewBriefing(p *Project, t Task, r reviewRange) (string, error) {
 	scope, err := reviewScope(t, r)
 	if err != nil {
@@ -62,12 +66,12 @@ func reviewScope(t Task, r reviewRange) (string, error) {
 		return "", err
 	}
 	newCommits := "this review reads the whole change, so they are the change."
-	if r.Since > 0 {
+	if r.SinceReview > 0 {
 		n, err := commits(r.From)
 		if err != nil {
 			return "", err
 		}
-		newCommits = fmt.Sprintf("`%s..HEAD`, %s since the head of review %d.", r.From, n, r.Since)
+		newCommits = fmt.Sprintf("`%s..HEAD`, %s since the head of review %d.", r.From, n, r.SinceReview)
 	}
 	return fmt.Sprintf("- The review root: `%s`\n"+
 		"- The change: `%s..HEAD`, %s from the fork point `%s` on `%s` to HEAD, `%s`.\n"+
@@ -132,6 +136,7 @@ func statedIntent(p *Project, t Task, r reviewRange) (string, error) {
 func userRequest(t Task) string {
 	var quotes strings.Builder
 	quoting := false
+	// Section would drop blank lines and HTML comments from the user's words.
 	for _, l := range sectionLines(t.lines(), "## Goal") {
 		quoted := strings.HasPrefix(l, ">")
 		if quoted {
@@ -193,6 +198,7 @@ var topHeading = regexp.MustCompile(`(?m)^( {0,3})##?([ \t]|$)`)
 // demoteHeadings makes each "#" or "##" heading in text a "####" one, so none
 // starts a section of the briefing. A line in a code block that looks like one
 // changes too: nothing there is run, and no unclosed block can hide a heading.
+// One quoted with ">" stays, since it starts no section.
 func demoteHeadings(text string) string {
 	return topHeading.ReplaceAllString(text, "$1####$2")
 }

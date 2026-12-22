@@ -6,9 +6,9 @@ import "slices"
 // of the change, Fork..Head. Each is a full SHA.
 type reviewRange struct {
 	Fork, From, Head string
-	// Since is the number of the review that read up to From, or 0 when this
-	// one reads the whole change, from its fork point.
-	Since int
+	// SinceReview is the number of the review that read up to From, or 0 when
+	// this one reads the whole change, from its fork point.
+	SinceReview int
 }
 
 // nextReviewRange is the range t's next automated review reads, by the rule in
@@ -43,8 +43,9 @@ func nextReviewRange(t Task) (reviewRange, error) {
 		return whole, nil
 	}
 	last := reviews[i]
-	// staleReview passes a review recorded without a range; there's no head to
-	// start from in one.
+	// staleReview checks that last has the same fork point, and that its head is
+	// still on t's branch, which the worktree has checked out. It passes a review
+	// recorded without a range, which has no head to start from.
 	if last.Fork == "" || staleReview(t, last, wt) != "" {
 		return whole, nil
 	}
@@ -55,5 +56,5 @@ func nextReviewRange(t Task) (reviewRange, error) {
 	if from == head {
 		return whole, nil
 	}
-	return reviewRange{Fork: fork, From: from, Head: head, Since: last.Number}, nil
+	return reviewRange{Fork: fork, From: from, Head: head, SinceReview: last.Number}, nil
 }
