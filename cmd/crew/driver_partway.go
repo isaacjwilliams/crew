@@ -6,6 +6,7 @@ package main
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"time"
@@ -16,8 +17,9 @@ import (
 )
 
 // pickUp ends the call that another driver left open, and records its end:
-//   - when it returned, as if its own driver had waited for it;
-//   - when it didn't, as died with its driver, so the step's next call carries on;
+//   - when it was done, as if its own driver had waited for it;
+//   - when it wasn't, as if it had crashed under its own driver, so the step's
+//     next call carries on. A return it made before that may not be its last;
 //   - when crew has a reason to end it (reasonToEnd), as that says.
 //
 // Nothing goes on record until everything the call started has ended. When
@@ -76,7 +78,11 @@ func (d driver) pickUp(p taskPlace) error {
 		if err != nil {
 			return err
 		}
-		ended, got = read.end(said.last, nil, spec)
+		var crash error
+		if !said.done() {
+			crash = errStillWorking
+		}
+		ended, got = read.end(said.last, crash, spec)
 	}
 	ended.Exited = exited
 	return d.finish(p, call, ended, got)
@@ -98,6 +104,10 @@ func (d driver) reasonToEnd(p taskPlace) (*CallEnded, error) {
 	return nil, nil
 }
 
+// errStillWorking is why the last return of a call that isn't done can't be
+// taken as final: another may come, or would have if the call hadn't died.
+var errStillWorking = errors.New("it was still working when it last wrote")
+
 // settleFor is how long a call that's done must have written nothing before
 // crew takes it to have exited, whatever it left running. In between, background
 // work that has just ended may start another turn.
@@ -118,7 +128,8 @@ var lookEvery = 5 * time.Second
 //
 // An agent that crashed while it worked looks like one that still works. What
 // it left running then holds the task until that ends, or crew has a reason to
-// end it. So drive.log says that the driver waits.
+// end it. So drive.log says that the driver waits. Once nothing of the call
+// runs, a call that isn't done has died.
 func (d driver) awaitLastReturn(spec agent.Spec, said *callOutput) (*CallEnded, error) {
 	for noted := false; ; time.Sleep(lookEvery) {
 		p, err := d.current()
@@ -145,7 +156,7 @@ func (d driver) awaitLastReturn(spec agent.Spec, said *callOutput) (*CallEnded, 
 			return reason, nil
 		}
 		if !said.done() && !noted {
-			d.noteWait("waiting for a call another driver left", errors.New("it was still working when it last wrote"+seeOutput(spec)))
+			d.noteWait("waiting for a call another driver left", fmt.Errorf("%w%s", errStillWorking, seeOutput(spec)))
 			noted = true
 		}
 	}

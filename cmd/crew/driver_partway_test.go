@@ -270,6 +270,58 @@ func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 	}
 }
 
+// A call that died while it still worked runs again, even if it had returned
+// once: that return wasn't its last, so it makes no move. What the call had
+// spent by then is on record.
+func TestDriverRunsACallAgainThatDiedAfterAReturn(t *testing.T) {
+	step := worker.Observing{}
+	done := make(chan struct{})
+	close(done)
+	for name, lost := range map[string]int{ // the events its output lacks
+		"in a later turn":        1, // the turn's end
+		"during background work": 3, // the work's end, and the whole turn after it
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			task := f.taskAt(t, step)
+			a := watched(t, agenttest.ReturnsThenAgain(foundNone, foundOne, done), agenttest.Returns(asks))
+			f.leaveAReturnedCall(t, task, a, false)
+			cutOutput(t, a.started[0].Output, lost)
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{
+				{"a", callDied, told(step)},
+				{"b", callReturned, told(step, cutShortTold)},
+			})
+			wantMoves(t, task, "Asked")
+			died := callEnds(t, task)[0]
+			if !strings.Contains(died.Why, errStillWorking.Error()) || died.Exited {
+				t.Errorf("the call ended %+v, want it to have died while it worked", died)
+			}
+			want := []map[string]agent.Spend{{agent.Light: agenttest.Spent(len(testPrompt(step.Name())), len(foundNone))}}
+			if spent := spentByCall(t, task)[:1]; !sameSpends(spent, want) {
+				t.Errorf("the call that died spent %+v on record, want %+v", spent, want)
+			}
+		})
+	}
+}
+
+// cutOutput takes the last events off a call's output, each a line of its own,
+// as if the call had died before it wrote them.
+func cutOutput(t *testing.T, path string, events int) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := slices.Collect(strings.Lines(string(b)))
+	if err := os.WriteFile(path, []byte(strings.Join(lines[:len(lines)-events], "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A driver may die between a call's record and its start. A worker call's
 // session was never made, so the call that would resume it does nothing, and the
 // one after it starts afresh. Only the call that never started counts as a try.
