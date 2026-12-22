@@ -724,11 +724,34 @@ func fetchOrigin(repo string) error {
 // what the worker does once a retarget is all it had to run, such as "hand over
 // again". Call it with the lock held.
 func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR, by, afterRetarget string) error {
-	idx, repo := c.branches(p.Name), p.Repo()
-	parent, stacked := idx.parentOf(t)
-	// crew sync may not have looked since the worker opened or moved its PR,
-	// since the parent merged, or since an earlier refusal's rebase moved the
-	// branch off base_sha.
+	if err := c.noteBases(p, t, onGitHub, parentOnGitHub, by); err != nil {
+		return err
+	}
+	off, err := c.offBase(p, t)
+	if err != nil {
+		return err
+	}
+	switch {
+	case off.abandoned != "":
+		return fail("%s, the task your branch is stacked on, was abandoned, so your branch has nowhere to move before its first hand-over: ask what its base should be", off.abandoned)
+	case off.rebase.reason != "":
+		afterPush, _ := off.rebase.afterPush(t, off.retarget)
+		return fail("your branch has to move before its first hand-over (%s): %s%s", off.rebase.reason, off.rebase.steps(`follow "Stacked tasks" in your instructions`), afterPush)
+	case off.astray:
+		return fail("your PR has to move before its first hand-over (%s), but your branch doesn't start on %s, so the PR would bring other commits there: ask what to do", off.retarget, t.Base())
+	case off.retarget != "":
+		return fail("your PR has to move before its first hand-over (%s): run `gh pr edit --base %s`, then %s", off.retarget, t.Base(), afterRetarget)
+	}
+	return nil
+}
+
+// noteBases records what onGitHub and parentOnGitHub say, as crew sync would,
+// and where t's branch starts on its parent's now, as the crew command `by`.
+// crew sync may not have looked since the worker opened or moved its PR, since
+// the parent merged, or since a rebase moved the branch off base_sha. Call it
+// with the lock held.
+func (c *Crew) noteBases(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR, by string) error {
+	parent, stacked := c.branches(p.Name).parentOf(t)
 	changed := onGitHub != nil && onGitHub.record(t)
 	if stacked && parentOnGitHub != nil {
 		recorded := parentOnGitHub.record(parent)
@@ -739,7 +762,7 @@ func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHu
 		changed = changed || recorded || merged
 	}
 	if stacked {
-		moved, err := noteBaseSHA(t, parent, repo)
+		moved, err := noteBaseSHA(t, parent, p.Repo())
 		if err != nil {
 			return fail("%s: can't record base_sha: %v", t.ID(), err)
 		}
@@ -748,25 +771,39 @@ func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHu
 	if changed {
 		c.commit("sync " + p.Name + "/" + t.ID())
 	}
+	return nil
+}
+
+// offBase is how a task's branch or PR is off the task's base. The zero offBase
+// is a task with nothing to move.
+type offBase struct {
+	abandoned string // the parent's ID, when it was abandoned: the branch has nowhere to move
+	rebase    rebase // what moves the branch, when that's what is due
+	retarget  string // why the PR has to move (retargetReason)
+	astray    bool   // the PR has to move, but the branch doesn't start on the base either
+}
+
+// offBase says how t's branch or PR is off t's base, from the ledger, and from
+// git as last fetched. A stacked task's branch belongs on its parent's latest
+// commit, or on what the parent merged into, and every task's PR targets its
+// base.
+func (c *Crew) offBase(p *Project, t Task) (offBase, error) {
+	idx, repo := c.branches(p.Name), p.Repo()
+	parent, stacked := idx.parentOf(t)
 	if stacked && parent.Status() == Abandoned {
-		return fail("%s, the task your branch is stacked on, was abandoned, so your branch has nowhere to move before its first hand-over: ask what its base should be", parent.ID())
+		return offBase{abandoned: parent.ID()}, nil
 	}
-	retarget := idx.retargetReason(t, repo)
-	if retarget != "" && idx.onBase(t, repo) {
-		return fail("your PR has to move before its first hand-over (%s): run `gh pr edit --base %s`, then %s", retarget, t.Base(), afterRetarget)
+	off := offBase{retarget: idx.retargetReason(t, repo)}
+	switch {
+	case idx.onBase(t, repo):
+		return off, nil
+	case !stacked:
+		off.astray = off.retarget != ""
+		return off, nil
 	}
-	if !stacked {
-		if retarget != "" {
-			return fail("your PR has to move before its first hand-over (%s), but your branch doesn't start on %s, so the PR would bring other commits there: ask what to do", retarget, t.Base())
-		}
-		return nil
-	}
-	r, err := idx.rebaseFor(t, parent, repo)
-	if err != nil || r.reason == "" {
-		return err
-	}
-	afterPush, _ := r.afterPush(t, retarget)
-	return fail("your branch has to move before its first hand-over (%s): %s%s", r.reason, r.steps(`follow "Stacked tasks" in your instructions`), afterPush)
+	var err error
+	off.rebase, err = idx.rebaseFor(t, parent, repo)
+	return off, err
 }
 
 // staleReview says why r, the task's newest automated review, didn't read its
