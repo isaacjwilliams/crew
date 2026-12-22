@@ -16,7 +16,7 @@ type CallEnded struct {
 	Call    string      `json:"call"` // the called record
 	Outcome CallOutcome `json:"outcome"`
 	// Why is every reason crew refused the return, the agent's error, or how
-	// the call was cut short or failed to start.
+	// the call died, was cut short or failed to start.
 	Why string `json:"why,omitempty"`
 	// Until is when the usage limit that ended the call lifts, if the agent
 	// said. Nothing waits for it yet: the driver started again calls at once.
@@ -38,15 +38,16 @@ type CallOutcome string
 const (
 	callReturned     CallOutcome = "returned"      // with a return crew's checks passed
 	callRefused      CallOutcome = "refused"       // with a return crew's checks refused, for Why
-	callCutShort     CallOutcome = "cut_short"     // before it was done: for a pause, say, or its process died
+	callDied         CallOutcome = "died"          // before it was done, by no choice of crew's: how is in Why
+	callCutShort     CallOutcome = "cut_short"     // before it was done, by crew, for a pause, say: no driver does yet
 	callUsageLimited CallOutcome = "usage_limited" // at a usage limit, which lifts at Until if the agent said when
 	callCannotResume CallOutcome = "cannot_resume" // the agent can't resume the session: the next call starts afresh
 	callFailed       CallOutcome = "failed"        // with any other error from the agent, in Why
 	callStopped      CallOutcome = "stopped"       // the user stopped the task
 )
 
-var callOutcomes = []CallOutcome{callReturned, callRefused, callCutShort, callUsageLimited, callCannotResume,
-	callFailed, callStopped}
+var callOutcomes = []CallOutcome{callReturned, callRefused, callDied, callCutShort, callUsageLimited,
+	callCannotResume, callFailed, callStopped}
 
 func init() { registerPayload("call_ended", &CallEnded{}) }
 
@@ -62,6 +63,8 @@ func (c *CallEnded) check() error {
 		return errors.New("a call_ended record of a refused return needs why")
 	case c.Outcome == callFailed && c.Why == "":
 		return errors.New("a call_ended record of a failed call needs why")
+	case c.Outcome == callDied && c.Why == "":
+		return errors.New("a call_ended record of a call that died needs why")
 	case (c.Outcome == callReturned) != (c.Result != nil):
 		return errors.New("a call_ended record holds a result when its call returned, and only then")
 	case c.Outcome != callUsageLimited && !c.Until.IsZero():

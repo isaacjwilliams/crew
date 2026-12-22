@@ -94,12 +94,12 @@ func readAs[R any](next func(R) stepMove) reading {
 // turn ended) and crash (why its process didn't exit of its own accord, nil if
 // it did), and what crew takes from its return: a return it refuses still gives
 // the commits it names, for check. The first that holds:
-//   - no turn ended: the call was cut short;
+//   - no turn ended: the call died;
 //   - the agent couldn't resume the call's session: that. A fresh call has none
 //     to resume, so there it's the agent's error like any other;
 //   - the last turn ended at a usage limit or in the agent's error: that,
 //     whatever the process did next;
-//   - the process didn't exit of its own accord: cut short too, since a later
+//   - the process didn't exit of its own accord: it died too, since a later
 //     turn might have replaced the last return;
 //   - otherwise crew takes the return, or refuses it.
 //
@@ -112,7 +112,7 @@ func (read reading) end(last *agent.Return, crash error, spec agent.Spec) (CallE
 		if crash != nil {
 			why += ": " + crash.Error()
 		}
-		ended.Outcome, ended.Why = callCutShort, why+seeOutput
+		ended.Outcome, ended.Why = callDied, why+seeOutput
 		return ended, returned{}
 	}
 	ended.Turns, ended.Usage = last.Turns, last.Usage
@@ -125,7 +125,8 @@ func (read reading) end(last *agent.Return, crash error, spec agent.Spec) (CallE
 	case last.Err != nil && !errors.Is(last.Err, agent.ErrNoResult):
 		ended.Outcome, ended.Why = callFailed, cmp.Or(last.Err.Error(), "the agent gave no reason"+seeOutput)
 	case crash != nil:
-		ended.Outcome, ended.Why = callCutShort, "it didn't exit of its own accord after a turn ended: "+crash.Error()+seeOutput
+		ended.Outcome = callDied
+		ended.Why = "it didn't exit of its own accord after a turn ended: " + crash.Error() + seeOutput
 	default:
 		got, err := read.take(*last)
 		if err != nil {

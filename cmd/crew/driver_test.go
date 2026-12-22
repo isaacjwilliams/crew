@@ -440,7 +440,7 @@ func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 	nothingLeftRunning(t)
 	first := len(testPrompt(worker.AddressingObserver{}.Name()))
 	refused := len(refusalTold(noResult))
-	again := len(told(worker.AddressingObserver{}, refusalTold(noResult)))
+	again := len(told(worker.AddressingObserver{}, refusalTold(noResult), cutShortTold))
 	side := len(testPrompt(worker.Observing{}.Name()))
 	sideRefused := len(refusalTold("it holds both a result and a question"))
 	own := func(prompt int, result string) agent.Spend { return agenttest.Spent(prompt, len(result)) }
@@ -762,12 +762,12 @@ func TestDriverTakesWorkOriginLacks(t *testing.T) {
 	}
 }
 
-// A usage limit, or a call cut short, stops the driver where it is, with how the
-// call ended on record. The task stays at its step, and the driver started again
-// makes the step's next call. Which ending a call's return and exit come to is
+// A usage limit stops the driver where it is, with how the call ended on record.
+// The task stays at its step, and the driver started again makes the step's next
+// call. Which ending a call's return and exit come to is
 // TestAReadingSaysHowACallEnded's; here, each ending as the driver records and
 // says it.
-func TestDriverStopsWhenACallIsLimitedOrCutShort(t *testing.T) {
+func TestDriverStopsWhenACallIsLimited(t *testing.T) {
 	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
@@ -780,12 +780,6 @@ func TestDriverStopsWhenACallIsLimitedOrCutShort(t *testing.T) {
 			says: "its call reached a usage limit, which lifts at " + until.Local().Format(logTime)},
 		"a usage limit of no known time, then a bad exit": {outcome: agenttest.EndsWith(agent.UsageLimit{}), exit: crashes,
 			want: CallEnded{Outcome: callUsageLimited}, says: "its call reached a usage limit"},
-		"no turn ended": {outcome: agenttest.Exits(),
-			want: CallEnded{Outcome: callCutShort, Why: "it exited before a turn ended: the agent exited in the middle of its turn (its output is in OUTPUT)"},
-			says: "its call was cut short: it exited before a turn ended: the agent exited in the middle of its turn (its output is in OUTPUT)"},
-		"a bad exit after a result": {outcome: agenttest.Returns(foundNone), exit: crashes,
-			want: CallEnded{Outcome: callCutShort, Why: "it didn't exit of its own accord after a turn ended: signal: killed (its output is in OUTPUT)"},
-			says: "its call was cut short: it didn't exit of its own accord after a turn ended: signal: killed (its output is in OUTPUT)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -800,10 +794,8 @@ func TestDriverStopsWhenACallIsLimitedOrCutShort(t *testing.T) {
 				t.Fatalf("the call left %+v, want its start and its end", records[1:])
 			}
 			at, call := records[0], records[1]
-			output := f.path("runs", "p", testTask, call.ID+".jsonl")
 			want := c.want
 			want.Call = call.ID
-			want.Why = strings.ReplaceAll(want.Why, "OUTPUT", output)
 			events, _, _ := a.Read(a.started[0], 0)
 			for _, e := range events {
 				if ended, ok := e.(agent.TurnEnded); ok {
@@ -813,7 +805,7 @@ func TestDriverStopsWhenACallIsLimitedOrCutShort(t *testing.T) {
 			if got := *records[2].CallEnded(); !reflect.DeepEqual(got, want) {
 				t.Errorf("the call ended %+v, want %+v", got, want)
 			}
-			says := testTask + " stays at observing, since " + strings.ReplaceAll(c.says, "OUTPUT", output)
+			says := testTask + " stays at observing, since " + c.says
 			if err == nil || err.Error() != says {
 				t.Errorf("the driver says %v, want %s", err, says)
 			}
@@ -830,9 +822,9 @@ func TestDriverStopsWhenACallIsLimitedOrCutShort(t *testing.T) {
 }
 
 // A usage limit, a session the agent couldn't resume or another of its errors is
-// how a call ended, whatever its process did next. Short of those, a call is cut short when no turn ended, or when its
-// process didn't exit of its own accord; otherwise crew takes its return or
-// refuses it, as TestDriverRefusesAReturn checks.
+// how a call ended, whatever its process did next. Short of those, a call died
+// when no turn ended, or when its process didn't exit of its own accord;
+// otherwise crew takes its return or refuses it, as TestDriverRefusesAReturn checks.
 func TestAReadingSaysHowACallEnded(t *testing.T) {
 	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
 	usage := agent.Usage{Models: map[string]agent.Spend{"a-model": {Input: 3, Output: 5, Dollars: 0.01}}, Context: 8}
@@ -851,8 +843,8 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 		crash  error
 		want   CallEnded
 	}{
-		"no turn ended, then an exit of its own accord": {want: CallEnded{Outcome: callCutShort, Why: noTurn + see, Exited: true}},
-		"no turn ended, then a bad exit":                {crash: killed, want: CallEnded{Outcome: callCutShort, Why: noTurn + ": signal: killed" + see}},
+		"no turn ended, then an exit of its own accord": {want: CallEnded{Outcome: callDied, Why: noTurn + see, Exited: true}},
+		"no turn ended, then a bad exit":                {crash: killed, want: CallEnded{Outcome: callDied, Why: noTurn + ": signal: killed" + see}},
 		"a usage limit": {last: turn(agent.UsageLimit{Until: until}, ""),
 			want: CallEnded{Outcome: callUsageLimited, Until: until, Turns: turns, Usage: usage, Exited: true}},
 		"a usage limit, then a bad exit": {last: turn(agent.UsageLimit{}, ""), crash: killed,
@@ -870,13 +862,13 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 		"a fresh call that says it can't resume": {last: turn(agent.ErrCannotResume, ""),
 			want: CallEnded{Outcome: callFailed, Why: agent.ErrCannotResume.Error(), Turns: turns, Usage: usage, Exited: true}},
 		"a bad exit after a result": {last: turn(nil, foundNone), crash: killed,
-			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+			want: CallEnded{Outcome: callDied, Why: notOwn, Turns: turns, Usage: usage}},
 		"a bad exit after a question": {last: turn(nil, asks), crash: killed,
-			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+			want: CallEnded{Outcome: callDied, Why: notOwn, Turns: turns, Usage: usage}},
 		"a bad exit after a return crew would refuse": {last: turn(nil, foundAndAsks), crash: killed,
-			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+			want: CallEnded{Outcome: callDied, Why: notOwn, Turns: turns, Usage: usage}},
 		"a bad exit after no result": {last: turn(agent.ErrNoResult, ""), crash: killed,
-			want: CallEnded{Outcome: callCutShort, Why: notOwn, Turns: turns, Usage: usage}},
+			want: CallEnded{Outcome: callDied, Why: notOwn, Turns: turns, Usage: usage}},
 		"a result, then an exit of its own accord": {last: turn(nil, foundNone),
 			want: CallEnded{Outcome: callReturned, Result: []byte(foundNone), Turns: turns, Usage: usage, Exited: true}},
 		"no result, then an exit of its own accord": {last: turn(agent.ErrNoResult, ""),
@@ -907,7 +899,7 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 		exit    func(error) error
 		ends    CallOutcome
 	}{
-		"its process died": {agenttest.Returns(foundNone), crashes, callCutShort},
+		"its process died": {agenttest.Returns(foundNone), crashes, callDied},
 		"it ended with an error and exited by itself": {agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}), nil, callFailed},
 	} {
 		t.Run(name, func(t *testing.T) {
