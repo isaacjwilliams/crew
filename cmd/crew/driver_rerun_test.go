@@ -377,7 +377,8 @@ func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
 }
 
 // The lead answers a question about the base by setting it, so the step's next
-// call isn't told of the question. The call is still told what was answered at the step before it.
+// call isn't told of the question. It's still told the answer to the step's own
+// earlier question.
 func TestDriverTellsACallNothingOfAQuestionAboutTheBase(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
