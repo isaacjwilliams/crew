@@ -20,11 +20,27 @@ type stepMove struct {
 }
 
 // returned is what crew takes from a call's return: the question it asks or,
-// with none, the move its result leads to.
+// with none, the move its result leads to, and the work its step does with the
+// result before that move.
 type returned struct {
 	question string
 	next     stepMove
 	commits  []worker.Commit // every commit its result names
+	// work is the step's own work with the result, nil when it has none. It
+	// may need origin or GitHub (driver.branchOnOrigin, driver.gh), and fails
+	// with a wait when it can't reach them: the move is then made later, from
+	// the result on record. No step's reading has work yet: each step's work
+	// comes with the step.
+	work func(driver) error
+}
+
+// do does the step's work with the result, when it has some: a question
+// leaves it for later.
+func (got returned) do(d driver) error {
+	if got.work == nil || got.question != "" {
+		return nil
+	}
+	return got.work(d)
 }
 
 // A reading decodes a step's return, or says why it isn't one.
@@ -35,8 +51,9 @@ type reading func(json.RawMessage) (returned, error)
 // records its result becomes and its prompt. The ones here are enough to run a
 // task through several moves, to a question. ProposingSplit's own checks of its
 // pieces are still to come, but its pieces name commits, which the checks every
-// return has to pass (check) read.
-func readingOf(step worker.Step) reading {
+// return has to pass (check) read. Tests swap it, to run steps whose readings
+// are still to come.
+var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.ProposingSplit:
 		return readAs(func(r worker.SplitPlan) stepMove { return stepMove{"Proposed", s.Proposed(r)} })
@@ -73,11 +90,13 @@ func readAs[R any](next func(R) stepMove) reading {
 	}
 }
 
-// end says how a call ended, from its last return (nil when no turn ended) and
-// crash (why its process didn't exit of its own accord, nil if it did), and
-// what crew takes from its return: a return it refuses still gives the commits
-// it names, for check. The first that holds:
+// end says how the call spec started ended, from its last return (nil when no
+// turn ended) and crash (why its process didn't exit of its own accord, nil if
+// it did), and what crew takes from its return: a return it refuses still gives
+// the commits it names, for check. The first that holds:
 //   - no turn ended: the call was cut short;
+//   - the agent couldn't resume the call's session: that. A fresh call has none
+//     to resume, so there it's the agent's error like any other;
 //   - the last turn ended at a usage limit or in the agent's error: that,
 //     whatever the process did next;
 //   - the process didn't exit of its own accord: cut short too, since a later
@@ -85,9 +104,9 @@ func readAs[R any](next func(R) stepMove) reading {
 //   - otherwise crew takes the return, or refuses it.
 //
 // Where the agent gave no reason, the reason names the call's output.
-func (read reading) end(last *agent.Return, crash error, output string) (CallEnded, returned) {
+func (read reading) end(last *agent.Return, crash error, spec agent.Spec) (CallEnded, returned) {
 	ended := CallEnded{Exited: crash == nil}
-	seeOutput := " (its output is in " + output + ")"
+	seeOutput := " (its output is in " + spec.Output + ")"
 	if last == nil {
 		why := "it exited before a turn ended"
 		if crash != nil {
@@ -101,9 +120,9 @@ func (read reading) end(last *agent.Return, crash error, output string) (CallEnd
 	switch {
 	case limited:
 		ended.Outcome, ended.Until = callUsageLimited, limit.Until
+	case spec.Resume && errors.Is(last.Err, agent.ErrCannotResume):
+		ended.Outcome, ended.Why = callCannotResume, last.Err.Error()
 	case last.Err != nil && !errors.Is(last.Err, agent.ErrNoResult):
-		// The driver doesn't yet end a call with callCannotResume:
-		// agent.ErrCannotResume counts as the agent's error like any other.
 		ended.Outcome, ended.Why = callFailed, cmp.Or(last.Err.Error(), "the agent gave no reason"+seeOutput)
 	case crash != nil:
 		ended.Outcome, ended.Why = callCutShort, "it didn't exit of its own accord after a turn ended: "+crash.Error()+seeOutput

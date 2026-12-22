@@ -28,19 +28,21 @@ const (
 	QuestionCollaborator QuestionKind = "collaborator" // a collaborator commented on the PR (crew feedback)
 	QuestionNudge        QuestionKind = "nudge"        // a worker stalled again, or its worktree is gone (crew nudge)
 	QuestionRedCI        QuestionKind = "red-ci"       // CI is still red past MAX_CI_FIXES (crew ci-fix)
+	QuestionRetryLimit   QuestionKind = "retry-limit"  // a step's calls keep ending refused or failed (the driver)
 )
 
 var (
-	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI}
+	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI, QuestionRetryLimit}
 	answerers     = []string{"user", "lead", "goal-lead"}
 	// askers are the roles that ask each kind of question; a collaborator asks
 	// by their @login.
 	askers = map[QuestionKind][]string{
-		QuestionWorker: {"worker"},
-		QuestionSplit:  {"worker"},
-		QuestionParked: {"lead", "goal-lead"},
-		QuestionNudge:  {"crew"},
-		QuestionRedCI:  {"crew"},
+		QuestionWorker:     {"worker"},
+		QuestionSplit:      {"worker"},
+		QuestionParked:     {"lead", "goal-lead"},
+		QuestionNudge:      {"crew"},
+		QuestionRedCI:      {"crew"},
+		QuestionRetryLimit: {"crew"},
 	}
 )
 

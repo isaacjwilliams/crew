@@ -7,24 +7,35 @@ import (
 )
 
 // sessionFor is the session a call made as next runs in, and whether it's a
-// fresh one. A side call's is always fresh. A worker call resumes the task's
-// worker session, unless that session's last call shows it shouldn't: there's
-// none, the agent couldn't resume it, it ran on another host or with another
-// model, effort or fingerprint, or the session has gone cold since it ended.
+// fresh one. A worker call would resume the task's worker session, and a side
+// call the session of the step's call before it, if crew refused that one's
+// return: what it did is still there, so only the return is made again. Any
+// other side call starts afresh.
+//
+// Neither resumes a session whose last call shows it shouldn't: the agent
+// couldn't resume it, it ran on another host or with another model, effort or
+// fingerprint, or the session has gone cold since it ended.
 //
 // The worker session's own last call is the one judged, not the task's newest:
 // that may be a side call, which says nothing of the worker's session.
 func (d driver) sessionFor(records []Record, next Called) (session string, fresh bool) {
-	if !next.Worker {
-		return agent.NewUUID(), true
-	}
-	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Worker })
+	last, ok := newest(records, func(r Record) bool {
+		c := r.Called()
+		if next.Worker {
+			return c != nil && c.Worker
+		}
+		return c != nil
+	})
 	if !ok {
 		return agent.NewUUID(), true
 	}
 	ended, ok := endOf(records, last.ID)
-	was := last.Called()
-	if !ok || ended.CallEnded().Outcome == callCannotResume ||
+	if !ok {
+		return agent.NewUUID(), true
+	}
+	was, outcome := last.Called(), ended.CallEnded().Outcome
+	redoesRefused := was.Step == next.Step && outcome == callRefused
+	if !next.Worker && !redoesRefused || outcome == callCannotResume ||
 		was.Host != next.Host || was.Model != next.Model || was.Effort != next.Effort || was.Fingerprint != next.Fingerprint ||
 		d.agent.Cold(time.Since(ended.At), lastContext(records, was.Session)) {
 		return agent.NewUUID(), true
@@ -40,7 +51,7 @@ func endOf(records []Record, call string) (Record, bool) {
 // lastContext is the context the session's last request sent, as the newest of
 // its calls to report one gave it. A call that ends with no usage reports none.
 func lastContext(records []Record, session string) int {
-	inSession := sessionCalls(records, session)
+	inSession := callsOn(records, func(c *Called) bool { return c.Session == session })
 	last, ok := newest(records, func(r Record) bool {
 		e := r.CallEnded()
 		return e != nil && inSession[e.Call] && e.Usage.Context > 0
@@ -51,11 +62,11 @@ func lastContext(records []Record, session string) int {
 	return last.CallEnded().Usage.Context
 }
 
-// sessionCalls are the IDs of the calls on record in session.
-func sessionCalls(records []Record, session string) map[string]bool {
+// callsOn are the IDs of the calls on record that is picks.
+func callsOn(records []Record, is func(*Called) bool) map[string]bool {
 	calls := map[string]bool{}
 	for _, r := range records {
-		if c := r.Called(); c != nil && c.Session == session {
+		if c := r.Called(); c != nil && is(c) {
 			calls[r.ID] = true
 		}
 	}
@@ -77,7 +88,7 @@ func spentAlone(records []Record, session string, totals agent.Usage) agent.Usag
 	if totals.Total().Tokens() == 0 {
 		return agent.Usage{}
 	}
-	inSession := sessionCalls(records, session)
+	inSession := callsOn(records, func(c *Called) bool { return c.Session == session })
 	earlier := map[string]agent.Spend{}
 	for _, r := range records {
 		if e := r.CallEnded(); e != nil && inSession[e.Call] && e.Exited {

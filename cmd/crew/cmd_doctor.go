@@ -51,12 +51,16 @@ func init() {
 func cmdDoctor(c *Crew, args []string) error {
 	const use = "crew doctor [--with-agents]"
 	var withAgents bool
-	words, err := parseArgs(args, nil, map[string]*bool{"--with-agents": &withAgents}, use)
+	var starter string // hidden: A17's process of its own (serveStarter)
+	words, err := parseArgs(args, map[string]*string{"--starter": &starter}, map[string]*bool{"--with-agents": &withAgents}, use)
 	if err != nil {
 		return err
 	}
 	if len(words) > 0 {
 		return usage(use)
+	}
+	if starter != "" {
+		return c.serveStarter(starter)
 	}
 	if withAgents {
 		return c.doctorWithAgents(c.liveChecks())

@@ -29,11 +29,13 @@ import (
 
 // liveOnly are the checks a replay can't show, by their obligations in
 // contract/agent/README.md. Claude Code's implementation passes every other
-// check in go test (TestClaudeKeepsTheContract). Each of these waits on a file
-// or a process that the agent's own command or file tool makes, and a replay
-// runs no command or tool. They're left to crew doctor --with-agents, which
-// runs every check live, so no test shows that Claude Code passes them.
-var liveOnly = []string{"A6", "A8", "A9", "A16", "A19"}
+// check in go test (TestClaudeKeepsTheContract). Each of A6, A8, A9, A16 and
+// A19 waits on a file or a process that the agent's own command or file tool
+// makes, and a replay runs no command or tool; A17 starts its calls from a
+// process of its own, which a replay can't stand in for. They're left to crew
+// doctor --with-agents, which runs every check live, so no test shows that
+// Claude Code passes them.
+var liveOnly = []string{"A6", "A8", "A9", "A16", "A17", "A19"}
 
 // replayedChecks are the checks a replay can show, by their obligations.
 func replayedChecks() []string {
