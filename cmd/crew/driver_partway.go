@@ -115,8 +115,12 @@ var lookEvery = 5 * time.Second
 //   - the call is done and quiet, whatever it left running.
 //
 // It gives back crew's reason to end the call, if it has one (reasonToEnd).
+//
+// An agent that crashed while it worked looks like one that still works. What
+// it left running then holds the task until that ends, or crew has a reason to
+// end it. So drive.log says that the driver waits.
 func (d driver) awaitLastReturn(spec agent.Spec, said *callOutput) (*CallEnded, error) {
-	for ; ; time.Sleep(lookEvery) {
+	for noted := false; ; time.Sleep(lookEvery) {
 		p, err := d.current()
 		if err != nil {
 			return nil, err
@@ -139,6 +143,10 @@ func (d driver) awaitLastReturn(spec agent.Spec, said *callOutput) (*CallEnded, 
 		settled := said.done() && quietFor(spec.Output) >= settleFor
 		if len(running) == 0 || settled {
 			return reason, nil
+		}
+		if !said.done() && !noted {
+			d.noteWait("waiting for a call another driver left", errors.New("it was still working when it last wrote"+seeOutput(spec)))
+			noted = true
 		}
 	}
 }

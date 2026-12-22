@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -170,15 +169,13 @@ func TestDriverTakesTheReturnOfACallAnotherLeft(t *testing.T) {
 // return. No call starts until nothing it started runs: a server it left, which
 // never ends by itself, is ended.
 func TestDriverEndsWhatAReturnedCallAnotherLeft(t *testing.T) {
-	again, quietAgain := make(chan struct{}), make(chan struct{})
+	again := make(chan struct{})
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
-		waiting func() // the first time the driver finds something running
+		works   bool // until again is closed
 	}{
-		"a server it left":             {agenttest.Returns(foundOne), func() {}},
-		"background work that returns": {agenttest.ReturnsThenAgain(foundNone, foundOne, again), func() { close(again) }},
-		"background work that says nothing for a while": {agenttest.ReturnsThenAgain(foundNone, foundOne, quietAgain),
-			func() { time.AfterFunc(5*settleFor, func() { close(quietAgain) }) }},
+		"a server it left": {agenttest.Returns(foundOne), false},
+		"background work that says nothing for a while": {agenttest.ReturnsThenAgain(foundNone, foundOne, again), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -196,9 +193,15 @@ func TestDriverEndsWhatAReturnedCallAnotherLeft(t *testing.T) {
 			}
 			f.leaveAReturnedCall(t, task, a, true)
 			runInGroup(t, a.started[0].Group)
-			running, waiting := callGroupRunning, sync.OnceFunc(c.waiting)
+			// The work ends once the driver has looked at the call, quiet for long
+			// enough to be over, and waited all the same.
+			running, quietLooks := callGroupRunning, 0
 			callGroupRunning = func(g proc.Group) ([]int, error) {
-				waiting()
+				if c.works && quietFor(a.started[0].Output) > settleFor {
+					if quietLooks++; quietLooks == 2 {
+						close(again)
+					}
+				}
 				return running(g)
 			}
 			t.Cleanup(func() { callGroupRunning = running })
@@ -212,6 +215,10 @@ func TestDriverEndsWhatAReturnedCallAnotherLeft(t *testing.T) {
 			wantMoves(t, task, "Found", "Asked")
 			if !callEnds(t, task)[0].Exited {
 				t.Error("the call's end doesn't say that it exited by itself")
+			}
+			log, _ := os.ReadFile(f.path("runs", task.Project(), task.ID(), "drive.log"))
+			if waits := strings.Count(string(log), "waiting for a call another driver left"); waits > 1 || (waits == 1) != c.works {
+				t.Errorf("drive.log says %d times that the driver waits for the call:\n%s", waits, log)
 			}
 		})
 	}
