@@ -101,19 +101,44 @@ func answerTo(records []Record, id string) (question, answer string, ok bool) {
 	return "", "", false
 }
 
-// callPrompt is the prompt of the next call of step, which the task is in: the
-// step's own, then what its earlier calls leave the next one to know. Every
-// call gets all of it, since a call in a fresh session remembers none of it.
-func (d driver) callPrompt(records []Record, step worker.Caller, tried tries) (string, error) {
-	answers, err := answersTold(records)
+// callPrompt is the prompt of step's next call, in session: the step's own, then
+// what its earlier calls leave the next one to know. When the session's last
+// call returned, the session holds all but the newest part, so the call is told
+// that part alone. The step's own prompt would have it do the step again.
+func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
+	left, err := answersTold(records)
 	if err != nil {
 		return "", err
 	}
-	parts := append([]string{d.prompt(step)}, answers...)
 	if tried.refused != "" {
-		parts = append(parts, "crew refused this step's last return:\n"+tried.refused+"\n\nPut that right, then return again.")
+		left = append(left, refusalTold(tried.refused))
 	}
-	return strings.Join(parts, "\n\n"), nil
+	if len(left) > 0 && lastReturned(records, session) {
+		return left[len(left)-1], nil
+	}
+	return strings.Join(append([]string{d.prompt(step)}, left...), "\n\n"), nil
+}
+
+// lastReturned says whether the session's last call returned, refused or not. A
+// fresh session has none, and a call that ended otherwise may not have taken its
+// prompt in.
+func lastReturned(records []Record, session string) bool {
+	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
+	if !ok {
+		return false
+	}
+	ended, ok := endOf(records, last.ID)
+	return ok && (ended.CallEnded().Outcome == callReturned || ended.CallEnded().Outcome == callRefused)
+}
+
+// refusalTold tells a call why crew refused the return before it.
+func refusalTold(why string) string {
+	return "crew refused this step's last return:\n" + why + "\n\nPut that right, then return again."
+}
+
+// answerTold tells a call what was asked at its step, and the answer.
+func answerTold(question, answer string) string {
+	return "A question was asked at this step:\n" + question + "\n\nThe answer:\n" + answer
 }
 
 // answersTold are the questions asked from the step the task is in, each with
@@ -139,7 +164,7 @@ func answersTold(records []Record) ([]string, error) {
 			return nil, fmt.Errorf("its record %s was answered out of %s, which asked nothing", entries[i].ID, step.Name())
 		}
 		question, answer, _ := answerTo(records, blocked.Question) // the move answered it
-		told = append(told, "A question was asked at this step:\n"+question+"\n\nThe answer:\n"+answer)
+		told = append(told, answerTold(question, answer))
 	}
 	slices.Reverse(told)
 	return told, nil

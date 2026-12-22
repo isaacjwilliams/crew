@@ -32,10 +32,6 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	if tried.count >= maxTries {
 		return d.askAtLimit(step, tried)
 	}
-	prompt, err := d.callPrompt(records, step, tried)
-	if err != nil {
-		return fail("%s stays at %s: %v", d.task.ID(), step.Name(), err)
-	}
 	called := &Called{
 		Step:        at.ID,
 		Role:        asks.Role,
@@ -47,6 +43,10 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(records, *called)
+	prompt, err := d.callPrompt(records, step, called.Session, tried)
+	if err != nil {
+		return fail("%s stays at %s: %v", d.task.ID(), step.Name(), err)
+	}
 	runs := d.path("runs", d.task.Project(), d.task.ID())
 	if err := os.MkdirAll(runs, 0o755); err != nil {
 		return err

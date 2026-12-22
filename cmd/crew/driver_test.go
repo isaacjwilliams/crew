@@ -405,8 +405,12 @@ func TestDriverChoosesEachCallsSession(t *testing.T) {
 				t.Errorf("the call started in session %s with Resume %v, on record as %+v; want it to resume %s: %v",
 					spec.Session, spec.Resume, *called.Called(), worked, c.resumes)
 			}
-			if c.step == nil && spec.Prompt != told(worker.Observing{}, refusedFor(noResult)) {
-				t.Errorf("the call was told %q, want it told why crew refused the last one", spec.Prompt)
+			want := told(worker.Observing{}, refusalTold(noResult))
+			if c.resumes {
+				want = refusalTold(noResult)
+			}
+			if c.step == nil && spec.Prompt != want {
+				t.Errorf("the call was told %q, want %q", spec.Prompt, want)
 			}
 		})
 	}
@@ -430,13 +434,15 @@ func hold(t *testing.T, a *agenttest.Fake, session string) {
 // Each call_ended record holds what its own call spent, per model, though the
 // agent reports its session's totals: those count an earlier call only once it
 // exited of its own accord, and totals of zero say nothing. The calls here are
-// refused, cut short, or ask, each in turn: each later one resumes the session.
+// refused, cut short, or ask, each in turn: each later one resumes the session,
+// told only why crew refused the one before, or all of it after one cut short.
 func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 	nothingLeftRunning(t)
 	first := len(testPrompt(worker.AddressingObserver{}.Name()))
-	rerun := first + len(refusedFor(noResult))
+	refused := len(refusalTold(noResult))
+	again := len(told(worker.AddressingObserver{}, refusalTold(noResult)))
 	side := len(testPrompt(worker.Observing{}.Name()))
-	sideRerun := side + len(refusedFor("it holds both a result and a question"))
+	sideRefused := len(refusalTold("it holds both a result and a question"))
 	own := func(prompt int, result string) agent.Spend { return agenttest.Spent(prompt, len(result)) }
 	only := func(prompt int, result string) map[string]agent.Spend {
 		return map[string]agent.Spend{"opus": own(prompt, result)}
@@ -450,17 +456,17 @@ func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 		"the second of three calls killed after it returned": {
 			worker.AddressingObserver{},
 			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsThenDies(foundNone), agenttest.Returns(asks)},
-			[]map[string]agent.Spend{only(first, foundOne), only(rerun, foundNone), only(rerun, asks)},
+			[]map[string]agent.Spend{only(first, foundOne), only(refused, foundNone), only(again, asks)},
 		},
 		"calls on two models, one of them used by only one call": {
 			worker.AddressingObserver{},
 			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsAfterSubagent(agent.Light, "looked", foundNone), agenttest.Returns(asks)},
-			[]map[string]agent.Spend{only(first, foundOne), {"opus": own(rerun, foundNone), agent.Light: looked}, only(rerun, asks)},
+			[]map[string]agent.Spend{only(first, foundOne), {"opus": own(refused, foundNone), agent.Light: looked}, only(refused, asks)},
 		},
 		"a call whose totals came back all zero": {
 			worker.AddressingObserver{},
 			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.ReturnsWithNoUsage(foundNone), agenttest.Returns(asks)},
-			[]map[string]agent.Spend{only(first, foundOne), nil, {"opus": own(rerun, foundNone).Plus(own(rerun, asks))}},
+			[]map[string]agent.Spend{only(first, foundOne), nil, {"opus": own(refused, foundNone).Plus(own(refused, asks))}},
 		},
 		"a side call refused twice, each of its calls on two models": {
 			worker.Observing{},
@@ -471,8 +477,8 @@ func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 			},
 			[]map[string]agent.Spend{
 				{agent.Light: own(side, foundAndAsks), "opus": looked},
-				{agent.Light: own(sideRerun, foundAndAsks), "opus": agenttest.Spent(0, len("looked again"))},
-				{agent.Light: own(sideRerun, asks), "opus": looked},
+				{agent.Light: own(sideRefused, foundAndAsks), "opus": agenttest.Spent(0, len("looked again"))},
+				{agent.Light: own(sideRefused, asks), "opus": looked},
 			},
 		},
 	} {
