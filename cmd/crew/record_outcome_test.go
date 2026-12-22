@@ -130,6 +130,30 @@ func TestFixedInCode(t *testing.T) {
 	}
 }
 
+// What a fix left undone is the user's to decide, as a finding left for them
+// is, unless a proposal has it.
+func TestOutcomeLeftForUser(t *testing.T) {
+	partly := func(left worker.LeftUndone) FindingOutcome {
+		h := inCommits("abc1234")
+		h.LeftUndone = left
+		return FindingOutcome{Kind: OutcomeFixed, Handling: h}
+	}
+	for name, tt := range map[string]struct {
+		o    FindingOutcome
+		want bool
+	}{
+		"left for the user":              {FindingOutcome{Kind: OutcomeLeftForUser}, true},
+		"fixed":                          {partly(worker.LeftUndone{}), false},
+		"fixed, the rest left for them":  {partly(worker.LeftUndone{Why: "also at the fork point, f.go:9"}), true},
+		"fixed, the rest a proposal":     {partly(worker.LeftUndone{Proposal: "013-h.md", Why: "its fix is large"}), false},
+		"a proposal, whose why isn't it": {FindingOutcome{Kind: OutcomeProposal, Handling: done(OutcomeProposal)}, false},
+	} {
+		if got := tt.o.leftForUser(); got != tt.want {
+			t.Errorf("%s: leftForUser = %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
 // TestOutcomeGoesWithTheAuthorsSeverity tries every outcome with each severity
 // the author can give: the ones that go with it, and the rest refused.
 func TestOutcomeGoesWithTheAuthorsSeverity(t *testing.T) {

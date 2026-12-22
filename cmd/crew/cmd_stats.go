@@ -211,7 +211,7 @@ func statsOf(t Task, h history) (taskStats, error) {
 			if f.Outcome.Kind == OutcomeFixed {
 				s.fixed++
 			}
-			if f.Outcome.Kind == OutcomeLeftForUser {
+			if f.Outcome.leftForUser() {
 				s.leftForUser++
 			}
 			if f.SetAside() {

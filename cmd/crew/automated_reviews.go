@@ -370,12 +370,12 @@ func (r AutomatedReview) fixedMustOrShouldFix() bool {
 	})
 }
 
-// AwaitingUser counts the review's findings left for the user that the user
-// hasn't decided yet.
+// AwaitingUser counts the review's findings left for the user, in whole or in
+// part, that the user hasn't decided yet.
 func (r AutomatedReview) AwaitingUser() int {
 	n := 0
 	for _, f := range r.Findings {
-		if f.Outcome.Kind == OutcomeLeftForUser && !f.Decided {
+		if f.Outcome.leftForUser() && !f.Decided {
 			n++
 		}
 	}

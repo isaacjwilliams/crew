@@ -346,6 +346,18 @@ func TestCleanAfterDescriptionFix(t *testing.T) {
 	}
 }
 
+// What a fix left for the user waits on them until they decide it.
+func TestAwaitingUserCountsWhatAFixLeft(t *testing.T) {
+	h := inCommits("abc1234")
+	h.LeftUndone.Why = "also at the fork point, f.go:9"
+	f := handled(Finding{Severity: SeverityMustFix}, OutcomeFixed, h).Finding
+	decided := f
+	decided.Decided = true
+	if got := (AutomatedReview{Findings: []Finding{f, decided}}).AwaitingUser(); got != 1 {
+		t.Errorf("one undecided and one decided: AwaitingUser = %d, want 1", got)
+	}
+}
+
 // An outcome's kind is its first words, a repeat's names the review it's still
 // open from, and a fix to the PR's description says so.
 func TestReadOutcomeWords(t *testing.T) {

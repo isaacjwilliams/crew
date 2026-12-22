@@ -146,7 +146,8 @@ func TestPassSummary(t *testing.T) {
 				fixed(SeverityMustFix, "a nil map"),
 				handled(Finding{Severity: SeverityShouldFix, Title: "an unclosed file"}, OutcomeFixed, worker.Handling{
 					Commits: inCommits("abc1234", "def5678").Commits, InDescription: true, Instances: 2, LeftUndone: worker.LeftUndone{Proposal: "015-close.md", Why: "its fix would cross criterion 3"}}),
-				handled(Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old leak"}, OutcomeFixed, inCommits("fed9876")),
+				handled(Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old leak"}, OutcomeFixed, worker.Handling{
+					Commits: inCommits("fed9876").Commits, LeftUndone: worker.LeftUndone{Why: "also in the importer, which main has"}}),
 				handled(Finding{Severity: SeverityNitpick, Title: "a stale claim"}, OutcomeFixed, worker.Handling{InDescription: true}),
 				handled(Finding{Severity: SeverityFixLater, Title: "a long function"}, OutcomeProposal, worker.Handling{Proposal: "013-split-it.md", Why: "its fix would take the PR past 1000 lines"}),
 				handled(Finding{Severity: SeverityNitpick, Title: "a commit message"}, OutcomeRecorded, worker.Handling{}),
@@ -162,7 +163,7 @@ func TestPassSummary(t *testing.T) {
 			"**Fixed**\n- [must fix] a nil map (abc1234)\n- [should fix] an unclosed file (abc1234, def5678, PR description)\n- [should fix] an old leak (fed9876)\n- [nitpick] a stale claim (PR description)\n\n" +
 			"**Left for later**\n- a long function — its fix would take the PR past 1000 lines\n\n" +
 			"**Already on main**\n- [should fix] an old race — its fix would change db/schema.rb, a sensitive path\n\n" +
-			"**Left for you**\n- a missing index — disputed\n- a slow query — couldn't be settled\n- a breaking rename — its fix would cross criterion 2\n- a cache — a day's work in the store\n" +
+			"**Left for you**\n- an old leak — also in the importer, which main has\n- a missing index — disputed\n- a slow query — couldn't be settled\n- a breaking rename — its fix would cross criterion 2\n- a cache — a day's work in the store\n" +
 			"- a stale read — reviews disagreed about it\n- a leak — still open from an earlier review\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

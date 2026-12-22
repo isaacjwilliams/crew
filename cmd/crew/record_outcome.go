@@ -64,6 +64,12 @@ func (o FindingOutcome) fixedInCode() bool {
 	return o.Kind == OutcomeFixed && (!o.InDescription || len(o.Commits) > 0)
 }
 
+// leftForUser: the finding is the user's to decide, or what its fix left undone
+// is. Only an outcome told in fields says what a fix left undone.
+func (o FindingOutcome) leftForUser() bool {
+	return o.Kind == OutcomeLeftForUser || o.LeftUndone.Why != "" && o.LeftUndone.Proposal == ""
+}
+
 // fixedIn is what fixed the finding: each commit, by its short SHA, then
 // description when the PR's description was fixed too.
 func (o FindingOutcome) fixedIn(description string) []string {

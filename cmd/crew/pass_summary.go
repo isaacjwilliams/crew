@@ -257,6 +257,9 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			}
 			heading, line := f.summaryLine(base)
 			lines[heading] = append(lines[heading], line)
+			if f.Outcome.Kind == OutcomeFixed && f.Outcome.leftForUser() {
+				lines["Left for you"] = append(lines["Left for you"], withWhy(f.Title, f.Outcome.LeftUndone.Why))
+			}
 		}
 	}
 	var sections []summarySection
