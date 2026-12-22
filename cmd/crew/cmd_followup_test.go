@@ -1675,6 +1675,32 @@ func TestARetargetRecordsWhatGitHubDidFromTheLedgerAsItIsThen(t *testing.T) {
 	}
 }
 
+// A retarget is recorded in whatever status the task has, as long as it's the
+// same once GitHub has answered: which statuses a retarget may start in is the
+// caller's to say.
+func TestARetargetIsRecordedInAnyStatusThatStaysTheSame(t *testing.T) {
+	f, task, _ := handedOverForRetarget(t, "agent/old")
+	if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.lock(); err != nil {
+		t.Fatal(err)
+	}
+	defer f.unlock()
+
+	recorded, refused, err := f.retargetAndRecord(p, task, "PR targets agent/old, not main", "main")
+	if !recorded || refused != nil || err != nil {
+		t.Fatalf("retargetAndRecord = %v, %v, %v; want it recorded", recorded, refused, err)
+	}
+	if pb, sent := task.Get("pr_base"), task.Get("retarget_sent"); pb != "main" || sent != "main" {
+		t.Errorf("pr_base %q, retarget_sent %q; want main for both", pb, sent)
+	}
+}
+
 // A retarget leaves what the task recorded for its PR, so the next hand-over,
 // against the PR's new base, writes the same body.
 func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {
