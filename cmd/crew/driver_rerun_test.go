@@ -442,15 +442,15 @@ func asksAndIsAnswered(t *testing.T, task Task, question, answer string) string 
 }
 
 // The driver makes no call and no move from a step crew can't load, and says
-// why, while a question can still be asked. A record of a step crew has is all
-// it takes to go on, and the step's next call is told the answer that none was
-// told before.
+// why, while a question can still be asked. A repair, a record of a step crew
+// has, is all it takes to go on, and the step's next call is told the answer
+// that none was told before.
 func TestDriverStopsAtAStepItCantLoad(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	id := asksAndIsAnswered(t, task, "Keep the old flag?", "Drop it.")
 	f.enter(t, task, worker.Asked(worker.Observing{}, id))
-	writtenBefore(t, task, Stepped{Step: "waiting", Move: moveAnswered})
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: moveAnswered})
 	before := len(recordsAfter(t, task, 0))
 
 	a := watched(t)
@@ -490,7 +490,7 @@ func TestDriverGoesOnFromStepsItCantLoad(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
-			writtenBefore(t, task, before(asksAndIsAnswered(t, task, question, answer)))
+			addUnchecked(t, task, before(asksAndIsAnswered(t, task, question, answer)))
 			add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
 			wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
 				{"a", callReturned, told(worker.Observing{}, answerTold(question, answer))},
@@ -508,7 +508,7 @@ func TestDriverTellsEachAnswerOnceAfterARepair(t *testing.T) {
 	f.enter(t, task, worker.Asked(worker.Observing{}, first))
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
 	second := asksAndIsAnswered(t, task, "Keep its docs?", "Those too.")
-	writtenBefore(t, task, Stepped{Step: "waiting", Move: "Asked", Data: json.RawMessage(`{"question":"` + second + `"}`)})
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked", Data: json.RawMessage(`{"question":"` + second + `"}`)})
 	f.enter(t, task, worker.Asked(worker.Observing{}, second))
 
 	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
@@ -516,8 +516,8 @@ func TestDriverTellsEachAnswerOnceAfterARepair(t *testing.T) {
 	})
 }
 
-// An answer that a call of another step was told isn't told again.
-func TestDriverTellsNoAnswerFromBeforeTheStep(t *testing.T) {
+// An answer given at an earlier step isn't told to the one after it.
+func TestDriverTellsNoAnswerFromAnEarlierStep(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	f.enter(t, task, worker.Asked(worker.Observing{}, asksAndIsAnswered(t, task, "Keep the old flag?", "Drop it.")))
@@ -545,7 +545,7 @@ func TestDriverGivesARepairedStepItsOwnPrompt(t *testing.T) {
 	}
 	answerOpen(t, task, "Drop it.")
 	asked := items(recordsAfter(t, task, 0), kindQuestion)[0]
-	writtenBefore(t, task, Stepped{Step: "waiting", Move: "Asked", Data: json.RawMessage(`{"question":"` + asked.ID + `"}`)})
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked", Data: json.RawMessage(`{"question":"` + asked.ID + `"}`)})
 	add(t, task, Record{Payload: &Stepped{Step: "addressing-security", Move: "Found"}})
 
 	if err := f.driveWith(task, a); err != nil {

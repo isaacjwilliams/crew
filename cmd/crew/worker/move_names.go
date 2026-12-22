@@ -58,7 +58,7 @@ func CheckMove(name string) error {
 }
 
 // CheckMoveFrom refuses a name that no move out of step is stored under, even
-// one that another step's move has. It takes every shared name, from any step.
+// one that another step's move has. Any step takes every shared name.
 func CheckMoveFrom(step Step, name string) error {
 	if slices.Contains(sharedMoveNames, name) || slices.Contains(moveNames[step.Name()], name) {
 		return nil

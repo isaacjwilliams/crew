@@ -65,8 +65,9 @@ func (*Stepped) adds() string { return kindStep }
 
 // stepIn is the step the task is in, and the newest stepped record, which says
 // so. The step is nil when no record says one, and it fails when this crew can't
-// load it: a newer crew wrote it, say, or the step has changed since. A new
-// stepped record, of a step crew has, takes the task on from there.
+// load it: a newer crew wrote it, say, or the step has changed since. A repair
+// takes the task on from there: a new stepped record, of a step crew has. No
+// command writes one yet.
 func stepIn(records []Record) (at Record, step worker.Step, err error) {
 	at, ok := newest(records, func(r Record) bool { return r.Stepped() != nil })
 	if !ok {

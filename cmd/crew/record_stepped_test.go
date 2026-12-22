@@ -38,9 +38,9 @@ func TestWritingASteppedRecordRefusals(t *testing.T) {
 	}
 }
 
-// writtenBefore puts a stepped record on the task's file as an earlier or a
-// newer crew wrote it: this one may refuse to.
-func writtenBefore(t *testing.T, task Task, s Stepped) Record {
+// addUnchecked adds a stepped record this crew may refuse to write, as an
+// earlier or a newer crew wrote it.
+func addUnchecked(t *testing.T, task Task, s Stepped) Record {
 	t.Helper()
 	records, err := task.Records()
 	if err != nil {
@@ -78,7 +78,7 @@ func TestShowAndStatusSayWhenCrewCantLoadATasksStep(t *testing.T) {
 			t.Errorf("001's row = %q, want %q in it: %v", row, note, want)
 		}
 	}
-	writtenBefore(t, task, Stepped{Step: "waiting", Move: "Implemented"})
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
 	shows(true)
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
 	shows(false)

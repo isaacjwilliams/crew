@@ -139,11 +139,15 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 
 // lastReturned says whether the session's last call was the step's and returned,
 // refused or not. A fresh session has none, and a call that ended otherwise may
-// not have taken its prompt in. The last call was another step's when a stepped
-// record took the task on from a step crew couldn't load.
+// not have taken its prompt in. Its last call was another step's when a repair
+// (stepIn) put the task at a new one.
 func lastReturned(records []Record, session, step string) bool {
 	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
-	if !ok || !slices.ContainsFunc(records, func(r Record) bool { return r.ID == last.Called().Step && r.Stepped().Step == step }) {
+	if !ok {
+		return false
+	}
+	entered := records[slices.IndexFunc(records, func(r Record) bool { return r.ID == last.Called().Step })]
+	if entered.Stepped().Step != step {
 		return false
 	}
 	ended, ok := endOf(records, last.ID)
@@ -183,8 +187,7 @@ func answersTold(records []Record) []string {
 	var told, asked []string
 	for i := len(entries) - 1; i >= 0; i-- {
 		q, waits := questionOf(records, entries[i])
-		// A step that waits may be on record twice for one question, when crew
-		// couldn't load the first.
+		// A repair may wait on the same question as the step it stands in for.
 		if waits && !slices.Contains(asked, q.ID) {
 			asked = append(asked, q.ID)
 			question, answer, ok := answerTo(records, q.ID)
@@ -192,16 +195,7 @@ func answersTold(records []Record) []string {
 				told = append(told, answerTold(question, answer))
 			}
 		}
-		if i == 0 {
-			break
-		}
-		before := entries[i-1]
-		_, waited := questionOf(records, before)
-		answered := waited && entries[i].Stepped().Move == moveAnswered
-		// Before a step that waits comes the one that asked, and before one
-		// entered by an answer, the one that waited. Next to a step crew can't
-		// load, either may be missing.
-		if !waits && !answered && !leftUntold(records, before, entries[i]) {
+		if i == 0 || !sameStep(records, entries[i-1], entries[i]) {
 			break
 		}
 	}
@@ -209,9 +203,40 @@ func answersTold(records []Record) []string {
 	return told
 }
 
+// sameStep says whether the task was still at the step it's in now before the
+// second of two stepped records, one after the other: it asked a question from
+// there, came back with the answer, or was repaired.
+func sameStep(records []Record, first, second Record) bool {
+	// The step asked, and now waits.
+	if _, waits := questionOf(records, second); waits {
+		return true
+	}
+	// The step waited, and is back with its answer.
+	if _, waited := questionOf(records, first); waited && second.Stepped().Move == moveAnswered {
+		return true
+	}
+	// When crew can load both steps, the records above are all there is to go
+	// by. When it can't, a repair may have lost one of them. The task was then
+	// still at the step unless a call of the first returned, and so moved it on.
+	_, err1 := first.Stepped().Load()
+	_, err2 := second.Stepped().Load()
+	return (err1 != nil || err2 != nil) && !aCallReturned(records, first)
+}
+
+// aCallReturned says whether a call of the step entered at the record at
+// returned.
+func aCallReturned(records []Record, at Record) bool {
+	calls := callsOn(records, func(c *Called) bool { return c.Step == at.ID })
+	return slices.ContainsFunc(records, func(r Record) bool {
+		e := r.CallEnded()
+		return e != nil && calls[e.Call] && e.Outcome == callReturned
+	})
+}
+
 // questionOf is the question the step entered at the record at waits on, if it
 // waits on one. It's the one whose ID the step's data holds, whatever the field,
-// so crew needn't load the step.
+// so crew needn't load the step. A step inside another one's data never waits on
+// a question, so the ID found is always the outer step's.
 func questionOf(records []Record, at Record) (Record, bool) {
 	i := slices.IndexFunc(records, func(r Record) bool {
 		return r.Question() != nil && strings.Contains(string(at.Stepped().Data), strconv.Quote(r.ID))
@@ -220,20 +245,4 @@ func questionOf(records []Record, at Record) (Record, bool) {
 		return Record{}, false
 	}
 	return records[i], true
-}
-
-// leftUntold says whether the first of two stepped records, one after the other,
-// was left before a call of its own returned, and crew can't load the step of
-// one of them. An answer left for the first may then have reached no call.
-func leftUntold(records []Record, first, second Record) bool {
-	_, err1 := first.Stepped().Load()
-	_, err2 := second.Stepped().Load()
-	if err1 == nil && err2 == nil {
-		return false
-	}
-	calls := callsOn(records, func(c *Called) bool { return c.Step == first.ID })
-	return !slices.ContainsFunc(records, func(r Record) bool {
-		e := r.CallEnded()
-		return e != nil && calls[e.Call] && e.Outcome == callReturned
-	})
 }
