@@ -373,21 +373,17 @@ func TestBaseCheckSendsAHardRebaseToBeSettled(t *testing.T) {
 		"a conflict": {conflictingParent, inConflict + ": page.go"},
 		"uncommitted changes": {func(t *testing.T, f testCrew) {
 			gitRepo{t, f.worktree()}.write("page.go", "package a // half done\n")
-			parentMoves[0].move(t, f)
 		}, uncommittedWork},
 		"a worktree off its branch": {func(t *testing.T, f testCrew) {
 			gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
-			parentMoves[0].move(t, f)
 		}, offItsBranch},
-		"a change made in a merge": {func(t *testing.T, f testCrew) {
-			f.changeInAMerge(t)
-			parentMoves[0].move(t, f)
-		}, workChanged},
+		"a change made in a merge": {func(t *testing.T, f testCrew) { f.changeInAMerge(t) }, workChanged},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachWay(t, func(t *testing.T, withPR, answering bool) {
 				f, task := baseCheckedTask(t, withPR)
 				c.ready(t, f)
+				parentMoves[0].move(t, f)
 				if !answering {
 					f.goAway(t)
 				}

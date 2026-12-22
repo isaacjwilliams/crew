@@ -77,7 +77,7 @@ func (tried tries) question(step string) string {
 func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 	q := workersQuestion(d.task)
 	q.Kind, q.Asker, q.Text = QuestionRetryLimit, "crew", tried.question(step.Name())
-	if err := d.leave(step, nil, &q, stepMove{}); err != nil {
+	if err := d.leave(step, nil, &q, blockedOn(step)); err != nil {
 		return fail("%s goes no further: crew couldn't record its question about %s: %v", d.task.ID(), step.Name(), err)
 	}
 	return nil

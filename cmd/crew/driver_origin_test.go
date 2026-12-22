@@ -457,15 +457,9 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			says: "gone",
 		},
 		"origin refuses the push": {
-			work: driver.branchOnOrigin,
-			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
-				hook := filepath.Join(f.origin, "hooks", "pre-receive")
-				if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are paused'\nexit 1\n"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				return func() { os.Remove(hook) }
-			},
-			says: "pushes are paused",
+			work:  driver.branchOnOrigin,
+			ready: func(t *testing.T, f testCrew, _ gitRepo) func() { return f.refusePushes(t) },
+			says:  "pushes are paused",
 		},
 		"gh can't reach GitHub": {
 			work: listsPRs,

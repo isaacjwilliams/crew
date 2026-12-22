@@ -76,7 +76,8 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (mo
 	if err != nil {
 		return false, err
 	}
-	t, r, base := d.task, off.rebase, d.branches(p.Name).effectiveBase(d.task)
+	t, r, idx := d.task, off.rebase, d.branches(p.Name)
+	base := idx.effectiveBase(t)
 	parentMerged := base != t.Base()
 	switch {
 	case off.abandoned != "":
@@ -85,7 +86,7 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (mo
 		// A rebase now would drop the parent's work from the branch.
 		return false, wait{fmt.Sprintf("%s, and crew couldn't fetch the merge to rebase onto it", r.reason)}
 	case off.astray, r.reason != "" && baseSet:
-		if d.branches(p.Name).restackTarget(t, p.Repo()) == "" {
+		if idx.restackTarget(t, p.Repo()) == "" {
 			return false, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", base, t.ID())
 		}
 		return true, d.conflicted(step, fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", base, t.Get("base_sha")))
@@ -223,28 +224,15 @@ func (d driver) conflicted(step worker.BaseChecked, why string) error {
 }
 
 // askBase asks the lead what the task's base should be, now that parent, which
-// it's stacked on, was abandoned. It moves the task from step to wait on the
-// answer, in one commit. Call it with the ledger lock held.
+// it's stacked on, was abandoned, and moves the task from step to wait on the
+// answer.
 func (d driver) askBase(step worker.BaseChecked, parent string) error {
 	q := Question{Kind: QuestionBase, Asker: "crew", For: "lead", Text: fmt.Sprintf(
 		"%s, the task this branch is stacked on, was abandoned, so the branch has nowhere to move. What should its base be? Set it with `crew set %s base <branch>` before you answer.", parent, d.task.ID())}
-	var asked Record
-	next := stepMove{name: "AskedBase"}
-	err := d.record("from "+step.Name(), func(add func(Payload) Record) error {
-		asked = add(&q)
-		next.to = worker.AskedBase(step, asked.ID)
-		stepped, err := d.stepped(next)
-		if err != nil {
-			return err
-		}
-		add(stepped)
-		return nil
-	})
-	if err != nil {
+	waits := func(question string) stepMove { return stepMove{"AskedBase", worker.AskedBase(step, question)} }
+	if err := d.leave(step, nil, &q, waits); err != nil {
 		return fail("%s goes no further: crew couldn't record its question about the task's base: %v", d.task.ID(), err)
 	}
-	d.list(asked)
-	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
 	return nil
 }
 
