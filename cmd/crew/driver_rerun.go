@@ -12,12 +12,13 @@ import (
 // crew asks what to do, rather than start another.
 const maxTries = 3
 
-// tries are the calls that count toward maxTries: those made since the task
-// last entered its step, which an answer enters again, that crew refused the
-// return of, that failed or that died. A call that reached a usage limit, whose
-// session couldn't be resumed, or that crew cut short on purpose says nothing
-// against the step, so it doesn't count. An outage at the agent's end does
-// count: the agent reports it as it does any other error.
+// tries are what the calls made since the task last entered its step, which an
+// answer enters again, leave the next one: how many count toward maxTries, and
+// what to tell it. A call counts when crew refused its return, or it failed or
+// died. One that reached a usage limit, whose session couldn't be resumed, or
+// that crew cut short on purpose says nothing against the step, so it doesn't
+// count. An outage at the agent's end does count: the agent reports it as it
+// does any other error.
 type tries struct {
 	count    int
 	refused  string // every reason crew refused the last return it refused
@@ -38,7 +39,9 @@ func triesAt(records []Record, at Record) tries {
 		switch e.Outcome {
 		case callRefused:
 			tried.count++
-			tried.refused, tried.cutShort = e.Why, false
+			tried.refused = e.Why
+			// A call that returned has carried on from any cut short before it.
+			tried.cutShort = false
 		case callFailed:
 			tried.count++
 			tried.failed = e.Why
