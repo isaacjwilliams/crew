@@ -64,8 +64,8 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 func (d driver) runsDir() string { return d.path("runs", d.task.Project(), d.task.ID()) }
 
 // spec is what the call on record runs as, but for its prompt and its schema. It
-// comes from the record alone, so a driver that didn't start the call can find
-// its output and its processes too.
+// comes from the call's record and the task, so a driver that didn't start the
+// call can find its output and its processes too.
 func (d driver) spec(call Record) agent.Spec {
 	called := call.Called()
 	return agent.Spec{
