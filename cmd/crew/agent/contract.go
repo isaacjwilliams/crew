@@ -4,7 +4,8 @@ package agent
 // against any of them. contract/agent/README.md states each one; the tag above
 // each check names it there. agenttest's tests run them against its fake, and
 // crew doctor will run them against a real agent, so they live here rather
-// than in a test file.
+// than in a test file. An agent's own checks can build on two of them: Ask and
+// EndsWithGroup.
 
 import (
 	"bufio"
@@ -33,6 +34,9 @@ import (
 type Check struct {
 	Obligation string // the obligation it checks, as contract/agent/README.md tags it: "A1"
 	Name       string // what it promises, as crew doctor prints it
+	// Commands are the commands its prompts run, hold among them, for an
+	// agent that has to be allowed to run each.
+	Commands []string
 	// Run checks the promise against impl, in dir, a scratch directory of its
 	// own.
 	Run func(ctx context.Context, impl Implementation, dir string) error
@@ -72,10 +76,10 @@ var Contract = []Check{
 	check("A3", "a resumed call carries on its session", checkResume),
 	check("A4", "a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
 	check("A5", "a message sent into a call is taken in, under its ID, and one sent after its turn ended starts another", checkTaken),
-	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt),
+	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt, "echo"),
 	check("A7", "a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
-	check("A8", "a call exits only once its background work is done", checkBackground),
-	check("A9", "ending a call's group leaves nothing it started running, and the call exits with an error", checkGroup),
+	check("A8", "a call exits only once its background work is done", checkBackground, "touch"),
+	check("A9", "ending a call's group leaves nothing it started running, and the call exits with an error", checkGroup, "./leave"),
 	check("A10", "reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
 	check("A11", "a call's events can be read before its turn ends", checkBeforeTurnEnds),
 	check("A12", "a reader that didn't start a call reads the same events as the one that did", checkOtherReader),
@@ -83,7 +87,7 @@ var Contract = []Check{
 	check("A14", "a call with no schema returns its answer as text, with no result and no error", checkNoSchema),
 	check("A15", "a call passes on what's said besides its agent's output, such as why the agent refused a new session under an ID in use", checkDiagnostic),
 	check("A16", "a call works in its group's directory", checkDirectory),
-	check("A17", "a call runs on after the process that started it has gone", checkOutlivesStarter),
+	check("A17", "a call runs on after the process that started it has gone", checkOutlivesStarter, "./await"),
 	check("A18", "a role's fingerprint changes when, and only when, the instructions crew gives the role change, and a fresh call of the role starts with them", checkFingerprint),
 	check("A20", "a call runs on the model it asks for", checkModel),
 	check("A21", "a failure the agent reports comes back as a failure, in its words", checkFailure),
@@ -113,7 +117,7 @@ func checkResult(ctx context.Context, impl Implementation, dir string) error {
 	if spent := first.Usage.Total(); first.Turns < 1 || spent.Output < 1 || spent.Dollars <= 0 {
 		return fmt.Errorf("the turn returned no turns, no output tokens or no cost: %+v", first)
 	}
-	if _, err := r.call.Send(prompt("", answers("again"))); err != nil {
+	if _, err := r.send(prompt("", answers("again"))); err != nil {
 		return err
 	}
 	second, err := r.turn(ctx)
@@ -185,7 +189,7 @@ func checkResume(ctx context.Context, impl Implementation, dir string) error {
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	resumed, err := askRemembered(ctx, a, dir, r.spec.Session, "PELICAN")
+	resumed, err := Ask(ctx, a, dir, r.spec.Session, "PELICAN", returnRemembered)
 	if err != nil {
 		return err
 	}
@@ -270,7 +274,7 @@ func checkTaken(ctx context.Context, impl Implementation, dir string) error {
 	if _, err := next[ToolCall](ctx, r, "a tool call"); err != nil {
 		return err
 	}
-	id, err := r.call.Send(prompt("A change of plan: once the command has ended, take this step in place of returning done.", answers("noted")))
+	id, err := r.send(prompt("A change of plan: once the command has ended, take this step in place of returning done.", answers("noted")))
 	if err != nil {
 		return err
 	}
@@ -330,11 +334,11 @@ func checkInterrupt(ctx context.Context, impl Implementation, dir string) error 
 		return err
 	}
 	defer r.end()
-	pid, err := waitForPid(ctx, filepath.Join(dir, "interrupted.pid"))
+	pid, err := r.pid(ctx, "interrupted.pid")
 	if err != nil {
 		return err
 	}
-	if err := r.call.Interrupt(); err != nil {
+	if err := r.refused("before the check could interrupt it", r.call.Interrupt()); err != nil {
 		return err
 	}
 	ret, err := r.turn(ctx)
@@ -350,7 +354,7 @@ func checkInterrupt(ctx context.Context, impl Implementation, dir string) error 
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
-	_, err = askRemembered(ctx, a, dir, r.spec.Session, "OTTER")
+	_, err = Ask(ctx, a, dir, r.spec.Session, "OTTER", returnRemembered)
 	return err
 }
 
@@ -369,7 +373,7 @@ func checkInputClosed(ctx context.Context, impl Implementation, dir string) erro
 	}
 	ret, err := next[TurnEnded](ctx, r, "the turn to end")
 	if err != nil {
-		return fmt.Errorf("the call exited without saying whether it finished its turn: %s", r.heard())
+		return fmt.Errorf("the call didn't say whether it finished its turn: %w", err)
 	}
 	if errors.Is(ret.Return.Err, ErrInterrupted) {
 		return nil
@@ -398,18 +402,26 @@ func checkBackground(ctx context.Context, impl Implementation, dir string) error
 
 // Contract: agent/A9
 func checkGroup(ctx context.Context, impl Implementation, dir string) error {
-	r, err := begin(impl.New(), dir, "", answerSchema,
+	return EndsWithGroup(ctx, impl.New(), dir, []string{"background.pid", "left.pid", "foreground.pid"},
 		background("./hold 300 background.pid"),
 		foreground("./leave left.pid"),
 		foreground("./hold 300 foreground.pid"),
 		answers("done"))
+}
+
+// EndsWithGroup starts a call of a in dir that takes steps, ends its group, and
+// says what's wrong when that leaves the call running, or a process it
+// started. Each of those processes writes its pid to one of pidFiles, in dir.
+// The group ends once they all have.
+func EndsWithGroup(ctx context.Context, a Agent, dir string, pidFiles []string, steps ...string) error {
+	r, err := begin(a, dir, "", answerSchema, steps...)
 	if err != nil {
 		return err
 	}
 	defer r.end()
 	var pids []int
-	for _, file := range []string{"background.pid", "left.pid", "foreground.pid"} {
-		pid, err := waitForPid(ctx, filepath.Join(dir, file))
+	for _, file := range pidFiles {
+		pid, err := r.pid(ctx, file)
 		if err != nil {
 			return err
 		}
@@ -423,10 +435,10 @@ func checkGroup(ctx context.Context, impl Implementation, dir string) error {
 		return fmt.Errorf("ending the group left %v running", left)
 	}
 	if running := stillAlive(pids); len(running) > 0 {
-		return fmt.Errorf("ending the group left %v of the commands %v running", running, pids)
+		return fmt.Errorf("ending the group left %v of %v running", running, pids)
 	}
 	// The group was ended, so the call exits with an error.
-	err = wait(ctx, r.call)
+	err = r.wait(ctx)
 	if ctx.Err() != nil {
 		return fmt.Errorf("the call didn't exit once its group ended: %w", ctx.Err())
 	}
@@ -555,7 +567,7 @@ func checkDiagnostic(ctx context.Context, impl Implementation, dir string) error
 	if err := r.call.CloseInput(); err != nil {
 		return err
 	}
-	wait(ctx, r.call)
+	r.wait(ctx)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("a new session under an ID in use didn't exit: %w", err)
 	}
@@ -632,7 +644,9 @@ func outlivesStarter(ctx context.Context, a Starter, dir string, goes func(*star
 		return err
 	}
 	defer s.end()
-	r := &run{reader: a, spec: spec} // a didn't start the call: s did
+	// a didn't start the call, s did, so r has no call or exit to wait for: it
+	// only reads the call's output.
+	r := &run{reader: a, spec: spec}
 	if _, err := next[ToolCall](ctx, r, "a tool call"); err != nil {
 		return err
 	}
@@ -861,27 +875,22 @@ func checkFailure(ctx context.Context, impl Implementation, dir string) error {
 // and returns how it exited. A call refused before its turn may exit with
 // its input still open.
 func (r *run) exit(ctx context.Context) (exit error, err error) {
-	exited := make(chan error, 1)
-	go func() { exited <- r.call.Wait() }()
-	closed := false
-	for {
-		select {
-		case <-ctx.Done():
+	for exited, closed := false, false; !exited; {
+		if ctx.Err() != nil {
 			return nil, fmt.Errorf("waited in vain for the call to exit: %w, with %s", ctx.Err(), r.heard())
-		case exit := <-exited:
-			return exit, r.read()
-		case <-time.After(poll):
 		}
+		exited = r.pause(ctx) // what it wrote before it exited is still to read
 		if err := r.read(); err != nil {
 			return nil, err
 		}
-		if !closed && slices.ContainsFunc(r.events, isTurnEnded) {
+		if !exited && !closed && slices.ContainsFunc(r.events, isTurnEnded) {
 			if err := r.call.CloseInput(); err != nil {
 				return nil, err
 			}
 			closed = true
 		}
 	}
+	return r.exitErr, nil
 }
 
 // wantFailure says what's wrong when err, the error that ended the turn of
@@ -901,10 +910,12 @@ func wantFailure(err error) error {
 	return nil
 }
 
-// askRemembered resumes session in a new call, which must answer with word, the
-// one the session was told to remember, in the same session.
-func askRemembered(ctx context.Context, a Agent, dir, session, word string) (Return, error) {
-	r, err := begin(a, dir, session, answerSchema, returnRemembered)
+// Ask starts a call of a in dir that takes steps, in a fresh session, or
+// resuming session when it isn't "". Once the call has exited, Ask gives back
+// what its turn returned, or an error unless that's the answer want, in the
+// call's session.
+func Ask(ctx context.Context, a Agent, dir, session, want string, steps ...string) (Return, error) {
+	r, err := begin(a, dir, session, answerSchema, steps...)
 	if err != nil {
 		return Return{}, err
 	}
@@ -913,13 +924,13 @@ func askRemembered(ctx context.Context, a Agent, dir, session, word string) (Ret
 	if err != nil {
 		return Return{}, err
 	}
-	if ret.Session != session {
-		return Return{}, fmt.Errorf("the resumed call returned session %q, not %q, the one it resumed", ret.Session, session)
-	}
-	if err := wantAnswer(ret, word); err != nil {
+	if err := r.finish(ctx); err != nil {
 		return Return{}, err
 	}
-	return ret, r.finish(ctx)
+	if ret.Session != r.spec.Session {
+		return Return{}, fmt.Errorf("the call returned session %q, not %q, the one it was given", ret.Session, r.spec.Session)
+	}
+	return ret, wantAnswer(ret, want)
 }
 
 // A run is a call a check started, and what's been read of its output.
@@ -930,6 +941,12 @@ type run struct {
 	events []Event // every event read so far
 	offset int64   // where the next read starts
 	seen   int     // how many of events until has looked at
+	// exited is closed once the call has exited, and exitErr is then its
+	// Wait's error. The check learns of the exit a moment after the call's
+	// last output and the close of its input: so a wait takes one more look
+	// once it has exited, and a refusal of input waits a moment for the exit.
+	exited  chan struct{}
+	exitErr error
 }
 
 // begin starts a call in dir that takes steps, in a group of its own: in a fresh
@@ -963,7 +980,12 @@ func start(a Agent, spec Spec) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &run{reader: a, spec: spec, call: call}, nil
+	r := &run{reader: a, spec: spec, call: call, exited: make(chan struct{})}
+	go func() {
+		defer close(r.exited)
+		r.exitErr = call.Wait()
+	}()
+	return r, nil
 }
 
 // read reads what the call has written since the last read.
@@ -987,10 +1009,10 @@ func (r *run) heard() string {
 }
 
 // until reads on until an event that want takes, after those it has already
-// looked at, and returns it. what names the event, for the error when ctx
-// ends first.
+// looked at, and returns it. It fails when ctx ends first, or once the call has
+// exited without one. what names the event, for the error.
 func (r *run) until(ctx context.Context, what string, want func(Event) bool) (Event, error) {
-	for {
+	for exited := false; ; {
 		for r.seen < len(r.events) {
 			e := r.events[r.seen]
 			r.seen++
@@ -998,11 +1020,13 @@ func (r *run) until(ctx context.Context, what string, want func(Event) bool) (Ev
 				return e, nil
 			}
 		}
-		select {
-		case <-ctx.Done():
+		switch {
+		case ctx.Err() != nil:
 			return nil, fmt.Errorf("waited in vain for %s: %w, with %s", what, ctx.Err(), r.heard())
-		case <-time.After(poll):
+		case exited:
+			return nil, r.exitedEarly("while the check waited for " + what)
 		}
+		exited = r.pause(ctx) // what it wrote before it exited is still to read
 		if err := r.read(); err != nil {
 			return nil, err
 		}
@@ -1028,13 +1052,35 @@ func (r *run) turn(ctx context.Context) (Return, error) {
 	return e.Return, err
 }
 
+// send sends text into the call as a message, and returns the message's ID.
+func (r *run) send(text string) (string, error) {
+	id, err := r.call.Send(text)
+	return id, r.refused("before the check could send it a message", err)
+}
+
+// refused is err, a call's refusal to take what the check sent, or nil when
+// err is. When the call refused because it had exited, it says that instead,
+// and why. Its input closes as it exits, so it may refuse a moment before Wait
+// returns: refused gives Wait that moment.
+func (r *run) refused(when string, err error) error {
+	if err == nil {
+		return nil
+	}
+	select {
+	case <-r.exited:
+		return r.exitedEarly(when)
+	case <-time.After(time.Second):
+		return err
+	}
+}
+
 // finish closes the call's input, waits for it to exit, and reads the rest of
 // its output.
 func (r *run) finish(ctx context.Context) error {
 	if err := r.call.CloseInput(); err != nil {
 		return err
 	}
-	if err := wait(ctx, r.call); err != nil {
+	if err := r.wait(ctx); err != nil {
 		return err
 	}
 	return r.read()
@@ -1046,19 +1092,33 @@ func (r *run) end() {
 	r.spec.Group.End(5 * time.Second)
 }
 
-// wait waits for call to exit, for as long as ctx lets it.
-func wait(ctx context.Context, call Call) error {
-	exited := make(chan error, 1)
-	go func() { exited <- call.Wait() }()
+// wait waits for the call to exit, for as long as ctx lets it.
+func (r *run) wait(ctx context.Context) error {
 	select {
-	case err := <-exited:
-		if err != nil {
-			return fmt.Errorf("the call exited with an error: %w", err)
+	case <-r.exited:
+		if r.exitErr != nil {
+			return fmt.Errorf("the call exited with an error: %w", r.exitErr)
 		}
 		return nil
 	case <-ctx.Done():
 		return fmt.Errorf("waited in vain for the call to exit: %w", ctx.Err())
 	}
+}
+
+// exitedEarly is the error of a check whose call exited when it shouldn't
+// have: when says when that was. It says how the call exited, and the last
+// line the call wrote, which may say why.
+func (r *run) exitedEarly(when string) error {
+	how := "with no error"
+	if r.exitErr != nil {
+		how = fmt.Sprintf("with the error %q", r.exitErr)
+	}
+	wrote := "it wrote nothing"
+	output, _ := os.ReadFile(r.spec.Output) // a call may exit before it has made its output
+	if lines := strings.Split(strings.TrimSpace(string(output)), "\n"); lines[len(lines)-1] != "" {
+		wrote = "the last line it wrote was: " + lines[len(lines)-1]
+	}
+	return fmt.Errorf("the call exited %s, %s, and %s", when, how, wrote)
 }
 
 // poll is how often a check reads a call's output for more.
@@ -1098,17 +1158,34 @@ func isDiagnostic(e Event) bool {
 	return ok
 }
 
-// waitForPid reads the pid a command wrote to file, once it has.
-func waitForPid(ctx context.Context, file string) (int, error) {
-	for {
-		if b, err := os.ReadFile(file); err == nil && bytes.HasSuffix(b, []byte("\n")) {
+// pid reads the pid a process of the call wrote to file, in the call's
+// directory, once it has. It fails when ctx ends first, or once the call has
+// exited without one.
+func (r *run) pid(ctx context.Context, file string) (int, error) {
+	for exited := false; ; {
+		if b, err := os.ReadFile(filepath.Join(r.spec.Group.Dir, file)); err == nil && bytes.HasSuffix(b, []byte("\n")) {
 			return strconv.Atoi(strings.TrimSpace(string(b)))
 		}
-		select {
-		case <-ctx.Done():
-			return 0, fmt.Errorf("no command wrote %s: %w", filepath.Base(file), ctx.Err())
-		case <-time.After(poll):
+		switch {
+		case ctx.Err() != nil:
+			return 0, fmt.Errorf("no command wrote %s: %w", file, ctx.Err())
+		case exited:
+			return 0, r.exitedEarly("while the check waited for a command to write " + file)
 		}
+		exited = r.pause(ctx) // the file may have been written as it exited
+	}
+}
+
+// pause waits a moment, or less once the call exits or ctx ends. It says
+// whether the call has exited.
+func (r *run) pause(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-r.exited:
+		return true
+	case <-time.After(poll):
+		return false
 	}
 }
 
@@ -1174,8 +1251,10 @@ const (
 //     Linux and a Mac.
 //   - await FILE waits until FILE exists, so a check decides when the call's
 //     command ends.
-func check(obligation, name string, run func(ctx context.Context, impl Implementation, dir string) error) Check {
-	return Check{Obligation: obligation, Name: name, Run: func(ctx context.Context, impl Implementation, dir string) error {
+//
+// commands are those its prompts run besides hold.
+func check(obligation, name string, run func(ctx context.Context, impl Implementation, dir string) error, commands ...string) Check {
+	return Check{Obligation: obligation, Name: name, Commands: append([]string{"./hold"}, commands...), Run: func(ctx context.Context, impl Implementation, dir string) error {
 		scripts := map[string]string{
 			"hold":  `[ -z "$2" ] || echo $$ > "$2"; exec sleep "$1"`,
 			"await": `while [ ! -e "$1" ]; do sleep 0.1; done`,

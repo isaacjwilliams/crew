@@ -31,7 +31,9 @@ func TestClaudeKeepsTheLiveContract(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), checkLiveLimit)
 			defer cancel()
 			dir := t.TempDir()
-			impl := wrapped(cc.implementation(startClaude, dir), func(a agent.Agent) agent.Agent { return liveAgent{a.(*claude.Agent)} })
+			impl := wrapped(cc.check.Implementation(startClaude, dir), func(a agent.Agent) agent.Agent {
+				return liveAgent{Agent: a.(*claude.Agent), obligation: o, dir: dir}
+			})
 			if err := cc.check.Run(ctx, impl, dir); err != nil {
 				t.Error(err)
 			}
@@ -39,32 +41,48 @@ func TestClaudeKeepsTheLiveContract(t *testing.T) {
 	}
 }
 
-// liveAgent is Claude Code's implementation, run live, whose process to start
-// a call (agent.Starter) is this test program, run again with liveStarterEnv
-// set.
-type liveAgent struct{ *claude.Agent }
+// liveAgent is Claude Code's implementation, run live for the check of
+// obligation in dir, whose process to start a call (agent.Starter) is this test
+// program, run again in dir with liveStarterEnv set to obligation.
+type liveAgent struct {
+	*claude.Agent
+	obligation, dir string
+}
 
 const liveStarterEnv = "CREW_LIVE_STARTER"
 
-func (liveAgent) StarterCommand() (*exec.Cmd, error) {
-	return agenttest.Again(liveStarterEnv, "1")
+func (a liveAgent) StarterCommand() (*exec.Cmd, error) {
+	cmd, err := agenttest.Again(liveStarterEnv, a.obligation)
+	if err == nil {
+		cmd.Dir = a.dir
+	}
+	return cmd, err
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv(liveStarterEnv) != "" {
-		os.Exit(serveLiveStarter())
+	if o := os.Getenv(liveStarterEnv); o != "" {
+		os.Exit(serveLiveStarter(o))
 	}
 	os.Exit(m.Run())
 }
 
-// serveLiveStarter is a liveAgent's process to start a call: it starts claude
-// with startClaude, on Haiku, with the flags the live checks' calls have. It
-// returns the process's exit status.
-func serveLiveStarter() int {
-	flags, err := isolated(map[string]any{}, liveAllowed...)
-	if err == nil {
-		err = agent.ServeStarter(claude.New(claude.Config{Run: withFlags(startClaude, flags), Light: "haiku"}))
-	}
+// serveLiveStarter is a liveAgent's process to start a call of the check of
+// obligation o: it starts claude with startClaude, as the agent the check
+// made in its directory, the process's own, would. It returns the process's
+// exit status.
+func serveLiveStarter(o string) int {
+	err := func() error {
+		dir, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		for _, check := range claude.Checks() {
+			if check.Obligation == o {
+				return agent.ServeStarter(check.Implementation(startClaude, dir).New())
+			}
+		}
+		return fmt.Errorf("the Contract has no check %s", o)
+	}()
 	if err != nil {
 		fmt.Fprint(os.Stderr, err)
 		return 1
