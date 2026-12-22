@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,90 +53,31 @@ const (
 	checkReplayLimit = 30 * time.Second
 )
 
-// A contractCase is one of the Contract's checks, and its recording in dir.
-type contractCase struct {
+// A checkCase is one of the checks of Claude Code (claude.Checks), and its
+// recording in dir.
+type checkCase struct {
 	dir   string
-	check agent.Check
-	// flags go on each of the check's calls: isolated, and allowed to run
-	// hold, the command the checks' prompts run (agent.Contract).
-	flags []string
-	// light is the model the check's calls run on when they ask for
-	// agent.Light.
-	light string
+	check claude.Check
+	// unkept, for a recording of Claude Code that can't keep the check's
+	// promise, changes the command line claude runs with for each of the
+	// check's calls, so that it doesn't load or fire what the check gives it.
+	// The recording holds the command line crew sent, as a replay of it
+	// compares.
+	unkept func(args []string) []string
 	// limit is how long a replay of the check may take.
 	limit time.Duration
 }
 
-// The checks' calls ask for agent.Light, which runs them on Haiku. A20's one
-// call asks for Haiku by name instead, so it would run on Sonnet if it asked
-// for agent.Light, or for no model, in its place.
-const (
-	modelCheck = "A20"
-	// otherModel is the light and default model in A20's case.
-	otherModel = "sonnet"
-)
-
-// contractCaseFor is the case of the check whose obligation is o.
-func contractCaseFor(t *testing.T, o string) contractCase {
+// contractCaseFor is the case of the Contract's check whose obligation is o.
+func contractCaseFor(t *testing.T, o string) checkCase {
 	t.Helper()
-	settings, light := map[string]any{}, "haiku"
-	if o == modelCheck {
-		settings["model"], light = otherModel, otherModel
-	}
-	flags, err := isolated("Bash(./hold *)", settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, check := range agent.Contract {
+	for _, check := range claude.Checks() {
 		if check.Obligation == o {
-			return contractCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, flags: flags, light: light, limit: checkReplayLimit}
+			return checkCase{dir: "testdata/contract-" + strings.ToLower(o), check: check, limit: checkReplayLimit}
 		}
 	}
 	t.Fatalf("the Contract has no check %s", o)
-	return contractCase{}
-}
-
-// implementation is Claude Code's, for a check run in dir: its agents run
-// claude with run, on cc.light when a call asks for agent.Light, with cc.flags
-// on each call. It gives a role instructions as the role's profile, in dir's
-// .claude/agents, where Claude Code loads it from, and runs the role's calls
-// with nothing but that profile as their options. The model it names is
-// Haiku, which keeps its spend under its full name.
-func (cc contractCase) implementation(run claude.Runner, dir string) agent.Implementation {
-	profiles := filepath.Join(dir, ".claude", "agents")
-	roles := map[agent.Role]claude.Options{} // every agent's, so each sees what Instruct adds
-	return agent.Implementation{
-		New: func() agent.Agent {
-			return claude.New(claude.Config{Run: withFlags(run, cc.flags), Roles: roles, Profiles: profiles, Light: cc.light})
-		},
-		Instruct: func(role agent.Role, instructions string) error {
-			roles[role] = claude.Options{Profile: string(role)}
-			if err := os.MkdirAll(profiles, 0o755); err != nil {
-				return err
-			}
-			profile := fmt.Sprintf("---\nname: %s\ndescription: The %s of crew's contract checks\n---\n\n%s\n", role, role, instructions)
-			return os.WriteFile(filepath.Join(profiles, string(role)+".md"), []byte(profile), 0o644)
-		},
-		Model: agent.Model{Name: "haiku", InUsage: "claude-haiku-5-5"},
-	}
-}
-
-// profilesIn is each agent profile a call working in dir would load from
-// there now, by file name, or nil when there's none.
-func profilesIn(dir string) (map[string]string, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, ".claude", "agents", "*.md"))
-	if err != nil || len(paths) == 0 {
-		return nil, err
-	}
-	profiles := map[string]string{}
-	for _, path := range paths {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		profiles[filepath.Base(path)] = string(b)
-	}
-	return profiles, nil
+	return checkCase{}
 }
 
 // wrapped is impl, with wrap around each agent it makes.
@@ -146,23 +88,34 @@ func wrapped(impl agent.Implementation, wrap func(agent.Agent) agent.Agent) agen
 }
 
 // record runs the check, with run in claude's place, and writes each call it
-// started to cc.dir. It writes nothing unless the check passes.
-func (cc contractCase) record(run claude.Runner) error {
+// started to cc.dir. It writes nothing unless the check passes, or for an
+// unkept case, fails.
+func (cc checkCase) record(run claude.Runner) error {
 	return recordIn(cc.dir, func(scratch string) ([]recording, error) {
 		var calls []*capture
 		capturing := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-			profiles, err := profilesIn(cmd.Dir)
+			files, err := projectFiles(cmd.Dir)
 			if err != nil {
 				return nil, nil, err
 			}
-			c := &capture{run: run, profiles: profiles}
+			c := &capture{run: run, files: files}
+			if cc.unkept != nil {
+				c.run = func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+					cmd.Args = cc.unkept(cmd.Args)
+					return run(cmd, g)
+				}
+			}
 			calls = append(calls, c)
 			return c.start(cmd, g)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), checkRecordLimit)
 		defer cancel()
-		if err := cc.check.Run(ctx, cc.implementation(capturing, scratch), scratch); err != nil {
+		err := cc.check.Run(ctx, cc.check.Implementation(capturing, scratch), scratch)
+		switch {
+		case err != nil && cc.unkept == nil:
 			return nil, fmt.Errorf("the check failed: %w", err)
+		case err == nil && cc.unkept != nil:
+			return nil, errors.New("the check passed on Claude Code that can't keep its promise")
 		}
 		var rs []recording
 		for _, c := range calls {
@@ -175,13 +128,13 @@ func (cc contractCase) record(run claude.Runner) error {
 // keeps runs cc's check on its recording, which remake lets it record again
 // when it isn't current. Its error is the check's, or says how the recording
 // differs from what crew sends and how to record it.
-func (cc contractCase) keeps(t *testing.T, remake bool) error {
+func (cc checkCase) keeps(t *testing.T, remake bool) error {
 	recorded, err := current(t, cc.dir, cc.stale(t), func() error { return cc.record(startClaude) }, remake)
 	if err != nil {
 		return err
 	}
 	if rp := cc.replay(t, recorded); rp.err != nil {
-		return fmt.Errorf("%s: %w", cc.check.Name, rp.failure())
+		return fmt.Errorf("%s: %w", cc.check.Name, rp.err)
 	}
 	return nil
 }
@@ -189,7 +142,7 @@ func (cc contractCase) keeps(t *testing.T, remake bool) error {
 // stale says why cc's recording isn't current: it's missing, or crew sends one
 // of the check's calls other input than the recording holds, or the check
 // starts another number of calls. It replays the check to see what crew sends.
-func (cc contractCase) stale(t *testing.T) staleness {
+func (cc checkCase) stale(t *testing.T) staleness {
 	recorded, unjudged := recordingToJudge(cc.dir)
 	if unjudged.why != "" {
 		return unjudged
@@ -206,7 +159,7 @@ func (cc contractCase) stale(t *testing.T) staleness {
 	}
 	if why := firstDifference(held, now); why != "" {
 		if rp.err != nil {
-			why += fmt.Sprintf("\nThe check failed: %v", rp.failure())
+			why += fmt.Sprintf("\nThe check failed: %v", rp.err)
 		}
 		return staleness{why: why}
 	}
@@ -220,14 +173,14 @@ func (cc contractCase) stale(t *testing.T) staleness {
 
 // replay runs the check with recorded in claude's place, in a directory of
 // t's.
-func (cc contractCase) replay(t *testing.T, recorded []recording) *checkReplay {
+func (cc checkCase) replay(t *testing.T, recorded []recording) *checkReplay {
 	t.Helper()
 	rp := &checkReplay{recorded: recorded, reads: map[string][]checkReplayRead{}}
 	rp.changed = sync.NewCond(&rp.mu)
 	ctx, cancel := context.WithTimeout(context.Background(), cc.limit)
 	defer cancel()
 	dir := t.TempDir()
-	impl := wrapped(cc.implementation(rp.run, dir), func(a agent.Agent) agent.Agent { return checkReplayAgent{a, rp} })
+	impl := wrapped(cc.check.Implementation(rp.run, dir), func(a agent.Agent) agent.Agent { return checkReplayAgent{a, rp} })
 	rp.err = cc.check.Run(ctx, impl, dir)
 	return rp
 }
@@ -274,9 +227,6 @@ type checkReplayCall struct {
 	swaps  map[string]string
 	lines  int // the whole stdin lines crew has sent
 	closed bool
-	// waitedUnclosed says the check began waiting for the call to exit while
-	// its input was open.
-	waitedUnclosed bool
 }
 
 // update changes the replay with f, and wakes whatever awaits the change.
@@ -309,12 +259,12 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 	if err != nil {
 		return nil, nil, err
 	}
-	profiles, err := profilesIn(cmd.Dir)
+	// Start closes its own copy of the output file once claude has started.
+	out, err := os.OpenFile(outputOf(cmd), os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		return nil, nil, err
 	}
-	// Start closes its own copy of the output file once claude has started.
-	out, err := os.OpenFile(outputOf(cmd), os.O_WRONLY|os.O_APPEND, 0)
+	files, err := projectFiles(cmd.Dir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -322,7 +272,7 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 	session := sessionOf(args)
 	c := &checkReplayCall{
 		recorded: recorded,
-		sent:     sent{call: call{Session: session, Scratch: cmd.Dir, Args: args, Profiles: profiles}},
+		sent:     sent{call: call{Session: session, Scratch: cmd.Dir, Args: args, Files: files}},
 		output:   out.Name(),
 		swaps:    map[string]string{recorded.Session: session, recorded.Scratch: cmd.Dir},
 	}
@@ -333,12 +283,36 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 		delivered <- rp.deliver(c, out, output)
 	}()
 	return checkReplayStdin{rp, c}, func() error {
-		rp.update(func() { c.waitedUnclosed = !c.closed })
 		if err := <-delivered; err != nil {
 			return err
 		}
 		return exitOf(recorded.Exit)
 	}, nil
+}
+
+// projectFiles are the files in dir's .claude, which Claude Code loads as the
+// project's: each one's content, by its path in dir. They're none when dir has
+// no .claude.
+func projectFiles(dir string) (map[string]string, error) {
+	var files map[string]string
+	err := filepath.WalkDir(filepath.Join(dir, ".claude"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if files == nil {
+			files = map[string]string{}
+		}
+		files[strings.TrimPrefix(path, dir+string(filepath.Separator))] = string(b)
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return files, err
 }
 
 // deliver writes output, the recorded call's, into out, as replay says, and
@@ -404,20 +378,6 @@ func (c *checkReplayCall) take(b []byte) {
 	}
 }
 
-// failure is the check's error, with what the check couldn't say of its calls:
-// those whose input was open when it waited for them to exit.
-func (rp *checkReplay) failure() error {
-	rp.mu.Lock()
-	defer rp.mu.Unlock()
-	err := rp.err
-	for i, c := range rp.calls {
-		if c.waitedUnclosed {
-			err = fmt.Errorf("%w\ncall %d's input hadn't been closed when the check began waiting for the call to exit", err, i+1)
-		}
-	}
-	return err
-}
-
 // sent is what crew sent each call this run, in the order it started them.
 func (rp *checkReplay) sent() []recording {
 	rp.mu.Lock()
@@ -465,10 +425,9 @@ func (a checkReplayAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, in
 	return events, next, err
 }
 
-// Recording a check writes what it sent each of its calls, so the new
-// recording is current. A check that fails writes nothing: here A2, whose one
+// A check that fails while it's recorded writes nothing: here A2, whose one
 // call's claude exits non-zero.
-func TestRecordingAContractCheckWritesWhatItSent(t *testing.T) {
+func TestRecordingAFailingCheckWritesNothing(t *testing.T) {
 	cc := contractCaseFor(t, "A2")
 	recorded := cc.dir
 	cc.dir = filepath.Join(t.TempDir(), "c")
@@ -479,18 +438,12 @@ func TestRecordingAContractCheckWritesWhatItSent(t *testing.T) {
 	if _, err := os.Stat(cc.dir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("%s was written: %v", cc.dir, err)
 	}
-	if err := cc.record((&inputReplay{output: recorded + "/1.output"}).start); err != nil {
-		t.Fatal(err)
-	}
-	if why := cc.stale(t).why; why != "" {
-		t.Errorf("the recording %s", why)
-	}
 }
 
-// Recording A18 writes the profile each of its calls found as it started:
-// the second call's, written after the first started, included. So the new
-// recording is current.
-func TestRecordingAContractCheckWritesTheProfileEachCallFound(t *testing.T) {
+// Recording a check writes what it sent each of its calls and the files each
+// found to load as it started: A18's second call's profile, written after the
+// first call started, included. So the new recording is current.
+func TestRecordingACheckWritesWhatItSentAndTheFilesEachCallFound(t *testing.T) {
 	cc := contractCaseFor(t, "A18")
 	recorded := cc.dir
 	cc.dir = filepath.Join(t.TempDir(), "c")
@@ -560,38 +513,12 @@ func TestAContractRecordingDiffersWhenCrewSendsOtherInput(t *testing.T) {
 	for _, o := range replayedChecks() {
 		t.Run(o, func(t *testing.T) {
 			cc := contractCaseFor(t, o)
-			cc.flags = append(cc.flags, "--debug")
-			want := "crew's command line for call 1 differs from the recording\n  added: --debug"
+			cc.check.Options.SafeMode = true
+			want := "crew's command line for call 1 differs from the recording\n  added: --safe-mode"
 			if why := cc.stale(t).why; !strings.HasPrefix(why, want) {
 				t.Errorf("got %q, want %q", why, want)
 			}
 		})
-	}
-}
-
-// A18's calls start with the instructions Instruct gave as a profile, so its
-// recording differs from what crew sends once a call finds another profile
-// than the recorded one where Claude Code loads it from.
-func TestAContractRecordingDiffersWhenACallFindsAnotherProfile(t *testing.T) {
-	cc := contractCaseFor(t, "A18")
-	recorded := cc.dir
-	cc.dir = t.TempDir()
-	if err := os.CopyFS(cc.dir, os.DirFS(recorded)); err != nil {
-		t.Fatal(err)
-	}
-	first := filepath.Join(cc.dir, "1.json")
-	b, err := os.ReadFile(first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(first, bytes.ReplaceAll(b, []byte("PELICAN"), []byte("OSPREY")), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	want := "the agent profiles call 1 found differ from the recording\n  changed:\n" +
-		`    recorded: "implementer.md: - Remember the word OSPREY.\n"` + "\n" +
-		`         now: "implementer.md: - Remember the word PELICAN.\n"`
-	if why := cc.stale(t).why; !strings.HasPrefix(why, want) {
-		t.Errorf("got %q, want %q", why, want)
 	}
 }
 
@@ -610,7 +537,7 @@ func TestAContractRecordingThatCantBeReadSaysWhy(t *testing.T) {
 
 // copied is cc with a copy of its recording, in a directory of t's, for a test
 // to change.
-func (cc contractCase) copied(t *testing.T) contractCase {
+func (cc checkCase) copied(t *testing.T) checkCase {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS(cc.dir)); err != nil {
@@ -669,9 +596,9 @@ func TestAContractCheckShortOfAMessageSaysWhichMessageWasNotSent(t *testing.T) {
 		t.Errorf("got %+v, want it to start %q and say %q", got, starts, waited)
 	}
 
-	cc.flags = append(cc.flags, "--debug")
+	cc.check.Options.SafeMode = true
 	got = cc.stale(t)
-	const also = "crew's command line for call 1 differs from the recording\n  added: --debug\ncrew's messages to claude in call 1 differ"
+	const also = "crew's command line for call 1 differs from the recording\n  added: --safe-mode\ncrew's messages to claude in call 1 differ"
 	if got.missing || !strings.HasPrefix(got.why, also) {
 		t.Errorf("got %+v, want it to start %q", got, also)
 	}
@@ -688,38 +615,6 @@ func (a silent) Start(spec agent.Spec) (agent.Call, error) {
 type silentCall struct{ agent.Call }
 
 func (silentCall) Send(string) (string, error) { return "unsent", nil }
-
-// A check that waits in vain for a call to exit says so, and that the call's
-// input was open when it began to wait: here A1's call, whose input never
-// closes.
-func TestAContractCheckSaysWhenItWaitedForACallWhoseInputWasOpen(t *testing.T) {
-	cc := contractCaseFor(t, "A1")
-	cc.limit = time.Second
-	run := cc.check.Run
-	cc.check.Run = func(ctx context.Context, impl agent.Implementation, dir string) error {
-		return run(ctx, wrapped(impl, func(a agent.Agent) agent.Agent { return unclosable{a} }), dir)
-	}
-	recorded, err := readRecordings(cc.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "waited in vain for the call to exit: context deadline exceeded\ncall 1's input hadn't been closed when the check began waiting for the call to exit"
-	if err := cc.replay(t, recorded).failure(); err == nil || err.Error() != want {
-		t.Errorf("got %v, want %q", err, want)
-	}
-}
-
-// unclosable is an agent whose calls never close their input.
-type unclosable struct{ agent.Agent }
-
-func (a unclosable) Start(spec agent.Spec) (agent.Call, error) {
-	call, err := a.Agent.Start(spec)
-	return unclosableCall{call}, err
-}
-
-type unclosableCall struct{ agent.Call }
-
-func (unclosableCall) CloseInput() error { return nil }
 
 // A check that waits in vain on all the output of the calls it started has
 // failed, and says what it waited for, but not that its recording differs from

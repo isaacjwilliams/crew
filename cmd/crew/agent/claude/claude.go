@@ -27,8 +27,9 @@ type Config struct {
 	// Run starts claude. Claude Code itself sets no time limit on a call: one
 	// that has a limit gets it from Run, or from whoever ends its group.
 	Run Runner
-	// Roles are the options each role's calls run with. A call with no role
-	// runs with none, and Start refuses a role that has none here.
+	// Roles are the options each role's calls run with: "" is a call with no
+	// role, which runs with none when it has none here. Start refuses any other
+	// role that has none.
 	Roles map[agent.Role]Options
 	// Profiles is the directory Claude Code loads agent profiles from, and
 	// Subagents names the ones in it that a call may run as subagents. A call
@@ -47,23 +48,33 @@ type Config struct {
 // they may do. Each field adds its flag to the call's command line, and its
 // zero value adds none.
 type Options struct {
-	Profile        string // the agent profile the call runs as (--agent): "" for none
-	Model          string // the model, when the call's spec names none (--model)
-	PermissionMode string // --permission-mode
-	Autocompact    string // the context size a session compacts at: auto or a token count like 400k (--autocompact)
-	DenyPrompts    bool   // refuse whatever would ask for permission (--permission-prompts none)
-	Settings       string // settings as JSON (--settings), never a file, whose changes Fingerprint wouldn't see
-	MaxTurns       int    // the most turns a call may take (--max-turns)
-	NoTools        bool   // no tools at all (--tools "")
-	NoMCP          bool   // no MCP tool (--disallowedTools "mcp__*"), and no server started (--strict-mcp-config)
-	SafeMode       bool   // none of the user's CLAUDE.md, plugins, hooks and the like (--safe-mode)
-	Unsaved        bool   // save no session (--no-session-persistence)
+	Profile        string   // the agent profile the call runs as (--agent): "" for none
+	Model          string   // the model, when the call's spec names none (--model)
+	SettingSources string   // the only settings files to load, of user, project and local (--setting-sources)
+	StrictMCP      bool     // no MCP servers but MCPConfig's, whose tools stay usable (--strict-mcp-config)
+	PermissionMode string   // --permission-mode
+	Autocompact    string   // the context size a session compacts at: auto or a token count like 400k (--autocompact)
+	DenyPrompts    bool     // refuse whatever would ask for permission (--permission-prompts none)
+	Settings       string   // settings as JSON (--settings), never a file, whose changes Fingerprint wouldn't see
+	AllowedTools   []string // permission rules for what a call may do without asking (--allowedTools)
+	MCPConfig      string   // MCP servers to start, as a file or as JSON (--mcp-config)
+	MaxTurns       int      // the most turns a call may take (--max-turns)
+	NoTools        bool     // no tools at all (--tools "")
+	NoMCP          bool     // no MCP tool (--disallowedTools "mcp__*"), and no server started (--strict-mcp-config)
+	SafeMode       bool     // none of the user's CLAUDE.md, plugins, hooks and the like (--safe-mode)
+	Unsaved        bool     // save no session (--no-session-persistence)
 }
 
 // flags are o's flags, but for the profile and the model, which a call's
 // spec has a say in.
 func (o Options) flags() []string {
 	var flags []string
+	if o.SettingSources != "" {
+		flags = append(flags, "--setting-sources", o.SettingSources)
+	}
+	if o.StrictMCP {
+		flags = append(flags, "--strict-mcp-config")
+	}
 	if o.PermissionMode != "" {
 		flags = append(flags, "--permission-mode", o.PermissionMode)
 	}
@@ -75,6 +86,12 @@ func (o Options) flags() []string {
 	}
 	if o.Settings != "" {
 		flags = append(flags, "--settings", o.Settings)
+	}
+	if len(o.AllowedTools) > 0 {
+		flags = append(append(flags, "--allowedTools"), o.AllowedTools...) // variadic: the next flag ends the list
+	}
+	if o.MCPConfig != "" {
+		flags = append(flags, "--mcp-config", o.MCPConfig)
 	}
 	if o.MaxTurns > 0 {
 		flags = append(flags, "--max-turns", strconv.Itoa(o.MaxTurns))
