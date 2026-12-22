@@ -33,7 +33,6 @@ type try struct {
 	dirty   bool  // it leaves the worktree with uncommitted changes
 	start   error // why it can't start
 	forgets bool  // the agent has lost every session, so it can't resume one
-	dies    bool  // its process is killed after its turn
 }
 
 // The tries most cases are made of.
@@ -44,7 +43,7 @@ var (
 	tryLimited      = try{outcome: agenttest.EndsWith(agent.UsageLimit{})}
 	tryNotStarted   = try{start: errors.New("claude isn't installed")}
 	tryCannotResume = try{forgets: true}
-	tryDies         = try{outcome: agenttest.Returns(foundNone), dies: true}
+	tryDies         = try{outcome: agenttest.ReturnsThenDies(foundNone)}
 	tryAsks         = try{outcome: agenttest.Returns(asks)}
 	tryAddressed    = try{outcome: agenttest.Returns(addressed)}
 	tryFound        = try{outcome: agenttest.Returns(foundOne)}
@@ -80,10 +79,6 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 			}
 		} else if err := os.RemoveAll(left); err != nil {
 			t.Fatal(err)
-		}
-		a.exit = nil
-		if next.dies {
-			a.exit = crashes
 		}
 		if next.forgets {
 			a.Fake = agenttest.New()
