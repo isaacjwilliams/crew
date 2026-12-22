@@ -33,6 +33,7 @@ type try struct {
 	dirty   bool  // it leaves the worktree with uncommitted changes
 	start   error // why it can't start
 	forgets bool  // the agent has lost every session, so it can't resume one
+	dies    bool  // its process is killed after its turn
 }
 
 // The tries most cases are made of.
@@ -43,6 +44,7 @@ var (
 	tryLimited      = try{outcome: agenttest.EndsWith(agent.UsageLimit{})}
 	tryNotStarted   = try{start: errors.New("claude isn't installed")}
 	tryCannotResume = try{forgets: true}
+	tryDies         = try{outcome: agenttest.Returns(foundNone), dies: true}
 	tryAsks         = try{outcome: agenttest.Returns(asks)}
 	tryAddressed    = try{outcome: agenttest.Returns(addressed)}
 	tryFound        = try{outcome: agenttest.Returns(foundOne)}
@@ -58,7 +60,8 @@ type made struct {
 
 // driveTries drives the task, each call going as the next of tries, until the
 // tries or the answers run out: each question gets the next answer, and a
-// driver a usage limit stopped is started again. It gives back the calls made.
+// driver that a usage limit or a call cut short stopped is started again. It
+// gives back the calls made.
 func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...string) []made {
 	t.Helper()
 	nothingLeftRunning(t)
@@ -78,6 +81,10 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 		} else if err := os.RemoveAll(left); err != nil {
 			t.Fatal(err)
 		}
+		a.exit = nil
+		if next.dies {
+			a.exit = crashes
+		}
 		if next.forgets {
 			a.Fake = agenttest.New()
 		} else if next.start == nil {
@@ -87,7 +94,7 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 	}
 	for {
 		if err := f.driveWith(task, a); err != nil {
-			if !strings.Contains(err.Error(), "usage limit") {
+			if !strings.Contains(err.Error(), "usage limit") && !strings.Contains(err.Error(), "cut short") {
 				t.Fatal(err)
 			}
 			continue
@@ -294,6 +301,14 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 			{"c", callUsageLimited, refusalTold(noResult)},
 			{"d", callRefused, told(sideStep, refusalTold(noResult))},
 			{"e", callReturned, told(sideStep, answerTold(sideAsks, answer))},
+		}},
+		"calls cut short, which don't count": {workerStep, []try{tryRefused, tryDies, tryDies, tryRefused, tryRefused, tryAsks}, workerAsks, []made{
+			{"a", callRefused, told(workerStep)},
+			{"a", callCutShort, refusalTold(noResult)},
+			{"a", callCutShort, told(workerStep, refusalTold(noResult))},
+			{"a", callRefused, told(workerStep, refusalTold(noResult))},
+			{"a", callRefused, refusalTold(noResult)},
+			{"a", callReturned, answerTold(workerAsks, answer)},
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
