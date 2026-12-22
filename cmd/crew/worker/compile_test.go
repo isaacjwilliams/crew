@@ -21,6 +21,7 @@ func TestCompilerRefusesMovesTheMachineRulesOut(t *testing.T) {
 			var s worker.Step = worker.Implementing{}.Implemented(worker.Implemented{})
 			s = worker.Asked(worker.Exhaling{}, "q1").Answered("yes")
 			s = worker.Conflicted(worker.Reviewing{Review: 2}).Resolved(worker.Resolved{})
+			s = worker.AskedBase(worker.HandingOver{}, "q1").Answered()
 			s = worker.Stop(worker.FixingCI{}).Released("go on")
 			s = worker.WithUser{}.Merged()
 			_ = s`, ""},
@@ -42,6 +43,8 @@ func TestCompilerRefusesMovesTheMachineRulesOut(t *testing.T) {
 			"worker.OpeningPR) does not satisfy worker.BaseChecked"},
 		{"a conflict resolved back into a step that doesn't check its base", `_ = worker.Resolving{Then: worker.OpeningPR{}}`,
 			"worker.OpeningPR does not implement worker.BaseChecked"},
+		{"a question about its base from a step that doesn't check it", `_ = worker.AskedBase(worker.OpeningPR{}, "q1")`,
+			"worker.OpeningPR) does not satisfy worker.BaseChecked"},
 	}
 	dir, err := os.Getwd()
 	if err != nil {

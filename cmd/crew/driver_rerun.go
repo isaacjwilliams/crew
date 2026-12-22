@@ -73,20 +73,20 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 // moveAnswered is the move back into a step whose question was answered.
 const moveAnswered = "Answered"
 
-// answered is the move out of s, which waits on a question, once the question
-// is answered: s's step runs its call again. It's nil while the question is
-// open.
-func (d driver) answered(s worker.Blocked) (*stepMove, error) {
+// answered is the move out of a step that waits on the question with the ID
+// question, once it's answered: to back(answer), the step it was asked from.
+// It's nil while the question is open.
+func (d driver) answered(question string, back func(answer string) worker.Step) (*stepMove, error) {
 	records, err := d.task.Records()
 	if err != nil {
 		return nil, fail("%v", err)
 	}
-	_, answer, ok := answerTo(records, s.Question)
+	_, answer, ok := answerTo(records, question)
 	if !ok {
 		return nil, nil
 	}
 	// The step doesn't hold the answer: callPrompt reads it from the records.
-	return &stepMove{moveAnswered, s.Answered(answer)}, nil
+	return &stepMove{moveAnswered, back(answer)}, nil
 }
 
 // answerTo is the text of the question on record with the ID id, and its latest
@@ -106,8 +106,9 @@ func answerTo(records []Record, id string) (question, answer string, ok bool) {
 // call returned, the session holds all but the newest part, so the call is told
 // that part alone. The step's own prompt would have it do the step again.
 //
-// Every question comes from a step that has had a call. One asked before a step's
-// first call would need the step's prompt sent with its answer.
+// Every answer it tells is to a question from a step that has had a call. One
+// asked before a step's first call would need the step's prompt sent with its
+// answer.
 func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
 	left, err := answersTold(records)
 	if err != nil {
@@ -146,8 +147,10 @@ func answerTold(question, answer string) string {
 
 // answersTold are the questions asked from the step the task is in, each with
 // its answer, oldest first. Each answer entered the step again, from the Blocked
-// entry before it. A new way back into a step, through Resolving or Stopped say,
-// has to be passed over here too, or the answers before it are lost.
+// entry before it. A question about the task's base is passed over: what
+// its answer means for the step is in the base the lead set, not in its text. A
+// new way back into a step, through Resolving or Stopped say, has to be passed
+// over here too, or the answers before it are lost.
 func answersTold(records []Record) ([]string, error) {
 	var entries []Record
 	for _, r := range records {
@@ -156,18 +159,21 @@ func answersTold(records []Record) ([]string, error) {
 		}
 	}
 	var told []string
-	// Before an answered entry come its Blocked one, then the entry that asked.
+	// Before an answered entry come the one that waited, then the one that asked.
 	for i := len(entries) - 1; i > 0 && entries[i].Stepped().Move == moveAnswered; i -= 2 {
 		step, err := entries[i-1].Stepped().Load()
 		if err != nil {
 			return nil, err
 		}
-		blocked, ok := step.(worker.Blocked)
-		if !ok {
+		switch waited := step.(type) {
+		case worker.Blocked:
+			question, answer, _ := answerTo(records, waited.Question) // the move answered it
+			told = append(told, answerTold(question, answer))
+		case worker.BaseQuestion:
+			// Nothing to tell. The answers before it still count.
+		default:
 			return nil, fmt.Errorf("its record %s was answered out of %s, which asked nothing", entries[i].ID, step.Name())
 		}
-		question, answer, _ := answerTo(records, blocked.Question) // the move answered it
-		told = append(told, answerTold(question, answer))
 	}
 	slices.Reverse(told)
 	return told, nil

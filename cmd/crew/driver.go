@@ -46,8 +46,8 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 		if err != nil {
 			return err
 		}
-		// Before the check for a resting step: a Blocked one rests only until
-		// its question is answered.
+		// Before the check for a resting step: one that waits on a question
+		// rests only until it's answered.
 		next, err := d.crewsMove(step)
 		if err != nil {
 			return err
@@ -130,7 +130,9 @@ func (d driver) crewsMove(step worker.Step) (*stepMove, error) {
 		next, err := d.checkSize(s)
 		return &next, err
 	case worker.Blocked:
-		return d.answered(s)
+		return d.answered(s.Question, func(answer string) worker.Step { return s.Answered(answer) })
+	case worker.BaseQuestion:
+		return d.answered(s.Question, func(string) worker.Step { return s.Answered() })
 	}
 	return nil, nil
 }

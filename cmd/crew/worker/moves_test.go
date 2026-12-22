@@ -89,12 +89,14 @@ var moves = []move{
 	{JudgingResolution{Then: HandingOver{}}, "NoReview", JudgingResolution{Then: HandingOver{}}.NoReview(ResolutionJudged{}), HandingOver{}},
 	{JudgingResolution{Then: HandingOver{}}, "NeedsReview", JudgingResolution{Then: HandingOver{}}.NeedsReview(ResolutionJudged{}), GatheringEvidence{ReviewOwed: true}},
 	{Blocked{Question: "q1", Then: Answering{}}, "Answered", Blocked{Question: "q1", Then: Answering{}}.Answered("yes"), Answering{}},
+	{BaseQuestion{Question: "q1", Then: HandingOver{}}, "Answered", BaseQuestion{Question: "q1", Then: HandingOver{}}.Answered(), HandingOver{}},
 	{Stopped{Then: AddressingReview{Review: 2}}, "Released", Stopped{Then: AddressingReview{Review: 2}}.Released("go on"), AddressingReview{Review: 2}},
 	{Trying{}, "Concluded", Trying{}.Concluded(Concluded{}), Delivered{}},
 
 	// The moves any step of a kind can make.
 	{Exhaling{}, "Asked", Asked(Exhaling{}, "q1"), Blocked{Question: "q1", Then: Exhaling{}}},
 	{Reviewing{Review: 2}, "Conflicted", Conflicted(Reviewing{Review: 2}), Resolving{Then: Reviewing{Review: 2}}},
+	{HandingOver{}, "AskedBase", AskedBase(HandingOver{}, "q1"), BaseQuestion{Question: "q1", Then: HandingOver{}}},
 	{FixingCI{}, "Stop", Stop(FixingCI{}), Stopped{Then: FixingCI{}}},
 }
 

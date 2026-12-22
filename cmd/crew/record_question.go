@@ -29,10 +29,11 @@ const (
 	QuestionNudge        QuestionKind = "nudge"        // a worker stalled again, or its worktree is gone (crew nudge)
 	QuestionRedCI        QuestionKind = "red-ci"       // CI is still red past MAX_CI_FIXES (crew ci-fix)
 	QuestionRetryLimit   QuestionKind = "retry-limit"  // a step's calls keep ending refused or failed (the driver)
+	QuestionBase         QuestionKind = "base"         // a step's base check found the task's parent abandoned (the driver)
 )
 
 var (
-	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI, QuestionRetryLimit}
+	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI, QuestionRetryLimit, QuestionBase}
 	answerers     = []string{"user", "lead", "goal-lead"}
 	// askers are the roles that ask each kind of question; a collaborator asks
 	// by their @login.
@@ -43,6 +44,7 @@ var (
 		QuestionNudge:      {"crew"},
 		QuestionRedCI:      {"crew"},
 		QuestionRetryLimit: {"crew"},
+		QuestionBase:       {"crew"},
 	}
 )
 

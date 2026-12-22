@@ -166,6 +166,11 @@ func (JudgingResolution) NeedsReview(ResolutionJudged) GatheringEvidence {
 // with the question and the answer in its prompt.
 func (b Blocked) Answered(answer string) Caller { return b.Then }
 
+// The question is answered: the step it was asked from checks the base again as
+// it starts. The answer's text changes nothing, so the lead sets the base
+// (crew set <task> base) before answering.
+func (b BaseQuestion) Answered() BaseChecked { return b.Then }
+
 // The user releases the task: the step's call runs again, resuming its
 // session, with the user's note on top.
 func (s Stopped) Released(note string) Caller { return s.Then }
@@ -182,6 +187,13 @@ func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: qu
 // Resolving, which comes back to it once the head is on the base. Only a step
 // that checks its base can find one.
 func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
+
+// AskedBase stops a step whose base check, as it starts, found the task's
+// parent abandoned: only the lead can say what its base is now. question is the
+// ID of the question's record. Nothing calls it yet: the driver checks no base.
+func AskedBase[S BaseChecked](s S, question string) BaseQuestion {
+	return BaseQuestion{Question: question, Then: s}
+}
 
 // Stop holds a step at its call, the one running or the next it would start,
 // until the user releases it. Only a step that makes a call can be stopped.
