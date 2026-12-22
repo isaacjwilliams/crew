@@ -493,7 +493,7 @@ func TestAWorkerSchemaIsHeldInsideEachItem(t *testing.T) {
 	})
 	t.Run("returns the result once each item is right", func(t *testing.T) {
 		item := func(n int) worker.Outcome {
-			return worker.Outcome{Finding: n, Verdict: "agree", Severity: "nitpick", Kind: "fixed", Settlement: worker.Settlement{Commits: []worker.Commit{"abc123"}}}
+			return worker.Outcome{Finding: n, Verdict: "agree", Severity: "nitpick", Kind: "fixed", Handling: worker.Handling{Commits: []worker.Commit{"abc123"}}}
 		}
 		want := worker.Return[worker.ReviewAddressed]{Result: &worker.ReviewAddressed{Outcomes: []worker.Outcome{item(1), item(2)}}}
 		var got worker.Return[worker.ReviewAddressed]

@@ -37,37 +37,37 @@ func TestOutcomeRecordRefusals(t *testing.T) {
 // kind has those that fit it.
 func TestOutcomeRecordRefusesFieldsItsKindHasNoUseFor(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"nitpick"}`:                                      "an outcome record with the author's verdict says what was done in its fields, not in a text",
-		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","verdict":"agree","severity":"nitpick"}`:                                                           "a fixed finding names the commits that fixed it, or says the fix is in the PR description",
-		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","commits":["abc1234"],"verdict":"agree","severity":"nitpick"}`:                                     "an outcome record names each commit by its full SHA, not 'abc1234'",
-		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","in_description":true,"instances":-1,"verdict":"agree","severity":"nitpick"}`:                      "a fix can't have fewer than no instances",
-		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","in_description":true,"why":"w","verdict":"agree","severity":"nitpick"}`:                           "a fixed finding has no why: what it left undone goes in its rest",
-		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","in_description":true,"proposal":"p.md","verdict":"agree","severity":"nitpick"}`:                   "a finding whose outcome is a proposal names it, and no other does: a fix names the proposal for what it left in its rest",
-		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","in_description":true,"rest":{"proposal":"p.md","why":""},"verdict":"agree","severity":"nitpick"}`: "what a fix left undone says why: what's left, or why its proposal's fix is large",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","commits":["abc1234000000000000000000000000000000000"],"verdict":"agree","severity":"nitpick"}`: "only a fixed finding has commits, instances or a rest",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","instances":2,"verdict":"agree","severity":"nitpick"}`:                                          "only a fixed finding has commits, instances or a rest",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","rest":{"why":"w"},"verdict":"agree","severity":"nitpick"}`:                                     "only a fixed finding has commits, instances or a rest",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","why":"w","verdict":"agree","severity":"nitpick"}`:                                              "a recorded finding has no why",
-		`"outcome":{"finding":"aaaaaaaa","kind":"proposal","why":"w","verdict":"agree","severity":"nitpick"}`:                                              "a finding whose outcome is a proposal names it, and no other does: a fix names the proposal for what it left in its rest",
-		`"outcome":{"finding":"aaaaaaaa","kind":"proposal","proposal":"p.md","verdict":"agree","severity":"nitpick"}`:                                      "a proposal says why its fix is large",
-		`"outcome":{"finding":"aaaaaaaa","kind":"left for the user","verdict":"agree","severity":"nitpick"}`:                                               "a finding the author agrees with says why it's left for the user",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","approach":{"decided":"dropped","why":"w"},"verdict":"agree","severity":"nitpick"}`:             "'dropped' isn't what crew knows an approach to be: give one of kept or changed",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","approach":{"decided":"kept","why":""},"verdict":"agree","severity":"nitpick"}`:                 "an approach says why it's kept, or what it changed to",
-		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","commits":["abc1234000000000000000000000000000000000"],"text":"recorded"}`:                      "an outcome record says what was done in fields only with the author's verdict",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"nitpick"}`:                                             "an outcome record with the author's verdict says what was done in its fields, not in a text",
+		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","verdict":"agree","severity":"nitpick"}`:                                                                  "a fixed finding names the commits that fixed it, or says the fix is in the PR description",
+		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","commits":["abc1234"],"verdict":"agree","severity":"nitpick"}`:                                            "an outcome record names each commit by its full SHA, not 'abc1234'",
+		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","in_description":true,"instances":-1,"verdict":"agree","severity":"nitpick"}`:                             "a fix can't have fewer than no instances",
+		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","in_description":true,"why":"w","verdict":"agree","severity":"nitpick"}`:                                  "a fixed finding has no why: what it left undone goes in left_undone",
+		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","in_description":true,"proposal":"p.md","verdict":"agree","severity":"nitpick"}`:                          "a finding whose outcome is a proposal names it, and no other does: a fix names the proposal for what it left undone in left_undone",
+		`"outcome":{"finding":"aaaaaaaa","kind":"fixed","in_description":true,"left_undone":{"proposal":"p.md","why":""},"verdict":"agree","severity":"nitpick"}`: "what a fix left undone says why: what's left, or why its proposal's fix is large",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","commits":["abc1234000000000000000000000000000000000"],"verdict":"agree","severity":"nitpick"}`:        "only a fixed finding has commits, instances or anything left undone",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","instances":2,"verdict":"agree","severity":"nitpick"}`:                                                 "only a fixed finding has commits, instances or anything left undone",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","left_undone":{"why":"w"},"verdict":"agree","severity":"nitpick"}`:                                     "only a fixed finding has commits, instances or anything left undone",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","why":"w","verdict":"agree","severity":"nitpick"}`:                                                     "a recorded finding has no why",
+		`"outcome":{"finding":"aaaaaaaa","kind":"proposal","why":"w","verdict":"agree","severity":"nitpick"}`:                                                     "a finding whose outcome is a proposal names it, and no other does: a fix names the proposal for what it left undone in left_undone",
+		`"outcome":{"finding":"aaaaaaaa","kind":"proposal","proposal":"p.md","verdict":"agree","severity":"nitpick"}`:                                             "a proposal says why its fix is large",
+		`"outcome":{"finding":"aaaaaaaa","kind":"left for the user","verdict":"agree","severity":"nitpick"}`:                                                      "a finding the author agrees with says why it's left for the user",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","approach":{"decided":"dropped","why":"w"},"verdict":"agree","severity":"nitpick"}`:                    "'dropped' isn't what crew knows an approach to be: give one of kept or changed",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","approach":{"decided":"kept","why":""},"verdict":"agree","severity":"nitpick"}`:                        "an approach says why it's kept, or what it changed to",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","commits":["abc1234000000000000000000000000000000000"],"text":"recorded"}`:                             "an outcome record says what was done in fields only with the author's verdict",
 	})
 }
 
 // done is a settlement that fits kind.
-func done(kind Outcome) worker.Settlement {
+func done(kind Outcome) worker.Handling {
 	switch kind {
 	case OutcomeFixed:
 		return inCommits("abc1234")
 	case OutcomeProposal:
-		return worker.Settlement{Proposal: "013-h.md", Why: "its fix is large"}
+		return worker.Handling{Proposal: "013-h.md", Why: "its fix is large"}
 	case OutcomeLeftForUser:
-		return worker.Settlement{Why: "its fix would cross criterion 2"}
+		return worker.Handling{Why: "its fix would cross criterion 2"}
 	}
-	return worker.Settlement{}
+	return worker.Handling{}
 }
 
 // An outcome a call returned makes a record that holds each of its facts, which
@@ -75,13 +75,13 @@ func done(kind Outcome) worker.Settlement {
 // changes what crew takes the outcome to be.
 func TestReturnedOutcomeIsToldFromItsFields(t *testing.T) {
 	const abc, def = "abc1234000000000000000000000000000000000", "def5678000000000000000000000000000000000"
-	for _, tt := range []struct{ returned, words string }{
+	for _, tt := range []struct{ returned, sentence string }{
 		{`"kind":"fixed","commits":["` + abc + `"]`, "fixed in abc1234"},
 		{`"kind":"fixed","commits":["` + abc + `","` + def + `"],"instances":2`, "fixed in abc1234 and def5678 (2 instances)"},
 		{`"kind":"fixed","in_description":true`, "fixed in the PR description"},
 		{`"kind":"fixed","commits":["` + abc + `"],"in_description":true`, "fixed in abc1234 and the PR description"},
-		{`"kind":"fixed","commits":["` + abc + `"],"instances":2,"rest":{"proposal":"013-h.md","why":"its fix is large"}`, "fixed in abc1234 (2 instances); proposal 013-h.md: its fix is large"},
-		{`"kind":"fixed","commits":["` + abc + `"],"instances":2,"rest":{"why":"also at the fork point, f.go:9"}`, "fixed in abc1234 (2 instances); left for the user: also at the fork point, f.go:9"},
+		{`"kind":"fixed","commits":["` + abc + `"],"instances":2,"left_undone":{"proposal":"013-h.md","why":"its fix is large"}`, "fixed in abc1234 (2 instances); proposal 013-h.md: its fix is large"},
+		{`"kind":"fixed","commits":["` + abc + `"],"instances":2,"left_undone":{"why":"also at the fork point, f.go:9"}`, "fixed in abc1234 (2 instances); left for the user: also at the fork point, f.go:9"},
 		{`"kind":"fixed","commits":["` + abc + `"],"approach":{"decided":"kept","why":"it's small"}`, "fixed in abc1234; approach kept: it's small"},
 		{`"kind":"proposal","proposal":"013-h.md","why":"its fix is large"`, "proposal 013-h.md: its fix is large"},
 		{`"kind":"recorded"`, "recorded"},
@@ -94,15 +94,15 @@ func TestReturnedOutcomeIsToldFromItsFields(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := returnedOutcome("f1", o)
-		want := &FindingOutcome{Finding: "f1", Kind: Outcome(o.Kind), Settlement: o.Settlement, Verdict: VerdictAgree, Severity: SeverityNitpick, Flipped: true, PreExisting: true, Repeat: true}
+		want := &FindingOutcome{Finding: "f1", Kind: Outcome(o.Kind), Handling: o.Handling, Verdict: VerdictAgree, Severity: SeverityNitpick, Flipped: true, PreExisting: true, Repeat: true}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: recorded as %+v, want %+v", tt.returned, got, want)
 		}
 		if err := got.check(); err != nil {
 			t.Errorf("%s: %v", tt.returned, err)
 		}
-		if words := got.words(); words != tt.words {
-			t.Errorf("%s: told as %q, want %q", tt.returned, words, tt.words)
+		if sentence := got.sentence(); sentence != tt.sentence {
+			t.Errorf("%s: told as %q, want %q", tt.returned, sentence, tt.sentence)
 		}
 	}
 }
@@ -127,7 +127,7 @@ func TestOutcomeGoesWithTheAuthorsSeverity(t *testing.T) {
 		{VerdictUncertain, SeverityUncertain, false, []Outcome{OutcomeLeftForUser}, "left for the user"},
 	} {
 		for _, kind := range outcomes {
-			o := FindingOutcome{Finding: "f1", Kind: kind, Settlement: done(kind), Verdict: tt.verdict, Severity: tt.severity, PreExisting: tt.preExisting}
+			o := FindingOutcome{Finding: "f1", Kind: kind, Handling: done(kind), Verdict: tt.verdict, Severity: tt.severity, PreExisting: tt.preExisting}
 			want := ""
 			if !slices.Contains(tt.kinds, kind) {
 				want = fmt.Sprintf("with the author's severity %s, the outcome is %s, not '%s'", tt.severity, tt.list, kind)
@@ -165,7 +165,7 @@ func TestOutcomeKeepsOnlyItsFindingsLabels(t *testing.T) {
 
 	byID := map[string]Record{"f1": {ID: "f1", Payload: &Finding{Severity: SeverityMustFix, Flipped: true, PreExisting: true, Repeats: "f0"}}}
 	for _, v := range verdicts {
-		o := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Settlement: done(OutcomeLeftForUser), Verdict: v, Severity: v.severities()[0], Flipped: true, PreExisting: true, Repeat: true}
+		o := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Handling: done(OutcomeLeftForUser), Verdict: v, Severity: v.severities()[0], Flipped: true, PreExisting: true, Repeat: true}
 		if err := o.check(); err != nil {
 			t.Errorf("%s, keeping every label: %v", v, err)
 		}
@@ -178,7 +178,7 @@ func TestOutcomeKeepsOnlyItsFindingsLabels(t *testing.T) {
 // A finding that's still open from an earlier review is a repeat of one there.
 func TestStillOpenOutcomeKeepsTheRepeatLabel(t *testing.T) {
 	byID := map[string]Record{"f1": {ID: "f1", Payload: &Finding{Severity: SeverityMustFix, Repeats: "f0"}}}
-	o := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Settlement: worker.Settlement{StillOpenFrom: 1}, Verdict: VerdictAgree, Severity: SeverityMustFix}
+	o := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Handling: worker.Handling{StillOpenFrom: 1}, Verdict: VerdictAgree, Severity: SeverityMustFix}
 	want := "it's still open from an earlier review, but doesn't keep the label repeat, which its finding, f1, carries"
 	if err := o.checkAmong(byID); err == nil || err.Error() != want {
 		t.Errorf("without the label: %v, want %s", err, want)
@@ -187,7 +187,7 @@ func TestStillOpenOutcomeKeepsTheRepeatLabel(t *testing.T) {
 	if err := o.checkAmong(byID); err != nil {
 		t.Errorf("with the label: %v", err)
 	}
-	if err := (&FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Settlement: o.Settlement, Text: "left for the user: still open from review 1"}).checkAmong(byID); err != nil {
+	if err := (&FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Handling: o.Handling, Text: "left for the user: still open from review 1"}).checkAmong(byID); err != nil {
 		t.Errorf("with no verdict: %v", err)
 	}
 }

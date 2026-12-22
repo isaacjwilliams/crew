@@ -24,7 +24,7 @@ type testReview struct {
 // testFinding is a finding of a testReview: what the review agreed on (its
 // severity, title and labels), then the worker's outcome in words and the
 // user's decision, each empty when there's none. An outcome told in fields is
-// the Finding's own (settled).
+// the Finding's own (handled).
 type testFinding struct {
 	Finding
 	outcome, decision string
@@ -74,23 +74,23 @@ func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findin
 	return ids
 }
 
-// settled is the finding with the outcome of an author that agrees with its
+// handled is the finding with the outcome of an author that agrees with its
 // reviewer: its severity and labels as they are, and what was done in fields.
-func settled(f Finding, kind Outcome, s worker.Settlement) testFinding {
+func handled(f Finding, kind Outcome, s worker.Handling) testFinding {
 	verdict := VerdictAgree
 	for _, v := range verdicts {
 		if slices.Contains(v.severities(), f.Severity) {
 			verdict = v
 		}
 	}
-	f.Outcome = FindingOutcome{Kind: kind, Settlement: s, Verdict: verdict, Severity: f.Severity,
+	f.Outcome = FindingOutcome{Kind: kind, Handling: s, Verdict: verdict, Severity: f.Severity,
 		Flipped: f.Flipped, PreExisting: f.PreExisting, Repeat: f.Repeats != ""}
 	return testFinding{Finding: f}
 }
 
 // inCommits is a fix in the commits whose SHAs start with each of short.
-func inCommits(short ...string) worker.Settlement {
-	var s worker.Settlement
+func inCommits(short ...string) worker.Handling {
+	var s worker.Handling
 	for _, sha := range short {
 		s.Commits = append(s.Commits, worker.Commit(sha+strings.Repeat("0", 40-len(sha))))
 	}
@@ -300,8 +300,8 @@ func TestReviewCountsTheAuthorsSeverity(t *testing.T) {
 		clean, setAside bool
 	}{
 		{"no verdict", readOutcomeWords("fixed in abc1234"), false, false},
-		{"agreed at must fix", FindingOutcome{Kind: OutcomeFixed, Settlement: inCommits("abc1234"), Verdict: VerdictAgree, Severity: SeverityMustFix}, false, false},
-		{"lowered to nitpick", FindingOutcome{Kind: OutcomeFixed, Settlement: inCommits("abc1234"), Verdict: VerdictAgree, Severity: SeverityNitpick}, true, false},
+		{"agreed at must fix", FindingOutcome{Kind: OutcomeFixed, Handling: inCommits("abc1234"), Verdict: VerdictAgree, Severity: SeverityMustFix}, false, false},
+		{"lowered to nitpick", FindingOutcome{Kind: OutcomeFixed, Handling: inCommits("abc1234"), Verdict: VerdictAgree, Severity: SeverityNitpick}, true, false},
 		{"disputed", FindingOutcome{Kind: OutcomeLeftForUser, Verdict: VerdictDisagree, Severity: SeverityDisputed}, true, true},
 	} {
 		var rs testRecords
@@ -344,10 +344,10 @@ func TestCleanAfterDescriptionFix(t *testing.T) {
 	both := inCommits("abc1234")
 	both.InDescription = true
 	for _, c := range []struct {
-		done  worker.Settlement
+		done  worker.Handling
 		clean bool
-	}{{worker.Settlement{InDescription: true}, true}, {both, false}} {
-		f := settled(Finding{Severity: SeverityShouldFix}, OutcomeFixed, c.done).Finding
+	}{{worker.Handling{InDescription: true}, true}, {both, false}} {
+		f := handled(Finding{Severity: SeverityShouldFix}, OutcomeFixed, c.done).Finding
 		if r := (AutomatedReview{FindingCount: 1, Findings: []Finding{f}}); r.Clean() != c.clean {
 			t.Errorf("a should fix with %+v: Clean = %v, want %v", c.done, r.Clean(), c.clean)
 		}
@@ -358,10 +358,10 @@ func TestCleanAfterDescriptionFix(t *testing.T) {
 // open from, and a fix to the PR's description says so.
 func TestReadOutcomeWords(t *testing.T) {
 	for text, want := range map[string]FindingOutcome{
-		"left for the user: still open from review 2":        {Kind: OutcomeLeftForUser, Settlement: worker.Settlement{StillOpenFrom: 2}},
+		"left for the user: still open from review 2":        {Kind: OutcomeLeftForUser, Handling: worker.Handling{StillOpenFrom: 2}},
 		"left for the user: pre-existing, proposal 013-h.md": {Kind: OutcomeLeftForUser},
 		"fixed in abc1234":                      {Kind: OutcomeFixed},
-		"fixed in the PR description":           {Kind: OutcomeFixed, Settlement: worker.Settlement{InDescription: true}},
+		"fixed in the PR description":           {Kind: OutcomeFixed, Handling: worker.Handling{InDescription: true}},
 		"acted on at nitpick: fixed in abc1234": {Kind: OutcomeOther},
 		"":                                      {Kind: OutcomeOpen},
 	} {

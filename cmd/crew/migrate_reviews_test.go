@@ -52,7 +52,7 @@ func TestMigrateReviewsFromEachPeriod(t *testing.T) {
 	f31 := rs.add(t, "2026-11-12 10:00", &Finding{Review: r3, Number: 1, Title: "b", Severity: SeverityDisputed})
 	f32 := rs.add(t, "2026-11-12 10:00", &Finding{Review: r3, Number: 2, Title: "f", Severity: SeverityMustFix})
 	f33 := rs.add(t, "2026-11-12 10:00", &Finding{Review: r3, Number: 3, Title: "g", Severity: SeverityShouldFix})
-	rs.add(t, "2026-11-12 11:00", &FindingOutcome{Finding: f31, Kind: OutcomeLeftForUser, Settlement: worker.Settlement{StillOpenFrom: 1}, Text: "left for the user: still open from review 1"})
+	rs.add(t, "2026-11-12 11:00", &FindingOutcome{Finding: f31, Kind: OutcomeLeftForUser, Handling: worker.Handling{StillOpenFrom: 1}, Text: "left for the user: still open from review 1"})
 	rs.add(t, "2026-11-12 11:00", &FindingOutcome{Finding: f32, Kind: OutcomeLeftForUser, Text: "left for the user: its fix would cross criterion 2"})
 	rs.add(t, "2026-11-12 11:30", &UserDecided{Finding: f32, Decision: "take it, fixed in fed4321"})
 	rs.add(t, "2026-11-12 11:00", &FindingOutcome{Finding: f33, Kind: OutcomeFixed, Text: "fixed in 1234abc"})

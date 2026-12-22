@@ -23,7 +23,7 @@ import (
 type FindingOutcome struct {
 	Finding string  `json:"finding"` // the finding record's ID
 	Kind    Outcome `json:"kind"`
-	worker.Settlement
+	worker.Handling
 	Text string `json:"text,omitempty"` // only without a verdict
 
 	// The author's verdict, and the severity it holds the finding at.
@@ -44,17 +44,22 @@ func init() { registerPayload("outcome", &FindingOutcome{}) }
 func (r Record) Outcome() *FindingOutcome { p, _ := r.Payload.(*FindingOutcome); return p }
 
 // returnedOutcome is the record of o, which AddressingReview returned for the
-// finding whose record's ID is finding.
+// finding whose record's ID is finding. Nothing calls it until crew runs
+// AddressingReview.
 func returnedOutcome(finding string, o worker.Outcome) *FindingOutcome {
 	return &FindingOutcome{
-		Finding: finding, Kind: Outcome(o.Kind), Settlement: o.Settlement,
+		Finding: finding, Kind: Outcome(o.Kind), Handling: o.Handling,
 		Verdict: Verdict(o.Verdict), Severity: Severity(o.Severity),
 		Flipped: o.Flipped, PreExisting: o.PreExisting, Repeat: o.Repeat,
 	}
 }
 
-// fixedInCode: a commit fixed the finding. A fix to the PR's description alone
-// has none.
+// inWords: crew outcome recorded the outcome, in the worker's own words.
+func (o FindingOutcome) inWords() bool { return o.Verdict == "" }
+
+// fixedInCode: a commit fixed the finding, so the fix wasn't to the PR's
+// description alone. A fix recorded in words lists no commits, but one that
+// isn't in the description is in code.
 func (o FindingOutcome) fixedInCode() bool {
 	return o.Kind == OutcomeFixed && (!o.InDescription || len(o.Commits) > 0)
 }
@@ -72,11 +77,12 @@ func (o FindingOutcome) fixedIn(description string) []string {
 	return in
 }
 
-// words tell the outcome to a person, in the forms of implementer.md's
-// "Workflow: automated review" step 2: the worker's own words when it recorded
-// it in words, and otherwise crew's, from the fields.
-func (o FindingOutcome) words() string {
-	if o.Verdict == "" {
+// sentence tells the outcome to a person, in the forms of implementer.md's
+// "Workflow: automated review" step 2: "fixed in abc1234 (2 instances);
+// proposal 013-h.md: its fix would cross criterion 3", say. It's the worker's own
+// words when it recorded it in words, and otherwise crew's, from the fields.
+func (o FindingOutcome) sentence() string {
+	if o.inWords() {
 		return o.Text
 	}
 	told := string(o.Kind)
@@ -95,10 +101,10 @@ func (o FindingOutcome) words() string {
 		told += ": " + o.Why
 	}
 	switch {
-	case o.Rest.Proposal != "":
-		told += fmt.Sprintf("; %s %s: %s", OutcomeProposal, o.Rest.Proposal, o.Rest.Why)
-	case o.Rest.Why != "":
-		told += fmt.Sprintf("; %s: %s", OutcomeLeftForUser, o.Rest.Why)
+	case o.LeftUndone.Proposal != "":
+		told += fmt.Sprintf("; %s %s: %s", OutcomeProposal, o.LeftUndone.Proposal, o.LeftUndone.Why)
+	case o.LeftUndone.Why != "":
+		told += fmt.Sprintf("; %s: %s", OutcomeLeftForUser, o.LeftUndone.Why)
 	}
 	if o.Approach.Decided != "" {
 		told += fmt.Sprintf("; approach %s: %s", o.Approach.Decided, o.Approach.Why)
@@ -114,7 +120,7 @@ func (o *FindingOutcome) check() error {
 		return errors.New("an outcome record needs its finding")
 	case !slices.Contains(outcomes, o.Kind):
 		return fmt.Errorf("'%s' isn't an outcome crew knows: give one of %s", o.Kind, orList(outcomes))
-	case o.Verdict == "" && !strings.HasPrefix(o.Text, string(o.Kind)):
+	case o.inWords() && !strings.HasPrefix(o.Text, string(o.Kind)):
 		return fmt.Errorf("an outcome record's text starts with its kind, '%s'", o.Kind)
 	case o.StillOpenFrom < 0:
 		return errors.New("an outcome record can't be still open from before the first review")
@@ -126,40 +132,43 @@ func (o *FindingOutcome) check() error {
 	if err := o.checkVerdict(); err != nil {
 		return err
 	}
-	if o.Verdict != "" {
-		return o.checkSettlement()
+	if !o.inWords() {
+		return o.checkHandling()
 	}
-	if read := (worker.Settlement{StillOpenFrom: o.StillOpenFrom, InDescription: o.InDescription}); !reflect.DeepEqual(o.Settlement, read) {
+	unread := o.Handling
+	unread.StillOpenFrom, unread.InDescription = 0, false // readOutcomeWords reads these two
+	if !reflect.ValueOf(unread).IsZero() {
 		return errors.New("an outcome record says what was done in fields only with the author's verdict")
 	}
 	return nil
 }
 
-// checkSettlement says what's wrong with the fields of an outcome a call
+// checkHandling says what's wrong with the fields of an outcome a call
 // returned: one its kind needs is missing, or one its kind has no use for is
-// set, so words would leave it out.
-func (o *FindingOutcome) checkSettlement() error {
+// set, so sentence would leave it out.
+func (o *FindingOutcome) checkHandling() error {
 	fixed, proposed := o.Kind == OutcomeFixed, o.Kind == OutcomeProposal
 	switch {
 	case o.Text != "":
 		return errors.New("an outcome record with the author's verdict says what was done in its fields, not in a text")
 	case fixed && len(o.Commits) == 0 && !o.InDescription:
 		return errors.New("a fixed finding names the commits that fixed it, or says the fix is in the PR description")
-	case !fixed && (len(o.Commits) > 0 || o.Instances != 0 || o.Rest != worker.Rest{}):
-		return errors.New("only a fixed finding has commits, instances or a rest")
+	case !fixed && (len(o.Commits) > 0 || o.Instances != 0 || o.LeftUndone != worker.LeftUndone{}):
+		return errors.New("only a fixed finding has commits, instances or anything left undone")
 	case o.Instances < 0:
 		return errors.New("a fix can't have fewer than no instances")
 	case proposed != (o.Proposal != ""):
-		return errors.New("a finding whose outcome is a proposal names it, and no other does: a fix names the proposal for what it left in its rest")
+		return errors.New("a finding whose outcome is a proposal names it, and no other does: a fix names the proposal for what it left undone in left_undone")
 	case fixed && o.Why != "":
-		return errors.New("a fixed finding has no why: what it left undone goes in its rest")
+		return errors.New("a fixed finding has no why: what it left undone goes in left_undone")
 	case o.Kind == OutcomeRecorded && o.Why != "":
 		return errors.New("a recorded finding has no why")
 	case proposed && o.Why == "":
 		return errors.New("a proposal says why its fix is large")
+	// A disputed or uncertain finding is left for being that, so it needs no why.
 	case o.Kind == OutcomeLeftForUser && o.Verdict == VerdictAgree && o.StillOpenFrom == 0 && o.Why == "":
 		return errors.New("a finding the author agrees with says why it's left for the user")
-	case o.Rest.Proposal != "" && o.Rest.Why == "":
+	case o.LeftUndone.Proposal != "" && o.LeftUndone.Why == "":
 		return errors.New("what a fix left undone says why: what's left, or why its proposal's fix is large")
 	case o.Approach != worker.Approach{} && !slices.Contains(approaches, o.Approach.Decided):
 		return fmt.Errorf("'%s' isn't what crew knows an approach to be: give one of %s", o.Approach.Decided, orList(approaches))

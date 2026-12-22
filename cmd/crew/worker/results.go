@@ -175,31 +175,32 @@ type (
 		PreExisting bool `json:"pre_existing"` // whether the author keeps its pre-existing label
 		Repeat      bool `json:"repeat"`       // whether the author keeps its mark as a repeat of an earlier finding
 
+		// Never withdrawn or not a defect, which go with no severity above.
 		Kind string `json:"kind" jsonschema:"enum=fixed,enum=proposal,enum=recorded,enum=left for the user"`
-		Settlement
+		Handling
 	}
-	// A Settlement is what was done about a finding, beside the outcome's kind.
+	// A Handling is what was done about a finding, beside the outcome's kind.
 	// The outcome record holds it as it was returned. A field that doesn't apply
 	// is left out.
-	Settlement struct {
+	Handling struct {
 		// Of a finding left for the user: the earlier review it's still open from, when
 		// it repeats one left for the user there.
 		StillOpenFrom int `json:"still_open_from,omitempty"`
 
 		// Of a fixed one.
-		Commits       []Commit `json:"commits,omitempty"`        // every commit that fixed it
-		InDescription bool     `json:"in_description,omitempty"` // whether the PR's description was fixed, which no commit holds
-		Instances     int      `json:"instances,omitempty"`      // how many instances of it were fixed, when it's more than one
-		Rest          Rest     `json:"rest,omitzero"`            // what the fix left undone
+		Commits       []Commit   `json:"commits,omitempty"`        // every commit that fixed it
+		InDescription bool       `json:"in_description,omitempty"` // whether the PR's description was fixed, which no commit holds
+		Instances     int        `json:"instances,omitempty"`      // how many instances of it were fixed, when it's more than one
+		LeftUndone    LeftUndone `json:"left_undone,omitzero"`     // what the fix left undone
 
 		Proposal string `json:"proposal,omitempty"` // the file name of the proposal it became
 
-		Why      string   `json:"why,omitempty"` // why it's left for the user, or why a proposal's fix is large
+		Why      string   `json:"why,omitempty"` // why it's left for the user, when neither its severity nor StillOpenFrom says it, or why a proposal's fix is large
 		Approach Approach `json:"approach,omitzero"`
 	}
-	// A Rest is what a fix left undone, and where that went: to a proposal, or to
-	// the user when it names none.
-	Rest struct {
+	// LeftUndone is what a fix left undone, and where that went: to a proposal, or
+	// to the user when it names none.
+	LeftUndone struct {
 		Proposal string `json:"proposal,omitempty"` // its file name
 		Why      string `json:"why"`                // what's left, or why its fix is large
 	}

@@ -769,31 +769,32 @@ type (
 		PreExisting bool   `json:"pre_existing"` // whether the author keeps its pre-existing label
 		Repeat      bool   `json:"repeat"`       // whether the author keeps its mark as a repeat of an earlier finding
 
+		// Never withdrawn or not a defect, which go with no severity above.
 		Kind string `json:"kind" jsonschema:"enum=fixed,enum=proposal,enum=recorded,enum=left for the user"`
-		Settlement
+		Handling
 	}
-	// A Settlement is what was done about a finding, beside the outcome's kind.
+	// A Handling is what was done about a finding, beside the outcome's kind.
 	// The outcome record holds it as it was returned. A field that doesn't apply
 	// is left out.
-	Settlement struct {
+	Handling struct {
 		// Of a finding left for the user: the earlier review it's still open from, when
 		// it repeats one left for the user there.
 		StillOpenFrom int `json:"still_open_from,omitempty"`
 
 		// Of a fixed one.
-		Commits       []Commit `json:"commits,omitempty"`        // every commit that fixed it
-		InDescription bool     `json:"in_description,omitempty"` // whether the PR's description was fixed, which no commit holds
-		Instances     int      `json:"instances,omitempty"`      // how many instances of it were fixed, when it's more than one
-		Rest          Rest     `json:"rest,omitzero"`            // what the fix left undone
+		Commits       []Commit   `json:"commits,omitempty"`        // every commit that fixed it
+		InDescription bool       `json:"in_description,omitempty"` // whether the PR's description was fixed, which no commit holds
+		Instances     int        `json:"instances,omitempty"`      // how many instances of it were fixed, when it's more than one
+		LeftUndone    LeftUndone `json:"left_undone,omitzero"`     // what the fix left undone
 
 		Proposal string `json:"proposal,omitempty"` // the file name of the proposal it became
 
-		Why      string   `json:"why,omitempty"` // why it's left for the user, or why a proposal's fix is large
+		Why      string   `json:"why,omitempty"` // why it's left for the user, when neither its severity nor StillOpenFrom says it, or why a proposal's fix is large
 		Approach Approach `json:"approach,omitzero"`
 	}
-	// A Rest is what a fix left undone, and where that went: to a proposal, or to
-	// the user when it names none.
-	Rest struct {
+	// LeftUndone is what a fix left undone, and where that went: to a proposal, or
+	// to the user when it names none.
+	LeftUndone struct {
 		Proposal string `json:"proposal,omitempty"` // its file name
 		Why      string `json:"why"`                // what's left, or why its fix is large
 	}
@@ -849,7 +850,7 @@ type (
 
 ### Results that crew records
 
-`GatheringEvidence`, `SecurityReviewing`, `Reviewing` and `AddressingReview` return what goal 002's records hold, and crew writes the records from the return, in the same commit as the move: [The steps](#the-steps) names the records each step's return gives, and `Answering`'s gives a `user_decided` for each of the user's decisions on findings left for them. The `outcome` record gains what was done as fields (`Settlement`), which stand in place of its words, and the author's `Verdict` and `Severity`; the `finding` keeps the reviewers' own severity, so both judgments stay on record, and every reader takes one effective severity, the outcome's when there is one and the finding's otherwise (`recordedFinding.judged` is that rule, applied once, where a finding is read with its outcome, so `Clean()`, `crew show`'s lines, the pass summary and the statistics all take it; the labels the author kept go the same way), with the reviewers' own severity kept beside it, so a should fix the author lowers with evidence doesn't spend another review. The record kinds are goal 002's, with the `outcome`'s new fields above and the `security_review`'s text [below](#results-that-crew-records). The bigger change is who writes them. Goal 002 has the worker write them as it goes, with `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`. I looked for a reason to keep that, and none holds:
+`GatheringEvidence`, `SecurityReviewing`, `Reviewing` and `AddressingReview` return what goal 002's records hold, and crew writes the records from the return, in the same commit as the move: [The steps](#the-steps) names the records each step's return gives, and `Answering`'s gives a `user_decided` for each of the user's decisions on findings left for them. The `outcome` record gains what was done as fields (`Handling`), which stand in place of its words, and the author's `Verdict` and `Severity`; the `finding` keeps the reviewers' own severity, so both judgments stay on record, and every reader takes one effective severity, the outcome's when there is one and the finding's otherwise (`recordedFinding.judged` is that rule, applied once, where a finding is read with its outcome, so `Clean()`, `crew show`'s lines, the pass summary and the statistics all take it; the labels the author kept go the same way), with the reviewers' own severity kept beside it, so a should fix the author lowers with evidence doesn't spend another review. The record kinds are goal 002's, with the `outcome`'s new fields above and the `security_review`'s text [below](#results-that-crew-records). The bigger change is who writes them. Goal 002 has the worker write them as it goes, with `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`. I looked for a reason to keep that, and none holds:
 
 - **"A call that's stopped or cut short keeps what it recorded."** It keeps it anyway. A stopped call is released, and a cut-short one runs again, each resuming the same session, whose transcript holds what the call had done (L9, L14). The work is lost only when `sessionFor` starts the next call afresh: on another host, with another model, or cold. That's rare ([Measurements](#measurements): work lost when a call stops partway). The costly loss would be a review, whose reviewers would run again. This plan once judged a step boundary between a review and its outcomes not worth its cost; Isaac's rule for steps settled it the other way ([decided](#whats-decided-and-whats-a-sketch), 2026-12-12), so crew records a review's findings before any fix ([Stops partway](#stops-partway)). Because the reviewers are side calls, the boundary isn't the worker's.
 - **"Evidence builds up criterion by criterion over a long call."** crew decides from the evidence only once it's whole, at the move. Until then it's the call's work in progress, and the transcript holds it.
@@ -865,7 +866,7 @@ A worker still runs a crew command for what isn't its step's result: `crew evide
 
 **Evidence is gathered in one step, and never commits.** A step that moves the head (`AddressingReview`, `FixingEvidence`, `FixingCI` or `Answering`) doesn't rerun the evidence. After a refused hand-over the evidence is gathered again (`HandingOver.RefusedEvidence`, then `GatheringEvidence.AllHeldNoPR`). So a pass whose two reviews each fix something gathers the evidence once, where implementer.md has it rerun after each review. It costs one more call boundary for each hand-over whose head moved. The fix moves the head, so every criterion's check runs again.
 
-**A result and its record are declared once.** Where a result holds just what a record stores (`Concluded`), the record's payload embeds the result type. Its fields are declared once, and its JSON is unchanged. `Evidence` isn't one: it carries `Held`, which no record stores, so crew fills the `evidence` record from it, and the record is unchanged. `SecurityReviewed` isn't one either: the `security_review` record keeps its one text field, which crew writes as the findings, one to a line, or "none found" when there are none, so the record's `check` still has a text to accept. After `AddressingSecurity`, crew writes the record again with what was done about each finding under it; a later record replaces the earlier, as today. No migration is needed. Where crew adds to the result (a finding's number and review, the record an outcome's finding has), the record keeps its own type, and crew fills it from the result. The two can still share a part: an outcome's `Settlement`, what was done about the finding, is embedded in both. crew never reads a returned outcome's words. Where a person reads the outcome, crew writes the sentence from the fields, in implementer.md's forms. A record `crew outcome` wrote has no verdict, and keeps its words and what crew read from them then.
+**A result and its record are declared once.** Where a result holds just what a record stores (`Concluded`), the record's payload embeds the result type. Its fields are declared once, and its JSON is unchanged. `Evidence` isn't one: it carries `Held`, which no record stores, so crew fills the `evidence` record from it, and the record is unchanged. `SecurityReviewed` isn't one either: the `security_review` record keeps its one text field, which crew writes as the findings, one to a line, or "none found" when there are none, so the record's `check` still has a text to accept. After `AddressingSecurity`, crew writes the record again with what was done about each finding under it; a later record replaces the earlier, as today. No migration is needed. Where crew adds to the result (a finding's number and review, the record an outcome's finding has), the record keeps its own type, and crew fills it from the result. The two can still share a part: an outcome's `Handling`, what was done about the finding, is embedded in both. crew never reads a returned outcome's words. Where a person reads the outcome, crew writes the sentence from the fields, in implementer.md's forms. A record `crew outcome` wrote has no verdict, and keeps its words and what crew read from them then.
 
 ### Step types
 
