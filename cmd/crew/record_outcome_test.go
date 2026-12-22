@@ -107,6 +107,29 @@ func TestReturnedOutcomeIsToldFromItsFields(t *testing.T) {
 	}
 }
 
+// A finding is fixed in code when a commit fixed it, whatever was done to the
+// PR's description too. An outcome in words names no commits, so any fix it
+// tells of is in code unless it's in the description.
+func TestFixedInCode(t *testing.T) {
+	both := inCommits("abc1234")
+	both.InDescription = true
+	for name, tt := range map[string]struct {
+		o    FindingOutcome
+		want bool
+	}{
+		"in a commit":                            {FindingOutcome{Kind: OutcomeFixed, Handling: inCommits("abc1234"), Verdict: VerdictAgree}, true},
+		"in the description":                     {FindingOutcome{Kind: OutcomeFixed, Handling: worker.Handling{InDescription: true}, Verdict: VerdictAgree}, false},
+		"in a commit and the description":        {FindingOutcome{Kind: OutcomeFixed, Handling: both, Verdict: VerdictAgree}, true},
+		"in words: fixed in abc1234":             {readOutcomeWords("fixed in abc1234"), true},
+		"in words: fixed in the PR description":  {readOutcomeWords("fixed in the PR description"), false},
+		"left for the user, naming a fix in why": {FindingOutcome{Kind: OutcomeLeftForUser, Handling: worker.Handling{Why: "fixed in abc1234"}, Verdict: VerdictAgree}, false},
+	} {
+		if got := tt.o.fixedInCode(); got != tt.want {
+			t.Errorf("%s: fixedInCode = %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
 // TestOutcomeGoesWithTheAuthorsSeverity tries every outcome with each severity
 // the author can give: the ones that go with it, and the rest refused.
 func TestOutcomeGoesWithTheAuthorsSeverity(t *testing.T) {

@@ -338,19 +338,11 @@ func TestJudgedKeepsTheLabelsItsAuthorKept(t *testing.T) {
 }
 
 // A fix to the PR's description leaves the review clean: the next review
-// couldn't read it before the hand-over writes it. A commit that fixed it too
-// leaves it unclean.
+// couldn't read it before the hand-over writes it.
 func TestCleanAfterDescriptionFix(t *testing.T) {
-	both := inCommits("abc1234")
-	both.InDescription = true
-	for _, c := range []struct {
-		done  worker.Handling
-		clean bool
-	}{{worker.Handling{InDescription: true}, true}, {both, false}} {
-		f := handled(Finding{Severity: SeverityShouldFix}, OutcomeFixed, c.done).Finding
-		if r := (AutomatedReview{FindingCount: 1, Findings: []Finding{f}}); r.Clean() != c.clean {
-			t.Errorf("a should fix with %+v: Clean = %v, want %v", c.done, r.Clean(), c.clean)
-		}
+	f := Finding{Severity: SeverityShouldFix, Outcome: FindingOutcome{Kind: OutcomeFixed, Handling: worker.Handling{InDescription: true}}}
+	if r := (AutomatedReview{FindingCount: 1, Findings: []Finding{f}}); !r.Clean() {
+		t.Error("a should fix fixed in the PR description: Clean = false, want true")
 	}
 }
 
