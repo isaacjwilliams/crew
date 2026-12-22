@@ -47,10 +47,10 @@ func replayedChecks() []string {
 	return replayed
 }
 
-// checkLiveLimit is how long a check may take against real Claude Code,
-// recorded or not, and checkReplayLimit while it's replayed.
+// checkRecordLimit is how long a check may take while it's recorded, and
+// checkReplayLimit while it's replayed.
 const (
-	checkLiveLimit   = 6 * time.Minute
+	checkRecordLimit = 6 * time.Minute
 	checkReplayLimit = 30 * time.Second
 )
 
@@ -109,7 +109,7 @@ func (cc checkCase) record(run claude.Runner) error {
 			calls = append(calls, c)
 			return c.start(cmd, g)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), checkLiveLimit)
+		ctx, cancel := context.WithTimeout(context.Background(), checkRecordLimit)
 		defer cancel()
 		err := cc.check.Run(ctx, cc.check.Implementation(capturing, scratch), scratch)
 		switch {
