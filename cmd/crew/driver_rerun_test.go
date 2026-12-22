@@ -338,6 +338,63 @@ func TestDriverWaitsAtTheRetryLimitForAGoalsLead(t *testing.T) {
 	}
 }
 
+// asksItsBase leaves the task waiting on a question about its base, from step.
+func (f testCrew) asksItsBase(t *testing.T, task Task, step worker.BaseChecked) {
+	t.Helper()
+	asked, err := task.ask("test", Question{Kind: QuestionBase, Asker: "crew", For: "lead", Text: "What should its base be?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.enter(t, task, worker.AskedBase(step, asked[0].ID))
+}
+
+// A task waits on a question about its base until it's answered. One move then
+// puts it back at the step that asked, even one that makes no call.
+func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task, a := f.task(t), watched(t)
+	f.asksItsBase(t, task, worker.HandingOver{})
+	before := ledgerFiles(t, task)
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if ledgerFiles(t, task) != before {
+		t.Errorf("the driver changed the ledger while the question was open:\n%s", ledgerFiles(t, task))
+	}
+
+	answerOpen(t, task, "main")
+	answered := len(recordsAfter(t, task, 0))
+	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), "can't run "+testTask+"'s step handing-over yet") {
+		t.Errorf("once it's answered, the driver says %v, want it to stop at handing-over", err)
+	}
+	moves := recordsAfter(t, task, answered)
+	if len(moves) != 1 || moves[0].Stepped() == nil || moves[0].Stepped().Move != moveAnswered || moves[0].Stepped().Step != "handing-over" {
+		t.Errorf("the answer left the records %+v, want one move back to handing-over", moves)
+	}
+	if len(a.started) != 0 {
+		t.Errorf("the driver started %d calls, want none", len(a.started))
+	}
+}
+
+// A question about the base is crew's to act on, so the step's next call isn't
+// told of it. The call is still told what was answered at the step before it.
+func TestDriverTellsACallNothingOfAQuestionAboutTheBase(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	asked, err := task.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Keep the old flag?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.enter(t, task, worker.Asked(worker.Observing{}, asked[0].ID))
+	answerOpen(t, task, "Drop it.")
+	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
+	f.asksItsBase(t, task, worker.Observing{})
+
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}, "main"), []made{
+		{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."))},
+	})
+}
+
 // A call that runs again leaves no error to say how the one before it ended, so
 // the driver prints that, with the agent's reason.
 func TestDriverSaysHowACallItRunsAgainEnded(t *testing.T) {
