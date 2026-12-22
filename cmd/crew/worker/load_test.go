@@ -9,8 +9,8 @@ import (
 
 // steps holds each step with its own data, and each step another goes back to
 // with a nested step of its own, beside the name and data a stepped record
-// stores for it. Records are never rewritten, so a stored name or field never
-// changes.
+// stores for it. Records are never rewritten, and crew loads the step a task
+// is in from them. So a step or a field renamed in Go keeps its stored name.
 var steps = []struct {
 	step       Step
 	name, data string
@@ -57,7 +57,7 @@ func TestEveryStepIsStoredAndLoadsBackAsItself(t *testing.T) {
 			t.Fatalf("Data(%#v): %v", c.step, err)
 		}
 		if c.step.Name() != c.name || string(data) != c.data {
-			t.Errorf("%#v is stored as %q %s, want %q %s", c.step, c.step.Name(), data, c.name, c.data)
+			t.Errorf("%#v is stored as %q %s, want %q %s: %s. Keep what's stored, whatever it's called in Go.", c.step, c.step.Name(), data, c.name, c.data, onFile)
 		}
 		got, err := Load(c.name, json.RawMessage(c.data))
 		if err != nil {
