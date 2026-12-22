@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -74,20 +75,23 @@ func (d driver) answered(s worker.Blocked) (*stepMove, error) {
 	if err != nil {
 		return nil, fail("%v", err)
 	}
-	answer, ok := answerTo(records, s.Question)
+	_, answer, ok := answerTo(records, s.Question)
 	if !ok {
 		return nil, nil
 	}
 	return &stepMove{"Answered", s.Answered(answer)}, nil
 }
 
-// answerTo is the answer to a question on record, once it has one.
-func answerTo(records []Record, question string) (string, bool) {
-	r, ok := newest(records, func(r Record) bool { a := r.Answered(); return a != nil && a.Question == question })
-	if !ok {
-		return "", false
+// answerTo is the text of the question on record with the ID id, and its latest
+// answer. ok is false while it has none.
+func answerTo(records []Record, id string) (question, answer string, ok bool) {
+	for _, q := range items(records, kindQuestion) {
+		if q.ID == id && !q.Open() {
+			settled := q.Settled()
+			return q.Question().Text, settled[len(settled)-1].Answered().Text, true
+		}
 	}
-	return r.Answered().Text, true
+	return "", "", false
 }
 
 // callPrompt is the prompt of the next call of step, which the task is in: the
@@ -107,7 +111,9 @@ func (d driver) callPrompt(records []Record, step worker.Caller, tried tries) (s
 
 // answersTold are the questions asked from the step the task is in, each with
 // its answer, oldest first. An answer enters the step again, so going back from
-// the last entry, every other one is Blocked on such a question.
+// the last entry, every other one is Blocked on such a question. A new way back
+// into a step, through Resolving or Stopped say, has to be passed over here too,
+// or the answers before it are lost.
 func answersTold(records []Record) ([]string, error) {
 	var entries []Record
 	for _, r := range records {
@@ -121,13 +127,16 @@ func answersTold(records []Record) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		blocked, _ := step.(worker.Blocked)
-		answer, ok := answerTo(records, blocked.Question)
+		blocked, ok := step.(worker.Blocked)
 		if !ok {
 			break
 		}
-		question, _ := newest(records, func(r Record) bool { return r.ID == blocked.Question })
-		told = append([]string{"This step asked a question:\n" + question.Question().Text + "\n\nThe answer:\n" + answer}, told...)
+		question, answer, ok := answerTo(records, blocked.Question)
+		if !ok {
+			break
+		}
+		told = append(told, "This step asked a question:\n"+question+"\n\nThe answer:\n"+answer)
 	}
+	slices.Reverse(told)
 	return told, nil
 }

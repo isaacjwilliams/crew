@@ -94,17 +94,17 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 		return next.start
 	}
 	for {
-		err := f.driveWith(task, a)
-		if err != nil && !strings.Contains(err.Error(), "usage limit") {
-			t.Fatal(err)
+		if err := f.driveWith(task, a); err != nil {
+			if !strings.Contains(err.Error(), "usage limit") {
+				t.Fatal(err)
+			}
+			continue
 		}
-		if err == nil && len(answers) == 0 {
+		if len(answers) == 0 {
 			break
 		}
-		if err == nil {
-			answerOpen(t, task, answers[0])
-			answers = answers[1:]
-		}
+		answerOpen(t, task, answers[0])
+		answers = answers[1:]
 	}
 	return callsMade(t, task, a)
 }

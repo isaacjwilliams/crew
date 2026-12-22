@@ -130,12 +130,13 @@ func (d driver) stay(step worker.Caller, ended CallEnded) error {
 	if err != nil {
 		return fail("%s stays at %s, since %s (and crew couldn't record that: %v)", d.task.ID(), step.Name(), how, err)
 	}
+	stays := fail("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
 	switch ended.Outcome {
 	case callRefused, callFailed, callCannotResume:
-		d.printf("%s stays at %s, since %s\n", d.task.ID(), step.Name(), how)
+		d.printf("%v\n", stays)
 		return nil
 	}
-	return fail("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
+	return stays
 }
 
 // howItEnded says how a call that made no move ended.
