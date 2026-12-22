@@ -122,8 +122,9 @@ func init() {
 		section: helpTasks,
 		order:   370,
 		usage:   `crew resume [--project P|--all]`,
-		text: `Let a paused project's work go on; the next tick
-follows up what the pause interrupted`,
+		text: `Let a project's work go on after a pause, or a usage
+limit with no lift time; the next tick follows up
+what a pause interrupted`,
 	})
 }
 
@@ -148,7 +149,18 @@ func cmdResume(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.resume(projects)
+	var paused []*Project
+	for _, p := range projects {
+		lifted, err := c.liftLimits(p)
+		if err != nil {
+			return err
+		}
+		// One that only a usage limit held needs no word that it isn't paused.
+		if !lifted || p.Paused() {
+			paused = append(paused, p)
+		}
+	}
+	return c.resume(paused)
 }
 
 // scopeFlag is the flag that names scope on a command line: --project P, or

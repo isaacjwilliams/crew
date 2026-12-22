@@ -54,6 +54,7 @@ type projectReport struct {
 	InScope       bool // status was asked for it: its counts sit above every project, and it starts open
 	Folded        bool // out of scope, but held in full: the live view lists it closed
 	Paused        bool
+	Held          bool  // no call may start until the user lifts a usage limit (waitsForResume)
 	Workers       slots // against this project's MAX_WORKERS
 	WorkersErr    error
 	Goals         []goalReport
@@ -462,11 +463,11 @@ func (s *statusView) waiting(project string, tasks []Task) waitingOnUser {
 	return w
 }
 
-// project works out one project in full: whether it's paused or full, its goals
+// project works out one project in full: whether it's paused, held or full, its goals
 // and tasks, and what waits on the user.
 func (s *statusView) project(name string) projectReport {
 	tasks := s.tasks(name)
-	r := projectReport{Name: name, Waiting: s.waiting(name, tasks)}
+	r := projectReport{Name: name, Waiting: s.waiting(name, tasks), Held: waitsForResume(tasks)}
 	s.branches = s.Crew.branches(name)
 	s.settings, s.prs = s.settingsOf(name), s.reads.prs[name]
 	if p, err := s.ledgerProject(name); err == nil {

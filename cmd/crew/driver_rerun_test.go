@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -40,7 +41,7 @@ var (
 	tryRefused      = try{outcome: agenttest.GivesUp("")}
 	tryRefusedDirty = try{outcome: agenttest.GivesUp(""), dirty: true}
 	tryFails        = try{outcome: agenttest.EndsWith(agent.Failed{Why: overloaded})}
-	tryLimited      = try{outcome: agenttest.EndsWith(agent.UsageLimit{})}
+	tryLimited      = try{outcome: agenttest.EndsWith(agent.UsageLimit{Until: time.Unix(1, 0)})} // which has lifted
 	tryNotStarted   = try{start: errors.New("claude isn't installed")}
 	tryCannotResume = try{forgets: true}
 	tryAsks         = try{outcome: agenttest.Returns(asks)}
@@ -88,9 +89,9 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 	}
 	for {
 		if err := f.driveWith(task, a); err != nil {
-			if !strings.Contains(err.Error(), "usage limit") {
-				t.Fatal(err)
-			}
+			t.Fatal(err)
+		}
+		if ends := callEnds(t, task); ends[len(ends)-1].Outcome == callUsageLimited {
 			continue
 		}
 		if len(answers) == 0 {

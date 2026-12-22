@@ -59,7 +59,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		return held
 	}
 	if err != nil {
-		return fail("no call started for %s's step %s, since crew couldn't record it: %v", d.task.ID(), step.Name(), err)
+		return fail("no call started for %s's step %s: %v", d.task.ID(), step.Name(), err)
 	}
 	d.printf("%s: call %s for %s\n", d.task.ID(), call.ID, step.Name())
 
@@ -143,7 +143,11 @@ func (d driver) mayCall() error {
 	if p.Paused() {
 		return heldBack{p.Name + " is paused"}
 	}
-	return nil
+	why, err := d.heldByLimit(p.Name)
+	if why != "" {
+		return heldBack{why}
+	}
+	return err
 }
 
 // endCallGroup ends every process in a call's group, as proc.Group.End does.
@@ -174,9 +178,10 @@ func cantRead(spec agent.Spec, err error) error {
 
 func seeOutput(spec agent.Spec) string { return " (its output is in " + spec.Output + ")" }
 
-// stay records the end of step's call, which makes no move. When the call was
-// reached a usage limit, stay fails with that; otherwise it returns nil, so
-// drive's loop makes the step's next call.
+// stay records the end of step's call, which makes no move. It returns nil, so
+// drive's loop makes the step's next call. After a usage limit that call waits
+// for another driver, even if the agent gave a time that's already past: this
+// one would run into the limit again and again.
 func (d driver) stay(step worker.Step, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
@@ -186,11 +191,10 @@ func (d driver) stay(step worker.Step, ended CallEnded) error {
 	if err != nil {
 		return fail("%s stays at %s, since %s (and crew couldn't record that: %v)", d.task.ID(), step.Name(), how, err)
 	}
-	stays := fail("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
 	if ended.Outcome == callUsageLimited {
-		return stays
+		return heldBack{how}
 	}
-	d.printf("%v\n", stays)
+	d.printf("%s stays at %s, since %s\n", d.task.ID(), step.Name(), how)
 	return nil
 }
 

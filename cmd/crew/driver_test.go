@@ -766,12 +766,10 @@ func TestDriverTakesWorkOriginLacks(t *testing.T) {
 	}
 }
 
-// A usage limit, or a call cut short, stops the driver where it is, with how the
-// call ended on record. The task stays at its step, and the driver started again
-// makes the step's next call. Which ending a call's return and exit come to is
-// TestAReadingSaysHowACallEnded's; here, each ending as the driver records and
-// says it.
-func TestDriverStopsWhenACallIsLimitedOrCutShort(t *testing.T) {
+// A usage limit stops the driver where it is, with how the call ended on record,
+// and in drive.log. It's no failure. What it holds back is
+// TestAUsageLimitHoldsItsProjectsCalls's to check.
+func TestDriverStopsAtAUsageLimit(t *testing.T) {
 	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
@@ -791,17 +789,16 @@ func TestDriverStopsWhenACallIsLimitedOrCutShort(t *testing.T) {
 			task := f.taskAt(t, worker.Observing{})
 			a := watched(t, c.outcome)
 			a.exit = c.exit
-			err := f.driveWith(task, a)
+			if err := f.driveWith(task, a); err != nil {
+				t.Errorf("the driver fails: %v", err)
+			}
 
 			records := recordsAfter(t, task, 0)
 			if len(records) != 3 || records[1].Called() == nil || records[2].CallEnded() == nil {
 				t.Fatalf("the call left %+v, want its start and its end", records[1:])
 			}
-			at, call := records[0], records[1]
-			output := f.path("runs", "p", testTask, call.ID+".jsonl")
 			want := c.want
-			want.Call = call.ID
-			want.Why = strings.ReplaceAll(want.Why, "OUTPUT", output)
+			want.Call = records[1].ID
 			events, _, _ := a.Read(a.started[0], 0)
 			for _, e := range events {
 				if ended, ok := e.(agent.TurnEnded); ok {
@@ -811,17 +808,8 @@ func TestDriverStopsWhenACallIsLimitedOrCutShort(t *testing.T) {
 			if got := *records[2].CallEnded(); !reflect.DeepEqual(got, want) {
 				t.Errorf("the call ended %+v, want %+v", got, want)
 			}
-			says := testTask + " stays at observing, since " + strings.ReplaceAll(c.says, "OUTPUT", output)
-			if err == nil || err.Error() != says {
-				t.Errorf("the driver says %v, want %s", err, says)
-			}
-
-			again := watched(t, agenttest.Returns(asks))
-			if err := f.driveWith(task, again); err != nil {
-				t.Fatalf("started again, the driver says %v", err)
-			}
-			if next := recordsAfter(t, task, 3); len(again.started) != 1 || next[0].Called() == nil || next[0].Called().Step != at.ID {
-				t.Errorf("started again, the driver made %d calls, the first on record as %+v, want one for step %s", len(again.started), next[0], at.ID)
+			if log := f.driveLog(t); !strings.Contains(log, "observing's call waits: "+c.says+"\n") {
+				t.Errorf("drive.log holds\n%s\nwant that %s", log, c.says)
 			}
 		})
 	}
@@ -1065,7 +1053,7 @@ var driverWrites = map[string]struct {
 	duringTheCall bool
 	says          string
 }{
-	"a call":                    {agenttest.Returns(foundOne), false, "no call started for " + testTask + "'s step observing, since crew couldn't record it: "},
+	"a call":                    {agenttest.Returns(foundOne), false, "no call started for " + testTask + "'s step observing: "},
 	"a call's end with no move": {agenttest.Returns(foundAndAsks), true, "since crew refused its call's return: it holds both a result and a question (and crew couldn't record that: "},
 	"a move":                    {agenttest.Returns(foundOne), true, "but crew couldn't record the move from observing: "},
 	"a question's move":         {agenttest.Returns(asks), true, "but crew couldn't record the move from observing: "},

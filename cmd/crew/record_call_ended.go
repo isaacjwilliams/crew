@@ -23,7 +23,7 @@ type CallEnded struct {
 	// that died counts toward its step's limit (triesAt).
 	Died bool `json:"died,omitempty"`
 	// Until is when the usage limit that ended the call lifts, if the agent
-	// said. Nothing waits for it yet: the driver started again calls at once.
+	// said. No call of the project starts before it (heldByLimit).
 	Until time.Time `json:"until,omitzero"`
 	Turns int       `json:"turns"` // the agent's count, as agent.Return gives it
 	// Usage is what this call spent, so a step's cost is the sum of its calls'.
@@ -74,6 +74,14 @@ func (c *CallEnded) check() error {
 		return errors.New("a call_ended record says when a usage limit lifts only for a call that reached one")
 	}
 	return nil
+}
+
+// A usage limit with no lift time waits for the user to lift it (LimitLifted).
+func (c *CallEnded) adds() string {
+	if c.Outcome == callUsageLimited && c.Until.IsZero() {
+		return kindOpenLimit
+	}
+	return ""
 }
 
 func (c *CallEnded) names() link { return link{c.Call, kindCall, "ends"} }
