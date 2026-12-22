@@ -147,10 +147,10 @@ func answerTold(question, answer string) string {
 
 // answersTold are the questions asked from the step the task is in, each with
 // its answer, oldest first. Each answer entered the step again, from the Blocked
-// entry before it. A question about the task's base is passed over: crew acts on
-// its answer itself, when it checks the base again. A new way back into a step,
-// through Resolving or Stopped say, has to be passed over here too, or the
-// answers before it are lost.
+// entry before it. A question about the task's base is passed over: what
+// its answer means for the step is in the base the lead set, not in its text. A
+// new way back into a step, through Resolving or Stopped say, has to be passed
+// over here too, or the answers before it are lost.
 func answersTold(records []Record) ([]string, error) {
 	var entries []Record
 	for _, r := range records {
@@ -170,6 +170,7 @@ func answersTold(records []Record) ([]string, error) {
 			question, answer, _ := answerTo(records, waited.Question) // the move answered it
 			told = append(told, answerTold(question, answer))
 		case worker.BaseQuestion:
+			// Nothing to tell. The answers before it still count.
 		default:
 			return nil, fmt.Errorf("its record %s was answered out of %s, which asked nothing", entries[i].ID, step.Name())
 		}

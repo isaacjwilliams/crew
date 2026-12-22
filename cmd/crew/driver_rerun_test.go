@@ -362,7 +362,7 @@ func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
 		t.Errorf("the driver changed the ledger while the question was open:\n%s", ledgerFiles(t, task))
 	}
 
-	answerOpen(t, task, "main")
+	answerOpen(t, task, "I set it.")
 	answered := len(recordsAfter(t, task, 0))
 	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), "can't run "+testTask+"'s step handing-over yet") {
 		t.Errorf("once it's answered, the driver says %v, want it to stop at handing-over", err)
@@ -376,8 +376,8 @@ func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
 	}
 }
 
-// A question about the base is crew's to act on, so the step's next call isn't
-// told of it. The call is still told what was answered at the step before it.
+// The lead answers a question about the base by setting it, so the step's next
+// call isn't told of the question. The call is still told what was answered at the step before it.
 func TestDriverTellsACallNothingOfAQuestionAboutTheBase(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
@@ -390,7 +390,7 @@ func TestDriverTellsACallNothingOfAQuestionAboutTheBase(t *testing.T) {
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
 	f.asksItsBase(t, task, worker.Observing{})
 
-	wantMade(t, f.driveTries(t, task, []try{tryAsks}, "main"), []made{
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}, "I set it."), []made{
 		{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."))},
 	})
 }
