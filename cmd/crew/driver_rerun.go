@@ -105,6 +105,9 @@ func answerTo(records []Record, id string) (question, answer string, ok bool) {
 // what its earlier calls leave the next one to know. When the session's last
 // call returned, the session holds all but the newest part, so the call is told
 // that part alone. The step's own prompt would have it do the step again.
+//
+// Every question comes from a step that has had a call. One asked before a step's
+// first call would need the step's prompt sent with its answer.
 func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
 	left, err := answersTold(records)
 	if err != nil {
