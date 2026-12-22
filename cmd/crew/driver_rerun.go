@@ -15,7 +15,10 @@ const maxTries = 3
 // tries are the calls that count toward maxTries: those made since the task
 // last entered its step, which an answer enters again, that crew refused the
 // return of or that failed. A call that reached a usage limit, or whose session
-// couldn't be resumed, says nothing against the step, so it doesn't count.
+// couldn't be resumed, says nothing against the step, so it doesn't count. Nor
+// does one cut short, yet: a pause ends a call that way too, and the records
+// don't tell it from a call that died. An outage at the agent's end does count:
+// the agent reports it as it does any other error.
 type tries struct {
 	count   int
 	refused string // every reason crew refused the last return it refused
