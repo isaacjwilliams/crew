@@ -83,8 +83,8 @@ func (o FindingOutcome) fixedIn(description string) []string {
 	return in
 }
 
-// sentence tells the outcome to a person, in the forms of implementer.md's
-// "Workflow: automated review" step 2: "fixed in abc1234 (2 instances);
+// sentence tells the outcome to a person, in the style of the forms in
+// implementer.md's "Workflow: automated review" step 2: "fixed in abc1234 (2 instances);
 // proposal 013-h.md: its fix would cross criterion 3", say. It's the worker's own
 // words when it recorded it in words, and otherwise crew's, from the fields.
 func (o FindingOutcome) sentence() string {

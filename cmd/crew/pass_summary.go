@@ -14,8 +14,8 @@ import (
 // (Task.AutomatedReviews), oldest first. The pass is the reviews from number
 // first on. A pass starts after the last summary posted, so one that starts
 // after review 1 follows an earlier summary. base is the PR's base branch. It
-// fails on a finding of the pass with no outcome recorded: a pass ends only
-// once each has one.
+// fails on a finding of the pass with no outcome recorded, since a pass ends
+// only once each has one, and on an outcome recorded in words.
 func passSummary(reviews []AutomatedReview, first int, base string) (string, error) {
 	i := slices.IndexFunc(reviews, func(r AutomatedReview) bool { return r.Number == first })
 	if i < 0 {

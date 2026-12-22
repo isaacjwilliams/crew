@@ -76,25 +76,25 @@ func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findin
 
 // handled is the finding with the outcome of an author that agrees with its
 // reviewer: its severity and labels as they are, and what was done in fields.
-func handled(f Finding, kind Outcome, s worker.Handling) testFinding {
+func handled(f Finding, kind Outcome, h worker.Handling) testFinding {
 	verdict := VerdictAgree
 	for _, v := range verdicts {
 		if slices.Contains(v.severities(), f.Severity) {
 			verdict = v
 		}
 	}
-	f.Outcome = FindingOutcome{Kind: kind, Handling: s, Verdict: verdict, Severity: f.Severity,
+	f.Outcome = FindingOutcome{Kind: kind, Handling: h, Verdict: verdict, Severity: f.Severity,
 		Flipped: f.Flipped, PreExisting: f.PreExisting, Repeat: f.Repeats != ""}
 	return testFinding{Finding: f}
 }
 
 // inCommits is a fix in the commits whose SHAs start with each of short.
 func inCommits(short ...string) worker.Handling {
-	var s worker.Handling
+	var h worker.Handling
 	for _, sha := range short {
-		s.Commits = append(s.Commits, worker.Commit(sha+strings.Repeat("0", 40-len(sha))))
+		h.Commits = append(h.Commits, worker.Commit(sha+strings.Repeat("0", 40-len(sha))))
 	}
-	return s
+	return h
 }
 
 // judge adds the author's outcome for the finding.

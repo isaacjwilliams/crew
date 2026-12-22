@@ -57,7 +57,7 @@ func TestOutcomeRecordRefusesFieldsItsKindHasNoUseFor(t *testing.T) {
 	})
 }
 
-// done is a settlement that fits kind.
+// done is what was done about a finding whose outcome is kind.
 func done(kind Outcome) worker.Handling {
 	switch kind {
 	case OutcomeFixed:
@@ -71,7 +71,7 @@ func done(kind Outcome) worker.Handling {
 }
 
 // An outcome a call returned makes a record that holds each of its facts, which
-// a person reads in the forms implementer.md gives. Nothing written in a why
+// a person reads in the style of the forms implementer.md gives. Nothing written in a why
 // changes what crew takes the outcome to be.
 func TestReturnedOutcomeIsToldFromItsFields(t *testing.T) {
 	const abc, def = "abc1234000000000000000000000000000000000", "def5678000000000000000000000000000000000"
