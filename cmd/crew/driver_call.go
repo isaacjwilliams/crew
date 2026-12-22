@@ -73,8 +73,8 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if err != nil {
 		return d.noEnd(step, call, err)
 	}
-	if now, err := d.current(); err == nil && now.over != nil {
-		ended, got = now.over.reason().end(ended.Turns, ended.Usage), returned{}
+	if over := d.overNow(); over != nil {
+		ended, got = over.end.of(ended.Turns, ended.Usage), returned{}
 	}
 	// A refused return is a return all the same: what its call left running
 	// runs on beside the step's next call, which may still use it.
@@ -157,14 +157,10 @@ func (d driver) mayCall() error {
 	if err != nil {
 		return err
 	}
-	if p.Paused() {
-		return heldBack{p.Name + " is paused"}
+	if err := refuseIfPaused(p); err != nil {
+		return heldBack{err.Error()}
 	}
-	why, err := d.heldByLimit(p.Name)
-	if why != "" {
-		return heldBack{why}
-	}
-	return err
+	return d.heldByLimit(p.Name)
 }
 
 // endCallGroup ends every process in a call's group, as proc.Group.End does.
@@ -205,12 +201,22 @@ func (d driver) endOnceOver(g proc.Group) (stop func()) {
 				return
 			case <-time.After(lookEvery):
 			}
-			if now, err := d.current(); err == nil && now.over != nil {
+			if d.overNow() != nil {
 				endAll(g)
 			}
 		}
 	}()
 	return func() { close(exited); <-stopped }
+}
+
+// overNow is how the user has ended the task since the driver last looked, or
+// nil when they haven't, or crew can't tell.
+func (d driver) overNow() *taskEnd {
+	now, err := d.current()
+	if err != nil {
+		return nil
+	}
+	return now.over
 }
 
 func cantRead(spec agent.Spec, err error) error {

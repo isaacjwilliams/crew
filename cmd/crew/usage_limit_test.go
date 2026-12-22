@@ -114,7 +114,7 @@ func TestDriverStartsNoCallWhenItCantReadTheProjectsLimits(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	other := reportTask(t, f.Crew, "p", "002-second", false)
-	if err := os.WriteFile(other.RecordsPath(), []byte("nonsense\n"), 0o644); err != nil {
+	if err := os.WriteFile(other.RecordsPath(), []byte("usage_limited, but no record\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	a := watched(t, agenttest.Returns(asks))

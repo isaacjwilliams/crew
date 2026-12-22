@@ -7,7 +7,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"time"
@@ -28,17 +30,33 @@ func standingLimits(records []Record) []Record {
 	return standing
 }
 
-// heldByLimit says why a usage limit holds the project's calls back now, or ""
-// when none does. It fails when it can't read a task's records.
-func (c *Crew) heldByLimit(project string) (string, error) {
+// limitRecords are the task's records when they tell of a usage limit, and nil
+// when they don't. Few tasks ever reach one, so crew parses only the files that
+// name it: a driver reads every task's with the ledger lock held, and the live
+// view does so every few seconds.
+func limitRecords(t Task) ([]Record, error) {
+	b, err := os.ReadFile(t.RecordsPath())
+	if errors.Is(err, fs.ErrNotExist) || err == nil && !bytes.Contains(b, []byte(callUsageLimited)) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return t.Records()
+}
+
+// heldByLimit returns why a usage limit holds the project's calls back now
+// (heldBack), or nil when none does. It fails when it can't read a task's
+// limits.
+func (c *Crew) heldByLimit(project string) error {
 	var lifts time.Time
 	for _, t := range c.tasks(project) {
-		records, err := t.Records()
+		records, err := limitRecords(t)
 		if err != nil {
-			return "", fmt.Errorf("crew can't tell whether a usage limit holds %s's calls back: %w", project, err)
+			return fmt.Errorf("crew can't tell whether a usage limit holds %s's calls back: %w", project, err)
 		}
 		if len(standingLimits(records)) > 0 {
-			return fmt.Sprintf("%s is held for a usage limit with no lift time; '%s' lets its calls start", project, resumeCommand(project)), nil
+			return heldBack{fmt.Sprintf("%s is held for a usage limit with no lift time; '%s' lets its calls start", project, resumeCommand(project))}
 		}
 		for _, r := range records {
 			if end := r.CallEnded(); end != nil && end.Until.After(lifts) {
@@ -47,9 +65,9 @@ func (c *Crew) heldByLimit(project string) (string, error) {
 		}
 	}
 	if time.Now().Before(lifts) {
-		return fmt.Sprintf("%s is at a usage limit, which lifts at %s", project, lifts.Local().Format(logTime)), nil
+		return heldBack{fmt.Sprintf("%s is at a usage limit, which lifts at %s", project, lifts.Local().Format(logTime))}
 	}
-	return "", nil
+	return nil
 }
 
 // waitsForResume is whether a usage limit with no lift time holds the project's
@@ -57,13 +75,7 @@ func (c *Crew) heldByLimit(project string) (string, error) {
 // needs to know says so (heldByLimit).
 func waitsForResume(tasks []Task) bool {
 	return slices.ContainsFunc(tasks, func(t Task) bool {
-		// The live view asks this of every task every few seconds, and few
-		// ever reach a limit, so crew parses only the records that name one.
-		b, _ := os.ReadFile(t.RecordsPath())
-		if !bytes.Contains(b, []byte(callUsageLimited)) {
-			return false
-		}
-		records, _ := t.Records()
+		records, _ := limitRecords(t)
 		return len(standingLimits(records)) > 0
 	})
 }
@@ -76,7 +88,7 @@ func (c *Crew) liftLimits(p *Project) (lifted bool, err error) {
 	}
 	defer c.unlock()
 	for _, t := range c.tasks(p.Name) {
-		records, _ := t.Records() // see waitsForResume
+		records, _ := limitRecords(t) // see waitsForResume
 		var lifts []Record
 		for _, limit := range standingLimits(records) {
 			r := newRecord("crew resume", append(records, lifts...))

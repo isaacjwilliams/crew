@@ -324,13 +324,7 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 // pause pauses the task's project, as crew pause would.
 func pause(t *testing.T, f testCrew, task Task) {
 	t.Helper()
-	p, err := f.ledgerProject(task.Project())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p.pauseMark().Path, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, f.Crew, "by: crew pause\n", "projects", task.Project(), "paused")
 }
 
 // A call made on another host is out of this one's reach: crew records its end

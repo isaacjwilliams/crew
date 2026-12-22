@@ -167,23 +167,23 @@ func (d driver) current() (taskPlace, error) {
 
 // A taskEnd is how the user ended a task.
 type taskEnd struct {
-	why  string   // in crew's words
-	next stepMove // the move it makes, from any step
+	end  endReason // how its running call ends
+	next stepMove  // the move it makes, from any step
 }
 
 // endOfTask is how the user ended the task, by its newest status, or nil while
 // it goes on. A PR can merge in a step the machine gives no Merged move, such as
 // one that waits on a question: the task is delivered all the same.
 func endOfTask(records []Record) *taskEnd {
-	history := statusHistory(records)
-	if len(history) == 0 {
+	status, ok := newest(records, func(r Record) bool { return r.StatusChanged() != nil })
+	if !ok {
 		return nil
 	}
-	switch history[len(history)-1].StatusChanged().To {
+	switch status.StatusChanged().To {
 	case Merged:
-		return &taskEnd{"the task was merged", stepMove{"Merged", worker.Delivered{}}}
+		return &taskEnd{endReason{callCutShort, "the task was merged", true}, stepMove{"Merged", worker.Delivered{}}}
 	case Abandoned:
-		return &taskEnd{"the task was abandoned", stepMove{"Abandon", worker.Abandoned{}}}
+		return &taskEnd{endReason{callCutShort, "the task was abandoned", true}, stepMove{"Abandon", worker.Abandoned{}}}
 	}
 	return nil
 }
