@@ -17,11 +17,6 @@ import (
 // does.
 //
 // A step that has had its tries gets no call: crew asks what to do instead.
-//
-// A call that didn't return has its end on record only once nothing it started
-// runs, so no other call starts beside what it left. What a call that returned
-// leaves running, a dev server say, is left for the next call, even when crew
-// refused the return.
 func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	asks := step.Call()
 	tried := triesAt(p.records, p.at)
@@ -62,13 +57,6 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if err != nil {
 		return d.noEnd(step, call, err)
 	}
-	// A refused return is a return all the same: what its call left running
-	// runs on beside the step's next call, which may still use it.
-	if ended.Outcome != callReturned && ended.Outcome != callRefused {
-		if err := endAll(spec.Group); err != nil {
-			return d.noEnd(step, call, err)
-		}
-	}
 	return d.finish(p, call, ended, got)
 }
 
@@ -93,13 +81,24 @@ func (d driver) spec(call Record) agent.Spec {
 }
 
 // finish checks what a call that has ended did, and makes the move its return
-// leads to, or records that it makes none. Unless the call returned, refused or
-// not, everything it started must have ended by now (endAll).
+// leads to, or records that it makes none.
+//
+// A call that didn't return has its end on record only once nothing it started
+// runs, so no other call starts beside what it left. What a call that returned
+// leaves running, a dev server say, is left for the next call, even when crew
+// refused the return.
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
 	ended = d.check(ended, got)
-	if ended.Outcome == callReturned {
+	switch ended.Outcome {
+	case callReturned:
 		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
+	case callRefused:
+		// It returned all the same, so what it left running is left alone.
+	default:
+		if err := endAll(d.spec(call).Group); err != nil {
+			return d.noEnd(p.step, call, err)
+		}
 	}
 	return d.stay(p.step, ended)
 }
