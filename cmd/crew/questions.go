@@ -3,10 +3,10 @@ package main
 // Questions that wait on someone are question records, which only crew
 // commands write. crew ask opens a worker's question or split proposal, or a
 // lead's on a draft it parks; crew feedback opens a collaborator's PR comment
-// for the user, crew ci-fix red CI past MAX_CI_FIXES, and crew nudge a stalled
-// worker for the lead. crew hand-on leaves a question for the user, and crew
-// answer settles one with its answer; crew settle settles a nudge question
-// once the worker moves on.
+// for the user, crew ci-fix red CI past MAX_CI_FIXES, crew nudge a stalled
+// worker for the lead, and the driver a step that has had its tries. crew
+// hand-on leaves a question for the user, and crew answer settles one with its
+// answer; crew settle settles a nudge question once the worker moves on.
 //
 // crew decides from these records alone. Each question is also an item under
 // Open questions, for people reading the task file: crew writes it with the
@@ -311,6 +311,8 @@ func (q Question) about() string {
 		return "stalled worker"
 	case QuestionRedCI:
 		return "red CI on " + q.Head
+	case QuestionRetryLimit:
+		return "step out of tries"
 	}
 	return string(q.Kind)
 }

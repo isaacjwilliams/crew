@@ -1,0 +1,389 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// Why crew refuses a call that gives up, on its own and from a dirty worktree.
+var (
+	noResult      = agent.ErrNoResult.Error()
+	noResultDirty = noResult + "\nthe worktree has uncommitted changes"
+)
+
+const overloaded = "API Error: 529 Overloaded"
+
+// told is the prompt of a call of step that starts from nothing, with what the
+// step's earlier calls left it to know.
+func told(step worker.Step, left ...string) string {
+	return strings.Join(append([]string{testPrompt(step.Name())}, left...), "\n\n")
+}
+
+// A try is what the agent does with one call.
+type try struct {
+	outcome agenttest.Outcome
+	dirty   bool  // it leaves the worktree with uncommitted changes
+	start   error // why it can't start
+	forgets bool  // the agent has lost every session, so it can't resume one
+}
+
+// The tries most cases are made of.
+var (
+	tryRefused      = try{outcome: agenttest.GivesUp("")}
+	tryRefusedDirty = try{outcome: agenttest.GivesUp(""), dirty: true}
+	tryFails        = try{outcome: agenttest.EndsWith(agent.Failed{Why: overloaded})}
+	tryLimited      = try{outcome: agenttest.EndsWith(agent.UsageLimit{})}
+	tryNotStarted   = try{start: errors.New("claude isn't installed")}
+	tryCannotResume = try{forgets: true}
+	tryDies         = try{outcome: agenttest.ReturnsThenDies(foundNone)}
+	tryAsks         = try{outcome: agenttest.Returns(asks)}
+	tryAddressed    = try{outcome: agenttest.Returns(addressed)}
+	tryFound        = try{outcome: agenttest.Returns(foundOne)}
+)
+
+// A made call is one the driver made: the session it ran in, by a letter for
+// each session in the order they started, how it ended, and its prompt.
+type made struct {
+	session string
+	ended   CallOutcome
+	prompt  string
+}
+
+// driveTries drives the task, each call going as the next of tries, until the
+// tries or the answers run out: each question gets the next answer, and a
+// driver that a usage limit or a call cut short stopped is started again. It
+// gives back the calls made.
+func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...string) []made {
+	t.Helper()
+	nothingLeftRunning(t)
+	a := watched(t)
+	calls := 0
+	a.starting = func(agent.Spec) error {
+		if calls == len(tries) {
+			t.Fatalf("the driver made more than the %d calls expected", len(tries))
+		}
+		next := tries[calls]
+		calls++
+		left := filepath.Join(task.Worktree(), "left.txt")
+		if next.dirty {
+			if err := os.WriteFile(left, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.RemoveAll(left); err != nil {
+			t.Fatal(err)
+		}
+		if next.forgets {
+			a.Fake = agenttest.New()
+		} else if next.start == nil {
+			a.Then(next.outcome)
+		}
+		return next.start
+	}
+	for {
+		if err := f.driveWith(task, a); err != nil {
+			if !strings.Contains(err.Error(), "usage limit") && !strings.Contains(err.Error(), "cut short") {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if len(answers) == 0 {
+			break
+		}
+		answerOpen(t, task, answers[0])
+		answers = answers[1:]
+	}
+	return callsMade(t, task, a)
+}
+
+// callsMade are the calls on the task's records, with the prompts a got. A call
+// that couldn't start has none.
+func callsMade(t *testing.T, task Task, a *watchedAgent) []made {
+	t.Helper()
+	records := recordsAfter(t, task, 0)
+	letters := map[string]string{} // by session
+	prompts := map[string]string{} // by call
+	for _, spec := range a.started {
+		prompts[strings.TrimSuffix(filepath.Base(spec.Output), ".jsonl")] = spec.Prompt
+	}
+	var calls []made
+	for _, r := range records {
+		c := r.Called()
+		if c == nil {
+			continue
+		}
+		if letters[c.Session] == "" {
+			letters[c.Session] = string(rune('a' + len(letters)))
+		}
+		ended, _ := endOf(records, r.ID)
+		calls = append(calls, made{letters[c.Session], ended.CallEnded().Outcome, prompts[r.ID]})
+	}
+	return calls
+}
+
+func wantMade(t *testing.T, got, want []made) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the calls made are\n%q\nwant\n%q", got, want)
+	}
+}
+
+// answerOpen answers the task's one open question, as crew answer would.
+func answerOpen(t *testing.T, task Task, answer string) {
+	t.Helper()
+	open, err := task.OpenQuestions()
+	if err != nil || len(open) != 1 {
+		t.Fatalf("the task's open questions are %+v, %v, want one", open, err)
+	}
+	add(t, task, Record{Payload: &Answered{Question: open[0].ID, Text: answer}})
+}
+
+// A refused or failed call, and one that couldn't resume its session, runs again
+// at once, and an answered question runs the step's call again. A worker call
+// resumes the worker session unless the agent couldn't; a side call resumes its
+// own only after a refusal. A call is told the step's prompt and all the step's
+// earlier calls leave it to know, or only the newest of that when it resumes a
+// session whose last call returned. In each case the step then moves on, and the
+// next step's call, told none of it, asks a question.
+func TestDriverRunsAStepsCallAgain(t *testing.T) {
+	workerStep, sideStep := worker.AddressingObserver{}, worker.Observing{}
+	afterWorker, afterSide := told(worker.SecurityReviewing{}), told(worker.AddressingObserver{})
+	answered := answerTold("Keep the old flag?\nI'd drop it.", "Drop it.")
+	for name, c := range map[string]struct {
+		step    worker.Step
+		tries   []try
+		answers []string
+		want    []made
+	}{
+		"a worker call refused": {workerStep, []try{tryRefusedDirty, tryAddressed, tryAsks}, nil, []made{
+			{"a", callRefused, told(workerStep)},
+			{"a", callReturned, refusalTold(noResultDirty)},
+			{"b", callReturned, afterWorker},
+		}},
+		"a side call refused": {sideStep, []try{tryRefusedDirty, tryFound, tryAsks}, nil, []made{
+			{"a", callRefused, told(sideStep)},
+			{"a", callReturned, refusalTold(noResultDirty)},
+			{"b", callReturned, afterSide},
+		}},
+		"a side call refused twice, for other reasons": {sideStep, []try{tryRefusedDirty, tryRefused, tryFound, tryAsks}, nil, []made{
+			{"a", callRefused, told(sideStep)},
+			{"a", callRefused, refusalTold(noResultDirty)},
+			{"a", callReturned, refusalTold(noResult)},
+			{"b", callReturned, afterSide},
+		}},
+		"a worker call refused, then failed": {workerStep, []try{tryRefusedDirty, tryFails, tryAddressed, tryAsks}, nil, []made{
+			{"a", callRefused, told(workerStep)},
+			{"a", callFailed, refusalTold(noResultDirty)},
+			{"a", callReturned, told(workerStep, refusalTold(noResultDirty))},
+			{"b", callReturned, afterWorker},
+		}},
+		"a side call refused, then failed": {sideStep, []try{tryRefusedDirty, tryFails, tryFound, tryAsks}, nil, []made{
+			{"a", callRefused, told(sideStep)},
+			{"a", callFailed, refusalTold(noResultDirty)},
+			{"b", callReturned, told(sideStep, refusalTold(noResultDirty))},
+			{"c", callReturned, afterSide},
+		}},
+		"a worker call answered, then failed": {workerStep, []try{tryAsks, tryFails, tryAddressed, tryAsks}, []string{"Drop it."}, []made{
+			{"a", callReturned, told(workerStep)},
+			{"a", callFailed, answered},
+			{"a", callReturned, told(workerStep, answered)},
+			{"b", callReturned, afterWorker},
+		}},
+		"a side call answered, then failed": {sideStep, []try{tryAsks, tryFails, tryFound, tryAsks}, []string{"Drop it."}, []made{
+			{"a", callReturned, told(sideStep)},
+			{"b", callFailed, told(sideStep, answered)},
+			{"c", callReturned, told(sideStep, answered)},
+			{"d", callReturned, afterSide},
+		}},
+		"a worker call refused, whose session is gone": {workerStep, []try{tryRefusedDirty, tryCannotResume, tryAddressed, tryAsks}, nil, []made{
+			{"a", callRefused, told(workerStep)},
+			{"a", callCannotResume, refusalTold(noResultDirty)},
+			{"b", callReturned, told(workerStep, refusalTold(noResultDirty))},
+			{"c", callReturned, afterWorker},
+		}},
+		"a side call refused, whose session is gone": {sideStep, []try{tryRefusedDirty, tryCannotResume, tryFound, tryAsks}, nil, []made{
+			{"a", callRefused, told(sideStep)},
+			{"a", callCannotResume, refusalTold(noResultDirty)},
+			{"b", callReturned, told(sideStep, refusalTold(noResultDirty))},
+			{"c", callReturned, afterSide},
+		}},
+		"a worker call answered, whose session is gone": {workerStep, []try{tryAsks, tryCannotResume, tryAddressed, tryAsks}, []string{"Drop it."}, []made{
+			{"a", callReturned, told(workerStep)},
+			{"a", callCannotResume, answered},
+			{"b", callReturned, told(workerStep, answered)},
+			{"c", callReturned, afterWorker},
+		}},
+		"a call answered twice": {workerStep, []try{tryAsks, {outcome: agenttest.Returns(`{"question":"Rename it?"}`)}, tryAddressed, tryAsks}, []string{"Drop it.", "No."}, []made{
+			{"a", callReturned, told(workerStep)},
+			{"a", callReturned, answered},
+			{"a", callReturned, answerTold("Rename it?", "No.")},
+			{"b", callReturned, afterWorker},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, c.step)
+			wantMade(t, f.driveTries(t, task, c.tries, c.answers...), c.want)
+		})
+	}
+}
+
+// Refused and failed calls count together toward the step's limit, and no other
+// ending does. At the limit crew starts no call, and asks: only an answer runs
+// the step's call again, told the question and the answer, with its count
+// started afresh.
+func TestDriverAsksAtTheRetryLimit(t *testing.T) {
+	workerStep, sideStep := worker.AddressingObserver{}, worker.Observing{}
+	const answer = "Return one or the other."
+	refused := tries{count: 3, refused: noResult}
+	workerAsks, sideAsks := refused.question(workerStep.Name()), refused.question(sideStep.Name())
+	mixedAsks := tries{count: 3, refused: noResult, failed: overloaded}.question(sideStep.Name())
+	unstartedAsks := tries{count: 3, failed: "it didn't start: claude isn't installed"}.question(workerStep.Name())
+	for name, c := range map[string]struct {
+		step  worker.Step
+		tries []try
+		asks  string
+		want  []made // the calls up to the question, then the one after the answer
+	}{
+		"a worker call": {workerStep, []try{tryRefusedDirty, tryRefused, tryRefused, tryAsks}, workerAsks, []made{
+			{"a", callRefused, told(workerStep)},
+			{"a", callRefused, refusalTold(noResultDirty)},
+			{"a", callRefused, refusalTold(noResult)},
+			{"a", callReturned, answerTold(workerAsks, answer)},
+		}},
+		"a side call": {sideStep, []try{tryRefusedDirty, tryRefused, tryRefused, tryAsks}, sideAsks, []made{
+			{"a", callRefused, told(sideStep)},
+			{"a", callRefused, refusalTold(noResultDirty)},
+			{"a", callRefused, refusalTold(noResult)},
+			{"b", callReturned, told(sideStep, answerTold(sideAsks, answer))},
+		}},
+		"refusals and failures, then a count started afresh": {sideStep, []try{tryFails, tryRefused, tryFails, tryRefused, tryRefused, tryAsks}, mixedAsks, []made{
+			{"a", callFailed, told(sideStep)},
+			{"b", callRefused, told(sideStep)},
+			{"b", callFailed, refusalTold(noResult)},
+			{"c", callRefused, told(sideStep, answerTold(mixedAsks, answer))},
+			{"c", callRefused, refusalTold(noResult)},
+			{"c", callReturned, refusalTold(noResult)},
+		}},
+		// A call that can't start still leaves its session on record. The agent
+		// never had that session, so the next call can't resume it.
+		"calls that couldn't start": {workerStep, []try{tryNotStarted, tryNotStarted, tryNotStarted, tryCannotResume, tryAsks}, unstartedAsks, []made{
+			{"a", callFailed, ""},
+			{"a", callFailed, ""},
+			{"a", callFailed, ""},
+			{"a", callCannotResume, told(workerStep, answerTold(unstartedAsks, answer))},
+			{"b", callReturned, told(workerStep, answerTold(unstartedAsks, answer))},
+		}},
+		"a session that couldn't be resumed, which doesn't count": {sideStep, []try{tryRefused, tryCannotResume, tryRefused, tryRefused, tryAsks}, sideAsks, []made{
+			{"a", callRefused, told(sideStep)},
+			{"a", callCannotResume, refusalTold(noResult)},
+			{"b", callRefused, told(sideStep, refusalTold(noResult))},
+			{"b", callRefused, refusalTold(noResult)},
+			{"c", callReturned, told(sideStep, answerTold(sideAsks, answer))},
+		}},
+		"usage limits, which don't count": {sideStep, []try{tryRefused, tryLimited, tryLimited, tryRefused, tryLimited, tryRefused, tryAsks}, sideAsks, []made{
+			{"a", callRefused, told(sideStep)},
+			{"a", callUsageLimited, refusalTold(noResult)},
+			{"b", callUsageLimited, told(sideStep, refusalTold(noResult))},
+			{"c", callRefused, told(sideStep, refusalTold(noResult))},
+			{"c", callUsageLimited, refusalTold(noResult)},
+			{"d", callRefused, told(sideStep, refusalTold(noResult))},
+			{"e", callReturned, told(sideStep, answerTold(sideAsks, answer))},
+		}},
+		"calls cut short, which don't count": {workerStep, []try{tryRefused, tryDies, tryDies, tryRefused, tryRefused, tryAsks}, workerAsks, []made{
+			{"a", callRefused, told(workerStep)},
+			{"a", callCutShort, refusalTold(noResult)},
+			{"a", callCutShort, told(workerStep, refusalTold(noResult))},
+			{"a", callRefused, told(workerStep, refusalTold(noResult))},
+			{"a", callRefused, refusalTold(noResult)},
+			{"a", callReturned, answerTold(workerAsks, answer)},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, c.step)
+			wantMade(t, f.driveTries(t, task, c.tries, answer), c.want)
+			questions, err := task.Questions()
+			want := Question{Kind: QuestionRetryLimit, Asker: "crew", For: "user", Text: c.asks}
+			if err != nil || len(questions) != 2 || *questions[0].Question() != want {
+				t.Errorf("the task's questions are %+v, %v, want %+v, then the last call's", questions, err, want)
+			}
+		})
+	}
+}
+
+// The limit's question goes to a goal's lead, as a worker's own does. It's
+// listed for people, and a driver started again leaves it waiting.
+func TestDriverWaitsAtTheRetryLimitForAGoalsLead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	_, task := f.goalTask(t)
+	f.enter(t, task, worker.Observing{})
+	f.driveTries(t, task, []try{tryRefused, tryRefused, tryRefused})
+	open, err := task.OpenQuestions()
+	if err != nil || len(open) != 1 || open[0].Question().For != "goal-lead" {
+		t.Fatalf("the open questions are %+v, %v, want one for the goal lead", open, err)
+	}
+	if item := strings.Join(open[0].questionItem(), "\n"); !strings.Contains(ledgerFiles(t, task), item) {
+		t.Errorf("the task file doesn't list\n%s", item)
+	}
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Errorf("started again at the question, the driver says %v", err)
+	}
+}
+
+// A call that runs again leaves no error to say how the one before it ended, so
+// the driver prints that, with the agent's reason.
+func TestDriverSaysHowACallItRunsAgainEnded(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	f.inProcess = false // an operation in-process prints nothing
+	printed := filepath.Join(t.TempDir(), "stdout")
+	file, err := os.Create(printed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	t.Cleanup(func() { os.Stdout = stdout; file.Close() })
+	os.Stdout = file
+	f.driveTries(t, task, []try{tryRefused, tryCannotResume, tryFails, tryAsks})
+	says, err := os.ReadFile(printed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, how := range []string{
+		"crew refused its call's return: " + noResult,
+		"its call did nothing: " + agent.ErrCannotResume.Error(),
+		"its call failed: " + overloaded,
+	} {
+		if line := testTask + " stays at observing, since " + how + "\n"; !strings.Contains(string(says), line) {
+			t.Errorf("the driver printed\n%s\nwithout %q", says, line)
+		}
+	}
+}
+
+// Whatever the wording, a call is told each reason, question and answer, and what
+// to do about it, and the limit's question names the step and holds the last reasons of each kind.
+func TestWhatCallsAndTheLimitsQuestionSay(t *testing.T) {
+	for name, c := range map[string]struct {
+		text  string
+		holds []string
+	}{
+		"a refusal":              {refusalTold(noResultDirty), []string{noResultDirty, "Put that right", "return"}},
+		"an answer":              {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it.", "Carry on with the step", "return"}},
+		"a question of refusals": {tries{count: 3, refused: noResultDirty}.question("observing"), []string{"3", "observing", noResultDirty}},
+		"a question of both":     {tries{count: 3, refused: noResult, failed: overloaded}.question("observing"), []string{"3", "observing", noResult, overloaded}},
+	} {
+		for _, part := range c.holds {
+			if !strings.Contains(c.text, part) {
+				t.Errorf("%s says %q, without %q", name, c.text, part)
+			}
+		}
+	}
+}

@@ -11,8 +11,9 @@ import (
 // record before there is one. Its ID is the call's: the call_ended record names
 // it.
 //
-// A call starts the task's worker session, resumes it, or is a side call, in a
-// fresh session of its own that no later call resumes.
+// A call runs in the task's worker session, or is a side call, in a session of
+// its own. Only a side call whose return crew refused has its session resumed,
+// by the step's next call.
 type Called struct {
 	Step    string     `json:"step"`           // the stepped record of the step that makes the call
 	Role    agent.Role `json:"role,omitempty"` // none for a call whose prompt carries all its instructions
@@ -36,11 +37,8 @@ const kindCall = "a call"
 func (r Record) Called() *Called { p, _ := r.Payload.(*Called); return p }
 
 func (c *Called) check() error {
-	switch {
-	case c.Step == "" || c.Session == "" || c.Host == "":
+	if c.Step == "" || c.Session == "" || c.Host == "" {
 		return errors.New("a called record needs its step, its session and its host")
-	case !c.Fresh && !c.Worker:
-		return errors.New("a called record resumes only the worker session: a side call's is always fresh")
 	}
 	return nil
 }
