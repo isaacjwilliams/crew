@@ -29,6 +29,8 @@ type watchedAgent struct {
 	started  []agent.Spec
 	starting func(agent.Spec) error // before each call starts; its error is Start's
 	during   func()                 // once, while a call runs, before a read
+	exited   chan struct{}          // closed once the newest call has exited
+	call     agent.Call             // the newest call
 	readErr  error                  // why crew can't read any call
 	exit     func(error) error      // what each call's Wait gives, from what the fake's gave
 	running  bool
@@ -59,6 +61,7 @@ func (a *watchedAgent) Start(spec agent.Spec) (agent.Call, error) {
 	a.started = append(a.started, spec)
 	call, err := a.Fake.Start(spec)
 	a.running = err == nil
+	a.call, a.exited = call, make(chan struct{})
 	return watchedCall{call, a}, err
 }
 
@@ -77,6 +80,7 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 func (c watchedCall) Wait() error {
 	err := c.Call.Wait()
 	c.a.running = false
+	close(c.a.exited)
 	if c.a.exit != nil {
 		return c.a.exit(err)
 	}
@@ -958,12 +962,13 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 }
 
 // allowGroups lets a test with a testCrew, whose PATH holds git alone, run real
-// groups. It skips the test where they can't run.
+// groups, and the fake agent's commands in them. It skips the test where they
+// can't run.
 func allowGroups(t *testing.T) {
 	t.Helper()
 	t.Setenv("PATH", goTestPath)
 	requireGroups(t)
-	onlyOnPath(t, append([]string{"git"}, groupTools...)...)
+	onlyOnPath(t, append([]string{"git", "sh", "perl", "sleep"}, groupTools...)...)
 }
 
 // A call's end stays off the record while crew can't be sure nothing it
@@ -1004,8 +1009,8 @@ func wantNoEndKept(t *testing.T, f testCrew, task Task, err error, why string) {
 	again := watched(t)
 	again.starting = func(agent.Spec) error { t.Error("started again, the driver starts a call"); return nil }
 	err = f.driveWith(task, again)
-	if want := testTask + "'s call " + id + " has no end on record, and crew can't pick one up yet"; err == nil || err.Error() != want {
-		t.Errorf("started again, the driver says %v, want %s", err, want)
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("started again, the driver says %v, want %s…", err, want)
 	}
 }
 
@@ -1045,7 +1050,7 @@ func TestDriverWaitsForACallItCantRead(t *testing.T) {
 		t.Error("the driver let go of the task while its call ran")
 	}
 	id := onlyStarted(t, task)
-	want := testTask + " stays at observing, with no end on record for its call " + id + ": crew can't read what it did: a line that isn't JSON (its output is in " +
+	want := testTask + " stays at observing, with no end on record for its call " + id + ", since crew can't read what it did: a line that isn't JSON (its output is in " +
 		f.path("runs", "p", testTask, id+".jsonl") + ")"
 	if err == nil || err.Error() != want {
 		t.Errorf("the driver says %v, want %s", err, want)
