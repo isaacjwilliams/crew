@@ -63,24 +63,55 @@ func (d driver) branchIsTheDrivers() bool {
 //
 // A git command that fails is a wait too.
 func (d driver) branchOnOrigin() error {
-	wt, branch := d.task.Worktree(), d.task.Branch()
-	if out, err := gitCombined(wt, "fetch", "--quiet", "--prune", "origin"); err != nil {
+	if err := d.fetch(); err != nil {
+		return err
+	}
+	if err := d.catchUp(); err != nil {
+		return err
+	}
+	return d.pushBranch()
+}
+
+// fetch brings origin's branches here as they are now.
+func (d driver) fetch() error {
+	if out, err := gitCombined(d.task.Worktree(), "fetch", "--quiet", "--prune", "origin"); err != nil {
 		return waitOn(out, err)
 	}
-	here, err := git(wt, "rev-parse", "--verify", "refs/heads/"+branch)
+	return nil
+}
+
+// tips are the commits the task's branch is at: here, and on origin as last
+// fetched, empty when origin has no such branch yet.
+func (d driver) tips() (here, there string, err error) {
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	here, err = git(wt, "rev-parse", "--verify", "refs/heads/"+branch)
 	if err != nil {
-		return fmt.Errorf("crew can't find the branch %s here: %w", branch, err)
+		return "", "", fmt.Errorf("crew can't find the branch %s here: %w", branch, err)
 	}
-	// Empty when origin has no such branch yet.
-	there, _ := git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
-	switch {
-	case there == here:
-		return nil
-	case there == "":
-		// Origin has no such branch: crew pushes it.
-	case gitOK(wt, "merge-base", "--is-ancestor", here, there):
-		return fastForward(wt, branch, there)
-	case !held(wt, branch, there):
+	there, _ = git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
+	return here, there, nil
+}
+
+// catchUp fast-forwards the task's branch here to origin's, as last fetched,
+// when origin's holds every commit it has and more.
+func (d driver) catchUp() error {
+	here, there, err := d.tips()
+	if err != nil || there == "" || there == here || !gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", here, there) {
+		return err
+	}
+	return fastForward(d.task.Worktree(), d.task.Branch(), there)
+}
+
+// pushBranch pushes the task's branch when origin's, as last fetched, is at
+// another commit, unless the branch here never held that commit. The branch
+// here has caught up with origin's (catchUp).
+func (d driver) pushBranch() error {
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	here, there, err := d.tips()
+	if err != nil || there == here {
+		return err
+	}
+	if there != "" && !held(wt, branch, there) {
 		return wait{fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there)}
 	}
 	p, err := d.loadProject(d.task.Project())
