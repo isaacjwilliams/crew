@@ -1691,6 +1691,8 @@ R2 is the one upgrade that changes how a task in flight runs. Isaac plans it, an
 | working, PR open, before the first hand-over | `handing-over` | crew's hand-over checks send it to the step it's missing (`GatheringEvidence` or `Reviewing`), or hand it over |
 | needs-input | `blocked`, on its open question. Its `Then` is the step a working row gives it before its first hand-over, or its round's step after | the answer resumes that step |
 
+A pass's summary takes only outcomes told in fields, and those of the reviews a worker ran before the upgrade are in words. So the driver's first pass on a task starts at the first review the driver runs, and `HandingOver` posts no summary for the reviews before it. A worker that the pause stopped between its last review and its summary never posts that one: `crew show` still lists its findings and outcomes.
+
 M1 writes no `called` or `call_ended` for a task's old `--bg` session, so the task's next call starts a fresh one, with the picking-up prompt, from its task file and its branch. For a session that wasn't cold, that costs one fresh pick-up, which [Measurements](#measurements) prices under fresh sessions after a restack. Resuming it instead would charge the call the spend Claude Code restores with it (L3), and would keep its old system prompt, the whole of today's `implementer.md`.
 
 A restack session cut short by the pause needs nothing: `restackReason` is worked out from git, so the driver restacks again. Goal leads keep `--bg` and carry on as they are.
