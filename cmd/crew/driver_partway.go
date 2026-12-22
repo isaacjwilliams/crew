@@ -32,13 +32,14 @@ func (d driver) pickUp(p taskPlace) error {
 	}
 	d.printf("%s: picking up call %s, which a driver before this one left\n", d.task.ID(), call.ID)
 	spec := d.spec(call)
-	if step, calls := p.step.(worker.Caller); calls {
+	if step, calls := p.step.(worker.Caller); calls { // what reads its return needs the schema
 		spec.Schema = step.Call().Schema
 	}
 	var said callOutput
-	reason, err := d.untilDone(&p, spec, &said)
+	p, reason, err := d.awaitLastReturn(p, spec, &said)
 	// The call's input closed with its driver, so once it's done it exits by
-	// itself. Any other call has died already, or crew ends it now.
+	// itself, and only what it left still runs. Any other call has died already,
+	// or crew ends it now.
 	exited := said.done()
 	if err == nil {
 		err = endAll(spec.Group)
@@ -50,11 +51,13 @@ func (d driver) pickUp(p taskPlace) error {
 		return d.noEnd(p.step, call, err)
 	}
 
+	// A pause lets a call that's done make its move. A stop never does.
+	overruled := reason != nil && (!exited || reason.Outcome == callStopped)
 	last := cmp.Or(said.last, &agent.Return{})
 	ended := CallEnded{Turns: last.Turns, Usage: last.Usage}
 	var got returned
 	switch {
-	case reason != nil && (!exited || reason.Outcome == callStopped):
+	case overruled:
 		ended.Outcome, ended.Why = reason.Outcome, reason.Why
 	case said.last == nil:
 		ended.Outcome = callDied
@@ -70,9 +73,8 @@ func (d driver) pickUp(p taskPlace) error {
 	return d.finish(p, call, ended, got)
 }
 
-// reasonToEnd is the end of a call that crew should end before it's done, with
-// the task at p, or nil when it shouldn't. A call that's done still makes its
-// move on a paused project, but not once its task is stopped.
+// reasonToEnd is how a call ends that crew has a reason to end, with the task at
+// p: its Outcome and Why alone. It's nil when crew has none.
 func (d driver) reasonToEnd(p taskPlace) (*CallEnded, error) {
 	if _, stopped := p.step.(worker.Stopped); stopped {
 		return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, nil
@@ -96,38 +98,40 @@ var settleFor = 10 * time.Second
 // look lists every process on the machine, and the call may work for long.
 var lookEvery = 5 * time.Second
 
-// untilDone waits while a call that has returned still works: its background
-// work may start another turn. It stops once the call is done and quiet,
-// whatever it left running, or once nothing of it runs. It never waits for a
-// call that hasn't returned, nor for one that still works when crew has a
-// reason to end it. It gives back that reason, nil when there's none. p keeps
-// the task's place, since the user may stop the task meanwhile, and said what
-// the call wrote.
-func (d driver) untilDone(p *taskPlace, spec agent.Spec, said *callOutput) (*CallEnded, error) {
+// awaitLastReturn reads what a call wrote into said, and waits while it may
+// return again. It stops waiting once one of these holds:
+//   - the call never returned;
+//   - the call still works, and crew has a reason to end it;
+//   - nothing of the call runs;
+//   - the call is done and quiet, whatever it left running.
+//
+// It gives back the task's place, since the user may stop the task meanwhile,
+// and crew's reason to end the call, if it has one (reasonToEnd).
+func (d driver) awaitLastReturn(p taskPlace, spec agent.Spec, said *callOutput) (taskPlace, *CallEnded, error) {
 	for ; ; time.Sleep(lookEvery) {
 		now, err := d.current()
 		if err != nil {
-			return nil, err
+			return p, nil, err
 		}
-		*p = now
+		p = now
 		reason, err := d.reasonToEnd(now)
 		if err != nil {
-			return nil, err
+			return p, nil, err
 		}
 		// Listed before the read, so the output of a call that's gone is read whole.
 		running, listErr := callGroupRunning(spec.Group)
 		if err := d.readLeft(spec, said); err != nil {
-			return nil, err
+			return p, nil, err
 		}
 		if said.last == nil || reason != nil && !said.done() {
-			return reason, nil // whatever still runs
+			return p, reason, nil // whatever still runs
 		}
 		if listErr != nil {
-			return nil, cantEndAll(listErr)
+			return p, nil, cantEndAll(listErr)
 		}
 		settled := said.done() && quietFor(spec.Output) >= settleFor
 		if len(running) == 0 || settled {
-			return reason, nil
+			return p, reason, nil
 		}
 	}
 }

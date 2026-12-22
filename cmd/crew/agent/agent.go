@@ -130,9 +130,9 @@ type (
 		Agent, ID, Output string
 		Failed            bool
 	}
-	// InTurn is whether the call's agent has a turn under way: Now is true as
-	// each turn starts, and false when one turns out to have nothing to do.
-	// TurnEnded ends any other.
+	// InTurn is whether the call's agent has a turn under way. Now is true when a
+	// turn starts, and false when that turn turns out to have nothing to do. A
+	// turn that does something ends with TurnEnded instead.
 	InTurn struct{ Now bool }
 	// Taken is a message from Call.Send, taken in.
 	Taken struct{ ID string }

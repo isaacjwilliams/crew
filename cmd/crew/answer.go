@@ -191,10 +191,12 @@ type callOutput struct {
 }
 
 // turnsOver is whether a turn has ended, and no background work runs that may
-// start another.
+// start another. The call's input can close then, even in a later turn: the call
+// finishes that turn before it exits.
 func (o callOutput) turnsOver() bool { return o.last != nil && !o.background }
 
-// done is whether turnsOver, and no later turn is under way.
+// done is whether last is the call's last return: turnsOver, and no later turn
+// is under way.
 func (o callOutput) done() bool { return o.turnsOver() && !o.inTurn }
 
 // read reads what the call spec started has written since the last read. Each

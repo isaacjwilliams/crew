@@ -66,7 +66,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if err := d.pickUp(p); err != nil {
 			return false, err
 		}
-		d.syncWithOrigin() // with the branch the driver's again
+		d.syncWithOrigin() // which drive's first sync left, with the call open
 		return false, nil
 	}
 	// Before the check for a resting step: one that waits on a question rests
@@ -139,13 +139,13 @@ func (d driver) current() (taskPlace, error) {
 	p := taskPlace{records: records, at: at}
 	last, called := newest(records, func(r Record) bool { return r.Called() != nil })
 	end, ended := endOf(records, last.ID)
-	switch {
-	case called && !ended:
+	if called && !ended {
 		p.open = &last
+	}
 	// A call that returned and made its move recorded its end in the move's
 	// commit, so a returned end with no move after it was kept: its step's
 	// work waited (take).
-	case called && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned:
+	if ended && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
 	}
 	p.step, err = at.Stepped().Load()
