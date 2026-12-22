@@ -739,7 +739,7 @@ func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHu
 	case off.rebase.reason != "":
 		afterPush, _ := off.rebase.afterPush(t, off.retarget)
 		return fail("your branch has to move before its first hand-over (%s): %s%s", off.rebase.reason, off.rebase.steps(`follow "Stacked tasks" in your instructions`), afterPush)
-	case off.astray:
+	case off.astray && off.retarget != "":
 		return fail("your PR has to move before its first hand-over (%s), but your branch doesn't start on %s, so the PR would bring other commits there: ask what to do", off.retarget, t.Base())
 	case off.retarget != "":
 		return fail("your PR has to move before its first hand-over (%s): run `gh pr edit --base %s`, then %s", off.retarget, t.Base(), afterRetarget)
@@ -778,13 +778,13 @@ func (c *Crew) noteBases(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR,
 
 // offBase is how a task's branch or PR is off the task's base. The zero offBase
 // is a task with nothing to move. At most one of abandoned, rebase and astray is
-// set, and it's settled before the retarget: one may be due beside a rebase, and
-// always is when astray.
+// set, and it's settled before the retarget, which may be due beside a rebase or
+// astray.
 type offBase struct {
 	abandoned string // the parent's ID, when it was abandoned: the branch has nowhere to move
 	rebase    rebase // what moves the branch, when that's what is due
 	retarget  string // why the PR has to move (retargetReason)
-	astray    bool   // the PR has to move, but the branch doesn't start on the base either
+	astray    bool   // the task isn't stacked, and its branch doesn't start on its base (onBase)
 }
 
 // offBase says how t's branch or PR is off t's base, from the ledger, and from
@@ -799,7 +799,7 @@ func (c *Crew) offBase(p *Project, t Task) (offBase, error) {
 	}
 	off := offBase{retarget: idx.retargetReason(t, repo)}
 	if !stacked {
-		off.astray = off.retarget != "" && !idx.onBase(t, repo)
+		off.astray = !idx.onBase(t, repo)
 		return off, nil
 	}
 	var err error
