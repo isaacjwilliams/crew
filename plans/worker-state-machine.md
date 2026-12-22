@@ -1546,9 +1546,9 @@ The driver commits twice for each call: `called`, before the process starts; the
 
 | What the tick finds | What it means | What crew does |
 |---|---|---|
-| a return in the run file (a `TurnEnded`, read with `Agent.Read`) | the call ended; crew stopped before it committed the move | reads it and makes the move, work and all |
+| a return in the run file (a `TurnEnded`, read with `Agent.Read`), the lock free | the call ended; crew stopped before it committed the move | a new driver reads it and makes the move, work and all, once nothing of the call runs. Background work the call waits on may start another turn, so while that work or a later turn runs, however quiet, the driver waits for the call's last return. Once the call is done and has written nothing for 10 seconds, the driver ends what it left running, a dev server say |
 | no return, the driver lock held | the call is running, and its driver waits for it | nothing |
-| no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends the call's group (`Group.End`): it finds the group by the name the `called` record gives, so it needs no pid. `End` returns what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `died`, since the call was lost with its driver; the step's call runs again, resuming the same session with the step's prompt, then "A call of this step was cut short. Carry on from the branch and the task file, then return." |
+| no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends the call's group (`Group.End`): it finds the group by the name the `called` record gives, so it needs no pid. `End` returns what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `died`, since the call was lost with its driver; the step's call runs again, resuming the same session (a side call starts fresh) with the step's prompt, then "A call of this step was cut short. Carry on from the branch and the task file, then return." |
 | a return with a `UsageLimit` | the call hit a limit | `call_ended` `usage_limited`, with the time the limit lifts if the return says it; no call starts for the project until then |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 | the task `Stopped`, its newest `called` with no `call_ended`, the lock free | the driver died after it committed the stop, before the call was ended | a new driver, as for one that died: it ends the call's group and records `call_ended` `stopped`. It makes no move, so the task stays `Stopped` |
@@ -1557,7 +1557,7 @@ A driver that dies mid-call closes the call's stdin with it, which ends the call
 
 When a call ends with no return crew can use while its driver lives, the driver ends the call's group before it records the end, whatever the call's process did. If it can't, the `called` record stays open, as in the third row.
 
-So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none.
+So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none. A stop or a pause that comes while the driver waits for a call counts too: it reads the records afresh at each look. On a paused project, a call that's done still makes its move. One that isn't is `cut_short`, even if it has returned once, and runs again after the pause.
 
 Crew may have died after some of the step's work on GitHub, so the next driver may do it again. Every piece of it is safe to run twice:
 

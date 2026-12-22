@@ -519,7 +519,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			if end := records[len(records)-1].CallEnded(); end == nil || end.Outcome != callReturned || string(end.Result) != prText {
 				t.Errorf("the call's end is %+v, want it returned, with its result", records[len(records)-1])
 			}
-			if log := f.driveLog(t); !strings.Contains(log, "opening-pr waits on origin or GitHub: ") || !strings.Contains(log, c.says) {
+			if log := f.driveLog(t); !strings.Contains(log, "opening-pr waits: ") || !strings.Contains(log, c.says) {
 				t.Errorf("drive.log holds\n%s\nwant opening-pr's wait, with %q in it", log, c.says)
 			}
 
