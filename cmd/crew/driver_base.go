@@ -127,7 +127,8 @@ func (d driver) readBases(p *Project) (unfetched, err error) {
 		return d.noteBases(p, d.task, onGitHub, parentOnGitHub, "crew drive")
 	}
 	// A call may have moved the branch onto its parent's newest commit. The fetch
-	// drops the parent's branch when origin has deleted it, so note base_sha first.
+	// drops that commit from the parent's branch when the parent has been rebased
+	// since, so note base_sha first.
 	if err := note(nil, nil); err != nil {
 		return nil, err
 	}

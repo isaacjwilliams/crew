@@ -75,9 +75,29 @@ func (d driver) branchOnOrigin() error {
 	return d.pushBranch()
 }
 
-// fetch brings origin's branches here as they are now.
+// fetch brings origin's branches here as they are now. The task's own branch
+// goes from the clone when origin has deleted it, so crew pushes it again.
+// Another task's stays as last fetched: the clone is shared, and a merged
+// parent's branch is what says where its children's own commits start
+// (noteBaseSHA).
 func (d driver) fetch() error {
-	if out, err := gitCombined(d.task.Worktree(), "fetch", "--quiet", "--prune", "origin"); err != nil {
+	wt := d.task.Worktree()
+	if out, err := gitCombined(wt, "fetch", "--quiet", "--no-prune", "origin"); err != nil {
+		return waitOn(out, err)
+	}
+	_, there, err := d.tips()
+	if err != nil || there == "" {
+		return err
+	}
+	branch := "refs/heads/" + d.task.Branch()
+	out, err := gitCombined(wt, "ls-remote", "origin", branch)
+	if err != nil {
+		return waitOn(out, err)
+	}
+	if strings.Contains(string(out), branch) {
+		return nil
+	}
+	if out, err := gitCombined(wt, "update-ref", "-d", "refs/remotes/origin/"+d.task.Branch(), there); err != nil {
 		return waitOn(out, err)
 	}
 	return nil

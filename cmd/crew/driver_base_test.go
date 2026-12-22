@@ -51,7 +51,7 @@ func eachWay(t *testing.T, test func(t *testing.T, withPR, answering bool)) {
 func (f testCrew) goAway(t *testing.T) (comeBack func()) {
 	t.Helper()
 	wt := gitRepo{t, f.worktree()}
-	wt.git("fetch", "-q", "--prune", "origin")
+	wt.git("fetch", "-q", "origin")
 	cutOff(wt)
 	f.fakes.gh.Down = true
 	return func() {
@@ -459,10 +459,16 @@ func TestAStepStartsOnceItsRebaseIsSettled(t *testing.T) {
 			f.enter(t, task, worker.Observing{})
 			f.driveOn(t, task)
 			f.settleByCall(t, task, onto, old)
+			// Off a squash-merged parent, base_sha goes by way of where the branch
+			// leaves the parent's (noteBaseSHA).
+			earlier := old
+			if leaves := (gitRepo{t, f.worktree()}).git("merge-base", "origin/"+parentBranch, onto); leaves != onto && leaves != old {
+				earlier = leaves + " " + old
+			}
 			if to := f.driveOn(t, task); to != "observing" {
 				t.Fatalf("the driver came to the work of %q, want observing", to)
 			}
-			f.wantOn(t, task, onto, base, old, 1) // the rebase that conflicted
+			f.wantOn(t, task, onto, base, earlier, 1) // the rebase that conflicted
 			f.wantOnOrigin(t, base)
 		})
 	}
@@ -616,10 +622,9 @@ func TestBaseCheckNeverPushesOverSomeoneElsesCommits(t *testing.T) {
 	f.wantPR(t, parentBranch)
 }
 
-// A parent can merge while a call settles the task's rebase onto it. The base
-// check reads where the branch starts on the parent's before its fetch drops
-// the parent's branch, so the rebase onto the merge takes no commit of the
-// parent's with it.
+// A parent can be rebased, then merge, while a call settles the task's rebase
+// onto it. Origin has deleted the parent's branch by the time a driver runs,
+// and the rebase onto the merge still takes no commit of the parent's with it.
 func TestBaseCheckFollowsAParentThatMergedSinceTheLastFetch(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
 	wt, old := gitRepo{t, f.worktree()}, task.Get("base_sha")
@@ -627,8 +632,9 @@ func TestBaseCheckFollowsAParentThatMergedSinceTheLastFetch(t *testing.T) {
 	wt.git("fetch", "-q", "origin")
 	wt.git("rebase", "-q", "--onto", parentTip, old)
 	onto, base := parentMoves[1].move(t, f) // squash-merged into main
-	f.passBaseCheck(t, task)
+	f.wantStarts(t, task, worker.Observing{})
 	f.wantOn(t, task, onto, base, parentTip+" "+old, 1)
+	f.wantOnOrigin(t, base)
 }
 
 // A parent can have merged while crew can't fetch the merge. The branch then
