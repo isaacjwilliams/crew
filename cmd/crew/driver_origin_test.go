@@ -1,0 +1,520 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// originsBranch is the commit origin's copy of the task's branch is at, or ""
+// when origin has no such branch.
+func (f testCrew) originsBranch(t *testing.T) string {
+	t.Helper()
+	at, _ := git(f.origin, "rev-parse", "--verify", "--quiet", "refs/heads/"+testBranch)
+	return at
+}
+
+// driveLog is what the driver has written in the task's drive.log.
+func (f testCrew) driveLog(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(f.path("runs", "p", testTask, "drive.log"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// reconnect points the worktree's origin back at the test's origin, after cutOff.
+func (f testCrew) reconnect(wt gitRepo) { wt.git("remote", "set-url", "origin", f.origin) }
+
+// Whichever way the driver exits, origin's branch is the branch here after it:
+// crew pushed the commits origin lacked. Each case readies the worktree and
+// says what the agent does; the driver then runs the task to its exit.
+func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
+	for name, c := range map[string]struct {
+		step  worker.Step
+		ready func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent
+	}{
+		"a commit origin lacks, at a step with nothing to run": {worker.WithUser{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+			wt.commit("unpushed", "a.txt", "a")
+			return watched(t)
+		}},
+		"a branch origin never had": {worker.WithUser{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+			runIn(t, f.origin, "git", "branch", "-D", testBranch)
+			wt.commit("unpushed", "a.txt", "a")
+			return watched(t)
+		}},
+		"a rebase of commits origin has": {worker.WithUser{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+			wt.commit("pushed", "a.txt", "a")
+			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+			wt.amend("a.txt", "rebased")
+			return watched(t)
+		}},
+		"a call that moved": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+			made := wt.commit("the call's", "a.txt", "a")
+			return watched(t, agenttest.Returns(splitNaming(made)))
+		}},
+		"a call refused, having committed work": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+			a := watched(t, agenttest.Returns(`{"result":{}}`))
+			a.during = func() { wt.commit("the call's", "a.txt", "a") }
+			return a
+		}},
+		"a call failed, having committed work": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+			nothingLeftRunning(t)
+			a := watched(t, agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}))
+			a.during = func() { wt.commit("the call's", "a.txt", "a") }
+			return a
+		}},
+		"a wait where only gh failed": {worker.OpeningPR{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+			openingPRDoes(t, listsPRs)
+			f.fakes.gh.Down = true
+			wt.commit("unpushed", "a.txt", "a")
+			return watched(t, agenttest.Returns(prText))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, c.step)
+			wt := gitRepo{t, task.Worktree()}
+			f.driveWith(task, c.ready(t, f, wt)) // some cases fail, which isn't what's tested
+			if here := wt.git("rev-parse", "HEAD"); f.originsBranch(t) != here {
+				t.Errorf("origin's branch is at %q after the driver exits, want the branch here, %s\ndrive.log:\n%s", f.originsBranch(t), here, f.driveLog(t))
+			}
+		})
+	}
+}
+
+// A branch origin already has whole is pushed no more.
+func TestDriverPushesNothingOriginHas(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.WithUser{})
+	calls := logCalls(t, f.fakes)
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range calls.next(t) {
+		if strings.Contains(call, " push ") {
+			t.Errorf("the driver ran %q, with nothing to push", call)
+		}
+	}
+}
+
+// A spike's work stays off origin, whatever it commits.
+func TestDriverNeverPushesASpike(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.WithUser{}, "kind: spike")
+	before := f.originsBranch(t)
+	gitRepo{t, task.Worktree()}.commit("the spike's", "a.txt", "a")
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Fatal(err)
+	}
+	if f.originsBranch(t) != before {
+		t.Errorf("origin's branch moved to %s, though the task is a spike", f.originsBranch(t))
+	}
+}
+
+// An ended task's branch is no longer crew's: once origin's is gone, as GitHub
+// deletes a merged PR's, it stays gone.
+func TestDriverLeavesAnEndedTasksBranchAlone(t *testing.T) {
+	for _, step := range []worker.Step{worker.Delivered{}, worker.Abandoned{}} {
+		t.Run(step.Name(), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			runIn(t, f.origin, "git", "branch", "-q", "-D", testBranch)
+			if err := f.driveWith(task, watched(t)); err != nil {
+				t.Fatal(err)
+			}
+			if at := f.originsBranch(t); at != "" {
+				t.Errorf("origin has the branch again, at %s, though the task is %s", at, step.Name())
+			}
+		})
+	}
+}
+
+// While a call has no end on record, what it started may still be working in
+// the worktree, so no driver moves the branch: not the call's own as it exits,
+// nor the next. Here the call leaves a process crew can't end, and commits
+// pushed on top of the branch from elsewhere wait for it.
+func TestDriverMovesNoBranchUnderACallWithNoEnd(t *testing.T) {
+	f := newTestCrew(t, "git")
+	ends := endCallGroup
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
+	t.Cleanup(func() { endCallGroup = ends })
+	task := f.taskAt(t, worker.Observing{})
+	wt := gitRepo{t, task.Worktree()}
+	here := wt.git("rev-parse", "HEAD")
+	a := watched(t, agenttest.Exits())
+	a.during = func() { f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs") }
+
+	err := f.driveWith(task, a)
+	wantNoEndKept(t, f, task, err, "processes [42] still run")
+	if now := wt.git("rev-parse", "HEAD"); now != here {
+		t.Errorf("the branch here moved to %s under a call with no end, from %s", now, here)
+	}
+}
+
+// A push origin refuses holds up no move, and goes in drive.log; the next
+// driver pushes once origin takes pushes.
+func TestDriverPushesOnceOriginTakesPushes(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.ProposingSplit{})
+	wt := gitRepo{t, task.Worktree()}
+	before := f.originsBranch(t)
+	made := wt.commit("unpushed", "a.txt", "a")
+	cutOff(wt)
+	if err := f.driveWith(task, watched(t, agenttest.Returns(splitNaming(made)))); err != nil {
+		t.Fatal(err)
+	}
+	if moved := lastStep(t, task); moved != "size-question" {
+		t.Errorf("the task is at %s with origin out of reach, want the call's move to size-question made", moved)
+	}
+	if f.originsBranch(t) != before {
+		t.Fatalf("origin's branch moved, though it was out of reach")
+	}
+	if log := f.driveLog(t); !strings.Contains(log, "the branch isn't level with origin: ") || !strings.Contains(log, "gone") {
+		t.Errorf("drive.log holds\n%s\nwant why the branch isn't level with origin, in git's words", log)
+	}
+
+	f.reconnect(wt)
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Fatal(err)
+	}
+	if f.originsBranch(t) != made {
+		t.Errorf("origin's branch is at %s, want the commit it lacked, %s", f.originsBranch(t), made)
+	}
+}
+
+// lastStep is the step the task's newest stepped record puts it in.
+func lastStep(t *testing.T, task Task) string {
+	t.Helper()
+	at, ok := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
+	if !ok {
+		t.Fatal("the task is in no step")
+	}
+	return at.Stepped().Step
+}
+
+// Commits the branch here dropped come back from origin, which still has them:
+// origin's branch holds every commit the branch here has, so crew fast-forwards
+// rather than push over origin's.
+func TestDriverTakesBackCommitsTheBranchDropped(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.WithUser{})
+	wt := gitRepo{t, task.Worktree()}
+	dropped := wt.commit("pushed", "a.txt", "a")
+	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+	wt.git("reset", "-q", "--hard", "HEAD~")
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Fatal(err)
+	}
+	if here := wt.git("rev-parse", "HEAD"); here != dropped {
+		t.Errorf("the branch here is at %s, want the commit it dropped, %s", here, dropped)
+	}
+	if at := f.originsBranch(t); at != dropped {
+		t.Errorf("origin's branch is at %s, want the commit it had, %s", at, dropped)
+	}
+	if b, err := os.ReadFile(filepath.Join(wt.repo, "a.txt")); err != nil || string(b) != "a" {
+		t.Errorf("the worktree's a.txt holds %q, %v; want the dropped commit's", b, err)
+	}
+}
+
+// Commits pushed to origin's branch from elsewhere, on top of the branch here,
+// come here, and the worktree with them, whether or not a fetch here has seen
+// them already.
+func TestDriverTakesCommitsPushedOnTopOfItsBranch(t *testing.T) {
+	for name, fetched := range map[string]bool{"not yet fetched here": false, "fetched here": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.WithUser{})
+			wt := gitRepo{t, task.Worktree()}
+			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+			if fetched {
+				wt.git("fetch", "-q", "origin")
+			}
+			if err := f.driveWith(task, watched(t)); err != nil {
+				t.Fatal(err)
+			}
+			if here := wt.git("rev-parse", "HEAD"); here != f.originsBranch(t) {
+				t.Errorf("the branch here is at %s, want origin's, %s", here, f.originsBranch(t))
+			}
+			if b, err := os.ReadFile(filepath.Join(wt.repo, "theirs.txt")); err != nil || string(b) != "theirs" {
+				t.Errorf("the worktree's theirs.txt holds %q, %v; want the commit from elsewhere's", b, err)
+			}
+		})
+	}
+}
+
+// When origin's branch is at a commit the branch here never held, someone else
+// pushed it: crew pushes nothing over it, and says why in drive.log, and the
+// steps that don't need origin go on. Each case readies the branch here, after
+// it pushed a commit and another clone pushed one on top.
+func TestDriverNeverPushesPastSomeoneElsesCommits(t *testing.T) {
+	for name, ready := range map[string]func(wt gitRepo){
+		"not yet fetched here": func(wt gitRepo) {
+			wt.commit("ours", "ours.txt", "ours")
+		},
+		"fetched here": func(wt gitRepo) {
+			wt.commit("ours", "ours.txt", "ours")
+			wt.git("fetch", "-q", "origin")
+		},
+		"after a rebase here": func(wt gitRepo) {
+			wt.amend("ours.txt", "rebased")
+			wt.git("fetch", "-q", "origin")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.ProposingSplit{})
+			wt := gitRepo{t, task.Worktree()}
+			wt.commit("ours, pushed", "ours.txt", "ours")
+			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+			theirs := f.originsBranch(t)
+			ready(wt)
+			if err := f.driveWith(task, watched(t, agenttest.Returns(splitNaming(wt.git("rev-parse", "HEAD"))))); err != nil {
+				t.Fatal(err)
+			}
+			if f.originsBranch(t) != theirs {
+				t.Errorf("origin's branch moved from the commit pushed from elsewhere, %s, to %s", theirs, f.originsBranch(t))
+			}
+			if moved := lastStep(t, task); moved != "size-question" {
+				t.Errorf("the task is at %s, want the call's move to size-question made", moved)
+			}
+			if want := "a commit the branch here never held: someone else pushed it"; !strings.Contains(f.driveLog(t), want) {
+				t.Errorf("drive.log holds\n%s\nwant %q in it", f.driveLog(t), want)
+			}
+		})
+	}
+}
+
+// evidenceRepo makes the project's evidence repo, with a first commit, and
+// crew's clone of it. It returns the repo and the clone.
+func (f testCrew) evidenceRepo(t *testing.T) (string, gitRepo) {
+	t.Helper()
+	remote := filepath.Join(t.TempDir(), "evidence.git")
+	runIn(t, filepath.Dir(remote), "git", "init", "-q", "--bare", "-b", "main", remote)
+	p, err := f.ledgerProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := gitRepo{t, evidenceClone(p)}
+	runIn(t, f.work, "git", "clone", "-q", remote, clone.repo)
+	clone.commit("first")
+	clone.git("push", "-q", "origin", "HEAD:main")
+	return remote, clone
+}
+
+// crew's clone of the evidence repo reaches origin as the branch does: pushed
+// when it holds commits origin lacks, and once origin takes pushes, when it
+// doesn't at first. Its push holds up no move.
+func TestDriverPushesTheEvidenceClone(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.ProposingSplit{})
+	remote, clone := f.evidenceRepo(t)
+	published := clone.commit(testTask+": shot.png", "shot.png", "PNG")
+	cutOff(clone)
+	made := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+	if err := f.driveWith(task, watched(t, agenttest.Returns(splitNaming(made)))); err != nil {
+		t.Fatal(err)
+	}
+	if moved := lastStep(t, task); moved != "size-question" {
+		t.Errorf("the task is at %s with the evidence repo out of reach, want the call's move to size-question made", moved)
+	}
+	if at := gitOut(t, remote, "rev-parse", "main"); at == published {
+		t.Fatal("the evidence reached a repo that was out of reach")
+	}
+	if !strings.Contains(f.driveLog(t), "the evidence clone isn't on origin: ") {
+		t.Errorf("drive.log holds\n%s\nwant why the evidence clone isn't on origin", f.driveLog(t))
+	}
+
+	clone.git("remote", "set-url", "origin", remote)
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Fatal(err)
+	}
+	if at := gitOut(t, remote, "rev-parse", "main"); at != published {
+		t.Errorf("the evidence repo's main is at %s, want the clone's commit %s", at, published)
+	}
+}
+
+// crew evidence may change the clone while it holds the lock: here it moves
+// the evidence repo's default branch to trunk. The driver, waiting for the
+// lock meanwhile, pushes the clone's commit to trunk, not main.
+func TestDriverReadsTheEvidenceCloneUnderItsLock(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.ProposingSplit{})
+	remote, clone := f.evidenceRepo(t)
+	onMain := gitOut(t, remote, "rev-parse", "main")
+	clone.commit(testTask+": shot.png", "shot.png", "PNG")
+	lock, err := f.evidenceLock("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	f.fakes.change(func() {
+		f.fakes.onSleep = func(time.Duration) {
+			once.Do(func() {
+				runIn(t, remote, "git", "branch", "trunk", "main")
+				runIn(t, remote, "git", "symbolic-ref", "HEAD", "refs/heads/trunk")
+				clone.git("fetch", "-q", "origin")
+				clone.git("remote", "set-head", "origin", "trunk")
+				clone.git("checkout", "-q", "-B", "trunk", "origin/trunk")
+				clone.commit(testTask+": other.png", "other.png", "PNG")
+				lock.Close()
+			})
+		}
+	})
+	if err := (driver{Crew: f.Crew, task: task}).evidenceOnOrigin(); err != nil {
+		t.Fatal(err)
+	}
+	if at, want := gitOut(t, remote, "rev-parse", "trunk"), clone.git("rev-parse", "HEAD"); at != want {
+		t.Errorf("the evidence repo's trunk is at %s, want the clone's commit %s", at, want)
+	}
+	if at := gitOut(t, remote, "rev-parse", "main"); at != onMain {
+		t.Errorf("the evidence repo's main moved to %s, though the clone's default branch is trunk", at)
+	}
+}
+
+// prText is a return OpeningPR's call can make.
+const prText = `{"result":{"title":"Push on exit","objective":"o","risk":"r","revert":"v","notes":""}}`
+
+// openingPRDoes gives OpeningPR, whose reading is still to come, one whose work
+// with the result is work, and whose move is Opened, into Reviewing. Reviewing
+// has no reading yet, so a driver that makes the move then stops, with
+// cantRunReviewing.
+func openingPRDoes(t *testing.T, work func(driver) error) {
+	t.Helper()
+	read := readingOf
+	t.Cleanup(func() { readingOf = read })
+	readingOf = func(step worker.Step) reading {
+		s, ok := step.(worker.OpeningPR)
+		if !ok {
+			return read(step)
+		}
+		return func(b json.RawMessage) (returned, error) {
+			got, err := readAs(func(r worker.PRText) stepMove { return stepMove{"Opened", s.Opened(r)} })(b)
+			got.work = work
+			return got, err
+		}
+	}
+}
+
+// listsPRs is a step's work that needs GitHub: it asks gh for the branch's PR.
+func listsPRs(d driver) error {
+	_, err := d.gh("pr", "list", "--head", testBranch, "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
+	return err
+}
+
+const cantRunReviewing = "crew can't run " + testTask + "'s step reviewing yet"
+
+// A step's work that needs origin or GitHub, when git or gh fails, makes no
+// move: its call's end, with the result, is committed on its own, and what git
+// or gh said goes in drive.log. A wait is nobody's failure: however many
+// drivers find it, none refuses the return or makes another call. Once git and
+// gh answer, the next driver does the work and makes the move from that
+// result. Each case gives the
+// step's work, and readies what it needs to fail, returning how to put it
+// right.
+func TestStepWorkWaitsOnOrigin(t *testing.T) {
+	for name, c := range map[string]struct {
+		work  func(driver) error
+		ready func(t *testing.T, f testCrew, wt gitRepo) (putRight func())
+		says  string // in drive.log, what git or gh said
+	}{
+		"git can't reach origin": {
+			work: driver.branchOnOrigin,
+			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
+				cutOff(wt)
+				return func() { f.reconnect(wt) }
+			},
+			says: "gone",
+		},
+		"origin refuses the push": {
+			work: driver.branchOnOrigin,
+			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
+				hook := filepath.Join(f.origin, "hooks", "pre-receive")
+				if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are paused'\nexit 1\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				return func() { os.Remove(hook) }
+			},
+			says: "pushes are paused",
+		},
+		"gh can't reach GitHub": {
+			work: listsPRs,
+			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
+				f.fakes.gh.Down = true
+				return func() { f.fakes.gh.Down = false }
+			},
+			says: "error connecting to api.github.com",
+		},
+		"someone else pushed to the branch": {
+			work: driver.branchOnOrigin,
+			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
+				f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+				return func() {
+					wt.git("fetch", "-q", "origin")
+					wt.git("merge", "-q", "--no-edit", "origin/"+testBranch)
+				}
+			},
+			says: "a commit the branch here never held",
+		},
+		"the evidence repo out of reach": {
+			work: driver.evidenceOnOrigin,
+			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
+				remote, clone := f.evidenceRepo(t)
+				clone.commit(testTask+": shot.png", "shot.png", "PNG")
+				cutOff(clone)
+				return func() { clone.git("remote", "set-url", "origin", remote) }
+			},
+			says: "gone",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.OpeningPR{})
+			wt := gitRepo{t, task.Worktree()}
+			wt.commit("unpushed", "a.txt", "a")
+			from, _ := git(f.Home, "rev-parse", "HEAD")
+			openingPRDoes(t, c.work)
+			putRight := c.ready(t, f, wt)
+			a := watched(t, agenttest.Returns(prText))
+
+			for range 10 {
+				if err := f.driveWith(task, a); err != nil {
+					t.Fatalf("a driver whose step waits = %v, want no failure", err)
+				}
+			}
+			if commits := f.recordCommits(t, task, from); !slices.Equal(commits, []string{"called ", "call_ended "}) {
+				t.Errorf("the ledger commits added %q, want the call and its end, each on its own", commits)
+			}
+			records := recordsAfter(t, task, 1)
+			if end := records[len(records)-1].CallEnded(); end == nil || end.Outcome != callReturned || string(end.Result) != prText {
+				t.Errorf("the call's end is %+v, want it returned, with its result", records[len(records)-1])
+			}
+			if log := f.driveLog(t); !strings.Contains(log, "opening-pr waits on origin or GitHub: ") || !strings.Contains(log, c.says) {
+				t.Errorf("drive.log holds\n%s\nwant opening-pr's wait, with %q in it", log, c.says)
+			}
+
+			putRight()
+			if err := f.driveWith(task, a); err == nil || err.Error() != cantRunReviewing {
+				t.Errorf("the next driver = %v, want the move into reviewing made, then %q", err, cantRunReviewing)
+			}
+			if len(a.started) != 1 {
+				t.Errorf("eleven drivers started %d calls, want the one whose return waited", len(a.started))
+			}
+			if commits := f.recordCommits(t, task, from); !slices.Equal(commits, []string{"called ", "call_ended ", "stepped "}) {
+				t.Errorf("the ledger commits added %q, want the move made last, with no record but its own", commits)
+			}
+		})
+	}
+}

@@ -70,7 +70,7 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 	ended = d.check(ended, got)
 	switch ended.Outcome {
 	case callReturned:
-		return d.move(step, ended, got)
+		return d.take(step, ended, got)
 	case callRefused:
 		// A refused return is a return all the same: what its call left
 		// running runs on, as what a call that moves left does.
@@ -140,18 +140,57 @@ func howItEnded(ended CallEnded) string {
 	return "its call ended " + string(ended.Outcome)
 }
 
-// move records the end of step's call, its question if it asked one, and the
-// step the task enters, in one commit. It lists the question after that commit,
-// under the same ledger lock, so no answer can settle the question before its
-// item is written.
-func (d driver) move(step worker.Caller, ended CallEnded, got returned) error {
+// take does the work of step's call's return, which passed crew's checks, then
+// makes its move. When the work fails, a wait above all, it makes no move: it
+// keeps the call's end on record, on its own, for the next driver to retake.
+func (d driver) take(step worker.Caller, ended CallEnded, got returned) error {
+	if why := got.do(d); why != nil {
+		return d.keep(step, ended, why)
+	}
+	return d.move(step, ended, got, false)
+}
+
+// keep records the end of step's call, which returned but whose work failed
+// with why, and fails with why.
+func (d driver) keep(step worker.Caller, ended CallEnded, why error) error {
+	err := d.write(step.Name()+"'s call returned; its work waits", func(add func(Payload) Record) error {
+		add(&ended)
+		return nil
+	})
+	if err != nil {
+		return fail("%s goes no further: its call %s returned, but crew couldn't do its work (%v), nor record its end: %v", d.task.ID(), ended.Call, why, err)
+	}
+	return why
+}
+
+// retake does the work of step's call, and makes its move, from the return a
+// driver before this one kept (take), with no new call. When the work fails
+// again, it makes no move, and the end stays on record as it is.
+func (d driver) retake(step worker.Caller, ended CallEnded, read reading) error {
+	got, err := read(ended.Result)
+	if err != nil {
+		return fail("%s stays at %s: crew can't read the return of its call %s again: %v", d.task.ID(), step.Name(), ended.Call, err)
+	}
+	if why := got.do(d); why != nil {
+		return why
+	}
+	return d.move(step, ended, got, true)
+}
+
+// move records the end of step's call, unless it's on record already (kept),
+// its question if it asked one, and the step the task enters, in one commit.
+// It lists the question after that commit, under the same ledger lock, so no
+// answer can settle the question before its item is written.
+func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept bool) error {
 	defer d.unlock()
 	next := got.next
 	var asked Record
 	err := d.lock()
 	if err == nil {
 		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
-			add(&ended)
+			if !kept {
+				add(&ended)
+			}
 			if got.question != "" {
 				q := workersQuestion(d.task)
 				q.Text = got.question

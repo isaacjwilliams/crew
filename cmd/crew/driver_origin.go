@@ -1,0 +1,188 @@
+package main
+
+// What the driver does about origin (plans/worker-state-machine.md, "When
+// origin is out of reach"): it keeps the task's work on origin whenever it can,
+// and what it can't do there waits, as nobody's failure.
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// A wait is work that needs origin or GitHub, which crew couldn't do: what git
+// or gh said when it failed. It's nobody's failure: the task stays where it
+// is, and the next driver tries again.
+type wait struct{ said string }
+
+func (w wait) Error() string { return w.said }
+
+// waitOn is the wait for a git or gh command that failed, from its output.
+func waitOn(out []byte, err error) wait { return wait{whatGitSaid(string(out), err)} }
+
+// syncWithOrigin brings crew's clone of the evidence repo, and the task's
+// branch when it's the driver's to move, level with origin, as far as it can:
+// the driver does this before its first step and whenever it exits. Whatever
+// stops it, a wait or another error, holds up no step: it goes in drive.log,
+// and the next driver tries again.
+func (d driver) syncWithOrigin() {
+	if d.branchIsTheDrivers() {
+		d.noteWait("the branch isn't level with origin", d.branchOnOrigin())
+	}
+	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
+}
+
+// branchIsTheDrivers says whether the driver may move the task's branch, here
+// or on origin. A spike's stays off origin. An ended task's is no longer
+// crew's: GitHub deletes a merged PR's branch, and a push would bring it back.
+// And current refuses a task whose newest call has no end on record, since what
+// the call started may still be working in the worktree. Whatever current
+// refuses, the branch stays as it is, and the driver's first step reports why.
+func (d driver) branchIsTheDrivers() bool {
+	if d.task.Kind() == KindSpike {
+		return false
+	}
+	_, step, _, err := d.current()
+	_, ongoing := step.(worker.Ongoing)
+	return err == nil && ongoing
+}
+
+// branchOnOrigin brings the task's branch here and origin's to the same
+// commit, after a fetch:
+//   - when origin's holds every commit the branch here has (pushed from
+//     elsewhere, say), crew fast-forwards the branch here to it;
+//   - when origin's is at a commit the branch here never held, someone else
+//     pushed it: crew pushes nothing over it, and waits;
+//   - otherwise crew pushes, with a lease on origin's branch as the fetch
+//     found it, so a push made since is never lost.
+//
+// A git command that fails is a wait too.
+func (d driver) branchOnOrigin() error {
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	if out, err := gitCombined(wt, "fetch", "--quiet", "--prune", "origin"); err != nil {
+		return waitOn(out, err)
+	}
+	here, err := git(wt, "rev-parse", "--verify", "refs/heads/"+branch)
+	if err != nil {
+		return fmt.Errorf("crew can't find the branch %s here: %w", branch, err)
+	}
+	// Empty when origin has no such branch yet.
+	there, _ := git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
+	switch {
+	case there == here:
+		return nil
+	case there == "":
+		// Origin has no such branch: crew pushes it.
+	case gitOK(wt, "merge-base", "--is-ancestor", here, there):
+		return fastForward(wt, branch, there)
+	case !held(wt, branch, there):
+		return wait{fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there)}
+	}
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	var said bytes.Buffer
+	const branchHere = "" // what forcePush pushes when it's given no commit
+	if err := d.forcePush(p, d.task, wt, branch, branchHere, there, &said); err != nil {
+		return waitOn(said.Bytes(), err)
+	}
+	return nil
+}
+
+// fastForward moves the branch checked out in the worktree wt on to commit,
+// which holds every commit the branch has, and the worktree with it.
+func fastForward(wt, branch, commit string) error {
+	if err := onBranch(wt, branch); err != nil {
+		return fmt.Errorf("crew can't fast-forward %s to origin's: %w", branch, err)
+	}
+	if out, err := gitCombined(wt, "merge", "--ff-only", "--quiet", commit); err != nil {
+		return fmt.Errorf("crew couldn't fast-forward %s to origin's: %s", branch, whatGitSaid(string(out), err))
+	}
+	return nil
+}
+
+// held says whether the branch, in the worktree wt's repo, holds commit now or
+// held it once: whether commit is in the history of its tip, or of a commit its
+// reflog says it was at, as before a rebase.
+func held(wt, branch, commit string) bool {
+	tips := []string{"refs/heads/" + branch}
+	if was, err := git(wt, "log", "--walk-reflogs", "--format=%H", "refs/heads/"+branch); err == nil {
+		tips = append(tips, strings.Fields(was)...)
+	}
+	// The commits in commit's history and in no tip's: none when a tip holds it.
+	notHeld, err := git(wt, append([]string{"rev-list", "-n1", commit, "--not"}, tips...)...)
+	return err == nil && notHeld == ""
+}
+
+// evidenceOnOrigin pushes crew's clone of the evidence repo when it holds
+// commits origin's default branch lacks, as the clone last saw it: a push
+// moves the clone's view of origin too. A project with no clone has nothing
+// to push. It reads the clone under its lock, since crew evidence may replace
+// the clone, or change its default branch, while it holds the lock. A push
+// that's refused because origin moved waits too: bringing origin's commits
+// into the clone is crew evidence's to do.
+func (d driver) evidenceOnOrigin() error {
+	p, err := d.ledgerProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	clone := evidenceClone(p)
+	if !isDir(filepath.Join(clone, ".git")) {
+		return nil
+	}
+	lock, err := d.evidenceLock(p.Name)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	branch := defaultBranch(clone)
+	if lacks, _ := git(clone, "rev-list", "-n1", "refs/remotes/origin/"+branch+"..HEAD"); lacks == "" {
+		return nil
+	}
+	if out, err := gitCombined(clone, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch); err != nil {
+		return waitOn(out, err)
+	}
+	return nil
+}
+
+// gh runs gh in the project's clone, for a step's work that needs GitHub, and
+// returns what it printed. A gh that fails is a wait, with what gh said.
+func (d driver) gh(args ...string) (string, error) {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return "", err
+	}
+	var said bytes.Buffer
+	cmd := p.gh(args...)
+	cmd.Stderr = &said
+	out, err := p.tools.output(cmd, ghLimitOf(args))
+	if err != nil {
+		return "", waitOn(said.Bytes(), err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// noteWait writes what waits, and why, in the task's drive.log, and says where
+// it wrote it. why is nil when nothing waits. drive.log is for people: crew
+// decides nothing from it.
+func (d driver) noteWait(what string, why error) {
+	if why == nil {
+		return
+	}
+	log := d.path("runs", d.task.Project(), d.task.ID(), "drive.log")
+	f, err := openLog(log)
+	if err == nil {
+		_, err = fmt.Fprintf(f, "%s %s: %s\n", time.Now().Format(logTime), what, strings.TrimRight(why.Error(), "\n"))
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		d.warn("crew couldn't write to %s: %v", log, err)
+	}
+	d.printf("%s: %s; %s says why\n", d.task.ID(), what, log)
+}
