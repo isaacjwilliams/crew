@@ -1557,7 +1557,7 @@ A driver that dies mid-call closes the call's stdin with it, which ends the call
 
 When a call ends with no return crew can use while its driver lives, the driver ends the call's group before it records the end, whatever the call's process did. If it can't, the `called` record stays open, as in the third row.
 
-So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none. A stop or a pause that comes while the driver waits for a call counts too: it reads the records afresh at each look. On a paused project, a call that's done still makes its move. One that isn't is `cut_short`, even if it has returned once, and runs again after the pause.
+So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none. A stop or a pause that comes while the driver waits for a call counts too: it reads the records afresh at each look, and once it has ended the call. On a paused project, a call that's done still makes its move. One that isn't is `cut_short`, even if it has returned once, and runs again after the pause.
 
 Crew may have died after some of the step's work on GitHub, so the next driver may do it again. Every piece of it is safe to run twice:
 

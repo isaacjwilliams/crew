@@ -405,6 +405,14 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 	never := make(chan struct{})
 	t.Cleanup(func() { close(never) })
 	stop := func(t *testing.T, f testCrew, task Task) { f.enter(t, task, worker.Stop(observing)) }
+	stopAsItEnds := func(t *testing.T, f testCrew, task Task) {
+		endCallGroup = func(proc.Group, time.Duration) ([]int, error) {
+			if len(moves(t, task)) == 0 {
+				stop(t, f, task)
+			}
+			return nil, nil
+		}
+	}
 	stopSoon := func(t *testing.T, f testCrew, task Task) {
 		running := callGroupRunning
 		callGroupRunning = func(g proc.Group) ([]int, error) {
@@ -431,6 +439,8 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 		"its task stopped": {agenttest.Exits(), false, stop,
 			CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, []string{"dispatch"}},
 		"its task stopped after it returned": {agenttest.Returns(foundOne), false, stop,
+			CallEnded{Outcome: callStopped, Why: "the user stopped the task", Exited: true}, []string{"dispatch"}},
+		"its task stopped while crew ends what it left": {agenttest.Returns(foundOne), false, stopAsItEnds,
 			CallEnded{Outcome: callStopped, Why: "the user stopped the task", Exited: true}, []string{"dispatch"}},
 		"its task stopped while the driver waits for it": {agenttest.ReturnsThenAgain(foundOne, foundNone, never), true, stopSoon,
 			CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, []string{"dispatch"}},
