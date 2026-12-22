@@ -328,6 +328,36 @@ func TestDriverWaitsAtTheRetryLimitForAGoalsLead(t *testing.T) {
 	}
 }
 
+// A call that runs again leaves no error to say how the one before it ended, so
+// the driver prints that, with the agent's reason.
+func TestDriverSaysHowACallItRunsAgainEnded(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	f.inProcess = false // an operation in-process prints nothing
+	printed := filepath.Join(t.TempDir(), "stdout")
+	file, err := os.Create(printed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	t.Cleanup(func() { os.Stdout = stdout; file.Close() })
+	os.Stdout = file
+	f.driveTries(t, task, []try{tryRefused, tryCannotResume, tryFails, tryAsks})
+	says, err := os.ReadFile(printed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, how := range []string{
+		"crew refused its call's return: " + noResult,
+		"its call did nothing: " + agent.ErrCannotResume.Error(),
+		"its call failed: " + overloaded,
+	} {
+		if line := testTask + " stays at observing, since " + how + "\n"; !strings.Contains(string(says), line) {
+			t.Errorf("the driver printed\n%s\nwithout %q", says, line)
+		}
+	}
+}
+
 // Whatever the wording, a call is told each reason, question and answer, and the
 // limit's question names the step and holds the last reasons of each kind.
 func TestWhatCallsAndTheLimitsQuestionSay(t *testing.T) {
