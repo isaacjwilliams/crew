@@ -10,6 +10,7 @@ func TestQuestionRecordRefusals(t *testing.T) {
 		`"question":{"kind":"collaborator","asker":"bob","for":"user","text":"Q?"}`:            `a collaborator's question is asked by an @login, not "bob"`,
 		`"question":{"kind":"collaborator","asker":"@","for":"user","text":"Q?"}`:              `a collaborator's question is asked by an @login, not "@"`,
 		`"question":{"kind":"retry-limit","asker":"worker","for":"user","text":"Q?"}`:          `a retry-limit question is asked by crew, not "worker"`,
+		`"question":{"kind":"base","asker":"worker","for":"lead","text":"Q?"}`:                 `a base question is asked by crew, not "worker"`,
 		`"question":{"kind":"nudge","asker":"@bob","for":"lead","text":"Q?"}`:                  `a nudge question is asked by crew, not "@bob"`,
 		`"question":{"kind":"nudge","asker":"crew","for":"worker","text":"Q?"}`:                `a question is for one of [user lead goal-lead], not "worker"`,
 		`"question":{"kind":"nudge","asker":"crew","for":"lead","text":" "}`:                   "a question needs its text",
