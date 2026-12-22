@@ -794,10 +794,8 @@ func TestDriverStopsWhenACallIsLimited(t *testing.T) {
 				t.Fatalf("the call left %+v, want its start and its end", records[1:])
 			}
 			at, call := records[0], records[1]
-			output := f.path("runs", "p", testTask, call.ID+".jsonl")
 			want := c.want
 			want.Call = call.ID
-			want.Why = strings.ReplaceAll(want.Why, "OUTPUT", output)
 			events, _, _ := a.Read(a.started[0], 0)
 			for _, e := range events {
 				if ended, ok := e.(agent.TurnEnded); ok {
@@ -807,7 +805,7 @@ func TestDriverStopsWhenACallIsLimited(t *testing.T) {
 			if got := *records[2].CallEnded(); !reflect.DeepEqual(got, want) {
 				t.Errorf("the call ended %+v, want %+v", got, want)
 			}
-			says := testTask + " stays at observing, since " + strings.ReplaceAll(c.says, "OUTPUT", output)
+			says := testTask + " stays at observing, since " + c.says
 			if err == nil || err.Error() != says {
 				t.Errorf("the driver says %v, want %s", err, says)
 			}
