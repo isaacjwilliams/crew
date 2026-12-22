@@ -94,17 +94,12 @@ func cmdEvidence(c *Crew, args []string) error {
 		return fail("%s has no evidence repo: set EVIDENCE_REPO in its project.env", t.Project())
 	}
 
-	// One publish per project at a time: they share the clone.
-	lock, err := flock(c.path(".crew-evidence-"+t.Project()+".lock"), 2*time.Minute, time.Sleep)
-	if errors.Is(err, errLocked) {
-		return fail("another crew evidence for %s has been running for 2 minutes; try again", t.Project())
-	} else if err != nil {
+	lock, err := c.evidenceLock(t.Project())
+	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	// Beside the project's worktrees and outside every one, so no worker writes to it.
-	clone := filepath.Join(p.WorkRoot(), p.Name, "_evidence")
-	sha, err := publishEvidence(remote, clone, t.ID(), files, names)
+	sha, err := publishEvidence(remote, evidenceClone(p), t.ID(), files, names)
 	if err != nil {
 		return err
 	}
@@ -121,6 +116,22 @@ func cmdEvidence(c *Crew, args []string) error {
 		}
 	}
 	return nil
+}
+
+// evidenceClone is where crew keeps its clone of p's evidence repo: beside the
+// project's worktrees and outside every one, so no worker writes to it.
+func evidenceClone(p *Project) string { return filepath.Join(p.WorkRoot(), p.Name, "_evidence") }
+
+// evidenceLock takes the lock on project's evidence clone, waiting up to 2
+// minutes for it: one command uses the clone at a time. Close the file to let
+// it go. It waits through the tools, so a test can act while a command waits
+// for the lock.
+func (c *Crew) evidenceLock(project string) (*os.File, error) {
+	lock, err := flock(c.path(".crew-evidence-"+project+".lock"), 2*time.Minute, c.tools.sleep)
+	if errors.Is(err, errLocked) {
+		return nil, fail("another crew command has held %s's evidence clone for 2 minutes; try again", project)
+	}
+	return lock, err
 }
 
 // publishEvidence copies files into dir/ of the evidence repo's default branch,
