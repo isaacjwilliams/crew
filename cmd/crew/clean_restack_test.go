@@ -561,9 +561,9 @@ func TestACleanRestackThatWouldDropAMergesChangeStartsASession(t *testing.T) {
 	f.wantASessionTold(t, want, before)
 }
 
-// A clean restack that gives up its rebase, and can't check the branch out
-// again, says so and leaves the restack open, so the next crew restack puts
-// the worktree back on the branch.
+// A clean restack whose rebase or push fails, and that can't check the branch
+// out again, says so and leaves the restack open, for the next crew restack to
+// finish (TestATickFinishesARestackCrewWasStoppedIn).
 func TestACleanRestackThatCantCheckItsBranchOutAgainLeavesItOpen(t *testing.T) {
 	// Left behind by a hook, git's lock on the index stops the switch back.
 	const lockIndex = `: >"$(git rev-parse --git-dir)/index.lock"`
@@ -577,13 +577,15 @@ func TestACleanRestackThatCantCheckItsBranchOutAgainLeavesItOpen(t *testing.T) {
 			"crew's rebase of " + testBranch + " stopped, and crew couldn't check the branch out again: read git status in <worktree>"},
 		{"the rebase dropped a merge's change", func(t *testing.T, f testCrew) { f.changeInAMerge(t) }, "post-rewrite", lockIndex,
 			"crew's rebase of " + testBranch + " changed its work, and crew couldn't check the branch out again: read git status in <worktree>"},
+		{"git refused the push", func(*testing.T, testCrew) {}, "pre-push", lockIndex + "; exit 1",
+			"couldn't push " + testTask + "'s restack (git push refused to move origin's " + testBranch + "; see above for why), nor check " + testBranch + " out again: run git switch " + testBranch + " in <worktree>"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			f.workers("done", false)
 			c.setUp(t, f)
 			parentMoves[0].move(t, f)
-			wt, before := gitRepo{t, f.worktree()}, f.branchState(t)
+			wt := gitRepo{t, f.worktree()}
 			gitHook(t, f.repo, c.hook, c.script)
 
 			err := f.restack()
@@ -595,19 +597,6 @@ func TestACleanRestackThatCantCheckItsBranchOutAgainLeavesItOpen(t *testing.T) {
 			}
 			if !task.restacking() {
 				t.Error("the restack isn't open, so no crew restack would put the worktree back")
-			}
-
-			if err := os.Remove(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index.lock")); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.restackTick(); err != nil {
-				t.Fatalf("restack --tick: %v", err)
-			}
-			if head := wt.git("symbolic-ref", "--short", "HEAD"); head != testBranch || f.branchState(t) != before {
-				t.Errorf("the worktree is on %s, with the branch and worktree at\n%s\nwant %s, and\n%s", head, f.branchState(t), testBranch, before)
-			}
-			if task.restacking() {
-				t.Error("the restack is still open")
 			}
 		})
 	}
