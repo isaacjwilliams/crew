@@ -781,10 +781,10 @@ func (c *Crew) noteBases(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR,
 // set, and it's settled before the retarget, which may be due beside a rebase or
 // astray.
 type offBase struct {
-	abandoned string // the parent's ID, when it was abandoned: the branch has nowhere to move
+	abandoned string // the task it's stacked on (abandonedParent), when that was abandoned: the branch has nowhere to move
 	rebase    rebase // what moves the branch, when that's what is due
 	retarget  string // why the PR has to move (retargetReason)
-	astray    bool   // the task isn't stacked, and its branch doesn't start on its base (onBase)
+	astray    bool   // no rebase is due, but the branch doesn't start on its base (startsOnBase): it holds commits the base lacks
 }
 
 // offBase says how t's branch or PR is off t's base, from the ledger, and from
@@ -794,16 +794,19 @@ type offBase struct {
 func (c *Crew) offBase(p *Project, t Task) (offBase, error) {
 	idx, repo := c.branches(p.Name), p.Repo()
 	parent, stacked := idx.parentOf(t)
-	if stacked && parent.Status() == Abandoned {
-		return offBase{abandoned: parent.ID()}, nil
+	if gone, ok := idx.abandonedParent(t); ok {
+		return offBase{abandoned: gone.ID()}, nil
 	}
 	off := offBase{retarget: idx.retargetReason(t, repo)}
 	if !stacked {
-		off.astray = !idx.onBase(t, repo)
+		off.astray = !startsOnBase(t, repo)
 		return off, nil
 	}
 	var err error
 	off.rebase, err = idx.rebaseFor(t, parent, repo)
+	// Moved off an abandoned parent onto that parent's own, the branch holds its
+	// new parent's latest commit already, beside the abandoned one's.
+	off.astray = err == nil && off.rebase.reason == "" && idx.restackTarget(t, repo) != "" && !startsOnBase(t, repo)
 	return off, err
 }
 

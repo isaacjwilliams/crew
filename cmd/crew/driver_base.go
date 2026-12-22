@@ -86,8 +86,8 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 		return false, errors.Join(undone, fmt.Errorf("%s, and crew couldn't fetch the merge to rebase onto it", r.reason)), nil
 	case off.astray, r.reason != "" && baseSet:
 		// The branch has to leave the commits it was built on, an abandoned
-		// parent's say, and its own work may need them: that takes judgment. A base
-		// the lead has just set to another task's branch leaves it stacked, not astray.
+		// parent's say, and its own work may need them: that takes judgment. On
+		// another task's branch, one the lead has just set, a rebase can be due too.
 		if idx.restackTarget(t, p.Repo()) == "" {
 			return false, undone, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", base, t.ID())
 		}

@@ -528,6 +528,11 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 			f.pushFromElsewhere(t, other, "other.go", "package a // another task's\n")
 			reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+other)
 		}, false},
+		"for the task the parent was itself on": {other, func(t *testing.T, f testCrew) {
+			gitRepo{t, f.origin}.git("branch", other, parentBranch+"~1")
+			reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+other)
+			f.set(t, f.parent(), "base", other)
+		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachWay(t, func(t *testing.T, withPR, answering bool) {

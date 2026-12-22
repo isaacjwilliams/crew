@@ -702,3 +702,38 @@ func TestHandOverRefusesAPRWithNoBodyRecordedUnderRepoConventions(t *testing.T) 
 		t.Error("hand-over with no PR body recorded set pr-open")
 	}
 }
+
+// offBase tells a rebase crew can plan from a branch that holds commits its base
+// lacks (astray), and from one with nowhere to go. The PR's own move is told
+// beside astray.
+func TestOffBase(t *testing.T) {
+	r := newParentAndChild(t)
+	r.git("update-ref", "refs/heads/agent/child", r.child)
+	r.git("update-ref", "refs/remotes/origin/agent/grand", r.git("rev-parse", r.parent+"~1"))
+	for _, c := range []struct {
+		name                  string
+		base, baseSHA, prBase string
+		parent, grand         Status
+		want                  offBase
+	}{
+		{"unstacked, on its base", "main", r.start, "main", Merged, Merged, offBase{}},
+		{"unstacked, off its base", "main", r.parent, "main", Abandoned, PROpen, offBase{astray: true}},
+		{"unstacked, off its base with its PR elsewhere", "main", r.parent, "agent/parent", Abandoned, PROpen, offBase{astray: true, retarget: "PR targets agent/parent, not main"}},
+		{"on its parent", "agent/parent", r.parent, "agent/parent", PROpen, PROpen, offBase{}},
+		{"moved off an abandoned parent onto that one's own", "agent/grand", r.parent, "agent/grand", Abandoned, PROpen, offBase{astray: true}},
+		{"on an abandoned parent", "agent/parent", r.parent, "agent/parent", Abandoned, PROpen, offBase{abandoned: "002-parent"}},
+		{"on a parent that merged into an abandoned one", "agent/parent", r.parent, "agent/parent", Merged, Abandoned, offBase{abandoned: "001-grand"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stackTask(t, dir, "001-grand", "status: "+string(c.grand), "base: main", "branch: agent/grand")
+			stackTask(t, dir, "002-parent", "status: "+string(c.parent), "base: agent/grand", "branch: agent/parent")
+			child := stackTask(t, dir, "003-child", "status: pr-open", "base: "+c.base, "branch: agent/child", "base_sha: "+c.baseSHA,
+				"pr: https://github.com/o/r/pull/3", "pr_state: open", "pr_base: "+c.prBase)
+			got, err := (&Crew{Home: dir}).offBase(&Project{Name: "p", Settings: Settings{"REPO": r.repo}}, child)
+			if err != nil || got != c.want {
+				t.Errorf("offBase = %+v, %v; want %+v", got, err, c.want)
+			}
+		})
+	}
+}

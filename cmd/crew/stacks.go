@@ -322,6 +322,12 @@ func (idx Branches) onBase(t Task, repo string) bool {
 	if _, stacked := idx.parentOf(t); stacked {
 		return idx.restackReason(t, repo) == ""
 	}
+	return startsOnBase(t, repo)
+}
+
+// startsOnBase: base_sha, where the task's own commits start, is on
+// origin/<base>, as last fetched.
+func startsOnBase(t Task, repo string) bool {
 	bs := t.Get("base_sha")
 	return bs != "" && gitOK(repo, "merge-base", "--is-ancestor", bs, "refs/remotes/origin/"+t.Base())
 }
