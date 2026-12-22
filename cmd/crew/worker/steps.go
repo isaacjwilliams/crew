@@ -12,7 +12,7 @@ import "github.com/isaacjwilliams/crew/cmd/crew/agent"
 
 // A Step is where a task is. A step named for an action (Exhaling, Answering)
 // is crew or an agent at work; any other name (WithUser, SizeQuestion,
-// Blocked) is the task waiting on someone, or done.
+// BaseQuestion, Blocked) is the task waiting on someone, or done.
 type Step interface {
 	Name() string // as a stepped record stores it
 }
@@ -157,6 +157,15 @@ type (
 		Question string // the question record's ID
 		Then     Caller
 	}
+	// BaseQuestion waits on an answer to a question about the task's base, from
+	// the step whose base check asked it, then goes back to that step. It isn't
+	// a Blocked, since a step that checks its base may make no call: HandingOver
+	// makes none.
+	BaseQuestion struct {
+		ongoing
+		Question string // the question record's ID
+		Then     BaseChecked
+	}
 	// SplitChosen waits on the lead to open the pieces and abandon this task.
 	SplitChosen struct{ ongoing }
 	// Stopped holds a task the user stopped, until they release it. Nothing
@@ -196,6 +205,7 @@ func (JudgingResolution) Name() string  { return "judging-resolution" }
 func (Retargeting) Name() string        { return "retargeting" }
 func (Resolving) Name() string          { return "resolving" }
 func (Blocked) Name() string            { return "blocked" }
+func (BaseQuestion) Name() string       { return "base-question" }
 func (SplitChosen) Name() string        { return "split-chosen" }
 func (Stopped) Name() string            { return "stopped" }
 func (Trying) Name() string             { return "trying" }
@@ -264,6 +274,7 @@ func (HandingOver) baseChecked()       {}
 
 func (SizeQuestion) resting() {}
 func (Blocked) resting()      {}
+func (BaseQuestion) resting() {}
 func (SplitChosen) resting()  {}
 func (Stopped) resting()      {}
 func (WithUser) resting()     {}

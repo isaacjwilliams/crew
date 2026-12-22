@@ -11,8 +11,8 @@ import (
 
 // Data is what a stepped record stores of a step besides its name: its own
 // fields as JSON, or nothing for a step that has none. A step a task goes back
-// to (the Then of Resolving, JudgingResolution, Blocked and Stopped) is stored inside it, by its
-// name and its own Data.
+// to (the Then of Resolving, JudgingResolution, Blocked, BaseQuestion and
+// Stopped) is stored inside it, by its name and its own Data.
 func Data(s Step) (json.RawMessage, error) {
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -37,7 +37,7 @@ var everyStep = []Step{
 	GatheringEvidence{}, FixingEvidence{}, OpeningPR{},
 	Reviewing{}, AddressingReview{}, HandingOver{}, WithUser{}, MergingBase{},
 	FixingCI{}, Answering{}, Restacking{}, ResolvingRestack{}, JudgingResolution{}, Retargeting{},
-	Resolving{}, Blocked{}, SplitChosen{}, Stopped{}, Trying{}, Delivered{}, Abandoned{},
+	Resolving{}, Blocked{}, BaseQuestion{}, SplitChosen{}, Stopped{}, Trying{}, Delivered{}, Abandoned{},
 }
 
 // Load reads a step back from its name and its Data. It refuses a name it
@@ -85,7 +85,8 @@ func store(s Step) (stored, error) {
 }
 
 // loadThen loads a stored step, which must be an S: a Caller for a step that
-// resumes a call, a BaseChecked for one that resolves a conflict.
+// resumes a call, a BaseChecked for one that settles a conflict or a question
+// about the task's base.
 func loadThen[S Step](st stored) (S, error) {
 	var then S
 	s, err := Load(st.Step, st.Data)
@@ -142,26 +143,40 @@ func (s *Stopped) UnmarshalJSON(b []byte) (err error) {
 	return err
 }
 
-// Blocked stores its question beside the step it goes back to.
-type blockedJSON struct {
+// withQuestion is how a step that waits on a question stores it, beside the
+// step it goes back to.
+type withQuestion struct {
 	Question string `json:"question"`
 	Then     stored `json:"then"`
 }
 
-func (b Blocked) MarshalJSON() ([]byte, error) {
-	then, err := store(b.Then)
+func marshalQuestion(question string, then Step) ([]byte, error) {
+	st, err := store(then)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(blockedJSON{b.Question, then})
+	return json.Marshal(withQuestion{question, st})
 }
 
-func (b *Blocked) UnmarshalJSON(data []byte) (err error) {
-	var v blockedJSON
-	if err := decode(data, &v); err != nil {
-		return err
+func unmarshalQuestion[S Step](b []byte) (question string, then S, err error) {
+	var v withQuestion
+	if err := decode(b, &v); err != nil {
+		return "", then, err
 	}
-	b.Question = v.Question
-	b.Then, err = loadThen[Caller](v.Then)
+	then, err = loadThen[S](v.Then)
+	return v.Question, then, err
+}
+
+func (b Blocked) MarshalJSON() ([]byte, error) { return marshalQuestion(b.Question, b.Then) }
+
+func (b *Blocked) UnmarshalJSON(data []byte) (err error) {
+	b.Question, b.Then, err = unmarshalQuestion[Caller](data)
+	return err
+}
+
+func (q BaseQuestion) MarshalJSON() ([]byte, error) { return marshalQuestion(q.Question, q.Then) }
+
+func (q *BaseQuestion) UnmarshalJSON(data []byte) (err error) {
+	q.Question, q.Then, err = unmarshalQuestion[BaseChecked](data)
 	return err
 }

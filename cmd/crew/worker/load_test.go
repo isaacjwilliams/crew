@@ -41,6 +41,8 @@ var steps = []struct {
 	{Resolving{Then: Reviewing{Review: 2}}, "resolving", `{"then":{"step":"reviewing","data":{"review":2}}}`},
 	{Blocked{Question: "q1", Then: Resolving{Then: GatheringEvidence{}}}, "blocked",
 		`{"question":"q1","then":{"step":"resolving","data":{"then":{"step":"gathering-evidence"}}}}`},
+	{BaseQuestion{Question: "q1", Then: Reviewing{Review: 2}}, "base-question",
+		`{"question":"q1","then":{"step":"reviewing","data":{"review":2}}}`},
 	{SplitChosen{}, "split-chosen", ``},
 	{Stopped{Then: AddressingReview{Review: 2}}, "stopped", `{"then":{"step":"addressing-review","data":{"review":2}}}`},
 	{Trying{}, "trying", ``},
