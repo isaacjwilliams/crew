@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -122,29 +123,27 @@ func answerTo(records []Record, id string) (question, answer string, ok bool) {
 // Every answer it tells is to a question from a step that has had a call. One
 // asked before a step's first call would need the step's prompt sent with its
 // answer.
-func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
-	left, err := answersTold(records)
-	if err != nil {
-		return "", err
-	}
+func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) string {
+	left := answersTold(records)
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
 	if tried.cutShort {
 		left = append(left, cutShortTold)
 	}
-	if len(left) > 0 && lastReturned(records, session) {
-		return left[len(left)-1], nil
+	if len(left) > 0 && lastReturned(records, session, step.Name()) {
+		return left[len(left)-1]
 	}
-	return strings.Join(append([]string{d.prompt(step)}, left...), "\n\n"), nil
+	return strings.Join(append([]string{d.prompt(step)}, left...), "\n\n")
 }
 
-// lastReturned says whether the session's last call returned, refused or not. A
-// fresh session has none, and a call that ended otherwise may not have taken its
-// prompt in.
-func lastReturned(records []Record, session string) bool {
+// lastReturned says whether the session's last call was the step's and returned,
+// refused or not. A fresh session has none, and a call that ended otherwise may
+// not have taken its prompt in. The last call was another step's when a stepped
+// record took the task on from a step crew couldn't load.
+func lastReturned(records []Record, session, step string) bool {
 	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
-	if !ok {
+	if !ok || !slices.ContainsFunc(records, func(r Record) bool { return r.ID == last.Called().Step && r.Stepped().Step == step }) {
 		return false
 	}
 	ended, ok := endOf(records, last.ID)
@@ -166,35 +165,74 @@ func answerTold(question, answer string) string {
 }
 
 // answersTold are the questions asked from the step the task is in, each with
-// its answer, oldest first. Each answer entered the step again, from the Blocked
-// entry before it. A question about the task's base is passed over: what
-// its answer means for the step is in the base the lead set, not in its text. A
-// new way back into a step, through Resolving or Stopped say, has to be passed
-// over here too, or the answers before it are lost.
-func answersTold(records []Record) ([]string, error) {
+// its answer, oldest first. It walks back over the stepped records since the
+// task came to the step, and an answer still counts when crew can't load the
+// step it was given in. A question about the task's base is
+// passed over: what its answer means for the step is in the base the lead set,
+// not in its text. A new way back into a step, through Resolving or Stopped say,
+// has to be passed over here too, or the answers before it are lost.
+func answersTold(records []Record) []string {
 	var entries []Record
 	for _, r := range records {
 		if r.Stepped() != nil {
 			entries = append(entries, r)
 		}
 	}
-	var told []string
-	// Before an answered entry come the one that waited, then the one that asked.
-	for i := len(entries) - 1; i > 0 && entries[i].Stepped().Move == moveAnswered; i -= 2 {
-		step, err := entries[i-1].Stepped().Load()
-		if err != nil {
-			return nil, err
+	// A merge of two clones' records may put a later one first.
+	slices.SortStableFunc(entries, func(a, b Record) int { return a.At.Compare(b.At) })
+	var told, asked []string
+	for i := len(entries) - 1; i >= 0; i-- {
+		q, waits := questionOf(records, entries[i])
+		// A step that waits may be on record twice for one question, when crew
+		// couldn't load the first.
+		if waits && !slices.Contains(asked, q.ID) {
+			asked = append(asked, q.ID)
+			question, answer, ok := answerTo(records, q.ID)
+			if ok && q.Question().Kind != QuestionBase {
+				told = append(told, answerTold(question, answer))
+			}
 		}
-		switch waited := step.(type) {
-		case worker.Blocked:
-			question, answer, _ := answerTo(records, waited.Question) // the move answered it
-			told = append(told, answerTold(question, answer))
-		case worker.BaseQuestion:
-			// Nothing to tell. The answers before it still count.
-		default:
-			return nil, fmt.Errorf("its record %s was answered out of %s, which asked nothing", entries[i].ID, step.Name())
+		if i == 0 {
+			break
+		}
+		before := entries[i-1]
+		_, answered := questionOf(records, before)
+		answered = answered && entries[i].Stepped().Move == moveAnswered
+		// Before a step that waits comes the one that asked, and before one
+		// entered by an answer, the one that waited. Next to a step crew can't
+		// load, either may be missing.
+		if !waits && !answered && !leftUntold(records, before, entries[i]) {
+			break
 		}
 	}
 	slices.Reverse(told)
-	return told, nil
+	return told
+}
+
+// questionOf is the question the step entered at the record at waits on, if it
+// waits on one. It's the one whose ID the step's data holds, whatever the field,
+// so crew needn't load the step.
+func questionOf(records []Record, at Record) (Record, bool) {
+	i := slices.IndexFunc(records, func(r Record) bool {
+		return r.Question() != nil && strings.Contains(string(at.Stepped().Data), strconv.Quote(r.ID))
+	})
+	if i < 0 {
+		return Record{}, false
+	}
+	return records[i], true
+}
+
+// leftUntold says whether the first of two stepped records, one after the other,
+// was left before a call of its own returned, and crew can't load the step of
+// one of them. An answer left for the first may then have reached no call.
+func leftUntold(records []Record, first, second Record) bool {
+	_, err := first.Stepped().Load()
+	if err == nil {
+		_, err = second.Stepped().Load()
+	}
+	calls := callsOn(records, func(c *Called) bool { return c.Step == first.ID })
+	return err != nil && !slices.ContainsFunc(records, func(r Record) bool {
+		e := r.CallEnded()
+		return e != nil && calls[e.Call] && e.Outcome == callReturned
+	})
 }

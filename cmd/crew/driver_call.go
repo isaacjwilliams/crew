@@ -34,15 +34,12 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(p.records, *called)
-	prompt, err := d.callPrompt(p.records, step, called.Session, tried)
-	if err != nil {
-		return fail("%s stays at %s: %v", d.task.ID(), step.Name(), err)
-	}
+	prompt := d.callPrompt(p.records, step, called.Session, tried)
 	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
 		return err
 	}
 	var call Record
-	err = d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+	err := d.write("call for "+step.Name(), func(add func(Payload) Record) error {
 		call = add(called)
 		return nil
 	})
