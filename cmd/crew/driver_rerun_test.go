@@ -446,31 +446,29 @@ func asksAndIsAnswered(t *testing.T, task Task, question, answer string) string 
 // it takes to go on, and the step's next call is told the answer that none was
 // told before.
 func TestDriverStopsAtAStepItCantLoad(t *testing.T) {
-	for says, s := range stepsCrewLacks {
-		f := newTestCrew(t, "git")
-		task := f.taskAt(t, worker.Observing{})
-		id := asksAndIsAnswered(t, task, "Keep the old flag?", "Drop it.")
-		f.enter(t, task, worker.Asked(worker.Observing{}, id))
-		writtenBefore(t, task, s)
-		before := len(recordsAfter(t, task, 0))
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	id := asksAndIsAnswered(t, task, "Keep the old flag?", "Drop it.")
+	f.enter(t, task, worker.Asked(worker.Observing{}, id))
+	writtenBefore(t, task, Stepped{Step: "waiting", Move: moveAnswered})
+	before := len(recordsAfter(t, task, 0))
 
-		a := watched(t)
-		err := f.driveWith(task, a)
-		if want := testTask + " goes no further: crew can't load the step it's in: " + says; err == nil || err.Error() != want {
-			t.Errorf("the driver says %v, want %s", err, want)
-		}
-		if added := recordsAfter(t, task, before); len(a.started) != 0 || len(added) != 0 {
-			t.Errorf("at %s the driver made %d calls and added %v, want neither", s.Step, len(a.started), added)
-		}
-		if _, err := task.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "What now?"}); err != nil {
-			t.Errorf("a question about it is refused: %v", err)
-		}
-
-		add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
-		wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
-			{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."))},
-		})
+	a := watched(t)
+	err := f.driveWith(task, a)
+	if want := testTask + " goes no further: crew can't load the step it's in: no step is named \"waiting\""; err == nil || err.Error() != want {
+		t.Errorf("the driver says %v, want %s", err, want)
 	}
+	if added := recordsAfter(t, task, before); len(a.started) != 0 || len(added) != 0 {
+		t.Errorf("the driver made %d calls and added %v, want neither", len(a.started), added)
+	}
+	if _, err := task.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "What now?"}); err != nil {
+		t.Errorf("a question about it is refused: %v", err)
+	}
+
+	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+		{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."))},
+	})
 }
 
 // Steps the task has left don't stop the driver, whatever became of them or

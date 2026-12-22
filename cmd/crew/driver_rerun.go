@@ -196,8 +196,8 @@ func answersTold(records []Record) []string {
 			break
 		}
 		before := entries[i-1]
-		_, answered := questionOf(records, before)
-		answered = answered && entries[i].Stepped().Move == moveAnswered
+		_, waited := questionOf(records, before)
+		answered := waited && entries[i].Stepped().Move == moveAnswered
 		// Before a step that waits comes the one that asked, and before one
 		// entered by an answer, the one that waited. Next to a step crew can't
 		// load, either may be missing.
@@ -226,12 +226,13 @@ func questionOf(records []Record, at Record) (Record, bool) {
 // was left before a call of its own returned, and crew can't load the step of
 // one of them. An answer left for the first may then have reached no call.
 func leftUntold(records []Record, first, second Record) bool {
-	_, err := first.Stepped().Load()
-	if err == nil {
-		_, err = second.Stepped().Load()
+	_, err1 := first.Stepped().Load()
+	_, err2 := second.Stepped().Load()
+	if err1 == nil && err2 == nil {
+		return false
 	}
 	calls := callsOn(records, func(c *Called) bool { return c.Step == first.ID })
-	return err != nil && !slices.ContainsFunc(records, func(r Record) bool {
+	return !slices.ContainsFunc(records, func(r Record) bool {
 		e := r.CallEnded()
 		return e != nil && calls[e.Call] && e.Outcome == callReturned
 	})

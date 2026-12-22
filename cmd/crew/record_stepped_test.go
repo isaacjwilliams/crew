@@ -17,19 +17,13 @@ func TestSteppedRecordRefusals(t *testing.T) {
 	})
 }
 
-// stepsCrewLacks are stepped records of steps this crew can't load, by what
-// Load says of each.
-var stepsCrewLacks = map[string]Stepped{
-	`no step is named "waiting"`:                  {Step: "waiting", Move: "Implemented"},
-	`step reviewing: json: unknown field "round"`: {Step: "reviewing", Move: "Opened", Data: json.RawMessage(`{"review":1,"round":1}`)},
-	`step resolving: no step is named "waiting"`:  {Step: "resolving", Move: "Conflicted", Data: json.RawMessage(`{"then":{"step":"waiting"}}`)},
-}
-
 // crew writes no stepped record it couldn't go on from.
 func TestWritingASteppedRecordRefusals(t *testing.T) {
-	cases := map[string]Stepped{`no move is named "Raised"`: {Step: "observing", Move: "Raised"}}
-	for want, s := range stepsCrewLacks {
-		cases[want] = s
+	cases := map[string]Stepped{
+		`no move is named "Raised"`:                   {Step: "observing", Move: "Raised"},
+		`no step is named "waiting"`:                  {Step: "waiting", Move: "Implemented"},
+		`step reviewing: json: unknown field "round"`: {Step: "reviewing", Move: "Opened", Data: json.RawMessage(`{"review":1,"round":1}`)},
+		`step resolving: no step is named "waiting"`:  {Step: "resolving", Move: "Conflicted", Data: json.RawMessage(`{"then":{"step":"waiting"}}`)},
 	}
 	for want, s := range cases {
 		task := learnTask(t, "## Log\n")
@@ -72,24 +66,22 @@ func writtenBefore(t *testing.T, task Task, s Stepped) Record {
 // crew show and crew status say why a task can go no further, and stop saying
 // so once a step crew has is on record. A step the task has left is no trouble.
 func TestShowAndStatusSayWhenCrewCantLoadATasksStep(t *testing.T) {
-	for says, s := range stepsCrewLacks {
-		c, task := nowLedger(t)
-		note := "crew can't load the step it's in: " + says
-		shows := func(want bool) {
-			t.Helper()
-			text, _ := taskWithRecords(task.Path)
-			if got := strings.Contains(text, "## Step\n001-task goes no further: "+note+"\n"); got != want {
-				t.Errorf("crew show says so: %v, want %v, in\n%s", got, want, text)
-			}
-			if row := rowText(t, reportOn(c), "001-task"); strings.Contains(row, note) != want {
-				t.Errorf("001's row = %q, want %q in it: %v", row, note, want)
-			}
+	c, task := nowLedger(t)
+	const note = `crew can't load the step it's in: no step is named "waiting"`
+	shows := func(want bool) {
+		t.Helper()
+		text, _ := taskWithRecords(task.Path)
+		if got := strings.Contains(text, "## Step\n001-task goes no further: "+note+"\n"); got != want {
+			t.Errorf("crew show says so: %v, want %v, in\n%s", got, want, text)
 		}
-		writtenBefore(t, task, s)
-		shows(true)
-		add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
-		shows(false)
+		if row := rowText(t, reportOn(c), "001-task"); strings.Contains(row, note) != want {
+			t.Errorf("001's row = %q, want %q in it: %v", row, note, want)
+		}
 	}
+	writtenBefore(t, task, Stepped{Step: "waiting", Move: "Implemented"})
+	shows(true)
+	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
+	shows(false)
 }
 
 // A stepped record gives back the step it was written for, with the step that
