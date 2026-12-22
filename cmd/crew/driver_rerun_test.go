@@ -32,7 +32,7 @@ func refusedFor(why string) string {
 }
 
 func answeredWith(question, answer string) string {
-	return "\n\nThis step asked a question:\n" + question + "\n\nThe answer:\n" + answer
+	return "\n\nA question was asked at this step:\n" + question + "\n\nThe answer:\n" + answer
 }
 
 // A try is what the agent does with one call.
@@ -281,6 +281,8 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 			{"c", callRefused, told(sideStep, answeredWith(mixedAsks, answer), refusedFor(noResult))},
 			{"c", callReturned, told(sideStep, answeredWith(mixedAsks, answer), refusedFor(noResult))},
 		}},
+		// A call that can't start still leaves its session on record. The agent
+		// never had that session, so the next call can't resume it.
 		"calls that couldn't start": {workerStep, []try{tryNotStarted, tryNotStarted, tryNotStarted, tryCannotResume, tryAsks}, unstartedAsks, []made{
 			{"a", callFailed, ""},
 			{"a", callFailed, ""},

@@ -18,9 +18,10 @@ import (
 //
 // A step that has had its tries gets no call: crew asks what to do instead.
 //
-// A call that makes no move has its end on record only once nothing it started
+// A call that didn't return has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
-// leaves running, a refused return's included, is left alone.
+// leaves running, a dev server say, is left for the next call, even when crew
+// refused the return.
 func (d driver) call(at Record, step worker.Caller, read reading) error {
 	asks := step.Call()
 	records, err := d.task.Records()
@@ -83,7 +84,7 @@ func (d driver) call(at Record, step worker.Caller, read reading) error {
 		return d.take(step, ended, got)
 	case callRefused:
 		// A refused return is a return all the same: what its call left
-		// running runs on, as what a call that moves left does.
+		// running runs on beside the step's next call, which may still use it.
 	default:
 		left, err := endCallGroup(spec.Group, stopGrace)
 		if err == nil && len(left) > 0 {
@@ -119,8 +120,8 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 }
 
 // stay records the end of step's call, which makes no move. When the call was
-// refused, failed or couldn't resume its session, the step's next call can
-// follow at once; otherwise stay fails with how the call ended.
+// refused, failed or couldn't resume its session, stay returns nil, so drive's
+// loop makes the step's next call; otherwise it fails with how the call ended.
 func (d driver) stay(step worker.Caller, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
@@ -216,8 +217,8 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 }
 
 // leave records how the task leaves step, in one commit: the end of the step's
-// call, if there's one to record, and next's move, or, when there's a question,
-// the question and the move to waiting on it. It lists the question after that
+// call, if there's one to record, and next's move. A question replaces next: it's
+// recorded with the move to waiting on it. leave lists the question after that
 // commit, under the same ledger lock, so no answer can settle the question
 // before its item is written.
 func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, next stepMove) error {

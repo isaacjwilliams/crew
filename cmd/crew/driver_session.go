@@ -19,7 +19,13 @@ import (
 // The worker session's own last call is the one judged, not the task's newest:
 // that may be a side call, which says nothing of the worker's session.
 func (d driver) sessionFor(records []Record, next Called) (session string, fresh bool) {
-	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && (!next.Worker || c.Worker) })
+	last, ok := newest(records, func(r Record) bool {
+		c := r.Called()
+		if next.Worker {
+			return c != nil && c.Worker
+		}
+		return c != nil
+	})
 	if !ok {
 		return agent.NewUUID(), true
 	}
@@ -28,8 +34,8 @@ func (d driver) sessionFor(records []Record, next Called) (session string, fresh
 		return agent.NewUUID(), true
 	}
 	was, outcome := last.Called(), ended.CallEnded().Outcome
-	sideStartsAfresh := !next.Worker && !(was.Step == next.Step && outcome == callRefused)
-	if sideStartsAfresh || outcome == callCannotResume ||
+	redoesRefused := was.Step == next.Step && outcome == callRefused
+	if !next.Worker && !redoesRefused || outcome == callCannotResume ||
 		was.Host != next.Host || was.Model != next.Model || was.Effort != next.Effort || was.Fingerprint != next.Fingerprint ||
 		d.agent.Cold(time.Since(ended.At), lastContext(records, was.Session)) {
 		return agent.NewUUID(), true

@@ -589,8 +589,8 @@ func TestDriverRefusesAReturn(t *testing.T) {
 
 // wantRefused runs the driver on task, in step, whose first call has outcome,
 // and checks that crew refuses its return for why, with a record of its end
-// alone. No other call can start, so the driver stops there, by asking at the
-// step's limit unless it can't make that move either.
+// alone. The step's call then runs again, so wantRefused lets no other start,
+// and checks only what the first left.
 func (f testCrew) wantRefused(t *testing.T, task Task, step worker.Step, outcome agenttest.Outcome, why string) {
 	t.Helper()
 	from, _ := git(f.Home, "rev-parse", "HEAD")

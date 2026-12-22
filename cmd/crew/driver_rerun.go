@@ -67,6 +67,9 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 	return nil
 }
 
+// moveAnswered is the move back into a step whose question was answered.
+const moveAnswered = "Answered"
+
 // answered is the move out of s, which waits on a question, once the question
 // is answered: s's step runs its call again. It's nil while the question is
 // open.
@@ -79,7 +82,8 @@ func (d driver) answered(s worker.Blocked) (*stepMove, error) {
 	if !ok {
 		return nil, nil
 	}
-	return &stepMove{"Answered", s.Answered(answer)}, nil
+	// The step doesn't hold the answer: callPrompt reads it from the records.
+	return &stepMove{moveAnswered, s.Answered(answer)}, nil
 }
 
 // answerTo is the text of the question on record with the ID id, and its latest
@@ -110,10 +114,9 @@ func (d driver) callPrompt(records []Record, step worker.Caller, tried tries) (s
 }
 
 // answersTold are the questions asked from the step the task is in, each with
-// its answer, oldest first. An answer enters the step again, so going back from
-// the last entry, every other one is Blocked on such a question. A new way back
-// into a step, through Resolving or Stopped say, has to be passed over here too,
-// or the answers before it are lost.
+// its answer, oldest first. Each answer entered the step again, from the Blocked
+// entry before it. A new way back into a step, through Resolving or Stopped say,
+// has to be passed over here too, or the answers before it are lost.
 func answersTold(records []Record) ([]string, error) {
 	var entries []Record
 	for _, r := range records {
@@ -122,20 +125,18 @@ func answersTold(records []Record) ([]string, error) {
 		}
 	}
 	var told []string
-	for i := len(entries) - 2; i > 0; i -= 2 {
-		step, err := entries[i].Stepped().Load()
+	// Before an answered entry come its Blocked one, then the entry that asked.
+	for i := len(entries) - 1; i > 0 && entries[i].Stepped().Move == moveAnswered; i -= 2 {
+		step, err := entries[i-1].Stepped().Load()
 		if err != nil {
 			return nil, err
 		}
 		blocked, ok := step.(worker.Blocked)
 		if !ok {
-			break
+			return nil, fmt.Errorf("its record %s was answered out of %s, which asked nothing", entries[i].ID, step.Name())
 		}
-		question, answer, ok := answerTo(records, blocked.Question)
-		if !ok {
-			break
-		}
-		told = append(told, "This step asked a question:\n"+question+"\n\nThe answer:\n"+answer)
+		question, answer, _ := answerTo(records, blocked.Question) // the move answered it
+		told = append(told, "A question was asked at this step:\n"+question+"\n\nThe answer:\n"+answer)
 	}
 	slices.Reverse(told)
 	return told, nil

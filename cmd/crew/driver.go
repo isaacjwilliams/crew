@@ -46,6 +46,8 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 		if err != nil {
 			return err
 		}
+		// Before the check for a resting step: a Blocked one rests only until
+		// its question is answered.
 		next, err := d.crewsMove(step)
 		if err != nil {
 			return err
