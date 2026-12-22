@@ -171,10 +171,43 @@ type (
 		// Severity is what the author holds the finding at, once it has judged it.
 		Severity string `json:"severity" jsonschema:"enum=must fix,enum=should fix,enum=fix later,enum=nitpick,enum=disputed,enum=uncertain"`
 
-		Flipped     bool   `json:"flipped"`      // whether the author keeps its flipped label; every label is required, so none is dropped by being left out
-		PreExisting bool   `json:"pre_existing"` // whether the author keeps its pre-existing label
-		Repeat      bool   `json:"repeat"`       // whether the author keeps its mark as a repeat of an earlier finding
-		Outcome     string `json:"outcome"`      // in implementer.md's words: "fixed in <sha>", "left for the user: …"
+		Flipped     bool `json:"flipped"`      // whether the author keeps its flipped label; every label is required, so none is dropped by being left out
+		PreExisting bool `json:"pre_existing"` // whether the author keeps its pre-existing label
+		Repeat      bool `json:"repeat"`       // whether the author keeps its mark as a repeat of an earlier finding
+
+		Kind string `json:"kind" jsonschema:"enum=fixed,enum=proposal,enum=recorded,enum=left for the user"`
+		Settlement
+	}
+	// A Settlement is what was done about a finding, beside the outcome's kind.
+	// The outcome record holds it as it was returned. A field that doesn't apply
+	// is left out.
+	Settlement struct {
+		// Of a finding left for the user: the earlier review it's still open from, when
+		// it repeats one left for the user there.
+		StillOpenFrom int `json:"still_open_from,omitempty"`
+
+		// Of a fixed one.
+		Commits       []Commit `json:"commits,omitempty"`        // every commit that fixed it
+		InDescription bool     `json:"in_description,omitempty"` // whether the PR's description was fixed, which no commit holds
+		Instances     int      `json:"instances,omitempty"`      // how many instances of it were fixed, when it's more than one
+		Rest          Rest     `json:"rest,omitzero"`            // what the fix left undone
+
+		Proposal string `json:"proposal,omitempty"` // the file name of the proposal it became
+
+		Why      string   `json:"why,omitempty"` // why it's left for the user, or why a proposal's fix is large
+		Approach Approach `json:"approach,omitzero"`
+	}
+	// A Rest is what a fix left undone, and where that went: to a proposal, or to
+	// the user when it names none.
+	Rest struct {
+		Proposal string `json:"proposal,omitempty"` // its file name
+		Why      string `json:"why"`                // what's left, or why its fix is large
+	}
+	// An Approach is what the author decided about a mechanism an earlier fix
+	// of the pass added, once a finding was a new hole in it.
+	Approach struct {
+		Decided string `json:"decided" jsonschema:"enum=kept,enum=changed"`
+		Why     string `json:"why"` // why it's kept, or what it changed to
 	}
 	Answered struct {
 		Replies     []Reply    `json:"replies"`

@@ -193,7 +193,7 @@ func (p reviewPass) ending() string {
 func (p reviewPass) improvements() string {
 	n := 0
 	for _, f := range p.last().Findings {
-		if f.Outcome.Kind == OutcomeFixed && !f.Outcome.InDescription {
+		if f.Outcome.fixedInCode() {
 			n++
 		}
 	}
@@ -218,12 +218,14 @@ type summarySection struct {
 }
 
 // findings are the pass's findings under the headings of their outcomes, in
-// the order the template gives them. A withdrawn finding is left out, as is a
-// recorded one, a nitpick about a commit message or the history. A
-// finding repeated in the pass shows once, with the latest outcome that
-// settled it: a repeat that was withdrawn, or is still open from a review of
-// the pass, settled nothing, so it stands for the line of the finding it
-// repeats.
+// the order the template gives them. A recorded one, a nitpick about a commit
+// message or the history, is left out. A finding repeated in the pass shows
+// once, with the latest outcome that settled it: a repeat that's still open
+// from a review of the pass settled nothing, so it stands for the line of the
+// finding it repeats.
+//
+// Each outcome is one AddressingReview returned, so none is withdrawn or not a
+// defect: an author can't give either with its verdict.
 func (p reviewPass) findings(base string) ([]summarySection, error) {
 	// standsFor is the finding whose line each finding of the pass stands for.
 	standsFor, hidden := map[string]string{}, map[string]bool{}
@@ -233,7 +235,7 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			switch {
 			case !repeatsOneOfThePass:
 				standsFor[f.ID] = f.ID
-			case f.Outcome.Kind == OutcomeWithdrawn || f.StillOpen():
+			case f.StillOpen():
 				standsFor[f.ID] = earlier
 				hidden[f.ID] = true
 			default:
@@ -248,7 +250,7 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			switch {
 			case f.Outcome.Kind == OutcomeOpen:
 				return nil, fmt.Errorf("finding %d.%d has no outcome recorded yet", r.Number, f.Number)
-			case f.Outcome.Kind == OutcomeWithdrawn || f.Outcome.Kind == OutcomeRecorded || hidden[f.ID]:
+			case f.Outcome.Kind == OutcomeRecorded || hidden[f.ID]:
 				continue
 			}
 			heading, line := f.summaryLine(base)
@@ -256,7 +258,7 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 		}
 	}
 	var sections []summarySection
-	for _, heading := range []string{"Fixed", "Set aside", "Left for later", "Already on " + base, "Left for you"} {
+	for _, heading := range []string{"Fixed", "Left for later", "Already on " + base, "Left for you"} {
 		if lines[heading] != nil {
 			sections = append(sections, summarySection{heading, lines[heading]})
 		}
@@ -277,34 +279,21 @@ func (f Finding) summaryLine(base string) (heading, line string) {
 	}
 	switch {
 	case o.Kind == OutcomeFixed:
-		return "Fixed", fmt.Sprintf("%s (%s)", withSeverity, o.fixedIn())
-	case o.Kind == OutcomeNotADefect:
-		return "Set aside", withWhy(title, o.words())
+		return "Fixed", fmt.Sprintf("%s (%s)", withSeverity, strings.Join(o.fixedIn("PR description"), ", "))
 	case o.Kind == OutcomeLeftForUser:
 		return "Left for you", withWhy(title, f.whyLeft())
 	}
-	// A proposal: "<file>: <why its fix is large>".
-	_, why, _ := strings.Cut(o.words(), ": ")
+	// A proposal.
 	if f.PreExisting {
-		return "Already on " + base, withWhy(withSeverity, why)
+		return "Already on " + base, withWhy(withSeverity, o.Why)
 	}
-	return "Left for later", withWhy(title, why)
-}
-
-// fixedIn is what a fixed outcome was fixed in: the commit, or the PR
-// description, whose fix has none.
-func (o FindingOutcome) fixedIn() string {
-	if o.InDescription {
-		return "PR description"
-	}
-	sha, _, _ := strings.Cut(strings.TrimPrefix(o.words(), "in "), " ")
-	return strings.TrimSuffix(sha, ";")
+	return "Left for later", withWhy(title, o.Why)
 }
 
 // whyLeft is why the finding was left for the user, in a few words. What the
 // author made of it comes before whether the reviews disagreed about it.
 func (f Finding) whyLeft() string {
-	why := f.Outcome.words()
+	why := f.Outcome.Why
 	if f.Flipped {
 		why = "reviews disagreed about it"
 	}
@@ -317,16 +306,6 @@ func (f Finding) whyLeft() string {
 		return "couldn't be settled"
 	}
 	return why
-}
-
-// words are what the outcome says after its kind. crew outcome takes an outcome
-// in the forms implementer.md's "Workflow: automated review" step 2 gives it,
-// such as "fixed in <sha> (<n> instances); proposal <file>: its fix would
-// <why it's large>", "fixed in the PR description", "proposal <file>: its fix
-// would <why it's large>", "not a defect: <evidence>" or "left for the user:
-// <why>". Of "left for the user: reviews disagree", they're "reviews disagree".
-func (o FindingOutcome) words() string {
-	return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(o.Text, string(o.Kind)), ":"))
 }
 
 // withWhy is a finding's line, with why after a dash when there's a why.

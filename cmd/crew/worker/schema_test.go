@@ -61,7 +61,7 @@ func TestSchemaHoldsAReturnToItsResultType(t *testing.T) {
 // whether it keeps it. crew reads a label that's left out as dropped.
 func TestSchemaNeedsEachLabelOfAnOutcome(t *testing.T) {
 	schema := Schema[ReviewAddressed]()
-	const ret = `{"result":{"outcomes":[{"finding":1,"verdict":"agree","severity":"nitpick","flipped":false,"pre_existing":false,"repeat":false,"outcome":"fixed in abc123"}]}}`
+	const ret = `{"result":{"outcomes":[{"finding":1,"verdict":"agree","severity":"nitpick","flipped":false,"pre_existing":false,"repeat":false,"kind":"recorded"}]}}`
 	if err := agenttest.MeetsSchema(schema, []byte(ret)); err != nil {
 		t.Errorf("the schema refuses %s: %v", ret, err)
 	}

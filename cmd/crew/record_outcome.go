@@ -3,27 +3,28 @@ package main
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// FindingOutcome, an outcome record, is what the worker did about a finding, in
-// the words it writes on the finding's Outcome line (Text). crew outcome writes
-// it, and a later one for the same finding stands in its place. Kind,
-// StillOpenFrom and InDescription are what crew decides from: the kind the words
-// start with; for a repeat of one an earlier review left for the user, that
-// review; and whether a fix was to the PR's description, which no commit holds.
-// readOutcomeWords reads them once, when crew outcome records the words.
+// FindingOutcome, an outcome record, is what the worker did about a finding. A
+// later one for the same finding stands in its place.
 //
-// It can also hold the author's own judgement of the finding, which replaces
-// the reviewer's wherever crew reads the finding (recordedFinding.judged). crew
-// outcome records none.
+// One made from what AddressingReview returned (returnedOutcome) holds each fact
+// in a field, and the author's own judgement of the finding, which replaces the
+// reviewer's wherever crew reads the finding (recordedFinding.judged).
+//
+// One crew outcome wrote holds no verdict. Its Text is the words the worker
+// writes on the finding's Outcome line, and Kind, StillOpenFrom and
+// InDescription are all that readOutcomeWords read from them.
 type FindingOutcome struct {
-	Finding       string  `json:"finding"` // the finding record's ID
-	Kind          Outcome `json:"kind"`
-	StillOpenFrom int     `json:"still_open_from,omitempty"`
-	InDescription bool    `json:"in_description,omitempty"`
-	Text          string  `json:"text"`
+	Finding string  `json:"finding"` // the finding record's ID
+	Kind    Outcome `json:"kind"`
+	worker.Settlement
+	Text string `json:"text,omitempty"` // only without a verdict
 
 	// The author's verdict, and the severity it holds the finding at.
 	Verdict  Verdict  `json:"verdict,omitempty"`
@@ -35,20 +36,85 @@ type FindingOutcome struct {
 	Repeat      bool `json:"repeat,omitempty"`
 }
 
+// approaches are what the author can decide about the approach an earlier fix took.
+var approaches = []string{"kept", "changed"}
+
 func init() { registerPayload("outcome", &FindingOutcome{}) }
 
 func (r Record) Outcome() *FindingOutcome { p, _ := r.Payload.(*FindingOutcome); return p }
 
-// check says what's missing from an outcome record or wrong with it. Its text
-// starts with its kind, and only a finding left for the user is still open
-// from an earlier review.
+// returnedOutcome is the record of o, which AddressingReview returned for the
+// finding whose record's ID is finding.
+func returnedOutcome(finding string, o worker.Outcome) *FindingOutcome {
+	return &FindingOutcome{
+		Finding: finding, Kind: Outcome(o.Kind), Settlement: o.Settlement,
+		Verdict: Verdict(o.Verdict), Severity: Severity(o.Severity),
+		Flipped: o.Flipped, PreExisting: o.PreExisting, Repeat: o.Repeat,
+	}
+}
+
+// fixedInCode: a commit fixed the finding. A fix to the PR's description alone
+// has none.
+func (o FindingOutcome) fixedInCode() bool {
+	return o.Kind == OutcomeFixed && (!o.InDescription || len(o.Commits) > 0)
+}
+
+// fixedIn is what fixed the finding: each commit, by its short SHA, then
+// description when the PR's description was fixed too.
+func (o FindingOutcome) fixedIn(description string) []string {
+	var in []string
+	for _, c := range o.Commits {
+		in = append(in, shortSHA(string(c)))
+	}
+	if o.InDescription {
+		in = append(in, description)
+	}
+	return in
+}
+
+// words tell the outcome to a person, in the forms of implementer.md's
+// "Workflow: automated review" step 2: the worker's own words when it recorded
+// it in words, and otherwise crew's, from the fields.
+func (o FindingOutcome) words() string {
+	if o.Verdict == "" {
+		return o.Text
+	}
+	told := string(o.Kind)
+	switch {
+	case o.Kind == OutcomeFixed:
+		told += " in " + andList(o.fixedIn("the PR description"))
+		if o.Instances > 1 {
+			told += fmt.Sprintf(" (%d instances)", o.Instances)
+		}
+	case o.Kind == OutcomeProposal:
+		told += " " + o.Proposal
+	case o.StillOpenFrom > 0:
+		told = fmt.Sprintf("%s %d", stillOpenFromReview, o.StillOpenFrom)
+	}
+	if o.Why != "" {
+		told += ": " + o.Why
+	}
+	switch {
+	case o.Rest.Proposal != "":
+		told += fmt.Sprintf("; %s %s: %s", OutcomeProposal, o.Rest.Proposal, o.Rest.Why)
+	case o.Rest.Why != "":
+		told += fmt.Sprintf("; %s: %s", OutcomeLeftForUser, o.Rest.Why)
+	}
+	if o.Approach.Decided != "" {
+		told += fmt.Sprintf("; approach %s: %s", o.Approach.Decided, o.Approach.Why)
+	}
+	return told
+}
+
+// check says what's missing from an outcome record or wrong with it. Only a
+// finding left for the user is still open from an earlier review.
 func (o *FindingOutcome) check() error {
 	switch {
 	case o.Finding == "":
 		return errors.New("an outcome record needs its finding")
 	case !slices.Contains(outcomes, o.Kind):
 		return fmt.Errorf("'%s' isn't an outcome crew knows: give one of %s", o.Kind, orList(outcomes))
-	case !strings.HasPrefix(o.Text, string(o.Kind)):
+	case o.Verdict == "" && !strings.HasPrefix(o.Text, string(o.Kind)):
 		return fmt.Errorf("an outcome record's text starts with its kind, '%s'", o.Kind)
 	case o.StillOpenFrom < 0:
 		return errors.New("an outcome record can't be still open from before the first review")
@@ -57,7 +123,55 @@ func (o *FindingOutcome) check() error {
 	case o.InDescription && o.Kind != OutcomeFixed:
 		return errors.New("only a fixed finding is fixed in the PR description")
 	}
-	return o.checkVerdict()
+	if err := o.checkVerdict(); err != nil {
+		return err
+	}
+	if o.Verdict != "" {
+		return o.checkSettlement()
+	}
+	if read := (worker.Settlement{StillOpenFrom: o.StillOpenFrom, InDescription: o.InDescription}); !reflect.DeepEqual(o.Settlement, read) {
+		return errors.New("an outcome record says what was done in fields only with the author's verdict")
+	}
+	return nil
+}
+
+// checkSettlement says what's wrong with the fields of an outcome a call
+// returned: one its kind needs is missing, or one its kind has no use for is
+// set, so words would leave it out.
+func (o *FindingOutcome) checkSettlement() error {
+	fixed, proposed := o.Kind == OutcomeFixed, o.Kind == OutcomeProposal
+	switch {
+	case o.Text != "":
+		return errors.New("an outcome record with the author's verdict says what was done in its fields, not in a text")
+	case fixed && len(o.Commits) == 0 && !o.InDescription:
+		return errors.New("a fixed finding names the commits that fixed it, or says the fix is in the PR description")
+	case !fixed && (len(o.Commits) > 0 || o.Instances != 0 || o.Rest != worker.Rest{}):
+		return errors.New("only a fixed finding has commits, instances or a rest")
+	case o.Instances < 0:
+		return errors.New("a fix can't have fewer than no instances")
+	case proposed != (o.Proposal != ""):
+		return errors.New("a finding whose outcome is a proposal names it, and no other does: a fix names the proposal for what it left in its rest")
+	case fixed && o.Why != "":
+		return errors.New("a fixed finding has no why: what it left undone goes in its rest")
+	case o.Kind == OutcomeRecorded && o.Why != "":
+		return errors.New("a recorded finding has no why")
+	case proposed && o.Why == "":
+		return errors.New("a proposal says why its fix is large")
+	case o.Kind == OutcomeLeftForUser && o.Verdict == VerdictAgree && o.StillOpenFrom == 0 && o.Why == "":
+		return errors.New("a finding the author agrees with says why it's left for the user")
+	case o.Rest.Proposal != "" && o.Rest.Why == "":
+		return errors.New("what a fix left undone says why: what's left, or why its proposal's fix is large")
+	case o.Approach != worker.Approach{} && !slices.Contains(approaches, o.Approach.Decided):
+		return fmt.Errorf("'%s' isn't what crew knows an approach to be: give one of %s", o.Approach.Decided, orList(approaches))
+	case o.Approach.Decided != "" && o.Approach.Why == "":
+		return errors.New("an approach says why it's kept, or what it changed to")
+	}
+	for _, c := range o.Commits {
+		if !fullSHA.MatchString(string(c)) {
+			return fmt.Errorf("an outcome record names each commit by its full SHA, not '%s'", c)
+		}
+	}
+	return nil
 }
 
 // checkVerdict says what's wrong with the author's part of an outcome record:
