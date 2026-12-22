@@ -18,7 +18,7 @@ func processes() (map[int]process, error) {
 	}
 	// lsof exits 1 when it couldn't look at every process, another user's say, and
 	// still lists the rest.
-	out, err := exec.Command("/usr/sbin/lsof", "-nP", "-a", "-d", "cwd", "-F", "pn").Output()
+	out, err := outputWithin(exec.Command("/usr/sbin/lsof", "-nP", "-a", "-d", "cwd", "-F", "pn"), lookLimit)
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		return nil, err
@@ -51,7 +51,7 @@ func stillRunning(pids []int) []int {
 // ps lists the processes, without their working directories or groups.
 func ps() (map[int]process, error) {
 	cmd := exec.Command("/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,tty=,stat=")
-	out, err := cmd.Output()
+	out, err := outputWithin(cmd, lookLimit)
 	if err != nil {
 		return nil, err
 	}

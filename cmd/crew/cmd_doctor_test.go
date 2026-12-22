@@ -1,0 +1,222 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+)
+
+// doctor refuses what it doesn't know before it checks anything, so a
+// mistyped --with-agents never ends in "Required checks passed.".
+func TestDoctorRefusesAnOptionItDoesntKnow(t *testing.T) {
+	f := newTestCrew(t, "git")
+	for arg, want := range map[string]string{
+		"--with-agent": "'--with-agent' isn't an option here; usage: crew doctor [--with-agents]",
+		"agents":       "usage: crew doctor [--with-agents]",
+	} {
+		printed := watchTerminal(t)
+		err := cmdDoctor(f.Crew, []string{arg})
+		if out := printed(); out != "" {
+			t.Errorf("crew doctor %s printed %q, want nothing", arg, out)
+		}
+		if err == nil || err.Error() != want {
+			t.Errorf("crew doctor %s returned %v, want %q", arg, err, want)
+		}
+	}
+}
+
+// installed gives f's home what crew install, crew project add and Claude
+// Code's trust prompt would, so that every required setup check passes.
+func installed(t *testing.T, f testCrew) {
+	t.Helper()
+	onlyOnPath(t, "git", "curl")
+	home, _ := os.UserHomeDir()
+	writeFile(t, f.Crew, version+"\n", "VERSION")
+	for _, name := range linkedCommands {
+		writeFile(t, f.Crew, "", "bin", name)
+		if err := os.MkdirAll(filepath.Join(home, ".local/bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(f.path("bin", name), filepath.Join(home, ".local/bin", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, f.Crew, "", "bin", "crew-guard")
+	if err := os.Chmod(f.path("bin", "crew-guard"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"lead/.claude/settings.json", "config/worker-settings.json", "config/gardener-settings.json"} {
+		shipped, err := os.ReadFile(filepath.Join("../..", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, f.Crew, string(shipped), file)
+	}
+	writeFile(t, f.Crew, "{}\n", "lead", ".claude", "settings.local.json")
+	writeFile(t, f.Crew, fmt.Sprintln(ledgerFormat), "projects", "p", "ledger-format")
+	writeFile(t, f.Crew, "REPO="+f.repo+"\n", "projects", "p", "local.env")
+	trust := `{"projects": {"` + f.Settings["WORK_ROOT"] + `": {"hasTrustDialogAccepted": true}}}`
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(trust), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With the flag, doctor checks its setup, then runs each of Claude Code's
+// checks, in order, with calls on Haiku that end with crew, and prints a line
+// for each. Their calls fail here, so doctor fails, though its setup passed.
+func TestDoctorWithAgentsRunsEachOfClaudeCodesChecks(t *testing.T) {
+	f := newTestCrew(t, "git")
+	installed(t, f)
+	f.fakes.claude.StreamWontStart = errors.New("no Claude Code here")
+	printed := watchTerminal(t)
+	if err := f.checkSetup(); err != nil {
+		t.Fatalf("the setup checks failed:\n%s", printed())
+	}
+	setup := printed()
+
+	printed = watchTerminal(t)
+	err := cmdDoctor(f.Crew, []string{"--with-agents"})
+	out, found := strings.CutPrefix(printed(), setup+"Claude Code, in calls on Haiku (done within 2 minutes)\n")
+	if !found {
+		t.Fatalf("crew doctor --with-agents printed:\n%s\nwant its setup checks' lines, then the live checks'", out)
+	}
+
+	checks := claudecode.Checks()
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != len(checks)+1 || lines[len(checks)] != "Some of Claude Code's checks failed." {
+		t.Fatalf("the live checks printed:\n%s\nwant a line for each of the %d checks, then that some failed", out, len(checks))
+	}
+	for i, check := range checks {
+		if want := "  FAIL " + check.Name + " — "; !strings.HasPrefix(lines[i], want) {
+			t.Errorf("line %d is %q, want %q and why", i+1, lines[i], want)
+		}
+	}
+	if exitCode(err) != 1 {
+		t.Errorf("crew doctor --with-agents exited %d (%v), want 1", exitCode(err), err)
+	}
+	if len(f.fakes.claude.Prints) < len(checks) {
+		t.Errorf("the checks started %d calls, want one for each of %d checks", len(f.fakes.claude.Prints), len(checks))
+	}
+	for i, args := range f.fakes.claude.Prints {
+		// A21's call asks for a model no agent has, which Claude Code refuses
+		// before it runs one.
+		if model := args[slices.Index(args, "--model")+1]; model != "haiku" && model != agent.UnknownModel {
+			t.Errorf("a call ran on %q: %q", model, args)
+		}
+		if l := f.fakes.claude.PrintLimits[i]; l != (limit{endsWithCrew: true}) {
+			t.Errorf("a call ran with the limit %+v, want one that ends it with crew", l)
+		}
+	}
+}
+
+// Plain doctor starts no call. It prints and exits as its setup checks do, and
+// then reminds you of the live checks unless they last all passed with the
+// versions of Claude Code and crew installed now.
+func TestPlainDoctorRemindsOfTheLiveChecksUntilTheyPassOnTheseVersions(t *testing.T) {
+	never := "Claude Code's checks have never all passed on this machine.\n"
+	otherClaude := "Claude Code's checks last all passed on 2.1.300, not on 2.1.333.\n"
+	otherCrew := "Claude Code's checks last all passed with crew 0.40.0, not with 0.41.0.\n"
+	run := "Run crew doctor --with-agents to check, in calls on Haiku, what crew relies on it for.\n"
+	for _, tc := range []struct {
+		name     string
+		passed   checkedVersions
+		reminder string
+	}{
+		{"never run", checkedVersions{}, never + run},
+		{"passed on these versions", checkedVersions{"2.1.333", "0.41.0"}, ""},
+		{"passed on another Claude Code", checkedVersions{"2.1.300", "0.41.0"}, otherClaude + run},
+		{"passed with another crew", checkedVersions{"2.1.333", "0.40.0"}, otherCrew + run},
+		{"passed on another of each", checkedVersions{"2.1.300", "0.40.0"}, otherClaude + otherCrew + run},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.fakes.claude.Version = "2.1.333"
+			writeFile(t, f.Crew, "0.41.0\n", "VERSION")
+			if tc.passed != (checkedVersions{}) {
+				if err := rememberPassedWith(tc.passed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			printed := watchTerminal(t)
+			setupErr := f.checkSetup()
+			setup := printed()
+
+			printed = watchTerminal(t)
+			err := cmdDoctor(f.Crew, nil)
+			out := printed()
+
+			if out != setup+tc.reminder {
+				t.Errorf("crew doctor printed:\n%s\nwant its setup checks' lines, then:\n%s", out, tc.reminder)
+			}
+			if exitCode(err) != exitCode(setupErr) {
+				t.Errorf("crew doctor exited %d, want %d as its setup checks do", exitCode(err), exitCode(setupErr))
+			}
+			if len(f.fakes.claude.Prints) > 0 {
+				t.Errorf("crew doctor ran claude: %q", f.fakes.claude.Prints)
+			}
+		})
+	}
+}
+
+// Only a run in which every live check passed quiets the reminder: a run with
+// a failure leaves it as it was.
+func TestTheLiveChecksRememberOnlyVersionsTheyAllPassedOn(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.fakes.claude.Version = "2.1.333"
+	writeFile(t, f.Crew, "0.41.0\n", "VERSION")
+
+	printed := watchTerminal(t)
+	f.checkAgents([]liveCheck{passingCheck, failingCheck})
+	printed()
+	if _, err := os.Stat(passedWithFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a run with a failure kept versions: %v", err)
+	}
+
+	printed = watchTerminal(t)
+	f.checkAgents([]liveCheck{passingCheck})
+	printed()
+	want := checkedVersions{claude: "2.1.333", crew: "0.41.0"}
+	if got, passed := lastPassedWith(); !passed || got != want {
+		t.Errorf("a run that passed kept %+v (%v), want %+v", got, passed, want)
+	}
+}
+
+// doctor checks what each service crew host up turned on can find, and only
+// those, as the system's service manager reports them.
+func TestDoctorChecksTheServicesTurnedOn(t *testing.T) {
+	f := newTestCrew(t, "git")
+	on := crewServices[0]
+	f.fakes.services.enabled = []string{on}
+	printed := watchTerminal(t)
+	f.checkSetup()
+	out := printed()
+	for _, s := range crewServices {
+		service, _, _ := f.servicePath(s)
+		if checked := strings.Contains(out, service+" finds git"); checked != (s == on) {
+			t.Errorf("doctor checked %s's tools: %v, want %v; it printed:\n%s", s, checked, s == on, out)
+		}
+	}
+}
+
+// With the flag, doctor fails when its setup does, though every live check
+// passed.
+func TestDoctorWithAgentsFailsWhenItsSetupFails(t *testing.T) {
+	f := newTestCrew(t, "git")
+	printed := watchTerminal(t)
+	err := f.doctorWithAgents([]liveCheck{passingCheck})
+	out := printed()
+	if !strings.Contains(out, "Some required checks failed.\n") || !strings.HasSuffix(out, "Claude Code's checks passed.\n") {
+		t.Fatalf("doctor printed:\n%s\nwant its setup to fail and the live checks to pass", out)
+	}
+	if exitCode(err) != 1 {
+		t.Errorf("it exited %d (%v), want 1", exitCode(err), err)
+	}
+}

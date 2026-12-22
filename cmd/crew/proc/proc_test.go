@@ -284,6 +284,17 @@ func startIgnoringTERM(t *testing.T) int {
 	return cmd.Process.Pid
 }
 
+func TestOutputWithinGivesUpOnAToolThatDoesntAnswer(t *testing.T) {
+	start := time.Now()
+	_, err := outputWithin(exec.Command("sleep", "60"), 200*time.Millisecond)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("outputWithin waited %v for a tool past its limit of 200ms", took)
+	}
+	if want := "sleep didn't answer within 200ms"; err == nil || err.Error() != want {
+		t.Errorf("outputWithin returned %v, want %q", err, want)
+	}
+}
+
 func TestTermLeavesAProcessThatIgnoresItAndKillEndsIt(t *testing.T) {
 	pid := startIgnoringTERM(t)
 	grace := 500 * time.Millisecond

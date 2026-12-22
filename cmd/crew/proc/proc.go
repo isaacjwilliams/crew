@@ -4,8 +4,11 @@
 package proc
 
 import (
+	"bytes"
 	"encoding/binary"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -13,6 +16,30 @@ import (
 	"syscall"
 	"time"
 )
+
+// lookLimit is how long a tool that lists processes (ps, lsof, systemctl) has
+// to answer. They answer in well under a second; one that hangs would
+// otherwise hold up ending a group, and whatever waits on that, for good.
+const lookLimit = 10 * time.Second
+
+// outputWithin is cmd's stdout, as exec.Cmd.Output gives it, unless cmd hasn't
+// exited after limit: then it's killed, and outputWithin says so. It takes a
+// command its caller has made, with what that caller sets on it, which
+// exec.CommandContext can't give a time limit afterwards.
+func outputWithin(cmd *exec.Cmd, limit time.Duration) ([]byte, error) {
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.WaitDelay = time.Second // in case something it started holds its output open
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	timer := time.AfterFunc(limit, func() { cmd.Process.Kill() })
+	err := cmd.Wait()
+	if !timer.Stop() && err != nil {
+		err = fmt.Errorf("%s didn't answer within %s", cmd.Args[0], limit)
+	}
+	return out.Bytes(), err
+}
 
 // process is what this package needs to know about one. processes() lists
 // them: proc_linux.go from /proc, proc_darwin.go from ps, lsof and

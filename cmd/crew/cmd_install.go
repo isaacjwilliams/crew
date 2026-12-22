@@ -61,6 +61,11 @@ func onShellPath(dir string) bool {
 	return slices.Contains(filepath.SplitList(os.Getenv("PATH")), dir)
 }
 
+// machineState is where crew keeps what's this machine's own, in home: what
+// crew install shipped, its backups, and the version of Claude Code crew
+// doctor's live checks last all passed on.
+func machineState(home string) string { return filepath.Join(home, ".local/share/agent-crew") }
+
 // installer is one run of crew install.
 type installer struct {
 	*Crew
@@ -105,7 +110,7 @@ func cmdInstall(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	in := &installer{Crew: c, home: home, state: filepath.Join(home, ".local/share/agent-crew"),
+	in := &installer{Crew: c, home: home, state: machineState(home),
 		shipped: map[string]bool{}, pruned: map[string]bool{}}
 	in.backups = filepath.Join(in.state, "backups", time.Now().Format("20060102-150405"))
 	if b, err := os.ReadFile(filepath.Join(in.state, "manifest")); err == nil {
@@ -188,7 +193,7 @@ func cmdInstall(c *Crew, args []string) error {
 		}
 		var off []string
 		for _, s := range crewServices {
-			if !serviceEnabled(s) {
+			if !in.tools.serviceEnabled(s) {
 				off = append(off, s)
 			}
 		}
