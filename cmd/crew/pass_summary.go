@@ -224,8 +224,8 @@ type summarySection struct {
 // from a review of the pass settled nothing, so it stands for the line of the
 // finding it repeats.
 //
-// Each outcome is one AddressingReview returned, so none is withdrawn or not a
-// defect: an author can't give either with its verdict.
+// It refuses an outcome recorded in words, without the author's verdict. So none
+// it lists is withdrawn or not a defect: an author can't give either.
 func (p reviewPass) findings(base string) ([]summarySection, error) {
 	// standsFor is the finding whose line each finding of the pass stands for.
 	standsFor, hidden := map[string]string{}, map[string]bool{}
@@ -250,6 +250,8 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			switch {
 			case f.Outcome.Kind == OutcomeOpen:
 				return nil, fmt.Errorf("finding %d.%d has no outcome recorded yet", r.Number, f.Number)
+			case f.Outcome.Verdict == "":
+				return nil, fmt.Errorf("finding %d.%d has its outcome recorded only in words", r.Number, f.Number)
 			case f.Outcome.Kind == OutcomeRecorded || hidden[f.ID]:
 				continue
 			}

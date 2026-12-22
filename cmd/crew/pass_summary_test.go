@@ -258,12 +258,18 @@ func TestPassSummaryTakesTheAuthorsJudgement(t *testing.T) {
 }
 
 // A pass ends once each of its findings has an outcome, so a summary of one
-// that hasn't fails, as does one of a pass with no reviews.
+// that hasn't fails. So does one of an outcome recorded in words, whose parts
+// crew can't tell, and one of a pass with no reviews.
 func TestPassSummaryRefusals(t *testing.T) {
 	b := &summaryRecords{t: t}
 	b.review(wholePR(1, claude), testFinding{Finding{Severity: SeverityMustFix, Title: "a nil map"}, "", ""})
+	b.review(sinceLast(2, claude), testFinding{Finding{Severity: SeverityMustFix, Title: "a race"}, "fixed in abc1234", ""})
 	reviews := recordedReviews(b.rs)
-	for first, want := range map[int]string{1: "finding 1.1 has no outcome recorded yet", 2: "there's no review 2 to start the pass"} {
+	for first, want := range map[int]string{
+		1: "finding 1.1 has no outcome recorded yet",
+		2: "finding 2.1 has its outcome recorded only in words",
+		3: "there's no review 3 to start the pass",
+	} {
 		if _, err := passSummary(reviews, first, "main"); err == nil || err.Error() != want {
 			t.Errorf("passSummary from review %d: %v, want %s", first, err, want)
 		}
