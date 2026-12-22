@@ -1,0 +1,171 @@
+package main
+
+// crew doctor --with-agents: what crew relies on its agent for, checked on the
+// installed Claude Code with real calls on Haiku. Plain crew doctor makes no
+// call: it reminds you to run them until they've all passed with the versions
+// of Claude Code and crew installed now.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+)
+
+// liveChecksLimit is how long the live checks have, all running at once: about
+// three times as long as a run is expected to take, so that only a check that
+// hangs reaches it.
+const liveChecksLimit = 90 * time.Second
+
+// liveChecksWithin is the time doctor says they're done within: their limit,
+// with room for the calls of checks that reach it to end (each has stopGrace
+// once it's stopped), rounded up.
+const liveChecksWithin = "2 minutes"
+
+// A liveCheck is one promise doctor checks with calls of its own, which work in
+// dir. It ends every call it starts, and fails once ctx is done.
+type liveCheck struct {
+	name string
+	run  func(ctx context.Context, dir string) error
+}
+
+// liveChecks are Claude Code's checks, with calls that end with crew.
+func (c *Crew) liveChecks() []liveCheck {
+	// A check ends its own calls when its time is up, so nothing else needs to.
+	// They end with crew too, so a Ctrl-C leaves none running.
+	runner := c.claudeRunner(context.Background(), limit{endsWithCrew: true})
+	var checks []liveCheck
+	for _, check := range claudecode.Checks() {
+		checks = append(checks, liveCheck{check.Name, func(ctx context.Context, dir string) error {
+			return check.Run(ctx, check.Implementation(runner, dir), dir)
+		}})
+	}
+	return checks
+}
+
+// checkAgents runs checks, the live checks of the installed Claude Code, and
+// fails when any does. When none does, it remembers what they passed with.
+func (c *Crew) checkAgents(checks []liveCheck) error {
+	now := c.installedVersions()
+	fmt.Printf("Claude Code, in calls on Haiku (done within %s)\n", liveChecksWithin)
+	d := &doctor{ok: true}
+	d.runLive(checks, liveChecksLimit)
+	if !d.ok {
+		fmt.Println("Some of Claude Code's checks failed.")
+		return exitQuietly(1)
+	}
+	fmt.Println("Claude Code's checks passed.")
+	if now.claude != "" { // no version to remember them by
+		if err := rememberPassedWith(now); err != nil {
+			warn("couldn't remember that Claude Code's checks passed: %v", err)
+		}
+	}
+	return nil
+}
+
+// checkedVersions are the versions the live checks depend on: Claude Code's,
+// which they check, and crew's, whose upgrades can add a check or change one.
+// Claude Code's is empty when it isn't installed or doesn't say.
+type checkedVersions struct{ claude, crew string }
+
+// installedVersions are the versions of Claude Code and crew installed now.
+func (c *Crew) installedVersions() checkedVersions {
+	claude, _ := c.tools.version("claude")
+	return checkedVersions{claude: claude, crew: c.crewVersion()}
+}
+
+// rememberPassedWith keeps passed as what the live checks last all passed with:
+// Claude Code's version on the first line, crew's on the second.
+func rememberPassedWith(passed checkedVersions) error {
+	path := passedWithFile()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(passed.claude+"\n"+passed.crew+"\n"), 0o644)
+}
+
+// lastPassedWith is what the live checks last all passed with, and false when
+// they never have.
+func lastPassedWith() (checkedVersions, bool) {
+	b, err := os.ReadFile(passedWithFile())
+	versions := strings.Fields(string(b))
+	if err != nil || len(versions) != 2 {
+		return checkedVersions{}, false
+	}
+	return checkedVersions{claude: versions[0], crew: versions[1]}, true
+}
+
+// remindToCheckAgents says to run the live checks, unless they last all passed
+// with the versions of Claude Code and crew installed now.
+func (c *Crew) remindToCheckAgents() {
+	now := c.installedVersions()
+	if now.claude == "" { // not installed, which doctor has said, or no version to compare
+		return
+	}
+	last, passed := lastPassedWith()
+	switch {
+	case !passed:
+		fmt.Println("Claude Code's checks have never all passed on this machine.")
+	case last == now:
+		return
+	default:
+		if last.claude != now.claude {
+			fmt.Printf("Claude Code's checks last all passed on %s, not on %s.\n", last.claude, now.claude)
+		}
+		if last.crew != now.crew {
+			fmt.Printf("Claude Code's checks last all passed with crew %s, not with %s.\n", last.crew, now.crew)
+		}
+	}
+	fmt.Println("Run crew doctor --with-agents to check, in calls on Haiku, what crew relies on it for.")
+}
+
+// passedWithFile is the file that holds what the live checks last all passed
+// with. Each machine has its own Claude Code, so it's kept with what's this
+// machine's own.
+func passedWithFile() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(machineState(home), "claude-checks-passed")
+}
+
+// runLive runs checks all at once, for as long as within, and prints a line for
+// each, in order.
+func (d *doctor) runLive(checks []liveCheck, within time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	results := make([]chan error, len(checks))
+	for i, check := range checks {
+		results[i] = make(chan error, 1)
+		go func() { results[i] <- check.inScratchRepo(ctx) }()
+	}
+	for i, check := range checks {
+		err := <-results[i]
+		hint := ""
+		if err != nil {
+			hint = cutWithEllipsis(oneLine(err.Error()), 300)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			hint = fmt.Sprintf("timed out after %s: %s", within, hint)
+		}
+		d.check(check.name, err == nil, hint)
+	}
+}
+
+// inScratchRepo runs the check in a git repo of its own, as crew's agents work
+// in one, and removes it. The repo is in one of the scratch directories of
+// crew's calls, which crew removes on its way out even when a signal ends it.
+func (l liveCheck) inScratchRepo(ctx context.Context) error {
+	dir, remove, err := calls.scratchDir()
+	if err != nil {
+		return err
+	}
+	defer remove()
+	if _, err := git(dir, "init", "-q"); err != nil {
+		return fmt.Errorf("couldn't make its scratch repo: %w", err)
+	}
+	return l.run(ctx, dir)
+}

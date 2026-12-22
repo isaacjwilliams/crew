@@ -34,8 +34,8 @@ func systemctlNow(action string) {
 
 // serviceEnabled: crew host up has turned the unit on here (systemctl
 // is-enabled).
-func serviceEnabled(unit string) bool {
-	return exec.Command("systemctl", "--user", "is-enabled", "--quiet", unit).Run() == nil
+func (t tools) serviceEnabled(unit string) bool {
+	return t.run(exec.Command("systemctl", "--user", "is-enabled", "--quiet", unit), askLimit) == nil
 }
 
 // readTickService is what systemd says of crew tick's units: whether the
@@ -119,7 +119,7 @@ func (c *Crew) runTimersTick() error {
 // directory to it.
 func (c *Crew) servicePath(unit string) (service, path, fix string) {
 	service = strings.TrimSuffix(unit, filepath.Ext(unit)) + ".service"
-	out, _ := exec.Command("systemctl", "--user", "show", service, "-p", "Environment", "--value").Output()
+	out, _ := c.tools.output(exec.Command("systemctl", "--user", "show", service, "-p", "Environment", "--value"), askLimit)
 	for _, kv := range strings.Fields(string(out)) {
 		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
 			path = v

@@ -19,30 +19,35 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// agent is the agent that answers for role: Claude Code, with options. It
-// starts the call through crew's tools with limit l, and kills it once ctx is
-// done.
+// agent is the agent that answers for role: Claude Code, with options. Its
+// calls run as claudeRunner starts them.
 func (c *Crew) agent(ctx context.Context, l limit, role agent.Role, options claudecode.Options) agent.Agent {
 	return claudecode.New(claudecode.Config{
 		Roles: map[agent.Role]claudecode.Options{role: options},
-		Run: func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-			cmd.Env = c.claudeEnv(cmd.Env)
-			stdin, err := cmd.StdinPipe() // before the start, as exec asks
-			if err != nil {
-				return nil, nil, err
-			}
-			call, err := c.tools.startInGroup(cmd, g, l)
-			if err != nil {
-				stdin.Close()
-				return nil, nil, err
-			}
-			unhook := context.AfterFunc(ctx, call.kill)
-			return stdin, func() error {
-				defer unhook()
-				return call.wait()
-			}, nil
-		},
+		Run:   c.claudeRunner(ctx, l),
 	})
+}
+
+// claudeRunner starts each of an agent's calls through crew's tools with limit
+// l, and kills it once ctx is done.
+func (c *Crew) claudeRunner(ctx context.Context, l limit) claudecode.Runner {
+	return func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+		cmd.Env = c.claudeEnv(cmd.Env)
+		stdin, err := cmd.StdinPipe() // before the start, as exec asks
+		if err != nil {
+			return nil, nil, err
+		}
+		call, err := c.tools.startInGroup(cmd, g, l)
+		if err != nil {
+			stdin.Close()
+			return nil, nil, err
+		}
+		unhook := context.AfterFunc(ctx, call.kill)
+		return stdin, func() error {
+			defer unhook()
+			return call.wait()
+		}, nil
+	}
 }
 
 // options are what Claude Code runs q's call with, by its role, and dirs the
