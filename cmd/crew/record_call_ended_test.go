@@ -11,6 +11,8 @@ func TestCallEndedRecordRefusals(t *testing.T) {
 		`"call_ended":{"call":"aaaaaaaa","outcome":"failed","turns":3,"usage":{"models":null,"context":0}}`:                                                   "a call_ended record of a failed call needs why",
 		`"call_ended":{"call":"aaaaaaaa","outcome":"returned","turns":3,"usage":{"models":null,"context":0}}`:                                                 result,
 		`"call_ended":{"call":"aaaaaaaa","outcome":"stopped","turns":3,"usage":{"models":null,"context":0},"result":{}}`:                                      result,
+		`"call_ended":{"call":"aaaaaaaa","outcome":"failed","why":"overloaded","died":true,"turns":3,"usage":{"models":null,"context":0}}`:                    "a call_ended record says a call died only when it was cut short",
+		`"call_ended":{"call":"aaaaaaaa","outcome":"cut_short","died":true,"turns":3,"usage":{"models":null,"context":0}}`:                                    "a call_ended record of a call that died needs why",
 		`"call_ended":{"call":"aaaaaaaa","outcome":"failed","why":"overloaded","until":"2026-12-16T15:00:00Z","turns":3,"usage":{"models":null,"context":0}}`: "a call_ended record says when a usage limit lifts only for a call that reached one",
 		`"call_ended":{"call":"aaaaaaaa","outcome":"stopped","turns":3,"usage":{"models":null,"context":0}}`:                                                  "it ends aaaaaaaa, which no line adds as a call",
 	})
